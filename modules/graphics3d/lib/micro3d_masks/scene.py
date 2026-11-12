@@ -12,6 +12,10 @@
   поворот и масштаб входит поправка осей (`Pose`), признак — начинка (`needs_fix`);
 - единицы — `scene.unit` (метров в единице сцены): CadQuery — миллиметры (0.001), прочие
   маски — метры (1.0). Задаёт первая маска, открывшая сцену (`set_units`);
+- таблица осей сцены — в имени начинки контейнера (`Empty`):
+  `world axes=x:+x,y:-z,z:+y`. Пишет `container(create=True)` (таблица текущего контекста или
+  умолчание процесса) и `set_scene_axes`; читает `scene_axes`. Файл без неё (до 1.2.0) —
+  `DEFAULT_AXES`;
 - материалы, свет, камеры, стеки, CAD-фичи, имена граней — средствами либы.
 
 Чего в файле НЕТ: исходных данных масок поверх либы (граф нод материала Blender, данные
@@ -23,21 +27,71 @@
 через `set_units`.
 """
 
+from . import axes as _axes
 from ._lib import micro3d as _m
 
 CONTAINER_NAME = "world"
+_МЕТКА_ОСЕЙ = " axes="
 UNITS = {"cq": 0.001, "cadquery": 0.001, "bpy": 1.0, "trimesh": 1.0, "m3d": 1.0}
 
 
 def container(scene, create=True):
-    """Узел-контейнер масок: ребёнок корня с именем CONTAINER_NAME. Нет — создаётся (create)."""
+    """Узел-контейнер масок: ребёнок корня с именем CONTAINER_NAME. Нет — создаётся (create)
+    с таблицей осей текущего контекста (`axes.get_axes()`)."""
     for nd in list(getattr(scene.root, "children", ())):
         if nd.name == CONTAINER_NAME and (nd.payload is None or isinstance(nd.payload, _m.Empty)):
             return nd
     if not create:
         return None
     with scene.edit():
-        return scene.add_empty(name=CONTAINER_NAME)
+        nd = scene.add_empty(name=CONTAINER_NAME)
+    _записать_оси(nd, _axes.get_axes())
+    return nd
+
+
+def _текст_осей(таблица):
+    return ",".join("%s:%s" % (k, таблица[k]) for k in ("x", "y", "z"))
+
+
+def _записать_оси(cont, таблица):
+    if not isinstance(cont.payload, _m.Empty):
+        cont.payload = _m.Empty(CONTAINER_NAME)
+    cont.payload.name = CONTAINER_NAME + _МЕТКА_ОСЕЙ + _текст_осей(таблица)
+
+
+def container_axes(cont):
+    """Таблица осей в контейнере (узле "world" — своём или из загруженного файла); в нём нет
+    таблицы (файл до 1.2.0) — `DEFAULT_AXES`."""
+    имя = getattr(cont.payload, "name", "") or ""
+    if _МЕТКА_ОСЕЙ not in имя:
+        return dict(_axes.DEFAULT_AXES)
+    try:
+        пары = dict(x.split(":") for x in имя.split(_МЕТКА_ОСЕЙ, 1)[1].split(","))
+        return _axes.check_axes(пары)
+    except ValueError:
+        raise _m.DecodeError("the axes table in the masks container is damaged: %r" % имя)
+
+
+def scene_axes(scene):
+    """Таблица осей сцены (из её контейнера). Контейнера нет или в нём нет таблицы (файл до
+    1.2.0) — умолчание процесса для новой сцены и `DEFAULT_AXES` для старого файла."""
+    cont = container(scene, create=False)
+    if cont is None:
+        return _axes.default_axes()
+    return container_axes(cont)
+
+
+def set_scene_axes(scene, table):
+    """Таблица осей этой сцены (свободен только поворот вокруг вертикали). Пока в сцене нет
+    объектов масок; иначе — отказ (позы записаны в старых осях). → таблица."""
+    таблица = _axes.check_axes(table)
+    cont = container(scene, create=True)
+    if mask_nodes(scene, cont) and таблица != scene_axes(scene):
+        raise _m.UnsupportedError(
+            "the axes table of a scene with objects cannot change: their poses are written in "
+            "the old axes", code="AXES_LOCKED", hint="set the table on an empty scene")
+    _записать_оси(cont, таблица)
+    return таблица
 
 
 def mask_nodes(scene, cont=None):

@@ -177,6 +177,7 @@ class Logo(GeneratedObject):
     persist = ("size", "letters", "inner_frame", "outer_frame")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("size", "letters", "inner_frame", "outer_frame")
     type_name = "logo"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, size=1.0, letters=True, inner_frame=True, outer_frame=True):
         super().__init__()
@@ -187,10 +188,10 @@ class Logo(GeneratedObject):
     def _build(self, h):
         size = self.size
         if not isinstance(size, (int, float)) or not math.isfinite(size) or size <= 0.0:
-            raise MalformedError("Logo: size — конечное число > 0")
+            raise MalformedError("Logo: size — a finite number > 0")
         on = [p for p in LOGO_PARTS if getattr(self, p)]
         if not on:
-            raise MalformedError("Logo: включите хотя бы одну часть")
+            raise MalformedError("Logo: enable at least one part")
         verts, parts = _logo_data(h)
         # масштаб и привязка — по внешней рамке (дно y = 0, центр рамки — в начале координат)
         ov = {v for _sg, f in parts["outer_frame"] for v in f}

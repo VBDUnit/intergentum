@@ -54,7 +54,7 @@ class Arc2:
         self.c = (float(c[0]), float(c[1]))
         self.r = float(r)
         if self.r <= 0:
-            raise UnsupportedError("дуга: радиус должен быть положительным",
+            raise UnsupportedError("arc: the radius must be positive",
                                    code="SKETCH_BAD_ENTITY", hint="r > 0")
         self.a0 = float(a0)
         self.a1 = float(a1)
@@ -84,9 +84,9 @@ class Arc2:
         (x1, y1), (x2, y2), (x3, y3) = p1, p2, p3
         d = 2.0 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
         if abs(d) < 1e-12:
-            raise UnsupportedError("три точки дуги коллинеарны",
+            raise UnsupportedError("three arc points are collinear",
                                    code="SKETCH_BAD_ENTITY",
-                                   hint="для прямой используйте Seg2")
+                                   hint="use Seg2 for a line")
         ux = ((x1 * x1 + y1 * y1) * (y2 - y3) + (x2 * x2 + y2 * y2) * (y3 - y1)
               + (x3 * x3 + y3 * y3) * (y1 - y2)) / d
         uy = ((x1 * x1 + y1 * y1) * (x3 - x2) + (x2 * x2 + y2 * y2) * (x1 - x3)
@@ -120,7 +120,7 @@ class Circle2:
         self.c = (float(c[0]), float(c[1]))
         self.r = float(r)
         if self.r <= 0:
-            raise UnsupportedError("окружность: радиус должен быть положительным",
+            raise UnsupportedError("circle: the radius must be positive",
                                    code="SKETCH_BAD_ENTITY", hint="r > 0")
         self.construction = bool(construction)
 
@@ -162,10 +162,10 @@ class Sketch:
     def add(self, e):
         if not isinstance(e, _ALLOWED):
             raise UnsupportedError(
-                "эскиз: сущность %s не поддерживается" % type(e).__name__,
+                "sketch: entity %s is not supported" % type(e).__name__,
                 code="SKETCH_UNSUPPORTED_ENTITY",
-                hint="допустимы Seg2, Arc2, Circle2; эллипсов и сплайнов нет — "
-                     "для пазов используйте slot(), для эллипсов/сплайнов Poly-этаж")
+                hint="allowed: Seg2, Arc2, Circle2; there are no ellipses or splines — use slot() for slots, the Poly "
+                     "floor for ellipses/splines")
         self.entities.append(e)
         self._contours = None       # кэш контуров протух
         return self
@@ -183,7 +183,7 @@ class Sketch:
         return [e for e in self.entities if getattr(e, "construction", False)]
 
     def __repr__(self):
-        return "Sketch(%s, %d сущностей на %s)" % (
+        return "Sketch(%s, %d entities on %s)" % (
             self.name, len(self.entities), getattr(self.plane, "name", "?"))
 
 
@@ -203,7 +203,7 @@ def rect_corners(p0, p1):
     return rect((x0 + x1) / 2.0, (y0 + y1) / 2.0, abs(x1 - x0), abs(y1 - y0))
 
 
-def _fear_count(h, n, per_item=1, what="сущностей"):
+def _fear_count(h, n, per_item=1, what="entities"):
     """Испугаться генератора ДО материализации (канон §5, §7 — страх уже при подготовке).
 
     `n` — число от ВЫЗЫВАЮЩЕГО: одно число разворачивается в n (или n × len(entities)) объектов.
@@ -216,16 +216,16 @@ def _fear_count(h, n, per_item=1, what="сущностей"):
     """
     h.stress()                                         # §1 пол + §2 упорство
     if isinstance(n, bool):
-        raise MalformedError("число %s — целое, не bool" % what)
+        raise MalformedError("number %s — an integer, not bool" % what)
     if isinstance(n, int):
         h.bits_cost(n, 30)                             # §14 общий гейт ядра (экспонента) — ДО арифметики
     else:
         try:
             fn = float(n)
         except (TypeError, ValueError):
-            raise MalformedError("число %s не число: %r" % (what, type(n).__name__))
+            raise MalformedError("number %s is not a number: %r" % (what, type(n).__name__))
         if fn != fn or fn in (float("inf"), float("-inf")):
-            raise MalformedError("число %s должно быть конечным" % what)
+            raise MalformedError("number %s must be finite" % what)
         h.stress_amount(abs(fn) / 8.0)                 # абсурдный float выгорит тут, до int()
         n = int(fn)
     total = n * max(1, per_item)
@@ -236,9 +236,9 @@ def _fear_count(h, n, per_item=1, what="сущностей"):
 
 def polygon(cx, cy, n, r, start_deg=0.0, h=None):
     """Правильный n-угольник, вписанный в окружность радиуса r."""
-    n = _fear_count(_builder_h(h), n, 1, "сторон многоугольника")
+    n = _fear_count(_builder_h(h), n, 1, "polygon sides")
     if n < 3:
-        raise UnsupportedError("многоугольник: нужно ≥3 сторон",
+        raise UnsupportedError("polygon: needs ≥3 sides",
                                code="SKETCH_BAD_ENTITY", hint="n >= 3")
     a0 = math.radians(start_deg)
     pts = [(cx + r * math.cos(a0 + 2 * math.pi * i / n),
@@ -268,7 +268,7 @@ def slot(x1, y1, x2, y2, w):
 
 def linear_array(entities, dx, dy, n, h=None):
     """Линейный массив сущностей."""
-    n = _fear_count(_builder_h(h), n, len(entities), "копий линейного массива")
+    n = _fear_count(_builder_h(h), n, len(entities), "linear pattern copies")
     out = []
     for i in range(n):
         out.extend(translate(entities, dx * i, dy * i))
@@ -277,7 +277,7 @@ def linear_array(entities, dx, dy, n, h=None):
 
 def polar_array(entities, cx, cy, n, angle_deg=360.0, h=None):
     """Круговой массив: n копий, распределённых по углу."""
-    n = _fear_count(_builder_h(h), n, len(entities), "копий кругового массива")
+    n = _fear_count(_builder_h(h), n, len(entities), "circular pattern copies")
     out = []
     full = abs(angle_deg - 360.0) < 1e-9
     step = math.radians(angle_deg) / (n if full else max(n - 1, 1))
@@ -327,7 +327,7 @@ def mirror(entities, axis="x", at=0.0):
         elif axis == "y":
             mp = lambda p: (2 * at - p[0], p[1])
         else:
-            raise UnsupportedError("зеркало: ось должна быть \"x\" или \"y\"",
+            raise UnsupportedError('mirror: the axis must be "x" or "y"',
                                    code="SKETCH_BAD_ENTITY", hint="axis=\"x\" | \"y\"")
         if isinstance(e, Seg2):
             out.append(Seg2(mp(e.a), mp(e.b), e.construction))

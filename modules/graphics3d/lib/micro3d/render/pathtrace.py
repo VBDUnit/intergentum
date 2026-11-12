@@ -16,6 +16,7 @@ MIS степени 2 против BSDF), продолжение — выборк
 import math
 
 from ..core.errors import MalformedError
+from ..materials.envchain import env_distribution
 from ..materials.environment import Environment
 from ..materials.lobes import DELTA, DIFFUSE, GLOSSY, REFLECT, TRANSMIT
 from .hit import Hit
@@ -29,7 +30,7 @@ from .shading import (_check_pass, _light_vector, attach_ao, _mesh_pass, _post_p
 from .raycast import (_RaycastJob, _bake_raycast, _bvh_build)
 from .emissive import attach_emission_lights
 from .trace import ShadowTest
-from .background import MissProgram, clear_of, resolve as _resolve_env_bg
+from .background import MissProgram, clear_of, reflection_chain, resolve as _resolve_env_bg
 from .camera import resolve_camera
 from .parallel import TileRunner
 from .overlay import legacy_overlays
@@ -69,6 +70,37 @@ class PathHit(Hit):
         return (-self.wox, -self.woy, -self.woz)
 
 
+#: окружение-текстура в паттрейсе — лампой с выборкой по важности и MIS (ТЗ_ОКРУЖЕНИЕ E4); выключатель —
+#: для гейта «шум ниже при том же числе сэмплов» (сравнение с прежним «только промахом»)
+ENV_IMPORTANCE = True
+
+
+def env_light(scene, pkg, env, h):
+    """Окружение-текстура (не константа, явного `SkyLight` нет) → лампа неба с выборкой по важности в
+    лампах пакета (NEE + MIS в общем цикле пути). Средняя пакета — ноль, как при явном небе (небо
+    светит само). → добавлена ли."""
+    if not ENV_IMPORTANCE or any(isinstance(L, SkyRecord) for L in pkg.lights):
+        return False
+    env = Environment.of(env)
+    dist = env_distribution(env, h)
+    if dist is None:
+        return False
+    rec = SkyLight().bake(None, LightBake(scene.unit, env, h, [], scene.axes))
+    if rec.field is None:
+        return False
+    rec.dist = dist
+    rec.shadows = True
+    pkg.lights = list(pkg.lights) + [rec]
+    nm = "environment"
+    k = 0
+    while nm in pkg.light_names:                       # то же правило имён, что у ламп: «имя#k»
+        k += 1
+        nm = "environment#%d" % k
+    pkg.light_names = list(pkg.light_names) + [nm]
+    pkg.env = (0.0, 0.0, 0.0)
+    return True
+
+
 def implicit_sky(scene, pkg, env, h):
     """Неявное окружение рендера (нет явного включённого `SkyLight`) — запись неба ТОЛЬКО для
     промахов пути (АРХ_РЕНДЕРЕРЫ §2.1: без NEE). None — явное небо есть или окружение чёрное."""
@@ -77,7 +109,7 @@ def implicit_sky(scene, pkg, env, h):
     env = Environment.of(env)
     if env is None:
         return None
-    rec = SkyLight().bake(None, LightBake(scene.unit, env, h, []))
+    rec = SkyLight().bake(None, LightBake(scene.unit, env, h, [], scene.axes))
     if rec.field is None and rec.r == 0.0 and rec.g == 0.0 and rec.b == 0.0:
         return None
     return rec
@@ -560,7 +592,9 @@ class WhittedIntegrator:
                     me = res2.emission
                     xr -= me[0]; xg -= me[1]; xb -= me[2]
             if refl:                                   # растр положил env × дельта-альбедо (АРХ §2.2)
-                xr -= env[0]; xg -= env[1]; xb -= env[2]
+                ch = pkg.envchain                      # с отражением (E3) — цепочку по этому лучу
+                sub = ch.sample((dx, dy, dz), 0.0) if ch is not None and any(env) else env
+                xr -= sub[0]; xg -= sub[1]; xb -= sub[2]
             base = 3 if cls == 1 else 6
             ix[base] += w[0] * xr; ix[base + 1] += w[1] * xg; ix[base + 2] += w[2] * xb
             if r is not None and depth + 1 < self.max_depth and res2.surface.flags & DELTA:
@@ -668,14 +702,14 @@ def check_path_params(max_depth, rr_depth, clamp, strategy):
     """Параметры паттрейса — ДО работы (абсурдная величина выгорает гормоном у рендера)."""
     for name, v in (("max_depth", max_depth), ("rr_depth", rr_depth)):
         if isinstance(v, bool) or not isinstance(v, int) or v < 1:
-            raise MalformedError("%s: целое ≥ 1" % name)
+            raise MalformedError("%s: an integer ≥ 1" % name)
     if clamp is not None:
         try:
             c = float(clamp)
         except (TypeError, ValueError, OverflowError):
-            raise MalformedError("clamp: положительное число или None")
+            raise MalformedError("clamp: a positive number or None")
         if not (c > 0.0) or c == _INF:
-            raise MalformedError("clamp: положительное число или None")
+            raise MalformedError("clamp: a positive number or None")
     if strategy not in STRATEGIES:
         raise MalformedError("strategy: %s" % "|".join(STRATEGIES))
 
@@ -709,14 +743,15 @@ def _render_pathtrace_impl(scene, camera_node=None, width=400, height=300, bvh=N
                            shading="phong", luma=False, pool=None, elements=(), samples=4, post=(),
                            overlays=(), shadows=None, emission_lights=True,
                            max_depth=8, rr_depth=3, clamp=None, strategy="mis", policy="path", pass_index=0,
-                           ao_radius=None, ao_samples=16, glass=None, lighting=None, progress=None):
+                           ao_radius=None, ao_samples=16, glass=None, lighting=None, progress=None,
+                           reflect_environment=True):
     """Кадр паттрейса: пакет и BVH — как у рейкаста (пакет с флагом пути: стекло — граница, не
     стохастическое существование), светящиеся меши — лампой, тени — тем же BVH, интегратор пути —
     в задании. Параметры пути — до работы; абсурдные `samples` и глубина без рулетки выгорают
     зарядом до прохода. Оверлеи, `mesh_pass`, цепочка и прежние параметры линий — общие растровые
     (тот же набор, что у рейкаста)."""
     if shading != "phong":
-        raise MalformedError("трассировщик: shading='phong' (путь считается в каждом сэмпле)")
+        raise MalformedError("tracer: shading='phong' (the path is computed in every sample)")
     if policy not in POLICIES:
         raise MalformedError("policy: %s" % "|".join(POLICIES))
     check_path_params(max_depth, rr_depth, clamp, strategy)
@@ -748,10 +783,14 @@ def _render_pathtrace_impl(scene, camera_node=None, width=400, height=300, bvh=N
         pkg.pass_index = pass_index                    # прогрессивный режим (АРХ_РЕНДЕРЕРЫ §4.1)
         pkg.miss = MissProgram.of(env, bg, h)
         attach_emission_lights(pkg, h, _bvh_build, runner, apply_lighting(pkg, lighting, env, h) and emission_lights)
+        if policy != "path":                           # Уиттед: шероховатое — растровой частью (E3), зеркало — лучом
+            pkg.envchain = reflection_chain(env, pkg, reflect_environment, lighting, h)
         if apply_shadow_mode(pkg, shadows, h):
             job.shadow = ShadowTest(job.bvh, pkg.bbox, pkg.no_cast, pkg.no_receive, pkg.cut)
         attach_ao(pkg, h, lambda: job.bvh, elements, chain, ao_radius, ao_samples,
                   width * height * samples * samples)          # элемент ao (АРХ_ПОСТПРОЦЕСС §5)
+        if policy == "path":
+            env_light(scene, pkg, env, h)              # окружение-текстура — лампой по важности (E4)
         sky = implicit_sky(scene, pkg, env, h)
         job.integrator = (PathIntegrator(job.bvh, pkg, max_depth, rr_depth, clamp, strategy, sky)
                           if policy == "path" else WhittedIntegrator(job.bvh, pkg, max_depth, sky))

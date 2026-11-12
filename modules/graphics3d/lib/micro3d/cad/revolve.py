@@ -58,8 +58,8 @@ def profile_points(contour, plane, axis_o2, axis_d2, arcs="refuse", arc_seg=None
     dx, dy = axis_d2
     dl = math.hypot(dx, dy)
     if dl < 1e-12:
-        raise UnsupportedError("Revolve: ось вырождена", code="AXIS_DEGENERATE",
-                               hint="задайте два различных конца оси")
+        raise UnsupportedError("Revolve: the axis is degenerate", code="AXIS_DEGENERATE",
+                               hint="give two different axis ends")
     dx, dy = dx / dl, dy / dl
 
     def rh(p):
@@ -80,11 +80,10 @@ def profile_points(contour, plane, axis_o2, axis_d2, arcs="refuse", arc_seg=None
         # аппроксимация недопустима, пользователь обязан ЗНАТЬ, что получил приближение.
         if arcs != "approximate":
             raise UnsupportedError(
-                "Revolve: в профиле дуга (%s), а arcs=%r" % (type(e).__name__, arcs),
+                "Revolve: the profile has an arc (%s), and arcs=%r" % (type(e).__name__, arcs),
                 code="ARCS_REFUSED",
-                hint="передайте arcs=\"approximate\", чтобы разбить дугу хордами "
-                     "(тело будет ГРАНЁНЫМ), либо замените дугу отрезками; "
-                     "аналитические тор/сфера из дуги — отдельный этап")
+                hint='pass arcs="approximate" to split the arc into chords (the body will be FACETED), or replace the arc '
+                     "with segments; analytic torus/sphere from an arc is a separate stage")
         точка = getattr(e, "point", None)
         if callable(точка):
             n = int(arc_seg) if arc_seg else 16
@@ -104,9 +103,9 @@ def profile_points(contour, plane, axis_o2, axis_d2, arcs="refuse", arc_seg=None
                 s = 1 if r > 0 else -1
                 if side and s != side:
                     raise UnsupportedError(
-                        "Revolve: профиль пересекает ось вращения",
+                        "Revolve: the profile crosses the rotation axis",
                         code="PROFILE_CROSSES_AXIS",
-                        hint="профиль должен целиком лежать по ОДНУ сторону от оси")
+                        hint="the profile must lie entirely on ONE side of the axis")
                 side = s
     if side < 0:                                    # нормализуем радиус к положительному
         pts = [((-a[0], a[1]), (-b[0], b[1])) for a, b in pts]
@@ -114,8 +113,8 @@ def profile_points(contour, plane, axis_o2, axis_d2, arcs="refuse", arc_seg=None
     # выбросить отрезки, целиком лежащие на оси
     kept = [(a, b) for a, b in pts if not (abs(a[0]) <= _EPS_AXIS and abs(b[0]) <= _EPS_AXIS)]
     if not kept:
-        raise UnsupportedError("Revolve: весь профиль лежит на оси", code="PROFILE_EMPTY",
-                               hint="профиль должен иметь ненулевой радиус")
+        raise UnsupportedError("Revolve: the whole profile lies on the axis", code="PROFILE_EMPTY",
+                               hint="the profile must have a non-zero radius")
 
     # собрать открытую цепочку вершин
     chain = [kept[0][0], kept[0][1]]  # noqa: E501
@@ -191,17 +190,17 @@ def revolve_360(chain, plane, axis_o2, axis_d2):
         return a_o + a_d * hgt + perp * r
 
     if len(chain) < 2:
-        raise UnsupportedError("Revolve: профиль короче двух вершин", code="PROFILE_EMPTY",
-                               hint="нужен хотя бы один отрезок вне оси")
+        raise UnsupportedError("Revolve: the profile is shorter than two vertices", code="PROFILE_EMPTY",
+                               hint="needs at least one segment off the axis")
     # полюс ВНУТРИ профиля («песочные часы») — тело сжимается в точку, две доли через одну
     # вершину: не манифолд, B-rep такое не представляет (Fable #6)
     for k in range(1, len(chain) - 1):
         if abs(chain[k][0]) <= _EPS_AXIS:
             raise UnsupportedError(
-                "Revolve: профиль касается оси ВНУТРИ (r=0 в середине) — тело сжимается в "
-                "точку и перестаёт быть манифолдом",
+                "Revolve: the profile touches the axis INSIDE (r=0 in the middle) — the body pinches into a point "
+                "and stops being manifold",
                 code="PROFILE_TOUCHES_AXIS_INSIDE",
-                hint="разделите на два тела или дайте перемычке радиус >= 0.01")
+                hint="split into two bodies or give the bridge a radius >= 0.01")
 
     p0 = pt3(chain[0])
     solid, v_prev, face = mvfs((p0.x, p0.y, p0.z))
@@ -226,9 +225,9 @@ def revolve_360(chain, plane, axis_o2, axis_d2):
         loop = cap.loops[0]
         he = _ce_from(loop, v_prev)
         if he is None:
-            raise UnsupportedError("Revolve: коэдж предыдущей вершины не найден",
+            raise UnsupportedError("Revolve: coedge of the previous vertex not found",
                                    code="REVOLVE_TOPOLOGY",
-                                   hint="профиль должен быть простой открытой цепочкой")
+                                   hint="the profile must be a simple open chain")
         e_seam, v_new = lmev(he, he, (p.x, p.y, p.z))
         seams.append((e_seam, prev_rh, rh))
         if abs(rh[0]) > _EPS_AXIS:
@@ -251,11 +250,11 @@ def revolve_360(chain, plane, axis_o2, axis_d2):
                  and abs(chain[0][1] - chain[-1][1]) < 1e-9 and abs(chain[0][0]) > _EPS_AXIS)
     if замкнутый and not CLOSED_PROFILE_360:
         raise UnsupportedError(
-            "Revolve 360: замкнутый профиль, не касающийся оси (труба/кольцо) — пока не поддержан",
+            "Revolve 360: a closed profile not touching the axis (tube/ring) is not supported yet",
             code="PROFILE_CLOSED_OFF_AXIS",
-            hint="постройте тело открытым профилем до оси и вырежьте расточку Hole (втулка); "
-                 "замыкание пояса D→A есть в коде (CLOSED_PROFILE_360), но один пояс выходит "
-                 "с обходом против материала — см. STATE.md S2")
+            hint="build the body with an open profile to the axis and cut the bore with Hole (bushing); closing the "
+                 "belt D→A exists in the code (CLOSED_PROFILE_360), but one belt comes out wound against the material "
+                 "— see STATE.md S2")
     if замкнутый and cap is not None and caps:
         cap_first, rh_first, _s = caps[0]
         for fdel in (cap, cap_first):
@@ -383,13 +382,13 @@ def revolve_sector(chain, plane, axis_o2, axis_d2, angle, seg=None):
     цилиндр/конус на боковинах — следующий шаг (назначение поверхностей по типу ребра).
     """
     if len(chain) < 2:
-        raise UnsupportedError("Revolve: профиль короче двух вершин", code="PROFILE_EMPTY",
-                               hint="нужен хотя бы один отрезок вне оси")
+        raise UnsupportedError("Revolve: the profile is shorter than two vertices", code="PROFILE_EMPTY",
+                               hint="needs at least one segment off the axis")
     a = float(angle)
     if not (0.0 < a < 2.0 * math.pi - 1e-9):
         raise UnsupportedError(
-            "Revolve: сектор вне диапазона (0, 360)", code="ANGLE_OUT_OF_RANGE",
-            hint="полный оборот стройте через revolve_360 — иначе торцы совпали бы")
+            "Revolve: sector out of range (0, 360)", code="ANGLE_OUT_OF_RANGE",
+            hint="build a full turn with revolve_360 — otherwise the ends would coincide")
     # Профиль, касающийся оси (S2, Fable): допустим. Sweep даёт у вершин на оси вырожденные
     # шпильки нулевой длины, а у отрезка НА оси — вырожденную грань; после sweep они схлопываются
     # `lkev`/`lkef` (см. ниже), и торцы сходятся на оси общим ребром.
@@ -448,8 +447,8 @@ def revolve_sector(chain, plane, axis_o2, axis_d2, angle, seg=None):
     he_a = _ce_from(face.loops[0], v0)
     he_b = _ce_from(face.loops[0], пред)
     if he_a is None or he_b is None:
-        raise UnsupportedError("Revolve сектор: контур торца не собрался",
-                               code="REVOLVE_TOPOLOGY", hint="профиль должен быть простой цепочкой")
+        raise UnsupportedError("Revolve sector: the end contour was not assembled",
+                               code="REVOLVE_TOPOLOGY", hint="the profile must be a simple chain")
     торец, _e = lmef(he_b, he_a)
 
     вершины_торца = set(ce.start_vertex() for ce in торец.loops[0].coedges)

@@ -145,8 +145,8 @@ class TileRunner:
 
 def _mp_fallback_warn(exc):
     _warnings.warn(
-        "micro3d: параллельный рендер не запустился (%s); откат на workers=1. "
-        "На Windows/macOS вызовы render(..., workers>1) должны быть ВНУТРИ "
-        "`if __name__ == '__main__':` (multiprocessing spawn реимпортирует скрипт)."
+        "micro3d: parallel render did not start (%s); falling back to workers=1. On Windows/macOS calls "
+        "render(..., workers>1) must be INSIDE `if __name__ == '__main__':` (multiprocessing spawn "
+        "re-imports the script)."
         % type(exc).__name__, ParallelFallbackWarning, stacklevel=3)
 # ⛔ ПАРАЛЛЕЛЬ-СТРАЖ: runner }

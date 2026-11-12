@@ -36,6 +36,7 @@ class TorusKnot(GeneratedObject):
     persist = ("radius", "tube_radius", "p", "q", "segments", "sides")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("radius", "tube_radius", "p", "q", "segments", "sides")
     type_name = "torus_knot"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, radius=1.0, tube_radius=0.15, p=2, q=3, segments=120, sides=12):
         super().__init__()
@@ -47,7 +48,7 @@ class TorusKnot(GeneratedObject):
         S = _chk_seg(h, "segments", self.segments, 8)
         p = self.p; q = self.q
         if not isinstance(p, int) or not isinstance(q, int) or p < 1 or q < 1:
-            raise MalformedError("TorusKnot: p, q — целые >= 1")
+            raise MalformedError("TorusKnot: p, q — integers >= 1")
         h.bits_cost(p, 30); h.bits_cost(q, 30)
         R = self.radius / 3.0                    # нормировка: max|r| = 3 → radius
         pts = []
@@ -81,6 +82,7 @@ class Box(GeneratedObject):
     persist = ("width", "height", "depth", "width_segs", "height_segs", "depth_segs")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("width", "height", "depth", "width_segs", "height_segs", "depth_segs")
     type_name = "box"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, width=1.0, height=1.0, depth=1.0,
                  width_segs=1, height_segs=1, depth_segs=1, representation=None):
@@ -97,7 +99,7 @@ class Box(GeneratedObject):
     def is_quadric_body(self):
         return True                                    # куб = 6 плоскостей (точные квадрики)
 
-    def to_quadrics(self, h=None):
+    def _canon_quadrics(self, h=None):
         """Box → 6 плоскостей (§11). Точные PlaneSurface, нормали наружу (±X/±Y/±Z)."""
         hw = self.width / 2.0; hh_ = self.height / 2.0; hd = self.depth / 2.0
         return [
@@ -188,6 +190,7 @@ class Pyramid(GeneratedObject):
     persist = ("width", "depth", "height", "top_scale", "width_segs", "depth_segs")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("width", "depth", "height", "top_scale", "width_segs", "depth_segs")
     type_name = "pyramid"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, width=1.0, depth=1.0, height=1.0, top_scale=0.0,
                  width_segs=1, depth_segs=1):
@@ -222,6 +225,7 @@ class Plane(GeneratedObject):
     persist = ("width", "depth", "width_segs", "depth_segs")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("width", "depth", "width_segs", "depth_segs")
     type_name = "plane"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, width=1.0, depth=1.0, width_segs=1, depth_segs=1):
         super().__init__()

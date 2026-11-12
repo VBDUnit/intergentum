@@ -18,20 +18,20 @@ from ..core.errors import MalformedError
 
 def _check_column(count, key, data, components):
     if not isinstance(key, str) or not key:
-        raise MalformedError("ключ свойства — непустая строка")
+        raise MalformedError("property key — a non-empty string")
     if not isinstance(components, int) or components < 1:
-        raise MalformedError("ключ %r: число компонент — целое ≥ 1" % key)
+        raise MalformedError("key %r: component count — integer ≥ 1" % key)
     if isinstance(data, _array.array):
         if len(data) != count * components:
-            raise MalformedError("ключ %r: длина колонки %d ≠ %d строк × %d компонент"
+            raise MalformedError("key %r: column length %d ≠ %d rows × %d components"
                                  % (key, len(data), count, components))
     elif isinstance(data, list):
         if components != 1:
-            raise MalformedError("ключ %r: объектная колонка (список) — одна компонента" % key)
+            raise MalformedError("key %r: object column (list) — one component" % key)
         if len(data) != count:
-            raise MalformedError("ключ %r: длина списка %d ≠ %d строк" % (key, len(data), count))
+            raise MalformedError("key %r: list length %d ≠ %d rows" % (key, len(data), count))
     else:
-        raise MalformedError("ключ %r: колонка — array или list" % key)
+        raise MalformedError("key %r: column — array or list" % key)
 
 
 class PropertyTable:
@@ -43,7 +43,7 @@ class PropertyTable:
 
     def __init__(self, count, columns=None):
         if not isinstance(count, int) or count < 0:
-            raise MalformedError("число строк таблицы — целое ≥ 0")
+            raise MalformedError("table row count — integer ≥ 0")
         self.count = count
         self._cols = {}
         if columns:
@@ -97,17 +97,17 @@ class PropertyTable:
     def set(self, i, key, value):
         """Записать значение ключа в строке i (колонка должна существовать)."""
         if not (0 <= i < self.count):
-            raise MalformedError("строка %d вне таблицы из %d" % (i, self.count))
+            raise MalformedError("row %d outside a table of %d" % (i, self.count))
         col = self._cols.get(key)
         if col is None:
-            raise MalformedError("нет колонки %r (сначала add)" % key)
+            raise MalformedError("no column %r (add it first)" % key)
         comp, data = col
         if comp == 1:
             data[i] = value
             return
         vals = tuple(value)
         if len(vals) != comp:
-            raise MalformedError("ключ %r: ждали %d компонент, дали %d" % (key, comp, len(vals)))
+            raise MalformedError("key %r: expected %d components, got %d" % (key, comp, len(vals)))
         b = i * comp
         for k in range(comp):
             data[b + k] = vals[k]
@@ -116,7 +116,7 @@ class PropertyTable:
         """Дописать строку: `values` — {ключ: значение} РОВНО по ключам таблицы (без умолчаний: у
         колонки нет «нет значения»). Для атомов, растящих топологию на месте (АРХ §22.7а)."""
         if set(values) != set(self._cols):
-            raise MalformedError("append_row: нужны ровно ключи %s, дали %s"
+            raise MalformedError("append_row: needs exactly keys %s, got %s"
                                  % (sorted(self._cols), sorted(values)))
         staged = []
         for key, (comp, data) in self._cols.items():
@@ -126,7 +126,7 @@ class PropertyTable:
                 continue
             vals = tuple(v) if isinstance(v, (tuple, list)) else (v,)
             if len(vals) != comp:
-                raise MalformedError("ключ %r: ждали %d компонент, дали %d" % (key, comp, len(vals)))
+                raise MalformedError("key %r: expected %d components, got %d" % (key, comp, len(vals)))
             staged.append((data, vals, None))
         for data, vals, obj in staged:                # проверено всё — теперь пишем
             if vals is None:
@@ -137,7 +137,7 @@ class PropertyTable:
 
     def row(self, i):
         if not (0 <= i < self.count):
-            raise MalformedError("строка %d вне таблицы из %d" % (i, self.count))
+            raise MalformedError("row %d outside a table of %d" % (i, self.count))
         return _Row(self, i)
 
     # ——— производные таблицы ———————————————————————————————————————————————
@@ -164,7 +164,7 @@ class PropertyTable:
         return out
 
     def __repr__(self):
-        return "PropertyTable(%d строк, ключи=%s)" % (self.count, sorted(self._cols))
+        return "PropertyTable(%d rows, keys=%s)" % (self.count, sorted(self._cols))
 
 
 class _Row:

@@ -17,6 +17,7 @@ import json
 import re
 
 from ..core import host as _host
+from ..core.axes import Axes
 from ..core.errors import DecodeError, MalformedError, UnsupportedError
 from ..core.limits import _builder_h
 
@@ -41,12 +42,12 @@ class Report:
         return True
 
     def __repr__(self):
-        return "Report(прочитано %d, пропущено %d)" % (len(self.read), len(self.skipped))
+        return "Report(read %d, skipped %d)" % (len(self.read), len(self.skipped))
 
     def text(self):
         """Отчёт строками (агенту)."""
-        rows = ["прочитано: %s ×%s" % (w, c) for w, c in self.read]
-        rows += ["пропущено: %s — %s" % (w, why) for w, why in self.skipped]
+        rows = ["read: %s ×%s" % (w, c) for w, c in self.read]
+        rows += ["skipped: %s — %s" % (w, why) for w, why in self.skipped]
         return "\n".join(rows)
 
 
@@ -81,11 +82,34 @@ def unchecked_groups(scene, root):
             stack.extend(nd.children)
 
 
+def file_frame(rep, fmt, file_axes, scene_axes, export=False):
+    """Поворот между рамкой файла и рамкой сцены (АРХ_ОСИ §5) одной таблицей: импорт — файл → сцена, экспорт —
+    сцена → файл; строка в отчёт кодека, если поворот не тождественный. `file_axes` None — формат осей не несёт:
+    координаты буквально (у не-Y сцены — строка в отчёт). → `Axes` (тождество — ничего не делать)."""
+    if file_axes is None:
+        if not scene_axes.identity:
+            rep.note("axes: %s carries no axes — coordinates as is (scene: %s up; otherwise — axes=)" % (fmt, scene_axes.name))
+        return Axes.Y
+    fa = Axes.of(file_axes)
+    f = Axes.between(scene_axes, fa) if export else Axes.between(fa, scene_axes)
+    if not f.identity:
+        a, b = (scene_axes.name, fa.name) if export else (fa.name, scene_axes.name)
+        rep.note("axes: %s %s up → %s %s up" % ("scene" if export else "file", a, "file" if export else "scene", b))
+    return f
+
+
+def reframe_trs(f, t, r):
+    """Поза корня в другой рамке: поворот f слева (t' = f·t, r' = f·r); тождество — как есть."""
+    if f.identity:
+        return t, r
+    return f.vector(t), f.quat * r
+
+
 def as_bytes(data, who):
     """Вход кодека — ТОЛЬКО байты (путь открывает вызывающий или `load` дверью)."""
     if isinstance(data, (bytes, bytearray, memoryview)):
         return bytes(data)
-    raise MalformedError("%s: ожидаются байты (путь к файлу — m.load(путь))" % who)
+    raise MalformedError("%s: expected bytes (a file path — m.load(path))" % who)
 
 
 def _unquote(s):
@@ -115,11 +139,11 @@ def safe_relative(uri, allow_outside=False):
     u = _unquote(uri.strip())
     low = u.lower()
     if "://" in low or low.startswith("file:"):
-        raise MalformedError("ресурс %r: URI со схемой (сеть/file://) не читается" % uri)
+        raise MalformedError("resource %r: a URI with a scheme (network/file://) is not read" % uri)
     p = u.replace("\\", "/")
     if p.startswith("/") or (len(p) > 1 and p[1] == ":"):
         if not allow_outside:
-            raise MalformedError("ресурс %r: абсолютный путь — за папкой главного файла" % uri)
+            raise MalformedError("resource %r: an absolute path — outside the main file's folder" % uri)
         return p
     parts = []
     for seg in p.split("/"):
@@ -128,7 +152,7 @@ def safe_relative(uri, allow_outside=False):
         if seg == "..":
             if not parts:
                 if not allow_outside:
-                    raise MalformedError("ресурс %r: путь выходит за папку главного файла" % uri)
+                    raise MalformedError("resource %r: the path leaves the main file's folder" % uri)
                 parts.append("..")
                 continue
             parts.pop()
@@ -151,7 +175,7 @@ class Resolver:
         h = self._h
         h.stress()
         if not isinstance(uri, str):
-            raise MalformedError("ресурс: URI — строка")
+            raise MalformedError("resource: the URI is a string")
         h.stress_amount(len(uri) / 256.0)
         if uri[:5].lower() == "data:":
             return self._data_uri(uri, h)
@@ -159,22 +183,22 @@ class Resolver:
         rel = safe_relative(uri, self.allow_outside)
         src = self._src
         if src is None:
-            raise MalformedError("ресурс %r: ресурсов не дано (resources=)" % uri)
+            raise MalformedError("resource %r: no resources given (resources=)" % uri)
         if callable(src):
             return src(rel)
         for key in (rel, uri):
             if key in src:
-                return as_bytes(src[key], "ресурс %r" % uri)
+                return as_bytes(src[key], "resource %r" % uri)
         norm = {safe_relative(k, True): v for k, v in src.items()}
         if rel in norm:
-            return as_bytes(norm[rel], "ресурс %r" % uri)
-        raise MalformedError("ресурс %r не найден (есть: %s)" % (uri, ", ".join(sorted(src))[:200]))
+            return as_bytes(norm[rel], "resource %r" % uri)
+        raise MalformedError("resource %r not found (there are: %s)" % (uri, ", ".join(sorted(src))[:200]))
 
     @staticmethod
     def _data_uri(uri, h):
         comma = uri.find(",")
         if comma < 0:
-            raise MalformedError("data: URI без запятой")
+            raise MalformedError("data: URI without a comma")
         head = uri[5:comma].lower()
         body = uri[comma + 1:]
         h.stress_amount(len(body) / 1024.0)              # заряд по длине ДО разбора
@@ -183,7 +207,7 @@ class Resolver:
             try:
                 return base64.b64decode(body, validate=True)
             except (binascii.Error, ValueError):
-                raise MalformedError("data: URI — битый base64") from None
+                raise MalformedError("data: URI — broken base64") from None
         return _unquote(body).encode("utf-8")
 
 
@@ -213,7 +237,7 @@ def json_guarded(js, h, who):
     try:
         return json.loads(js.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError) as e:
-        raise DecodeError("%s: битый JSON (%s)" % (who, str(e)[:80])) from None
+        raise DecodeError("%s: broken JSON (%s)" % (who, str(e)[:80])) from None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -243,13 +267,13 @@ def format_of(path, format=None):
     if format is not None:
         f = FORMATS.get(format)
         if f is None:
-            raise UnsupportedError("формат %r неизвестен (есть: %s)" % (format, ", ".join(sorted(FORMATS))))
+            raise UnsupportedError("format %r is unknown (there are: %s)" % (format, ", ".join(sorted(FORMATS))))
         return f
     ext = _host.path_module().splitext(path)[1].lower()
     for f in FORMATS.values():
         if ext in f.exts:
             return f
-    raise UnsupportedError("расширение %r: формат неизвестен (есть: %s)"
+    raise UnsupportedError("extension %r: format unknown (there are: %s)"
                            % (ext, ", ".join(sorted(e for f in FORMATS.values() for e in f.exts))))
 
 
@@ -264,24 +288,28 @@ def read_file(path, h):
         h.charge(size)
         data = f.read_at(0, size)
     if len(data) != size:
-        raise MalformedError("файл %r изменился во время чтения" % (path,))
+        raise MalformedError("file %r changed while being read" % (path,))
     return data
 
 
 def write_file(path, data):
     if not _host.host_has("write_file"):
-        raise UnsupportedError("файл %r: дверь хоста не даёт записи файлов" % (path,))
+        raise UnsupportedError("file %r: the host door gives no file writing" % (path,))
     try:
         _host.get_host().write_file(path, data)
     except OSError as e:
-        raise MalformedError("файл %r не записывается: %s" % (path, e.strerror or e)) from None
+        raise MalformedError("file %r cannot be written: %s" % (path, e.strerror or e)) from None
 
 
-def load(path, scene=None, format=None, allow_outside=False, limits=None, **kw):
+def load(path, scene=None, format=None, allow_outside=False, limits=None, axes=None, **kw):
     """Файл → сцена (импорт): формат по расширению или `format=`; ресурсы многофайловых — дверью
-    из папки главного файла (за папку — только `allow_outside=True`). → ImportResult."""
+    из папки главного файла (за папку — только `allow_outside=True`). `axes` — «Y»/«Z»: рамка файла формата
+    без осей (STL, OBJ, PLY, DXF; АРХ_ОСИ §5) — корень импорта поворачивается в оси сцены. → ImportResult."""
     fmt = format_of(path, format)
-    h = _builder_h(scene.h if scene is not None else None, limits)     # чтение — под лимитами вызывающего
+    # чтение — под лимитами вызывающего: своей сцены (её запас) или `limits=` (вне процесса у сцены существа нет —
+    # `scene.h` здесь отказывал, загрузка в существующую сцену падала; найдено гейтом ТЗ_ОСИ О4)
+    h = _builder_h(scene._active_h if scene is not None else None,
+                   limits if limits is not None or scene is None else scene._limits)
     data = read_file(path, h)
     if fmt.multi:
         base = _host.path_module().dirname(path)
@@ -290,7 +318,28 @@ def load(path, scene=None, format=None, allow_outside=False, limits=None, **kw):
         def from_door(rel):
             return read_file(_host.path_module().join(base, *rel.split("/")) if not _host.path_module().isabs(rel) else rel, rh)
         kw["resources"] = Resolver(from_door, h, allow_outside)
-    return fmt.decode(data, scene=scene, limits=limits, **kw)
+    res = fmt.decode(data, scene=scene, limits=limits, **kw)
+    if axes is not None:
+        if fmt.name not in _AXISLESS:
+            raise MalformedError("load: axes= — only for formats without axes (%s); %s has axes by its specification"
+                                 % (", ".join(sorted(_AXISLESS)), fmt.name))
+        reframe_import(res, axes)
+    return res
+
+
+#: форматы без рамки осей в спецификации (АРХ_ОСИ §5): координаты буквально, переопределение — `axes=`
+_AXISLESS = frozenset(("stl", "obj", "ply", "dxf"))
+
+
+def reframe_import(res, file_axes):
+    """Корень импорта — из рамки файла `file_axes` в оси сцены (поворот корня слева, АРХ_ОСИ §5)."""
+    sc, nd = res.scene, res.root
+    f = file_frame(res.report, "file", file_axes, sc.axes)
+    if f.identity or nd is None or nd is sc.root:
+        return res
+    t, r = reframe_trs(f, nd.translation, nd.rotation)
+    sc.set_transform(nd, translation=t, rotation=r)
+    return res
 
 
 def save(scene, path, node=None, format=None, **kw):
@@ -298,7 +347,7 @@ def save(scene, path, node=None, format=None, **kw):
     → отчёт (`Report`)."""
     fmt = format_of(path, format)
     if fmt.encode is None:
-        raise UnsupportedError("формат %s: экспорт не поддержан" % fmt.name)
+        raise UnsupportedError("format %s: export is not supported" % fmt.name)
     out = fmt.encode(scene, node=node, **kw)
     if isinstance(out, ExportResult):
         base = _host.path_module().dirname(path)

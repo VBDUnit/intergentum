@@ -51,7 +51,7 @@ def camera_matrices(camera_node, aspect):
     отказ: у неё нет матрицы, кадр — `frame`)."""
     cam = camera_node.payload
     if not isinstance(cam, Camera):
-        raise MalformedError("узел не является камерой")
+        raise MalformedError("the node is not a camera")
     view = _mat4_inverse(camera_node.world_matrix().m)
     return view, cam.projection_matrix(aspect)
 
@@ -217,7 +217,7 @@ def lens_of(scene, camera_node):
     if not getattr(cam, "dof", False):
         return None
     if cam.f_number is None:
-        raise MalformedError("dof=True: нужна диафрагма f_number")
+        raise MalformedError("dof=True: an aperture f_number is needed")
     radius = cam.focal_mm / 1000.0 / (2.0 * cam.f_number) / scene.unit
     focus = cam.focus_distance
     if focus is None:
@@ -234,7 +234,7 @@ def frame(camera_node, width, height):
     `NonlinearFrame`."""
     cam = camera_node.payload
     if not isinstance(cam, Camera):
-        raise MalformedError("узел не является камерой")
+        raise MalformedError("the node is not a camera")
     if cam.linear:
         return ScreenFrame.of(camera_node, width, height)
     return NonlinearFrame(camera_node, width, height)
@@ -367,11 +367,13 @@ def fit_position(scene, node, cam, fwd, right, up, aspect, margin, fit):
     return Vec3(center.x - fwd.x * d, center.y - fwd.y * d, center.z - fwd.z * d)
 
 
-def default_view_rotation():
-    """Поворот неявной камеры 3/4 (азимут/возвышение — `DEFAULT_VIEW_*`)."""
+def default_view_rotation(axes=None):
+    """Поворот неявной камеры 3/4 (азимут/возвышение — `DEFAULT_VIEW_*`) в осях сцены (АРХ_ОСИ: сверху — по
+    вертикали сцены)."""
     az, el = DEFAULT_VIEW_AZIMUTH, DEFAULT_VIEW_ELEVATION
     d = Vec3(-math.cos(el) * math.sin(az), -math.sin(el), -math.cos(el) * math.cos(az))
-    return Quat.look_rotation(d, Vec3(0.0, 1.0, 0.0))
+    q = Quat.look_rotation(d, Vec3(0.0, 1.0, 0.0))
+    return axes.quat * q if axes is not None and not axes.identity else q
 
 
 def resolve_camera(scene, camera_node, aspect):
@@ -380,7 +382,7 @@ def resolve_camera(scene, camera_node, aspect):
     граф сцены НЕ входит (сцену не пачкаем). → узел камеры."""
     if camera_node is not None:
         if not isinstance(getattr(camera_node, "payload", None), Camera):
-            raise MalformedError("camera_node: узел не является камерой")
+            raise MalformedError("camera_node: the node is not a camera")
         return camera_node
     with scene._process() as h:
         h.stress()                             # выбор камеры — операция (§1)
@@ -388,7 +390,7 @@ def resolve_camera(scene, camera_node, aspect):
     if nd is not None:
         return nd
     cam = PerspectiveCamera()
-    rot = default_view_rotation()
+    rot = default_view_rotation(scene.axes)
     fwd, right, up = _axes((rot.rotate(Vec3(0.0, 0.0, -1.0)), rot.rotate(Vec3(1.0, 0.0, 0.0)),
                             rot.rotate(Vec3(0.0, 1.0, 0.0))))
     pos = fit_position(scene, None, cam, fwd, right, up, aspect, FRAME_MARGIN, "tight")
@@ -408,10 +410,10 @@ def frame_object(scene, node=None, camera_node=None, aspect=4.0 / 3.0, margin=FR
     if camera_node is None:
         camera_node = scene.active_camera()      # активная камера (TD-4.5)
     if camera_node is None:
-        camera_node = scene.add_camera(rotation=default_view_rotation())
+        camera_node = scene.add_camera(rotation=default_view_rotation(scene.axes))
     cam = camera_node.payload
     if not isinstance(cam, Camera):
-        raise MalformedError("frame_object: узел не является камерой")
+        raise MalformedError("frame_object: the node is not a camera")
     Wc = camera_node.world_matrix()
     fwd, right, up = _axes((Wc.transform_dir(0.0, 0.0, -1.0), Wc.transform_dir(1.0, 0.0, 0.0),
                             Wc.transform_dir(0.0, 1.0, 0.0)))

@@ -22,9 +22,9 @@ def _v(p):
 def _norm(v):
     L = v.length()
     if L < 1e-12:
-        raise UnsupportedError("нулевой вектор направления",
+        raise UnsupportedError("zero direction vector",
                                code="DATUM_DEGENERATE",
-                               hint="задайте две различные точки или ненулевое направление")
+                               hint="give two different points or a non-zero direction")
     return v * (1.0 / L)
 
 
@@ -96,10 +96,9 @@ class WorkAxis:
         ax = getattr(s, "axis", None)
         if ax is None:
             raise UnsupportedError(
-                "ось грани: поверхность %s не имеет оси" % type(s).__name__,
+                "face axis: surface %s has no axis" % type(s).__name__,
                 code="AXIS_NO_FACE_AXIS",
-                hint="выберите цилиндрическую или коническую грань "
-                     "(faces(surface=\"cylinder\"))")
+                hint='pick a cylindrical or conical face (faces(surface="cylinder"))')
         return WorkAxis(name, getattr(s, "origin", Vec3(0, 0, 0)), ax)
 
     @staticmethod
@@ -112,9 +111,9 @@ class WorkAxis:
         elif which == "n":
             d = plane.normal
         else:
-            raise UnsupportedError("ось плоскости: неизвестное направление %r" % (which,),
+            raise UnsupportedError("plane axis: unknown direction %r" % (which,),
                                    code="AXIS_BAD_DIRECTION",
-                                   hint="допустимо: \"x\", \"y\", \"n\"")
+                                   hint='allowed: "x", "y", "n"')
         return WorkAxis(name, plane.origin, d)
 
 
@@ -171,9 +170,9 @@ class WorkPlane:
         n = getattr(s, "normal", None)
         if n is None:
             raise UnsupportedError(
-                "плоскость грани: поверхность %s не плоская" % type(s).__name__,
+                "face plane: surface %s is not planar" % type(s).__name__,
                 code="SKETCH_PLANE_NOT_PLANAR",
-                hint="выберите плоскую грань (faces(surface=\"plane\")) или задайте PlaneFeature")
+                hint='pick a planar face (faces(surface="plane")) or define a PlaneFeature')
         # НАЧАЛО КООРДИНАТ ЭСКИЗА — ЦЕНТР ГРАНИ, а не `surface.origin`: origin поверхности это
         # ПРОИЗВОЛЬНАЯ точка её плоскости (у грани от выдавливания это угол или точка обода).
         # Иначе (0,0) эскиза оказывается на краю грани и всё построенное уезжает — так бобышка
@@ -191,9 +190,9 @@ class WorkPlane:
         a, b, c = _v(p1), _v(p2), _v(p3)
         n = (b - a).cross(c - a)
         if n.length() < 1e-12:
-            raise UnsupportedError("три точки коллинеарны — плоскость не определена",
+            raise UnsupportedError("three points are collinear — the plane is undefined",
                                    code="DATUM_DEGENERATE",
-                                   hint="возьмите точки, не лежащие на одной прямой")
+                                   hint="take points that do not lie on one line")
         return WorkPlane(name, a, n, b - a)
 
     @staticmethod
@@ -202,9 +201,9 @@ class WorkPlane:
         d = _v(point) - axis.origin
         n = axis.dir.cross(d)
         if n.length() < 1e-12:
-            raise UnsupportedError("точка лежит на оси — плоскость не определена",
+            raise UnsupportedError("the point lies on the axis — the plane is undefined",
                                    code="DATUM_DEGENERATE",
-                                   hint="возьмите точку вне оси")
+                                   hint="take a point off the axis")
         return WorkPlane(name, axis.origin, n, axis.dir)
 
     @staticmethod

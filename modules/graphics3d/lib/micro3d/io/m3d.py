@@ -26,6 +26,7 @@ import math
 import struct
 
 from ..core.constants import LITTLE_ENDIAN
+from ..core.persist import persist_args_of, _persist_get  # noqa: F401 — объявление аргументов (одно на либу)
 from ..core.errors import DecodeError, MalformedError, UnsupportedError
 from ..core.limits import _builder_h
 from ..core.linalg import Mat4, Quat, Vec3
@@ -58,32 +59,6 @@ class _Outside(Exception):
 # Запись
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _persist_get(obj, name):
-    """Значение объявленного имени: атрибут или вход узла графа (`inputs`)."""
-    if hasattr(obj, name):
-        return getattr(obj, name)
-    inputs = getattr(obj, "inputs", None)
-    if isinstance(inputs, dict) and name in inputs:
-        return inputs[name]
-    raise UnsupportedError("m3d: %s объявил %r в persist, но такого атрибута нет" % (type(obj).__name__, name))
-
-
-def persist_args_of(obj):
-    """Аргументы конструктора объекта по его объявлению → (args, set)."""
-    cls = type(obj)
-    for klass in cls.__mro__:                 # ближайшее объявление: persist наследника главнее
-        if "persist" in klass.__dict__:       # persist_args базы
-            args = {n: _persist_get(obj, n) for n in klass.__dict__["persist"]}
-            break
-        if "persist_args" in klass.__dict__:
-            args = dict(obj.persist_args())
-            break
-    else:
-        raise UnsupportedError("m3d: %s не объявил persist" % cls.__name__)
-    sets = {n: getattr(obj, n) for n in getattr(cls, "persist_set", ())}
-    return args, sets
-
-
 class _Writer:
     def __init__(self, h, text, scene=None, report=None):
         self.h = h
@@ -112,7 +87,7 @@ class _Writer:
 
     def _array(self, a):
         if a.typecode not in _TYPECODES:
-            raise UnsupportedError("m3d: массив с кодом %r не сохраняется" % a.typecode)
+            raise UnsupportedError("m3d: an array with code %r is not saved" % a.typecode)
         self.h.stress_amount(len(a) / 4096.0)
         b = _array.array(a.typecode, a) if _BIG else a
         if _BIG:
@@ -130,7 +105,7 @@ class _Writer:
         if isinstance(v, _enum.Enum):
             en = type(v).__name__
             if ENUMS.get(en) is not type(v):
-                raise UnsupportedError("m3d: перечисление %s не сохраняется" % en)
+                raise UnsupportedError("m3d: enumeration %s is not saved" % en)
             return {"$e": en, "v": v.value}
         if isinstance(v, int):
             return v
@@ -180,9 +155,9 @@ class _Writer:
             return k
         name = NAME_OF.get(type(o))
         if name is None:
-            raise UnsupportedError("m3d: объект %s не сохраняется (класса нет в реестре m3d)" % type(o).__name__)
+            raise UnsupportedError("m3d: object %s is not saved (the class is not in the m3d registry)" % type(o).__name__)
         if id(o) in self.busy:
-            raise MalformedError("m3d: кольцо ссылок через %s" % type(o).__name__)
+            raise MalformedError("m3d: a reference ring through %s" % type(o).__name__)
         self.busy.add(id(o))
         h = self.h
         with h.descend():
@@ -206,7 +181,7 @@ class _Writer:
         for nid in ids:
             k = self.id_index.get(nid)
             if k is None:
-                self.report.skip("связь с узлом #%s" % nid, "узел вне сохраняемого поддерева")
+                self.report.skip("link to node #%s" % nid, "node outside the saved subtree")
                 continue
             out.append(k)
         return _NodeIds(sorted(out))
@@ -257,7 +232,7 @@ def _encode_scene(w, scene, node):
         try:
             late.append([k, w.value(con)])
         except _Outside as e:
-            w.report.skip("связь узла %r" % nd.name, "цель %r вне сохраняемого поддерева" % (e.args[0],))
+            w.report.skip("link of node %r" % nd.name, "target %r outside the saved subtree" % (e.args[0],))
     cam = scene.active_camera()
     doc = {"m3d": VERSION, "kind": "scene", "unit": scene.unit,
            "objects": w.objects, "nodes": rows, "constraints": late,
@@ -267,8 +242,10 @@ def _encode_scene(w, scene, node):
            "names": _names_state(w, scene, nodes),
            "check": scene.check.as_dict(),                 # настройки проверки сцены (ТЗ_MVP М2)
            "surfaces": scene.surfaces.as_dict()}           # настройки поверхностей (ТЗ_MVP М3)
-    w.report.note("узлы", len(rows))
-    w.report.note("объекты", len(w.objects))
+    if not scene.axes.identity:
+        doc["up"] = scene.up                                # оси сцены (АРХ_ОСИ §2): только не-Y — Y-файл прежний
+    w.report.note("nodes", len(rows))
+    w.report.note("objects", len(w.objects))
     return doc
 
 
@@ -309,19 +286,19 @@ def _parse_container(data, h):
     h.charge(len(data))
     if data[:4] == MAGIC:
         if len(data) < 16:
-            raise DecodeError("m3d: обрубок заголовка")
+            raise DecodeError("m3d: truncated header")
         ver, jl = struct.unpack_from("<II", data, 4)
         if ver > VERSION:
-            raise UnsupportedError("m3d: версия %d новее читателя (%d)" % (ver, VERSION))
+            raise UnsupportedError("m3d: version %d is newer than the reader (%d)" % (ver, VERSION))
         if ver < 1:
-            raise DecodeError("m3d: версия %d" % ver)
+            raise DecodeError("m3d: version %d" % ver)
         if 12 + jl + 4 > len(data):
-            raise DecodeError("m3d: кусок JSON за концом файла")
+            raise DecodeError("m3d: JSON chunk past the end of the file")
         js = data[12:12 + jl]
         (bl,) = struct.unpack_from("<I", data, 12 + jl)
         bstart = 16 + jl
         if bstart + bl > len(data):
-            raise DecodeError("m3d: кусок BIN за концом файла")
+            raise DecodeError("m3d: BIN chunk past the end of the file")
         binv = memoryview(data)[bstart:bstart + bl]
         text = False
     elif data[:1] in (b"{", b" ", b"\n", b"\t", b"\r"):
@@ -329,12 +306,12 @@ def _parse_container(data, h):
         binv = None
         text = True
     else:
-        raise DecodeError("m3d: не файл m3d (нет магии)")
+        raise DecodeError("m3d: not an m3d file (no magic)")
     doc = json_guarded(js, h, "m3d")
     if not isinstance(doc, dict) or not isinstance(doc.get("m3d"), int):
-        raise DecodeError("m3d: нет поля версии")
+        raise DecodeError("m3d: no version field")
     if doc["m3d"] > VERSION:
-        raise UnsupportedError("m3d: версия %d новее читателя (%d)" % (doc["m3d"], VERSION))
+        raise UnsupportedError("m3d: version %d is newer than the reader (%d)" % (doc["m3d"], VERSION))
     return doc, binv, text
 
 
@@ -354,18 +331,18 @@ class _Reader:
         if self.text:
             s = d.get("b64")
             if not isinstance(s, str):
-                raise DecodeError("m3d: %s без base64" % what)
+                raise DecodeError("m3d: %s without base64" % what)
             h.stress_amount(len(s) / 1024.0)
             h.charge(len(s))
             try:
                 return base64.b64decode(s, validate=True)
             except (binascii.Error, ValueError):
-                raise DecodeError("m3d: %s — битый base64" % what) from None
+                raise DecodeError("m3d: %s — broken base64" % what) from None
         o, n = d.get("o"), d.get("n")
         if not (type(o) is int and type(n) is int) or o < 0 or n < 0:
-            raise DecodeError("m3d: %s — смещение/длина не целые" % what)
+            raise DecodeError("m3d: %s — offset/length are not integers" % what)
         if self.binv is None or o + n > len(self.binv):
-            raise DecodeError("m3d: %s ссылается за кусок BIN" % what)
+            raise DecodeError("m3d: %s refers past the BIN chunk" % what)
         h.charge(n)
         return bytes(self.binv[o:o + n])
 
@@ -373,13 +350,13 @@ class _Reader:
         h = self.h
         tc, z, c = d.get("$a"), d.get("z"), d.get("c")
         if not isinstance(tc, str) or tc not in _TYPECODES or type(z) is not int or type(c) is not int or c < 0:
-            raise DecodeError("m3d: массив — код/размер/длина")
+            raise DecodeError("m3d: array — code/size/length")
         h.strangeness(c, _P_ARRAY)
         if z not in _FIXED or (tc in "fd" and z != _array.array(tc).itemsize):
-            raise DecodeError("m3d: массив — размер элемента %r" % (z,))
-        raw = self._raw(d, "массив")
+            raise DecodeError("m3d: array — element size %r" % (z,))
+        raw = self._raw(d, "array")
         if len(raw) != c * z:
-            raise DecodeError("m3d: массив — %d байт на %d×%d" % (len(raw), c, z))
+            raise DecodeError("m3d: array — %d bytes for %d×%d" % (len(raw), c, z))
         h.stress_amount(c / 4096.0)
         if _array.array(tc).itemsize == z:
             a = _array.array(tc)
@@ -393,7 +370,7 @@ class _Reader:
             try:
                 return _array.array(tc, tmp)
             except OverflowError:
-                raise DecodeError("m3d: массив %r не вмещается в эту машину" % tc) from None
+                raise DecodeError("m3d: array %r does not fit this machine" % tc) from None
         if _BIG:
             a.byteswap()
         return a
@@ -411,7 +388,7 @@ class _Reader:
             with h.descend():
                 return [self.value(x) for x in v]
         if not isinstance(v, dict) or len(v) == 0:
-            raise DecodeError("m3d: неизвестное значение")
+            raise DecodeError("m3d: unknown value")
         with h.descend():
             return self._tagged(v)
 
@@ -419,7 +396,7 @@ class _Reader:
         if "$r" in v:
             k = v["$r"]
             if type(k) is not int or not (0 <= k < len(self.built)):
-                raise DecodeError("m3d: ссылка на объект #%r вперёд или вне таблицы" % (k,))
+                raise DecodeError("m3d: reference to object #%r forward or outside the table" % (k,))
             return self.built[k]
         if "$t" in v:
             return tuple(self._list(v["$t"]))
@@ -427,22 +404,22 @@ class _Reader:
             out = {}
             for pair in self._list(v["$d"], raw=True):
                 if not isinstance(pair, list) or len(pair) != 2:
-                    raise DecodeError("m3d: словарь — пары")
+                    raise DecodeError("m3d: dict — pairs")
                 k = self.value(pair[0])
                 try:
                     out[k] = self.value(pair[1])
                 except TypeError:
-                    raise DecodeError("m3d: ключ словаря не хешируется") from None
+                    raise DecodeError("m3d: dict key is not hashable") from None
             return out
         if "$s" in v:
             try:
                 return frozenset(self._list(v["$s"]))
             except TypeError:
-                raise DecodeError("m3d: элемент множества не хешируется") from None
+                raise DecodeError("m3d: set element is not hashable") from None
         if "$a" in v:
             return self._array(v)
         if "$b" in v:
-            return self._raw(v, "байты")
+            return self._raw(v, "bytes")
         if "$f" in v:
             f = v["$f"]
             if f not in ("nan", "inf", "-inf"):
@@ -457,68 +434,68 @@ class _Reader:
         if "$e" in v:
             en = ENUMS.get(v["$e"]) if isinstance(v["$e"], str) else None
             if en is None:
-                raise DecodeError("m3d: неизвестное перечисление %r" % (v["$e"],))
+                raise DecodeError("m3d: unknown enumeration %r" % (v["$e"],))
             try:
                 return en(v.get("v"))
             except (ValueError, TypeError):
-                raise DecodeError("m3d: %s — нет значения %r" % (v["$e"], v.get("v"))) from None
+                raise DecodeError("m3d: %s — no value %r" % (v["$e"], v.get("v"))) from None
         if "$c" in v:
             c = CONSTANTS.get(v["$c"]) if isinstance(v["$c"], str) else None
             if c is None:
-                raise DecodeError("m3d: неизвестная константа %r" % (v["$c"],))
+                raise DecodeError("m3d: unknown constant %r" % (v["$c"],))
             return c
         if "$fonts" in v:
             if self.scene is None:
-                raise DecodeError("m3d: шрифты сцены вне сцены")
+                raise DecodeError("m3d: scene fonts outside a scene")
             return self.scene.fonts
         if "$n" in v:
             k = v["$n"]
             if self.nodes is None:
-                raise DecodeError("m3d: ссылка на узел до постройки узлов")
+                raise DecodeError("m3d: node reference before the nodes are built")
             if type(k) is not int or not (0 <= k < len(self.nodes)):
-                raise DecodeError("m3d: ссылка на узел #%r вне файла" % (k,))
+                raise DecodeError("m3d: reference to node #%r outside the file" % (k,))
             return self.nodes[k]
         if "$nid" in v:                         # номера узлов (свет: include/exclude) → узлы
             if self.nodes is None:
-                raise DecodeError("m3d: номера узлов до постройки узлов")
+                raise DecodeError("m3d: node numbers before the nodes are built")
             out = []
             for k in self._list(v["$nid"], raw=True):
                 if type(k) is not int or not (0 <= k < len(self.nodes)):
-                    raise DecodeError("m3d: номер узла #%r вне файла" % (k,))
+                    raise DecodeError("m3d: node number #%r outside the file" % (k,))
                 out.append(self.nodes[k])
             return out
-        raise DecodeError("m3d: неизвестный тег значения %r" % (sorted(v)[:3],))
+        raise DecodeError("m3d: unknown value tag %r" % (sorted(v)[:3],))
 
     def _list(self, x, raw=False):
         if not isinstance(x, list):
-            raise DecodeError("m3d: ожидался список")
+            raise DecodeError("m3d: expected a list")
         self.h.stress_amount(len(x) / 256.0)
         return list(x) if raw else [self.value(e) for e in x]
 
     def _nums(self, x, n):
         if not isinstance(x, list) or len(x) != n or not all(type(e) in (int, float) for e in x):
-            raise DecodeError("m3d: ожидалось %d чисел" % n)
+            raise DecodeError("m3d: expected %d numbers" % n)
         return x
 
     def build(self, entry, i):
         h = self.h
         h.stress()
         if not isinstance(entry, dict) or not isinstance(entry.get("t"), str) or not isinstance(entry.get("a"), dict):
-            raise DecodeError("m3d: объект #%d — нет типа или аргументов" % i)
+            raise DecodeError("m3d: object #%d — no type or arguments" % i)
         name = entry["t"]
         cls = CLASSES.get(name)
         if cls is None:
-            raise UnsupportedError("m3d: неизвестный тип %r (объект #%d)" % (name, i))
+            raise UnsupportedError("m3d: unknown type %r (object #%d)" % (name, i))
         args = {}
         for k, v in entry["a"].items():
             args[k] = self.value(v)
         sets = entry.get("s") or {}
         if not isinstance(sets, dict):
-            raise DecodeError("m3d: объект #%d — поле s" % i)
+            raise DecodeError("m3d: object #%d — field s" % i)
         allowed = getattr(cls, "persist_set", ())
         for k in sets:
             if k not in allowed:
-                raise DecodeError("m3d: %s: атрибут %r не из persist_set" % (name, k))
+                raise DecodeError("m3d: %s: attribute %r is not in persist_set" % (name, k))
         h.charge(256)
         try:
             builder = getattr(cls, "persist_build", None)
@@ -532,7 +509,7 @@ class _Reader:
             for k, v in sets.items():
                 setattr(obj, k, self.value(v))
         except TypeError as e:
-            raise DecodeError("m3d: %s: аргументы не подходят (%s)" % (name, str(e)[:120])) from None
+            raise DecodeError("m3d: %s: arguments do not fit (%s)" % (name, str(e)[:120])) from None
         return obj
 
 
@@ -559,10 +536,10 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None):
         rep = Report()
         doc, binv, text = _parse_container(data, h)
         if doc.get("kind") != "scene":
-            raise DecodeError("m3d: файл вида %r — не сцена (load_object)" % (doc.get("kind"),))
+            raise DecodeError("m3d: a file of kind %r is not a scene (load_object)" % (doc.get("kind"),))
         objs, rows = doc.get("objects"), doc.get("nodes")
         if not isinstance(objs, list) or not isinstance(rows, list):
-            raise DecodeError("m3d: нет таблиц objects/nodes")
+            raise DecodeError("m3d: no objects/nodes tables")
         h.strangeness(len(objs), _P_OBJECTS)
         h.strangeness(len(rows), _P_NODES)
         if fresh:
@@ -570,6 +547,10 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None):
             if type(u) not in (int, float) or not (u > 0 and math.isfinite(u)):
                 raise DecodeError("m3d: unit")
             scene.unit = float(u)
+            up = doc.get("up", "Y")
+            if up not in ("Y", "Z"):
+                raise DecodeError('m3d: up — "Y" or "Z"')
+            scene.set_up(up)
         r = _Reader(h, binv, text, rep, scene)
         base = scene._next_id
         r.node_ids = [base + k for k in range(len(rows))]       # узлы строятся подряд — id известны
@@ -595,7 +576,7 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None):
             par = top if row["parent"] < 0 else made[row["parent"]]
             nd = scene._mk_node(row["name"], payload, Vec3(*row["t"]), Quat(*row["r"]), Vec3(*row["s"]))
             if nd.id != r.node_ids[k]:
-                raise MalformedError("m3d: внутреннее — id узла %d ≠ ожидаемого %d" % (nd.id, r.node_ids[k]))
+                raise MalformedError("m3d: internal — node id %d ≠ expected %d" % (nd.id, r.node_ids[k]))
             _shadow_flags(nd, row["cs"], row["rs"])
             sl = row.get("salt")                 # v1 без соли — свежая по порядку файла (выдала _mk_node)
             if type(sl) is int and sl >= 1 and sl not in used_salts:
@@ -614,13 +595,13 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None):
         for pair in doc.get("constraints") or []:
             if not isinstance(pair, list) or len(pair) != 2 or type(pair[0]) is not int \
                     or not (0 <= pair[0] < len(made)):
-                raise DecodeError("m3d: связь — [узел, объект]")
+                raise DecodeError("m3d: link — [node, object]")
             scene.set_constraint(made[pair[0]], r.value(pair[1]))
         if fresh:
             cam = doc.get("camera")
             if cam is not None:
                 if type(cam) is not int or not (0 <= cam < len(made)):
-                    raise DecodeError("m3d: активная камера вне узлов")
+                    raise DecodeError("m3d: active camera outside the nodes")
                 scene.set_active_camera(made[cam])
             env = r.value(doc.get("environment"))
             if env is not None:
@@ -628,7 +609,7 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None):
             fonts = doc.get("fonts")
             if fonts is not None:
                 if not isinstance(fonts, dict):
-                    raise DecodeError("m3d: шрифты — объект")
+                    raise DecodeError("m3d: fonts — an object")
                 _apply_fonts(scene, {k: r.value(v) for k, v in fonts.items()}, rep)
             names = doc.get("names")
             if names is not None:
@@ -638,17 +619,20 @@ def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None):
                 try:
                     scene.surfaces.load(srf)
                 except (MalformedError, TypeError, ValueError) as e:
-                    raise DecodeError("m3d: настройки поверхностей — %s" % e) from None
+                    raise DecodeError("m3d: surface settings — %s" % e) from None
             chk = doc.get("check")                       # нет в файле (до М2) — умолчания
             if chk is not None:
                 try:
                     scene.check.load(chk)
                 except (MalformedError, TypeError, ValueError) as e:
-                    raise DecodeError("m3d: настройки проверки — %s" % e) from None
+                    raise DecodeError("m3d: check settings — %s" % e) from None
         else:
-            rep.skip("окружение, камера, шрифты, имена граней", "импорт в существующую сцену — её собственные")
-        rep.note("узлы", len(made))
-        rep.note("объекты", len(objs))
+            rep.skip("environment, camera, fonts, face names", "import into an existing scene — its own ones")
+            up = doc.get("up", "Y")
+            if up != scene.up:                            # как `set_up` (АРХ_ОСИ §6 п.5): позы — координаты
+                rep.skip("file axes (%s up)" % up, "scene %s up: poses as in the file, generators stand along the scene vertical" % scene.up)
+        rep.note("nodes", len(made))
+        rep.note("objects", len(objs))
         root = made[0] if len(made) == 1 else (top if parent is not None else scene.root)
         return ImportResult(scene, root, rep)
 
@@ -661,17 +645,17 @@ def _late_ref(v, r):
 
 def _row_check(row, k, n):
     if not isinstance(row, dict):
-        raise DecodeError("m3d: узел #%d — не объект" % k)
+        raise DecodeError("m3d: node #%d is not an object" % k)
     nm, par = row.get("name"), row.get("parent")
     if not isinstance(nm, str) or type(par) is not int or not (-1 <= par < k):
-        raise DecodeError("m3d: узел #%d — имя/родитель (родитель — раньше узла)" % k)
+        raise DecodeError("m3d: node #%d — name/parent (the parent comes before the node)" % k)
     for key, n_ in (("t", 3), ("r", 4), ("s", 3)):
         x = row.get(key)
         if not isinstance(x, list) or len(x) != n_ or not all(type(e) in (int, float) and math.isfinite(e) for e in x):
-            raise DecodeError("m3d: узел #%d — %s (%d конечных чисел)" % (k, key, n_))
+            raise DecodeError("m3d: node #%d — %s (%d finite numbers)" % (k, key, n_))
     for key in ("cs", "rs"):
         if not isinstance(row.get(key), bool):
-            raise DecodeError("m3d: узел #%d — флаг %s" % (k, key))
+            raise DecodeError("m3d: node #%d — flag %s" % (k, key))
     return row
 
 
@@ -680,49 +664,49 @@ def _apply_fonts(scene, fonts, rep):
     lib = scene.fonts
     sysf, sources = fonts.get("system_fonts"), fonts.get("sources")
     if not isinstance(sysf, bool) or not isinstance(sources, (list, tuple)):
-        raise DecodeError("m3d: шрифты — system_fonts/sources")
+        raise DecodeError("m3d: fonts — system_fonts/sources")
     lib.system_fonts = sysf
     for src in sources:
         nm, kind, a, index = _font_source(src)
         try:
             got = lib.add_bytes(a, index) if kind == "bytes" else lib.add_file(a, index)
         except (MalformedError, UnsupportedError, DecodeError) as e:
-            rep.skip("шрифт %r" % nm, str(e)[:120])
+            rep.skip("font %r" % nm, str(e)[:120])
             continue
         if got != nm:
-            rep.skip("шрифт %r" % nm, "имя после загрузки — %r" % got)
+            rep.skip("font %r" % nm, "name after loading — %r" % got)
 
 
 def _font_source(src):
     if not isinstance(src, tuple) or len(src) != 4 or not isinstance(src[0], str) \
             or src[1] not in ("bytes", "file") or type(src[3]) is not int:
-        raise DecodeError("m3d: источник шрифта — (имя, bytes|file, данные, номер)")
+        raise DecodeError("m3d: font source — (name, bytes|file, data, index)")
     if not isinstance(src[2], bytes if src[1] == "bytes" else str):
-        raise DecodeError("m3d: источник шрифта %r — данные" % (src[0],))
+        raise DecodeError("m3d: font source %r — data" % (src[0],))
     return src
 
 
 def _restore_names(scene, names, made, rep, h):
     if not isinstance(names, dict):
-        raise DecodeError("m3d: имена — объект")
+        raise DecodeError("m3d: names — an object")
     counter, mats, per = names.get("counter"), names.get("materials"), names.get("nodes")
     if type(counter) is not int or counter < 0 or not isinstance(mats, list) or not isinstance(per, list):
-        raise DecodeError("m3d: имена — counter/materials/nodes")
+        raise DecodeError("m3d: names — counter/materials/nodes")
     table = {}
     for item in per:
         if not isinstance(item, list) or len(item) != 2 or type(item[0]) is not int \
                 or not (0 <= item[0] < len(made)) or not isinstance(item[1], list):
-            raise DecodeError("m3d: имена узла — [узел, [[грань, имя]…]]")
+            raise DecodeError("m3d: node names — [node, [[face, name]…]]")
         pairs = {}
         for p in item[1]:
             if not isinstance(p, list) or len(p) != 2 or type(p[0]) is not int or not isinstance(p[1], str):
-                raise DecodeError("m3d: имя грани — [число, строка]")
+                raise DecodeError("m3d: face name — [number, string]")
             pairs[p[0]] = p[1]
         table[made[item[0]]] = pairs
     shorts = {}
     for p in mats:
         if not isinstance(p, list) or len(p) != 2 or not all(isinstance(x, str) for x in p):
-            raise DecodeError("m3d: короткое имя материала — [имя, короткое]")
+            raise DecodeError("m3d: material short name — [name, short]")
         shorts[p[0]] = p[1]
     scene._names.restore(counter, shorts, table, h)
 
@@ -734,10 +718,10 @@ def load_object(data, limits=None, h=None):
     rep = Report()
     doc, binv, text = _parse_container(data, h)
     if doc.get("kind") != "object":
-        raise DecodeError("m3d: файл вида %r — не объект" % (doc.get("kind"),))
+        raise DecodeError("m3d: a file of kind %r is not an object" % (doc.get("kind"),))
     objs = doc.get("objects")
     if not isinstance(objs, list):
-        raise DecodeError("m3d: нет таблицы objects")
+        raise DecodeError("m3d: no objects table")
     h.strangeness(len(objs), _P_OBJECTS)
     r = _Reader(h, binv, text, rep)
     for i, e in enumerate(objs):

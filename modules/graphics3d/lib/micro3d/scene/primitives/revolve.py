@@ -32,7 +32,7 @@ class _RevolvePrimitive(GeneratedObject):
 
     def _profile(self, h):
         """→ (точки 3D, флаги гладкости по вершинам, замкнут ли профиль)."""
-        raise UnsupportedError("%s не даёт профиля" % type(self).__name__)
+        raise UnsupportedError("%s gives no profile" % type(self).__name__)
 
     def _build(self, h):
         _chk_seg(h, "segments", self.segments)
@@ -51,6 +51,7 @@ class Sphere(_RevolvePrimitive):
     persist = ("radius", "rings", "segments", "sector")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("radius", "rings")
     type_name = "sphere"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, radius=1.0, rings=16, segments=24, sector=360.0):
         super().__init__()
@@ -67,10 +68,10 @@ class Sphere(_RevolvePrimitive):
     def is_quadric_body(self):
         return self.sector == 360.0                # полная сфера = квадрика
 
-    def to_quadrics(self, h=None):
+    def _canon_quadrics(self, h=None):
         """Sphere → одна SphereSurface (§11). Полная сфера."""
         if self.sector != 360.0:
-            return GeneratedObject.to_quadrics(self, h)   # сектор → деградация
+            return None   # сектор → деградация
         return [SphereSurface(center=(0, 0, 0), radius=self.radius)]
 
 
@@ -81,6 +82,7 @@ class Cylinder(_RevolvePrimitive):
     persist = ("radius", "height", "segments", "height_segs", "sector")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("radius", "height", "height_segs")
     type_name = "cylinder"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, radius=1.0, height=2.0, segments=24, height_segs=1, sector=360.0):
         super().__init__()
@@ -100,10 +102,10 @@ class Cylinder(_RevolvePrimitive):
     def is_quadric_body(self):
         return self.sector == 360.0
 
-    def to_quadrics(self, h=None):
+    def _canon_quadrics(self, h=None):
         """Cylinder → боковая CylinderSurface (ось Y) + 2 торца PlaneSurface (§11)."""
         if self.sector != 360.0:
-            return GeneratedObject.to_quadrics(self, h)
+            return None
         hh_ = self.height / 2.0
         return [
             CylinderSurface(origin=(0, 0, 0), axis=(0, 1, 0), radius=self.radius),
@@ -119,6 +121,7 @@ class Cone(_RevolvePrimitive):
     persist = ("radius1", "radius2", "height", "segments", "sector")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("radius1", "radius2", "height")
     type_name = "cone"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, radius1=1.0, radius2=0.0, height=2.0, segments=24, sector=360.0):
         super().__init__()
@@ -136,11 +139,11 @@ class Cone(_RevolvePrimitive):
     def is_quadric_body(self):
         return self.sector == 360.0
 
-    def to_quadrics(self, h=None):
+    def _canon_quadrics(self, h=None):
         """Cone → боковая ConeSurface (ось Y, r1→r2) + торцы PlaneSurface (§11).
         Полный конус (r2=0): 1 торец (низ) + остриё. Усечённый: 2 торца."""
         if self.sector != 360.0:
-            return GeneratedObject.to_quadrics(self, h)
+            return None
         hh_ = self.height / 2.0
         out = [ConeSurface(origin=(0, -hh_, 0), axis=(0, 1, 0),
                            radius1=self.radius1, radius2=self.radius2, height=self.height),
@@ -157,6 +160,7 @@ class Tube(_RevolvePrimitive):
     persist = ("radius1", "radius2", "height", "segments", "sector")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("radius1", "radius2", "height")
     type_name = "tube"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, radius1=1.0, radius2=0.6, height=2.0, segments=24, sector=360.0):
         super().__init__()
@@ -166,7 +170,7 @@ class Tube(_RevolvePrimitive):
     def _profile(self, hh):
         ro = max(self.radius1, self.radius2); ri = min(self.radius1, self.radius2)
         if ri <= 1e-12:
-            raise MalformedError("Tube: внутренний радиус должен быть > 0")
+            raise MalformedError("Tube: the inner radius must be > 0")
         h = self.height
         pts = [(ri, -h/2, 0.0), (ro, -h/2, 0.0), (ro, h/2, 0.0), (ri, h/2, 0.0)]
         return pts, [False] * 4, True
@@ -179,6 +183,7 @@ class Torus(_RevolvePrimitive):
     persist = ("radius", "tube_radius", "segments", "sides", "sector")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("radius", "tube_radius", "sides")
     type_name = "torus"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, radius=1.0, tube_radius=0.3, segments=24, sides=12, sector=360.0):
         super().__init__()
@@ -204,6 +209,7 @@ class Cistern(_RevolvePrimitive):
     persist = ("radius", "height", "cap_height", "segments", "cap_segs", "sector")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("radius", "height", "cap_height", "cap_segs")
     type_name = "cistern"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, radius=1.0, height=2.0, cap_height=0.5, segments=24,
                  cap_segs=6, sector=360.0):
@@ -237,6 +243,7 @@ class Spindle(_RevolvePrimitive):
     persist = ("radius", "height", "cap_height", "segments", "sector")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("radius", "height", "cap_height")
     type_name = "spindle"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, radius=1.0, height=2.0, cap_height=0.7, segments=24, sector=360.0):
         super().__init__()

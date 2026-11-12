@@ -10,7 +10,8 @@
 неразбираемыми аргументами), `usage`, `no_usage` (учёта нет вовсе), `finish`, `fail` (на этой порции поток рвётся ответом мира — сеть: `reset`
 — соединение сброшено, `refused` — отказано, `http_<код>` — ответ сервера с этим кодом, `http_500_template` — ошибка
 рендера шаблона, `stream_error` — событие ошибки в теле потока, его тело — `body`; `attempts` — только первые N попыток генерации),
-`stall` (поток молчит столько секунд — для сторожа; `attempts` — так же); `chatbot` — шаблонная реплика и, с вероятностью
+`stall` (поток молчит столько секунд — для сторожа; `attempts` — так же), `connect_stall` (подключение — открытие
+потока — длится столько секунд: остановка при подключении; `attempts` — так же); `chatbot` — шаблонная реплика и, с вероятностью
 `tool_call_probability`, вызов случайного объявленного тула; `native_calls` — такой вызов нативный, иначе текстом."""
 import re
 
@@ -45,6 +46,9 @@ def plan(request, options, rng, chunk_words):
         elif 'tool_call_raw' in event:
             call = event['tool_call_raw']
             portions.append([{'kind': 'tool_call_raw', 'name': call['name'], 'arguments_text': call['arguments_text']}])
+        elif 'connect_stall' in event:
+            portions.append([{'kind': 'connect_stall', 'seconds': float(event['connect_stall']),
+                              'attempts': event.get('attempts')}])
         elif 'stall' in event:
             portions.append([{'kind': 'stall', 'seconds': float(event['stall']), 'attempts': event.get('attempts')}])
         elif 'fail' in event:

@@ -7,7 +7,7 @@ import array as _array
 import struct as _struct
 
 from ..core.errors import (MalformedError)
-from .common import Format, ImportResult, Report, as_bytes, register
+from .common import Format, ImportResult, Report, as_bytes, file_frame, register
 from ..scene.entity import (_geom_nodes, _proc_fn)
 from ..scene.scene import (Scene)
 
@@ -22,23 +22,23 @@ def _sniff_stl(data):
         return "ascii"
     if len(data) >= 84:
         return "binary"
-    raise MalformedError("не похоже на STL")
+    raise MalformedError("does not look like STL")
 
 
 def _decode_stl_binary(data, scene, name, parent):
     h = scene.h
     if len(data) < 84:
-        raise MalformedError("STL binary: короче заголовка")
+        raise MalformedError("STL binary: shorter than the header")
     count = _struct.unpack_from("<I", data, 80)[0]
     h.bits_cost(count, 30)
     h.stress()
     h.stress_amount(count / 128.0)   # заряд по ЗАЯВЛЕННОМУ (§25) до чтения
     avail = (len(data) - 84) // 50
     if count > avail:                             # заявлено больше, чем есть: обрубок/ложь (§25)
-        raise MalformedError("STL binary: заявлено %d фасетов, в данных %d" % (count, avail))
+        raise MalformedError("STL binary: %d facets declared, %d in the data" % (count, avail))
     n = count
     if n <= 0:
-        raise MalformedError("STL binary: ноль фасетов")
+        raise MalformedError("STL binary: zero facets")
     pos = h.alloc_array("f", 9 * n, 0.0)          # под кортизолом
     nrm = h.alloc_array("f", 9 * n, 0.0)
     h.bits_cost(3 * n, 30); h.charge(3 * n * 4)   # индексы STL; норма до ~1млрд
@@ -86,10 +86,10 @@ def _decode_stl_ascii(text, scene, name, parent):
             else:
                 i += 1
     except (IndexError, ValueError):
-        raise MalformedError("STL ascii: битый токен")
+        raise MalformedError("STL ascii: broken token")
     vcount = len(pos) // 3
     if vcount < 3 or vcount % 3 != 0:
-        raise MalformedError("STL ascii: число вершин не кратно 3")
+        raise MalformedError("STL ascii: vertex count is not a multiple of 3")
     return scene.add_mesh(pos, list(range(vcount)), parent=parent, name=name, normals=nrm)
 
 
@@ -100,6 +100,7 @@ def decode_stl(data, scene=None, name="stl", limits=None, parent=None):
         scene = Scene(limits)
     with scene._process():
         rep = Report()
+        file_frame(rep, 'STL', None, scene.axes)               # осей формат не несёт (АРХ_ОСИ §5)
         h = scene.h
         h.stress()
         h.stress_amount(len(data) / 4096.0)          # §3 величина: разбор ~ линейно от байт
@@ -107,10 +108,10 @@ def decode_stl(data, scene=None, name="stl", limits=None, parent=None):
             nd = _decode_stl_binary(data, scene, name, parent)
             extra = len(data) - 84 - 50 * nd.payload.triangle_count
             if extra:
-                rep.skip("хвост %d байт после фасетов" % extra, "за заявленным числом фасетов")
+                rep.skip("a tail of %d bytes after the facets" % extra, "beyond the declared facet count")
         else:
             nd = _decode_stl_ascii(bytes(data).decode("latin-1", "replace"), scene, name, parent)
-        rep.note("треугольники", nd.payload.triangle_count)
+        rep.note("triangles", nd.payload.triangle_count)
         return ImportResult(scene, nd, rep)
 
 

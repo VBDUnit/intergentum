@@ -28,7 +28,7 @@ from ..geom.surface import (CylinderSurface, PlaneSurface, ConeSurface as _ConeS
 from .classify import (_check_curve_crosses_rim, _check_degenerate_pairs, _check_seam_conflict, _classify_brep_face, _classify_face_vs_body)
 from .imprint import (rotate_seam, rotate_seam, seam_conflicts, _circle_inside_planar_face, _circle_on_barrel_face, _circle_seam_point, _closed_polyline, _collect_open_segments, _curve_crosses_trimmed, _imprint_circles_into_barrel, _imprint_networks, _imprint_ring, _imprint_seam_circles)
 from .sew import (_brep_sew_coincident, _brep_sew_edges, _brep_weld_vertices)
-from ..core.errors import CoreGapError, GeometryCoreError, MalformedError
+from ..core.errors import CoreGapError, GeometryCoreError, MalformedError, UnsupportedError
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -209,8 +209,8 @@ def _imprint_tee_jobs(body_a, body_b, tee_jobs, ids_a, tol):
     _split_paths_cycles/спуры чужого шва). Гейт до фикса."""
     if not _TEE_WIP:
         raise CoreGapError(
-            "brep_boolean: тройник боковина∩боковина — Ф2 сегментация (нечётные кресты у шва) "
-            "на ревью Fable; геометрия/эллипс-1/солверы/sew готовы (см. журнал PLAN)")
+            "brep_boolean: tee side∩side — F2 segmentation (odd crossings at the seam) is under Fable's review; "
+            "geometry/ellipse-1/solvers/sew are ready (see PLAN journal)")
     from collections import defaultdict
     groups = defaultdict(list)
     for (fa, fb, curve) in tee_jobs:
@@ -363,9 +363,8 @@ def _auto_rotate_seams(body_a, body_b, pairs, tol=1e-6):
                 best = (gap, 0.5 * (merged[i][1] + merged[i + 1][0]))
         if best is None or best[0] < 0.05:
             raise UnsupportedError(
-                "brep_boolean: замкнутая кривая пересекает шов боковины, а свободного угла для "
-                "сдвига шва нет", code="SEAM_CONFLICT",
-                hint="поверните одно из тел вокруг оси боковины или уменьшите инструмент")
+                "brep_boolean: a closed curve crosses the side seam and there is no free angle to move the seam", code="SEAM_CONFLICT",
+                hint="rotate one of the bodies about the side axis or make the tool smaller")
         angle = best[1] % (2 * math.pi)
         # вершины шва должны быть свободны: только шов + ободы
         seam = _seam_of_face(f)
@@ -376,9 +375,9 @@ def _auto_rotate_seams(body_a, body_b, pairs, tol=1e-6):
                     ok_ = False
         if not ok_:
             raise UnsupportedError(
-                "brep_boolean: кривая пересекает шов боковины, а шов уже несёт другие рёбра — "
-                "сдвиг невозможен", code="SEAM_CONFLICT",
-                hint="постройте отверстие/бобышку до других операций на этой боковине")
+                "brep_boolean: the curve crosses the side seam, and the seam already carries other edges — it cannot "
+                "be moved", code="SEAM_CONFLICT",
+                hint="build the hole/boss before other operations on this side")
         rotate_seam(brep, f, angle)
         brep_normalize(brep)
         rotated = True
@@ -452,6 +451,80 @@ def _brep_boolean_core(body_a, body_b, op="difference", tol=1e-6, h=None):
         # шов повёрнут → границы граней изменились → кривые и их обрезка ПЕРЕСЧИТЫВАЮТСЯ
         _fear_boolean(h, faces_a, faces_b)             # повторный перебор пар — снова страх
         pairs = _pairs_for_boolean(faces_a, faces_b)
+    ring_jobs, band_jobs, seg_net_a, seg_net_b, tee_jobs = _crossing_jobs(body_a, body_b, pairs, ids_a, tol)
+    if not ring_jobs and not band_jobs and not seg_net_a and not tee_jobs:
+        # границы не пересекаются: разнесены ИЛИ вложены — решает вложенность оболочек
+        return _no_crossing_result(body_a, body_b, op, tol)
+    # ФАЗА 2 — IMPRINT (после неё КАЖДОЕ тело — по-прежнему валидный замкнутый солид)
+    # ⏸ СДВИГ ШВА в булеане пока НЕ включён: механика работает (детектор находит конфликт,
+    # поворот его снимает — проверено отдельно), но встройка в фазу 2 уронила 12 проверок
+    # регресса (селекторы, перестроение стека, вырождения, косой SSI). Причина: поворот шва
+    # меняет ПАРАМЕТРИЗАЦИЮ грани, а её уже держат построенные ранее ссылки и seed'ы.
+    # Нужна точка ДО того, как что-либо посчитано от этой грани. См. журнал CAD-50.
+    for pf, circ, seed in ring_jobs:
+        _imprint_ring(pf, circ, seed)
+    for _, (bd, bf, circles) in band_jobs.items():
+        _imprint_circles_into_barrel(bd, bf, circles, other_body=(body_b if bd is body_a else body_a))
+    # ФАЗА 2т — ТРОЙНИК: инкрементальная вшивка боковина+боковина (замкнутые-первыми, ревью Fable #1)
+    if tee_jobs:
+        _imprint_tee_jobs(body_a, body_b, tee_jobs, ids_a, tol)
+    # ФАЗА 2б — imprint сетей ОТКРЫТЫХ сегментов (3.5.2): пути и замкнутые циклы
+    _imprint_networks(body_a, seg_net_a, tol)
+    _imprint_networks(body_b, seg_net_b, tol)
+    # ФАЗА 3 — CLASSIFY (обе стороны, ДО удаления чего-либо; ray casting по другому телу)
+    cls_a = [(f, _classify_face_vs_body(f, body_b, tol)) for f in body_a.faces()
+             if f.surface is not None]
+    cls_b = [(f, _classify_face_vs_body(f, body_a, tol)) for f in body_b.faces()
+             if f.surface is not None]
+    for f, c in cls_a + cls_b:
+        if c == _PMC_ON:
+            raise CoreGapError(
+                "brep_boolean v0: coincident/tangent faces (ON) are out of scope")
+    # ФАЗА 4 — SELECT + MERGE (таблица отбора Fable)
+    if op == "difference":
+        del_a = [f for f, c in cls_a if c == _PMC_IN]
+        del_b = [f for f, c in cls_b if c == _PMC_OUT]
+        flip_b = True
+    elif op == "union":
+        del_a = [f for f, c in cls_a if c == _PMC_IN]
+        del_b = [f for f, c in cls_b if c == _PMC_IN]
+        flip_b = False
+    elif op == "intersection":
+        del_a = [f for f, c in cls_a if c == _PMC_OUT]
+        del_b = [f for f, c in cls_b if c == _PMC_OUT]
+        flip_b = False
+    else:
+        raise GeometryCoreError("brep_boolean: op must be difference|union|intersection")
+    for f in del_a:
+        _brep_remove_face(body_a, f)
+    for f in del_b:
+        _brep_remove_face(body_b, f)
+    shell = body_a.solids[0].shells[0]
+    for f in list(body_b.faces()):
+        if f.surface is None:
+            continue
+        if flip_b:
+            # ПЕРЕВОРОТ ГРАНИ = переворот нормали И ОБХОДА ЕЁ ПЕТЕЛЬ (I9, по определению): иначе
+            # петли инструмента обходят материал справа, и это чинил только репар (REPAIR_COUNT)
+            f.orientation = not f.orientation
+            for lp in f.loops:
+                reverse_loop(lp)
+        shell.faces.append(f)
+        f.shell = shell
+    _brep_sew_coincident(body_a)
+    _brep_weld_vertices(body_a)
+    # S1 (Fable): геометрия рёбер под I8 на выходе операции — направление обхода читается из данных
+    try:
+        brep_normalize(body_a)
+    except ValueError as ex:
+        raise MalformedError("brep_boolean: %s" % ex) from ex
+    return body_a
+
+
+
+def _crossing_jobs(body_a, body_b, pairs, ids_a, tol):
+    """ФАЗА 1 — работы вшивки по кривым пересечения пар граней (кольца, пояса, сети открытых
+    сегментов, тройники). Все пусто — границы тел не пересекаются (ветка `_no_crossing_result`)."""
     ring_jobs = []                  # (planar_face, circle, seed)
     band_jobs = {}                  # id(barrel_face) → [body, barrel_face, [circles]]
     seg_net_a = []                  # сеть открытых сегментов тела A: (surface,pm,pa,pb,curve,ta,tb)
@@ -461,8 +534,7 @@ def _brep_boolean_core(body_a, body_b, op="difference", tol=1e-6, h=None):
         if not isinstance(curve, (Line, Circle, Ellipse, IntersectionCurve)):
             if _curve_crosses_trimmed(curve, fa, fb):
                 raise CoreGapError(
-                    "brep_boolean: кривая пересечения типа %s (пара %s∩%s) ещё не поддержана "
-                    "(этап 3.5.4)" % (type(curve).__name__,
+                    "brep_boolean: intersection curve of type %s (pair %s∩%s) is not supported yet (stage 3.5.4)" % (type(curve).__name__,
                                       type(fa.surface).__name__, type(fb.surface).__name__))
             continue
         segs, closed_whole = _collect_open_segments(curve, fa, fb, tol)
@@ -491,7 +563,7 @@ def _brep_boolean_core(body_a, body_b, op="difference", tol=1e-6, h=None):
             barrel_body = body_a if id(bf) in ids_a else body_b
             seed = _circle_seam_point(curve, barrel_body)
             if seed is None:
-                raise CoreGapError("brep_boolean: боковина без шва — нечем согласовать вершины")
+                raise CoreGapError("brep_boolean: side without a seam — nothing to match the vertices against")
             ring_jobs.append((pf, curve, seed))
             bj = band_jobs.setdefault(id(bf), [barrel_body, bf, []])
             bj[2].append(curve)
@@ -499,79 +571,88 @@ def _brep_boolean_core(body_a, body_b, op="difference", tol=1e-6, h=None):
             for (pa, pb, pm, ta, tb) in segs:
                 seg_net_a.append((fa.surface, pm, pa, pb, curve, ta, tb))
                 seg_net_b.append((fb.surface, pm, pa, pb, curve, ta, tb))
-    if not ring_jobs and not band_jobs and not seg_net_a and not tee_jobs:
-        # тела не пересекаются
-        if op == "difference":
-            return body_a
-        if op == "union":
-            body_a.solids[0].shells.append(body_b.solids[0].shells[0])
-            return body_a
-        raise GeometryCoreError("brep_boolean: intersection пуст (тела не пересекаются)")
-    # ФАЗА 2 — IMPRINT (после неё КАЖДОЕ тело — по-прежнему валидный замкнутый солид)
-    # ⏸ СДВИГ ШВА в булеане пока НЕ включён: механика работает (детектор находит конфликт,
-    # поворот его снимает — проверено отдельно), но встройка в фазу 2 уронила 12 проверок
-    # регресса (селекторы, перестроение стека, вырождения, косой SSI). Причина: поворот шва
-    # меняет ПАРАМЕТРИЗАЦИЮ грани, а её уже держат построенные ранее ссылки и seed'ы.
-    # Нужна точка ДО того, как что-либо посчитано от этой грани. См. журнал CAD-50.
-    for pf, circ, seed in ring_jobs:
-        _imprint_ring(pf, circ, seed)
-    for _, (bd, bf, circles) in band_jobs.items():
-        _imprint_circles_into_barrel(bd, bf, circles, other_body=(body_b if bd is body_a else body_a))
-    # ФАЗА 2т — ТРОЙНИК: инкрементальная вшивка боковина+боковина (замкнутые-первыми, ревью Fable #1)
-    if tee_jobs:
-        _imprint_tee_jobs(body_a, body_b, tee_jobs, ids_a, tol)
-    # ФАЗА 2б — imprint сетей ОТКРЫТЫХ сегментов (3.5.2): пути и замкнутые циклы
-    _imprint_networks(body_a, seg_net_a, tol)
-    _imprint_networks(body_b, seg_net_b, tol)
-    # ФАЗА 3 — CLASSIFY (обе стороны, ДО удаления чего-либо; ray casting по другому телу)
-    cls_a = [(f, _classify_face_vs_body(f, body_b, tol)) for f in body_a.faces()
-             if f.surface is not None]
-    cls_b = [(f, _classify_face_vs_body(f, body_a, tol)) for f in body_b.faces()
-             if f.surface is not None]
-    for f, c in cls_a + cls_b:
-        if c == _PMC_ON:
-            raise CoreGapError(
-                "brep_boolean v0: совпадающие/касательные грани (ON) вне скоупа")
-    # ФАЗА 4 — SELECT + MERGE (таблица отбора Fable)
-    if op == "difference":
-        del_a = [f for f, c in cls_a if c == _PMC_IN]
-        del_b = [f for f, c in cls_b if c == _PMC_OUT]
-        flip_b = True
-    elif op == "union":
-        del_a = [f for f, c in cls_a if c == _PMC_IN]
-        del_b = [f for f, c in cls_b if c == _PMC_IN]
-        flip_b = False
-    elif op == "intersection":
-        del_a = [f for f, c in cls_a if c == _PMC_OUT]
-        del_b = [f for f, c in cls_b if c == _PMC_OUT]
-        flip_b = False
-    else:
-        raise GeometryCoreError("brep_boolean: op должен быть difference|union|intersection")
-    for f in del_a:
-        _brep_remove_face(body_a, f)
-    for f in del_b:
-        _brep_remove_face(body_b, f)
-    shell = body_a.solids[0].shells[0]
-    for f in list(body_b.faces()):
+    return ring_jobs, band_jobs, seg_net_a, seg_net_b, tee_jobs
+
+
+def _shell_inside(shell, other, tol):
+    """Оболочка внутри другого тела? Границы не пересекаются — решает одна грань; грань «на» (касание
+    без пересечения) — следующая; все «на» — честный отказ (касание вне v0)."""
+    for f in shell.faces:
         if f.surface is None:
             continue
-        if flip_b:
-            # ПЕРЕВОРОТ ГРАНИ = переворот нормали И ОБХОДА ЕЁ ПЕТЕЛЬ (I9, по определению): иначе
-            # петли инструмента обходят материал справа, и это чинил только репар (REPAIR_COUNT)
-            f.orientation = not f.orientation
-            for lp in f.loops:
-                reverse_loop(lp)
-        shell.faces.append(f)
-        f.shell = shell
-    _brep_sew_coincident(body_a)
-    _brep_weld_vertices(body_a)
-    # S1 (Fable): геометрия рёбер под I8 на выходе операции — направление обхода читается из данных
-    try:
-        brep_normalize(body_a)
-    except ValueError as ex:
-        raise MalformedError("brep_boolean: %s" % ex) from ex
+        c = _classify_face_vs_body(f, other, tol)
+        if c == _PMC_IN:
+            return True
+        if c == _PMC_OUT:
+            return False
+    raise CoreGapError("brep_boolean v0: the bodies touch without crossing (all faces ON) — out of scope")
+
+
+def _shells(body):
+    return [sh for sol in body.solids for sh in sol.shells]
+
+
+def _relation_of(body_a, body_b, tol):
+    sa = [(sh, _shell_inside(sh, body_b, tol)) for sh in _shells(body_a)]
+    sb = [(sh, _shell_inside(sh, body_a, tol)) for sh in _shells(body_b)]
+    return sa, sb
+
+
+def _no_crossing_result(body_a, body_b, op, tol):
+    """Булеан тел, чьи границы не пересекаются (ТЗ_ВЫДАВЛИВАНИЕ_НА_ТЕЛЕ В1). Раньше ветка считала тела
+    разнесёнными: union дописывал первую оболочку B, difference возвращал A, intersection — «пусто»;
+    у вложенных тел это молчаливый мусор. Теперь — по вложенности каждой оболочки:
+    union — оболочки A не внутри B + оболочки B не внутри A; difference — оболочки A не внутри B,
+    оболочка B внутри A — полость (ядро полостей не строит: честный отказ); intersection — вложенные."""
+    sa, sb = _relation_of(body_a, body_b, tol)
+    if op == "union":
+        keep = [sh for sh, ins in sa if not ins] + [sh for sh, ins in sb if not ins]
+    elif op == "difference":
+        if any(ins for _, ins in sb):
+            raise CoreGapError("brep_boolean v0: the tool lies inside the body — the result is a cavity, "
+                               "cavities are out of scope")
+        keep = [sh for sh, ins in sa if not ins]
+    elif op == "intersection":
+        keep = [sh for sh, ins in sa if ins] + [sh for sh, ins in sb if ins]
+    else:
+        raise GeometryCoreError("brep_boolean: op must be difference|union|intersection")
+    if not keep:
+        raise GeometryCoreError("brep_boolean: %s is empty (the bodies do not intersect)" % op
+                                if op == "intersection" else
+                                "brep_boolean: %s is empty (the body lies inside the other)" % op)
+    sol = body_a.solids[0]
+    for sh in keep:
+        sh.solid = sol
+    sol.shells = keep
+    body_a.solids = [sol]
     return body_a
 
+
+@armed(size_of=lambda a, b, *x, **k: sum(1 for _ in a.faces()) * sum(1 for _ in b.faces()))
+def brep_relation(body_a, body_b, tol=1e-6, h=None):
+    """Отношение двух тел без булеана (на копиях — тела не меняются): `crossing` — границы
+    пересекаются; иначе `b_in_a` / `a_in_b` — все оболочки одного внутри другого,
+    `shells_b_in_a` / `shells_a_in_b` — сколько оболочек вложено. Вырождения (совпадающие грани) —
+    те же честные отказы, что у булеана. Одна функция для булеана и для проверки простора
+    Extrude (ТЗ_ВЫДАВЛИВАНИЕ_НА_ТЕЛЕ)."""
+    h = _builder_h(h)
+    a = brep_clone(body_a, h)
+    b = brep_clone(body_b, h)
+    faces_a = [f for f in a.faces() if f.surface is not None]
+    faces_b = [f for f in b.faces() if f.surface is not None]
+    _fear_boolean(h, faces_a, faces_b)
+    _check_degenerate_pairs(faces_a, faces_b, tol)
+    # швы и ободы — забота вшивки (фаза 2), не вопроса «пересекаются ли границы»: их проверки здесь не
+    # нужны (поворот шва отказывал бы от фантомных окружностей бесконечной боковины)
+    pairs = _pairs_for_boolean(faces_a, faces_b)
+    jobs = _crossing_jobs(a, b, pairs, set(id(f) for f in faces_a), tol)
+    if any(jobs[k] for k in (0, 1, 2, 4)):
+        return {"crossing": True, "a_in_b": False, "b_in_a": False, "shells_a_in_b": 0, "shells_b_in_a": 0}
+    sa, sb = _relation_of(a, b, tol)
+    na = sum(1 for _, ins in sa if ins)
+    nb = sum(1 for _, ins in sb if ins)
+    return {"crossing": False, "a_in_b": bool(sa) and na == len(sa), "b_in_a": bool(sb) and nb == len(sb),
+            "shells_a_in_b": na, "shells_b_in_a": nb}
 
 def _pairs_for_boolean(faces_a, faces_b, tol=1e-9):
     """

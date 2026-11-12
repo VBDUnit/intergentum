@@ -70,7 +70,7 @@ def _describe_face(body, face, idx):
         extra += " r=%.4g" % r
     tags = sorted(body.tags.get(id(face), ()))
     if tags:
-        extra += " теги=%s" % ",".join(tags)
+        extra += " tags=%s" % ",".join(tags)
     return "#%d %s c=(%.4g,%.4g,%.4g)%s" % (idx, kind, c.x, c.y, c.z, extra)
 
 
@@ -97,11 +97,11 @@ class _Query:
     def persist_build(cls, args, h, report):
         crit, ops = args.get("crit") or {}, args.get("ops") or []
         if not isinstance(crit, dict) or not all(isinstance(k, str) for k in crit) or not isinstance(ops, list):
-            raise MalformedError("%s: crit — словарь, ops — список" % cls.__name__)
+            raise MalformedError("%s: crit — a dict, ops — a list" % cls.__name__)
         q = cls(**crit)
         for op in ops:
             if not isinstance(op, tuple) or len(op) != 2 or op[0] not in ("and", "or") or not isinstance(op[1], _Query):
-                raise MalformedError("%s: звено цепочки — (and|or, запрос)" % cls.__name__)
+                raise MalformedError("%s: a chain link — (and|or, query)" % cls.__name__)
             q = (q & op[1]) if op[0] == "and" else (q | op[1])
         return q
 
@@ -194,15 +194,15 @@ class faces(_Query):
         allf = [f for f in body.brep.faces() if f.surface is not None]
         if not got:
             raise UnsupportedError(
-                "селектор %r не нашёл ни одной грани" % (self,),
+                "selector %r found no face" % (self,),
                 code=CODE_SELECTOR_EMPTY,
-                hint="имеющиеся грани: %s" % "; ".join(
+                hint="available faces: %s" % "; ".join(
                     _describe_face(body, f, i) for i, f in enumerate(allf[:12])))
         idx = {id(f): i for i, f in enumerate(allf)}
         raise UnsupportedError(
-            "селектор %r нашёл %d граней, нужна одна" % (self, len(got)),
+            "selector %r found %d faces, one is needed" % (self, len(got)),
             code=CODE_SELECTOR_AMBIGUOUS,
-            hint="кандидаты: %s | сузьте запрос: & normal=… , & at_max=\"z\" , & name=\"тег\""
+            hint='candidates: %s | narrow the query: & normal=… , & at_max="z" , & name="tag"'
                  % "; ".join(_describe_face(body, f, idx.get(id(f), -1)) for f in got[:12]))
 
 
@@ -298,13 +298,13 @@ class edges(_Query):
         alle = list(body.brep.all_edges())
         if not got:
             raise UnsupportedError(
-                "селектор %r не нашёл ни одного ребра" % (self,),
+                "selector %r found no edge" % (self,),
                 code=CODE_SELECTOR_EMPTY,
-                hint="имеющиеся рёбра: %s" % "; ".join(
+                hint="available edges: %s" % "; ".join(
                     _describe_edge(body, e, i) for i, e in enumerate(alle[:12])))
         idx = {id(e): i for i, e in enumerate(alle)}
         raise UnsupportedError(
-            "селектор %r нашёл %d рёбер, нужно одно" % (self, len(got)),
+            "selector %r found %d edges, one is needed" % (self, len(got)),
             code=CODE_SELECTOR_AMBIGUOUS,
-            hint="кандидаты: %s | сузьте: & radius=… , & on_face=faces(...) , & at_max=\"z\""
+            hint='candidates: %s | narrow it: & radius=… , & on_face=faces(...) , & at_max="z"'
                  % "; ".join(_describe_edge(body, e, idx.get(id(e), -1)) for e in got[:12]))

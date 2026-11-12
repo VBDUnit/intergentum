@@ -34,5 +34,5 @@ class RenderCorePackage:
         self.node_ranges = []       # [(node, вид, начало, конец)] — откуда что пришло
 
     def __repr__(self):
-        return "RenderCorePackage(виды=%s, света=%d, материалов=%d)" % (
+        return "RenderCorePackage(views=%s, lights=%d, materials=%d)" % (
             sorted(self.data), len(self.lights), len(self.materials))

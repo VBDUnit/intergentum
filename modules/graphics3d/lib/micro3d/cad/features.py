@@ -11,7 +11,7 @@
 from ..brep.align import brep_normalize, align_edge_curve, _reversed_curve
 from ..core.constants import KIND_BODY, KIND_POLY, KIND_MESH, Payload, StackItem
 from ..core.limits import _builder_h
-from ..core.errors import (MalformedError, UnsupportedError, LimitExceededError,
+from ..core.errors import (MalformedError, UnsupportedError, LimitExceededError, GeometryCoreError,
                                   CODE_SKETCH_ON_MESH,
                                  CODE_SKETCH_PLANE_NOT_PLANAR,
                                  CODE_BOOLEAN_TARGET_EMPTY, CODE_TOBODY_NOT_PLANAR)
@@ -40,7 +40,8 @@ from ..mesh.geometry import Mesh, mesh_to_poly
 from .body import CadBody
 import array as _arr
 from ..brep.topology import brep_translate, brep_rotate
-from ..ops.boolean import brep_boolean
+from ..ops.boolean import brep_boolean, brep_relation
+from ..core.linalg import _seg_seg_closest
 from ..brep.query import _point_in_brep_solid, _face_normal_at, _point_in_trimmed_face
 from ..core.constants import _PMC_IN
 from ..geom.curve import Circle as _CircleCurve
@@ -140,17 +141,17 @@ class PointFeature(Feature):
             ax = body.axes.get(self.on_axis) if isinstance(self.on_axis, str) else self.on_axis
             if ax is None:
                 raise UnsupportedError(
-                    "точка «%s»: ось %r не найдена" % (self.name, self.on_axis),
+                    'point "%s": axis %r not found' % (self.name, self.on_axis),
                     code="SELECTOR_EMPTY",
-                    hint="имеющиеся оси: %s" % (", ".join(sorted(body.axes)) or "нет"))
+                    hint="available axes: %s" % (", ".join(sorted(body.axes)) or "none"))
             p = WorkPoint(self.name, ax.point_at(self.t))
         elif self.vertex is not None:
             p = WorkPoint(self.name, self.vertex)
         else:
             raise UnsupportedError(
-                "точка «%s»: не задан способ построения" % self.name,
+                'point "%s": no construction method given' % self.name,
                 code="DATUM_NO_RULE",
-                hint="укажите coords=(x,y,z), vertex=… или on_axis=\"имя\"")
+                hint='give coords=(x,y,z), vertex=… or on_axis="name"')
         body.points[self.name] = p
         return payload
 
@@ -182,17 +183,17 @@ class AxisFeature(Feature):
             pl = body.planes.get(self.of_plane) if isinstance(self.of_plane, str) else self.of_plane
             if pl is None:
                 raise UnsupportedError(
-                    "ось «%s»: плоскость %r не найдена" % (self.name, self.of_plane),
+                    'axis "%s": plane %r not found' % (self.name, self.of_plane),
                     code="SELECTOR_EMPTY",
-                    hint="имеющиеся плоскости: %s" % ", ".join(sorted(body.planes)))
+                    hint="available planes: %s" % ", ".join(sorted(body.planes)))
             ax = WorkAxis.of_plane(self.name, pl, self.which)
         elif self.direction is not None:
             ax = WorkAxis(self.name, self.origin, self.direction)
         else:
             raise UnsupportedError(
-                "ось «%s»: не задан способ построения" % self.name,
+                'axis "%s": no construction method given' % self.name,
                 code="DATUM_NO_RULE",
-                hint="two_points=…, of_face=…, of_plane=… или direction=…")
+                hint="two_points=…, of_face=…, of_plane=… or direction=…")
         body.axes[self.name] = ax
         return payload
 
@@ -201,9 +202,9 @@ class AxisFeature(Feature):
         if isinstance(p, str):
             wp = body.points.get(p)
             if wp is None:
-                raise UnsupportedError("точка %r не найдена" % p, code="SELECTOR_EMPTY",
-                                       hint="имеющиеся точки: %s"
-                                            % (", ".join(sorted(body.points)) or "нет"))
+                raise UnsupportedError("point %r not found" % p, code="SELECTOR_EMPTY",
+                                       hint="available points: %s"
+                                            % (", ".join(sorted(body.points)) or "none"))
             return wp.p
         return p
 
@@ -246,10 +247,9 @@ class PlaneFeature(Feature):
             pl = WorkPlane.axis_angle(self.name, ax, base, self.deg)
         else:
             raise UnsupportedError(
-                "плоскость «%s»: не задан способ построения" % self.name,
+                'plane "%s": no construction method given' % self.name,
                 code="DATUM_NO_RULE",
-                hint="offset=\"имя\"+d=…, from_face=…, three_points=…, "
-                     "axis_point=(ось, точка) или axis_angle=\"ось\"+deg=…")
+                hint='offset="name"+d=…, from_face=…, three_points=…, axis_point=(axis, point) or axis_angle="axis"+deg=…')
         body.planes[self.name] = pl
         return payload
 
@@ -276,10 +276,9 @@ class SketchFeature(Feature):
             surf = getattr(f, "surface", None)
             if getattr(surf, "normal", None) is None:
                 raise UnsupportedError(
-                    "эскиз «%s»: грань не плоская (%s)" % (self.name, type(surf).__name__),
+                    'sketch "%s": the face is not planar (%s)' % (self.name, type(surf).__name__),
                     code=CODE_SKETCH_PLANE_NOT_PLANAR,
-                    hint="выберите плоскую грань (faces(surface=\"plane\")) "
-                         "или задайте PlaneFeature")
+                    hint='pick a planar face (faces(surface="plane")) or define a PlaneFeature')
             pl = WorkPlane.from_face("%s.plane" % self.name, f)
         else:
             pl = body.resolve_plane(self.plane if self.plane is not None else "XY")
@@ -295,10 +294,13 @@ class SketchFeature(Feature):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# §4.1 Extrude — BODY-ветка. Дерево решений:
-#   NEW                                  → грань из контуров → sweep → новое тело
-#   ADD/CUT, эскиз на грани, контур внутри → imprint + sweep под-грани   [БЕЗ БУЛЕАНА]
-#   остальное                            → призма ± тело                [булеан]
+# §4.1 Extrude — BODY-ветка. Определение ADD/CUT одно (АРХ_ВЫДАВЛИВАНИЕ_НА_ТЕЛЕ §1): P — контуры эскиза,
+# выдавленные на d; ADD = тело ∪ P, CUT = тело − P. Исполнений два:
+#   NEW                                    → грань из контуров → sweep → новое тело
+#   ADD/CUT, условия (а)–(г) АРХ §2         → imprint + sweep под-грани   [БЕЗ БУЛЕАНА]
+#     (а) грань-хозяин в плоскости эскиза, (б) контур строго внутри неё, (в) d от материала
+#     (ADD — в воздух, CUT — в материал), (г) простор: призма не встречает тело кроме хозяина
+#   остальное                              → тело ± призма               [булеан]
 # Ветка imprint+sweep принципиальна: бобышка на грани через булеан упёрлась бы в наш же
 # честный отказ на совпадающих гранях (Заход 3), а тут совпадения не возникает вовсе.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -325,7 +327,7 @@ class ONLY:
     def persist_build(cls, args, h, report):
         idx = args.get("idx") or ()
         if not isinstance(idx, tuple) or not all(type(i) is int for i in idx):
-            raise MalformedError("%s: idx — кортеж целых" % cls.__name__)
+            raise MalformedError("%s: idx — a tuple of integers" % cls.__name__)
         return cls(*idx, inside=args.get("inside"))
 
     def __init__(self, *idx, **kw):
@@ -346,7 +348,7 @@ class EXCEPT:
     def persist_build(cls, args, h, report):
         idx = args.get("idx") or ()
         if not isinstance(idx, tuple) or not all(type(i) is int for i in idx):
-            raise MalformedError("%s: idx — кортеж целых" % cls.__name__)
+            raise MalformedError("%s: idx — a tuple of integers" % cls.__name__)
         return cls(*idx, inside=args.get("inside"))
 
     def __init__(self, *idx, **kw):
@@ -382,20 +384,20 @@ class Extrude(Feature):
         name = self.sketch if self.sketch is not None else body.current_sketch
         if name is None:
             raise UnsupportedError(
-                "Extrude: у тела нет эскиза",
+                "Extrude: the body has no sketch",
                 code="NO_SKETCH",
-                hint="добавьте SketchFeature перед операцией или укажите sketch=\"имя\"")
+                hint='add a SketchFeature before the operation or give sketch="name"')
         sk = body.sketches.get(name)
         if sk is None:
             raise UnsupportedError(
-                "Extrude: эскиз %r не найден" % name, code="SKETCH_NOT_FOUND",
-                hint="эскизы тела: %s" % (", ".join(sorted(body.sketches)) or "нет"))
+                "Extrude: sketch %r not found" % name, code="SKETCH_NOT_FOUND",
+                hint="body sketches: %s" % (", ".join(sorted(body.sketches)) or "none"))
         cs = self.contours.pick(build_contours(sk, h))
         if not cs:
             raise UnsupportedError(
-                "Extrude: селектор контуров ничего не выбрал",
+                "Extrude: the contour selector selected nothing",
                 code="CONTOURS_EMPTY",
-                hint="в эскизе %d контуров; индексы 0..%d или ONLY(inside=(x,y))"
+                hint="the sketch has %d contours; indices 0..%d or ONLY(inside=(x,y))"
                      % (len(build_contours(sk, h)), len(build_contours(sk, h)) - 1))
         if self.through and self.mode == MODE_CUT:
             # СКВОЗНОЙ РЕЗ (S3, Fable) — по определению булеан: тело − призма контура.
@@ -404,8 +406,8 @@ class Extrude(Feature):
             return self._through_cut(body, sk, cs, payload)
         if self.depth is None or float(self.depth) == 0.0:
             raise UnsupportedError(
-                "Extrude: не задана глубина", code="EXTRUDE_ZERO_DEPTH",
-                hint="depth=... (число) или through=True")
+                "Extrude: no depth given", code="EXTRUDE_ZERO_DEPTH",
+                hint="depth=... (a number) or through=True")
         d = sk.plane.normal * (float(self.depth) * self.direction)
         if self.mode == MODE_CUT:
             d = d * -1.0          # карман идёт ВНУТРЬ тела, от плоскости эскиза
@@ -436,12 +438,15 @@ class Extrude(Feature):
             return payload
 
         if self.mode in (MODE_ADD, MODE_CUT):
-            return self._imprint_sweep(body, sk, cs, d, payload)
+            host = self._fast_host(body, sk, cs, d, h)
+            if host is not None:
+                return self._imprint_sweep(body, sk, cs, d, payload, host)
+            return self._boolean_sweep(body, sk, cs, d, payload, h)
 
         raise UnsupportedError(
-            "Extrude: режим %r пока не поддержан" % self.mode,
+            "Extrude: mode %r is not supported yet" % self.mode,
             code="EXTRUDE_MODE_UNSUPPORTED",
-            hint="доступны NEW, ADD, CUT; INTERSECT появится с булеановой веткой")
+            hint="NEW, ADD, CUT are available; INTERSECT will come with the boolean branch")
 
     def _through_cut(self, body, sk, cs, payload):
         """Тело − призма контура(ов) насквозь вдоль −нормали эскиза."""
@@ -454,8 +459,8 @@ class Extrude(Feature):
             depth_max = max(depth_max, (pl.origin - v.point).dot(n))
         L = depth_max + 2.0 * eps
         if L <= 2.0 * eps + 1e-9:
-            raise UnsupportedError("Extrude through: под эскизом нет тела", code="EXTRUDE_NOT_ON_FACE",
-                                   hint="эскиз должен лежать на грани, за которой есть материал")
+            raise UnsupportedError("Extrude through: there is no body under the sketch", code="EXTRUDE_NOT_ON_FACE",
+                                   hint="the sketch must lie on a face with material behind it")
         tool = None
         for c in cs:
             pl_up = WorkPlane("through_tool", pl.origin + n * eps, n, pl.xdir)
@@ -465,24 +470,103 @@ class Extrude(Feature):
         body.brep = brep_boolean(body.brep, tool, op="difference")
         return payload
 
-    def _imprint_sweep(self, body, sk, cs, d, payload):
-        """ADD/CUT на грани тела: imprint контура + sweep под-грани. БЕЗ булеана."""
-        host = self._host_face(body, sk)
-        if host is None:
-            raise UnsupportedError(
-                "Extrude %s: эскиз не лежит на грани тела" % self.mode,
-                code="EXTRUDE_NOT_ON_FACE",
-                hint="постройте эскиз на плоской грани (SketchFeature(face=...)), "
-                     "иначе понадобится булеанова ветка")
+    def _fast_host(self, body, sk, cs, d, h):
+        """Грань-хозяин быстрого пути, если все условия (а)–(г) АРХ_ВЫДАВЛИВАНИЕ_НА_ТЕЛЕ §2 выполнены;
+        иначе None — общий путь (булеан). Условия проверяются, а не предполагаются: без них
+        imprint + sweep молча строил вывернутые и слипшиеся тела (записка фасада 12.11)."""
+        sign = 1.0 if self.mode == MODE_ADD else -1.0
+        tol = _extrude_tol(body.brep, d)
+        for host in self._host_faces(body, sk):
+            n_out = _face_normal_at(host, _copy_v(host.surface.origin))
+            if d.dot(n_out) * sign <= 0.0:                                     # (в) сторона материала
+                continue
+            if not all(_contour_inside_face(c, host, sk.plane, tol) for c in cs):  # (б) строго внутри
+                continue
+            if all(self._clear(body, sk, c, d, tol, h) for c in cs):            # (г) простор
+                return host
+        return None
+
+    def _clear(self, body, sk, contour, d, tol, h):
+        """(г) Простор: призма без слоя у грани-хозяина (P′) против тела. ADD — границы не
+        пересекаются, P′ снаружи и не заключает в себе оболочек тела; CUT — P′ целиком в материале.
+        Вырождение (совпадающие грани) — не простор."""
+        L = d.length()
+        eps = max(1e-3 * L, 10.0 * tol)
+        if L <= 2.0 * eps:
+            return False
+        u = d * (1.0 / L)
+        pl = WorkPlane("clear_tool", sk.plane.origin + u * eps, sk.plane.normal, sk.plane.xdir)
+        tool, face = build_face(contour, pl)
+        extrude_face(tool, face, u * (L - eps))
+        try:
+            rel = brep_relation(body.brep, tool, h=h)
+        except UnsupportedError:
+            return False
+        if rel["crossing"]:
+            return False
+        if self.mode == MODE_ADD:
+            return rel["shells_b_in_a"] == 0 and rel["shells_a_in_b"] == 0
+        return rel["b_in_a"]
+
+    def _boolean_sweep(self, body, sk, cs, d, payload, h):
+        """Общий путь ADD/CUT: тело ∪/− призма контура, по контуру за раз. У CUT, когда в плоскости
+        эскиза есть грань тела, а d уходит от неё в материал, инструмент начинается на ε со стороны
+        воздуха (как у сквозного выреза): совпадения с гранью нет, лишнее режет воздух. У ADD сдвига
+        нет — там, где контур свисает с грани, утопленная призма дала бы ступеньку толщиной ε."""
+        n = _copy_v(sk.plane.normal); n = n * (1.0 / n.length())
+        L = d.length()
+        u = d * (1.0 / L)
+        eps = 0.0
+        if self.mode == MODE_CUT:
+            for host in self._host_faces(body, sk):
+                if d.dot(_face_normal_at(host, _copy_v(host.surface.origin))) < 0.0:
+                    eps = body.eps_overlap
+                    break
+        op = "union" if self.mode == MODE_ADD else "difference"
+        tag = "%s.%s" % (self.name or "extrude", "boss" if self.mode == MODE_ADD else "pocket")
+        for c in cs:
+            pl = WorkPlane("extrude_tool", sk.plane.origin - u * eps, n, sk.plane.xdir)
+            tool, face = build_face(c, pl)
+            extrude_face(tool, face, u * (L + eps), tag_prefix=self.name or "extrude", tags=body.tags)
+            before = set(id(x) for x in body.brep.faces())
+            try:
+                body.brep = brep_boolean(body.brep, tool, op=op, h=h)
+            except UnsupportedError as ex:                     # CoreGapError — наследник
+                raise UnsupportedError(
+                    "Extrude %s: the boolean refused: %s" % (self.mode, ex),
+                    code="EXTRUDE_BOOLEAN_REFUSED", hint=self._refusal_hint(body, sk, d)) from ex
+            except GeometryCoreError as ex:
+                raise UnsupportedError(
+                    "Extrude %s: %s" % (self.mode, ex), code="EXTRUDE_BOOLEAN_REFUSED",
+                    hint=self._refusal_hint(body, sk, d)) from ex
+            _tag_new_faces(body, before, tag)
+        return payload
+
+    def _refusal_hint(self, body, sk, d):
+        """Подсказка отказа: контур на грани, а призма ушла от неё не в ту сторону — поменять
+        `direction`; иначе — ограничение булеана v0 (совпадающие грани, полости)."""
+        tol = _extrude_tol(body.brep, d)
+        cs = self.contours.pick(build_contours(sk))
+        for host in self._host_faces(body, sk):
+            s_ = d.dot(_face_normal_at(host, _copy_v(host.surface.origin)))
+            wrong = (self.mode == MODE_ADD and s_ < 0.0) or (self.mode == MODE_CUT and s_ > 0.0)
+            if wrong and all(_contour_inside_face(c, host, sk.plane, tol) for c in cs):
+                return ("the prism goes %s from the face in the sketch plane — flip direction= (now %+d)"
+                        % ("into the material" if self.mode == MODE_ADD else "out into the air", self.direction))
+        return ("boolean v0 does not handle coincident faces (a contour touching or sharing a face plane "
+                "with the body) or cavities — README §15, CAD v2")
+
+    def _imprint_sweep(self, body, sk, cs, d, payload, host):
+        """ADD/CUT на грани тела: imprint контура + sweep под-грани. БЕЗ булеана. Только при
+        условиях (а)–(г) — их проверяет `_fast_host`."""
         made = []
         for c in cs:
             sub = self._imprint_one(body, host, c, sk)
             if sub is None:
                 raise UnsupportedError(
-                    "Extrude %s: контур не вшился в грань" % self.mode,
+                    "Extrude %s: the contour was not sewn into the face" % self.mode,
                     code="IMPRINT_FAILED",
-                    hint="контур должен целиком лежать внутри грани; "
-                         "для выходящего за грань нужна булеанова ветка")
+                    hint="the contour must lie entirely inside the face; one going beyond the face needs the boolean branch")
             made.append(sub)
         for sub in made:
             before = set(id(x) for x in body.brep.faces())
@@ -519,10 +603,10 @@ class Extrude(Feature):
         nf.surface = PlaneSurface(origin=_copy_v(hs.origin), normal=_copy_v(hs.normal))
         return nf
 
-    def _host_face(self, body, sk):
-        """Грань тела, на плоскости которой лежит эскиз."""
+    def _host_faces(self, body, sk):
+        """Плоские грани тела, лежащие в плоскости эскиза (кандидаты в хозяева)."""
         pl = sk.plane
-        best = None
+        out = []
         for f in body.brep.faces():
             s = f.surface
             n = getattr(s, "normal", None)
@@ -539,9 +623,8 @@ class Extrude(Feature):
                 continue
             if abs((ov - pl.origin).dot(pl.normal)) > 1e-6:
                 continue
-            best = f
-            break
-        return best
+            out.append(f)
+        return out
 
 
 class Revolve(Feature):
@@ -570,31 +653,31 @@ class Revolve(Feature):
         name = self.sketch if self.sketch is not None else body.current_sketch
         if name is None:
             raise UnsupportedError(
-                "Revolve: у тела нет эскиза", code="NO_SKETCH",
-                hint="добавьте SketchFeature перед операцией или укажите sketch=\"имя\"")
+                "Revolve: the body has no sketch", code="NO_SKETCH",
+                hint='add a SketchFeature before the operation or give sketch="name"')
         sk = body.sketches.get(name)
         if sk is None:
             raise UnsupportedError(
-                "Revolve: эскиз %r не найден" % name, code="SKETCH_NOT_FOUND",
-                hint="эскизы тела: %s" % (", ".join(sorted(body.sketches)) or "нет"))
+                "Revolve: sketch %r not found" % name, code="SKETCH_NOT_FOUND",
+                hint="body sketches: %s" % (", ".join(sorted(body.sketches)) or "none"))
         if self.angle <= 0.0 or self.angle > 360.0 + 1e-9:
             raise UnsupportedError(
-                "Revolve: угол %g вне диапазона" % self.angle,
+                "Revolve: angle %g out of range" % self.angle,
                 code="ANGLE_OUT_OF_RANGE",
-                hint="допустимо 0 < angle <= 360; полный оборот — ОДНИМ вызовом angle=360, "
-                     "а не двумя секторами (это дало бы совпадающие грани)")
+                hint="allowed 0 < angle <= 360; a full turn is ONE call with angle=360, not two sectors (that would give "
+                     "coincident faces)")
         сектор = abs(self.angle - 360.0) > 1e-9
         o2, d2 = self._axis_2d(body, sk)
         cs = self.contours.pick(build_contours(sk))
         if not cs:
             raise UnsupportedError(
-                "Revolve: селектор контуров ничего не выбрал", code="CONTOURS_EMPTY",
-                hint="в эскизе %d контуров" % len(build_contours(sk)))
+                "Revolve: the contour selector selected nothing", code="CONTOURS_EMPTY",
+                hint="the sketch has %d contours" % len(build_contours(sk)))
         if self.mode != MODE_NEW:
             raise UnsupportedError(
-                "Revolve: режим %r пока не поддержан" % self.mode,
+                "Revolve: mode %r is not supported yet" % self.mode,
                 code="REVOLVE_MODE_UNSUPPORTED",
-                hint="доступен NEW; ADD/CUT/INTERSECT пойдут через булеан с ε-перекрытием")
+                hint="NEW is available; ADD/CUT/INTERSECT will go through a boolean with ε-overlap")
         first = None
         for c in cs:
             chain = profile_points(c, sk.plane, o2, d2,
@@ -630,8 +713,8 @@ class Revolve(Feature):
             lines = sk.construction_lines()
             if idx >= len(lines):
                 raise UnsupportedError(
-                    "Revolve: конструктивной линии #%d нет (их %d)" % (idx, len(lines)),
-                    code="SELECTOR_EMPTY", hint="добавьте Seg2(..., construction=True)")
+                    "Revolve: there is no construction line #%d (there are %d)" % (idx, len(lines)),
+                    code="SELECTOR_EMPTY", hint="add Seg2(..., construction=True)")
             ln = lines[idx]
             return ln.a, (ln.b[0] - ln.a[0], ln.b[1] - ln.a[1])
         ax = body.resolve_axis(a) if isinstance(a, str) else a
@@ -642,11 +725,10 @@ class Revolve(Feature):
         d1 = abs(pl.distance(p1))
         if max(d0, d1) > 1e-6:
             raise UnsupportedError(
-                "Revolve: ось не лежит в плоскости эскиза (отклонение концов %.4g и %.4g)"
+                "Revolve: the axis does not lie in the sketch plane (end deviations %.4g and %.4g)"
                 % (d0, d1),
                 code="AXIS_NOT_COPLANAR",
-                hint="вращения вокруг некомпланарной оси не существует; постройте ось в "
-                     "плоскости эскиза или используйте \"x\"/\"y\"")
+                hint='rotation about a non-coplanar axis does not exist; build the axis in the sketch plane or use "x"/"y"')
         u0, v0 = pl.to_local(p0)
         u1, v1 = pl.to_local(p1)
         return (u0, v0), (u1 - u0, v1 - v0)
@@ -780,10 +862,9 @@ class Hole(Feature):
         n = getattr(s, "normal", None)
         if n is None:
             raise UnsupportedError(
-                "Hole: грань не плоская (%s)" % type(s).__name__,
+                "Hole: the face is not planar (%s)" % type(s).__name__,
                 code="SKETCH_PLANE_NOT_PLANAR",
-                hint="сверление идёт по нормали ПЛОСКОЙ грани; "
-                     "выберите faces(surface=\"plane\")")
+                hint='drilling goes along the normal of a PLANAR face; pick faces(surface="plane")')
         nv = n if hasattr(n, "x") else Vec3(*n)
         nv = nv * (1.0 / nv.length())
         if not getattr(f, "orientation", True):
@@ -807,12 +888,12 @@ class Hole(Feature):
         if outside:
             c = _face_center(f)
             raise UnsupportedError(
-                "Hole: точки вне выбранной грани (%s; центр грани (%.4g, %.4g, %.4g)): %s"
+                "Hole: points outside the selected face (%s; face center (%.4g, %.4g, %.4g)): %s"
                 % (type(s).__name__, c.x, c.y, c.z,
                    ", ".join("(%.4g, %.4g)" % (float(u), float(v)) for u, v in outside)),
                 code="HOLE_POINT_OUTSIDE",
-                hint="точки — в координатах грани от её центра; выберите грань, на которой они "
-                     "лежат (faces(name=…) / faces(normal=…, contains=…)), или сдвиньте точки")
+                hint="points are in face coordinates from its center; pick the face they lie on (faces(name=…) / "
+                     "faces(normal=…, contains=…)), or move the points")
         for (u, v) in self.points:
             top = pl.to_world(u, v)
             start = top + nv * eps                       # ε над гранью
@@ -834,9 +915,9 @@ class Hole(Feature):
                 D, ang = self.countersink
                 if abs(float(ang) - 90.0) > 1e-6:
                     raise UnsupportedError(
-                        "Hole: потай с углом %g° — пока только 90° (равная фаска)" % float(ang),
+                        "Hole: countersink angle %g° — only 90° for now (equal chamfer)" % float(ang),
                         code="CHAMFER_EDGE_UNSUPPORTED",
-                        hint="неравная фаска (d1≠d2) — следующая ячейка матрицы Chamfer")
+                        hint="unequal chamfer (d1≠d2) — the next cell of the Chamfer matrix")
                 d_cs = D / 2.0 - r
                 rim = None
                 for e_ in body.brep.all_edges():
@@ -846,11 +927,82 @@ class Hole(Feature):
                         rim = e_
                         break
                 if rim is None:
-                    raise MalformedError("Hole: кромка отверстия на грани не найдена для потая")
+                    raise MalformedError("Hole: hole edge on the face not found for the countersink")
                 before = set(id(x) for x in body.brep.faces())
                 chamfer_closed_edge(body.brep, rim, d_cs)
                 _tag_new_faces(body, before, "%s.csk" % nm)
         return payload
+
+
+def _extrude_tol(brep, d):
+    """Допуск зазоров Extrude: доля габарита тела и вектора выдавливания."""
+    vs = [v.point for v in brep.all_vertices()]
+    span = max([abs(c) for p in vs for c in (p.x, p.y, p.z)] + [d.length(), 1e-9])
+    return 1e-7 * span
+
+
+def _chord_sag(point, t0, t1, n):
+    """Полилиния кривой на [t0, t1] из n отрезков и её наибольший прогиб (расстояние середины дуги
+    отрезка от середины хорды): зазор полилиний честен только с этим запасом."""
+    pts = [point(t0 + (t1 - t0) * k / float(n)) for k in range(n + 1)]
+    sag = 0.0
+    for k in range(n):
+        mid = point(t0 + (t1 - t0) * (k + 0.5) / float(n))
+        a, b = pts[k], pts[k + 1]
+        sag = max(sag, (mid - (a + b) * 0.5).length())
+    return pts, sag
+
+
+def _face_loop_segments(face, n=64):
+    """Отрезки всех петель грани (дуги — полилинией) и наибольший прогиб."""
+    segs = []
+    sag = 0.0
+    for lp in face.loops:
+        for ce in lp.coedges:
+            e = ce.edge
+            if e is None or e.v_start is None:
+                continue
+            if isinstance(e.curve, Line) or e.curve is None:
+                segs.append((_copy_v(e.v_start.point), _copy_v(e.v_end.point)))
+                continue
+            pts, s_ = _chord_sag(e.curve.point, e.t0, e.t1, n)
+            sag = max(sag, s_)
+            segs += [(pts[k], pts[k + 1]) for k in range(len(pts) - 1)]
+    return segs, sag
+
+
+def _contour_segments(contour, plane, n=64):
+    """Отрезки контура эскиза в мире (дуги — полилинией) и наибольший прогиб."""
+    segs = []
+    sag = 0.0
+    for e, rev in zip(contour.entities, contour.reversed_flags):
+        def pt(t, e=e):
+            u, v = e.point(t)
+            return plane.to_world(u, v)
+        if hasattr(e, "r"):
+            pts, s_ = _chord_sag(pt, 0.0, 1.0, n)
+            sag = max(sag, s_)
+        else:
+            pts = [pt(0.0), pt(1.0)]
+        segs += [(pts[k], pts[k + 1]) for k in range(len(pts) - 1)]
+    return segs, sag
+
+
+def _contour_inside_face(contour, face, plane, tol):
+    """(б) Контур СТРОГО внутри плоской грани: полилиния контура отстоит от всех петель грани
+    больше чем на зазор (допуск + прогибы дуг обеих полилиний — касание и пересечение не
+    проскочат между точками дуги), и точка контура — внутри грани (`_point_in_trimmed_face`).
+    Касание края и выход за грань — не быстрый путь (I7, раздутая грань)."""
+    cseg, csag = _contour_segments(contour, plane)
+    fseg, fsag = _face_loop_segments(face)
+    gap = tol + csag + fsag
+    for a, b in cseg:
+        ta, tb = (a.x, a.y, a.z), (b.x, b.y, b.z)
+        for p, q in fseg:
+            x, y = _seg_seg_closest(ta, tb, (p.x, p.y, p.z), (q.x, q.y, q.z))
+            if (x[0] - y[0]) ** 2 + (x[1] - y[1]) ** 2 + (x[2] - y[2]) ** 2 <= gap * gap:
+                return False
+    return bool(cseg) and _point_in_trimmed_face(cseg[0][0], face, tol)
 
 
 def _tag_new_faces(body, before_ids, tag):
@@ -935,10 +1087,9 @@ class Chamfer(Feature):
             _retag_chamfer(body, face, snap, "%s.face" % (self.name or "chamfer"))
             return payload
         raise UnsupportedError(
-            "Chamfer: ребро типа %s пока не поддержано" % type(c).__name__,
+            "Chamfer: edge of type %s is not supported yet" % type(c).__name__,
             code="CHAMFER_EDGE_UNSUPPORTED",
-            hint="сейчас доступна фаска по КРУГЛОЙ кромке (цилиндр, отверстие); "
-                 "прямые рёбра — следующий шаг")
+            hint="a chamfer on a ROUND edge (cylinder, hole) is available now; straight edges — the next step")
 
     def _resolve_edge(self, body):
         return body.resolve_edge(self.edge)
@@ -960,13 +1111,13 @@ class Chamfer(Feature):
         B = _copy_v(e.v_end.point)
         L = (B - A).length()
         if L < 1e-12:
-            raise UnsupportedError("Chamfer: ребро вырождено", code="CHAMFER_EDGE_DEGENERATE",
-                                   hint="длина ребра близка к нулю")
+            raise UnsupportedError("Chamfer: the edge is degenerate", code="CHAMFER_EDGE_DEGENERATE",
+                                   hint="the edge length is close to zero")
         if len(e.coedges) != 2:
             raise UnsupportedError(
-                "Chamfer: у ребра %d коэджей вместо двух" % len(e.coedges),
+                "Chamfer: the edge has %d coedges instead of two" % len(e.coedges),
                 code="CHAMFER_EDGE_UNSUPPORTED",
-                hint="фаска строится по двугранному углу; ребро должно быть манифолдным")
+                hint="a chamfer is built from the dihedral angle; the edge must be manifold")
         ce1, ce2 = e.coedges
         f1, f2 = ce1.loop.face, ce2.loop.face
 
@@ -983,8 +1134,8 @@ class Chamfer(Feature):
             return u
         u1, u2 = напр(f1), напр(f2)
         if u1 is None or u2 is None:
-            raise UnsupportedError("Chamfer: грань параллельна ребру",
-                                   code="CHAMFER_EDGE_UNSUPPORTED", hint="вырожденный угол")
+            raise UnsupportedError("Chamfer: the face is parallel to the edge",
+                                   code="CHAMFER_EDGE_UNSUPPORTED", hint="degenerate angle")
 
         def соседнее(v, f, кроме):
             """Ребро грани f, инцидентное вершине v, кроме `кроме`."""
@@ -1001,9 +1152,9 @@ class Chamfer(Feature):
         e23 = соседнее(e.v_start, f2, e)
         e24 = соседнее(e.v_end, f2, e)
         if None in (e13, e14, e23, e24):
-            raise UnsupportedError("Chamfer: не найдены все соседние рёбра",
+            raise UnsupportedError("Chamfer: not all neighbor edges found",
                                    code="CHAMFER_EDGE_UNSUPPORTED",
-                                   hint="ребро должно иметь по два соседа в каждой грани")
+                                   hint="the edge must have two neighbors in each face")
 
         def на_ребре(ed, откуда, u):
             """Точка расщепления соседнего ребра — ПО ОПРЕДЕЛЕНИЮ: пересечение линии фаски на грани
@@ -1032,11 +1183,11 @@ class Chamfer(Feature):
                 if best is not None:
                     return best[1]
                 raise UnsupportedError(
-                    "Chamfer: линия фаски не пересекает соседнюю дугу у вершины %s — вогнутый угол "
-                    "грани (фаска потребовала бы продления за вершину)" % (tuple(round(x, 2) for x in
+                    "Chamfer: the chamfer line does not cross the neighbor arc at vertex %s — a concave face corner (the "
+                    "chamfer would need to extend past the vertex)" % (tuple(round(x, 2) for x in
                     (откуда.point.x, откуда.point.y, откуда.point.z)),),
                     code="CHAMFER_REFLEX_CORNER",
-                    hint="фаска у вогнутого угла не поддержана; уменьшите d или выберите другое ребро")
+                    hint="a chamfer at a concave corner is not supported; make d smaller or pick another edge")
             # ПРЯМОЙ СОСЕД — пересечение линии фаски с ЛИНИЕЙ соседа (не проекция: для косого
             # соседа проекция даёт точку вне линии фаски, и грань фаски выходит непланарной)
             a, b = _copy_v(ed.v_start.point), _copy_v(ed.v_end.point)
@@ -1056,10 +1207,10 @@ class Chamfer(Feature):
             t = (aa * ee - bb * dd) / den
             if not (-1e-6 <= t <= 1.0 + 1e-6):
                 raise UnsupportedError(
-                    "Chamfer: линия фаски не пересекает соседнее ребро у вершины %s — вогнутый угол "
-                    "или d больше соседнего ребра" % (tuple(round(x, 2) for x in
+                    "Chamfer: the chamfer line does not cross the neighbor edge at vertex %s — a concave corner or d "
+                    "larger than the neighbor edge" % (tuple(round(x, 2) for x in
                     (откуда.point.x, откуда.point.y, откуда.point.z)),),
-                    code="CHAMFER_REFLEX_CORNER", hint="уменьшите d или выберите другое ребро")
+                    code="CHAMFER_REFLEX_CORNER", hint="make d smaller or pick another edge")
             t = max(1e-6, min(1.0 - 1e-6, t))
             return a + seg * t
 
@@ -1114,8 +1265,8 @@ class Chamfer(Feature):
         # шаг 4: убить e — его коэджи теперь в разных полосках
         e_ce = e.coedges[0] if e.coedges else None
         if e_ce is None:
-            raise UnsupportedError("Chamfer: ребро потеряло коэджи после lmef",
-                                   code="CHAMFER_EDGE_UNSUPPORTED", hint="топология нарушена")
+            raise UnsupportedError("Chamfer: the edge lost its coedges after lmef",
+                                   code="CHAMFER_EDGE_UNSUPPORTED", hint="topology is broken")
         фаска = lkef(e_ce, body.brep)
         # шаг 5: влить A в A1 и B в B1 по СОХРАНЁННЫМ рёбрам
         for ed, vдохлая in ((e_AA1, e.v_start), (e_BB1, e.v_end)):
@@ -1226,16 +1377,30 @@ class Boolean(Feature):
         br = getattr(o, "brep", o)
         if br is None or not callable(getattr(br, "faces", None)) or not any(True for _ in br.faces()):
             raise UnsupportedError(
-                "Boolean: второе тело пусто или не задано",
+                "Boolean: the second body is empty or not given",
                 code=CODE_BOOLEAN_TARGET_EMPTY,
-                hint="передайте CadBody/BRep с построенной геометрией "
-                     "или функцию, возвращающую его")
+                hint="pass a CadBody/BRep with built geometry or a function returning it")
         try:
             body.brep = brep_boolean(body.brep, br, op=self.op)
         finally:
             if scene_body is not None:
                 scene_body.invalidate()               # разобранный B-rep не остаётся в его кэше
         return payload
+
+    def sense_tool(self, h):
+        """Инструмент фичи для смысла действия (ТЗ_МЕРЫ_И_СМЫСЛ С7): у вычитания телом сцены — его меш в
+        координатах тела (рендер-меш второго тела); иначе None (точнее не знаем — только `NO_EFFECT`)."""
+        if self.op != "difference":
+            return None
+        o = self.other
+        rm = getattr(o, "render_mesh", None)
+        if rm is None or not callable(getattr(o, "invalidate", None)):
+            return None
+        o.invalidate()
+        try:
+            return rm(h)
+        finally:
+            o.invalidate()
 
 
 class ToPoly(StackItem):
@@ -1300,10 +1465,9 @@ class ToBody(StackItem):
             br = polymesh_to_brep(src)
         except Exception as e:
             raise UnsupportedError(
-                "ToBody: меш не приводится к телу (%s)" % type(e).__name__,
+                "ToBody: the mesh cannot be turned into a body (%s)" % type(e).__name__,
                 code=CODE_TOBODY_NOT_PLANAR,
-                hint="ToBody работает только для ПЛОСКОГРАННЫХ мешей; "
-                     "криволинейный оставьте в Poly-домене")
+                hint="ToBody works only for FLAT-FACED meshes; keep a curved one in the Poly domain")
         body = CadBody(br)
         # закон когерентности (ТЗ_ДИАГНОСТИКА Д3): грань тела = грань меша по порядку
         # (`polymesh_to_brep` — грань на полигон); теги из имени грани меша → то же имя и id

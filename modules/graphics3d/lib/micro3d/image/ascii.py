@@ -222,7 +222,7 @@ def _charset(cs):
     if cs == "full":
         return FULL
     if not isinstance(cs, str) or not cs:
-        raise MalformedError("to_ascii: charset — 'curated' | 'full' | непустая строка")
+        raise MalformedError("to_ascii: charset — 'curated' | 'full' | a non-empty string")
     return cs
 
 
@@ -362,16 +362,16 @@ def gray_to_ascii(gray, w, ht, cols=100, mode="brightness", aspect=True, ramp=No
         hh.bits_cost(w * ht, 30)
         hh.stress_amount(w * ht / 1024.0)
     if mode not in MODES:
-        raise MalformedError("to_ascii: режим %r (есть: %s)" % (mode, ", ".join(MODES)))
+        raise MalformedError("to_ascii: mode %r (there are: %s)" % (mode, ", ".join(MODES)))
     ramp = RAMP_DEFAULT if ramp is None else ramp
     if not isinstance(ramp, str) or not ramp:
-        raise MalformedError("to_ascii: ramp — непустая строка")
+        raise MalformedError("to_ascii: ramp — a non-empty string")
     if w <= 0 or ht <= 0:
         return ""
     try:
         c = int(cols)
     except (TypeError, ValueError, OverflowError):
-        raise MalformedError("to_ascii: cols — целое ≥ 1")
+        raise MalformedError("to_ascii: cols — an integer ≥ 1")
     hh.bits_cost(max(1, c), 16)
     cols = max(1, c)
     ca = _CHAR_ASPECT if aspect else 1.0

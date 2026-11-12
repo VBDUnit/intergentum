@@ -101,7 +101,7 @@ class _Bits:
             mx = t.maxcode[length]
             if mx >= 0 and code <= mx:
                 return t.huffval[t.valptr[length] + code - t.mincode[length]]
-        raise MalformedError("JPEG: неверный код Хаффмана")
+        raise MalformedError("JPEG: invalid Huffman code")
 
 
 class _Huff:
@@ -111,12 +111,12 @@ class _Huff:
     def __init__(self, counts, huffval):
         total = sum(counts)
         if total != len(huffval) or total > 256:
-            raise MalformedError("JPEG: таблица Хаффмана не сходится")
+            raise MalformedError("JPEG: the Huffman table does not add up")
         acc = 0
         for length in range(1, 17):                   # префиксный код не переполнен
             acc = (acc << 1) + counts[length - 1]
             if acc > (1 << length):
-                raise MalformedError("JPEG: таблица Хаффмана переполнена")
+                raise MalformedError("JPEG: the Huffman table overflows")
         sizes = [length for length in range(1, 17) for _ in range(counts[length - 1])]
         codes = []
         code = 0
@@ -171,11 +171,11 @@ def _segments_from(data, i, h):
     while i < n:
         h.stress()
         if data[i] != 0xFF:
-            raise MalformedError("JPEG: ожидался маркер в байте %d" % i)
+            raise MalformedError("JPEG: expected a marker at byte %d" % i)
         while i < n and data[i] == 0xFF:
             i += 1
         if i >= n:
-            raise MalformedError("JPEG: оборван маркер")
+            raise MalformedError("JPEG: truncated marker")
         marker = data[i]
         i += 1
         if marker == _TEM or _RST0 <= marker <= _RST7:
@@ -183,31 +183,31 @@ def _segments_from(data, i, h):
         if marker == _EOI:
             return
         if marker == 0x00:
-            raise MalformedError("JPEG: FF00 вне энтропийных данных")
+            raise MalformedError("JPEG: FF00 outside entropy data")
         if i + 2 > n:
-            raise MalformedError("JPEG: оборвана длина сегмента")
+            raise MalformedError("JPEG: truncated segment length")
         seg = (data[i] << 8) | data[i + 1]
         if seg < 2 or i + seg > n:
-            raise MalformedError("JPEG: длина сегмента вне файла")
+            raise MalformedError("JPEG: segment length outside the file")
         yield marker, i + 2, seg - 2, i + seg
         i += seg
 
 
 def _parse_sof(data, start, length, marker):
     if length < 6:
-        raise MalformedError("JPEG: SOF короток")
+        raise MalformedError("JPEG: SOF too short")
     prec = data[start]
     height = (data[start + 1] << 8) | data[start + 2]
     width = (data[start + 3] << 8) | data[start + 4]
     nc = data[start + 5]
     if nc == 0 or length < 6 + 3 * nc:
-        raise MalformedError("JPEG: список компонент SOF оборван")
+        raise MalformedError("JPEG: SOF component list truncated")
     comps = []
     for k in range(nc):
         o = start + 6 + 3 * k
         hs = data[o + 1] >> 4; vs = data[o + 1] & 15
         if not (1 <= hs <= 4 and 1 <= vs <= 4):
-            raise MalformedError("JPEG: недопустимое прореживание %d×%d" % (hs, vs))
+            raise MalformedError("JPEG: invalid subsampling %d×%d" % (hs, vs))
         comps.append((data[o], hs, vs, data[o + 2]))
     return {"kind": _SOF[marker], "precision": prec, "width": width, "height": height,
             "comps": comps}
@@ -219,10 +219,10 @@ def _parse_dqt(data, start, length, qt):
         pq = data[o] >> 4; tq = data[o] & 15
         o += 1
         if tq > 3 or pq > 1:
-            raise MalformedError("JPEG: плохая таблица квантования")
+            raise MalformedError("JPEG: bad quantization table")
         need = 64 if pq == 0 else 128
         if o + need > end:
-            raise MalformedError("JPEG: таблица квантования за сегментом")
+            raise MalformedError("JPEG: quantization table past the segment")
         t = [0] * 64
         for k in range(64):
             t[_ZIGZAG[k]] = data[o + k] if pq == 0 else (data[o + 2 * k] << 8) | data[o + 2 * k + 1]
@@ -236,22 +236,22 @@ def _parse_dht(data, start, length, dc, ac):
         tc = data[o] >> 4; th = data[o] & 15
         o += 1
         if tc > 1 or th > 3 or o + 16 > end:
-            raise MalformedError("JPEG: плохая таблица Хаффмана")
+            raise MalformedError("JPEG: bad Huffman table")
         counts = list(data[o:o + 16])
         o += 16
         total = sum(counts)
         if o + total > end:
-            raise MalformedError("JPEG: таблица Хаффмана за сегментом")
+            raise MalformedError("JPEG: Huffman table past the segment")
         (dc if tc == 0 else ac)[th] = _Huff(counts, list(data[o:o + total]))
         o += total
 
 
 def _parse_sos(data, start, length):
     if length < 1:
-        raise MalformedError("JPEG: заголовок скана короток")
+        raise MalformedError("JPEG: scan header too short")
     ns = data[start]
     if not 1 <= ns <= 4 or length < 1 + 2 * ns + 3:
-        raise MalformedError("JPEG: заголовок скана испорчен")
+        raise MalformedError("JPEG: scan header is corrupt")
     comps = []
     o = start + 1
     for _ in range(ns):
@@ -259,7 +259,7 @@ def _parse_sos(data, start, length):
         o += 2
     ss = data[o]; se = data[o + 1]; ah = data[o + 2] >> 4; al = data[o + 2] & 15
     if ss > 63 or se > 63 or ss > se:
-        raise MalformedError("JPEG: плохой спектральный выбор скана")
+        raise MalformedError("JPEG: bad spectral selection of the scan")
     return comps, ss, se, ah, al
 
 
@@ -317,7 +317,7 @@ def _decode_scan(fr, intervals, scomps, ss, se, ah, al, ri, dc, ac, sequential, 
     inter = len(scomps) > 1
     for ci, td, ta in scomps:
         if (ss == 0 and td not in dc) or ((ss > 0 or sequential) and ta not in ac):
-            raise MalformedError("JPEG: скан ссылается на отсутствующую таблицу Хаффмана")
+            raise MalformedError("JPEG: the scan refers to a missing Huffman table")
     units = fr.mcu_w * fr.mcu_h if inter else fr.cw[scomps[0][0]] * fr.ch[scomps[0][0]]
     h.stress()
     h.stress_amount(units * (sum(fr.comps[ci][1] * fr.comps[ci][2] for ci, _d, _a in scomps)
@@ -335,7 +335,7 @@ def _decode_scan(fr, intervals, scomps, ss, se, ah, al, ri, dc, ac, sequential, 
         if sequential:
             t = br.huff(dc[td])
             if t > 15:
-                raise MalformedError("JPEG: категория DC вне диапазона")
+                raise MalformedError("JPEG: DC category out of range")
             pred[ci] = _w32(pred[ci] + (_extend(br.receive(t), t) if t else 0))
             cf[off] = pred[ci]
             k = 1
@@ -358,7 +358,7 @@ def _decode_scan(fr, intervals, scomps, ss, se, ah, al, ri, dc, ac, sequential, 
             if ah == 0:
                 t = br.huff(dc[td])
                 if t > 15:
-                    raise MalformedError("JPEG: категория DC вне диапазона")
+                    raise MalformedError("JPEG: DC category out of range")
                 pred[ci] = _w32(pred[ci] + (_extend(br.receive(t), t) if t else 0))
                 cf[off] = _w32(pred[ci] << al)
             elif br.receive(1):
@@ -373,7 +373,7 @@ def _decode_scan(fr, intervals, scomps, ss, se, ah, al, ri, dc, ac, sequential, 
         if ri > 0 and unit > 0 and unit % step == 0:
             k_int += 1
             if k_int >= len(intervals):
-                raise MalformedError("JPEG: не хватает рестарт-интервала")
+                raise MalformedError("JPEG: restart interval is short")
             br = _Bits(intervals[k_int])
             pred = [0] * len(fr.comps)
             eob[0] = 0
@@ -507,7 +507,7 @@ def _planes(fr, qt, h):
     planes = []
     for ci, (_cid, _hc, _vc, q) in enumerate(fr.comps):
         if q not in qt:
-            raise MalformedError("JPEG: нет таблицы квантования %d" % q)
+            raise MalformedError("JPEG: no quantization table %d" % q)
         bw = fr.bw[ci]; bh = fr.bh[ci]
         ow = bw * 8
         h.charge(ow * bh * 8)
@@ -579,7 +579,7 @@ def _assemble(fr, planes, adobe, h):
         fx = fr.hmax // hc if fr.hmax % hc == 0 else 0
         fy = fr.vmax // vc if fr.vmax % vc == 0 else 0
         if not fx or not fy:
-            raise UnsupportedError("JPEG: нецелое прореживание %d×%d при %d×%d" % (hc, vc, fr.hmax,
+            raise UnsupportedError("JPEG: non-integer subsampling %d×%d at %d×%d" % (hc, vc, fr.hmax,
                                                                                 fr.vmax))
         sw = (W * hc + fr.hmax - 1) // fr.hmax
         sh = (H * vc + fr.vmax - 1) // fr.vmax
@@ -609,7 +609,7 @@ def _assemble(fr, planes, adobe, h):
 def decode_jpeg(data, h):
     """Байты JPEG → `Image` (серый — 1 канал, цвет — RGB)."""
     if not sniff_jpeg(data):
-        raise MalformedError("не JPEG (нет SOI)")
+        raise MalformedError("not JPEG (no SOI)")
     h.stress()
     h.stress_amount(len(data) / 4096.0)
     qt = {}; dc = {}; ac = {}
@@ -623,17 +623,17 @@ def decode_jpeg(data, h):
             break
         if marker in _SOF:
             if sof is not None:
-                raise UnsupportedError("JPEG: несколько кадров (иерархический) не поддержан")
+                raise UnsupportedError("JPEG: multiple frames (hierarchical) are not supported")
             sof = _parse_sof(data, start, length, marker)
             if sof["kind"] not in ("baseline", "extended", "progressive"):
-                raise UnsupportedError("JPEG: вид %s не поддержан" % sof["kind"])
+                raise UnsupportedError("JPEG: mode %s is not supported" % sof["kind"])
             if sof["precision"] != 8:
-                raise UnsupportedError("JPEG: %d бит не поддержано" % sof["precision"])
+                raise UnsupportedError("JPEG: %d bits are not supported" % sof["precision"])
             if len(sof["comps"]) not in (1, 3):
-                raise UnsupportedError("JPEG: %d компоненты (CMYK/YCCK) не поддержаны"
+                raise UnsupportedError("JPEG: %d components (CMYK/YCCK) are not supported"
                                        % len(sof["comps"]))
             if sof["width"] == 0 or sof["height"] == 0:
-                raise UnsupportedError("JPEG: отложенная высота (DNL) не поддержана")
+                raise UnsupportedError("JPEG: deferred height (DNL) is not supported")
             # заголовку не верим: разрядность сторон и площади — до арифметики (§14)
             h.bits_cost(sof["width"], 24)
             h.bits_cost(sof["height"], 24)
@@ -651,26 +651,26 @@ def decode_jpeg(data, h):
                 adobe = data[start + 11]
         elif marker == _SOS:
             if fr is None:
-                raise MalformedError("JPEG: скан до кадра")
+                raise MalformedError("JPEG: scan before the frame")
             raw, ss, se, ah, al = _parse_sos(data, start, length)
             scomps = []
             for cs, td, ta in raw:
                 ci = next((j for j, c in enumerate(fr.comps) if c[0] == cs), None)
                 if ci is None:
-                    raise MalformedError("JPEG: скан ссылается на неизвестную компоненту")
+                    raise MalformedError("JPEG: the scan refers to an unknown component")
                 scomps.append((ci, td, ta))
             sequential = sof["kind"] != "progressive"
             if sequential and (ss != 0 or se != 63 or ah or al):
-                raise MalformedError("JPEG: у последовательного скана неверный спектр")
+                raise MalformedError("JPEG: a sequential scan has a wrong spectrum")
             with h.scope():
                 intervals, ent_end = _entropy(data, end, h)
                 _decode_scan(fr, intervals, scomps, ss, se, ah, al, ri, dc, ac, sequential, h)
             scans += 1
             seg = _segments_from(data, ent_end, h)
     if fr is None:
-        raise MalformedError("JPEG: нет кадра (SOF)")
+        raise MalformedError("JPEG: no frame (SOF)")
     if scans == 0:
-        raise MalformedError("JPEG: нет сканов")
+        raise MalformedError("JPEG: no scans")
     with h.scope():
         planes = _planes(fr, qt, h)
         img = _assemble(fr, planes, adobe if len(fr.comps) == 3 else None, h)

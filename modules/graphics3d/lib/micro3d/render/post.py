@@ -83,8 +83,8 @@ class PostProcessor:
     def __init_subclass__(cls, **kw):
         super().__init_subclass__(**kw)
         if not isinstance(getattr(cls, "locality", None), Locality):
-            raise MalformedError("постпроцессор %s: не объявлена локальность (PIXEL | Halo(r) | "
-                                 "GLOBAL) — конвейер не может разложить его по фазам" % cls.__name__)
+            raise MalformedError("postprocessor %s: locality not declared (PIXEL | Halo(r) | GLOBAL) — the pipeline cannot split it "
+                                 "into phases" % cls.__name__)
 
     def inputs(self):
         raise AbstractMethodError()
@@ -103,8 +103,8 @@ class PostProcessor:
                 el = els[n]
                 if not (el.filter.blurrable and el.referred == "display"):
                     raise MalformedError(
-                        "%s: размывающий постпроцессор неприменим к %r (фильтр %s, %s): id, "
-                        "глубина и нормали не размываются (АРХ §10.4)"
+                        "%s: a blurring postprocessor does not apply to %r (filter %s, %s): ids, depth and normals are not "
+                        "blurred"
                         % (type(self).__name__, n, el.filter.name, el.referred))
 
     def gather(self, bufs, rect):
@@ -178,7 +178,7 @@ class Display(PostProcessor):
     def __init__(self, source="beauty", exposure=1.0, tonemap="neutral", output=None):
         self.source = source; self.exposure = float(exposure); self.tonemap = tonemap
         if output not in (None, "color"):
-            raise MalformedError("Display.output: None (→ <имя>.display) | 'color' (пересвод кадра)")
+            raise MalformedError("Display.output: None (→ <name>.display) | 'color' (re-encode the frame)")
         self.output = output
 
     def inputs(self):
@@ -194,7 +194,7 @@ class Display(PostProcessor):
     def check(self, els):
         e = els[self.source]
         if e.referred != "scene" or e.comps < 3:
-            raise MalformedError("Display: %r — не сценовый цветовой буфер (%s, %d компонент)"
+            raise MalformedError("Display: %r is not a scene color buffer (%s, %d components)"
                                  % (self.source, e.referred, e.comps))
 
     def declare(self, els):
@@ -262,7 +262,7 @@ class FXAA(PostProcessor):
     def check(self, els):
         PostProcessor.check(self, els)
         if els[self.source].comps != 4:
-            raise MalformedError("FXAA: %r — не RGBA (%d компонент)" % (self.source, els[self.source].comps))
+            raise MalformedError("FXAA: %r is not RGBA (%d components)" % (self.source, els[self.source].comps))
 
     def declare(self, els):
         e = els[self.source]
@@ -325,7 +325,7 @@ class Composite(PostProcessor):
 
     def check(self, els):
         if els[self.base].comps != 4:
-            raise MalformedError("Composite: база %r — не RGBA" % self.base)
+            raise MalformedError("Composite: base %r is not RGBA" % self.base)
 
     def declare(self, els):
         e = els[self.base]
@@ -423,7 +423,7 @@ class ToColor(PostProcessor):
 
     def check(self, els):
         if els[self.source].comps not in (1, 3, 4):
-            raise MalformedError("ToColor: %r — %d компонент (нужно 1, 3 или 4)"
+            raise MalformedError("ToColor: %r — %d components (1, 3 or 4 needed)"
                                  % (self.source, els[self.source].comps))
 
     def declare(self, els):
@@ -725,7 +725,7 @@ class StubBuffers:
     def read(self, name, part=""):
         self.reads.add(name)
         if name + part not in self._planes:
-            raise MissingKeyError("чтение необъявленного буфера %r" % name)
+            raise MissingKeyError("reading an undeclared buffer %r" % name)
         return self._planes[name + part]
 
     def write(self, name):
@@ -817,14 +817,14 @@ def plan_chain(pps, els, npx):
     rest = []
     for k, pp in enumerate(pps):
         if not isinstance(pp, PostProcessor):
-            raise MalformedError("post: звено %d — не PostProcessor (%r)" % (k, pp))
+            raise MalformedError("post: stage %d is not a PostProcessor (%r)" % (k, pp))
         if getattr(pp, "resamples", False):
             # ступень (АРХ_ПОСТПРОЦЕСС §1.1): дальше — своя сетка; планирует `_post_pass` ступенью
             rest = list(pps[k:])
             break
         missing = [n for n in pp.inputs() if n not in avail]
         if missing:
-            raise MalformedError("post: %r — нет входа %s (есть: %s)"
+            raise MalformedError("post: %r has no input %s (there are: %s)"
                                  % (pp, ", ".join(repr(n) for n in missing), ", ".join(sorted(avail))))
         pp.check({n: avail[n] for n in pp.inputs()})
         st = Step()
@@ -922,7 +922,7 @@ def legacy_chain(image_edges=None, image_edge_color=(0.0, 0.0, 0.0), image_depth
     рёбра по G-буферу закрашивают color, затем FXAA."""
     if aa is not None and aa != "fxaa":
         if isinstance(aa, str) and aa.startswith("ssaa"):
-            raise UnsupportedError("SSAA придёт с MP-каркасом (§10⅘); пока aa=None|'fxaa'")
+            raise UnsupportedError("SSAA will come with the MP frame; for now aa=None|'fxaa'")
         raise MalformedError("aa: None | 'fxaa'")
     chain = []
     if image_edges is not None:

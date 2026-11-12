@@ -66,16 +66,16 @@ def _rle_decode(src, want):
         if c < 0:
             k = -c
             if i + k > n:
-                raise MalformedError("EXR RLE: отрезок за концом")
+                raise MalformedError("EXR RLE: run past the end")
             out += src[i:i + k]
             i += k
         else:
             if i >= n:
-                raise MalformedError("EXR RLE: повтор без байта")
+                raise MalformedError("EXR RLE: repeat without a byte")
             out += bytes((src[i],)) * (c + 1)
             i += 1
         if len(out) > want:
-            raise MalformedError("EXR RLE: распаковано больше строки")
+            raise MalformedError("EXR RLE: unpacked more than the line")
     return bytes(out)
 
 
@@ -91,13 +91,13 @@ def encode_exr(width, height, channels, h, pixel_type="half", compression="zip")
     if compression not in ("none", "zips", "zip"):
         raise MalformedError("encode_exr: compression — none|zips|zip")
     if not channels:
-        raise MalformedError("encode_exr: нет каналов")
+        raise MalformedError("encode_exr: no channels")
     names = sorted(channels)
     for nm in names:
         if not nm or "\0" in nm or len(nm.encode()) > 255:
-            raise MalformedError("encode_exr: имя канала %r" % (nm,))
+            raise MalformedError("encode_exr: channel name %r" % (nm,))
         if len(channels[nm]) != width * height:
-            raise MalformedError("encode_exr: канал %r — %d значений ≠ %d×%d" % (nm, len(channels[nm]), width, height))
+            raise MalformedError("encode_exr: channel %r — %d values ≠ %d×%d" % (nm, len(channels[nm]), width, height))
     h.stress()
     h.stress_amount(width * height * len(names) / 1024.0)
     h.charge(width * height * len(names) * 8)
@@ -143,7 +143,7 @@ def encode_exr(width, height, channels, h, pixel_type="half", compression="zip")
 def _cstr(data, p, n, what):
     q = data.find(b"\0", p, min(n, p + 256))
     if q < 0:
-        raise MalformedError("EXR: %s без нуля" % what)
+        raise MalformedError("EXR: %s without a terminating zero" % what)
     return data[p:q].decode("latin-1"), q + 1
 
 
@@ -152,51 +152,51 @@ def decode_exr_channels(data, h):
     data = bytes(data)
     n = len(data)
     if not sniff_exr(data) or n < 8:
-        raise MalformedError("не EXR (магия)")
+        raise MalformedError("not EXR (magic)")
     h.stress()
     h.stress_amount(n / 4096.0)
     ver = struct.unpack_from("<I", data, 4)[0]
     if ver & 0xFF != 2:
-        raise UnsupportedError("EXR: версия %d" % (ver & 0xFF))
+        raise UnsupportedError("EXR: version %d" % (ver & 0xFF))
     if ver & 0x1E00:
-        raise UnsupportedError("EXR: тайлы/глубокие/многослойные не поддержаны")
+        raise UnsupportedError("EXR: tiled/deep/multipart are not supported")
     p = 8
     attrs = {}
     while True:
         if p >= n:
-            raise MalformedError("EXR: заголовок без конца")
+            raise MalformedError("EXR: header without an end")
         if data[p] == 0:
             p += 1
             break
-        name, p = _cstr(data, p, n, "имя атрибута")
-        typ, p = _cstr(data, p, n, "тип атрибута")
+        name, p = _cstr(data, p, n, "attribute name")
+        typ, p = _cstr(data, p, n, "attribute type")
         if p + 4 > n:
-            raise MalformedError("EXR: размер атрибута за концом")
+            raise MalformedError("EXR: attribute size past the end")
         sz = struct.unpack_from("<i", data, p)[0]
         p += 4
         if sz < 0 or p + sz > n:
-            raise MalformedError("EXR: атрибут %r за концом" % name)
+            raise MalformedError("EXR: attribute %r past the end" % name)
         attrs[name] = (typ, data[p:p + sz])
         p += sz
         h.stress()
         if len(attrs) > 4096:
-            raise MalformedError("EXR: атрибутов больше 4096")
+            raise MalformedError("EXR: more than 4096 attributes")
     for need in ("channels", "compression", "dataWindow"):
         if need not in attrs:
-            raise MalformedError("EXR: нет атрибута %s" % need)
+            raise MalformedError("EXR: no attribute %s" % need)
     comp = attrs["compression"][1][:1]
     if len(comp) != 1:
-        raise MalformedError("EXR: compression пуст")
+        raise MalformedError("EXR: compression is empty")
     comp = comp[0]
     if comp not in _LINES:
-        raise UnsupportedError("EXR: сжатие %d (читается NONE/RLE/ZIPS/ZIP)" % comp)
+        raise UnsupportedError("EXR: compression %d (NONE/RLE/ZIPS/ZIP are read)" % comp)
     dw = attrs["dataWindow"][1]
     if len(dw) != 16:
         raise MalformedError("EXR: dataWindow")
     x0, y0, x1, y1 = struct.unpack("<iiii", dw)
     w, ht = x1 - x0 + 1, y1 - y0 + 1
     if w <= 0 or ht <= 0:
-        raise MalformedError("EXR: пустое окно данных")
+        raise MalformedError("EXR: empty data window")
     h.strangeness(w, _P_SIDE)
     h.strangeness(ht, _P_SIDE)
     h.strangeness(w * ht, _P_AREA)
@@ -204,19 +204,19 @@ def decode_exr_channels(data, h):
     chans = []
     q = 0
     while q < len(chl) and chl[q] != 0:
-        nm, q = _cstr(chl, q, len(chl), "имя канала")
+        nm, q = _cstr(chl, q, len(chl), "channel name")
         if q + 16 > len(chl):
-            raise MalformedError("EXR: канал за списком")
+            raise MalformedError("EXR: channel past the list")
         pt, _pl, xs, ys = struct.unpack_from("<iB3xii", chl, q)
         q += 16
         if pt not in (_HALF, _FLOAT, _UINT):
-            raise MalformedError("EXR: тип пикселя %d" % pt)
+            raise MalformedError("EXR: pixel type %d" % pt)
         if xs != 1 or ys != 1:
-            raise UnsupportedError("EXR: подвыборка каналов не поддержана")
+            raise UnsupportedError("EXR: channel subsampling is not supported")
         chans.append((nm, pt))
         h.strangeness(len(chans), _P_CHANNELS)
     if not chans:
-        raise MalformedError("EXR: нет каналов")
+        raise MalformedError("EXR: no channels")
     chans.sort()
     h.stress_amount(w * ht * len(chans) / 1024.0)
     h.charge(w * ht * len(chans) * 4 * 2)
@@ -224,7 +224,7 @@ def decode_exr_channels(data, h):
     lines = _LINES[comp]
     nblocks = (ht + lines - 1) // lines
     if p + 8 * nblocks > n:
-        raise MalformedError("EXR: таблица смещений за концом")
+        raise MalformedError("EXR: offset table past the end")
     offs = struct.unpack_from("<%dQ" % nblocks, data, p)
     sizes = {_HALF: 2, _FLOAT: 4, _UINT: 4}
     codes = {_HALF: "e", _FLOAT: "f", _UINT: "I"}
@@ -232,13 +232,13 @@ def decode_exr_channels(data, h):
     for b, off in enumerate(offs):
         h.stress()
         if off + 8 > n:
-            raise MalformedError("EXR: кусок %d за концом" % b)
+            raise MalformedError("EXR: chunk %d past the end" % b)
         yy, ln = struct.unpack_from("<ii", data, off)
         if ln < 0 or off + 8 + ln > n:
-            raise MalformedError("EXR: кусок %d — длина за концом" % b)
+            raise MalformedError("EXR: chunk %d — length past the end" % b)
         ys = yy - y0
         if ys < 0 or ys >= ht:
-            raise MalformedError("EXR: кусок строки %d вне окна" % yy)
+            raise MalformedError("EXR: line chunk %d outside the window" % yy)
         nl = min(lines, ht - ys)
         want = row_bytes * nl
         raw = data[off + 8:off + 8 + ln]
@@ -250,10 +250,10 @@ def decode_exr_channels(data, h):
                 try:
                     raw = d.decompress(raw, want + 1)
                 except zlib.error as e:
-                    raise MalformedError("EXR: битый zlib (%s)" % e) from None
+                    raise MalformedError("EXR: broken zlib (%s)" % e) from None
                 raw = _unpredict(raw)
         if len(raw) != want:
-            raise MalformedError("EXR: кусок %d — %d байт ≠ %d" % (b, len(raw), want))
+            raise MalformedError("EXR: chunk %d — %d bytes ≠ %d" % (b, len(raw), want))
         r = 0
         for k in range(nl):
             y = ys + k

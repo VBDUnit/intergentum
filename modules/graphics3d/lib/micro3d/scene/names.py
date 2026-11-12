@@ -27,10 +27,14 @@ import math as _math
 from ..core.errors import MalformedError
 from ..core.names import ALPHABET_VERSION, name_of, number_of
 from ..core.ident import UniqueNames
-from ..mesh.faceid import BORN_FROM, face_ids, face_info, tags_of_name
+from ..mesh.faceid import BORN_FROM, face_ids, face_info, node_info, node_kind, tags_of_name
 from ..mesh.surfaces import face_edges, surface_founders
 from ..mesh.geometry import Mesh, PolyMesh
 from .entity import is_geometry
+from .proximity import digest, distance, expected_closed, face_signature, mesh_part, representative_pair, world_part, \
+    zero_area_faces
+from .operations import must_change
+from ..core.persist import persist_args_of
 
 #: запасной путь: нормали в пределах 5°, центр ближе 5 % габарита объекта, площадь в 2 раза
 _MATCH_COS = _math.cos(_math.radians(5.0))
@@ -56,37 +60,119 @@ def _faces_of(geom, h):
     return [(ids[f], bc[1][f] if bc is not None else 0) for f in range(len(ids))]
 
 
-def _sigs_of(geom, h):
-    """{локальный id: подпись} — (нормаль, центр, площадь) в локальных координатах по треугольникам
-    грани. Считается лишь при сравнении сменившейся геометрии (modified, запасной путь)."""
+def _digest_of(geom, h):
+    """Один обход треугольников геометрии в ЛОКАЛЬНЫХ координатах (`scene.proximity.digest`): подписи
+    граней (нормаль, центр, площадь), замкнутость, объём — одна функция на реестр, проверку и меры."""
     tm = geom.to_mesh(h) if not isinstance(geom, Mesh) else geom
     ids = face_ids(geom)
-    nf = len(ids)
-    h.stress()
-    h.stress_amount(tm.triangle_count / 64.0)
-    h.charge(nf * 256)
-    acc = [[0.0] * 7 for _ in range(nf)]              # Σn (3), Σ центр·площадь (3), площадь
-    pos = tm.positions; idx = tm.indices; tf = tm.tri_face
-    for t in range(tm.triangle_count):
-        f = tf[t] if tf is not None else t
-        a = idx[3 * t] * 3; b = idx[3 * t + 1] * 3; c = idx[3 * t + 2] * 3
-        ux = pos[b] - pos[a]; uy = pos[b + 1] - pos[a + 1]; uz = pos[b + 2] - pos[a + 2]
-        vx = pos[c] - pos[a]; vy = pos[c + 1] - pos[a + 1]; vz = pos[c + 2] - pos[a + 2]
-        nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx
-        ar = 0.5 * _math.sqrt(nx * nx + ny * ny + nz * nz)
-        s = acc[f]
-        s[0] += nx; s[1] += ny; s[2] += nz
-        s[3] += ar * (pos[a] + pos[b] + pos[c]) / 3.0
-        s[4] += ar * (pos[a + 1] + pos[b + 1] + pos[c + 1]) / 3.0
-        s[5] += ar * (pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3.0
-        s[6] += ar
-    out = {}
-    for f in range(nf):
-        s = acc[f]
-        L = _math.sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]) or 1.0
-        ar = s[6] or 1.0
-        out[ids[f]] = ((s[0] / L, s[1] / L, s[2] / L), (s[3] / ar, s[4] / ar, s[5] / ar), s[6])
+    return digest(tm.positions, tm.indices, tm.tri_face, len(ids), h, per_face=True), ids
+
+
+def _sigs_of(geom, h):
+    """{локальный id: подпись} — (нормаль, центр, площадь) в локальных координатах (тот же `digest`)."""
+    dg, ids = _digest_of(geom, h)
+    return {ids[f]: face_signature(dg.faces[f]) for f in range(len(ids))}
+
+
+#: значение параметра в снимке: простое — как есть (сравнение и текст), прочее — классом и тождеством
+_SIMPLE = (int, float, str, bool, type(None))
+
+
+def _pvalue(v):
+    if isinstance(v, _SIMPLE):
+        return ("v", v)
+    if isinstance(v, (tuple, list)) and len(v) <= 8 and all(isinstance(x, _SIMPLE) for x in v):
+        return ("v", tuple(v))
+    return ("o", type(v).__name__, id(v))
+
+
+def _items_of(payload):
+    """Элементы с параметрами начинки: сама начинка (генератор), база стека и элементы стека (модификаторы,
+    фичи CAD) — с подписью элемента в тексте."""
+    out = []
+    p = payload
+    if hasattr(p, "stack") and hasattr(p, "base"):
+        if type(p).__name__ != "CADBody":
+            out.append(("", p.base))
+        for i, it in enumerate(p.stack):
+            nm = getattr(it, "name", None)
+            out.append(("%s#%d%s" % (type(it).__name__, i + 1, ' "%s"' % nm if isinstance(nm, str) and nm else ""), it))
+    elif not isinstance(p, (Mesh, PolyMesh)):
+        out.append(("", p))
     return out
+
+
+def param_snapshot(payload):
+    """Снимок параметров начинки (АРХ_МЕРЫ_И_СМЫСЛ §6.1а): {(элемент, параметр): значение} по объявлению
+    `persist` класса (то же, по которому пишет `.m3d`) и список тождеств элементов стека."""
+    snap = {}
+    stack = []
+    for label, obj in _items_of(payload):
+        if label:
+            stack.append((id(obj), label, must_change(obj), obj if hasattr(obj, "sense_tool") else None))
+        try:
+            args, _sets = persist_args_of(obj)
+        except Exception:                              # noqa: BLE001 — нет объявления — параметров нет
+            continue
+        for k, v in args.items():
+            if k in ("base", "stack"):
+                continue
+            snap[(label, k)] = _pvalue(v)
+    return snap, stack
+
+
+def _ptext(v):
+    """Значение снимка → данные события: простое — само значение, объект — имя класса."""
+    return v[1] if v[0] == "v" else "<%s>" % v[1]
+
+
+def _tool_miss(reg, nd, item, label, frame, h):
+    """Фича-вычитание ничего не изменила: её инструмент (`sense_tool`) не дошёл до тела? → параметры
+    `NOT_TOUCHING` (зазор в мире, ближайшее место тела, инструмент — ссылкой на элемент стека) или None
+    (инструмент неизвестен или касается тела — тогда честный `NO_EFFECT`)."""
+    rm = item.sense_tool(h)
+    A = world_part(nd, h)
+    if rm is None or A is None or not rm.triangle_count:
+        return None
+    T = mesh_part(nd, rm, nd.world_matrix(), True, 0.0, h)
+    if T is None:
+        return None
+    near = representative_pair(A, T, distance(A, T, h, representative=False), h)
+    if near.distance <= max(A.error, A.diag * 1e-9) or near.ta is None:
+        return None
+    eps = A.diag * 1e-6 + near.distance * 1e-6
+    sa = site_ref(reg, A, A.site(near.ta, near.pa, eps), frame)
+    return {"op": "feature", "other": {"ref": "tool", "name": label}, "gap": near.distance,
+            "sites": [sa, None], "unit": reg.unit}
+
+
+def frame_names(scene):
+    """{id узла: уникальное имя в кадре} — тот же обход (`iter_nodes`) и отбор, что у пакета кадра."""
+    uniq = UniqueNames()
+    out = {}
+    for nd in scene.iter_nodes():
+        if nd.payload is not None and is_geometry(nd.payload):
+            out[nd.id] = uniq.take(getattr(nd, "name", None) or "node")[0]
+    return out
+
+
+def site_ref(registry, part, site, frame):
+    """Ссылка на место точки части (АРХ_МЕРЫ_И_СМЫСЛ §3а): ("face", (f,)) → грань; ("edge", (f1, f2)) →
+    ребро — пара граней; ("vertex", (f1, f2, f3…)) → вершина. Имена — реестра, цвета — `face_info`."""
+    kind, rows = site
+    infos = [face_info(part.faces, f, frame, part.node.color_salt) if part.faces is not None else
+             {"color": None, "color_name": None, "local_id": part.lids[f] if f < len(part.lids) else f} for f in rows]
+    names = [registry.name(part.node, inf["local_id"]) for inf in infos]
+    if kind == "face":
+        return {"ref": "face", "node": frame, "name": names[0], "color": infos[0]["color"],
+                "color_name": infos[0]["color_name"]}
+    return {"ref": kind, "node": frame, "names": names, "colors": [i["color"] for i in infos],
+            "color_names": [i["color_name"] for i in infos]}
+
+
+def body_ref(node, frame, closed):
+    """Ссылка на тело (АРХ_МЕРЫ_И_СМЫСЛ §3а): `node_info` по имени в кадре и соли узла + существительное."""
+    return node_info(frame, node.color_salt, node_kind(node.payload, closed))
 
 
 #: виды событий граней, которым нужны соседи по ребру ПОСЛЕ операции (ТЗ_ДИАГНОСТИКА Д2)
@@ -148,7 +234,8 @@ def _enrich(ev, geom, frame, names, h, adjacency=True, salt=0, angle=None):
 
 class _NodeState:
     """Что реестр помнит об узле на последней сверке."""
-    __slots__ = ("node", "geom", "material", "faces", "names", "sigs", "frame", "pose")
+    __slots__ = ("node", "geom", "material", "faces", "names", "sigs", "frame", "pose", "closed", "closed_of", "body",
+                 "dg", "params", "stack", "expect", "tool")
 
     def __init__(self, node):
         self.frame = None        # уникальное имя узла в кадре (соль id кадра) на последней сверке
@@ -159,12 +246,20 @@ class _NodeState:
         self.names = {}          # локальный id → имя
         self.sigs = None         # локальный id → подпись (лениво: только при сравнении)
         self.pose = None         # мировая матрица узла (кортеж 16) на последней сверке
+        self.closed = None       # замкнута ли геометрия (объявлено начинкой или по обходу)
+        self.closed_of = None    # геометрия, для которой посчитано `closed`
+        self.body = None         # ссылка на тело (`body_ref`) на последней сверке
+        self.dg = None           # обход треугольников геометрии (`proximity.digest`, локально) или None
+        self.params = None       # снимок параметров начинки (`param_snapshot`)
+        self.stack = None        # [(тождество, подпись)] элементов стека на последней сверке
+        self.tool = None         # элемент стека с инструментом (`sense_tool`, ТЗ С7) — объяснит NO_EFFECT
+        self.expect = None       # операция обязана изменить геометрию: подпись операции или None
 
 
 class NameRegistry:
     """Реестр имён граней одной сцены. Получать через `Scene.names` (сверяет при обращении)."""
 
-    __slots__ = ("version", "counter", "recomputed", "_nodes", "_by_name", "_log", "_materials")
+    __slots__ = ("version", "counter", "recomputed", "_nodes", "_by_name", "_log", "_materials", "_ops", "_dirty", "_settings", "frames", "unit")
 
     def __init__(self):
         self.version = ALPHABET_VERSION
@@ -174,6 +269,11 @@ class NameRegistry:
         self._by_name = {}        # имя → (id узла, локальный id)
         self._log = []            # события по порядку; отметка = длина журнала
         self._materials = {}      # имя материала → короткое имя (свой счётчик, АРХ §23.6)
+        self._ops = []            # записи операций, ждущие проверки контрактов (`scene.sense.settle`)
+        self._dirty = set()       # id узлов, добавленных / сдвинутых / изменённых с прошлой проверки
+        self.unit = 1.0           # метров в единице сцены последней сверки (текст зазоров)
+        self.frames = {}          # {id узла: уникальное имя в кадре} последней сверки
+        self._settings = None     # настройки проверки сцены (`scene.check`): выключатели находок
 
     # ——— запросы ——————————————————————————————————————————————————————————————
     def node_names(self, node):
@@ -240,27 +340,27 @@ class NameRegistry:
         которой нет у геометрии, повтор имени, номер имени за счётчиком — отказ."""
         h.stress()
         if self._nodes or self._log:
-            raise MalformedError("restore: реестр уже ведёт сцену")
+            raise MalformedError("restore: the registry already tracks the scene")
         by_name = {}
         nodes = {}
         for nd, names in per_node.items():
             geom = _geometry(nd.payload) if nd.payload is not None and is_geometry(nd.payload) else None
             if geom is None:
-                raise MalformedError("restore: имена у узла %r без геометрии" % nd.name)
+                raise MalformedError("restore: names on node %r without geometry" % nd.name)
             ids = face_ids(geom)
             h.stress_amount(len(ids) / 256.0)
             have = set(ids)
             for fid, nm in names.items():
                 if fid not in have:
-                    raise MalformedError("restore: у узла %r нет грани %r" % (nd.name, fid))
+                    raise MalformedError("restore: node %r has no face %r" % (nd.name, fid))
                 if nm in by_name:
-                    raise MalformedError("restore: имя %r выдано дважды" % nm)
+                    raise MalformedError("restore: name %r issued twice" % nm)
                 try:
                     num = number_of(nm)
                 except MalformedError:
-                    raise MalformedError("restore: %r — не имя алфавита" % nm) from None
+                    raise MalformedError("restore: %r is not an alphabet name" % nm) from None
                 if not (0 < num <= counter):
-                    raise MalformedError("restore: имя %r за счётчиком %d" % (nm, counter))
+                    raise MalformedError("restore: name %r beyond the counter %d" % (nm, counter))
                 by_name[nm] = (nd.id, fid)
             st = _NodeState(nd)
             st.geom = geom
@@ -281,8 +381,22 @@ class NameRegistry:
         """Событие вне сверки (дверь операций: `collapsed` — генератор схлопнут). ДАННЫЕ: словарь с
         `kind` и `node`; текст — `ChangesText`."""
         if not (isinstance(event, dict) and "kind" in event and "node" in event):
-            raise MalformedError("note: событие — словарь с kind и node")
-        self._log.append(dict(event))
+            raise MalformedError("note: an event is a dict with kind and node")
+        e = dict(event)
+        st = self._nodes.get(e.get("node_id"))
+        if st is not None and st.body is not None and "body" not in e:
+            e["body"] = dict(st.body)
+        if e["kind"] == "operation":                       # дверь операции: проверить контракт после неё
+            self._ops.append(e)
+            if st is not None and not e.get("explained"):
+                st.expect = e.get("label")                 # обязана изменить геометрию (NO_EFFECT)
+        self._log.append(e)
+
+    def take_pending(self):
+        """Записи операций и изменившиеся узлы с прошлой проверки осмысленности → (операции, id узлов)."""
+        ops, dirty = self._ops, self._dirty
+        self._ops, self._dirty = [], set()
+        return ops, dirty
 
     def events(self, since=0):
         return list(self._log[since:])
@@ -303,6 +417,8 @@ class NameRegistry:
     def sync(self, scene, h):
         """Сверить реестр со сценой: узлы по порядку обхода, пересчёт только изменившихся."""
         h.stress()
+        self._settings = getattr(scene, "check", None)
+        self.unit = getattr(scene, "unit", 1.0) or 1.0
         seen = set()
         stack = [scene.root]
         order = []
@@ -311,22 +427,35 @@ class NameRegistry:
             h.stress()
             order.append(nd)
             stack.extend(reversed(nd.children))
-        frames = {}                                    # уникальные имена узлов — как у пакета кадра:
-        uniq = UniqueNames()                           # тот же обход (iter_nodes) и тот же отбор
-        for nd in scene.iter_nodes():
-            if nd.payload is not None and is_geometry(nd.payload):
-                frames[nd.id] = uniq.take(getattr(nd, "name", None) or "node")[0]
+        frames = frame_names(scene)                    # уникальные имена узлов — как у пакета кадра
+        self.frames = frames                           # последняя сверка: читают `scene.sense` / `measure`
         for nd in order:
             if nd.payload is None or not is_geometry(nd.payload):
                 continue
             seen.add(nd.id)
+            start = len(self._log)
             st = self._nodes.get(nd.id)
             if st is None:
                 st = self._nodes[nd.id] = _NodeState(nd)
                 self._log.append({"kind": "node_created", "node": nd.name, "node_id": nd.id})
+                self._dirty.add(nd.id)
             geom = _geometry(nd.payload)
+            if geom is not st.closed_of:                   # замкнутость — объявленная или по обходу геометрии
+                dec = expected_closed(nd.payload)
+                st.closed = dec if dec is not None else _digest_of(geom, h)[0].closed
+                st.closed_of = geom
+            st.body = body_ref(nd, frames[nd.id], st.closed)
+            self._params(st, nd)
             if geom is not st.geom:
+                if st.geom is not None:
+                    self._dirty.add(nd.id)
                 self._update(st, geom, h, frames[nd.id], scene.surfaces.angle_for(nd))
+            elif st.expect is not None:                    # операция ждала изменений, геометрия та же
+                cs = self._settings
+                if cs is None or (cs.enabled and cs.rule("NO_EFFECT").enabled):
+                    self._log.append({"kind": "finding", "node": nd.name, "node_id": nd.id, "code": "NO_EFFECT",
+                                      "params": {"op": st.expect}})
+                st.expect = None
             st.frame = frames[nd.id]
             mat = nd.material
             if mat is not st.material:
@@ -339,19 +468,54 @@ class NameRegistry:
             pose = tuple(nd.world_matrix().m)
             if st.pose is not None and pose != st.pose:
                 old = st.pose
+                self._dirty.add(nd.id)
                 self._log.append({"kind": "node_moved", "node": nd.name, "node_id": nd.id,
                                   "from": (old[3], old[7], old[11]), "to": (pose[3], pose[7], pose[11]),
                                   "turned": any(old[i] != pose[i] for i in (0, 1, 2, 4, 5, 6, 8, 9, 10))})
             st.pose = pose
+            for e in self._log[start:]:                    # тело события — вид, имя, цвет (АРХ_МЕРЫ_И_СМЫСЛ §3)
+                e.setdefault("body", dict(st.body))
         for nid in [k for k in self._nodes if k not in seen]:
             st = self._nodes.pop(nid)
             gone = []
             for fid in list(st.faces):
                 nm = self._retire(st, fid)
                 gone.append({"kind": "deleted", "node": st.node.name, "node_id": nid, "face": fid, "name": nm})
-            self._log.extend(_enrich(gone, st.geom, st.frame, {}, h, adjacency=False, salt=st.node.color_salt))
-            self._log.append({"kind": "node_deleted", "node": st.node.name, "node_id": nid})
+            tail = _enrich(gone, st.geom, st.frame, {}, h, adjacency=False, salt=st.node.color_salt)
+            tail.append({"kind": "node_deleted", "node": st.node.name, "node_id": nid})
+            for e in tail:
+                if st.body is not None:
+                    e.setdefault("body", dict(st.body))
+            self._log.extend(tail)
         return self
+
+    def _params(self, st, nd):
+        """Разница снимков параметров и стека → `param_changed`, `stack_item_added` / `stack_item_removed`
+        (АРХ_МЕРЫ_И_СМЫСЛ §6.1а). Добавленный элемент стека обязан изменить геометрию (`expect`)."""
+        snap, stack = param_snapshot(nd.payload)
+        if st.params is not None:
+            old_ids = {i for i, _l, _m, _t in st.stack}
+            new_ids = {i for i, _l, _m, _t in stack}
+            for i, label, _m, _t in st.stack:
+                if i not in new_ids:
+                    self._log.append({"kind": "stack_item_removed", "node": nd.name, "node_id": nd.id, "item": label})
+            for i, label, must, tool in stack:
+                if i not in old_ids:
+                    self._log.append({"kind": "stack_item_added", "node": nd.name, "node_id": nd.id, "item": label})
+                    if must:                               # контракт элемента: обязан изменить геометрию
+                        st.expect = label
+                        st.tool = tool                     # инструмент фичи (С7): объяснит промах зазором
+            olabels = {i: l for i, l, _m, _t in st.stack}
+            for key, val in snap.items():
+                was = st.params.get(key)
+                if was is not None and was != val:
+                    item = key[0]
+                    if item and item not in olabels.values():   # элемент новый — его параметры не «сменились»
+                        continue
+                    self._log.append({"kind": "param_changed", "node": nd.name, "node_id": nd.id, "item": item,
+                                      "param": key[1], "from": _ptext(was), "to": _ptext(val)})
+        st.params = snap
+        st.stack = stack
 
     def _update(self, st, geom, h, frame, angle=None):
         self.recomputed += 1
@@ -360,9 +524,16 @@ class NameRegistry:
         old_ids = set(st.faces)
         new_ids = [fid for fid, _b in new]
         old_sig = new_sig = None
-        if st.faces:                                   # было что сравнивать: подписи старой и новой
-            old_sig = st.sigs if st.sigs is not None else _sigs_of(st.geom, h)
-            new_sig = _sigs_of(geom, h)
+        new_dg = None
+        if st.faces:                                   # было что сравнивать: подписи и меры старой и новой
+            if st.dg is None:
+                st.dg, _ids = _digest_of(st.geom, h)
+            if st.sigs is None:
+                oids = face_ids(st.geom)
+                st.sigs = {oids[f]: face_signature(st.dg.faces[f]) for f in range(len(oids))}
+            old_sig = st.sigs
+            new_dg, nids = _digest_of(geom, h)
+            new_sig = {nids[f]: face_signature(new_dg.faces[f]) for f in range(len(nids))}
         if st.faces and old_ids.isdisjoint(new_ids):
             rename = self._match(st.faces, old_sig, new_ids, new_sig, geom, h)   # запасной путь
         else:
@@ -397,15 +568,77 @@ class NameRegistry:
             names[fid] = nm
         for parent in sorted(splits, key=lambda p: new_ids.index(p) if p in new_set else len(new_ids)):
             pname = names.get(parent) or st.names.get(parent)
-            ev.append({"kind": "split", "node": nd.name, "node_id": nd.id, "face": parent, "name": pname,
-                       "children": splits[parent]})
+            sp = {"kind": "split", "node": nd.name, "node_id": nd.id, "face": parent, "name": pname,
+                  "children": splits[parent]}
+            if parent not in new_set:                  # родитель ушёл целиком (разрезан и убран): сведения — его
+                was = next((g for g in gone if g["face"] == parent), None)
+                if was is not None:
+                    sp.update({k: v for k, v in was.items() if k not in ("kind", "children")})
+                    sp["adjacent"] = []
+            ev.append(sp)
+        old_dg = st.dg
         st.faces = new_ids
         st.names = names
         st.sigs = new_sig                              # None, если не считались (первая сверка)
+        st.dg = new_dg
         st.geom = geom
         tail = [e for e in ev if e["kind"] != "deleted"]
         _enrich(tail, geom, frame, names, h, salt=nd.color_salt, angle=angle)
+        ev.extend(self._sense(st, old_dg, new_dg, ev, geom, frame, names, h))
         self._log.extend(ev)
+
+    def _sense(self, st, old, new, ev, geom, frame, names, h):
+        """Общие находки сверки (АРХ_МЕРЫ_И_СМЫСЛ §6.1) — ДАННЫЕ: геометрия пуста; испортилась (новые грани
+        нулевой площади, открытые и не-многообразные рёбра, вывернулась, объём ноль); операция, обязанная
+        что-то изменить, не изменила ни одной грани."""
+        out = self._sense_raw(st, old, new, ev, geom, frame, names, h)
+        cs = self._settings
+        if cs is None:
+            return out
+        if not cs.enabled:
+            return []
+        return [e for e in out if cs.rule(e["code"]).enabled]
+
+    def _sense_raw(self, st, old, new, ev, geom, frame, names, h):
+        nd = st.node
+        out = []
+        expect, st.expect = st.expect, None
+        tool, st.tool = st.tool, None
+        base = {"kind": "finding", "node": nd.name, "node_id": nd.id}
+        if not st.faces:
+            if old is not None and old.tris:
+                out.append(dict(base, code="EMPTY_RESULT", params={}))
+            return out
+        if expect is not None and not any(e["kind"] in ("created", "deleted", "modified", "split") for e in ev):
+            cs = self._settings
+            want = tool is not None and (cs is None or cs.rule("NOT_TOUCHING").enabled)
+            miss = _tool_miss(self, nd, tool, expect, frame, h) if want else None
+            out.append(dict(base, code="NOT_TOUCHING", params=miss) if miss is not None
+                       else dict(base, code="NO_EFFECT", params={"op": expect}))
+        if old is None or new is None:
+            return out
+        issues = {}
+        ids = face_ids(geom)
+        old_zero = len(zero_area_faces(old))
+        zero = zero_area_faces(new)
+        if len(zero) > old_zero:
+            refs = []
+            for f in zero[:16]:
+                inf = face_info(geom.faces, f, frame, nd.color_salt)
+                refs.append({"ref": "face", "node": frame, "name": names.get(ids[f]), "color": inf["color"],
+                             "color_name": inf["color_name"]})
+            issues["zero_area"] = refs
+        if new.boundary > old.boundary:
+            issues["open_edges"] = (old.boundary, new.boundary)
+        if new.nonmanifold > old.nonmanifold:
+            issues["nonmanifold"] = (old.nonmanifold, new.nonmanifold)
+        if old.closed and new.closed and old.volume > 0.0 and new.volume < 0.0:
+            issues["inside_out"] = True
+        if new.closed and abs(new.volume) <= 1e-9 * (new.diag ** 3 or 1.0) and not (old.closed and abs(old.volume) <= 1e-9 * (old.diag ** 3 or 1.0)):
+            issues["zero_volume"] = True
+        if issues:
+            out.append(dict(base, code="DEGENERATE", params=issues))
+        return out
 
     @staticmethod
     def _match(old_ids, old_sig, new_ids, new_sig, geom, h):
@@ -414,6 +647,8 @@ class NameRegistry:
         h.bits_cost(len(new_ids), 16); h.bits_cost(len(old_ids), 16)
         h.stress_amount(len(new_ids) * len(old_ids) / 64.0)
         pos = geom.positions
+        if not len(pos) or not new_ids or not old_ids:   # пустая геометрия (булеан съел всё) — сопоставлять нечего
+            return {}
         lo = [min(pos[i::3]) for i in range(3)]; hi = [max(pos[i::3]) for i in range(3)]
         size = _math.sqrt(sum((hi[i] - lo[i]) ** 2 for i in range(3))) or 1.0
         pairs = []

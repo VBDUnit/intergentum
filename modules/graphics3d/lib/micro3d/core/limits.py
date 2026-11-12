@@ -35,7 +35,7 @@ def _ceil_pos(x):
     палим ровно бесконечность и NaN, как договорено.
     """
     if x != x or x == _INF or x == -_INF:
-        raise EffortExhaustedError("вычисление опасности сорвалось (inf/NaN)")
+        raise EffortExhaustedError("danger estimate failed (inf/NaN)")
     if x <= 0:
         return 0
     xi = int(x)
@@ -168,7 +168,7 @@ class Homeostasis:
     #                       места (НЕ порог: пока биты в норме — плата ноль).
 
     def _panic_sero(self, why):
-        raise EffortExhaustedError("серотонин выгорел: " + why)
+        raise EffortExhaustedError("effort exhausted: " + why)
 
     def stress(self):
         """
@@ -179,17 +179,17 @@ class Homeostasis:
         # §1: пол-в-единицу — чистый int, за сам факт обращения
         self._sero -= 1
         if self._sero <= 0:
-            self._panic_sero("слишком много работы")
+            self._panic_sero("too much work")
         # §2: упорство. Капля = int(pow(base, ops/div)) — СТРОГО float, int на выходе
         # (§14/§19-D: Decimal запрещён, показатель в млн разнёс бы произвольную точность
         # в bigint-бомбу). Страж inf/NaN — на случай чужой задранной калибровки.
         self._ops += 1
         p = pow(self.SENS_BASE, self._ops / self.SENS_DIV)
         if p != p or p == float("inf"):        # NaN / inf — существо и так при смерти
-            self._panic_sero("упорство: накрутка ушла в бесконечность")
+            self._panic_sero("persistence: the counter went to infinity")
         self._sero -= int(p)
         if self._sero <= 0:
-            self._panic_sero("упорство / зацикливание")
+            self._panic_sero("persistence / looping")
         return self._sero
 
     def stress_amount(self, cost):
@@ -204,7 +204,7 @@ class Homeostasis:
         if c:
             self._sero -= c
             if self._sero <= 0:
-                self._panic_sero("объём операции слишком велик")
+                self._panic_sero("the operation is too large")
         return self._sero
 
     def bits_cost(self, n, k):
@@ -219,7 +219,7 @@ class Homeostasis:
             n = int(n)
         bl = n.bit_length()
         if bl > self._max_bits:
-            self._panic_sero("разрядность int за гранью разумного (защита учёта)")
+            self._panic_sero("int width beyond reason (accounting guard)")
         # ЭКСПОНЕНТА от превышения, а не линия (канон §6 «2^(аргумент − порог)», §14 «биты
         # можно возвести в квадрат или куб»). Линейная плата bl−k была СЛИШКОМ МЯГКОЙ: 4000-битное
         # число стоило ~4000 из 50 млн, выживало гейт и валило float-арифметику ниже по течению —
@@ -237,7 +237,7 @@ class Homeostasis:
             toll = _ceil_pos(2.0 ** min(over, 200) - 1.0)
             self._sero -= toll
             if self._sero <= 0:
-                self._panic_sero("слишком широкое число (защита учёта)")
+                self._panic_sero("number too wide (accounting guard)")
         return n
 
     def strangeness(self, value, point):
@@ -257,7 +257,7 @@ class Homeostasis:
             return self._sero
         e = 1e7 * pow(100.0, x) if x < 140.0 else _INF  # pow бросает за ~1e308 — не даём
         if not (e < self._sero):                        # ≥ остатка, inf, NaN — всё
-            self._panic_sero("величина за точкой страха (%r при точке %r)" % (value, point))
+            self._panic_sero("value beyond the fear point (%r at point %r)" % (value, point))
         return self.stress_amount(e)
 
     def fear_total(self, kind, amount, point):
@@ -267,7 +267,7 @@ class Homeostasis:
         Сумма — только вход `strangeness` (как глубина — вход экспоненты): заряжает, не отказывает.
         """
         if amount < 0:
-            raise GeometryCoreError("fear_total отрицательной величины (забытый зажим?)")
+            raise GeometryCoreError("fear_total of negative value (forgotten clamp?)")
         t = self._totals
         if t is None:
             t = self._totals = {}
@@ -297,13 +297,13 @@ class Homeostasis:
         """
         n = len(s)
         if n > self._max_bits:
-            self._panic_sero("строка-число абсурдной длины (защита учёта)")
+            self._panic_sero("numeric string of absurd length (accounting guard)")
         self.stress()                          # §1 пол + §2 упорство
         self.stress_amount(n)                  # §3 величина: длина строки (парс ~ n)
         try:
             return int(s)
         except (ValueError, TypeError):
-            raise MalformedError("не число")
+            raise MalformedError("not a number")
 
     # ——— упорство по глубине (вложенность → экспонента) ————————————————————————
 
@@ -329,8 +329,7 @@ class Homeostasis:
         new_live = self._cortisol_live + nbytes
         if new_live > self._cortisol_ceiling:
             raise MemoryExceededError(
-                "кортизол пробит: пик памяти превысил потолок "
-                "(%d > %d байт)" % (new_live, self._cortisol_ceiling))
+                "memory exceeded: peak memory over the ceiling (%d > %d bytes)" % (new_live, self._cortisol_ceiling))
         self._cortisol_live = new_live
         return nbytes
 
@@ -361,10 +360,10 @@ class Homeostasis:
         аллокация проходит через существо, а не мимо.
         """
         if count < 0:
-            raise MalformedError("отрицательный размер буфера")
+            raise MalformedError("negative buffer size")
         isz = self._ITEMSIZE.get(typecode)
         if isz is None:
-            raise UnsupportedError("неизвестный typecode: %r" % (typecode,))
+            raise UnsupportedError("unknown typecode: %r" % (typecode,))
         # Реестр int-перевода #2: count = число элементов буфера. Норма — тысячи
         # (вершины примитива) до ~десятков млн (крупный меш); буфер в миллиард
         # (30 бит) элементов уже подозрителен. bits_cost со сдвигом 30: до миллиарда
@@ -379,7 +378,7 @@ class Homeostasis:
         except (OverflowError, MemoryError):
             # перевели бы голый MemoryError в нашу различимую панику
             self.release(nbytes)
-            raise MemoryExceededError("аллокация не удалась")
+            raise MemoryExceededError("allocation failed")
 
 
 class _Descent:
@@ -401,7 +400,7 @@ class _Descent:
             # 1<<d за 60 бит — уже мегатонны; сначала оплати саму глубину линейно,
             # это добьёт до смерти раньше, чем сдвиг сконструирует гигантский int
             h.stress_amount(d)
-            h._panic_sero("вложенность за гранью разумного (кольцо/бездна, §15)")
+            h._panic_sero("nesting beyond reason (ring/abyss, §15)")
         h.stress_amount(1 << d)                # §15 экспонента глубины, целым
         return h
 
@@ -476,7 +475,7 @@ def _chk_seg(h, name, v, lo=3):
     убивал процесс OOM до единого треугольника).
     """
     if not isinstance(v, int) or v < lo:
-        raise MalformedError("%s: >= %d, целое" % (name, lo))
+        raise MalformedError("%s: >= %d, integer" % (name, lo))
     h.bits_cost(v, 30)                       # число от вызывающего (§14)
     h.stress()
     h.stress_amount(v / 8.0)   # работа: точка профиля

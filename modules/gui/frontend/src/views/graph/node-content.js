@@ -27,6 +27,8 @@ export function installNodeContent(engine, mirror, opts = {}) {
   // правка сообщения ленты (решение владельца 12.11): тул edit_message лентой GUI-активности
   const edit = opts.commands ? (id, args) => opts.commands.send(INTENT.EDIT_MESSAGE, { activity: id, ...args }) : null;
   const remove = opts.commands ? (id, args) => opts.commands.send(INTENT.DELETE_MESSAGE, { activity: id, ...args }) : null;
+  // «Стоп» поля ввода (решение владельца 12.11): остановить генерацию агента
+  const stop = opts.commands ? (id) => opts.commands.send(INTENT.STOP_GENERATION, { activity: id }) : null;
 
   // --- агент и тул: лента ------------------------------------------------------------------------------------
 
@@ -41,7 +43,7 @@ export function installNodeContent(engine, mirror, opts = {}) {
   }
 
   function makeFeed() {
-    const v = createFeedView(feeds, { send, edit, remove });
+    const v = createFeedView(feeds, { send, edit, remove, stop });
     const c = { el: v.el, view: v };
     c.onShow = (nodeId, ctx) => v.onShow(`${PLACE}/${v.activityId}`, { lod: ctx.lod, getScale: ctx.getScale, emit: ctx.emit });
     c.onHide = () => v.onHide();

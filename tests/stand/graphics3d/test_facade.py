@@ -52,7 +52,7 @@ class FacadeStand(HeavyStandCase):
 
     async def test_script_builds_a_part_and_reads_the_scene(self):
         await self.catalog_ready()
-        script = 'part = cq.Workplane("XY").box(2, 1, 0.5)\nm3d.text()'
+        script = 'import cadquery as cq\npart = cq.Workplane("XY").box(2, 1, 0.5)\nm3d.text()'   # как пишет модель
         _, answer = await self.call(script=script, packages='ThreeD', seconds=300)
         text = self.text_of(answer)
         self.assertNotIn('Error', text.split('\n')[0], text)

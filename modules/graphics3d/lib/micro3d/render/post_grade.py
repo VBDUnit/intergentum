@@ -33,9 +33,9 @@ def _num(name, v, lo=None, hi=None, lo_open=False):
     try:
         f = float(v)
     except (TypeError, ValueError, OverflowError):
-        raise MalformedError("%s: число" % name)
+        raise MalformedError("%s: a number" % name)
     if f != f or abs(f) == float("inf"):
-        raise MalformedError("%s: конечное число" % name)
+        raise MalformedError("%s: a finite number" % name)
     if lo is not None and (f < lo or (lo_open and f == lo)):
         raise MalformedError("%s: %s %g" % (name, ">" if lo_open else "≥", lo))
     if hi is not None and f > hi:
@@ -45,20 +45,20 @@ def _num(name, v, lo=None, hi=None, lo_open=False):
 
 def _int(name, v, lo, hi):
     if isinstance(v, bool) or not isinstance(v, int) or not (lo <= v <= hi):
-        raise MalformedError("%s: целое в [%d, %d]" % (name, lo, hi))
+        raise MalformedError("%s: an integer in [%d, %d]" % (name, lo, hi))
     return v
 
 
 def _scene_color(els, n, who):
     e = els[n]
     if e.referred != "scene" or e.comps < 3:
-        raise MalformedError("%s: %r — не сценовый цветовой буфер (%s)" % (who, n, e.referred))
+        raise MalformedError("%s: %r is not a scene color buffer (%s)" % (who, n, e.referred))
 
 
 def _display_color(els, n, who):
     e = els[n]
     if e.referred != "display" or e.comps < 3:
-        raise MalformedError("%s: %r — не цветовой буфер отображения (%s); сцену — до Display" % (who, n, e.referred))
+        raise MalformedError("%s: %r is not a display color buffer (%s); the scene — before Display" % (who, n, e.referred))
 
 
 def _clamp01(v):
@@ -76,7 +76,7 @@ class ChannelGain(PostProcessor):
     def __init__(self, source, gains, output=None):
         g = tuple(gains)
         if len(g) != 3:
-            raise MalformedError("ChannelGain.gains: три множителя")
+            raise MalformedError("ChannelGain.gains: three multipliers")
         self.gains = (_num("gain", g[0]), _num("gain", g[1]), _num("gain", g[2]))
         self.source = source; self.output = output or source
 
@@ -182,7 +182,7 @@ class AutoExposureStep(PostProcessor):
         else:
             lavg = None; ev = 0.0
         ev = min(self.ev_max, max(self.ev_min, ev))
-        self.note = {"звено": "AutoExposure", "ev": float(ev), "log_average": lavg, "pixels": n, "key": self.key}
+        self.note = {"stage": "AutoExposure", "ev": float(ev), "log_average": lavg, "pixels": n, "key": self.key}
         return 2.0 ** ev
 
     def run(self, bufs, rect, params, h):
@@ -208,7 +208,7 @@ class AutoExposure(PostMacro):
 def _cam_payload(camera):
     cam = getattr(camera, "payload", camera)
     if not isinstance(cam, Camera):
-        raise MalformedError("Vignette: physical=True — нужна камера (узел камеры или Camera)")
+        raise MalformedError("Vignette: physical=True needs a camera (a camera node or a Camera)")
     return cam
 
 
@@ -233,7 +233,7 @@ class VignetteStep(PostProcessor):
 
     def check(self, els):
         if els[self.source].comps < 3:
-            raise MalformedError("Vignette: %r — не цветовой буфер" % self.source)
+            raise MalformedError("Vignette: %r is not a color buffer" % self.source)
 
     def declare(self, els):
         e = els[self.source]
@@ -362,11 +362,11 @@ def _points(pts, who):
     try:
         p = sorted((_clamp01(float(x)), _clamp01(float(y))) for x, y in pts)
     except (TypeError, ValueError):
-        raise MalformedError("%s: точки (x, y)" % who)
+        raise MalformedError("%s: points (x, y)" % who)
     if not p:
-        raise MalformedError("%s: нужна хотя бы одна точка" % who)
+        raise MalformedError("%s: at least one point is needed" % who)
     if any(v != v for xy in p for v in xy):
-        raise MalformedError("%s: точки — конечные числа" % who)
+        raise MalformedError("%s: points are finite numbers" % who)
     return tuple(p)
 
 
@@ -393,14 +393,14 @@ class Curves(_DisplayColor):
     def __init__(self, points=None, channels=None, source="color", encoded=True):
         self._enc(encoded)
         if (points is None) == (channels is None):
-            raise MalformedError("Curves: points ИЛИ channels")
+            raise MalformedError("Curves: points OR channels")
         if points is not None:
             p = _points(points, "Curves")
             self.pts = (p, p, p)
         else:
             ch = dict(channels)
             if not ch or any(k not in (0, 1, 2) for k in ch):
-                raise MalformedError("Curves.channels: ключи 0, 1, 2 (R, G, B)")
+                raise MalformedError("Curves.channels: keys 0, 1, 2 (R, G, B)")
             self.pts = tuple(_points(ch[k], "Curves") if k in ch else None for k in (0, 1, 2))
         self.source = source
 
@@ -487,7 +487,7 @@ def parse_cube(text, h=None):
     if isinstance(text, (bytes, bytearray)):
         text = bytes(text).decode("utf-8", "replace")
     if not isinstance(text, str):
-        raise MalformedError("parse_cube: текст")
+        raise MalformedError("parse_cube: text")
     h.stress()
     h.stress_amount(len(text) / 64.0)
     h.charge(len(text) * 2)
@@ -501,7 +501,7 @@ def parse_cube(text, h=None):
         w = t.split()
         key = w[0].upper()
         if key == "LUT_1D_SIZE":
-            raise UnsupportedError("parse_cube: 1D LUT не поддержан (только LUT_3D_SIZE)")
+            raise UnsupportedError("parse_cube: 1D LUT is not supported (only LUT_3D_SIZE)")
         if key == "LUT_3D_SIZE":
             if len(w) != 2 or not w[1].isdigit():
                 raise MalformedError("parse_cube: LUT_3D_SIZE N")
@@ -510,7 +510,7 @@ def parse_cube(text, h=None):
             h.stress_amount(n * n * n / 16.0)            # N³ строк — до их чтения
             h.charge(n * n * n * 3 * 8)
             if not (2 <= n <= _CUBE_MAX):
-                raise MalformedError("parse_cube: LUT_3D_SIZE в [2, %d]" % _CUBE_MAX)
+                raise MalformedError("parse_cube: LUT_3D_SIZE in [2, %d]" % _CUBE_MAX)
             size = n
         elif key in ("DOMAIN_MIN", "DOMAIN_MAX"):
             v = _triple(w[1:], k)
@@ -526,7 +526,7 @@ def parse_cube(text, h=None):
     else:
         body = len(lines)
     if size is None:
-        raise MalformedError("parse_cube: нет LUT_3D_SIZE")
+        raise MalformedError("parse_cube: no LUT_3D_SIZE")
     if any(hi[q] <= lo[q] for q in range(3)):
         raise MalformedError("parse_cube: DOMAIN_MAX > DOMAIN_MIN")
     need = size ** 3
@@ -536,22 +536,22 @@ def parse_cube(text, h=None):
         if not t or t.startswith("#"):
             continue
         if len(data) >= need * 3:
-            raise MalformedError("parse_cube: строк больше N³ = %d" % need)
+            raise MalformedError("parse_cube: more lines than N³ = %d" % need)
         data.extend(_triple(t.split(), k))
     if len(data) != need * 3:
-        raise MalformedError("parse_cube: строк %d, нужно N³ = %d" % (len(data) // 3, need))
+        raise MalformedError("parse_cube: %d lines, N³ = %d needed" % (len(data) // 3, need))
     return Cube(size, lo, hi, data)
 
 
 def _triple(w, k):
     if len(w) != 3:
-        raise MalformedError("parse_cube: строка %d — три числа" % (k + 1))
+        raise MalformedError("parse_cube: line %d — three numbers" % (k + 1))
     try:
         v = tuple(float(x) for x in w)
     except ValueError:
-        raise MalformedError("parse_cube: строка %d — не числа" % (k + 1))
+        raise MalformedError("parse_cube: line %d — not numbers" % (k + 1))
     if any(x != x or abs(x) == float("inf") for x in v):
-        raise MalformedError("parse_cube: строка %d — числа не конечны" % (k + 1))
+        raise MalformedError("parse_cube: line %d — numbers are not finite" % (k + 1))
     return v
 
 
@@ -584,7 +584,7 @@ class LUT(_DisplayColor):
         self._enc(encoded)
         given = [v is not None for v in (cube, path, text)]
         if sum(given) != 1:
-            raise MalformedError("LUT: ровно одно из cube=, path=, text=")
+            raise MalformedError("LUT: exactly one of cube=, path=, text=")
         if path is not None:
             hh = _builder_h(h)
             hh.stress()

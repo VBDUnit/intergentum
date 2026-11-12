@@ -130,7 +130,7 @@ class _Source:
             for k, (comp, _tc) in keys.items():
                 col = corner_column(src, k, h)     # ключ вершин — выражается углами без потерь
                 if col is not None and col[0] != comp:
-                    raise MalformedError("ключ углов %r: у источников разное число компонент" % k)
+                    raise MalformedError("corner key %r: sources have different component counts" % k)
                 cols[k] = col[1] if col is not None else None   # нет у источника — нули
             for t in range(tc):
                 ia, ib, ic = idx[3 * t], idx[3 * t + 1], idx[3 * t + 2]
@@ -157,7 +157,7 @@ class _Source:
     def _grid(self, h):
         n = len(self.tris)
         if n == 0:
-            raise MalformedError("transfer_corners: у источников нет треугольников")
+            raise MalformedError("transfer_corners: the sources have no triangles")
         lo = [math.inf] * 3; hi = [-math.inf] * 3
         for a, b, c, _f in self.tris:
             for p in (a, b, c):
@@ -263,7 +263,7 @@ def _corner_keys(sources):
         for k, (comp, d) in src.tri_corners.columns().items():
             code = d.typecode if isinstance(d, _array.array) else "d"
             if keys.setdefault(k, (comp, code))[0] != comp:
-                raise MalformedError("ключ углов %r: у источников разное число компонент" % k)
+                raise MalformedError("corner key %r: sources have different component counts" % k)
     return keys
 
 
@@ -278,7 +278,7 @@ def transfer_corners(h, sources, dst):
         return dst
     clash = set(keys) & set(dst.channels)
     if clash:
-        raise MalformedError("transfer_corners: у результата %s — ключи вершин" % sorted(clash))
+        raise MalformedError("transfer_corners: the result has vertex keys %s" % sorted(clash))
     src = _Source(h, sources, keys)
     pos = dst.positions
     faces = _dst_faces(dst)                        # [(строки углов, вершины)]
@@ -323,7 +323,7 @@ def transfer_faces(h, sources, dst):
     h = _builder_h(h)
     h.stress()
     if not isinstance(dst, PolyMesh):
-        raise MalformedError("transfer_faces: результат — PolyMesh")
+        raise MalformedError("transfer_faces: the result is a PolyMesh")
     src = _Source(h, sources, {})
     tabs = [s.faces for s in sources]
     sids = []
@@ -337,7 +337,7 @@ def transfer_faces(h, sources, dst):
                 continue
             kind = "list" if isinstance(data, list) else data.typecode
             if keys.setdefault(k, (comp, kind))[0] != comp:
-                raise MalformedError("колонка граней %r: у источников разное число компонент" % k)
+                raise MalformedError("face column %r: sources have different component counts" % k)
     pos = dst.positions
     nf = dst.face_count
     h.stress_amount(nf / 16.0)

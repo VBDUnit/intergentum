@@ -99,7 +99,7 @@ def resolve_exposure(exposure=None, ev100=None):
         try:
             ev = float(ev100)
         except (TypeError, ValueError, OverflowError):
-            raise MalformedError("ev100: число")
+            raise MalformedError("ev100: a number")
         if ev != ev:
             raise MalformedError("ev100: NaN")
         try:
@@ -111,9 +111,9 @@ def resolve_exposure(exposure=None, ev100=None):
     try:
         e = float(exposure)
     except (TypeError, ValueError, OverflowError):
-        raise MalformedError("exposure: неотрицательное число")
+        raise MalformedError("exposure: a non-negative number")
     if e != e or e < 0.0:
-        raise MalformedError("exposure: неотрицательное число")
+        raise MalformedError("exposure: a non-negative number")
     return e
 
 

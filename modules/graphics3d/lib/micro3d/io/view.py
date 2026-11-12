@@ -16,6 +16,7 @@
 """
 import base64
 import json
+import struct as _struct
 import math
 import zlib
 import array as _array
@@ -25,14 +26,15 @@ from ..core.errors import MalformedError
 from ..image.png import encode_png
 from ..mesh.sets import LineSet, PointSet
 from ..render.assign import Assigner
-from ..render.background import clear_of, resolve as _resolve_env_bg
+from ..materials.envchain import env_atlas
+from ..render.background import clear_of, reflection_chain, resolve as _resolve_env_bg
 from ..render.camera import resolve_camera
 from ..render.display import check_tonemap, resolve_exposure
 from ..render.elements import face_value
 from ..render.ids import MarkupContext
 from ..render.modes import face_markup
 from ..render.prepare import attach_color_salts, build_render_package
-from ..render.renderer import ProjectionRenderer
+from ..render.api import render_projection
 from ..scene.cameras import OrthographicCamera, PerspectiveCamera
 from ..scene.entity import is_geometry
 from ..scene.lights import LK_AREA, LK_DIR, LK_POINT, LK_SKY, LK_SPOT
@@ -181,14 +183,18 @@ def _camera_json(node, aspect, rep):
     else:
         d.update(type="perspective", fov_y=math.radians(60.0), near=getattr(cam, "near", 0.01),
                  far=getattr(cam, "far", 10000.0), approx=True)
-        rep.note("камера «%s» (%s) — в просмотрщике перспективой того же направления" % (d["name"], type(cam).__name__))
+        rep.note('camera "%s" (%s) — in the viewer as a perspective of the same direction' % (d["name"], type(cam).__name__))
     ev = cam.ev100()
     d["exposure"] = resolve_exposure(None, ev) if ev is not None else 1.0
     return d
 
 
+#: ширина зеркального уровня цепочки окружения в снимке (просмотрщик — превью; уровни — половинные float)
+VIEW_ENV_W0 = 256
+
+
 def encode_view(scene, camera_node=None, width=1280, height=720, tonemap="neutral", bake_size=256,
-                markup_level="face", report=None):
+                markup_level="face", report=None, reflections=True):
     """
     Снимок сцены для веб-просмотрщика (ТЗ_ПРОСМОТРЩИК) → байты GLB. Сырьё — у рендера: пакет рендера
     (меши после триангуляции, материалы по треугольникам, свет `bake_lights`), сведения о гранях — те
@@ -196,12 +202,15 @@ def encode_view(scene, camera_node=None, width=1280, height=720, tonemap="neutra
     аспектом `width/height`. `bake_size` — сторона запекания процедурных полей материалов в UV
     (как у `encode_gltf`). Отчёт кодека (что запечено, что приближено) — в `report` (Report).
     Сцена из любого формата — сначала `load()`; снимок строится из сцены, не из файла.
+    `reflections` — класть ли цепочку отражения окружения (ТЗ_ОКРУЖЕНИЕ E5: та же, что у рендеров; уровень 0 —
+    шириной `VIEW_ENV_W0`, половинные float); False — снимок меньше, просмотрщик отражает средней.
     """
+    scene._ensure_surfaces()     # основатели поверхностей — в меши рендера, как перед кадром разметки (ТЗ_MVP М3)
     with scene._process(log_px=max(1, int(width)) * max(1, int(height))):
         h = scene.h
         rep = report if report is not None else Report()
         if not isinstance(bake_size, int) or isinstance(bake_size, bool) or bake_size < 1:
-            raise MalformedError("encode_view: bake_size — целое ≥ 1")
+            raise MalformedError("encode_view: bake_size — an integer ≥ 1")
         check_tonemap(tonemap)
         w = max(1, int(width)); ht = max(1, int(height))
         aspect = w / float(ht)
@@ -212,7 +221,7 @@ def encode_view(scene, camera_node=None, width=1280, height=720, tonemap="neutra
         ctx = MarkupContext(pkg, scene)
         geo = [nd for nd in scene.iter_nodes() if is_geometry(nd.payload)]
         if len(geo) != len(pkg.node_names):                       # тот же обход, что у пакета — сверка
-            raise MalformedError("encode_view: узлы сцены разошлись с пакетом рендера")
+            raise MalformedError("encode_view: scene nodes diverged from the render package")
         # материалы по треугольникам — слой назначения тем же порядком, что у пакета (номера совпадают)
         assigner = Assigner(None, h)
         out = _Out(h, rep, bake_size, True)
@@ -319,7 +328,7 @@ def encode_view(scene, camera_node=None, width=1280, height=720, tonemap="neutra
             h.stress()
             lights.append(_light_json(rec, name))
             if rec.kind == LK_SKY and getattr(rec, "field", None) is not None:
-                rep.note("небо «%s» — поле по направлению; в просмотрщике v1 — его средняя" % name)
+                rep.note('sky "%s" — a field by direction; in viewer v1 — its mean' % name)
         cams = []
         for nd in scene.iter_nodes():
             if isinstance(nd.payload, (PerspectiveCamera, OrthographicCamera)) or nd is cam_node:
@@ -332,16 +341,25 @@ def encode_view(scene, camera_node=None, width=1280, height=720, tonemap="neutra
             active = next(i for i, c in enumerate(cams) if c["name"] == (getattr(cam_node, "name", None) or "camera"))
         bgd = {"color": list(clear_of(bg))}
         if bg is not None and bg.node is not None:
-            rep.note("фон — поле; в просмотрщике v1 — прозрачный")
+            rep.note("background — a field; in viewer v1 — transparent")
         envd = {"mean": list(env.mean), "visible": bool(env.visible), "field": env.node is not None}
-        if env.node is not None:
-            rep.note("окружение — поле по направлению; в просмотрщике v1 — его средняя")
+        if not isinstance(reflections, bool):
+            raise MalformedError("encode_view: reflections — True or False")
+        chain = reflection_chain(env, pkg, reflections, "scene", h)
+        if chain is not None:                          # отражение окружения (E5): атлас цепочки — половинные float
+            aw, ah, adata, geo = env_atlas(chain, VIEW_ENV_W0, h)
+            rgb = [min(65504.0, max(-65504.0, adata[i])) for i in range(len(adata)) if i % 4 != 3]
+            raw = _struct.pack("<%de" % len(rgb), *rgb)      # RGB построчно (альфа атласа не нужна)
+            envd["chain"] = {"bufferView": out.view(raw), "width": aw, "height": ah, "levels": [list(g) for g in geo],
+                             "strength": float(chain.strength)}
+        elif env.node is not None:
+            rep.note("environment — a field by direction; in the viewer — its mean")
         doc = out.doc
         doc["scenes"] = [{"name": "view", "nodes": list(range(len(doc["nodes"])))}]
         doc["scene"] = 0
         bb = pkg.bbox
         doc.setdefault("extensions", {})[EXTENSION] = {
-            "version": VERSION, "up": "Y", "unit": scene.unit, "strings": strings.items,
+            "version": VERSION, "up": scene.up, "unit": scene.unit, "strings": strings.items,
             "nodes": nodes_json, "lights": lights, "ambient": list(pkg.env), "environment": envd,
             "background": bgd, "cameras": cams, "camera": active,
             "display": {"tonemap": tonemap, "aspect": aspect},
@@ -377,8 +395,8 @@ def view_image(scene, width=640, height=480, camera_node=None, mode="hq", markup
     kw = dict(_IMAGE_MODES[mode] or {})
     if mode == "markup":
         kw["mode"] = face_markup(level=markup_level)
-    res = ProjectionRenderer().render(scene, camera_node, w, ht, elements=["color"], workers=workers, pool=pool, **kw)
-    buf = res["color"]
+    # готовый кадр режима (канал color: у разметки — цвета граней с подписями), как у render_projection
+    buf = render_projection(scene, camera_node, w, ht, workers=workers, pool=pool, **kw)
     with scene._process(log_px=w * ht):
         return encode_png(buf.width, buf.height, 4, buf.to_rgba8(), scene.h)
 
@@ -390,5 +408,5 @@ def viewer_html():
     картинку `view_image` или пишет сообщение."""
     raw = zlib.decompress(base64.b64decode("".join(_PAGE)))
     if len(raw) != _PAGE_SIZE:
-        raise MalformedError("viewer_html: встроенная страница повреждена")
+        raise MalformedError("viewer_html: the built-in page is damaged")
     return raw.decode("utf-8")

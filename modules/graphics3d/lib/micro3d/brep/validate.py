@@ -62,11 +62,10 @@ def brep_validate(brep, check_euler=True):
         elif n > 2:
             _немани += 1
     if _висячих:
-        errs.append("I0: %d рёбер с ОДНИМ коэджем — оболочка не замкнута "
-                    "(разрыв топологии, меш будет негерметичным)" % _висячих)
+        errs.append("I0: %d edges with ONE coedge — the shell is not closed (topology gap, the mesh will not be "
+                    "watertight)" % _висячих)
     if _немани:
-        errs.append("I0: %d рёбер с ТРЕМЯ и более коэджами — не-манифолд "
-                    "(слипание граней)" % _немани)
+        errs.append("I0: %d edges with THREE or more coedges — non-manifold (faces glued together)" % _немани)
     # I7: ВНУТРЕННЯЯ ПЕТЛЯ НЕ КАСАЕТСЯ ВНЕШНЕЙ (Fable #15).
     # Ловит «шов сквозь дырку»: у патрубка кольцо-дырка село ровно на шов боковины, и ребро
     # внешней петли прошло через внутренность дырки. Тело при этом проходило validate с
@@ -103,8 +102,8 @@ def brep_validate(brep, check_euler=True):
                         плохо += 1
                         break
             if плохо:
-                errs.append("I7: %d вершин внутренней петли лежат на рёбрах ВНЕШНЕЙ петли той "
-                            "же грани — шов/граница проходит сквозь дырку" % плохо)
+                errs.append("I7: %d inner-loop vertices lie on OUTER-loop edges of the same face — a seam/border runs through "
+                            "the hole" % плохо)
                 break
     # I1: циклы петель замкнуты (next.prev == self)
     for f in brep.faces():
@@ -140,17 +139,17 @@ def brep_validate(brep, check_euler=True):
                     continue
                 v_from = e.v_start if ce.orientation else e.v_end
                 if ce.vertex is not None and v_from is not None and ce.vertex is not v_from:
-                    errs.append("I6: coedge стартует не с того конца СВОЕГО ребра (скрэмбл)")
+                    errs.append("I6: a coedge starts at the wrong end of ITS edge (scramble)")
                     break
                 if ce.next is not None and ce.next.edge is not None:
                     v_to = e.v_end if ce.orientation else e.v_start
                     if ce.next.vertex is not None and v_to is not None and ce.next.vertex is not v_to:
-                        errs.append("I6: разрыв петли (конец ребра != старт следующего coedge)")
+                        errs.append("I6: loop break (edge end != start of the next coedge)")
                         break
     # I8/I9 (S1, Fable): геометрия рёбер согласована с топологией; материал слева у каждого коэджа.
     try:
         errs.extend(check_I8(brep))
         errs.extend(check_I9(brep))
     except Exception as ex:
-        errs.append("I8/I9: проверка не выполнена: %s" % ex)
+        errs.append("I8/I9: check failed: %s" % ex)
     return errs

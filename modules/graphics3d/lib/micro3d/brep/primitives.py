@@ -65,15 +65,15 @@ def _fear_primitive(h, *dims):
     h.stress()                                         # §1 пол + §2 упорство
     for d in dims:
         if isinstance(d, bool):
-            raise MalformedError("размер примитива — число, не bool: %r" % (d,))
+            raise MalformedError("primitive size — a number, not bool: %r" % (d,))
         if isinstance(d, int):
             h.bits_cost(d, 64)                         # §14: разрядность ДО арифметики
         try:
             fd = float(d)
         except (TypeError, ValueError, OverflowError):
-            raise MalformedError("размер примитива не число: %r" % (type(d).__name__,))
+            raise MalformedError("primitive size is not a number: %r" % (type(d).__name__,))
         if fd != fd or fd in (float("inf"), float("-inf")):
-            raise MalformedError("размер примитива должен быть конечным")
+            raise MalformedError("primitive size must be finite")
     # B-rep примитива: вершины/рёбра/коэджи/грани — десятки объектов по ~200 байт (§16, вверх)
     h.charge(16384)
 

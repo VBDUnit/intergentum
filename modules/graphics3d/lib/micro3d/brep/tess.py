@@ -416,7 +416,7 @@ def _tess_face(face, ang_step=0.2, ctx=None):
         tris_sw = None
         tris_uv = None
         if MONOTONE_FILL:
-            FILL_STATS["монотонных"] += 1
+            FILL_STATS["monotone"] += 1
             try:
                 tris_uv = triangulate_with_holes([op] + holes)
             except Exception:
@@ -466,7 +466,7 @@ def _tess_face(face, ang_step=0.2, ctx=None):
         # два случая. Монотонное разбиение покрывает оба и не добавляет вершин по построению.
         tris_uv = None
         if MONOTONE_FILL:
-            FILL_STATS["монотонных"] += 1
+            FILL_STATS["monotone"] += 1
             try:
                 tris_uv = triangulate_with_holes([op] + holes)
             except Exception:
@@ -573,8 +573,8 @@ def _tess_face(face, ang_step=0.2, ctx=None):
     return out
 
 
-STITCH_STATS = {"вызовов": 0, "расщеплений": 0}
-FILL_STATS = {"монотонных": 0, "fallback": 0}
+STITCH_STATS = {"calls": 0, "splits": 0}
+FILL_STATS = {"monotone": 0, "fallback": 0}
 
 
 def _stitch_tjunctions(tris, rel_eps=1e-7, max_rounds=10):
@@ -586,7 +586,7 @@ def _stitch_tjunctions(tris, rel_eps=1e-7, max_rounds=10):
     с граничными рёбрами (count == 1): для герметичного тела их ноль и проход пуст."""
     def key(p, eps):
         return (round(p.x / eps), round(p.y / eps), round(p.z / eps))
-    STITCH_STATS["вызовов"] += 1
+    STITCH_STATS["calls"] += 1
     for _ in range(max_rounds):
         if not tris:
             return tris
@@ -665,7 +665,7 @@ def _stitch_tjunctions(tris, rel_eps=1e-7, max_rounds=10):
                     kk = ekey(V, Q)
                     pending[kk] = rest if key(V, eps) == kk[0] else list(reversed(rest))
                 work.append((P, V, R)); work.append((V, Q, R))
-                STITCH_STATS["расщеплений"] += 1   # гейт «0 срабатываний» (Fable #17)
+                STITCH_STATS["splits"] += 1   # гейт «0 срабатываний» (Fable #17)
                 done = False
                 break
             if done:
@@ -742,7 +742,7 @@ def _fear_tessellation(h, brep, ang_step):
     step = float(ang_step)
     if not (step > 0.0) or step != step or step == float("inf"):
         # битый вход, НЕ гормон (§28: «вход битый» отличим от «бомба»)
-        raise MalformedError("ang_step должен быть конечным положительным числом, дано %r"
+        raise MalformedError("ang_step must be a finite positive number, given %r"
                              % (ang_step,))
     # худший шаг по граням (face.tess_ang_step может быть мельче общего) — в сторону опасности
     k1 = 0
@@ -753,9 +753,9 @@ def _fear_tessellation(h, brep, ang_step):
             try:
                 s = float(s)
             except (TypeError, ValueError):
-                raise MalformedError("face.tess_ang_step не число: %r" % (s,))
+                raise MalformedError("face.tess_ang_step is not a number: %r" % (s,))
             if not (s > 0.0) or s != s:
-                raise MalformedError("face.tess_ang_step должен быть > 0, дано %r" % (s,))
+                raise MalformedError("face.tess_ang_step must be > 0, given %r" % (s,))
             if s < step:
                 step = s
         kind = type(f.surface).__name__ if f.surface is not None else ""
@@ -776,7 +776,7 @@ def _fear_tessellation(h, brep, ang_step):
 def _ceil_int(x):
     """Вверх до int для кортизола; inf/NaN — паника защиты учёта (§14)."""
     if x != x or x == float("inf"):
-        raise EffortExhaustedError("оценка памяти тесселяции сорвалась (inf/NaN)")
+        raise EffortExhaustedError("tessellation memory estimate failed (inf/NaN)")
     xi = int(x)
     return xi + 1 if x > xi else xi
 
@@ -818,7 +818,7 @@ def brep_edge_polylines(brep, ang_step=0.2, h=None):
     h.stress()                                         # §1 пол + §2 упорство
     step = float(ang_step)
     if not (step > 0.0) or step != step or step == float("inf"):
-        raise MalformedError("ang_step должен быть конечным положительным числом, дано %r"
+        raise MalformedError("ang_step must be a finite positive number, given %r"
                              % (ang_step,))
     n_edges = 0
     for _e in brep.all_edges():

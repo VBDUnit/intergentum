@@ -15,7 +15,7 @@ import base64 as _b64
 import lzma as _lzma
 
 from .progress import (ProgressWatch, surfacing)
-from ..core.errors import (MalformedError)
+from ..core.errors import (MalformedError, UnsupportedError)
 from ..core.linalg import (Vec3, _mat4_mul)
 from .camera import (camera_matrices, ortho_toward, resolve_camera)
 from .raster import (_collect_line_segments, _project_world)
@@ -391,6 +391,13 @@ class SVGRenderer(Renderer):
     """
     name = "svg"
 
+    def render(self, scene, camera_node=None, width=400, height=300, *a, **kw):
+        """Растрового кадра SVG-рендерер не рисует: его вход — `render_svg(...)` (строка `<svg>`).
+        Общий `Renderer.render` отказывает здесь сразу и понятно, до работы."""
+        raise UnsupportedError("SVGRenderer draws vectors, it has no raster frame: use render_svg(scene, camera_node, width, "
+                               "height, …) — it returns an <svg> string",
+                               code="SVG_NO_RASTER", hint="m.render_svg(...) or SVGRenderer().render_svg(...)")
+
     def render_svg(self, scene, camera_node=None, width=800, height=600,
                    edges="feature", hard_angle=30.0, stroke="#000000", stroke_width=1.0,
                    background=None, hidden_line=False, hidden_bias=0.004,
@@ -423,7 +430,7 @@ class SVGRenderer(Renderer):
             segs = []
             if edges is not None:
                 if edges not in ("all", "hard", "silhouette", "feature"):
-                    raise MalformedError("edges: all|hard|silhouette|feature (или None)")
+                    raise MalformedError("edges: all|hard|silhouette|feature (or None)")
                 segs.extend(_collect_mesh_edges(scene, h, (0.0, 0.0, 0.0), mode=edges,
                                                 hard_angle_deg=hard_angle, cam_pos=cam_pos,
                                                 front_facing_only=backface, toward=ortho_toward(pv)))

@@ -267,7 +267,7 @@ def _tessellate_trimmed_cylinder(cyl, z_bot, cut_plane, chord_tol=0.01,
     n_pl = cut_plane.normal; O_pl = cut_plane.origin
     denom = w.dot(n_pl)
     if abs(denom) < 1e-9:
-        raise MalformedError("плоскость ∥ оси цилиндра — обрезка боковой невозможна (C-4.3)")
+        raise MalformedError("plane ∥ cylinder axis — trimming the side is impossible (C-4.3)")
     # число сегментов по θ (сагитта окружности радиуса r)
     ratio = 1.0 - chord_tol / r
     if ratio <= -1.0:

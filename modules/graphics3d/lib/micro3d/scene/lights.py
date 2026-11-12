@@ -111,11 +111,11 @@ def _num(v, what, lo=None, finite=True, allow_eq=True):
     try:
         x = float(v)
     except (TypeError, ValueError, OverflowError):
-        raise MalformedError("%s: число" % what) from None
+        raise MalformedError("%s: a number" % what) from None
     if x != x or (finite and x in (_INF, -_INF)):
-        raise MalformedError("%s: конечное число" % what)
+        raise MalformedError("%s: a finite number" % what)
     if lo is not None and (x < lo or (x == lo and not allow_eq)):
-        raise MalformedError("%s: число %s %s" % (what, "≥" if allow_eq else ">", _fmt(lo)))
+        raise MalformedError("%s: number %s %s" % (what, "≥" if allow_eq else ">", _fmt(lo)))
     return x
 
 
@@ -125,7 +125,7 @@ def _color(c):
     except (TypeError, ValueError):
         raise MalformedError("color: RGB") from None
     if len(t) != 3 or any(x != x or x in (_INF, -_INF) for x in t):
-        raise MalformedError("color: три конечных числа")
+        raise MalformedError("color: three finite numbers")
     return t
 
 
@@ -135,9 +135,9 @@ def _node_ids(nodes, what):
     try:
         lst = list(nodes)
     except TypeError:
-        raise MalformedError("%s: набор узлов сцены" % what) from None
+        raise MalformedError("%s: a set of scene nodes" % what) from None
     if not all(isinstance(n, Node) for n in lst):
-        raise MalformedError("%s: набор узлов сцены (Node)" % what)
+        raise MalformedError("%s: a set of scene nodes (Node)" % what)
     return frozenset(n.id for n in lst)
 
 
@@ -340,7 +340,7 @@ class AreaRecord(LightRecord):
 class SkyRecord(LightRecord):
     """Небо: (r, g, b) — яркость-константа (нит) или поле окружения `field` по направлению.
     Выборка — косинусная полусфера вокруг затеняющей нормали (вес L·π/N на n·l = 1)."""
-    __slots__ = ("field", "_pt")
+    __slots__ = ("field", "_pt", "dist", "axes")
     delta = False
 
     def center_ray(self, px, py, pz, nx, ny, nz):
@@ -352,6 +352,20 @@ class SkyRecord(LightRecord):
             self._pt = DirectionPoint()
 
     def sample(self, px, py, pz, nx, ny, nz, u1, u2):
+        dist = getattr(self, "dist", None)
+        if dist is not None:                           # по важности яркости карты (ТЗ_ОКРУЖЕНИЕ E4)
+            got = dist.sample(u1, u2)
+            if got is None:
+                return None
+            (lx, ly, lz), p = got                      # канон неба → мир (АРХ_ОСИ §3)
+            ax = self.axes
+            if ax is not None:
+                lx, ly, lz = ax.vector((lx, ly, lz))
+            if lx * nx + ly * ny + lz * nz <= 0.0:
+                return None
+            v = self.radiance(px, py, pz, lx, ly, lz)
+            k = 1.0 / (self.samples * p)
+            return (lx, ly, lz, _INF, v[0] * k, v[1] * k, v[2] * k)
         r = math.sqrt(u1)
         ph = _TWO_PI * u2
         a = r * math.cos(ph); b = r * math.sin(ph)
@@ -365,21 +379,34 @@ class SkyRecord(LightRecord):
         k = math.pi / (self.samples * c)
         if self.field is None:
             return (lx, ly, lz, _INF, self.r * k, self.g * k, self.b * k)
-        v = self.field.evaluate(self._pt.set(lx, ly, lz))
+        v = self.field.evaluate(self._sky(lx, ly, lz))
         if not isinstance(v, (tuple, list)):
             v = (v, v, v)
         elif len(v) < 3:
             v = (v[0], v[0], v[0])
         return (lx, ly, lz, _INF, v[0] * k, v[1] * k, v[2] * k)
 
+    def _sky(self, dx, dy, dz):
+        """Точка-направление поля неба: мировое направление → канон неба («Y вверх», АРХ_ОСИ §3)."""
+        ax = self.axes
+        if ax is not None:
+            dx, dy, dz = ax.inv_vector((dx, dy, dz))
+        return self._pt.set(dx, dy, dz)
+
     def pdf_dir(self, px, py, pz, nx, ny, nz, dx, dy, dz):
         c = nx * dx + ny * dy + nz * dz
+        dist = getattr(self, "dist", None)
+        if dist is not None:
+            if c <= 0.0:
+                return 0.0
+            ax = self.axes
+            return dist.pdf(ax.inv_vector((dx, dy, dz)) if ax is not None else (dx, dy, dz))
         return c / math.pi if c > 0.0 else 0.0
 
     def radiance(self, px, py, pz, dx, dy, dz):
         if self.field is None:
             return (self.r, self.g, self.b, _INF)
-        v = self.field.evaluate(self._pt.set(dx, dy, dz))
+        v = self.field.evaluate(self._sky(dx, dy, dz))
         if not isinstance(v, (tuple, list)):
             v = (v, v, v)
         elif len(v) < 3:
@@ -398,14 +425,15 @@ class LightBake:
     """Что лампе нужно знать при запекании: `unit` (метров в единице сцены), окружение рендера
     (`env` — для неба без своего значения), существо (`h` — компиляция полей), узлы геометрии
     пакета в порядке номеров (`nodes` — для связей)."""
-    __slots__ = ("unit", "env", "h", "nodes", "_index")
+    __slots__ = ("unit", "env", "h", "nodes", "_index", "axes")
 
-    def __init__(self, unit, env, h, nodes):
+    def __init__(self, unit, env, h, nodes, axes=None):
         self.unit = unit
         self.env = env
         self.h = h
         self.nodes = nodes
         self._index = None
+        self.axes = axes if axes is not None and not axes.identity else None   # оси сцены (АРХ_ОСИ): небо
 
     def mask(self, ids):
         """Номера узлов пакета, сами или чьи предки — в `ids` (связь с группой действует на её
@@ -440,18 +468,17 @@ class Light(HelperObject):
     def __init__(self, color=(1.0, 1.0, 1.0), intensity=1.0, enabled=True, shadows=True,
                  shadow_samples=None, include=None, exclude=None):
         if type(self) is Light:
-            raise UsageError("Light — база: берите PointLight, SpotLight, DirectionalLight, AreaLight, "
-                            "SkyLight")
+            raise UsageError("Light is a base: take PointLight, SpotLight, DirectionalLight, AreaLight, SkyLight")
         self.color = _color(color)
         self.intensity = None if intensity is None else _num(intensity, "intensity")
         self.enabled = bool(enabled)
         self.shadows = bool(shadows)
         if shadow_samples is not None and (isinstance(shadow_samples, bool)
                                            or not isinstance(shadow_samples, int) or shadow_samples < 1):
-            raise MalformedError("shadow_samples: целое ≥ 1 или None")
+            raise MalformedError("shadow_samples: an integer ≥ 1 or None")
         self.shadow_samples = shadow_samples
         if include is not None and exclude is not None:
-            raise MalformedError("include ИЛИ exclude, не оба")
+            raise MalformedError("include OR exclude, not both")
         self.include = _node_ids(include, "include")
         self.exclude = _node_ids(exclude, "exclude")
 
@@ -653,8 +680,7 @@ class SkyLight(Light):
     def __init__(self, value=None, strength=1.0, color=(1.0, 1.0, 1.0), **kw):
         self.environment = None if value is None else Environment(value, strength)
         if value is None and strength != 1.0:
-            raise MalformedError("SkyLight: strength — только со своим value (окружение сцены — "
-                                 "своя сила)")
+            raise MalformedError("SkyLight: strength — only with its own value (the scene environment has its own strength)")
         super().__init__(color=color, intensity=1.0, **kw)
 
     def bake(self, world, ctx):
@@ -662,6 +688,8 @@ class SkyLight(Light):
         c = self.color
         rec = SkyRecord(LK_SKY, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         rec._pt = None
+        rec.dist = None
+        rec.axes = ctx.axes
         if env is None:
             rec.field = None
         elif env.node is None:
@@ -685,12 +713,16 @@ def counts_as_light(light):
     return light.enabled and not isinstance(light, SkyLight)
 
 
-def default_lights():
-    """Две дефолтные направленные (Макс): [(DirectionalLight, направление К ней)] — сцену не пачкаем."""
-    return [(DirectionalLight(intensity=e), Vec3(*d).normalized())
-            for d, e in zip(DEFAULT_LIGHT_DIRS, DEFAULT_LIGHT_INTENSITY)]
+def default_lights(axes=None):
+    """Две дефолтные направленные (Макс): [(DirectionalLight, направление К ней)] — сцену не пачкаем. `axes` —
+    оси сцены (АРХ_ОСИ): «сверху» — по вертикали сцены."""
+    out = [(DirectionalLight(intensity=e), Vec3(*d).normalized())
+           for d, e in zip(DEFAULT_LIGHT_DIRS, DEFAULT_LIGHT_INTENSITY)]
+    if axes is not None and not axes.identity:
+        out = [(lg, axes.vector(d)) for lg, d in out]
+    return out
 
 
-def default_records():
-    """Записи дефолтных ламп (без связей, без теней)."""
-    return [directional_record(d, lg.color, lg.intensity) for lg, d in default_lights()]
+def default_records(axes=None):
+    """Записи дефолтных ламп (без связей, без теней) в осях сцены."""
+    return [directional_record(d, lg.color, lg.intensity) for lg, d in default_lights(axes)]

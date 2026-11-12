@@ -16,7 +16,7 @@ import { Lang, t } from '../core/lang/index.js';
 import { INTENT, NOTICE, TOOL_INTENTS } from '../stream/command/schema.js';
 import { worldViewTexts as TT } from './texts.js';
 
-const BLOCKED = new Set([...TOOL_INTENTS, INTENT.ACTIVITY_MENU_CLICK, INTENT.ACTIVITY_SETTINGS_SET]);
+const BLOCKED = new Set([...TOOL_INTENTS, INTENT.ACTIVITY_MENU_CLICK, INTENT.ACTIVITY_SETTINGS_SET, INTENT.STOP_GENERATION]);
 const pick = (v) => (v == null ? '' : typeof v === 'string' ? v : v[Lang.current()] || v.en || Object.values(v)[0] || '');
 
 export function createWorldView(mirror, commands) {

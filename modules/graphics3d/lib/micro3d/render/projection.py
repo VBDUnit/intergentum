@@ -17,7 +17,7 @@ import lzma as _lzma
 from ..core.errors import (MalformedError, UnsupportedError)
 from ..core.limits import (Homeostasis)
 from ..core.linalg import (Vec3, _mat4_mul, _transform4)
-from .background import (MissProgram, clear_of, resolve as _resolve_env_bg)
+from .background import (MissProgram, clear_of, reflection_chain, resolve as _resolve_env_bg)
 from .camera import (ScreenFrame, resolve_camera)
 from .framebuffer import (Framebuffer)
 from .parallel import (TileRunner, _tiles, chunks)
@@ -241,8 +241,7 @@ def _bake_projection(scene, camera_node, width, height, aspect, ambient, overrid
     job.pkg.pass_index = pass_index              # прогрессивный режим (АРХ_РЕНДЕРЕРЫ §4.1)
     job.pkg.glass = glass                        # режим стекла — до первого `pkg.cut`
     if job.pkg.pv is None:
-        raise UnsupportedError("сканлайн: у нелинейной камеры нет матрицы — кадр собирается кубом "
-                               "(Renderer.render, АРХ_СВЕТ_КАМЕРЫ §4.1)")
+        raise UnsupportedError("scanline: a non-linear camera has no matrix — the frame is assembled from a cube (Renderer.render)")
     job.view = ScreenFrame(job.pkg.pv, width * samples, height * samples)
     job.width = width; job.height = height; job.samples = samples
     job.kernel = _raster_visibility
@@ -337,7 +336,8 @@ def _render_projection_impl(scene, camera_node=None, width=400, height=300,
                       image_depth_rel=0.02, image_normal_cos=0.6, edge_vis_filter=False,
                       exposure=None, ev100=None, tonemap="neutral", overrides=None, pool=None,
                       elements=(), samples=1, post=(), overlays=(), shadows=None, emission_lights=True,
-                      pass_index=0, ao_radius=None, ao_samples=16, glass=None, lighting=None, progress=None):
+                      pass_index=0, ao_radius=None, ao_samples=16, glass=None, lighting=None, progress=None,
+                      reflect_environment=True):
     """
     scene → Framebuffer (линейный fp32 RGBA + depth). PLAN §10 / §10⅗.
     overrides — правила слоя назначения (подмена материала / исключение), сцена не меняется.
@@ -375,6 +375,7 @@ def _render_projection_impl(scene, camera_node=None, width=400, height=300,
         job.pkg.miss = MissProgram.of(env, bg, h)
         attach_emission_lights(job.pkg, h, _bvh_build, runner,
                                apply_lighting(job.pkg, lighting, env, h) and emission_lights)   # светящиеся меши — лампой (АРХ_РЕНДЕРЕРЫ §7.1)
+        job.pkg.envchain = reflection_chain(env, job.pkg, reflect_environment, lighting, h)   # отражение окружения (E3)
         if apply_shadow_mode(job.pkg, shadows, h):    # тени: BVH пакета — фазами пула, только по нужде
             pkg = job.pkg
             job.shadow = ShadowTest(_bvh_from_package(pkg, h, runner=runner), pkg.bbox, pkg.no_cast,

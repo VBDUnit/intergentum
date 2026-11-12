@@ -49,11 +49,11 @@ class PolyOperation:
     def apply(self, h, pm, sel):
         h.stress()
         if not isinstance(pm, PolyMesh):
-            raise MalformedError("%s: нужен PolyMesh" % self.op_name)
+            raise MalformedError("%s: needs a PolyMesh" % self.op_name)
         if not isinstance(sel, Selection):
-            raise MalformedError("%s: нужен Selection" % self.op_name)
+            raise MalformedError("%s: needs a Selection" % self.op_name)
         if sel.poly is not pm:
-            raise MalformedError("%s: Selection адресует ДРУГОЙ меш" % self.op_name)
+            raise MalformedError("%s: the Selection addresses ANOTHER mesh" % self.op_name)
         new_pm = pm.copy(h)
         ensure_face_ids(new_pm)                 # точка рождения идентичности (АРХ §23.2)
         src_cols = new_pm.faces.keys()          # источник родословной — сам pm (без колонки
@@ -72,7 +72,7 @@ class PolyOperation:
         return new_pm, (result_sel if result_sel is not None else new_sel)
 
     def _run(self, h, pm, sel):
-        raise UnsupportedError("%s не реализует _run()" % self.op_name)
+        raise UnsupportedError("%s does not implement _run()" % self.op_name)
 
 
 class MoveVertices(PolyOperation):
@@ -89,7 +89,7 @@ class MoveVertices(PolyOperation):
 
     def _run(self, h, pm, sel):
         if sel.kind != SEL_VERTICES:
-            raise MalformedError("move_vertices: нужно выделение вершин")
+            raise MalformedError("move_vertices: needs a vertex selection")
         h.stress()
         h.stress_amount(len(sel) / 256.0)
         p = pm.positions
@@ -197,7 +197,7 @@ def select_edges_by_angle(pm, min_deg=30.0, h=None):
     (по одному представителю-half-edge на ребро, как ждёт BevelEdges).
     """
     if not isinstance(pm, PolyMesh):
-        raise MalformedError("select_edges_by_angle: нужен PolyMesh")
+        raise MalformedError("select_edges_by_angle: needs a PolyMesh")
     hh = _builder_h(h)
     hh.stress()
     ncache = {}
@@ -361,7 +361,7 @@ class BevelEdges(PolyOperation):
 
     def _run(self, h, pm, sel):
         if sel.kind != SEL_EDGES:
-            raise MalformedError("bevel_edges: нужно выделение рёбер")
+            raise MalformedError("bevel_edges: needs an edge selection")
         h.stress()
         # канонизируем рёбра (пара близнецов → один представитель)
         edge_keys = set()
@@ -406,7 +406,7 @@ class BevelEdges(PolyOperation):
         # все выделенные рёбра должны быть замкнутыми (twin != -1)
         for e in range(ne):
             if key(e) in E and ht[e] == -1:
-                raise UnsupportedError("bevel_edges: открытый край пока не поддержан")
+                raise UnsupportedError("bevel_edges: an open border is not supported yet")
 
         # deg_sel[V] — сколько выделенных рёбер инцидентно вершине V
         deg_sel = {}
@@ -700,7 +700,7 @@ class InsetFaces(PolyOperation):
 
     def _run(self, h, pm, sel):
         if sel.kind != SEL_FACES:
-            raise MalformedError("inset_faces: нужно выделение граней")
+            raise MalformedError("inset_faces: needs a face selection")
         h.stress()
         inset_faces = set(sel.indices)
         h.stress_amount(len(inset_faces) / 32.0)
@@ -768,7 +768,7 @@ class ExtrudeFaces(PolyOperation):
 
     def _run(self, h, pm, sel):
         if sel.kind != SEL_FACES:
-            raise MalformedError("extrude_faces: нужно выделение граней")
+            raise MalformedError("extrude_faces: needs a face selection")
         h.stress()
         ext_faces = set(sel.indices)
         h.stress_amount(len(ext_faces) / 32.0)
@@ -829,15 +829,15 @@ class BridgeFaces(PolyOperation):
 
     def _run(self, h, pm, sel):
         if sel.kind != SEL_FACES:
-            raise MalformedError("bridge_faces: нужно выделение граней")
+            raise MalformedError("bridge_faces: needs a face selection")
         fsel = list(sel.indices)
         if len(fsel) != 2:
-            raise MalformedError("bridge_faces: нужно РОВНО две грани")
+            raise MalformedError("bridge_faces: needs EXACTLY two faces")
         fa, fb = fsel[0], fsel[1]
         va = pm.face_vertices(fa)
         vb = pm.face_vertices(fb)
         if len(va) != len(vb):
-            raise MalformedError("bridge_faces: грани с разным числом вершин (%d≠%d)"
+            raise MalformedError("bridge_faces: faces with different vertex counts (%d≠%d)"
                                  % (len(va), len(vb)))
         h.stress()
         n = len(va)

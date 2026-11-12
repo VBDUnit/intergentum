@@ -35,7 +35,7 @@ def font_backstop(fn):
         try:
             return fn(*a, **k)
         except _PARSE_FAULTS as e:
-            raise DecodeError("шрифт повреждён (%s: %s)" % (type(e).__name__, e)) from None
+            raise DecodeError("the font is damaged (%s: %s)" % (type(e).__name__, e)) from None
     return wrapper
 
 
@@ -64,9 +64,9 @@ _INT_COST = 32              # кортизол на элемент списка 
 NAME_IDS = (1, 2, 4, 6, 16, 17)    # семейство, начертание, полное, PostScript, типографские ×2
 
 FontInfo = namedtuple("FontInfo", "family style weight italic path index kind missing")
-FontInfo.__doc__ = """Начертание: семейство и начертание — как называет себя шрифт (типографские имена
-впереди), жирность 1..1000, наклон, файл и номер члена коллекции, вид 'truetype' | 'cff' | 'builtin',
-`missing` — '' | 'bold' | 'italic' | 'bold+italic': чего не нашлось в семействе (взято ближайшее)."""
+FontInfo.__doc__ = """Face: family and style as the font names itself (typographic names
+first), weight 1..1000, italic, file and collection member index, kind 'truetype' | 'cff' | 'builtin',
+`missing` — '' | 'bold' | 'italic' | 'bold+italic': what the family lacked (the nearest was taken)."""
 
 
 def parse_name_table(d, o, ln, h):
@@ -74,14 +74,14 @@ def parse_name_table(d, o, ln, h):
     США впереди, любой язык следом), Mac Roman — последним. Запись вне таблицы — пропуск (одна
     битая запись не губит шрифт)."""
     if ln < 6:
-        raise DecodeError("шрифт: таблица name короче заголовка")
+        raise DecodeError("font: the name table is shorter than its header")
     count = _u16(d, o + 2)
     sto = o + _u16(d, o + 4)
     h.strangeness(count, _P_NAME_RECORDS)             # заявленное — страх до чтения
     h.stress()
     h.stress_amount(count / 16.0)
     if o + 6 + count * 12 > o + ln:
-        raise DecodeError("шрифт: записи name за таблицей")
+        raise DecodeError("font: name records past the table")
     best = {}
     for i in range(count):
         r = o + 6 + i * 12
@@ -149,10 +149,10 @@ class SfntReader:
 
     def need(self, name):
         if name not in self.tables:
-            raise DecodeError("шрифт: нет таблицы %r" % name)
+            raise DecodeError("font: no table %r" % name)
         o, ln = self.tables[name]
         if o + ln > len(self.data) or o < 0 or ln < 0:
-            raise DecodeError("шрифт: таблица %r за концом данных" % name)
+            raise DecodeError("font: table %r past the end of data" % name)
         return o, ln
 
     def table(self, name):
@@ -164,31 +164,31 @@ class SfntReader:
     def _read_dir(self, index, h):
         d = self.data
         if len(d) < 12:
-            raise DecodeError("шрифт: обрубок короче заголовка")
+            raise DecodeError("font: a stub shorter than the header")
         tag = bytes(d[:4])
         base = 0
         if tag == b"ttcf":
             n = _u32(d, 8)
             h.strangeness(n, P_COLLECTION)
             if 12 + 4 * n > len(d):
-                raise DecodeError("шрифт: заголовок коллекции за концом данных")
+                raise DecodeError("font: collection header past the end of data")
             if not 0 <= index < n:
-                raise DecodeError("шрифт: члена %d нет в коллекции из %d" % (index, n))
+                raise DecodeError("font: member %d is not in a collection of %d" % (index, n))
             self.collection_size = n
             base = _u32(d, 12 + 4 * index)
             if base + 12 > len(d):
-                raise DecodeError("шрифт: член коллекции за концом данных")
+                raise DecodeError("font: collection member past the end of data")
             tag = bytes(d[base:base + 4])
         else:
             if index != 0:
-                raise DecodeError("шрифт: член %d у одиночного шрифта" % index)
+                raise DecodeError("font: member %d of a single font" % index)
             self.collection_size = 1
         if tag not in (b"OTTO", b"\x00\x01\x00\x00", b"true"):
-            raise UnsupportedError("шрифт: не SFNT (%r)" % tag)
+            raise UnsupportedError("font: not SFNT (%r)" % tag)
         num = _u16(d, base + 4)
         h.strangeness(num, P_TABLES)
         if base + 12 + num * 16 > len(d):
-            raise DecodeError("шрифт: каталог таблиц за концом данных")
+            raise DecodeError("font: table directory past the end of data")
         h.stress_amount(num / 16.0)
         self.tables = {}
         for i in range(num):
@@ -199,10 +199,10 @@ class SfntReader:
     def _read_head(self):
         o, ln = self.need("head")
         if ln < 54:
-            raise DecodeError("шрифт: таблица head короче 54 байт")
+            raise DecodeError("font: head table shorter than 54 bytes")
         upm = _u16(self.data, o + 18) or 1000
         if not 16 <= upm <= 16384:                   # диапазон спецификации; иное — мусор
-            raise DecodeError("шрифт: unitsPerEm %d вне 16..16384" % upm)
+            raise DecodeError("font: unitsPerEm %d outside 16..16384" % upm)
         self.units_per_em = upm
         self.mac_style = _u16(self.data, o + 44)
         self.index_to_loc_format = _i16(self.data, o + 50)
@@ -210,20 +210,20 @@ class SfntReader:
     def _read_maxp(self):
         o, ln = self.need("maxp")
         if ln < 6:
-            raise DecodeError("шрифт: таблица maxp короче 6 байт")
+            raise DecodeError("font: maxp table shorter than 6 bytes")
         self.num_glyphs = _u16(self.data, o + 4)
 
     def _read_hmtx(self, h):
         oh, lh = self.need("hhea")
         if lh < 36:
-            raise DecodeError("шрифт: таблица hhea короче 36 байт")
+            raise DecodeError("font: hhea table shorter than 36 bytes")
         self.ascender = _i16(self.data, oh + 4)
         self.descender = _i16(self.data, oh + 6)     # отрицательный
         self.line_gap = _i16(self.data, oh + 8)
         num_hm = _u16(self.data, oh + 34)            # поле 16 бит — не больше 65535
         om, lm = self.need("hmtx")
         if num_hm < 1 or num_hm * 4 > lm:
-            raise DecodeError("шрифт: hmtx и hhea не согласованы")
+            raise DecodeError("font: hmtx and hhea disagree")
         h.stress_amount(num_hm / 16.0)
         self._hmtx = om
         self._hmtx_len = lm
@@ -246,7 +246,7 @@ class SfntReader:
         o, ln = self.need("cmap")
         d = self.data
         if ln < 4:
-            raise DecodeError("шрифт: таблица cmap короче заголовка")
+            raise DecodeError("font: cmap table shorter than its header")
         nt = _u16(d, o + 2)
         h.strangeness(nt, _P_CMAP_RECORDS)
         h.stress_amount(nt / 16.0)
@@ -283,7 +283,7 @@ class SfntReader:
             best = (0, symbol, 4)
             self.symbol = True
         if best is None:
-            raise UnsupportedError("шрифт: нет cmap Unicode формата 4, 12 или 13")
+            raise UnsupportedError("font: no Unicode cmap of format 4, 12 or 13")
         _, so, fmt = best
         self._cmap_fmt = fmt
         if fmt == 4:
@@ -294,7 +294,7 @@ class SfntReader:
     def _parse_cmap4(self, so, h):
         d = self.data
         if so + 14 > len(d):
-            raise DecodeError("шрифт: заголовок cmap 4 за концом данных")
+            raise DecodeError("font: cmap 4 header past the end of data")
         segx2 = _u16(d, so + 6)
         segc = segx2 // 2
         h.strangeness(segc, _P_CMAP4_SEGMENTS)
@@ -304,7 +304,7 @@ class SfntReader:
         delta_o = start_o + segx2
         range_o = delta_o + segx2
         if segc < 1 or range_o + segx2 > len(d):
-            raise DecodeError("шрифт: cmap 4 за концом данных")
+            raise DecodeError("font: cmap 4 past the end of data")
         h.charge(4 * segc * _INT_COST)
         self._ends = list(struct.unpack_from(">%dH" % segc, d, eo))
         self._starts = list(struct.unpack_from(">%dH" % segc, d, start_o))
@@ -315,11 +315,11 @@ class SfntReader:
     def _parse_cmap12(self, so, end, h):
         d = self.data
         if so + 16 > end:
-            raise DecodeError("шрифт: заголовок cmap 12 за таблицей")
+            raise DecodeError("font: cmap 12 header past the table")
         ng = _u32(d, so + 12)
         h.strangeness(ng, _P_CMAP12_GROUPS)
         if so + 16 + ng * 12 > len(d):
-            raise DecodeError("шрифт: cmap 12 за концом данных")
+            raise DecodeError("font: cmap 12 past the end of data")
         h.stress_amount(ng / 16.0)
         h.charge(ng * 4 * _INT_COST)
         self._groups = [struct.unpack_from(">III", d, so + 16 + g * 12) for g in range(ng)]

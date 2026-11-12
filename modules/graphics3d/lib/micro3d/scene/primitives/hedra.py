@@ -132,6 +132,7 @@ class Hedra(GeneratedObject):
     persist = ("kind", "radius")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("kind", "radius")
     type_name = "hedra"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, kind="icosa", radius=1.0):
         super().__init__()

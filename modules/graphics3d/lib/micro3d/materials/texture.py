@@ -40,7 +40,7 @@ def _const_value(v, u, w):
     if isinstance(v, Texture):
         return v.sample(u, w)
     if isinstance(v, Node):
-        raise UnsupportedError("sample(u, v): параметр-узел вычисляет только граф материала")
+        raise UnsupportedError("sample(u, v): a parameter node is evaluated only by the material graph")
     return v
 
 
@@ -59,7 +59,7 @@ class Texture(Attachable):
 
     def __init__(self, name="texture", components=3, mapping=None):
         if mapping is not None and not isinstance(mapping, Mapping):
-            raise MalformedError("%s: mapping — проекция (Mapping)" % type(self).__name__)
+            raise MalformedError("%s: mapping — a projection (Mapping)" % type(self).__name__)
         self.name = name
         self.components = components
         self.mapping = mapping
@@ -78,9 +78,9 @@ class Texture(Attachable):
             mapping = FieldMap(uv, dims=2)
         mapping = mapping if mapping is not None else (self.mapping or self.default_mapping())
         if not isinstance(mapping, Mapping):
-            raise MalformedError("%s: координаты — проекция (Mapping)" % type(self).__name__)
+            raise MalformedError("%s: coordinates — a projection (Mapping)" % type(self).__name__)
         if mapping.dims not in self.dims:
-            raise MalformedError("%s принимает координаты размерности %s, проекция %s даёт %d"
+            raise MalformedError("%s takes coordinates of dimension %s, mapping %s gives %d"
                                  % (type(self).__name__, self.dims, type(mapping).__name__, mapping.dims))
         return mapping
 
@@ -88,7 +88,7 @@ class Texture(Attachable):
         return Tex(self)
 
     def evaluate(self, coords, params):
-        raise UnsupportedError("%s не умеет evaluate()" % self.type_name)
+        raise UnsupportedError("%s cannot evaluate()" % self.type_name)
 
     # ——— прежний API ———————————————————————————————————————————————————————————
     def sample(self, u, v):
@@ -206,7 +206,7 @@ class Noise(ProceduralTexture):
         ProceduralTexture.__init__(self, color_a, color_b, scale, name, mapping)
         self.seed = int(seed)
         if not isinstance(octaves, int) or not 1 <= octaves <= 16:
-            raise MalformedError("Noise: octaves — целое 1–16")
+            raise MalformedError("Noise: octaves — an integer 1–16")
         self.octaves = octaves
 
     def _value(self, p, freq, seed):
@@ -321,10 +321,10 @@ class ImageTexture(Texture):
     def __init__(self, image, wrap="repeat", filter="trilinear", colorspace=None, name="image",
                  mapping=None, limits=None, h=None):
         if not isinstance(image, Image):
-            raise MalformedError("ImageTexture: ожидалась image.Image")
+            raise MalformedError("ImageTexture: expected an image.Image")
         wr = (wrap, wrap) if isinstance(wrap, str) else tuple(wrap)
         if len(wr) != 2 or any(w not in _WRAPS for w in wr):
-            raise MalformedError("ImageTexture: wrap — repeat|clamp|mirror (или пара по осям)")
+            raise MalformedError("ImageTexture: wrap — repeat|clamp|mirror (or a pair per axis)")
         if filter not in _FILTERS:
             raise MalformedError("ImageTexture: filter — nearest|bilinear|trilinear")
         cs = colorspace if colorspace is not None else image.colorspace
@@ -579,6 +579,6 @@ class BitmapTexture(ImageTexture):
             raise MalformedError("wrap: repeat|clamp")
         data = pixels if isinstance(pixels, _array.array) else _array.array("f", pixels)
         if len(data) != width * height * components:
-            raise MalformedError("bitmap: длина пикселей не совпадает с width*height*components")
+            raise MalformedError("bitmap: pixel length does not match width*height*components")
         ImageTexture.__init__(self, Image(int(width), int(height), int(components), data, "linear"),
                               wrap=wrap, filter="nearest", colorspace="linear", name=name)

@@ -21,16 +21,16 @@ from .renderer import PathtraceRenderer
 
 def _check(passes, seconds):
     if passes is None and seconds is None:
-        raise MalformedError("render_progressive: passes= и/или seconds=")
+        raise MalformedError("render_progressive: passes= and/or seconds=")
     if passes is not None and (isinstance(passes, bool) or not isinstance(passes, int) or passes < 1):
-        raise MalformedError("passes: целое ≥ 1")
+        raise MalformedError("passes: an integer ≥ 1")
     if seconds is not None:
         try:
             s = float(seconds)
         except (TypeError, ValueError, OverflowError):
-            raise MalformedError("seconds: неотрицательное число")
+            raise MalformedError("seconds: a non-negative number")
         if not (s >= 0.0):
-            raise MalformedError("seconds: неотрицательное число")
+            raise MalformedError("seconds: a non-negative number")
 
 
 def render_progressive(scene, camera_node=None, width=400, height=300, renderer=None, passes=None,
@@ -52,7 +52,7 @@ def render_progressive(scene, camera_node=None, width=400, height=300, renderer=
     _check(passes, seconds)
     every = check_every(progress_every)
     if on_progress is not None and not callable(on_progress):
-        raise MalformedError("on_progress: функция (доля, ход)")
+        raise MalformedError("on_progress: a function (fraction, progress)")
     if renderer is None:
         renderer = PathtraceRenderer()
     names = list(dict.fromkeys(elements))

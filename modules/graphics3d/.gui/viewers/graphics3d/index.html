@@ -9,27 +9,34 @@
 <style>
 /* стиль интерфейса системы (Intergentum): тёмная — почти чёрная с оранжевым акцентом, светлая — тёплая бежевая */
 :root { --bg:#121212; --fg:#e4e4e4; --dim:#858585; --panel:rgba(18,18,18,.9); --btn:#191919; --btnh:#222222;
-  --border:#3b3b3b; --acc:#d8743c; --accSoft:#4b2c18; --accFg:#f0d2bc; --tip:#1d1d1d;
+  --border:#3b3b3b; --acc:#d8743c; --accSoft:#4b2c18; --accFg:#f0d2bc; --tip:#1d1d1d; --wire:#dbdbdb; --edge:#0a0a0a;
   --mono:"JetBrains Mono","SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
   --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Inter",sans-serif; }
 :root[data-theme="light"] { --bg:#f1ece2; --fg:#1d1d1d; --dim:#7a756c; --panel:rgba(246,242,234,.94); --btn:#faf7f1;
-  --btnh:#ffffff; --border:#cdc6ba; --acc:#e2783c; --accSoft:#f1cdb1; --accFg:#5a2a0e; --tip:#fbf8f2; }
+  --btnh:#ffffff; --border:#cdc6ba; --acc:#e2783c; --accSoft:#f1cdb1; --accFg:#5a2a0e; --tip:#fbf8f2; --wire:#292621; --edge:#0a0a0a; }
+/* тема 'custom' — поверх тёмной; CSS хоста — в <style id="customTheme"> (setTheme('custom', css)) */
 html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); overflow:hidden;
   font:13px/1.35 var(--sans); }
 #host { position:absolute; inset:0; overflow:hidden; touch-action:none; }
 #cv { position:absolute; left:0; top:0; width:100%; height:100%; display:block; }
 #bar, #status, #tip, #drop { position:absolute; display:none; }
 body[data-layout="panel"] #bar, body[data-layout="panel"] #status { display:flex; }
-#bar { top:8px; left:8px; right:8px; flex-wrap:wrap; gap:5px; align-items:center; pointer-events:none; }
-#bar > * { pointer-events:auto; }
-#bar button, #bar select { background:var(--btn); color:var(--fg); border:1px solid var(--border); border-radius:5px;
-  padding:4px 11px; font:inherit; cursor:pointer; outline:none; }
-#bar button:hover, #bar select:hover { background:var(--btnh); }
-#bar button.on { background:var(--accSoft); border-color:var(--acc); color:var(--accFg); }
-#bar select { padding-right:22px; appearance:none; -webkit-appearance:none;
-  background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);
-  background-position:calc(100% - 11px) 52%,calc(100% - 7px) 52%; background-size:4px 4px; background-repeat:no-repeat; }
-#bar .sep { width:8px; }
+#bar { top:6px; left:8px; right:8px; flex-wrap:wrap; gap:1px 2px; align-items:center; pointer-events:none; }
+#bar { opacity:0; transition:opacity .18s ease; }
+body.hot #bar, body.menu #bar { opacity:1; }                         /* надписи — только когда курсор над просмотрщиком */
+#bar .lbl { pointer-events:auto; cursor:pointer; user-select:none; -webkit-user-select:none; color:var(--fg); opacity:.82;
+  padding:2px 3px; border-radius:3px; font:12px/1.3 var(--sans); white-space:nowrap; text-shadow:0 0 3px var(--bg); }
+#bar .lbl:hover { opacity:1; color:var(--acc); background:var(--btnh); text-shadow:none; }
+#bar .lbl.open { opacity:1; color:var(--accFg); background:var(--accSoft); text-shadow:none; }
+#menu { position:absolute; display:none; z-index:10; min-width:150px; padding:4px 0; background:var(--panel);
+  border:1px solid var(--border); border-radius:5px; box-shadow:0 6px 18px rgba(0,0,0,.35); font:12px/1.3 var(--sans); }
+#menu .it { position:relative; padding:4px 16px 4px 26px; cursor:pointer; white-space:nowrap; color:var(--fg); user-select:none; }
+#menu .it:hover { background:var(--accSoft); color:var(--accFg); }
+#menu .it.on::before { content:'\2713'; position:absolute; left:9px; color:var(--acc); }
+#menu .it.radio.on::before { content:'\25CF'; font-size:8px; left:11px; top:6px; }
+#menu .sep { height:1px; margin:4px 0; background:var(--border); }
+#menu .head { padding:3px 12px 2px; color:var(--dim); font:11px/1.3 var(--mono); }
+#labels { position:absolute; left:0; top:0; pointer-events:none; display:none; }
 #status { bottom:6px; left:8px; right:8px; color:var(--dim); gap:14px; pointer-events:none; white-space:nowrap; overflow:hidden;
   font:11px/1.3 var(--mono); }
 #tip { background:var(--tip); color:var(--fg); border:1px solid var(--border); padding:3px 8px; border-radius:5px;
@@ -39,10 +46,12 @@ body[data-layout="panel"] #bar, body[data-layout="panel"] #status { display:flex
 #drop { inset:6px; border:1px dashed var(--acc); border-radius:6px; pointer-events:none; }
 #file { display:none; }
 </style>
+<style id="customTheme"></style>
 </head>
 <body data-layout="panel">
-<div id="host"><canvas id="cv"></canvas></div>
+<div id="host"><canvas id="cv"></canvas><canvas id="labels"></canvas></div>
 <div id="bar"></div>
+<div id="menu"></div>
 <div id="status"></div>
 <div id="tip"></div>
 <div id="msg"></div>
@@ -59,7 +68,6 @@ var EXT = 'MICRO3D_view';
 var CAP_SIDE = 2048, CAP_PX = 2097152;           // потолок буфера рисования (решение владельца: 2K)
 var SETTLE_MS = 2000, REFINE_MS = 200;
 var EDGE_BOUNDARY = 1, EDGE_FACE = 2, EDGE_DIAGONAL = 4;
-var MAX_LIGHTS = 8, MAX_SHADOWS = 4;
 var QUALITY = {
   low:    { scale: 0.75, msaa: 0, shadow: 1024, pcss: 8,  shadows: 1, fxaa: true },
   medium: { scale: 1.0,  msaa: 4, shadow: 2048, pcss: 16, shadows: 2, fxaa: false },
@@ -67,19 +75,23 @@ var QUALITY = {
 };
 var TEXT = {
   ru: { wire: 'Каркас', flat: 'Плоский', smooth: 'Гладкий', hq: 'Качество', markup: 'Разметка',
-        shadows: 'Тени', edges: 'Рёбра', diag: 'Диагонали', hard: 'Только жёсткие', sil: 'Силуэт',
-        xray: 'Скрытые', fxaa: 'FXAA', low: 'Низкое', medium: 'Среднее', high: 'Высокое',
+        shadows: 'Тени', reflections: 'Отражения', edges: 'Рёбра', diag: 'Диагонали', hard: 'Только жёсткие', sil: 'Силуэт',
+        wirex: 'Каркас (прозрачно)', fxaa: 'FXAA', low: 'Низкое', medium: 'Среднее', high: 'Высокое',
         face: 'Грани', surface: 'Поверхности', node: 'Детали', reset: 'Камера сцены', fit: 'Показать всё',
         open: 'Открыть…', tris: 'треуг.', edgesN: 'рёбер', lights: 'ламп', fps: 'кадр/с',
         nogl: 'Просмотр недоступен: браузер не поддерживает WebGL2.', drop: 'Перетащите .glb или нажмите «Открыть…»',
-        bad: 'Файл не читается: ', report: 'приближено: ' },
+        bad: 'Файл не читается: ', report: 'приближено: ',
+        top: 'Верх', bottom: 'Низ', left: 'Лево', right: 'Право', front: 'Перед', back: 'Зад', view3d: '3D',
+        persp: 'Перспектива', orthoV: 'Ортография', level: 'Уровень', labels: 'Подписи', quality: 'Качество' },
   en: { wire: 'Wireframe', flat: 'Flat', smooth: 'Smooth', hq: 'Quality', markup: 'Markup',
-        shadows: 'Shadows', edges: 'Edges', diag: 'Diagonals', hard: 'Hard only', sil: 'Silhouette',
-        xray: 'Hidden', fxaa: 'FXAA', low: 'Low', medium: 'Medium', high: 'High',
+        shadows: 'Shadows', reflections: 'Reflections', edges: 'Edges', diag: 'Diagonals', hard: 'Hard only', sil: 'Silhouette',
+        wirex: 'Wireframe (see-through)', fxaa: 'FXAA', low: 'Low', medium: 'Medium', high: 'High',
         face: 'Faces', surface: 'Surfaces', node: 'Parts', reset: 'Scene camera', fit: 'Fit all',
         open: 'Open…', tris: 'tris', edgesN: 'edges', lights: 'lights', fps: 'fps',
         nogl: 'Viewer unavailable: this browser has no WebGL2.', drop: 'Drop a .glb or press “Open…”',
-        bad: 'Cannot read the file: ', report: 'approximated: ' }
+        bad: 'Cannot read the file: ', report: 'approximated: ',
+        top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right', front: 'Front', back: 'Back', view3d: '3D',
+        persp: 'Perspective', orthoV: 'Orthographic', level: 'Level', labels: 'Labels', quality: 'Quality' }
 };
 
 var $ = function (id) { return document.getElementById(id); };
@@ -88,14 +100,27 @@ var canvas = $('cv'), host = $('host');
 // ─────────────────────────────────────────────────────────────────────────────
 // Состояние (маленькое, наружу — getState / setState)
 // ─────────────────────────────────────────────────────────────────────────────
-var S = { v: 1, mode: 'hq', shadows: true, edges: false, diag: false, hard: false, sil: true, xray: false,
-          fxaa: null, quality: 'medium', scale: 1.0, level: 'face', cam: null };
-var lang = 'ru', theme = 'dark', layout = 'panel', wheel = !window.viewer;
+// режимы: «каркас» — как Hidden Line у Макса (задние рёбра спрятаны), «каркас (прозрачно)» — все рёбра
+var MODES = ['wire', 'wirex', 'flat', 'smooth', 'hq', 'markup'];
+function isWire(m) { return m === 'wire' || m === 'wirex'; }
+var S = { v: 1, mode: 'hq', shadows: true, edges: false, diag: false, hard: false, sil: true, labels: true,
+          fxaa: null, quality: 'medium', scale: 1.0, level: 'face', cam: null,
+          reflections: true };                     // отражение окружения (ТЗ_ОКРУЖЕНИЕ E0; цепочка в снимке — E5)
+var lang = 'ru', theme = 'dark', layout = 'panel', wheel = !window.viewer, openButton = !window.viewer;
 var listeners = [];
 var model = null, gl = null, R = null;            // модель (данные JS), GL, ресурсы GL
 var vp = { rect: null, scale: 0, visible: true, gesture: false };
 var fixedSize = null;
-var t = function (k) { return (TEXT[lang] || TEXT.ru)[k] || k; };
+// язык: вшитые ru/en и 'custom' — таблица хоста; недостающий ключ — из английской (ТЗ §1.3а, V8)
+TEXT.custom = {};
+var t = function (k) { var tb = TEXT[lang] || TEXT.ru, v = tb[k];
+  if (typeof v !== 'string' && lang === 'custom') v = TEXT.en[k];
+  return typeof v === 'string' ? v : k; };
+function setTexts(tb) {
+  var out = {};
+  if (tb && typeof tb === 'object') Object.keys(TEXT.en).forEach(function (k) { if (typeof tb[k] === 'string') out[k] = tb[k]; });
+  TEXT.custom = out;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Математика (матрицы — по столбцам, как в GL)
@@ -209,6 +234,29 @@ function parseGLB(buf) {
   return { doc: doc, bin: bin, accessor: accessor };
 }
 
+// цепочка отражения окружения (ТЗ_ОКРУЖЕНИЕ E5): атлас уровней — половинные float RGB построчно в bufferView;
+// битое — без отражения (средняя окружения), не отказ снимка
+function halfToFloat(u) {
+  var e = (u >> 10) & 31, f = u & 1023, s = (u & 32768) ? -1 : 1;
+  if (e === 0) return s * f * 5.960464477539063e-8;
+  if (e === 31) return f ? 0 : s * 65504;
+  return s * (1 + f / 1024) * Math.pow(2, e - 15);
+}
+function envChain(c, g) {
+  if (!c || !g.bin) return null;
+  var bv = (g.doc.bufferViews || [])[c.bufferView], w = c.width | 0, h = c.height | 0;
+  if (!bv || w < 1 || h < 1 || w > 4096 || h > 4096 || !Array.isArray(c.levels) || c.levels.length !== 6) return null;
+  var n = w * h * 3, off = bv.byteOffset || 0;
+  if (bv.byteLength < n * 2 || off + n * 2 > g.bin.byteLength) return null;
+  var dv = new DataView(g.bin.buffer, g.bin.byteOffset + off, n * 2), px = new Float32Array(w * h * 4);
+  for (var i = 0; i < w * h; i++) {
+    for (var k = 0; k < 3; k++) px[4 * i + k] = halfToFloat(dv.getUint16((3 * i + k) * 2, true));
+    px[4 * i + 3] = 1;
+  }
+  var lv = c.levels.map(function (q) { return [+q[0] || 1, +q[1] || 1, +q[2] || 0, +q[3] || 0]; });
+  return { w: w, h: h, px: px, levels: lv, strength: +c.strength || 1 };
+}
+
 function buildModel(buf) {
   var g = parseGLB(buf), doc = g.doc;
   var ext = (doc.extensions || {})[EXT] || {};
@@ -277,165 +325,372 @@ function buildModel(buf) {
   mdl.bbox = bb;
   mdl.center = scl(add(bb[0], bb[1]), 0.5);
   mdl.radius = Math.max(1e-6, len(sub(bb[1], bb[0])) * 0.5);
+  mdl.envChain = envChain(ext.environment && ext.environment.chain, g);
   return mdl;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Шейдеры
 // ─────────────────────────────────────────────────────────────────────────────
-var GLSL_TONE = [
-  'uniform int uTone; uniform float uExposure;',
-  'float lum(vec3 c){ return dot(c, vec3(0.2126,0.7152,0.0722)); }',
-  'vec3 tNeutral(vec3 c){ float x=min(c.r,min(c.g,c.b)); float off = x<0.08 ? x-6.25*x*x : 0.04; c-=off;',
-  '  float pk=max(c.r,max(c.g,c.b)); float st=0.76; if(pk<st) return c; float d=1.0-st;',
-  '  float np=1.0-d*d/(pk+d-st); c*=np/pk; float gm=1.0-1.0/(0.15*(pk-np)+1.0); return mix(c, vec3(np), gm); }',
-  'float fHill(float x){ if(x<=0.0) return 0.0; float p=pow(x,1.35); return p/(p+' + (Math.pow(0.18, 1.35) * (1 / 0.18 - 1)).toFixed(8) + '); }',
-  'vec3 tone(vec3 c){ c*=uExposure; if(uTone==0) c=tNeutral(c); else if(uTone==1) c=vec3(fHill(c.r),fHill(c.g),fHill(c.b));',
-  '  else if(uTone==2){ float l=lum(c); if(l>0.0) c*=1.0/(1.0+l); } return c; }',
-  'vec3 toSRGB(vec3 c){ c=clamp(c,0.0,1.0); return mix(c*12.92, 1.055*pow(c,vec3(1.0/2.4))-0.055, step(0.0031308,c)); }'
-].join('\n');
-
-var VS_MAIN = [
-  '#version 300 es',
-  'precision highp float; precision highp int;',
-  'layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUV;',
-  'layout(location=3) in vec4 aTan; layout(location=4) in uint aSlot;',
-  'uniform mat4 uModel, uView, uProj; uniform mat3 uNrmM;',
-  'out vec3 vW; out vec3 vN; out vec2 vUV; out vec4 vT; flat out uint vSlot;',
-  'void main(){ vec4 w=uModel*vec4(aPos,1.0); vW=w.xyz; vN=uNrmM*aNrm; vUV=aUV;',
-  '  vT=vec4(uNrmM*aTan.xyz, aTan.w); vSlot=aSlot; gl_Position=uProj*uView*w; }'
-].join('\n');
-
-var FS_MAIN = [
-  '#version 300 es',
-  'precision highp float; precision highp int; precision highp usampler2D;',
-  'in vec3 vW; in vec3 vN; in vec2 vUV; in vec4 vT; flat in uint vSlot;',
-  'out vec4 oCol;',
-  GLSL_TONE,
-  'uniform int uMode;                 // 1 плоский, 2 гладкий, 3 качество, 4 разметка',
-  'uniform vec3 uCam; uniform vec3 uViewDir; uniform int uOrtho;',
-  'uniform vec4 uBase; uniform float uMetal, uRough; uniform vec3 uEmis; uniform float uCutoff; uniform int uAlphaMode;',
-  'uniform int uHasBase, uHasMR, uHasNrm, uHasEmis, uHasTan; uniform float uNrmScale;',
-  'uniform sampler2D tBase, tMR, tNrm, tEmis;',
-  'uniform sampler2D tFace; uniform int uFaceW; uniform int uMarkNode; uniform vec3 uNodeCol; uniform uint uBase0;',
-  'uniform int uLN; uniform int uLT[8]; uniform vec3 uLP[8]; uniform vec3 uLD[8]; uniform vec3 uLC[8];',
-  'uniform vec4 uLX[8]; uniform int uLS[8];',
-  'uniform vec3 uAmb;',
-  'uniform sampler2D tSh0, tSh1, tSh2, tSh3; uniform mat4 uShM[4]; uniform vec4 uShP[4]; uniform int uShOn; uniform int uPCSS;',
-  'const float PI=3.14159265;',
-  'vec2 poisson(int i, float a){ float r=sqrt((float(i)+0.5)/float(max(uPCSS,1))); float th=float(i)*2.39996323+a; return r*vec2(cos(th),sin(th)); }',
-  'float shTex(int k, vec2 uv){ if(k==0) return texture(tSh0,uv).r; if(k==1) return texture(tSh1,uv).r; if(k==2) return texture(tSh2,uv).r; return texture(tSh3,uv).r; }',
-  'float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }',
-  'uniform vec4 uShQ[4];              // (near, far, bias, сдвиг по нормали)',
-  'float linz(int k, float z){ float n=uShQ[k].x, f=uShQ[k].y; return n*f/(f - z*(f-n)); }',
-  'float shadow(int k, vec3 w, vec3 n, vec3 l){',
-  '  vec4 sc=uShM[k]*vec4(w + n*uShQ[k].w, 1.0); vec3 p=sc.xyz/sc.w*0.5+0.5;',
-  '  if(p.x<=0.0||p.x>=1.0||p.y<=0.0||p.y>=1.0||p.z>=1.0) return 1.0;',
-  '  bool persp = uShP[k].x > 0.5; float texel=uShP[k].w; float bias=uShQ[k].z;',
-  '  float a=hash(gl_FragCoord.xy)*6.2831853;',
-  '  float dr = persp ? linz(k,p.z) : p.z;',
-  '  float sr = persp ? uShP[k].y/(2.0*dr*uShP[k].z) : uShP[k].y*0.35;   // радиус поиска заслонителей',
-  '  sr = max(sr, texel*3.0);',
-  '  float bsum=0.0; float bn=0.0;',
-  '  for(int i=0;i<20;i++){ float d=shTex(k, p.xy+poisson(i,a)*sr); if(d<p.z-bias){ bsum+=persp?linz(k,d):d; bn+=1.0; } }',
-  '  if(bn<0.5) return 1.0;',
-  '  float db=bsum/bn; float pen;',
-  '  if(persp) pen=(dr-db)/max(db,1e-5)*uShP[k].y/(2.0*dr*uShP[k].z); else pen=(dr-db)*uShP[k].y;',
-  '  pen=clamp(pen, texel*1.0, 0.08);',
-  '  float lit=0.0; int N=max(uPCSS,1);',
-  '  for(int i=0;i<64;i++){ if(i>=N) break; float d=shTex(k, p.xy+poisson(i,a+1.7)*pen); lit+= (d>=p.z-bias)?1.0:0.0; }',
-  '  return lit/float(N); }',
-  'vec3 srgbDec(vec3 c){ return mix(c/12.92, pow((c+0.055)/1.055, vec3(2.4)), step(0.04045,c)); }',
-  'void main(){',
-  '  if(uMode==4){ vec3 c; if(uMarkNode==1) c=uNodeCol; else { uint s=vSlot+uBase0; ivec2 q=ivec2(int(s)%uFaceW, int(s)/uFaceW); c=texelFetch(tFace,q,0).rgb; }',
-  '    vec3 dn=normalize(cross(dFdx(vW),dFdy(vW))); vec3 vv = uOrtho==1 ? -uViewDir : normalize(uCam-vW);',
-  '    float sh=0.82+0.18*abs(dot(dn,vv)); oCol=vec4(c*sh,1.0); return; }',
-  '  vec4 base=uBase; if(uHasBase==1){ vec4 tb=texture(tBase,vUV); base*=tb; }',
-  '  if(uAlphaMode==1 && base.a<uCutoff) discard;',
-  '  vec3 V = uOrtho==1 ? -uViewDir : normalize(uCam - vW);',
-  '  vec3 gn = normalize(cross(dFdx(vW), dFdy(vW)));',
-  '  vec3 N = (uMode==1) ? gn : normalize(vN);',
-  '  if(uMode!=1 && length(vN)<1e-6) N=gn;',
-  '  if(!gl_FrontFacing){ N=-N; gn=-gn; }',
-  '  if(uMode==3 && uHasNrm==1 && uHasTan==1){ vec3 T=normalize(vT.xyz - N*dot(N,vT.xyz)); vec3 B=cross(N,T)*vT.w;',
-  '    vec3 tn=texture(tNrm,vUV).xyz*2.0-1.0; tn.xy*=uNrmScale; N=normalize(T*tn.x+B*tn.y+N*tn.z); }',
-  '  if(dot(N,V)<0.0) N=gn;',
-  '  if(uMode!=3){ vec3 L=normalize(V+vec3(0.25,0.5,0.0)); float d=max(dot(N,L),0.0);',
-  '    vec3 c=base.rgb*(0.28+0.72*d); oCol=vec4(toSRGB(c), base.a); return; }',
-  '  float rough=clamp(uRough,0.03,1.0), metal=uMetal;',
-  '  if(uHasMR==1){ vec4 mr=texture(tMR,vUV); rough=clamp(rough*mr.g,0.03,1.0); metal*=mr.b; }',
-  '  vec3 albedo=base.rgb; vec3 F0=mix(vec3(0.04), albedo, metal); float a2=rough*rough*rough*rough;',
-  '  float NV=max(dot(N,V),1e-4); vec3 col=vec3(0.0);',
-  '  for(int i=0;i<8;i++){ if(i>=uLN) break; int ty=uLT[i]; vec3 L; vec3 E=uLC[i];',
-  '    if(ty==0){ L=normalize(uLP[i]); }',
-  '    else { vec3 d=uLP[i]-vW; float d2=max(dot(d,d),1e-8); L=d/sqrt(d2); E/=d2;',
-  '      if(ty==2){ float cd=-dot(L,uLD[i]); if(cd<=uLX[i].x) continue; float tt=(cd-uLX[i].x)*uLX[i].y; if(uLX[i].y>0.0 && tt<1.0) E*=tt*tt; }',
-  '      if(ty==3){ float ce=dot(-L,uLD[i]); if(uLX[i].w>0.5) ce=abs(ce); E*=max(ce,0.0)*uLX[i].z; } }',
-  '    float NL=dot(N,L); if(NL<=0.0) continue;',
-  '    float vis=1.0; if(uShOn==1 && uLS[i]>=0) vis=shadow(uLS[i], vW, gn, L); if(vis<=0.0) continue;',
-  '    vec3 H=normalize(V+L); float NH=max(dot(N,H),0.0), VH=max(dot(V,H),0.0);',
-  '    float D=a2/(PI*pow(NH*NH*(a2-1.0)+1.0,2.0)); float k=(rough+1.0)*(rough+1.0)/8.0;',
-  '    float G=(NV/(NV*(1.0-k)+k))*(NL/(NL*(1.0-k)+k)); vec3 F=F0+(1.0-F0)*pow(1.0-VH,5.0);',
-  '    vec3 spec=D*G*F/max(4.0*NV*NL,1e-4); vec3 diff=(1.0-F)*(1.0-metal)*albedo/PI;',
-  '    col += (diff+spec)*E*NL*vis; }',
-  '  vec3 Fa=F0+(max(vec3(1.0-rough),F0)-F0)*pow(1.0-NV,5.0);',
-  '  col += uAmb*((1.0-Fa)*(1.0-metal)*albedo + Fa*(1.0-rough*0.5));',
-  '  vec3 em=uEmis; if(uHasEmis==1) em*=srgbDec(texture(tEmis,vUV).rgb);',
-  '  col += em;',
-  '  oCol=vec4(toSRGB(tone(col)), uAlphaMode==2 ? base.a : 1.0); }'
-].join('\n');
-
-var VS_DEPTH = ['#version 300 es', 'layout(location=0) in vec3 aPos; uniform mat4 uMVP;',
-                'void main(){ gl_Position=uMVP*vec4(aPos,1.0); }'].join('\n');
-var FS_DEPTH = ['#version 300 es', 'precision highp float; out vec4 o; void main(){ o=vec4(1.0); }'].join('\n');
-
-var VS_PICK = ['#version 300 es', 'precision highp float; precision highp int;',
-               'layout(location=0) in vec3 aPos; layout(location=4) in uint aSlot;',
-               'uniform mat4 uModel, uView, uProj; flat out uint vSlot;',
-               'void main(){ vSlot=aSlot; gl_Position=uProj*uView*uModel*vec4(aPos,1.0); }'].join('\n');
-var FS_PICK = ['#version 300 es', 'precision highp float; precision highp int;',
-               'flat in uint vSlot; uniform uint uBase0; out uvec4 o; void main(){ o=uvec4(vSlot+uBase0+1u,0u,0u,1u); }'].join('\n');
-
-var VS_EDGE = [
-  '#version 300 es', 'precision highp float; precision highp int;',
-  'layout(location=0) in vec2 aCorner; layout(location=1) in vec3 aP0; layout(location=2) in vec3 aP1;',
-  'layout(location=3) in vec3 aN1; layout(location=4) in vec3 aN2; layout(location=5) in vec2 aCF;',
-  'uniform mat4 uModel, uView, uProj; uniform mat3 uNrmM; uniform vec3 uCam; uniform vec3 uViewDir; uniform int uOrtho;',
-  'uniform vec2 uVP; uniform float uWidth; uniform int uShow; uniform float uCosThr; uniform float uBias;',
-  'void main(){ int f=int(aCF.y+0.5); bool hard = aCF.x < uCosThr;',
-  '  bool vis = ((f&1)!=0 && (uShow&1)!=0) || ((f&2)!=0 && (uShow&2)!=0 && ((uShow&8)==0 || hard)) || ((f&4)!=0 && (uShow&4)!=0);',
-  '  if(!vis && (uShow&16)!=0){ vec3 w=(uModel*vec4((aP0+aP1)*0.5,1.0)).xyz; vec3 v = uOrtho==1 ? -uViewDir : uCam-w;',
-  '    vis = dot(uNrmM*aN1, v)*dot(uNrmM*aN2, v) < 0.0; }',
-  '  if(!vis){ gl_Position=vec4(2.0,2.0,2.0,1.0); return; }',
-  '  mat4 MV=uView*uModel; vec4 v0=MV*vec4(aP0,1.0), v1=MV*vec4(aP1,1.0);',
-  '  if(uOrtho==1){ v0.z+=uBias; v1.z+=uBias; } else { v0.xyz*=1.0-uBias; v1.xyz*=1.0-uBias; }',
-  '  vec4 c0=uProj*v0, c1=uProj*v1;',
-  '  if(c0.w<1e-5 || c1.w<1e-5){ gl_Position=vec4(2.0,2.0,2.0,1.0); return; }',
-  '  vec2 s0=c0.xy/c0.w*uVP*0.5, s1=c1.xy/c1.w*uVP*0.5; vec2 d=s1-s0; float l=length(d); d = l>1e-6 ? d/l : vec2(1.0,0.0);',
-  '  vec2 nperp=vec2(-d.y,d.x); vec4 c = aCorner.x<0.5 ? c0 : c1;',
-  '  c.xy += nperp*aCorner.y*uWidth*0.5/(uVP*0.5)*c.w + d*(aCorner.x<0.5?-1.0:1.0)*uWidth*0.5/(uVP*0.5)*c.w;',
-  '  gl_Position=c; }'
-].join('\n');
-var FS_EDGE = ['#version 300 es', 'precision highp float; uniform vec4 uCol; out vec4 o; void main(){ o=uCol; }'].join('\n');
-
-var VS_QUAD = ['#version 300 es', 'out vec2 vUV; void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2);',
-               'vUV=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }'].join('\n');
-var FS_BLIT = [
-  '#version 300 es', 'precision highp float; in vec2 vUV; uniform sampler2D tSrc; uniform vec2 uTexel; uniform int uFXAA; out vec4 o;',
-  'float L(vec3 c){ return dot(c, vec3(0.299,0.587,0.114)); }',
-  'void main(){ vec4 c=texture(tSrc,vUV); if(uFXAA==0){ o=c; return; }',
-  '  vec3 nw=texture(tSrc,vUV+uTexel*vec2(-1,-1)).rgb, ne=texture(tSrc,vUV+uTexel*vec2(1,-1)).rgb;',
-  '  vec3 sw=texture(tSrc,vUV+uTexel*vec2(-1,1)).rgb, se=texture(tSrc,vUV+uTexel*vec2(1,1)).rgb;',
-  '  float lnw=L(nw), lne=L(ne), lsw=L(sw), lse=L(se), lm=L(c.rgb);',
-  '  float mn=min(lm,min(min(lnw,lne),min(lsw,lse))), mx=max(lm,max(max(lnw,lne),max(lsw,lse)));',
-  '  if(mx-mn < max(0.0312, mx*0.125)){ o=c; return; }',
-  '  vec2 dir=vec2(-((lnw+lne)-(lsw+lse)), (lnw+lsw)-(lne+lse));',
-  '  float rd=max((lnw+lne+lsw+lse)*0.25*0.125, 1.0/128.0); float rcp=1.0/(min(abs(dir.x),abs(dir.y))+rd);',
-  '  dir=clamp(dir*rcp, vec2(-8.0), vec2(8.0))*uTexel;',
-  '  vec4 a=0.5*(texture(tSrc,vUV+dir*(1.0/3.0-0.5))+texture(tSrc,vUV+dir*(2.0/3.0-0.5)));',
-  '  vec4 b=a*0.5+0.25*(texture(tSrc,vUV-dir*0.5)+texture(tSrc,vUV+dir*0.5));',
-  '  float lb=L(b.rgb); o = (lb<mn||lb>mx) ? a : b; }'
-].join('\n');
+// Шейдеры — данные слоя «GPU ОС» (micro3d/io/viewer_shaders.py, АРХ_РЕНДЕР_GPU §6к): тексты GLSL ES и
+// макеты блока постоянных C0 вписывает генератор; вершины, рёбра, лампы — текстурами (DATA_W текселей в строке)
+// <<SHADERS — генерирует tools/gen_viewer_page.py из micro3d/io/viewer_shaders.py; руками не править
+var SHADERS = {
+ "shade": {
+  "vs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mmod;\n    mat4 mnrm;\n    mat4 mvp;\n    vec4 cam;\n    vec4 vdir;\n    uvec4 mode;\n    uvec4 lit;\n    vec4 disp;\n    vec4 base;\n    vec4 emis;\n    vec4 amb;\n    vec4 envv;\n    vec4 envg0;\n    vec4 envg1;\n    vec4 envg2;\n    vec4 envg3;\n    vec4 envg4;\n    vec4 envg5;\n    vec4 envm0;\n    vec4 envm1;\n    vec4 envm2;\n    mat4 shm0;\n    mat4 shm1;\n    mat4 shm2;\n    mat4 shm3;\n    vec4 shp0;\n    vec4 shp1;\n    vec4 shp2;\n    vec4 shp3;\n    vec4 shq0;\n    vec4 shq1;\n    vec4 shq2;\n    vec4 shq3;\n};\nuniform highp sampler2D vtx;\nuniform highp usampler2D tris;\nuniform highp sampler2D tbase;\nuniform highp sampler2D tmr;\nuniform highp sampler2D tnrm;\nuniform highp sampler2D temis;\nuniform highp sampler2D shadow;\nuniform highp sampler2D lights;\nout float3 w;\nout float3 n;\nout float2 uv;\nout float4 tg;\n#define VERTEX_ID uint(gl_VertexID)\n#define INSTANCE_ID uint(gl_InstanceID)\n\nfloat lum709(float3 c) { return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z; }\nfloat3 tm_neutral(float3 c) {\n    float x = min(c.x, min(c.y, c.z));\n    float off = 0.04;\n    if (x < 0.08) { off = x - 6.25 * x * x; }\n    c = c - float3(off, off, off);\n    float peak = max(c.x, max(c.y, c.z));\n    float st = 0.76;\n    if (peak < st) { return c; }\n    if (peak > 3.0e38) { return float3(1.0, 1.0, 1.0); }\n    float d = 1.0 - st;\n    float np = 1.0 - d * d / (peak + d - st);\n    c = c * (np / peak);\n    float gm = 1.0 - 1.0 / (0.15 * (peak - np) + 1.0);\n    return c + (float3(np, np, np) - c) * gm;\n}\nfloat tm_film1(float x) {\n    if (x <= 0.0) { return 0.0; }\n    if (x > 3.0e38) { return 1.0; }\n    float xp = pow(x, 1.35);\n    return xp / (xp + 0.4499447918346701);\n}\nfloat3 tm_reinhard(float3 c) {\n    float l = lum709(c);\n    if (l <= 0.0) { return c; }\n    if (l > 3.0e38) { return float3(1.0, 1.0, 1.0); }\n    return c * (1.0 / (1.0 + l));\n}\nfloat3 display_rgb(float3 c, float ex, uint tm) {\n    c = c * ex;\n    if (c.x != c.x) { c.x = 0.0; }\n    if (c.y != c.y) { c.y = 0.0; }\n    if (c.z != c.z) { c.z = 0.0; }\n    if (tm == 0u) { c = tm_neutral(c); }\n    else if (tm == 1u) { c = float3(tm_film1(c.x), tm_film1(c.y), tm_film1(c.z)); }\n    else if (tm == 2u) { c = tm_reinhard(c); }\n    return max(c, float3(0.0, 0.0, 0.0));\n}\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nfloat vhash(float2 p) { return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }\nfloat2 poisson(int i, float a, int n) {\n    float r = sqrt((float(i) + 0.5) / float(max(n, 1)));\n    float th = float(i) * 2.39996323 + a;\n    return r * float2(cos(th), sin(th));\n}\nfloat linz(float z, float n, float f) { return n * f / (f - z * (f - n)); }\n\nvoid main() {\n    float4 POSITION = float4(0.0, 0.0, 0.0, 1.0);\n    {\n\nuint tri = VERTEX_ID / 3u;\nuint corner = VERTEX_ID - tri * 3u;\nuint4 tq = FETCH(tris, dxy(tri), 0);\nuint vi = tq.x;\nif (corner == 1u) { vi = tq.y; }\nif (corner == 2u) { vi = tq.z; }\nfloat4 vp = FETCH(vtx, dxy(vi * 4u), 0);\n\nfloat4 vn = FETCH(vtx, dxy(vi * 4u + 1u), 0);\nfloat4 vu = FETCH(vtx, dxy(vi * 4u + 2u), 0);\nfloat4 vt = FETCH(vtx, dxy(vi * 4u + 3u), 0);\n\nfloat4 wp = mul(mmod, float4(vp.xyz, 1.0));\nw = wp.xyz;\nn = mul(mnrm, float4(vn.xyz, 0.0)).xyz;\nuv = vu.xy;\ntg = float4(mul(mnrm, float4(vt.xyz, 0.0)).xyz, vt.w);\nPOSITION = mul(mvp, wp);\n\n    }\n    gl_Position = POSITION;\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n",
+  "fs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mmod;\n    mat4 mnrm;\n    mat4 mvp;\n    vec4 cam;\n    vec4 vdir;\n    uvec4 mode;\n    uvec4 lit;\n    vec4 disp;\n    vec4 base;\n    vec4 emis;\n    vec4 amb;\n    vec4 envv;\n    vec4 envg0;\n    vec4 envg1;\n    vec4 envg2;\n    vec4 envg3;\n    vec4 envg4;\n    vec4 envg5;\n    vec4 envm0;\n    vec4 envm1;\n    vec4 envm2;\n    mat4 shm0;\n    mat4 shm1;\n    mat4 shm2;\n    mat4 shm3;\n    vec4 shp0;\n    vec4 shp1;\n    vec4 shp2;\n    vec4 shp3;\n    vec4 shq0;\n    vec4 shq1;\n    vec4 shq2;\n    vec4 shq3;\n};\nuniform highp sampler2D vtx;\nuniform highp usampler2D tris;\nuniform highp sampler2D tbase;\nuniform highp sampler2D tmr;\nuniform highp sampler2D tnrm;\nuniform highp sampler2D temis;\nuniform highp sampler2D shadow;\nuniform highp sampler2D lights;\nin float3 w;\nin float3 n;\nin float2 uv;\nin float4 tg;\nlayout(location = 0) out float4 COLOR0;\n#define FRAG_COORD gl_FragCoord\n#define FRONT_FACING gl_FrontFacing\n\nfloat lum709(float3 c) { return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z; }\nfloat3 tm_neutral(float3 c) {\n    float x = min(c.x, min(c.y, c.z));\n    float off = 0.04;\n    if (x < 0.08) { off = x - 6.25 * x * x; }\n    c = c - float3(off, off, off);\n    float peak = max(c.x, max(c.y, c.z));\n    float st = 0.76;\n    if (peak < st) { return c; }\n    if (peak > 3.0e38) { return float3(1.0, 1.0, 1.0); }\n    float d = 1.0 - st;\n    float np = 1.0 - d * d / (peak + d - st);\n    c = c * (np / peak);\n    float gm = 1.0 - 1.0 / (0.15 * (peak - np) + 1.0);\n    return c + (float3(np, np, np) - c) * gm;\n}\nfloat tm_film1(float x) {\n    if (x <= 0.0) { return 0.0; }\n    if (x > 3.0e38) { return 1.0; }\n    float xp = pow(x, 1.35);\n    return xp / (xp + 0.4499447918346701);\n}\nfloat3 tm_reinhard(float3 c) {\n    float l = lum709(c);\n    if (l <= 0.0) { return c; }\n    if (l > 3.0e38) { return float3(1.0, 1.0, 1.0); }\n    return c * (1.0 / (1.0 + l));\n}\nfloat3 display_rgb(float3 c, float ex, uint tm) {\n    c = c * ex;\n    if (c.x != c.x) { c.x = 0.0; }\n    if (c.y != c.y) { c.y = 0.0; }\n    if (c.z != c.z) { c.z = 0.0; }\n    if (tm == 0u) { c = tm_neutral(c); }\n    else if (tm == 1u) { c = float3(tm_film1(c.x), tm_film1(c.y), tm_film1(c.z)); }\n    else if (tm == 2u) { c = tm_reinhard(c); }\n    return max(c, float3(0.0, 0.0, 0.0));\n}\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nfloat vhash(float2 p) { return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }\nfloat2 poisson(int i, float a, int n) {\n    float r = sqrt((float(i) + 0.5) / float(max(n, 1)));\n    float th = float(i) * 2.39996323 + a;\n    return r * float2(cos(th), sin(th));\n}\nfloat linz(float z, float n, float f) { return n * f / (f - z * (f - n)); }\n\nvoid main() {\n    COLOR0 = float4(0.0);\n    {\n\nuint md = mode.x;\nuint fl = mode.w;\nfloat4 xb = SAMPLE(tbase, smp, uv);\nfloat4 xmr = SAMPLE(tmr, smp, uv);\nfloat4 xn = SAMPLE(tnrm, smp, uv);\nfloat4 xe = SAMPLE(temis, smp, uv);\nfloat3 gn = normalize(cross(DDX(w), DDY(w)));\nfloat4 bc = base;\nif ((fl & 1u) != 0u) { bc = bc * xb; }\nif (mode.z == 1u && bc.w < disp.y) { DISCARD(); }\nfloat3 V = normalize(cam.xyz - w);\nif (cam.w > 0.5) { V = -vdir.xyz; }\nif (dot(gn, V) < 0.0) { gn = -gn; }\nfloat3 N = normalize(n);\nif (md == 1u || length(n) < 1e-6) { N = gn; }\nif (!FRONT_FACING) { N = -N; gn = -gn; }\nif (md == 3u && (fl & 4u) != 0u && (fl & 16u) != 0u) {\n    float3 T = normalize(tg.xyz - N * dot(N, tg.xyz));\n    float3 B = cross(N, T) * tg.w;\n    float3 tn = xn.xyz * 2.0 - float3(1.0, 1.0, 1.0);\n    tn = float3(tn.xy * disp.z, tn.z);\n    N = normalize(T * tn.x + B * tn.y + N * tn.z);\n}\nif (dot(N, V) < 0.0) { N = gn; }\nif (md != 3u) {\n    float3 L = normalize(V + envm0.xyz * 0.25 + envm1.xyz * 0.5);   // R*(0.25, 0.5, 0): slightly above, scene axes\n    float d = max(dot(N, L), 0.0);\n    COLOR0 = float4(to_srgb(bc.xyz * (0.28 + 0.72 * d)), bc.w);\n} else {\n    float rough = clamp(emis.w, 0.03, 1.0);\n    float metal = disp.w;\n    if ((fl & 2u) != 0u) {\n        float4 mr = xmr;\n        rough = clamp(rough * mr.y, 0.03, 1.0);\n        metal = metal * mr.z;\n    }\n    float3 albedo = bc.xyz;\n    float3 F0 = mix(float3(0.04, 0.04, 0.04), albedo, metal);\n    float a2 = rough * rough * rough * rough;\n    float NV = max(dot(N, V), 1e-4);\n    float3 col = float3(0.0, 0.0, 0.0);\n    int nl = int(lit.x);\n    int npcss = max(int(lit.y), 1);\n    for (int li = 0; li < 8; li++) {\n        if (li >= nl) { break; }\n        float4 l0 = FETCH(lights, uint2(0u, uint(li)), 0);\n        float4 l1 = FETCH(lights, uint2(1u, uint(li)), 0);\n        float4 l2 = FETCH(lights, uint2(2u, uint(li)), 0);\n        float4 l3 = FETCH(lights, uint2(3u, uint(li)), 0);\n        int ty = int(l0.x + 0.5);\n        float3 L = normalize(l0.yzw);\n        float3 E = l2.xyz;\n        if (ty != 0) {\n            float3 dd = l0.yzw - w;\n            float d2 = max(dot(dd, dd), 1e-8);\n            L = dd / sqrt(d2);\n            E = E / d2;\n            if (ty == 2) {\n                float cd = -dot(L, l1.xyz);\n                if (cd <= l3.x) { continue; }\n                float tt = (cd - l3.x) * l3.y;\n                if (l3.y > 0.0 && tt < 1.0) { E = E * (tt * tt); }\n            }\n            if (ty == 3) {\n                float ce = dot(-L, l1.xyz);\n                if (l3.w > 0.5) { ce = abs(ce); }\n                E = E * (max(ce, 0.0) * l3.z);\n            }\n        }\n        float NL = dot(N, L);\n        if (NL <= 0.0) { continue; }\n        float vis = 1.0;\n        int sk = int(floor(l1.w + 0.5));\n        if (lit.z != 0u && sk >= 0) {\n\nfloat4x4 sm = shm0;\nfloat4 sp = shp0;\nfloat4 sq = shq0;\nif (sk == 1) { sm = shm1; sp = shp1; sq = shq1; }\nif (sk == 2) { sm = shm2; sp = shp2; sq = shq2; }\nif (sk == 3) { sm = shm3; sp = shp3; sq = shq3; }\nfloat4 sc = mul(sm, float4(w + gn * sq.w, 1.0));\nfloat3 p = float3(sc.xy / sc.w * 0.5 + float2(0.5, 0.5), sc.z / sc.w);\nif (p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0 && p.z < 1.0) {\n    bool persp = sp.x > 0.5;\n    float texel = sp.w;\n    float bias = sq.z;\n    float msz = 1.0 / texel;\n    float2 org = float2(float(sk & 1), float(sk >> 1)) * msz;\n    float ang = vhash(FRAG_COORD.xy) * 6.2831853;\n    float dr = p.z;\n    if (persp) { dr = linz(p.z, sq.x, sq.y); }\n    float sr = sp.y * 0.35;\n    if (persp) { sr = sp.y / (2.0 * dr * sp.z); }\n    sr = max(sr, texel * 3.0);\n    float bsum = 0.0;\n    float bn = 0.0;\n    for (int i = 0; i < 20; i++) {\n        float2 q = clamp((p.xy + poisson(i, ang, npcss) * sr) * msz, float2(0.0, 0.0), float2(msz - 1.0, msz - 1.0));\n        float d = FETCH(shadow, uint2(org + q), 0).x;\n        if (d < p.z - bias) { bsum += persp ? linz(d, sq.x, sq.y) : d; bn += 1.0; }\n    }\n    if (bn > 0.5) {\n        float db = bsum / bn;\n        float pen = (dr - db) * sp.y;\n        if (persp) { pen = (dr - db) / max(db, 1e-5) * sp.y / (2.0 * dr * sp.z); }\n        pen = clamp(pen, texel, 0.08);\n        float lt = 0.0;\n        for (int i = 0; i < 64; i++) {\n            if (i >= npcss) { break; }\n            float2 q = clamp((p.xy + poisson(i, ang + 1.7, npcss) * pen) * msz, float2(0.0, 0.0), float2(msz - 1.0, msz - 1.0));\n            float d = FETCH(shadow, uint2(org + q), 0).x;\n            if (d >= p.z - bias) { lt += 1.0; }\n        }\n        vis = lt / float(npcss);\n    }\n}\n\n        }\n        if (vis <= 0.0) { continue; }\n        float3 H = normalize(V + L);\n        float NH = max(dot(N, H), 0.0);\n        float VH = max(dot(V, H), 0.0);\n        float dn = NH * NH * (a2 - 1.0) + 1.0;\n        float D = a2 / (3.14159265 * dn * dn);\n        float k = (rough + 1.0) * (rough + 1.0) / 8.0;\n        float G = (NV / (NV * (1.0 - k) + k)) * (NL / (NL * (1.0 - k) + k));\n        float3 F = F0 + (float3(1.0, 1.0, 1.0) - F0) * pow(1.0 - VH, 5.0);\n        float3 spec = D * G * F / max(4.0 * NV * NL, 1e-4);\n        float3 diff = (float3(1.0, 1.0, 1.0) - F) * (1.0 - metal) * albedo / 3.14159265;\n        col += (diff + spec) * E * (NL * vis);\n    }\n    float3 Fa = F0 + (max(float3(1.0 - rough, 1.0 - rough, 1.0 - rough), F0) - F0) * pow(1.0 - NV, 5.0);\n    float3 aspec = amb.xyz;\n    float3 adiff = amb.xyz;\n    if (envv.x > 0.5) {\n        {\n        float3 rdw_ = N;\n        float3 rdn_ = float3(dot(envm0.xyz, rdw_), dot(envm1.xyz, rdw_), dot(envm2.xyz, rdw_));\n        float rl_ = length(rdn_);\n        if (rl_ > 0.0) { rdn_ = rdn_ / rl_; }\n        // atan2(0, 0) is undefined (NaN on a D3D11 GPU; a floor normal is exactly the pole): at the pole any u\n        // (the pole value, `EnvLevel.poles`), a zero direction -> the equator\n        float rh_ = sqrt(rdn_.x * rdn_.x + rdn_.z * rdn_.z);\n        float eu = 0.5;\n        if (rh_ > 0.0) { eu = atan2(rdn_.x, -rdn_.z) / 6.283185307179586 + 0.5; }\n        float ev = 0.5;\n        if (rh_ > 0.0 || rdn_.y != 0.0) { ev = atan2(rdn_.y, rh_) / 3.14159265358979 + 0.5; }\n        float er = clamp(1.0, 0.0, 1.0);\n        float4 la = envg0;\n        float4 lb = envg1;\n        if (er > envg1.w) { la = envg1; lb = envg2; }\n        if (er > envg2.w) { la = envg2; lb = envg3; }\n        if (er > envg3.w) { la = envg3; lb = envg4; }\n        if (er > envg4.w) { la = envg4; lb = envg5; }\n        float et = clamp((er - la.w) / max(lb.w - la.w, 1e-6), 0.0, 1.0);\n        float3 ca_ = float3(0.0, 0.0, 0.0);\n        {\n            float ex_ = eu * la.x - 0.5;\n            float ey_ = (1.0 - ev) * la.y - 0.5;\n            float fx0_ = floor(ex_);\n            float fy0_ = floor(ey_);\n            float fx_ = ex_ - fx0_;\n            float fy_ = ey_ - fy0_;\n            int W_ = int(la.x + 0.5);\n            int H_ = int(la.y + 0.5);\n            int yo_ = int(la.z + 0.5);\n            int ix_ = int(fx0_);\n            int x0_ = ((ix_ % W_) + W_) % W_;\n            int x1_ = (x0_ + 1) % W_;\n            int y0_ = clamp(int(fy0_), 0, H_ - 1) + yo_;\n            int y1_ = clamp(int(fy0_) + 1, 0, H_ - 1) + yo_;\n            float3 c00_ = FETCH(lights, uint2(uint(x0_), uint(y0_ + 8)), 0).xyz;\n            float3 c10_ = FETCH(lights, uint2(uint(x1_), uint(y0_ + 8)), 0).xyz;\n            float3 c01_ = FETCH(lights, uint2(uint(x0_), uint(y1_ + 8)), 0).xyz;\n            float3 c11_ = FETCH(lights, uint2(uint(x1_), uint(y1_ + 8)), 0).xyz;\n            ca_ = mix(mix(c00_, c10_, fx_), mix(c01_, c11_, fx_), fy_);\n            if (ey_ < 0.0) { ca_ = mix(FETCH(lights, uint2(uint(0), uint((yo_ + H_) + 8)), 0).xyz, ca_, clamp(ey_ * 2.0 + 1.0, 0.0, 1.0)); }\n            if (ey_ > float(H_ - 1)) { ca_ = mix(ca_, FETCH(lights, uint2(uint(0), uint((yo_ + H_ + 1) + 8)), 0).xyz, clamp((ey_ - float(H_ - 1)) * 2.0, 0.0, 1.0)); }\n        }\n        float3 envs = ca_;\n        if (et > 0.0) {\n            float3 cb_ = float3(0.0, 0.0, 0.0);\n        {\n            float ex_ = eu * lb.x - 0.5;\n            float ey_ = (1.0 - ev) * lb.y - 0.5;\n            float fx0_ = floor(ex_);\n            float fy0_ = floor(ey_);\n            float fx_ = ex_ - fx0_;\n            float fy_ = ey_ - fy0_;\n            int W_ = int(lb.x + 0.5);\n            int H_ = int(lb.y + 0.5);\n            int yo_ = int(lb.z + 0.5);\n            int ix_ = int(fx0_);\n            int x0_ = ((ix_ % W_) + W_) % W_;\n            int x1_ = (x0_ + 1) % W_;\n            int y0_ = clamp(int(fy0_), 0, H_ - 1) + yo_;\n            int y1_ = clamp(int(fy0_) + 1, 0, H_ - 1) + yo_;\n            float3 c00_ = FETCH(lights, uint2(uint(x0_), uint(y0_ + 8)), 0).xyz;\n            float3 c10_ = FETCH(lights, uint2(uint(x1_), uint(y0_ + 8)), 0).xyz;\n            float3 c01_ = FETCH(lights, uint2(uint(x0_), uint(y1_ + 8)), 0).xyz;\n            float3 c11_ = FETCH(lights, uint2(uint(x1_), uint(y1_ + 8)), 0).xyz;\n            cb_ = mix(mix(c00_, c10_, fx_), mix(c01_, c11_, fx_), fy_);\n            if (ey_ < 0.0) { cb_ = mix(FETCH(lights, uint2(uint(0), uint((yo_ + H_) + 8)), 0).xyz, cb_, clamp(ey_ * 2.0 + 1.0, 0.0, 1.0)); }\n            if (ey_ > float(H_ - 1)) { cb_ = mix(cb_, FETCH(lights, uint2(uint(0), uint((yo_ + H_ + 1) + 8)), 0).xyz, clamp((ey_ - float(H_ - 1)) * 2.0, 0.0, 1.0)); }\n        }\n            envs = mix(ca_, cb_, et);\n        }\n        envs = envs * (envv.y);\n\n        adiff = envs;\n        }\n        float3 rdw_ = N * (2.0 * NV) - V;\n        float3 rdn_ = float3(dot(envm0.xyz, rdw_), dot(envm1.xyz, rdw_), dot(envm2.xyz, rdw_));\n        float rl_ = length(rdn_);\n        if (rl_ > 0.0) { rdn_ = rdn_ / rl_; }\n        // atan2(0, 0) is undefined (NaN on a D3D11 GPU; a floor normal is exactly the pole): at the pole any u\n        // (the pole value, `EnvLevel.poles`), a zero direction -> the equator\n        float rh_ = sqrt(rdn_.x * rdn_.x + rdn_.z * rdn_.z);\n        float eu = 0.5;\n        if (rh_ > 0.0) { eu = atan2(rdn_.x, -rdn_.z) / 6.283185307179586 + 0.5; }\n        float ev = 0.5;\n        if (rh_ > 0.0 || rdn_.y != 0.0) { ev = atan2(rdn_.y, rh_) / 3.14159265358979 + 0.5; }\n        float er = clamp(rough, 0.0, 1.0);\n        float4 la = envg0;\n        float4 lb = envg1;\n        if (er > envg1.w) { la = envg1; lb = envg2; }\n        if (er > envg2.w) { la = envg2; lb = envg3; }\n        if (er > envg3.w) { la = envg3; lb = envg4; }\n        if (er > envg4.w) { la = envg4; lb = envg5; }\n        float et = clamp((er - la.w) / max(lb.w - la.w, 1e-6), 0.0, 1.0);\n        float3 ca_ = float3(0.0, 0.0, 0.0);\n        {\n            float ex_ = eu * la.x - 0.5;\n            float ey_ = (1.0 - ev) * la.y - 0.5;\n            float fx0_ = floor(ex_);\n            float fy0_ = floor(ey_);\n            float fx_ = ex_ - fx0_;\n            float fy_ = ey_ - fy0_;\n            int W_ = int(la.x + 0.5);\n            int H_ = int(la.y + 0.5);\n            int yo_ = int(la.z + 0.5);\n            int ix_ = int(fx0_);\n            int x0_ = ((ix_ % W_) + W_) % W_;\n            int x1_ = (x0_ + 1) % W_;\n            int y0_ = clamp(int(fy0_), 0, H_ - 1) + yo_;\n            int y1_ = clamp(int(fy0_) + 1, 0, H_ - 1) + yo_;\n            float3 c00_ = FETCH(lights, uint2(uint(x0_), uint(y0_ + 8)), 0).xyz;\n            float3 c10_ = FETCH(lights, uint2(uint(x1_), uint(y0_ + 8)), 0).xyz;\n            float3 c01_ = FETCH(lights, uint2(uint(x0_), uint(y1_ + 8)), 0).xyz;\n            float3 c11_ = FETCH(lights, uint2(uint(x1_), uint(y1_ + 8)), 0).xyz;\n            ca_ = mix(mix(c00_, c10_, fx_), mix(c01_, c11_, fx_), fy_);\n            if (ey_ < 0.0) { ca_ = mix(FETCH(lights, uint2(uint(0), uint((yo_ + H_) + 8)), 0).xyz, ca_, clamp(ey_ * 2.0 + 1.0, 0.0, 1.0)); }\n            if (ey_ > float(H_ - 1)) { ca_ = mix(ca_, FETCH(lights, uint2(uint(0), uint((yo_ + H_ + 1) + 8)), 0).xyz, clamp((ey_ - float(H_ - 1)) * 2.0, 0.0, 1.0)); }\n        }\n        float3 envs = ca_;\n        if (et > 0.0) {\n            float3 cb_ = float3(0.0, 0.0, 0.0);\n        {\n            float ex_ = eu * lb.x - 0.5;\n            float ey_ = (1.0 - ev) * lb.y - 0.5;\n            float fx0_ = floor(ex_);\n            float fy0_ = floor(ey_);\n            float fx_ = ex_ - fx0_;\n            float fy_ = ey_ - fy0_;\n            int W_ = int(lb.x + 0.5);\n            int H_ = int(lb.y + 0.5);\n            int yo_ = int(lb.z + 0.5);\n            int ix_ = int(fx0_);\n            int x0_ = ((ix_ % W_) + W_) % W_;\n            int x1_ = (x0_ + 1) % W_;\n            int y0_ = clamp(int(fy0_), 0, H_ - 1) + yo_;\n            int y1_ = clamp(int(fy0_) + 1, 0, H_ - 1) + yo_;\n            float3 c00_ = FETCH(lights, uint2(uint(x0_), uint(y0_ + 8)), 0).xyz;\n            float3 c10_ = FETCH(lights, uint2(uint(x1_), uint(y0_ + 8)), 0).xyz;\n            float3 c01_ = FETCH(lights, uint2(uint(x0_), uint(y1_ + 8)), 0).xyz;\n            float3 c11_ = FETCH(lights, uint2(uint(x1_), uint(y1_ + 8)), 0).xyz;\n            cb_ = mix(mix(c00_, c10_, fx_), mix(c01_, c11_, fx_), fy_);\n            if (ey_ < 0.0) { cb_ = mix(FETCH(lights, uint2(uint(0), uint((yo_ + H_) + 8)), 0).xyz, cb_, clamp(ey_ * 2.0 + 1.0, 0.0, 1.0)); }\n            if (ey_ > float(H_ - 1)) { cb_ = mix(cb_, FETCH(lights, uint2(uint(0), uint((yo_ + H_ + 1) + 8)), 0).xyz, clamp((ey_ - float(H_ - 1)) * 2.0, 0.0, 1.0)); }\n        }\n            envs = mix(ca_, cb_, et);\n        }\n        envs = envs * (envv.y);\n\n        aspec = envs;\n    }\n    col += adiff * ((float3(1.0, 1.0, 1.0) - Fa) * (1.0 - metal) * albedo) + aspec * (Fa * (1.0 - rough * 0.5));\n    float3 em = emis.xyz;\n    if ((fl & 8u) != 0u) { em = em * srgb_dec(xe.xyz); }\n    col += em;\n    COLOR0 = float4(to_srgb(display_rgb(col, disp.x, mode.y)), mode.z == 2u ? bc.w : 1.0);\n}\n\n    }\n}\n",
+  "consts": [
+   [
+    "mmod",
+    "float4x4",
+    0
+   ],
+   [
+    "mnrm",
+    "float4x4",
+    64
+   ],
+   [
+    "mvp",
+    "float4x4",
+    128
+   ],
+   [
+    "cam",
+    "float4",
+    192
+   ],
+   [
+    "vdir",
+    "float4",
+    208
+   ],
+   [
+    "mode",
+    "uint4",
+    224
+   ],
+   [
+    "lit",
+    "uint4",
+    240
+   ],
+   [
+    "disp",
+    "float4",
+    256
+   ],
+   [
+    "base",
+    "float4",
+    272
+   ],
+   [
+    "emis",
+    "float4",
+    288
+   ],
+   [
+    "amb",
+    "float4",
+    304
+   ],
+   [
+    "envv",
+    "float4",
+    320
+   ],
+   [
+    "envg0",
+    "float4",
+    336
+   ],
+   [
+    "envg1",
+    "float4",
+    352
+   ],
+   [
+    "envg2",
+    "float4",
+    368
+   ],
+   [
+    "envg3",
+    "float4",
+    384
+   ],
+   [
+    "envg4",
+    "float4",
+    400
+   ],
+   [
+    "envg5",
+    "float4",
+    416
+   ],
+   [
+    "envm0",
+    "float4",
+    432
+   ],
+   [
+    "envm1",
+    "float4",
+    448
+   ],
+   [
+    "envm2",
+    "float4",
+    464
+   ],
+   [
+    "shm0",
+    "float4x4",
+    480
+   ],
+   [
+    "shm1",
+    "float4x4",
+    544
+   ],
+   [
+    "shm2",
+    "float4x4",
+    608
+   ],
+   [
+    "shm3",
+    "float4x4",
+    672
+   ],
+   [
+    "shp0",
+    "float4",
+    736
+   ],
+   [
+    "shp1",
+    "float4",
+    752
+   ],
+   [
+    "shp2",
+    "float4",
+    768
+   ],
+   [
+    "shp3",
+    "float4",
+    784
+   ],
+   [
+    "shq0",
+    "float4",
+    800
+   ],
+   [
+    "shq1",
+    "float4",
+    816
+   ],
+   [
+    "shq2",
+    "float4",
+    832
+   ],
+   [
+    "shq3",
+    "float4",
+    848
+   ]
+  ],
+  "size": 864,
+  "tex": [
+   "vtx",
+   "tris",
+   "tbase",
+   "tmr",
+   "tnrm",
+   "temis",
+   "shadow",
+   "lights"
+  ]
+ },
+ "markup": {
+  "vs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mmod;\n    mat4 mvp;\n    vec4 cam;\n    vec4 vdir;\n    uvec4 mk;\n    vec4 ncol;\n};\nuniform highp sampler2D vtx;\nuniform highp usampler2D tris;\nuniform highp sampler2D face;\nout float3 w;\nflat out uint slot;\n#define VERTEX_ID uint(gl_VertexID)\n#define INSTANCE_ID uint(gl_InstanceID)\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nvoid main() {\n    float4 POSITION = float4(0.0, 0.0, 0.0, 1.0);\n    {\n\nuint tri = VERTEX_ID / 3u;\nuint corner = VERTEX_ID - tri * 3u;\nuint4 tq = FETCH(tris, dxy(tri), 0);\nuint vi = tq.x;\nif (corner == 1u) { vi = tq.y; }\nif (corner == 2u) { vi = tq.z; }\nfloat4 vp = FETCH(vtx, dxy(vi * 4u), 0);\n\nfloat4 wp = mul(mmod, float4(vp.xyz, 1.0));\nw = wp.xyz;\nslot = tq.w;\nPOSITION = mul(mvp, wp);\n\n    }\n    gl_Position = POSITION;\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n",
+  "fs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mmod;\n    mat4 mvp;\n    vec4 cam;\n    vec4 vdir;\n    uvec4 mk;\n    vec4 ncol;\n};\nuniform highp sampler2D vtx;\nuniform highp usampler2D tris;\nuniform highp sampler2D face;\nin float3 w;\nflat in uint slot;\nlayout(location = 0) out float4 COLOR0;\n#define FRAG_COORD gl_FragCoord\n#define FRONT_FACING gl_FrontFacing\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nvoid main() {\n    COLOR0 = float4(0.0);\n    {\n\nfloat3 c = ncol.xyz;\nif (mk.y == 0u) { c = FETCH(face, dxy(slot + mk.x), 0).xyz; }\nfloat3 dn = normalize(cross(DDX(w), DDY(w)));\nfloat3 V = normalize(cam.xyz - w);\nif (cam.w > 0.5) { V = -vdir.xyz; }\nCOLOR0 = float4(c * (0.82 + 0.18 * abs(dot(dn, V))), 1.0);\n\n    }\n}\n",
+  "consts": [
+   [
+    "mmod",
+    "float4x4",
+    0
+   ],
+   [
+    "mvp",
+    "float4x4",
+    64
+   ],
+   [
+    "cam",
+    "float4",
+    128
+   ],
+   [
+    "vdir",
+    "float4",
+    144
+   ],
+   [
+    "mk",
+    "uint4",
+    160
+   ],
+   [
+    "ncol",
+    "float4",
+    176
+   ]
+  ],
+  "size": 192,
+  "tex": [
+   "vtx",
+   "tris",
+   "face"
+  ]
+ },
+ "pick": {
+  "vs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mmod;\n    mat4 mvp;\n    uvec4 mk;\n};\nuniform highp sampler2D vtx;\nuniform highp usampler2D tris;\nflat out uint slot;\n#define VERTEX_ID uint(gl_VertexID)\n#define INSTANCE_ID uint(gl_InstanceID)\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nvoid main() {\n    float4 POSITION = float4(0.0, 0.0, 0.0, 1.0);\n    {\n\nuint tri = VERTEX_ID / 3u;\nuint corner = VERTEX_ID - tri * 3u;\nuint4 tq = FETCH(tris, dxy(tri), 0);\nuint vi = tq.x;\nif (corner == 1u) { vi = tq.y; }\nif (corner == 2u) { vi = tq.z; }\nfloat4 vp = FETCH(vtx, dxy(vi * 4u), 0);\n\nslot = tq.w;\nPOSITION = mul(mvp, mul(mmod, float4(vp.xyz, 1.0)));\n\n    }\n    gl_Position = POSITION;\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n",
+  "fs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mmod;\n    mat4 mvp;\n    uvec4 mk;\n};\nuniform highp sampler2D vtx;\nuniform highp usampler2D tris;\nflat in uint slot;\nlayout(location = 0) out uint4 COLOR0;\n#define FRAG_COORD gl_FragCoord\n#define FRONT_FACING gl_FrontFacing\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nvoid main() {\n    COLOR0 = uint4(0u);\n    {\n\nCOLOR0 = uint4(slot + mk.x + 1u, 0u, 0u, 1u);\n\n    }\n}\n",
+  "consts": [
+   [
+    "mmod",
+    "float4x4",
+    0
+   ],
+   [
+    "mvp",
+    "float4x4",
+    64
+   ],
+   [
+    "mk",
+    "uint4",
+    128
+   ]
+  ],
+  "size": 144,
+  "tex": [
+   "vtx",
+   "tris"
+  ]
+ },
+ "depth": {
+  "vs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mvp;\n};\nuniform highp sampler2D vtx;\nuniform highp usampler2D tris;\n\n#define VERTEX_ID uint(gl_VertexID)\n#define INSTANCE_ID uint(gl_InstanceID)\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nvoid main() {\n    float4 POSITION = float4(0.0, 0.0, 0.0, 1.0);\n    {\n\nuint tri = VERTEX_ID / 3u;\nuint corner = VERTEX_ID - tri * 3u;\nuint4 tq = FETCH(tris, dxy(tri), 0);\nuint vi = tq.x;\nif (corner == 1u) { vi = tq.y; }\nif (corner == 2u) { vi = tq.z; }\nfloat4 vp = FETCH(vtx, dxy(vi * 4u), 0);\n\nPOSITION = mul(mvp, float4(vp.xyz, 1.0));\n\n    }\n    gl_Position = POSITION;\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n",
+  "fs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mvp;\n};\nuniform highp sampler2D vtx;\nuniform highp usampler2D tris;\n\nlayout(location = 0) out float4 COLOR0;\n#define FRAG_COORD gl_FragCoord\n#define FRONT_FACING gl_FrontFacing\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nvoid main() {\n    COLOR0 = float4(0.0);\n    {\n\nCOLOR0 = float4(1.0, 1.0, 1.0, 1.0);\n\n    }\n}\n",
+  "consts": [
+   [
+    "mvp",
+    "float4x4",
+    0
+   ]
+  ],
+  "size": 64,
+  "tex": [
+   "vtx",
+   "tris"
+  ]
+ },
+ "edge": {
+  "vs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mmod;\n    mat4 mnrm;\n    mat4 mview;\n    mat4 mproj;\n    vec4 cam;\n    vec4 vdir;\n    vec4 vpw;\n    uvec4 show;\n    vec4 ethr;\n    vec4 col;\n};\nuniform highp sampler2D edges;\n\n#define VERTEX_ID uint(gl_VertexID)\n#define INSTANCE_ID uint(gl_InstanceID)\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nvoid main() {\n    float4 POSITION = float4(0.0, 0.0, 0.0, 1.0);\n    {\n\nuint e = INSTANCE_ID;\nuint c = VERTEX_ID;\nfloat cx = (c == 1u || c == 4u || c == 5u) ? 1.0 : 0.0;\nfloat cy = (c == 2u || c == 3u || c == 5u) ? 1.0 : -1.0;\nfloat4 e0 = FETCH(edges, dxy(e * 4u), 0);\nfloat4 e1 = FETCH(edges, dxy(e * 4u + 1u), 0);\nfloat4 en1 = FETCH(edges, dxy(e * 4u + 2u), 0);\nfloat4 en2 = FETCH(edges, dxy(e * 4u + 3u), 0);\nuint f = uint(e1.w + 0.5);\nuint sh = show.x;\nbool hard = e0.w < ethr.x;\nbool vis = (f & 32u) != 0u || ((f & 1u) != 0u && (sh & 1u) != 0u)\n           || ((f & 2u) != 0u && (sh & 2u) != 0u && ((sh & 8u) == 0u || hard)) || ((f & 4u) != 0u && (sh & 4u) != 0u);\nif (!vis && (sh & 16u) != 0u) {\n    float3 wm = mul(mmod, float4((e0.xyz + e1.xyz) * 0.5, 1.0)).xyz;\n    float3 v = cam.xyz - wm;\n    if (cam.w > 0.5) { v = -vdir.xyz; }\n    vis = dot(mul(mnrm, float4(en1.xyz, 0.0)).xyz, v) * dot(mul(mnrm, float4(en2.xyz, 0.0)).xyz, v) < 0.0;\n}\nPOSITION = float4(2.0, 2.0, 2.0, 1.0);\nif (vis) {\n    float4 v0 = mul(mview, mul(mmod, float4(e0.xyz, 1.0)));\n    float4 v1 = mul(mview, mul(mmod, float4(e1.xyz, 1.0)));\n    if (cam.w > 0.5) { v0.z += vpw.w; v1.z += vpw.w; }\n    else { v0 = float4(v0.xyz * (1.0 - vpw.w), v0.w); v1 = float4(v1.xyz * (1.0 - vpw.w), v1.w); }\n    float4 c0 = mul(mproj, v0);\n    float4 c1 = mul(mproj, v1);\n    if (c0.w >= 1e-5 && c1.w >= 1e-5) {\n        float2 hv = vpw.xy * 0.5;\n        float2 s0 = c0.xy / c0.w * hv;\n        float2 s1 = c1.xy / c1.w * hv;\n        float2 d = s1 - s0;\n        float l = length(d);\n        d = l > 1e-6 ? d / l : float2(1.0, 0.0);\n        float2 np = float2(-d.y, d.x);\n        float4 q = cx < 0.5 ? c0 : c1;\n        float2 off = (np * cy + d * (cx < 0.5 ? -1.0 : 1.0)) * (vpw.z * 0.5) / hv * q.w;\n        POSITION = float4(q.xy + off, q.z, q.w);\n    }\n}\n\n    }\n    gl_Position = POSITION;\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n",
+  "fs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mmod;\n    mat4 mnrm;\n    mat4 mview;\n    mat4 mproj;\n    vec4 cam;\n    vec4 vdir;\n    vec4 vpw;\n    uvec4 show;\n    vec4 ethr;\n    vec4 col;\n};\nuniform highp sampler2D edges;\n\nlayout(location = 0) out float4 COLOR0;\n#define FRAG_COORD gl_FragCoord\n#define FRONT_FACING gl_FrontFacing\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nvoid main() {\n    COLOR0 = float4(0.0);\n    {\n\nCOLOR0 = col;\n\n    }\n}\n",
+  "consts": [
+   [
+    "mmod",
+    "float4x4",
+    0
+   ],
+   [
+    "mnrm",
+    "float4x4",
+    64
+   ],
+   [
+    "mview",
+    "float4x4",
+    128
+   ],
+   [
+    "mproj",
+    "float4x4",
+    192
+   ],
+   [
+    "cam",
+    "float4",
+    256
+   ],
+   [
+    "vdir",
+    "float4",
+    272
+   ],
+   [
+    "vpw",
+    "float4",
+    288
+   ],
+   [
+    "show",
+    "uint4",
+    304
+   ],
+   [
+    "ethr",
+    "float4",
+    320
+   ],
+   [
+    "col",
+    "float4",
+    336
+   ]
+  ],
+  "size": 352,
+  "tex": [
+   "edges"
+  ]
+ },
+ "blit": {
+  "vs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    vec4 tx;\n    uvec4 fx;\n};\nuniform highp sampler2D src;\nout float2 vuv;\n#define VERTEX_ID uint(gl_VertexID)\n#define INSTANCE_ID uint(gl_InstanceID)\nfloat flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\nvoid main() {\n    float4 POSITION = float4(0.0, 0.0, 0.0, 1.0);\n    {\n\nuint2 c = uint2((VERTEX_ID << 1u) & 2u, VERTEX_ID & 2u);\nvuv = float2(c);\nPOSITION = float4(vuv * 2.0 - float2(1.0, 1.0), 0.0, 1.0);\n\n    }\n    gl_Position = POSITION;\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n",
+  "fs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    vec4 tx;\n    uvec4 fx;\n};\nuniform highp sampler2D src;\nin float2 vuv;\nlayout(location = 0) out float4 COLOR0;\n#define FRAG_COORD gl_FragCoord\n#define FRONT_FACING gl_FrontFacing\nfloat flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\nvoid main() {\n    COLOR0 = float4(0.0);\n    {\n\nfloat4 c = SAMPLE_LOD(src, smp, vuv, 0.0);\nCOLOR0 = c;\nif (fx.x != 0u) {\n    float2 t = tx.xy;\n    float3 nw = SAMPLE_LOD(src, smp, vuv + t * float2(-1.0, -1.0), 0.0).xyz;\n    float3 ne = SAMPLE_LOD(src, smp, vuv + t * float2(1.0, -1.0), 0.0).xyz;\n    float3 sw = SAMPLE_LOD(src, smp, vuv + t * float2(-1.0, 1.0), 0.0).xyz;\n    float3 se = SAMPLE_LOD(src, smp, vuv + t * float2(1.0, 1.0), 0.0).xyz;\n    float lnw = flum(nw);\n    float lne = flum(ne);\n    float lsw = flum(sw);\n    float lse = flum(se);\n    float lm = flum(c.xyz);\n    float mn = min(lm, min(min(lnw, lne), min(lsw, lse)));\n    float mx = max(lm, max(max(lnw, lne), max(lsw, lse)));\n    if (mx - mn >= max(0.0312, mx * 0.125)) {\n        float2 dir = float2(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));\n        float rd = max((lnw + lne + lsw + lse) * 0.25 * 0.125, 1.0 / 128.0);\n        float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + rd);\n        dir = clamp(dir * rcp, float2(-8.0, -8.0), float2(8.0, 8.0)) * t;\n        float4 a = 0.5 * (SAMPLE_LOD(src, smp, vuv + dir * (1.0 / 3.0 - 0.5), 0.0) + SAMPLE_LOD(src, smp, vuv + dir * (2.0 / 3.0 - 0.5), 0.0));\n        float4 b = a * 0.5 + 0.25 * (SAMPLE_LOD(src, smp, vuv - dir * 0.5, 0.0) + SAMPLE_LOD(src, smp, vuv + dir * 0.5, 0.0));\n        float lb = flum(b.xyz);\n        COLOR0 = (lb < mn || lb > mx) ? a : b;\n    }\n}\n\n    }\n}\n",
+  "consts": [
+   [
+    "tx",
+    "float4",
+    0
+   ],
+   [
+    "fx",
+    "uint4",
+    16
+   ]
+  ],
+  "size": 32,
+  "tex": [
+   "src"
+  ]
+ }
+};
+var DATA_W = 2048, MAX_LIGHTS = 8, MAX_SHADOWS = 4;
+// SHADERS>>
+// клип z [−1, 1] → [0, 1]: соглашение слоя (шейдер GLES приводит обратно); матрицы страницы — как в GL
+function zfix(P) { var Z = m4(); Z[10] = 0.5; Z[14] = 0.5; return mul(Z, P); }
+function m3to4(n) {                                               // mat3 по столбцам → mat4 (нормали)
+  var o = m4(); o[0] = n[0]; o[1] = n[1]; o[2] = n[2]; o[4] = n[3]; o[5] = n[4]; o[6] = n[5];
+  o[8] = n[6]; o[9] = n[7]; o[10] = n[8]; return o;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GL: программы, ресурсы
@@ -445,17 +700,47 @@ function compile(src, type) {
   if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(s));
   return s;
 }
-function program(vs, fs) {
-  var p = gl.createProgram();
-  gl.attachShader(p, compile(vs, gl.VERTEX_SHADER)); gl.attachShader(p, compile(fs, gl.FRAGMENT_SHADER));
+function program(name) {
+  var sp = SHADERS[name], p = gl.createProgram();
+  gl.attachShader(p, compile(sp.vs, gl.VERTEX_SHADER)); gl.attachShader(p, compile(sp.fs, gl.FRAGMENT_SHADER));
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
-  var u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (var i = 0; i < n; i++) {
-    var info = gl.getActiveUniform(p, i), nm = info.name.replace(/\[0\]$/, '');
-    u[nm] = gl.getUniformLocation(p, info.name);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link ' + name + ': ' + gl.getProgramInfoLog(p));
+  var bi = gl.getUniformBlockIndex(p, 'C0');
+  if (bi !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, bi, 0);
+  gl.useProgram(p);
+  sp.tex.forEach(function (t, i) { var l = gl.getUniformLocation(p, t); if (l) gl.uniform1i(l, i); });
+  var ab = new ArrayBuffer(Math.max(16, sp.size)), lay = {};
+  sp.consts.forEach(function (c) { lay[c[0]] = c; });
+  var ub = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, ub); gl.bufferData(gl.UNIFORM_BUFFER, ab.byteLength, gl.DYNAMIC_DRAW);
+  return { p: p, sp: sp, lay: lay, f: new Float32Array(ab), u: new Uint32Array(ab), ub: ub };
+}
+// постоянные программы по макету генератора (float4 — 4 числа, float4x4 — 16 по столбцам, uint4 — 4 целых);
+// не названные — прежние значения блока
+function use(pr, vals) {
+  gl.useProgram(pr.p);
+  for (var k in vals) {
+    var c = pr.lay[k]; if (!c) throw new Error('constant ' + k);
+    var arr = c[1] === 'uint4' ? pr.u : pr.f, o = c[2] >> 2, n = c[1] === 'float4x4' ? 16 : 4, v = vals[k];
+    for (var i = 0; i < n; i++) arr[o + i] = i < v.length ? v[i] : 0;
   }
-  return { p: p, u: u };
+  gl.bindBuffer(gl.UNIFORM_BUFFER, pr.ub); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, pr.f);
+  gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, pr.ub);
+}
+function bindTex(pr, name, tex) {
+  var i = pr.sp.tex.indexOf(name); if (i < 0) throw new Error('texture ' + name);
+  gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex || null);
+}
+// текстура данных: texels текселей RGBA по DATA_W в строке; kind 'f' — RGBA32F, 'u' — RGBA32UI
+function dataTex(arr, texels, kind) {
+  var w = DATA_W, h = Math.max(1, Math.ceil(texels / w));
+  if (h > gl.getParameter(gl.MAX_TEXTURE_SIZE)) fail('size');
+  var full = kind === 'u' ? new Uint32Array(w * h * 4) : new Float32Array(w * h * 4);
+  full.set(arr.subarray ? arr.subarray(0, Math.min(arr.length, full.length)) : arr);
+  var tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
+  if (kind === 'u') gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, w, h, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, full);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, full);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  return tx;
 }
 
 var fallback = { kind: 'image', size: [640, 480], request: null, noGL: false, img: null };
@@ -470,7 +755,7 @@ function showFallback() {
   var fn = fallback.kind === 'image' ? requestImageFn() : null;
   if (!fn) { showMsg(t('nogl')); return Promise.resolve(false); }
   var G = frameGeom(), w = fallback.size[0], h = fallback.size[1];
-  return Promise.resolve(fn({ width: w, height: h, mode: S.mode === 'wire' || S.mode === 'markup' || S.mode === 'flat' ||
+  return Promise.resolve(fn({ width: w, height: h, mode: isWire(S.mode) ? 'wire' : S.mode === 'markup' || S.mode === 'flat' ||
                                                           S.mode === 'smooth' ? S.mode : 'hq', state: getState() }))
     .then(function (bytes) {
       if (!bytes) { showMsg(t('nogl')); return false; }
@@ -529,8 +814,8 @@ function buffer(target, data) {
 }
 
 function uploadModel() {
-  R = { prog: program(VS_MAIN, FS_MAIN), depth: program(VS_DEPTH, FS_DEPTH), pick: program(VS_PICK, FS_PICK),
-        edge: program(VS_EDGE, FS_EDGE), blit: program(VS_QUAD, FS_BLIT), target: null, shadows: [], shadowKey: '',
+  R = { shade: program('shade'), markup: program('markup'), pick: program('pick'), depth: program('depth'),
+        edge: program('edge'), blit: program('blit'), target: null, shadow: null, shadowKey: '',
         tex: {}, white: null, pending: [] };
   R.empty = gl.createVertexArray();
   // текстуры материалов (картинки — асинхронно; кадр перерисуется, когда придут)
@@ -560,8 +845,8 @@ function uploadModel() {
     }, function () { done(); });
     return null;
   };
-  // таблица цветов граней — текстура (номер грани в модели → цвет)
-  var FW = 2048, total = Math.max(1, model.faceTotal), FH = Math.ceil(total / FW);
+  // таблица цветов граней — текстура (номер грани в модели → цвет), строка DATA_W
+  var FW = DATA_W, total = Math.max(1, model.faceTotal), FH = Math.ceil(total / FW);
   function faceTex(field) {
     var px = new Uint8Array(FW * FH * 4);
     model.meshes.forEach(function (ms) {
@@ -576,81 +861,75 @@ function uploadModel() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     return tx;
   }
-  R.faceW = FW; R.faceTex = faceTex('color'); R.surfTex = faceTex('surfaceColor');
-  // геометрия
+  R.faceTex = faceTex('color'); R.surfTex = faceTex('surfaceColor');
+  // таблица ламп: 4 текселя RGBA32F на лампу, MAX_LIGHTS строк — заполняется в кадре
+  // ниже ламп (строки с MAX_LIGHTS) — атлас цепочки отражения окружения, если он есть в снимке
+  var EC = model.envChain, LW = EC ? Math.max(4, EC.w) : 4, LH = MAX_LIGHTS + (EC ? EC.h : 0);
+  R.lights = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, R.lights);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, LW, LH, 0, gl.RGBA, gl.FLOAT, null);
+  if (EC) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, MAX_LIGHTS, EC.w, EC.h, gl.RGBA, gl.FLOAT, EC.px);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  // геометрия: вершины (4 текселя: позиция, нормаль, uv, касательная) и треугольники (i0, i1, i2, грань) —
+  // текстурами; рисуется без индексов, вершина треугольника — по VERTEX_ID
   model.meshes.forEach(function (ms) {
     ms.gl = [];
     ms.prims.forEach(function (p) {
-      var o = { vao: gl.createVertexArray(), count: p.idx ? p.idx.length : p.pos.length / 3, mode: p.mode };
-      gl.bindVertexArray(o.vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, p.pos)); gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-      if (p.nrm) { gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, p.nrm)); gl.enableVertexAttribArray(1);
-        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0); } else gl.vertexAttrib3f(1, 0, 0, 0);
-      if (p.uv) { gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, p.uv)); gl.enableVertexAttribArray(2);
-        gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0); }
-      if (p.tan) { gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, p.tan)); gl.enableVertexAttribArray(3);
-        gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 0, 0); }
-      gl.vertexAttribI4ui(4, 0, 0, 0, 0);
-      if (p.idx) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer(gl.ELEMENT_ARRAY_BUFFER, p.idx)); o.indexed = true; }
-      gl.bindVertexArray(null);
-      o.src = p;
+      var n = p.vcount, o = { mode: p.mode, src: p };
+      if (p.mode === 4) {
+        var vd = new Float32Array(n * 16);
+        for (var v = 0; v < n; v++) {
+          var q = v * 16;
+          vd[q] = p.pos[3 * v]; vd[q + 1] = p.pos[3 * v + 1]; vd[q + 2] = p.pos[3 * v + 2];
+          if (p.nrm) { vd[q + 4] = p.nrm[3 * v]; vd[q + 5] = p.nrm[3 * v + 1]; vd[q + 6] = p.nrm[3 * v + 2]; }
+          if (p.uv) { vd[q + 8] = p.uv[2 * v]; vd[q + 9] = p.uv[2 * v + 1]; }
+          if (p.tan) { vd[q + 12] = p.tan[4 * v]; vd[q + 13] = p.tan[4 * v + 1]; vd[q + 14] = p.tan[4 * v + 2]; vd[q + 15] = p.tan[4 * v + 3]; }
+        }
+        var tc = Math.floor((p.idx ? p.idx.length : n) / 3), td = new Uint32Array(tc * 4);
+        for (var tr = 0; tr < tc; tr++) {
+          for (var k = 0; k < 3; k++) td[4 * tr + k] = p.idx ? p.idx[3 * tr + k] : 3 * tr + k;
+          td[4 * tr + 3] = p.triFace ? p.triFace[tr] : tr;
+        }
+        o.vtx = dataTex(vd, n * 4, 'f'); o.tris = dataTex(td, tc, 'u'); o.count = tc * 3;
+      } else if (p.mode === 1 || p.mode === 0) {                  // отрезки и точки — квадами шейдера рёбер
+        var segs = p.mode === 1 ? Math.floor((p.idx ? p.idx.length : n) / 2) : (p.idx ? p.idx.length : n);
+        var ed = new Float32Array(segs * 16);
+        for (var e = 0; e < segs; e++) {
+          var a, b;
+          if (p.mode === 1) { a = p.idx ? p.idx[2 * e] : 2 * e; b = p.idx ? p.idx[2 * e + 1] : 2 * e + 1; }
+          else { a = b = p.idx ? p.idx[e] : e; }
+          var r = e * 16;
+          ed[r] = p.pos[3 * a]; ed[r + 1] = p.pos[3 * a + 1]; ed[r + 2] = p.pos[3 * a + 2]; ed[r + 3] = 1;
+          ed[r + 4] = p.pos[3 * b]; ed[r + 5] = p.pos[3 * b + 1]; ed[r + 6] = p.pos[3 * b + 2]; ed[r + 7] = 32;
+        }
+        o.edges = dataTex(ed, segs * 4, 'f'); o.count = segs;
+      }
       ms.gl.push(o);
     });
-    if (ms.edges) {
-      var E = ms.edges, n = E.count, inst = new Float32Array(n * 14);
+    if (ms.edges) {                                                // рёбра: (p0, cos), (p1, флаги), n1, n2
+      var E = ms.edges, ne = E.count, inst = new Float32Array(ne * 16);
       var pos = ms.prims.length ? ms.prims[0].pos : null;
-      for (var e = 0; e < n && pos; e++) {
-        var a = E.v[2 * e] * 3, b = E.v[2 * e + 1] * 3, q = e * 14;
-        inst[q] = pos[a]; inst[q + 1] = pos[a + 1]; inst[q + 2] = pos[a + 2];
-        inst[q + 3] = pos[b]; inst[q + 4] = pos[b + 1]; inst[q + 5] = pos[b + 2];
-        for (var k = 0; k < 6; k++) inst[q + 6 + k] = E.n[6 * e + k];
-        inst[q + 12] = E.cos[e]; inst[q + 13] = E.flags[e];
+      for (var j = 0; j < ne && pos; j++) {
+        var ia = E.v[2 * j] * 3, ib = E.v[2 * j + 1] * 3, w = j * 16;
+        inst[w] = pos[ia]; inst[w + 1] = pos[ia + 1]; inst[w + 2] = pos[ia + 2]; inst[w + 3] = E.cos[j];
+        inst[w + 4] = pos[ib]; inst[w + 5] = pos[ib + 1]; inst[w + 6] = pos[ib + 2]; inst[w + 7] = E.flags[j];
+        for (var c = 0; c < 3; c++) { inst[w + 8 + c] = E.n[6 * j + c]; inst[w + 12 + c] = E.n[6 * j + 3 + c]; }
       }
-      var ev = gl.createVertexArray(); gl.bindVertexArray(ev);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, new Float32Array([0, -1, 0, 1, 1, -1, 1, 1])));
-      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, inst));
-      var specs = [[1, 3, 0], [2, 3, 12], [3, 3, 24], [4, 3, 36], [5, 2, 48]];
-      specs.forEach(function (s) { gl.enableVertexAttribArray(s[0]); gl.vertexAttribPointer(s[0], s[1], gl.FLOAT, false, 56, s[2]);
-                                   gl.vertexAttribDivisor(s[0], 1); });
-      gl.bindVertexArray(null);
-      ms.edgeVAO = ev; ms.edgeN = n;
+      ms.edgeTex = dataTex(inst, ne * 4, 'f'); ms.edgeN = ne;
     }
     var nm = new Float32Array(9), iv = inv(ms.matrix);
     nm[0] = iv[0]; nm[1] = iv[4]; nm[2] = iv[8]; nm[3] = iv[1]; nm[4] = iv[5]; nm[5] = iv[9]; nm[6] = iv[2]; nm[7] = iv[6]; nm[8] = iv[10];
-    ms.nrmM = nm;
+    ms.nrmM = m3to4(nm);
   });
-}
-
-// развёрнутая геометрия (вершина на угол треугольника) — разметка и выбор грани: номер грани — атрибутом
-function expanded(ms, o) {
-  if (o.exp) return o.exp;
-  var p = o.src, tc = (p.idx ? p.idx.length : p.pos.length / 3) / 3;
-  var pos = new Float32Array(tc * 9), slot = new Uint32Array(tc * 3);
-  for (var tr = 0; tr < tc; tr++) {
-    var f = p.triFace ? p.triFace[tr] : tr;
-    for (var k = 0; k < 3; k++) {
-      var vi = p.idx ? p.idx[3 * tr + k] : 3 * tr + k;
-      pos[9 * tr + 3 * k] = p.pos[3 * vi]; pos[9 * tr + 3 * k + 1] = p.pos[3 * vi + 1]; pos[9 * tr + 3 * k + 2] = p.pos[3 * vi + 2];
-      slot[3 * tr + k] = f;
-    }
-  }
-  var vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, pos)); gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-  gl.vertexAttrib3f(1, 0, 0, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer(gl.ARRAY_BUFFER, slot)); gl.enableVertexAttribArray(4);
-  gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_INT, 0, 0);
-  gl.bindVertexArray(null);
-  o.exp = { vao: vao, count: tc * 3 };
-  return o.exp;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Камера
 // ─────────────────────────────────────────────────────────────────────────────
 var C = null;     // {target, yaw, pitch, dist, fov, near, far, ortho, height, sceneM}
+// оси сцены (АРХ_ОСИ, поле снимка `up`): орбита и виды считаются в каноне «Y вверх», в мир — поворотом R
+function upZ() { return !!(model && model.ext && model.ext.up === 'Z'); }
+function upR(v) { return upZ() ? [v[0], -v[2], v[1]] : v; }        // канон → сцена (Z: y→z, z→−y)
+function upInv(v) { return upZ() ? [v[0], v[2], -v[1]] : v; }      // сцена → канон
 function cameraFromScene() {
   var ext = model.ext, cams = ext.cameras || [], cd = cams[ext.camera || 0];
   var c = { fov: 0.8, near: 0.01, far: 10000, ortho: false, height: 2, shift: [0, 0], exposure: 1, sceneM: null };
@@ -661,7 +940,8 @@ function cameraFromScene() {
     var M = c.sceneM, eye = [M[12], M[13], M[14]], fwd = norm([-M[8], -M[9], -M[10]]);
     var d = Math.max(dot(sub(model.center, eye), fwd), model.radius * 0.1);
     c.target = add(eye, scl(fwd, d)); c.dist = d;
-    c.yaw = Math.atan2(-fwd[0], -fwd[2]); c.pitch = Math.asin(Math.max(-1, Math.min(1, -fwd[1])));
+    var fc = upInv(fwd);                                           // углы орбиты — в каноне
+    c.yaw = Math.atan2(-fc[0], -fc[2]); c.pitch = Math.asin(Math.max(-1, Math.min(1, -fc[1])));
   } else {
     c.target = model.center.slice(); c.dist = model.radius * 2.5; c.yaw = 0.6; c.pitch = 0.45;
   }
@@ -669,15 +949,50 @@ function cameraFromScene() {
 }
 function eyeOf(c) {
   var cp = Math.cos(c.pitch);
-  return add(c.target, scl([Math.sin(c.yaw) * cp, Math.sin(c.pitch), Math.cos(c.yaw) * cp], c.dist));
+  return add(c.target, scl(upR([Math.sin(c.yaw) * cp, Math.sin(c.pitch), Math.cos(c.yaw) * cp]), c.dist));
 }
-function viewMatrix() { return C.sceneM ? inv(C.sceneM) : lookAt(eyeOf(C), C.target, [0, 1, 0]); }
+function upOf(c) {                                               // верх кадра орбиты: d(взгляд)/d(наклон)
+  var sp = Math.sin(c.pitch);
+  return upR([-sp * Math.sin(c.yaw), Math.cos(c.pitch), -sp * Math.cos(c.yaw)]);
+}
+function viewMatrix() { return C.sceneM ? inv(C.sceneM) : lookAt(eyeOf(C), C.target, upOf(C)); }
+// виды — пресеты либы (scene/cameras._SIDES: взгляд, верх кадра; «3D» — iso_ppp), в углах орбиты
+var HALF_PI = Math.PI / 2;
+var VIEWS = { top: [0, HALF_PI], bottom: [0, -HALF_PI], left: [-HALF_PI, 0], right: [HALF_PI, 0],
+              front: [0, 0], back: [Math.PI, 0], view3d: [Math.PI / 4, Math.asin(1 / Math.sqrt(3))] };
+var VIEW_ORDER = ['top', 'bottom', 'left', 'right', 'front', 'back', 'view3d'];
+function wrapAngle(a) { a = a % (2 * Math.PI); if (a > Math.PI) a -= 2 * Math.PI; if (a <= -Math.PI) a += 2 * Math.PI; return a; }
+function currentView() {
+  if (!C) return null;
+  if (C.sceneM) return 'scene';
+  for (var i = 0; i < VIEW_ORDER.length - 1; i++) {                // «3D» — не пресет-имя: свободная орбита
+    var v = VIEWS[VIEW_ORDER[i]];
+    if (Math.abs(wrapAngle(C.yaw - v[0])) < 1e-4 && Math.abs(C.pitch - v[1]) < 1e-4) return VIEW_ORDER[i];
+  }
+  return null;
+}
+function setView(key) {
+  if (!model || !C) return;
+  stopInertia();
+  if (key === 'scene') { C = cameraFromScene(); stateChanged(); requestRender(); updateViewLabel(); return; }
+  var v = VIEWS[key]; if (!v) return;
+  C.sceneM = null; C.yaw = v[0]; C.pitch = v[1];
+  fitAll();
+}
+function setOrtho(on) {
+  if (!model || !C || !!on === !!C.ortho) return;
+  stopInertia(); orbitParamsFromScene();
+  var k = 2 * Math.tan(Math.min(C.fov, 2.8) / 2);
+  if (on) C.height = Math.max(1e-9, C.dist * k); else C.dist = Math.max(model.radius * 1e-4, C.height / Math.max(k, 1e-6));
+  C.ortho = !!on;
+  stateChanged(); requestRender(); updateViewLabel();
+}
 function fitAll() {
   C.sceneM = null; C.target = model.center.slice();
   var f = C.ortho ? 1.0 : Math.sin(Math.min(C.fov, 2.8) / 2);
   C.dist = model.radius / Math.max(f, 1e-3) * 1.08;
   if (C.ortho) C.height = model.radius * 2.2;
-  stateChanged(); requestRender();
+  stateChanged(); requestRender(); updateViewLabel();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -766,33 +1081,38 @@ function lightMatrix(l) {
   var ls = l.kind === 'area' ? Math.sqrt(Math.max(l.area || 0, 1e-6)) : r * 0.01;   // размер источника, мир
   return { M: mul(perspective(fov, 1, near, far), V2), persp: true, near: near, far: far, a: ls, b: Math.tan(fov / 2) };
 }
+// карты теней — один атлас 2×2 (DEPTH_COMPONENT32F), окно карты k: ((k & 1)·S, (k >> 1)·S)
 function updateShadows() {
   var q = QUALITY[S.quality] || QUALITY.medium, L = sceneLights(), cast = shadowCasters(L.list, q);
   var key = [S.quality, cast.join(','), q.shadow].join('|');
   if (key === R.shadowKey) return;
-  R.shadows.forEach(function (s) { gl.deleteTexture(s.tex); gl.deleteFramebuffer(s.fb); });
-  R.shadows = [];
-  cast.forEach(function (li) {
-    var l = L.list[li], lm = lightMatrix(l), size = q.shadow;
-    var tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT32F, size, size, 0, gl.DEPTH_COMPONENT, gl.FLOAT, null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    var fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
-    gl.viewport(0, 0, size, size); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.colorMask(false, false, false, false);
-    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3.0);
-    gl.useProgram(R.depth.p);
+  if (R.shadow) { gl.deleteTexture(R.shadow.tex); gl.deleteFramebuffer(R.shadow.fb); }
+  var size = q.shadow, cap = limits();
+  while (size > 64 && 2 * size > cap) size >>= 1;
+  var tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT32F, 2 * size, 2 * size, 0, gl.DEPTH_COMPONENT, gl.FLOAT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  var fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
+  gl.viewport(0, 0, 2 * size, 2 * size); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.colorMask(false, false, false, false);
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3.0);
+  var pr = R.depth, maps = [];
+  gl.bindVertexArray(R.empty);
+  cast.forEach(function (li, k) {
+    var lm = lightMatrix(L.list[li]), M = zfix(lm.M);
+    gl.viewport((k & 1) * size, (k >> 1) * size, size, size);
     model.meshes.forEach(function (ms) {
-      gl.uniformMatrix4fv(R.depth.u.uMVP, false, mul(lm.M, ms.matrix));
-      ms.gl.forEach(function (o) { if (o.mode !== 4) return; gl.bindVertexArray(o.vao);
-        if (o.indexed) gl.drawElements(gl.TRIANGLES, o.count, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, o.count); });
+      use(pr, { mvp: mul(M, ms.matrix) });
+      ms.gl.forEach(function (o) { if (o.mode !== 4) return; bindTex(pr, 'vtx', o.vtx); bindTex(pr, 'tris', o.tris);
+        gl.drawArrays(gl.TRIANGLES, 0, o.count); });
     });
-    gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true);
-    R.shadows.push({ tex: tex, fb: fb, M: lm.M, lm: lm, light: li, res: size });
+    maps.push({ M: M, lm: lm, light: li });
   });
+  gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
+  R.shadow = { tex: tex, fb: fb, res: size, maps: maps };
   R.shadowKey = key;
 }
 
@@ -818,25 +1138,39 @@ function projection(G, T) {
   }
   return P;
 }
-function setMaterial(u, mi) {
+// постоянные и текстуры материала (glTF) → блок главного шейдера; режим альфы: 0, 1 MASK, 2 BLEND
+function material(pr, mi, hasTan, mt) {
   var m = model.materials[mi] || {}, pbr = m.pbrMetallicRoughness || {}, ext = m.extensions || {};
-  var bc = pbr.baseColorFactor || [0.8, 0.8, 0.8, 1];
-  gl.uniform4fv(u.uBase, bc);
-  gl.uniform1f(u.uMetal, pbr.metallicFactor != null ? pbr.metallicFactor : 1);
-  gl.uniform1f(u.uRough, pbr.roughnessFactor != null ? pbr.roughnessFactor : 1);
   var es = (ext.KHR_materials_emissive_strength || {}).emissiveStrength || 1, ef = m.emissiveFactor || [0, 0, 0];
-  gl.uniform3f(u.uEmis, ef[0] * es, ef[1] * es, ef[2] * es);
-  var am = m.alphaMode === 'MASK' ? 1 : (m.alphaMode === 'BLEND' ? 2 : 0);
-  gl.uniform1i(u.uAlphaMode, am); gl.uniform1f(u.uCutoff, m.alphaCutoff != null ? m.alphaCutoff : 0.5);
-  var slots = [['uHasBase', 'tBase', pbr.baseColorTexture, true, 0], ['uHasMR', 'tMR', pbr.metallicRoughnessTexture, false, 1],
-               ['uHasNrm', 'tNrm', m.normalTexture, false, 2], ['uHasEmis', 'tEmis', m.emissiveTexture, true, 3]];
+  var am = m.alphaMode === 'MASK' ? 1 : (m.alphaMode === 'BLEND' ? 2 : 0), fl = hasTan ? 16 : 0;
+  var slots = [['tbase', pbr.baseColorTexture, true, 1], ['tmr', pbr.metallicRoughnessTexture, false, 2],
+               ['tnrm', m.normalTexture, false, 4], ['temis', m.emissiveTexture, true, 8]];
   slots.forEach(function (s) {
-    var tx = s[2] ? R.texOf(s[2].index, s[3]) : null;
-    gl.uniform1i(u[s[0]], tx ? 1 : 0);
-    gl.activeTexture(gl.TEXTURE0 + s[4]); gl.bindTexture(gl.TEXTURE_2D, tx || null); gl.uniform1i(u[s[1]], s[4]);
+    var tx = s[1] ? R.texOf(s[1].index, s[2]) : null;
+    if (tx) fl |= s[3];
+    bindTex(pr, s[0], tx);
   });
-  gl.uniform1f(u.uNrmScale, m.normalTexture && m.normalTexture.scale != null ? m.normalTexture.scale : 1);
+  use(pr, { base: pbr.baseColorFactor || [0.8, 0.8, 0.8, 1],
+            emis: [ef[0] * es, ef[1] * es, ef[2] * es, pbr.roughnessFactor != null ? pbr.roughnessFactor : 1],
+            disp: [C.exposure || 1, m.alphaCutoff != null ? m.alphaCutoff : 0.5,
+                   m.normalTexture && m.normalTexture.scale != null ? m.normalTexture.scale : 1,
+                   pbr.metallicFactor != null ? pbr.metallicFactor : 1],
+            mode: [mt[0], mt[1], am, fl] });
   return am;
+}
+// таблица ламп кадра (4 текселя на лампу) и карты теней
+function lightTable(L, maps) {
+  var t = new Float32Array(4 * 4 * MAX_LIGHTS);
+  L.list.forEach(function (l, i) {
+    var r = i * 16, p = l.kind === 'directional' ? l.direction : l.position, d = l.kind === 'spot' ? l.axis : (l.normal || [0, -1, 0]);
+    var si = -1; maps.forEach(function (s, k) { if (s.light === i) si = k; });
+    t[r] = LT[l.kind]; t[r + 1] = p[0]; t[r + 2] = p[1]; t[r + 3] = p[2];
+    t[r + 4] = d[0]; t[r + 5] = d[1]; t[r + 6] = d[2]; t[r + 7] = si;
+    t[r + 8] = l.color[0]; t[r + 9] = l.color[1]; t[r + 10] = l.color[2];
+    t[r + 12] = l.cos_outer || 0; t[r + 13] = l.inv_soft || 0; t[r + 14] = l.area || 0; t[r + 15] = l.two_sided ? 1 : 0;
+  });
+  gl.bindTexture(gl.TEXTURE_2D, R.lights);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, MAX_LIGHTS, gl.RGBA, gl.FLOAT, t);
 }
 function draw() {
   if (!model || !gl || !R || document.hidden || vp.visible === false) return;
@@ -845,136 +1179,138 @@ function draw() {
   var hq = S.mode === 'hq', useSh = hq && S.shadows;
   if (useSh) updateShadows();
   var V = viewMatrix(), P = projection(G, T), iv = inv(V), cam = [iv[12], iv[13], iv[14]];
-  var vdir = norm([-iv[8], -iv[9], -iv[10]]);
+  var vdir = norm([-iv[8], -iv[9], -iv[10]]), MVP = mul(zfix(P), V);
   gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb); gl.viewport(0, 0, T.w, T.h);
   var bg = (model.ext.background || {}).color || [0, 0, 0, 0];
   gl.clearColor(bg[0] * bg[3], bg[1] * bg[3], bg[2] * bg[3], bg[3]); gl.clearDepth(1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
-  var showSurf = S.mode !== 'wire';
-  var pr = R.prog, u = pr.u;
-  if (showSurf || !S.xray) {
-    gl.useProgram(pr.p);
-    gl.uniformMatrix4fv(u.uView, false, V); gl.uniformMatrix4fv(u.uProj, false, P);
-    gl.uniform3fv(u.uCam, cam); gl.uniform3fv(u.uViewDir, vdir); gl.uniform1i(u.uOrtho, C.ortho ? 1 : 0);
-    gl.uniform1i(u.uMode, { flat: 1, smooth: 2, hq: 3, markup: 4, wire: 2 }[S.mode]);
-    gl.uniform1i(u.uTone, { neutral: 0, filmic: 1, reinhard: 2, none: 3 }[(model.ext.display || {}).tonemap] || 0);
-    gl.uniform1f(u.uExposure, C.exposure || 1);
-    var L = sceneLights(); gl.uniform3fv(u.uAmb, L.amb);
-    var cast = useSh ? R.shadows : [];
-    gl.uniform1i(u.uLN, L.list.length);
-    L.list.forEach(function (l, i) {
-      gl.uniform1i(gl.getUniformLocation(pr.p, 'uLT[' + i + ']'), LT[l.kind]);
-      gl.uniform3fv(gl.getUniformLocation(pr.p, 'uLP[' + i + ']'), l.kind === 'directional' ? l.direction : l.position);
-      gl.uniform3fv(gl.getUniformLocation(pr.p, 'uLD[' + i + ']'), l.kind === 'spot' ? l.axis : (l.normal || [0, -1, 0]));
-      gl.uniform3fv(gl.getUniformLocation(pr.p, 'uLC[' + i + ']'), l.color);
-      gl.uniform4f(gl.getUniformLocation(pr.p, 'uLX[' + i + ']'), l.cos_outer || 0, l.inv_soft || 0, l.area || 0, l.two_sided ? 1 : 0);
-      var si = -1; cast.forEach(function (s, k) { if (s.light === i) si = k; });
-      gl.uniform1i(gl.getUniformLocation(pr.p, 'uLS[' + i + ']'), si);
+  gl.bindVertexArray(R.empty);
+  var showSurf = !isWire(S.mode), camv = [cam[0], cam[1], cam[2], C.ortho ? 1 : 0];
+  if (S.mode === 'markup') {                                       // разметка: цвет грани уровня или узла
+    var pm = R.markup;
+    use(pm, { mvp: MVP, cam: camv, vdir: vdir });
+    bindTex(pm, 'face', S.level === 'surface' ? R.surfTex : R.faceTex);
+    model.meshes.forEach(function (ms) {
+      var nc = ms.node && ms.node.color ? ms.node.color : [128, 128, 128];
+      use(pm, { mmod: ms.matrix, mk: [ms.base >>> 0, S.level === 'node' ? 1 : 0], ncol: [nc[0] / 255, nc[1] / 255, nc[2] / 255, 1] });
+      ms.gl.forEach(function (o) { if (o.mode === 4) drawPrim(pm, o); });
     });
-    gl.uniform1i(u.uShOn, cast.length ? 1 : 0);
-    gl.uniform1i(u.uPCSS, interacting ? Math.min(8, q.pcss) : q.pcss);
-    for (var k = 0; k < 4; k++) {
-      var s = cast[k];
-      gl.activeTexture(gl.TEXTURE5 + k); gl.bindTexture(gl.TEXTURE_2D, s ? s.tex : null);
-      gl.uniform1i(u['tSh' + k], 5 + k);
-      if (s) {
-        gl.uniformMatrix4fv(gl.getUniformLocation(pr.p, 'uShM[' + k + ']'), false, s.M);
-        gl.uniform4f(gl.getUniformLocation(pr.p, 'uShP[' + k + ']'), s.lm.persp ? 1 : 0, s.lm.a, s.lm.b, 1 / s.res);
-        gl.uniform4f(gl.getUniformLocation(pr.p, 'uShQ[' + k + ']'), s.lm.near, s.lm.far, s.lm.persp ? 0.00002 : 0.0008,
-                     model.radius * 0.004);
-      }
-    }
-    gl.activeTexture(gl.TEXTURE4);
-    gl.bindTexture(gl.TEXTURE_2D, S.level === 'surface' ? R.surfTex : R.faceTex);
-    gl.uniform1i(u.tFace, 4); gl.uniform1i(u.uFaceW, R.faceW);
-    gl.uniform1i(u.uMarkNode, S.level === 'node' ? 1 : 0);
+  } else if (showSurf || S.mode === 'wire') {                       // каркас (Hidden Line): глубина поверхностей прячет задние рёбра
+    var pr = R.shade, L = sceneLights(), maps = useSh && R.shadow ? R.shadow.maps : [];
+    lightTable(L, maps);
+    var mt = [{ flat: 1, smooth: 2, hq: 3, wire: 2, wirex: 2 }[S.mode],
+              { neutral: 0, filmic: 1, reinhard: 2, none: 3 }[(model.ext.display || {}).tonemap] || 0];
+    var vals = { mvp: MVP, cam: camv, vdir: vdir, amb: L.amb,
+                 lit: [L.list.length, interacting ? Math.min(8, q.pcss) : q.pcss, maps.length ? 1 : 0, 0] };
+    var EC = model.envChain;
+    vals.envv = [EC && S.reflections ? 1 : 0, EC ? EC.strength : 0, 0, 0];
+    for (var gk = 0; gk < 6; gk++) vals['envg' + gk] = EC ? EC.levels[gk] : [1, 1, 0, gk];
+    var zr = upZ();                                                // R⁻¹ строками: мир → канон неба (АРХ_ОСИ)
+    vals.envm0 = [1, 0, 0, 0]; vals.envm1 = zr ? [0, 0, 1, 0] : [0, 1, 0, 0]; vals.envm2 = zr ? [0, -1, 0, 0] : [0, 0, 1, 0];
+    maps.forEach(function (s, k) {
+      vals['shm' + k] = s.M;
+      vals['shp' + k] = [s.lm.persp ? 1 : 0, s.lm.a, s.lm.b, 1 / R.shadow.res];
+      vals['shq' + k] = [s.lm.near, s.lm.far, s.lm.persp ? 0.00002 : 0.0008, model.radius * 0.004];
+    });
+    use(pr, vals);
+    bindTex(pr, 'shadow', maps.length ? R.shadow.tex : null); bindTex(pr, 'lights', R.lights);
     if (!showSurf) gl.colorMask(false, false, false, false);
     var blended = [];
     model.meshes.forEach(function (ms) {
-      gl.uniformMatrix4fv(u.uModel, false, ms.matrix); gl.uniformMatrix3fv(u.uNrmM, false, ms.nrmM);
-      var nc = ms.node && ms.node.color ? ms.node.color : [128, 128, 128];
-      gl.uniform3f(u.uNodeCol, nc[0] / 255, nc[1] / 255, nc[2] / 255);
-      gl.uniform1ui(u.uBase0, ms.base >>> 0);
+      use(pr, { mmod: ms.matrix, mnrm: ms.nrmM });
       ms.gl.forEach(function (o) {
         if (o.mode !== 4) return;
-        var am = setMaterial(u, o.src.material);
-        gl.uniform1i(u.uHasTan, o.src.tan ? 1 : 0);
+        var am = material(pr, o.src.material, !!o.src.tan, mt);
         if (am === 2 && S.mode === 'hq') { blended.push([ms, o]); return; }
-        drawPrim(ms, o, S.mode === 'markup');
+        drawPrim(pr, o);
       });
     });
     if (blended.length && showSurf) {                            // прозрачное — после, от дальнего к ближнему
       blended.sort(function (a, b) { return len(sub(xform(b[0].matrix, model.center), cam)) - len(sub(xform(a[0].matrix, model.center), cam)); });
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
       blended.forEach(function (bo) {
-        gl.uniformMatrix4fv(u.uModel, false, bo[0].matrix); gl.uniformMatrix3fv(u.uNrmM, false, bo[0].nrmM);
-        setMaterial(u, bo[1].src.material); drawPrim(bo[0], bo[1], false);
+        use(pr, { mmod: bo[0].matrix, mnrm: bo[0].nrmM });
+        material(pr, bo[1].src.material, !!bo[1].src.tan, mt); drawPrim(pr, bo[1]);
       });
       gl.depthMask(true); gl.disable(gl.BLEND);
     }
     gl.colorMask(true, true, true, true);
   }
   // рёбра: каркас — сами по себе; в прочих режимах — по переключателю
-  if (S.mode === 'wire' || S.edges) drawEdges(V, P, cam, vdir, T);
-  drawLines(V, P, T);
+  if (isWire(S.mode) || S.edges) drawEdges(V, P, camv, vdir, T);
+  drawLines(V, P, camv, vdir, T);
   // сведение MSAA и вывод на холст
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.resolve);
   gl.blitFramebuffer(0, 0, T.w, T.h, 0, 0, T.w, T.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
   gl.disable(gl.DEPTH_TEST);
-  gl.useProgram(R.blit.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.tex);
-  gl.uniform1i(R.blit.u.tSrc, 0); gl.uniform2f(R.blit.u.uTexel, 1 / T.w, 1 / T.h);
   var fx = S.fxaa != null ? S.fxaa : q.fxaa;
-  gl.uniform1i(R.blit.u.uFXAA, fx && S.mode !== 'markup' ? 1 : 0);
+  use(R.blit, { tx: [1 / T.w, 1 / T.h], fx: [fx && S.mode !== 'markup' ? 1 : 0] });
+  bindTex(R.blit, 'src', T.tex);
   gl.bindVertexArray(R.empty); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+  updateLabels(G, V, P);
+  if (S.mode === 'markup' && layout === 'panel' && !interacting && !motion.run) readIds();
   var dt = performance.now() - t0; fps = dt > 0 ? 1000 / dt : 0; lastDraw = performance.now();
   status();
 }
-function drawPrim(ms, o, exp) {
-  if (exp) { var e = expanded(ms, o); gl.bindVertexArray(e.vao); gl.drawArrays(gl.TRIANGLES, 0, e.count); }
-  else { gl.bindVertexArray(o.vao);
-    if (o.indexed) gl.drawElements(gl.TRIANGLES, o.count, gl.UNSIGNED_INT, 0); else gl.drawArrays(gl.TRIANGLES, 0, o.count); }
-  gl.bindVertexArray(null);
+function drawPrim(pr, o) {
+  bindTex(pr, 'vtx', o.vtx); bindTex(pr, 'tris', o.tris);
+  gl.drawArrays(gl.TRIANGLES, 0, o.count);
 }
-function drawEdges(V, P, cam, vdir, T) {
-  var pr = R.edge, u = pr.u;
-  gl.useProgram(pr.p);
-  gl.uniformMatrix4fv(u.uView, false, V); gl.uniformMatrix4fv(u.uProj, false, P);
-  gl.uniform3fv(u.uCam, cam); gl.uniform3fv(u.uViewDir, vdir); gl.uniform1i(u.uOrtho, C.ortho ? 1 : 0);
-  gl.uniform2f(u.uVP, T.w, T.h);
-  var px = Math.max(1, T.w / Math.max(1, frameGeom().w));
-  gl.uniform1f(u.uWidth, 1.2 * px);
+// цвета рёбер — токены темы `--wire`, `--edge` (CSS), холст читает их сам (ТЗ §1.3а, V8)
+var edgeColors = null;
+function cssColor(v, dflt) {
+  var c = document.createElement('canvas').getContext('2d');
+  if (!c || !v) return dflt;
+  c.fillStyle = '#000'; c.fillStyle = v; c.fillRect(0, 0, 1, 1); var d0 = c.getImageData(0, 0, 1, 1).data;
+  c.fillStyle = '#fff'; c.fillStyle = v; c.clearRect(0, 0, 1, 1); c.fillRect(0, 0, 1, 1); var d1 = c.getImageData(0, 0, 1, 1).data;
+  if (d0[0] !== d1[0] || d0[1] !== d1[1] || d0[2] !== d1[2]) return dflt;     // цвет не разобран
+  return [d0[0] / 255, d0[1] / 255, d0[2] / 255, d0[3] / 255 || 1];
+}
+function themeEdgeColors() {
+  if (edgeColors) return edgeColors;
+  var cs = getComputedStyle(document.documentElement);
+  edgeColors = { wire: cssColor(cs.getPropertyValue('--wire').trim(), [0.86, 0.86, 0.86, 1]),
+                 edge: cssColor(cs.getPropertyValue('--edge').trim(), [0.04, 0.04, 0.04, 1]) };
+  return edgeColors;
+}
+function edgeFrame(V, P, camv, vdir, T) {                       // общее рёбер, отрезков и точек кадра
+  use(R.edge, { mview: V, mproj: zfix(P), cam: camv, vdir: vdir, ethr: [Math.cos(30 * Math.PI / 180)] });
+  return Math.max(1, T.w / Math.max(1, frameGeom().w));
+}
+function drawEdges(V, P, camv, vdir, T) {
+  var pr = R.edge, px = edgeFrame(V, P, camv, vdir, T);
   var show = EDGE_BOUNDARY | EDGE_FACE | (S.diag ? EDGE_DIAGONAL : 0) | (S.hard ? 8 : 0) | (S.sil ? 16 : 0);
-  gl.uniform1i(u.uShow, show); gl.uniform1f(u.uCosThr, Math.cos(30 * Math.PI / 180));
-  gl.uniform1f(u.uBias, C.ortho ? model.radius * 0.004 : 0.003);
-  var col = S.mode === 'wire' ? (theme === 'light' ? [0.16, 0.15, 0.13, 1] : [0.86, 0.86, 0.86, 1]) : [0.04, 0.04, 0.04, 1];
-  gl.uniform4fv(u.uCol, col);
-  if (S.mode === 'wire' && S.xray) gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST);
+  var ec = themeEdgeColors(), col = isWire(S.mode) ? ec.wire : ec.edge;
+  use(pr, { vpw: [T.w, T.h, 1.2 * px, C.ortho ? model.radius * 0.004 : 0.003], show: [show], col: col });
+  if (S.mode === 'wirex') gl.disable(gl.DEPTH_TEST); else gl.enable(gl.DEPTH_TEST);   // прозрачный каркас — все рёбра
+  gl.bindVertexArray(R.empty);
   model.meshes.forEach(function (ms) {
-    if (!ms.edgeVAO) return;
-    gl.uniformMatrix4fv(u.uModel, false, ms.matrix); gl.uniformMatrix3fv(u.uNrmM, false, ms.nrmM);
-    gl.bindVertexArray(ms.edgeVAO); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ms.edgeN);
+    if (!ms.edgeTex) return;
+    use(pr, { mmod: ms.matrix, mnrm: ms.nrmM }); bindTex(pr, 'edges', ms.edgeTex);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, ms.edgeN);
   });
   gl.bindVertexArray(null); gl.enable(gl.DEPTH_TEST);
 }
-function drawLines(V, P, T) {
+// отрезки и точки сцены — квады шейдера рёбер (флаг 32 — всегда видны): отрезок 1 пикс., точка 3 пикс.
+function drawLines(V, P, camv, vdir, T) {
   if (!model.lines.length) return;
-  var pr = R.depth; gl.useProgram(pr.p);
+  var pr = R.edge, px = edgeFrame(V, P, camv, vdir, T);
+  gl.enable(gl.DEPTH_TEST); gl.bindVertexArray(R.empty);
   model.meshes.forEach(function (ms) {
     ms.gl.forEach(function (o) {
-      if (o.mode !== 1 && o.mode !== 0) return;
-      gl.uniformMatrix4fv(pr.u.uMVP, false, mul(mul(P, V), ms.matrix)); gl.bindVertexArray(o.vao);
-      if (o.indexed) gl.drawElements(o.mode === 1 ? gl.LINES : gl.POINTS, o.count, gl.UNSIGNED_INT, 0);
-      else gl.drawArrays(o.mode === 1 ? gl.LINES : gl.POINTS, 0, o.count);
+      if (!o.edges) return;
+      use(pr, { mmod: ms.matrix, mnrm: ms.nrmM, vpw: [T.w, T.h, (o.mode === 1 ? 1 : 3) * px, 0], show: [0], col: [1, 1, 1, 1] });
+      bindTex(pr, 'edges', o.edges); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, o.count);
     });
   });
   gl.bindVertexArray(null);
 }
 
 // выбор грани: целочисленная цель, номер грани модели + 1 (0 — фон)
-function pickAt(cx, cy) {
-  if (!model || !gl || !R || !R.target) return null;
+// буфер номеров граней (номер грани модели + 1, 0 — фон) — один для выбора грани и подписей разметки
+function renderIds() {
   var T = R.target;
   if (!T.pick) {
     var pk = { fb: gl.createFramebuffer(), tex: gl.createTexture(), depth: gl.createRenderbuffer() };
@@ -989,19 +1325,207 @@ function pickAt(cx, cy) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, T.pick.fb); gl.viewport(0, 0, T.w, T.h);
   gl.clearBufferuiv(gl.COLOR, 0, new Uint32Array([0, 0, 0, 0])); gl.clear(gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND);
-  var pr = R.pick; gl.useProgram(pr.p);
-  gl.uniformMatrix4fv(pr.u.uView, false, V); gl.uniformMatrix4fv(pr.u.uProj, false, P);
+  var pr = R.pick; use(pr, { mvp: mul(zfix(P), V) });
+  gl.bindVertexArray(R.empty);
   model.meshes.forEach(function (ms) {
-    gl.uniformMatrix4fv(pr.u.uModel, false, ms.matrix); gl.uniform1ui(pr.u.uBase0, ms.base >>> 0);
-    ms.gl.forEach(function (o) { if (o.mode === 4) { var e = expanded(ms, o); gl.bindVertexArray(e.vao); gl.drawArrays(gl.TRIANGLES, 0, e.count); } });
+    use(pr, { mmod: ms.matrix, mk: [ms.base >>> 0] });
+    ms.gl.forEach(function (o) { if (o.mode === 4) drawPrim(pr, o); });
   });
   gl.bindVertexArray(null);
+  return T;
+}
+// буфер id в памяти — один раз на устоявшийся кадр (ТЗ §1.3а, V9): наведение и подписи — индексом
+var idCache = { key: '', W: 0, H: 0, ids: null };
+function viewKey() {
+  var T = R.target, G = frameGeom();
+  return [T.w, T.h, Array.prototype.join.call(viewMatrix(), ','), Array.prototype.join.call(projection(G, T), ',')].join('|');
+}
+function readIds() {                                                // → Uint32Array сверху вниз: номер грани + 1, 0 — фон
+  var key = viewKey();
+  if (idCache.key === key && idCache.ids) return idCache.ids;
+  var T = renderIds(), W = T.w, H = T.h, raw = new Uint32Array(W * H * 4), ids = new Uint32Array(W * H);
+  gl.readPixels(0, 0, W, H, gl.RGBA_INTEGER, gl.UNSIGNED_INT, raw);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  for (var y = 0; y < H; y++) { var src = (H - 1 - y) * W * 4, dst = y * W;
+    for (var x = 0; x < W; x++) ids[dst + x] = raw[src + 4 * x]; }
+  idCache = { key: key, W: W, H: H, ids: ids };
+  return ids;
+}
+function cachedSlot(cx, cy) {                                       // номер грани + 1 из свежего буфера; null — буфера нет
+  if (!idCache.ids || interacting || motion.run || idCache.key !== viewKey()) return null;
+  var x = Math.floor(cx), y = Math.floor(cy);
+  if (x < 0 || y < 0 || x >= idCache.W || y >= idCache.H) return 0;
+  return idCache.ids[y * idCache.W + x];
+}
+function infoOf(slot) {                                             // сведения о грани — кэш по номеру
+  model.infos = model.infos || {};
+  var v = model.infos[slot];
+  if (v === undefined) v = model.infos[slot] = faceInfo(slot);
+  return v;
+}
+function pickAt(cx, cy, opt) {
+  if (!model || !gl || !R || !R.target) return null;
+  if (!(opt && opt.fresh)) { var cs = cachedSlot(cx, cy); if (cs !== null) return cs ? infoOf(cs - 1) : null; }
+  var T = renderIds();
   var x = Math.floor(cx), y = T.h - 1 - Math.floor(cy), out = new Uint32Array(4);
-  if (x < 0 || y < 0 || x >= T.w || y >= T.h) return null;
+  if (x < 0 || y < 0 || x >= T.w || y >= T.h) { gl.bindFramebuffer(gl.FRAMEBUFFER, null); return null; }
   gl.readPixels(x, y, 1, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, out);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   var slot = out[0];
   return slot ? faceInfo(slot - 1) : null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Подписи разметки (ТЗ §1.3а, V9) — принцип render/labels.Labels либы, свой код: области уровня,
+// карта расстояний до края, кандидаты по простору, вписывание по таблице сумм, кегли 12/9/7
+// ─────────────────────────────────────────────────────────────────────────────
+var LABEL_KEGL = [12, 9, 7], LABEL_PAD = 1, LABEL_HALO = 1, LABEL_CANDS = 256;
+var INK_DARK = [0.02, 0.02, 0.02], INK_LIGHT = [0.97, 0.97, 0.97];  // render/labels._INK_DARK / _INK_LIGHT
+var labelReport = [], labelKey = '';
+function srgbToLin(c) { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+function css01(c) { return 'rgb(' + c.map(function (x) { return Math.round(255 * Math.pow(Math.max(0, x), 1 / 2.2)); }).join(',') + ')'; }
+// уровень → номер грани модели → ключ области, текст и цвет ключа (лениво, на модель)
+function levelKeys(level) {
+  model.levels = model.levels || {};
+  if (model.levels[level]) return model.levels[level];
+  var key = new Uint32Array(Math.max(1, model.faceTotal)), text = [null], col = [null], next = 1;
+  model.meshes.forEach(function (ms, mi) {
+    var F = ms.faces; if (!F) return;
+    var str = F.strings;
+    function shortOf(f) { return F.short[f] !== 0xFFFFFFFF ? str[F.short[f]] : null; }
+    if (level === 'node') {
+      var k = next++; text.push(ms.node && ms.node.name ? ms.node.name : ms.name);
+      col.push(ms.node && ms.node.color ? ms.node.color : [128, 128, 128]);
+      for (var f = 0; f < F.count; f++) key[ms.base + f] = k;
+    } else if (level === 'surface') {
+      var byId = {}, groups = {};
+      for (var f2 = 0; f2 < F.count; f2++) byId[F.debugId[2 * f2] + ':' + F.debugId[2 * f2 + 1]] = f2;
+      for (var f3 = 0; f3 < F.count; f3++) {
+        var sid = F.surfaceId[2 * f3] + ':' + F.surfaceId[2 * f3 + 1], g = groups[sid];
+        if (g === undefined) {
+          g = groups[sid] = next++;
+          var founder = byId[sid] !== undefined ? byId[sid] : f3;      // имя поверхности — грани-основателя
+          text.push(shortOf(founder));
+          col.push([F.surfaceColor[3 * f3], F.surfaceColor[3 * f3 + 1], F.surfaceColor[3 * f3 + 2]]);
+        }
+        key[ms.base + f3] = g;
+      }
+    } else {
+      for (var f4 = 0; f4 < F.count; f4++) {
+        key[ms.base + f4] = next++; text.push(shortOf(f4));
+        col.push([F.color[3 * f4], F.color[3 * f4 + 1], F.color[3 * f4 + 2]]);
+      }
+    }
+  });
+  return (model.levels[level] = { key: key, text: text, col: col });
+}
+function clearLabels() {
+  var lc = $('labels'); lc.style.display = 'none'; labelReport = []; labelKey = '';
+}
+function updateLabels(G, V, P) {
+  var i;
+  if (S.mode !== 'markup' || !S.labels || !model.faceTotal) { clearLabels(); return; }
+  if (interacting) { $('labels').style.display = 'none'; labelKey = ''; return; }   // пока жест — подписей нет
+  var T = R.target, ck = [S.level, T.w, T.h, Array.prototype.join.call(V, ','), Array.prototype.join.call(P, ',')].join('|');
+  var lc = $('labels');
+  lc.style.left = canvas.style.left; lc.style.top = canvas.style.top; lc.style.width = canvas.style.width; lc.style.height = canvas.style.height;
+  if (ck === labelKey) { lc.style.display = 'block'; return; }
+  labelKey = ck;
+  var W = T.w, H = T.h, n = W * H, LV = levelKeys(S.level);
+  var ids = readIds(), dom = new Uint32Array(n), x, y;              // ключ области в пикселе (сверху вниз), 0 — фон
+  for (i = 0; i < n; i++) dom[i] = ids[i] ? LV.key[ids[i] - 1] : 0;
+  // карта расстояний до границы области — шахматная метрика, два прохода (как у либы)
+  var d = new Int32Array(n), v, j;
+  for (i = 0; i < n; i++) d[i] = dom[i] ? n : 0;
+  for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+    i = y * W + x; if (!d[i]) continue; v = d[i]; var me = dom[i];
+    var a1 = x > 0 && dom[i - 1] === me ? d[i - 1] : 0, a2 = y > 0 && dom[i - W] === me ? d[i - W] : 0;
+    var a3 = x > 0 && y > 0 && dom[i - W - 1] === me ? d[i - W - 1] : 0, a4 = x + 1 < W && y > 0 && dom[i - W + 1] === me ? d[i - W + 1] : 0;
+    v = Math.min(v, a1 + 1, a2 + 1, a3 + 1, a4 + 1); d[i] = v;
+  }
+  for (y = H - 1; y >= 0; y--) for (x = W - 1; x >= 0; x--) {
+    i = y * W + x; if (!d[i]) continue; v = d[i]; me = dom[i];
+    var b1 = x + 1 < W && dom[i + 1] === me ? d[i + 1] : 0, b2 = y + 1 < H && dom[i + W] === me ? d[i + W] : 0;
+    var b3 = x + 1 < W && y + 1 < H && dom[i + W + 1] === me ? d[i + W + 1] : 0, b4 = x > 0 && y + 1 < H && dom[i + W - 1] === me ? d[i + W - 1] : 0;
+    v = Math.min(v, b1 + 1, b2 + 1, b3 + 1, b4 + 1); d[i] = v;
+  }
+  // связные области (4-соседство): пиксели областей подряд в order
+  var reg = new Int32Array(n).fill(-1), order = new Int32Array(n), stack = new Int32Array(n), regs = [], top = 0, on = 0;
+  for (var s0 = 0; s0 < n; s0++) {
+    if (!dom[s0] || reg[s0] >= 0) continue;
+    var rid = regs.length, mk = dom[s0], start = on, room = 0, bx0 = W, bx1 = 0, by0 = H, by1 = 0;
+    stack[top++] = s0; reg[s0] = rid;
+    while (top) {
+      i = stack[--top]; order[on++] = i; if (d[i] > room) room = d[i];
+      x = i % W; y = (i - x) / W;
+      if (x < bx0) bx0 = x; if (x + 1 > bx1) bx1 = x + 1; if (y < by0) by0 = y; if (y + 1 > by1) by1 = y + 1;
+      if (x > 0 && reg[i - 1] < 0 && dom[i - 1] === mk) { reg[i - 1] = rid; stack[top++] = i - 1; }
+      if (x + 1 < W && reg[i + 1] < 0 && dom[i + 1] === mk) { reg[i + 1] = rid; stack[top++] = i + 1; }
+      if (y > 0 && reg[i - W] < 0 && dom[i - W] === mk) { reg[i - W] = rid; stack[top++] = i - W; }
+      if (y + 1 < H && reg[i + W] < 0 && dom[i + W] === mk) { reg[i + W] = rid; stack[top++] = i + W; }
+    }
+    regs.push({ key: mk, start: start, len: on - start, room: room, bx0: bx0, bx1: bx1, by0: by0, by1: by1 });
+  }
+  // самая просторная область каждого ключа; площадь ключа — все его области
+  var best = {}, area = {};
+  regs.forEach(function (r, k) {
+    area[r.key] = (area[r.key] || 0) + r.len;
+    if (!best[r.key] || r.room > regs[best[r.key] - 1].room) best[r.key] = k + 1;
+  });
+  var keys = Object.keys(best).map(Number).sort(function (p, q) { return (regs[best[q] - 1].room - regs[best[p] - 1].room) || (p - q); });
+  // вёрстка: 2D-слой размером буфера; кегль × плотность (буфер / CSS-пиксели)
+  lc.width = W; lc.height = H;
+  var cx = lc.getContext('2d'); cx.clearRect(0, 0, W, H);
+  var dens = Math.max(1, W / Math.max(1, G.w)), halo = Math.max(1, Math.round(LABEL_HALO * dens)), pad = Math.round(LABEL_PAD * dens);
+  var fam = getComputedStyle(document.body).getPropertyValue('--sans') || 'sans-serif';
+  cx.font = '100px ' + fam; var capK = (cx.measureText('H').actualBoundingBoxAscent || 72) / 100;
+  var occupied = new Uint8Array(n), rep = [];
+  keys.forEach(function (key) {
+    var r = regs[best[key] - 1], text = LV.text[key];
+    if (!text) return;
+    var bw = r.bx1 - r.bx0, bh = r.by1 - r.by0, placed = null, sat = null, cands = null;
+    for (var ki = 0; ki < LABEL_KEGL.length && !placed; ki++) {
+      var cap = Math.max(1, Math.round(LABEL_KEGL[ki] * dens));
+      var rhLb = (cap >> 1) + 2 * (halo + pad), rwLb = 1 + 2 * (halo + pad);
+      if (rhLb > bh || rwLb > bw || area[key] < rwLb * rhLb) continue;     // нижняя оценка — без вёрстки
+      var px = cap / capK; cx.font = px.toFixed(2) + 'px ' + fam;
+      var m = cx.measureText(text), asc = Math.ceil(m.actualBoundingBoxAscent), desc = Math.ceil(m.actualBoundingBoxDescent);
+      var tw = Math.ceil(m.actualBoundingBoxLeft + m.actualBoundingBoxRight) + 2 * halo, th = asc + desc + 2 * halo;
+      var rw = tw + 2 * pad, rh = th + 2 * pad;
+      if (rw > bw || rh > bh) continue;
+      if (!sat) {                                                   // таблица сумм маски области — по её габариту
+        sat = new Int32Array((bw + 1) * (bh + 1));
+        var rid = reg[order[r.start]];
+        for (var yy = 0; yy < bh; yy++) { var acc = 0, r0 = (yy + 1) * (bw + 1), rp = yy * (bw + 1);
+          for (var xx = 0; xx < bw; xx++) { acc += reg[(r.by0 + yy) * W + r.bx0 + xx] === rid ? 1 : 0; sat[r0 + xx + 1] = sat[rp + xx + 1] + acc; } }
+        var pix = Array.prototype.slice.call(order.subarray(r.start, r.start + r.len));
+        pix.sort(function (p, q) { return d[q] - d[p]; }); cands = pix.slice(0, LABEL_CANDS);
+      }
+      for (var c = 0; c < cands.length && !placed; c++) {
+        var rx = cands[c] % W - (rw >> 1), ry = ((cands[c] / W) | 0) - (rh >> 1);
+        if (rx < r.bx0 || ry < r.by0 || rx + rw > r.bx1 || ry + rh > r.by1) continue;
+        var ax = rx - r.bx0, ay = ry - r.by0, B = bw + 1;
+        if (sat[(ay + rh) * B + ax + rw] - sat[ay * B + ax + rw] - sat[(ay + rh) * B + ax] + sat[ay * B + ax] !== rw * rh) continue;
+        var busy = false;
+        for (var oy = 0; oy < rh && !busy; oy++) for (var ox = 0; ox < rw; ox++) if (occupied[(ry + oy) * W + rx + ox]) { busy = true; break; }
+        if (busy) continue;
+        placed = { x: rx, y: ry, w: rw, h: rh, kegl: LABEL_KEGL[ki], font: cx.font, asc: asc, left: m.actualBoundingBoxLeft };
+      }
+    }
+    if (!placed) return;
+    for (var py = 0; py < placed.h; py++) occupied.fill(1, (placed.y + py) * W + placed.x, (placed.y + py) * W + placed.x + placed.w);
+    var cc = LV.col[key] || [128, 128, 128];
+    var lum = 0.2126 * srgbToLin(cc[0]) + 0.7152 * srgbToLin(cc[1]) + 0.0722 * srgbToLin(cc[2]);
+    var ink = lum > 0.25 ? INK_DARK : INK_LIGHT, paper = lum > 0.25 ? INK_LIGHT : INK_DARK;
+    cx.font = placed.font; cx.lineJoin = 'round'; cx.textBaseline = 'alphabetic';
+    var tx = placed.x + pad + halo + placed.left, ty = placed.y + pad + halo + placed.asc;
+    cx.lineWidth = 2 * halo; cx.strokeStyle = css01(paper); cx.strokeText(text, tx, ty);
+    cx.fillStyle = css01(ink); cx.fillText(text, tx, ty);
+    rep.push({ text: text, key: key, x: placed.x, y: placed.y, w: placed.w, h: placed.h, kegl: placed.kegl,
+               cx: placed.x + (placed.w >> 1), cy: placed.y + (placed.h >> 1), ownKey: dom[(placed.y + (placed.h >> 1)) * W + placed.x + (placed.w >> 1)] });
+  });
+  labelReport = rep;
+  lc.style.display = 'block';
 }
 function faceInfo(slot) {
   for (var i = 0; i < model.meshes.length; i++) {
@@ -1021,7 +1545,7 @@ function faceInfo(slot) {
 // Управление
 // ─────────────────────────────────────────────────────────────────────────────
 var drag = null, pointers = {};
-function beginInteract() { interacting = true; clearTimeout(idleTimer); }
+function beginInteract() { interacting = true; clearTimeout(idleTimer); $('tip').style.display = 'none'; }
 function endInteract() {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(function () { interacting = false; requestRender(); }, REFINE_MS);
@@ -1034,6 +1558,7 @@ host.addEventListener('pointerdown', function (e) {
   if (!model) return;
   host.setPointerCapture(e.pointerId); pointers[e.pointerId] = [e.clientX, e.clientY];
   drag = { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey };
+  closeMenu(); stopInertia(); motion.samples = [];
   orbitParamsFromScene(); beginInteract();
 });
 host.addEventListener('pointermove', function (e) {
@@ -1048,17 +1573,78 @@ host.addEventListener('pointermove', function (e) {
     drag.pinch = d; requestRender(); stateChanged(); return;
   }
   var dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
-  var G = frameGeom();
+  var G = frameGeom(), C0 = camSnap();
   if (drag.button === 1 || drag.button === 2 || drag.shift) {
     var iv = inv(viewMatrix()), right = [iv[0], iv[1], iv[2]], up = [iv[4], iv[5], iv[6]];
     var k = (C.ortho ? C.height : 2 * C.dist * Math.tan(C.fov / 2)) / G.H;
     C.target = add(C.target, add(scl(right, -dx * k), scl(up, dy * k)));
   } else {
-    C.yaw -= dx * 0.008; C.pitch = Math.max(-1.55, Math.min(1.55, C.pitch + dy * 0.008));
+    C.yaw -= dx * 0.008; C.pitch = Math.max(-HALF_PI, Math.min(HALF_PI, C.pitch + dy * 0.008));
   }
-  requestRender(); stateChanged();
+  motionSample(C0);
+  requestRender(); stateChanged(); updateViewLabel();
 });
-function endDrag(e) { delete pointers[e.pointerId]; if (!Object.keys(pointers).length) { drag = null; endInteract(); } }
+function endDrag(e) {
+  delete pointers[e.pointerId];
+  if (Object.keys(pointers).length) return;
+  var wasPinch = drag && drag.pinch; drag = null;
+  if (!wasPinch && startInertia()) return;                         // инерция сама закончит жест
+  endInteract();
+}
+// ── инерция камеры (ТЗ §1.3а, V9): скорость по последним ~80 мс, затухание, проверки и потолки ──
+var INERTIA = { tau: 0.25, maxT: 2.0, window: 80, maxOrbit: 8.0, maxPan: 4.0, dtMax: 0.05 };
+var inertiaOn = true;
+var motion = { samples: [], run: null };
+function camSnap() { return C ? { yaw: C.yaw, pitch: C.pitch, t: C.target.slice(), dist: C.dist, h: C.height } : null; }
+function finiteCam() {
+  return isFinite(C.yaw) && isFinite(C.pitch) && isFinite(C.dist) && isFinite(C.height) &&
+         isFinite(C.target[0]) && isFinite(C.target[1]) && isFinite(C.target[2]) && C.dist > 0 && C.height > 0;
+}
+function motionSample(c0) {
+  if (!c0 || !C) return;
+  var now = performance.now();
+  motion.samples.push({ t: now, yaw: C.yaw - c0.yaw, pitch: C.pitch - c0.pitch, pan: sub(C.target, c0.t) });
+  while (motion.samples.length && now - motion.samples[0].t > INERTIA.window * 2) motion.samples.shift();
+}
+function clampMag(v, cap) { return !isFinite(v) ? 0 : Math.max(-cap, Math.min(cap, v)); }
+function startInertia() {
+  var sm = motion.samples, now = performance.now(); motion.samples = [];
+  if (!inertiaOn || !C || !model || !sm.length || now - sm[sm.length - 1].t > INERTIA.window) return false;
+  var t0 = now - INERTIA.window, vy = 0, vp = 0, vt = [0, 0, 0], first = null;
+  sm.forEach(function (q) { if (q.t < t0) return; if (first === null) first = q.t; vy += q.yaw; vp += q.pitch; vt = add(vt, q.pan); });
+  var span = Math.max(16, now - (first === null ? now : first)) / 1000;
+  var capPan = INERTIA.maxPan * model.radius;
+  var v = { yaw: clampMag(vy / span, INERTIA.maxOrbit), pitch: clampMag(vp / span, INERTIA.maxOrbit),
+            t: vt.map(function (x) { return clampMag(x / span, capPan); }) };
+  var tl = len(v.t); if (!isFinite(tl)) v.t = [0, 0, 0]; else if (tl > capPan) v.t = scl(v.t, capPan / tl);
+  if (Math.abs(v.yaw) + Math.abs(v.pitch) < 0.05 && len(v.t) < model.radius * 0.02) return false;
+  motion.run = { v: v, last: now, start: now, raf: 0 };
+  motion.run.raf = requestAnimationFrame(inertiaStep);
+  return true;
+}
+function inertiaStep(now) {
+  var r = motion.run; if (!r || !C || !model) { motion.run = null; return; }
+  var dt = (now - r.last) / 1000; r.last = now;
+  if (!isFinite(dt) || dt < 0) dt = 0; if (dt > INERTIA.dtMax) dt = INERTIA.dtMax;
+  var v = r.v, capPan = INERTIA.maxPan * model.radius;
+  v.yaw = clampMag(v.yaw, INERTIA.maxOrbit); v.pitch = clampMag(v.pitch, INERTIA.maxOrbit);
+  v.t = v.t.map(function (x) { return clampMag(x, capPan); });
+  var keep = camSnap();
+  C.yaw = wrapAngle(C.yaw + v.yaw * dt);
+  C.pitch = Math.max(-HALF_PI, Math.min(HALF_PI, C.pitch + v.pitch * dt));
+  C.target = add(C.target, scl(v.t, dt));
+  if (!finiteCam()) { C.yaw = keep.yaw; C.pitch = keep.pitch; C.target = keep.t; C.dist = keep.dist; C.height = keep.h; stopInertia(); return; }
+  var f = Math.exp(-dt / INERTIA.tau); v.yaw *= f; v.pitch *= f; v.t = scl(v.t, f);
+  requestRender(); stateChanged(); updateViewLabel();
+  if ((Math.abs(v.yaw) + Math.abs(v.pitch) < 0.02 && len(v.t) < model.radius * 0.005) || (now - r.start) / 1000 > INERTIA.maxT) {
+    stopInertia(); return;
+  }
+  r.raf = requestAnimationFrame(inertiaStep);
+}
+function stopInertia() {
+  if (!motion.run) return;
+  cancelAnimationFrame(motion.run.raf); motion.run = null; endInteract();
+}
 host.addEventListener('pointerup', endDrag); host.addEventListener('pointercancel', endDrag);
 host.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 function zoomBy(f) {
@@ -1066,53 +1652,137 @@ function zoomBy(f) {
 }
 host.addEventListener('wheel', function (e) {
   if (!wheel || !model) return;
-  e.preventDefault(); orbitParamsFromScene(); beginInteract();
-  zoomBy(Math.exp(e.deltaY * 0.0015)); requestRender(); stateChanged(); endInteract();
+  e.preventDefault(); stopInertia(); orbitParamsFromScene(); beginInteract();
+  zoomBy(Math.exp(clampMag(e.deltaY, 1000) * 0.0015)); requestRender(); stateChanged(); updateViewLabel(); endInteract();
 }, { passive: false });
-host.addEventListener('dblclick', function () { if (model) { fitAll(); } });
-var hoverTimer = 0;
+host.addEventListener('dblclick', function () { if (model) { stopInertia(); fitAll(); } });
 function hover(e) {
-  if (layout !== 'panel' || S.mode !== 'markup' || !R || !R.target) { $('tip').style.display = 'none'; return; }
-  clearTimeout(hoverTimer);
-  hoverTimer = setTimeout(function () {
-    var r = canvas.getBoundingClientRect(), T = R.target;
-    var info = pickAt((e.clientX - r.left) / r.width * T.w, (e.clientY - r.top) / r.height * T.h);
-    var tip = $('tip');
-    if (!info) { tip.style.display = 'none'; return; }
-    tip.textContent = (info.short || '') + '  ' + (info.name || '') + '  #' + info.debugId;
-    tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY + 12) + 'px'; tip.style.display = 'block';
-  }, 60);
+  var tip = $('tip');
+  if (layout !== 'panel' || S.mode !== 'markup' || !R || !R.target) { tip.style.display = 'none'; return; }
+  var r = canvas.getBoundingClientRect();
+  var slot = cachedSlot((e.clientX - r.left) / r.width * idCache.W, (e.clientY - r.top) / r.height * idCache.H);
+  var info = slot ? infoOf(slot - 1) : null;                        // буфер устарел или фон — тултипа нет
+  if (!info) { tip.style.display = 'none'; return; }
+  // тот же текст, что у подписи уровня (поверхность / деталь), затем — грань под курсором
+  info.tips = info.tips || {};
+  var txt = info.tips[S.level];
+  if (txt === undefined) {
+    var face = (info.short || '') + '  ' + (info.name || '') + '  #' + info.debugId;
+    if (S.level === 'face') txt = face;
+    else { var LV = levelKeys(S.level), head = LV.text[LV.key[slot - 1]]; txt = (head || '') + '  \u00b7  ' + face; }
+    info.tips[S.level] = txt;
+  }
+  if (tip.textContent !== txt) tip.textContent = txt;
+  tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY + 12) + 'px'; tip.style.display = 'block';
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Панель (только крупный вид), строка состояния, сообщения
 // ─────────────────────────────────────────────────────────────────────────────
 function showMsg(s) { var m = $('msg'); m.textContent = s; m.style.display = s ? 'flex' : 'none'; }
-function buildBar() {
-  var bar = $('bar'); bar.innerHTML = '';
-  function btn(label, on, fn) { var b = document.createElement('button'); b.textContent = label; if (on) b.className = 'on';
-    b.onclick = function () { fn(); buildBar(); requestRender(); stateChanged(); }; bar.appendChild(b); return b; }
-  ['wire', 'flat', 'smooth', 'hq', 'markup'].forEach(function (m) { btn(t(m), S.mode === m, function () { S.mode = m; }); });
-  var sp = document.createElement('span'); sp.className = 'sep'; bar.appendChild(sp);
-  btn(t('shadows'), S.shadows, function () { S.shadows = !S.shadows; });
-  btn(t('edges'), S.edges || S.mode === 'wire', function () { S.edges = !S.edges; });
-  btn(t('diag'), S.diag, function () { S.diag = !S.diag; });
-  btn(t('hard'), S.hard, function () { S.hard = !S.hard; });
-  btn(t('sil'), S.sil, function () { S.sil = !S.sil; });
-  if (S.mode === 'wire') btn(t('xray'), S.xray, function () { S.xray = !S.xray; });
-  var sel = document.createElement('select');
-  ['low', 'medium', 'high'].forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = t(k);
-    if (S.quality === k) o.selected = true; sel.appendChild(o); });
-  sel.onchange = function () { S.quality = sel.value; requestRender(); stateChanged(); }; bar.appendChild(sel);
-  if (S.mode === 'markup') {
-    var lv = document.createElement('select');
-    ['face', 'surface', 'node'].forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = t(k);
-      if (S.level === k) o.selected = true; lv.appendChild(o); });
-    lv.onchange = function () { S.level = lv.value; requestRender(); stateChanged(); }; bar.appendChild(lv);
+// панель — надписи-меню, как у видовых окон Макса (ТЗ §1.3а, V9): [значение] → меню под надписью
+var menuOpen = null;
+function viewLabelText() {
+  var v = currentView();
+  if (v === 'scene') return t('reset');
+  if (v) return t(v);
+  return C && C.ortho ? t('orthoV') : t('persp');
+}
+function updateViewLabel() {
+  var el = document.querySelector('#bar .lbl[data-menu="view"]');
+  if (el) el.textContent = '[' + viewLabelText() + ']';
+}
+function hasSceneCamera() { return !!(model && (model.ext.cameras || []).length); }
+// пункты меню: {text, on, radio, act, keep} | 'sep' | {head}; пункт без следствия в текущем режиме не показывается
+function menuItems(key) {
+  var it = [];
+  function tog(k, txt) { it.push({ k: k, text: txt, on: !!S[k], keep: true, act: function () { S[k] = !S[k]; } }); }
+  if (key === 'view') {
+    VIEW_ORDER.forEach(function (v) { it.push({ k: v, text: t(v), radio: true, on: currentView() === v, act: function () { setView(v); } }); });
+    if (hasSceneCamera()) it.push({ k: 'scene', text: t('reset'), radio: true, on: currentView() === 'scene', act: function () { setView('scene'); } });
+    it.push('sep');
+    it.push({ k: 'persp', text: t('persp'), radio: true, on: C && !C.ortho, act: function () { setOrtho(false); } });
+    it.push({ k: 'ortho', text: t('orthoV'), radio: true, on: C && !!C.ortho, act: function () { setOrtho(true); } });
+  } else if (key === 'mode') {
+    MODES.forEach(function (m) {
+      it.push({ k: m, text: t(m), radio: true, on: S.mode === m, keep: true, act: function () { S.mode = m; } }); });
+    if (S.mode === 'hq') { it.push('sep'); tog('shadows', t('shadows')); if (model && model.envChain) tog('reflections', t('reflections')); }
+    if (S.mode === 'markup') {
+      it.push('sep'); it.push({ head: t('level') });
+      ['face', 'surface', 'node'].forEach(function (l) {
+        it.push({ k: 'level_' + l, text: t(l), radio: true, on: S.level === l, keep: true, act: function () { S.level = l; } }); });
+      it.push('sep'); tog('labels', t('labels'));
+    }
+  } else if (key === 'edges') {
+    if (!isWire(S.mode)) tog('edges', t('edges'));
+    if (isWire(S.mode) || S.edges) { tog('hard', t('hard')); if (S.hard) tog('sil', t('sil')); tog('diag', t('diag')); }
+  } else if (key === 'quality') {
+    ['low', 'medium', 'high'].forEach(function (q) {
+      it.push({ k: q, text: t(q), radio: true, on: S.quality === q, act: function () { S.quality = q; } }); });
   }
-  btn(t('reset'), false, function () { if (model) { C = cameraFromScene(); } });
-  btn(t('fit'), false, function () { if (model) fitAll(); });
-  if (!window.viewer) btn(t('open'), false, function () { $('file').click(); });
+  return it;
+}
+function openMenu(key, anchor) {
+  var mn = $('menu'); mn.innerHTML = '';
+  menuItems(key).forEach(function (x) {
+    var d = document.createElement('div');
+    if (x === 'sep') d.className = 'sep';
+    else if (x.head) { d.className = 'head'; d.textContent = x.head; }
+    else {
+      d.className = 'it' + (x.radio ? ' radio' : '') + (x.on ? ' on' : ''); d.textContent = x.text; d.dataset.k = x.k;
+      d.addEventListener('click', function (e) {
+        e.stopPropagation(); x.act(); requestRender(); stateChanged();
+        if (x.keep) { buildBar(); openMenu(key); } else { closeMenu(); buildBar(); }
+      });
+    }
+    mn.appendChild(d);
+  });
+  menuOpen = key; document.body.classList.add('menu');
+  var lb = document.querySelector('#bar .lbl[data-menu="' + key + '"]') || anchor;
+  document.querySelectorAll('#bar .lbl').forEach(function (e) { e.classList.toggle('open', e === lb); });
+  if (lb) { var r = lb.getBoundingClientRect(); mn.style.left = Math.round(r.left) + 'px'; mn.style.top = Math.round(r.bottom + 2) + 'px'; }
+  mn.style.display = 'block';
+}
+function closeMenu() {
+  if (!menuOpen) return;
+  menuOpen = null; $('menu').style.display = 'none'; document.body.classList.remove('menu');
+  document.querySelectorAll('#bar .lbl.open').forEach(function (e) { e.classList.remove('open'); });
+}
+document.addEventListener('pointerdown', function (e) {
+  if (!menuOpen) return;
+  var mn = $('menu'), tg = e.target;
+  if (mn.contains(tg) || (tg.closest && tg.closest('#bar .lbl[data-menu]'))) return;
+  closeMenu();
+}, true);
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeMenu(); });
+// надписи видны, пока курсор над просмотрщиком; касание — на 3 с; открытое меню держит их
+var hotTimer = 0;
+function setHot(on) { document.body.classList.toggle('hot', !!on); }
+document.addEventListener('pointermove', function (e) { if (e.pointerType !== 'touch') setHot(true); });
+document.documentElement.addEventListener('mouseleave', function () { setHot(false); });
+document.addEventListener('pointerdown', function (e) {
+  if (e.pointerType !== 'touch') return;
+  setHot(true); clearTimeout(hotTimer); hotTimer = setTimeout(function () { setHot(false); }, 3000);
+});
+function buildBar() {
+  var bar = $('bar'), keep = menuOpen; bar.innerHTML = '';
+  function lbl(menu, text, act) {
+    var b = document.createElement('span'); b.className = 'lbl'; b.textContent = '[' + text + ']';
+    if (menu) b.dataset.menu = menu; else b.dataset.act = act.name || 'act';
+    b.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (menu) { if (menuOpen === menu) closeMenu(); else openMenu(menu, b); }
+      else { closeMenu(); act(); requestRender(); stateChanged(); }
+    });
+    bar.appendChild(b); return b;
+  }
+  lbl('view', viewLabelText());
+  lbl('mode', t(S.mode));
+  lbl('edges', t('edges'));
+  lbl('quality', t(S.quality));
+  lbl(null, t('fit'), function fit() { if (model) { stopInertia(); fitAll(); } });
+  if (openButton) lbl(null, t('open'), function open() { $('file').click(); });
+  if (keep) { var el = bar.querySelector('.lbl[data-menu="' + keep + '"]'); if (el) el.classList.add('open'); }
 }
 function status() {
   if (layout !== 'panel' || !model) return;
@@ -1128,16 +1798,18 @@ function status() {
 var stTimer = 0;
 function getState() {
   var s = JSON.parse(JSON.stringify(S));
-  if (C) s.cam = C.sceneM ? { scene: true } : { t: C.target, yaw: C.yaw, pitch: C.pitch, dist: C.dist, h: C.height };
+  if (C) s.cam = C.sceneM ? { scene: true } : { t: C.target, yaw: C.yaw, pitch: C.pitch, dist: C.dist, h: C.height, o: !!C.ortho };
   return s;
 }
 function setState(s) {
   if (!s || typeof s !== 'object') return;
-  ['mode', 'shadows', 'edges', 'diag', 'hard', 'sil', 'xray', 'fxaa', 'quality', 'scale', 'level'].forEach(function (k) {
+  stopInertia();
+  ['mode', 'shadows', 'edges', 'diag', 'hard', 'sil', 'fxaa', 'quality', 'scale', 'level', 'labels', 'reflections'].forEach(function (k) {
     if (s[k] !== undefined) S[k] = s[k];
   });
+  if (s.xray === true && S.mode === 'wire') S.mode = 'wirex';        // прежнее состояние «каркас + скрытые»
   if (!QUALITY[S.quality]) S.quality = 'medium';
-  if (['wire', 'flat', 'smooth', 'hq', 'markup'].indexOf(S.mode) < 0) S.mode = 'hq';
+  if (MODES.indexOf(S.mode) < 0) S.mode = 'hq';
   S.cam = s.cam || null;
   applyCam();
   buildBar(); requestRender();
@@ -1146,9 +1818,12 @@ function setState(s) {
 function applyCam() {
   if (!model || !C || !S.cam || S.cam.scene) return;
   var c = S.cam;
-  if (Array.isArray(c.t) && c.t.length === 3) { C.sceneM = null; C.target = c.t.map(Number); }
+  var tt = Array.isArray(c.t) && c.t.length === 3 ? c.t.map(Number) : null;   // только конечные числа
+  if (tt && tt.every(isFinite)) { C.sceneM = null; C.target = tt; }
   if (isFinite(c.yaw)) C.yaw = +c.yaw; if (isFinite(c.pitch)) C.pitch = +c.pitch;
   if (isFinite(c.dist) && c.dist > 0) C.dist = +c.dist; if (isFinite(c.h) && c.h > 0) C.height = +c.h;
+  if (c.o !== undefined) C.ortho = !!c.o;
+  C.pitch = Math.max(-HALF_PI, Math.min(HALF_PI, C.pitch));
 }
 function stateChanged() {
   clearTimeout(stTimer);
@@ -1170,7 +1845,7 @@ function load(buf) {
       var mdl = buildModel(buf);
       if (!initGL()) { model = null; showFallback().then(function (ok) { resolve({ fallback: ok }); }); return; }
       if (R) disposeModel();
-      model = mdl; showMsg('');
+      model = mdl; showMsg(''); clearLabels(); stopInertia(); idCache = { key: '', W: 0, H: 0, ids: null };
       uploadModel();
       C = cameraFromScene(); applyCam();
       // текстуры материалов — до первого кадра (картинки декодируются асинхронно)
@@ -1194,7 +1869,7 @@ function load(buf) {
 function disposeModel() {
   // контекст тот же: ресурсы старой модели отпускает сборщик вместе с объектами; цели — явно
   if (R && R.target) freeTarget(R.target);
-  if (R) R.shadows.forEach(function (s) { gl.deleteTexture(s.tex); gl.deleteFramebuffer(s.fb); });
+  if (R && R.shadow) { gl.deleteTexture(R.shadow.tex); gl.deleteFramebuffer(R.shadow.fb); }
   R = null;
 }
 $('file').addEventListener('change', function (e) {
@@ -1229,12 +1904,31 @@ var api = {
     if (Array.isArray(o.fallbackSize) && o.fallbackSize.length === 2) fallback.size = [Math.max(1, o.fallbackSize[0] | 0), Math.max(1, o.fallbackSize[1] | 0)];
     if (typeof o.requestImage === 'function') fallback.request = o.requestImage;
     if (o.noWebGL !== undefined) fallback.noGL = !!o.noWebGL;          // проверка запасного пути
+    if (o.open !== undefined) openButton = !!o.open;                   // [открыть…] — в ленте модель задана
+    if (o.inertia !== undefined) { inertiaOn = !!o.inertia; if (!inertiaOn) stopInertia(); }
+    if (o.reflections !== undefined) S.reflections = !!o.reflections;  // отражение окружения (E0)
+    // пределы хоста — простые потолки (страница — превью, без вегетативки): снимок (байты, число элементов
+    // массива, граней) и буфер рисования (сторона, пикселей); не число > 0 — прежнее значение
+    if (o.limits && typeof o.limits === 'object') {
+      var lm = o.limits, pos = function (v) { return typeof v === 'number' && isFinite(v) && v >= 1; };
+      ['bytes', 'count', 'faces'].forEach(function (k) { if (pos(lm[k])) LIM[k] = Math.floor(lm[k]); });
+      if (pos(lm.side)) CAP_SIDE = Math.floor(lm.side);
+      if (pos(lm.px)) CAP_PX = Math.floor(lm.px);
+    }
+    buildBar();
     requestRender();
   },
-  setLanguage: function (l) { lang = TEXT[l] ? l : 'ru'; document.documentElement.lang = lang; buildBar(); status();
+  setLanguage: function (l, table) { if (l === 'custom' && table !== undefined) setTexts(table);
+    lang = TEXT[l] ? l : 'ru'; document.documentElement.lang = lang === 'custom' ? '' : lang; buildBar(); status();
     if (!gl && $('msg').style.display === 'flex') showMsg(t('nogl')); },
-  setTheme: function (th) { theme = th === 'light' ? 'light' : 'dark'; document.documentElement.dataset.theme = theme; requestRender(); },
-  setLayout: function (l) { layout = l === 'feed' ? 'feed' : 'panel'; document.body.dataset.layout = layout; $('tip').style.display = 'none';
+  setTheme: function (th, css) {
+    if (th === 'custom' && css !== undefined) $('customTheme').textContent = typeof css === 'string' ? css : '';
+    theme = th === 'light' || th === 'custom' ? th : 'dark'; document.documentElement.dataset.theme = theme;
+    $('customTheme').disabled = theme !== 'custom';                     // CSS хоста действует только в своей теме
+    edgeColors = null; requestRender(); },
+  getTexts: function (l) { var tb = TEXT[l] || TEXT.en, o = {}; Object.keys(TEXT.en).forEach(function (k) { o[k] = tb[k] !== undefined ? tb[k] : TEXT.en[k]; });
+    return o; },
+  setLayout: function (l) { closeMenu(); layout = l === 'feed' ? 'feed' : 'panel'; document.body.dataset.layout = layout; $('tip').style.display = 'none';
     buildBar(); status(); },
   setViewport: function (v) {
     v = v || {};
@@ -1244,7 +1938,16 @@ var api = {
     if (v.gesture !== undefined) vp.gesture = !!v.gesture;
     requestRender();
   },
-  fit: function () { if (model) fitAll(); },
+  fit: function () { if (model) { stopInertia(); fitAll(); } },
+  setView: function (k) { setView(k); },
+  setOrtho: function (on) { setOrtho(on); },
+  camera: function () {                                            // для гейтов и хоста: базис камеры сейчас
+    if (!C) return null;
+    var iv = inv(viewMatrix());
+    return { eye: [iv[12], iv[13], iv[14]], target: C.target.slice(), forward: [-iv[8], -iv[9], -iv[10]], up: [iv[4], iv[5], iv[6]], ortho: !!C.ortho,
+             view: currentView(), yaw: C.yaw, pitch: C.pitch, dist: C.dist, height: C.height, inertia: !!motion.run };
+  },
+  labels: function () { return labelReport; },
   // для гейтов и для хоста: кадр сейчас (RGBA сверху вниз) и выбор грани в пикселе буфера
   renderNow: function () {
     if (!model) return null;

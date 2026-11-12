@@ -15,6 +15,7 @@ import base64 as _b64
 import lzma as _lzma
 
 from ..core.constants import (_BOOL_DIFFERENCE, _BOOL_INTERSECTION, _BOOL_UNION, _PMC_IN, _PMC_ON, _PMC_OUT)
+from ..core.errors import (UnsupportedError)
 from ..core.limits import (_builder_h)
 from ..core.linalg import (Vec3)
 from ..geom.conic import (_CONIC_EMPTY)
@@ -275,8 +276,13 @@ def _boolean_quadric(body_a, body_b, op, chord_tol=0.01, h=None):
     hh = _builder_h(h)
     faces_a = _body_to_qfaces(body_a, chord_tol)
     faces_b = _body_to_qfaces(body_b, chord_tol)
-    quads_a = body_a.to_quadrics()
-    quads_b = body_b.to_quadrics()
+    # всё — в КАНОНИЧЕСКОЙ рамке примитивов («Y вверх»: грани из параметров), результат — осями сцены (АРХ_ОСИ §3)
+    ax_a, ax_b = getattr(body_a, "_axes", None), getattr(body_b, "_axes", None)
+    ax = ax_a if ax_a is not None else ax_b
+    if ax_a is not None and ax_b is not None and ax_a != ax_b:
+        raise UnsupportedError("quadric boolean: the bodies are in different scene axes (%s and %s)" % (ax_a.name, ax_b.name))
+    quads_a = _canon(body_a)
+    quads_b = _canon(body_b)
     pieces = []
 
     def process(faces_self, faces_other, quads_other, from_a):
@@ -303,7 +309,17 @@ def _boolean_quadric(body_a, body_b, op, chord_tol=0.01, h=None):
 
     process(faces_a, faces_b, quads_b, True)
     process(faces_b, faces_a, quads_a, False)
-    return _stitch_pieces(pieces, h=hh)
+    out = _stitch_pieces(pieces, h=hh)
+    if ax is not None and not ax.identity:
+        pos = _array.array(out.positions.typecode, out.positions)
+        out = out.with_positions(ax.apply_flat(pos), hh)
+    return out
+
+
+def _canon(body):
+    """Точные поверхности тела в канонической рамке (квадрик-примитив) — или то, что тело отдаёт."""
+    q = body._canon_quadrics() if hasattr(body, "_canon_quadrics") else None
+    return q if q is not None else body.to_quadrics()
 
 
 def _box_cylindrical_hole(half, radius, chord_tol=0.01, h=None):

@@ -105,9 +105,9 @@ class Attr(Node):
     def __init__(self, key, table="vertex", default=None):
         super().__init__()
         if table not in _TABLE_LEVEL:
-            raise MalformedError("Attr: таблица vertex|face|object")
+            raise MalformedError("Attr: table vertex|face|object")
         if not isinstance(key, str) or not key:
-            raise MalformedError("Attr: ключ — непустая строка")
+            raise MalformedError("Attr: the key is a non-empty string")
         self.key = key
         self.table = table
         self.default = default
@@ -141,7 +141,7 @@ class Tex(Node):
     def __init__(self, texture, mapping=None, uv=None):
         super().__init__()
         if not all(hasattr(texture, a) for a in ("inputs", "coords_node", "evaluate")):
-            raise MalformedError("Tex: ожидалась Texture")
+            raise MalformedError("Tex: expected a Texture")
         self.texture = texture
         self.mapping = mapping
         self.uv = uv
@@ -176,7 +176,7 @@ class NormalMap(Node):
             self.inputs["value"] = texture
         else:
             if getattr(texture, "colorspace", "linear") != "linear":
-                raise MalformedError("NormalMap: карта нормалей — данные: colorspace='linear'")
+                raise MalformedError("NormalMap: a normal map is data: colorspace='linear'")
             self.inputs["value"] = Tex(texture, mapping)
         self.inputs["strength"] = as_node(strength)
 
@@ -413,7 +413,7 @@ class _Ctx:
 
     def attr(self, table, key):
         if self.inner is None:
-            raise MalformedError("материал: ключ %r на уровне константы — граф неверно размечен" % key)
+            raise MalformedError("material: key %r at the constant level — the graph is marked up wrongly" % key)
         return self.inner.attr(table, key)
 
     def note_missing(self, table, key):
@@ -543,6 +543,15 @@ class CompiledMaterial(CompiledGraph):
         v = self._value(self.outputs["surface"])
         self._ctx.inner = None
         return v
+
+    @property
+    def emission_const(self):
+        """Излучение-константа материала (уровень CONST, RGB) или None — поле."""
+        node = self.outputs["emission"]
+        if self.levels[node] != CONST:
+            return None
+        v = self._value(node)
+        return tuple(float(c) for c in v) if isinstance(v, (tuple, list)) else (float(v),) * 3
 
     @property
     def opacity_const(self):

@@ -44,7 +44,7 @@ def render_ssaa(scene, camera_node=None, width=400, height=300, samples=2,
     if samples < 1:
         raise MalformedError("samples >= 1")
     if pattern != "grid":
-        raise UnsupportedError("pattern: пока только 'grid' (Hammersley/star — следом)")
+        raise UnsupportedError("pattern: only 'grid' for now (Hammersley/star — next)")
     if renderer == "projection":
         _render = render_projection
     elif renderer == "raycast":
@@ -75,7 +75,7 @@ def render_ascii(scene, camera_node=None, cols=90, rows=40, char_aspect=2.0,
     `progress_every=` — раз в N тайлов или в долю кадра. По умолчанию выключено.
     """
     if cols <= 0 or rows <= 0:
-        raise MalformedError("cols и rows должны быть > 0")
+        raise MalformedError("cols and rows must be > 0")
     if renderer is not None:
         W = int(cols) * 4; H = int(round(rows * 4 * char_aspect))
         text = lambda res: to_ascii(res, cols=cols, mode=mode, aspect=True, ramp=ramp, invert=invert)  # noqa: E731

@@ -50,7 +50,7 @@ class Mapping(Node):
         self.offset = tuple(float(v) for v in offset) if offset is not None else (0.0,) * n
         self.rotation = rotation
         if len(self.tiling) != n or len(self.offset) != n:
-            raise MalformedError("%s: tiling/offset — по %d числа" % (type(self).__name__, n))
+            raise MalformedError("%s: tiling/offset — %d numbers each" % (type(self).__name__, n))
         self._lin = _linear(n, self.tiling, rotation)
 
     def coords(self, point, ctx, inputs):
@@ -60,8 +60,8 @@ class Mapping(Node):
         point = ctx.inner
         miss = getattr(point, "is_miss", False)
         if not (self.on_miss if miss else self.on_surface):
-            raise MalformedError("%s неприменима к %s" % (type(self).__name__, "промаху (фон/окружение)"
-                                                           if miss else "поверхности"))
+            raise MalformedError("%s does not apply to %s" % (type(self).__name__, "a miss (background/environment)"
+                                                           if miss else "a surface"))
         p, dx, dy = self.coords(point, ctx, inputs)
         L = self._lin
         off = self.offset
@@ -99,7 +99,7 @@ class UVMap(Mapping):
 
     def __init__(self, channel="uv", **kw):
         if not isinstance(channel, str) or not channel:
-            raise MalformedError("UVMap: channel — непустая строка")
+            raise MalformedError("UVMap: channel — a non-empty string")
         self.channel = channel
         Mapping.__init__(self, **kw)
 
@@ -147,19 +147,37 @@ class XYZMap(Mapping):
 _AXES = {"x": (1, 2), "y": (0, 2), "z": (0, 1)}       # ось → оставшиеся координаты (u, v)
 
 
+def _canon(point, p, dx, dy):
+    """Умолчание оси проекции (АРХ_ОСИ §3, §6 п.3): координаты точки → каноническая рамка («Y вверх») осей сцены
+    точки (`point.axes`; нет или тождество — как есть). Знаковая перестановка — точно."""
+    ax = getattr(point, "axes", None)
+    if ax is None or ax.identity:
+        return p, dx, dy
+    return ax.inv_vector(p), (None if dx is None else ax.inv_vector(dx)), (None if dy is None else ax.inv_vector(dy))
+
+
+def _check_axis(cls, axis):
+    if axis is not None and axis not in _AXES:
+        raise MalformedError("%s: axis x|y|z (or None — by the scene axes)" % cls)
+
+
 class PlanarMap(Mapping):
-    """Плоская проекция вдоль оси объекта/мира: (u, v) — две другие координаты."""
+    """Плоская проекция вдоль оси объекта/мира: (u, v) — две другие координаты. `axis=None` (умолчание) —
+    «спереди» по осям сцены (АРХ_ОСИ: канон «z»); явная ось — буквально."""
     persist = ("axis", "space", "tiling", "offset", "rotation")  # m3d: аргументы конструктора (АРХ_IO §2)
 
-    def __init__(self, axis="z", space="object", **kw):
-        if axis not in _AXES or space not in ("object", "world"):
+    def __init__(self, axis=None, space="object", **kw):
+        _check_axis("PlanarMap", axis)
+        if space not in ("object", "world"):
             raise MalformedError("PlanarMap: axis x|y|z, space object|world")
         self.axis = axis; self.space = space
         Mapping.__init__(self, **kw)
 
     def coords(self, point, ctx, inputs):
         p, dx, dy = _xyz(point, self.space)
-        i, j = _AXES[self.axis]
+        if self.axis is None:
+            p, dx, dy = _canon(point, p, dx, dy)
+        i, j = _AXES[self.axis or "z"]
         return (p[i], p[j]), (None if dx is None else (dx[i], dx[j])), \
             (None if dy is None else (dy[i], dy[j]))
 
@@ -187,20 +205,23 @@ def _ang_d(x, y, dx, dy):
 
 
 class CylindricalMap(Mapping):
-    """Цилиндрическая проекция вокруг оси объекта: u — угол / 2π, v — высота вдоль оси."""
+    """Цилиндрическая проекция вокруг оси объекта: u — угол / 2π, v — высота вдоль оси. `axis=None` (умолчание)
+    — вертикаль сцены (АРХ_ОСИ: канон «y»); явная ось — буквально."""
     persist = ("axis", "tiling", "offset", "rotation")  # m3d: аргументы конструктора (АРХ_IO §2)
 
-    def __init__(self, axis="y", **kw):
-        if axis not in _AXES:
-            raise MalformedError("CylindricalMap: axis x|y|z")
+    def __init__(self, axis=None, **kw):
+        _check_axis("CylindricalMap", axis)
         self.axis = axis
         Mapping.__init__(self, **kw)
 
     def coords(self, point, ctx, inputs):
         p, dx, dy = point.object_position()
-        i, j = _AXES[self.axis]
-        k = "xyz".index(self.axis)
-        u = math.atan2(p[j], p[i]) / _TWO_PI + 0.5
+        if self.axis is None:
+            p, dx, dy = _canon(point, p, dx, dy)
+        a = self.axis or "y"
+        i, j = _AXES[a]
+        k = "xyz".index(a)
+        u = math.atan2(p[j], p[i]) / _TWO_PI + 0.5 if (p[j] != 0.0 or p[i] != 0.0) else 0.5   # на оси — как шейдер
         if dx is None:
             return (u, p[k]), None, None
         return ((u, p[k]),
@@ -211,7 +232,9 @@ class CylindricalMap(Mapping):
 def _sphere_uv(x, y, z):
     """Направление/точка → (долгота, широта) в [0, 1]²; ось Y — вверх, v = 1 — север."""
     rh = math.sqrt(x * x + z * z)
-    return math.atan2(x, -z) / _TWO_PI + 0.5, math.atan2(y, rh) / math.pi + 0.5
+    # у полюса долгота любая — 0.5 (как у шейдеров: atan2(0, 0) на видеокарте D3D11 — NaN)
+    u = math.atan2(x, -z) / _TWO_PI + 0.5 if rh > 0.0 else 0.5
+    return u, (math.atan2(y, rh) / math.pi + 0.5 if (rh > 0.0 or y != 0.0) else 0.5)
 
 
 def _sphere_uv_d(p, d):
@@ -229,11 +252,12 @@ def _sphere_uv_d(p, d):
 
 
 class SphericalMap(Mapping):
-    """Сферическая проекция точки объекта вокруг его начала координат (долгота, широта)."""
+    """Сферическая проекция точки объекта вокруг его начала координат (долгота, широта); полюс — вертикаль сцены
+    (АРХ_ОСИ)."""
     persist = ("tiling", "offset", "rotation")  # m3d: аргументы конструктора (АРХ_IO §2)
 
     def coords(self, point, ctx, inputs):
-        p, dx, dy = point.object_position()
+        p, dx, dy = _canon(point, *point.object_position())
         uv = _sphere_uv(*p)
         if dx is None:
             return uv, None, None
@@ -350,5 +374,5 @@ def check_points(nodes, miss):
             bad.append(type(nd).__name__)
         stack.extend(nd.inputs.values())
     if bad:
-        raise MalformedError("проекции неприменимы к %s: %s" % ("промаху (фон/окружение)" if miss
-                                                                else "поверхности", ", ".join(sorted(bad))))
+        raise MalformedError("mappings do not apply to %s: %s" % ("a miss (background/environment)" if miss
+                                                                else "a surface", ", ".join(sorted(bad))))

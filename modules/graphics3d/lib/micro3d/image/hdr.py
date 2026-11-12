@@ -30,13 +30,13 @@ def _header(data, h):
     while True:
         nl = data.find(b"\n", pos)
         if nl < 0:
-            raise MalformedError("HDR: заголовок без конца")
+            raise MalformedError("HDR: header without an end")
         line = bytes(data[pos:nl]).strip()
         pos = nl + 1
         lines += 1
         h.stress()
         if lines > 4096:
-            raise MalformedError("HDR: заголовок длиннее 4096 строк")
+            raise MalformedError("HDR: header longer than 4096 lines")
         if not line:
             break
         if line.startswith(b"FORMAT="):
@@ -45,30 +45,30 @@ def _header(data, h):
             try:
                 e = float(line[9:])
             except ValueError:
-                raise MalformedError("HDR: EXPOSURE не число") from None
+                raise MalformedError("HDR: EXPOSURE is not a number") from None
             if not (e > 0 and math.isfinite(e)):
                 raise MalformedError("HDR: EXPOSURE ≤ 0")
             exposure *= e
     if fmt is not None and fmt != "32-bit_rle_rgbe":
-        raise UnsupportedError("HDR: FORMAT=%s (читается 32-bit_rle_rgbe)" % fmt)
+        raise UnsupportedError("HDR: FORMAT=%s (32-bit_rle_rgbe is read)" % fmt)
     nl = data.find(b"\n", pos)
     if nl < 0 or nl - pos > 64:
-        raise MalformedError("HDR: нет строки размера")
+        raise MalformedError("HDR: no size line")
     t = bytes(data[pos:nl]).decode("ascii", "replace").split()
     pos = nl + 1
     if len(t) != 4 or t[0] not in ("-Y", "+Y", "-X", "+X") or t[2] not in ("-Y", "+Y", "-X", "+X"):
-        raise MalformedError("HDR: строка размера %r" % " ".join(t))
+        raise MalformedError("HDR: size line %r" % " ".join(t))
     for v in (t[1], t[3]):
         h.charge_str_to_int(v)
     try:
         a, b = int(t[1]), int(t[3])
     except ValueError:
-        raise MalformedError("HDR: размер не целый") from None
+        raise MalformedError("HDR: size is not an integer") from None
     if a <= 0 or b <= 0:
-        raise MalformedError("HDR: нулевой размер")
+        raise MalformedError("HDR: zero size")
     swap = t[0][1] == "X"                         # строки — столбцы картинки
     if swap:
-        raise UnsupportedError("HDR: ориентация %s %s (строки по X) не поддержана" % (t[0], t[2]))
+        raise UnsupportedError("HDR: orientation %s %s (lines along X) is not supported" % (t[0], t[2]))
     height, width = a, b
     return width, height, t[0] == "+Y", t[2] == "-X", exposure, pos
 
@@ -76,7 +76,7 @@ def _header(data, h):
 def decode_hdr(data, h):
     """Байты .hdr → `Image` (RGB, float, линейный)."""
     if not sniff_hdr(data):
-        raise MalformedError("не HDR (сигнатура #?)")
+        raise MalformedError("not HDR (signature #?)")
     data = bytes(data)
     h.stress()
     h.stress_amount(len(data) / 4096.0)
@@ -95,41 +95,41 @@ def decode_hdr(data, h):
     for y in range(ht):
         h.stress()
         if pos + 4 > n:
-            raise MalformedError("HDR: тело короче заявленного (строка %d)" % y)
+            raise MalformedError("HDR: body shorter than declared (line %d)" % y)
         b0, b1, b2, b3 = data[pos], data[pos + 1], data[pos + 2], data[pos + 3]
         if 8 <= w < 32768 and b0 == 2 and b1 == 2 and not (b2 & 0x80):
             if (b2 << 8 | b3) != w:
-                raise MalformedError("HDR: ширина RLE-строки %d ≠ %d" % (b2 << 8 | b3, w))
+                raise MalformedError("HDR: RLE line width %d ≠ %d" % (b2 << 8 | b3, w))
             pos += 4
             for c in range(4):                    # канал за каналом
                 x = 0
                 while x < w:
                     if pos >= n:
-                        raise MalformedError("HDR: RLE за концом файла")
+                        raise MalformedError("HDR: RLE past the end of the file")
                     cnt = data[pos]
                     pos += 1
                     if cnt > 128:
                         cnt -= 128
                         if x + cnt > w or pos >= n:
-                            raise MalformedError("HDR: RLE-повтор за строкой")
+                            raise MalformedError("HDR: RLE repeat past the line")
                         v = data[pos]
                         pos += 1
                         for k in range(cnt):
                             scan[(x + k) * 4 + c] = v
                     else:
                         if cnt == 0 or x + cnt > w or pos + cnt > n:
-                            raise MalformedError("HDR: RLE-отрезок за строкой")
+                            raise MalformedError("HDR: RLE run past the line")
                         for k in range(cnt):
                             scan[(x + k) * 4 + c] = data[pos + k]
                         pos += cnt
                     x += cnt
         else:
             if pos + 4 * w > n:
-                raise MalformedError("HDR: плоская строка за концом файла")
+                raise MalformedError("HDR: flat line past the end of the file")
             row = data[pos:pos + 4 * w]
             for k in range(w):
                 if row[4 * k] == 1 and row[4 * k + 1] == 1 and row[4 * k + 2] == 1:
-                    raise UnsupportedError("HDR: старый RLE (повтор пикселя) не поддержан")
+                    raise UnsupportedError("HDR: old RLE (pixel repeat) is not supported")
             scan[:] = row
             pos += 4 * w
         yy = (ht - 1 - y) if flip_y else y
@@ -167,9 +167,9 @@ def encode_hdr(width, height, channels, data, h):
     """Float-картинка (строки сверху вниз, 1/3/4 канала; альфа отбрасывается, серый — в RGB) →
     байты .hdr (RLE по каналам при ширине 8…32767, иначе плоско)."""
     if channels not in (1, 3, 4):
-        raise MalformedError("encode_hdr: каналов 1, 3 или 4")
+        raise MalformedError("encode_hdr: 1, 3 or 4 channels")
     if len(data) != width * height * channels:
-        raise MalformedError("encode_hdr: размер не совпадает с width*height*%d" % channels)
+        raise MalformedError("encode_hdr: size does not match width*height*%d" % channels)
     h.stress()
     h.stress_amount(width * height / 512.0)
     h.charge(width * height * 5 + 256)

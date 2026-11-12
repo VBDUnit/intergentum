@@ -196,7 +196,7 @@ class Edges(OverlayGenerator):
                  hard_angle=30.0, line_mode="adaptive", wu_threshold=100000, vis_filter=False,
                  depth_rel=0.02):
         if mode not in ("all", "hard", "silhouette", "feature"):
-            raise MalformedError("edges: all|hard|silhouette|feature (или None)")
+            raise MalformedError("edges: all|hard|silhouette|feature (or None)")
         target = "overlay.edges" if vis_filter else "color"
         OverlayGenerator.__init__(self, OverlayStyle(z_test=z_test and not vis_filter, bias_px=bias_px,
                                                      line_mode=line_mode, width=width,
@@ -642,7 +642,12 @@ class _OvBins(BinJob):
             pad = st[3] * 0.5 + 2.0
             x0 = min(p[k + 1], p[k + 4]) - pad; x1 = max(p[k + 1], p[k + 4]) + pad
             y0 = min(p[k + 2], p[k + 5]) - pad; y1 = max(p[k + 2], p[k + 5]) + pad
-            cost = 4.0 + ((x1 - x0) * (y1 - y0) if st[2] else (x1 - x0) + (y1 - y0)) / 128.0
+            # вес — на КАЖДЫЙ покрытый тайл: рисование в тайле обрезано его окном (`_stroke_segment` списывает
+            # габарит ∩ окно), поэтому доля примитива — не больше одного тайла сэмплов (длинная толстая линия через
+            # весь кадр иначе брала всю площадь габарита в каждом тайле — квадратичный аванс, отчёт 11.11)
+            ts = self.ts
+            cost = 4.0 + (min((x1 - x0) * (y1 - y0), ts * ts) if st[2] else min((x1 - x0) + (y1 - y0), 2.0 * ts)) \
+                / 128.0
         else:
             pad = st[4] + 1.0
             x0 = p[k + 1] - pad; x1 = p[k + 1] + pad; y0 = p[k + 2] - pad; y1 = p[k + 2] + pad

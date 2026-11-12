@@ -82,7 +82,16 @@ async def begin(family, dialect, base_url, model, request, options, token, *, qu
                            int(_positive(options, 'chunk_tokens', 'inference.generation.begin')))
     stream = {'driver': DRIVER_LOCAL, 'portions': collections.deque(portions), 'attempt': int(options.get('attempt') or 0),
               'delay': float((options.get('extra') or {}).get('portion_delay_sec', 0) or 0)}
+    await _connect_stall(stream)
     return quarantine.issue_talon(stream)
+
+
+async def _connect_stall(stream):
+    """Дамми: подключение длится, пока не пройдут ведущие порции `connect_stall` (активные на этой попытке)."""
+    while stream['portions'] and stream['portions'][0] and stream['portions'][0][0].get('kind') == 'connect_stall':
+        event = stream['portions'].popleft()[0]
+        if event.get('attempts') is None or stream['attempt'] < event['attempts']:
+            await asyncio.sleep(event['seconds'])
 
 
 async def _http_begin(family, base_url, model, request, options, token, quarantine):

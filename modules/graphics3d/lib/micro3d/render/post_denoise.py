@@ -35,22 +35,22 @@ def _check_pos(name, v, allow_inf=False):
     try:
         f = float(v)
     except (TypeError, ValueError, OverflowError):
-        raise MalformedError("%s: положительное число" % name)
+        raise MalformedError("%s: a positive number" % name)
     if not (f > 0.0) or (f == _INF and not allow_inf):
-        raise MalformedError("%s: положительное число" % name)
+        raise MalformedError("%s: a positive number" % name)
     return f
 
 
 def _check_int(name, v, lo, hi):
     if isinstance(v, bool) or not isinstance(v, int) or not (lo <= v <= hi):
-        raise MalformedError("%s: целое в [%d, %d]" % (name, lo, hi))
+        raise MalformedError("%s: an integer in [%d, %d]" % (name, lo, hi))
     return v
 
 
 def _scene_rgb(els, name, who):
     e = els[name]
     if e.referred != "scene" or e.comps < 3:
-        raise MalformedError("%s: %r — не сценовый цветовой буфер (%s)" % (who, name, e.referred))
+        raise MalformedError("%s: %r is not a scene color buffer (%s)" % (who, name, e.referred))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -342,9 +342,9 @@ class AtrousStep(PostProcessor):
         try:
             self.strength = float(strength)
         except (TypeError, ValueError):
-            raise MalformedError("strength: число в [0, 1]")
+            raise MalformedError("strength: a number in [0, 1]")
         if not (0.0 <= self.strength <= 1.0):
-            raise MalformedError("strength: число в [0, 1]")
+            raise MalformedError("strength: a number in [0, 1]")
         self.locality = Halo(2 << self.level)
 
     locality = Halo(2)
@@ -429,9 +429,9 @@ class NLMeans(PostProcessor):
         try:
             self.strength = float(strength)
         except (TypeError, ValueError):
-            raise MalformedError("strength: число в [0, 1]")
+            raise MalformedError("strength: a number in [0, 1]")
         if not (0.0 <= self.strength <= 1.0):
-            raise MalformedError("strength: число в [0, 1]")
+            raise MalformedError("strength: a number in [0, 1]")
         self.locality = Halo(self.search + self.patch)
 
     locality = Halo(6)

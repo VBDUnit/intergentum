@@ -180,7 +180,7 @@ class RenderPool:
 
     def __init__(self, workers):
         if not isinstance(workers, int) or isinstance(workers, bool) or workers < 1:
-            raise MalformedError("RenderPool: workers — целое ≥ 1")
+            raise MalformedError("RenderPool: workers — an integer ≥ 1")
         self.workers = workers
         self.stats = {}
         self._procs = []
@@ -245,7 +245,7 @@ class RenderPool:
             except _queue.Empty:
                 dead = [p for p in self._procs if not p.is_alive()]
                 if dead:
-                    self._broken("воркер рендера умер (pid %d, код %s)" % (dead[0].pid, dead[0].exitcode))
+                    self._broken("render worker died (pid %d, code %s)" % (dead[0].pid, dead[0].exitcode))
 
     def __enter__(self):
         return self
