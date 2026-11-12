@@ -97,7 +97,7 @@ function caption(m) {
 /* models — реестр лент (feed-models.js: модели, тела, мешок загрузок); send(id активности, чанки) →
    Promise<{status, reason, text}> — отправка (нет — поля ввода нет); inputMode — 'hover' (нода графа: поле по
    наведению) | 'always' (правая панель: поле видно всегда). */
-export function createFeedView(models, { send = null, edit = null, remove = null, inputMode = 'hover' } = {}) {
+export function createFeedView(models, { send = null, edit = null, remove = null, stop = null, inputMode = 'hover' } = {}) {
   const el = document.createElement('div');
   el.className = 'fv';
   const feedHost = document.createElement('div');
@@ -263,7 +263,10 @@ export function createFeedView(models, { send = null, edit = null, remove = null
       cancel() { replyWaits.delete(done); if (offWatch) { offWatch(); offWatch = null; } listeners.clear(); },
     };
   }
-  if (send) box = createComposerBox(dock, { send: (chunks) => { sendMark = tail.modelLen; return send(act, chunks); }, uploads: models.uploads, onState: syncDock, awaitReply });
+  if (send) box = createComposerBox(dock, { send: (chunks) => { sendMark = tail.modelLen; return send(act, chunks); }, uploads: models.uploads, onState: syncDock, awaitReply,
+    onStop: stop ? () => (act ? stop(act) : null) : null });
+  // «Стоп» — пока у агента есть фаза генерации инференса (любая: подготовка, очередь, подключение, поток, повтор)
+  const syncStop = () => { if (box) box.setStop(!!act && models.who(act).nature === 'agent' && !!models.phaseOf(act)); };
   // активность завершилась: вместо поля — строка (dockEl — что сейчас выезжает снизу: поле или эта строка)
   const endEl = document.createElement('div');
   endEl.className = 'fv__ended';
@@ -427,7 +430,8 @@ export function createFeedView(models, { send = null, edit = null, remove = null
       paintHue();
       model = models.acquire(id);
       detach = model.attach(sink);           // готовая лента придёт сразу (reset)
-      offPhase = models.watchActivity(id, () => { writing.sync(); failure.sync(); });
+      offPhase = models.watchActivity(id, () => { writing.sync(); failure.sync(); syncStop(); });
+      syncStop();
       writing.bind(id);
       failure.bind(id);
     },
@@ -439,6 +443,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
       writing.unbind();
       failure.unbind();
       editNote = null;
+      if (box) box.setStop(false);
       detach(); models.release(act);
       act = null; model = null; detach = null;
       el.style.removeProperty('--own-hue');

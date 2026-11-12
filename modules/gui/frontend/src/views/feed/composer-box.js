@@ -42,8 +42,10 @@ const WAIT_TEXTS = { queued: 'phaseQueued', preparing: 'phasePreparing', sending
 
 /* host — куда встать; send(чанки) → Promise<{status, reason, text}>; uploads — мешок (uploads.js);
    onState() — сменилось «занято ли поле» (busy(): фокус, черновик, отправка, надпись) — место показа решает, прятать ли;
-   awaitReply() → { promise, cancel } | null — ждать ответа адресата после доставки. */
-export function createComposerBox(host, { send, uploads, onState = () => {}, awaitReply = () => null }) {
+   awaitReply() → { promise, cancel } | null — ждать ответа адресата после доставки;
+   onStop() → Promise | null — кнопка «Стоп» (решение владельца 12.11): пока хозяин держит setStop(true), стрелка
+   «отправить» — квадрат, нажатие останавливает генерацию; Enter по-прежнему отправляет черновик. */
+export function createComposerBox(host, { send, uploads, onState = () => {}, awaitReply = () => null, onStop = null }) {
   const box = document.createElement('div');
   box.className = 'fv__input';
   const note = document.createElement('div');
@@ -104,7 +106,20 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
   }
   // кнопка не забирает фокус у поля: нажатие мышью не должно гасить каретку
   sendBtn.addEventListener('pointerdown', (e) => e.preventDefault());
-  sendBtn.addEventListener('click', () => submit());
+  // «Стоп»: генерация идёт (setStop) — кнопка останавливает её; повторное нажатие до ответа — ничего
+  let stopOn = false, stopping = false;
+  const paintSend = () => {
+    if (stopOn) box.dataset.stop = ''; else delete box.dataset.stop;
+    if (stopping) box.dataset.stopping = ''; else delete box.dataset.stopping;
+    bindAttr(sendBtn, ['title', 'aria-label'], stopOn ? feedTexts.stop : feedTexts.send);
+  };
+  function stopNow() {
+    if (stopping || !onStop) return;
+    stopping = true; paintSend();
+    Promise.resolve(onStop()).catch((e) => console.warn('[лента] стоп не прошёл:', e && e.message))
+      .finally(() => { stopping = false; paintSend(); });
+  }
+  sendBtn.addEventListener('click', () => (stopOn ? stopNow() : submit()));
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && phase === 'upload') { e.preventDefault(); e.stopPropagation(); setPhase(null); } }, true);
   box.addEventListener('focusin', () => onState());
   box.addEventListener('focusout', () => setTimeout(onState, 0));
@@ -269,6 +284,13 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
       attach(files);
       onState();
       return true;
+    },
+    /* Идёт ли генерация адресата (хозяин знает фазу инференса): кнопка — «Стоп». Без onStop — ничего. */
+    setStop(on) {
+      const next = !!on && !!onStop;
+      if (next === stopOn) return;
+      stopOn = next;
+      paintSend();
     },
     /* Поле занято — прятать нельзя: в нём фокус, черновик, идёт отправка или висит надпись. */
     busy() {

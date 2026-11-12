@@ -24,6 +24,7 @@ from modules.gui.handlers import links
 from modules.gui.public import viewers
 from modules.gui.server import custom_tabs, files_io, files_menu, files_tree, reveal, role_titles, tab_downloads, tool_views
 from modules.gui.server import links_io, view_sources, world_pause
+from modules.gui.server.stop import StopIntent
 from modules.gui.server.actions import ToolIntents
 from modules.gui.server.calls import Calls
 from modules.gui.server.auth import TokenGate
@@ -91,6 +92,7 @@ class GuiServer:
         self.reach = Reach(ctx, self, contracts)
         self.reach.register(self.commands)
         SettingsWindow(ctx, self).register(self.commands)
+        StopIntent(ctx, contracts).register(self.commands)
         self.viewer_routes = ViewerRoutes(ctx, self, self._transport, self.static, settings, self._timeout)
         self.viewer_routes.register(self.routes)
         ViewSourceRoutes(ctx, self._transport, self.static, self._timeout).register(self.routes)

@@ -93,6 +93,10 @@ export const INTENT = Object.freeze({
   //   delete_message { activity, message }
   //   Отказы: message_gone, message_changed, edit_refused (тул отказал — text его ответа)
   EDIT_MESSAGE: 'edit_message',
+  // Кнопка «Стоп» поля ввода ленты агента (решение владельца 12.11; server/stop.py): остановить генерацию агента в любой
+  // фазе — публичная inference_abort_generation. stop_generation { activity } → value: { stopped } (false — генерации
+  // уже нет). Нет модуля инференса — отказ no_function.
+  STOP_GENERATION: 'stop_generation',
   DELETE_MESSAGE: 'delete_message',
   // args: { task: строка, chunks?: [вложения] } — новый агент от GUI с задачей первым сообщением (плашка GUI-ноды)
   // → value: { activity: id }. Задача пустая и вложений нет — модуль gui пишет первое сообщение сам: шаблон настройки
