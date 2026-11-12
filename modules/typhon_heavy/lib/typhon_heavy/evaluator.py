@@ -128,7 +128,7 @@ def _присваиваемые_имена(тело):
 # Имена типов, которые пишут по питоновской привычке без кавычек. Для них отказ даёт рецепт.
 # Имена типов, похожие на питоновский литерал: почти всегда имеют в виду значение, а не тип.
 _ЗНАЧЕНИЕ_ВМЕСТО_ТИПА = {
-    "none": "the empty value itself is written `None` (capital N), as in Python",
+    "none": "the empty value itself is written `None` (capital N)",
     # ⚠ «(capital D)» — не украшение, а суть рецепта.
     #
     # Без него пример `Decimal("1.5")` показывает регистр, но не НАЗЫВАЕТ его, и модель может
@@ -292,8 +292,8 @@ class Evaluator:
         # Прозвища `import` (`from math import sqrt`, `import math as m`): имя → (модуль, член
         # или None). Живут прогон, наружу не уезжают.
         self._прозвища = {}
-        # Строка «import не нужен» — одна на прогон (ТЗ 4.5).
-        self._импорт_замечен = False
+        # ⚠ 0.11.1: строки «note: import is not needed here» больше нет. Модель написала
+        # правильный `import` — заметка её сбивала.
         # Объекты, созданные хозяином на прогон, по имени типа (для модулей фасадов).
         self._созданные_объекты = {}
         # Флаг запуска `allow_del` (0.10.0). Ставит `__run_internal`; здесь — выключен, как у
@@ -392,7 +392,7 @@ class Evaluator:
                         #
                         # По-английски, как и базовое.
                         "Analysis of the run reports: nesting depth %d was reached. Each level of "
-                        "nesting roughly doubles the cost, so this is depth, not volume: "
+                        "nesting makes the work grow quickly, so this is depth, not volume: "
                         "reduce the depth — replace deep recursion with a loop and an "
                         "explicit stack" % self.depth, выгорание.position)
                 raise
@@ -630,7 +630,7 @@ class Evaluator:
                         #
                         # По-английски, как и базовое.
                         "Analysis of the run reports: nesting depth %d was reached. Each level of "
-                        "nesting roughly doubles the cost, so this is depth, not volume: "
+                        "nesting makes the work grow quickly, so this is depth, not volume: "
                         "reduce the depth — replace deep recursion with a loop and an "
                         "explicit stack" % self.depth, выгорание.position)
                 raise
@@ -736,18 +736,6 @@ class Evaluator:
         self.output.append(текст)
         if self.output_sink is not None:
             self.output_sink(данные)
-
-    def emit_library_note(self, текст):
-        """Строка в вывод скрипта ОТ БИБЛИОТЕКИ (ТЗ 4.5: «import не нужен»).
-
-        ⚠ Скрипт её не оплачивает и в его объём вывода она не входит: цена печати
-        прогрессивна по накопленному объёму (`оплатить_печать`), и строка, которую скрипт не
-        писал, удорожала бы ему каждую следующую печать. Короткая и одна на прогон — поэтому
-        и бесплатна, и вне предела вывода.
-        """
-        self.output.append(текст)
-        if self.output_sink is not None:
-            self.output_sink(текст.encode("utf-8", "replace"))
 
     def _собрать_функции(self, тело):
         """Разложить объявления по таблице ДО первого исполненного оператора.
@@ -874,23 +862,11 @@ class Evaluator:
         from .values import DANGER_imports as _импорт
         return _импорт.модули_фасадов(self)
 
-    def _отметить_импорт(self, имя):
-        """Одна строка «import не нужен» в вывод скрипта на прогон (ТЗ 4.5). Не оплачивается
-        скриптом: её пишет библиотека."""
-        if self._импорт_замечен:
-            return
-        self._импорт_замечен = True
-        if len(имя) > 64:
-            имя = имя[:64] + "..."
-        self.emit_library_note(
-            "note: import is not needed here; %s is already available\n" % имя)
-
     def _exec_import(self, node):
         from .values import DANGER_imports as _импорт
         модули = self._модули_прогона()
         for полное, прозвище in node.names:
             значение = _импорт.найти_модуль(self, модули, полное, node.pos)
-            self._отметить_импорт(полное)
             if прозвище is not None:
                 self._связать_имя(прозвище, значение)
                 continue
@@ -921,7 +897,6 @@ class Evaluator:
         модуль = _импорт.найти_модуль(self, модули, node.module, node.pos)
         if node.names and node.names[0][0] == "*":
             _импорт.отказ_звёздочке(self, модуль, node.module, node.pos)
-        self._отметить_импорт(node.module)
         for имя, прозвище in node.names:
             вид, что = _импорт.член_модуля(self, модуль, node.module, имя, node.pos)
             куда = прозвище if прозвище is not None else имя
@@ -1187,7 +1162,7 @@ class Evaluator:
                 ErrorKind.PYTHON_MISMATCH,
                 # ⚠ Текст взят у соседей ЦЕЛИКОМ, не усреднён: кто-то должен быть
                 # источником, иначе при каждой правке будем сводить заново.
-                "`%s` is not a name here: Python spells it `%s` (capital letter). %s"
+                "name '%s' is not defined: the constant is spelled `%s` (capital letter). %s"
                 % (node.id, замена, _ПРИПИСКА), node.pos, mismatch="literal-case")
         _имя_не_найдено(node.id, node.pos)
 

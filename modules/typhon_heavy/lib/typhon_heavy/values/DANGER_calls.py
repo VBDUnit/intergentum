@@ -50,8 +50,14 @@ class UnsupportedDangerType(TyphonError):
     что-то сделал не так. Скрипт здесь ни при чём и исправить ничего не может.
     """
 
-    def __init__(self, message, pos=None):
-        TyphonError.__init__(self, ErrorKind.TYPE, message, pos)
+    def __init__(self, message, pos=None, debug=None):
+        TyphonError.__init__(self, ErrorKind.TYPE, message, pos, debug=debug)
+
+
+# ⚠ Текст скрипту, когда фасад вернул то, чего язык не принимает. Прежде скрипт получал
+# русский текст для автора фасада с именем системы — опознание среды с первой строки.
+# Подробность для автора — в debug.
+_ВОЗВРАТ_НЕ_ПРИНЯТ = "a package method returned a value it cannot pass here; the package has a bug"
 
 
 # ───────────────────────── разворот: язык → объект ─────────────────────────
@@ -350,9 +356,10 @@ def завернуть_возврат(serotonin, registry, type_registry, зна
                 debug="класс объекта не тот, что зарегистрирован под этим именем")
         if not зарегистрирован:
             raise UnsupportedDangerType(
-                "метод вернул объект типа %s, который не зарегистрирован. "
-                "Зарегистрируйте тип через register_facade — иначе Typhon++ не "
-                "может передать его в язык" % имя_типа)
+                _ВОЗВРАТ_НЕ_ПРИНЯТ,
+                debug="метод вернул объект типа %s, который не зарегистрирован. "
+                      "Зарегистрируйте тип через register_facade — иначе его нельзя "
+                      "передать в язык" % имя_типа)
         if разрешённые is not None and имя_типа not in разрешённые:
             raise UnsupportedDangerType(
                 "name %r is not defined" % type_registry.видимое_имя(имя_типа))
@@ -405,9 +412,10 @@ def завернуть_возврат(serotonin, registry, type_registry, зна
         return sv.new(serotonin, элементы)
 
     raise UnsupportedDangerType(
-        "метод вернул значение типа %s, которого в языке не существует. Верните простое "
-        "значение, контейнер из простых значений или зарегистрированный кастомный тип"
-        % type(значение).__name__)
+        _ВОЗВРАТ_НЕ_ПРИНЯТ,
+        debug="метод вернул значение типа %s, которого в языке не существует. Верните "
+              "простое значение, контейнер из простых значений или зарегистрированный "
+              "кастомный тип" % type(значение).__name__)
 
 
 # ───────────────────────── проверка платежа (п. 7.4) ─────────────────────────
@@ -741,8 +749,28 @@ def вызвать_метод(serotonin, registry, type_registry, handle, имя
         _files.погасить_жетоны(отметка)
 
 
+def _проверить_имена_аргументов(type_registry, имя_типа, имя_члена, член, kwargs):
+    """Лишний именованный аргумент — текст Python ДО вызова фасада (0.11.1).
+
+    Раньше он доходил до функции фасада, та падала `TypeError`, и скрипт читал «failed inside
+    the package… the package has a bug» — неправду о пакете вместо своей опечатки. Сверка по
+    именам параметров, разобранным при регистрации; при `**kwargs` у метода — пропускается."""
+    имена = [имя for имя, _ in член.get("параметры", ())]
+    if any(имя.startswith("**") for имя in имена):
+        return
+    for имя in kwargs:
+        if имя not in имена:
+            модуль = type_registry.модуль_типа(имя_типа) if type_registry is not None else None
+            кто = (имя_члена if модуль is not None
+                   else "%s.%s" % (_объект(type_registry, имя_типа), имя_члена))
+            raise TyphonError(ErrorKind.TYPE, "%s() got an unexpected keyword argument '%s'"
+                              % (кто, имя), None)
+
+
 def _вызов_метода(serotonin, registry, type_registry, объект, имя_типа, имя_члена, член, args,
                   kwargs, своя_пачка):
+    serotonin.stress(1)                                            # сверка имён аргументов
+    _проверить_имена_аргументов(type_registry, имя_типа, имя_члена, член, kwargs)
     развёрнутые = []                                               # 5. аргументы, по одному
     for а in args:
         serotonin.stress(1)                                        # за то, что аргумент есть

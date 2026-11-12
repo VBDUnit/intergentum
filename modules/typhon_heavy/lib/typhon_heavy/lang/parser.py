@@ -77,8 +77,10 @@ _ИМЯ_БИТ = 12
 #
 # Перечисления того, чего нет, здесь НЕТ намеренно: оно раздуло бы приписку и утопило
 # частность, ради которой отказ пришёл.
-ПРИПИСКА = ("Only what is listed in the language prompt is allowed here. Everything else is "
-            "blocked, including Python features you may remember.")
+# ⚠ Правило среды, а не признание «это не Python»: агент пишет
+# на Python, и здесь разрешено только перечисленное.
+ПРИПИСКА = ("Only what is listed in your instructions is allowed here; everything else is "
+            "blocked in this environment.")
 
 
 def _отказ(текст):
@@ -178,10 +180,6 @@ _ДЕКОРАТОР = _отказ(
     "instead. There is also no matrix multiplication operator -- `@` between values does "
     "not work either.")
 
-_ELSE_У_ЦИКЛА = ("у циклов нет ветки else: в Python она срабатывает, когда цикл дошёл до "
-                 "конца без break, и здесь такой формы нет. Заведите признак: поставьте "
-                 "перед циклом `дошли = True`, в ветке с break — `дошли = False`, а после "
-                 "цикла проверьте его через `if`")
 
 # Имена-ключевые слова, которые могут ЗАКОННО стоять сразу после имени внутри выражения
 # (`x if c else y`, `k in d`, `a and b`). Если следом идёт одно из них — перед нами обычное имя,
@@ -382,7 +380,7 @@ class _Parser:
             # которого пишущий не писал.
             if out and isinstance(out[-1], (ast.While, ast.For)) and self._at_name("else"):
                 self._error(_отказ(
-                    "The `else` branch of a loop is blocked here. In Python it runs when the loop ends "
+                    "The `else` branch of a loop is blocked here. It runs when the loop ends "
                     "without `break` — write the same thing with a flag variable set before "
                     "the loop and cleared inside it."), mismatch="loop-else")
             self._error("'%s' without a matching 'if'" % self._cur().value)
@@ -996,16 +994,16 @@ class _Parser:
         seen = set()
         if not self._at_op(")"):
             self._parse_call_arg(args, keywords, seen)
-            # ⚠ ГЕНЕРАТОРНОЕ ВЫРАЖЕНИЕ ловится ЗДЕСЬ, отдельно.
+            # ⚠ ГЕНЕРАТОРНОЕ ВЫРАЖЕНИЕ — `sum(x*x for x in xs)` (0.11.1).
             #
-            # Иначе отказ звучит «ожидалось `)`» — верно по букве и бесполезно по смыслу:
-            # автор идёт искать пропущенную скобку, которой нет. Соседи назвали это худшим из
-            # четырёх своих случаев, и на моём дереве было ровно то же.
-            if self._генератор_ли():
-                self._error(_отказ(
-                    "Generator expressions are blocked here: `f(x for x in xs)` has no "
-                    "equivalent here. Build a list first -- `f([x for x in xs])` -- list "
-                    "comprehensions do work."), mismatch="genexpr")
+            # Модели пишут его постоянно (`sum`, `any`, `all`, `max`, `"".join`). Вычисляется
+            # СРАЗУ, как список: цена та же, что у `[x for x in xs]`, ленивости нет. Как в
+            # Python, без своих скобок оно — единственный аргумент вызова.
+            if self._генератор_ли() and args and not keywords:
+                gens = self._parse_comp_clauses()
+                args[-1] = self._new(ast.ListComp, args[-1], gens, pos=args[-1].pos)
+                if self._at_op(",") or len(args) > 1:
+                    self._error("Generator expression must be parenthesized")
             while self._at_op(","):
                 self._advance()
                 if self._at_op(")"):
@@ -1112,8 +1110,8 @@ class _Parser:
                 self._error("invalid syntax: unexpected keyword '%s'" % t.value, t.position)
             if t.value == "del" and self._allow_del:
                 # С флагом `del` есть — но как инструкция, не как часть выражения.
-                self._error("invalid syntax: `del` is a statement, as in Python: write it on "
-                            "its own line, e.g. `del d[k]`", t.position)
+                self._error("invalid syntax: `del` is a statement: write it on its own line, "
+                            "e.g. `del d[k]`", t.position)
             запись = _ABSENT_CONSTRUCTS.get(t.value)
             if запись is not None and self._looks_like_construct():
                 текст, ключ = запись
@@ -1151,6 +1149,12 @@ class _Parser:
         if self._at_op(")"):
             self._advance(); return self._new(ast.Tuple, [], pos=p)
         first = self.parse_expr()
+        if self._генератор_ли():
+            # 0.11.1: `(x for x in xs)` — генераторное выражение, вычисляется СРАЗУ, как
+            # список: цена та же, что у `[x for x in xs]`, ленивости нет.
+            gens = self._parse_comp_clauses()
+            self._expect_op(")")
+            return self._new(ast.ListComp, first, gens, pos=p)
         if self._at_op(","):
             elts = [first]
             while self._at_op(","):

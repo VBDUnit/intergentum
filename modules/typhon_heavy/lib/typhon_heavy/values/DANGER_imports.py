@@ -30,7 +30,7 @@ from ..errors import TyphonError, ErrorKind
 # Подсказки для частых модулей, которых нет: модель пишет их по привычке.
 _ПОДСКАЗКИ = {
     "re": "Use `tre` instead -- it is already available: `tre.search(p, s)`",
-    "random": "There is no randomness here; the language description shows the sine hash",
+    "random": "There is no randomness here; your instructions show the sine hash",
 }
 
 _ИМЯ_В_ТЕКСТЕ = 64

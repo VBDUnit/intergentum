@@ -756,7 +756,7 @@ def _isinstance_check(ev, тип_значения, spec):
         raise _Ошибка(
             _Вид.PYTHON_MISMATCH,
             "isinstance takes a TYPE, not a string: write `isinstance(x, %s)` instead of "
-            "`isinstance(x, '%s')`. Types are ordinary values here, as in Python. %s"
+            "`isinstance(x, '%s')`. Types are ordinary values. %s"
             % (spec, spec, _Приписка), None, mismatch="type-as-string")
     _type_err("isinstance() arg 2 must be a type or a tuple of types")
 
@@ -1014,11 +1014,28 @@ def _b_range(ev, args, kwargs):
 
 
 def _b_enumerate(ev, args, kwargs):
-    _arity("enumerate", args, 1, 2); _no_kwargs("enumerate", kwargs)
+    # 0.11.1: именованные `iterable=` и `start=`, как в Python (`enumerate(xs, start=1)` —
+    # одна из самых частых форм у моделей).
+    # Тексты отказов — дословно CPython 3.11–3.13 (сверено запуском).
+    if len(args) + len(kwargs) > 2:
+        _type_err("enumerate() takes at most 2 arguments (%d given)"
+                  % (len(args) + len(kwargs)))
+    args = list(args)
+    # `iterable` разбирается первым: `enumerate(start=1, iterable=xs)` законно.
+    for имя in sorted(kwargs, key=lambda и: и != "iterable"):
+        # Имя законно, только если его позиция ещё свободна: `iterable` — первым, `start` —
+        # после источника. Иначе CPython называет имя «invalid keyword argument».
+        if имя == "iterable" and not args:
+            args.append(kwargs[имя])
+        elif имя == "start" and len(args) == 1:
+            args.append(kwargs[имя])
+        else:
+            _type_err("'%s' is an invalid keyword argument for enumerate()" % имя)
+    _arity("enumerate", args, 1, 2)
     start = 0
     if len(args) == 2:
         if not _is_int(args[1]):
-            _type_err("enumerate() start must be an integer")
+            _type_err("'%s' object cannot be interpreted as an integer" % ops.type_name(args[1]))
         start = int(args[1])
     ev.serotonin.stress(1)
     # ⚠ Перечисляемость проверяется ЗДЕСЬ, при конструировании, а не при обходе.

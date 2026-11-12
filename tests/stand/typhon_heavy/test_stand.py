@@ -231,7 +231,7 @@ class CatalogTest(HeavyStandCase):
 
 class ScriptFilesTest(HeavyStandCase):
     """TyphonHeavy 0.9.0, решение владельца 10.11: скрипт сам работает с файлами (`open`, `with`, `os`) в разрешённых
-    ему папках; `import` того, что есть, принимается с заметкой."""
+    ему папках; `import` того, что есть, принимается (с 0.11.1 — без заметки)."""
 
     async def test_open_with_and_os_inside_the_run_folders(self):
         """Файл, записанный скриптом в объявленную папку, лежит на диске; чтение, `os.makedirs`, `os.path` — там же.
@@ -276,7 +276,8 @@ class ScriptFilesTest(HeavyStandCase):
         _, answer = await self.call(script='import math\nmath.floor(2.5)')
         said = self.text_of(answer)
         self.assertIn('2', said)
-        self.assertIn('import is not needed', said)
+        # Библиотека 0.11.1: после импорта того, что есть, — тишина (заметка «import is not needed» сбивала модель).
+        self.assertNotIn('import is not needed', said)
         _, answer = await self.call(script='import json\n1')
         self.assertIn("module 'json' is not available here", self.text_of(answer))
 

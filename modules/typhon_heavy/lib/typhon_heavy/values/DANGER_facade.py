@@ -888,7 +888,7 @@ class TypeRegistry:
                     примеры.append("`import %s`" % модуль)
                 else:
                     примеры.append("`from %s import %s`" % (модуль, ", ".join(точки)))
-            строки.append("Import as in Python works: %s. It is not needed — the entry "
+            строки.append("Import works: %s. It is not needed — the entry "
                           "points below are already in the script." % "; ".join(примеры))
         return строки
 
@@ -924,7 +924,7 @@ class TypeRegistry:
         строки = self._заголовок_типа_без_протокола(имя_типа)
         записи = self.protocol_words_of(имя_типа)
         if записи:
-            строки = строки + ["Supports Python syntax on its objects: %s."
+            строки = строки + ["Its objects support: %s."
                                % ", ".join("`%s`" % з for з in записи)]
         return строки
 
@@ -1731,8 +1731,8 @@ _ХВОСТ_БЕЗ_ГРУПП = [
 
 _ХВОСТ_БЕЗ_ГРУПП_ИТОГ = [
     "**IF WHAT YOU NEED IS MISSING, SOLVE THE TASK WITH WHAT IS LISTED.** Combine the "
-    "members above. Do not guess names, do not probe for hidden methods, do not import "
-    "anything. Guessing wastes the run and produces nothing.",
+    "members above. Do not guess names and do not probe for hidden methods. Guessing "
+    "wastes the run and produces nothing.",
 ]
 
 # ─── вариант С группами: запрет относится к УГАДЫВАНИЮ ИМЁН, а не к существованию ───
@@ -1747,7 +1747,7 @@ _ХВОСТ_С_ГРУППАМИ = [
 _ХВОСТ_С_ГРУППАМИ_ИТОГ = [
     "**IF WHAT YOU NEED IS MISSING, first check the areas under MORE, ON REQUEST and ask "
     "for the one that fits.** Only if it is not there either, solve the task with what is "
-    "listed. Do not guess names, do not probe for hidden methods, do not import anything.",
+    "listed. Do not guess names and do not probe for hidden methods.",
 ]
 
 

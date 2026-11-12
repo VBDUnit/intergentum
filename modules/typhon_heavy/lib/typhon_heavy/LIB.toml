@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "typhon_heavy"
-version = "0.11.0"
-source_repo = "поставка TyphonHeavy 0.11.0 (11.11.2026): create(facade=), протоколы объектов пакетов, del, видимые имена"
+version = "0.11.1"
+source_repo = "поставка TyphonHeavy 0.11.1 (12.11.2026): подача «это Python, запрещено всё, кроме», генераторные выражения, enumerate(start=), проверка имён аргументов"
 source_commit = ""
 status = "ready"
 mirrors = []
