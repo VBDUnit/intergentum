@@ -226,7 +226,6 @@ critical = false
 "examples/media_and_archives/scenario.toml" = "2dbfc4b1f90fe2fc9897967109753e51"
 "examples/office_and_images/scenario.toml" = "e496feaf35ff90adc2fcf9cdaac0a972"
 "examples/shell_lines/scenario.toml" = "2d70c6e87d42422d3fbe9ba8db1e2bbd"
-"examples/threed/scenario.toml" = "6425667c4fe8e2088cf1aef9f0fade9a"
 "folder.py" = "3a7415b50cde4d2be0d3a0c1fa9fd366"
 "human.py" = "4f49671576861c82aa97a5676ff4649a"
 "instance.py" = "739659d6320c4526e60c9aeadf40a83d"
