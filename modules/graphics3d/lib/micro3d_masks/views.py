@@ -56,9 +56,12 @@ class in_lib_axes:
         self.container = container
         self.axes = axes
         self._верхи = []
+        self._токен = None
 
     def __enter__(self):
         сцена = self.scene
+        # таблица этой сцены — на весь блок (виды и камеры внутри строятся по ней)
+        self._токен = _axes.activate(сцена)
         q = _axes.container_rotation() if self.axes == "lib" else _axes.file_rotation()
         with сцена.edit():
             сцена.set_transform(self.container, rotation=q)
@@ -73,11 +76,16 @@ class in_lib_axes:
 
     def __exit__(self, *_):
         сцена = self.scene
-        with сцена.edit():
-            сцена.set_transform(self.container, rotation=_axes.IDENTITY)
-            for nd, к, u in self._верхи:
-                к.up = u
-                сцена.set_constraint(nd, к)
+        try:
+            with сцена.edit():
+                сцена.set_transform(self.container, rotation=_axes.IDENTITY)
+                for nd, к, u in self._верхи:
+                    к.up = u
+                    сцена.set_constraint(nd, к)
+        finally:
+            if self._токен is not None:
+                _axes.deactivate(self._токен)
+                self._токен = None
         self._верхи = []
         return False
 
@@ -104,7 +112,8 @@ def view_up(view):
 
 
 def make_view(name, view=None, projection="ortho"):
-    """`micro3d.render.views.View` для вида масок: направление и верх кадра — в осях либы."""
+    """`micro3d.render.views.View` для вида масок: направление и верх кадра — в осях либы
+    (таблица текущего контекста: внутри `in_lib_axes` — таблица сцены)."""
     if projection not in ("ortho", "persp"):
         raise ValueError("projection is 'ortho' or 'persp'")
     v = name if view is None else view
@@ -140,5 +149,6 @@ def view_set(views=None, n=9, projection="ortho"):
 def view_camera(scene, view, aspect=1.0, projection="ortho", focus=None, margin=1.15):
     """Временная камера (вне графа сцены), кадрирующая сцену с вида масок. Звать внутри
     `in_lib_axes`."""
-    вид = make_view(view if isinstance(view, str) else "view", view, projection)
+    with _axes.using(scene):
+        вид = make_view(view if isinstance(view, str) else "view", view, projection)
     return _виды_либы._camera(scene, вид, focus, float(aspect), margin)

@@ -221,7 +221,7 @@ class CylindricalMap(Mapping):
         a = self.axis or "y"
         i, j = _AXES[a]
         k = "xyz".index(a)
-        u = math.atan2(p[j], p[i]) / _TWO_PI + 0.5
+        u = math.atan2(p[j], p[i]) / _TWO_PI + 0.5 if (p[j] != 0.0 or p[i] != 0.0) else 0.5   # на оси — как шейдер
         if dx is None:
             return (u, p[k]), None, None
         return ((u, p[k]),
@@ -232,7 +232,9 @@ class CylindricalMap(Mapping):
 def _sphere_uv(x, y, z):
     """Направление/точка → (долгота, широта) в [0, 1]²; ось Y — вверх, v = 1 — север."""
     rh = math.sqrt(x * x + z * z)
-    return math.atan2(x, -z) / _TWO_PI + 0.5, math.atan2(y, rh) / math.pi + 0.5
+    # у полюса долгота любая — 0.5 (как у шейдеров: atan2(0, 0) на видеокарте D3D11 — NaN)
+    u = math.atan2(x, -z) / _TWO_PI + 0.5 if rh > 0.0 else 0.5
+    return u, (math.atan2(y, rh) / math.pi + 0.5 if (rh > 0.0 or y != 0.0) else 0.5)
 
 
 def _sphere_uv_d(p, d):

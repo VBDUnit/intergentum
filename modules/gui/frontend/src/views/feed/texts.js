@@ -18,6 +18,8 @@ export const feedTexts = defineTexts('feed', {
   foldCall: { en: 'call: {name}', ru: 'вызов: {name}' },
   foldCallAny: { en: 'tool call', ru: 'вызов тула' },
   send: { en: 'Send (Enter)', ru: 'Отправить (Enter)' },
+  // кнопка поля, пока агент генерирует (composer-box.js)
+  stop: { en: 'Stop generating', ru: 'Остановить генерацию' },
   attachFile: { en: 'Attach…', ru: 'Вложить…' },   // пункт контекстного меню поля ввода
   toEnd: { en: 'To the latest', ru: 'К последним' },   // круглая кнопка «домотать до низа»
   // карточка вложения с просмотрщиком модуля (chunk-types.js): открыть во вкладке справа / скачать

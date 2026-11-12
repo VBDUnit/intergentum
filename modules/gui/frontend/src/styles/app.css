@@ -267,6 +267,11 @@ body { background: var(--app-bg); }
 .fv__send:hover { opacity: 1; }
 .fv__send:active { color: color-mix(in oklab, var(--own-tone-strong), var(--press-ink) var(--press-mix)); }
 .fv__input[data-empty] .fv__send { color: var(--ink-dim); opacity: 0.5; cursor: default; }
+/* «Стоп» (composer-box.js): пока агент генерирует, стрелка — квадрат; пустое поле его не приглушает; ждёт ответа — тусклый */
+.fv__input[data-stop] .fv__send { color: var(--own-tone-strong); opacity: 0.85; cursor: pointer; }
+.fv__input[data-stop] .fv__send:hover { opacity: 1; }
+.fv__input[data-stop] .fv__send > span { width: 11px; height: 11px; border-radius: 2px; -webkit-mask: none; mask: none; }
+.fv__input[data-stopping] .fv__send { opacity: 0.4; pointer-events: none; }
 /* кнопка «к последним»: круглая, справа внизу ленты, появляется плавно */
 .fv__to-end { position: absolute; right: 14px; bottom: calc(var(--dock-h) + 10px); z-index: 2; width: 32px; height: 32px; padding: 0; cursor: pointer;
   border-radius: var(--radius-round); border: var(--line-w) solid var(--line); background: var(--bg-elev); color: var(--ink);

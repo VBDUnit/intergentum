@@ -37,7 +37,7 @@ class OfficeAndImagesTest(SmokeStandCase):
         where = f'{answer}\n--- conversation: {os.path.join(folder, "conversation.md")}'
         # Сверку ведёт сама сценарная «модель»: в её ленте — ответы тулов; нет метки шага или есть ошибка скрипта —
         # она это перечисляет в последней реплике.
-        self.assertIn('SMOKE DONE: missing= errors=0', answer, where)
+        self.assertIn('SMOKE DONE: missing= errors=0 grants=0', answer, where)
         work = os.path.join(folder, 'workdir')
         missing = [name for name in FILES if not os.path.isfile(os.path.join(work, name))]
         self.assertEqual(missing, [], where)

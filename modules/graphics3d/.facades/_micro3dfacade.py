@@ -95,6 +95,7 @@ from micro3d.image import hdr as _hdr_либы
 # Общая либа масок (оси, позы, виды, английский отчёт) — та же, что у тулов модуля.
 import micro3d_masks as _маски
 from micro3d_masks import report as _отчёт_масок
+from micro3d_masks import blender as _блендер
 
 
 # ═════════════════════════ пороги по методу §10 канона ═════════════════════════
@@ -303,8 +304,9 @@ class _Мир:
         self.учёт = _Учёт()
         self.сцена = _Сцена(self.учёт)
         self.сцена.check.on_render = False          # проверку перед кадром даём сами — по-английски
-        with self.сцена.edit():
-            self.контейнер = self.сцена.add_empty(name=_маски.CONTAINER_NAME)
+        # контейнер масок — общей либой: в нём таблица осей сцены (умолчание процесса)
+        self.контейнер = _маски.container(self.сцена)
+        self.оси = _маски.prepare(self.сцена)
         self.журнал = []              # тексты отчётов с прошлого m3d.report()
         self.единицы = None           # кто первым открыл сцену: "cq" → мм, "bpy" → м
         self.объекты = {}             # id узла → _Поза (трансформ маски, поправка осей)
@@ -347,6 +349,8 @@ def _мир(milieu):
     if мир is None:
         мир = _Мир()
         _МИРЫ[ключ] = мир
+    # таблица осей — этой сцены (micro3d_masks: свойство сцены, действует контекстом)
+    _маски.activate(мир.оси)
     return мир
 
 
@@ -498,28 +502,13 @@ def _без_чужих_слов(функция, *арг, **кв):
         return функция(*арг, **кв)
     except FacadeRefusal:
         raise
-    except _m.LimitExceededError:
-        _отказ("this call needs more work or memory than the run allows; make it smaller "
-               "(fewer pixels, samples or segments)")
-    except _m.UnsupportedError as e:
-        код = getattr(e, "code", None)
-        if код and код in СТЕК:
-            _отказ(СТЕК[код])
-        _отказ("this operation or option is not supported for this input")
-    except _ПРОБЕЛ_ЯДРА:
-        _отказ(СТЕК["KERNEL_GAP"])
-    except (_m.DecodeError, _m.MalformedError) as e:
-        текст = str(e)
-        if "грани" in текст or "face" in текст:
-            _отказ("a face, edge or vertex name was not found on this object; read the names "
-                   "from m3d.report() or the markup picture")
-        _отказ("the input is invalid or damaged")
-    except _m.UsageError:
-        _отказ("the operation was called the wrong way")
-    except _ОШИБКА_ЯДРА:
-        _отказ("the geometry is inconsistent for this operation (broken topology)")
-    except _m.Micro3DError:
-        _отказ("the 3D operation could not be completed with these arguments")
+    except _m.Micro3DError as e:
+        # те же слова, что у тулов модуля (micro3d_masks.blender.refusal_text)
+        текст = _блендер.refusal_text(e)
+        if текст is not None and текст.startswith("a face, edge or vertex name"):
+            текст = ("a face, edge or vertex name was not found on this object; read the "
+                     "names from m3d.report() or the markup picture")
+        _отказ(текст or "the 3D operation could not be completed with these arguments")
 
 
 # ═════════════════════════ файлы — только через шлюз среды ═════════════════════════
@@ -1308,6 +1297,10 @@ class M3dModule:
     def snapshot(self, text: bool = False) -> bytes:
         self.milieu.organism.stress(1)
         мир = self._мир()
+        if мир.bpy is not None:
+            # материалы и мир Blender, изменённые после назначения, — в сцену до записи
+            # (как перед рендером): файл читают и тулы модуля
+            _освежить_материалы(self.milieu)
 
         def снять():
             return _m.encode_m3d(мир.сцена, text=_флаг(text, "text"))
@@ -1336,12 +1329,21 @@ class M3dModule:
                         контейнер = nd
                         break
                 if контейнер is None:
-                    контейнер = новая.add_empty(name=_маски.CONTAINER_NAME)
+                    # файл без контейнера масок: свой контейнер (таблица — умолчание процесса)
+                    контейнер = _маски.container(новая)
                     for nd in list(новая.root.children):
                         if nd is not контейнер:
                             новая.set_parent(nd, контейнер)
+                # ⚠ decode_m3d в готовую сцену не берёт единицы, окружение и имена граней (это
+                # «импорт в существующую»). Единицы знает сам фасад — кто
+                # открыл сцену; прочее — записка автору micro3d (12.11).
+                if мир.единицы is not None:
+                    _маски.set_units(новая, мир.единицы)
                 мир.сцена = новая
                 мир.контейнер = контейнер
+                # таблица осей — из файла (свойство сцены)
+                мир.оси = _маски.prepare(новая)
+                _маски.activate(мир.оси)
                 мир.объекты.clear()
                 мир.знаки.clear()
                 return [nd.name for nd in контейнер.children]
@@ -1349,6 +1351,15 @@ class M3dModule:
             _m.decode_m3d(bytes(data), scene=мир.сцена, parent=мир.контейнер)
             новые = [nd for nd in мир.контейнер.children if nd.id not in были]
             итог = []
+            чужие = [nd for nd in новые if isinstance(nd.payload, _m.Empty) and
+                     nd.name.split(".")[0] == _маски.CONTAINER_NAME and
+                     _маски.container_axes(nd) != _маски.get_axes()]
+            if чужие:
+                for nd in новые:
+                    мир.сцена.remove_node(nd)
+                _отказ("this file was saved with another axes table (%s); load it into a "
+                       "scene of its own with m3d.restore(data) instead of adding it here"
+                       % _маски.container_axes(чужие[0]))
             for nd in новые:
                 if isinstance(nd.payload, _m.Empty) and nd.name.split(".")[0] == _маски.CONTAINER_NAME:
                     дети = list(nd.children)
@@ -1371,6 +1382,8 @@ class M3dModule:
         self.milieu.organism.stress(1)
         мир = self._мир()
         узел = _узел(мир, obj) if obj is not None else None
+        if мир.bpy is not None:
+            _освежить_материалы(self.milieu)
         return _экспорт(self.milieu, мир, _строка(path, "path"), узел)
 
     @typhon_visible(
@@ -5049,11 +5062,9 @@ CadqueryModule.TYPHON_EXPORTS = {"Workplane": Workplane, "Plane": Plane, "Vector
 # поэтому у объектов-примитивов поправка осей (`_Поза.фикс`). Камера и лампы Blender смотрят
 # вдоль своей −Z, как и у micro3d, — поправка им не нужна.
 #
-# Единицы света (micro3d — физические: точка — кд, солнце — лк, площадь — нит; белый
-# Ламберт даёт E/π): Blender пишет ватты, и его белый под точкой P Вт на расстоянии d даёт
-# P/(4π d²)/π — значит, сила точки = P/4π кд, солнце S Вт/м² = S лк, площадь — P/(π·A) нит.
-
-_ВАТТ_В_КД = 1.0 / (4.0 * math.pi)
+# Единицы света и камеры, Blender-типы объектов, модификаторы, материал Principled, мир,
+# копия, объединение, родитель — общей либой масок `micro3d_masks.blender` (`_блендер`):
+# тот же код зовут тулы модуля, поэтому куб тула и куб скрипта — один и тот же.
 
 
 @typhon_type
@@ -5351,41 +5362,9 @@ class Vector:
 
 
 def _трек(d, track, up):
-    """Поворот, наводящий ось track объекта по d, с up вверх (Blender to_track_quat)."""
-    оси = {"X": (1, 0, 0), "Y": (0, 1, 0), "Z": (0, 0, 1),
-           "-X": (-1, 0, 0), "-Y": (0, -1, 0), "-Z": (0, 0, -1)}
-    t = track.upper().replace("TRACK_", "").replace("NEGATIVE_", "-")
-    u = up.upper().replace("UP_", "")
-    if t not in оси or u not in оси:
-        _отказ("track is 'X', 'Y', 'Z', '-X', '-Y', '-Z'; up is 'X', 'Y' or 'Z'")
-    вперёд = _норм(d)
-    верх_мира = (0.0, 0.0, 1.0)
-    if abs(_скал(вперёд, верх_мира)) > 0.9999:
-        верх_мира = (0.0, 1.0, 0.0)
-    # базис: ось track → вперёд, ось up → проекция верха мира
-    б_up = _норм(_разн(верх_мира, tuple(c * _скал(верх_мира, вперёд) for c in вперёд)))
-    б_третья = _вект(б_up, вперёд)
-    локальные = {}
-    t_ax = оси[t]
-    u_ax = оси[u]
-    локальные[tuple(abs(c) for c in t_ax)] = (вперёд if sum(t_ax) > 0 else tuple(-c for c in вперёд))
-    локальные[tuple(abs(c) for c in u_ax)] = б_up
-    остаток = [k for k in ((1, 0, 0), (0, 1, 0), (0, 0, 1)) if k not in локальные]
-    if len(остаток) != 1:
-        _отказ("track and up must be different axes")
-    k = остаток[0]
-    # правая тройка: x × y = z
-    X = локальные.get((1, 0, 0))
-    Y = локальные.get((0, 1, 0))
-    Z = локальные.get((0, 0, 1))
-    if X is None:
-        X = _вект(Y, Z)
-    elif Y is None:
-        Y = _вект(Z, X)
-    else:
-        Z = _вект(X, Y)
-    _ = (k, б_третья)
-    return _кватернион_из_осей(X, Y, Z)
+    """Поворот, наводящий ось track объекта по d, с up вверх (Blender to_track_quat) —
+    общей либой масок."""
+    return _без_чужих_слов(_блендер.track_quat, d, track, up)
 
 
 @typhon_type
@@ -6014,13 +5993,22 @@ def _данные_объекта(milieu, узел):
         имя = getattr(с, "знаки_ламп", {}).get(узел.id)
         д = с.лампы.get(имя)
         if д is None:
-            _отказ("this light has no Blender light data")
+            # лампа не из этого скрипта (тул модуля, файл): данные Blender — из лампы либы
+            д = _ДанныеЛампы.из_либы(_уникальное(с.лампы, узел.name), узел.payload)
+            д.узлы.append(узел.id)
+            с.лампы[д.name] = д
+            с.знаки_ламп = getattr(с, "знаки_ламп", {})
+            с.знаки_ламп[узел.id] = д.name
         return _фасад_лампы(milieu, д)
     if тип == "CAMERA":
         имя = getattr(с, "знаки_камер", {}).get(узел.id)
         д = с.камеры.get(имя)
         if д is None:
-            _отказ("this camera has no Blender camera data")
+            д = _ДанныеКамеры.из_либы(_уникальное(с.камеры, узел.name), узел.payload)
+            д.узлы.append(узел.id)
+            с.камеры[д.name] = д
+            с.знаки_камер = getattr(с, "знаки_камер", {})
+            с.знаки_камер[узел.id] = д.name
         ф = Camera(milieu)
         ф._д = д
         return ф
@@ -6239,15 +6227,11 @@ class Mesh:
 
 
 def _сгладить(milieu, узел, угол):
+    """Сглаживание (угол в градусах; 180 — всё гладко, 0 — плоско) — общей либой масок."""
     мир = _мир(milieu)
-    p = узел.payload
-    if isinstance(p, (_m.CADBody, _m.ModifiedObject)):
+    рад = None if угол >= 180.0 else math.radians(угол)
+    if not _делать(milieu, lambda: _блендер.smooth(мир.сцена, узел, рад)):
         мир.журнал.append('"%s": shading follows the surfaces of the part' % узел.name)
-        return
-
-    def сгладить():
-        мир.сцена.auto_smooth(узел, angle_deg=угол)
-    _делать(milieu, сгладить)
 
 
 @typhon_type
@@ -6539,7 +6523,7 @@ def _модификаторы(milieu, узел):
             м = Modifier(milieu)
             м._узел = узел
             м._элемент = элемент
-            out.append((_имя_модификатора(элемент, i), м))
+            out.append((_имя_модификатора(элемент, i, стек), м))
         for д in с.доп_моды.get(узел.id, []):
             м = Modifier(milieu)
             м._узел = узел
@@ -6562,11 +6546,15 @@ def _модификаторы(milieu, узел):
 _ИМЕНА_МОДОВ = {}
 
 
-def _имя_модификатора(элемент, i):
+def _имя_модификатора(элемент, i, стек=None):
+    """Имя, данное скриптом (modifiers.new(name, …)), иначе имя Blender по порядку стека
+    (общая либа масок: 'Bevel', 'Bevel.001'…) — то же видят тулы модуля."""
     имя = _ИМЕНА_МОДОВ.get(id(элемент))
     if имя and имя[0] is элемент:
         return имя[1]
-    return "%s.%03d" % (type(элемент).__name__, i) if i else type(элемент).__name__
+    if стек is not None and элемент in стек:
+        return _блендер.modifier_names(стек)[стек.index(элемент)]
+    return type(элемент).__name__
 
 
 def _новый_модификатор(milieu, узел, имя, тип):
@@ -6585,12 +6573,9 @@ def _новый_модификатор(milieu, узел, имя, тип):
         м._узел = узел
         м._доп = д
         return м
-    if тип == "BEVEL":
-        элемент = _m.BevelModifier(amount=0.1, angle=30.0)
-    elif тип == "SIMPLE_DEFORM":
-        элемент = _m.Twist(angle=math.degrees(0.785398), axis="z")
-    else:
-        элемент = _m.AutoSmooth(angle=30.0)
+    # элемент по типу и умолчаниям Blender — общей либой масок (ось деформера — в осях
+    # объекта Blender, как у тула add_modifier)
+    элемент = _без_чужих_слов(_блендер.modifier_element, узел, тип)
     _ИМЕНА_МОДОВ[id(элемент)] = (элемент, имя)
 
     def добавить():
@@ -6636,12 +6621,7 @@ class Modifier:
     def _тип_blender(self):
         if self._доп is not None:
             return self._доп["type"]
-        э = self._элемент
-        имя = type(э).__name__
-        if имя in _CAD_ТИПЫ:
-            return _CAD_ТИПЫ[имя]
-        return {"BevelModifier": "BEVEL", "Bend": "SIMPLE_DEFORM", "Twist": "SIMPLE_DEFORM",
-                "Taper": "SIMPLE_DEFORM", "AutoSmooth": "EDGE_SPLIT"}.get(имя, имя.upper())
+        return _блендер.modifier_type(self._элемент)
 
     def _перестроить(self):
         мир = self._мир()
@@ -6730,20 +6710,16 @@ class Modifier:
             if имя not in self._доп:
                 _отказ("this modifier has no %r" % имя)
             return self._доп[имя]
-        if имя == "width":
-            return float(э.amount)
-        if имя == "angle_limit":
-            return math.radians(э.angle)
-        if имя == "split_angle":
-            return math.radians(э.angle)
-        if имя == "angle":
-            return math.radians(э.angle)
-        if имя == "factor":
-            return float(getattr(э, "amount", 0.0))
-        if имя == "deform_axis":
-            return str(getattr(э, "axis", "z")).upper()
-        if имя == "deform_method":
-            return {"Bend": "BEND", "Twist": "TWIST", "Taper": "TAPER"}.get(type(э).__name__, "")
+        # параметры именами Blender — общей либой масок (те же у тула modifiers())
+        п = _блендер.modifier_settings(self._узел, э)["params"]
+        if имя == "split_angle" and "angle" in п:
+            return п["angle"]
+        if имя in п:
+            return п[имя]
+        if имя == "factor" and type(э).__name__ in ("Bend", "Twist"):
+            return math.radians(45.0)
+        if имя == "angle" and type(э).__name__ == "Taper":
+            return math.radians(45.0)
         if hasattr(э, имя):
             return getattr(э, имя)
         _отказ("this modifier has no %r" % имя)
@@ -6758,50 +6734,18 @@ class Modifier:
             self._доп[имя] = значение
             return
         тип = type(э).__name__
-        if имя == "width" and тип == "BevelModifier":
-            э.amount = _число(значение, "width")
-        elif имя in ("angle_limit", "split_angle") and тип in ("BevelModifier", "AutoSmooth"):
-            э.angle = math.degrees(_число(значение, имя))
-        elif имя == "segments":
-            if _целое(значение, "segments") > 1:
-                _отказ("a bevel with several segments is not available here; segments=1 "
-                       "gives a flat chamfer")
-        elif имя in ("limit_method", "affect", "offset_type", "profile", "harden_normals",
-                     "use_clamp_overlap"):
-            pass
-        elif имя == "deform_method":
-            self._сменить_деформацию(_строка(значение, "deform_method"))
-        elif имя == "angle" and тип in ("Bend", "Twist"):
-            э.angle = math.degrees(_число(значение, "angle"))
-        elif имя == "factor" and тип == "Taper":
-            э.amount = _число(значение, "factor")
-        elif имя == "deform_axis":
-            ось = _строка(значение, "deform_axis").lower()
-            if ось not in ("x", "y", "z"):
-                _отказ("deform_axis is 'X', 'Y' or 'Z'")
-            э.axis = ось
-        elif имя in getattr(э, "persist", ()) and type(э).__name__ in _CAD_ТИПЫ:
-            стар = getattr(э, имя)
-            setattr(э, имя, _число(значение, имя) if isinstance(стар, (int, float)) else значение)
-        else:
-            _отказ("this modifier has no parameter %r here" % имя)
+        if имя in ("offset_type", "profile", "harden_normals", "use_clamp_overlap"):
+            return                                   # у Blender влияют на вид фаски; здесь — нет
+        if (имя == "angle" and тип == "Taper") or (имя == "factor" and тип in ("Bend", "Twist")):
+            return                                   # Blender держит оба; в деле — один
+        # проверка и перевод именами Blender — общей либой масок (тот же код у тула
+        # set_modifier); смена deform_method меняет элемент на месте в стеке
+        нов = _без_чужих_слов(_блендер.set_modifier_element, self._узел, э, **{имя: значение})
+        if нов is not э:
+            if id(э) in _ИМЕНА_МОДОВ:
+                _ИМЕНА_МОДОВ[id(нов)] = (нов, _ИМЕНА_МОДОВ[id(э)][1])
+            self._элемент = нов
         self._перестроить()
-
-    def _сменить_деформацию(self, метод):
-        классы = {"BEND": _m.Bend, "TWIST": _m.Twist, "TAPER": _m.Taper}
-        if метод not in классы:
-            _отказ("deform_method is 'BEND', 'TWIST' or 'TAPER' here")
-        стек = _стек_узла(self._узел)
-        стар = self._элемент
-        if метод == "TAPER":
-            нов = _m.Taper(amount=0.0, axis=getattr(стар, "axis", "z"))
-        else:
-            нов = классы[метод](angle=getattr(стар, "angle", 45.0), axis=getattr(стар, "axis", "z"))
-        if hasattr(стар, "name"):
-            нов.name = стар.name
-        i = стек.index(стар)
-        стек[i] = нов
-        self._элемент = нов
 
     @typhon_visible("BEVEL: width of the bevel (writable).")
     @property
@@ -6985,21 +6929,14 @@ class Constraint:
         мир = _мир(self.milieu)
         узел = self._узел
         цель = _узел(мир, self._цель)
-        if self.track == "TRACK_NEGATIVE_Z" and self.up == "UP_Y":
-            ограничение = _m.LookAtConstraint(цель, up=(0.0, 0.0, 1.0))
-
-            def навести():
-                мир.сцена.set_constraint(узел, ограничение)
-            _делать(self.milieu, навести)
-            return
-        # прочие оси — разовый поворот на цель
-        d = _разн(_v3(цель.world_matrix().transform_point(0, 0, 0)),
-                  _v3(узел.world_matrix().transform_point(0, 0, 0)))
-        q = _трек(d, self.track.replace("TRACK_", "").replace("NEGATIVE_", "-"),
-                  self.up.replace("UP_", ""))
-        п = _поза(мир, узел)
-        п.quat = q
-        _делать(self.milieu, lambda: п.применить(мир.сцена))
+        # общей либой масок (тот же код у тула look_at): -Z/Y — живое ограничение, прочие
+        # оси — разовый поворот на цель
+        живое = self.track == "TRACK_NEGATIVE_Z" and self.up == "UP_Y"
+        _делать(self.milieu, lambda: _блендер.look_at(мир.сцена, узел, цель, track=self.track,
+                                                      up=self.up, live=живое))
+        _освежить_позы(мир, [узел])
+        if not живое:
+            мир.объекты[узел.id].quat = _маски.euler_to_quat(мир.объекты[узел.id].rot)
 
     @typhon_visible("The object to look at (writable).")
     @property
@@ -7105,87 +7042,84 @@ def _стартовая_сцена(milieu, мир):
     мир.единицы_от("bpy")
 
     def создать():
-        куб = _новый_примитив(мир, "Cube", _m.Box(width=2.0, height=2.0, depth=2.0))
+        куб = _учесть(мир, _блендер.create_object(мир.сцена, "CUBE"))
         лампа_д = _ДанныеЛампы("Light", "POINT")
         лампа_д.energy = 1000.0
         с.лампы["Light"] = лампа_д
         лампа = _новый_объект_лампы(мир, "Light", лампа_д)
-        п = _поза(мир, лампа)
-        п.loc = (4.0762, 1.0055, 5.9039)
-        п.rot = (math.radians(37.26), math.radians(3.16), math.radians(106.94))
-        п.применить(мир.сцена)
+        _поставить_позу(мир, лампа, (4.0762, 1.0055, 5.9039),
+                        (math.radians(37.26), math.radians(3.16), math.radians(106.94)))
         кам_д = _ДанныеКамеры("Camera")
         с.камеры["Camera"] = кам_д
         кам = _новый_объект_камеры(мир, "Camera", кам_д)
-        п = _поза(мир, кам)
-        п.loc = (7.3589, -6.9258, 4.9583)
-        п.rot = (math.radians(63.56), 0.0, math.radians(46.69))
-        п.применить(мир.сцена)
+        _поставить_позу(мир, кам, (7.3589, -6.9258, 4.9583),
+                        (math.radians(63.56), 0.0, math.radians(46.69)))
         с.камера_сцены = кам.id
         с.активный = куб.id
         с.выделенные = [куб.id]
     _делать(milieu, создать)
 
 
-def _новый_примитив(мир, имя, начинка, фикс=True, родитель=None):
-    узел = мир.сцена.add(начинка, parent=родитель or мир.контейнер, name=мир.имя(имя))
-    п = _Поза(узел, фикс)
-    мир.объекты[узел.id] = п
-    п.применить(мир.сцена)
-    с = _bpy(мир)
-    с.меши_узлов[узел.id] = узел.name
+def _учесть(мир, узел):
+    """Узел, созданный общей либой масок: поза — в кэш фасада, данные меша — в bpy.data."""
+    мир.объекты[узел.id] = _Поза.read(узел)
+    if _блендер.object_type(узел) not in ("LIGHT", "CAMERA", "EMPTY"):
+        _bpy(мир).меши_узлов[узел.id] = узел.name
     return узел
+
+
+def _освежить_позы(мир, узлы=None):
+    """После действий общей либы масок (родитель, копия, объединение…) — позы фасада заново из
+    узлов, с потомками."""
+    живые = {nd.id: nd for nd in мир.узлы()}
+    if узлы is None:
+        ids = list(живые)
+    else:
+        ids = []
+        for nd in узлы:
+            if nd is not None and nd.id in живые:
+                ids += [x.id for x in мир.сцена.iter_nodes(nd)]
+    for nid in list(мир.объекты):
+        if nid not in живые:
+            del мир.объекты[nid]
+    for nid in ids:
+        мир.объекты[nid] = _Поза.read(живые[nid])
+
+
+def _поставить_позу(мир, узел, location=None, rotation=None, scale=None):
+    """Поза Blender узлу — общей либой масок, кэш фасада — заново."""
+    _блендер.set_pose(мир.сцена, узел, location=location, rotation=rotation, scale=scale)
+    мир.объекты[узел.id] = _Поза.read(узел)
 
 
 # ═════════════════════════ bpy: данные ламп и камер ═════════════════════════
 
-class _ДанныеЛампы:
-    def __init__(self, имя, тип):
+class _ДанныеЛампы(_блендер.LightData):
+    """Блок данных лампы Blender (bpy.data.lights[имя]): настройки и перевод в лампу micro3d —
+    общей либой масок (micro3d_masks.blender.LightData, тот же код у тулов модуля); здесь
+    сверху только имя блока и его узлы."""
+
+    def __init__(self, имя, тип="POINT"):
+        super().__init__(тип)
         self.name = имя
-        self.type = тип
-        self.energy = 1000.0 if тип in ("POINT", "SPOT") else (1.0 if тип == "SUN" else 50.0)
-        self.color = (1.0, 1.0, 1.0)
-        self.use_shadow = True
-        self.shadow_soft_size = 0.25
-        self.spot_size = math.radians(45.0)
-        self.spot_blend = 0.15
-        self.size = 1.0
-        self.size_y = 1.0
-        self.shape = "SQUARE"
-        self.angle = math.radians(0.526)
         self.узлы = []
 
+    @classmethod
+    def из_либы(cls, имя, лампа):
+        д = cls(имя)
+        for k, v in _блендер.LightData.from_lib(лампа).as_dict().items():
+            setattr(д, k, v)
+        return д
+
     def лампа(self):
-        """Лампа micro3d по данным Blender (единицы — см. шапку части bpy)."""
-        цвет = tuple(self.color[:3])
-        тени = bool(self.use_shadow)
-        if self.type == "POINT":
-            return _m.PointLight(intensity=self.energy * _ВАТТ_В_КД, color=цвет, shadows=тени)
-        if self.type == "SPOT":
-            внешний = self.spot_size / 2.0
-            внутренний = внешний * (1.0 - max(0.0, min(1.0, self.spot_blend)))
-            return _m.SpotLight(intensity=self.energy * _ВАТТ_В_КД, color=цвет,
-                                cone_inner=max(1e-4, внутренний), cone_outer=max(2e-4, внешний),
-                                shadows=тени)
-        if self.type == "SUN":
-            return _m.DirectionalLight(intensity=self.energy, color=цвет,
-                                       angular_diameter=self.angle, shadows=тени)
-        if self.type == "AREA":
-            if self.shape in ("DISK", "ELLIPSE"):
-                r = self.size / 2.0
-                площадь = math.pi * r * r
-                return _m.AreaLight(shape="disk", radius=r, intensity=self.energy /
-                                    (math.pi * max(площадь, 1e-9)), color=цвет, shadows=тени)
-            w = self.size
-            h = self.size_y if self.shape in ("RECTANGLE",) else self.size
-            return _m.AreaLight(shape="rect", width=w, height=h, intensity=self.energy /
-                                (math.pi * max(w * h, 1e-9)), color=цвет, shadows=тени)
-        _отказ("light types: 'POINT', 'SUN', 'SPOT', 'AREA'")
+        return self.to_lib()
 
 
 def _новый_объект_лампы(мир, имя, данные, родитель=None):
-    узел = мир.сцена.add_light(данные.лампа(), parent=родитель or мир.контейнер,
-                               name=мир.имя(имя))
+    настройки = данные.as_dict()
+    тип = настройки.pop("type")
+    узел = _блендер.create_object(мир.сцена, "LIGHT", name=имя, parent=родитель,
+                                  light_type=тип, **настройки)
     данные.узлы.append(узел.id)
     _bpy(мир).знаки_ламп = getattr(_bpy(мир), "знаки_ламп", {})
     _bpy(мир).знаки_ламп[узел.id] = данные.name
@@ -7201,67 +7135,31 @@ def _обновить_лампу(мир, данные):
                 мир.сцена.set_transform(nd)
 
 
-class _ДанныеКамеры:
+class _ДанныеКамеры(_блендер.CameraData):
+    """Блок данных камеры Blender (bpy.data.cameras[имя]) — общей либой масок
+    (micro3d_masks.blender.CameraData): угол по кадру `камера(аспект)`."""
+
     def __init__(self, имя):
+        super().__init__("PERSP")
         self.name = имя
-        self.type = "PERSP"
-        self.lens = 50.0
-        self.sensor_width = 36.0
-        self.sensor_height = 24.0
-        self.sensor_fit = "AUTO"
-        self.shift_x = 0.0
-        self.shift_y = 0.0
-        self.clip_start = 0.1
-        self.clip_end = 1000.0
-        self.ortho_scale = 6.0
-        self.panorama_type = "EQUIRECTANGULAR"
-        self.fisheye_fov = math.pi
-        self.use_dof = False
-        self.focus_distance = 10.0
-        self.aperture_fstop = 2.8
-        self.angle = None
         self.узлы = []
 
-    def камера(self, аспект=16.0 / 9.0):
-        """Камера micro3d по данным Blender и аспекту кадра (fit AUTO — по большей стороне)."""
-        near, far = max(1e-4, self.clip_start), max(self.clip_start * 2, self.clip_end)
-        if self.type == "ORTHO":
-            высота = self.ortho_scale / аспект if аспект >= 1.0 else self.ortho_scale
-            return _m.OrthographicCamera(height=высота, near=near, far=far)
-        if self.type == "PANO":
-            if self.panorama_type.startswith("FISHEYE"):
-                отобр = "equisolid" if "EQUISOLID" in self.panorama_type else "equidistant"
-                return _m.FisheyeCamera(fov=self.fisheye_fov, mapping=отобр, near=near, far=far)
-            return _m.PanoramaCamera(near=near, far=far)
-        if self.angle is not None:
-            fov_x = self.angle
-        else:
-            по_ширине = self.sensor_fit == "HORIZONTAL" or (self.sensor_fit == "AUTO" and
-                                                             аспект >= 1.0)
-            сенсор = self.sensor_width if по_ширине or self.sensor_fit == "AUTO" else \
-                self.sensor_height
-            fov = 2.0 * math.atan(сенсор / (2.0 * self.lens))
-            if по_ширине:
-                fov_x = fov
-            else:
-                return _m.PerspectiveCamera(fov_y=fov, shift_x=self.shift_x,
-                                            shift_y=self.shift_y, near=near, far=far,
-                                            dof=bool(self.use_dof),
-                                            focus_distance=self.focus_distance if self.use_dof
-                                            else None,
-                                            f_number=self.aperture_fstop if self.use_dof
-                                            else None)
-        fov_y = 2.0 * math.atan(math.tan(fov_x / 2.0) / аспект)
-        return _m.PerspectiveCamera(fov_y=min(fov_y, math.pi * 0.999), shift_x=self.shift_x,
-                                    shift_y=self.shift_y, near=near, far=far,
-                                    dof=bool(self.use_dof),
-                                    focus_distance=self.focus_distance if self.use_dof else None,
-                                    f_number=self.aperture_fstop if self.use_dof else None)
+    @classmethod
+    def из_либы(cls, имя, камера, аспект=_блендер.DEFAULT_ASPECT):
+        д = cls(имя)
+        for k, v in _блендер.CameraData.from_lib(камера, аспект).as_dict().items():
+            setattr(д, k, v)
+        return д
+
+    def камера(self, аспект=_блендер.DEFAULT_ASPECT):
+        return self.to_lib(аспект)
 
 
 def _новый_объект_камеры(мир, имя, данные, родитель=None):
-    узел = мир.сцена.add_camera(данные.камера(), parent=родитель or мир.контейнер,
-                                name=мир.имя(имя))
+    настройки = данные.as_dict()
+    тип = настройки.pop("type")
+    узел = _блендер.create_object(мир.сцена, "CAMERA", name=имя, parent=родитель,
+                                  camera_type=тип, **настройки)
     данные.узлы.append(узел.id)
     с = _bpy(мир)
     с.знаки_камер = getattr(с, "знаки_камер", {})
@@ -7512,8 +7410,10 @@ class Object:
         self.milieu.organism.stress(1)
         мир = self._мир()
         узел = self._живой()
-        цель = мир.контейнер if v is None else _узел(мир, v)
-        _делать(self.milieu, lambda: мир.сцена.set_parent(узел, цель))
+        цель = None if v is None else _узел(мир, v)
+        # как obj.parent = p в Blender: локальная поза остаётся (общая либа масок)
+        _делать(self.milieu, lambda: _блендер.set_parent(мир.сцена, узел, цель))
+        _освежить_позы(мир, [узел])
 
     @typhon_visible("Child objects as a list.")
     @property
@@ -7525,25 +7425,10 @@ class Object:
     @property
     def matrix_world(self) -> "Matrix":
         self.milieu.organism.stress(1)
-        # Из позы Blender (location, поворот, scale) и родителя — не мировая матрица узла:
-        # у генераторов под маской в узле стоит поправка осей, Blender её не знает.
-        loc = tuple(self.location._кортеж())
-        if self.rotation_mode == "QUATERNION":
-            q = self.rotation_quaternion
-            кв = _m.Quat(q.x, q.y, q.z, q.w)
-        else:
-            кв = _кватернион_из_эйлера(list(self.rotation_euler._кортеж()))
-        R = Matrix._из_кватерниона(self.milieu, кв)._m
-        sx, sy, sz = tuple(self.scale._кортеж())
-        м = [[R[0][0] * sx, R[0][1] * sy, R[0][2] * sz, loc[0]],
-             [R[1][0] * sx, R[1][1] * sy, R[1][2] * sz, loc[1]],
-             [R[2][0] * sx, R[2][1] * sy, R[2][2] * sz, loc[2]],
-             [0.0, 0.0, 0.0, 1.0]]
-        родитель = self.parent
-        if родитель is not None:
-            П = родитель.matrix_world._m
-            м = [[sum(П[i][k] * м[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
-        return Matrix._из(self.milieu, м)
+        # Из поз Blender (location, поворот, scale) от контейнера до узла — общей либой масок:
+        # у генераторов в узле стоит поправка осей, Blender её не знает.
+        мир = self._мир()
+        return Matrix._из(self.milieu, _блендер.world_matrix(мир.сцена, self._живой()))
 
     # ── данные ──
 
@@ -7663,8 +7548,7 @@ class Object:
         мир = self._мир()
         узел = self._живой()
         if _флаг(v, "is_shadow_catcher"):
-            _делать(self.milieu, lambda: мир.сцена.set_material(
-                узел, _m.MatteShadowMaterial("shadow_catcher")))
+            _делать(self.milieu, lambda: _блендер.set_shadow_catcher(мир.сцена, узел, True))
         else:
             _назначить_материалы(self.milieu, узел)
 
@@ -7788,18 +7672,9 @@ class M3dParams:
         мир = _мир(self.milieu)
         узел = self._узел
 
-        def правка():
-            for k, v in params.items():
-                if k not in getattr(p, "persist", ()):
-                    _отказ("%s has parameters %s" % (type(p).__name__, ", ".join(
-                        x for x in p.persist if not isinstance(getattr(p, x, None), str))))
-                setattr(p, k, _целое(v, k) if isinstance(getattr(p, k), int) and
-                        not isinstance(getattr(p, k), bool) else _число(v, k))
-            p.invalidate()
-            if isinstance(узел.payload, _m.ModifiedObject):
-                узел.payload.invalidate()
-            мир.сцена.set_transform(узел)
-        _делать(self.milieu, правка)
+        _ = p
+        # имена micro3d и имена Blender, что были при создании — общей либой масок
+        _делать(self.milieu, lambda: _блендер.set_params(мир.сцена, узел, **params))
         return self.get()
 
 
@@ -7991,16 +7866,11 @@ def _назначить_материалы(milieu, узел):
     мир = _мир(milieu)
     с = _bpy(мир)
     слоты = с.слоты.get(узел.id, [])
-    if not слоты or all(x is None for x in слоты):
-        мат = None
-    elif len(слоты) == 1:
-        мат = _собрать_материал(milieu, слоты[0])
-    else:
-        мат = _m.MultiMaterial([_собрать_материал(milieu, x) if x else _m.DEFAULT_MATERIAL
-                                for x in слоты], name="slots")
+    мат = [_собрать_материал(milieu, x) if x else None for x in слоты]
 
     def назначить():
-        мир.сцена.set_material(узел, мат)
+        # слоты → материал узла — общей либой масок (тот же код у тула assign_materials)
+        _блендер.assign_materials(мир.сцена, узел, мат)
     _делать(milieu, назначить)
 
 
@@ -8159,8 +8029,9 @@ def _собрать_материал(milieu, имя):
     if з.собранный is not None:
         return з.собранный
     if not з.use_nodes or з.дерево is None:
-        мат = _m.StandardMaterial(имя, base_color=_лин_цвет(з.diffuse_color),
-                                  metallic=float(з.metallic), roughness=float(з.roughness))
+        мат = _без_чужих_слов(_блендер.principled_material, имя,
+                              base_color=_лин_цвет(з.diffuse_color), metallic=float(з.metallic),
+                              roughness=float(з.roughness))
         з.собранный = мат
         return мат
     дерево = з.дерево
@@ -8187,66 +8058,64 @@ def _материал_из_шейдера(дерево, у, имя, milieu, з):
         ист = дерево.источник(у.входы[ключ])
         return _материал_из_шейдера(дерево, ист.узел if ист is not None else None, имя,
                                     milieu, з)
+    # Шейдеры Blender → материал micro3d — общей либой масок (тот же код у тула
+    # set_material): здесь только чтение дерева нод.
+    Б = _блендер
     if т == "ShaderNodeHoldout":
-        return _m.MatteShadowMaterial(имя)
+        return Б.shadow_catcher_material(имя)
     if т == "ShaderNodeEmission":
-        цвет = _значение(дерево, у.входы["Color"], milieu)
-        сила = float(у.входы["Strength"].значение)
-        if isinstance(цвет, _m.Texture):
-            return _m.StandardMaterial(имя, base_color=(0.0, 0.0, 0.0), emissive=цвет)
-        c = _лин_цвет(цвет)
-        return _m.StandardMaterial(имя, base_color=(0.0, 0.0, 0.0),
-                                   emissive=(c[0] * сила, c[1] * сила, c[2] * сила))
+        return _без_чужих_слов(Б.emission_material, имя,
+                               color=_цвет_или_текстура(_значение(дерево, у.входы["Color"],
+                                                                   milieu)),
+                               strength=float(у.входы["Strength"].значение))
     if т == "ShaderNodeBsdfGlass":
-        c = _значение(дерево, у.входы["Color"], milieu)
-        return _m.GlassMaterial(имя, ior=float(у.входы["IOR"].значение),
-                                roughness=float(у.входы["Roughness"].значение),
-                                color=_лин_цвет(c) if not isinstance(c, _m.Texture) else c)
+        return _без_чужих_слов(Б.glass_material, имя,
+                               color=_цвет_или_текстура(_значение(дерево, у.входы["Color"],
+                                                                   milieu)),
+                               ior=float(у.входы["IOR"].значение),
+                               roughness=float(у.входы["Roughness"].значение))
     if т == "ShaderNodeBsdfTransparent":
-        return _m.StandardMaterial(имя, base_color=(1.0, 1.0, 1.0, 0.0), alpha_mode="BLEND")
-    if т in ("ShaderNodeBsdfDiffuse", "ShaderNodeBsdfGlossy"):
-        c = _значение(дерево, у.входы["Color"], milieu)
-        return _m.StandardMaterial(
-            имя, base_color=_лин_цвет(c) if not isinstance(c, _m.Texture) else c,
-            metallic=1.0 if т == "ShaderNodeBsdfGlossy" else 0.0,
-            roughness=float(у.входы["Roughness"].значение) if т == "ShaderNodeBsdfGlossy" else 1.0)
+        return Б.transparent_material(имя)
+    if т == "ShaderNodeBsdfDiffuse":
+        return _без_чужих_слов(Б.diffuse_material, имя, color=_цвет_или_текстура(
+            _значение(дерево, у.входы["Color"], milieu)))
+    if т == "ShaderNodeBsdfGlossy":
+        return _без_чужих_слов(Б.glossy_material, имя, color=_цвет_или_текстура(
+            _значение(дерево, у.входы["Color"], milieu)),
+            roughness=float(у.входы["Roughness"].значение))
     if т != "ShaderNodeBsdfPrincipled":
         return _m.StandardMaterial(имя)
     вх = у.входы
-    база = _значение(дерево, вх["Base Color"], milieu)
-    металл = _значение(дерево, вх["Metallic"], milieu, "value")
-    шерох = _значение(дерево, вх["Roughness"], milieu, "value")
+
+    def число(x):
+        return x if isinstance(x, _m.Texture) else float(x)
     альфа = _значение(дерево, вх["Alpha"], milieu, "value")
-    пропуск = float(вх["Transmission Weight"].значение)
-    свечение = _значение(дерево, вх["Emission Color"], milieu)
-    сила = float(вх["Emission Strength"].значение)
     нормаль = _значение(дерево, вх["Normal"], milieu, "normal")
-    if пропуск >= 0.5:
-        return _m.GlassMaterial(имя, ior=float(вх["IOR"].значение),
-                                roughness=float(шерох) if not isinstance(шерох, _m.Texture)
-                                else 0.0,
-                                color=_лин_цвет(база) if not isinstance(база, _m.Texture)
-                                else база)
-    кв = {}
-    if isinstance(база, _m.Texture):
-        кв["base_color"] = база
-    else:
-        c = _лин_цвет(база)
-        a = float(альфа) if isinstance(альфа, (int, float)) else 1.0
-        кв["base_color"] = c + ((a,) if a < 1.0 else ())
-        if a < 1.0:
-            кв["alpha_mode"] = "BLEND"
-    кв["metallic"] = металл if isinstance(металл, _m.Texture) else float(металл)
-    кв["roughness"] = шерох if isinstance(шерох, _m.Texture) else float(шерох)
-    if сила > 0:
-        if isinstance(свечение, _m.Texture):
-            кв["emissive"] = свечение
-        else:
-            e = _лин_цвет(свечение)
-            кв["emissive"] = (e[0] * сила, e[1] * сила, e[2] * сила)
-    if isinstance(нормаль, tuple) and нормаль and нормаль[0] == "normal":
-        кв["normal"] = _m.NormalMap(нормаль[1], strength=нормаль[2])
-    return _m.StandardMaterial(имя, **кв)
+    return _без_чужих_слов(
+        Б.principled_material, имя,
+        base_color=_цвет_или_текстура(_значение(дерево, вх["Base Color"], milieu)),
+        metallic=число(_значение(дерево, вх["Metallic"], milieu, "value")),
+        roughness=число(_значение(дерево, вх["Roughness"], milieu, "value")),
+        ior=float(вх["IOR"].значение),
+        alpha=float(альфа) if isinstance(альфа, (int, float)) else 1.0,
+        transmission=float(вх["Transmission Weight"].значение),
+        emission_color=_цвет_или_текстура(_значение(дерево, вх["Emission Color"], milieu)),
+        emission_strength=float(вх["Emission Strength"].значение),
+        normal=_m.NormalMap(нормаль[1], strength=нормаль[2])
+        if isinstance(нормаль, tuple) and нормаль and нормаль[0] == "normal" else None,
+        alpha_mode=_РЕЖИМ_АЛЬФЫ.get(getattr(з, "blend_method", None)))
+
+
+_РЕЖИМ_АЛЬФЫ = {"BLEND": "BLEND", "CLIP": "CLIP", "HASHED": "CLIP", "OPAQUE": None}
+
+
+def _цвет_или_текстура(c):
+    """Значение входа цвета: текстура как есть, иначе 3–4 числа (одно число — серый)."""
+    if isinstance(c, _m.Texture):
+        return c
+    if c is None or isinstance(c, (int, float)):
+        return _лин_цвет(c)
+    return tuple(float(x) for x in c[:4])
 
 
 # ── фасады материала и нод ──
@@ -8959,11 +8828,14 @@ class ColorManagedInputColorspaceSettings:
 # ── мир ──
 
 class _МирBpy:
-    def __init__(self, имя):
+    def __init__(self, имя, по_умолчанию=False):
         self.имя = имя
         self.use_nodes = False
-        self.color = (0.0509, 0.0509, 0.0509)
+        self.color = _блендер.BLENDER_WORLD_COLOR
         self.дерево = None
+        # мир, который Blender даёт сам (scene.world без worlds.new): пока его не меняли, он
+        # не «задан» — светит лайтбокс (решение владельца 12.11, отличие от Blender)
+        self.по_умолчанию = по_умолчанию
 
     def включить_ноды(self):
         if self.дерево is None:
@@ -8983,10 +8855,13 @@ def _освежить_мир(milieu):
     w = с.миры.get(с.мир_сцены)
     if w is None:
         return
+    if w.по_умолчанию and not w.use_nodes and tuple(w.color[:3]) == \
+            tuple(_блендер.BLENDER_WORLD_COLOR):
+        return                    # мир не задан — лайтбокс (как у тула clear_world)
     прозрачный = с.рендер.get("film_transparent", False)
+    Б = _блендер
     if not w.use_nodes or w.дерево is None:
-        мир.сцена.environment = _m.Environment(value=tuple(w.color[:3]), strength=1.0,
-                                               visible=not прозрачный)
+        Б.set_world(мир.сцена, color=tuple(w.color[:3]), strength=1.0, visible=not прозрачный)
         return
     д = w.дерево
     выход = None
@@ -8995,17 +8870,16 @@ def _освежить_мир(milieu):
             выход = у
     ист = д.источник(выход.входы["Surface"]) if выход is not None else None
     if ист is None or ист.узел.тип != "ShaderNodeBackground":
-        мир.сцена.environment = _m.Environment(value=(0.0, 0.0, 0.0), visible=not прозрачный)
+        Б.set_world(мир.сцена, color=(0.0, 0.0, 0.0), visible=not прозрачный)
         return
     фон = ист.узел
     цвет = _значение(д, фон.входы["Color"], milieu)
     сила = float(фон.входы["Strength"].значение)
+    # мир Blender → окружение — общей либой масок (тот же код у тула set_world)
     if isinstance(цвет, _m.Texture):
-        мир.сцена.environment = _m.Environment(value=цвет, strength=сила,
-                                               visible=not прозрачный)
+        Б.set_world(мир.сцена, texture=цвет, strength=сила, visible=not прозрачный)
     else:
-        мир.сцена.environment = _m.Environment(value=_лин_цвет(цвет), strength=сила,
-                                               visible=not прозрачный)
+        Б.set_world(мир.сцена, color=_лин_цвет(цвет), strength=сила, visible=not прозрачный)
 
 
 @typhon_type
@@ -9113,12 +8987,13 @@ def _поза_добавления(мир, узел, location, rotation, scale, 
     п.применить(мир.сцена)
 
 
-def _добавить_примитив(milieu, имя, начинка, location, rotation, scale, фикс=True):
+def _добавить_примитив(milieu, тип, location, rotation, scale, **params):
+    """Объект по типу Blender — общей либой масок (тот же код у тула create_object)."""
     мир = _войти_bpy(milieu)
     узел_ref = []
 
     def создать():
-        узел = _новый_примитив(мир, имя, начинка, фикс)
+        узел = _учесть(мир, _блендер.create_object(мир.сцена, тип, **params))
         _поза_добавления(мир, узел, location, rotation, scale)
         _сделать_активным(мир, узел)
         узел_ref.append(узел)
@@ -9269,9 +9144,7 @@ class BpyOpsMesh:
                            location: object = (0, 0, 0), rotation: object = (0, 0, 0),
                            scale: object = (1, 1, 1)) -> set:
         self.milieu.organism.stress(1)
-        s = _число(size, "size")
-        _добавить_примитив(self.milieu, "Cube", _m.Box(width=s, height=s, depth=s), location,
-                           rotation, scale)
+        _добавить_примитив(self.milieu, "CUBE", location, rotation, scale, size=size)
         return _ГОТОВО
 
     @typhon_visible("Add a UV sphere (segments around, ring_count from pole to pole), as "
@@ -9282,9 +9155,8 @@ class BpyOpsMesh:
                                 location: object = (0, 0, 0), rotation: object = (0, 0, 0),
                                 scale: object = (1, 1, 1)) -> set:
         self.milieu.organism.stress(1)
-        _добавить_примитив(self.milieu, "Sphere", _m.Sphere(
-            radius=_число(radius, "radius"), rings=_целое(ring_count, "ring_count"),
-            segments=_целое(segments, "segments")), location, rotation, scale)
+        _добавить_примитив(self.milieu, "UV_SPHERE", location, rotation, scale,
+                           segments=segments, ring_count=ring_count, radius=radius)
         return _ГОТОВО
 
     @typhon_visible("Add an ico sphere, as Blender's primitive_ico_sphere_add (subdivisions "
@@ -9294,11 +9166,8 @@ class BpyOpsMesh:
                                  align: str = "WORLD", location: object = (0, 0, 0),
                                  rotation: object = (0, 0, 0), scale: object = (1, 1, 1)) -> set:
         self.milieu.organism.stress(1)
-        k = _целое(subdivisions, "subdivisions")
-        r = _число(radius, "radius")
-        начинка = _m.Hedra(kind="icosa", radius=r) if k <= 1 else \
-            _m.Sphere(radius=r, rings=8 * k, segments=16 * k)
-        _добавить_примитив(self.milieu, "Icosphere", начинка, location, rotation, scale)
+        _добавить_примитив(self.milieu, "ICO_SPHERE", location, rotation, scale,
+                           subdivisions=subdivisions, radius=radius)
         return _ГОТОВО
 
     @typhon_visible("Add a cylinder (vertices around, radius, depth = height), as "
@@ -9309,9 +9178,8 @@ class BpyOpsMesh:
                                align: str = "WORLD", location: object = (0, 0, 0),
                                rotation: object = (0, 0, 0), scale: object = (1, 1, 1)) -> set:
         self.milieu.organism.stress(1)
-        _добавить_примитив(self.milieu, "Cylinder", _m.Cylinder(
-            radius=_число(radius, "radius"), height=_число(depth, "depth"),
-            segments=_целое(vertices, "vertices")), location, rotation, scale)
+        _добавить_примитив(self.milieu, "CYLINDER", location, rotation, scale,
+                           vertices=vertices, radius=radius, depth=depth)
         return _ГОТОВО
 
     @typhon_visible("Add a cone (radius1 at the base, radius2 at the top, depth = height), as "
@@ -9323,10 +9191,8 @@ class BpyOpsMesh:
                            location: object = (0, 0, 0), rotation: object = (0, 0, 0),
                            scale: object = (1, 1, 1)) -> set:
         self.milieu.organism.stress(1)
-        _добавить_примитив(self.milieu, "Cone", _m.Cone(
-            radius1=_число(radius1, "radius1"), radius2=_число(radius2, "radius2"),
-            height=_число(depth, "depth"), segments=_целое(vertices, "vertices")),
-            location, rotation, scale)
+        _добавить_примитив(self.milieu, "CONE", location, rotation, scale, vertices=vertices,
+                           radius1=radius1, radius2=radius2, depth=depth)
         return _ГОТОВО
 
     @typhon_visible("Add a torus (major_radius of the ring, minor_radius of the tube), as "
@@ -9338,11 +9204,9 @@ class BpyOpsMesh:
                             location: object = (0, 0, 0), rotation: object = (0, 0, 0),
                             scale: object = (1, 1, 1)) -> set:
         self.milieu.organism.stress(1)
-        _добавить_примитив(self.milieu, "Torus", _m.Torus(
-            radius=_число(major_radius, "major_radius"),
-            tube_radius=_число(minor_radius, "minor_radius"),
-            segments=_целое(major_segments, "major_segments"),
-            sides=_целое(minor_segments, "minor_segments")), location, rotation, scale)
+        _добавить_примитив(self.milieu, "TORUS", location, rotation, scale,
+                           major_segments=major_segments, minor_segments=minor_segments,
+                           major_radius=major_radius, minor_radius=minor_radius)
         return _ГОТОВО
 
     @typhon_visible("Add a plane (size = edge length), as Blender's primitive_plane_add.")
@@ -9351,9 +9215,7 @@ class BpyOpsMesh:
                             location: object = (0, 0, 0), rotation: object = (0, 0, 0),
                             scale: object = (1, 1, 1)) -> set:
         self.milieu.organism.stress(1)
-        s = _число(size, "size")
-        _добавить_примитив(self.milieu, "Plane", _m.Plane(width=s, depth=s), location,
-                           rotation, scale)
+        _добавить_примитив(self.milieu, "PLANE", location, rotation, scale, size=size)
         return _ГОТОВО
 
     @typhon_visible("Add a grid plane (x_subdivisions × y_subdivisions), as Blender's "
@@ -9364,10 +9226,8 @@ class BpyOpsMesh:
                            location: object = (0, 0, 0), rotation: object = (0, 0, 0),
                            scale: object = (1, 1, 1)) -> set:
         self.milieu.organism.stress(1)
-        s = _число(size, "size")
-        _добавить_примитив(self.milieu, "Grid", _m.Plane(
-            width=s, depth=s, width_segs=_целое(x_subdivisions, "x_subdivisions"),
-            depth_segs=_целое(y_subdivisions, "y_subdivisions")), location, rotation, scale)
+        _добавить_примитив(self.milieu, "GRID", location, rotation, scale,
+                           x_subdivisions=x_subdivisions, y_subdivisions=y_subdivisions, size=size)
         return _ГОТОВО
 
     @typhon_visible("Add a filled circle (a flat n-gon disk), as Blender's "
@@ -9378,28 +9238,8 @@ class BpyOpsMesh:
                              location: object = (0, 0, 0), rotation: object = (0, 0, 0),
                              scale: object = (1, 1, 1)) -> set:
         self.milieu.organism.stress(1)
-        n = _целое(vertices, "vertices")
-        r = _число(radius, "radius")
-        мир = _войти_bpy(self.milieu)
-        точки = []
-        for i in range(n):
-            a = 2 * math.pi * i / n
-            точки.extend((r * math.cos(a), r * math.sin(a), 0.0))
-
-        def создать():
-            if fill_type == "NOTHING":
-                сегменты = []
-                for i in range(n):
-                    сегменты.extend((i, (i + 1) % n))
-                узел = мир.сцена.add_lines(точки, сегменты, parent=мир.контейнер,
-                                           name=мир.имя("Circle"))
-            else:
-                pm = _m.PolyMesh.from_faces(мир.сцена.h, точки, n, [list(range(n))])
-                узел = мир.сцена.add(pm, parent=мир.контейнер, name=мир.имя("Circle"))
-            _поза_добавления(мир, узел, location, rotation, scale)
-            _сделать_активным(мир, узел)
-        with мир.сцена.edit():
-            _делать(self.milieu, создать)
+        _добавить_примитив(self.milieu, "CIRCLE", location, rotation, scale,
+                           vertices=vertices, radius=radius, fill_type=fill_type)
         return _ГОТОВО
 
     @typhon_visible("rare::The monkey head is not available here; use another primitive.")
@@ -9607,6 +9447,24 @@ class BpyOpsMesh:
             _делать(self.milieu, lambda: мир.сцена.compute_normals(узел))
         return _ГОТОВО
 
+    @typhon_visible("Separate the active object into objects by loose parts, as Blender's "
+                    "separate(type='LOOSE'); an object made by join splits back into the "
+                    "objects joined.")
+    def separate(self, type: str = "LOOSE") -> set:
+        self.milieu.organism.stress(1)
+        мир = _войти_bpy(self.milieu)
+        узел = _активный(мир)
+        if узел is None:
+            _отказ("there is no active object; select one: "
+                   "bpy.context.view_layer.objects.active = obj")
+        новые = _делать(self.milieu, lambda: _блендер.separate(мир.сцена, узел, mode=type))
+        for н in новые:
+            _учесть(мир, н)
+        _освежить_позы(мир, [узел])
+        с = _bpy(мир)
+        с.выделенные = [узел.id] + [н.id for н in новые]
+        return _ГОТОВО
+
     @typhon_visible("rare::Deleting faces is not available here.")
     def delete(self, type: str = "VERT") -> set:
         self.milieu.organism.stress(1)
@@ -9673,7 +9531,8 @@ class BpyOpsObject:
         def удалить():
             for nd in узлы:
                 if nd in мир.узлы():
-                    мир.сцена.remove_node(nd)
+                    # как в Blender: потомки остаются на своих местах (общая либа масок)
+                    _блендер.delete(мир.сцена, nd, children=False)
                     if с.камера_сцены == nd.id:
                         с.камера_сцены = None
             с.выделенные = []
@@ -9700,18 +9559,18 @@ class BpyOpsObject:
 
         def копировать():
             for nd in self._выделенные(мир):
-                копия = _m.load_object(_m.dump_object(nd.payload)) if nd.payload is not None \
-                    else _m.Empty()
-                н = мир.сцена.add(копия, parent=nd.parent, name=мир.имя(nd.name.split(".")[0]))
-                if nd.material is not None:
-                    мир.сцена.set_material(н, nd.material)
-                п_стар = _поза(мир, nd)
-                п = _Поза(н, п_стар.фикс)
-                п.loc = _сумма(п_стар.loc, сдвиг)
-                п.rot, п.scale, п.quat = п_стар.rot, п_стар.scale, п_стар.quat
-                мир.объекты[н.id] = п
-                п.применить(мир.сцена)
+                # общей либой масок (тот же код у тула duplicate); как в Blender —
+                # копируются выделенные объекты, без невыделенных потомков
+                н = _блендер.duplicate(мир.сцена, [nd], offset=сдвиг, children=False)[0]
+                _учесть(мир, н)
                 с.слоты[н.id] = list(с.слоты.get(nd.id, []))
+                for имя_д, д in list(с.лампы.items()) + list(с.камеры.items()):
+                    if nd.id in д.узлы:
+                        д.узлы.append(н.id)
+                        знаки = getattr(с, "знаки_ламп" if д in с.лампы.values() else
+                                        "знаки_камер", None)
+                        if знаки is not None:
+                            знаки[н.id] = имя_д
                 новые.append(н.id)
             с.выделенные = новые
             if новые:
@@ -9729,19 +9588,12 @@ class BpyOpsObject:
             _отказ("there is no active object to join into")
 
         def слить():
-            for nd in self._выделенные(мир):
-                if nd is цель:
-                    continue
-                меш = _меш_в_мире(мир, nd, цель)
-                обратно = _обратная_поза(мир, цель)
-                поз = меш.positions
-                новые = []
-                for i in range(меш.vertex_count):
-                    новые.extend(обратно(поз[3 * i], поз[3 * i + 1], поз[3 * i + 2]))
-                мир.сцена.attach_to_multi(цель, меш.with_positions(новые))
-                мир.сцена.remove_node(nd)
+            # общей либой масок (тот же код у тула join)
+            _блендер.join(мир.сцена, цель, [nd for nd in self._выделенные(мир)
+                                             if nd is not цель])
             с.выделенные = [цель.id]
         _делать(self.milieu, слить)
+        _освежить_позы(мир, [цель])
         return _ГОТОВО
 
     @typhon_visible("Switch the active object to 'EDIT' or 'OBJECT' mode, as Blender's "
@@ -9781,7 +9633,8 @@ class BpyOpsObject:
             for nd in узлы:
                 if isinstance(nd.payload, (_m.GeneratedObject, _m.ModifiedObject, _m.CADBody,
                                            _m.MultiObject)):
-                    мир.сцена.to_poly(nd)
+                    _блендер.apply_modifiers(мир.сцена, nd) if _блендер.stack_of(nd) \
+                        is not None else мир.сцена.to_poly(nd)
         _делать(self.milieu, превратить)
         return _ГОТОВО
 
@@ -9845,8 +9698,9 @@ class BpyOpsObject:
             _отказ('the active object has no modifier "%s"' % modifier)
 
         def схлопнуть():
-            мир.сцена.to_poly(узел)
+            _блендер.apply_modifiers(мир.сцена, узел)
         _делать(self.milieu, схлопнуть)
+        _освежить_позы(мир, [узел])
         return _ГОТОВО
 
     @typhon_visible("Remove a modifier from the active object by name.")
@@ -9909,7 +9763,7 @@ class BpyOpsObject:
         с.лампы[имя_д] = д
 
         def создать():
-            узел = _новый_объект_лампы(мир, имя, д)
+            узел = _учесть(мир, _новый_объект_лампы(мир, имя, д))
             _поза_добавления(мир, узел, location, rotation, scale)
             _сделать_активным(мир, узел)
         _делать(self.milieu, создать)
@@ -9927,7 +9781,7 @@ class BpyOpsObject:
         с.камеры[имя_д] = д
 
         def создать():
-            узел = _новый_объект_камеры(мир, "Camera", д)
+            узел = _учесть(мир, _новый_объект_камеры(мир, "Camera", д))
             _поза_добавления(мир, узел, location, rotation, scale)
             _сделать_активным(мир, узел)
             if с.камера_сцены is None:
@@ -9943,7 +9797,7 @@ class BpyOpsObject:
         мир = _войти_bpy(self.milieu)
 
         def создать():
-            узел = мир.сцена.add_empty(name=мир.имя("Empty"), parent=мир.контейнер)
+            узел = _учесть(мир, _блендер.create_object(мир.сцена, "EMPTY"))
             _поза_добавления(мир, узел, location, rotation, scale)
             _сделать_активным(мир, узел)
         _делать(self.milieu, создать)
@@ -9958,10 +9812,7 @@ class BpyOpsObject:
         мир = _войти_bpy(self.milieu)
 
         def создать():
-            t = _m.Text(text="Text", size=_число(radius, "radius"), height=0.0001, family="sans",
-                        fonts=мир.сцена.fonts)
-            узел = мир.сцена.add(t, parent=мир.контейнер, name=мир.имя("Text"))
-            мир.объекты[узел.id] = _Поза(узел, False)
+            узел = _учесть(мир, _блендер.create_object(мир.сцена, "TEXT", size=radius))
             _поза_добавления(мир, узел, location, rotation, scale)
             _сделать_активным(мир, узел)
         _делать(self.milieu, создать)
@@ -9978,14 +9829,35 @@ class BpyOpsObject:
         self.milieu.organism.stress(1)
         return _ГОТОВО
 
-    @typhon_visible("Parent the selected objects to the active one, as Blender's parent_set.")
+    @typhon_visible("Parent the selected objects to the active one, as Blender's parent_set: "
+                    "they stay where they are in the world.")
     def parent_set(self, type: str = "OBJECT", keep_transform: bool = False) -> set:
         self.milieu.organism.stress(1)
         мир = _войти_bpy(self.milieu)
         цель = _активный(мир)
-        for nd in self._выделенные(мир):
-            if nd is not цель:
-                _делать(self.milieu, lambda nd=nd: мир.сцена.set_parent(nd, цель))
+        if цель is None:
+            _отказ("there is no active object to parent to")
+        дети = [nd for nd in self._выделенные(мир) if nd is not цель]
+        for nd in дети:
+            # как Ctrl+P в Blender: объект остаётся на месте в мире (общая либа масок)
+            _делать(self.milieu, lambda nd=nd: _блендер.set_parent(мир.сцена, nd, цель,
+                                                                   keep_world=True))
+        _освежить_позы(мир, дети)
+        return _ГОТОВО
+
+    @typhon_visible("Clear the parent of the selected objects, as Blender's parent_clear: "
+                    "type 'CLEAR' (the object jumps to its local pose in the world) or "
+                    "'CLEAR_KEEP_TRANSFORM' (it stays where it is).")
+    def parent_clear(self, type: str = "CLEAR") -> set:
+        self.milieu.organism.stress(1)
+        if type not in ("CLEAR", "CLEAR_KEEP_TRANSFORM", "CLEAR_INVERSE"):
+            _отказ("type is 'CLEAR' or 'CLEAR_KEEP_TRANSFORM'")
+        мир = _войти_bpy(self.milieu)
+        узлы = self._выделенные(мир)
+        for nd in узлы:
+            _делать(self.milieu, lambda nd=nd: _блендер.set_parent(
+                мир.сцена, nd, None, keep_world=type == "CLEAR_KEEP_TRANSFORM"))
+        _освежить_позы(мир, узлы)
         return _ГОТОВО
 
 
@@ -9996,30 +9868,6 @@ def _уникальное(словарь, основа):
         имя = "%s.%03d" % (основа, k)
         k += 1
     return имя
-
-
-def _обратная_поза(мир, узел):
-    """Функция: мировая точка → локальные координаты узла (для join)."""
-    M = узел.world_matrix()
-    m = M.m if hasattr(M, "m") else M
-    R = ((m[0], m[1], m[2]), (m[4], m[5], m[6]), (m[8], m[9], m[10]))
-    t = (m[3], m[7], m[11])
-    # обратная 3×3
-    a, b, c = R[0]
-    d, e, f = R[1]
-    g, h, i = R[2]
-    det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
-    if abs(det) < 1e-15:
-        return lambda x, y, z: (x, y, z)
-    inv = ((e * i - f * h, c * h - b * i, b * f - c * e),
-           (f * g - d * i, a * i - c * g, c * d - a * f),
-           (d * h - e * g, b * g - a * h, a * e - b * d))
-
-    def обратно(x, y, z):
-        p = (x - t[0], y - t[1], z - t[2])
-        return tuple((inv[r][0] * p[0] + inv[r][1] * p[1] + inv[r][2] * p[2]) / det
-                     for r in range(3))
-    return обратно
 
 
 def _применить_доп(milieu, узел, д):
@@ -10306,7 +10154,7 @@ class Scene:
         мир = self._мир()
         с = _bpy(мир)
         if с.мир_сцены is None:
-            с.миры["World"] = _МирBpy("World")
+            с.миры["World"] = _МирBpy("World", по_умолчанию=True)
             с.мир_сцены = "World"
         w = World(self.milieu)
         w._имя = с.мир_сцены
@@ -10498,15 +10346,22 @@ class Collection:
         def все():
             return [(nd.name, _объект(milieu, nd)) for nd in группа.children]
 
+        # коллекция Blender не двигает объекты: родитель меняется с сохранением места
+        # (общая либа масок)
         def связать(obj):
             узел = _узел(мир, obj)
             if узел.parent is not группа:
-                _делать(milieu, lambda: мир.сцена.set_parent(узел, группа))
+                _делать(milieu, lambda: _блендер.set_parent(
+                    мир.сцена, узел, None if группа is мир.контейнер else группа,
+                    keep_world=True))
+                _освежить_позы(мир, [узел])
 
         def отвязать(obj):
             узел = _узел(мир, obj)
             if группа is not мир.контейнер:
-                _делать(milieu, lambda: мир.сцена.set_parent(узел, мир.контейнер))
+                _делать(milieu, lambda: _блендер.set_parent(мир.сцена, узел, None,
+                                                            keep_world=True))
+                _освежить_позы(мир, [узел])
         return _коллекция(milieu, все, link=связать, unlink=отвязать)
 
     @typhon_visible("Child collections: link(collection).")
@@ -10814,7 +10669,7 @@ def _экспорт_bpy(milieu, путь, use_selection=False, up="Z", расш�
     def собрать():
         г = мир.сцена.add_empty(name="export", parent=мир.контейнер)
         for nd in узлы:
-            мир.сцена.set_parent(nd, г)
+            _блендер.set_parent(мир.сцена, nd, г, keep_world=True)
         группа_ref.append(г)
     _делать(milieu, собрать, менять=False)
     try:
@@ -10826,7 +10681,8 @@ def _экспорт_bpy(milieu, путь, use_selection=False, up="Z", расш�
     finally:
         def вернуть():
             for nd, родитель in родители:
-                мир.сцена.set_parent(nd, родитель)
+                _блендер.set_parent(мир.сцена, nd, None if родитель is мир.контейнер
+                                    else родитель, keep_world=True)
             мир.сцена.remove_node(группа_ref[0])
         _делать(milieu, вернуть, менять=False)
     return _ГОТОВО
@@ -11211,7 +11067,8 @@ def _поле_данных(имя, тип, обновить):
             значение = _строка(значение, имя)
         elif тип is tuple:
             значение = tuple(_число(x, имя) for x in значение)
-        setattr(self._д, имя, значение)
+        # проверка и перевод — общей либой масок (те же правила у тулов модуля)
+        _без_чужих_слов(self._д.set, **{имя: значение})
         обновить(self)
     return property(взять, поставить)
 
@@ -11370,7 +11227,8 @@ def _объекты(milieu):
         узел = _узел(мир, obj)
 
         def удалить():
-            мир.сцена.remove_node(узел)
+            # как в Blender: потомки остаются на своих местах (общая либа масок)
+            _блендер.delete(мир.сцена, узел, children=False)
             if узел.id in с.выделенные:
                 с.выделенные.remove(узел.id)
             if с.активный == узел.id:

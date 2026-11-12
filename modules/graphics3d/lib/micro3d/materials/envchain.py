@@ -20,7 +20,7 @@ import math
 from ..core.errors import MalformedError
 from ..core.limits import _builder_h
 from .graph import CompiledField, Tex
-from .mapping import DirectionMap, DirectionPoint
+from .mapping import DirectionMap, DirectionPoint, _sphere_uv
 from .texture import ImageTexture, build_mips
 from ..image.model import Image
 
@@ -133,9 +133,8 @@ class EnvChain:
 
 
 def _uv(d):
-    x, y, z = d
-    return (math.atan2(x, -z) / (2.0 * math.pi) + 0.5,
-            math.atan2(y, math.sqrt(x * x + z * z)) / math.pi + 0.5)
+    """Направление → (u, v) latlong — `mapping._sphere_uv` (одно определение; у полюса u = 0.5, как у шейдера)."""
+    return _sphere_uv(d[0], d[1], d[2])
 
 
 def _dir(u, v):

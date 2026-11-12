@@ -9,7 +9,10 @@
 `metadata`, `allowed-tools` — сведения как есть, без толкования (`allowed-tools` — не право).
 
 Тело — инструкция. Блок кода с меткой `tool-grants` — права навыка: строгий YAML, ровно секции `tools:` и `deny:` файла
-роли; здесь проверяется только форма, полную проверку делает Grant-API ролей при загрузке. Блок остаётся в тексте.
+роли; здесь проверяется только форма, полную проверку делает Grant-API ролей при загрузке. Инструкция — проза БЕЗ блока
+(арх модуля §4а, решение владельца 05.11, v26.182): в ответ `load_skill` / `load_skill_for*` блок не идёт — права ложатся
+в ленту сообщениями-правами, агенту печатается проза; по ней же — предел строк тела у `check_skill`. Блок и проза делятся
+одним сканером блоков кода: что разобрано как права, то и вырезано из прозы.
 Права на тулы из `[grant].forbidden` отбрасываются здесь же (их список уходит в `dropped`); запреты на них живы —
 запрет только сужает."""
 import dataclasses
@@ -35,7 +38,7 @@ class GrantsBlockError(ValueError):
 
 @dataclasses.dataclass(frozen=True)
 class SkillFile:
-    """Разобранный `SKILL.md`: имя, анонс, инструкция (тело целиком), права (`tools` — отображения формата роли),
+    """Разобранный `SKILL.md`: имя, анонс, инструкция (тело без блока `tool-grants`), права (`tools` — отображения формата роли),
     запреты (имена тулов), отброшенные невыдаваемые тулы, сведения шапки, причина отказа блока прав (или `None`)."""
     name: str
     description: str
@@ -93,18 +96,18 @@ def _description(value):
     return value.strip()
 
 
-def _blocks(body):
-    """Тексты блоков кода с меткой `tool-grants`."""
+def _fenced(lines):
+    """Блоки кода тела: `(метка, первая строка, строка за концом, строки содержимого)`; строки — индексы `lines`,
+    забор открытия и закрытия входят в диапазон. Незакрытый блок идёт до конца тела."""
     found = []
-    lines = body.split('\n')
     index = 0
     while index < len(lines):
-        line = lines[index].rstrip('\r')
-        stripped = line.lstrip()
+        stripped = lines[index].rstrip('\r').lstrip()
         fence = next((mark for mark in _CODE_FENCES if stripped.startswith(mark)), None)
         if fence is None:
             index += 1
             continue
+        start = index
         run = len(stripped) - len(stripped.lstrip(fence[0]))
         label = stripped[run:].strip()
         content = []
@@ -115,10 +118,32 @@ def _blocks(body):
                 break
             content.append(lines[index].rstrip('\r'))
             index += 1
-        if label == GRANTS_LABEL:
-            found.append('\n'.join(content))
         index += 1
+        found.append((label, start, min(index, len(lines)), content))
     return found
+
+
+def _blocks(body):
+    """Тексты блоков кода с меткой `tool-grants`."""
+    return ['\n'.join(content) for label, _start, _end, content in _fenced(body.split('\n')) if label == GRANTS_LABEL]
+
+
+def _prose(body):
+    """Тело без блоков `tool-grants` (забор с ними): то, что читает агент. Пустые строки на месте вырезанного
+    схлопываются в одну."""
+    lines = body.split('\n')
+    cut = set()
+    for label, start, end, _content in _fenced(lines):
+        if label == GRANTS_LABEL:
+            cut.update(range(start, end))
+    kept = []
+    for index, line in enumerate(lines):
+        if index in cut:
+            continue
+        if not line.strip() and kept and not kept[-1].strip() and (index - 1 in cut or index + 1 in cut):
+            continue
+        kept.append(line)
+    return '\n'.join(kept)
 
 
 def _grants(ctx, body):
@@ -159,4 +184,4 @@ def parse(ctx, text, folder_name, forbidden):
     banned = {item.casefold() for item in forbidden}
     dropped = tuple(dict.fromkeys(item['tool'] for item in tools if item['tool'].casefold() in banned))
     tools = tuple(item for item in tools if item['tool'].casefold() not in banned)        # запрет только сужает — жив
-    return SkillFile(name, description, body.lstrip('\n'), tools, deny, dropped, extra, error)
+    return SkillFile(name, description, _prose(body).lstrip('\n'), tools, deny, dropped, extra, error)

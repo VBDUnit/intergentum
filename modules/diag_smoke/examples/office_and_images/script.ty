@@ -36,8 +36,10 @@ MARKS = ["OK-notes", "OK-docx True Intergentum", "OK-xlsx [['name', 'value'], ['
 
 def report(request):
     missing = [mark for mark in MARKS if mark not in request]
+    # Блок прав навыка в запрос модели не попадает (арх модуля навыков §4а, v26.182; трасса coral 12.11): три
+    # загруженных навыка — ни одного «tool-grants» в том, что видит модель.
     return ("SMOKE DONE: missing=" + " | ".join(missing) + " errors=" +
-            str(request.count("Error while running")))
+            str(request.count("Error while running")) + " grants=" + str(request.count("tool-grants")))
 
 def agent(request):
     step = request.count("SMOKESTEP ")

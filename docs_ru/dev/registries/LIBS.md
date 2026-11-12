@@ -20,8 +20,8 @@
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
 | fontgate | graphics3d | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
-| micro3d | graphics3d | 1.0.0 | поставка micro3d 12.11 (micro3d_release_2026-11-12_1, «3D: micro3d и фасад») | ready | да |  |
-| micro3d_masks | graphics3d | 1.2.0 | поставка фасада 3D 12.11 (заход 7а) | ready | да |  |
+| micro3d | graphics3d | 1.0.1 | поставка 3D 12.11 вечер (micro3d 1.0.1) | ready | да |  |
+| micro3d_masks | graphics3d | 1.2.0 | поставка 3D 12.11 вечер (раздел blender, оси — свойство сцены) | ready | да |  |
 | markup | gui | 0.1.0 | оригинал — modules/gui/lib/markup | in_progress | да |  |
 | fontgate | images | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microimg | images | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |

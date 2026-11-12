@@ -39,9 +39,9 @@ def _hosts():
 
 
 def _assertions(ctx):
-    from modules.video_audio.assertions import audio, recognize, video
+    from modules.video_audio.assertions import audio, moment, recognize, video
     names = []
-    for descriptor in recognize.assertions() + audio.assertions() + video.assertions():
+    for descriptor in recognize.assertions() + audio.assertions() + video.assertions() + moment.assertions():
         ctx.kernel_register_assertion_atomic(**descriptor)
         names.append(descriptor['name'])
     state.ASSERTIONS = tuple(names)

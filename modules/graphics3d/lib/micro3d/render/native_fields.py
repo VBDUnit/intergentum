@@ -377,8 +377,9 @@ class _Gen:
                 kk = "xyz".index(a_)
                 ci, cj, ck = _C[i], _C[j], _C[kk]
                 r = self.tmp()
-                self.emit("float4 %s = float4(atan2(%s.%s, %s.%s) / 6.283185307179586 + 0.5, %s.%s, 0.0, 0.0);"
-                          % (r, p, cj, p, ci, p, ck))
+                self.emit("float4 %s = float4(0.5, %s.%s, 0.0, 0.0);" % (r, p, ck))   # atan2(0, 0) — NaN на D3D11
+                self.emit("if (%s.%s != 0.0 || %s.%s != 0.0) { %s.x = atan2(%s.%s, %s.%s) / 6.283185307179586 + 0.5; }"
+                          % (p, cj, p, ci, r, p, cj, p, ci))
                 outs = [r]
                 for d in (dx, dy):
                     rd = self.tmp()
@@ -447,8 +448,11 @@ class _Gen:
         """Точка/направление → (долгота, широта) и их производные (`mapping._sphere_uv`, `_sphere_uv_d`)."""
         r = self.tmp()
         self.emit("float %s_h = sqrt(%s.x * %s.x + %s.z * %s.z);" % (r, p, p, p, p))
-        self.emit("float4 %s = float4(atan2(%s.x, -%s.z) / 6.283185307179586 + 0.5, "
-                  "atan2(%s.y, %s_h) / 3.14159265358979 + 0.5, 0.0, 0.0);" % (r, p, p, p, r))
+        # atan2(0, 0) не определён (D3D11 на видеокарте — NaN): у полюса u любой, у нулевого вектора — экватор
+        self.emit("float4 %s = float4(0.5, 0.5, 0.0, 0.0);" % r)
+        self.emit("if (%s_h > 0.0) { %s.x = atan2(%s.x, -%s.z) / 6.283185307179586 + 0.5; }" % (r, r, p, p))
+        self.emit("if (%s_h > 0.0 || %s.y != 0.0) { %s.y = atan2(%s.y, %s_h) / 3.14159265358979 + 0.5; }"
+                  % (r, p, r, p, r))
         outs = [r]
         for d in (dx, dy):
             rd = self.tmp()

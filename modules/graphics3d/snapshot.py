@@ -4,10 +4,10 @@
 читает свою входную версию сцены и отдаёт новую — повтор даёт ту же версию, побочных действий в мире нет. Имена
 протокола носит только `main.py`."""
 from modules.graphics3d import state
-from modules.graphics3d.tools import files, scene, view
+from modules.graphics3d.tools import files, mesh, scene, view
 
 #: Группы тулов (модули с `tools(settings) → [(дескриптор, тело)]`); тулы приходят заходами (ТЗ модуля §1).
-TOOL_GROUPS = (scene, view, files)
+TOOL_GROUPS = (scene, mesh, view, files)
 
 
 def bodies():

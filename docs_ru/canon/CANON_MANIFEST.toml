@@ -62,7 +62,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "299ddfb3ff3ca0c4e510088da24037f6"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "c95d06056f7012b509c0da2f80f3ab2e"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "1987fbca4f2b6312a7f5e3da3ab3a8ae"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "2a367bcb7e9777766ad5a2ab687fee7c"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
@@ -1226,4 +1226,9 @@ files = 158
 [[history]]
 date = "2026-11-10"
 verdict = "v26.195: агенту не говорят «это не настоящий Python» — говорят «запрещено всё, кроме…» (решение владельца 11.11, трасса pierre): норма у TyphonHeavy §II.3.5, описание и additionalmessages run_python, уровни детализации, напоминание после запуска, пакеты; концепт TyphonHeavy, TyphonLight, python_scripts"
+files = 158
+
+[[history]]
+date = "2026-11-12"
+verdict = "v26.196: инференс — остановка генерации в любой фазе (письмо GUI, решение владельца 12.11, код в main 404786c)"
 files = 158
