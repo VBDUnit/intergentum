@@ -31,7 +31,7 @@ def skill(step, name):
 
 #: Что печатает каждый удачный шаг (вывод скрипта и ответы команд); в тексте вызовов меток нет — они склеиваются.
 MARKS = ["OK-notes", "OK-docx True Intergentum", "OK-xlsx [['name', 'value'], ['alpha', 1], ['beta', 20]]",
-         "OK-pptx ['Smoke slide', 'Results']", "OK-pdf 1 True", "OK-label (480, 160) RGBA", "OK-gif 12",
+         "OK-pptx ['Smoke slide', 'Results']", "OK-pdf 1 True", "OK-label (480, 160) RGBA True 4", "OK-gif 12",
          "OK-thumb (120, 40)", "smoke_shell.png PNG 200x100", "QR-Code:smoke test"]
 
 def report(request):
@@ -148,7 +148,7 @@ def agent(request):
             'd.text((20, 20), "Земля", font=f, fill="#ffffff")',
             'd.text((20, 90), "Earth", font=f, fill="#8fd3ff")',
             'img.save("label.png")',
-            'print("OK-" + "label", img.size, img.mode)'])
+            'print("OK-" + "label", img.size, img.mode, f.getlength("Earth") > 0, len(f.getbbox("Земля")))'])
     if step == 10:
         return python(10, cwd, "Pillow", [
             'import math',

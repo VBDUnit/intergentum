@@ -86,7 +86,7 @@ def agent(request):
     if step == 8:
         return shell(8, cwd, "sox, soxi", "soxi voice.flac && sox voice.flac short.wav trim 0 0.5")
     if step == 9:
-        return python(9, cwd, "Python archive modules", [
+        return python(9, cwd, "Archives", [
             'import zipfile',
             'import tarfile',
             'import os',

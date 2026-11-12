@@ -1920,7 +1920,7 @@ class TarFile(_Читатель):
     @typhon_visible(
         ("Open one member for reading: read() on what comes back, then close(). member is a"
         " name or a TarInfo. A directory gives None."))
-    def extractfile(self, member: object) -> "ExtFile | None":
+    def extractfile(self, member: object) -> "ExtFile":
         self.milieu.organism.stress(1)
         self._живой()
         имя = self._имя_члена(member)
@@ -2968,7 +2968,7 @@ RarfileModule.TYPHON_EXPORTS = {"RarFile": RarFile}
 Py7zrModule.TYPHON_EXPORTS = {"SevenZipFile": SevenZipFile}
 
 ФАСАД = Facade(
-    name="Python archive modules",
+    name="Archives",
     description=(
         "Archives and encodings: zipfile, tarfile, rarfile, py7zr, gzip, bz2, lzma, base64, "
         "binascii — archives by file name, as a file opened with 'rb', or as bytes. Reads zip, tar "

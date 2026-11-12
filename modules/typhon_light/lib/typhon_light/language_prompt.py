@@ -142,6 +142,8 @@ operators       + - * / // % **, comparisons, and / or / not, in / not in
 del             del x, del xs[i], del xs[i:j], del d[k]
 comprehensions  [f(x) for x in xs if cond], and the dict/set forms, nested
 f-strings       f"{x}", f"{x:>10}", f"{x!r}", f"{x:05d}", f"{x:,}"
+%-formatting    "%s: %5.2f" % (name, x), "%(n)d" % d
+generators      sum(x * x for x in xs) -- computed at once, as a list
 methods         every method of the built-in types, as in Python
 ```
 
@@ -204,6 +206,18 @@ only call it.
 
 **Order does not matter.** Functions are collected before the script runs, so a function
 declared at the bottom can be called from the top.
+
+**Recursion is shallow here.** Every level of nesting costs more than the one above it, so a
+function that calls itself stops a couple of dozen levels deep. For anything deeper -- walking
+a tree, a graph, nested data -- use a loop with your own stack:
+
+```
+stack = [root]
+while stack:
+    node = stack.pop()
+    ...                # work with node
+    stack.extend(node["children"])
+```
 
 **Variables work exactly as in Python.** Reading an outer variable needs no declaration;
 **writing** to one needs `global`. Plain assignment inside a function creates a local:

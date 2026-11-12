@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "typhon_light"
-version = "0.6.8"
-source_repo = "поставка TyphonLight 0.6.8 (11.11.2026): del"
+version = "0.6.9"
+source_repo = "поставка TyphonLight 0.6.9 (12.11.2026): генераторные выражения, кортеж в скобках как цель цикла, %-форматирование строк, абзац о рекурсии"
 source_commit = ""
 status = "ready"
 mirrors = []

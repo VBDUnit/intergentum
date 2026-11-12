@@ -37,7 +37,7 @@ FACADES = {
     'images': ('Pillow',),
     'video_audio': ('PyAV', 'OpenCV', 'Pydub'),
     'documents': ('Documents', 'Matplotlib', 'Codes'),
-    'archives': ('Python archive modules',),
+    'archives': ('Archives',),
     'graphics3d': ('ThreeD',),
 }
 COMMANDS = {

@@ -842,27 +842,23 @@ class _Parser:
         seen = set()
         if not self._at_op(")"):
             self._parse_call_arg(args, keywords, seen)
+            if self._at_name("for"):
+                # `sum(x for x in xs)` — генераторное выражение единственным аргументом, без
+                # своих скобок. Вычисляется СРАЗУ как список, по цене списочного включения
+                # (как у TyphonHeavy). Ленивости нет: `any(...)` пройдёт всё до конца.
+                if len(args) != 1 or keywords:
+                    self._error("Generator expression must be parenthesized")
+                gens = self._parse_comp_clauses()
+                args[0] = self._new(ast.ListComp, args[0], gens, pos=args[0].pos)
+                if not self._at_op(")"):
+                    self._error("Generator expression must be parenthesized")
             while self._at_op(","):
                 self._advance()
                 if self._at_op(")"):
                     break
                 self._parse_call_arg(args, keywords, seen)
-        # `sum(x for x in xs)` — генераторное выражение в аргументе. Привычнейшая
-        # питоновская форма, и модель пишет её не задумываясь. Без этой проверки отказ был
-        # «ожидалось ')'» — верно по букве и бесполезно по смыслу: автор не понимает, что
-        # именно не так, и ищет пропущенную скобку.
-        if self._at_name("for"):
-            # Расхождение только если форма ПОЛНАЯ: `f(x for x in xs)` — верный питоновский
-            # код. `f(x for)` неверен и в Python, это обычная синтаксическая ошибка.
-            хвост = self.toks[self.i + 1] if self.i + 1 < len(self.toks) else None
-            полная = хвост is not None and хвост.type == Tok.NAME
-            if полная:
-                self._расхождение(
-                    "genexpr",
-                    "generator expressions are blocked here: `f(x for x in xs)` does not work "
-                    "here. Build a list first -- `f([x for x in xs])` -- list "
-                    "comprehensions do work")
-            self._error("invalid syntax: expected a loop variable after 'for'")
+                if self._at_name("for"):
+                    self._error("Generator expression must be parenthesized")
         self._expect_op(")")
         return self._new(ast.Call, func, args, keywords, pos=func.pos)
 
@@ -977,6 +973,11 @@ class _Parser:
         if self._at_op(")"):
             self._advance(); return self._new(ast.Tuple, [], pos=p)
         first = self.parse_expr()
+        if self._at_name("for"):
+            # `(x for x in xs)` — генераторное выражение в своих скобках: сразу список
+            gens = self._parse_comp_clauses()
+            self._expect_op(")")
+            return self._new(ast.ListComp, first, gens, pos=p)
         if self._at_op(","):
             elts = [first]
             while self._at_op(","):

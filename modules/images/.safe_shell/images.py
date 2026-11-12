@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# external-environment
 """Команды SafeShell модуля картинок: convert, composite, identify, compare, montage,
-rsvg-convert — над microimg 1.3.2.
+rsvg-convert — над microimg 1.3.1.
 
 `mogrify` нет намеренно: он правит файлы на месте, а файлы часто — вложения ленты, и ошибку
 агента не отменить. `magick` нет, как в Debian 12 (IM 6). Без них — «command not found».
@@ -2883,3 +2884,584 @@ def _svg_в_размер(текст, ш, в, запасной):
                              fit_max=max(2048, ш, в)).to_frame()
     except Exception:
         return mi.resize(запасной, ш, в)
+
+
+# ═════════════════════════ версии и справки ═════════════════════════
+
+# Первое, чем модель проверяет утилиту, — `-version`, `--help`, `-list format` (трасса
+# модулей 09.11): отказ на них она читает как «утилиты нет». Ответы сняты с настоящих
+# утилит; справка — только по флагам, которые у команды есть. Обработка — обёрткой
+# главного метода: флаги добавляются к объявлению, ответ уходит до разбора остального.
+#
+# Правило: формы флага; out/err — тексты; код; «одна» — только если других слов нет
+# (`unzip -v` без архива — версия, с архивом — подробный список); пустые формы — команда
+# без единого слова; «значение» — флаг со значением (`-list format`).
+
+import inspect as _inspect_спр
+
+from safeshell.declaration import Flag as _Flag_спр, declaration_of as _объявление_спр
+
+
+def _ответ_справки(ctx, правило, значение=None):
+    out, err, код = правило["out"], правило["err"], правило["код"]
+    if правило.get("значение") is not None:
+        if (значение or "").lower() == правило["значение"]:
+            out = _ТЕКСТЫ_СПРАВОК.get("список", "")
+        else:
+            прог = _ПРЕФИКСЫ_СПРАВОК.get(правило["команда"], правило["команда"])
+            известные = ("color", "configure", "delegate", "font", "format", "magic",
+                         "module", "resource", "type")
+            if (значение or "").lower() in известные:
+                err = "%s: list type `%s' is not available; available: format\n" % (прог, значение)
+            else:
+                err = "%s: unrecognized list type `%s' @ error/%s.c/%sImageCommand/%s.\n" % (
+                    прог, значение, правило["команда"], правило["команда"].capitalize(),
+                    {"convert": 1979, "identify": 719}.get(правило["команда"], 0))
+            out, код = "", 1
+    if out:
+        ctx.write(out)
+    if err:
+        ctx.write_error(_ТЕКСТЫ_СПРАВОК.get(err, err))
+    return код
+
+
+def _справки(cls, правила):
+    д = _объявление_спр(cls)
+    занятые = set(д.supported_forms())
+    новые = []
+    for i, пр in enumerate(правила):
+        свои = [ф for ф in пр["формы"] if ф not in занятые]
+        if свои:
+            занятые.update(свои)
+            новые.append(_Flag_спр(*свои, param="_спр%d" % i,
+                                   takes_value=пр.get("значение") is not None,
+                                   description=("Print version information" if any(
+                                       "ver" in ф for ф in свои) else "Print help")))
+    оригинал = д.main
+    имена = [ф.param for ф in новые]
+
+    async def главный(self, ctx, *слова, **kw):
+        for имя in имена:
+            kw.pop(имя, None)
+        написано = [с for с in ctx.written if с.kind in ("flag", "plain")]
+        for пр in правила:
+            if not пр["формы"]:
+                if not написано:
+                    return _ответ_справки(ctx, пр)
+                continue
+            for i, с in enumerate(ctx.written):
+                if с.kind == "flag" and с.text in пр["формы"]:
+                    if пр["одна"] and len(написано) != 1:
+                        break
+                    значение = None
+                    if i + 1 < len(ctx.written) and ctx.written[i + 1].kind == "value":
+                        значение = ctx.written[i + 1].text
+                    return _ответ_справки(ctx, пр, значение)
+        итог = оригинал(self, ctx, *слова, **kw)
+        if _inspect_спр.isawaitable(итог):
+            итог = await итог
+        return итог
+
+    подпись = _inspect_спр.signature(оригинал)
+    параметры = list(подпись.parameters.values())
+    хвост = [п for п in параметры if п.kind is _inspect_спр.Parameter.VAR_KEYWORD]
+    параметры = [п for п in параметры if п.kind is not _inspect_спр.Parameter.VAR_KEYWORD]
+    параметры += [_inspect_спр.Parameter(имя, _inspect_спр.Parameter.KEYWORD_ONLY, default=None)
+                  for имя in имена] + хвост
+    главный.__signature__ = подпись.replace(parameters=параметры)
+    главный.__name__ = оригинал.__name__
+    главный.__safeshell_main__ = True
+    setattr(cls, оригинал.__name__, главный)
+    д.main = главный
+    д.flags = tuple(д.flags) + tuple(новые)
+    д.result_codes = frozenset(д.result_codes) | {пр["код"] for пр in правила} | (
+        {1} if any(пр.get("значение") is not None for пр in правила) else set())
+
+
+def _приложить_справки():
+    for значение in list(globals().values()):
+        if isinstance(значение, type):
+            д = _объявление_спр(значение)
+            if д is not None and д.cls is значение and д.name in _СПРАВКИ:
+                правила = [dict(пр, команда=д.name) for пр in _СПРАВКИ[д.name]]
+                _справки(значение, правила)
+
+_СПРАВКИ = {'convert': [{'формы': ['-version', '--version'],
+              'out': 'Version: ImageMagick 6.9.12-98 Q16 x86_64 18038 '
+                     'https://legacy.imagemagick.org\n'
+                     'Copyright: (C) 1999 ImageMagick Studio LLC\n'
+                     'License: https://imagemagick.org/script/license.php\n'
+                     'Features: Cipher DPC Modules OpenMP(4.5) \n'
+                     'Delegates (built-in): bzlib djvu fftw fontconfig freetype heic jbig jng jp2 '
+                     'jpeg lcms lqr ltdl lzma openexr pangocairo png raw tiff webp wmf x xml '
+                     'zlib\n',
+              'err': '',
+              'код': 0,
+              'одна': False,
+              'значение': None},
+             {'формы': ['-help', '--help'],
+              'out': 'Version: ImageMagick 6.9.12-98 Q16 x86_64 18038 '
+                     'https://legacy.imagemagick.org\n'
+                     'Copyright: (C) 1999 ImageMagick Studio LLC\n'
+                     'License: https://imagemagick.org/script/license.php\n'
+                     'Features: Cipher DPC Modules OpenMP(4.5) \n'
+                     'Delegates (built-in): bzlib djvu fftw fontconfig freetype heic jbig jng jp2 '
+                     'jpeg lcms lqr ltdl lzma openexr pangocairo png raw tiff webp wmf x xml zlib\n'
+                     'Usage: convert-im6.q16 [options ...] file [ [options ...] file ...] [options '
+                     '...] file\n'
+                     '\n'
+                     'Image Settings:\n'
+                     '  -adjoin              join images into a single multi-image file\n'
+                     '  -alpha option        activate, deactivate, reset, or set the alpha '
+                     'channel\n'
+                     '  -background color    background color\n'
+                     '  -bordercolor color   border color\n'
+                     '  -channel type        apply option to select image channels\n'
+                     '  -colorspace type     alternate image colorspace\n'
+                     '  -compose operator    set image composite operator\n'
+                     '  -define format:option\n'
+                     '                       define one or more image format options\n'
+                     '  -delay value         display the next image after pausing\n'
+                     '  -density geometry    horizontal and vertical density of the image\n'
+                     '  -depth value         image depth\n'
+                     '  -dispose method      layer disposal method\n'
+                     '  -fill color          color to use when filling a graphic primitive\n'
+                     '  -filter type         use this filter when resizing an image\n'
+                     '  -font name           render text with this font\n'
+                     '  -fuzz distance       colors within this distance are considered equal\n'
+                     '  -gravity type        horizontal and vertical text placement\n'
+                     '  -interlace type      type of image interlacing scheme\n'
+                     '  -limit type value    pixel cache resource limit\n'
+                     '  -loop iterations     add Netscape loop extension to your GIF animation\n'
+                     '  -pointsize value     font point size\n'
+                     '  -quality value       JPEG/MIFF/PNG compression level\n'
+                     '  -quiet               suppress all warning messages\n'
+                     '  -sampling-factor geometry\n'
+                     '                       horizontal and vertical sampling factor\n'
+                     '  -size geometry       width and height of image\n'
+                     '  -stroke color        graphic primitive stroke color\n'
+                     '  -strokewidth value   graphic primitive stroke width\n'
+                     '  -units type          the units of image resolution\n'
+                     '  -verbose             print detailed information about the image\n'
+                     '\n'
+                     'Image Operators:\n'
+                     '  -alpha option        on, activate, off, deactivate, set, opaque, copy\n'
+                     '                       transparent, extract, background, or shape\n'
+                     '  -annotate geometry text\n'
+                     '                       annotate the image with text\n'
+                     '  -auto-level          automagically adjust color levels of image\n'
+                     '  -auto-orient         automagically orient (rotate) image\n'
+                     '  -blur geometry       reduce image noise and reduce detail levels\n'
+                     '  -border geometry     surround image with a border of color\n'
+                     '  -bordercolor color   border color\n'
+                     '  -brightness-contrast geometry\n'
+                     '                       improve brightness / contrast of the image\n'
+                     '  -convolve coefficients\n'
+                     '                       apply a convolution kernel to the image\n'
+                     '  -draw string         annotate the image with a graphic primitive\n'
+                     '  -edge radius         apply a filter to detect edges in the image\n'
+                     '  -emboss radius       emboss an image\n'
+                     '  -extent geometry     set the image size\n'
+                     '  -flip                flip image vertically\n'
+                     '  -flop                flop image horizontally\n'
+                     '  -gamma value         level of gamma correction\n'
+                     '  -gaussian-blur geometry\n'
+                     '                       reduce image noise and reduce detail levels\n'
+                     '  -geometry geometry   preferred size or location of the image\n'
+                     '  -level value         adjust the level of image contrast\n'
+                     '  -monochrome          transform image to black and white\n'
+                     '  -negate              replace every pixel with its complementary color \n'
+                     '  -normalize           transform image to span the full range of colors\n'
+                     '  -posterize levels    reduce the image to a limited number of color levels\n'
+                     '  -resize geometry     resize the image\n'
+                     '  -rotate degrees      apply Paeth rotation to the image\n'
+                     '  -sample geometry     scale image with pixel sampling\n'
+                     '  -scale geometry      scale the image\n'
+                     '  -sharpen geometry    sharpen the image\n'
+                     '  -shave geometry      shave pixels from the image edges\n'
+                     '  -solarize threshold  negate all pixels above the threshold level\n'
+                     '  -strip               strip image of all profiles and comments\n'
+                     '  -threshold value     threshold the image\n'
+                     '  -thumbnail geometry  create a thumbnail of the image\n'
+                     '  -transpose           flip image vertically and rotate 90 degrees\n'
+                     '  -transverse          flop image horizontally and rotate 270 degrees\n'
+                     '  -trim                trim image edges\n'
+                     '  -type type           image type\n'
+                     '\n'
+                     'Image Sequence Operators:\n'
+                     '  -append              append an image sequence\n'
+                     '  -coalesce            merge a sequence of images\n'
+                     '  -combine             combine a sequence of images\n'
+                     '  -composite           composite image\n'
+                     '  -crop geometry       cut out a rectangular region of the image\n'
+                     '  -flatten             flatten a sequence of images\n'
+                     '  -layers method       optimize, merge, or compare image layers\n'
+                     '  -separate            separate an image channel into a grayscale image\n'
+                     '  -write filename      write images to this file\n'
+                     '\n'
+                     'Miscellaneous Options:\n'
+                     '  -help                print program options\n'
+                     '  -list type           print a list of supported option arguments\n'
+                     '  -version             print version information\n'
+                     '\n'
+                     "By default, the image format of `file' is determined by its magic\n"
+                     'number.  To specify a particular image format, precede the filename\n'
+                     'with an image format name and a colon (i.e. ps:image) or specify the\n'
+                     "image type as the filename suffix (i.e. image.ps).  Specify 'file' as\n"
+                     "'-' for standard input or output.\n",
+              'err': 'convert-im6.q16: missing required argument  @ '
+                     'error/convert.c/ConvertImageCommand/545.\n',
+              'код': 1,
+              'одна': False,
+              'значение': None},
+             {'формы': ['-list', '--list'],
+              'out': '',
+              'err': '',
+              'код': 0,
+              'одна': False,
+              'значение': 'format'}],
+ 'identify': [{'формы': ['-version', '--version'],
+               'out': 'Version: ImageMagick 6.9.12-98 Q16 x86_64 18038 '
+                      'https://legacy.imagemagick.org\n'
+                      'Copyright: (C) 1999 ImageMagick Studio LLC\n'
+                      'License: https://imagemagick.org/script/license.php\n'
+                      'Features: Cipher DPC Modules OpenMP(4.5) \n'
+                      'Delegates (built-in): bzlib djvu fftw fontconfig freetype heic jbig jng jp2 '
+                      'jpeg lcms lqr ltdl lzma openexr pangocairo png raw tiff webp wmf x xml '
+                      'zlib\n',
+               'err': '',
+               'код': 0,
+               'одна': False,
+               'значение': None},
+              {'формы': ['-help', '--help'],
+               'out': 'Version: ImageMagick 6.9.12-98 Q16 x86_64 18038 '
+                      'https://legacy.imagemagick.org\n'
+                      'Copyright: (C) 1999 ImageMagick Studio LLC\n'
+                      'License: https://imagemagick.org/script/license.php\n'
+                      'Features: Cipher DPC Modules OpenMP(4.5) \n'
+                      'Delegates (built-in): bzlib djvu fftw fontconfig freetype heic jbig jng jp2 '
+                      'jpeg lcms lqr ltdl lzma openexr pangocairo png raw tiff webp wmf x xml '
+                      'zlib\n'
+                      'Usage: identify-im6.q16 [options ...] file [ [options ...] file ... ]\n'
+                      '\n'
+                      'Image Settings:\n'
+                      '  -define format:option\n'
+                      '                       define one or more image format options\n'
+                      '  -density geometry    horizontal and vertical density of the image\n'
+                      '  -format "string"     output formatted image characteristics\n'
+                      '  -list type           Color, Configure, Delegate, Format, Magic, Module,\n'
+                      '                      Resource, or Type\n'
+                      '  -format "string"     output formatted image characteristics\n'
+                      '  -ping                efficiently determine image attributes\n'
+                      '  -quiet               suppress all warning messages\n'
+                      '  -verbose             print detailed information about the image\n'
+                      '\n'
+                      'Miscellaneous Options:\n'
+                      '  -help                print program options\n'
+                      '  -list type           print a list of supported option arguments\n'
+                      '  -version             print version information\n'
+                      '\n'
+                      "By default, the image format of `file' is determined by its magic\n"
+                      'number.  To specify a particular image format, precede the filename\n'
+                      'with an image format name and a colon (i.e. ps:image) or specify the\n'
+                      "image type as the filename suffix (i.e. image.ps).  Specify 'file' as\n"
+                      "'-' for standard input or output.\n",
+               'err': '',
+               'код': 0,
+               'одна': False,
+               'значение': None},
+              {'формы': ['-list', '--list'],
+               'out': '',
+               'err': '',
+               'код': 0,
+               'одна': False,
+               'значение': 'format'}],
+ 'montage': [{'формы': ['-version', '--version'],
+              'out': 'Version: ImageMagick 6.9.12-98 Q16 x86_64 18038 '
+                     'https://legacy.imagemagick.org\n'
+                     'Copyright: (C) 1999 ImageMagick Studio LLC\n'
+                     'License: https://imagemagick.org/script/license.php\n'
+                     'Features: Cipher DPC Modules OpenMP(4.5) \n'
+                     'Delegates (built-in): bzlib djvu fftw fontconfig freetype heic jbig jng jp2 '
+                     'jpeg lcms lqr ltdl lzma openexr pangocairo png raw tiff webp wmf x xml '
+                     'zlib\n',
+              'err': '',
+              'код': 0,
+              'одна': False,
+              'значение': None},
+             {'формы': ['-help', '--help'],
+              'out': 'Version: ImageMagick 6.9.12-98 Q16 x86_64 18038 '
+                     'https://legacy.imagemagick.org\n'
+                     'Copyright: (C) 1999 ImageMagick Studio LLC\n'
+                     'License: https://imagemagick.org/script/license.php\n'
+                     'Features: Cipher DPC Modules OpenMP(4.5) \n'
+                     'Delegates (built-in): bzlib djvu fftw fontconfig freetype heic jbig jng jp2 '
+                     'jpeg lcms lqr ltdl lzma openexr pangocairo png raw tiff webp wmf x xml zlib\n'
+                     'Usage: montage-im6.q16 [options ...] file [ [options ...] file ...] file\n'
+                     '\n'
+                     'Image Settings:\n'
+                     '  -bordercolor color   border color\n'
+                     '  -define format:option\n'
+                     '                       define one or more image format options\n'
+                     '  -fill color          color to use when filling a graphic primitive\n'
+                     '  -font name           render text with this font\n'
+                     '  -geometry geometry   preferred tile and border sizes\n'
+                     '  -gravity direction   which direction to gravitate towards\n'
+                     '  -label string        assign a label to an image\n'
+                     '  -pointsize value     font point size\n'
+                     '  -quality value       JPEG/MIFF/PNG compression level\n'
+                     '  -quiet               suppress all warning messages\n'
+                     '  -tile geometry       number of tiles per row and column\n'
+                     '  -title string        decorate the montage image with a title\n'
+                     '\n'
+                     'Image Operators:\n'
+                     '  -border geometry     surround image with a border of color\n'
+                     '  -resize geometry     resize the image\n'
+                     '  -strip               strip image of all profiles and comments\n'
+                     '\n'
+                     'Miscellaneous Options:\n'
+                     '  -help                print program options\n'
+                     '  -list type           print a list of supported option arguments\n'
+                     '  -version             print version information\n'
+                     '\n'
+                     'In addition to those listed above, you can specify these standard X\n'
+                     'resources as command line options:  -background, -bordercolor,\n'
+                     '-borderwidth, -font, -mattecolor, or -title\n'
+                     '\n'
+                     "By default, the image format of `file' is determined by its magic\n"
+                     'number.  To specify a particular image format, precede the filename\n'
+                     'with an image format name and a colon (i.e. ps:image) or specify the\n'
+                     "image type as the filename suffix (i.e. image.ps).  Specify 'file' as\n"
+                     "'-' for standard input or output.\n",
+              'err': 'montage-im6.q16: missing required argument  @ '
+                     'error/montage.c/MontageImageCommand/331.\n',
+              'код': 1,
+              'одна': False,
+              'значение': None}],
+ 'composite': [{'формы': ['-version', '--version'],
+                'out': 'Version: ImageMagick 6.9.12-98 Q16 x86_64 18038 '
+                       'https://legacy.imagemagick.org\n'
+                       'Copyright: (C) 1999 ImageMagick Studio LLC\n'
+                       'License: https://imagemagick.org/script/license.php\n'
+                       'Features: Cipher DPC Modules OpenMP(4.5) \n'
+                       'Delegates (built-in): bzlib djvu fftw fontconfig freetype heic jbig jng '
+                       'jp2 jpeg lcms lqr ltdl lzma openexr pangocairo png raw tiff webp wmf x xml '
+                       'zlib\n',
+                'err': '',
+                'код': 0,
+                'одна': False,
+                'значение': None},
+               {'формы': ['-help', '--help'],
+                'out': 'Version: ImageMagick 6.9.12-98 Q16 x86_64 18038 '
+                       'https://legacy.imagemagick.org\n'
+                       'Copyright: (C) 1999 ImageMagick Studio LLC\n'
+                       'License: https://imagemagick.org/script/license.php\n'
+                       'Features: Cipher DPC Modules OpenMP(4.5) \n'
+                       'Delegates (built-in): bzlib djvu fftw fontconfig freetype heic jbig jng '
+                       'jp2 jpeg lcms lqr ltdl lzma openexr pangocairo png raw tiff webp wmf x xml '
+                       'zlib\n'
+                       'Usage: composite-im6.q16 [options ...] image [options ...] composite\n'
+                       '  [ [options ...] mask ] [options ...] composite\n'
+                       '\n'
+                       'Image Settings:\n'
+                       '  -compose operator    composite operator\n'
+                       '  -define format:option\n'
+                       '                       define one or more image format options\n'
+                       '  -depth value         image depth\n'
+                       '  -gravity type        which direction to gravitate towards\n'
+                       '  -quality value       JPEG/MIFF/PNG compression level\n'
+                       '  -quiet               suppress all warning messages\n'
+                       '  -tile                repeat composite operation across and down image\n'
+                       '\n'
+                       'Image Operators:\n'
+                       '  -blend geometry      blend images\n'
+                       '  -dissolve value      dissolve the two images a given percent\n'
+                       '  -geometry geometry   location of the composite image\n'
+                       '  -resize geometry     resize the image\n'
+                       '  -strip               strip image of all profiles and comments\n'
+                       '  -watermark geometry  percent brightness and saturation of a watermark\n'
+                       '  -write filename      write images to this file\n'
+                       '\n'
+                       'Miscellaneous Options:\n'
+                       '  -help                print program options\n'
+                       '  -list type           print a list of supported option arguments\n'
+                       '  -version             print version information\n'
+                       '\n'
+                       "By default, the image format of `file' is determined by its magic\n"
+                       'number.  To specify a particular image format, precede the filename\n'
+                       'with an image format name and a colon (i.e. ps:image) or specify the\n'
+                       "image type as the filename suffix (i.e. image.ps).  Specify 'file' as\n"
+                       "'-' for standard input or output.\n",
+                'err': 'composite-im6.q16: missing required argument  @ '
+                       'error/composite.c/CompositeImageCommand/449.\n',
+                'код': 1,
+                'одна': False,
+                'значение': None}],
+ 'compare': [{'формы': ['-version', '--version'],
+              'out': 'Version: ImageMagick 6.9.12-98 Q16 x86_64 18038 '
+                     'https://legacy.imagemagick.org\n'
+                     'Copyright: (C) 1999 ImageMagick Studio LLC\n'
+                     'License: https://imagemagick.org/script/license.php\n'
+                     'Features: Cipher DPC Modules OpenMP(4.5) \n'
+                     'Delegates (built-in): bzlib djvu fftw fontconfig freetype heic jbig jng jp2 '
+                     'jpeg lcms lqr ltdl lzma openexr pangocairo png raw tiff webp wmf x xml '
+                     'zlib\n',
+              'err': '',
+              'код': 0,
+              'одна': False,
+              'значение': None},
+             {'формы': ['-help', '--help'],
+              'out': 'Version: ImageMagick 6.9.12-98 Q16 x86_64 18038 '
+                     'https://legacy.imagemagick.org\n'
+                     'Copyright: (C) 1999 ImageMagick Studio LLC\n'
+                     'License: https://imagemagick.org/script/license.php\n'
+                     'Features: Cipher DPC Modules OpenMP(4.5) \n'
+                     'Delegates (built-in): bzlib djvu fftw fontconfig freetype heic jbig jng jp2 '
+                     'jpeg lcms lqr ltdl lzma openexr pangocairo png raw tiff webp wmf x xml zlib\n'
+                     'Usage: compare-im6.q16 [options ...] image reconstruct difference\n'
+                     '\n'
+                     'Image Settings:\n'
+                     '  -compose operator    set image composite operator\n'
+                     '  -define format:option\n'
+                     '                       define one or more image format options\n'
+                     '  -fuzz distance       colors within this distance are considered equal\n'
+                     '  -highlight-color color\n'
+                     '                       emphasize pixel differences with this color\n'
+                     '  -metric type         measure differences between images with this metric\n'
+                     '  -quiet               suppress all warning messages\n'
+                     '  -version             print version information\n'
+                     '\n'
+                     'Miscellaneous Options:\n'
+                     '  -help                print program options\n'
+                     '  -list type           print a list of supported option arguments\n'
+                     '\n'
+                     "By default, the image format of `file' is determined by its magic\n"
+                     'number.  To specify a particular image format, precede the filename\n'
+                     'with an image format name and a colon (i.e. ps:image) or specify the\n'
+                     "image type as the filename suffix (i.e. image.ps).  Specify 'file' as\n"
+                     "'-' for standard input or output.\n",
+              'err': 'compare-im6.q16: missing required argument  @ '
+                     'error/compare.c/CompareImageCommand/296.\n',
+              'код': 2,
+              'одна': False,
+              'значение': None}],
+ 'rsvg-convert': [{'формы': ['-v', '--version'],
+                   'out': 'rsvg-convert version 2.58.0\n',
+                   'err': '',
+                   'код': 0,
+                   'одна': False,
+                   'значение': None},
+                  {'формы': ['-?', '--help'],
+                   'out': 'Convert SVG files to other image formats\n'
+                          '\n'
+                          'Usage: rsvg-convert [OPTIONS] [FILE]...\n'
+                          '\n'
+                          'Arguments:\n'
+                          '  [FILE]...  The input file(s) to convert, you can use - for stdin\n'
+                          '\n'
+                          'Options:\n'
+                          '  -?, --help                         Display the help\n'
+                          '  -v, --version                      Display the version information\n'
+                          '  -d, --dpi-x <number>               Pixels per inch [default: 96]\n'
+                          '  -p, --dpi-y <number>               Pixels per inch [default: 96]\n'
+                          '  -x, --x-zoom <number>              Horizontal zoom factor\n'
+                          '  -y, --y-zoom <number>              Vertical zoom factor\n'
+                          '  -z, --zoom <number>                Zoom factor\n'
+                          '  -w, --width <length>               Width [defaults to the width of '
+                          'the SVG]\n'
+                          '  -h, --height <length>              Height [defaults to the height of '
+                          'the SVG]\n'
+                          '  -f, --format <format>              Output format [default: png] '
+                          '[possible values: png, pdf, pdf1.7, pdf1.6, pdf1.5, pdf1.4, ps, eps, '
+                          'svg]\n'
+                          '  -o, --output <output>              Output filename [defaults to '
+                          'stdout]\n'
+                          '  -a, --keep-aspect-ratio            Preserve the aspect ratio\n'
+                          '  -b, --background-color <color>     Set the background color using a '
+                          'CSS color spec [default: none]\n',
+                   'err': '',
+                   'код': 0,
+                   'одна': False,
+                   'значение': None}],
+ 'jp2a': [{'формы': ['-h', '--help'],
+           'out': '',
+           'err': 'jp2a 1.1.1\n'
+                  'Copyright 2006-2016 Christian Stigen Larsen\n'
+                  'and 2020 Christoph Raitzig\n'
+                  'Distributed under the GNU General Public License (GPL) v2.\n'
+                  '\n'
+                  'Usage: jp2a [ options ] [ file(s) | URL(s) ]\n'
+                  '\n'
+                  'Convert files or URLs from JPEG/PNG format to ASCII.\n'
+                  '\n'
+                  'OPTIONS\n'
+                  '  -b, --border      Print a border around the output image.\n'
+                  '      --chars=...   Select character palette used to paint the image.\n'
+                  '                    Leftmost character corresponds to black pixel, right-\n'
+                  '                    most to white.  Minimum two characters must be specified.\n'
+                  '  -x, --flipx       Flip image in X direction.\n'
+                  '  -y, --flipy       Flip image in Y direction.\n'
+                  '      --height=N    Set output height, calculate width from aspect ratio.\n'
+                  '  -h, --help        Print program help.\n'
+                  '  -i, --invert      Invert output image.  Use if your display has a dark\n'
+                  '                    background.\n'
+                  '      --background=dark   These are just mnemonics whether to use --invert\n'
+                  '      --background=light  or not.  If your console has light characters on\n'
+                  '                    a dark background, use --background=dark.\n'
+                  '      --output=...  Write output to file.\n'
+                  '      --size=WxH    Set output width and height.\n'
+                  '  -V, --version     Print program version.\n'
+                  '      --width=N     Set output width, calculate height from ratio.\n'
+                  '\n'
+                  "  The default mode is `jp2a --term-fit --background=dark'.\n"
+                  '  See the man-page for jp2a for more detailed help text.\n'
+                  '\n'
+                  'Project homepage on https://github.com/Talinx/jp2a\n'
+                  'Report bugs to <chris-r@posteo.net>\n',
+           'код': 0,
+           'одна': False,
+           'значение': None}]}
+
+_ТЕКСТЫ_СПРАВОК = {'список': '   Format  Module    Mode  Description\n'
+           '-------------------------------------------------------------------------------\n'
+           '     APNG  VIDEO     rw+   Animated Portable Network Graphics\n'
+           '      BMP* BMP       r--   Microsoft Windows bitmap image\n'
+           '     BMP2* BMP       r--   Microsoft Windows bitmap image (V2)\n'
+           '     BMP3* BMP       r--   Microsoft Windows bitmap image (V3)\n'
+           '      CUR* ICON      r--   Microsoft icon\n'
+           '      EMF* EMF       r--   Windows Enhanced Meta File\n'
+           '      GIF* GIF       rw+   CompuServe graphics interchange format\n'
+           '    GIF87* GIF       r--   CompuServe graphics interchange format (version 87a)\n'
+           '      ICB* TGA       r--   Truevision Targa image\n'
+           '      ICO* ICON      r-+   Microsoft icon\n'
+           '     ICON* ICON      r--   Microsoft icon\n'
+           '      JPE* JPEG      r--   Joint Photographic Experts Group JFIF format (libjpeg-turbo '
+           '2.1.5)\n'
+           '     JPEG* JPEG      rw-   Joint Photographic Experts Group JFIF format (libjpeg-turbo '
+           '2.1.5)\n'
+           '      JPG* JPEG      rw-   Joint Photographic Experts Group JFIF format (libjpeg-turbo '
+           '2.1.5)\n'
+           '      PBM* PNM       r-+   Portable bitmap format (black and white)\n'
+           '      PCX* PCX       r--   ZSoft IBM PC Paintbrush\n'
+           '      PGM* PNM       r-+   Portable graymap format (gray scale)\n'
+           '      PNG* PNG       rw-   Portable Network Graphics (libpng 1.6.43)\n'
+           '      PNM* PNM       r-+   Portable anymap\n'
+           '      PPM* PNM       r-+   Portable pixmap format (color)\n'
+           '      QOI* QOI       r--   Quite OK image format\n'
+           '      SVG  SVG       r--   Scalable Vector Graphics (RSVG 2.58.0)\n'
+           '      TGA* TGA       r--   Truevision Targa image\n'
+           '     TIFF* TIFF      r-+   Tagged Image File Format (LIBTIFF, Version 4.5.1)\n'
+           '      VDA* TGA       r--   Truevision Targa image\n'
+           '      VST* TGA       r--   Truevision Targa image\n'
+           '      WMF* WMF       r--   Windows Meta File\n'
+           '      XBM* XBM       r--   X Windows system bitmap (black and white)\n'
+           '      XPM* XPM       r--   X Windows system pixmap (color)\n'
+           '\n'
+           '* native blob support\n'
+           'r read support\n'
+           'w write support\n'
+           '+ support for multiple images\n'}
+_ПРЕФИКСЫ_СПРАВОК = {'convert': 'convert-im6.q16', 'identify': 'identify-im6.q16'}
+
+_приложить_справки()
+# ═════════════════════════ конец: версии и справки ═════════════════════════

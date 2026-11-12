@@ -60,6 +60,7 @@ microimg `fill_rect(x,y,w,h)` правый край исключительный
 """
 
 import inspect
+import math
 
 try:
     from typhon_heavy.facade_kit import (
@@ -786,6 +787,53 @@ def _точки(последовательность, организм):
 #
 # Множество и проверка убраны. Оговорку из описания методов тоже сняли: обещать теперь
 # нечего, работает везде.
+
+
+def _метрика(milieu, font, text, spacing="proportional", line_spacing=1.0):
+    """Метрика текста шрифтом `font` (None — шрифт по умолчанию, 10 px), как его нарисует
+    text(): ширина хода, высота, подъём, спуск, чернильная рамка."""
+    семейство, размер = ("sans", 10) if font is None else (font._семейство, font._размер)
+    return _вызвать(milieu.organism, imgcodec.measure_text, text, размер,
+                    mode=_раскладка(spacing), font=_шрифт_либы(font, семейство),
+                    line_spacing=float(line_spacing))
+
+
+def _раскладка_строк(milieu, font, spacing, line_spacing):
+    """`spacing` у Pillow — зазор между строками в пикселях (число). Здесь он же может быть
+    'proportional' / 'mono' (раскладка букв). Число → множитель шага строк при пропорциональной
+    раскладке. → (spacing для либы, line_spacing)."""
+    if isinstance(spacing, (int, float)) and not isinstance(spacing, bool):
+        зазор = float(spacing)
+        # Шаг строк у Pillow: низ буквы «A» от верха строки (≈ подъём) плюс зазор.
+        # У либы шаг при line_spacing=1.0 — разница высот двух строк и одной.
+        одна = _метрика(milieu, font, "A")
+        шаг = _метрика(milieu, font, "A\nA").advance_h - одна.advance_h
+        if шаг <= 0:
+            return "proportional", float(line_spacing)
+        нужно = одна.ink_y0 + одна.ink_h + зазор
+        return "proportional", max(0.1, нужно / шаг) * float(line_spacing)
+    return spacing, float(line_spacing)
+
+
+def _без_раскладки(direction, features, language):
+    """direction / features / language у Pillow включают libraqm (письмо справа налево,
+    лигатуры OpenType). Здесь раскладка простая, слева направо: заданное — отказ."""
+    if direction not in (None, "ltr") or features or language is not None:
+        _не_то("text is laid out left to right here, without OpenType features; leave "
+               "direction, features and language unset")
+
+
+def _шрифт_размера(milieu, font, font_size):
+    """Pillow 10.1+: `font_size=` у методов рисовальщика — тот же шрифт другого размера."""
+    if font_size is None:
+        return font
+    размер = _целое(font_size, "font_size") if not isinstance(font_size, float) else \
+        int(round(font_size))
+    if размер <= 0:
+        _не_то("font_size must be positive")
+    if font is None:
+        return FreeTypeFont(milieu, "sans", размер)
+    return FreeTypeFont(milieu, font._семейство, размер, font._объект)
 
 
 def _раскладка(значение):
@@ -2310,7 +2358,7 @@ class ImageDraw:
              align: str = "left", valign: str = "top",
              stroke_width: int = 0, stroke_fill=None,
              bg=None, bg_pad: int = 4, bg_opacity: float = 0.75,
-             spacing: str = "proportional", letter_spacing: float = 1.0,
+             spacing: object = "proportional", letter_spacing: float = 1.0,
              line_spacing: float = 1.0, wobble: float = 0.0,
              wobble_stroke: float = 0.0, wobble_phase: float = 0.0,
              wobble_seed: int = 0, anchor: str = None) -> None:
@@ -2346,6 +2394,7 @@ class ImageDraw:
                                                                font._размер)
         if font is not None and not isinstance(font, FreeTypeFont):
             _не_тот_тип("font must come from ImageFont")
+        spacing, line_spacing = _раскладка_строк(self.milieu, font, spacing, line_spacing)
         холст, рисунок = self._сессия()
         рисунок.text(x, y, text, размер,
                      _цвет(холст, fill if fill is not None else 255),
@@ -2486,7 +2535,8 @@ class ImageDraw:
         "the pen moves — this is where the marks land, which is what you want for tight "
         "boxes and centring."))
     def textbbox(self, xy: tuple, text: str, font: "FreeTypeFont" = None,
-                 spacing: str = "proportional", anchor: str = None) -> list:
+                 anchor: str = None, spacing: object = "proportional",
+                 align: str = "left", stroke_width: int = 0) -> list:
         self.milieu.organism.stress(1)
         if not isinstance(text, str):
             _не_тот_тип("text must be a string")
@@ -2497,9 +2547,9 @@ class ImageDraw:
                                                                font._размер)
         # ⚠ `text_extents` возвращает голую пару чисел, без чернильной рамки; поля
         # `ink_*` есть только у `measure_text`. Берём оттуда.
-        метрика = _вызвать(self.milieu.organism, imgcodec.measure_text, text, размер,
-                           mode=_раскладка(spacing),
-                           font=_шрифт_либы(font, семейство))
+        spacing, шаг = _раскладка_строк(self.milieu, font, spacing, 1.0)
+        метрика = _метрика(self.milieu, font, text, spacing, шаг)
+        _ = семейство, размер
         сдвиг_x = сдвиг_y = 0.0
         if anchor is not None:
             по_г, по_в = _якорь(anchor)
@@ -2508,9 +2558,69 @@ class ImageDraw:
             высота = метрика.ascent + метрика.descent
             сдвиг_y = {"top": 0.0, "middle": -высота / 2.0, "baseline": -метрика.ascent,
                        "bottom": -высота}[по_в]
-        return [x + сдвиг_x + метрика.ink_x0, y + сдвиг_y + метрика.ink_y0,
-                x + сдвиг_x + метрика.ink_x0 + метрика.ink_w,
-                y + сдвиг_y + метрика.ink_y0 + метрика.ink_h]
+        обвод = _целое(stroke_width, "stroke_width")
+        return [x + сдвиг_x + метрика.ink_x0 - обвод, y + сдвиг_y + метрика.ink_y0 - обвод,
+                x + сдвиг_x + метрика.ink_x0 + метрика.ink_w + обвод,
+                y + сдвиг_y + метрика.ink_y0 + метрика.ink_h + обвод]
+
+    @typhon_visible(
+        "text::Width in pixels of one line of text drawn with this font, as Pillow's "
+        "ImageDraw.textlength — the advance, how far the pen moves. For text with line "
+        "breaks use textbbox.")
+    def textlength(self, text: str, font: "FreeTypeFont" = None, direction: str = None,
+                   features: list = None, language: str = None,
+                   embedded_color: bool = False, font_size: float = None) -> float:
+        self.milieu.organism.stress(1)
+        _без_раскладки(direction, features, language)
+        if not isinstance(text, str):
+            _не_тот_тип("text must be a string")
+        if "\n" in text:
+            _не_то("can't measure length of multiline text; use textbbox for text with "
+                   "line breaks")
+        self.milieu.organism.stress_magnitude(len(text), БИТ_ТЕКСТА)
+        self.milieu.organism.stress(len(text))
+        return float(_метрика(self.milieu, _шрифт_размера(self.milieu, font, font_size),
+                              text).advance_w)
+
+    @typhon_visible(
+        "text::Draw text with line breaks, as Pillow's multiline_text: spacing is the gap "
+        "between lines in pixels (4 by default), align 'left', 'center' or 'right' lines "
+        "them up against each other.")
+    def multiline_text(self, xy: tuple, text: str, fill=None, font: "FreeTypeFont" = None,
+                       anchor: str = None, spacing: float = 4, align: str = "left",
+                       direction: str = None, features: list = None, language: str = None,
+                       stroke_width: int = 0, stroke_fill=None,
+                       embedded_color: bool = False, font_size: float = None) -> None:
+        self.milieu.organism.stress(1)
+        _без_раскладки(direction, features, language)
+        font = _шрифт_размера(self.milieu, font, font_size)
+        if anchor is None and align in ("center", "right"):
+            # У Pillow align выравнивает строки друг относительно друга, а блок встаёт
+            # левым верхним углом в xy. Здесь align ставит в xy середину или правый край —
+            # сдвигаем точку на полширины или ширину блока.
+            if not isinstance(text, str):
+                _не_тот_тип("text must be a string")
+            x, y = _пара(xy, "xy")
+            шаг_сп, шаг = _раскладка_строк(self.milieu, font, spacing, 1.0)
+            ширина = _метрика(self.milieu, font, text, шаг_сп, шаг).advance_w
+            xy = (x + (ширина / 2.0 if align == "center" else ширина), y)
+        self.text(xy, text, fill=fill, font=font,
+                  align=align, stroke_width=stroke_width, stroke_fill=stroke_fill,
+                  spacing=spacing, anchor=anchor)
+
+    @typhon_visible(
+        "text::The box [x0, y0, x1, y1] that multiline_text would cover, as Pillow's "
+        "multiline_textbbox; spacing is the gap between lines in pixels.")
+    def multiline_textbbox(self, xy: tuple, text: str, font: "FreeTypeFont" = None,
+                           anchor: str = None, spacing: float = 4, align: str = "left",
+                           direction: str = None, features: list = None,
+                           language: str = None, stroke_width: int = 0,
+                           embedded_color: bool = False, font_size: float = None) -> list:
+        self.milieu.organism.stress(1)
+        _без_раскладки(direction, features, language)
+        return self.textbbox(xy, text, font=_шрифт_размера(self.milieu, font, font_size),
+                             anchor=anchor, spacing=spacing, align=align,
+                             stroke_width=stroke_width)
 
     @typhon_visible(
         ("text,+::Draw text wrapped inside a box [x0, y0, x1, y1]. wrap is 'word' or "
@@ -2650,6 +2760,74 @@ class FreeTypeFont:
     def family(self) -> str:
         self.milieu.organism.stress(1)
         return self._семейство
+
+    def _текст(self, text):
+        if not isinstance(text, str):
+            _не_тот_тип("text must be a string")
+        self.milieu.organism.stress_magnitude(len(text), БИТ_ТЕКСТА)
+        self.milieu.organism.stress(len(text))
+
+    @typhon_visible(
+        "text::Width in pixels of one line of text in this font (the advance — how far the "
+        "pen moves), as FreeTypeFont.getlength. The usual way to wrap lines: "
+        "font.getlength(line) <= max_width.")
+    def getlength(self, text: str, mode: str = "", direction: str = None,
+                  features: list = None, language: str = None) -> float:
+        self.milieu.organism.stress(1)
+        _без_раскладки(direction, features, language)
+        self._текст(text)
+        if "\n" in text:
+            _не_то("can't measure length of multiline text; measure each line")
+        return float(_метрика(self.milieu, self, text).advance_w)
+
+    @typhon_visible(
+        "text::The box (left, top, right, bottom) the text's ink covers when drawn at "
+        "(0, 0), as FreeTypeFont.getbbox: right is about the width, bottom the height "
+        "below the top of the line.")
+    def getbbox(self, text: str, mode: str = "", direction: str = None,
+                features: list = None, language: str = None, stroke_width: int = 0,
+                anchor: str = None) -> tuple:
+        self.milieu.organism.stress(1)
+        _без_раскладки(direction, features, language)
+        self._текст(text)
+        м = _метрика(self.milieu, self, text)
+        обвод = _целое(stroke_width, "stroke_width")
+        return (int(math.floor(м.ink_x0)) - обвод, int(math.floor(м.ink_y0)) - обвод,
+                int(math.ceil(м.ink_x0 + м.ink_w)) + обвод,
+                int(math.ceil(м.ink_y0 + м.ink_h)) + обвод)
+
+    @typhon_visible(
+        "text::(width, height) of the text in this font, as getsize of Pillow before 10: "
+        "the advance and the line height. Newer code uses getbbox or getlength.")
+    def getsize(self, text: str, direction: str = None, features: list = None,
+                language: str = None, stroke_width: int = 0) -> tuple:
+        self.milieu.organism.stress(1)
+        _без_раскладки(direction, features, language)
+        self._текст(text)
+        м = _метрика(self.milieu, self, text)
+        обвод = 2 * _целое(stroke_width, "stroke_width")
+        return (int(math.ceil(м.advance_w)) + обвод, int(math.ceil(м.advance_h)) + обвод)
+
+    @typhon_visible(
+        "text::(ascent, descent) of this font in pixels, as FreeTypeFont.getmetrics: the "
+        "height above and below the baseline; their sum is the line height.")
+    def getmetrics(self) -> tuple:
+        self.milieu.organism.stress(1)
+        м = _метрика(self.milieu, self, "Ag")
+        return (int(round(м.ascent)), int(round(м.descent)))
+
+    @typhon_visible(
+        "text::The same font at another size, as FreeTypeFont.font_variant(size=...).")
+    def font_variant(self, font: object = None, size: int = None, index: int = None,
+                     encoding: str = None, layout_engine: object = None) -> "FreeTypeFont":
+        self.milieu.organism.stress(1)
+        if font is not None or index is not None or encoding is not None:
+            _не_то("font_variant changes only the size here; load another file with "
+                   "ImageFont.truetype")
+        размер = self._размер if size is None else _целое(size, "size")
+        if размер <= 0:
+            _не_то("size must be positive")
+        return FreeTypeFont(self.milieu, self._семейство, размер, self._объект)
 
 
 @typhon_type

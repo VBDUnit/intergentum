@@ -5097,3 +5097,202 @@ class Sox(_Файлы):
         if беда:
             raise _ОтказSox("sox FAIL formats: can't open output file `%s': %s\n" % (выход, беда))
         return 0
+
+
+# ═════════════════════════ версии и справки ═════════════════════════
+
+# Первое, чем модель проверяет утилиту, — `-version`, `--help`, `-list format` (трасса
+# модулей 09.11): отказ на них она читает как «утилиты нет». Ответы сняты с настоящих
+# утилит; справка — только по флагам, которые у команды есть. Обработка — обёрткой
+# главного метода: флаги добавляются к объявлению, ответ уходит до разбора остального.
+#
+# Правило: формы флага; out/err — тексты; код; «одна» — только если других слов нет
+# (`unzip -v` без архива — версия, с архивом — подробный список); пустые формы — команда
+# без единого слова; «значение» — флаг со значением (`-list format`).
+
+import inspect as _inspect_спр
+
+from safeshell.declaration import Flag as _Flag_спр, declaration_of as _объявление_спр
+
+
+def _ответ_справки(ctx, правило, значение=None):
+    out, err, код = правило["out"], правило["err"], правило["код"]
+    if правило.get("значение") is not None:
+        if (значение or "").lower() == правило["значение"]:
+            out = _ТЕКСТЫ_СПРАВОК.get("список", "")
+        else:
+            прог = _ПРЕФИКСЫ_СПРАВОК.get(правило["команда"], правило["команда"])
+            известные = ("color", "configure", "delegate", "font", "format", "magic",
+                         "module", "resource", "type")
+            if (значение or "").lower() in известные:
+                err = "%s: list type `%s' is not available; available: format\n" % (прог, значение)
+            else:
+                err = "%s: unrecognized list type `%s' @ error/%s.c/%sImageCommand/%s.\n" % (
+                    прог, значение, правило["команда"], правило["команда"].capitalize(),
+                    {"convert": 1979, "identify": 719}.get(правило["команда"], 0))
+            out, код = "", 1
+    if out:
+        ctx.write(out)
+    if err:
+        ctx.write_error(_ТЕКСТЫ_СПРАВОК.get(err, err))
+    return код
+
+
+def _справки(cls, правила):
+    д = _объявление_спр(cls)
+    занятые = set(д.supported_forms())
+    новые = []
+    for i, пр in enumerate(правила):
+        свои = [ф for ф in пр["формы"] if ф not in занятые]
+        if свои:
+            занятые.update(свои)
+            новые.append(_Flag_спр(*свои, param="_спр%d" % i,
+                                   takes_value=пр.get("значение") is not None,
+                                   description=("Print version information" if any(
+                                       "ver" in ф for ф in свои) else "Print help")))
+    оригинал = д.main
+    имена = [ф.param for ф in новые]
+
+    async def главный(self, ctx, *слова, **kw):
+        for имя in имена:
+            kw.pop(имя, None)
+        написано = [с for с in ctx.written if с.kind in ("flag", "plain")]
+        for пр in правила:
+            if not пр["формы"]:
+                if not написано:
+                    return _ответ_справки(ctx, пр)
+                continue
+            for i, с in enumerate(ctx.written):
+                if с.kind == "flag" and с.text in пр["формы"]:
+                    if пр["одна"] and len(написано) != 1:
+                        break
+                    значение = None
+                    if i + 1 < len(ctx.written) and ctx.written[i + 1].kind == "value":
+                        значение = ctx.written[i + 1].text
+                    return _ответ_справки(ctx, пр, значение)
+        итог = оригинал(self, ctx, *слова, **kw)
+        if _inspect_спр.isawaitable(итог):
+            итог = await итог
+        return итог
+
+    подпись = _inspect_спр.signature(оригинал)
+    параметры = list(подпись.parameters.values())
+    хвост = [п for п in параметры if п.kind is _inspect_спр.Parameter.VAR_KEYWORD]
+    параметры = [п for п in параметры if п.kind is not _inspect_спр.Parameter.VAR_KEYWORD]
+    параметры += [_inspect_спр.Parameter(имя, _inspect_спр.Parameter.KEYWORD_ONLY, default=None)
+                  for имя in имена] + хвост
+    главный.__signature__ = подпись.replace(parameters=параметры)
+    главный.__name__ = оригинал.__name__
+    главный.__safeshell_main__ = True
+    setattr(cls, оригинал.__name__, главный)
+    д.main = главный
+    д.flags = tuple(д.flags) + tuple(новые)
+    д.result_codes = frozenset(д.result_codes) | {пр["код"] for пр in правила} | (
+        {1} if any(пр.get("значение") is not None for пр in правила) else set())
+
+
+def _приложить_справки():
+    for значение in list(globals().values()):
+        if isinstance(значение, type):
+            д = _объявление_спр(значение)
+            if д is not None and д.cls is значение and д.name in _СПРАВКИ:
+                правила = [dict(пр, команда=д.name) for пр in _СПРАВКИ[д.name]]
+                _справки(значение, правила)
+
+_СПРАВКИ = {'ffprobe': [{'формы': ['-h', '-?', '-help', '--help'],
+              'out': 'Simple multimedia streams analyzer\n'
+                     'usage: ffprobe [OPTIONS] INPUT_FILE\n'
+                     '\n'
+                     'Main options:\n'
+                     '-h topic            show help\n'
+                     '-? topic            show help\n'
+                     '-help topic         show help\n'
+                     '--help topic        show help\n'
+                     '-version            show version\n'
+                     '-loglevel loglevel  set logging level\n'
+                     '-v loglevel         set logging level\n'
+                     '-hide_banner hide_banner  do not show program banner\n'
+                     '-f format           force format\n'
+                     '-unit               show unit of the displayed values\n'
+                     '-prefix             use SI prefixes for the displayed values\n'
+                     '-byte_binary_prefix  use binary prefixes for byte units\n'
+                     '-sexagesimal        use sexagesimal format HOURS:MM:SS.MICROSECONDS for time '
+                     'units\n'
+                     '-pretty             prettify the format of displayed values, make it more '
+                     'human readable\n'
+                     '-output_format format  set the output printing format (available formats '
+                     'are: default, compact, csv, flat, ini, json, xml)\n'
+                     '-print_format       alias for -output_format (deprecated)\n'
+                     '-of format          alias for -output_format\n'
+                     '-select_streams stream_specifier  select the specified streams\n'
+                     '-show_error         show probing error\n'
+                     '-show_format        show format/container info\n'
+                     '-show_entries entry_list  show a set of specified entries\n'
+                     '-show_programs      show programs info\n'
+                     '-show_streams       show streams info\n'
+                     '-count_frames       count the number of frames per stream\n'
+                     '-count_packets      count the number of packets per stream\n'
+                     '-i input_file       read specified file\n',
+              'err': '@шапка_ffprobe',
+              'код': 0,
+              'одна': False,
+              'значение': None}],
+ 'soxi': [{'формы': [],
+           'out': 'soxi:      SoX v14.4.2\n'
+                  '\n'
+                  'Usage: soxi [-V[level]] [-T] [-t|-r|-c|-s|-d|-D|-b|-B|-p|-e|-a] infile1 ...\n'
+                  '\n'
+                  '-V[n]\tIncrement or set verbosity level (default is 2)\n'
+                  '-T\tWith -s, -d or -D, display the total across all given files\n'
+                  '\n'
+                  '-t\tShow detected file-type\n'
+                  '-r\tShow sample-rate\n'
+                  '-c\tShow number of channels\n'
+                  '-s\tShow number of samples (0 if unavailable)\n'
+                  '-d\tShow duration in hours, minutes and seconds (0 if unavailable)\n'
+                  '-D\tShow duration in seconds (0 if unavailable)\n'
+                  '-b\tShow number of bits per sample (0 if not applicable)\n'
+                  '-B\tShow the bitrate averaged over the whole file (0 if unavailable)\n'
+                  '-p\tShow estimated sample precision in bits\n'
+                  '-e\tShow the name of the audio encoding\n'
+                  '-a\tShow file comments (annotations) if available\n'
+                  '\n'
+                  'With no options, as much information as is available is shown for\n'
+                  'each given file.\n',
+           'err': '',
+           'код': 0,
+           'одна': True,
+           'значение': None},
+          {'формы': ['-h', '--help'],
+           'out': 'soxi:      SoX v14.4.2\n'
+                  '\n'
+                  'Usage: soxi [-V[level]] [-T] [-t|-r|-c|-s|-d|-D|-b|-B|-p|-e|-a] infile1 ...\n'
+                  '\n'
+                  '-V[n]\tIncrement or set verbosity level (default is 2)\n'
+                  '-T\tWith -s, -d or -D, display the total across all given files\n'
+                  '\n'
+                  '-t\tShow detected file-type\n'
+                  '-r\tShow sample-rate\n'
+                  '-c\tShow number of channels\n'
+                  '-s\tShow number of samples (0 if unavailable)\n'
+                  '-d\tShow duration in hours, minutes and seconds (0 if unavailable)\n'
+                  '-D\tShow duration in seconds (0 if unavailable)\n'
+                  '-b\tShow number of bits per sample (0 if not applicable)\n'
+                  '-B\tShow the bitrate averaged over the whole file (0 if unavailable)\n'
+                  '-p\tShow estimated sample precision in bits\n'
+                  '-e\tShow the name of the audio encoding\n'
+                  '-a\tShow file comments (annotations) if available\n'
+                  '\n'
+                  'With no options, as much information as is available is shown for\n'
+                  'each given file.\n',
+           'err': "soxi WARN getopt: option `h' not recognized\n",
+           'код': 1,
+           'одна': False,
+           'значение': None}]}
+
+_ТЕКСТЫ_СПРАВОК = {}
+_ПРЕФИКСЫ_СПРАВОК = {}
+
+_ТЕКСТЫ_СПРАВОК["@шапка_ffprobe"] = _шапка_ffmpeg("ffprobe")
+_приложить_справки()
+# ═════════════════════════ конец: версии и справки ═════════════════════════

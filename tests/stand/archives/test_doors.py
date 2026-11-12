@@ -76,7 +76,7 @@ class FacadeDoorTest(HeavyStandCase):
         script = (f'z = zipfile.ZipFile("{path}", "w", zipfile.ZIP_DEFLATED)\nz.writestr("a/b.txt", "hello")\n'
                   f'z.close()\nr = zipfile.ZipFile("{path}")\nnames = r.namelist()\ndata = r.read("a/b.txt")\n'
                   f'r.close()\n[names, data]')
-        _, answer = await self.call(script=script, packages='Python archive modules', paths=f'{self.work} rw')
+        _, answer = await self.call(script=script, packages='Archives', paths=f'{self.work} rw')
         text = self.text_of(answer)
         self.assertIn('a/b.txt', text, text)
         self.assertIn('hello', text, text)
@@ -101,7 +101,7 @@ class FacadeDoorTest(HeavyStandCase):
                   f'with tarfile.open("{work}/b.tar.gz") as t:\n'
                   '    members = t.getnames()\n'
                   f'[sorted(names), sizes[0], members, os.path.exists("{work}/out/docs/note.txt")]')
-        _, answer = await self.call(script=script, packages='Python archive modules', paths=f'{work} rw')
+        _, answer = await self.call(script=script, packages='Archives', paths=f'{work} rw')
         text = self.text_of(answer)
         self.assertIn("[['docs/extra.txt', 'docs/note.txt'], 12, ['note.txt'], True]", text, text)
         self.assertEqual(self.read('b.tar.gz')[:2], b'\x1f\x8b')

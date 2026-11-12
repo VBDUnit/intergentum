@@ -430,7 +430,7 @@ def _coerce(serotonin, a, b, opname):
         # напишет его не задумываясь: это одна из самых въевшихся привычек. Отличаем по
         # тому, что СЛЕВА строка или байты и операция — процент; всё остальное (`5 % "a"`)
         # неверно и в Python тоже, значит обычная ошибка типов.
-        if opname == "%" and isinstance(a, (str, bytes)):
+        if opname == "%" and isinstance(a, bytes):     # у строк %-форматирование есть (см. mod)
             # Приписка берётся ИЗ ОДНОГО МЕСТА, а не вписывается сюда текстом. Первая
             # версия дублировала её строкой — и при первой же правке формулировки этот
             # отказ остался бы со старой: ровно то расхождение, ради предотвращения
@@ -441,8 +441,8 @@ def _coerce(serotonin, a, b, opname):
                 # Склейка через `+`, а не через `%`: в самом тексте есть знак процента
                 # (`%-formatting`), и подстановка через `%` пыталась разобрать его как
                 # спецификатор. Поймано прогоном: отказ выходил внутренней ошибкой.
-                "%-formatting for strings is blocked here. Use an f-string -- `f\"{x} items\"` "
-                "-- or the `format` method: `\"{} items\".format(x)`. " + _ЭТО_НЕ_PYTHON,
+                "%-formatting for bytes is blocked here. Format a string -- `\"%d items\" % n` "
+                "or an f-string -- and encode it: `s.encode()`. " + _ЭТО_НЕ_PYTHON,
                 None, mismatch="percent-format")
         _type_error("unsupported operand type(s) for %s: '%s' and '%s'"
                     % (opname, type_name(a), type_name(b)))
@@ -631,6 +631,10 @@ def floordiv(serotonin, a, b):
 
 
 def mod(serotonin, a, b):
+    if isinstance(a, str):
+        # `"%5.2f" % x` — printf-форматирование строки (по просьбе владельца, 12.11)
+        from . import DANGER_render as render
+        return render.percent_format(serotonin, a, b)
     kind, x, y = _coerce(serotonin, a, b, "%")
     if kind == "decimal":
         return x % y

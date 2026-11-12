@@ -2031,17 +2031,7 @@ class AudioWriter:
 
 
 def _сведения_пробы(проба):
-    """`probe` библиотеки (AudioInfo или словарь Ogg) → общий словарь сведений."""
-    if isinstance(проба, dict):
-        частота = проба.get("sample_rate") or 0
-        отсчётов = проба.get("duration_samples")
-        return {
-            "codec": проба.get("codec"),
-            "frame_rate": int(частота),
-            "channels": int(проба.get("channels") or 0),
-            "duration_seconds": (None if отсчётов is None or not частота else
-                                 float(отсчётов) / частота),
-        }
+    """`probe` библиотеки (`AudioInfo`; с microaudio 1.4.0 — и для Ogg Opus) → сведения."""
     return {
         "codec_detail": проба.subtype,
         "frame_rate": int(проба.sample_rate),
@@ -2441,30 +2431,21 @@ _ИМЯ_КОДЕКА = {"wav-pcm": "pcm_s16le", "flac": "flac", "mp3": "mp3", "a
 
 def _как_ffprobe(проба, размер):
     """Сведения пробы — строками, как их отдаёт `pydub.utils.mediainfo` (из ffprobe)."""
-    if isinstance(проба, dict):
-        формат = проба.get("format") or ""
-        кодек = проба.get("codec") or ""
-        частота = int(проба.get("sample_rate") or 0)
-        каналы = int(проба.get("channels") or 0)
-        отсчётов = проба.get("duration_samples")
-        секунд = (float(отсчётов) / частота) if (отсчётов is not None and частота) else 0.0
-        вид = "s16"
-        бит = 16
-    else:
-        формат = проба.format
-        под = проба.subtype or ""
-        кодек = под.split("-")[0] if "-" in под else под
-        частота = int(проба.sample_rate)
-        каналы = int(проба.track_count)
-        секунд = float(проба.duration_ms) / 1000.0
-        вид = проба.sample_format
-        бит = int(_ma.bytes_per_sample(вид)) * 8
-        отсчётов = int(round(секунд * частота))
-        if кодек == "wav":
-            кодек = "pcm_%s%sle" % ("f" if вид.startswith("f") else
-                                    ("u" if вид == "u8" else "s"), бит)
-            if вид == "u8":
-                кодек = "pcm_u8"
+    # microaudio 1.4.0: `probe` отдаёт `AudioInfo` для всех форматов, Ogg Opus тоже.
+    формат = проба.format
+    под = проба.subtype or ""
+    кодек = под.split("-")[0] if "-" in под else под
+    частота = int(проба.sample_rate)
+    каналы = int(проба.track_count)
+    секунд = float(проба.duration_ms) / 1000.0
+    вид = проба.sample_format
+    бит = int(_ma.bytes_per_sample(вид)) * 8
+    отсчётов = int(round(секунд * частота))
+    if кодек == "wav":
+        кодек = "pcm_%s%sle" % ("f" if вид.startswith("f") else
+                                ("u" if вид == "u8" else "s"), бит)
+        if вид == "u8":
+            кодек = "pcm_u8"
     раскладка = _РАСКЛАДКА.get(каналы, "%d channels" % каналы)
     if формат == "wav" and каналы <= 2:
         # Простой WAV маски каналов не несёт — ffprobe так и пишет (как команда ffprobe).
