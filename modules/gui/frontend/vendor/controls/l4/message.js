@@ -61,6 +61,65 @@ function inheritedLod(el) {
   return (v === 0 || v === 1) ? v : 2;
 }
 
+// ── Подтверждение удаления (Л-43) ────────────────────────────────
+// Одна полоса «Удалить? Да / Нет» на весь документ: создаётся при первом
+// нажатии ⌫ и переезжает в подвал нажатой строки (на место кнопок — та же
+// высота, подвал не прыгает). Отмена — «Нет», Esc, уход мыши с пузыря,
+// нажатие мимо, уход строки в пул. Слушатели document — только пока полоса
+// стоит. Без модалки: окно многоагентное, блокировать его нельзя.
+const DelConfirm = {
+  node: null, yes: null, no: null, label: null,
+  row: null, foot: null, acts: null, fire: null, bubble: null,
+  _build() {
+    const n = document.createElement('div');
+    n.className = 'ctrl-msg__confirm';
+    n.setAttribute('role', 'group');
+    const l = document.createElement('span');
+    l.className = 'ctrl-msg__confirm-q';
+    const y = document.createElement('button');
+    y.type = 'button'; y.className = 'ctrl-msg__confirm-btn'; y.dataset.yes = '';
+    const no = document.createElement('button');
+    no.type = 'button'; no.className = 'ctrl-msg__confirm-btn';
+    n.append(l, y, no);
+    y.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); const f = this.fire; this.drop(); if (f) f(); });
+    no.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); this.drop(); });
+    this.node = n; this.yes = y; this.no = no; this.label = l;
+    this._onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); this.drop(); } };
+    this._onDown = (e) => { if (!this.node.contains(e.target)) this.drop(); };
+    this._onLeave = () => this.drop();
+    Texts.onChange(() => this._paint());
+  },
+  _paint() {
+    if (!this.node) return;
+    this.label.textContent = Texts.t('message.deleteConfirm');
+    this.yes.textContent = Texts.t('message.deleteYes');
+    this.no.textContent = Texts.t('message.deleteNo');
+  },
+  arm(row, foot, acts, fire) {
+    if (!this.node) this._build();
+    this.drop();
+    this._paint();
+    this.row = row; this.foot = foot; this.acts = acts; this.fire = fire;
+    this.bubble = row.bubble;
+    row.node.dataset.confirm = '';
+    foot.insertBefore(this.node, acts);
+    document.addEventListener('keydown', this._onKey, true);
+    document.addEventListener('pointerdown', this._onDown, true);
+    this.bubble.addEventListener('mouseleave', this._onLeave);
+    this.no.focus({preventScroll: true});
+  },
+  drop() {
+    if (!this.row) return;
+    delete this.row.node.dataset.confirm;
+    document.removeEventListener('keydown', this._onKey, true);
+    document.removeEventListener('pointerdown', this._onDown, true);
+    this.bubble.removeEventListener('mouseleave', this._onLeave);
+    if (this.node.parentNode) this.node.parentNode.removeChild(this.node);
+    this.row = this.foot = this.acts = this.fire = this.bubble = null;
+  },
+  dropFor(row) { if (this.row === row) this.drop(); },
+};
+
 function factory() {
   const node = document.createElement('div');
   node.className = 'ctrl-msg';
@@ -98,7 +157,15 @@ function factory() {
   fwd.className = 'ctrl-msg__op';
   fwd.type = 'button';
   fwd.textContent = '↱';
-  acts.append(reply, fwd);
+  // Удаление (Л-43): флаг deletable на сообщении + onDelete от ленты.
+  // Подтверждение — ОДНА полоса на документ (DelConfirm ниже), приезжает в
+  // подвал нажатой строки; у строки своих узлов под неё нет.
+  const del = document.createElement('button');
+  del.className = 'ctrl-msg__op';
+  del.type = 'button';
+  del.dataset.op = 'del';
+  del.textContent = '⌫';
+  acts.append(reply, fwd, del);
   // Цитата над телом: на кого отвечаем. Клик — переход к оригиналу
   // (навигация уже есть — та же, что у поиска).
   const quote = document.createElement('div');
@@ -128,8 +195,12 @@ function factory() {
   bubble.append(fwdMark, hdr, quote, body, foot, pen);
   node.appendChild(bubble);
 
-  let onEdit = null;
+  let onEdit = null, onDelete = null;
   let onReply = null, onForward = null, onQuote = null;
+  const fireDel = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (onDelete) DelConfirm.arm(ctrl, foot, acts, onDelete);
+  };
   const fireReply = (e) => { e.preventDefault(); e.stopPropagation(); if (onReply) onReply(); };
   const fireFwd   = (e) => { e.preventDefault(); e.stopPropagation(); if (onForward) onForward(); };
   const fireQuote = (e) => { e.preventDefault(); e.stopPropagation(); if (onQuote) onQuote(); };
@@ -150,6 +221,7 @@ function factory() {
     setTip(pen, Texts.t('message.edit'));
     setTip(reply, Texts.t('message.reply'));
     setTip(fwd, Texts.t('message.forward'));
+    setTip(del, Texts.t('message.delete'));
   };
   const paintFwd = (m, o) => {
     const fw = m.forwardedFrom;
@@ -177,6 +249,7 @@ function factory() {
       pen.addEventListener('click', fireEdit);
       reply.addEventListener('click', fireReply);
       fwd.addEventListener('click', fireFwd);
+      del.addEventListener('click', fireDel);
       quote.addEventListener('click', fireQuote);
       quote.addEventListener('keydown', quoteKey);
       this.update(opts);
@@ -227,6 +300,13 @@ function factory() {
       if (o.onForward) node.dataset.canForward = ''; else delete node.dataset.canForward;
       onReply   = o.onReply   ? () => o.onReply(m.id)   : null;
       onForward = o.onForward ? () => o.onForward(m.id) : null;
+      // Удаление: флаг модели И обработчик ленты. «Уходящее» (ждёт бекенда) —
+      // приглушено, кнопки действий не нужны.
+      const canDel = !!(m.deletable && o.onDelete);
+      if (canDel) node.dataset.canDelete = ''; else delete node.dataset.canDelete;
+      onDelete = canDel ? () => o.onDelete(m.id) : null;
+      if (o.pending) node.dataset.pending = ''; else delete node.dataset.pending;
+      if (!canDel || o.pending) DelConfirm.dropFor(ctrl);
       // Цитата и отметка пересылки — из МОДЕЛИ сообщения, готовым текстом.
       // Либа НЕ ходит за оригиналом сама: его может не быть в ленте вовсе
       // (сжатие контекста его вымело), а цитата обязана показываться всё равно.
@@ -387,6 +467,8 @@ function factory() {
       pen.removeEventListener('click', fireEdit);
       reply.removeEventListener('click', fireReply);
       fwd.removeEventListener('click', fireFwd);
+      del.removeEventListener('click', fireDel);
+      DelConfirm.dropFor(ctrl);
       quote.removeEventListener('click', fireQuote);
       quote.removeEventListener('keydown', quoteKey);
       if (node.parentNode) node.parentNode.removeChild(node);
@@ -395,7 +477,7 @@ function factory() {
     reset() {
       this.unmount();
       this.opts = null;
-      onEdit = null;
+      onEdit = null; onDelete = null;
       onReply = null; onForward = null; onQuote = null;
       qWho.textContent = ''; qText.textContent = ''; fwdMark.textContent = '';
       delete quote.dataset.live;

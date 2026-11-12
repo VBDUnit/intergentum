@@ -202,7 +202,7 @@ def parse_decimal_text(serotonin, text, position=None):
                 from ..lang.parser import _ЭТО_НЕ_PYTHON
                 raise TyphonError(
                     ErrorKind.PYTHON_MISMATCH,
-                    "a NaN with a diagnostic payload is blocked here: write Decimal('NaN'). "
+                    "a NaN with diagnostic digits is blocked here: write Decimal('NaN'). "
                     + _ЭТО_НЕ_PYTHON, position, mismatch="nan-payload")
             return dv.make_nan(serotonin, sign, signaling=сигнальный)
     int_part = []

@@ -7,7 +7,9 @@
 // свой скроллбар с демпфером ошибки, поиск по модели, договор жизненного
 // цикла (l1/lifecycle.js).
 //
-//   const feed = new Feed({host, selfId, isOwn?, ownSide, isService, group, caption, onEditCommit, …});
+//   const feed = new Feed({host, selfId, isOwn?, ownSide, isService, group, caption, onEditCommit,
+//                          onDeleteCommit, foldTailLines, …});
+//   feed.setPending(id, on)        // «уходящее» после «Да» (ждёт бекенда) / вернуть обычный вид
 //   feed.setMessages(list);        // вся модель (старт, сжатие контекста)
 //   feed.append(m) / insertAt(i, m) / removeAt(i, n) / changed(id) / appendTail(id, tail)
 //   feed.onShow / onHide / onLODChanged   — договор жизненного цикла
@@ -109,11 +111,15 @@ export class Feed {
       // key. Важнее isService. Служебные — та же группа с общим ключом и
       // счётчиком «N служебных» вместо заголовка (_bundleOf).
       group: null,
+      // Л-43. Хвост незакрытой свёрнутой складки: N последних визуальных
+      // строк тела под шапкой, пока стрим пишет. 0 — выкл.
+      foldTailLines: 0,
     }, opts || {});
 
     this.node = document.createElement('div');
     this.node.className = 'ctrl-feed';
     if (o.className) this.node.className += ' ' + o.className;
+    this._setFoldTail(o.foldTailLines);
     o.host.appendChild(this.node);
 
     this.msgs = [];
@@ -127,6 +133,15 @@ export class Feed {
     this.expanded = new Set();  // ключи развёрнутых групп
     this.editId = null;
     this.drafts = new Map();
+    // Л-43. Удаление подтверждено человеком, ждёт бекенда: сообщение
+    // приглушено. Снимает приложение — removeAt (бекенд согласен) или
+    // setPending(id, false) (отказ).
+    this._pending = new Set();
+    this._onDelete = (id) => {
+      this.setPending(id, true);
+      const cb = this.opts.onDeleteCommit;
+      if (cb) cb(id);
+    };
     this.viewKey = null;
     this._hl = TextChunk.highlightChannel();   // подсветка поиска — своя у ленты        // ключ показа (договор жизненного цикла)
     this.lod = 2;
@@ -255,7 +270,9 @@ export class Feed {
     if ('dragLayer' in p) this.setDragLayer(p.dragLayer);
     if ('draggable' in p) this.setDraggable(p.draggable);
     if ('onDragStart' in p) this.opts.onDragStart = p.onDragStart;
-    const keys = Object.keys(p).filter((k) => k !== 'dragLayer' && k !== 'draggable' && k !== 'onDragStart');
+    // Хвост складки — только CSS-переменная; высоты сменятся сами (наблюдатель).
+    if ('foldTailLines' in p) { this.opts.foldTailLines = p.foldTailLines; this._setFoldTail(p.foldTailLines); }
+    const keys = Object.keys(p).filter((k) => k !== 'dragLayer' && k !== 'draggable' && k !== 'onDragStart' && k !== 'foldTailLines');
     if (keys.length === 0) return;
     if ('ownSide' in p) normSide(p.ownSide);
     Object.assign(this.opts, p);
@@ -295,6 +312,26 @@ export class Feed {
         h.setTexts({forwardedLabel: o.forwardedLabel, waitLabel: o.waitLabel,
                     caption: o.caption && it ? o.caption(it) : null});
       }
+    }
+  }
+
+  // Хвост складки — чистый CSS (chunk_text.css): атрибут + переменная на
+  // корне ленты. Ни замеров, ни подписок на стрим.
+  _setFoldTail(n) {
+    n = n | 0;
+    if (n > 0) { this.node.dataset.foldTail = ''; this.node.style.setProperty('--fold-tail-lines', String(n)); }
+    else { delete this.node.dataset.foldTail; this.node.style.removeProperty('--fold-tail-lines'); }
+  }
+
+  // Л-43. «Уходящее» сообщение: приглушено, без действий. Только атрибут на
+  // узле — строка не перерисовывается, высота та же.
+  setPending(id, on) {
+    if (on) this._pending.add(id); else this._pending.delete(id);
+    const row = this.rowOfId(id);
+    const h = row >= 0 ? this.reel.mounted.get(row) : null;
+    if (h && h.kind === 'msg') {
+      if (h.opts) h.opts.pending = !!on;
+      h.node.toggleAttribute('data-pending', !!on);
     }
   }
 
@@ -447,6 +484,9 @@ export class Feed {
     const rows = [], msgs = this.msgs;
     this._idx.clear();
     for (let k = 0; k < msgs.length; k++) if (msgs[k]) this._idx.set(msgs[k].id, k);
+    // «Уходящие», которых больше нет в модели, — забыть (removeAt, setMessages,
+    // сжатие). Без аллокаций: по уже собранному индексу.
+    if (this._pending.size) for (const id of this._pending) if (!this._idx.has(id)) this._pending.delete(id);
     let i = 0;
     while (i < msgs.length) {
       if (this.editId != null && msgs[i] && msgs[i].id === this.editId) { rows.push({kind: 'editor', i: i++}); continue; }
@@ -595,6 +635,10 @@ export class Feed {
       onEdit: o.onEditCommit ? (id) => this.startEdit(id) : null,
       onReply: o.onReply || null,
       onForward: o.onForward || null,
+      // Удаление: кнопка у deletable при наличии onDeleteCommit. Лента сама
+      // ничего не удаляет — помечает «уходящим» и сообщает приложению.
+      onDelete: o.onDeleteCommit ? this._onDelete : null,
+      pending: this._pending.size > 0 && this._pending.has(it.id),
       onLink: o.onLink, onDownload: o.onDownload,
       onChunkOpen: o.onChunkOpen || null,
       onQuoteClick: o.onQuoteClick || ((qid) => this.navigate({msgId: qid})),

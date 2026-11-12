@@ -311,6 +311,8 @@ def _job(script, declared, rules, base, inputs):
     limits, mounts = settings.limits, settings.mounts
     return {'script': script, 'inputs': inputs or {}, 'facades': [package.path for package in declared],
             'rules': rules, 'base': base,
+            'link_mode': settings.links.mode if rules else 'deny',
+            'link_exceptions': access.link_exceptions() if rules else None,
             'window': mounts.read_window_bytes, 'inline': mounts.inline_threshold_bytes,
             'limits': {'bytes': limits.sfs_max_bytes, 'writes': limits.sfs_max_writes,
                        'operation': limits.sfs_max_operation_bytes},

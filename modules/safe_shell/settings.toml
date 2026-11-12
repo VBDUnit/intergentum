@@ -43,6 +43,18 @@ commands_per_line = 256
 #@ default = 1048576
 copy_window_bytes = 1048576
 
+[links]
+#@ title = { ru = "Ссылки в путях команд", en = "Links in command paths" }
+#@ help = { ru = "deny — символьные ссылки и файлы с несколькими именами запрещены везде; deny_except — запрещены везде, кроме папок списка exceptions, и там только на чтение (символьная ссылка — только если её цель тоже разрешена); allow — разрешены.", en = "deny — symbolic links and files with several names are refused everywhere; deny_except — refused everywhere except the folders of the exceptions list, and there only for reading (a symbolic link only if its target is allowed too); allow — allowed." }
+#@ type = "choice"
+#@ options = ["deny", "deny_except", "allow"]
+#@ default = "deny_except"
+mode = "deny_except"
+#@ title = { ru = "Папки-исключения", en = "Exception folders" }
+#@ help = { ru = "Абсолютные пути; действует только при deny_except. system_fonts — папка системных шрифтов этой ОС (Windows %WINDIR%\\Fonts, macOS /System/Library/Fonts, Linux /usr/share/fonts): на Windows у каждого её файла второе имя в хранилище компонентов. Исключение не открывает доступ: папка должна быть разрешена правилами прогона.", en = "Absolute paths; used only with deny_except. system_fonts — the system font folder of this OS (Windows %WINDIR%\\Fonts, macOS /System/Library/Fonts, Linux /usr/share/fonts): on Windows each of its files has a second name in the component store. An exception does not open access: the folder must be allowed by the run's rules." }
+#@ type = "list"
+exceptions = ["system_fonts"]
+
 [commands]
 #@ title = { ru = "Служебная подпапка команд у модулей", en = "Service folder of commands in modules" }
 #@ help = { ru = "Модули кладут в неё файлы своих команд; оболочка обходит папки загруженных модулей.", en = "Modules put their command files there; the shell walks the folders of loaded modules." }

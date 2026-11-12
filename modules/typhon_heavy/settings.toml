@@ -19,8 +19,8 @@ max_workers = 8
 [limits]
 #@ title = { ru = "Серотонин запуска", en = "Run serotonin" }
 #@ help = { ru = "Запас серотонина скрипта на один запуск: чем больше, тем терпимее к опасному. Не больше 4294967295.", en = "Serotonin allowance of a script per run: the bigger, the more patient with danger. At most 4294967295." }
-#@ default = 200000000
-serotonin = 200000000
+#@ default = 1000000000
+serotonin = 1000000000
 #@ title = { ru = "Множитель гормонов", en = "Hormone multiplier" }
 #@ help = { ru = "Поднимает и серотонин, и потолок кортизола — рычаг для честного гиганта (огромной, но нормальной задачи).", en = "Raises both serotonin and the cortisol ceiling — a lever for an honest giant (a huge but normal task)." }
 #@ default = 1
@@ -68,6 +68,18 @@ extra_dirs = []
 #@ help = { ru = "Скрипт сам открывает файлы (open, with, os, os.path) — только в папках, которые ему разрешены: /mnt/feed, /mnt/temp, /mnt/results, папки шрифтов и пути аргумента paths. Выключено — файлы только через методы пакетов.", en = "The script opens files itself (open, with, os, os.path) — only in the folders it is allowed: /mnt/feed, /mnt/temp, /mnt/results, the font folders and the paths argument. Off — files only through package methods." }
 #@ default = true
 files = true
+
+[links]
+#@ title = { ru = "Ссылки в путях скрипта", en = "Links in script paths" }
+#@ help = { ru = "deny — символьные ссылки и файлы с несколькими именами запрещены везде; deny_except — запрещены везде, кроме папок списка exceptions, и там только на чтение (символьная ссылка — только если её цель тоже разрешена); allow — разрешены.", en = "deny — symbolic links and files with several names are refused everywhere; deny_except — refused everywhere except the folders of the exceptions list, and there only for reading (a symbolic link only if its target is allowed too); allow — allowed." }
+#@ type = "choice"
+#@ options = ["deny", "deny_except", "allow"]
+#@ default = "deny_except"
+mode = "deny_except"
+#@ title = { ru = "Папки-исключения", en = "Exception folders" }
+#@ help = { ru = "Абсолютные пути без шаблонов; действует только при deny_except. system_fonts — папка системных шрифтов этой ОС (Windows %WINDIR%\\Fonts, macOS /System/Library/Fonts, Linux /usr/share/fonts): на Windows у каждого её файла второе имя в хранилище компонентов. Исключение не открывает доступ: папка должна быть разрешена правилами прогона.", en = "Absolute paths without patterns; used only with deny_except. system_fonts — the system font folder of this OS (Windows %WINDIR%\\Fonts, macOS /System/Library/Fonts, Linux /usr/share/fonts): on Windows each of its files has a second name in the component store. An exception does not open access: the folder must be allowed by the run's rules." }
+#@ type = "list"
+exceptions = ["system_fonts"]
 
 [prompt]
 #@ title = { ru = "Порог сворачивания описаний пакетов, токенов", en = "Package description folding threshold, tokens" }

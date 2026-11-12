@@ -20,6 +20,7 @@
 оповещениями."""
 from kernel.notifications import SEVERITY_WARNING
 from modules.safe_shell import catalog, state
+from modules.safe_shell.schema import SYSTEM_FONTS
 from modules.safe_shell.lib.safeshell.guarded import GuardSetupError, build_rules, normalize
 from modules.safe_shell.lib.safeshell.host import Host
 from modules.safe_shell.lib.safeshell.lexer import Limits
@@ -133,10 +134,29 @@ def limits():
                   max_pipeline_links=settings.pipeline_links, max_commands=settings.commands_per_line)
 
 
+def link_exceptions():
+    """Папки-исключения из запрета ссылок (`[links]`, решение владельца 12.11) → список библиотеки либо `None` (режим не
+    `deny_except`: библиотека отвергает список при другом режиме). `system_fonts` — папка, которую показывает дверь
+    шрифтов этой ОС (папки этой ОС нет — запись выпадает); остальные — как написаны: абсолютность и нормализацию
+    проверяет библиотека при создании хоста громким отказом."""
+    settings = state.SETTINGS.links
+    if settings.mode != 'deny_except':
+        return None
+    found = []
+    for entry in settings.exceptions:
+        if entry == SYSTEM_FONTS:
+            if state.FONTS is not None:
+                found.append(state.FONTS.root)
+        else:
+            found.append(entry)
+    return found
+
+
 def open_host():
     """Хост модуля без правил: правила приносит каждый прогон. Процессов ноль до первого вызова (пул ленивый)."""
     host = Host(list(state.COMMAND_PATHS), access=state.ACCESS, door=state.DOOR, pool_size=state.SETTINGS.pool.size,
-                services=catalog.SERVICES, limits=limits())
+                services=catalog.SERVICES, limits=limits(), links=state.SETTINGS.links.mode,
+                link_exceptions=link_exceptions())
     host.kill_wait = KILL_WAIT
     return host
 

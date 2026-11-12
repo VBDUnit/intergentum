@@ -183,6 +183,46 @@ class _КакНаписал:
         return False
 
 
+#: Режимы ссылок (письмо сессии модулей, 12.11 - решение владельца).
+LINKS_DENY = "deny"                  # ссылки запрещены везде
+LINKS_DENY_EXCEPT = "deny_except"    # запрещены, кроме папок-исключений - и ТОЛЬКО на чтение
+LINKS_ALLOW = "allow"                # разрешены
+LINK_MODES = (LINKS_DENY, LINKS_DENY_EXCEPT, LINKS_ALLOW)
+
+#: Сколько символических ссылок подряд можно пройти. Как SYMLOOP_MAX в Linux.
+MAX_LINK_HOPS = 40
+
+
+def link_settings(
+    links: str | None, link_exceptions, style: Style | None = None,
+) -> tuple[str | None, tuple[str, ...]]:
+    """Проверить режим ссылок и список папок-исключений; список - нормализован.
+
+    Отказ - `GuardSetupError`: это ошибка ХОСТА при настройке. Хост зовёт это
+    при создании, чтобы неверная настройка не всплыла на первом прогоне.
+    """
+    стиль = style or POSIX
+    if links is not None and links not in LINK_MODES:
+        raise GuardSetupError(
+            f"неизвестный режим ссылок {links!r}; возможные: {', '.join(LINK_MODES)}"
+        )
+    исключения: list[str] = []
+    for папка in link_exceptions or ():
+        полный = (стиль.normalize(папка, папка, trusted=True)
+                  if isinstance(папка, str) and стиль.is_absolute(папка) else None)
+        if полный is None:
+            raise GuardSetupError(
+                f"папка-исключение для ссылок должна быть абсолютным путём: {папка!r}"
+            )
+        исключения.append(полный)
+    if исключения and links != LINKS_DENY_EXCEPT:
+        raise GuardSetupError(
+            "задан список папок-исключений для ссылок, но режим не deny_except - "
+            "список ничего бы не значил. Передайте links=\"deny_except\""
+        )
+    return links, tuple(исключения)
+
+
 def _склеить(каталог: str, имя: str) -> str:
     """Склеить каталог и имя: корни (`/`, `C:/`, `//с/р/`) уже кончаются чертой."""
     return каталог + имя if каталог.endswith("/") else f"{каталог}/{имя}"
@@ -207,7 +247,14 @@ class Guarded:
         journal: Journal | None = None,
         base: str | None = None,
         style: Style | None = None,
+        links: str | None = None,
+        link_exceptions=(),
     ) -> None:
+        """`links` - режим ссылок на оба вида (символические и файлы с
+        несколькими именами): `deny`, `deny_except` (кроме папок
+        `link_exceptions`, и только на чтение) или `allow`. Не задан - прежние
+        флажки `deny_symlinks` / `deny_multilink`. Задать и то и другое нельзя.
+        """
         #: Стиль путей: POSIX или Windows. Не задан - POSIX; хост задаёт всегда.
         self._стиль = style or POSIX
         if not self._стиль.is_absolute(location):
@@ -224,11 +271,32 @@ class Guarded:
         #: Стартовое место - туда ведёт `cd` без аргумента.
         self._база = (self._стиль.normalize(base, self._место, trusted=True)
                       if base else None) or self._место
-        self._deny_symlinks = deny_symlinks
-        self._deny_multilink = deny_multilink
+        links, self._исключения = link_settings(links, link_exceptions, self._стиль)
+        if links is not None:
+            if not (deny_symlinks and deny_multilink):
+                raise GuardSetupError(
+                    "заданы и режим ссылок links=, и прежние флажки deny_symlinks/"
+                    "deny_multilink - непонятно, что главнее. Оставьте одно"
+                )
+            #: Режим на каждый вид ссылок: символические и с несколькими именами.
+            self._симв = self._многоим = links
+        else:
+            self._симв = LINKS_DENY if deny_symlinks else LINKS_ALLOW
+            self._многоим = LINKS_DENY if deny_multilink else LINKS_ALLOW
+        self._deny_symlinks = self._симв != LINKS_ALLOW
+        self._deny_multilink = self._многоим != LINKS_ALLOW
         self.journal = journal if journal is not None else Journal()
 
-        if rules is not None and (deny_symlinks or deny_multilink):
+        if (rules is not None and self._симв == LINKS_DENY_EXCEPT and self._исключения
+                and not hasattr(inner, "readlink")):
+            # ⚠ Идти по ссылке в папке-исключении нечем - значит пускать нельзя.
+            # Громко при сборке, а не тихий отказ на каждом шрифте.
+            raise GuardSetupError(
+                "доступ не умеет readlink, а режим ссылок deny_except с папками-"
+                "исключениями: проверить цель ссылки нечем. Добавьте readlink в "
+                "доступ или уберите исключения"
+            )
+        if rules is not None and (self._deny_symlinks or self._deny_multilink):
             # ⚠ «Не знаю» - не «можно». Доступ, не умеющий сказать, ссылка ли
             # имя, не должен молча превращаться в разрешение. Лучше громкий
             # отказ при сборке, чем тихий отказ на каждом файле.
@@ -267,13 +335,29 @@ class Guarded:
                 return корень
         return self._стиль.prefixes(полный)[0]
 
-    def _ссылки(self, полный: str) -> None:
-        """Ни одно звено пути не должно быть ссылкой.
+    def _ссылки(self, полный: str, *, чтение: bool,
+                _переходов: int = 0, _видели: frozenset = frozenset()) -> None:
+        """Ни одно звено пути не должно быть ссылкой - кроме исключений.
 
         ⚠ КАЖДОЕ ЗВЕНО, а не только последнее. Находка слоя TyphonHeavy,
         сделанная попыткой взлома: `/своя/мостик -> /чужая`, и lstat на
         `/своя/мостик/секрет` разыменует «мостик» молча - симлинк в середине
         ему невидим. Проверка одного конечного пути пропускала чужой файл.
+
+        ⚠ Исключения (`deny_except`, письмо сессии модулей 12.11): на Windows у
+        каждого шрифта в `C:/Windows/Fonts` второе имя в хранилище компонентов,
+        на Linux в папках шрифтов симлинки. В папке из списка - ТОЛЬКО ЧТЕНИЕ:
+
+            файл с несколькими именами   пускается: где второе имя - не узнать,
+                                         поэтому только по списку
+            символическая ссылка         пускается, только если её ЦЕЛЬ открыта
+                                         правилами на чтение и сама проходит эти
+                                         же проверки; цикл, больше
+                                         `MAX_LINK_HOPS` переходов, цель, которую
+                                         не прочитать, - отказ
+
+        Исключение доступа не даёт: правила проверены до этой проверки.
+        Тексты отказов - прежние: о списке агент не узнаёт.
         """
         if self._rules is None or not (self._deny_symlinks or self._deny_multilink):
             return
@@ -287,25 +371,84 @@ class Guarded:
             сведения = self._inner.lstat(префикс)
             if сведения is None:
                 return      # звена нет - дальше путь всё равно не существует
-            if self._deny_symlinks and сведения.get("kind") == "link":
+            if сведения.get("kind") == "link" and self._симв != LINKS_ALLOW:
+                if чтение and self._симв == LINKS_DENY_EXCEPT and self._в_исключении(префикс):
+                    # По ссылке ИДЁМ: проверяется путь цели вместе с остатком
+                    # звеньев - он заменяет исходный целиком.
+                    self._через_ссылку(полный, префикс, _переходов, _видели)
+                    return
                 self.journal.note("link", префикс, "denied: symbolic link")
                 raise _отказ()
             if сведения.get("kind") == "other":
                 # ⚠ Устройства, сокеты, каналы - «ненастоящие файлы», запрет
                 # архитектора. `/dev/zero` внутри разрешённого каталога дал бы
-                # бесконечное чтение, сокет - выход наружу.
+                # бесконечное чтение, сокет - выход наружу. Исключений нет.
                 self.journal.note("link", префикс, "denied: not a regular file")
                 raise _отказ()
             последнее = номер == len(префиксы) - 1
-            if последнее and self._deny_multilink and сведения.get("kind") == "file":
+            if (последнее and self._многоим != LINKS_ALLOW
+                    and сведения.get("kind") == "file"):
                 # ⚠ ТОЛЬКО ДЛЯ ФАЙЛОВ. У каталога имён больше одного всегда,
                 # по устройству файловой системы.
                 имён = сведения.get("names")
                 if имён is None or имён > 1:
+                    if (чтение and self._многоим == LINKS_DENY_EXCEPT
+                            and self._в_исключении(префикс)):
+                        continue
                     self.journal.note(
                         "link", префикс, "denied: more than one name or unknown"
                     )
                     raise _отказ()
+
+    def _в_исключении(self, путь: str) -> bool:
+        """Лежит ли путь в папке-исключении (или это она сама) - стилем правил."""
+        return any(self._стиль.inside(путь, папка) for папка in self._исключения)
+
+    def _через_ссылку(self, полный: str, ссылка: str, переходов: int,
+                      видели: frozenset) -> None:
+        """Пройти символическую ссылку из папки-исключения и проверить цель."""
+        if переходов >= MAX_LINK_HOPS or self._стиль.key(ссылка) in видели:
+            self.journal.note("link", ссылка, "denied: link loop or too many hops")
+            raise _отказ()
+        цель = self._цель_ссылки(ссылка)
+        if цель is None:
+            self.journal.note("link", ссылка, "denied: link target unreadable")
+            raise _отказ()
+        # Остаток исходного пути за ссылкой едет на цель.
+        хвост = self._стиль.split(полный)[1][len(self._стиль.split(ссылка)[1]):]
+        новый = self._стиль.normalize("/".join(хвост), цель) if хвост else цель
+        if новый is None or self._режим(новый) not in (Режим.RW, Режим.RO):
+            self.journal.note("link", ссылка, "denied: link target not readable by rules")
+            raise _отказ()
+        self._ссылки(новый, чтение=True, _переходов=переходов + 1,
+                     _видели=видели | {self._стиль.key(ссылка)})
+
+    def _цель_ссылки(self, ссылка: str) -> str | None:
+        """Цель ссылки - абсолютным нормализованным путём, или None.
+
+        Цель - данные ФАЙЛОВОЙ СИСТЕМЫ, а не хоста: нормализуется как путь
+        агента (короткие имена 8.3 отвергаются - они второе имя каталога, и по
+        ним обошли бы правило на длинное). Префиксы Windows `\\\\?\\` и
+        `\\??\\`, которые отдаёт `readlink`, снимаются: это форма записи
+        цели, а не другой путь.
+        """
+        try:
+            сырая = self._inner.readlink(ссылка)
+        except (OSError, AttributeError, NotImplementedError):
+            return None
+        if not isinstance(сырая, str) or not сырая:
+            return None
+        if self._стиль.windows:
+            сырая = сырая.replace("/", "\\")
+            for приставка in ("\\\\?\\UNC\\", "\\??\\UNC\\"):
+                if сырая.startswith(приставка):
+                    сырая = "\\\\" + сырая[len(приставка):]
+            for приставка in ("\\\\?\\", "\\??\\"):
+                if сырая.startswith(приставка):
+                    сырая = сырая[len(приставка):]
+        if self._стиль.is_absolute(сырая):
+            return self._стиль.normalize(сырая, сырая)
+        return self._стиль.normalize(сырая, self._стиль.parent(ссылка))
 
     def _чтение(self, полный: str) -> None:
         режим = self._режим(полный)
@@ -313,7 +456,7 @@ class Guarded:
             self.journal.note("read", полный, "hidden")
             raise _нет()
         if режим in (Режим.RW, Режим.RO):
-            self._ссылки(полный)
+            self._ссылки(полный, чтение=True)
             return
         # wo: чтение включая stat - это сведения о содержимом
         self.journal.note("read", полный, f"denied: {режим}")
@@ -327,7 +470,8 @@ class Guarded:
             self.journal.note("write", полный, "hidden")
             raise _нет()
         if режим == Режим.RW:
-            self._ссылки(полный)
+            # Запись: исключения из запрета ссылок не действуют вовсе.
+            self._ссылки(полный, чтение=False)
             return
         if режим == Режим.WO:
             # ⚠ Существующий не трогать вовсе: ни перезапись, ни дозапись, ни
@@ -417,7 +561,7 @@ class Guarded:
                 raise _нет()
             if режим == Режим.DENY:
                 raise _отказ()
-            self._ссылки(полный)
+            self._ссылки(полный, чтение=True)
             сведения = self._inner.info(полный)
             if сведения is None:
                 raise _нет()
@@ -475,7 +619,7 @@ class Guarded:
                     "name": self._стиль.name(полный),
                     "directory": сведения.get("kind") == "directory",
                 }
-            self._ссылки(полный)
+            self._ссылки(полный, чтение=True)
             return self._inner.info(полный)
 
     def lstat(self, path: str) -> dict | None:

@@ -20,8 +20,9 @@ TyphonHeavy (`modules/typhon_heavy/channel.py`); модули независим
 import errno
 
 from kernel.acts import names as act_names
-from kernel.acts.errors import ActRefusedError
+from kernel.acts.errors import ActNotRegisteredError, ActRefusedError
 from modules.python_scripts import state
+from sync.threads import run_blocking
 
 #: Вид имени без разыменования, при котором слою правил нужна только пометка «ссылка» (акт ядра `fs.file.link_info`).
 LINK_KIND = 'link'
@@ -32,6 +33,10 @@ EACCES = 13
 PERMISSION_DENIED = 'Permission denied'
 #: Номер ошибки ОС «неверный аргумент» (POSIX `EINVAL`): кривой запрос недоверенного процесса.
 EINVAL = 22
+#: «Функция не реализована» (POSIX `ENOSYS`): цель ссылки прочитать нечем — модуля работы с файлами нет.
+ENOSYS = errno.ENOSYS
+#: Акт модуля работы с файлами «цель символической ссылки» (арх files §10 `fs.link.read`).
+LINK_READ_ACT_NAME = 'fs.link.read'
 
 
 #: Стандартные тексты ошибок ОС по имени кода (POSIX): их и видит скрипт. Служебный текст акта (имя акта, своя
@@ -118,14 +123,34 @@ async def _rename(source, target):
     await _run(act_names.FS_FILE_RENAME_ACT_NAME, source, target)
 
 
+def _link_target(path):
+    """Цель символической ссылки, как она записана, — актом `fs.link.read` модуля работы с файлами (арх files §10; у ядра
+    цели нет). Модуля нет или имя не ссылка — `OSError`: слой правил такую ссылку отвергает."""
+    try:
+        act = _act(LINK_READ_ACT_NAME)
+    except ActNotRegisteredError:
+        raise OSError(ENOSYS, 'symbolic link targets cannot be read here', path) from None
+    target = act.run(path).value
+    if target is None:
+        raise OSError(EINVAL, _standard_text(EINVAL), path)
+    return target
+
+
+async def _readlink(path):
+    """Нужна слою правил при режиме ссылок `deny_except` (решение владельца 12.11): по ссылке в папке-исключении идут и
+    пускают, только если цель разрешена. Акт синхронный — шагом в потоке слоя `sync`, не на цикле событий."""
+    return await run_blocking(_link_target, path, sanity=state.alive)
+
+
 OPERATIONS = {'stat': _stat, 'lstat': _lstat, 'list': _list, 'read': _read, 'write': _write,
-              'append': _append, 'mkdir': _mkdir, 'rmdir': _rmdir, 'unlink': _unlink, 'rename': _rename}
+              'append': _append, 'mkdir': _mkdir, 'rmdir': _rmdir, 'unlink': _unlink, 'rename': _rename,
+              'readlink': _readlink}
 
 
 #: Арность и типы аргументов операций: проверяются до акта (запрос пришёл из недоверенного процесса).
 SIGNATURES = {'stat': (str,), 'lstat': (str,), 'list': (str,), 'read': (str, int, (int, type(None))),
               'write': (str, bytes), 'append': (str, bytes), 'mkdir': (str,), 'rmdir': (str,), 'unlink': (str,),
-              'rename': (str, str)}
+              'rename': (str, str), 'readlink': (str,)}
 
 
 def _well_formed(request):

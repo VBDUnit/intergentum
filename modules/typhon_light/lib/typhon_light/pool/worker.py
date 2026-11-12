@@ -109,7 +109,23 @@ def process_one(stdin, stdout):
     body = frame.read_body(stdin, size)                    # хозяин доверенный — читаем, держим синхронность
     serotonin = Serotonin(sent_amount)
     remaining, out_body = _run_task(serotonin, body)
+    _конец_вывода()
     frame.write_frame(stdout, remaining, out_body)
+
+
+def _конец_вывода():
+    """Рамка «конец вывода задачи» в stderr — СТРОГО до кадра результата в stdout.
+
+    Печать и результат идут по разным трубам, порядка между ними нет. Хозяин дочитывает
+    stderr до этой рамки и только потом снимает слушателя — иначе печать, лежавшая в трубе,
+    терялась (письмо модулей 12.11). Сначала сбрасывается текстовый слой: `sys.stdout`
+    подменён на `sys.stderr`, и случайная печать оттуда должна лечь ДО рамки."""
+    try:
+        sys.stderr.flush()
+        sys.stderr.buffer.write(output.КОНЕЦ_ЗАДАЧИ)
+        sys.stderr.buffer.flush()
+    except Exception:                       # noqa: BLE001
+        pass          # stderr недоступен — хозяин дождётся срока и снимет исполнителя
 
 
 def _claim_protocol_channel():

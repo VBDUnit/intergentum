@@ -17,9 +17,14 @@
 
 Два правила на один путь отвергаются здесь — отказ приходит агенту сразу; прочую согласованность (недостижимые
 правила) проверяет слой правил библиотеки в воркере. Пустой набор законен: файловой системы у скрипта нет вовсе."""
+from kernel.acts import names as act_names
 from modules.python_scripts import state
+from modules.python_scripts.lib import fontgate
+from modules.python_scripts.schema import SYSTEM_FONTS
 
 FILES_MODULE = 'files'
+#: Переменная окружения с папкой Windows (папка шрифтов — `%WINDIR%\Fonts`).
+WINDIR_VARIABLE = 'WINDIR'
 #: Режимы аргумента `paths` → режимы слоя правил.
 MODES = {'r': 'ro', 'w': 'wo', 'rw': 'rw'}
 DOT_SEGMENTS = frozenset(('.', '..'))
@@ -71,6 +76,32 @@ def _declared(paths_text, base_dir):
             raise PathsError(line=line) from None
         declared.append((clean.rstrip('/') or ROOT, MODES[mode]))
     return declared
+
+
+def font_root(ctx):
+    """Папка системных шрифтов этой ОС (`fontgate.root_for`) либо `None`: система — атомарным актом `sys.platform`, папка
+    Windows — атомарным актом `sys.env.get`. Тем же видом, что пути правил (`kernel_sanitize_path_atomic`)."""
+    system = ctx.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value.system
+    windir = ctx.kernel_get_act_atomic(act_names.ENV_GET_ACT_NAME).run(WINDIR_VARIABLE).value
+    root = fontgate.root_for(fontgate.system_of(system), windir)
+    return None if root is None else ctx.kernel_sanitize_path_atomic(root).rstrip('/')
+
+
+def link_exceptions():
+    """Папки-исключения из запрета ссылок (`[links]`, решение владельца 12.11; `milieu_fs` 0.11.1) → список слоя правил
+    либо `None` (режим не `deny_except`: слой отвергает список при другом режиме). `system_fonts` — папка шрифтов этой ОС
+    (её нет — запись выпадает); остальные — как написаны: абсолютность и отсутствие шаблонов проверяет слой при сборке."""
+    settings = state.SETTINGS.links
+    if settings.mode != 'deny_except':
+        return None
+    found = []
+    for entry in settings.exceptions:
+        if entry == SYSTEM_FONTS:
+            if state.FONT_ROOT is not None:
+                found.append(state.FONT_ROOT)
+        else:
+            found.append(entry)
+    return found
 
 
 def rules_for(paths_text):

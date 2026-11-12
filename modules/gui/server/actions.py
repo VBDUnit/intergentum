@@ -21,7 +21,7 @@ from kernel.render import TextRenderOptions
 
 from modules.gui import state
 from modules.gui import texts
-from modules.gui.server import channel
+from modules.gui.server import channel, edits
 from modules.gui.server.calls import DONE, REFUSED
 from modules.gui.server.commands import TOOL, Refused
 from modules.gui.server.custom_tabs import opener
@@ -93,7 +93,8 @@ class ToolIntents:
         for name, handler in (('send_message', self.send_message), ('message_all', self.message_all),
                               ('create_agent', self.create_agent),
                               ('change_language', self.change_language), ('wait_cancel', self.wait_cancel),
-                              ('palette_drop', self.palette_drop)):
+                              ('palette_drop', self.palette_drop), ('edit_message', self.edit_message),
+                              ('delete_message', self.delete_message)):
             commands.add(name, TOOL, handler)
 
     # --- общее ---
@@ -229,6 +230,55 @@ class ToolIntents:
                                                            'language_next': pending.get('kernel_language')})
             return result
         return self._accept(command, job)
+
+    async def edit_message(self, args, command):
+        """Правка сообщения (решение владельца 12.11; `edits.py`): вызов `edit_message(_interroom)` лентой GUI-активности
+        со всеми чанками нового содержимого в аргументе `chunks`. Тул отказал своим текстом — `refused` с ним."""
+        target = self._contracts.activity(args.get('activity'))
+        mid = edits.message_id(args.get('message'))
+        parts = edits.parts_of(args)
+        if not parts:
+            raise Refused('empty_message')
+        for part in parts:
+            if part['kind'] == edits.UPLOAD:
+                self._server.uploads.check(part['upload'], command.session)
+        count = args.get('count')
+        count = count if isinstance(count, int) and not isinstance(count, bool) else None
+        tool = self._tool_for('edit_message', 'edit_message', target)
+
+        async def job():
+            try:
+                uploaded = {}
+                for part in parts:
+                    if part['kind'] == edits.UPLOAD:
+                        uploaded[part['upload']] = await self._server.uploads.take(part['upload'], command.session)
+                chunks, generation = edits.build(self._ctx, target, mid, count, parts, uploaded)
+            except Refused as refusal:
+                return REFUSED, refusal.reason, refusal.text or '', None
+            outcome = await self._run(tool, (('activity_id', target.value), ('message_id', mid.value)), chunks, 'chunks')
+            return self._edited(outcome, target, mid, generation)
+        return self._accept(command, job)
+
+    async def delete_message(self, args, command):
+        """Удаление сообщения (решение владельца 12.11): вызов `delete_message(_interroom)` лентой GUI-активности."""
+        target = self._contracts.activity(args.get('activity'))
+        mid = edits.message_id(args.get('message'))
+        tool = self._tool_for('delete_message', 'delete_message', target)
+
+        async def job():
+            try:
+                generation = edits.message_of(self._ctx, target, mid).generation_atomic()
+            except Refused as refusal:
+                return REFUSED, refusal.reason, refusal.text or '', None
+            outcome = await self._run(tool, (('activity_id', target.value), ('message_id', mid.value)), (), 'chunks')
+            return self._edited(outcome, target, mid, generation)
+        return self._accept(command, job)
+
+    def _edited(self, outcome, target, mid, generation):
+        """Итог правки/удаления — по состоянию сообщения: тул ответил, а сообщение то же — отказ текстом тула."""
+        if outcome.status == DONE and not edits.changed(self._ctx, target, mid, generation):
+            return REFUSED, 'edit_refused', outcome.text, None
+        return outcome.status, outcome.reason, outcome.text, outcome_value(outcome)
 
     async def wait_cancel(self, args, command):
         target = self._contracts.activity(args.get('tool'))

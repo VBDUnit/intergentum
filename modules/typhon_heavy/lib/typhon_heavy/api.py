@@ -131,7 +131,9 @@ def _kill_orphans(pool):
 # хочет быстрый отказ, пакетная обработка — долгое ожидание.
 _НАСТРОЙКА = {
     "max_workers": 16,
-    "task_timeout": 300.0,
+    # 15 минут (0.11.1; было 5): скрипт в среде идёт в сотни раз медленнее CPython, и при
+    # 5 минутах сторож снимал задачу раньше, чем у неё кончался серотонин.
+    "task_timeout": 900.0,
     "core_request_timeout": 30.0,
     # Пределы памяти воркера: мягкий монитор пика RSS и надбавка для жёсткой стены ядра.
     # Значения по умолчанию берутся из конфига, чтобы не разойтись с ним.
@@ -550,7 +552,7 @@ def _собрать_параметры(multiplier, cortisol_cap, пути, в_т
     return параметры
 
 
-def _собрать_параметры_фс(core_module, fs_rules, fs_base, deny_symlinks, deny_multilink):
+def _собрать_параметры_фс(core_module, fs_rules, fs_base, link_mode, link_exceptions):
     """Параметры файлового доступа для кадра.
 
     ⚠ Смысла правил интерпретатор не разбирает: что значит `hide_and_deny` и кто кого
@@ -564,11 +566,16 @@ def _собрать_параметры_фс(core_module, fs_rules, fs_base, deny
     # Здесь отказ приходит сразу и с понятным текстом, не сделав круга через границу
     # процессов.
     _factory.ensure_core_allowed(core_module)
-    return {"core_module": core_module,
-            "fs_rules": [list(п) for п in fs_rules],
-            "fs_base": fs_base,
-            "deny_symlinks": bool(deny_symlinks),
-            "deny_multilink": bool(deny_multilink)}
+    параметры = {"core_module": core_module,
+                 "fs_rules": [list(п) for п in fs_rules],
+                 "fs_base": fs_base}
+    # Режим ссылок едет только не умолчанием, список — только непустым: прогон по умолчанию
+    # шлёт прежний кадр, а исполнитель собирает слой прежним вызовом.
+    if link_mode != "deny":
+        параметры["link_mode"] = link_mode
+    if link_exceptions:
+        параметры["link_exceptions"] = list(link_exceptions)
+    return параметры
 
 
 def allow_core_directory(path):
@@ -644,7 +651,7 @@ def _умножить_запас(serotonin, multiplier):
 _УМОЛЧАНИЯ = {
     "serotonin": None, "inputs": None, "values": None, "multiplier": None,
     "cortisol_cap": None, "facade_module": None, "core_module": None, "fs_rules": None,
-    "fs_base": None, "deny_symlinks": True, "deny_multilink": True,
+    "fs_base": None, "link_mode": "deny", "link_exceptions": None,
     "on_core_request": None, "timeout": None, "run_in_current_process": False,
     "script_files": False, "allow_del": True,
 }
@@ -686,13 +693,14 @@ def _подготовить(поля, on_output=None):
         fs_base=поля["fs_base"], on_core_request=поля["on_core_request"],
         run_in_current_process=поля["run_in_current_process"], timeout=поля["timeout"],
         on_output=on_output, script_files=поля["script_files"],
-        allow_del=поля["allow_del"])
+        allow_del=поля["allow_del"], link_mode=поля["link_mode"],
+        link_exceptions=поля["link_exceptions"])
     входы, создания = _разобрать_значения(поля["values"], поля["inputs"])
     параметры = _собрать_параметры(поля["multiplier"], поля["cortisol_cap"], пути,
                                    поля["run_in_current_process"])
     параметры.update(_собрать_параметры_фс(поля["core_module"], поля["fs_rules"],
-                                           поля["fs_base"], поля["deny_symlinks"],
-                                           поля["deny_multilink"]))
+                                           поля["fs_base"], поля["link_mode"],
+                                           поля["link_exceptions"]))
     if поля["script_files"]:
         # Едет в кадре только включённым: выключенный флаг — прежний кадр байт в байт.
         параметры["script_files"] = True
@@ -732,7 +740,7 @@ def _прогнать_в_текущем(source, запас, входы, созд
 def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False,
         values=None, multiplier=None, cortisol_cap=None, facade_module=None,
         core_module=None, fs_rules=None, fs_base=None,
-        deny_symlinks=True, deny_multilink=True, on_core_request=None, timeout=None,
+        link_mode="deny", link_exceptions=None, on_core_request=None, timeout=None,
         script_files=False, allow_del=True):
     """Запустить исходник Typhon. По умолчанию — в ОТДЕЛЬНОМ процессе (рубеж изоляции).
 
@@ -744,6 +752,8 @@ def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False
     `script_files=True` — у скрипта есть `open` и модуль `os`, в пределах правил прогона;
     только вместе с `core_module`, `fs_rules`, `fs_base`;
     `allow_del=False` — убрать у скрипта инструкцию `del` (по умолчанию она есть);
+    `link_mode` — ссылки в файлах прогона: `"deny"` (по умолчанию), `"deny_except"` (кроме
+    папок `link_exceptions`, и там только на чтение) или `"allow"`;
     `DANGER_run_in_current_process=True` — гнать в текущем процессе, без изоляции.
 
     Вместо россыпи можно передать один `TyphonHeavyRunParameters`. Проверка у обоих путей
@@ -752,8 +762,8 @@ def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False
     поля = _развернуть(source, dict(
         serotonin=serotonin, inputs=inputs, values=values, multiplier=multiplier,
         cortisol_cap=cortisol_cap, facade_module=facade_module, core_module=core_module,
-        fs_rules=fs_rules, fs_base=fs_base, deny_symlinks=deny_symlinks,
-        deny_multilink=deny_multilink, on_core_request=on_core_request, timeout=timeout,
+        fs_rules=fs_rules, fs_base=fs_base, link_mode=link_mode,
+        link_exceptions=link_exceptions, on_core_request=on_core_request, timeout=timeout,
         run_in_current_process=DANGER_run_in_current_process, script_files=script_files,
         allow_del=allow_del))
     запас, входы, создания, параметры = _подготовить(поля)
@@ -769,7 +779,7 @@ def run(source, serotonin=None, inputs=None, DANGER_run_in_current_process=False
 
 async def run_async(source, serotonin=None, inputs=None, values=None, multiplier=None,
                     cortisol_cap=None, facade_module=None, core_module=None,
-                    fs_rules=None, fs_base=None, deny_symlinks=True, deny_multilink=True,
+                    fs_rules=None, fs_base=None, link_mode="deny", link_exceptions=None,
                     on_core_request=None, timeout=None, on_output=None, script_files=False,
                     allow_del=True):
     """Асинхронный запуск в отдельном процессе. Принимает те же параметры, что `run`, и
@@ -795,8 +805,8 @@ async def run_async(source, serotonin=None, inputs=None, values=None, multiplier
     поля = _развернуть(source, dict(
         serotonin=serotonin, inputs=inputs, values=values, multiplier=multiplier,
         cortisol_cap=cortisol_cap, facade_module=facade_module, core_module=core_module,
-        fs_rules=fs_rules, fs_base=fs_base, deny_symlinks=deny_symlinks,
-        deny_multilink=deny_multilink, on_core_request=on_core_request, timeout=timeout,
+        fs_rules=fs_rules, fs_base=fs_base, link_mode=link_mode,
+        link_exceptions=link_exceptions, on_core_request=on_core_request, timeout=timeout,
         run_in_current_process=False, script_files=script_files, allow_del=allow_del))
     if поля["run_in_current_process"]:
         raise ValueError(

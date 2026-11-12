@@ -26,13 +26,16 @@ UNLOADING = False
 FINGERPRINT = None
 #: Семафор числа одновременных запусков (`[pool].max_workers`): сверх потолка вызовы ждут очереди.
 GATE = None
+#: Папка системных шрифтов этой ОС (`fontgate.root_for`) либо `None` — для записи `system_fonts` списка исключений
+#: из запрета ссылок (`[links]`, решение владельца 12.11); узнаётся в `init` атомарными актами.
+FONT_ROOT = None
 PUBLIC_FUNCTIONS = ()
 TOOLS = ()
 SUBSCRIPTIONS = ()
 
 
 def reset():
-    global CTX, SETTINGS, TEXTS, TEXT_INDEX, RUNTIME, CATALOG, CATALOG_TASK, UNLOADING, FINGERPRINT, GATE, PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS
+    global CTX, SETTINGS, TEXTS, TEXT_INDEX, RUNTIME, CATALOG, CATALOG_TASK, UNLOADING, FINGERPRINT, GATE, FONT_ROOT, PUBLIC_FUNCTIONS, TOOLS, SUBSCRIPTIONS
     CTX = None
     SETTINGS = None
     TEXTS = {}
@@ -42,6 +45,7 @@ def reset():
     CATALOG_TASK = None
     UNLOADING = False
     FINGERPRINT = None
+    FONT_ROOT = None
     GATE = None
     PUBLIC_FUNCTIONS = ()
     TOOLS = ()

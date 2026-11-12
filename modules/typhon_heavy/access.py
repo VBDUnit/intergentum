@@ -20,6 +20,7 @@ Windows и macOS, ссылки — после разыменования) сто
 Два правила на один путь отвергаются здесь — отказ приходит агенту сразу; прочую согласованность (недостижимые
 правила) проверяет слой правил библиотеки в воркере. Пустой набор законен: файловой системы у скрипта нет вовсе."""
 from modules.typhon_heavy import state
+from modules.typhon_heavy.schema import SYSTEM_FONTS
 
 FILES_MODULE = 'files'
 FEED, TEMP, RESULTS = '/mnt/feed', '/mnt/temp', '/mnt/results'
@@ -85,6 +86,24 @@ def font_rule(declared):
     if any(path == root for path, _mode in declared):
         return []
     return [(root, FONTS_MODE)]
+
+
+def link_exceptions():
+    """Папки-исключения из запрета ссылок (`[links]`, решение владельца 12.11; TyphonHeavy 0.11.1) → список библиотеки
+    либо `None` (режим не `deny_except`: библиотека отвергает список при другом режиме). `system_fonts` — папка, которую
+    показывает дверь шрифтов этой ОС, тем же видом, что её правило (папки этой ОС нет — запись выпадает); остальные —
+    как написаны: абсолютность и отсутствие шаблонов проверяет библиотека при сборке громким отказом."""
+    settings = state.SETTINGS.links
+    if settings.mode != 'deny_except':
+        return None
+    found = []
+    for entry in settings.exceptions:
+        if entry == SYSTEM_FONTS:
+            if state.FONTS is not None:
+                found.append(state.CTX.kernel_sanitize_path_atomic(state.FONTS.root).rstrip('/'))
+        else:
+            found.append(entry)
+    return found
 
 
 def rules_for(paths_text):

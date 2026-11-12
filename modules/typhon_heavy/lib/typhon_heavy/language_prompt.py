@@ -82,6 +82,7 @@ comprehensions  [f(x) for x in xs if cond], and the dict/set forms, nested
                 generator expressions too -- sum(x * x for x in xs) -- computed at once,
                 like a list
 f-strings       f"{x}", f"{x:>10}", f"{x!r}", f"{x:05d}", f"{x:,}"
+%-formatting    "%s at %d" % (name, n), "%-10s|%5.2f" % (s, x), "%(k)s" % d
 methods         every method of the built-in types
 ```
 
@@ -178,8 +179,12 @@ Calls go only around twenty levels deep, fewer if the body is heavy:
 20 levels with a plain body, 15 with heavy nested arithmetic.
 Each further level is heavier than the one before.
 
-When it stops, the message names the nesting depth: do not go rewriting the loops inside.
-**Reduce the depth.**
+⚠ **Recursion is not the only depth.** Every block, call and nested expression adds a level:
+a loop inside a function that is called from a loop inside another function is already
+deep, with no recursion at all. Keep hot loops flat: compute what the inner call needs
+before the loop, and do not nest search loops three functions deep.
+
+When it stops, the message names the nesting depth. **Reduce the depth.**
 
 **Write deep traversals as a loop with an explicit stack in a list.** Not elegant, but it
 runs; the recursive version stops before it finishes:
