@@ -69,6 +69,8 @@ NATIVE_TOOLS_REFUSED = ConcurrentDict('inference-native-tools-refused')
 STREAMS = ConcurrentDict('inference-open-streams')
 #: Места у провайдеров: имя → `(предел, AsyncSemaphore)` (`pipeline/slots.py`).
 SLOTS = ConcurrentDict('inference-provider-slots')
+#: Открытие потока: агент → «открывается» / «остановить после открытия» (`pipeline/stop.py`).
+CONNECTING = ConcurrentDict('inference-connecting')
 GUI_TEMPLATE = {}
 GUI_TEXTS = {}
 EPOCH = Atomic(0)
@@ -92,7 +94,7 @@ POLITICS_ORDER = ConcurrentQueue('inference-politics-order')
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
-    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, DISCOVERING, OVERRIDES_WARNED, USAGE_WARNED, NATIVE_TOOLS_REFUSED, STREAMS, SLOTS, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
+    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, DISCOVERING, OVERRIDES_WARNED, USAGE_WARNED, NATIVE_TOOLS_REFUSED, STREAMS, SLOTS, CONNECTING, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
     global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG, CLOSING, RIGHTS_BLIND
     global POLICY_GLOBAL, POLICY_PROVIDERS, POLITICS_ADDITIONS, POLITICS_WARNED, POLITICS_FORMS, POLITICS_ORDER
     CTX = None
@@ -119,6 +121,7 @@ def reset():
     NATIVE_TOOLS_REFUSED = ConcurrentDict('inference-native-tools-refused')
     STREAMS = ConcurrentDict('inference-open-streams')
     SLOTS = ConcurrentDict('inference-provider-slots')
+    CONNECTING = ConcurrentDict('inference-connecting')
     GUI_TEMPLATE = {}
     GUI_TEXTS = {}
     EPOCH = Atomic(EPOCH.get() + 1)              # новая жизнь модуля: задачи прежней ничего не пишут
