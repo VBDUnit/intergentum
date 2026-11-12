@@ -41,7 +41,7 @@ They change the same scene and can be mixed: a tool after a script, a script aft
   `K-M-N`), `select_edges_by_angle`, `boolean_operation` (slow: seconds to minutes), `mesh_cleanup`;
   modifiers `add_modifier`, `set_modifier`, `remove_modifier`, `apply_modifiers`.
 - Look: `set_material` (or `faces=` for some faces only), `set_material_nodes`, `set_texture`, `set_world`,
-  `set_active_camera` (with `frame=true` — frame the scene).
+  `set_active_camera`, `frame_objects` (move a camera to frame the scene or one object).
 - Checks: `analyze_model` (measures, contacts, problems), `scene_check_settings`.
 - Pictures: `get_viewport_screenshot`, `render_ascii`, `render_scene` (final, minutes).
 - Paths only inside the working folder or `/mnt/…`; no shell besides `blender`.
@@ -912,11 +912,31 @@ tools:
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
             - assert: str.contains_none_of_chars
               chars: "/\\:*?\"<>|"
-      frame:
+  - tool: frame_objects
+    arguments:
+      scene:
         constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      camera:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 120
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+            - assert: str.contains_none_of_chars
+              chars: "/\\:*?\"<>|"
       objects:
         constraint: |
           assert: bool.all
