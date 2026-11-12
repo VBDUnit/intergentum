@@ -106,9 +106,34 @@ class ViewerTest(DocumentsGuiStandCase):
         self.assertEqual(len(strip['pages']), 1)
         self.assertEqual(await public.render_document_view(str(doc.id), 'page', {'page': 7}, api_class(doc)),
                          ('application/x-fmaos-record', {'error': 'no_page'}))
+        last = await public.render_document_view(str(doc.id), 'page', {'page': info['page_count'] - 1}, api_class(doc))
+        self.assertEqual(last[0], 'image/svg+xml',
+                         'последняя страница из «info» рисуется: число страниц и рисунок — одна раскладка')
         text = self.chunk(b'just text', None, 'bin')
         self.assertEqual(await public.render_document_view(str(text.id), 'info', {}, api_class(text)),
                          ('application/x-fmaos-record', {'error': 'not_document'}))
+
+
+class LayoutFontsTest(DocumentsGuiStandCase):
+    async def test_page_count_reading_and_drawing_lay_out_with_the_same_fonts(self):
+        """Раскладка страниц зависит от шрифтов: документ, называющий Calibri, встроенными шрифтами занимал 3 страницы,
+        шрифтами ОС — 2. Анализатор сведений раскладывал встроенными, рисование — по `[render].system_fonts`; просмотрщик
+        просил третью страницу, рендер отказывал, и отказ закрывал весь просмотрщик (12.11). Все эффекторы, которые
+        раскладывают страницы, объявляют шрифты одним параметром с одним умолчанием."""
+        state = importlib.import_module(f'modules.{DOCUMENTS}.state')
+        expected = state.SETTINGS.render.system_fonts
+        names = ['analyzer_document_info', 'analyzer_document_pages', 'converter_document_render_png',
+                 'converter_document_render_svg']
+        extract = [effector.name for effector in state.CTX.kernel_find_effectors_atomic('converter_*_extract', 1000)
+                   if effector.owner == DOCUMENTS]
+        self.assertTrue(extract, 'у модуля есть извлекатели содержимого')
+        names += extract
+        for name in names:
+            with self.subTest(effector=name):
+                effector = state.CTX.kernel_get_effector_atomic(name)
+                fields = {field.name: field for field in effector.parameters}
+                self.assertIn('system_fonts', fields)
+                self.assertEqual(fields['system_fonts'].default, expected)
 
 
 if __name__ == '__main__':
