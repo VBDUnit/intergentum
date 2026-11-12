@@ -208,7 +208,9 @@ def _sfs(link, job, organism):
 
     limits = job['limits']
     core = core_module.StdioCore(link.ask, job['base'], job['window'], job['inline'])
-    milieu = LimitedMilieu(organism=organism, core=fs_layer.RuledCore(core, [tuple(rule) for rule in rules]),
+    milieu = LimitedMilieu(organism=organism, core=fs_layer.RuledCore(
+                               core, [tuple(rule) for rule in rules], link_mode=job.get('link_mode', 'deny'),
+                               link_exceptions=job.get('link_exceptions') or None),
                            предел_байт=limits['bytes'], предел_записей=limits['writes'],
                            предел_операции=limits['operation'])
     return milieu.sfs

@@ -24,7 +24,7 @@
 import errno
 
 from kernel.acts import names as act_names
-from kernel.acts.errors import ActRefusedError
+from kernel.acts.errors import ActNotRegisteredError, ActRefusedError
 from kernel.serialization import kernel_deserialize_value_non_atomic, kernel_serialize_value_non_atomic
 from modules.typhon_heavy import fonts, state
 
@@ -126,8 +126,28 @@ async def _rename(source, target):
     await _run(act_names.FS_FILE_RENAME_ACT_NAME, source, target)
 
 
+def _link_target(path):
+    """Цель символической ссылки, как она записана, — актом `fs.link.read` модуля работы с файлами (арх files §10; у ядра
+    цели нет). Модуля нет или имя не ссылка — `OSError`: слой правил такую ссылку отвергает."""
+    try:
+        act = _act(fonts.LINK_READ_ACT_NAME)
+    except ActNotRegisteredError:
+        raise OSError(errno.ENOSYS, 'symbolic link targets cannot be read here', path) from None
+    target = act.run(path).value
+    if target is None:
+        raise OSError(errno.EINVAL, STANDARD_TEXTS['EINVAL'], path)
+    return target
+
+
+async def _readlink(path):
+    """Нужна слою правил при режиме ссылок `deny_except` (решение владельца 12.11): по ссылке в папке-исключении идут и
+    пускают, только если цель разрешена. Акт синхронный — шагом в потоке слоя `sync`, не на цикле событий."""
+    return await fonts.in_thread(_link_target, path)
+
+
 OPERATIONS = {'config': _config, 'stat': _stat, 'lstat': _lstat, 'list': _list, 'read': _read, 'write': _write,
-              'append': _append, 'mkdir': _mkdir, 'rmdir': _rmdir, 'unlink': _unlink, 'rename': _rename}
+              'append': _append, 'mkdir': _mkdir, 'rmdir': _rmdir, 'unlink': _unlink, 'rename': _rename,
+              'readlink': _readlink}
 
 
 # --- папка шрифтов ОС: только дверью шрифтов ---
@@ -158,9 +178,15 @@ def _font_read(path, offset, size):
     return state.FONTS.read(path, offset, size)
 
 
+def _font_readlink(path):
+    """В папке шрифтов ссылок для скрипта нет: дверь показывает разыменованный вид."""
+    raise OSError(errno.EINVAL, STANDARD_TEXTS['EINVAL'], path)
+
+
 #: Операции чтения над папкой шрифтов — дверью (синхронные шаги, в потоке слоя `sync`); `lstat` — как `stat`:
 #: дверь отдаёт разыменованный вид.
-FONT_READS = {'stat': _font_info, 'lstat': _font_info, 'list': _font_list, 'read': _font_read}
+FONT_READS = {'stat': _font_info, 'lstat': _font_info, 'list': _font_list, 'read': _font_read,
+              'readlink': _font_readlink}
 #: Операции записи и их пути (номера аргументов): путь в папке шрифтов — отказ.
 WRITES = {'write': (0,), 'append': (0,), 'mkdir': (0,), 'rmdir': (0,), 'unlink': (0,), 'rename': (0, 1)}
 

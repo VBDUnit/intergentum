@@ -435,6 +435,8 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
             script, serotonin=limits.serotonin, inputs=values_in, values=values or None, multiplier=limits.multiplier,
             cortisol_cap=limits.cortisol_cap_bytes, facade_module=[package.path for package in declared],
             core_module=state.CORE_PATH if rules else None, fs_rules=rules, fs_base=base if rules else None,
+            link_mode=state.SETTINGS.links.mode if rules else 'deny',
+            link_exceptions=access.link_exceptions() if rules else None,
             script_files=bool(rules) and state.SETTINGS.scripts.files,
             on_core_request=channel.serve if rules else None, timeout=None, on_output=output)
     except lib.TyphonError as error:

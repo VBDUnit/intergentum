@@ -56,6 +56,27 @@ class ScriptsSettings:
     files: bool = True
 
 
+#: Режимы ссылок библиотеки (TyphonHeavy 0.11.1, `link_mode`; решение владельца 12.11).
+LINK_MODES = ('deny', 'deny_except', 'allow')
+#: Запись списка исключений «папка системных шрифтов этой ОС» — её путь знает дверь шрифтов (`fonts.build`).
+SYSTEM_FONTS = 'system_fonts'
+
+
+@dataclasses.dataclass
+class LinksSettings:
+    # Режим ссылок в путях скрипта (решение владельца 12.11): запрещены везде / везде, кроме папок-исключений (там —
+    # только чтение) / разрешены.
+    mode: str = 'deny_except'
+    # Папки-исключения: абсолютные пути либо `system_fonts`; абсолютность и отсутствие шаблонов проверяет библиотека.
+    exceptions: list[str] = dataclasses.field(default_factory=lambda: [SYSTEM_FONTS])
+
+    def __post_init__(self):
+        if self.mode not in LINK_MODES:
+            raise ValueError(f'[links].mode must be one of {", ".join(LINK_MODES)}, got {self.mode!r}')
+        if not all(self.exceptions):
+            raise ValueError(f'[links].exceptions: an empty path in {self.exceptions!r}')
+
+
 @dataclasses.dataclass
 class PromptSettings:
     # Порог, выше которого описание тула несёт только имена пакетов (арх §7, §13).
@@ -77,5 +98,6 @@ class TyphonHeavySettings:
     mounts: MountsSettings = dataclasses.field(default_factory=MountsSettings)
     facades: FacadesSettings = dataclasses.field(default_factory=FacadesSettings)
     scripts: ScriptsSettings = dataclasses.field(default_factory=ScriptsSettings)
+    links: LinksSettings = dataclasses.field(default_factory=LinksSettings)
     prompt: PromptSettings = dataclasses.field(default_factory=PromptSettings)
     texts: TextsSettings = dataclasses.field(default_factory=TextsSettings)

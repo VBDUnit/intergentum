@@ -14,7 +14,7 @@
 import asyncio
 import os
 
-from modules.python_scripts import runtime, schema, state, texts
+from modules.python_scripts import access, runtime, schema, state, texts
 from sync.async_floor import AsyncSemaphore
 
 
@@ -52,6 +52,7 @@ def init(ctx):
     state.CTX = ctx
     state.SETTINGS = ctx.kernel_get_module_settings_atomic(schema.PythonScriptsSettings)
     state.RUNTIME = runtime.discover(ctx, state.SETTINGS)
+    state.FONT_ROOT = access.font_root(ctx)
     state.GATE = AsyncSemaphore(state.SETTINGS.pool.max_workers, name='python_scripts.pool')
     state.TEXTS = texts.load(ctx, os.path.dirname(__file__), state.SETTINGS.texts)
     _public_functions(ctx)
