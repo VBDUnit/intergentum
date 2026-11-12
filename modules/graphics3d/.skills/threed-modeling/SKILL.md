@@ -11,8 +11,9 @@ a short name with its colour), **contacts** of the changed objects (who touches 
 new version of the scene. Then you **look**: a labelled picture where every face carries the same name and colour as
 in the report. Numbers decide whether a step is right; the picture tells you which name you mean.
 
-A scene is a `.m3d` file (an attachment or a file). Every edit gives a new version under the same name — always go
-on from the newest one. Axes are Blender's: Z is up, rotations are Euler XYZ in radians, names and parameters are
+A scene is a `.m3d` file (an attachment or a file). Every edit attaches a new version; in your feed it gets the next
+free name of the scene: `desk.m3d`, then `desk (2).m3d`, `desk (3).m3d`… Always pass the newest one in `scene` —
+`desk.m3d` stays the first version. Axes are Blender's: Z is up, rotations are Euler XYZ in radians, names and parameters are
 Blender's (`CUBE`, `UV_SPHERE`, `size`, `radius`, `depth`).
 
 ## Three ways to the same scene
@@ -2148,12 +2149,13 @@ Copy this checklist and tick items as you go:
   Write them as checks: "table top 120×60×4 cm on 4 legs; legs touch the floor and the top by a face".
 - [ ] 2. **Start**: `scene_new(name="desk", unit="0.01")` or `import_model` of a given file.
 - [ ] 3. **One edit**: `create_object(scene="desk.m3d", type="CUBE", name="top", location="[0, 0, 74]",
-  parameters="size: 1")` then `modify_object(scene="desk.m3d", object_name="top", scale="[120, 60, 4]")`.
+  parameters="size: 1")` then `modify_object(scene="desk (2).m3d", object_name="top", scale="[120, 60, 4]")`.
 - [ ] 4. **Read the answer**: the report (new face names), contacts ("touches … by face", "intersects … depth"),
   warnings. Parts that must touch — a contact by face; parts that must not cross — no "intersects".
-- [ ] 5. **Look**: `get_viewport_screenshot(scene="desk.m3d")` — four views (front, right, top, iso) in one
+- [ ] 5. **Look**: `get_viewport_screenshot(scene="desk (3).m3d")` — four views (front, right, top, iso) in one
   picture, faces labelled. Check the picture against the report; take the next name from it.
-- [ ] 6. **Next edit by a name**: `extrude_faces(scene="desk.m3d", object_name="top", faces="3", amount="2")`,
+- [ ] 6. **Next edit by a name**, on the newest version: `extrude_faces(scene="desk (3).m3d", object_name="top",
+  faces="3", amount="2")`,
   `bevel_edges(…, edges="1-4", amount="0.5")`.
 - [ ] 7. Repeat 3–6 until every check of step 1 holds; `analyze_model(scene="desk.m3d")` — no problems left.
 - [ ] 8. Final picture only if the user wants one: `render_scene(scene="desk.m3d", engine="EEVEE")`; export:
