@@ -264,7 +264,11 @@ class _Parser:
         Помечается только ПОЛНАЯ форма: за `for` должно стоять имя. `sum(x for)` — обрубок,
         неверный и в Python; сказать про него «генераторов нет» значит увести от причины.
         """
-        return self._at_name("for") and self._peek(1).type == Tok.NAME
+        # 0.11.1: цель в скобках — `set((r, c) for (r, c) in xs)` — тоже полная форма.
+        следующий = self._peek(1)
+        return self._at_name("for") and (
+            (следующий.type == Tok.NAME and следующий.value not in KEYWORDS)
+            or (следующий.type == Tok.OP and следующий.value in ("(", "[")))
 
     # ───────── навигация по токенам ─────────
 
@@ -399,7 +403,10 @@ class _Parser:
             # терминах VB6).
             если_пусто = (self._at_type(Tok.NEWLINE) or self._at_type(Tok.ENDMARKER)
                           or self._at_op(";"))
-            значение = None if если_пусто else self.parse_expr()
+            # 0.11.1: `return a, b` — кортеж без скобок, как в Python.
+            значение = None if если_пусто else self._parse_testlist()
+            if значение is not None:
+                self._check_not_starred(значение)
             if not self._уровень_функции:
                 self._error("'return' outside function: the result of the script is the value of its "
                             "last expression. To end the script early, "

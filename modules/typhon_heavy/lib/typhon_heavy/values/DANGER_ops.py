@@ -703,6 +703,11 @@ def floordiv(serotonin, a, b):
 
 
 def mod(serotonin, a, b):
+    # 0.11.1: `'%d items' % n` — форматирование строки, как в Python. Байты — по-прежнему
+    # отказ с рецептом (`_coerce`).
+    if type(a) is str:
+        from . import DANGER_percent as _процент
+        return _процент.percent_format(serotonin, a, b)
     kind, x, y = _coerce(serotonin, a, b, "%")
     if kind == "decimal":
         return x % y

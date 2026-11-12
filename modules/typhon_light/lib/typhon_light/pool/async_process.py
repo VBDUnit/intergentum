@@ -106,6 +106,7 @@ class AsyncWorkerProcess(object):
         self._env = env
         self.last_diagnostics = b""
         self._ошибка_хоста = None          # первое исключение обработчика или двери за задачу
+        self._конец_вывода_получен = False  # слушатель дочитал печать задачи до рамки конца
 
     @classmethod
     async def start(cls, io=None, command=None, env=None,
@@ -154,6 +155,7 @@ class AsyncWorkerProcess(object):
         # исключение, когда задача доведена (печать всё равно есть в `RunResult.output`,
         # исполнитель цел). Как у TyphonHeavy.
         остаток = b""
+        self._конец_вывода_получен = False
         while True:
             try:
                 кусок = await self._io.read_stderr(self.handle, 4096)
@@ -163,7 +165,7 @@ class AsyncWorkerProcess(object):
                 return
             if not кусок:
                 return
-            куски, диагностика, остаток = output.разобрать(остаток + кусок)
+            куски, диагностика, остаток, конец = output.разобрать_задачу(остаток + кусок)
             if диагностика:
                 self.last_diagnostics = (self.last_diagnostics + диагностика)[-_ДИАГНОСТИКА_ПРЕДЕЛ:]
             for текст in куски:
@@ -172,6 +174,11 @@ class AsyncWorkerProcess(object):
                         на_вывод(текст)
                     except Exception as сбой:                  # noqa: BLE001
                         self._ошибка_хоста = сбой
+            if конец:
+                # Вся печать задачи отдана. Дальше в трубе — только диагностика между
+                # задачами; её заберёт слушатель следующей задачи.
+                self._конец_вывода_получен = True
+                return
 
     async def run_task(self, source, serotonin_amount, inputs=None,
                        timeout=DEFAULT_TIMEOUT_SECONDS, mode="run", на_вывод=None):
@@ -216,12 +223,15 @@ class AsyncWorkerProcess(object):
             # только вместе с ним, то есть перестала бы быть потоком.
             слушатель = self._host.start_background(self._слушать_вывод(на_вывод),
                                                     "typhon-light: вывод исполнителя")
+            начало = self._host.monotonic()
             try:
                 результат = await self._host.wait_for(self._receive(sent), timeout)
             except TimeoutError:
                 await self.kill()      # снять зависшего; читатель разблокируется закрытием
                 результат = RunResult(False, None, 0, timed_out())
             доведено = True
+            if self.is_alive():
+                await self._дочитать_вывод(слушатель, начало, timeout)
             return результат
         finally:
             if not доведено:
@@ -232,6 +242,26 @@ class AsyncWorkerProcess(object):
             if доведено and self._ошибка_хоста is not None:
                 сбой, self._ошибка_хоста = self._ошибка_хоста, None
                 raise сбой
+
+    async def _дочитать_вывод(self, слушатель, начало, timeout):
+        """Дождаться, пока слушатель дочитает печать задачи до рамки конца.
+
+        ⚠ Печать (stderr) и результат (stdout) — разные трубы. Результат часто приходит
+        раньше печати: без этого ожидания слушателя снимали, и печать до обработчика не
+        доходила (письмо модулей 12.11). Срок — остаток срока задачи.
+
+        Рамки нет в срок — исполнитель снимается: недочитанная печать иначе досталась бы
+        слушателю СЛЕДУЮЩЕЙ задачи. Результат при этом верен и отдаётся."""
+        остаток_срока = None
+        if timeout is not None:
+            остаток_срока = max(0.0, timeout - (self._host.monotonic() - начало))
+        try:
+            await self._host.wait_for(asyncio.shield(слушатель), остаток_срока)
+        except TimeoutError:
+            pass
+        if not self._конец_вывода_получен:
+            self._mark_dead()
+            await self.kill()
 
     async def _receive(self, sent):
         # заголовок — бесплатно

@@ -392,9 +392,14 @@ class Evaluator:
                         #
                         # По-английски, как и базовое.
                         "Analysis of the run reports: nesting depth %d was reached. Each level of "
-                        "nesting makes the work grow quickly, so this is depth, not volume: "
-                        "reduce the depth — replace deep recursion with a loop and an "
-                        "explicit stack" % self.depth, выгорание.position)
+                        "nesting makes the work grow quickly, so this is depth, not volume. "
+                        # 0.11.1: глубину дают не только рекурсия, но и
+                        # циклы в функциях, вызванных из циклов, — у агента рекурсии не было,
+                        # а совет говорил только о ней.
+                        "Every block, call and nested expression adds a level: a loop inside "
+                        "a function called from a loop is already deep; reduce the depth — "
+                        "flatten nested loops and calls, and replace recursion with a loop "
+                        "and an explicit stack" % self.depth, выгорание.position)
                 raise
             handler = self._stmt_handlers.get(type(stmt))
             if handler is None:
@@ -630,9 +635,14 @@ class Evaluator:
                         #
                         # По-английски, как и базовое.
                         "Analysis of the run reports: nesting depth %d was reached. Each level of "
-                        "nesting makes the work grow quickly, so this is depth, not volume: "
-                        "reduce the depth — replace deep recursion with a loop and an "
-                        "explicit stack" % self.depth, выгорание.position)
+                        "nesting makes the work grow quickly, so this is depth, not volume. "
+                        # 0.11.1: глубину дают не только рекурсия, но и
+                        # циклы в функциях, вызванных из циклов, — у агента рекурсии не было,
+                        # а совет говорил только о ней.
+                        "Every block, call and nested expression adds a level: a loop inside "
+                        "a function called from a loop is already deep; reduce the depth — "
+                        "flatten nested loops and calls, and replace recursion with a loop "
+                        "and an explicit stack" % self.depth, выгорание.position)
                 raise
             handler = self._handlers.get(type(node))
             if handler is None:
@@ -1696,9 +1706,14 @@ def _собрать_fs(serotonin, options):
             # не нужен, они читают диск.
             ядро = построить(options.get("fs_base"))
         обернуть = _loader.взять_слой_правил(путь_ядра)
-        слой = обернуть(ядро, правила, serotonin=serotonin,
-                        deny_symlinks=options.get("deny_symlinks", True),
-                        deny_multilink=options.get("deny_multilink", True))
+        # Режим ссылок и список — только заданные: по умолчанию слой собирается прежним
+        # вызовом, и его умолчание — `deny`.
+        ссылки = {}
+        if "link_mode" in options:
+            ссылки["link_mode"] = options["link_mode"]
+        if "link_exceptions" in options:
+            ссылки["link_exceptions"] = options["link_exceptions"]
+        слой = обернуть(ядро, правила, serotonin=serotonin, **ссылки)
         собрать_milieu = _loader.взять_milieu_fs(путь_ядра)
         sfs_фасадов = собрать_milieu(core=слой).sfs
         sfs_скрипта = None

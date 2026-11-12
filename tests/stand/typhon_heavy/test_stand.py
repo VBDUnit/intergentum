@@ -123,6 +123,23 @@ class RunTest(HeavyStandCase):
         self.assertIs(self.meta_of(answer, 'typhon_heavy.stopped_by_guard'), True)
         self.assertTrue(self.notifications(self.kernel, code='typhon_heavy.script_stopped'))
 
+    async def test_what_the_warbler_agent_wrote_now_runs(self):
+        """Трасса warbler 12.11 (TyphonHeavy 0.11.1): `return a, b` без скобок, генератор с кортежем в скобках как целью
+        цикла внутри вызова, `%`-форматирование строки — так, как пишет модель."""
+        script = ('def bounds(cells):\n'
+                  '    rows = [r for (r, c) in cells]\n'
+                  '    return min(rows), max(rows)\n'
+                  'cells = [(1, 2), (3, 4), (2, 5)]\n'
+                  'low, high = bounds(cells)\n'
+                  'taken = set((r, c) for (r, c) in cells)\n'
+                  'print("%s-%d rows, %5.2f filled" % ("grid", high - low, len(taken) / 4))\n'
+                  '"%(n)d cells" % {"n": len(taken)}')
+        _, answer = await self.call(script=script)
+        text = self.text_of(answer)
+        self.assertIn('grid-2 rows,  0.75 filled', text, text)
+        self.assertIn('3 cells', text, text)
+        self.assertNotIn('Error while running', text, text)
+
 
 @unittest.skipUnless(HAS_IMAGES, 'модуль изображений не внесён в репозиторий')
 class CatalogTest(HeavyStandCase):

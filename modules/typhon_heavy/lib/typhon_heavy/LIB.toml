@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "typhon_heavy"
 version = "0.11.1"
-source_repo = "поставка TyphonHeavy 0.11.1 (12.11.2026): подача «это Python, запрещено всё, кроме», генераторные выражения, enumerate(start=), проверка имён аргументов"
+source_repo = "поставка TyphonHeavy 0.11.1 (12.11.2026, публичная сборка 13): подача «это Python», return a, b, генератор с целью в скобках, %-форматирование, сторож 15 минут, режим ссылок"
 source_commit = ""
 status = "ready"
 mirrors = []

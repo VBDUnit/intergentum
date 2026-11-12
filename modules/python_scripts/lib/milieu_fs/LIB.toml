@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "milieu_fs"
-version = "0.8.1"
-source_repo = "поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/"
+version = "0.11.1"
+source_repo = "поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков"
 source_commit = ""
 status = "ready"
 mirrors = []

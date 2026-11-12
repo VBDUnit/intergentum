@@ -32,14 +32,14 @@
 | httpwire | net | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | microbrowsing | net | 1.4.0 | поставка chromewire 2026-11-10 r9 (в системе — microbrowsing) | ready | да |  |
 | facade_kit | python_scripts | 0.7.1 | поставка TyphonHeavy 0.7.1 (21.10.2026), файл typhon_heavy/facade_kit.py | ready | да |  |
-| milieu_fs | python_scripts | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/ | ready | да |  |
+| milieu_fs | python_scripts | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да |  |
 | fontgate | safe_shell | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | patchlib | safe_shell | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | safeshell | safe_shell | 0.7.0 | поставка SafeShell 0.7.0 (12.11.2026): исключения из запрета ссылок | ready | да |  |
 | fontgate | typhon_heavy | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
-| milieu_fs | typhon_heavy | 0.8.1 | поставка TyphonHeavy 0.8.1 (06.11.2026), папка facades/ | ready | да |  |
-| typhon_heavy | typhon_heavy | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026): подача «это Python, запрещено всё, кроме», генераторные выражения, enumerate(start=), проверка имён аргументов | ready | да |  |
-| typhon_light | typhon_light | 0.6.10 | поставка TyphonLight 0.6.10 (12.11.2026): подача «это Python, запрещено всё, кроме» | ready | да |  |
+| milieu_fs | typhon_heavy | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да |  |
+| typhon_heavy | typhon_heavy | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026, публичная сборка 13): подача «это Python», return a, b, генератор с целью в скобках, %-форматирование, сторож 15 минут, режим ссылок | ready | да |  |
+| typhon_light | typhon_light | 0.6.11 | поставка TyphonLight 0.6.11 (12.11.2026): печать задачи дочитывается до рамки конца вывода | ready | да |  |
 | html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
 | microaudio | video_audio | 1.4.0 | поставка microaudio 1.4.0 (одно имя, probe → AudioInfo), 05.11; пометка внешней среды у host_default — хозяин | ready | да |  |
 | microimg | video_audio | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
