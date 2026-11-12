@@ -97,7 +97,7 @@ function caption(m) {
 /* models — реестр лент (feed-models.js: модели, тела, мешок загрузок); send(id активности, чанки) →
    Promise<{status, reason, text}> — отправка (нет — поля ввода нет); inputMode — 'hover' (нода графа: поле по
    наведению) | 'always' (правая панель: поле видно всегда). */
-export function createFeedView(models, { send = null, edit = null, inputMode = 'hover' } = {}) {
+export function createFeedView(models, { send = null, edit = null, remove = null, inputMode = 'hover' } = {}) {
   const el = document.createElement('div');
   el.className = 'fv';
   const feedHost = document.createElement('div');
@@ -130,6 +130,11 @@ export function createFeedView(models, { send = null, edit = null, inputMode = '
     },
     // Правка сообщения (решение владельца 12.11): ✎ при наведении у сообщения с editable (chunks.js) — есть edit
     onEditCommit: edit ? (id, chunks) => commitEdit(id, chunks) : undefined,
+    // Удаление (Л-43): ⌫ при наведении, «Удалить? Да / Нет» на месте; после «Да» сообщение приглушено, пока бекенд не
+    // ответит: удалено — уйдёт из модели само, отказ — вернуть вид и причину своей строкой
+    onDeleteCommit: remove ? (id) => commitDelete(id) : undefined,
+    // Хвост размышления (Л-43): пока складка не закрыта — две последние строки под шапкой
+    foldTailLines: 2,
     // Колесо уже разрешил граф (canScroll ниже) — дошло до ленты, значит её.
     input: {
       wheelMode: 'own',
@@ -169,14 +174,24 @@ export function createFeedView(models, { send = null, edit = null, inputMode = '
   // своё сообщение в хвосте (уходит со следующей правкой или сменой ленты) ---
   let editNote = null;
   const dropEditNote = () => { if (editNote) { tail.drop(editNote); editNote = null; } };
-  function showEditFailure(r) {
+  function showEditFailure(r, title = feedTexts.editFailed) {
     dropEditNote();
     const k = 'reason.' + (r && r.reason);
     const reason = r && r.reason && feedTexts[k] ? t(feedTexts[k]) : t(feedTexts['reason.other'], { text: (r && (r.text || r.reason)) || '?' });
-    const text = t(feedTexts.editFailed, { reason });
+    const text = t(title, { reason });
     editNote = { id: `editfail:${++editSeq}`, author: '~failed', nature: 'gen_failed', name: '', editable: false,
       chunks: [{ type: 'text', id: `editfail:${editSeq}#0`, text }], chars: text.length, meta: {} };
     tail.add(editNote);
+  }
+  async function commitDelete(id) {
+    const target = act;
+    dropEditNote();
+    const r = await remove(target, { message: id });
+    if (act !== target) return;
+    if (!r || r.status !== 'done') {
+      feed.setPending(id, false);
+      showEditFailure(r, feedTexts.deleteFailed);
+    }
   }
   async function commitEdit(id, chunks) {
     const target = act;

@@ -45,6 +45,7 @@ export const feedTexts = defineTexts('feed', {
   uploadFailed: { en: '{name} was not uploaded: {reason}.', ru: '{name} не загрузился: {reason}.' },
   // правка сообщения не прошла (feed-view.js); {reason} — причина
   editFailed: { en: 'The edit did not go through: {reason}.', ru: 'Правка не прошла: {reason}.' },
+  deleteFailed: { en: 'The message was not deleted: {reason}.', ru: 'Сообщение не удалено: {reason}.' },
   // причины отказа (коды бекенда и канала команд); незнакомый код — 'reason.other' с текстом бекенда или кодом
   'reason.empty_message': { en: 'the message is empty', ru: 'сообщение пустое' },
   'reason.activity_gone': { en: 'the activity has finished', ru: 'активность уже завершилась' },

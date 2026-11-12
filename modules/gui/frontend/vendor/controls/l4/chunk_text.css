@@ -71,6 +71,25 @@
 }
 @keyframes md-fold-blink { 50% { opacity: 0.45; } }
 
+/* Хвост незакрытой свёрнутой складки (Л-43): последние N ВИЗУАЛЬНЫХ строк
+   тела под шапкой, пока стрим пишет. Чистый CSS: тело — колонка, прижатая
+   к низу, с потолком в N строк; верх обрезается сам — ни замеров, ни JS на
+   токен. Строк меньше N — высота растёт, но не прыгает (текст только
+   прибавляется). Складка закрылась (data-open-ended снят) или развёрнута —
+   правило не действует. Включает предок с data-fold-tail (лента:
+   foldTailLines) и --fold-tail-lines. */
+[data-fold-tail] .md-fold[data-open-ended]:not([data-expanded]) .md-fold__body {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-height: calc(var(--fold-tail-lines, 2) * var(--feed-line-h));
+  overflow: hidden;
+  opacity: 0.6;
+  contain: layout paint;
+  pointer-events: none;
+}
+[data-fold-tail] .md-fold[data-open-ended]:not([data-expanded]) .md-fold__body > * { flex: none; }
+
 /* Подсветка поиска (M4, §22). Меняет только цвет и фон — геометрия та же,
    значит высота строки не едет и лента не дёргается.
    Общий акцент среды, а не природа автора: поиск над лентой целиком,

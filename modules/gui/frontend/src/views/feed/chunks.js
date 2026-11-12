@@ -160,7 +160,8 @@ export function toLibMessage(m, who, calls = null) {
   } else author = m.authorKind === AUTHOR.SERVICE ? '~service' : '~none';
   return {
     // правка — у сообщения с id ядра, которое уже дописано (пишущееся заменяется целиком — правка потерялась бы)
-    id: messageKey(m), author, nature, name, chunks, chars, editable: !!m.id && !receiving,
+    // удаление — у любого сообщения с id ядра (защиту решает бекенд — решение владельца 12.11)
+    id: messageKey(m), author, nature, name, chunks, chars, editable: !!m.id && !receiving, deletable: !!m.id,
     meta: { slot: m.slot, sgen: m.sgen, authorKind: m.authorKind, timeUs: m.timeUs, answerTool, calls, edit,
       group: answerTool === null ? messageGroup(m) : null, callChunks: callChunks.length ? callChunks : null },
   };

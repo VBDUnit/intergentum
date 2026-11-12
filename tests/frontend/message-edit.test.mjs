@@ -24,6 +24,7 @@ const lm = toLibMessage(m, who, null);
 check(lm.editable === true, 'дописанное сообщение с id — правится');
 check(same(lm.meta.edit, { count: 4, thinkingFrom: 0, textFrom: 1, calls: [{ index: 3, id: 'c3' }] }), 'дескриптор правки', JSON.stringify(lm.meta.edit));
 check(toLibMessage({ ...m, id: null }, who, null).editable === false, 'без id ядра — не правится');
+check(lm.deletable === true && toLibMessage({ ...m, id: null }, who, null).deletable === false, 'удаляется сообщение с id ядра');
 check(toLibMessage({ ...m, meta: [{ name: 'inference.token_receiving', value: true }] }, who, null).editable === false, 'пишущееся — не правится');
 
 // --- редактор вернул то, что получил (размышление, разделитель, вложение) ---
