@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # graphics3d: заход 2а — правка граней и диагностика
-tz = "plan/TZ_graphics3d_stage2_v2_2026-11-12.md"
+area = "modules"                                  # graphics3d: заход 2а
+tz = "TZ_graphics3d_stage2_v2"

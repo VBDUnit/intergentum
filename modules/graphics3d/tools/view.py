@@ -9,24 +9,30 @@
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
 from modules.graphics3d import limits, state, texts
+from modules.graphics3d.effectors.scene import ENGINES as RENDER_ENGINES
 from modules.graphics3d.effectors.scene import LEVELS, WARNINGS_KEY
 from modules.graphics3d.effectors.views import MANIFEST_KEY
 from modules.graphics3d.lib import micro3d_masks as masks
 from modules.graphics3d.tools.common import (GROUP_VIEW, Refusal, choice, descriptor, effector, named, refusing,
                                              scene_chunk, stem, visible)
 
+GROUP_RENDER = 'scene_render'
 DESCRIPTION = {
-    'ru': 'Тестовый рендер сцены: грани, поверхности, детали или материалы раскрашены и подписаны теми же короткими '
-          'именами и цветами, что в отчётах тулов, — сверьте отчёт с картинкой и берите имя с картинки в следующее '
-          'действие. Проекция и стандартный свет: секунды. Ракурс — вид (front, top, iso, …) или камера сцены; без них '
-          '— активная камера, а если камер нет — 3/4. Отвечает картинкой и списком: короткое имя — объект, цвет, '
-          'пиксели. Это не финальный кадр: материалы и лампы здесь не видны.',
-    'en': 'A test render of the scene: faces, surfaces, parts or materials are coloured and labelled with the same '
-          'short names and colours as in tool reports — check the report against the picture and take a name from '
-          'the picture into the next action. Projection and the default light: seconds. The angle is a view (front, '
-          'top, iso, …) or a scene camera; without them, the active camera, and with no cameras a 3/4 view. Answers '
-          'with the picture and a list: short name — object, colour, pixels. It is not a final frame: materials and '
-          'lamps do not show here.',
+    'ru': 'Тестовый рендер сцены — посмотреть после правки. С разметкой (по умолчанию) грани, поверхности, детали или '
+          'материалы раскрашены и подписаны теми же короткими именами и цветами, что в отчётах тулов: сверьте отчёт с '
+          'картинкой и берите имя с картинки в следующее действие. Без разметки (markup=false) — нормальное качество: '
+          'материалы, лампы и мир сцены. Несколько ракурсов — один коллаж с подписями видов: без ракурсов — '
+          'front, right, top, iso; свои — через запятую; sides — 6 сторон, sides_and_corners — 14 видов. camera — кадр '
+          'камерой сцены. hardware — на видеокарте (быстро; нет видеокарты — сам переходит на сканлайн). Отвечает '
+          'картинкой и списком: короткое имя — объект, цвет, пиксели. Финальный кадр — render_scene.',
+    'en': 'A test render of the scene — a look after an edit. With markup (the default) faces, surfaces, parts or '
+          'materials are coloured and labelled with the same short names and colours as in tool reports: check the '
+          'report against the picture and take a name from the picture into the next action. Without markup '
+          '(markup=false) — normal quality: the scene materials, lamps and world. Several angles make one collage with '
+          'view labels: with no angles — front, right, top, iso; your own — through commas; sides — 6 sides, '
+          'sides_and_corners — 14 views. camera — a frame by a scene camera. hardware — on the graphics card (fast; '
+          'with no card it falls back to scanline by itself). Answers with the picture and a list: short name — '
+          'object, colour, pixels. A final frame — render_scene.',
 }
 SCENE_HELP = {'ru': 'какая сцена: имя вложения (как имя файла) или путь к файлу',
               'en': 'which scene: an attachment name (like a file name) or a file path'}
@@ -34,10 +40,13 @@ LEVEL_HELP = {'ru': 'что размечать: SURFACE (поверхности)
                     'MATERIAL (материалы)',
               'en': 'what to mark: SURFACE (surfaces), POLYGON (every polygon), OBJECT (parts — for joints), MATERIAL '
                     '(materials)'}
-VIEW_HELP = {'ru': 'вид, как в Blender: front, back, left, right, top, bottom, iso или iso_<front|back>_<left|right>_'
-                   '<top|bottom>',
-             'en': 'a view as in Blender: front, back, left, right, top, bottom, iso or iso_<front|back>_<left|right>_'
-                   '<top|bottom>'}
+VIEWS_HELP = {'ru': 'ракурсы через запятую, как в Blender: front, back, left, right, top, bottom, iso, '
+                    'iso_<front|back>_<left|right>_<top|bottom>; или sides (6), sides_and_corners (14)',
+              'en': 'angles through commas as in Blender: front, back, left, right, top, bottom, iso, '
+                    'iso_<front|back>_<left|right>_<top|bottom>; or sides (6), sides_and_corners (14)'}
+MARKUP_HELP = {'ru': 'true — разметка с подписями (по умолчанию); false — нормальное качество',
+               'en': 'true — markup with labels (the default); false — normal quality'}
+HARDWARE_HELP = {'ru': 'true — на видеокарте; false — сканлайн', 'en': 'true — on the graphics card; false — scanline'}
 CAMERA_HELP = {'ru': 'снять камерой сцены с этим именем', 'en': 'shoot with the scene camera of this name'}
 SIZE_HELP = {'ru': 'наибольшая сторона картинки, пикселей', 'en': 'the largest side of the picture, pixels'}
 
@@ -63,6 +72,16 @@ def _frame(max_size, square, settings):
     return max(1, round(max_size * rx / ry)), max_size
 
 
+def flag(text, argument, default):
+    """Флаг словами `true` / `false`; пусто — умолчание."""
+    word = str(text if text is not None else '').strip().lower()
+    if not word:
+        return default
+    if word not in ('true', 'false'):
+        raise Refusal(texts.text('bad_argument', error=f'{argument}: true or false, got {text!r}'))
+    return word == 'true'
+
+
 def legend(manifest):
     """Список разметки словами: по убыванию пикселей; `*` — подпись на картинке не поместилась."""
     if not manifest:
@@ -78,26 +97,94 @@ def legend(manifest):
 
 
 @refusing
-async def get_viewport_screenshot(scene, level, max_size, view=None, camera=None):
+async def get_viewport_screenshot(scene, level, max_size, views=None, camera=None, markup=None, hardware=None):
     marking = choice(level, LEVELS, 'level')
-    view = (view or '').strip()
+    views = (views or '').strip()
     camera = (camera or '').strip()
-    if view and camera:
-        raise Refusal(texts.text('bad_argument', error='give view or camera, not both'))
-    if view and view not in masks.VIEWS:
-        raise Refusal(texts.text('one_of', argument='view', choices=', '.join(masks.VIEWS), value=view))
-    width, height = _frame(_size(max_size), bool(view), state.SETTINGS)
+    if views and camera:
+        raise Refusal(texts.text('bad_argument', error='give views or camera, not both'))
+    settings = state.SETTINGS
+    with_markup = flag(markup, 'markup', True)
+    on_card = flag(hardware, 'hardware', bool(settings.viewport.hardware))
+    width, height = _frame(_size(max_size), not camera, settings)
     chunk, fmt = await scene_chunk(scene)
     frame = await effector('converter_model_render').invoke_async(
-        chunk, {'level': marking, 'view': view, 'camera': camera, 'width': width, 'height': height})
+        chunk, {'level': marking, 'views': views, 'camera': camera, 'width': width, 'height': height,
+                'markup': with_markup, 'hardware': on_card})
     result = named(frame, f'{stem(chunk, scene)}_viewport')
     found, manifest = result.meta.find_visible(MANIFEST_KEY)
     found_warnings, warnings = result.meta.find_visible(WARNINGS_KEY)
-    where = (texts.text('shot_view', view=view) if view else texts.text('shot_camera', camera=camera) if camera
+    where = (texts.text('shot_view', view=views) if views else texts.text('shot_camera', camera=camera) if camera
+             else texts.text('shot_default'))
+    lines = [texts.text('shot' if with_markup else 'shot_plain', scene=visible(chunk) or scene, level=marking,
+                        where=where, width=width, height=height,
+                        engine=texts.text('engine_card' if on_card else 'engine_scanline'))]
+    if with_markup:
+        lines += legend(manifest if found else {})
+    if found_warnings and warnings:
+        lines.append(texts.text('warnings'))
+        lines += [f'  {line}' for line in warnings]
+    return '\n'.join(lines), result
+
+
+RENDER_DESCRIPTION = {
+    'ru': 'Финальный рендер сцены — когда нужен итог или пользователь просит качество. engine (имена Blender): '
+          'WORKBENCH — сканлайн стандартным светом (секунды); EEVEE — видеокарта (быстро; без видеокарты — сканлайн); '
+          'CYCLES — трассировка путей: реальный свет, тени, стекло — минуты, samples — сэмплов на сторону пикселя; '
+          'RAYCAST, RAYTRACE — между ними. Свет, материалы и мир — сцены. Ракурс — камера сцены (по умолчанию — '
+          'активная) или виды коллажом, как у get_viewport_screenshot. Для взгляда по ходу работы берите '
+          'get_viewport_screenshot — он быстрее.',
+    'en': 'A final render of the scene — when a result is needed or the user asks for quality. engine (Blender '
+          'names): WORKBENCH — scanline with the default light (seconds); EEVEE — the graphics card (fast; with no '
+          'card — scanline); CYCLES — path tracing: real light, shadows, glass — minutes, samples — samples per pixel '
+          'side; RAYCAST, RAYTRACE — in between. Light, materials and world come from the scene. The angle is a scene '
+          'camera (the active one by default) or views as a collage, as in get_viewport_screenshot. For a look while '
+          'working take get_viewport_screenshot — it is faster.',
+}
+ENGINE_HELP = {'ru': 'WORKBENCH, EEVEE, CYCLES, RAYCAST или RAYTRACE', 'en': 'WORKBENCH, EEVEE, CYCLES, RAYCAST or RAYTRACE'}
+SAMPLES_HELP = {'ru': 'сэмплов на сторону пикселя (CYCLES, RAYTRACE)', 'en': 'samples per pixel side (CYCLES, RAYTRACE)'}
+WIDTH_HELP = {'ru': 'ширина кадра, пикселей', 'en': 'frame width, pixels'}
+HEIGHT_HELP = {'ru': 'высота кадра, пикселей', 'en': 'frame height, pixels'}
+#: Таймаут финала по умолчанию, секунды: по пределу времени эффектора рендера (дольше его пул всё равно не даст).
+RENDER_TIMEOUT = 600
+
+
+def _whole(text, default, argument, low, high):
+    if text is None or str(text).strip() == '':
+        value = int(default)
+    else:
+        try:
+            value = int(str(text).strip())
+        except ValueError:
+            raise Refusal(texts.text('bad_argument', error=f'{argument}: a whole number, got {text!r}')) from None
+    if not low <= value <= high:
+        raise Refusal(texts.text('bad_argument', error=f'{argument}: from {low} to {high}, got {value}'))
+    return value
+
+
+@refusing
+async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None, samples=None, camera=None,
+                       views=None):
+    settings = state.SETTINGS
+    engine_name = choice(engine or settings.render.engine, RENDER_ENGINES, 'engine')
+    width = _whole(resolution_x, settings.render.resolution_x, 'resolution_x', *limits.RENDER_SIDE)
+    height = _whole(resolution_y, settings.render.resolution_y, 'resolution_y', *limits.RENDER_SIDE)
+    count = _whole(samples, settings.render.samples, 'samples', 1, limits.MAX_SAMPLES)
+    views = (views or '').strip()
+    camera = (camera or '').strip()
+    if views and camera:
+        raise Refusal(texts.text('bad_argument', error='give views or camera, not both'))
+    chunk, fmt = await scene_chunk(scene)
+    frame = await effector('converter_model_render').invoke_async(
+        chunk, {'level': 'SURFACE', 'views': views, 'camera': camera, 'width': width, 'height': height,
+                'markup': False, 'hardware': engine_name == 'EEVEE', 'engine': engine_name, 'samples': count})
+    result = named(frame, f'{stem(chunk, scene)}_render')
+    found_warnings, warnings = result.meta.find_visible(WARNINGS_KEY)
+    where = (texts.text('shot_view', view=views) if views else texts.text('shot_camera', camera=camera) if camera
              else texts.text('shot_active'))
-    lines = [texts.text('shot', scene=visible(chunk) or scene, level=marking, where=where, width=width,
-                        height=height)]
-    lines += legend(manifest if found else {})
+    lines = [texts.text('rendered', scene=visible(chunk) or scene, engine=engine_name, where=where,
+                        width=width, height=height,
+                        samples=count)]
     if found_warnings and warnings:
         lines.append(texts.text('warnings'))
         lines += [f'  {line}' for line in warnings]
@@ -109,9 +196,23 @@ def tools(settings):
         (descriptor('get_viewport_screenshot', DESCRIPTION,
                     [ToolArgument('scene', 'text', SCENE_HELP),
                      ToolArgument('level', 'text', LEVEL_HELP, optional=True, default='SURFACE'),
-                     ToolArgument('view', 'text', VIEW_HELP, optional=True),
+                     ToolArgument('views', 'text', VIEWS_HELP, optional=True),
                      ToolArgument('camera', 'text', CAMERA_HELP, optional=True),
+                     ToolArgument('markup', 'text', MARKUP_HELP, optional=True, default='true'),
+                     ToolArgument('hardware', 'text', HARDWARE_HELP, optional=True,
+                                  default='true' if settings.viewport.hardware else 'false'),
                      ToolArgument('max_size', 'text', SIZE_HELP, optional=True,
                                   default=str(settings.viewport.max_size))],
                     group=GROUP_VIEW), get_viewport_screenshot),
+        (descriptor('render_scene', RENDER_DESCRIPTION,
+                    [ToolArgument('scene', 'text', SCENE_HELP),
+                     ToolArgument('engine', 'text', ENGINE_HELP, optional=True, default=settings.render.engine),
+                     ToolArgument('resolution_x', 'text', WIDTH_HELP, optional=True,
+                                  default=str(settings.render.resolution_x)),
+                     ToolArgument('resolution_y', 'text', HEIGHT_HELP, optional=True,
+                                  default=str(settings.render.resolution_y)),
+                     ToolArgument('samples', 'text', SAMPLES_HELP, optional=True, default=str(settings.render.samples)),
+                     ToolArgument('camera', 'text', CAMERA_HELP, optional=True),
+                     ToolArgument('views', 'text', VIEWS_HELP, optional=True)],
+                    group=GROUP_RENDER, timeout=RENDER_TIMEOUT), render_scene),
     ]
