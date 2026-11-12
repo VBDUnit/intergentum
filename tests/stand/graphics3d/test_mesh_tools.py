@@ -60,3 +60,35 @@ class MeshToolsStand(_ToolCalls):
                 self.assertIn(words, text)
                 self.assertEqual(chunks, ())
         self.assert_no_warnings(self.kernel)
+
+    async def test_object_info_edges_and_cleanup(self):
+        self.two_boxes()
+        text = (await self.answer('get_object_info', scene='desk.m3d', object_name='box'))[0]
+        self.assertIn('object box: CUBE', text, text)
+        self.assertIn('size=2', text, text)
+        text = (await self.answer('select_edges_by_angle', scene='desk.m3d', object_name='box'))[0]
+        self.assertIn('12 edges', text, text)
+        text = (await self.answer('select_edges_by_angle', scene='desk.m3d', object_name='box', angle='120'))[0]
+        self.assertIn('no edge', text, text)
+        text, (scene,) = await self.answer('mesh_cleanup', scene='desk.m3d', object_name='box',
+                                           operation='merge_by_distance')
+        self.assertIn('merge by distance done', text, text)
+        text, chunks = await self.answer('mesh_cleanup', scene='desk.m3d', object_name='box', operation='melt')
+        self.assertEqual(chunks, ())
+        self.assertIn('MERGE_BY_DISTANCE', text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_check_settings_live_in_the_scene(self):
+        self.two_boxes()
+        text, (scene,) = await self.answer('scene_check_settings', scene='desk.m3d', rule='tiny', enabled='false',
+                                           surface_angle='45')
+        self.assertIn('rule TINY: off', text, text)
+        self.assertIn('angle 45', text, text)
+        decoded = await self.decoded(scene)
+        self.assertFalse(decoded.check.as_dict()['rules']['TINY']['enabled'])
+        self.assertEqual(decoded.surfaces.as_dict()['angle'], 45.0)
+        text = (await self.answer('scene_check_settings', scene='desk.m3d', rule='OPEN', threshold='0.2'))[0]
+        self.assertIn('ratio = 0.2', text, text)
+        text, chunks = await self.answer('scene_check_settings', scene='desk.m3d', rule='NOPE', enabled='true')
+        self.assertEqual(chunks, ())
+        self.assertIn('FLOATING', text)

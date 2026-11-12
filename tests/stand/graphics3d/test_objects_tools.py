@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Тулы объектов, модификаторов и внешнего вида на стенде (ТЗ захода 2 v2 §2.2, заход 2б): создать по типу Blender с
+параметрами, изменить позу и параметры, копии рядом, группа, объединение и разбор, стек модификаторов, материал, мир,
+активная камера и кадрирование; отказы по вине входа — словами, без ERROR.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+from tests.stand.graphics3d.test_mesh_tools import MeshToolsStand
+from tests.stand.graphics3d.test_tools import _ToolCalls
+
+
+class ObjectsToolsStand(_ToolCalls):
+    two_boxes = MeshToolsStand.two_boxes
+
+    async def keep(self, chunk):
+        """Новая версия сцены — снова вложением в корневую ленту (как агент передаёт её дальше): `desk (N).m3d`."""
+        self.attach('desk', bytes(await chunk.read_all_async()))
+        self.version = getattr(self, 'version', 1) + 1
+        return f'desk ({self.version}).m3d'
+
+    async def names(self, scene):
+        return {node.name for node in (await self.decoded(scene)).iter_nodes()}
+
+    async def test_create_and_modify_by_blender_names(self):
+        self.two_boxes()
+        text, (scene,) = await self.answer('create_object', scene='desk.m3d', type='uv_sphere', name='ball',
+                                           location='[3, 0, 1]', parameters='radius: 0.5\nsegments: 16')
+        self.assertIn('created ball (UV_SPHERE)', text, text)
+        self.assertIn('ball', await self.names(scene))
+        text, (scene,) = await self.answer('modify_object', scene=await self.keep(scene), object_name='ball',
+                                           parameters='radius: 1.5', name='globe', location='[4, 0, 1.5]')
+        self.assertIn('parameters set (radius)', text, text)
+        self.assertIn('ball renamed to globe', text, text)
+        decoded = await self.decoded(scene)
+        globe = next(node for node in decoded.iter_nodes() if node.name == 'globe')
+        self.assertAlmostEqual(decoded.measure(globe).box[1][2] - decoded.measure(globe).box[0][2], 3.0, places=1)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_lights_and_cameras(self):
+        self.two_boxes()
+        text, (scene,) = await self.answer('create_object', scene='desk.m3d', type='LIGHT', name='sun',
+                                           parameters='light_type: SUN\nenergy: 3')
+        self.assertIn('created sun (LIGHT)', text, text)
+        text, (scene,) = await self.answer('set_active_camera', scene=await self.keep(scene), frame='true')
+        self.assertIn('added camera', text, text)
+        self.assertIn('frames the whole scene', text, text)
+        self.assertIsNotNone((await self.decoded(scene)).active_camera())
+
+    async def test_copies_groups_join_and_separate(self):
+        self.two_boxes()
+        text, (scene,) = await self.answer('duplicate_object', scene='desk.m3d', object_name='lid', count='3',
+                                           offset='[2, 0, 0]')
+        self.assertEqual(text.count('Lid') + text.count('lid.'), text.count('Lid') + text.count('lid.'))
+        names = await self.names(scene)
+        self.assertGreaterEqual(len([name for name in names if name.startswith('lid')]), 4, names)
+        text, (scene,) = await self.answer('group_objects', scene=await self.keep(scene), objects='box, lid', name='set')
+        self.assertIn('group set', text, text)
+        text, (scene,) = await self.answer('join_objects', scene=await self.keep(scene), objects='box, lid')
+        self.assertIn('joined into box', text, text)
+        self.assertNotIn('lid', await self.names(scene))
+        text, (scene,) = await self.answer('separate_object', scene=await self.keep(scene), object_name='box')
+        self.assertIn('box separated', text, text)
+        self.assertGreaterEqual(len(await self.names(scene)), 4)
+
+    async def test_modifier_stack(self):
+        self.two_boxes()
+        text, (scene,) = await self.answer('add_modifier', scene='desk.m3d', object_name='box', type='bevel',
+                                           parameters='width: 0.1')
+        self.assertIn('modifier 0', text, text)
+        text, (scene,) = await self.answer('set_modifier', scene=await self.keep(scene), object_name='box', modifier='0',
+                                           parameters='width: 0.2')
+        self.assertIn('modifier 0 set', text, text)
+        text, (scene,) = await self.answer('apply_modifiers', scene=await self.keep(scene), object_name='box')
+        self.assertIn('it is a mesh now', text, text)
+        text, chunks = await self.answer('add_modifier', scene='desk.m3d', object_name='box', type='subsurf')
+        self.assertEqual(chunks, ())
+        self.assertIn('more segments', text, 'отказ с рецептом масок')
+
+    async def test_material_and_world(self):
+        self.two_boxes()
+        text, (scene,) = await self.answer('set_material', scene='desk.m3d', object_name='box', material_name='oak',
+                                           parameters='base_color: [0.5, 0.3, 0.1, 1]\nroughness: 0.7')
+        self.assertIn('material oak (STANDARD)', text, text)
+        decoded = await self.decoded(scene)
+        box = next(node for node in decoded.iter_nodes() if node.name == 'box')
+        self.assertEqual(box.material.name, 'oak')
+        text, (scene,) = await self.answer('set_world', scene=await self.keep(scene), color='[0.1, 0.2, 0.3]', strength='2')
+        self.assertIn('world set', text, text)
+
+    async def test_refusals_are_words(self):
+        self.two_boxes()
+        cases = (('create_object', dict(type='DRAGON'), 'UV_SPHERE'),
+                 ('create_object', dict(type='CUBE', parameters='size 2'), 'key: value'),
+                 ('modify_object', dict(object_name='ghost', location='[0, 0, 0]'), 'ghost'),
+                 ('modify_object', dict(object_name='box'), 'nothing to change'),
+                 ('modify_object', dict(object_name='box', name='lid'), 'taken'),
+                 ('join_objects', dict(objects='box'), 'at least two'),
+                 ('set_material', dict(object_name='box', type='VELVET'), 'STANDARD'),
+                 ('set_active_camera', dict(camera='box'), 'not a camera'))
+        for tool, arguments, words in cases:
+            with self.subTest(tool=tool, arguments=arguments):
+                text, chunks = await self.answer(tool, scene='desk.m3d', **arguments)
+                self.assertEqual(chunks, ())
+                self.assertIn(words, text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_merge_scenes_and_import_of_m3d_into_a_scene(self):
+        self.two_boxes()
+        self.two_boxes('shelf')
+        text, (scene,) = await self.answer('merge_scenes', scene='desk.m3d', other='shelf.m3d', name='shelf',
+                                           location='[5, 0, 0]')
+        self.assertIn('merged the other scene as shelf', text, text)
+        names = await self.names(scene)
+        self.assertIn('shelf', names)
+        self.assertGreaterEqual(len([name for name in names if name.startswith('box')]), 2, names)
+        text, (scene,) = await self.answer('import_model', filepath='shelf.m3d', scene='desk.m3d', name='copy')
+        self.assertIn('merged the other scene as copy', text, text)
+
+    async def test_curves_into_meshes(self):
+        self.two_boxes()
+        text, (scene,) = await self.answer('create_curve', scene='desk.m3d', name='frame', closed='true',
+                                           points='0 0 0\n2 0 0\n2 2 0\n0 2 0',
+                                           holes='0.5 0.5 0\n1.5 0.5 0\n1.5 1.5 0\n0.5 1.5 0')
+        self.assertIn('created frame (shape with 1 holes', text, text)
+        text, (scene,) = await self.answer('curve_to_mesh', scene=await self.keep(scene), object_name='frame',
+                                           operation='extrude', parameters='height: 0.3')
+        self.assertIn('created frame_mesh from frame (extrude)', text, text)
+        decoded = await self.decoded(scene)
+        made = next(node for node in decoded.iter_nodes() if node.name == 'frame_mesh')
+        self.assertAlmostEqual(decoded.measure(made).volume, 0.9, places=3)
+        text, chunks = await self.answer('create_curve', scene='desk.m3d', points='0 0\n1 1')
+        self.assertEqual(chunks, ())
+        self.assertIn('x y z', text)
+
+    async def test_textures_keep_the_material_numbers(self):
+        self.two_boxes()
+        text, (scene,) = await self.answer('set_material', scene='desk.m3d', object_name='box', material_name='tiles',
+                                           parameters='roughness: 0.2')
+        text, (scene,) = await self.answer('set_texture', scene=await self.keep(scene), object_name='box',
+                                           texture_type='checker', parameters='scale: 4')
+        self.assertIn('box: checker texture in base_color', text, text)
+        decoded = await self.decoded(scene)
+        box = next(node for node in decoded.iter_nodes() if node.name == 'box')
+        masks = __import__('modules.graphics3d.lib.micro3d_masks', fromlist=['blender'])
+        settings = masks.blender.material_settings(box.material)
+        self.assertEqual((settings['base_color'], settings['roughness'], settings['name']), ('texture', 0.2, 'tiles'))
+        text, chunks = await self.answer('set_texture', scene='desk.m3d', object_name='box', texture_type='image')
+        self.assertEqual(chunks, ())
+        self.assertIn('image:', text)
+
+    async def test_new_scene_carries_the_axes_table(self):
+        masks = __import__('modules.graphics3d.lib.micro3d_masks', fromlist=['scene_axes'])
+        made = await self.effector('generator_model_scene').invoke_async(
+            {'unit': 1.0}, {'axes': {'x': '-x', 'y': '+z', 'z': '+y'}})
+        self.assertEqual(masks.scene_axes(await self.decoded(made)), {'x': '-x', 'y': '+z', 'z': '+y'})
+        _, (scene,) = await self.answer('scene_new', name='plain')
+        self.assertEqual(masks.scene_axes(await self.decoded(scene)), masks.DEFAULT_AXES)

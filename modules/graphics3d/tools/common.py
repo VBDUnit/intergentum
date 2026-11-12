@@ -108,6 +108,14 @@ async def scene_chunk(scene):
     return typed(chunk, fmt), fmt
 
 
+async def file_or_attachment(text):
+    """Не сцена — файл или вложение как есть (картинка текстуры): `(чанк, None)`; не нашлось — отказ словами."""
+    text = (text or '').strip()
+    if is_path(text):
+        return _with_name(await file_chunk(text), text), None
+    return await _attachment(text), None
+
+
 async def _attachment(name):
     """Вложение по видимому имени — восходящим поиском ядра от ленты тула (ближайшее и свежее — первым)."""
     ctx = state.CTX
@@ -222,6 +230,47 @@ def key_values(text, allowed, argument):
             raise Refusal(texts.text('bad_argument', error=f'{argument}: lines «key: value» with keys '
                                                            f'{", ".join(allowed)}; got {line!r}'))
         out[key] = value.strip()
+    return out
+
+
+def _loose(word):
+    """Значение параметра словами: true/false, число, список `[a, b, c]` чисел или слов, иначе строка (кавычки
+    снимаются). Разбор свой, без JSON (плашка п.5)."""
+    raw = word.strip()
+    low = raw.lower()
+    if low in ('true', 'false'):
+        return low == 'true'
+    if low in ('none', 'null', ''):
+        return None
+    if raw.startswith('[') and raw.endswith(']'):
+        return [_loose(part) for part in raw[1:-1].split(',') if part.strip()]
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in '"\'':
+        return raw[1:-1]
+    try:
+        return int(raw)
+    except ValueError:
+        pass
+    try:
+        value = float(raw)
+    except ValueError:
+        return raw
+    if value != value or abs(value) == float('inf'):
+        raise Refusal(texts.text('bad_argument', error=f'not a finite number: {word!r}'))
+    return value
+
+
+def parameters(text, argument):
+    """Строки `ключ: значение` (ключи — как у Blender) → словарь с типами значений; строка без двоеточия — отказ."""
+    out = {}
+    for line in str(text or '').splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        key, mark, value = line.partition(':')
+        key = key.strip()
+        if not mark or not key.replace('_', '').isalnum():
+            raise Refusal(texts.text('bad_argument', error=f'{argument}: lines «key: value», got {line!r}'))
+        out[key] = _loose(value)
     return out
 
 

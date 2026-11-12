@@ -226,6 +226,37 @@ class ToolsStand(_ToolCalls):
         self.assertTrue(all(len(box) == 4 for box in progress['active']), progress)
         self.assertEqual(feed[-1].chunks[-1].type_hint, 'image/png', 'итог — последним сообщением')
 
+    async def test_render_scene_progressive_goes_by_passes(self):
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        feed = await self.call('render_scene', scene='desk.m3d', engine='PROGRESSIVE', samples='3',
+                               resolution_x='48', resolution_y='32')
+        progress_of = lambda message: {key.name: value for key, value in message.meta}.get('graphics3d.render_progress')
+        shown = [progress_of(message) for message in feed if progress_of(message) is not None]
+        self.assertEqual(shown[0]['unit'], 'passes', shown)
+        self.assertEqual(feed[-1].chunks[-1].type_hint, 'image/png')
+        text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='PROGRESSIVE', views='top')
+        self.assertEqual(chunks, ())
+        self.assertIn('one camera frame', text)
+
+    async def test_render_ascii_views_camera_and_refusals(self):
+        scene = self.scene()
+        with scene.edit():
+            scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
+        self.attach('desk', self.m3d.encode_m3d(scene))
+        text, chunks = await self.answer('render_ascii', scene='desk.m3d', views='top, front', cols='30', rows='12')
+        self.assertEqual(chunks, ())
+        self.assertIn('[top]', text)
+        self.assertIn('[front]', text)
+        text = (await self.answer('render_ascii', scene='desk.m3d', camera='front_cam', mode='block', cols='30',
+                                  rows='12'))[0]
+        self.assertIn('[camera front_cam]', text)
+        self.assertGreater(len(set(text.split('[camera front_cam]')[1].strip())), 2, 'кадр не пустой')
+        for arguments, expected in (({'mode': 'sparkle'}, 'mode'), ({'cols': '5'}, 'cols'), ({'ramp': 'x'}, 'ramp')):
+            with self.subTest(arguments=arguments):
+                text, chunks = await self.answer('render_ascii', scene='desk.m3d', **arguments)
+                self.assertIn(expected, text)
+        self.assert_no_warnings(self.kernel)
+
     async def test_render_scene_collage_and_refusals(self):
         self.attach('desk', self.m3d.encode_m3d(self.scene()))
         text, (frame,) = await self.answer('render_scene', scene='desk.m3d', views='top, iso', resolution_x='128',

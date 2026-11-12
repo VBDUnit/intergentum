@@ -88,7 +88,13 @@ class NewSceneSession(Micro3dSession):
         if not math.isfinite(unit) or unit <= 0:
             raise EffectorInputError(f'unit is metres per scene unit, a number above zero; got {input["unit"]!r}')
         scene = micro3d.Scene()
+        table = {key: str(value) for key, value in dict(parameters['axes']).items()}
+        try:
+            masks.check_axes(table)
+        except ValueError as error:
+            raise EffectorInputError(f'axes: {error}') from error
         masks.container(scene)
+        masks.set_scene_axes(scene, table)
         scene.unit = unit
         return DetachedBinaryChunk(encode_m3d(scene), type_hint=formats.M3D.hint, extension=formats.M3D.extensions[0])
 
@@ -111,14 +117,14 @@ def view_names(text, default):
 
 #: Движки финала словами Blender → рендерер либы (то же соответствие, что у маски `bpy` фасада: WORKBENCH —
 #: сканлайн стандартным светом, EEVEE — видеокарта, CYCLES — трассировка путей) и сверх Blender — RAYCAST, RAYTRACE.
-ENGINES = ('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE')
+ENGINES = ('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE')
 
 
 def renderer(hardware, engine=''):
     """Рендерер: движок финала по имени, иначе видеокарта (сама уходит на сканлайн при отказе) или сканлайн."""
     if engine == 'EEVEE':
         return micro3d.FastNativeAcceleratedRenderer()
-    if engine == 'CYCLES':
+    if engine in ('CYCLES', 'PROGRESSIVE'):
         return micro3d.PathtraceRenderer()
     if engine == 'RAYCAST':
         return micro3d.RaycastRenderer()
@@ -147,12 +153,20 @@ def draw(scene, parameters, observer=None):
     samples = int(parameters['samples'])
     if samples > 1 and engine_name in ('CYCLES', 'RAYTRACE'):
         light['samples'] = samples
+    if engine_name == 'PROGRESSIVE' and views:
+        raise EffectorInputError('PROGRESSIVE renders one camera frame: give a camera or none (the active camera), '
+                                 'not views')
     if observer is not None:
         light['on_progress'] = observer(mode.main)
         light['progress_every'] = float(parameters.get('progress_every') or 0.05)
     engine = renderer(bool(parameters['hardware']), engine_name)
     with lib_axes(scene):
         node = find_camera(scene, camera) if camera else (None if views else scene.active_camera())
+        if engine_name == 'PROGRESSIVE':
+            # проходы трассировки путей, свод — среднее; `samples` — число проходов (арх §7.6), ход — по проходам
+            frame = micro3d.render_progressive(scene, node, width, height, renderer=engine, passes=max(1, samples),
+                                               mode=mode, **light)
+            return frame[mode.main], (frame,), 1
         if node is not None:
             frame = engine.render(scene, node, width, height, mode=mode, **light)
             return frame[mode.main], (frame,), 1
@@ -188,6 +202,33 @@ class ViewportSession(Micro3dSession):
 WARNINGS_KEY = 'graphics3d.warnings'
 
 
+def _value(value):
+    if isinstance(value, float):
+        return f'{value:.6g}'
+    if isinstance(value, (list, tuple)):
+        return '(' + ', '.join(_value(item) for item in value) + ')'
+    if isinstance(value, dict):
+        return ', '.join(f'{key}={_value(item)}' for key, item in value.items())
+    return str(value)
+
+
+def object_text(scene, node):
+    """Объект словами Blender (`micro3d_masks.blender.object_info`): тип и параметры, поза, родитель и дети,
+    материал, тени, стек модификаторов — строками `ключ: значение`."""
+    with masks.using(scene):
+        info = masks.blender.object_info(scene, node)
+    lines = [f'object {info.get("name")}: {info.get("type")}']
+    for key, value in info.items():
+        if key in ('name', 'type') or value in (None, [], {}, ()):
+            continue
+        if key == 'modifiers':
+            lines.append('modifiers:')
+            lines += [f'  {index}. {_value(item)}' for index, item in enumerate(value)]
+        else:
+            lines.append(f'{key}: {_value(value)}')
+    return '\n'.join(lines)
+
+
 class TextSession(Micro3dSession):
     """Сцена → текстом по-английски (`micro3d_masks.scene_text` — то же, что `m3d.text()` фасада): дерево узлов с
     типами, позами и материалами; с `faces` — поверхности и грани короткими именами и цветами, как на тестовом
@@ -205,7 +246,8 @@ class TextSession(Micro3dSession):
         cont = masks.container(scene, create=False)
         name = str(parameters['node'] or '')
         node = find_node(scene, cont, name) if name else None
-        parts = [masks.scene_text(scene, node=node, faces=bool(parameters['faces'])).rstrip()]
+        parts = [] if node is None else [object_text(scene, node)]
+        parts.append(masks.scene_text(scene, node=node, faces=bool(parameters['faces'])).rstrip())
         if report is not None:
             parts.append(str(masks.codec_report(report, 'read', fmt.title) or '').rstrip())
         parts += [f'warning: {line}' for line in caught.texts()]
@@ -226,7 +268,9 @@ def effectors(settings):
     side = settings.viewport.max_size
     return [
         Generator(name='generator_model_scene', session=NewSceneSession, execution=EXECUTION_POOL_ONLY,
-                  output_types=(formats.M3D.hint,), parameters=(multiplier,),
+                  output_types=(formats.M3D.hint,),
+                  parameters=(Field('axes', 'dict', default={'x': settings.axes.x, 'y': settings.axes.y,
+                                                            'z': settings.axes.z}), multiplier),
                   input_schema=Schema((Field('unit', 'float', default=float(settings.scene.unit)),)),
                   routable=False, cost=CODEC_COST, max_duration=HEAD_DURATION),
         Converter(name='converter_model_render', session=ViewportSession, execution=EXECUTION_POOL_ONLY,

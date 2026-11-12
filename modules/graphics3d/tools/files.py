@@ -125,7 +125,9 @@ async def import_model(filepath, scene=None, name=None, location=None, rotation=
         target = await m3d_of(target, target_fmt)
         target_name = stem(target, scene)
     if fmt is formats.M3D:
-        raise Refusal(texts.text('m3d_import'))
+        if target is None:
+            raise Refusal(texts.text('m3d_import'))
+        return await merge_into(target, target_name, chunk, object_name, place)
     parameters = dict(place, name=object_name, resources=await neighbours(filepath, fmt, chunk))
     if target is not None:
         parameters['into'] = bytes(await target.read_all_async())
@@ -135,6 +137,36 @@ async def import_model(filepath, scene=None, name=None, location=None, rotation=
     lines = [texts.text('imported', file=visible(chunk) or filepath, object=root if found else object_name,
                         scene=visible(result))]
     return '\n'.join(lines + report_text(made)), result
+
+
+async def merge_into(target, target_name, other, object_name, place):
+    """Сцена `.m3d` в другую сцену `.m3d` — шагом `merge` обработчика правки (объекты другой — под узлом с именем)."""
+    made = await effector('processor_model_apply').invoke_async(
+        target, {'steps': [dict(place, op='merge', data=bytes(await other.read_all_async()), name=object_name)]})
+    result = named(made, target_name)
+    lines = [texts.text('changed', scene=visible(target) or target_name, file=visible(result))]
+    return '\n'.join(lines + report_text(made)), result
+
+
+MERGE_DESCRIPTION = {
+    'ru': 'Влить другую сцену в эту: объекты другой сцены (любого 3D-формата) встают под новый объект с именем name, '
+          'его поза — location / rotation. Отвечает отчётом и новой версией этой сцены.',
+    'en': 'Merge another scene into this one: the objects of the other scene (any 3D format) go under a new object '
+          'named name, posed by location / rotation. Answers with the report and a new version of this scene.'}
+
+
+@refusing
+async def merge_scenes(scene, other, name=None, location=None, rotation=None):
+    target, target_fmt = await scene_chunk(scene)
+    target = await m3d_of(target, target_fmt)
+    source, source_fmt = await scene_chunk(other)
+    source = await m3d_of(source, source_fmt)
+    place = {}
+    if location:
+        place['location'] = vector(location, 'location')
+    if rotation:
+        place['rotation'] = vector(rotation, 'rotation')
+    return await merge_into(target, stem(target, scene), source, (name or '').strip() or stem(source, other), place)
 
 
 def _export_options(text):
@@ -208,4 +240,12 @@ def tools(settings):
                      ToolArgument('name', 'text', FILE_HELP, optional=True),
                      ToolArgument('parameters', 'text', PARAMETERS_HELP, optional=True)],
                     group=GROUP_IO), export_model),
+        (descriptor('merge_scenes', MERGE_DESCRIPTION,
+                    [ToolArgument('scene', 'text', SCENE_HELP),
+                     ToolArgument('other', 'text', {'ru': 'какую сцену влить: имя вложения или путь',
+                                                    'en': 'which scene to merge in: an attachment name or a path'}),
+                     ToolArgument('name', 'text', NAME_HELP, optional=True),
+                     ToolArgument('location', 'text', LOCATION_HELP, optional=True),
+                     ToolArgument('rotation', 'text', ROTATION_HELP, optional=True)],
+                    group=GROUP_IO), merge_scenes),
     ]

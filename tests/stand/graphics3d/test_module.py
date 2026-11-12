@@ -22,7 +22,7 @@ class ModuleStand(Graphics3dStandCase):
                      'decoder_image_x_exr', 'encoder_image_vnd_radiance'):
             self.assertIn(name, state.EFFECTORS)
         self.assertNotIn('encoder_model_x_3ds', state.EFFECTORS)        # 3DS читаем, не пишем (арх §6)
-        self.assertEqual(state.ASSERTIONS, ('scene.is_content',))
+        self.assertEqual(state.ASSERTIONS, ('scene.is_content', 'scene.measure', 'scene.check_clean'))
         for name in state.ASSERTIONS:
             self.assertTrue(self.kernel.rules.kernel_assertion_exists_atomic(name), name)
         self.assertGreaterEqual(state.RENDER_PROCESSES, 1)
