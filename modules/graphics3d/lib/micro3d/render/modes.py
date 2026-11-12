@@ -172,8 +172,8 @@ def mode(m):
     if isinstance(m, RenderMode):
         return m
     if not isinstance(m, str):
-        raise MalformedError("mode: имя пресета или RenderMode")
+        raise MalformedError("mode: a preset name or a RenderMode")
     f = PRESETS.get(m)
     if f is None:
-        raise UnsupportedError("режим %r неизвестен (пресеты: %s)" % (m, ", ".join(PRESETS)))
+        raise UnsupportedError("mode %r is unknown (presets: %s)" % (m, ", ".join(PRESETS)))
     return f()

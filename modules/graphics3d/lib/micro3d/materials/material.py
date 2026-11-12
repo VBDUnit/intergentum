@@ -35,7 +35,7 @@ class MaterialInput:
 
     def __init__(self, value=None, texture=None):
         if texture is not None and not isinstance(texture, Texture):
-            raise MalformedError("texture: ожидался Texture")
+            raise MalformedError("texture: expected a Texture")
         self.value = value
         self.texture = texture
 
@@ -108,10 +108,10 @@ class Material(Attachable):
         if alpha_mode not in ("OPAQUE", "MASK", "BLEND"):
             raise MalformedError("alpha_mode: OPAQUE|MASK|BLEND")
         if base is not None and not isinstance(base, Material):
-            raise MalformedError("base: другой материал или None")
+            raise MalformedError("base: another material or None")
         for k in params:
             if k not in self.PARAMS:
-                raise MalformedError("%s: неизвестный параметр %r (есть: %s)"
+                raise MalformedError("%s: unknown parameter %r (there are: %s)"
                                      % (type(self).__name__, k, ", ".join(self.PARAMS)))
         self.name = name
         self.base = base
@@ -168,7 +168,7 @@ class Material(Attachable):
 
     def resolve(self, u=0.0, v=0.0, material_id=0):
         """Прежний API нынешних рендереров (до Э5). У произвольного графа плоского вида нет."""
-        raise UnsupportedError("%s не реализует resolve()" % type(self).__name__)
+        raise UnsupportedError("%s does not implement resolve()" % type(self).__name__)
 
     def __repr__(self):
         return "%s(%r, %s)" % (type(self).__name__, self.name, self.alpha_mode)
@@ -343,12 +343,12 @@ class MultiMaterial(Material):
         (по умолчанию `material_id`; можно любой, напр. `debug_id`)."""
         super().__init__(name)
         if not isinstance(key, str) or not key:
-            raise MalformedError("MultiMaterial.key: непустая строка")
+            raise MalformedError("MultiMaterial.key: a non-empty string")
         self.key = key
         subs = list(submaterials) if submaterials else []
         for sm in subs:
             if not isinstance(sm, Material):
-                raise MalformedError("MultiMaterial: под-материал должен быть Material")
+                raise MalformedError("MultiMaterial: a sub-material must be a Material")
         self.submaterials = subs
 
     def sub(self, material_id=0):
@@ -364,7 +364,7 @@ class MultiMaterial(Material):
         return self.sub(material_id).resolve(u, v)
 
     def __repr__(self):
-        return "MultiMaterial(%r, %d под-мат.)" % (self.name, len(self.submaterials))
+        return "MultiMaterial(%r, %d sub-materials)" % (self.name, len(self.submaterials))
 
 
 # Нейтральный материал по умолчанию (всегда назначается, если явного нет).

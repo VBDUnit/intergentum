@@ -289,7 +289,7 @@ class Labels(PostProcessor):
         if text not in ("index", "name", "id", "material", "node"):
             raise MalformedError("Labels.text: index|name|id|material|node")
         if not (isinstance(font, tuple) and len(font) == 2 and all(isinstance(v, str) for v in font)):
-            raise MalformedError("Labels.font: (семейство, начертание), например ('sans', 'r')")
+            raise MalformedError("Labels.font: (family, style), for example ('sans', 'r')")
         self.font = font
         self.note = None
         self.source = source; self.colors = colors; self.output = output; self.text = text
@@ -335,7 +335,7 @@ class Labels(PostProcessor):
         # что на самом деле рисует подписи — в отчёт графа (АРХ_ШРИФТЫ §4, АРХ_ПОСТПРОЦЕСС §2.6);
         # неизвестный шрифт — отказ с причиной здесь, до вёрстки
         info = fonts.face(self.font[0], self.font[1], h).info_with(h)
-        self.note = {"звено": "Labels", "шрифт": dict(info._asdict())}
+        self.note = {"stage": "Labels", "font": dict(info._asdict())}
         n = W * H
         h.stress()
         h.stress_amount(n / 256.0)                     # проходы по кадру: области, расстояния
@@ -463,15 +463,15 @@ class Labels(PostProcessor):
                 if last is None:                       # не влезла даже нижняя оценка — без вёрстки
                     k = self.kegl[-1]
                     need = (1 + 2 * (self.halo + self.pad)) * (k // 2 + 2 * (self.halo + self.pad))
-                    why = ("на экране %d пикс., подписи «%s» нужно не меньше %d (нижняя оценка, без вёрстки)"
+                    why = ('%d px on screen, the label "%s" needs at least %d (lower bound, without layout)'
                            % (area[did], text, need))
                 else:
                     ts = last
                     need = (ts.w + 2 * self.pad) * (ts.h + 2 * self.pad)
                     if area[did] < need:
-                        why = "на экране %d пикс., подписи «%s» нужно не меньше %d" % (area[did], text, need)
+                        why = '%d px on screen, the label "%s" needs at least %d' % (area[did], text, need)
                     else:
-                        why = "нет места под текст «%s» даже кеглем %d (простор %d пикс.)" % (
+                        why = 'no room for the text "%s" even at size %d (space %d px)' % (
                             text, ts.cap, room)
                 rep.update(status="skipped", reason=why)
             else:

@@ -274,6 +274,7 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 2. Many subtopics: universal_access.research.large.synthesizer folds them into batches first.
 3. Per slice and subtopic: universal_access.research.large.slice_extractor writes slices/<slice>/from-subtopic-NN.md (in parallel).
 4. Per slice: universal_access.research.large.slice_writer writes slices/<slice>.md from those micro-files.
+5. Return your answer: call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
 
 # Delegating
 

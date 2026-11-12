@@ -31,14 +31,14 @@ def _крест(o, a, b):
 
 
 class _Вершина:
-    __slots__ = ("p", "i", "next", "prev", "тип")
+    __slots__ = ("p", "i", "next", "prev", "vtype")
 
     def __init__(self, p, i):
         self.p = p
         self.i = i
         self.next = None
         self.prev = None
-        self.тип = _REGULAR
+        self.vtype = _REGULAR
 
 
 def _собрать(rings):
@@ -78,11 +78,11 @@ def _классифицировать(вершины):
         оба_ниже = _выше(v.p, пред.p) and _выше(v.p, след.p)
         оба_выше = _выше(пред.p, v.p) and _выше(след.p, v.p)
         if оба_ниже:
-            v.тип = _START if cr > 0 else _SPLIT
+            v.vtype = _START if cr > 0 else _SPLIT
         elif оба_выше:
-            v.тип = _END if cr > 0 else _MERGE
+            v.vtype = _END if cr > 0 else _MERGE
         else:
-            v.тип = _REGULAR
+            v.vtype = _REGULAR
 
 
 def _x_ребра(v, y):
@@ -124,13 +124,13 @@ def _разбить_на_монотонные(rings):
         return лучш
 
     for v in порядок:
-        t = v.тип
+        t = v.vtype
         if t == _START:
             вставить(v)
             helper[id(v)] = v
         elif t == _END:
             h = helper.get(id(v.prev))
-            if h is not None and h.тип == _MERGE:
+            if h is not None and h.vtype == _MERGE:
                 диагонали.append((v, h))
             удалить(v.prev)
         elif t == _SPLIT:
@@ -144,20 +144,20 @@ def _разбить_на_монотонные(rings):
             helper[id(v)] = v
         elif t == _MERGE:
             h = helper.get(id(v.prev))
-            if h is not None and h.тип == _MERGE:
+            if h is not None and h.vtype == _MERGE:
                 диагонали.append((v, h))
             удалить(v.prev)
             e = левее(v)
             if e is not None:
                 h2 = helper.get(id(e))
-                if h2 is not None and h2.тип == _MERGE:
+                if h2 is not None and h2.vtype == _MERGE:
                     диагонали.append((v, h2))
                 helper[id(e)] = v
         else:
             # regular: внутренность справа, если предыдущая вершина выше
             if _выше(v.prev.p, v.p):
                 h = helper.get(id(v.prev))
-                if h is not None and h.тип == _MERGE:
+                if h is not None and h.vtype == _MERGE:
                     диагонали.append((v, h))
                 удалить(v.prev)
                 вставить(v)
@@ -166,7 +166,7 @@ def _разбить_на_монотонные(rings):
                 e = левее(v)
                 if e is not None:
                     h = helper.get(id(e))
-                    if h is not None and h.тип == _MERGE:
+                    if h is not None and h.vtype == _MERGE:
                         диагонали.append((v, h))
                     helper[id(e)] = v
     return вершины, диагонали

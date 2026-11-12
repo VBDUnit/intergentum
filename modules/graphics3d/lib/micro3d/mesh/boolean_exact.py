@@ -51,7 +51,7 @@ class RPlane:
         b = uz * vx - ux * vz
         c = ux * vy - uy * vx
         if a == 0 and b == 0 and c == 0:
-            raise MalformedError("RPlane.from_points: точки коллинеарны (нулевая нормаль)")
+            raise MalformedError("RPlane.from_points: points are collinear (zero normal)")
         d = -(a * x0 + b * y0 + c * z0)
         return cls(a, b, c, d, k)
 
@@ -307,7 +307,7 @@ def _inner_point(poly):
         wx, wy, wz = b[0] - v0[0], b[1] - v0[1], b[2] - v0[2]
         if uy * wz - uz * wy or uz * wx - ux * wz or ux * wy - uy * wx:
             return ((v0[0] + a[0] + b[0]) / 3, (v0[1] + a[1] + b[1]) / 3, (v0[2] + a[2] + b[2]) / 3)
-    raise GeometryCoreError("булеан: кусок без площади (все вершины на одной прямой)")
+    raise GeometryCoreError("boolean: a piece without area (all vertices on one line)")
 
 
 def _drop_axis(pl):
@@ -369,7 +369,7 @@ def _classify(piece, src_plane, other, h):
                 crossings += 1
         if clean:
             return _IN if crossings % 2 else _OUT
-    raise UnsupportedError("булеан мешей: точку куска не удалось классифицировать (все лучи задели рёбра)",
+    raise UnsupportedError("mesh boolean: a point of a piece could not be classified (every ray hit an edge)",
                            code="BOOLEAN_CLASSIFY")
 
 

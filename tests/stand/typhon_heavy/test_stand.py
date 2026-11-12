@@ -115,6 +115,9 @@ class RunTest(HeavyStandCase):
         self.assertTrue(any('undefined_name' in note.payload['detail'] for note in notes))
 
     async def test_runaway_is_stopped_with_a_neutral_text(self):
+        # Запас — малый: тест о тексте остановки, а не о размере запаса (умолчание 10⁹ — решение владельца 12.11 —
+        # бесконечный цикл тратит минуты).
+        self.module_state.SETTINGS.limits.serotonin = 20_000_000
         _, answer = await self.call(script='while True:\n    pass')
         text = self.text_of(answer)
         self.assertIn('too much work', text)
@@ -122,6 +125,23 @@ class RunTest(HeavyStandCase):
             self.assertNotIn(word, text.lower())
         self.assertIs(self.meta_of(answer, 'typhon_heavy.stopped_by_guard'), True)
         self.assertTrue(self.notifications(self.kernel, code='typhon_heavy.script_stopped'))
+
+    async def test_what_the_warbler_agent_wrote_now_runs(self):
+        """Трасса warbler 12.11 (TyphonHeavy 0.11.1): `return a, b` без скобок, генератор с кортежем в скобках как целью
+        цикла внутри вызова, `%`-форматирование строки — так, как пишет модель."""
+        script = ('def bounds(cells):\n'
+                  '    rows = [r for (r, c) in cells]\n'
+                  '    return min(rows), max(rows)\n'
+                  'cells = [(1, 2), (3, 4), (2, 5)]\n'
+                  'low, high = bounds(cells)\n'
+                  'taken = set((r, c) for (r, c) in cells)\n'
+                  'print("%s-%d rows, %5.2f filled" % ("grid", high - low, len(taken) / 4))\n'
+                  '"%(n)d cells" % {"n": len(taken)}')
+        _, answer = await self.call(script=script)
+        text = self.text_of(answer)
+        self.assertIn('grid-2 rows,  0.75 filled', text, text)
+        self.assertIn('3 cells', text, text)
+        self.assertNotIn('Error while running', text, text)
 
 
 @unittest.skipUnless(HAS_IMAGES, 'модуль изображений не внесён в репозиторий')
@@ -131,11 +151,30 @@ class CatalogTest(HeavyStandCase):
         package = catalog.find('pillow')
         self.assertIsNotNone(package)
         self.assertEqual(package.module, 'images')
-        self.assertIn('PillowLimitedSubset', package.types)
+        # Видимые имена — как у настоящей библиотеки (библиотека 0.11, канон v26.195): ни «subset», ни имён устройства.
+        self.assertIn('Image', package.types)
+        self.assertIn(('Image', 'PilImageModule'), package.entries)
         _, answer = await self.call('list_packages')
         self.assertIn('Pillow (module images)', self.text_of(answer))
         _, answer = await self.call('describe_package', package='Pillow')
-        self.assertIn('PillowLimitedSubset', self.text_of(answer))
+        described = self.text_of(answer)
+        self.assertIn('new(mode: str', described)
+        for word in ('subset', 'facade', 'typhon', 'sandbox'):
+            self.assertNotIn(word, described.lower())
+        self.assert_no_warnings(self.kernel)
+
+    async def test_two_packages_with_a_class_of_the_same_name_run_together(self):
+        """Класс `Image` есть у Pillow и у щупа стенда. Тело тула называет тип парой «пакет/класс» (библиотека 0.11):
+        с голым именем класса прогон с обоими пакетами — ошибка настройки до старта (так Pillow и Documents не
+        работали вместе из-за `Font`)."""
+        await self.catalog_ready()
+        script = ('from PIL import Image\n'
+                  'picture = Image.new("RGB", (4, 3), "white")\n'
+                  'f"{stamp.word()} {picture.size[0]}x{picture.size[1]}"')
+        _, answer = await self.call(script=script, packages='FileProbe;Pillow')
+        text = self.text_of(answer)
+        self.assertIn('stamp 4x3', text)
+        self.assertFalse(self.notifications(self.kernel, code='typhon_heavy.host_setup'), text)
         self.assert_no_warnings(self.kernel)
 
     async def test_sections_of_a_package(self):
@@ -204,7 +243,7 @@ class CatalogTest(HeavyStandCase):
                 rendered[lod] = await self.kernel.kernel_render_text_async(template, dict(values), options)
             self.assertIn(language.strip()[:200], rendered[1.0])
             self.assertNotIn(language.strip()[:200], rendered[0.0])
-            self.assertIn('No `import` needed', rendered[0.0])
+            self.assertIn("`import` works for `math`, `tre` and the declared packages' modules", rendered[0.0])
             self.assertEqual('Files: open(), with, os, os.path' in rendered[0.0], files, files)
             self.assertEqual('No open()' in rendered[0.0], not files, files)
             self.assertNotIn('There is no `import`', rendered[1.0])
@@ -212,7 +251,7 @@ class CatalogTest(HeavyStandCase):
 
 class ScriptFilesTest(HeavyStandCase):
     """TyphonHeavy 0.9.0, решение владельца 10.11: скрипт сам работает с файлами (`open`, `with`, `os`) в разрешённых
-    ему папках; `import` того, что есть, принимается с заметкой."""
+    ему папках; `import` того, что есть, принимается (с 0.11.1 — без заметки)."""
 
     async def test_open_with_and_os_inside_the_run_folders(self):
         """Файл, записанный скриптом в объявленную папку, лежит на диске; чтение, `os.makedirs`, `os.path` — там же.
@@ -257,7 +296,8 @@ class ScriptFilesTest(HeavyStandCase):
         _, answer = await self.call(script='import math\nmath.floor(2.5)')
         said = self.text_of(answer)
         self.assertIn('2', said)
-        self.assertIn('import is not needed', said)
+        # Библиотека 0.11.1: после импорта того, что есть, — тишина (заметка «import is not needed» сбивала модель).
+        self.assertNotIn('import is not needed', said)
         _, answer = await self.call(script='import json\n1')
         self.assertIn("module 'json' is not available here", self.text_of(answer))
 

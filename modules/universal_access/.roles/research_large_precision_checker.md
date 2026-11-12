@@ -258,6 +258,7 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 2. Convert units and compare; same year and scope? Mark the pair.
 3. Unclear: create universal_access.research.large.light_resolver (the parameter, the two findings) — at most three per file.
 4. Write the marks into the file under "## Precision".
+5. Return your answer: call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
 
 # Delegating
 

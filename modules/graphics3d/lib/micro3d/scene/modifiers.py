@@ -193,7 +193,7 @@ class Modifier:
             object.__setattr__(self, "_rev", self._rev + 1)   # кэш стека протух
 
     def apply(self, h, mesh):
-        raise UnsupportedError("%s не реализует apply()" % type(self).__name__,
+        raise UnsupportedError("%s does not implement apply()" % type(self).__name__,
                                code=CODE_NOT_IMPLEMENTED)
 
     def __repr__(self):
@@ -249,15 +249,25 @@ class _Deformer(Modifier):
     """
     __slots__ = ("axis", "direction")
 
-    def __init__(self, axis="y", direction=0.0):
+    def __init__(self, axis=None, direction=0.0):
         super().__init__()
         self.axis = axis
         self.direction = float(direction)
 
-    def _frame(self):
-        A = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}.get(self.axis)
+    def _frame(self, axes=None):
+        """(ось, направление, третья). `axis=None` (умолчание) — вертикаль сцены (АРХ_ОСИ §3): канонический
+        базис оси «y», повёрнутый осями сцены; явная ось — буквально."""
+        if self.axis is None:
+            A, D, W = _Deformer._basis(self, "y")
+            if axes is not None and not axes.identity:
+                A, D, W = axes.vector(A), axes.vector(D), axes.vector(W)
+            return A, D, W
+        return _Deformer._basis(self, self.axis)
+
+    def _basis(self, axis):
+        A = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}.get(axis)
         if A is None:
-            raise MalformedError("ось ∈ ('x','y','z')")
+            raise MalformedError("axis ∈ ('x','y','z') or None (scene vertical)")
         ref = (0.0, 0.0, 1.0) if abs(A[2]) < 0.9 else (1.0, 0.0, 0.0)
         d0 = (A[1]*ref[2] - A[2]*ref[1], A[2]*ref[0] - A[0]*ref[2], A[0]*ref[1] - A[1]*ref[0])
         L = math.sqrt(sum(c*c for c in d0)) or 1.0
@@ -267,13 +277,14 @@ class _Deformer(Modifier):
         return A, D, W
 
     def _map(self, a, d, w, lo, hi):
-        raise UnsupportedError("деформатор не реализует _map()")
+        raise UnsupportedError("the deformer does not implement _map()")
 
-    def apply(self, h, geom):
+    def apply(self, h, geom, axes=None):
         """Деформатор двигает ВЕРШИНЫ, топология цела → работает на ЛЮБОЙ геометрии
         (poly или mesh, Mesh — частный случай Poly). Считает новые позиции по _map,
-        возвращает geom.with_positions(...) — ТОТ ЖЕ тип сохраняется, нормали сбросятся."""
-        A, D, W = self._frame()
+        возвращает geom.with_positions(...) — ТОТ ЖЕ тип сохраняется, нормали сбросятся. `axes` — оси сцены
+        стека (умолчание оси — вертикаль)."""
+        A, D, W = self._frame(axes)
         vc = geom.vertex_count; pos = geom.positions
         h.stress()
         h.stress_amount(vc / 128.0)
@@ -303,7 +314,7 @@ class Bend(_Deformer):
     __slots__ = ("angle",)
     type_name = "bend"
 
-    def __init__(self, angle=0.0, axis="y", direction=0.0):
+    def __init__(self, angle=0.0, axis=None, direction=0.0):
         super().__init__(axis, direction)
         self.angle = float(angle)
 
@@ -326,7 +337,7 @@ class Twist(_Deformer):
     __slots__ = ("angle",)
     type_name = "twist"
 
-    def __init__(self, angle=0.0, axis="y", direction=0.0):
+    def __init__(self, angle=0.0, axis=None, direction=0.0):
         super().__init__(axis, direction)
         self.angle = float(angle)
 
@@ -345,7 +356,7 @@ class Taper(_Deformer):
     __slots__ = ("amount",)
     type_name = "taper"
 
-    def __init__(self, amount=0.0, axis="y", direction=0.0):
+    def __init__(self, amount=0.0, axis=None, direction=0.0):
         super().__init__(axis, direction)
         self.amount = float(amount)
 
@@ -365,14 +376,14 @@ class ModifiedObject(MeshFacade, SceneObject):
     Кэш протухает, если сменился меш базы или параметр любого модификатора.
     """
     persist = ("base", "stack")  # m3d: аргументы конструктора (АРХ_IO §2)
-    __slots__ = ("base", "stack", "_mesh", "_key", "_diags", "strict", "_cad_body")
+    __slots__ = ("base", "stack", "_mesh", "_key", "_diags", "strict", "_cad_body", "_axes")
     type_name = "modified"
     auto_normals = True
 
     def __init__(self, base, stack=None):
         super().__init__()
         if not is_geometry(base):
-            raise MalformedError("ModifiedObject: база не отдаёт треугольников")
+            raise MalformedError("ModifiedObject: the base does not provide triangles")
         object.__setattr__(self, "base", base)
         object.__setattr__(self, "stack", list(stack) if stack else [])
         object.__setattr__(self, "_mesh", None)
@@ -380,10 +391,23 @@ class ModifiedObject(MeshFacade, SceneObject):
         object.__setattr__(self, "_diags", [])
         object.__setattr__(self, "strict", False)
         object.__setattr__(self, "_cad_body", None)
+        object.__setattr__(self, "_axes", None)          # оси сцены (АРХ_ОСИ): база и умолчания деформаторов
 
     def on_added(self, scene, node):
         """Стек вычисляется при входе в сцену (запасом сцены): его ошибки — здесь, а не в рендере."""
+        self.on_axes(scene.axes)
         self._mesh_in(scene._active_h)
+
+    def on_axes(self, axes, owner=False):
+        """Оси сцены (АРХ_ОСИ): базе (генератор «стоит» по вертикали) и умолчаниям деформаторов."""
+        hook = getattr(self.base, "on_axes", None)
+        if hook is not None:
+            hook(axes, owner)
+        if axes.identity and self._axes is None:
+            return
+        if axes != self._axes:
+            object.__setattr__(self, "_axes", axes)
+            object.__setattr__(self, "_key", None)
 
     def stack_report(self):
         """Отчёт последнего вычисления стека (ТЗ §1.4): список Diag.
@@ -395,7 +419,7 @@ class ModifiedObject(MeshFacade, SceneObject):
         """Положить элемент НАВЕРХ стека (как в Максе). Принимает и Modifier (меш-домен),
         и StackItem (типизированный контракт §1.2 — CAD-фичи и универсальные операции)."""
         if not isinstance(mod, (Modifier, StackItem)):
-            raise MalformedError("в стек кладут Modifier или StackItem")
+            raise MalformedError("a stack takes a Modifier or a StackItem")
         self.stack.append(mod)
         object.__setattr__(self, "_key", None)
         return self
@@ -434,7 +458,7 @@ class ModifiedObject(MeshFacade, SceneObject):
         # производный меш пересоздаётся, id нестабилен и переиспользуется аллокатором.
         _b = self.base
         base_key = (id(_b), getattr(_b, "_rev", None), getattr(_b, "_geom_dirty", None))
-        key = (base_key, tuple((id(m), m._rev, m.enabled) for m in self.stack))
+        key = (base_key, tuple((id(m), m._rev, m.enabled) for m in self.stack), self._axes)
         if self._key == key and self._mesh is not None:
             return self._mesh
         bm = self._base_geometry(h)
@@ -453,7 +477,7 @@ class ModifiedObject(MeshFacade, SceneObject):
 
         for mod in self.stack:
             if not mod.enabled:
-                diags.append(Diag(mod, "disabled", CODE_DISABLED, "элемент выключен"))
+                diags.append(Diag(mod, "disabled", CODE_DISABLED, "the item is disabled"))
                 continue
             accepts = getattr(mod, "accepts", None)
             if accepts is None:                      # старый модификатор без объявления
@@ -461,9 +485,9 @@ class ModifiedObject(MeshFacade, SceneObject):
             is_feature = KIND_BODY in accepts and KIND_MESH not in accepts
             if payload.kind not in accepts:
                 if downgraded and is_feature:
-                    msg = "%s: тело понижено до %s ниже по стеку, CAD-операция неприменима" % (
+                    msg = "%s: the body was downgraded to %s lower in the stack, the CAD operation does not apply" % (
                         type(mod).__name__, payload.kind)
-                    hint = "переставьте Feature НИЖЕ конвертации или уберите понижающий модификатор"
+                    hint = "move the Feature BELOW the conversion or remove the downgrading modifier"
                     diags.append(Diag(mod, "skipped", CODE_FEATURE_AFTER_DOWNGRADE, msg, hint))
                     _warn(mod, CODE_FEATURE_AFTER_DOWNGRADE, msg, hint)
                     if getattr(self, "strict", False):
@@ -471,10 +495,9 @@ class ModifiedObject(MeshFacade, SceneObject):
                     continue
                 path = _downgrade_path(payload.kind, accepts)
                 if path is None:
-                    msg = "%s: на входе %s, принимает %s" % (
+                    msg = "%s: input is %s, accepts %s" % (
                         type(mod).__name__, payload.kind, "|".join(sorted(accepts)))
-                    hint = ("конвертера «вверх» не бывает; приведите вход явно "
-                            "(ToBody/ToPoly) или переставьте элемент")
+                    hint = ('there is no "up" converter; convert the input explicitly (ToBody/ToPoly) or reorder the item')
                     diags.append(Diag(mod, "skipped", CODE_KIND_MISMATCH, msg, hint))
                     _warn(mod, CODE_KIND_MISMATCH, msg, hint)
                     if getattr(self, "strict", False):
@@ -484,9 +507,9 @@ class ModifiedObject(MeshFacade, SceneObject):
                 for key in path:
                     payload = CONVERTERS[key](payload, h)
                 downgraded = True
-                msg = "%s: вход сконвертирован %s→%s" % (type(mod).__name__, src, payload.kind)
-                hint = ("конвертация вниз необратима: CAD-операции выше по стеку будут "
-                        "пропущены; для явности используйте ToPoly")
+                msg = "%s: input converted %s→%s" % (type(mod).__name__, src, payload.kind)
+                hint = ("down-conversion is irreversible: CAD operations higher in the stack will be skipped; use ToPoly to "
+                        "be explicit")
                 diags.append(Diag(mod, "converted", CODE_CONVERTED_DOWN, msg, hint))
                 _warn(mod, CODE_CONVERTED_DOWN, msg, hint)
             try:
@@ -500,12 +523,13 @@ class ModifiedObject(MeshFacade, SceneObject):
                 else:
                     # АДАПТЕР: старая сигнатура apply(h, mesh) → Mesh. Тела существующих
                     # модификаторов не трогаются — распаковываем и запаковываем здесь.
-                    out = mod.apply(h, payload.data)
+                    out = mod.apply(h, payload.data, self._axes) if isinstance(mod, _Deformer) \
+                        else mod.apply(h, payload.data)
                     payload = Payload(_payload_kind_of(out), out)
             except UnsupportedError as e:             # честный отказ ядра (ТЗ §1.4)
                 if getattr(e, "code", None) == CODE_NOT_IMPLEMENTED:
                     raise                              # недоделанный класс — баг, не отказ
-                msg = str(e) or "%s: операция не поддержана" % type(mod).__name__
+                msg = str(e) or "%s: the operation is not supported" % type(mod).__name__
                 code = getattr(e, "code", None) or CODE_KIND_MISMATCH
                 hint = getattr(e, "hint", None)
                 diags.append(Diag(mod, "skipped", code, msg, hint))
@@ -518,11 +542,11 @@ class ModifiedObject(MeshFacade, SceneObject):
             except Exception as e:                     # noqa: BLE001 — граница стека (ТЗ_MVP М0)
                 # непредвиденное внутри элемента — ошибка программы: не прячем, но наружу — только
                 # исключение либы, с исходным типом и текстом (и причиной в __cause__)
-                msg = "%s: внутренняя ошибка %s: %s" % (str(Diag(mod, "failed")), type(e).__name__, e)
+                msg = "%s: internal error %s: %s" % (str(Diag(mod, "failed")), type(e).__name__, e)
                 diags.append(Diag(mod, "failed", "INTERNAL", msg))
                 object.__setattr__(self, "_diags", diags)
                 raise StackError(msg, code="INTERNAL",
-                                 hint="ошибка библиотеки, не входа: сообщите текст") from e
+                                 hint="a library error, not an input error: report the text") from e
             diags.append(Diag(mod, "ok", None, ""))
         object.__setattr__(self, "_diags", diags)
         if payload.kind == KIND_BODY:

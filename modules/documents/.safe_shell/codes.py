@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import posixpath
 import struct
-import time
 import zlib
 
 from safeshell.declaration import Flag, command, host, main
@@ -856,7 +855,6 @@ class Zbarimg(_Файлы):
             raise CommandFailure(1, "ERROR: zbar processor in _zbar_processor_open():\n"
                                     "    X11 display error: unable to open X display\n")
         xml = xml and not noxml
-        начало = time.monotonic()
         qd = _qd()
         найдено_всего = 0
         картинок = 0
@@ -931,10 +929,277 @@ class Zbarimg(_Файлы):
                 break
         сдать()
         if not quiet and not xml:
-            прошло = time.monotonic() - начало
-            сек = ("%.2g" % прошло) if прошло >= 0.005 else "0"
-            ctx.write_error("scanned %d barcode symbols from %d images in %s seconds\n\n"
-                            % (найдено_всего, картинок, сек))
+            # Время — внешний мир, его даёт только хозяин, а методам @host двери с часами
+            # движок не передаёт. Поэтому без замера: «0», как у zbarimg на быстром прогоне.
+            ctx.write_error("scanned %d barcode symbols from %d images in 0 seconds\n\n"
+                            % (найдено_всего, картинок))
             if без_кода:
                 ctx.write_error(ПРЕДУПРЕЖДЕНИЕ_ZBARIMG)
         return 4 if без_кода else 0
+
+
+# ═════════════════════════ версии и справки ═════════════════════════
+
+# Первое, чем модель проверяет утилиту, — `-version`, `--help`, `-list format` (трасса
+# модулей 09.11): отказ на них она читает как «утилиты нет». Ответы сняты с настоящих
+# утилит; справка — только по флагам, которые у команды есть. Обработка — обёрткой
+# главного метода: флаги добавляются к объявлению, ответ уходит до разбора остального.
+#
+# Правило: формы флага; out/err — тексты; код; «одна» — только если других слов нет
+# (`unzip -v` без архива — версия, с архивом — подробный список); пустые формы — команда
+# без единого слова; «значение» — флаг со значением (`-list format`).
+
+import inspect as _inspect_спр
+
+from safeshell.declaration import Flag as _Flag_спр, declaration_of as _объявление_спр
+
+
+def _ответ_справки(ctx, правило, значение=None):
+    out, err, код = правило["out"], правило["err"], правило["код"]
+    if правило.get("значение") is not None:
+        if (значение or "").lower() == правило["значение"]:
+            out = _ТЕКСТЫ_СПРАВОК.get("список", "")
+        else:
+            прог = _ПРЕФИКСЫ_СПРАВОК.get(правило["команда"], правило["команда"])
+            известные = ("color", "configure", "delegate", "font", "format", "magic",
+                         "module", "resource", "type")
+            if (значение or "").lower() in известные:
+                err = "%s: list type `%s' is not available; available: format\n" % (прог, значение)
+            else:
+                err = "%s: unrecognized list type `%s' @ error/%s.c/%sImageCommand/%s.\n" % (
+                    прог, значение, правило["команда"], правило["команда"].capitalize(),
+                    {"convert": 1979, "identify": 719}.get(правило["команда"], 0))
+            out, код = "", 1
+    if out:
+        ctx.write(out)
+    if err:
+        ctx.write_error(_ТЕКСТЫ_СПРАВОК.get(err, err))
+    return код
+
+
+def _справки(cls, правила):
+    д = _объявление_спр(cls)
+    занятые = set(д.supported_forms())
+    новые = []
+    for i, пр in enumerate(правила):
+        свои = [ф for ф in пр["формы"] if ф not in занятые]
+        if свои:
+            занятые.update(свои)
+            новые.append(_Flag_спр(*свои, param="_спр%d" % i,
+                                   takes_value=пр.get("значение") is not None,
+                                   description=("Print version information" if any(
+                                       "ver" in ф for ф in свои) else "Print help")))
+    оригинал = д.main
+    имена = [ф.param for ф in новые]
+
+    async def главный(self, ctx, *слова, **kw):
+        for имя in имена:
+            kw.pop(имя, None)
+        написано = [с for с in ctx.written if с.kind in ("flag", "plain")]
+        for пр in правила:
+            if not пр["формы"]:
+                if not написано:
+                    return _ответ_справки(ctx, пр)
+                continue
+            for i, с in enumerate(ctx.written):
+                if с.kind == "flag" and с.text in пр["формы"]:
+                    if пр["одна"] and len(написано) != 1:
+                        break
+                    значение = None
+                    if i + 1 < len(ctx.written) and ctx.written[i + 1].kind == "value":
+                        значение = ctx.written[i + 1].text
+                    return _ответ_справки(ctx, пр, значение)
+        итог = оригинал(self, ctx, *слова, **kw)
+        if _inspect_спр.isawaitable(итог):
+            итог = await итог
+        return итог
+
+    подпись = _inspect_спр.signature(оригинал)
+    параметры = list(подпись.parameters.values())
+    хвост = [п for п in параметры if п.kind is _inspect_спр.Parameter.VAR_KEYWORD]
+    параметры = [п for п in параметры if п.kind is not _inspect_спр.Parameter.VAR_KEYWORD]
+    параметры += [_inspect_спр.Parameter(имя, _inspect_спр.Parameter.KEYWORD_ONLY, default=None)
+                  for имя in имена] + хвост
+    главный.__signature__ = подпись.replace(parameters=параметры)
+    главный.__name__ = оригинал.__name__
+    главный.__safeshell_main__ = True
+    setattr(cls, оригинал.__name__, главный)
+    д.main = главный
+    д.flags = tuple(д.flags) + tuple(новые)
+    д.result_codes = frozenset(д.result_codes) | {пр["код"] for пр in правила} | (
+        {1} if any(пр.get("значение") is not None for пр in правила) else set())
+
+
+def _приложить_справки():
+    for значение in list(globals().values()):
+        if isinstance(значение, type):
+            д = _объявление_спр(значение)
+            if д is not None and д.cls is значение and д.name in _СПРАВКИ:
+                правила = [dict(пр, команда=д.name) for пр in _СПРАВКИ[д.name]]
+                _справки(значение, правила)
+
+_СПРАВКИ = {'zbarimg': [{'формы': ['-h', '--help'],
+              'out': 'usage: zbarimg [options] <image>...\n'
+                     '\n'
+                     'scan and decode bar codes from one or more image files\n'
+                     '\n'
+                     'options:\n'
+                     '    -h, --help      display this help text\n'
+                     '    --version       display version information and exit\n'
+                     '    --polygon       output points delimiting code zone with decoded symbol '
+                     'data\n'
+                     '    -q, --quiet     minimal output, only print decoded symbol data\n'
+                     '    -v, --verbose   increase debug output level\n'
+                     '    --verbose=N     set specific debug output level\n'
+                     '    -d, --display   enable display of following images to the screen\n'
+                     '    -D, --nodisplay disable display of following images (default)\n'
+                     '    --xml, --noxml  enable/disable XML output format\n'
+                     '    --raw           output decoded symbol data without converting charsets\n'
+                     '    -1, --oneshot   exit after scanning one bar code\n'
+                     '    -S<CONFIG>[=<VALUE>], --set <CONFIG>[=<VALUE>]\n'
+                     '                    set decoder/scanner <CONFIG> to <VALUE> (or 1)\n'
+                     '\n'
+                     '    --nodbus        disable dbus message\n',
+              'err': '',
+              'код': 0,
+              'одна': False,
+              'значение': None},
+             {'формы': [],
+              'out': '',
+              'err': 'ERROR: specify image file(s) to scan\n'
+                     '\n'
+                     'usage: zbarimg [options] <image>...\n'
+                     '\n'
+                     'scan and decode bar codes from one or more image files\n'
+                     '\n'
+                     'options:\n'
+                     '    -h, --help      display this help text\n'
+                     '    --version       display version information and exit\n'
+                     '    --polygon       output points delimiting code zone with decoded symbol '
+                     'data\n'
+                     '    -q, --quiet     minimal output, only print decoded symbol data\n'
+                     '    -v, --verbose   increase debug output level\n'
+                     '    --verbose=N     set specific debug output level\n'
+                     '    -d, --display   enable display of following images to the screen\n'
+                     '    -D, --nodisplay disable display of following images (default)\n'
+                     '    --xml, --noxml  enable/disable XML output format\n'
+                     '    --raw           output decoded symbol data without converting charsets\n'
+                     '    -1, --oneshot   exit after scanning one bar code\n'
+                     '    -S<CONFIG>[=<VALUE>], --set <CONFIG>[=<VALUE>]\n'
+                     '                    set decoder/scanner <CONFIG> to <VALUE> (or 1)\n'
+                     '\n'
+                     '    --nodbus        disable dbus message\n',
+              'код': 1,
+              'одна': True,
+              'значение': None}],
+ 'qrencode': [{'формы': ['--help'],
+               'out': 'qrencode version 4.1.1\n'
+                      'Copyright (C) 2006-2017 Kentaro Fukuchi\n'
+                      'Usage: qrencode [-o FILENAME] [OPTION]... [STRING]\n'
+                      'Encode input data in a QR Code and save as a PNG or EPS image.\n'
+                      '\n'
+                      '  -h, --help   display the help message. -h displays only the help of '
+                      'short\n'
+                      '               options.\n'
+                      '\n'
+                      '  -o FILENAME, --output=FILENAME\n'
+                      "               write image to FILENAME. If '-' is specified, the result\n"
+                      '               will be output to standard output. If -S is given, '
+                      'structured\n'
+                      '               symbols are written to FILENAME-01.png, FILENAME-02.png, '
+                      '...\n'
+                      '               (suffix is removed from FILENAME, if specified)\n'
+                      '\n'
+                      '  -r FILENAME, --read-from=FILENAME\n'
+                      '               read input data from FILENAME.\n'
+                      '\n'
+                      '  -s NUMBER, --size=NUMBER\n'
+                      '               specify module size in dots (pixels). (default=3)\n'
+                      '\n'
+                      '  -l {LMQH}, --level={LMQH}\n'
+                      '               specify error correction level from L (lowest) to H '
+                      '(highest).\n'
+                      '               (default=L)\n'
+                      '\n'
+                      '  -v NUMBER, --symversion=NUMBER\n'
+                      '               specify the minimum version of the symbol. See SYMBOL '
+                      'VERSIONS\n'
+                      '               for more information. (default=auto)\n'
+                      '\n'
+                      '  -m NUMBER, --margin=NUMBER\n'
+                      '               specify the width of the margins. (default=4 (2 for Micro '
+                      'QR)))\n'
+                      '\n'
+                      '  -d NUMBER, --dpi=NUMBER\n'
+                      '               specify the DPI of the generated PNG. (default=72)\n'
+                      '\n'
+                      '  -t '
+                      '{PNG,PNG32,EPS,SVG,XPM,ANSI,ANSI256,ASCII,ASCIIi,UTF8,UTF8i,ANSIUTF8,ANSIUTF8i,ANSI256UTF8},\n'
+                      '  '
+                      '--type={PNG,PNG32,EPS,SVG,XPM,ANSI,ANSI256,ASCII,ASCIIi,UTF8,UTF8i,ANSIUTF8,ANSIUTF8i,ANSI256UTF8}\n'
+                      '               specify the type of the generated image. (default=PNG)\n'
+                      '\n'
+                      '  -k, --kanji  assume that the input text contains kanji (shift-jis).\n'
+                      '\n'
+                      '  -c, --casesensitive\n'
+                      '               encode lower-case alphabet characters in 8-bit mode. '
+                      '(default)\n'
+                      '\n'
+                      '  -i, --ignorecase\n'
+                      '               ignore case distinctions and use only upper-case '
+                      'characters.\n'
+                      '\n'
+                      '  -8, --8bit   encode entire data in 8-bit mode. -k, -c and -i will be '
+                      'ignored.\n'
+                      '\n'
+                      '      --rle    enable run-length encoding for SVG.\n'
+                      '\n'
+                      '      --svg-path\n'
+                      '               use single path to draw modules for SVG.\n'
+                      '\n'
+                      '      --inline only useful for SVG output, generates an SVG without the XML '
+                      'tag.\n'
+                      '\n'
+                      '      --foreground=RRGGBB[AA]\n'
+                      '      --background=RRGGBB[AA]\n'
+                      '               specify foreground/background color in hexadecimal '
+                      'notation.\n'
+                      '               6-digit (RGB) or 8-digit (RGBA) form are supported.\n'
+                      '               Color output support available only in PNG, EPS and SVG.\n'
+                      '\n'
+                      '      --strict-version\n'
+                      '               disable automatic version number adjustment. If the input '
+                      'data is\n'
+                      '               too large for the specified version, the program exits with '
+                      'the\n'
+                      '               code of 1.\n'
+                      '\n'
+                      '  -V, --version\n'
+                      '               display the version number and copyrights of the qrencode.\n'
+                      '\n'
+                      '      --verbose\n'
+                      '               display verbose information to stderr.\n'
+                      '\n'
+                      '  [STRING]     input data. If it is not specified, data will be taken from\n'
+                      '               standard input.\n'
+                      '\n'
+                      'SYMBOL VERSIONS\n'
+                      '               The symbol versions of QR Code range from Version 1 to '
+                      'Version\n'
+                      '               40. Each version has a different module configuration or '
+                      'number\n'
+                      '               of modules, ranging from Version 1 (21 x 21 modules) up to\n'
+                      '               Version 40 (177 x 177 modules). Each higher version number\n'
+                      '               comprises 4 additional modules per side by default. See\n'
+                      '               http://www.qrcode.com/en/about/version.html for a detailed\n'
+                      '               version list.\n',
+               'err': '',
+               'код': 0,
+               'одна': False,
+               'значение': None}]}
+
+_ТЕКСТЫ_СПРАВОК = {}
+_ПРЕФИКСЫ_СПРАВОК = {}
+
+_приложить_справки()
+# ═════════════════════════ конец: версии и справки ═════════════════════════

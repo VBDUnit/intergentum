@@ -82,6 +82,11 @@ class Hit:
         self.face = tf[loc] if tf is not None else loc
         return self
 
+    @property
+    def axes(self):
+        """Оси сцены кадра (АРХ_ОСИ): умолчания осей проекций материалов."""
+        return getattr(self.pkg, "axes", None)
+
     # ——— протокол точки материала ————————————————————————————————————————————
     def attr(self, table, key):
         rm = self._rm
@@ -313,11 +318,12 @@ class Miss:
     """Запись ПРОМАХА (луч камеры ушёл мимо геометрии): протокол точки проекций без ключей
     геометрии — экран, направление взгляда, след направления. Фон и видимое окружение вычисляются
     над ней тем же графом (АРХ §22.6)."""
-    __slots__ = ("frame", "sx", "sy", "_dir", "_fp", "object", "face")
+    __slots__ = ("frame", "sx", "sy", "_dir", "_fp", "object", "face", "_ax")
     is_miss = True
 
-    def __init__(self, frame):
+    def __init__(self, frame, axes=None):
         self.frame = frame
+        self._ax = axes if axes is not None and not axes.identity else None   # оси сцены (АРХ_ОСИ): небо — в каноне
         self.object = None
         self.face = None
         self.sx = self.sy = 0.0
@@ -348,9 +354,13 @@ class Miss:
         return self._dir
 
     def view_dir_d(self):
-        """Направление взгляда с производными по экрану: (d, dd/dx, dd/dy)."""
+        """Направление НА НЕБЕ с производными по экрану: (d, dd/dx, dd/dy) — в канонической рамке неба («Y вверх»,
+        АРХ_ОСИ §3): у сцены с другими осями — R⁻¹ мирового (поля окружения и лайтбокс строятся в каноне)."""
         d = self.view_dir()
         if self._fp is None:
             a = self._d(self.sx + 1.0, self.sy); b = self._d(self.sx, self.sy + 1.0)
             self._fp = (tuple(a[c] - d[c] for c in range(3)), tuple(b[c] - d[c] for c in range(3)))
+        ax = self._ax
+        if ax is not None:
+            return (ax.inv_vector(d), ax.inv_vector(self._fp[0]), ax.inv_vector(self._fp[1]))
         return (d,) + self._fp

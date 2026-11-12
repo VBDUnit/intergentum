@@ -12,7 +12,7 @@ ELLIPSE — точно кубическими Безье (дуга ≤ 90° — 
 import math
 
 from ..core.errors import MalformedError, UnsupportedError
-from .common import Format, ImportResult, Report, as_bytes, register, unchecked_groups
+from .common import Format, ImportResult, Report, as_bytes, file_frame, register, unchecked_groups
 from ..scene.entity import Empty, _proc_fn
 from ..scene.scene import Scene
 from ..scene.spline import Shape, Spline, SplineVertex
@@ -36,7 +36,7 @@ def _pairs(text, h):
         try:
             code = int(c)
         except ValueError:
-            raise MalformedError("DXF: код группы %r в строке %d" % (c[:20], 2 * i + 1)) from None
+            raise MalformedError("DXF: group code %r at line %d" % (c[:20], 2 * i + 1)) from None
         out.append((code, lines[2 * i + 1].strip()))
     return out
 
@@ -45,9 +45,9 @@ def _f(v, what):
     try:
         x = float(v)
     except ValueError:
-        raise MalformedError("DXF: %s — не число (%r)" % (what, v[:30])) from None
+        raise MalformedError("DXF: %s — not a number (%r)" % (what, v[:30])) from None
     if not math.isfinite(x):
-        raise MalformedError("DXF: %s — не конечное" % what)
+        raise MalformedError("DXF: %s — not finite" % what)
     return x
 
 
@@ -55,7 +55,7 @@ def _i(v, what):
     try:
         return int(v or 0)
     except ValueError:
-        raise MalformedError("DXF: %s — не целое (%r)" % (what, v[:30])) from None
+        raise MalformedError("DXF: %s — not an integer (%r)" % (what, v[:30])) from None
 
 
 def _p3(x, y):
@@ -149,7 +149,7 @@ def _deboor(k, knots, ctrl, w, t):
             d[j] = tuple((1 - a) * d[j - 1][c] + a * d[j][c] for c in range(3))
     x, y, ww = d[k]
     if ww == 0:
-        raise MalformedError("DXF SPLINE: нулевой вес")
+        raise MalformedError("DXF SPLINE: zero weight")
     return x / ww, y / ww
 
 
@@ -163,28 +163,28 @@ def _entity(kind, g, h, rep):
         p1 = (_f(get.get(11, "0"), "LINE x2"), _f(get.get(21, "0"), "LINE y2"))
         return [(p0, None, None), (p1, None, None)], False
     if kind in ("CIRCLE", "ARC"):
-        cx, cy, r = _f(get.get(10, "0"), "центр x"), _f(get.get(20, "0"), "центр y"), _f(get.get(40, "0"), "радиус")
+        cx, cy, r = _f(get.get(10, "0"), "center x"), _f(get.get(20, "0"), "center y"), _f(get.get(40, "0"), "radius")
         if not r > 0:
-            raise MalformedError("DXF %s: радиус ≤ 0" % kind)
+            raise MalformedError("DXF %s: radius ≤ 0" % kind)
         if kind == "CIRCLE":
             seq = _arc_verts(cx, cy, r, 0.0, 2 * math.pi)
             seq[0] = (seq[0][0], seq[-1][1], seq[0][2])
             return seq[:-1], True
-        a0 = math.radians(_f(get.get(50, "0"), "угол"))
-        a1 = math.radians(_f(get.get(51, "360"), "угол"))
+        a0 = math.radians(_f(get.get(50, "0"), "angle"))
+        a1 = math.radians(_f(get.get(51, "360"), "angle"))
         while a1 <= a0:
             a1 += 2 * math.pi
         return _arc_verts(cx, cy, r, a0, a1), False
     if kind == "ELLIPSE":
-        cx, cy = _f(get.get(10, "0"), "центр x"), _f(get.get(20, "0"), "центр y")
-        mx, my = _f(get.get(11, "1"), "ось x"), _f(get.get(21, "0"), "ось y")
-        ratio = _f(get.get(40, "1"), "отношение осей")
-        t0, t1 = _f(get.get(41, "0"), "начало"), _f(get.get(42, repr(2 * math.pi)), "конец")
+        cx, cy = _f(get.get(10, "0"), "center x"), _f(get.get(20, "0"), "center y")
+        mx, my = _f(get.get(11, "1"), "x axis"), _f(get.get(21, "0"), "y axis")
+        ratio = _f(get.get(40, "1"), "axis ratio")
+        t0, t1 = _f(get.get(41, "0"), "start"), _f(get.get(42, repr(2 * math.pi)), "end")
         while t1 <= t0:
             t1 += 2 * math.pi
         a = math.hypot(mx, my)
         if not a > 0 or not ratio > 0:
-            raise MalformedError("DXF ELLIPSE: оси")
+            raise MalformedError("DXF ELLIPSE: axes")
         ux, uy = mx / a, my / a
         unit = _arc_verts(0.0, 0.0, 1.0, t0, t1)
         full = abs(t1 - t0 - 2 * math.pi) < 1e-9
@@ -209,27 +209,27 @@ def _entity(kind, g, h, rep):
                 pts[-1][1] = _f(v, "y")
             elif c == 42 and pts:
                 bul[-1] = _f(v, "bulge")
-        closed = bool(_i(get.get(70, "0"), "флаги") & 1)
+        closed = bool(_i(get.get(70, "0"), "flags") & 1)
         if len(pts) < 2:
-            raise MalformedError("DXF LWPOLYLINE: меньше 2 точек")
+            raise MalformedError("DXF LWPOLYLINE: fewer than 2 points")
         return _bulge_seq([tuple(p) for p in pts], bul, closed), closed
     if kind == "SPLINE":
-        k = _i(get.get(71, "3"), "степень")
-        knots = [_f(v, "узел") for c, v in g if c == 40]
-        ws = [_f(v, "вес") for c, v in g if c == 41]
+        k = _i(get.get(71, "3"), "degree")
+        knots = [_f(v, "knot") for c, v in g if c == 40]
+        ws = [_f(v, "weight") for c, v in g if c == 41]
         xs = [_f(v, "x") for c, v in g if c == 10]
         ys = [_f(v, "y") for c, v in g if c == 20]
         h.strangeness(len(xs), _P_SPLINE)
-        closed = bool(_i(get.get(70, "0"), "флаги") & 1)
+        closed = bool(_i(get.get(70, "0"), "flags") & 1)
         if len(xs) != len(ys) or len(xs) < k + 1 or len(knots) != len(xs) + k + 1 or not 1 <= k <= 10:
             fx = [_f(v, "x") for c, v in g if c == 11]
             fy = [_f(v, "y") for c, v in g if c == 21]
             if len(fx) >= 2 and len(fx) == len(fy):
-                rep.note("SPLINE по точкам подгонки (без узлов)")
+                rep.note("SPLINE by fit points (without knots)")
                 return [((x, y), None, None) for x, y in zip(fx, fy)], closed
-            raise MalformedError("DXF SPLINE: степень/узлы/точки не сходятся")
+            raise MalformedError("DXF SPLINE: degree/knots/points do not agree")
         if any(knots[i + 1] < knots[i] for i in range(len(knots) - 1)):
-            raise MalformedError("DXF SPLINE: узлы убывают")
+            raise MalformedError("DXF SPLINE: knots decrease")
         w = ws if len(ws) == len(xs) else [1.0] * len(xs)
         ctrl = list(zip(xs, ys))
         t0, t1 = knots[k], knots[len(ctrl)]
@@ -239,7 +239,7 @@ def _entity(kind, g, h, rep):
         pts = [_deboor(k, knots, ctrl, w, t0 + (t1 - t0) * i / n) for i in range(n + 1)]
         if closed and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 1e-9:
             pts = pts[:-1]
-        rep.note("SPLINE → гладкая ломаная (%d точек)" % len(pts))
+        rep.note("SPLINE → smooth polyline (%d points)" % len(pts))
         return [(p, None, None) for p in pts], closed
     return None
 
@@ -249,13 +249,14 @@ def decode_dxf(data, scene=None, name="dxf", limits=None, parent=None, as_shape=
     `as_shape=True` — замкнутые контуры одной формой (первый — внешний, прочие — дырки)."""
     data = as_bytes(data, "decode_dxf")
     if data.startswith(b"AutoCAD Binary DXF"):
-        raise UnsupportedError("DXF: двоичный не поддержан (сохраните текстовым)")
+        raise UnsupportedError("DXF: binary is not supported (save as text)")
     fresh = scene is None
     if fresh:
         scene = Scene(limits)
     with scene._process():
         h = scene.h
         rep = Report()
+        file_frame(rep, 'DXF', None, scene.axes)               # осей формат не несёт (АРХ_ОСИ §5)
         h.stress()
         h.stress_amount(len(data) / 4096.0)
         text = data.decode("utf-8", "replace")
@@ -309,7 +310,7 @@ def decode_dxf(data, scene=None, name="dxf", limits=None, parent=None, as_shape=
                         u = None
                     if u is not None and fresh:
                         scene.unit = u
-                    rep.note("единицы $INSUNITS=%s" % v)
+                    rep.note("units $INSUNITS=%s" % v)
                 continue
             if poly is not None:
                 (poly[1][-1] if poly[1] else poly[0]).append((c, v))
@@ -324,7 +325,7 @@ def decode_dxf(data, scene=None, name="dxf", limits=None, parent=None, as_shape=
             if kind == "POLYLINE":
                 head, vs = g
                 hd = dict((c, v) for c, v in head)
-                closed = bool(_i(hd.get(70, "0"), "флаги") & 1)
+                closed = bool(_i(hd.get(70, "0"), "flags") & 1)
                 pts, bul = [], []
                 for vg in vs:
                     vd = {}
@@ -333,7 +334,7 @@ def decode_dxf(data, scene=None, name="dxf", limits=None, parent=None, as_shape=
                     pts.append((_f(vd.get(10, "0"), "x"), _f(vd.get(20, "0"), "y")))
                     bul.append(_f(vd.get(42, "0"), "bulge"))
                 if len(pts) < 2:
-                    raise MalformedError("DXF POLYLINE: меньше 2 вершин")
+                    raise MalformedError("DXF POLYLINE: fewer than 2 vertices")
                 res = (_bulge_seq(pts, bul, closed), closed)
             else:
                 res = _entity(kind, g, h, rep)
@@ -342,14 +343,14 @@ def decode_dxf(data, scene=None, name="dxf", limits=None, parent=None, as_shape=
                 continue
             seq, closed = res
             if len(seq) < 2:
-                rep.skip(kind, "вырожденная (меньше 2 точек)")
+                rep.skip(kind, "degenerate (fewer than 2 points)")
                 continue
             vs = _verts(seq, closed)
             if kind == "SPLINE":                       # точки кривой — гладкие вершины (авторучки)
                 vs = [SplineVertex(v.p, "smooth") for v in vs]
             splines.append((kind, Spline(vs, closed=closed)))
         for kind, n in sorted(skipped.items()):
-            rep.skip("%s ×%d" % (kind, n), "в 2D-импорт DXF не входит")
+            rep.skip("%s ×%d" % (kind, n), "not part of the 2D DXF import")
         if as_shape:
             cl = [sp for _k, sp in splines if sp.closed]
             if cl:
@@ -360,7 +361,7 @@ def decode_dxf(data, scene=None, name="dxf", limits=None, parent=None, as_shape=
         else:
             for i, (k, sp) in enumerate(splines):
                 _add(scene, sp, top, "%s_%d" % (k, i))
-        rep.note("кривые", len(splines))
+        rep.note("curves", len(splines))
         unchecked_groups(scene, top)        # группы файла — без FLOATING (детали врозь — замысел)
         return ImportResult(scene, top, rep)
 
@@ -397,7 +398,7 @@ def encode_dxf(scene, node=None):
             n += 1
     out += ["0", "ENDSEC", "0", "EOF"]
     if n == 0:
-        raise UnsupportedError("encode_dxf: в поддереве нет сплайнов и форм")
+        raise UnsupportedError("encode_dxf: the subtree has no splines or shapes")
     return ("\n".join(out) + "\n").encode("ascii")
 
 

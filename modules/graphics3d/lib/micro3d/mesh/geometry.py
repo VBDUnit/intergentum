@@ -66,10 +66,10 @@ class _KernelGeometry(SceneObject):
         avail = self.provides()
         for kind in what:
             if kind not in GEOMETRY_KINDS:
-                raise MalformedError("неизвестный вид данных: %r" % (kind,))
+                raise MalformedError("unknown data kind: %r" % (kind,))
             if kind not in avail:
                 raise UnsupportedError(
-                    "%s не предоставляет %r (доступно: %s)"
+                    "%s does not provide %r (available: %s)"
                     % (self.type_name, kind, sorted(avail)))
             if kind == "positions":
                 out["positions"] = self.positions
@@ -100,7 +100,7 @@ class _KernelGeometry(SceneObject):
         Mesh — частный случай Poly (грани треугольны), поэтому интерфейс ЕДИНЫЙ, а
         реализация у каждого наследника своя. Длина new_positions = 3·vertex_count.
         """
-        raise UnsupportedError("%s не реализует with_positions()" % type(self).__name__)
+        raise UnsupportedError("%s does not implement with_positions()" % type(self).__name__)
 
     def bounds_local(self, h):
         """AABB в локальных координатах. Скан позиций под серотонином (батч)."""
@@ -195,10 +195,10 @@ class Mesh(_MeshPersist, _KernelGeometry):
         self._mid_cache = None
         if tri_face is not None:
             if faces is None:
-                raise MalformedError("Mesh: tri_face без таблицы граней")
+                raise MalformedError("Mesh: tri_face without a face table")
             if material_id is not None:
-                raise MalformedError("Mesh: material_id на треугольник несовместим с tri_face — "
-                                     "номер материала кладётся в таблицу граней")
+                raise MalformedError("Mesh: per-triangle material_id is incompatible with tri_face — the material number goes into the "
+                                     "face table")
         elif faces is None:
             faces = PropertyTable(triangle_count)
         self._faces = faces
@@ -245,7 +245,7 @@ class Mesh(_MeshPersist, _KernelGeometry):
     @material_id.setter
     def material_id(self, value):
         if self.tri_face is not None:
-            raise MalformedError("material_id задаётся по ГРАНЯМ: faces.add('material_id', …)")
+            raise MalformedError("material_id is set per FACE: faces.add('material_id', …)")
         if value is None:
             self._faces.remove("material_id")
         else:
@@ -257,7 +257,7 @@ class Mesh(_MeshPersist, _KernelGeometry):
         менялась). Канал normal ОТБРАСЫВАЕТСЯ (устарел после деформации) — пересчитается
         по запросу; tangent — тоже. Прочие каналы (uv/color) переносятся как есть (к вершинам привязаны)."""
         if len(new_positions) != self.vertex_count * 3:
-            raise MalformedError("with_positions: длина %d ≠ 3·vertex_count %d"
+            raise MalformedError("with_positions: length %d ≠ 3·vertex_count %d"
                                  % (len(new_positions), self.vertex_count * 3))
         ch = {k: v for k, v in self.channels.items() if k not in _STALE_ON_MOVE}
         return Mesh(new_positions, self.vertex_count, self.indices, self.triangle_count,
@@ -372,9 +372,9 @@ class Mesh(_MeshPersist, _KernelGeometry):
         want = set(what)
         for kind in want:
             if kind not in GEOMETRY_KINDS:
-                raise MalformedError("неизвестный вид данных: %r" % (kind,))
+                raise MalformedError("unknown data kind: %r" % (kind,))
             if kind not in self.provides():
-                raise UnsupportedError("mesh не предоставляет %r" % (kind,))
+                raise UnsupportedError("mesh does not provide %r" % (kind,))
         out = {}
         # базовые каналы через родителя
         base = want & (super().provides())
@@ -413,36 +413,36 @@ class Mesh(_MeshPersist, _KernelGeometry):
         """Все индексы в диапазоне, длины каналов согласованы. Под серотонином."""
         vc = self.vertex_count
         if len(self.positions) != 3 * vc:
-            raise MalformedError("positions: длина не кратна 3*vertex_count")
+            raise MalformedError("positions: length is not a multiple of 3*vertex_count")
         # каналы согласованы по числу вершин
         for name, (comp, arr) in self.channels.items():
             if len(arr) != comp * vc:
-                raise MalformedError("канал %r: длина не совпадает с vertex_count" % name)
+                raise MalformedError("channel %r: length does not match vertex_count" % name)
         # индексы в диапазоне — батчем, с полом стоимости
         idx = self.indices
         if len(idx) != 3 * self.triangle_count:
-            raise MalformedError("indices: длина не кратна 3*triangle_count")
+            raise MalformedError("indices: length is not a multiple of 3*triangle_count")
         h.stress()
         h.stress_amount(len(idx)   / 1024.0)
         for v in idx:
             if v >= vc:
-                raise MalformedError("индекс вершины вне диапазона")
+                raise MalformedError("vertex index out of range")
         # грани: без tri_face строк столько же, сколько треугольников; иначе — номера в диапазоне
         if self.tri_face is None:
             if len(self._faces) != self.triangle_count:
-                raise MalformedError("faces: строк %d ≠ triangle_count %d"
+                raise MalformedError("faces: %d rows ≠ triangle_count %d"
                                      % (len(self._faces), self.triangle_count))
         else:
             if len(self.tri_face) != self.triangle_count:
-                raise MalformedError("tri_face: длина не равна triangle_count")
+                raise MalformedError("tri_face: length is not triangle_count")
             nfc = len(self._faces)
             for f in self.tri_face:
                 if f >= nfc:
-                    raise MalformedError("tri_face: номер грани вне таблицы граней")
+                    raise MalformedError("tri_face: face number outside the face table")
         if self.smoothing is not None and len(self.smoothing) != self.triangle_count:
-            raise MalformedError("smoothing: длина не равна triangle_count")
+            raise MalformedError("smoothing: length is not triangle_count")
         if len(self._corners) != 3 * self.triangle_count:
-            raise MalformedError("corners: строк %d ≠ 3 × triangle_count" % len(self._corners))
+            raise MalformedError("corners: %d rows ≠ 3 × triangle_count" % len(self._corners))
         return self
 
     def __repr__(self):
@@ -458,7 +458,7 @@ def _corner_table(count, corners, channels):
     cols = corners.columns() if isinstance(corners, PropertyTable) else corners
     clash = set(cols) & set(channels or ())
     if clash:
-        raise MalformedError("ключ %s — и ключ вершин, и ключ углов (одно имя — один вид)"
+        raise MalformedError("key %s is both a vertex key and a corner key (one name — one kind)"
                              % sorted(clash))
     return PropertyTable(count, cols)
 
@@ -630,7 +630,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         h.stress()
         nf = len(faces)
         if nf == 0:
-            raise MalformedError("PolyMesh: нет граней")
+            raise MalformedError("PolyMesh: no faces")
         h.bits_cost(nf, 16)                      # число граней: норма единицы-тысячи
         h.bits_cost(vertex_count, 30)            # число вершин
         h.stress_amount(nf)
@@ -650,7 +650,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         for fi, face in enumerate(faces):
             k = len(face)
             if k < 3:
-                raise MalformedError("PolyMesh: грань <3 вершин")
+                raise MalformedError("PolyMesh: face with <3 vertices")
             h.stress()
             if k > 64:                       # крупная грань: оплатить её РАЗМЕР (§7/§22)
                 h.bits_cost(k, 30)
@@ -659,7 +659,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
             for j in range(k):
                 a = face[j]
                 if a < 0 or a >= vertex_count:
-                    raise MalformedError("PolyMesh: индекс вершины вне диапазона")
+                    raise MalformedError("PolyMesh: vertex index out of range")
                 e = base + j
                 he_vertex.append(a)
                 he_face.append(fi)
@@ -700,7 +700,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         if channels:
             for name, (comp, arr) in channels.items():
                 if len(arr) != comp * vertex_count:
-                    raise MalformedError("PolyMesh: канал %r — длина %d ≠ %d × вершин %d"
+                    raise MalformedError("PolyMesh: channel %r — length %d ≠ %d × %d vertices"
                                          % (name, len(arr), comp, vertex_count))
             own_channels = {name: (comp, _array.array(arr.typecode, arr))
                             for name, (comp, arr) in channels.items()}
@@ -715,7 +715,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
                       corners=own_corners)
         if face_table is not None:
             if len(face_table) != nf:
-                raise MalformedError("PolyMesh: строк таблицы граней %d ≠ граней %d" % (len(face_table), nf))
+                raise MalformedError("PolyMesh: %d face table rows ≠ %d faces" % (len(face_table), nf))
             pm._adopt_face_cols(face_table.copy().columns())
         return pm
 
@@ -907,9 +907,9 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         avail = self.provides()
         for kind in want:
             if kind not in GEOMETRY_KINDS:
-                raise MalformedError("неизвестный вид данных: %r" % (kind,))
+                raise MalformedError("unknown data kind: %r" % (kind,))
             if kind not in avail:
-                raise UnsupportedError("poly не предоставляет %r" % (kind,))
+                raise UnsupportedError("poly does not provide %r" % (kind,))
         out = {}
         # Если запрошены НОРМАЛИ — отдаём СОГЛАСОВАННЫЙ расщеплённый набор (positions/
         # triangles/normals вместе): вершины расщеплены по группам сглаживания (VNormal).
@@ -1052,42 +1052,42 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         h.stress()
         vc = self.vertex_count
         if len(self.positions) != 3 * vc:
-            raise MalformedError("PolyMesh: positions не кратно 3*vertex_count")
+            raise MalformedError("PolyMesh: positions is not a multiple of 3*vertex_count")
         for name, (comp, arr) in self.channels.items():
             if len(arr) != comp * vc:
-                raise MalformedError("PolyMesh: канал %r — длина не совпадает с vertex_count" % name)
+                raise MalformedError("PolyMesh: channel %r — length does not match vertex_count" % name)
         hv = self.he_vertex; hf = self.he_face; hn = self.he_next; ht = self.he_twin
         ne = len(hv)
         if not (len(hf) == len(hn) == len(ht) == ne):
-            raise MalformedError("PolyMesh: массивы полурёбер рассогласованы")
+            raise MalformedError("PolyMesh: half-edge arrays are inconsistent")
         h.stress_amount(ne / 256.0)
         for e in range(ne):
             # инвариант: twin взаимен (§3.2)
             t = ht[e]
             if t != -1:
                 if t < 0 or t >= ne:
-                    raise MalformedError("PolyMesh: twin вне диапазона")
+                    raise MalformedError("PolyMesh: twin out of range")
                 if ht[t] != e:
-                    raise MalformedError("PolyMesh: twin не взаимен (§3.2)")
+                    raise MalformedError("PolyMesh: twin is not mutual (§3.2)")
             # инвариант: next в диапазоне
             if hn[e] < 0 or hn[e] >= ne:
-                raise MalformedError("PolyMesh: next вне диапазона")
+                raise MalformedError("PolyMesh: next out of range")
             if hv[e] < 0 or hv[e] >= vc:
-                raise MalformedError("PolyMesh: вершина полуребра вне диапазона")
+                raise MalformedError("PolyMesh: half-edge vertex out of range")
         if len(self._corners) != ne:
-            raise MalformedError("PolyMesh: строк углов %d ≠ полурёбер %d" % (len(self._corners), ne))
+            raise MalformedError("PolyMesh: %d corner rows ≠ %d half-edges" % (len(self._corners), ne))
         # инвариант: периметр каждой грани замкнут (§3.3)
         for f in range(self.face_count):
             start = self.f_half[f]
             e = start; steps = 0
             while True:
                 if hf[e] != f:
-                    raise MalformedError("PolyMesh: полуребро грани указывает не на неё")
+                    raise MalformedError("PolyMesh: a face's half-edge points to another face")
                 e = hn[e]; steps += 1
                 if e == start:
                     break
                 if steps > ne:
-                    raise MalformedError("PolyMesh: периметр грани не замыкается (§3.3)")
+                    raise MalformedError("PolyMesh: the face perimeter does not close (§3.3)")
         return self
 
     def __repr__(self):
@@ -1125,7 +1125,7 @@ class PolyMesh(_PolyPersist, _KernelGeometry):
         вершины, не меняя грани/рёбра). Кэши триангуляции/нормалей НЕ переносятся (устарели
         после сдвига). Каналы кроме normal и tangent переносятся. Длина = 3·vertex_count."""
         if len(new_positions) != self.vertex_count * 3:
-            raise MalformedError("with_positions: длина %d ≠ 3·vertex_count %d"
+            raise MalformedError("with_positions: length %d ≠ 3·vertex_count %d"
                                  % (len(new_positions), self.vertex_count * 3))
         ch = {}
         for name, (comp, arr) in self.channels.items():
@@ -1508,7 +1508,7 @@ def split_edge(h, pm, he, t=0.5):
     hv = pm.he_vertex; hf = pm.he_face; hn = pm.he_next; ht = pm.he_twin
     ne = len(hv)
     if he < 0 or he >= ne:
-        raise MalformedError("split_edge: полуребро вне диапазона")
+        raise MalformedError("split_edge: half-edge out of range")
     a = hv[he]
     b = hv[hn[he]]                          # вершина, в которую входит he
     # позиция новой вершины — линейная интерполяция вдоль ребра
@@ -1575,7 +1575,7 @@ def add_face(h, pm, vertex_loop, smoothing=0, material_id=0, corners=None, face=
     h.stress()
     k = len(vertex_loop)
     if k < 3:
-        raise MalformedError("add_face: грань <3 вершин")
+        raise MalformedError("add_face: face with <3 vertices")
     if k > 64:                              # крупная грань — оплатить размер (§7/§22)
         h.bits_cost(k, 30)
         h.stress_amount(k / 256.0)
@@ -1583,13 +1583,13 @@ def add_face(h, pm, vertex_loop, smoothing=0, material_id=0, corners=None, face=
     vc = pm.vertex_count
     for a in vertex_loop:
         if a < 0 or a >= vc:
-            raise MalformedError("add_face: индекс вершины вне диапазона")
+            raise MalformedError("add_face: vertex index out of range")
     given = corners or {}
     if any(len(list(v)) != k for v in given.values()):
-        raise MalformedError("add_face: углы — по значению на каждую вершину контура")
+        raise MalformedError("add_face: corners — one value per contour vertex")
     rows = [{name: list(vals)[j] for name, vals in given.items()} for j in range(k)]
     if set(given) != pm.corners.keys():               # проверка ДО мутации топологии
-        raise MalformedError("add_face: углы новой грани — ровно ключи углов меша %s, дали %s"
+        raise MalformedError("add_face: corners of the new face — exactly the mesh corner keys %s, given %s"
                              % (sorted(pm.corners.keys()), sorted(given)))
     fi = pm.face_count
     frow = dict(face or {})
@@ -1600,7 +1600,7 @@ def add_face(h, pm, vertex_loop, smoothing=0, material_id=0, corners=None, face=
         frow.setdefault(BORN_FROM, 0)
     extra = set(cols) - {"material_id"}
     if set(frow) != extra:
-        raise MalformedError("add_face: значения граней — ровно колонки меша %s, дали %s"
+        raise MalformedError("add_face: face values — exactly the mesh columns %s, given %s"
                              % (sorted(extra), sorted(frow)))
     for r in rows:
         pm.corners.append_row(r)

@@ -243,7 +243,7 @@ def _convert_to_mesh(self, node):
     if isinstance(obj, Mesh):
         return node                        # уже редактируемый Mesh
     if not is_geometry(obj):
-        raise UnsupportedError("%s не отдаёт треугольников" % type(obj).__name__)
+        raise UnsupportedError("%s does not provide triangles" % type(obj).__name__)
     # объект сам схлопывается в Mesh (полиморфно). Collapse хочет нормали по группам —
     # досчитываем их поверх (VNormal), если их ещё нет. Тип не разбираем.
     # СУЩЕСТВО ПРОЦЕССА СЦЕНЫ, а не своё `Homeostasis()` (канон §8 одно существо, §17 множитель):
@@ -277,7 +277,7 @@ def _op_replace(self, node, newmesh):
     """
     old = node.payload
     if not is_geometry(old):
-        raise MalformedError("операция меша: узел не отдаёт треугольников")
+        raise MalformedError("mesh operation: the node does not provide triangles")
     # §16: отпустить кортизол СТАРЫХ буферов, которые новый меш НЕ переиспользует
     # (по identity — clean/compute_normals делят positions/indices со старым).
     new_arrays = list(_geom_arrays(newmesh))

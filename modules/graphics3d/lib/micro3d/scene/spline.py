@@ -76,7 +76,7 @@ class SplineVertex:
 
     def __init__(self, p, kind="corner", in_h=None, out_h=None):
         if kind not in VERTEX_TYPES:
-            raise MalformedError("тип вершины ∈ %s" % (list(VERTEX_TYPES),))
+            raise MalformedError("vertex type ∈ %s" % (list(VERTEX_TYPES),))
         self.p = (float(p[0]), float(p[1]), float(p[2]))
         self.kind = kind
         self.in_h = tuple(map(float, in_h)) if in_h is not None else None
@@ -90,7 +90,7 @@ class SplineVertex:
             if li > 1e-12 and lo > 1e-12:
                 if math.sqrt(cx*cx + cy*cy + cz*cz) > 1e-6 * li * lo:
                     raise MalformedError(
-                        "bezier: ручки не коллинеарны (это bezier_corner)")
+                        "bezier: the handles are not collinear (that is bezier_corner)")
 
     @property
     def smooth(self):
@@ -120,7 +120,7 @@ class Spline(SceneObject):
         self.closed = bool(closed)
         self.steps = steps
         if len(self.verts) < 2:
-            raise MalformedError("Spline: меньше 2 вершин")
+            raise MalformedError("Spline: fewer than 2 vertices")
 
     # ——— автоматические ручки у smooth-вершин (как в Максе) ————————————————
     def _auto_handles(self):
@@ -236,7 +236,7 @@ class Shape(SceneObject):
         super().__init__()
         self.splines = list(splines)
         if not self.splines:
-            raise MalformedError("Shape: пусто")
+            raise MalformedError("Shape: empty")
 
     def flatten(self, h=None):
         """→ (внешний контур, флаги, [дырки], [флаги дырок])."""

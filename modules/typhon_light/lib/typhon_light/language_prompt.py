@@ -122,10 +122,13 @@ def get_language_prompt():
 
 # ═══════════════════════ рукописные части ═══════════════════════
 
-_ЯЗЫК = """# THE LANGUAGE
+# ⚠ Подача — «это Python, запрещено всё, кроме перечисленного» (письмо модулей 12.11, норма
+# канона v26.195): природу языка не называть, с Python не противопоставлять, о цене и пределе
+# не говорить. Сторожа — `test_language_prompt.ПодачаКакУHeavy` и `error_text_lint`.
+_ЯЗЫК = """# PYTHON IN THIS ENVIRONMENT
 
-You are writing a script in a small language. It looks like a subset of Python and behaves
-like Python where it exists at all.
+You are writing a Python script. In this environment everything is forbidden except what is
+listed below. As on any shared server, a run here gets a fixed share of time and memory.
 
 ## WHAT IS THERE
 
@@ -139,28 +142,31 @@ operators       + - * / // % **, comparisons, and / or / not, in / not in
                 chained comparisons:  0 < x < 10
                 walrus:  if (n := len(xs)) > 3:
                 slicing:  s[1:5], s[::-1], s[::2]
+del             del x, del xs[i], del xs[i:j], del d[k]
 comprehensions  [f(x) for x in xs if cond], and the dict/set forms, nested
 f-strings       f"{x}", f"{x:>10}", f"{x!r}", f"{x:05d}", f"{x:,}"
-methods         every method of the built-in types, as in Python
+%-formatting    "%s: %5.2f" % (name, x), "%(n)d" % d
+generators      sum(x * x for x in xs) -- computed at once, as a list
+methods         every method of the built-in types
 ```
 
 Identifiers may be in any language, including Cyrillic: `счёт = 5` works.
 """
 
 _ОПИСАНИЕ_МОДУЛЯ = {
-    "math": " \u2014 works exactly as in Python:",
+    "math": " \u2014 the full module:",
     "tre": " \u2014 regular expressions. `tre.search(\"a+\", \"bbaaa\")` finds `\"aaa\"`:",
 }
 
-_ВРЕЗКА_ПРО_МОДУЛИ = """> **This is the single most common thing people miss.** There is no `import` in this
-> language, and the natural conclusion \u2014 "so there are no modules" \u2014 is WRONG. The modules
+_ВРЕЗКА_ПРО_МОДУЛИ = """> **This is the single most common thing people miss.** There is no `import` here,
+> and the natural conclusion \u2014 "so there are no modules" \u2014 is WRONG. The modules
 > listed above are always present, fully working, and need no import. Write `math.sin(x)`
 > directly.
 """
 
 # ⚠ Каждая конструкция ниже ПРОВЕРЕНА ЗАПУСКОМ на этом дереве. Обещать несуществующее хуже,
 # чем промолчать: читатель напишет по обещанию и получит отказ на середине скрипта.
-_TRE_СВЕРХ_RE = """## `tre` IS MORE THAN PYTHON'S `re`
+_TRE_СВЕРХ_RE = """## `tre` IS MORE THAN THE STANDARD `re`
 
 Everything from `re` works \u2014 groups, named groups `(?P<x>...)`, backreferences, lazy
 quantifiers `a+?`, intervals `a{2,3}`, character classes, anchors, inline flags `(?i)`,
@@ -188,7 +194,7 @@ _ЧЕГО_НЕТ = """## SUBROUTINES
 
 ```
 def name(a, b):        declare -- TOP LEVEL ONLY, no nested definitions
-    return a + b       `return` works as in Python...
+    return a + b       `return` gives the value...
 
 def other():
     41 + 1             ...but is optional: without it the LAST EXPRESSION is the value
@@ -204,7 +210,21 @@ only call it.
 **Order does not matter.** Functions are collected before the script runs, so a function
 declared at the bottom can be called from the top.
 
-**Variables work exactly as in Python.** Reading an outer variable needs no declaration;
+**Recursion is shallow here: about 22 levels, fewer if the body is complex.** A nested
+expression inside the body counts toward the same depth: with heavy arithmetic in the body a
+function that calls itself stops after about 10 levels. Ordinary procedural code -- loops,
+helpers, straight-line logic -- is unaffected. For genuinely recursive work -- walking a tree,
+a graph, nested data, backtracking, divide-and-conquer -- use a loop with your own stack:
+
+```
+stack = [root]
+while stack:
+    node = stack.pop()
+    ...                # work with node
+    stack.extend(node["children"])
+```
+
+**Variables.** Reading an outer variable needs no declaration;
 **writing** to one needs `global`. Plain assignment inside a function creates a local:
 
 ```
@@ -219,27 +239,9 @@ def bump_right():
 **`exit(value)` ends the WHOLE script**, even from inside a function. `return` leaves only
 the current call. The difference matters.
 
-WARNING: **recursion is shallow -- 22 levels measured, and fewer if the body is complex.**
-Every level costs exponentially more, and a nested expression inside the body counts toward
-the same depth: with heavy arithmetic in the body the limit drops to about 10.
-
-This is a deliberate trade-off, not an oversight. Ordinary procedural code -- the kind that
-makes up the vast majority of scripts -- is unaffected: loops, helpers, straight-line logic
-all run freely. What suffers is genuinely recursive algorithms: tree walks, backtracking,
-divide-and-conquer. **Rewrite those as loops with an explicit stack in a list.**
-
-**But note what that does not fix: DATA depth is limited the same way.** Building a nested
-structure costs exponentially in its depth, measured:
-
-```
-depth  20        2 492
-depth  50      330 618
-depth 100      burns out
-```
-
-That is just `node = [node]` in a loop -- no traversal yet. So a hundred-level tree cannot
-be walked at all, neither by recursion nor by a loop: it cannot even be built. Keep data
-shallow, or flatten it.
+**Deeply nested DATA stops the same way.** `node = [node]` repeated a hundred times does not
+finish -- no traversal yet. So a hundred-level tree cannot be walked at all, neither by
+recursion nor by a loop: it cannot even be built. Keep data shallow, or flatten it.
 
 ## TYPES ARE VALUES
 
@@ -247,7 +249,7 @@ shallow, or flatten it.
 type(x)                     returns a TYPE, not a string
 type(x) == int              works
 isinstance(x, int)          works
-isinstance(x, (int, str))   works -- a tuple of types, as in Python
+isinstance(x, (int, str))   works -- a tuple of types
 str(int)                    "<class 'int'>"
 int("5")                    same name, called: type and conversion are one thing
 ```
@@ -297,14 +299,13 @@ There is no console and no step-by-step execution: `print` is the only way to se
 happening inside. Output appears **while the script is still running**, and the whole of it
 is also returned at the end.
 
-WARNING: **printing is expensive, and printing in a loop is very expensive.** The cost grows
-with the SQUARE of everything printed during the run -- roughly 198 000 characters in total
-in one run. That is plenty for real debugging (about two thousand lines), but you
-cannot dump a megabyte. **Print at chosen points, not inside hot loops.**
+WARNING: **print at chosen points, not inside hot loops.** Printing in a loop slows the whole
+run down sharply. Output is for debugging: a couple of thousand lines in one run is fine, a
+megabyte will not get through.
 
 ### No randomness: use a sine hash
 
-\u26a0 **`hash()` will NOT do.** In this language `hash(5)` is `5`, and consecutive inputs give
+\u26a0 **`hash()` will NOT do.** Here `hash(5)` is `5`, and consecutive inputs give
 consecutive outputs \u2014 the hash is deterministic and order-preserving. Used as noise it
 produces straight rows:
 
@@ -337,33 +338,39 @@ if key in table:         instead of   try: table[key]
 ```
 """
 
-# Раздел говорит о последствиях для кода и намеренно не называет механизм ограничения.
+# Советы по скорости — без слов о цене и пределе (письмо модулей 12.11): из «цены» и
+# «предела» агент выводит расходуемый счётчик.
 #
-# Оговорка про обычную работу обязательна: без неё пишущий, прочитавший «работа ограничена»,
-# начнёт микрооптимизировать нормальный код — лепить всё в одно выражение, избегать
-# промежуточных переменных, — и вложенность вырастет, а это ровно то, что дорого.
-_ЦЕНА = """## WHAT RUNS INTO THE LIMIT
+# Оговорка про обычную работу обязательна: без неё пишущий начнёт микрооптимизировать
+# нормальный код — лепить всё в одно выражение, избегать промежуточных переменных, — и
+# вложенность вырастет, а это ровно то, что медленно.
+_ЦЕНА = """## WRITING FAST CODE
 
-Work here is limited, and an infinite loop cannot hang the machine \u2014 it stops.
+An endless loop does not hang the machine: it stops.
 
 **Ordinary work has room: straightforward scripts finish with plenty to spare. Do not
-micro-optimise** \u2014 what runs into the limit is depth, size and stubborn repetition, not the
+micro-optimise** \u2014 what slows a run down is depth, size and stubborn repetition, not the
 number of plain steps.
 
-**Three things to keep in mind:**
+**Keep in mind:**
 
-**Deep nesting is expensive.** Cost grows with nesting depth, and faster than linearly. Flat
-loops are far cheaper than nested ones.
+**Deep nesting is slow.** Work grows with nesting depth, and faster than linearly. Flat
+loops are far faster than nested ones.
 
-**Size costs too.** Long strings, big collections and huge integers cost in proportion to
-their size \u2014 sometimes more. `10 ** 100000` stops while its size is being estimated, before
-any memory is allocated.
+**Size matters too.** Long strings, big collections and huge integers take work in proportion
+to their size \u2014 sometimes more. `10 ** 100000` stops while its size is being estimated,
+before any memory is allocated.
 
-**An error ends the run, and nothing spent comes back.** Trying a method to see whether it
-exists costs you the whole run up to that point. Read the lists above instead of probing.
+**Taking from the front of a list.** `xs.pop(0)` and `xs.insert(0, x)` move every element
+after that place, so draining a long list from the front takes the square of its length in
+steps. Walk it with an index, or take from the end with `xs.pop()`.
+
+**An error ends the run, and nothing done before it comes back.** Trying a method to see
+whether it exists throws away the whole run up to that point. Read the lists above instead of
+probing.
 
 `Decimal` is exact decimal arithmetic, up to %d significant digits \u2014 use it where float
-rounding would show, and plain `float` where it would not: `float` is far cheaper. `Decimal`
+rounding would show, and plain `float` where it would not: `float` is far faster. `Decimal`
 has no methods here (no `sqrt`, `quantize`) and no non-integer powers; `math.sqrt(x)` gives a
 float.
 """

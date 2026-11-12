@@ -25,6 +25,7 @@ from ..mesh.geometry import Mesh, PolyMesh, mesh_to_poly
 from ..mesh.selection import Selection
 from .entity import is_geometry
 from .factory import boolean_difference, boolean_intersection, boolean_union
+from .sense import before as _sense_before
 
 _OPS = ("union", "difference", "intersection")
 
@@ -33,10 +34,10 @@ def _poly_of(scene, node, h):
     """Начинка узла как PolyMesh (копия — исходный объект не страдает) и что было до (имя типа)."""
     pl = node.payload
     if type(pl).__name__ == "CADBody" or (hasattr(pl, "stack") and hasattr(pl, "base")):
-        raise UnsupportedError("modify: у узла %r — стек (CAD-тело или модификаторы)" % node.name,
+        raise UnsupportedError("modify: node %r has a stack (a CAD body or modifiers)" % node.name,
                                code="MODIFY_STACK",
-                               hint="CAD — правьте фичами (Hole, Chamfer, Extrude…) или ToPoly в стек и "
-                                    "convert_to_mesh; стек модификаторов — сначала convert_to_mesh")
+                               hint="CAD — edit with features (Hole, Chamfer, Extrude…) or ToPoly in the stack and convert_to_mesh; a "
+                                    "modifier stack — convert_to_mesh first")
     if isinstance(pl, PolyMesh):
         return pl.copy(h), None
     if isinstance(pl, Mesh):
@@ -46,7 +47,7 @@ def _poly_of(scene, node, h):
         return g.copy(h), type(pl).__name__
     if isinstance(g, Mesh):
         return mesh_to_poly(h, g), type(pl).__name__
-    raise UnsupportedError("modify: у узла %r начинка %s не правится полигонами" % (node.name, type(pl).__name__),
+    raise UnsupportedError("modify: node %r: the payload %s cannot be edited with polygons" % (node.name, type(pl).__name__),
                            code="MODIFY_UNSUPPORTED")
 
 
@@ -59,7 +60,7 @@ def _rows(scene, node, pm, names):
         hit = reg.lookup(nm)
         if hit is None or hit[0] != node.id or hit[1] not in where:
             have = ", ".join(sorted(reg.node_names(node).values()))
-            raise MalformedError("modify: грани %r нет у узла %r (имена его граней: %s)" % (nm, node.name, have))
+            raise MalformedError("modify: node %r has no face %r (its face names: %s)" % (nm, node.name, have))
         out.append(where[hit[1]])
     return out
 
@@ -86,7 +87,7 @@ def modify(scene, node, op, faces=None, edges=None, vertices=None):
     """Применить poly-операцию к узлу по коротким именам граней (см. модуль). → узел."""
     picks = [x for x in (faces, edges, vertices) if x]
     if len(picks) != 1:
-        raise MalformedError("modify: ровно одно из faces= / edges= / vertices=")
+        raise MalformedError("modify: exactly one of faces= / edges= / vertices=")
     with scene._process() as h:
         h.stress()
         pm, was = _poly_of(scene, node, h)
@@ -96,11 +97,11 @@ def modify(scene, node, op, faces=None, edges=None, vertices=None):
             idx = []
             for pair in edges:
                 if not (isinstance(pair, (tuple, list)) and len(pair) == 2):
-                    raise MalformedError("modify: ребро — пара имён граней (K, M)")
+                    raise MalformedError("modify: an edge is a pair of face names (K, M)")
                 f, g = _rows(scene, node, pm, pair)
                 he = _edge_of(pm, f, g)
                 if he is None:
-                    raise MalformedError("modify: у граней %r и %r нет общего ребра" % tuple(pair))
+                    raise MalformedError("modify: faces %r and %r have no common edge" % tuple(pair))
                 idx.append(he)
             sel = Selection.edges(pm, idx)
         else:
@@ -111,9 +112,10 @@ def modify(scene, node, op, faces=None, edges=None, vertices=None):
                     continue
                 vs = _vertex_of(pm, _rows(scene, node, pm, v))
                 if len(vs) != 1:
-                    raise MalformedError("modify: у граней %r общих вершин %d (нужна одна)" % (tuple(v), len(vs)))
+                    raise MalformedError("modify: faces %r have %d common vertices (one is needed)" % (tuple(v), len(vs)))
                 idx.append(vs[0])
             sel = Selection.vertices(pm, idx)
+        _sense_before(scene, "scene.scene.Scene.modify", node, None, h, op=type(op).__name__)
         new, _sel = op.apply(h, pm, sel)
         if was is not None:
             scene._names.note({"kind": "collapsed", "node": node.name, "node_id": node.id, "source": was})
@@ -127,7 +129,7 @@ def _inverse_affine(W):
     m00, m01, m02, m10, m11, m12, m20, m21, m22 = a[0], a[1], a[2], a[4], a[5], a[6], a[8], a[9], a[10]
     det = m00 * (m11 * m22 - m12 * m21) - m01 * (m10 * m22 - m12 * m20) + m02 * (m10 * m21 - m11 * m20)
     if abs(det) < 1e-300:
-        raise MalformedError("boolean: вырожденная поза узла (нулевой масштаб)")
+        raise MalformedError("boolean: degenerate node pose (zero scale)")
     i = 1.0 / det
     r = ((m11 * m22 - m12 * m21) * i, (m02 * m21 - m01 * m22) * i, (m01 * m12 - m02 * m11) * i,
          (m12 * m20 - m10 * m22) * i, (m00 * m22 - m02 * m20) * i, (m02 * m10 - m00 * m12) * i,
@@ -147,14 +149,15 @@ def boolean(scene, a, b, op="union"):
         if op not in _OPS:
             raise MalformedError("boolean: op — %s" % "|".join(_OPS))
         if a is b:
-            raise MalformedError("boolean: нужен второй узел")
+            raise MalformedError("boolean: a second node is needed")
         for nd in (a, b):
             if nd.payload is None or not is_geometry(nd.payload):
-                raise MalformedError("boolean: у узла %r нет геометрии" % nd.name)
+                raise MalformedError("boolean: node %r has no geometry" % nd.name)
+        _sense_before(scene, "scene.scene.Scene.boolean", a, b, h, op=op)   # зазор операндов — ДО операции
         if type(a.payload).__name__ == "CADBody" and type(b.payload).__name__ == "CADBody":
             if a.world_matrix().m != b.world_matrix().m:
-                raise UnsupportedError("boolean: CAD-тела в разных позах", code="BOOLEAN_POSE",
-                                       hint="поставьте узлы в одну позу (CAD-булеан — в координатах тел)")
+                raise UnsupportedError("boolean: CAD bodies in different poses", code="BOOLEAN_POSE",
+                                       hint="put the nodes in one pose (a CAD boolean works in body coordinates)")
             a.payload.add(Boolean(b.payload, op=op, name="%s_%s" % (op, b.name)))
             a.payload.invalidate()
         else:

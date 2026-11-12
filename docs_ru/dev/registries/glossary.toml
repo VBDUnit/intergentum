@@ -1567,12 +1567,15 @@ meta_key = [
     "inference.economy_level",
     "inference.field",
     "inference.from",
+    "inference.generation_failed",
     "inference.hidden",
     "inference.hide_from",
     "inference.interrupted",
     "inference.logit_bias",
     "inference.logit_bias_mode",
     "inference.max_tokens_per_answer",
+    "inference.phase",
+    "inference.phase_progress",
     "inference.provider",
     "inference.provider_stamp",
     "inference.self_info",
@@ -1666,7 +1669,6 @@ setting = [
     "binary.probe_size",
     "binary.quarantine_threshold",
     "binary.search_max_hits",
-    "browser.connection",
     "browser.language",
     "browser.profile",
     "browser.profiles.<имя>.headers",
@@ -1810,6 +1812,7 @@ setting = [
     "http.max_redirects",
     "http.read_timeout_sec",
     "http.reconnect_sec",
+    "http.user_agent",
     "imports.<клиент>",
     "inference_check.stop_after_scans",
     "info.faces",
@@ -2007,7 +2010,9 @@ setting = [
     "protocol.request_timeout_sec",
     "protocol.versions",
     "providers.<имя>.*",
+    "providers.<имя>.max_parallel",
     "providers.<имя>.sampling.*",
+    "providers.duckduckgo.wire",
     "quarantine.max_events",
     "read.default_format",
     "read.hidden_mode",
@@ -2402,6 +2407,7 @@ notification = [
     "messengers.capability_denied",
     "messengers.provider_invalid",
     "messengers.quarantine",
+    "net.chrome_fallback",
     "net.connection_limit",
     "net.listener_died",
     "net.port_bind_failed",
@@ -2537,8 +2543,8 @@ tool = 309
 event_semantic = 44
 event_derived = 173
 event_module = 26
-meta_key = 105
-setting = 598
-notification = 244
+meta_key = 108
+setting = 600
+notification = 245
 module = 45
 conflicts = 47

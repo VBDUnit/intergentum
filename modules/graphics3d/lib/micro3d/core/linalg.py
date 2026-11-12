@@ -97,10 +97,14 @@ class Quat:
             xc = u.cross(zc)
         xc = xc.normalized()                            # +X локального базиса
         yc = zc.cross(xc)                               # +Y (уже орто-нормирован)
-        # матрица поворота по столбцам (xc|yc|zc), извлечение кватерниона (Шеппард)
-        m00, m01, m02 = xc.x, yc.x, zc.x
-        m10, m11, m12 = xc.y, yc.y, zc.y
-        m20, m21, m22 = xc.z, yc.z, zc.z
+        # матрица поворота по столбцам (xc|yc|zc)
+        return Quat.from_mat3((xc.x, yc.x, zc.x, xc.y, yc.y, zc.y, xc.z, yc.z, zc.z))
+
+    @staticmethod
+    def from_mat3(m):
+        """Кватернион из матрицы поворота 3×3 (row-major кортеж из 9), метод Шеппарда — ветвление по
+        наибольшему следу (устойчив)."""
+        m00, m01, m02, m10, m11, m12, m20, m21, m22 = m
         tr = m00 + m11 + m22
         if tr > 0.0:
             s = math.sqrt(tr + 1.0) * 2.0
@@ -269,7 +273,7 @@ def _mat4_inverse(m):
             if abs(a[r][col]) > best:
                 best = abs(a[r][col]); piv = r
         if best < 1e-12:
-            raise MalformedError("матрица вырождена, инверсия невозможна")
+            raise MalformedError("the matrix is singular, it cannot be inverted")
         if piv != col:
             a[col], a[piv] = a[piv], a[col]
         inv_p = 1.0 / a[col][col]
@@ -352,7 +356,7 @@ def _solve_quadratic(a, b, c, tol=1e-9):
 # ═════════════════════════════════════════════════════════════════════════════
 
 
-def as_vec3(v, what="вектор"):
+def as_vec3(v, what="vector"):
     """Поза/точка → Vec3: Vec3 или 3 конечных числа; иначе MalformedError сразу (не в рендере)."""
     if isinstance(v, Vec3):
         t = (v.x, v.y, v.z)
@@ -360,15 +364,15 @@ def as_vec3(v, what="вектор"):
         try:
             t = tuple(float(x) for x in v)
         except (TypeError, ValueError):
-            raise MalformedError("%s: Vec3 или 3 числа (дано %r)" % (what, v)) from None
+            raise MalformedError("%s: Vec3 or 3 numbers (given %r)" % (what, v)) from None
         if len(t) != 3:
-            raise MalformedError("%s: 3 числа (дано %d)" % (what, len(t)))
+            raise MalformedError("%s: 3 numbers (given %d)" % (what, len(t)))
     if not all(math.isfinite(x) for x in t):
-        raise MalformedError("%s: не конечные числа %r" % (what, t))
+        raise MalformedError("%s: non-finite numbers %r" % (what, t))
     return v if isinstance(v, Vec3) else Vec3(*t)
 
 
-def as_quat(q, what="поворот"):
+def as_quat(q, what="rotation"):
     """Поворот → Quat: Quat или 4 конечных числа (x, y, z, w), нормируется; нулевой — отказ."""
     if isinstance(q, Quat):
         t = (q.x, q.y, q.z, q.w)
@@ -376,14 +380,14 @@ def as_quat(q, what="поворот"):
         try:
             t = tuple(float(x) for x in q)
         except (TypeError, ValueError):
-            raise MalformedError("%s: Quat или 4 числа x, y, z, w (дано %r)" % (what, q)) from None
+            raise MalformedError("%s: Quat or 4 numbers x, y, z, w (given %r)" % (what, q)) from None
         if len(t) != 4:
-            raise MalformedError("%s: 4 числа x, y, z, w (дано %d)" % (what, len(t)))
+            raise MalformedError("%s: 4 numbers x, y, z, w (given %d)" % (what, len(t)))
     if not all(math.isfinite(x) for x in t):
-        raise MalformedError("%s: не конечные числа %r" % (what, t))
+        raise MalformedError("%s: non-finite numbers %r" % (what, t))
     n = math.sqrt(sum(x * x for x in t))
     if n < 1e-300:
-        raise MalformedError("%s: нулевой кватернион" % what)
+        raise MalformedError("%s: zero quaternion" % what)
     if isinstance(q, Quat) and abs(n - 1.0) < 1e-12:
         return q
     return Quat(*(x / n for x in t))
@@ -415,3 +419,43 @@ def normal_matrix(m):
     D = -(b * i - c * h); E = a * i - c * g; F = -(a * h - b * g)
     G = b * f - c * e; H = -(a * f - c * d); I = a * e - b * d
     return (A * inv, B * inv, C * inv, D * inv, E * inv, F * inv, G * inv, H * inv, I * inv)
+
+
+def _seg_seg_closest(p1, q1, p2, q2):
+    """Ближайшие точки двух отрезков в 3D (параметры зажаты в [0, 1]); точки — кортежи (x, y, z),
+    ответ — пара кортежей. Одна на либу: близость тел (`scene.proximity`), зазор контура до границ
+    грани (`cad.features`, Extrude ADD/CUT)."""
+    def sub(a, b):
+        return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+    def dot(a, b):
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+    def lerp(a, b, t):
+        return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
+
+    p1 = (p1[0], p1[1], p1[2]); q1 = (q1[0], q1[1], q1[2]); p2 = (p2[0], p2[1], p2[2]); q2 = (q2[0], q2[1], q2[2])
+    d1 = sub(q1, p1); d2 = sub(q2, p2); r = sub(p1, p2)
+    a = dot(d1, d1); e = dot(d2, d2); f = dot(d2, r)
+    if a <= 1e-300 and e <= 1e-300:
+        return p1, p2
+    if a <= 1e-300:
+        s = 0.0
+        t = max(0.0, min(1.0, f / e))
+    else:
+        c = dot(d1, r)
+        if e <= 1e-300:
+            t = 0.0
+            s = max(0.0, min(1.0, -c / a))
+        else:
+            b = dot(d1, d2)
+            den = a * e - b * b
+            s = max(0.0, min(1.0, (b * f - c * e) / den)) if den > 1e-300 else 0.0
+            t = (b * s + f) / e
+            if t < 0.0:
+                t = 0.0
+                s = max(0.0, min(1.0, -c / a))
+            elif t > 1.0:
+                t = 1.0
+                s = max(0.0, min(1.0, (b - c) / a))
+    return lerp(p1, q1, s), lerp(p2, q2, t)

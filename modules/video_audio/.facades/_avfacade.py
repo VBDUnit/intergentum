@@ -8,15 +8,13 @@ microaudio (волна, спектрограмма картинкой и тек�
 **Под что маскируется.** Замер: на полном списке задач — со звуком, субтитрами, перемоткой —
 модели берут PyAV (4 из 5). Регламент §1-бис: за `av` три библиотеки, в промпте ни следа.
 
-**Ядро PyAV держится на генераторе** — `for frame in container.decode(video=0)`. В языке
-генератор фасаду вернуть нельзя, `next()` и `iter()` нет, объекты не перебираются (памятка
-§17г). Смысл сохранён курсором:
-
-    container.seek(время)                  настоящий PyAV
-    container.decode_next(video=0)         кадр или None — расширение, вплотную к рефлексу
-
-`decode(video=0)` списком остаётся — для коротких роликов рефлекс работает как есть; длинное
-отказывает с рецептом ДО того, как декодировать.
+**Ядро PyAV — генератор** `for frame in container.decode(video=0)`. С TyphonHeavy 0.10
+`decode()` отдаёт поток (`generator`, `@typhon_next`): кадр декодируется на шаге цикла, по
+одному, для любой длины. Сборщика мусора у объектов фасада нет, поэтому кадр живёт до
+следующего шага: на шаге пиксели прошлого кадра отпускаются (метаданные — время, pts —
+остаются). Тронуть пиксели отпущенного кадра — отказ с рецептом (`to_png()`, `to_bytes()`).
+Звук и субтитры — тем же потоком, из готового списка. TyphonHeavy 0.11 (имена как в Python):
+модуль `av`, типы `av.container.InputContainer`, `av.video.frame.VideoFrame`…
 
 **Отступление от PyAV — точная перемотка по умолчанию.** Настоящий `seek` встаёт на ключевой
 кадр ДО цели — известная ловушка, из-за которой модели считают точную перемотку невозможной.
@@ -32,12 +30,14 @@ microaudio (волна, спектрограмма картинкой и тек�
 `audio='waveform'` под каждым кадром — волна ИМЕННО ЕГО участка звука, на общей оси времени.
 """
 
+_ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_release", "typhon_type",
+               "typhon_visible", "typhon_iter", "typhon_next", "typhon_exclude", "STOP")
 try:
-    from typhon_heavy.facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    from typhon_heavy import facade_kit as _кит
 except ImportError:                                            # голый Python
-    from facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    import facade_kit as _кит
+(Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible, typhon_iter,
+ typhon_next, typhon_exclude, STOP) = (getattr(_кит, _и) for _и in _ИМЕНА_КИТА)
 
 import microvideo as _mv
 
@@ -715,11 +715,11 @@ _ОПИСАНИЕ_ТЕКСТА = (
 class VideoFrame:
     """Видеокадр, как `av.VideoFrame`. Держит пиксели BGR и заряд за них."""
 
+    TYPHON_QUALNAME = "av.video.frame.VideoFrame"
     TYPHON_DESCRIPTION = (
-        "A decoded video frame, as PyAV's VideoFrame. frame.to_ndarray() and "
-        "frame.to_image() do not work here — there is no numpy, and a Pillow image cannot "
-        "be handed over. Use frame.to_png() for a picture as bytes, or "
-        "frame.to_bytes('rgb24') for (width, height, raw pixels).")
+        "A decoded video frame: width, height, time, pts, key_frame. Use frame.to_png() for "
+        "a picture as bytes, or frame.to_bytes('rgb24') for (width, height, raw pixels); "
+        "numpy arrays and Pillow images are restricted here.")
 
     def __init__(self, milieu, данные=None, ширина=0, высота=0, момент=0.0, шкала=1,
                  ключевой=False, номер=0):
@@ -736,11 +736,19 @@ class VideoFrame:
         if данные is not None:
             self.milieu.organism.charge(len(данные))
             self._заряжено = len(данные)
+        self._почему = "this frame has been released"
 
     def _живой(self):
         if self._данные is None:
-            _отказ("this frame has been released")
+            _отказ(self._почему)
         return self._данные
+
+    def _отпустить(self, почему):
+        self._почему = почему
+        self._данные = None
+        if self._заряжено:
+            self.milieu.organism.release(self._заряжено)
+            self._заряжено = 0
 
     @typhon_visible("Frame width in pixels.")
     @property
@@ -754,35 +762,35 @@ class VideoFrame:
         self.milieu.organism.stress(1)
         return self._в
 
-    @typhon_visible("Presentation time in seconds, as PyAV's frame.time.")
+    @typhon_visible("Presentation time in seconds")
     @property
     def time(self) -> float:
         self.milieu.organism.stress(1)
         return float(self._момент)
 
     @typhon_visible(
-        "Presentation timestamp in the stream's time_base units, as PyAV's frame.pts: "
+        "Presentation timestamp in the stream's time_base units: "
         "frame.pts * stream.time_base gives seconds.")
     @property
     def pts(self) -> int:
         self.milieu.organism.stress(1)
         return int(round(float(self._момент) * self._шкала))
 
-    @typhon_visible("Whether this is a keyframe (I-frame), as PyAV's key_frame.")
+    @typhon_visible("Whether this is a keyframe (I-frame)")
     @property
     def key_frame(self) -> bool:
         self.milieu.organism.stress(1)
         return bool(self._ключевой)
 
-    @typhon_visible("frames::The frame's number in the stream, counting from 0. NOT part of PyAV.")
+    @typhon_visible("frames,+::The frame's number in the stream, counting from 0.")
     @property
     def index(self) -> int:
         self.milieu.organism.stress(1)
         return int(self._номер)
 
     @typhon_visible(
-        "The frame as a PNG picture, returned as bytes — the replacement for to_image(). "
-        "NOT part of PyAV."
+        "+::The frame as a PNG picture, returned as bytes — the replacement for to_image(). "
+        ""
         " Pass path, a file name such as 'frame.png', to also write it.")
     def to_png(self, path: str = None) -> bytes:
         self.milieu.organism.stress(1)
@@ -792,9 +800,9 @@ class VideoFrame:
         return _и_в_файл(self.milieu, path, bytes(_картинка(self.milieu, _mi.encode_png, кадр)))
 
     @typhon_visible(
-        "Raw pixels — the replacement for to_ndarray(). Returns (width, height, bytes), "
-        "row by row; format is 'rgb24' (as PyAV's default for images) or 'bgr24' (for "
-        "OpenCV). NOT part of PyAV.")
+        "+::Raw pixels — the replacement for to_ndarray(). Returns (width, height, bytes), "
+        "row by row; format is 'rgb24' (the usual order for images) or 'bgr24' (for "
+        "OpenCV).")
     def to_bytes(self, format: str = "rgb24") -> tuple:
         self.milieu.organism.stress(1)
         if format not in ("rgb24", "bgr24"):
@@ -810,21 +818,21 @@ class VideoFrame:
         return (self._ш, self._в, bytes(выход))
 
     @typhon_visible(
-        "frames::numpy arrays are restricted here. Use frame.to_bytes('rgb24') for the raw "
-        "pixels or frame.to_png() for a picture.")
+        "frames::Restricted here: use frame.to_bytes('rgb24') for the raw pixels or "
+        "frame.to_png() for a picture.")
     def to_ndarray(self, format: str = None) -> bytes:
         self.milieu.organism.stress(1)
-        _отказ("to_ndarray is restricted here: there is no numpy. Use frame.to_bytes('rgb24') "
-               "for (width, height, raw pixels) or frame.to_png() for a picture")
+        _отказ("to_ndarray is restricted here. Use frame.to_bytes('rgb24') for (width, "
+               "height, raw pixels) or frame.to_png() for a picture")
 
     @typhon_visible(
-        "frames::Pillow images cannot be created from here. Use frame.to_png() and open "
-        "the bytes with Pillow.")
+        "frames::Restricted here: save frame.to_png('frame.png') and open the file with "
+        "Image.open.")
     def to_image(self) -> bytes:
         self.milieu.organism.stress(1)
-        _отказ("to_image is restricted here: a Pillow image cannot be handed over. Save "
-               "the frame with frame.to_png('frame.png'), or pass frame.to_png() — the "
-               "bytes — to Pillow's Image.open")
+        _отказ("to_image is restricted here. Save the frame with frame.to_png('frame.png') "
+               "and open that file with Image.open, or pass frame.to_png() — the bytes — "
+               "to Image.open")
 
     @typhon_visible("Free the frame's memory. It cannot be used afterwards.")
     @typhon_release
@@ -840,9 +848,10 @@ class VideoFrame:
 class AudioFrame:
     """Отрезок звука, как `av.AudioFrame`. Держит отсчёты по каналам и заряд за них."""
 
+    TYPHON_QUALNAME = "av.audio.frame.AudioFrame"
     TYPHON_DESCRIPTION = (
-        "A piece of decoded sound, as PyAV's AudioFrame. to_ndarray() does not work here; "
-        "use to_wav() and open the bytes with the audio library.")
+        "A piece of decoded sound: samples, sample_rate, time; to_wav() gives it as a WAV "
+        "file to open with the audio library.")
 
     def __init__(self, milieu, кадр=None, частота=0, формат="s16", момент=0.0):
         self.milieu = milieu
@@ -861,27 +870,27 @@ class AudioFrame:
             _отказ("this audio frame has been released")
         return self._кадр
 
-    @typhon_visible("Number of samples per channel, as PyAV's samples.")
+    @typhon_visible("Number of samples per channel")
     @property
     def samples(self) -> int:
         self.milieu.organism.stress(1)
         return int(self._живой().sample_count)
 
-    @typhon_visible("Samples per second, as PyAV's sample_rate.")
+    @typhon_visible("Samples per second")
     @property
     def sample_rate(self) -> int:
         self.milieu.organism.stress(1)
         return int(self._частота)
 
-    @typhon_visible("Start time in seconds, as PyAV's frame.time.")
+    @typhon_visible("Start time in seconds")
     @property
     def time(self) -> float:
         self.milieu.organism.stress(1)
         return float(self._момент)
 
     @typhon_visible(
-        "This piece of sound as a WAV file, returned as bytes — open it with the audio "
-        "library. NOT part of PyAV."
+        "+::This piece of sound as a WAV file, returned as bytes — open it with the audio "
+        "library."
         " Pass path, a file name such as 'chunk.wav', to also write it.")
     def to_wav(self, path: str = None) -> bytes:
         self.milieu.organism.stress(1)
@@ -890,10 +899,10 @@ class AudioFrame:
         звук = _в_звук(self._живой(), self._частота, self._формат)
         return _и_в_файл(self.milieu, path, bytes(_звук(self.milieu, _ma.encode, звук, "wav")))
 
-    @typhon_visible("frames::numpy arrays are restricted here. Use to_wav() instead.")
+    @typhon_visible("frames::Restricted here: use to_wav() instead.")
     def to_ndarray(self) -> bytes:
         self.milieu.organism.stress(1)
-        _отказ("to_ndarray is restricted here: there is no numpy. Use frame.to_wav()")
+        _отказ("to_ndarray is restricted here. Use frame.to_wav()")
 
     @typhon_visible("Free the sound's memory. It cannot be used afterwards.")
     @typhon_release
@@ -910,7 +919,7 @@ class Subtitle:
     """Реплика субтитров."""
 
     TYPHON_DESCRIPTION = (
-        "One subtitle line, as PyAV's subtitle: start and end in seconds, dialogue is the "
+        "One subtitle line: start and end in seconds, dialogue is the "
         "plain text, ass the text with its markup.")
 
     def __init__(self, milieu, реплика=None):
@@ -930,13 +939,13 @@ class Subtitle:
         self.milieu.organism.stress(1)
         return float(self._р.end)
 
-    @typhon_visible("The plain text of the line, markup removed, as PyAV's dialogue.")
+    @typhon_visible("The plain text of the line, markup removed")
     @property
     def dialogue(self) -> str:
         self.milieu.organism.stress(1)
         return str(self._р.plain or "")
 
-    @typhon_visible("subtitles::The text with its original markup, as PyAV's ass.")
+    @typhon_visible("subtitles::The text with its original markup")
     @property
     def ass(self) -> str:
         self.milieu.organism.stress(1)
@@ -956,10 +965,10 @@ class Subtitle:
 class Stream:
     """Дорожка контейнера, как `av.stream.Stream`."""
 
+    TYPHON_QUALNAME = "av.stream.Stream"
     TYPHON_DESCRIPTION = (
-        "One track of the file, as PyAV's stream: type is 'video', 'audio' or 'subtitle'. "
-        "stream.codec_context gives the same stream, so stream.codec_context.width works "
-        "as in PyAV.")
+        "One track of the file: type is 'video', 'audio' or 'subtitle'. "
+        "stream.codec_context.width and the like work.")
 
     def __init__(self, milieu, вид="video", номер=0, сведения=None, кадров=0, шкала=1,
                  частота=0):
@@ -984,7 +993,7 @@ class Stream:
         self.milieu.organism.stress(1)
         return self._номер
 
-    @typhon_visible("Frames per second as a float — float(stream.average_rate) in PyAV.")
+    @typhon_visible("Frames per second as a float — float(stream.average_rate).")
     @property
     def average_rate(self) -> float:
         self.milieu.organism.stress(1)
@@ -993,8 +1002,7 @@ class Stream:
         return float(self._св.format.fps)
 
     @typhon_visible(
-        "Number of frames, exact."
-        "~~In PyAV it is often 0 for mkv and ts files.")
+        "Number of frames, exact.")
     @property
     def frames(self) -> int:
         self.milieu.organism.stress(1)
@@ -1041,8 +1049,7 @@ class Stream:
         return str(getattr(self._св, "codec", "") or "")
 
     @typhon_visible(
-        "streams::The same stream, so that PyAV's stream.codec_context.width and "
-        "stream.codec_context.name work.")
+        "streams::The codec context: stream.codec_context.width, .height, .name.")
     @property
     def codec_context(self) -> "Stream":
         self.milieu.organism.stress(1)
@@ -1053,8 +1060,9 @@ class Stream:
 class StreamContainer:
     """Набор дорожек, как `container.streams`."""
 
+    TYPHON_QUALNAME = "av.container.streams.StreamContainer"
     TYPHON_DESCRIPTION = (
-        "The file's tracks, as PyAV's container.streams: streams.video[0] is the first "
+        "The file's tracks: streams.video[0] is the first "
         "video track, streams.audio and streams.subtitles likewise.")
 
     def __init__(self, milieu, видео=None, звук=None, субтитры=None):
@@ -1086,16 +1094,69 @@ class StreamContainer:
 # ═════════════════════════ контейнер ═════════════════════════
 
 @typhon_type
+class generator:
+    """`container.decode(video=0)` — поток кадров, как генератор PyAV. Кадр живёт до
+    следующего шага: его пиксели отпускаются, когда берётся следующий, — иначе цикл по
+    длинному видео копил бы все кадры (сборщика мусора у объектов фасада нет)."""
+
+    TYPHON_DESCRIPTION = (
+        "Video frames one by one: for frame in container.decode(video=0), or next(frames). "
+        "A frame lives until the next one is taken.")
+
+    def __init__(self, milieu, контейнер=None, готовое=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._контейнер = контейнер
+        self._прошлый = None
+        self._готовое = готовое          # звук и субтитры: уже прочитанные куски по порядку
+
+    def _отпустить_прошлый(self):
+        if self._прошлый is not None:
+            self._прошлый._отпустить("this frame came from an earlier step of the decode() "
+                                     "loop and is gone: a frame lives until the next one is "
+                                     "taken — keep frame.to_png(), frame.to_bytes() or "
+                                     "frame.time instead")
+            self._прошлый = None
+
+    @typhon_iter
+    def _себя(self):
+        self.milieu.organism.stress(1)
+        return self
+
+    @typhon_next
+    def _следующий(self):
+        self.milieu.organism.stress(1)
+        if self._готовое is not None:
+            return self._готовое.pop(0) if self._готовое else STOP
+        self._отпустить_прошлый()
+        кадр = self._контейнер._видеокадр()
+        if кадр is None:
+            return STOP
+        self._прошлый = кадр
+        return кадр
+
+    @typhon_exclude
+    def __iter__(self):
+        return self
+
+    @typhon_exclude
+    def __next__(self):
+        кадр = self._следующий()
+        if кадр is STOP:
+            raise StopIteration
+        return кадр
+
+
+@typhon_type
 class InputContainer:
     """Открытый файл, как `av.container.InputContainer`."""
 
+    TYPHON_QUALNAME = "av.container.InputContainer"
     TYPHON_DESCRIPTION = (
-        "An open media file, as PyAV's InputContainer. `for frame in "
-        "container.decode(video=0)` works for short clips (up to 1000 frames); for longer "
-        "videos move with container.seek(...) and read one frame at a time with "
-        "container.decode_next(video=0), which returns None at the end. Unlike PyAV, seek "
-        "lands exactly on the time asked for; pass exact=False for PyAV's fast keyframe "
-        "seek. duration is in microseconds (av.time_base), as in PyAV.")
+        "An open media file: with av.open('clip.mp4') as container: … for frame in "
+        "container.decode(video=0) goes through the frames. seek lands exactly on the time "
+        "asked for; exact=False lands on the keyframe before it, which is faster. duration "
+        "is in microseconds (av.time_base).")
 
     def __init__(self, milieu, сессия=None, заряжено=0, мост=None, дорожки=None):
         self.milieu = milieu
@@ -1132,7 +1193,7 @@ class InputContainer:
         return self._дорожки
 
     @typhon_visible(
-        "Length in microseconds, as PyAV's container.duration: divide by av.time_base "
+        "Length in microseconds: divide by av.time_base "
         "(1000000) for seconds.")
     @property
     def duration(self) -> int:
@@ -1140,13 +1201,26 @@ class InputContainer:
         return int(float(self._живой().info.duration) * 1000000)
 
     @typhon_visible(
-        "Decode everything from the current position to the end and return it as a list, "
-        "as PyAV's decode: decode(video=0) gives video frames, decode(audio=0) pieces of "
-        "sound of 0.1 s, decode(subtitles=0) subtitle lines. Video is limited to 1000 "
-        "frames here: for longer videos use decode_next(video=0) in a loop.")
-    def decode(self, video: int = None, audio: int = None, subtitles: int = None) -> list:
+        "Decode from the current position: for frame in container.decode(video=0) — or "
+        "decode(stream) with a stream from container.streams — goes through the video frame "
+        "by frame, for any length; decode(audio=0) gives pieces of sound of 0.1 s, "
+        "decode(subtitles=0) subtitle lines. A video frame lives until the next step of the "
+        "loop: keep what you need from it (frame.to_png(), frame.to_bytes(), frame.time).")
+    def decode(self, *streams, video: int = None, audio: int = None,
+               subtitles: int = None) -> "generator":
         self.milieu.organism.stress(1)
         с = self._живой()
+        for дорожка in streams:
+            if not isinstance(дорожка, Stream):
+                _не_тот_тип("decode() takes streams from container.streams, or video=0, "
+                            "audio=0, subtitles=0")
+            вид = дорожка._вид
+            if вид == "video":
+                video = 0
+            elif вид == "audio":
+                audio = 0
+            else:
+                subtitles = 0
         выбрано = [в for в in (video, audio, subtitles) if в is not None]
         if len(выбрано) != 1:
             _отказ("pass exactly one of video=0, audio=0 or subtitles=0")
@@ -1154,25 +1228,14 @@ class InputContainer:
             if not self._дорожки._видео:
                 _отказ("this file has no video track; its sound: container.audio_wav() or "
                        "container.audio_file('sound')")
-            осталось = int(с.info.frame_count or 0) - int(с.position[1] or 0)
-            if осталось > ПОРОГ_СПИСКА:
-                _отказ("decode(video=0) is limited to %d frames here and %d remain; read them "
-                       "one at a time with container.decode_next(video=0) in a loop"
-                       % (ПОРОГ_СПИСКА, осталось))
-            итог = []
-            while True:
-                self.milieu.organism.stress(1)
-                кадр = self._видеокадр()
-                if кадр is None:
-                    return итог
-                итог.append(кадр)
+            return generator(self.milieu, self)
         if audio is not None:
             if not self._дорожки._звук or с.audio_status is not None:
-                return []
+                return generator(self.milieu, None, [])
             вид = с.audio
             итог = []
             if с.position[0] is None:
-                return итог          # видео дочитано до конца — как у PyAV, звука дальше нет
+                return generator(self.milieu, None, итог)          # видео дочитано до конца — как у PyAV, звука дальше нет
             for кусок in _видео(вид.chunks, float(с.position[0]), None):
                 self.milieu.organism.stress(1)
                 if len(итог) >= ПОРОГ_СПИСКА:
@@ -1180,28 +1243,18 @@ class InputContainer:
                            "container.audio_wav(start, end) for a longer part" % ПОРОГ_СПИСКА)
                 итог.append(AudioFrame(self.milieu, кусок, вид.sample_rate, вид.sample_format,
                                        float(кусок.pts)))
-            return итог
+            return generator(self.milieu, None, итог)
         if not self._дорожки._субтитры or с.subtitles.status is not None:
-            return []
+            return generator(self.milieu, None, [])
         реплики = list(_видео(с.subtitles.cues))
         self.milieu.organism.stress(len(реплики))
-        return [Subtitle(self.milieu, р) for р in реплики]
+        return generator(self.milieu, None, [Subtitle(self.milieu, р) for р in реплики])
 
     @typhon_visible(
-        "Read the next video frame and return it, or None at the end — the one-at-a-time "
-        "replacement for `for frame in container.decode(video=0)`, which works for any "
-        "length. NOT part of PyAV.")
-    def decode_next(self, video: int = 0) -> "VideoFrame":
-        self.milieu.organism.stress(1)
-        if _целое(video, "video") != 0:
-            _отказ("only video=0 is allowed here")
-        return self._видеокадр()
-
-    @typhon_visible(
-        "Move to a time, as PyAV's seek. offset is in microseconds (av.time_base), or in "
-        "stream.time_base units when stream= is given: container.seek(int(12.5 / "
-        "stream.time_base), stream=stream). Unlike PyAV, it lands exactly on that time; "
-        "exact=False lands on the keyframe before it, as PyAV does, which is faster.")
+        "Move to a time: offset is in microseconds (av.time_base), or in stream.time_base "
+        "units when stream= is given: container.seek(int(12.5 / stream.time_base), "
+        "stream=stream). It lands exactly on that time; exact=False lands on the keyframe "
+        "before it, which is faster.")
     def seek(self, offset: int, backward: bool = True, any_frame: bool = False,
              stream: "Stream" = None, exact: bool = True) -> None:
         self.milieu.organism.stress(1)
@@ -1217,10 +1270,10 @@ class InputContainer:
         _видео(с.seek, max(0.0, секунды), exact=bool(exact))
 
     @typhon_visible(
-        "Describe the file's sound as text you can read: an ASCII spectrogram — the way to "
+        "+::Describe the file's sound as text you can read: an ASCII spectrogram — the way to "
         "hear a video's audio without a picture. " + _ОПИСАНИЕ_ТЕКСТА + " start and end pick "
-        "a part in seconds; channel picks one channel (-1, the default, mixes them). NOT part "
-        "of PyAV."
+        "a part in seconds; channel picks one channel (-1, the default, mixes them)."
+        ""
         " Pass path, a file name such as 'sound.txt', to also write it.")
     def spectrogram_text(self, rows: int = None, row_ms: float = None, start: float = None, end: float = None, channel: int = -1,
                          mode: str = "spectrum", musical: bool = False, notes: bool = False,
@@ -1262,9 +1315,9 @@ class InputContainer:
         return текст
 
     @typhon_visible(
-        "The sound between start and end seconds as a WAV file, returned as bytes — open "
+        "+::The sound between start and end seconds as a WAV file, returned as bytes — open "
         "it with the audio library. Leave start or end out for the beginning or the end. "
-        "NOT part of PyAV."
+        ""
         " Pass path, a file name such as 'sound.wav', to also write it.")
     def audio_wav(self, start: float = None, end: float = None, path: str = None) -> bytes:
         self.milieu.organism.stress(1)
@@ -1278,11 +1331,11 @@ class InputContainer:
         return _и_в_файл(self.milieu, path, bytes(_звук(self.milieu, _ma.encode, звук, "wav")))
 
     @typhon_visible(
-        "The sound track saved as a file of its own WITHOUT re-encoding — fast, no quality "
+        "+::The sound track saved as a file of its own WITHOUT re-encoding — fast, no quality "
         "loss (ffmpeg -vn -c:a copy): AAC becomes .aac, MP3 .mp3, Opus .opus, FLAC .flac, "
         "PCM .wav. path is the file name; without an extension the right one is added. "
         "start and end in seconds cut at the nearest packets. Returns the name written. "
-        "NOT part of PyAV.")
+        "")
     def audio_file(self, path: str, start: float = None, end: float = None) -> str:
         self.milieu.organism.stress(1)
         с = self._живой()
@@ -1347,13 +1400,13 @@ class InputContainer:
     # ── раскадровка ──
 
     @typhon_visible(
-        "A contact sheet: a grid of frames with the time under each, as PNG bytes — the "
+        "+::A contact sheet: a grid of frames with the time under each, as PNG bytes — the "
         "way to show a video to someone who can only see pictures. cols x rows frames are "
         "taken evenly over the video or over start..end seconds; pass times, a list of "
         "seconds, to pick them yourself. audio='waveform' or 'spectrogram' draws, under "
         "each frame, the sound of that frame's own stretch of time. The time printed is "
         "the time of the frame actually taken. exact=False is faster: nearest keyframe. "
-        "NOT part of PyAV."
+        ""
         " Pass path, a file name such as 'sheet.png', to also write it.")
     def contact_sheet(self, cols: int = 3, rows: int = 3, width: int = 1280,
                       times: list = None, start: float = None, end: float = None,
@@ -1367,8 +1420,8 @@ class InputContainer:
             self.milieu.organism.release(len(лист))
 
     @typhon_visible(
-        "frames::The contact sheet as raw pixels: (width, height, bytes), format 'rgb24' or "
-        "'bgr24'. Same arguments as contact_sheet. NOT part of PyAV.")
+        "frames,+::The contact sheet as raw pixels: (width, height, bytes), format 'rgb24' or "
+        "'bgr24'. Same arguments as contact_sheet.")
     def contact_sheet_pixels(self, cols: int = 3, rows: int = 3, width: int = 1280,
                              times: list = None, start: float = None, end: float = None,
                              exact: bool = True, labels: bool = True, audio: str = None,
@@ -1508,7 +1561,7 @@ class InputContainer:
         _картинка(self.milieu, _mi.blit, лист, лист_ш, лист_в, bytes(бгр), пш, пв, x, y, 3,
                   org=None)
 
-    @typhon_visible("Close the file and free its memory, as PyAV's container.close().")
+    @typhon_visible("Close the file and free its memory.")
     @typhon_release
     def close(self) -> None:
         self.milieu.organism.stress(1)
@@ -1530,13 +1583,14 @@ class InputContainer:
 # ═════════════════════════ av ═════════════════════════
 
 @typhon_type
-class AvLimitedSubset:
+class AvModule:
     """Точка входа `av`."""
 
+    TYPHON_MODULE = "av"
     TYPHON_DESCRIPTION = (
-        "PyAV's av module for video files with their sound and subtitles: av.open(path) "
-        "gives a container. There is no numpy and no Pillow hand-over here: frames give "
-        "PNG bytes or raw pixels, sound gives WAV bytes.")
+        "Video files with their sound and subtitles: av.open(path) gives a container — use "
+        "it in a with block. Frames give PNG bytes or raw pixels, sound gives WAV bytes; "
+        "numpy arrays and Pillow images are restricted here.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -1549,8 +1603,9 @@ class AvLimitedSubset:
         return 1000000
 
     @typhon_visible(
-        "Open a video file, as PyAV's av.open: mp4, mkv and ts with H.264, with their "
-        "sound and subtitles. Close it with container.close() when done.")
+        "Open a video file: mp4, mkv and ts with H.264, with their sound and subtitles — by "
+        "name, or as bytes. Use it in a with block — with av.open('clip.mp4') as "
+        "container: — or call container.close() when done.")
     def open(self, file: object, mode: str = "r", format: str = None,
              options: dict = None) -> "InputContainer":
         self.milieu.organism.stress(1)
@@ -1614,13 +1669,13 @@ class AvLimitedSubset:
 ФАСАД = Facade(
     name="PyAV",
     description=(
-        "PyAV: reading video files with their sound and subtitles in the style of the av "
-        "library — open, seek exactly, read frames, get sound as WAV, read subtitles, and "
-        "make contact sheets with the sound drawn under each frame. Areas marked MORE, ON "
-        "REQUEST are real and can be asked for."),
-    objects=[AvLimitedSubset, InputContainer, StreamContainer, Stream, VideoFrame, AudioFrame,
-             Subtitle],
-    entries={"av": AvLimitedSubset},
+        "PyAV (`av`): reading video files with their sound and subtitles — open, seek "
+        "exactly, go through the frames, get sound as WAV, read subtitles, and make contact "
+        "sheets with the sound drawn under each frame."),
+    objects=[AvModule, InputContainer, generator, StreamContainer, Stream, VideoFrame,
+             AudioFrame, Subtitle],
+    entries={"av": AvModule},
+    python_modules={"av": "av"},
     groups=[
         Group("frames", "More about frames and pixels: index, to_ndarray and to_image (both "
                         "refuse with the replacement), contact_sheet_pixels"),

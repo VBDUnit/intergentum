@@ -192,6 +192,10 @@ class StdioCore:
     def lstat(self, path):
         return self._ask('lstat', path)
 
+    def readlink(self, path):
+        """Цель символической ссылки — у хозяина (слой правил идёт по ссылке в папке-исключении, режим `deny_except`)."""
+        return self._ask('readlink', path)
+
     # --- пространство имён ---
 
     def listdir(self, path):

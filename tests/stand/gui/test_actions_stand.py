@@ -54,7 +54,9 @@ class RightsTest(ActionsCase):
         rights = [message for message in self.gui_feed() if self.meta(message).get('type') == 'tool']
         heads = sorted(message.chunks[0].text.split('\n')[0] for message in rights)
         self.assertEqual(heads, ['tool: assign_role_interroom', 'tool: block_tools_interroom', 'tool: cancel_wait',
-                                 'tool: change_language', 'tool: create_agent', 'tool: read_settings',
+                                 'tool: change_language', 'tool: create_agent', 'tool: delete_message',
+                                 'tool: delete_message_interroom', 'tool: edit_message', 'tool: edit_message_interroom',
+                                 'tool: read_settings',
                                  'tool: revoke_role_interroom', 'tool: send_message', 'tool: send_message_interroom',
                                  'tool: send_to_all', 'tool: send_to_all_interroom', 'tool: unblock_tools_interroom',
                                  'tool: write_secret_setting', 'tool: write_settings'],

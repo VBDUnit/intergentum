@@ -169,6 +169,11 @@ class _NameWalker:
                 self.walk(tgt, True, deeper)        # a[i] += / a.b += : value/index — чтения (ниже)
             return
 
+        if t == "Delete":                   # del цели: имя читается (должно существовать) и пишется
+            for tgt in node.targets:
+                self._walk_del_target(tgt, deeper)
+            return
+
         if t == "For":                      # for target in iter: ...
             self.walk(node.iter, False, deeper)
             self.walk(node.target, True, deeper)
@@ -212,6 +217,20 @@ class _NameWalker:
         # обычный узел: все дочерние поля — чтения
         for f in node._fields:
             self.walk(getattr(node, f), False, deeper)
+
+    def _walk_del_target(self, tgt, level):
+        """Цель `del`: имя — и чтение (удаляют существующее), и запись (внутри функции делает
+        его локальным, как присваивание). Элемент и атрибут — как цели записи: контейнер и
+        индекс читаются."""
+        self.serotonin.stress(depth_cost(level))
+        if isinstance(tgt, ast.Name):
+            self.reads.add(tgt.id)
+            self.assigns.add(tgt.id)
+        elif isinstance(tgt, (ast.Tuple, ast.List)):
+            for e in tgt.elts:
+                self._walk_del_target(e, level + 1)
+        else:
+            self.walk(tgt, True, level)
 
     def _maybe_dynamic(self, call, level=0):
         """eval(...)/exec(...): литеральную строку-код разбираем рекурсивно; вычисляемую — слепое пятно."""

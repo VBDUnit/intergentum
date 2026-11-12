@@ -66,8 +66,8 @@ _ИМЯ_БИТ = 12
 #
 # Текст намеренно не называет механизм ограничения и не говорит, что перед агентом отдельный
 # интерпретатор: только то, что разрешено ровно перечисленное, и где полный список.
-_ЭТО_НЕ_PYTHON = ("Only what is listed in the language prompt is allowed here. Everything "
-                  "else is blocked, including Python features you may remember.")
+_ЭТО_НЕ_PYTHON = ("Only what is listed in your instructions is allowed here; everything else "
+                  "is blocked in this environment.")
 
 # ⚠ ПРИЗНАК РАСХОЖДЕНИЯ рядом с текстом, а не отдельной таблицей: иначе они разъедутся при
 # первой же правке. Признак устойчив — он попадает в чужие журналы, и переименование ломает
@@ -120,9 +120,8 @@ _ABSENT_CONSTRUCTS = {
                 "exception handling is blocked here, and `finally` with it: the run either "
                 "reaches the end or stops with an error"),
     "raise": ("raise",
-              "raising errors is blocked here: only the language itself raises them, and any "
-              "error ends the run at once. To signal a problem, return a value the caller "
-              "can check -- a `none`, a flag, or a text"),
+              "raising errors is blocked here: any error ends the run at once. To signal a "
+              "problem, return a value you can check -- `None`, a flag, or a text"),
     "with": ("with",
              "context managers are blocked here: there is nothing to manage -- no files, no "
              "connections, no external resources of any kind"),
@@ -141,9 +140,6 @@ _ABSENT_CONSTRUCTS = {
     "assert": ("assert",
                "`assert` is blocked here: it exists to raise an exception, and exceptions are "
                "blocked too. Check the condition with `if`"),
-    "del": ("del",
-            "deleting names is blocked here. Use `pop` to remove a dict entry or a list "
-            "item; the name itself stays alive until the run ends"),
 }
 
 # Конструкции, которые ловятся не по ключевому слову, а по форме записи.
@@ -159,8 +155,7 @@ _ДЕКОРАТОР = ("decorator",
               "value instead")
 
 _ELSE_У_ЦИКЛА = ("loop-else",
-                 "loops have no `else` branch. In Python it runs when the loop finished "
-                 "without `break`; that form is blocked here. Use a flag: set `done = True` "
+                 "`else` after a loop is blocked here. Use a flag: set `done = True` "
                  "before the loop, `done = False` in the `break` branch, and check it with "
                  "`if` afterwards")
 
@@ -377,7 +372,58 @@ class _Parser:
             return self._parse_return()
         if self._at_name("global"):
             return self._parse_global()
+        if self._at_name("del") and self._начинает_del():
+            return self._parse_del()
         return self._parse_expr_or_assign()
+
+    def _начинает_del(self):
+        """`del` — оператор, если за ним идёт что-то, что может начинать цель (имя, литерал,
+        скобка, `*`, унарный знак). Обычным именем `del` остаётся там, где за ним присваивание,
+        точка или конец выражения (`del = 7`, `del`), — как было до появления оператора."""
+        nxt = self._peek(1)
+        if nxt.type == Tok.NAME:
+            return nxt.value not in _CONTINUES_EXPRESSION
+        if nxt.type in (Tok.NUMBER, Tok.STRING, Tok.BYTES, Tok.FSTRING):
+            return True                                  # `del 1` — отказ разбора с текстом Python
+        if nxt.type == Tok.OP:
+            return not (nxt.value in _AUG_OPS
+                        or nxt.value in ("=", ".", ")", "]", "}", ",", ";", ":"))
+        return False
+
+    def _parse_del(self):
+        """`del цель, цель, …` — как в Python: висячая запятая, `del (a, b)`, `del [a, b]`."""
+        p = self._advance().position                     # 'del'
+        if self._at_type(Tok.NEWLINE) or self._at_type(Tok.ENDMARKER) or self._at_op(";"):
+            self._error("invalid syntax", p)
+        цели = self._parse_testlist()
+        # `del a, b` — список целей. Кортеж в скобках (`del (a, b)`) удаляет то же самое в том
+        # же порядке, поэтому разворачивается так же.
+        if isinstance(цели, ast.Tuple):
+            список = list(цели.elts)
+        else:
+            список = [цели]
+        for цель in список:
+            self._check_del_target(цель)
+        return self._new(ast.Delete, список, pos=p)
+
+    def _check_del_target(self, node):
+        """Цель `del`: имя, элемент, срез, атрибут или кортеж/список из них. Тексты отказов —
+        питоновские."""
+        if isinstance(node, (ast.Name, ast.Subscript, ast.Attribute)):
+            return
+        if isinstance(node, (ast.Tuple, ast.List)):
+            for e in node.elts:
+                self._check_del_target(e)
+            return
+        if isinstance(node, ast.Starred):
+            self._error("cannot delete starred", node.pos)
+        if isinstance(node, ast.Const):
+            self._error("cannot delete %r" % (node.value,), node.pos)    # None / True / False
+        if isinstance(node, (ast.Num, ast.Str, ast.Bytes, ast.FString)):
+            self._error("cannot delete literal", node.pos)
+        if isinstance(node, ast.Call):
+            self._error("cannot delete function call", node.pos)
+        self._error("cannot delete expression", node.pos)
 
     def _parse_return(self):
         """`return` с выражением или без.
@@ -794,27 +840,23 @@ class _Parser:
         seen = set()
         if not self._at_op(")"):
             self._parse_call_arg(args, keywords, seen)
+            if self._at_name("for"):
+                # `sum(x for x in xs)` — генераторное выражение единственным аргументом, без
+                # своих скобок. Вычисляется СРАЗУ как список, по цене списочного включения
+                # (как у TyphonHeavy). Ленивости нет: `any(...)` пройдёт всё до конца.
+                if len(args) != 1 or keywords:
+                    self._error("Generator expression must be parenthesized")
+                gens = self._parse_comp_clauses()
+                args[0] = self._new(ast.ListComp, args[0], gens, pos=args[0].pos)
+                if not self._at_op(")"):
+                    self._error("Generator expression must be parenthesized")
             while self._at_op(","):
                 self._advance()
                 if self._at_op(")"):
                     break
                 self._parse_call_arg(args, keywords, seen)
-        # `sum(x for x in xs)` — генераторное выражение в аргументе. Привычнейшая
-        # питоновская форма, и модель пишет её не задумываясь. Без этой проверки отказ был
-        # «ожидалось ')'» — верно по букве и бесполезно по смыслу: автор не понимает, что
-        # именно не так, и ищет пропущенную скобку.
-        if self._at_name("for"):
-            # Расхождение только если форма ПОЛНАЯ: `f(x for x in xs)` — верный питоновский
-            # код. `f(x for)` неверен и в Python, это обычная синтаксическая ошибка.
-            хвост = self.toks[self.i + 1] if self.i + 1 < len(self.toks) else None
-            полная = хвост is not None and хвост.type == Tok.NAME
-            if полная:
-                self._расхождение(
-                    "genexpr",
-                    "generator expressions are blocked here: `f(x for x in xs)` does not work "
-                    "here. Build a list first -- `f([x for x in xs])` -- list "
-                    "comprehensions do work")
-            self._error("invalid syntax: expected a loop variable after 'for'")
+                if self._at_name("for"):
+                    self._error("Generator expression must be parenthesized")
         self._expect_op(")")
         return self._new(ast.Call, func, args, keywords, pos=func.pos)
 
@@ -929,6 +971,11 @@ class _Parser:
         if self._at_op(")"):
             self._advance(); return self._new(ast.Tuple, [], pos=p)
         first = self.parse_expr()
+        if self._at_name("for"):
+            # `(x for x in xs)` — генераторное выражение в своих скобках: сразу список
+            gens = self._parse_comp_clauses()
+            self._expect_op(")")
+            return self._new(ast.ListComp, first, gens, pos=p)
         if self._at_op(","):
             elts = [first]
             while self._at_op(","):

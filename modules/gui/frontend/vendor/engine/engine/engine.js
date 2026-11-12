@@ -533,7 +533,7 @@
     if (Array.isArray(pairs)) for (const p of pairs) {
       if (!Array.isArray(p)) continue;
       const ka = this._linkKey(p[0]), kb = this._linkKey(p[1]); if (!ka || !kb || ka === kb) continue;
-      const w = p[2] == null ? 1 : +p[2]; if (!(w > 0)) continue;
+      const w = p[2] == null ? (CFG.linkDefaultWeight == null ? 0.5 : +CFG.linkDefaultWeight) : +p[2]; if (!(w > 0)) continue;   // Д-42 v4: вес не передан — константа
       const k = ka < kb ? ka + '|' + kb : kb + '|' + ka;
       const e = m.get(k); if (e) e[2] = Math.min(cap, e[2] + w); else m.set(k, ka < kb ? [ka, kb, Math.min(cap, w)] : [kb, ka, Math.min(cap, w)]);
     }
@@ -1184,6 +1184,7 @@
   // Из обработчика события или команды такта — откладывается до конца такта.
   Engine.prototype.clearWorld = function () {
     if (this._inTick) { this._clearReq = true; return; }
+    if (R26.LinkForce && R26.LinkForce._regOf) { const s = R26.LinkForce._regOf(this.universe); s.gEp = (s.gEp | 0) + 1; }   // Д-42 шаг 4: прошлое — недействительно
     if (this.cancelFly) this.cancelFly();
     this.dom.reset();
     if (this.overlay) this.overlay.clear();

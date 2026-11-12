@@ -16,7 +16,7 @@ from .errors import MalformedError
 def stable_id(name):
     """Стабильный int64 по строке-имени. Одинаковое имя → одинаковый id в любом процессе."""
     if not isinstance(name, str):
-        raise MalformedError("stable_id: имя — строка")
+        raise MalformedError("stable_id: the name is a string")
     d = _hashlib.blake2b(name.encode("utf-8"), digest_size=8).digest()
     return int.from_bytes(d, "little", signed=True)
 

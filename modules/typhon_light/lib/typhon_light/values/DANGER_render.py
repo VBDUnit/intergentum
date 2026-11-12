@@ -841,3 +841,261 @@ def format_value(serotonin, value, spec):
         return _format_str(serotonin, _container_text(serotonin, value), sp)
     # ХВОСТ форматирования — тот же случай, см. to_text.
     _reject_render(value, "не выводится по указателю формата")
+
+
+# ───────────────────────── %-форматирование строк ─────────────────────────
+#
+# `"%5.2f" % x` — питоновское printf-форматирование. Каждая подстановка собирается в указатель
+# формата (`format_value`) и выводится НАШИМ выводом в текст — с теми же списаниями, что у
+# f-строк и `str.format`. Своего вывода чисел здесь нет.
+
+_ПРОЦЕНТ_ФЛАГИ = "-+ #0"
+_ПРОЦЕНТ_ЦЕЛЫЕ = {"d": "d", "i": "d", "u": "d", "x": "x", "X": "X", "o": "o"}
+_ПРОЦЕНТ_ДРОБНЫЕ = {"e": "e", "E": "E", "f": "f", "F": "F", "g": "g", "G": "G"}
+
+
+def _процент_имя_типа(v):
+    """Имя типа в тексте отказа — как у Python (`decimal.Decimal`, а не наше `Decimal`)."""
+    from . import DANGER_ops as ops
+    return "decimal.Decimal" if isinstance(v, Dec) else ops.type_name(v)
+
+
+def _процент_ошибка_типа(текст):
+    raise TyphonError(ErrorKind.TYPE, текст, None)
+
+
+def _процент_ошибка_значения(текст):
+    raise TyphonError(ErrorKind.VALUE, текст, None)
+
+
+def _процент_число_звёздочки(serotonin, v):
+    """Ширина или точность из `*`: целое из аргументов. Больше машинного целого — отказ."""
+    if isinstance(v, bool) or not isinstance(v, int):
+        _процент_ошибка_типа("* wants int")
+    serotonin.stress(1)
+    if v.bit_length() > 63:
+        _процент_ошибка_значения("width too big")
+    return v
+
+
+def _процент_значение(serotonin, conv, v):
+    """Значение для одной подстановки — как его приводит printf Python."""
+    if conv in _ПРОЦЕНТ_ЦЕЛЫЕ:
+        if isinstance(v, bool):
+            return int(v)
+        if isinstance(v, int):
+            return v
+        if conv in ("d", "i", "u") and isinstance(v, (float, Dec)):
+            if isinstance(v, float):
+                if v != v:
+                    _процент_ошибка_значения("cannot convert float NaN to integer")
+                if v in (math.inf, -math.inf):
+                    _процент_ошибка_значения("cannot convert float infinity to integer")
+                n = int(v)
+                serotonin.stress(1)
+                serotonin.stress_magnitude(n, _РАЗРЯДЫ_БИТ)
+                serotonin.stress(n.bit_length())
+                return n
+            return dv.to_int(v)
+        from . import DANGER_ops as ops
+        if conv in ("d", "i", "u"):
+            _процент_ошибка_типа("%%%s format: a real number is required, not %s"
+                                % (conv, _процент_имя_типа(v)))
+        _процент_ошибка_типа("%%%s format: an integer is required, not %s"
+                            % (conv, _процент_имя_типа(v)))
+    if conv in _ПРОЦЕНТ_ДРОБНЫЕ:
+        if isinstance(v, bool):
+            return float(v)
+        if isinstance(v, int):
+            serotonin.stress(1)
+            serotonin.stress_magnitude(v, _РАЗРЯДЫ_БИТ)
+            serotonin.stress(v.bit_length())
+            try:
+                return float(v)
+            except OverflowError:
+                _процент_ошибка_значения("int too large to convert to float")
+        if isinstance(v, float):
+            return v
+        if isinstance(v, Dec):
+            return dv.to_float(v)
+        from . import DANGER_ops as ops
+        _процент_ошибка_типа("must be real number, not %s" % _процент_имя_типа(v))
+    return v
+
+
+def percent_format(serotonin, шаблон, аргументы):
+    """`шаблон % аргументы` для строки — как printf-форматирование Python.
+
+    Поддержано: флаги `-+ #0`, ширина и точность (числом или `*`), модификаторы длины `hlL`
+    (как в Python, без смысла), преобразования `d i u o x X e E f F g G c s r a %`, ключи
+    `%(имя)s` со словарём справа. Справа — кортеж (позиционно), словарь (по ключам или как
+    одно значение) или одно значение. Тексты отказов — питоновские."""
+    from . import DANGER_ops as ops
+    serotonin.stress(1)
+    serotonin.stress_magnitude(len(шаблон), _ДЛИНА_БИТ)
+    serotonin.stress(len(шаблон))                       # просмотр шаблона
+    if isinstance(аргументы, tuple):
+        позиционные = аргументы
+    else:
+        позиционные = (аргументы,)
+    словарь = аргументы if isinstance(аргументы, ddict.TyphonDict) else None
+    номер = 0
+    по_ключам = False
+    куски = []
+    i, n = 0, len(шаблон)
+    while i < n:
+        j = шаблон.find("%", i)
+        if j < 0:
+            куски.append(шаблон[i:])
+            break
+        куски.append(шаблон[i:j])
+        начало = j
+        i = j + 1
+        if i >= n:
+            _процент_ошибка_значения("incomplete format")
+        serotonin.stress(1)                             # подстановка — шаг
+        # ключ `%(имя)s`
+        значение = None
+        есть_значение = False
+        if шаблон[i] == "(":
+            if словарь is None:
+                _процент_ошибка_типа("format requires a mapping")
+            глубина, k = 1, i + 1
+            while k < n and глубина:
+                if шаблон[k] == "(":
+                    глубина += 1
+                elif шаблон[k] == ")":
+                    глубина -= 1
+                k += 1
+            if глубина:
+                _процент_ошибка_значения("incomplete format key")
+            ключ = шаблон[i + 1:k - 1]
+            значение = ops.get_item(serotonin, словарь, ключ)
+            есть_значение = True
+            по_ключам = True
+            i = k
+        флаги = ""
+        while i < n and шаблон[i] in _ПРОЦЕНТ_ФЛАГИ:
+            флаги += шаблон[i]
+            i += 1
+        ширина = ""
+        if i < n and шаблон[i] == "*":
+            if номер >= len(позиционные):
+                _процент_ошибка_типа("not enough arguments for format string")
+            w = _процент_число_звёздочки(serotonin, позиционные[номер])
+            номер += 1
+            if w < 0:
+                флаги += "-"
+                w = -w
+            ширина = str(w)
+            i += 1
+        else:
+            k = i
+            while i < n and "0" <= шаблон[i] <= "9":
+                i += 1
+            ширина = шаблон[k:i]
+        точность = None
+        if i < n and шаблон[i] == ".":
+            i += 1
+            if i < n and шаблон[i] == "*":
+                if номер >= len(позиционные):
+                    _процент_ошибка_типа("not enough arguments for format string")
+                p = _процент_число_звёздочки(serotonin, позиционные[номер])
+                номер += 1
+                точность = str(max(p, 0))
+                i += 1
+            else:
+                k = i
+                while i < n and "0" <= шаблон[i] <= "9":
+                    i += 1
+                точность = шаблон[k:i] or "0"
+        while i < n and шаблон[i] in "hlL":
+            i += 1
+        if i >= n:
+            _процент_ошибка_значения("incomplete format")
+        conv = шаблон[i]
+        i += 1
+        if conv == "%":
+            if i - 1 == начало + 1:
+                куски.append("%")                       # `%%` — знак процента
+                continue
+            # `%5%`: Python берёт аргумент и отказывает на самом знаке
+            if not есть_значение and (по_ключам or номер >= len(позиционные)):
+                _процент_ошибка_типа("not enough arguments for format string")
+            _процент_ошибка_значения("unsupported format character '%%' (0x25) at index %d"
+                                     % (i - 1))
+        if not есть_значение:
+            # после подстановки по ключу позиционных нет — как у Python
+            if по_ключам or номер >= len(позиционные):
+                _процент_ошибка_типа("not enough arguments for format string")
+            значение = позиционные[номер]
+            номер += 1
+        куски.append(_процент_подстановка(serotonin, conv, флаги, ширина, точность, значение,
+                                          i - 1))
+    if not по_ключам and словарь is None and номер < len(позиционные):
+        _процент_ошибка_типа("not all arguments converted during string formatting")
+    return _stress(serotonin, "".join(куски))
+
+
+def _процент_подстановка(serotonin, conv, флаги, ширина, точность, значение, индекс):
+    """Одна подстановка: собрать указатель формата и вывести значение нашим выводом."""
+    влево = "-" in флаги
+    if conv in ("s", "r", "a", "c"):
+        if conv == "s":
+            текст = to_text(serotonin, значение)
+        elif conv == "r":
+            текст = to_repr(serotonin, значение)
+        elif conv == "a":
+            текст = to_ascii(serotonin, значение)
+        else:
+            if isinstance(значение, int) and not isinstance(значение, bool):
+                if not (0 <= значение < 0x110000):
+                    _процент_ошибка_значения("%c arg not in range(0x110000)")
+                текст = chr(значение)
+            elif isinstance(значение, str) and len(значение) == 1:
+                текст = значение
+            else:
+                _процент_ошибка_типа("%c requires int or char")
+            точность = None
+        # у строк printf выравнивает вправо, флаг `0` не действует
+        указатель = ("<" if влево else ">") + ширина
+        if точность is not None:
+            указатель += "." + точность
+        return format_value(serotonin, текст, указатель)
+    if conv not in _ПРОЦЕНТ_ЦЕЛЫЕ and conv not in _ПРОЦЕНТ_ДРОБНЫЕ:
+        _процент_ошибка_значения("unsupported format character '%s' (0x%x) at index %d"
+                                 % (conv, ord(conv), индекс))
+    v = _процент_значение(serotonin, conv, значение)
+    указатель = ""
+    if влево:
+        указатель += "<"
+    if "+" in флаги:
+        указатель += "+"
+    elif " " in флаги:
+        указатель += " "
+    if "#" in флаги:
+        указатель += "#"
+    if "0" in флаги and not влево:
+        указатель += "0"
+    указатель += ширина
+    if conv in _ПРОЦЕНТ_ДРОБНЫЕ:
+        указатель += "." + (точность if точность is not None else "6")
+        указатель += _ПРОЦЕНТ_ДРОБНЫЕ[conv]
+    else:
+        if точность is not None:
+            # точность у целого — минимум цифр (дополняется нулями)
+            цифр = int(точность) if len(точность) <= 6 else None
+            if цифр is None:
+                _процент_ошибка_значения("precision too big")
+            текст = format_value(serotonin, abs(v), _ПРОЦЕНТ_ЦЕЛЫЕ[conv])
+            serotonin.stress(1)
+            serotonin.stress_magnitude(цифр, _ШИРИНА_БИТ)
+            serotonin.stress(цифр)
+            текст = текст.rjust(цифр, "0")
+            if "#" in флаги and conv in ("x", "X", "o"):
+                текст = {"x": "0x", "X": "0X", "o": "0o"}[conv] + текст
+            знак = "-" if v < 0 else ("+" if "+" in флаги else (" " if " " in флаги else ""))
+            тело = знак + текст
+            return format_value(serotonin, тело, ("<" if влево else ">") + ширина)
+        указатель += _ПРОЦЕНТ_ЦЕЛЫЕ[conv]
+    return format_value(serotonin, v, указатель)

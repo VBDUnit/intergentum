@@ -108,6 +108,10 @@ import builtins as _питон_встройки
 _ВСТРОЙКИ_PYTHON = frozenset(dir(_питон_встройки))
 
 
+# Пол `del` за каждую цель (решение архитектора: у TyphonHeavy 100, у Light 10). Удаление —
+# действие, а не чтение: дороже обычного шага, но не настолько, чтобы агент предпочёл `pop`.
+_ЦЕНА_DEL = 10
+
 # Длина имени, до которой поиск по таблицам считается частью шага (см. `_плата_за_имя`).
 _ИМЯ_ДЁШЕВО = 64
 
@@ -174,7 +178,7 @@ class Evaluator:
             ast.If: self._exec_if, ast.While: self._exec_while, ast.For: self._exec_for,
             ast.Break: self._exec_break, ast.Continue: self._exec_continue, ast.Pass: self._exec_pass,
             ast.FunctionDef: self._exec_funcdef, ast.Return: self._exec_return,
-            ast.Global: self._exec_global,
+            ast.Global: self._exec_global, ast.Delete: self._exec_delete,
         }
 
     # ───────── вход ─────────
@@ -254,6 +258,74 @@ class Evaluator:
                               "'return' outside function. The value of a script is its last expression: write the value on its own line at the end",
                               stmt.pos)
         raise _Return(self.eval_node(stmt.value) if stmt.value is not None else None)
+
+    def _exec_delete(self, stmt):
+        """`del цель, …` — слева направо. Каждая цель платит пол `_ЦЕНА_DEL` до работы; сдвиг
+        хвоста списка и перестройку словаря оплачивает слой значений."""
+        for цель in stmt.targets:
+            self._удалить(цель)
+        return None
+
+    def _удалить(self, цель):
+        self.serotonin.stress(_ЦЕНА_DEL)
+        if isinstance(цель, ast.Name):
+            self._удалить_имя(цель)
+            return
+        if isinstance(цель, (ast.Tuple, ast.List)):
+            for e in цель.elts:
+                self._удалить(e)
+            return
+        if isinstance(цель, ast.Subscript):
+            container = self.eval_node(цель.value)
+            index = цель.index
+            if isinstance(index, ast.Slice):
+                start = self.eval_node(index.lower) if index.lower is not None else None
+                stop = self.eval_node(index.upper) if index.upper is not None else None
+                step = self.eval_node(index.step) if index.step is not None else None
+                ops.del_slice(self.serotonin, container, start, stop, step)
+                return
+            ops.del_item(self.serotonin, container, self.eval_node(index))
+            return
+        if isinstance(цель, ast.Attribute):
+            # Удалять члены значений нельзя ни у одного типа языка — тексты Python.
+            obj = self.eval_node(цель.value)
+            from .values import DANGER_methods as methods
+            есть = (methods.lookup(obj, цель.attr) is not None
+                    or methods.member_read_lookup(obj, цель.attr) is not None)
+            if есть:
+                raise TyphonError(ErrorKind.TYPE, "'%s' object attribute '%s' is read-only"
+                                  % (ops.type_name(obj), цель.attr), цель.pos)
+            raise TyphonError(ErrorKind.TYPE, "'%s' object has no attribute '%s'"
+                              % (ops.type_name(obj), цель.attr), цель.pos)
+        raise TyphonError(ErrorKind.SYNTAX, "cannot delete expression", цель.pos)
+
+    def _удалить_имя(self, node):
+        имя = node.id
+        self._плата_за_имя(имя)
+        if self._кадры:
+            кадр = self._кадры[-1]
+            if имя in кадр["глобальные"]:
+                if имя not in self._внешние:
+                    raise TyphonError(ErrorKind.NAME, "name %r is not defined" % имя, node.pos)
+                del self._внешние[имя]
+                return
+            # `del x` делает `x` локальной (как присваивание): внешняя через неё не видна
+            if имя not in self.names:
+                if имя in self._внешние:
+                    # текст общий с TyphonHeavy
+                    raise TyphonError(
+                        ErrorKind.NAME,
+                        "local variable '%s' referenced before assignment; declare 'global %s' "
+                        "to delete the outer one" % (имя, имя), node.pos)
+                raise TyphonError(
+                    ErrorKind.NAME,
+                    "cannot access local variable '%s' where it is not associated with a value"
+                    % имя, node.pos)
+            del self.names[имя]
+            return
+        if имя not in self.names:
+            raise TyphonError(ErrorKind.NAME, "name %r is not defined" % имя, node.pos)
+        del self.names[имя]
 
     def _exec_global(self, stmt):
         if not self._кадры:
@@ -372,6 +444,10 @@ class Evaluator:
                 elif isinstance(узел, ast.AugAssign):
                     if isinstance(узел.target, ast.Name):
                         найденные.add(узел.target.id)
+                elif isinstance(узел, ast.Delete):
+                    # `del x` делает `x` локальной, как присваивание
+                    for цель in узел.targets:
+                        self._collect_target_names(цель, найденные)
                 elif isinstance(узел, ast.For):
                     self._collect_target_names(узел.target, найденные)
                     обойти(узел.body)
@@ -719,8 +795,8 @@ class Evaluator:
         if замена is not None:
             raise TyphonError(
                 ErrorKind.PYTHON_MISMATCH,
-                "`%s` is not a name here: Python spells it `%s` (capital letter). %s"
-                % (node.id, замена, _ЭТО_НЕ_PYTHON), node.pos, mismatch="literal-case")
+                "name '%s' is not defined: the constant is spelled `%s`"
+                % (node.id, замена), node.pos, mismatch="literal-case")
 
         # Настоящая опечатка: имени нет нигде. Обычная ошибка, не расхождение с Python —
         # такой код неверен и в Python тоже.

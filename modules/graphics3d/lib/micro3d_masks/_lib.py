@@ -6,7 +6,9 @@
 
 try:
     from .. import micro3d
+    from ..micro3d.scene.messages import Wording
 except ImportError:
     import micro3d
+    from micro3d.scene.messages import Wording
 
 render_views = micro3d.render.views

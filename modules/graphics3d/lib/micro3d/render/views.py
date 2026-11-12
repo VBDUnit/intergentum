@@ -35,31 +35,49 @@ _INK = (0.95, 0.95, 0.95)
 
 
 class View:
-    """Один вид: имя, направление взгляда (единичный вектор), поворот камеры, проекция."""
-    __slots__ = ("name", "direction", "rotation", "projection")
+    """Один вид: имя, направление взгляда (единичный вектор), поворот камеры, проекция. `direction`/`rotation` —
+    в каноне («Y вверх»); в осях сцены — `frame(axes)` (АРХ_ОСИ: пресет — по правилу имён, вектор — координаты
+    буквально, верх кадра — вертикаль сцены)."""
+    __slots__ = ("name", "direction", "rotation", "projection", "_preset")
 
     def __init__(self, name, direction=None, projection="ortho"):
         if projection not in PROJECTIONS:
-            raise MalformedError("проекция вида: %s" % "|".join(PROJECTIONS))
+            raise MalformedError("view projection: %s" % "|".join(PROJECTIONS))
         self.name = str(name)
         self.projection = projection
         preset = direction if direction is not None else name
         if isinstance(preset, str):
             self.direction = view_direction(preset)
             self.rotation = view_rotation(preset)
+            self._preset = preset
         else:
             try:
                 d = Vec3(*preset).normalized()
             except (TypeError, ValueError):
-                raise MalformedError("направление вида: имя пресета или вектор (x, y, z)") from None
+                raise MalformedError("view direction: a preset name or a vector (x, y, z)") from None
             if d.length() == 0.0:
-                raise MalformedError("направление вида: ненулевой вектор")
-            up = Vec3(0.0, 1.0, 0.0) if abs(d.y) < 0.999 else Vec3(0.0, 0.0, -1.0 if d.y < 0 else 1.0)
+                raise MalformedError("view direction: a non-zero vector")
             self.direction = (d.x, d.y, d.z)
-            self.rotation = Quat.look_rotation(d, up)
+            self.rotation = _look(d)
+            self._preset = None
+
+    def frame(self, axes):
+        """(направление, поворот камеры) в осях сцены."""
+        if axes is None or axes.identity:
+            return self.direction, self.rotation
+        if self._preset is not None:
+            return view_direction(self._preset, axes), view_rotation(self._preset, axes)
+        dc = axes.inv_vector(Vec3(*self.direction))             # вектор — буквально; верх — по вертикали
+        return self.direction, axes.quat * _look(dc)
 
     def __repr__(self):
         return "View(%r, %s)" % (self.name, self.projection)
+
+
+def _look(d):
+    """Поворот камеры по направлению в каноне: верх кадра +Y, у почти вертикального взгляда — ∓Z (как пресеты)."""
+    up = Vec3(0.0, 1.0, 0.0) if abs(d.y) < 0.999 else Vec3(0.0, 0.0, -1.0 if d.y < 0 else 1.0)
+    return Quat.look_rotation(d, up)
 
 
 class ViewSet:
@@ -77,9 +95,9 @@ class ViewSet:
             else:
                 out.append(View(*v))
         if not out:
-            raise MalformedError("ViewSet: пустой набор")
+            raise MalformedError("ViewSet: empty set")
         if len({v.name for v in out}) != len(out):
-            raise MalformedError("ViewSet: имена видов повторяются")
+            raise MalformedError("ViewSet: view names repeat")
         self.views = tuple(out)
 
     @classmethod
@@ -118,12 +136,12 @@ def _renderer(r):
 
 
 def _camera(scene, view, focus, aspect, margin):
-    """Временная камера вида (узел вне графа сцены), кадрирующая сцену или `focus`."""
+    """Временная камера вида (узел вне графа сцены), кадрирующая сцену или `focus`; поворот — в осях сцены."""
     cam = OrthographicCamera() if view.projection == "ortho" else PerspectiveCamera(fov_y=VIEW_FOV)
-    q = view.rotation
+    q = view.frame(scene.axes)[1]
     fwd = q.rotate(Vec3(0.0, 0.0, -1.0)); right = q.rotate(Vec3(1.0, 0.0, 0.0)); up = q.rotate(Vec3(0.0, 1.0, 0.0))
     pos = fit_position(scene, focus, cam, fwd, right, up, aspect, margin, "tight")
-    return Node(scene, -1, "<вид %s>" % view.name, cam, pos, q)
+    return Node(scene, -1, "<view %s>" % view.name, cam, pos, q)
 
 
 def render_views(scene, views=None, mode="face_markup", width=256, height=256, renderer="raycast",
@@ -141,13 +159,14 @@ def render_views(scene, views=None, mode="face_markup", width=256, height=256, r
         h.stress_amount(n * w * ht / 1024.0)          # заряд за все кадры — до первого (§8)
         aspect = w / float(ht)
         cams = {v.name: _camera(scene, v, focus, aspect, margin) for v in views}
+        dirs = {v.name: v.frame(scene.axes)[0] for v in views}
         # ортография: противоположные виды — общая высота кадра (масштаб сравним)
         for v in views:
             if v.projection != "ortho":
                 continue
             for u in views:
                 if (u is not v and u.projection == "ortho"
-                        and sum(a * b for a, b in zip(u.direction, v.direction)) < -0.999999):
+                        and sum(a * b for a, b in zip(dirs[u.name], dirs[v.name])) < -0.999999):
                     a, b = cams[v.name].payload, cams[u.name].payload
                     a.height = b.height = max(a.height, b.height)
         if mode is None:                               # кадр вида — всегда путь элементов (RenderResult)

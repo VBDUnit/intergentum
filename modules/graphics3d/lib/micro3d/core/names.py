@@ -30,7 +30,7 @@ ALPHABET_VERSION = 1
 def name_of(number):
     """Номер ≥ 1 → короткое имя."""
     if not isinstance(number, int) or isinstance(number, bool) or number < 1 or number.bit_length() > 63:
-        raise MalformedError("имя: номер — целое от 1 до 2⁶³")
+        raise MalformedError("name: the number is an integer from 1 to 2⁶³")
     n = len(ALPHABET)
     k = number - 1
     length = 1
@@ -49,16 +49,16 @@ def name_of(number):
 def number_of(name):
     """Короткое имя → номер (обратное к `name_of`)."""
     if not isinstance(name, str) or not name or len(name) > 16:
-        raise MalformedError("имя: непустая строка до 16 знаков")
+        raise MalformedError("name: a non-empty string of up to 16 characters")
     n = len(ALPHABET)
     idx = []
     for c in name:
         i = ALPHABET.find(c)
         if i < 0:
-            raise MalformedError("имя: знак %r не из алфавита" % c)
+            raise MalformedError("name: character %r is not in the alphabet" % c)
         idx.append(i)
     if idx[0] == 0:
-        raise MalformedError("имя: ноль первым знаком не бывает")
+        raise MalformedError("name: zero cannot be the first character")
     k = idx[0] - 1
     for i in idx[1:]:
         k = k * n + i

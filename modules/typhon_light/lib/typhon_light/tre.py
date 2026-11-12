@@ -17,7 +17,9 @@ Typhon под серотонином, по умолчанию в отдельн�
   • tre.search_async_extended  ┘ пишите как удобно.
 То есть: привычное имя — привычный результат; `_extended` — RunResult с допинфой; `_async` — асинхронно.
 
-Функции: search, match, fullmatch, findall, finditer, sub, subn, split, escape.
+Функции: search, match, fullmatch, findall, finditer, finditer_spans, sub, subn, split, escape.
+`finditer_spans` — только позиции: список пар `(начало, конец)` группы 0, как `m.span()` у каждого
+совпадения `finditer`. Для поиска по большому тексту, когда нужны лишь места совпадений.
 
 ОСОБЕННОСТИ:
   • finditer материализуется в СПИСОК снимков совпадений: ленивый поток через границу процесса не живёт.
@@ -52,6 +54,9 @@ _SPEC = {
     # ленивый поток наружу не проходит — материализуем в список снимков (серотонин тратится внутри)
     "finditer":  ("list(tre.finditer(pattern, text, flags))",
                   [("pattern", _REQUIRED), ("text", _REQUIRED), ("flags", 0)]),
+    # только позиции группы 0: без текстов совпадений и без строки-источника в ответе
+    "finditer_spans": ("[m.span() for m in tre.finditer(pattern, text, flags)]",
+                       [("pattern", _REQUIRED), ("text", _REQUIRED), ("flags", 0)]),
     "sub":       ("tre.sub(pattern, repl, text, count, flags)",
                   [("pattern", _REQUIRED), ("repl", _REQUIRED), ("text", _REQUIRED),
                    ("count", 0), ("flags", 0)]),

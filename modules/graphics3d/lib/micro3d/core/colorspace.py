@@ -75,9 +75,9 @@ def planck_xy(t):
     try:
         t = float(t)
     except (TypeError, ValueError):
-        raise MalformedError("цветовая температура: число, K")
+        raise MalformedError("color temperature: a number, K")
     if not (KELVIN_RANGE[0] <= t <= KELVIN_RANGE[1]):
-        raise MalformedError("цветовая температура %r K вне %g–%g K" % (t, KELVIN_RANGE[0], KELVIN_RANGE[1]))
+        raise MalformedError("color temperature %r K outside %g–%g K" % (t, KELVIN_RANGE[0], KELVIN_RANGE[1]))
     k = 1e3 / t
     if t <= 4000.0:
         x = -0.2661239 * k ** 3 - 0.2343589 * k * k + 0.8776956 * k + 0.179910
@@ -131,7 +131,7 @@ def kelvin_rgb(t, tint=0.0):
     try:
         tint = float(tint)
     except (TypeError, ValueError):
-        raise MalformedError("tint: число (Duv)")
+        raise MalformedError("tint: a number (Duv)")
     if not (abs(tint) <= 0.05):
         raise MalformedError("tint: |Duv| ≤ 0.05")
     c = _source_rgb(t, tint)

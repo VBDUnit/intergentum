@@ -254,9 +254,11 @@
    Невидимые схлопываются по ширине, а не исчезают: иначе появление по
    наведению дёргало бы подвал и сдвигало время. */
 .ctrl-msg:not([data-can-reply])   .ctrl-msg__op:nth-child(1),
-.ctrl-msg:not([data-can-forward]) .ctrl-msg__op:nth-child(2) { display: none; }
+.ctrl-msg:not([data-can-forward]) .ctrl-msg__op:nth-child(2),
+.ctrl-msg:not([data-can-delete])  .ctrl-msg__op:nth-child(3) { display: none; }
 .ctrl-msg[data-can-reply]   .ctrl-msg__bubble:hover .ctrl-msg__op:nth-child(1),
 .ctrl-msg[data-can-forward] .ctrl-msg__bubble:hover .ctrl-msg__op:nth-child(2),
+.ctrl-msg[data-can-delete]  .ctrl-msg__bubble:hover .ctrl-msg__op:nth-child(3),
 .ctrl-msg__op:focus-visible {
   width: var(--msg-op-sz);
   opacity: 1;
@@ -277,6 +279,39 @@
     color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 60%),
     var(--press-ink) var(--press-mix));
 }
+
+/* Удаление (Л-43). Подтверждение — одна полоса на документ (message.js),
+   встаёт в подвал на место кнопок, той же высоты: подвал не прыгает. */
+.ctrl-msg[data-confirm] .ctrl-msg__ops { display: none; }
+.ctrl-msg__confirm {
+  display: flex;
+  align-items: center;
+  gap: var(--msg-op-gap);
+  height: var(--msg-op-sz);
+  font-size: var(--sz-xs);
+  color: var(--ink-mut);
+  white-space: nowrap;
+}
+.ctrl-msg__confirm-btn {
+  height: var(--msg-op-sz);
+  padding: 0 var(--msg-op-gap);
+  border: none;
+  border-radius: var(--chunk-radius, var(--radius-sm));
+  background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 78%);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+.ctrl-msg__confirm-btn:hover { background: color-mix(in oklab, var(--chunk-tone, var(--own-tone-strong)), transparent 60%); }
+.ctrl-msg__confirm-btn[data-yes] { background: color-mix(in oklab, var(--danger, var(--ink)), transparent 75%); }
+.ctrl-msg__confirm-btn[data-yes]:hover { background: color-mix(in oklab, var(--danger, var(--ink)), transparent 60%); }
+.ctrl-msg__confirm-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+/* «Уходящее» — ждёт бекенда: приглушено, без действий. Только opacity и
+   pointer-events на кнопках — раскладка та же. */
+.ctrl-msg[data-pending] .ctrl-msg__bubble { opacity: 0.5; }
+.ctrl-msg[data-pending] .ctrl-msg__ops,
+.ctrl-msg[data-pending] .ctrl-msg__pen { visibility: hidden; }
 
 /* Цитата — на кого отвечаем. Одна строка с обрезкой: высота строки
    ленты обязана оставаться предсказуемой, а длинная цитата её бы раздула. */

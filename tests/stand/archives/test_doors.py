@@ -76,8 +76,32 @@ class FacadeDoorTest(HeavyStandCase):
         script = (f'z = zipfile.ZipFile("{path}", "w", zipfile.ZIP_DEFLATED)\nz.writestr("a/b.txt", "hello")\n'
                   f'z.close()\nr = zipfile.ZipFile("{path}")\nnames = r.namelist()\ndata = r.read("a/b.txt")\n'
                   f'r.close()\n[names, data]')
-        _, answer = await self.call(script=script, packages='Python archive modules', paths=f'{self.work} rw')
+        _, answer = await self.call(script=script, packages='Archives', paths=f'{self.work} rw')
         text = self.text_of(answer)
         self.assertIn('a/b.txt', text, text)
         self.assertIn('hello', text, text)
         self.assertEqual(self.read('made.zip')[:2], b'PK')
+
+    async def test_archives_the_way_a_model_writes(self):
+        """`import`, `with`, `tarfile.open`, `extractall` — так, как пишет модель (фасад под TyphonHeavy 0.11)."""
+        await self.catalog_ready()
+        work = self.work
+        with open(os.path.join(work, 'note.txt'), 'w', encoding='utf-8') as stream:
+            stream.write('report text\n')
+        script = ('import zipfile\nimport tarfile\nimport os\n'
+                  f'with zipfile.ZipFile("{work}/a.zip", "w", zipfile.ZIP_DEFLATED) as z:\n'
+                  f'    z.write("{work}/note.txt", "docs/note.txt")\n'
+                  '    z.writestr("docs/extra.txt", "more")\n'
+                  f'with zipfile.ZipFile("{work}/a.zip") as z:\n'
+                  '    names = z.namelist()\n'
+                  '    sizes = [info.file_size for info in z.infolist()]\n'
+                  f'    z.extractall("{work}/out")\n'
+                  f'with tarfile.open("{work}/b.tar.gz", "w:gz") as t:\n'
+                  f'    t.add("{work}/note.txt", arcname="note.txt")\n'
+                  f'with tarfile.open("{work}/b.tar.gz") as t:\n'
+                  '    members = t.getnames()\n'
+                  f'[sorted(names), sizes[0], members, os.path.exists("{work}/out/docs/note.txt")]')
+        _, answer = await self.call(script=script, packages='Archives', paths=f'{work} rw')
+        text = self.text_of(answer)
+        self.assertIn("[['docs/extra.txt', 'docs/note.txt'], 12, ['note.txt'], True]", text, text)
+        self.assertEqual(self.read('b.tar.gz')[:2], b'\x1f\x8b')

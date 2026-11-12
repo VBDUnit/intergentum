@@ -11,6 +11,9 @@ micro3d — маленький питоновый 3ds Max. Один файл, н
 
   Сцена и объекты:   Scene(); add_box/add_cylinder/add_sphere/add_tube/…(name=, translation=, rotation=,
                      parent=); add_body(CADBody) — CAD; add(любой объект); group, set_transform, remove_node.
+  Оси:               Scene(up="Z") — как Blender/3ds Max: пол XY, верх +Z, вид top смотрит вниз, front — вдоль +Y
+                     (по умолчанию «Y»). Направления (top/bottom, «вверх», генераторы стоят, лампы сверху, небо)
+                     — за вертикалью сцены; координаты (XY, ось "x", iso_pnp) — буквально.
   Камера и свет:     add_camera(PerspectiveCamera()), frame_object(camera_node=); add_light(…).
   Материалы:         set_material(узел, StandardMaterial(имя, base_color=…)); текстуры — граф материала.
   Правка по именам:  modify(узел, ExtrudeFaces(d) | BevelEdges(r) | MoveVertices(v), faces=["K"] |
@@ -22,6 +25,13 @@ micro3d — маленький питоновый 3ds Max. Один файл, н
   Обратная связь:    with scene.track() as rep: … → rep.events / rep.warnings / rep.findings / rep.error,
                      rep.text(); to_text(faces=True); check_scene() — механическая проверка (висит,
                      вросло, вывернуто, открыто, вне кадра, крошечное); настройки — scene.check.
+  Меры и зазоры:     scene.measure(n) — замкнуто ли, объём, площадь, габарит; scene.gap(a, b) — расстояние,
+                     ближайшие грань/ребро/вершина обоих, касается / пересекается (глубина, объём) / внутри;
+                     scene.contacts() — все касания и пересечения. Текст отчёта — по-английски.
+  Смысл действия:    в отчёте track() — находки: NO_EFFECT, EMPTY_RESULT, DEGENERATE, NOT_TOUCHING (зазор
+                     и ближайшие грани — «nothing was cut»), TOUCH_ONLY, SELF_INTERSECT; отношения тела
+                     после правки: INTERSECTS, INSIDE_ANOTHER, NEAREST (расстояние); param_changed «X: M → N».
+                     Данные — rep.events (code, params); выключатели — scene.check.rule(код).
   Картинка:          render_projection(…, mode=face_markup()) — поверхности (level="polygon" — полигоны,
                      "node" — детали); material_markup(); ProjectionRenderer().render(…).manifest;
                      write_png(путь, кадр). Поверхности — scene.surfaces (угол, вкл/выкл, у узла — своё).
@@ -91,7 +101,7 @@ from .brep.tess import (_tess_dedup, _tess_area2, _tess_cross, _tess_pt_in_tri, 
 from .brep.topology import (BVertex, BEdge, BCoEdge, BLoop, BFace, BShell, BSolid, BRep, _fwd_coedge, _rev_coedge, brep_translate, _brep_remove_face, brep_rotate)  # noqa
 from .brep.validate import (_tol_snap, _enforce_tol_hierarchy, brep_validate)  # noqa
 from .core.constants import (_PMC_OUT, _PMC_IN, _PMC_ON, _BOOL_UNION, _BOOL_INTERSECTION, _BOOL_DIFFERENCE, KIND_SPLINE, KIND_POLY, KIND_MESH, KIND_BODY, _KINDS, Payload, StackItem)  # noqa
-from .core.errors import (Micro3DError, MalformedError, UnsupportedError, GeometryCoreError, CoreGapError, AbstractMethodError, UsageError, MissingKeyError, StackError, StackWarning, Micro3DWarning, GeometryWarning, ParallelFallbackWarning, DecodeError, LimitExceededError, EffortExhaustedError, MemoryExceededError, CODE_KIND_MISMATCH, CODE_CONVERTED_DOWN, CODE_FEATURE_AFTER_DOWNGRADE, CODE_DISABLED, CODE_EMPTY_BODY, CODE_NO_SKETCH, CODE_SKETCH_ON_MESH, CODE_PARAMS_IGNORED, CODE_TOBODY_NOT_PLANAR, CODE_SELECTOR_EMPTY, CODE_SELECTOR_AMBIGUOUS, CODE_BOOLEAN_TARGET_EMPTY, CODE_NOT_IMPLEMENTED, Diag)  # noqa
+from .core.errors import (Micro3DError, MalformedError, UnsupportedError, GeometryCoreError, CoreGapError, AbstractMethodError, UsageError, MissingKeyError, StackError, StackWarning, Micro3DWarning, GeometryWarning, ParallelFallbackWarning, GpuFallbackWarning, GpuApproxWarning, GpuLostError, DecodeError, LimitExceededError, EffortExhaustedError, MemoryExceededError, CODE_KIND_MISMATCH, CODE_CONVERTED_DOWN, CODE_FEATURE_AFTER_DOWNGRADE, CODE_DISABLED, CODE_EMPTY_BODY, CODE_NO_SKETCH, CODE_SKETCH_ON_MESH, CODE_PARAMS_IGNORED, CODE_TOBODY_NOT_PLANAR, CODE_SELECTOR_EMPTY, CODE_SELECTOR_AMBIGUOUS, CODE_BOOLEAN_TARGET_EMPTY, CODE_NOT_IMPLEMENTED, Diag)  # noqa
 from .core.fmt import (_fmt, _vec3)  # noqa
 from .core.ident import (stable_id)  # noqa
 from .core.limits import (_INF, _ceil_pos, Limits, DEFAULT, Homeostasis, _Descent, _CortisolScope, Representation, _builder_h, _chk_seg)  # noqa
@@ -114,6 +124,7 @@ from .io.dxf import (decode_dxf, encode_dxf)  # noqa
 from .io.stl import (_sniff_stl, _decode_stl_binary, _decode_stl_ascii, decode_stl, encode_stl)  # noqa
 from .materials.material import (MaterialInput, _as_input, Material, StandardMaterial, GlassMaterial, MatteShadowMaterial, MultiMaterial, DEFAULT_MATERIAL)  # noqa
 from .materials.texture import (Texture, ImageTexture, ProceduralTexture, Checker, Noise, Gradient, build_mips, ColorTexture, CheckerTexture, NoiseTexture, BitmapTexture)  # noqa
+from .materials.lightbox import DefaultLightboxTexture  # noqa
 from .materials.environment import (Background, Environment)  # noqa
 from .materials.graph import (NormalMap)  # noqa
 from .materials.mapping import (Coords, Mapping, UVMap, XYZMap, PlanarMap, BoxMap, CylindricalMap, SphericalMap, FieldMap, ScreenMap, DirectionMap)  # noqa
@@ -155,6 +166,7 @@ from .render.post import (PostProcessor, Display, FXAA, ImageEdges, Composite, N
 from .render.trace import (_ray_tri, _raycast_bvh, _occluded_bvh, ShadowTest, SHADOW_EPS, SHADOW_FAR)  # noqa
 from .render.raycast import (Hit, BVH, build_bvh, raycast, _RaycastJob, _bake_raycast, _ray_visibility, _render_raycast_impl)  # noqa
 from .render.renderer import (Renderer, RasterRenderer, ProjectionRenderer, RaycastRenderer, PathtraceRenderer, RaytraceRenderer)  # noqa
+from .render.native import (FastNativeAcceleratedRenderer)  # noqa
 from .render.post_output import (Resample, Ascii, to_ascii)  # noqa
 from .render.post_denoise import (Fireflies, Denoise)  # noqa
 from .render.post_light import (SSAO, ApplyAO, Bloom, Glare, Fog)  # noqa
@@ -205,7 +217,8 @@ __all__ = [
     "LimitExceededError", "EffortExhaustedError", "MemoryExceededError",
     "DecodeError",
     # предупреждения (все — наследники Micro3DWarning; хост доводит их до агента)
-    "Micro3DWarning", "StackWarning", "GeometryWarning", "ParallelFallbackWarning",
+    "Micro3DWarning", "StackWarning", "GeometryWarning", "ParallelFallbackWarning", "GpuFallbackWarning",
+    "GpuApproxWarning", "GpuLostError",
     "CubeFallbackWarning", "DofAccumulationWarning",
     # вегетатика
     "Homeostasis", "Limits",
@@ -249,7 +262,7 @@ __all__ = [
     "split_edge", "add_face",
     # BVH + рейкастер + пикинг
     "BVH", "build_bvh", "raycast", "Hit", "render_raycast",
-    "Renderer", "ProjectionRenderer", "RaycastRenderer", "PathtraceRenderer", "render_pathtrace", "RaytraceRenderer", "render_raytrace", "render_progressive", "RenderProgress", "Resample", "Ascii", "to_ascii", "Fireflies", "Denoise", "SSAO", "ApplyAO", "Bloom", "Glare", "Fog",
+    "Renderer", "ProjectionRenderer", "FastNativeAcceleratedRenderer", "RaycastRenderer", "PathtraceRenderer", "render_pathtrace", "RaytraceRenderer", "render_raytrace", "render_progressive", "RenderProgress", "Resample", "Ascii", "to_ascii", "Fireflies", "Denoise", "SSAO", "ApplyAO", "Bloom", "Glare", "Fog",
     "WhiteBalance", "AutoExposure", "Vignette", "Curves", "Levels", "Saturation", "Contrast", "LUT", "parse_cube",
     "identity_cube", "ChromaticAberration", "Grain", "Sharpen", "kelvin_rgb", "SVGRenderer", "render_svg",
     "RenderPool", "WorkerLostError", "RasterRenderer", "Element", "ElementBuffer",
@@ -266,7 +279,7 @@ __all__ = [
     "MultiObject",
     "Constraint", "LookAtConstraint",
     "StandardMaterial", "GlassMaterial", "MatteShadowMaterial", "MultiMaterial", "Texture", "ColorTexture", "CheckerTexture",
-    "NoiseTexture", "BitmapTexture", "MaterialInput",
+    "NoiseTexture", "BitmapTexture", "DefaultLightboxTexture", "MaterialInput",
     # текстуры и проекции (АРХ_РЕНДЕР_МАТЕРИАЛЫ §22)
     "ImageTexture", "ProceduralTexture", "Checker", "Noise", "Gradient",
     "Coords", "Mapping", "UVMap", "XYZMap", "PlanarMap", "BoxMap", "CylindricalMap",
@@ -310,12 +323,11 @@ Scene.clean = _scene_clean
 Scene.auto_smooth = _scene_auto_smooth
 Scene.compute_normals = _scene_compute_normals
 Scene.to_text = lambda self, node=None, faces=False: scene_text(self, node, faces)
-Scene.to_text.__doc__ = ("Текст сцены для агента (`scene_text`): дерево узлов, геометрия, материалы, камеры, "
-                         "свет; `node=` — один узел; `faces=True` — поверхности теми же короткими именами "
-                         "и цветами, что у разметки.")
-Scene.frame_object.__doc__ = ("Поставить камеру `camera_node` так, чтобы узел `node` (None — вся сцена) вошёл "
-                              "в кадр с запасом `margin` (`render.camera.frame_object`).")
-Scene.render_ascii.__doc__ = "Кадр сцены символами в терминал (`render_ascii`): `cols`×`rows`, рампа яркости."
+Scene.to_text.__doc__ = (("Scene text for the agent (`scene_text`): node tree, geometry, materials, cameras, lights; `node=` — "
+                          "one node; `faces=True` — surfaces with the same short names and colors as in the markup."))
+Scene.frame_object.__doc__ = (("Place camera `camera_node` so that node `node` (None — the whole scene) fits the frame with margin "
+                               "`margin` (`render.camera.frame_object`)."))
+Scene.render_ascii.__doc__ = "Scene frame as characters for a terminal (`render_ascii`): `cols`×`rows`, brightness ramp."
 
 from .scene.cad_object import (CADBody)  # noqa
 from .render.modes import (RenderMode, face_markup, material_markup)  # noqa  (ТЗ_MVP М5: средства агента — наверху)

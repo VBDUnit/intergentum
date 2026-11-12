@@ -19,7 +19,7 @@ from ..core.constants import LITTLE_ENDIAN
 from ..core.errors import (MalformedError, UnsupportedError)
 from ..core.limits import (Homeostasis)
 from ..core.linalg import (Vec3, _mat4_inverse, _mat4_mul, _transform4)
-from .background import (MissProgram, clear_of, resolve as _resolve_env_bg)
+from .background import (MissProgram, clear_of, reflection_chain, resolve as _resolve_env_bg)
 from .camera import (NonlinearFrame, ScreenFrame, lens_of, resolve_camera)
 from .framebuffer import (Framebuffer)
 from .parallel import (TileRunner, _tiles, chunks)
@@ -128,7 +128,7 @@ def build_bvh(scene, node=None, leaf_size=4, exclude=None):
             tcn -= k
         total += tcn
     if total == 0 and dropped == 0:
-        raise MalformedError("BVH: в сцене нет треугольников")
+        raise MalformedError("BVH: the scene has no triangles")
     h.bits_cost(total, 30)
     h.stress()
     h.stress_amount(total / 128.0)
@@ -430,8 +430,8 @@ def _bake_raycast(scene, camera_node, width, height, bvh, background, ambient, o
     if bvh is None:
         bvh = _bvh_from_package(pkg, h, runner=runner)
     elif bvh.tri_count != pkg.count:
-        raise UnsupportedError("готовый BVH не про этот набор треугольников (%d ≠ %d): передайте "
-                               "bvh=None — рендер построит его по пакету" % (bvh.tri_count, pkg.count))
+        raise UnsupportedError("the given BVH is not for this set of triangles (%d ≠ %d): pass bvh=None — the render will build it "
+                               "from the package" % (bvh.tri_count, pkg.count))
     job = (job_cls or _RaycastJob)()       # задание паттрейса — наследник (АРХ_РЕНДЕРЕРЫ §2.1)
     job.pkg = pkg
     job.bvh = bvh
@@ -520,7 +520,8 @@ def _render_raycast_impl(scene, camera_node=None, width=400, height=300, bvh=Non
                    image_depth_rel=0.02, image_normal_cos=0.6, edge_vis_filter=False,
                    exposure=None, ev100=None, tonemap="neutral", overrides=None,
                    shading="phong", luma=False, pool=None, elements=(), samples=1, post=(), overlays=(), shadows=None, emission_lights=True,
-                   pass_index=0, ao_radius=None, ao_samples=16, glass=None, lighting=None, progress=None):
+                   pass_index=0, ao_radius=None, ao_samples=16, glass=None, lighting=None, progress=None,
+                      reflect_environment=True):
     """
     Рендер первичными лучами через BVH. overrides — правила слоя назначения (подмена/исключение).
     Затенение — то же физическое определение, что у сканлайна
@@ -558,6 +559,7 @@ def _render_raycast_impl(scene, camera_node=None, width=400, height=300, bvh=Non
         job.pkg.pass_index = pass_index               # прогрессивный режим (АРХ_РЕНДЕРЕРЫ §4.1)
         attach_emission_lights(job.pkg, h, _bvh_build, runner,
                                apply_lighting(job.pkg, lighting, env, h) and emission_lights)   # светящиеся меши — лампой (АРХ_РЕНДЕРЕРЫ §7.1)
+        job.pkg.envchain = reflection_chain(env, job.pkg, reflect_environment, lighting, h)   # отражение окружения (E3)
         if apply_shadow_mode(job.pkg, shadows, h):    # тени — тем же BVH, что первичные лучи
             pkg = job.pkg
             job.shadow = ShadowTest(job.bvh, pkg.bbox, pkg.no_cast, pkg.no_receive, pkg.cut)

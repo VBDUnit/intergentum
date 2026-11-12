@@ -498,7 +498,7 @@ def _imprint_circles_into_barrel(body, barrel_face, circles, other_body=None):
                     rings.extend(arcs)
                     continue
                 raise CoreGapError(
-                    "brep_boolean: вшивка стягиваемой маршированной петли не удалась")
+                    "brep_boolean: sewing a contractible marched loop failed")
         seed = _circle_seam_point(circ, body, only_face=barrel_face)
         if seed is None:
             # кривая ШВА НЕ КАСАЕТСЯ → вшиваем как ВНУТРЕННЮЮ петлю-кольцо через мост+kemr
@@ -506,10 +506,10 @@ def _imprint_circles_into_barrel(body, barrel_face, circles, other_body=None):
             if arcs:
                 rings.extend(arcs)
                 continue
-            raise CoreGapError("brep_boolean: шов боковины не пересекает плоскость окружности")
+            raise CoreGapError("brep_boolean: the side seam does not cross the circle plane")
         target = _seam_edge_containing_point(body, seed)
         if target is None:
-            raise CoreGapError("brep_boolean: seed вне кусков шва (касание края?)")
+            raise CoreGapError("brep_boolean: seed outside the seam pieces (edge touch?)")
         w = brep_split_edge(target, seed)
         w_coedges = None
         for f in body.faces():
@@ -523,7 +523,7 @@ def _imprint_circles_into_barrel(body, barrel_face, circles, other_body=None):
                 w_coedges = wc
                 break
         if w_coedges is None:
-            raise CoreGapError("brep_boolean: пара coedge в вершине-сечении не найдена")
+            raise CoreGapError("brep_boolean: coedge pair at the section vertex not found")
         he_a, he_b = w_coedges[0], w_coedges[1]
         if _axis_arc_span(he_b, he_a, adir, c0) < _axis_arc_span(he_a, he_b, adir, c0):
             he_a, he_b = he_b, he_a
@@ -740,7 +740,7 @@ def _imprint_boundary_vertex(face, p, tol=1e-6):
                 break
     if e is None:
         raise CoreGapError(
-            "imprint 3.5.2: точка входа/выхода (%.4g,%.4g,%.4g) не на границе грани" %
+            "imprint 3.5.2: entry/exit point (%.4g,%.4g,%.4g) is not on the face boundary" %
             (p.x, p.y, p.z))
     return brep_split_edge(e, p)
 
@@ -771,7 +771,7 @@ def _imprint_path_into_face(face, pts, segs, tol=1e-6):
         else:
             he = _face_coedge_at(face, tip)
         if he is None:
-            raise CoreGapError("imprint 3.5.2: не найден коэдж spur-цепи")
+            raise CoreGapError("imprint 3.5.2: spur chain coedge not found")
         e, v = lmev(he, he, pts[i])
         cu, ta, tb = segs[i - 1]
         e.curve = cu; e.t0 = ta; e.t1 = tb
@@ -785,7 +785,7 @@ def _imprint_path_into_face(face, pts, segs, tol=1e-6):
         he_a = _face_coedge_at(face, tip)
     he_b = _face_coedge_at_geo(face, vk, _path_dir_at(pts, segs, False))
     if he_a is None or he_b is None:
-        raise CoreGapError("imprint 3.5.2: не найден коэдж для финального lmef")
+        raise CoreGapError("imprint 3.5.2: coedge for the final lmef not found")
     if he_a.loop is not he_b.loop:
         # путь соединяет РАЗНЫЕ петли грани (внешнюю с дыркой): это МОСТ — MEKR, грань не делится.
         # Порядок: (кольцевой, внешний) — иначе влитая дырка получает зеркальную сцепку бортов
@@ -890,7 +890,7 @@ def _segments_to_paths(segments, faces_of_body, body, tol=1e-5):
         deg = {k: len(v) for k, v in adj.items()}
         for k, dg in deg.items():
             if dg > 2:
-                raise CoreGapError("imprint 3.5.2: узел сети степени %d (ветвление) — v2" % dg)
+                raise CoreGapError("imprint 3.5.2: network node of degree %d (branching) — v2" % dg)
         used = set()
         # старт с граничных узлов степени 1
         node_pt = {}
@@ -903,7 +903,7 @@ def _segments_to_paths(segments, faces_of_body, body, tol=1e-5):
             if si in used:
                 continue
             if not boundary_node(node_pt[k]):
-                raise CoreGapError("imprint 3.5.2: висячий сегмент внутри грани — v2")
+                raise CoreGapError("imprint 3.5.2: dangling segment inside the face — v2")
             pts = [node_pt[k]]
             metas = []
             cur = (si, fwd)
@@ -923,7 +923,7 @@ def _segments_to_paths(segments, faces_of_body, body, tol=1e-5):
         # непокрытые сегменты (циклы без границы)
         leftover = [si for si in range(len(segs)) if si not in used]
         if leftover:
-            raise CoreGapError("imprint 3.5.2: замкнутый цикл сегментов без выхода на границу — v2")
+            raise CoreGapError("imprint 3.5.2: closed loop of segments that never reaches the boundary — v2")
     return paths
 
 
@@ -936,7 +936,7 @@ def _imprint_closed_path_into_face(face, pts, segs, tol=1e-6):
     """
     outer = face.outer_loop()
     if outer is None or not outer.coedges:
-        raise CoreGapError("imprint 3.5.2: замкнутый цикл в грань без внешней петли")
+        raise CoreGapError("imprint 3.5.2: closed loop into a face without an outer loop")
     p0 = pts[0]
     # опорная вершина моста: ближайшая к p0; КОЭДЖ при ней — УГЛОВЫМ выбором по направлению
     # моста (у шовных вершин несколько инцидентов — рулетка _face_coedge_at давала кривые арки)
@@ -1068,14 +1068,14 @@ def _imprint_networks(body, segments, tol=1e-6):
             break
         f = _locate_face_for_path(body, surface, mid, pts[0], pts[-1], tol)
         if f is None:
-            raise CoreGapError("imprint 3.5.2: грань для пути не найдена (локализация)")
+            raise CoreGapError("imprint 3.5.2: face for the path not found (localization)")
         _imprint_path_into_face(f, pts, metas, tol)
     for (surface, pts, metas) in cycles:
         cu, ta, tb = metas[0]
         mid = cu.point((ta + tb) / 2) if isinstance(cu, (Circle, Ellipse)) else (pts[0] + pts[1]) * 0.5
         f = _locate_face_for_point(body, surface, mid, tol)
         if f is None:
-            raise CoreGapError("imprint 3.5.2: грань для цикла не найдена (локализация)")
+            raise CoreGapError("imprint 3.5.2: face for the loop not found (localization)")
         _imprint_closed_path_into_face(f, pts, metas, tol)
 
 
@@ -1105,7 +1105,7 @@ def _split_paths_cycles(segments, body, tol=1e-5):
             node_pt[key(s[2])] = s[2]; node_pt[key(s[3])] = s[3]
         for k, lst in adj.items():
             if len(lst) > 2:
-                raise CoreGapError("imprint 3.5.2: узел сети степени %d — v2" % len(lst))
+                raise CoreGapError("imprint 3.5.2: network node of degree %d — v2" % len(lst))
         bnd = {}
         for k, p in node_pt.items():
             onb = False
@@ -1157,7 +1157,7 @@ def _split_paths_cycles(segments, body, tol=1e-5):
                 pts.append(nxt)
                 cont = [x for x in adj[nk] if x[0] not in used]
                 if not cont:
-                    raise CoreGapError("imprint 3.5.2: незамкнутый остаток сети")
+                    raise CoreGapError("imprint 3.5.2: unclosed remainder of the network")
                 cur = cont[0]
             cycles.append((surface, pts, metas))
     return paths, cycles
@@ -1497,11 +1497,11 @@ def _check_imprint_sides(face, nf, pts, segs):
                 ok = (a1 != a2) and (b1 != b2) and (a1 != b1)
                 if not ok:
                     _warnings.warn(GeometryWarning(
-                        "проверка сторон разреза: pm=(%.3f,%.3f,%.3f) p+: face=%s nf=%s | p-: face=%s nf=%s | surf=%s"
+                        "cut side check: pm=(%.3f,%.3f,%.3f) p+: face=%s nf=%s | p-: face=%s nf=%s | surf=%s"
                         % (pm.x, pm.y, pm.z, a1, a2, b1, b2, type(face.surface).__name__)), stacklevel=2)
                 return
     except Micro3DError as ex:                      # отладочная проверка (флаг выкл): отказ — предупреждением
-        _warnings.warn(GeometryWarning("проверка сторон разреза не выполнена: %s" % ex), stacklevel=2)
+        _warnings.warn(GeometryWarning("cut side check failed: %s" % ex), stacklevel=2)
 
 
 def _seam_angle_of(edge, surf):

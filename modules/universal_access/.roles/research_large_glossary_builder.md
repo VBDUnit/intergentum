@@ -443,6 +443,7 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 
 1. web_search for a glossary, a standard or an overview of the domain; fetch 2–5 of the best pages. fetch takes only http(s) addresses, several in one call separated by ";". Always fill context with what exactly you want to learn: a large answer is compressed by it, and an empty context loses the details you need. Search queries go to web_search, never to fetch.
 2. Write _synonyms.json: {"term": ["synonym", "abbreviation", "other language"], ...}.
+3. Return your answer: call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
 
 # Budget
 

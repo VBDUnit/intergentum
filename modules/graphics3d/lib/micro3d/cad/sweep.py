@@ -41,9 +41,9 @@ def extrude_face(brep, face, d, tag_prefix=None, tags=None):
     """
     dv = _v(d)
     if dv.length() < 1e-12:
-        raise UnsupportedError("выдавливание на нулевую длину",
+        raise UnsupportedError("extrusion to zero length",
                                code="EXTRUDE_ZERO_DEPTH",
-                               hint="задайте depth ≠ 0")
+                               hint="give depth ≠ 0")
     # нормаль F ДО sweep: петля F обходит материал слева относительно неё; _fix_top_bottom
     # потом может переставить нормаль крышки, а правило для боковин опирается на исходную
     n_F0 = None
@@ -278,9 +278,9 @@ def _assign_side_surface(sf, dv, brep=None, ref_center=None):
         n = (b - a).cross(dv)
         if n.length() < 1e-12:
             raise UnsupportedError(
-                "ребро профиля параллельно направлению выдавливания — грань вырождена",
+                "a profile edge is parallel to the extrusion direction — the face is degenerate",
                 code="OBLIQUE_UNSUPPORTED",
-                hint="выдавливание идёт только по ±нормали плоскости эскиза")
+                hint="extrusion goes only along ±the sketch plane normal")
         n = n * (1.0 / n.length())
         # знак (b−a)×dv зависит от направления обхода контура → ориентируем ПО ФАКТУ:
         # нормаль должна смотреть от центроида тела наружу
@@ -291,9 +291,9 @@ def _assign_side_surface(sf, dv, brep=None, ref_center=None):
         sf.surface = PlaneSurface(origin=a, normal=n)
         return
     raise UnsupportedError(
-        "боковая грань: не определено, какой поверхностью её накрыть",
+        "side face: it is not defined which surface should cover it",
         code="EXTRUDE_NO_SURFACE",
-        hint="ребро профиля должно нести Line или Circle")
+        hint="a profile edge must carry a Line or a Circle")
 
 
 def _rebuild_top_curves(brep, dv, du, sides=None):

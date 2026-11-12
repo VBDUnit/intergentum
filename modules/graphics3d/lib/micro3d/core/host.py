@@ -22,6 +22,9 @@
                                    read_at(off, n), close(), контекст
   real_path(путь) → str            канонический путь
   write_file(путь, bytes)          записать файл целиком (IO: `save`); нет метода — записи нет
+  gpu_allowed() → bool             слою «GPU ОС» можно открывать видеокарту (нет метода — можно)
+  gpu_limits() → {"max_bytes": n}  потолок памяти GPU (нет метода — умолчание слоя, `gpu.device`)
+  gpu_isolated() → bool            вызывающий уже в песочнице — GPU в этом же процессе (нет — свой процесс)
 Подробный спецдок дверей — у Дмитрия, пересмотр — после обкатки 3D-либы [Д].
 """
 import ntpath as _ntpath
@@ -82,11 +85,11 @@ def open_regular(path):
     """Открыть файл через дверь → handle. Только обычный файл (FIFO, устройство, папка под именем
     шрифта отвергаются дверью по открытому дескриптору); дверь без файлов — UnsupportedError."""
     if not host_has("open_file"):
-        raise UnsupportedError("файл %r: дверь хоста не даёт доступа к файлам" % (path,))
+        raise UnsupportedError("file %r: the host door gives no file access" % (path,))
     try:
         return get_host().open_file(path)
     except OSError as e:
-        raise MalformedError("файл %r не открывается: %s" % (path, e.strerror or e)) from None
+        raise MalformedError("file %r cannot be opened: %s" % (path, e.strerror or e)) from None
 
 
 def read_file(path, h):
@@ -107,11 +110,11 @@ def write_file(path, data):
     """Записать байты в файл ЧЕРЕЗ ДВЕРЬ (`write_file` двери; дверь без записи — UnsupportedError).
     Одно место для `write_png(путь)`, `sketch_svg(path=)` (письмо канона К12)."""
     if not host_has("write_file"):
-        raise UnsupportedError("файл %r: дверь хоста не даёт записи файлов" % (path,))
+        raise UnsupportedError("file %r: the host door gives no file writing" % (path,))
     try:
         get_host().write_file(path, bytes(data))
     except OSError as e:
-        raise MalformedError("файл %r не записывается: %s" % (path, e.strerror or e)) from None
+        raise MalformedError("file %r cannot be written: %s" % (path, e.strerror or e)) from None
     return path
 
 
@@ -119,6 +122,6 @@ def monotonic():
     """Часы двери (`monotonic`); дверь без часов — `UnsupportedError` (часы — только дверью)."""
     fn = getattr(get_host(), "monotonic", None)
     if fn is None:
-        raise UnsupportedError("часы: дверь хоста не даёт monotonic()")
+        raise UnsupportedError("clock: the host door gives no monotonic()")
     return fn()
 

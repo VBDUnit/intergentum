@@ -99,7 +99,7 @@ def publish(asker_id, outcome):
 def _windows(room_id):
     """Есть ли открытое окно, в зоне которого эта комната: живой сервер gui с подключённым потоком."""
     for _activity_id, server in state.SERVERS.snapshot():
-        if server.is_alive() and server.broadcaster.connected() and server.in_zone(room_id):
+        if server.is_alive() and server.broadcaster.has_streams() and server.in_zone(room_id):
             return True
     return False
 

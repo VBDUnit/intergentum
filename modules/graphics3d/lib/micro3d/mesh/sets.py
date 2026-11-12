@@ -43,14 +43,14 @@ class LineSet(_KernelGeometry):
     def validate(self, h):
         vc = self.vertex_count
         if len(self.positions) != 3 * vc:
-            raise MalformedError("positions: длина не кратна 3*vertex_count")
+            raise MalformedError("positions: length is not a multiple of 3*vertex_count")
         if len(self.segments) != 2 * self.segment_count:
-            raise MalformedError("segments: длина не кратна 2*segment_count")
+            raise MalformedError("segments: length is not a multiple of 2*segment_count")
         h.stress()
         h.stress_amount(len(self.segments)   / 1024.0)
         for v in self.segments:
             if v >= vc:
-                raise MalformedError("индекс отрезка вне диапазона")
+                raise MalformedError("segment index out of range")
         return self
 
     def __repr__(self):
@@ -82,10 +82,10 @@ class PointSet(_KernelGeometry):
     def validate(self, h):
         vc = self.vertex_count
         if len(self.positions) != 3 * vc:
-            raise MalformedError("positions: длина не кратна 3*vertex_count")
+            raise MalformedError("positions: length is not a multiple of 3*vertex_count")
         for name, (comp, arr) in self.channels.items():
             if len(arr) != comp * vc:
-                raise MalformedError("канал %r: длина не совпадает" % name)
+                raise MalformedError("channel %r: length does not match" % name)
         return self
 
     def __repr__(self):

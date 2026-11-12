@@ -60,9 +60,9 @@ def _size(size):
     try:
         v = float(size)
     except (TypeError, ValueError, OverflowError):
-        raise MalformedError("текст: кегль — положительное конечное число пикселей") from None
+        raise MalformedError("text: size — a positive finite number of pixels") from None
     if not (v > 0.0) or v == float("inf"):
-        raise MalformedError("текст: кегль — положительное конечное число пикселей")
+        raise MalformedError("text: size — a positive finite number of pixels")
     return v
 
 
@@ -315,7 +315,7 @@ def distinguishable(lib, family, variant, candidates, size, threshold, keep="", 
         if a in gone or b in gone:
             continue
         if a in keep and b in keep:
-            raise MalformedError("знаки «%s» и «%s» ближе порога (%.3f < %.3f) — кегль мал" % (a, b, d, threshold))
+            raise MalformedError('characters "%s" and "%s" are closer than the threshold (%.3f < %.3f) — the size is too small' % (a, b, d, threshold))
         victim, twin = (b, a) if b not in keep else (a, b)
         gone.add(victim)
         removed.append((victim, twin, d))

@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"
-tz = "plan/TZ_chromewire_integration_2026-11-10.md"
+area = "modules"                                  # graphics3d: видеокарта в воркерах и песочнице
+tz = "plan/STATUS_graphics3d_2026-11-09.md"

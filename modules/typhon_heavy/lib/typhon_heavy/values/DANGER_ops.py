@@ -38,7 +38,14 @@ from .DANGER_decimal import Dec
 from . import DANGER_dictionary as ddict
 from . import DANGER_set as sv
 from . import DANGER_lazy as _lazy
+# Хэндл объекта пакета. Модуль без зависимостей, кольца нет. Проверка `type(v) is _ХЭНДЛ` —
+# точка входа протокола объекта (0.10.0) в каждой операции: дальше — `DANGER_protocol`.
+from .DANGER_handles import CustomObjectHandler as _ХЭНДЛ
 
+
+def _протокол():
+    from . import DANGER_protocol as п                # отложенно: протокол импортирует `calls`
+    return п
 
 # ───────────────────────── ошибки-помощники ─────────────────────────
 
@@ -97,7 +104,7 @@ def type_name(v):
         return v.kind            # range / enumerate / zip / reversed / finditer
     from . import DANGER_handles as _handles
     if _handles.is_handle(v):
-        return v._type_name      # объект пакета — своё имя типа
+        return v._видимое        # объект пакета — видимое имя типа (у модуля — `module`)
     from . import DANGER_types as _types
     if isinstance(v, _types.TyphonType):
         return "type"
@@ -253,7 +260,8 @@ def truthiness(serotonin, v, registry=None):
         if registry is None or not registry.is_live(serotonin, registry.номер_своего(v)):
             raise TyphonError(ErrorKind.TYPE, "stale reference", None,
                               debug="недействительный хэндл (нет в реестре прогона)")
-        return True
+        # 0.10.0: как Python — `@typhon_bool`, иначе `@typhon_len` (0 — ложь), иначе истина.
+        return _протокол().истинность(serotonin, v)
     _type_error("cannot determine truth value of this object")
 
 
@@ -695,6 +703,11 @@ def floordiv(serotonin, a, b):
 
 
 def mod(serotonin, a, b):
+    # 0.11.1: `'%d items' % n` — форматирование строки, как в Python. Байты — по-прежнему
+    # отказ с рецептом (`_coerce`).
+    if type(a) is str:
+        from . import DANGER_percent as _процент
+        return _процент.percent_format(serotonin, a, b)
     kind, x, y = _coerce(serotonin, a, b, "%")
     if kind == "decimal":
         return x % y
@@ -826,6 +839,15 @@ def bit_xor(serotonin, a, b):
     return x ^ y
 
 
+def binary(serotonin, op, a, b):
+    """Бинарный оператор языка по его знаку. Точка входа протокола объекта (0.10.0): объект
+    пакета с любой стороны — `DANGER_protocol.бинарный` (левый, отражённый, отказ); иначе —
+    функция операции. Через неё идут выражения, составное присваивание и `sum`."""
+    if type(a) is _ХЭНДЛ or type(b) is _ХЭНДЛ:
+        return _протокол().бинарный(serotonin, op, a, b)
+    return _БИНАРНЫЕ[op](serotonin, a, b)
+
+
 def _require_int(v, op):
     if isinstance(v, bool):
         return int(v)
@@ -834,10 +856,19 @@ def _require_int(v, op):
     _type_error("unsupported operand type for %s: '%s'" % (op, type_name(v)))
 
 
+# Знак → операция. Тот же набор, что у разбора; `binary` выше берёт отсюда.
+_БИНАРНЫЕ = {
+    "+": add, "-": sub, "*": mul, "/": truediv, "//": floordiv, "%": mod, "**": power,
+    "<<": lshift, ">>": rshift, "&": bit_and, "|": bit_or, "^": bit_xor,
+}
+
+
 # унарные
 
 def neg(serotonin, a):
     if _num_kind(a) is None:
+        if type(a) is _ХЭНДЛ:
+            return _протокол().унарный(serotonin, "-", a)
         _type_error("bad operand type for unary -: '%s'" % type_name(a))
     if isinstance(a, Dec):
         return -a
@@ -853,6 +884,8 @@ def neg(serotonin, a):
 
 def pos(serotonin, a):
     if _num_kind(a) is None:
+        if type(a) is _ХЭНДЛ:
+            return _протокол().унарный(serotonin, "+", a)
         _type_error("bad operand type for unary +: '%s'" % type_name(a))
     if isinstance(a, Dec):
         return +a
@@ -867,6 +900,8 @@ def pos(serotonin, a):
 
 
 def invert(serotonin, a):
+    if type(a) is _ХЭНДЛ:
+        return _протокол().унарный(serotonin, "~", a)
     x = _require_int(a, "~")
     serotonin.stress(1)
     serotonin.stress_magnitude(x, _РАЗРЯДЫ_БИТ)
@@ -960,6 +995,11 @@ def _deep_equal(serotonin, a, b, level=0):
         # ни одной веткой выше (оно не контейнер, не строка, не байты, не «ничего» и не
         # число), так что до этого места доходит гарантированно. Разница по времени видна на
         # любом переборе со сравнением.
+        #
+        # ⚠ 0.10.0: объект пакета с пометкой `@typhon_compare("==")` — через протокол. Сначала
+        # тождество (тот же объект — равен, фасад не зовётся), как в Python.
+        if type(a) is _ХЭНДЛ or type(b) is _ХЭНДЛ:
+            return _протокол().равны(serotonin, a, b)
         return a is b
     # ХВОСТ. Досюда доходит только пара, в которой хотя бы одно значение не опознано НИ ОДНОЙ
     # веткой выше — то есть тип, которого в языке быть не должно. Законные разнотипные
@@ -979,6 +1019,9 @@ def equal(serotonin, a, b):
 
 
 def not_equal(serotonin, a, b):
+    if type(a) is _ХЭНДЛ or type(b) is _ХЭНДЛ:
+        # Своя пометка `!=` у объекта пакета — её; нет — отрицание `==`, как в Python.
+        return _протокол().не_равны(serotonin, a, b)
     return not _deep_equal(serotonin, a, b, 0)
 
 
@@ -1027,6 +1070,15 @@ def _compare(serotonin, a, b, level=0):
         return _compare_seq(serotonin, a, b, level)
     if isinstance(a, tuple) and isinstance(b, tuple):
         return _compare_seq(serotonin, a, b, level)
+    if type(a) is _ХЭНДЛ or type(b) is _ХЭНДЛ:
+        # Трёхзначное сравнение (сортировка, сравнение списков) — только через `<`, как у
+        # сортировки Python: a < b → -1, b < a → 1, иначе равны.
+        п = _протокол()
+        if п.порядок(serotonin, "<", a, b):
+            return -1
+        if п.порядок(serotonin, "<", b, a):
+            return 1
+        return 0
     _type_error("ordering not supported between instances of '%s' and '%s'" % (type_name(a), type_name(b)))
 
 
@@ -1103,25 +1155,39 @@ def _set_symdiff(serotonin, a, b):
 # Сравнения множеств — ЧАСТИЧНЫЙ порядок (подмножество), не полный: несравнимая пара даёт False в обе
 # стороны. Поэтому модель _compare (−1/0/1) к ним неприменима — перехватываем ДО неё. Множество с
 # НЕ-множеством падает в _compare, где ветки для set нет → ошибка типа (как несравнимые типы в Python).
+def _порядок_объекта(serotonin, оп, a, b):
+    """`<` и т. п. с объектом пакета: левый `оп`, затем отражённый у правого (как Python), а
+    не через трёхзначное сравнение — иначе `a > b` звал бы `__lt__` вместо `__gt__`."""
+    return _протокол().порядок(serotonin, оп, a, b)
+
+
 def lt(serotonin, a, b):
+    if type(a) is _ХЭНДЛ or type(b) is _ХЭНДЛ:
+        return _порядок_объекта(serotonin, "<", a, b)
     if _both_sets(a, b):                                       # строгое подмножество: a ⊂ b
         return sv.length(a) < sv.length(b) and _set_subset(serotonin, a, b)
     return _compare(serotonin, a, b) < 0
 
 
 def le(serotonin, a, b):
+    if type(a) is _ХЭНДЛ or type(b) is _ХЭНДЛ:
+        return _порядок_объекта(serotonin, "<=", a, b)
     if _both_sets(a, b):                                       # подмножество (нестрогое): a ⊆ b
         return _set_subset(serotonin, a, b)
     return _compare(serotonin, a, b) <= 0
 
 
 def gt(serotonin, a, b):
+    if type(a) is _ХЭНДЛ or type(b) is _ХЭНДЛ:
+        return _порядок_объекта(serotonin, ">", a, b)
     if _both_sets(a, b):                                       # строгое надмножество: a ⊃ b
         return sv.length(b) < sv.length(a) and _set_subset(serotonin, b, a)
     return _compare(serotonin, a, b) > 0
 
 
 def ge(serotonin, a, b):
+    if type(a) is _ХЭНДЛ or type(b) is _ХЭНДЛ:
+        return _порядок_объекта(serotonin, ">=", a, b)
     if _both_sets(a, b):                                       # надмножество (нестрогое): a ⊇ b
         return _set_subset(serotonin, b, a)
     return _compare(serotonin, a, b) >= 0
@@ -1184,6 +1250,8 @@ def contains(serotonin, item, container):
             if _deep_equal(serotonin, item, el, 0):
                 return True
         return False
+    if type(container) is _ХЭНДЛ:
+        return _протокол().содержит(serotonin, item, container)
     _type_error("argument of type '%s' is not iterable" % type_name(container))
 
 
@@ -1218,6 +1286,8 @@ def get_item(serotonin, container, key):
     from . import DANGER_regex as _re
     if isinstance(container, _re.Match):
         return _re.match_get_item(serotonin, container, key)   # m[n] / m["имя"] = m.group(...)
+    if type(container) is _ХЭНДЛ:
+        return _протокол().элемент(serotonin, container, key)
     _type_error("'%s' object is not subscriptable" % type_name(container))
 
 
@@ -1232,25 +1302,119 @@ def set_item(serotonin, container, key, value):
         stress_traverse(serotonin, value, 0)
         ddict.__safe__set__(container, key, value)
         return
+    if type(container) is _ХЭНДЛ:
+        _протокол().записать(serotonin, container, key, value)
+        return
     if isinstance(container, (tuple, str, bytes)):
         _type_error("'%s' object does not support item assignment" % type_name(container))
     _type_error("'%s' object does not support item assignment" % type_name(container))
 
 
-def get_slice(serotonin, seq, start, stop, step):
-    if not isinstance(seq, (list, tuple, str, bytes)):
-        _type_error("'%s' object is not subscriptable" % type_name(seq))
-    for name, val in (("начало", start), ("конец", stop), ("шаг", step)):
+def _проверить_границы_среза(start, stop, step):
+    """Границы среза — целые или None; шаг не ноль. Тексты — питоновские.
+
+    ⚠ 0.10.0: прежний текст подставлял в английскую фразу РУССКОЕ имя границы («slice начало
+    must be...») — агент видел посреди отказа слово на чужом языке. Python говорит одной
+    фразой для всех трёх, так и здесь."""
+    for val in (start, stop, step):
         if val is not None and (isinstance(val, bool) or not isinstance(val, int)):
-            _type_error("slice %s must be an integer or None" % name)
+            _type_error("slice indices must be integers or None")
     if step == 0:
         _err_value("slice step cannot be zero")
+
+
+def _срез_для_объекта(start, stop, step):
+    """Срез индекса объекта пакета — питоновский `slice` (0.10.0). Границы — целые или None;
+    шаг 0 решает фасад (длину и смысл знает он). Живёт только внутри скобок индекса."""
+    for val in (start, stop, step):
+        if val is not None and (isinstance(val, bool) or not isinstance(val, int)):
+            _type_error("slice indices must be integers or None")
+    return slice(start, stop, step)
+
+
+def get_slice(serotonin, seq, start, stop, step):
+    if type(seq) is _ХЭНДЛ:
+        return _протокол().элемент(serotonin, seq, _срез_для_объекта(start, stop, step))
+    if not isinstance(seq, (list, tuple, str, bytes)):
+        _type_error("'%s' object is not subscriptable" % type_name(seq))
+    _проверить_границы_среза(start, stop, step)
     sl = slice(start, stop, step)
     length = len(range(*sl.indices(len(seq))))   # размер результата без построения
     serotonin.stress(1)
     serotonin.stress_magnitude(length, _ЭЛЕМЕНТЫ_БИТ)
     serotonin.stress(length)
     return seq[sl]
+
+
+# ───────────────────────── del (0.10.0, флаг `allow_del`) ─────────────────────────
+#
+# ⚠ ЦЕНА `del` — пол 100 за КАЖДУЮ цель плюс размер работы. Решение пользователя: «del должен
+# быть дорогой». Пол — не за работу (удалить имя дёшево), а за то, что удаление меняет
+# состояние, на которое опирается остальной скрипт; цикл из миллиона `del` должен стоить
+# заметно, а не как миллион присваиваний.
+#
+# Размер — сдвиг хвоста: удаление из середины списка двигает всё, что правее. Разбор списка
+# на миллион по одному с начала квадратичен по работе — и теперь по стрессу: он выгорает.
+ЦЕНА_DEL = 100
+
+_НЕ_УДАЛЯЕТСЯ = "'%s' object doesn't support item deletion"     # буква в букву как у Python
+
+
+def del_item(serotonin, container, key):
+    """`del container[key]` — индекс списка или ключ словаря."""
+    serotonin.stress(ЦЕНА_DEL)                                   # пол: удаление
+    if isinstance(container, list):
+        idx = _norm_index(key, len(container))
+        # Хвост `[idx, len)` сдвигается на одну позицию. Длина хвоста — длина диапазона, без
+        # арифметики в нашем коде: величина ограничена длиной настоящего списка.
+        serotonin.stress_magnitude(len(container), _ЭЛЕМЕНТЫ_БИТ)
+        serotonin.stress(len(range(idx, len(container))))
+        del container[idx]
+        return
+    if isinstance(container, ddict.TyphonDict):
+        check_dict_key(serotonin, key)
+        найдено, _ = ddict.pop(container, key)                     # сдвиг хвоста платит словарь
+        if not найдено:
+            raise _err(ErrorKind.KEY, "key not found")
+        return
+    if type(container) is _ХЭНДЛ:                                # `@typhon_delitem`
+        _протокол().удалить(serotonin, container, key)
+        return
+    _type_error(_НЕ_УДАЛЯЕТСЯ % type_name(container))
+
+
+def del_slice(serotonin, container, start, stop, step):
+    """`del container[start:stop:step]` — только список, как в Python (кортеж, строка, байты
+    неизменяемы). Цена: пол, длина вырезаемого и сдвиг хвоста от первой удаляемой позиции."""
+    serotonin.stress(ЦЕНА_DEL)
+    if type(container) is _ХЭНДЛ:
+        _протокол().удалить(serotonin, container, _срез_для_объекта(start, stop, step))
+        return
+    if not isinstance(container, list):
+        _type_error(_НЕ_УДАЛЯЕТСЯ % type_name(container))
+    _проверить_границы_среза(start, stop, step)
+    позиции = range(*slice(start, stop, step).indices(len(container)))
+    serotonin.stress_magnitude(len(container), _ЭЛЕМЕНТЫ_БИТ)
+    serotonin.stress(len(позиции))                                 # вырезаемое
+    if len(позиции):
+        # Сдвиг хвоста — от НИЖНЕЙ удаляемой позиции. `min()` по диапазону перебрал бы его
+        # целиком; индекс диапазона — O(1).
+        нижняя = позиции[-1] if позиции.step < 0 else позиции[0]
+        serotonin.stress(len(range(нижняя, len(container))))         # сдвиг хвоста
+    del container[start:stop:step]
+
+
+def delete_member(serotonin, value, name, registry=None, type_registry=None):
+    """`del value.name`. У значений языка удаляемых членов нет — текст как у записи."""
+    serotonin.stress(ЦЕНА_DEL)
+    if not isinstance(name, str) or not name:
+        _type_error("attribute name must be a non-empty string")
+    if name.startswith("_"):
+        raise _err(ErrorKind.VALUE, "access to private attributes is restricted")
+    if type(value) is _ХЭНДЛ:                                    # `@typhon_delattr`
+        _протокол().удалить_атрибут(serotonin, value, name)
+        return
+    _type_error("'%s' object attribute '%s' is read-only" % (type_name(value), name))
 
 
 # ───────────────────────── доступ к методам («точка») ─────────────────────────
@@ -1461,6 +1625,8 @@ def is_iterable(value):
 
     Списывает вызывающий: у него есть контекст, за что платит, а у предиката его нет.
     """
+    if type(value) is _ХЭНДЛ:
+        return _протокол().перебираемый(value)        # по пометке типа, без вызова фасада
     return isinstance(value, _перечисляемые_типы())
 
 
@@ -1518,6 +1684,10 @@ def iter_elements(serotonin, value):
     if isinstance(value, _lazy.LazySeq):
         return list(value.stream(serotonin))     # материализуем поток (нужен снимок: распаковка, list(), sum()…)
     from . import DANGER_files as _files
+    if type(value) is _ХЭНДЛ:
+        # Объект пакета: снимок — весь перебор (поток платит за каждый шаг).
+        serotonin.stress(1)
+        return list(_протокол().перебор(serotonin, value))
     строки = _files.all_lines(serotonin, value)  # файл скрипта: строки до конца, каждая оплачена чтением
     if строки is not None:
         return строки
@@ -1539,4 +1709,6 @@ def iter_stream(serotonin, value):
     поток = _files.iter_lines(serotonin, value)  # `for line in f` — лениво, строка за строкой
     if поток is not None:
         return поток
+    if type(value) is _ХЭНДЛ:
+        return _протокол().перебор(serotonin, value)   # каждый `for` — `@typhon_iter` заново
     return iter(iter_elements(serotonin, value))

@@ -37,7 +37,7 @@ class Planes:
         names = set()
         for sp in specs:
             if sp[0] in names:
-                raise MalformedError("плоскость %r объявлена дважды" % (sp[0],))
+                raise MalformedError("plane %r declared twice" % (sp[0],))
             names.add(sp[0])
         self.specs = specs
         self._h = h

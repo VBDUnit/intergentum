@@ -27,12 +27,18 @@ microimg (растр). TyphonHeavy 0.7.1 / 0.8.0.
 
 import re
 
+_ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_release", "typhon_type",
+               "typhon_visible", "typhon_constructor", "typhon_getitem", "typhon_iter",
+               "typhon_len", "typhon_repr", "typhon_str", "typhon_exclude", "is_script_file",
+               "script_file_read", "script_file_write", "script_file_name", "ScriptFileToken")
 try:
-    from typhon_heavy.facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    from typhon_heavy import facade_kit as _кит
 except ImportError:                                            # голый Python
-    from facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    import facade_kit as _кит
+(Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible, typhon_constructor,
+ typhon_getitem, typhon_iter, typhon_len, typhon_repr, typhon_str, typhon_exclude,
+ is_script_file, script_file_read, script_file_write, script_file_name, ScriptFileToken) = (
+    getattr(_кит, _и) for _и in _ИМЕНА_КИТА)
 
 import microbarcode as _mb
 import microqrdetect as _mq
@@ -144,9 +150,28 @@ def _либа(функция, *арг, **кв):
         _отказ(_текст_либы(беда))
 
 
+def _прочитать_открытый(milieu, fp):
+    """Файл, открытый скриптом в 'rb': целиком, кусками; заряд чтения отпускается."""
+    куски = []
+    всего = 0
+    while True:
+        кусок = script_file_read(fp, 1 << 20)
+        if not кусок:
+            break
+        куски.append(кусок)
+        всего += len(кусок)
+        milieu.organism.stress_magnitude(всего, БИТ_ДЛИНЫ)
+    if isinstance(fp, ScriptFileToken):
+        milieu.organism.release(всего)
+    _оплатить(milieu.organism, всего)
+    return b"".join(куски)
+
+
 def _прочитать(milieu, путь):
+    if is_script_file(путь):
+        return _прочитать_открытый(milieu, путь)
     if not isinstance(путь, str):
-        _не_тот_тип("expected a file name as str")
+        _не_тот_тип("expected a file name or a file opened with 'rb'")
     try:
         данные = bytes(milieu.sfs.read_bytes(путь))
     except FileNotFoundError:
@@ -164,8 +189,12 @@ def _прочитать(milieu, путь):
 
 
 def _записать(milieu, путь, данные):
+    if is_script_file(путь):
+        _оплатить(milieu.organism, len(данные))
+        script_file_write(путь, bytes(данные))
+        return
     if not isinstance(путь, str):
-        _не_тот_тип("expected a file name as str")
+        _не_тот_тип("expected a file name or a file opened with 'wb'")
     длина = len(данные)
     _оплатить(milieu.organism, длина)
     try:
@@ -399,36 +428,12 @@ _УРОВНИ = {1: "L", 0: "M", 3: "Q", 2: "H"}
 
 
 @typhon_type
-class QrConstants:
-    TYPHON_DESCRIPTION = ("Error correction levels, as qrcode.constants: ERROR_CORRECT_L "
-                          "(7%), ERROR_CORRECT_M (15%, the default), ERROR_CORRECT_Q (25%), "
-                          "ERROR_CORRECT_H (30%).")
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    def _уровень(значение, описание):                           # noqa: N805
-        def получить(self):
-            self.milieu.organism.stress(1)
-            return значение
-        получить.__annotations__ = {"return": "int"}
-        return typhon_visible(описание)(property(получить))
-
-    ERROR_CORRECT_L = _уровень(1, "Level L: about 7% of the code can be restored.")
-    ERROR_CORRECT_M = _уровень(0, "Level M: about 15% can be restored; the default.")
-    ERROR_CORRECT_Q = _уровень(3, "Level Q: about 25% can be restored.")
-    ERROR_CORRECT_H = _уровень(2, "Level H: about 30% can be restored; use with a logo.")
-    del _уровень
-
-
-@typhon_type
 class ImageFactory:
     """Метка фабрики изображения qrcode (класс у пакета; здесь — значение с именем)."""
 
-    TYPHON_DESCRIPTION = ("An image factory of qrcode, passed as image_factory=: PilImage "
-                          "(raster), PyPNGImage, SvgImage, SvgPathImage, SvgFragmentImage, "
-                          "SvgFillImage, StyledPilImage.")
+    TYPHON_DESCRIPTION = ("An image factory, passed as image_factory=: PilImage (raster), "
+                          "PyPNGImage, SvgImage, SvgPathImage, SvgFragmentImage, SvgFillImage, "
+                          "StyledPilImage.")
 
     def __init__(self, milieu, имя=None):
         self.milieu = milieu
@@ -446,32 +451,8 @@ _ФАБРИКИ_SVG = ("SvgImage", "SvgPathImage", "SvgFragmentImage", "SvgFillI
 
 
 @typhon_type
-class QrImageSvg:
-    TYPHON_DESCRIPTION = ("SVG image factories, as qrcode.image.svg: SvgImage, SvgPathImage, "
-                          "SvgFragmentImage, SvgFillImage.")
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    def _фабрика(имя):                                          # noqa: N805
-        def получить(self):
-            self.milieu.organism.stress(1)
-            return ImageFactory(self.milieu, имя)
-        получить.__annotations__ = {"return": "ImageFactory"}
-        return typhon_visible("SVG factory %s: make_image(image_factory=...) gives an SVG "
-                              "image; save it as .svg." % имя)(property(получить))
-
-    SvgImage = _фабрика("SvgImage")
-    SvgPathImage = _фабрика("SvgPathImage")
-    SvgFragmentImage = _фабрика("SvgFragmentImage")
-    SvgFillImage = _фабрика("SvgFillImage")
-    del _фабрика
-
-
-@typhon_type
 class ModuleDrawer:
-    TYPHON_DESCRIPTION = "A module shape for StyledPilImage, as qrcode's module drawers."
+    TYPHON_DESCRIPTION = "A module shape for StyledPilImage: module_drawer= or eye_drawer=."
 
     def __init__(self, milieu, вид=None, параметры=None):
         self.milieu = milieu
@@ -482,7 +463,7 @@ class ModuleDrawer:
 
 @typhon_type
 class ColorMask:
-    TYPHON_DESCRIPTION = "A color mask for StyledPilImage, as qrcode's color masks."
+    TYPHON_DESCRIPTION = "A color mask for StyledPilImage: color_mask=."
 
     def __init__(self, milieu, вид=None, параметры=None):
         self.milieu = milieu
@@ -499,188 +480,15 @@ _ГЛАЗА = {"square": "square", "connected": "rounded", "dot": "circle", "rou
 _СВОИ_ФОРМЫ = ("gapped", "vbars", "hbars")     # у microbarcode таких нет — рисует фасад
 
 
-@typhon_type
-class QrModuleDrawers:
-    TYPHON_DESCRIPTION = (
-        "Module shapes for StyledPilImage, as qrcode.image.styles.moduledrawers (and its .pil "
-        "submodule): SquareModuleDrawer(), RoundedModuleDrawer(), CircleModuleDrawer(), "
-        "GappedSquareModuleDrawer(), VerticalBarsDrawer(), HorizontalBarsDrawer().")
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    def _ящик(имя):                                              # noqa: N805
-        def сделать(self, **kwargs):
-            self.milieu.organism.stress(1)
-            return ModuleDrawer(self.milieu, _ФОРМЫ[имя], kwargs)
-        сделать.__name__ = имя
-        сделать.__annotations__ = {"kwargs": "object", "return": "ModuleDrawer"}
-        return typhon_visible("Module shape %s(); pass as module_drawer= or eye_drawer=."
-                              % имя)(сделать)
-
-    SquareModuleDrawer = _ящик("SquareModuleDrawer")
-    RoundedModuleDrawer = _ящик("RoundedModuleDrawer")
-    CircleModuleDrawer = _ящик("CircleModuleDrawer")
-    GappedSquareModuleDrawer = _ящик("GappedSquareModuleDrawer")
-    VerticalBarsDrawer = _ящик("VerticalBarsDrawer")
-    HorizontalBarsDrawer = _ящик("HorizontalBarsDrawer")
-    del _ящик
-
-    @typhon_visible("The same drawers, as qrcode.image.styles.moduledrawers.pil.")
-    @property
-    def pil(self) -> "QrModuleDrawers":
-        self.milieu.organism.stress(1)
-        return self
-
-
-@typhon_type
-class QrColorMasks:
-    TYPHON_DESCRIPTION = (
-        "Color masks for StyledPilImage, as qrcode.image.styles.colormasks: "
-        "SolidFillColorMask(back_color, front_color), RadialGradiantColorMask(back_color, "
-        "center_color, edge_color), SquareGradiantColorMask(back_color, center_color, "
-        "edge_color), HorizontalGradiantColorMask(back_color, left_color, right_color), "
-        "VerticalGradiantColorMask(back_color, top_color, bottom_color). Colors are (r, g, b) "
-        "tuples.")
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    def _маска(self, вид, **п):
-        self.milieu.organism.stress(1)
-        return ColorMask(self.milieu, вид, п)
-
-    @typhon_visible("One front color on one back color.")
-    def SolidFillColorMask(self, back_color: tuple = (255, 255, 255),
-                           front_color: tuple = (0, 0, 0)) -> "ColorMask":
-        return self._маска("solid", back=back_color, a=front_color)
-
-    @typhon_visible("Front color from center_color in the middle to edge_color at the edges.")
-    def RadialGradiantColorMask(self, back_color: tuple = (255, 255, 255),
-                                center_color: tuple = (0, 0, 0),
-                                edge_color: tuple = (0, 0, 255)) -> "ColorMask":
-        return self._маска("radial", back=back_color, a=center_color, b=edge_color)
-
-    @typhon_visible("Like the radial mask, square in shape.")
-    def SquareGradiantColorMask(self, back_color: tuple = (255, 255, 255),
-                                center_color: tuple = (0, 0, 0),
-                                edge_color: tuple = (0, 0, 255)) -> "ColorMask":
-        return self._маска("radial", back=back_color, a=center_color, b=edge_color)
-
-    @typhon_visible("Front color from left_color to right_color.")
-    def HorizontalGradiantColorMask(self, back_color: tuple = (255, 255, 255),
-                                    left_color: tuple = (0, 0, 0),
-                                    right_color: tuple = (0, 0, 255)) -> "ColorMask":
-        return self._маска("horizontal", back=back_color, a=left_color, b=right_color)
-
-    @typhon_visible("Front color from top_color to bottom_color.")
-    def VerticalGradiantColorMask(self, back_color: tuple = (255, 255, 255),
-                                  top_color: tuple = (0, 0, 0),
-                                  bottom_color: tuple = (0, 0, 255)) -> "ColorMask":
-        return self._маска("vertical", back=back_color, a=top_color, b=bottom_color)
-
-
-@typhon_type
-class QrStyles:
-    TYPHON_DESCRIPTION = ("Styles, as qrcode.image.styles: moduledrawers and colormasks.")
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("Module shapes: RoundedModuleDrawer, CircleModuleDrawer…")
-    @property
-    def moduledrawers(self) -> "QrModuleDrawers":
-        self.milieu.organism.stress(1)
-        return QrModuleDrawers(self.milieu)
-
-    @typhon_visible("Color masks: SolidFillColorMask, RadialGradiantColorMask…")
-    @property
-    def colormasks(self) -> "QrColorMasks":
-        self.milieu.organism.stress(1)
-        return QrColorMasks(self.milieu)
-
-
-@typhon_type
-class QrImageModule:
-    TYPHON_DESCRIPTION = (
-        "Image factories, as qrcode.image: svg (SvgImage, SvgPathImage…), pil.PilImage, "
-        "pure.PyPNGImage, styledpil.StyledPilImage, styles (moduledrawers, colormasks).")
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("SVG factories: qrcode.image.svg.SvgPathImage and others.")
-    @property
-    def svg(self) -> "QrImageSvg":
-        self.milieu.organism.stress(1)
-        return QrImageSvg(self.milieu)
-
-    @typhon_visible("qrcode.image.pil: its PilImage is the raster factory (the default).")
-    @property
-    def pil(self) -> "QrFactoryHolder":
-        self.milieu.organism.stress(1)
-        return QrFactoryHolder(self.milieu, "PilImage")
-
-    @typhon_visible("qrcode.image.pure: its PyPNGImage writes PNG.")
-    @property
-    def pure(self) -> "QrFactoryHolder":
-        self.milieu.organism.stress(1)
-        return QrFactoryHolder(self.milieu, "PyPNGImage")
-
-    @typhon_visible("qrcode.image.styledpil: its StyledPilImage takes module_drawer=, "
-                    "eye_drawer=, color_mask=, embeded_image_path=.")
-    @property
-    def styledpil(self) -> "QrFactoryHolder":
-        self.milieu.organism.stress(1)
-        return QrFactoryHolder(self.milieu, "StyledPilImage")
-
-    @typhon_visible("Styles: moduledrawers, colormasks.")
-    @property
-    def styles(self) -> "QrStyles":
-        self.milieu.organism.stress(1)
-        return QrStyles(self.milieu)
-
-
-@typhon_type
-class QrFactoryHolder:
-    TYPHON_DESCRIPTION = "A qrcode.image submodule holding one factory."
-
-    def __init__(self, milieu, имя=None):
-        self.milieu = milieu
-        self._typhon_handle = None
-        self._имя = имя
-
-    @typhon_visible("The raster factory PilImage.")
-    @property
-    def PilImage(self) -> "ImageFactory":
-        self.milieu.organism.stress(1)
-        return ImageFactory(self.milieu, "PilImage")
-
-    @typhon_visible("The PNG factory PyPNGImage.")
-    @property
-    def PyPNGImage(self) -> "ImageFactory":
-        self.milieu.organism.stress(1)
-        return ImageFactory(self.milieu, "PyPNGImage")
-
-    @typhon_visible("The styled raster factory StyledPilImage.")
-    @property
-    def StyledPilImage(self) -> "ImageFactory":
-        self.milieu.organism.stress(1)
-        return ImageFactory(self.milieu, "StyledPilImage")
-
-
 # ═════════════════════════ qrcode: QRCode и картинка ═════════════════════════
 
 @typhon_type
 class QRCode:
     """QRCode пакета: данные копятся add_data, make() строит матрицу."""
 
+    TYPHON_QUALNAME = "qrcode.main.QRCode"
     TYPHON_DESCRIPTION = (
-        "A QR code builder, as qrcode.QRCode(version=None, error_correction="
+        "A QR code builder: qrcode.QRCode(version=None, error_correction="
         "qrcode.constants.ERROR_CORRECT_M, box_size=10, border=4, image_factory=None, "
         "mask_pattern=None): add_data(), make(fit=True), make_image(fill_color='black', "
         "back_color='white'), get_matrix(), version, print_ascii().")
@@ -697,6 +505,19 @@ class QRCode:
         self._маска = mask_pattern
         self._данные = []
         self._матрица = None
+
+    @typhon_constructor
+    def _создать(self, version: object = None, error_correction: int = 0, box_size: int = 10,
+                 border: int = 4, image_factory: object = None,
+                 mask_pattern: object = None) -> None:
+        self.milieu.organism.stress(1)
+        self._версия = version
+        self._уровень = error_correction
+        self._бокс = box_size
+        self._рамка = border
+        self._фабрика = image_factory
+        self._маска = mask_pattern
+        self._проверить()
 
     def _проверить(self):
         if self._версия is not None and (isinstance(self._версия, bool) or
@@ -797,8 +618,8 @@ class QRCode:
         self._матрица = None
 
     @typhon_visible(
-        "The code as text blocks (two rows per line). Returns the text: a package's own "
-        "output does not reach the screen here, so print it: print(qr.print_ascii()).")
+        ("The code as text blocks (two rows per line), returned as text — write "
+        "print(qr.print_ascii()) to see it."))
     def print_ascii(self, out: object = None, tty: bool = False, invert: bool = False) -> str:
         self.milieu.organism.stress(1)
         м = self.get_matrix()
@@ -818,24 +639,25 @@ class QRCode:
         "image_factory=None). Returns an image with save('qr.png'). With "
         "image_factory=qrcode.image.styledpil.StyledPilImage it also takes module_drawer=, "
         "eye_drawer=, color_mask=, embeded_image_path='logo.png'.")
-    def make_image(self, image_factory: object = None, **kwargs) -> "QrImage":
+    def make_image(self, image_factory: object = None, **kwargs) -> "PilImage":
         self.milieu.organism.stress(1)
         self._готово()
         фабрика = image_factory or self._фабрика
         имя = фабрика._имя if isinstance(фабрика, ImageFactory) else "PilImage"
         if фабрика is not None and not isinstance(фабрика, ImageFactory):
             _не_тот_тип("image_factory must be one of qrcode.image.* factories")
-        return QrImage(self.milieu, self, имя, dict(kwargs))
+        return PilImage(self.milieu, self, имя, dict(kwargs))
 
 
 @typhon_type
-class QrImage:
+class PilImage:
     """Картинка QR: рисуется при save() (растр или SVG по фабрике)."""
 
+    TYPHON_QUALNAME = "qrcode.image.pil.PilImage"
     TYPHON_DESCRIPTION = (
-        "A drawn QR code, as qrcode's image objects: save('qr.png') (PNG, JPEG, BMP, GIF; an "
-        "SVG factory saves SVG), size, pixel_size, box_size, border, width. get_image() is "
-        "not available: save to a file and open it with Pillow.")
+        "A drawn QR code: save('qr.png') or save(f) into a file opened with 'wb' (PNG, JPEG, "
+        "BMP, GIF; an SVG factory saves SVG), size, pixel_size, box_size, border, width. To "
+        "work on it with Pillow, save it and open the file with Image.open().")
 
     def __init__(self, milieu, код=None, фабрика=None, параметры=None):
         self.milieu = milieu
@@ -1081,14 +903,16 @@ class QrImage:
                                     (_rgb(светлый[0]), светлый[1]))
         return _закодировать(self.milieu, ш, в, bgra, формат)
 
-    @typhon_visible("Save to a file: save('qr.png'); the format follows the extension or "
-                    "format='PNG'. An SVG factory writes SVG.")
-    def save(self, stream: str, format: str = None, **kwargs) -> None:
+    @typhon_visible("Save to a file: save('qr.png') or save(f) with a file opened with 'wb'; "
+                    "the format follows the extension or format='PNG'. An SVG factory writes "
+                    "SVG.")
+    def save(self, stream: object, format: str = None, **kwargs) -> None:
         self.milieu.organism.stress(1)
         if self._ф in _ФАБРИКИ_SVG:
             ф = "svg"
         else:
-            ф = _формат_по_имени(stream if isinstance(stream, str) else "", format or
+            имя = script_file_name(stream) if is_script_file(stream) else stream
+            ф = _формат_по_имени(имя if isinstance(имя, str) else "", format or
                                  kwargs.get("kind"))
         _записать(self.milieu, stream, self._байты(ф))
 
@@ -1142,14 +966,58 @@ class QrImage:
         _отказ("show() is not available: there is no screen here; save the image instead")
 
 
+def _себя(имя, описание):
+    """Подмодуль, который ведёт на сам модуль: `qrcode.image.svg` — это `qrcode`."""
+    def получить(self):
+        self.milieu.organism.stress(1)
+        return self
+    получить.__name__ = имя
+    получить.__annotations__ = {"return": "QrcodeModule"}
+    return typhon_visible("submodules::" + описание)(property(получить))
+
+
+def _фабрика(имя, описание):
+    def получить(self):
+        self.milieu.organism.stress(1)
+        return ImageFactory(self.milieu, имя)
+    получить.__name__ = имя
+    получить.__annotations__ = {"return": "ImageFactory"}
+    return typhon_visible(описание)(property(получить))
+
+
+def _уровень(имя, значение, описание):
+    def получить(self):
+        self.milieu.organism.stress(1)
+        return значение
+    получить.__name__ = имя
+    получить.__annotations__ = {"return": "int"}
+    return typhon_visible(описание)(property(получить))
+
+
+def _ящик(имя):
+    def сделать(self, **kwargs):
+        self.milieu.organism.stress(1)
+        return ModuleDrawer(self.milieu, _ФОРМЫ[имя], kwargs)
+    сделать.__name__ = имя
+    сделать.__annotations__ = {"kwargs": "object", "return": "ModuleDrawer"}
+    return typhon_visible("styles::Module shape %s(); pass as module_drawer= or eye_drawer=."
+                          % имя)(сделать)
+
+
 @typhon_type
 class QrcodeModule:
-    """Точка входа `qrcode`."""
+    """Точка входа `qrcode`. Подмодули (`qrcode.constants`, `qrcode.image.svg`,
+    `qrcode.image.styledpil`, `qrcode.image.styles.moduledrawers`…) ведут на него же."""
 
+    TYPHON_MODULE = "qrcode"
+    TYPHON_EXPORTS = {"QRCode": QRCode}
     TYPHON_DESCRIPTION = (
-        "python-qrcode, ready as `qrcode`: qrcode.make(data) returns an image to save; "
-        "qrcode.QRCode(...) for settings; constants in qrcode.constants; factories in "
-        "qrcode.image (svg, styledpil, styles.moduledrawers, styles.colormasks).")
+        "QR codes: qrcode.make(data) returns an image to save; qrcode.QRCode(...) for "
+        "settings. Constants as in qrcode.constants (ERROR_CORRECT_L…), image factories as "
+        "in qrcode.image.svg, qrcode.image.pil, qrcode.image.styledpil, module shapes as in "
+        "qrcode.image.styles.moduledrawers and color masks as in "
+        "qrcode.image.styles.colormasks — `from qrcode.image.styledpil import "
+        "StyledPilImage` works.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -1157,51 +1025,92 @@ class QrcodeModule:
 
     @typhon_visible("Make a QR image at once: make(data, **QRCode settings) — "
                     "img.save('qr.png').")
-    def make(self, data: object = None, **kwargs) -> "QrImage":
+    def make(self, data: object = None, **kwargs) -> "PilImage":
         self.milieu.organism.stress(1)
         настройки = {к: kwargs.pop(к) for к in list(kwargs)
                      if к in ("version", "error_correction", "box_size", "border",
                               "image_factory", "mask_pattern")}
-        код = QRCode(self.milieu, **настройки)
+        код = QRCode(self.milieu)
+        код._создать(**настройки)
         if data is not None:
             код.add_data(data)
         return код.make_image(**kwargs)
 
-    @typhon_visible("A configurable builder: QRCode(version=None, error_correction=..., "
-                    "box_size=10, border=4, image_factory=None, mask_pattern=None).")
-    def QRCode(self, version: object = None, error_correction: int = 0, box_size: int = 10,
-               border: int = 4, image_factory: object = None,
-               mask_pattern: object = None) -> "QRCode":
+    constants = _себя("constants", "qrcode.constants: ERROR_CORRECT_L, M, Q, H.")
+    image = _себя("image", "qrcode.image: its submodules svg, pil, pure, styledpil, styles.")
+    svg = _себя("svg", "qrcode.image.svg: SvgImage, SvgPathImage, SvgFragmentImage, "
+                       "SvgFillImage.")
+    pil = _себя("pil", "qrcode.image.pil: PilImage; also qrcode.image.styles.moduledrawers.pil.")
+    pure = _себя("pure", "qrcode.image.pure: PyPNGImage.")
+    styledpil = _себя("styledpil", "qrcode.image.styledpil: StyledPilImage.")
+    styles = _себя("styles", "qrcode.image.styles: its submodules moduledrawers, colormasks.")
+    moduledrawers = _себя("moduledrawers", "qrcode.image.styles.moduledrawers: "
+                                           "RoundedModuleDrawer and the other shapes.")
+    colormasks = _себя("colormasks", "qrcode.image.styles.colormasks: SolidFillColorMask and "
+                                     "the gradients.")
+
+    ERROR_CORRECT_L = _уровень("ERROR_CORRECT_L", 1,
+                               "Error correction L: about 7% of the code can be restored.")
+    ERROR_CORRECT_M = _уровень("ERROR_CORRECT_M", 0,
+                               "Error correction M: about 15% can be restored; the default.")
+    ERROR_CORRECT_Q = _уровень("ERROR_CORRECT_Q", 3,
+                               "Error correction Q: about 25% can be restored.")
+    ERROR_CORRECT_H = _уровень("ERROR_CORRECT_H", 2,
+                               "Error correction H: about 30% can be restored; use with a "
+                               "logo.")
+
+    PilImage = _фабрика("PilImage", "The raster factory (the default): image_factory=PilImage.")
+    PyPNGImage = _фабрика("PyPNGImage", "The PNG factory.")
+    StyledPilImage = _фабрика(
+        "StyledPilImage", "The styled raster factory: make_image(image_factory=StyledPilImage, "
+        "module_drawer=..., eye_drawer=..., color_mask=..., embeded_image_path='logo.png').")
+    SvgImage = _фабрика("SvgImage", "SVG factory: make_image(image_factory=SvgImage) gives an "
+                                    "SVG image; save it as .svg.")
+    SvgPathImage = _фабрика("SvgPathImage", "SVG factory drawing the code as one path.")
+    SvgFragmentImage = _фабрика("SvgFragmentImage", "SVG factory for a fragment to embed.")
+    SvgFillImage = _фабрика("SvgFillImage", "SVG factory with a background fill.")
+
+    SquareModuleDrawer = _ящик("SquareModuleDrawer")
+    RoundedModuleDrawer = _ящик("RoundedModuleDrawer")
+    CircleModuleDrawer = _ящик("CircleModuleDrawer")
+    GappedSquareModuleDrawer = _ящик("GappedSquareModuleDrawer")
+    VerticalBarsDrawer = _ящик("VerticalBarsDrawer")
+    HorizontalBarsDrawer = _ящик("HorizontalBarsDrawer")
+
+    def _маска(self, вид, **п):
         self.milieu.organism.stress(1)
-        код = QRCode(self.milieu, version, error_correction, box_size, border, image_factory,
-                     mask_pattern)
-        код._проверить()
-        return код
+        return ColorMask(self.milieu, вид, п)
 
-    @typhon_visible("Error correction levels: ERROR_CORRECT_L, M, Q, H.")
-    @property
-    def constants(self) -> "QrConstants":
-        self.milieu.organism.stress(1)
-        return QrConstants(self.milieu)
+    @typhon_visible("styles::One front color on one back color: SolidFillColorMask("
+                    "back_color, front_color); colors are (r, g, b).")
+    def SolidFillColorMask(self, back_color: tuple = (255, 255, 255),
+                           front_color: tuple = (0, 0, 0)) -> "ColorMask":
+        return self._маска("solid", back=back_color, a=front_color)
 
-    @typhon_visible("Image factories: qrcode.image.svg, .pil, .pure, .styledpil, .styles.")
-    @property
-    def image(self) -> "QrImageModule":
-        self.milieu.organism.stress(1)
-        return QrImageModule(self.milieu)
+    @typhon_visible("styles::Front color from center_color in the middle to edge_color at "
+                    "the edges.")
+    def RadialGradiantColorMask(self, back_color: tuple = (255, 255, 255),
+                                center_color: tuple = (0, 0, 0),
+                                edge_color: tuple = (0, 0, 255)) -> "ColorMask":
+        return self._маска("radial", back=back_color, a=center_color, b=edge_color)
 
-    def _уровень(значение, описание):                           # noqa: N805
-        def получить(self):
-            self.milieu.organism.stress(1)
-            return значение
-        получить.__annotations__ = {"return": "int"}
-        return typhon_visible(описание)(property(получить))
+    @typhon_visible("styles::Like the radial mask, square in shape.")
+    def SquareGradiantColorMask(self, back_color: tuple = (255, 255, 255),
+                                center_color: tuple = (0, 0, 0),
+                                edge_color: tuple = (0, 0, 255)) -> "ColorMask":
+        return self._маска("radial", back=back_color, a=center_color, b=edge_color)
 
-    ERROR_CORRECT_L = _уровень(1, "Same as qrcode.constants.ERROR_CORRECT_L.")
-    ERROR_CORRECT_M = _уровень(0, "Same as qrcode.constants.ERROR_CORRECT_M.")
-    ERROR_CORRECT_Q = _уровень(3, "Same as qrcode.constants.ERROR_CORRECT_Q.")
-    ERROR_CORRECT_H = _уровень(2, "Same as qrcode.constants.ERROR_CORRECT_H.")
-    del _уровень
+    @typhon_visible("styles::Front color from left_color to right_color.")
+    def HorizontalGradiantColorMask(self, back_color: tuple = (255, 255, 255),
+                                    left_color: tuple = (0, 0, 0),
+                                    right_color: tuple = (0, 0, 255)) -> "ColorMask":
+        return self._маска("horizontal", back=back_color, a=left_color, b=right_color)
+
+    @typhon_visible("styles::Front color from top_color to bottom_color.")
+    def VerticalGradiantColorMask(self, back_color: tuple = (255, 255, 255),
+                                  top_color: tuple = (0, 0, 0),
+                                  bottom_color: tuple = (0, 0, 255)) -> "ColorMask":
+        return self._маска("vertical", back=back_color, a=top_color, b=bottom_color)
 
 
 # ═════════════════════════ python-barcode ═════════════════════════
@@ -1230,7 +1139,7 @@ def _контрольная(тело):
 
 @typhon_type
 class BarcodeWriter:
-    TYPHON_DESCRIPTION = ("A barcode writer, as barcode.writer.SVGWriter() (the default) or "
+    TYPHON_DESCRIPTION = ("A barcode writer: barcode.writer.SVGWriter() (the default) or "
                           "ImageWriter() (PNG; format='JPEG' for JPEG).")
 
     def __init__(self, milieu, вид="svg", формат="PNG"):
@@ -1247,35 +1156,15 @@ class BarcodeWriter:
 
 
 @typhon_type
-class BarcodeWriterModule:
-    TYPHON_DESCRIPTION = "Writers, as barcode.writer: SVGWriter(), ImageWriter(format='PNG')."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("Write SVG files (the default writer).")
-    def SVGWriter(self) -> "BarcodeWriter":
-        self.milieu.organism.stress(1)
-        return BarcodeWriter(self.milieu, "svg")
-
-    @typhon_visible("Write pictures: ImageWriter(format='PNG') — also 'JPEG'.")
-    def ImageWriter(self, format: str = "PNG", mode: str = "RGB") -> "BarcodeWriter":
-        self.milieu.organism.stress(1)
-        ф = str(format).upper()
-        if ф not in ("PNG", "JPEG", "JPG", "BMP", "GIF"):
-            _отказ("ImageWriter format must be 'PNG' or 'JPEG'")
-        return BarcodeWriter(self.milieu, "image", "JPEG" if ф == "JPG" else ф)
-
-
-@typhon_type
 class Barcode:
     """Штрихкод python-barcode: номер с контрольной цифрой и писатель."""
 
+    TYPHON_QUALNAME = "barcode.base.Barcode"
     TYPHON_DESCRIPTION = (
-        "A barcode, as python-barcode's classes: save('name', options=None) writes "
-        "'name.svg' (or .png with ImageWriter) and returns the file name; get_fullcode() "
-        "gives the number with its check digit; render() returns the file bytes.")
+        "A barcode: save('name', options=None) writes 'name.svg' (or .png with ImageWriter) "
+        "and returns the file name; write(f) writes into a file opened with 'wb'; "
+        "get_fullcode() gives the number with its check digit; render() returns the file "
+        "bytes.")
 
     def __init__(self, milieu, имя=None, символика=None, код=None, писатель=None):
         self.milieu = milieu
@@ -1353,10 +1242,14 @@ class Barcode:
         _записать(self.milieu, имя, данные)
         return имя
 
-    @typhon_visible("Write into a file opened elsewhere: restricted here; use save('name').")
+    @typhon_visible("Write into a file opened with 'wb': with open('ean.png', 'wb') as f: "
+                    "code.write(f).")
     def write(self, fp: object, options: dict = None, text: str = None) -> None:
         self.milieu.organism.stress(1)
-        _отказ("write(fp) is not available: use save('name'), it adds the extension")
+        if not is_script_file(fp):
+            _не_тот_тип("write() takes a file opened with 'wb'; save('name') takes a name")
+        данные, _вид = self._байты(self._параметры(options))
+        _записать(self.milieu, fp, данные)
 
 
 def _штрихкод(milieu, имя, код, writer):
@@ -1397,12 +1290,14 @@ def _штрихкод(milieu, имя, код, writer):
 
 @typhon_type
 class BarcodeModule:
-    """Точка входа `barcode`."""
+    """Точка входа `barcode`; `barcode.writer` ведёт на него же."""
 
+    TYPHON_MODULE = "barcode"
     TYPHON_DESCRIPTION = (
-        "python-barcode, ready as `barcode`: barcode.get('ean13', '590123412345', "
-        "writer=barcode.writer.ImageWriter()).save('ean') -> 'ean.png'; classes EAN13, "
-        "EAN8, UPCA, Code128, ISBN13, JAN; PROVIDED_BARCODES lists the names.")
+        "Barcodes: barcode.get('ean13', '590123412345', writer=ImageWriter()).save('ean') -> "
+        "'ean.png'; EAN13, EAN8, UPCA, Code128, ISBN13, JAN; PROVIDED_BARCODES lists the "
+        "names. Writers as in barcode.writer: `from barcode.writer import ImageWriter` "
+        "works.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -1423,11 +1318,24 @@ class BarcodeModule:
         return ["code128", "ean", "ean13", "ean8", "gtin", "isbn", "isbn13", "jan", "upc",
                 "upca"]
 
-    @typhon_visible("Writers: barcode.writer.ImageWriter(), barcode.writer.SVGWriter().")
+    @typhon_visible("submodules::barcode.writer: ImageWriter, SVGWriter.")
     @property
-    def writer(self) -> "BarcodeWriterModule":
+    def writer(self) -> "BarcodeModule":
         self.milieu.organism.stress(1)
-        return BarcodeWriterModule(self.milieu)
+        return self
+
+    @typhon_visible("Write SVG files (the default writer): SVGWriter().")
+    def SVGWriter(self) -> "BarcodeWriter":
+        self.milieu.organism.stress(1)
+        return BarcodeWriter(self.milieu, "svg")
+
+    @typhon_visible("Write pictures: ImageWriter(format='PNG') — also 'JPEG'.")
+    def ImageWriter(self, format: str = "PNG", mode: str = "RGB") -> "BarcodeWriter":
+        self.milieu.organism.stress(1)
+        ф = str(format).upper()
+        if ф not in ("PNG", "JPEG", "JPG", "BMP", "GIF"):
+            _отказ("ImageWriter format must be 'PNG' or 'JPEG'")
+        return BarcodeWriter(self.milieu, "image", "JPEG" if ф == "JPG" else ф)
 
     def _класс(имя_пакета, ключ):                               # noqa: N805
         def сделать(self, code: str, writer: object = None,
@@ -1520,14 +1428,90 @@ def _пиксели(milieu, image):
     _не_тот_тип("decode() takes a picture from Image.open() or cv2.imread(), or a file name")
 
 
+class _Кортеж:
+    """Именованный кортеж pyzbar (Rect, Point): поля по имени, x, y = p, p[0]."""
+
+    ПОЛЯ = ()
+
+    def __init__(self, milieu, значения=()):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._з = tuple(значения)
+
+    @typhon_getitem
+    def __getitem__(self, i):
+        self.milieu.organism.stress(1)
+        if isinstance(i, slice):
+            return self._з[i]
+        if isinstance(i, bool) or not isinstance(i, int):
+            _не_тот_тип("tuple indices must be integers or slices")
+        if not -len(self._з) <= i < len(self._з):
+            _отказ("tuple index out of range")
+        return self._з[i]
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return len(self._з)
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return list(self._з)
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
+
+    @typhon_repr
+    def __repr__(self):
+        self.milieu.organism.stress(1)
+        return "%s(%s)" % (type(self).__name__,
+                           ", ".join("%s=%r" % п for п in zip(self.ПОЛЯ, self._з)))
+
+    @typhon_str
+    def __str__(self):
+        return self.__repr__()
+
+
+def _поле_кортежа(i, описание):
+    def получить(self):
+        self.milieu.organism.stress(1)
+        return self._з[i]
+    получить.__annotations__ = {"return": "int"}
+    return typhon_visible(описание)(property(получить))
+
+
+@typhon_type
+class Rect(_Кортеж):
+    TYPHON_QUALNAME = "pyzbar.locations.Rect"
+    TYPHON_DESCRIPTION = ("A box: left, top, width, height — by name or as a tuple: "
+                          "x, y, w, h = d.rect.")
+    ПОЛЯ = ("left", "top", "width", "height")
+    left = _поле_кортежа(0, "Left edge in pixels.")
+    top = _поле_кортежа(1, "Top edge in pixels.")
+    width = _поле_кортежа(2, "Width in pixels.")
+    height = _поле_кортежа(3, "Height in pixels.")
+
+
+@typhon_type
+class Point(_Кортеж):
+    TYPHON_QUALNAME = "pyzbar.locations.Point"
+    TYPHON_DESCRIPTION = "A corner: x, y — by name or as a tuple: x, y = p."
+    ПОЛЯ = ("x", "y")
+    x = _поле_кортежа(0, "x in pixels.")
+    y = _поле_кортежа(1, "y in pixels.")
+
+
 @typhon_type
 class Decoded:
     """Найденный код, как Decoded у pyzbar."""
 
+    TYPHON_QUALNAME = "pyzbar.pyzbar.Decoded"
     TYPHON_DESCRIPTION = (
-        "A found code, as pyzbar's Decoded: data (bytes; .decode('utf-8') for text), type "
-        "('QRCODE'), rect as (left, top, width, height), polygon as a list of (x, y), "
-        "quality, orientation.")
+        "A found code: data (bytes; .decode('utf-8') for text), type ('QRCODE'), rect "
+        "(left, top, width, height), polygon (a list of points with x, y), quality, "
+        "orientation.")
 
     def __init__(self, milieu, найдено=None):
         self.milieu = milieu
@@ -1547,21 +1531,22 @@ class Decoded:
         self.milieu.organism.stress(1)
         return "QRCODE"
 
-    @typhon_visible("Bounding box as (left, top, width, height): x, y, w, h = obj.rect.")
+    @typhon_visible("Bounding box: rect.left, rect.top, rect.width, rect.height, or x, y, w, "
+                    "h = obj.rect.")
     @property
-    def rect(self) -> tuple:
+    def rect(self) -> "Rect":
         self.milieu.organism.stress(1)
         б = self._н.box
-        return tuple(int(в) for в in б) if б else (0, 0, 0, 0)
+        return Rect(self.milieu, tuple(int(в) for в in б) if б else (0, 0, 0, 0))
 
-    @typhon_visible("Corners of the code as a list of (x, y) points.")
+    @typhon_visible("Corners of the code as a list of points: p.x, p.y, or x, y = p.")
     @property
     def polygon(self) -> list:
         self.milieu.organism.stress(1)
         углы = self._н.corners or []
         if len(углы) == 4:              # zbar обходит против часовой: TL, BL, BR, TR
             углы = [углы[0], углы[3], углы[2], углы[1]]
-        return [(int(round(x)), int(round(y))) for x, y in углы]
+        return [Point(self.milieu, (int(round(x)), int(round(y)))) for x, y in углы]
 
     @typhon_visible("Decoding quality; 1 for a QR code.")
     @property
@@ -1585,7 +1570,7 @@ class Decoded:
 
 @typhon_type
 class ZBarSymbol:
-    TYPHON_DESCRIPTION = "Code kinds, as pyzbar.pyzbar.ZBarSymbol: QRCODE (and others)."
+    TYPHON_DESCRIPTION = "Code kinds: ZBarSymbol.QRCODE (and others)."
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -1607,25 +1592,39 @@ class ZBarSymbol:
 
 
 @typhon_type
-class PyzbarDecoder:
-    TYPHON_DESCRIPTION = ("Reading, as pyzbar.pyzbar: decode(image, symbols=None) and "
-                          "ZBarSymbol.")
+class PyzbarModule:
+    """Точка входа `pyzbar`; `pyzbar.pyzbar` ведёт на него же."""
+
+    TYPHON_MODULE = "pyzbar"
+    TYPHON_DESCRIPTION = (
+        "Reading codes from pictures: `from pyzbar.pyzbar import decode`, then for d in "
+        "decode('photo.jpg'): d.data.decode('utf-8'), d.rect, d.polygon. A picture is a "
+        "file name, a file opened with 'rb', the file's bytes, or raw pixels as "
+        "(img.tobytes(), img.width, img.height).")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
 
+    @typhon_visible("submodules::pyzbar.pyzbar: decode, ZBarSymbol.")
+    @property
+    def pyzbar(self) -> "PyzbarModule":
+        self.milieu.organism.stress(1)
+        return self
+
     @typhon_visible(
         "Find and read codes in a picture: decode(image, symbols=None). image is a file "
-        "name, the bytes of a picture file, or raw pixels as (img.tobytes(), width, height) "
-        "in L, RGB or RGBA — a picture object of another package cannot be passed itself, "
-        "so for img = Image.open(...) write decode((img.tobytes(), img.width, img.height)). "
-        "Returns a list of Decoded, empty when nothing is found.")
+        "name, a file opened with 'rb', the bytes of a picture file, or raw pixels as "
+        "(img.tobytes(), width, height) in L, RGB or RGBA — for img = Image.open(...) write "
+        "decode((img.tobytes(), img.width, img.height)). Returns a list of Decoded, empty "
+        "when nothing is found.")
     def decode(self, image: object, symbols: object = None, scan_locations: bool = False,
                **kwargs) -> list:
         self.milieu.organism.stress(1)
         if symbols is not None and 64 not in list(symbols):
             return []
+        if is_script_file(image):
+            image = _прочитать(self.milieu, image)
         bgr, ш, в = _пиксели(self.milieu, image)
         _оплатить(self.milieu.organism, len(bgr))
         найдено = _либа(_mq.read_all, bgr, ш, в, "bgr8",
@@ -1639,38 +1638,33 @@ class PyzbarDecoder:
         return ZBarSymbol(self.milieu)
 
 
-@typhon_type
-class PyzbarModule:
-    """Точка входа `pyzbar`."""
-
-    TYPHON_DESCRIPTION = (
-        "pyzbar, ready as `pyzbar`: pyzbar.pyzbar.decode('photo.jpg') reads QR codes from a "
-        "photograph or screenshot: for d in ...: d.data.decode('utf-8'), d.rect, "
-        "d.polygon. A Pillow image goes in as (img.tobytes(), img.width, img.height).")
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("The decoder module: pyzbar.pyzbar.decode(), pyzbar.pyzbar.ZBarSymbol.")
-    @property
-    def pyzbar(self) -> "PyzbarDecoder":
-        self.milieu.organism.stress(1)
-        return PyzbarDecoder(self.milieu)
-
-
 # ═════════════════════════ объявление ═════════════════════════
 
 ФАСАД = Facade(
     name="Codes",
     description=(
-        "QR codes and barcodes: python-qrcode as `qrcode` (make and style QR codes, save "
-        "PNG/JPEG/SVG), python-barcode as `barcode` (EAN-13, EAN-8, UPC-A, Code 128), pyzbar "
-        "as `pyzbar` (read QR codes from pictures) — ready without import."),
-    objects=[QrcodeModule, QRCode, QrImage, QrConstants, ImageFactory, QrImageModule,
-             QrImageSvg, QrFactoryHolder, QrStyles, QrModuleDrawers, QrColorMasks,
-             ModuleDrawer, ColorMask,
-             BarcodeModule, Barcode, BarcodeWriter, BarcodeWriterModule,
-             PyzbarModule, PyzbarDecoder, Decoded, ZBarSymbol],
+        "QR codes and barcodes: python-qrcode (`qrcode`: make and style QR codes, save "
+        "PNG/JPEG/SVG), python-barcode (`barcode`: EAN-13, EAN-8, UPC-A, Code 128), pyzbar "
+        "(`pyzbar`: read QR codes from pictures)."),
+    objects=[QrcodeModule, QRCode, PilImage, ImageFactory, ModuleDrawer, ColorMask,
+             BarcodeModule, Barcode, BarcodeWriter,
+             PyzbarModule, Decoded, Rect, Point, ZBarSymbol],
     entries={"qrcode": QrcodeModule, "barcode": BarcodeModule, "pyzbar": PyzbarModule},
+    python_modules=dict(
+        [(м, "qrcode") for м in ("qrcode", "qrcode.constants", "qrcode.image",
+                                 "qrcode.image.svg", "qrcode.image.pil", "qrcode.image.pure",
+                                 "qrcode.image.styledpil", "qrcode.image.styles",
+                                 "qrcode.image.styles.moduledrawers",
+                                 "qrcode.image.styles.moduledrawers.pil",
+                                 "qrcode.image.styles.colormasks")]
+        + [("barcode", "barcode"), ("barcode.writer", "barcode"), ("pyzbar", "pyzbar"),
+           ("pyzbar.pyzbar", "pyzbar")]),
+    groups=[
+        Group("styles", "Styled QR codes: module shapes (RoundedModuleDrawer, "
+                        "CircleModuleDrawer…) and color masks (SolidFillColorMask, "
+                        "RadialGradiantColorMask…) for StyledPilImage"),
+        Group("submodules", "Submodules as attributes — qrcode.image.svg, "
+                            "qrcode.image.styles.moduledrawers, barcode.writer, pyzbar.pyzbar "
+                            "(each is the module itself)"),
+    ],
 )

@@ -228,27 +228,27 @@ def check(name):
 @check("closure")
 def _chk_closure(rep, sketch):
     return [{"level": "error", "code": "SKETCH_OPEN",
-             "message": "конец сущности #%d (%s) в %s не сходится ни с кем; ближайший — #%s в %.3g"
+             "message": "end of entity #%d (%s) at %s meets nothing; the nearest is #%s at %.3g"
                         % (g["entity"], g["end"], tuple(round(v, 3) for v in g["point"]),
                            g["nearest_entity"], g["gap"] if g["gap"] is not None else float("nan")),
-             "hint": "сдвиньте конец на %.3g к #%s или добавьте отрезок" % (g["gap"] or 0, g["nearest_entity"])}
+             "hint": "move the end by %.3g to #%s or add a segment" % (g["gap"] or 0, g["nearest_entity"])}
             for g in rep["gaps"]]
 
 
 @check("self_intersection")
 def _chk_xs(rep, sketch):
     return [{"level": "error", "code": "SKETCH_SELF_INTERSECT",
-             "message": "сущности #%d и #%d пересекаются в %s" % (x["entities"][0], x["entities"][1],
+             "message": "entities #%d and #%d intersect at %s" % (x["entities"][0], x["entities"][1],
                                                                     tuple(round(v, 3) for v in x["point"])),
-             "hint": "контур обязан быть простым; разрежьте или уберите одну из сущностей"}
+             "hint": "the contour must be simple; cut or remove one of the entities"}
             for x in rep["intersections"]]
 
 
 @check("tiny")
 def _chk_tiny(rep, sketch):
     return [{"level": "warning", "code": "SKETCH_TINY_ENTITY",
-             "message": "сущность #%d длиной %.3g — вероятно, мусор" % (e["index"], e["length"]),
-             "hint": "удалите или слейте с соседней"}
+             "message": "entity #%d of length %.3g — probably garbage" % (e["index"], e["length"]),
+             "hint": "delete it or merge it with a neighbor"}
             for e in rep["entities"] if 0 < e["length"] < 1e-3]
 
 
@@ -265,8 +265,8 @@ def sketch_report(sketch, run_checks=True):
                      "xdir": (pl.xdir.x, pl.xdir.y, pl.xdir.z),
                      "ydir": (yd.x, yd.y, yd.z),
                      "normal": (pl.normal.x, pl.normal.y, pl.normal.z),
-                     "hint": "локальные (u,v) эскиза → мир: origin + u·xdir + v·ydir; у грани тела ydir "
-                             "может смотреть ВНИЗ — проверьте перед расстановкой точек"}
+                     "hint": "sketch local (u,v) → world: origin + u·xdir + v·ydir; on a body face ydir may point DOWN — check "
+                             "before placing points"}
         except Exception:
             frame = None
     rep = {"plane": getattr(pl, "name", None), "frame": frame,
@@ -354,14 +354,15 @@ def sketch_svg(sketch, path=None, size=600, margin=40, report=None):
             n = X(g["nearest_point"])
             out.append('<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="#d00" stroke-dasharray="3,3"/>'
                        % (q[0], q[1], n[0], n[1]))
-            out.append('<text x="%.1f" y="%.1f" font-size="11" fill="#d00" font-family="monospace">зазор %.3g</text>'
+            out.append('<text x="%.1f" y="%.1f" font-size="11" fill="#d00" font-family="monospace">gap %.3g</text>'
                        % (q[0] + 9, q[1] - 9, g["gap"]))
     # самопересечения
     for x in rep["intersections"]:
         q = X(x["point"])
         out.append('<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="#d00" stroke-width="2"/>' % (q[0]-6, q[1]-6, q[0]+6, q[1]+6))
         out.append('<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="#d00" stroke-width="2"/>' % (q[0]-6, q[1]+6, q[0]+6, q[1]-6))
-    out.append('<text x="%d" y="%d" font-size="11" fill="#555" font-family="monospace">bbox %.3g×%.3g  контуров %d  зазоров %d  пересечений %d</text>'
+    out.append('<text x="%d" y="%d" font-size="11" fill="#555" font-family="monospace">bbox %.3g×%.3g  contours %d  '
+               'gaps %d  intersections %d</text>'
                % (margin, H - 12, w, h, len(rep["contours"]), len(rep["gaps"]), len(rep["intersections"])))
     out.append('</svg>')
     svg = "\n".join(out)

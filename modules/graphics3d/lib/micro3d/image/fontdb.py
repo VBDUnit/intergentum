@@ -47,11 +47,11 @@ def norm(name):
 def _read_at(f, size, off, n, h):
     """Ровно n байт по смещению off в файле размера size: кортизол — первым."""
     if off < 0 or n < 0 or off + n > size:
-        raise DecodeError("шрифт: таблица вне файла")
+        raise DecodeError("font: table outside the file")
     h.charge(n)
     b = f.read_at(off, n)
     if len(b) != n:
-        raise DecodeError("шрифт: файл короче своего каталога")
+        raise DecodeError("font: the file is shorter than its directory")
     return b
 
 
@@ -61,7 +61,7 @@ def _probe_member(f, size, base, h):
     hdr = _read_at(f, size, base, 12, h)
     tag = hdr[:4]
     if tag not in (b"OTTO", b"\x00\x01\x00\x00", b"true"):
-        raise DecodeError("шрифт: не SFNT (%r)" % tag)
+        raise DecodeError("font: not SFNT (%r)" % tag)
     num = struct.unpack_from(">H", hdr, 4)[0]
     h.strangeness(num, P_TABLES)
     rec = _read_at(f, size, base + 12, 16 * num, h)
@@ -98,7 +98,7 @@ def probe_file(path, h):
     with h.scope(), f:                               # прочитанные куски — транзитны
         size = int(f.size)
         if size < 12:
-            raise DecodeError("шрифт: файл короче заголовка")
+            raise DecodeError("font: the file is shorter than the header")
         head = _read_at(f, size, 0, 12, h)
         if head[:4] == b"ttcf":
             n = struct.unpack_from(">I", head, 8)[0]
@@ -200,7 +200,7 @@ class SystemFontIndex:
             h.stress()
             self.forget()
             self._sig = (self._top_signature(), ())
-            self._skipped = (("<папки шрифтов>", "panicked: %s: %s" % (type(e).__name__, e)),)
+            self._skipped = (("<font folders>", "panicked: %s: %s" % (type(e).__name__, e)),)
             return ()
         h.stress_amount(1 + len(files))              # пошлина вызывающего
         entries = []

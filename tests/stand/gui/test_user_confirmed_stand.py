@@ -128,12 +128,12 @@ class AnswerTest(ConfirmCase):
 class NoOneTest(ConfirmCase):
     async def test_no_window_is_an_immediate_refusal(self):
         server = next(server for _id, server in self.state.SERVERS.snapshot())
-        server.broadcaster.connected = lambda: False
+        server.broadcaster.has_streams = lambda: False
         try:
             tool = self.checked()
             verdict = await self.verdict()
         finally:
-            del server.broadcaster.connected
+            del server.broadcaster.has_streams
         self.assertTrue('некого' in str(verdict) or 'no one to ask' in str(verdict), verdict)
         self.assertEqual(self.asks_of(tool), [], 'вопрос не рождался')
 

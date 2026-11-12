@@ -45,9 +45,9 @@ def encode_png(width, height, channels, data, h, level=6):
     """8-битная картинка (bytes/bytearray/array 'B', строки сверху вниз, каналы RGB(A) или серый) →
     байты PNG (фильтр None, zlib)."""
     if channels not in (1, 2, 3, 4):
-        raise MalformedError("encode_png: каналов 1–4")
+        raise MalformedError("encode_png: 1–4 channels")
     if len(data) != width * height * channels:
-        raise MalformedError("rgba8: размер не совпадает с width*height*%d" % channels)
+        raise MalformedError("rgba8: size does not match width*height*%d" % channels)
     stride = width * channels
     h.stress()
     h.stress_amount(height * stride / 4096.0)
@@ -75,16 +75,16 @@ def _chunks(data, h):
     while True:
         h.stress()
         if pos + 8 > n:
-            raise MalformedError("PNG оборван: нет IEND")
+            raise MalformedError("PNG truncated: no IEND")
         (length,) = _struct.unpack_from(">I", data, pos)
         ctype = bytes(data[pos + 4:pos + 8])
         start = pos + 8
         end = start + length
         if end + 4 > n:
-            raise MalformedError("PNG: чанк %r длиной %d выходит за файл" % (ctype, length))
+            raise MalformedError("PNG: chunk %r of length %d goes past the file" % (ctype, length))
         (crc,) = _struct.unpack_from(">I", data, end)
         if _zlib.crc32(data[pos + 4:end]) & 0xFFFFFFFF != crc:
-            raise MalformedError("PNG: плохая CRC чанка %r" % (ctype,))
+            raise MalformedError("PNG: bad CRC of chunk %r" % (ctype,))
         yield ctype, start, length
         if ctype == b"IEND":
             return
@@ -120,17 +120,17 @@ def _inflate(idat, cap, h):
             feed = d.unconsumed_tail
             if chunk:
                 if len(out) + len(chunk) > cap:
-                    raise DecodeError("PNG: распакованных данных больше, чем объявлено (бомба/порча)")
+                    raise DecodeError("PNG: more unpacked data than declared (bomb/corruption)")
                 out += chunk
             if d.eof or (not feed and not chunk):
                 break
         rest = d.flush()
         if rest:
             if len(out) + len(rest) > cap:
-                raise DecodeError("PNG: распакованных данных больше, чем объявлено (бомба/порча)")
+                raise DecodeError("PNG: more unpacked data than declared (bomb/corruption)")
             out += rest
     except _zlib.error as e:
-        raise MalformedError("PNG: ошибка zlib (%s)" % e)
+        raise MalformedError("PNG: zlib error (%s)" % e)
     return out
 
 
@@ -155,7 +155,7 @@ def _unfilter_rows(raw, pos, rows, stride, bpp, h):
         h.stress()
         h.stress_amount(stride / 64.0)
         if pos + 1 + stride > rlen:
-            raise MalformedError("PNG: строка оборвана")
+            raise MalformedError("PNG: truncated line")
         ft = raw[pos]
         cur = bytearray(raw[pos + 1:pos + 1 + stride])
         pos += 1 + stride
@@ -176,7 +176,7 @@ def _unfilter_rows(raw, pos, rows, stride, bpp, h):
                 else:
                     cur[i] = (cur[i] + prev[i]) & 0xFF
         elif ft != 0:
-            raise MalformedError("PNG: неизвестный фильтр строки %d" % ft)
+            raise MalformedError("PNG: unknown line filter %d" % ft)
         out.append(cur)
         prev = cur
     return out, pos
@@ -227,7 +227,7 @@ def _emit(samples, pw, ct, depth, och, palette, trns, maxv):
         plen = len(palette)
         for i in samples[:pw]:
             if i >= plen:
-                raise MalformedError("PNG: индекс палитры %d вне палитры (%d)" % (i, plen))
+                raise MalformedError("PNG: palette index %d outside the palette (%d)" % (i, plen))
             out.extend(palette[i])
         return out
     return samples                                   # 4 (серый+альфа), 6 (RGBA) — как есть
@@ -236,7 +236,7 @@ def _emit(samples, pw, ct, depth, och, palette, trns, maxv):
 def decode_png(data, h):
     """Байты PNG → `Image`. Все типы цвета и глубины, палитра + tRNS, Adam7."""
     if not sniff_png(data):
-        raise MalformedError("не PNG (сигнатура)")
+        raise MalformedError("not PNG (signature)")
     h.stress()
     h.stress_amount(len(data) / 4096.0)
     ihdr = None
@@ -245,47 +245,47 @@ def decode_png(data, h):
     idat = []
     for ctype, start, length in _chunks(data, h):
         if ihdr is None and ctype != b"IHDR":
-            raise MalformedError("PNG: IHDR не первый")
+            raise MalformedError("PNG: IHDR is not first")
         if ctype == b"IHDR":
             if length != 13:
-                raise MalformedError("PNG: длина IHDR ≠ 13")
+                raise MalformedError("PNG: IHDR length ≠ 13")
             ihdr = _struct.unpack_from(">IIBBBBB", data, start)
         elif ctype == b"PLTE":
             if length % 3 or length == 0:
-                raise MalformedError("PNG: длина PLTE не кратна 3")
+                raise MalformedError("PNG: PLTE length is not a multiple of 3")
             palette = [tuple(data[start + i:start + i + 3]) for i in range(0, length, 3)]
         elif ctype == b"tRNS":
             trns = bytes(data[start:start + length])
         elif ctype == b"IDAT":
             idat.append(bytes(data[start:start + length]))
     if ihdr is None:
-        raise MalformedError("PNG: нет IHDR")
+        raise MalformedError("PNG: no IHDR")
     if not idat:
-        raise MalformedError("PNG: нет IDAT")
+        raise MalformedError("PNG: no IDAT")
     width, height, depth, ct, comp, filt, interlace = ihdr
     if ct not in _CT_CHANNELS or depth not in _CT_DEPTHS[ct]:
-        raise MalformedError("PNG: тип цвета %d с глубиной %d недопустим" % (ct, depth))
+        raise MalformedError("PNG: color type %d with depth %d is not allowed" % (ct, depth))
     if comp != 0 or filt != 0 or interlace not in (0, 1):
-        raise UnsupportedError("PNG: неизвестный метод сжатия/фильтра/чересстрочности")
+        raise UnsupportedError("PNG: unknown compression/filter/interlace method")
     if width == 0 or height == 0:
-        raise MalformedError("PNG: нулевой размер")
+        raise MalformedError("PNG: zero size")
     # заголовку не верим: разрядность сторон и площади — до любой арифметики над ними (§14)
     h.bits_cost(width, 24)
     h.bits_cost(height, 24)
     h.bits_cost(width * height, 30)
     if ct == 3 and palette is None:
-        raise MalformedError("PNG: палитровая картинка без PLTE")
+        raise MalformedError("PNG: palette image without PLTE")
     ich = _CT_CHANNELS[ct]
     # tRNS → ключ прозрачности (серый, RGB) или альфа палитры
     key = None
     if trns is not None:
         if ct == 0:
             if len(trns) < 2:
-                raise MalformedError("PNG: tRNS короток")
+                raise MalformedError("PNG: tRNS too short")
             key = (trns[0] << 8) | trns[1]
         elif ct == 2:
             if len(trns) < 6:
-                raise MalformedError("PNG: tRNS короток")
+                raise MalformedError("PNG: tRNS too short")
             key = tuple((trns[2 * i] << 8) | trns[2 * i + 1] for i in range(3))
         elif ct == 3:
             pal_a = list(trns) + [255] * (len(palette) - len(trns))
@@ -302,7 +302,7 @@ def decode_png(data, h):
     h.charge(expected)                                # распакованные строки — до распаковки
     raw = _inflate(b"".join(idat), expected, h)
     if len(raw) < expected:
-        raise MalformedError("PNG: распакованных данных меньше, чем объявлено (оборван)")
+        raise MalformedError("PNG: less unpacked data than declared (truncated)")
     out = h.alloc_array(code, width * height * och, 0)
     bpp = max(1, ich * depth // 8)
     pos = 0

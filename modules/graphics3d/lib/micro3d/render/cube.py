@@ -233,7 +233,7 @@ def _render_cube(impl, scene, cam_node, width, height, want_normal, kw):
     cam = cam_node.payload
     S = face_side(cam, width, height)
     _warnings.warn(CubeFallbackWarning(
-        "%s: кадр собран кубом — 6 проходов по %d×%d (%d пикс. против %d×%d = %d) и пересэмплирование"
+        "%s: the frame is assembled from a cube — 6 passes of %d×%d (%d px vs %d×%d = %d) and resampling"
         % (type(cam).__name__, S, S, 6 * S * S, width, height, width * height)), stacklevel=4)
     h = scene.h
     h.stress()
@@ -248,7 +248,7 @@ def _render_cube(impl, scene, cam_node, width, height, want_normal, kw):
         for name, f, u in FACES:
             fcam = PerspectiveCamera(fov_y=math.pi / 2.0, near=cam.near, far=cam.far, iso=cam.iso,
                                      shutter=cam.shutter, f_number=cam.f_number)
-            node = Node(scene, -1, "<куб %s>" % name, fcam, Vec3(*o),
+            node = Node(scene, -1, "<cube %s>" % name, fcam, Vec3(*o),
                         Quat.look_rotation(_to_world(ax, f), _to_world(ax, u)))
             passes.append(impl(scene, node, S, S, want_normal=want_normal, **fkw))
             if prog is not None:
@@ -277,7 +277,7 @@ def _render_dof_stack(impl, scene, cam_node, width, height, want_normal, kw):
     ns = kw.get("samples", 1)
     n = ns * ns
     _warnings.warn(DofAccumulationWarning(
-        "сканлайн: глубина резкости накоплением — %d проходов по %d×%d" % (n, width, height)),
+        "depth of field by accumulation (render without a lens in the frame) — %d passes of %d×%d" % (n, width, height)),
         stacklevel=4)
     h = scene.h
     h.stress()
@@ -303,7 +303,7 @@ def _render_dof_stack(impl, scene, cam_node, width, height, want_normal, kw):
                                    near=cam.near, far=cam.far, iso=cam.iso, shutter=cam.shutter,
                                    f_number=cam.f_number)
             pos = Vec3(o[0] + s * X[0] + q * Y[0], o[1] + s * X[1] + q * Y[1], o[2] + s * X[2] + q * Y[2])
-            node = Node(scene, -1, "<линза %d>" % i, pc, pos,
+            node = Node(scene, -1, "<lens %d>" % i, pc, pos,
                         Quat.look_rotation(Vec3(-Z[0], -Z[1], -Z[2]), Vec3(*Y)))
             if kw.get("aspect"):
                 pkw["aspect"] = kw["aspect"]

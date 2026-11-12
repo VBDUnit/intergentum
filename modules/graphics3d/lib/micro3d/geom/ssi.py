@@ -287,7 +287,7 @@ def _surface_intersect(a, b):
     if a.is_quadric() and b.is_quadric():
         return _march_quadric_pair(a, b)
     raise CoreGapError(
-        "пересечение %s ∩ %s — не квадрики" % (ta, tb))
+        "intersection %s ∩ %s — not quadrics" % (ta, tb))
 
 
 def _as_v(p):

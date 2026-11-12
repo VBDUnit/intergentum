@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#
+# «Модель» смоука shell_lines: строки команд — как в трассе sandal 09.11 и дальше по её задаче (градиент, белое полотно,
+# сведения, склейка двух картинок). Последней репликой «модель» сама сверяет ответы.
+
+MARKS = ["grad.png PNG 640x360"]
+OPEN = "/mnt/temp is always open for reading and writing: do not list it in paths"
+LINES = [
+    ["convert", "convert -version 2>&1; echo \"EXIT:$?\""],
+    ["convert", "convert -list format"],
+    ["convert", "convert -size 640x360 gradient:#1a2a5e-#f7b733 grad.png"],
+    ["convert", "convert -size 640x360 xc:white white.png"],
+    ["identify", "identify -help"],
+    ["montage", "montage -help"],
+    ["identify", "identify grad.png"],
+    ["montage", "montage grad.png white.png -tile 2x1 -geometry +4+4 pair.png"],
+    ["", "echo hello-from-shell"],
+]
+
+def cwd_of(request):
+    at = request.find("CWD<")
+    if at < 0:
+        return ""
+    rest = request[at + 4:]
+    return rest[:rest.find(">")]
+
+def shell(step, paths, commands, line):
+    return ("SMOKESTEP " + str(step) + "\ntool: run_shell_command\ncommands: \"" + commands + "\"\npaths: \"" + paths +
+            "\"\nline: '" + line + "'\n")
+
+def report(request):
+    missing = [mark for mark in MARKS if mark not in request]
+    return ("SMOKE DONE: missing=" + " | ".join(missing) + " exits=" + str(request.count("[exit code: 0]")) +
+            " crashes=" + str(request.count("crashed") + request.count("упал")) + " open=" + str(request.count(OPEN)))
+
+def agent(request):
+    step = request.count("SMOKESTEP ")
+    cwd = cwd_of(request)
+    if step == 0:
+        return "SMOKESTEP 0\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
+    if step == 1:
+        return "SMOKESTEP 1\ntool: load_skill\nskill_name: images-basics\n"
+    if step < 2 + len(LINES):
+        item = LINES[step - 2]
+        return shell(step, cwd + " rw", item[0], item[1])
+    if step == 2 + len(LINES):
+        return shell(step, "/mnt/temp w", "convert", "convert -size 640x360 xc:white /mnt/temp/white.png")
+    if step == 3 + len(LINES):
+        return ("SMOKESTEP " + str(step) + "\ntool: run_python\npackages: Pillow\npaths: /mnt/temp rw\nscript: |\n" +
+                "  from PIL import Image\n  Image.new(\"RGB\", (8, 8)).save(\"/mnt/temp/x.png\")\n")
+    return report(request)
+
+def human(conversation):
+    if conversation == "":
+        return "Check that the picture commands work and make a gradient."
+    if "SMOKE DONE" in conversation:
+        return "CLOSE"
+    return "WAIT"

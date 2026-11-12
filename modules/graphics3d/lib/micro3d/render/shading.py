@@ -60,13 +60,13 @@ def bake_lights(scene, nodes, env, h):
     """
     h.stress()                                         # запекание света — операция (§1)
     env = Environment.of(env)                          # число (прежний `ambient`) — константа
-    ctx = LightBake(scene.unit, env, h, nodes)
+    ctx = LightBake(scene.unit, env, h, nodes, scene.axes)
     names = UniqueNames()
     lamps = [n for n in scene.lights() if n.payload.enabled]
     recs = []
     out_names = []
     if not any(counts_as_light(n.payload) for n in lamps):
-        recs, out_names = _default_lights(names)
+        recs, out_names = _default_lights(names, scene.axes)
     sky = False
     for n in lamps:
         h.stress()
@@ -135,10 +135,10 @@ def light_sample_cost(lights):
 SHADOW_MODES = (None, True, False, "hard")
 
 
-def _default_lights(names):
-    """Стандартная расстановка (`scene.lights.default_records`) и её имена «default…» — ОДНО место
+def _default_lights(names, axes=None):
+    """Стандартная расстановка (`scene.lights.default_records`) в осях сцены и её имена «default…» — ОДНО место
     для сцены без ламп и для прохода `lighting="default"`."""
-    recs = list(default_records())
+    recs = list(default_records(axes))
     return recs, [names.take("default")[0] for _ in recs]
 
 
@@ -163,7 +163,7 @@ def apply_lighting(pkg, lighting, env, h):
     if lighting != "default":
         return True
     h.stress()                                         # подмена света — операция (§1)
-    pkg.lights, pkg.light_names = _default_lights(UniqueNames())
+    pkg.lights, pkg.light_names = _default_lights(UniqueNames(), pkg.axes)
     pkg.env = environment_mean(Environment.of(env))
     return False
 
@@ -175,7 +175,7 @@ def check_shadows(shadows):
         return shadows
     if isinstance(shadows, int) and shadows >= 1:
         return shadows
-    raise MalformedError("shadows: None|False|'hard'|целое ≥ 1 (число выборок мягких теней)")
+    raise MalformedError("shadows: None|False|'hard'|an integer ≥ 1 (number of soft shadow samples)")
 
 
 def apply_shadow_mode(pkg, shadows, h):
@@ -457,7 +457,25 @@ def _light_vector(hit, res, pkg, layout, seed=0, shadow=None, view=None):
     er, eg, eb = pkg.env                  # средняя яркость окружения, RGB (АРХ §22.6, §7.4)
     # окружение участвует при НЕНУЛЕВОЙ средней (отрицательная — пасхалка, АРХ_СВЕТ_КАМЕРЫ §2)
     alb = surf.albedo_mu(nv) if (er != 0.0 or eg != 0.0 or eb != 0.0 or layout.want_albedo) else _Z3
-    ar = er * alb[0]; ag = eg * alb[1]; ab = eb * alb[2]
+    ch = pkg.envchain
+    if ch is None or (er == 0.0 and eg == 0.0 and eb == 0.0):
+        ar = er * alb[0]; ag = eg * alb[1]; ab = eb * alb[2]
+    else:
+        # направленное окружение (АРХ_ОКРУЖЕНИЕ §4, §9): части альбедо по лепесткам — рассеянная видит
+        # уровень r = 1.0 по нормали (нормированная облучённость E/π: ламбертов интеграл, не приближение),
+        # отражающая — цепочку своей шероховатости по отражённому взгляду
+        k2 = 2.0 * nv
+        rd = (k2 * nx - vx, k2 * ny - vy, k2 * nz - vz)
+        ar = ag = ab = 0.0
+        Ld = None
+        for rough, p in surf.env_parts(nv):
+            if rough is None:
+                if Ld is None:
+                    Ld = ch.sample((nx, ny, nz), 1.0)
+                ar += Ld[0] * p[0]; ag += Ld[1] * p[1]; ab += Ld[2] * p[2]
+            else:
+                L = ch.sample(rd, rough)
+                ar += L[0] * p[0]; ag += L[1] * p[1]; ab += L[2] * p[2]
     if surf.flags & TRANSMIT and not boundary(pkg.glass, surf):
         # стекло в растре (АРХ_РЕНДЕРЕРЫ §5.1): фрагмент существует с вероятностью p (Cutout) —
         # выживший несёт свет / p, несмещённо; p — по геометрической нормали и лучу камеры
@@ -626,7 +644,7 @@ def _shade_samples(fb, job, vis, ts, h):
                      if w is not None]
         if mwork:
             prog.bind(h)
-            miss = Miss(hit.frame)
+            miss = Miss(hit.frame, pkg.axes)
             ms = _MissSample()
             ms.explicit_bg = prog.explicit_bg
             bgf = prog.background; envf = prog.environment
@@ -733,9 +751,9 @@ def _check_pass(shading, mesh_pass, edges, image_edges):
     if mesh_pass not in ("shaded", "depth", "off"):
         raise MalformedError("mesh_pass: shaded|depth|off")
     if edges is not None and edges not in ("all", "hard", "silhouette", "feature"):
-        raise MalformedError("edges: all|hard|silhouette|feature (или None)")
+        raise MalformedError("edges: all|hard|silhouette|feature (or None)")
     if image_edges is not None and image_edges not in ("depth", "depth+normal"):
-        raise MalformedError("image_edges: depth|depth+normal (или None)")
+        raise MalformedError("image_edges: depth|depth+normal (or None)")
 
 
 # ⛔━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

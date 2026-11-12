@@ -1354,8 +1354,8 @@ def _power_nonint(a, y):
         return make_inf(serotonin, 0)
     raise TyphonError(
         ErrorKind.PYTHON_MISMATCH,
-        "a non-integer power of a Decimal is not available here: in Python its result depends "
-        "on the precision of the decimal context. Use an integer power, or float: "
+        "a non-integer power of a Decimal is not available here: its result depends on the "
+        "precision of the decimal context. Use an integer power, or float: "
         "`float(x) ** float(y)`", None, mismatch="decimal-fractional-power",
         debug="нецелая степень Decimal с неточным ответом: у Python он зависит от prec контекста")
 

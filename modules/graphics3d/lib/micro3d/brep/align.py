@@ -81,7 +81,7 @@ def align_edge_curve(edge, tol=1e-6):
         d = ve - vs
         L = d.length()
         if closed or L < 1e-12:
-            raise GeometryCoreError("align: замкнутая или нулевая прямая")
+            raise GeometryCoreError("align: closed or zero line")
         if (c.point(0.0) - vs).length() > eps or (c.point(L) - ve).length() > eps or \
                 edge.t0 is None or edge.t1 is None or abs(edge.t0) > 1e-12 or abs(edge.t1 - L) > eps:
             edge.curve = Line(vs, d)
@@ -98,12 +98,12 @@ def align_edge_curve(edge, tol=1e-6):
 
     if closed:
         if per is None:
-            raise GeometryCoreError("align: замкнутое ребро на незамкнутой кривой")
+            raise GeometryCoreError("align: closed edge on an open curve")
         t0 = float(c.param_of_point(vs))
         t1 = t0 + per
         if edge.t0 is None or edge.t1 is None or abs(edge.t0 - t0) > 1e-9 or abs(edge.t1 - t1) > 1e-9:
             if (c.point(t0) - vs).length() > eps:
-                raise GeometryCoreError("align: кривая замкнутого ребра не проходит через вершину")
+                raise GeometryCoreError("align: the curve of a closed edge does not pass through the vertex")
             edge.t0, edge.t1 = t0, t1
             changed = True
         return changed
@@ -138,7 +138,7 @@ def align_edge_curve(edge, tol=1e-6):
             edge.t0, edge.t1 = ta, tb
             changed = True
         return changed
-    raise GeometryCoreError("align: кривая ребра не проходит через его вершины (%s)" % n)
+    raise GeometryCoreError("align: the edge curve does not pass through its vertices (%s)" % n)
 
 
 def brep_align_geometry(brep, tol=1e-6):
@@ -164,14 +164,14 @@ def check_I8(brep, tol=1e-6):
         try:
             p0 = c.point(float(e.t0)); p1 = c.point(float(e.t1))
         except Exception:
-            errs.append("I8: point(t) ребра не вычисляется"); continue
+            errs.append("I8: point(t) of the edge cannot be computed"); continue
         if (p0 - vs).length() > eps or (p1 - ve).length() > eps:
-            errs.append("I8: кривая ребра не идёт от v_start к v_end по росту параметра (%s)" % type(c).__name__)
+            errs.append("I8: the edge curve does not run from v_start to v_end with increasing parameter (%s)" % type(c).__name__)
             continue
         if e.v_start is e.v_end:
             per = _period(c)
             if per is None or abs((float(e.t1) - float(e.t0)) - per) > 1e-9:
-                errs.append("I8: окно замкнутого ребра не равно периоду")
+                errs.append("I8: the window of a closed edge is not the period")
         elif float(e.t1) <= float(e.t0):
             errs.append("I8: t1 <= t0")
     return errs
@@ -363,9 +363,9 @@ def check_I9(brep):
     for f in brep.faces():
         for lp in f.loops:
             if loop_verdict(lp) is False:
-                errs.append("I9: петля обходит грань с материалом СПРАВА (%s, %s)" % (
+                errs.append("I9: the loop goes around the face with the material on the RIGHT (%s, %s)" % (
                     type(f.surface).__name__ if f.surface else "None",
-                    "внешняя" if lp.is_outer else "внутренняя"))
+                    "outer" if lp.is_outer else "inner"))
     return errs
 
 

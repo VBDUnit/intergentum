@@ -245,6 +245,7 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 3. Write it as markdown with write_file. Asked for a document or pictures — write the text anyway and say under
    ## Not done that the document is made by a worker from this text.
 4. Re-read the result once against the material: no claim without a source, no lost contradiction.
+5. Return your answer: call finish_task(answer=…) with the sections of the Final answer below. Plain text reaches only the human, not the one who gave you the task; without finish_task your work is lost.
 
 # Budget
 

@@ -11,23 +11,17 @@
     затухание      fade_out(ms)        наложение   overlay
     нормализация   apply_gain / max_dBFS
 
-⚠ **Ядро pydub — операторы, а в языке они над объектом не работают.** Срез, `+`, `*`,
-`len()` дают ошибку самого языка, фасад её не перехватит. Поэтому смысл оставлен, механика
-пересажена на методы (памятка §17г):
+**Ядро pydub — операторы.** С TyphonHeavy 0.10 они у объекта фасада есть: `seg[a:b]`,
+`seg[::1000]` (куски потоком), `len(seg)`, `a + b` (склейка), `seg + 6` / `seg - 3`
+(громкость), `seg * 3` (повтор), `seg * other` (наложение по кругу), `sum(clips)` (через
+`0 + seg`). Обходные `cut`, `len()`, `repeat` убраны (0.11.0).
 
-    seg[a:b]      →  seg.cut(a, b)          расширение
-    a + b         →  a.append(b)            настоящий метод pydub
-    seg + 6       →  seg.apply_gain(6)      настоящий метод pydub
-    seg * 3       →  seg.repeat(3)          расширение
-    len(seg)      →  seg.len()              расширение, в одну точку от рефлекса
+`append` — как у pydub: кроссфейд 100 мс по умолчанию. Свои `sum` (сложить сигналы с
+коэффициентом) и фильтры: у pydub однополюсные (6 дБ/окт), здесь биквадратные (12 дБ/окт).
 
-`add` не взят намеренно: в обработке сигнала «сложить звуки» значит СМЕШАТЬ, а у pydub `+` —
-СКЛЕИТЬ. Отсюда два однозначных имени: `append` склеивает, `sum` складывает сигналы.
-
-**Отступления от pydub — только где он вводит в заблуждение, и каждое названо в описании:**
-
-    append       у pydub кроссфейд 100 мс по умолчанию → здесь 0
-    фильтры      у pydub однополюсные (6 дБ/окт) → здесь биквадратные (12 дБ/окт)
+**`AudioSegment` — объект-фабрика**, тип-модуль `pydub.audio_segment`: `from_file`, `silent`,
+`empty` — методы фабрики (у типа-значения в 0.11 членов нет; метод класса — пожелание автору
+языка). `type(seg)` — `pydub.audio_segment.AudioSegment`.
 
 **Чего нет и почему.** `WhiteNoise` — генератора шума в библиотеке нет (регламент, §7
 ступень ноль: не изобретаем). `dBFS` раньше был отказом — RMS-уровня в библиотеке не было;
@@ -50,12 +44,19 @@
 другому. Картинка волны отдаётся PNG-байтами или кортежем (ширина, высота, байты).
 """
 
+_ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_release", "typhon_type",
+               "typhon_visible", "typhon_getitem", "typhon_len", "typhon_iter", "typhon_next",
+               "typhon_exclude", "typhon_operator", "NOT_MINE", "STOP", "is_script_file",
+               "script_file_read", "script_file_write", "script_file_name",
+               "ScriptFileToken")
 try:
-    from typhon_heavy.facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    from typhon_heavy import facade_kit as _кит
 except ImportError:                                            # голый Python
-    from facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    import facade_kit as _кит
+(Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible, typhon_getitem,
+ typhon_len, typhon_iter, typhon_next, typhon_exclude, typhon_operator, NOT_MINE, STOP,
+ is_script_file, script_file_read, script_file_write, script_file_name, ScriptFileToken) = (
+    getattr(_кит, _и) for _и in _ИМЕНА_КИТА)
 
 import microaudio as _ma
 
@@ -119,8 +120,12 @@ def _прочитать_файл(milieu, путь):
 
 
 def _записать_файл(milieu, путь, данные):
+    if is_script_file(путь):
+        milieu.organism.stress(len(данные))
+        script_file_write(путь, bytes(данные))
+        return
     if not isinstance(путь, str):
-        _не_тот_тип("a file name is expected, such as 'out.png'")
+        _не_тот_тип("a file name or a file opened with 'wb' is expected, such as 'out.mp3'")
     milieu.organism.stress(len(данные))
     try:
         milieu.sfs.write_bytes(путь, данные)
@@ -201,7 +206,27 @@ def _источник(milieu, file):
         return _открыть_источник(milieu, file), True
     if isinstance(file, (bytes, bytearray)):
         return bytes(file), False
-    _не_тот_тип("file must be a file name or the bytes of an audio file")
+    if is_script_file(file):
+        return _прочитать_открытый(milieu, file), False
+    _не_тот_тип("file must be a file name, a file opened with 'rb', or the bytes of an audio "
+                "file")
+
+
+def _прочитать_открытый(milieu, fp):
+    """Файл, открытый скриптом в 'rb': целиком, сразу, кусками — жетон живёт только во время
+    вызова. Заряд чтения отпускается: дальше байты держит разбор и платит за них сам."""
+    куски = []
+    всего = 0
+    while True:
+        кусок = script_file_read(fp, 1 << 20)
+        if not кусок:
+            break
+        куски.append(кусок)
+        всего += len(кусок)
+        milieu.organism.stress_magnitude(всего, 32)
+    if isinstance(fp, ScriptFileToken):
+        milieu.organism.release(всего)
+    return b"".join(куски)
 
 
 
@@ -591,21 +616,64 @@ def _со_вторым(milieu, второй, работа):
 _ОПИСАНИЕ_ОТЧЁТА = (
     " Returns a dict (units are in the key names: _ms, _hz, _db, _lufs); utils.report_text("
     "result) turns it into text you can read. Guesses come with 'basis' — the numbers they "
-    "rest on. start_ms and end_ms pick a part. NOT part of pydub.")
+    "rest on. start_ms and end_ms pick a part.")
 
 
 # ═════════════════════════ клип ═════════════════════════
 
 @typhon_type
+class generator:
+    """`seg[::1000]` — куски клипа по одному, как генератор pydub: каждый вырезается на шаге,
+    весь клип в куски заранее не режется."""
+
+    TYPHON_DESCRIPTION = "Pieces of a clip one by one: for chunk in seg[::1000]."
+
+    def __init__(self, milieu, клип=None, начало=0, конец=0, шаг=1):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._клип = клип
+        self._где = начало
+        self._конец = конец
+        self._шаг = шаг
+
+    @typhon_iter
+    def _себя(self):
+        self.milieu.organism.stress(1)
+        return self
+
+    @typhon_next
+    def _следующий(self):
+        self.milieu.organism.stress(1)
+        if self._где >= self._конец:
+            return STOP
+        до = min(self._где + self._шаг, self._конец)
+        кусок = self._клип._вырезать(self._где, до)
+        self._где = до
+        return кусок
+
+    @typhon_exclude
+    def __iter__(self):
+        return self
+
+    @typhon_exclude
+    def __next__(self):
+        кусок = self._следующий()
+        if кусок is STOP:
+            raise StopIteration
+        return кусок
+
+
+@typhon_type
 class AudioSegment:
     """Клип звука. Держит `Sound` библиотеки и память, которую тот занимает."""
 
+    TYPHON_QUALNAME = "pydub.audio_segment.AudioSegment"
     TYPHON_DESCRIPTION = (
-        "An audio clip, as pydub's AudioSegment. Slicing, len() and the operators + and * "
-        "do not work on it here: use seg.cut(start_ms, end_ms) instead of seg[a:b], "
-        "seg.len() instead of len(seg), a.append(b) to join clips, seg.apply_gain(db) to "
-        "change the volume and seg.repeat(n) to repeat. Times are in milliseconds. Every "
-        "operation returns a new clip and leaves the original unchanged.")
+        "An audio clip. Times are in milliseconds: seg[1000:3000] is a part, seg[-5000:] the "
+        "last 5 s, len(seg) the length; for chunk in seg[::1000] goes through it a second "
+        "at a time. a + b joins clips, seg + 6 / seg - 3 changes the volume in dB, seg * 3 "
+        "repeats it, sum(clips) joins a list. Every operation returns a new clip and leaves "
+        "the original unchanged.")
 
     def __init__(self, milieu, звук=None, заряжено=0):
         self.milieu = milieu
@@ -644,6 +712,76 @@ class AudioSegment:
             return 0.0
         return float(звук.tracks[0].duration_ms)
 
+    # ── протокол, как у pydub: seg[a:b], len(seg), a + b, seg + 6, seg * 3 ──
+
+    @typhon_getitem
+    def __getitem__(self, millisecond):
+        """seg[a:b] — кусок в миллисекундах; seg[::1000] — куски по секунде потоком;
+        seg[5] — одна миллисекунда. Отрицательные — от конца, как у pydub."""
+        self.milieu.organism.stress(1)
+        длина = int(round(self._мс()))
+        if isinstance(millisecond, slice):
+            начало, конец, шаг = millisecond.start, millisecond.stop, millisecond.step
+            for з, что in ((начало, "start"), (конец, "end"), (шаг, "step")):
+                if з is not None and (isinstance(з, bool) or not isinstance(з, (int, float))):
+                    _не_тот_тип("slice %s must be a number of milliseconds" % что)
+            начало = 0 if начало is None else (начало if начало >= 0 else длина + начало)
+            конец = длина if конец is None else (конец if конец >= 0 else длина + конец)
+            начало = max(0, min(начало, длина))
+            конец = max(начало, min(конец, длина))
+            if шаг is not None:
+                if шаг <= 0:
+                    _отказ("the step of a slice must be a positive number of milliseconds")
+                return generator(self.milieu, self, начало, конец, шаг)
+            return self._вырезать(начало, конец)
+        if isinstance(millisecond, bool) or not isinstance(millisecond, (int, float)):
+            _не_тот_тип("a clip is indexed by milliseconds: seg[1000:2000] or seg[5]")
+        мс = millisecond if millisecond >= 0 else длина + millisecond
+        if not 0 <= мс < длина:
+            _отказ("the position is outside the clip")
+        return self._вырезать(мс, мс + 1)
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return int(round(self._мс()))
+
+    @typhon_operator("+")
+    def __add__(self, other):
+        """a + b — склейка без перехода; seg + 6 — громче на 6 дБ."""
+        self.milieu.organism.stress(1)
+        if isinstance(other, AudioSegment):
+            return self.append(other, crossfade=0)
+        if isinstance(other, (int, float)) and not isinstance(other, bool):
+            return self.apply_gain(other)
+        return NOT_MINE
+
+    @typhon_operator("+", reflected=True)
+    def __radd__(self, other):
+        """0 + seg — так начинает sum(clips); иначе — не наше."""
+        self.milieu.organism.stress(1)
+        if isinstance(other, int) and not isinstance(other, bool) and other == 0:
+            return self
+        return NOT_MINE
+
+    @typhon_operator("-")
+    def __sub__(self, other):
+        """seg - 3 — тише на 3 дБ."""
+        self.milieu.organism.stress(1)
+        if isinstance(other, (int, float)) and not isinstance(other, bool):
+            return self.apply_gain(-other)
+        return NOT_MINE
+
+    @typhon_operator("*")
+    def __mul__(self, other):
+        """seg * 3 — подряд три раза; seg * other — other поверх, по кругу, как у pydub."""
+        self.milieu.organism.stress(1)
+        if isinstance(other, int) and not isinstance(other, bool):
+            return self._повторить(other)
+        if isinstance(other, AudioSegment):
+            return self.overlay(other, position=0, loop=True)
+        return NOT_MINE
+
     def _согласовать(self, другой):
         """Привести два клипа к общей частоте и числу каналов, как `_sync` у pydub.
 
@@ -668,7 +806,7 @@ class AudioSegment:
 
     # ── свойства ──
 
-    @typhon_visible("Sample rate in Hz, as pydub's frame_rate.")
+    @typhon_visible("Sample rate in Hz.")
     @property
     def frame_rate(self) -> int:
         self.milieu.organism.stress(1)
@@ -688,14 +826,7 @@ class AudioSegment:
         return self._мс() / 1000.0
 
     @typhon_visible(
-        "Length of the clip in milliseconds, rounded — what len(seg) gives in pydub. "
-        "len(seg) itself does not work here.")
-    def len(self) -> int:
-        self.milieu.organism.stress(1)
-        return int(round(self._мс()))
-
-    @typhon_visible(
-        "Loudest peak of the clip in dBFS, as pydub's max_dBFS: 0 is full scale, silence "
+        "Loudest peak of the clip in dBFS: 0 is full scale, silence "
         "is -inf. Use it to normalise: seg.apply_gain(-1.0 - seg.max_dBFS).")
     @property
     def max_dBFS(self) -> float:
@@ -709,7 +840,7 @@ class AudioSegment:
         return пик
 
     @typhon_visible(
-        "Average (RMS) loudness of the whole clip in dBFS, as pydub's dBFS: 0 is full "
+        "Average (RMS) loudness of the whole clip in dBFS: 0 is full "
         "scale, silence is -inf. A pure tone sits 3 dB below its peak. Handy for a silence "
         "threshold relative to the recording: seg.dBFS - 16.")
     @property
@@ -720,23 +851,25 @@ class AudioSegment:
 
     # ── монтаж ──
 
-    @typhon_visible(
-        "Cut out the part from start_ms to end_ms and return it as a new clip — use this "
-        "instead of seg[start_ms:end_ms]. Leave end_ms out to go to the end.")
-    def cut(self, start_ms: float, end_ms: float = None) -> "AudioSegment":
+    def _вырезать(self, start_ms, end_ms=None):
         self.milieu.organism.stress(1)
         начало = _число(start_ms, "start_ms")
         конец = None if end_ms is None else _число(end_ms, "end_ms")
+        точно = self._мс()
+        # len(seg) округлён до мс, а длина клипа — дробная: край среза за концом — «до конца»
+        if конец is not None and конец >= точно:
+            конец = None
+        if начало > точно:
+            начало = точно
         звук, заряд = _вызвать(self.milieu, _ma.cut, self._живой(), начало, конец,
                                units="ms")
         return self._новый(звук, заряд)
 
     @typhon_visible(
-        "Join another clip after this one, as pydub's append — the replacement for a + b. "
-        "Unlike pydub, there is no crossfade unless you ask for one: pass crossfade in "
-        "milliseconds to blend the join. Sample rates and channels are matched "
-        "automatically.")
-    def append(self, seg: "AudioSegment", crossfade: float = 0) -> "AudioSegment":
+        "Join another clip after this one with a crossfade of crossfade milliseconds (100 "
+        "by default); a + b joins them with no crossfade. Sample rates and channels are "
+        "matched automatically.")
+    def append(self, seg: "AudioSegment", crossfade: float = 100) -> "AudioSegment":
         self.milieu.organism.stress(1)
         перекрытие = _число(crossfade, "crossfade")
         if перекрытие < 0:
@@ -750,17 +883,35 @@ class AudioSegment:
         return self._новый(звук, заряд)
 
     @typhon_visible(
-        "Play another clip over this one starting at position milliseconds, as pydub's "
-        "overlay. The result keeps this clip's length: whatever of the other clip runs "
-        "past the end is cut off, as in pydub.")
+        "Play another clip over this one starting at position milliseconds. The result "
+        "keeps this clip's length: whatever of the other clip runs past the end is cut "
+        "off. loop=True repeats the other clip to the end, as seg * other does.")
     def overlay(self, seg: "AudioSegment", position: float = 0,
                 gain_during_overlay: float = None, loop: bool = False,
                 times: int = None) -> "AudioSegment":
         self.milieu.organism.stress(1)
-        if gain_during_overlay is not None or loop or times is not None:
-            _отказ("gain_during_overlay, loop and times are restricted here; use "
-                   "seg.sum(other, coefficient, position) to mix at a chosen level")
+        if gain_during_overlay is not None:
+            _отказ("gain_during_overlay is restricted here; lower this clip first — "
+                   "(seg - 6).overlay(other) — or mix at a chosen level with "
+                   "seg.sum(other, coefficient, position)")
         место = _число(position, "position")
+        if not isinstance(seg, AudioSegment):
+            _не_тот_тип("overlay() takes another clip")
+        повтор = None
+        if loop or times is not None:
+            # Как pydub: other повторяется times раз, или по кругу до конца этого клипа.
+            один = seg._мс()
+            if один <= 0:
+                _отказ("the clip to overlay is empty")
+            if times is not None:
+                раз = _целое(times, "times")
+                if раз < 1:
+                    return self._вырезать(0)
+            else:
+                остаток = max(0.0, self._мс() - место)
+                раз = max(1, int(-(-остаток // один)))
+            повтор = seg._повторить(раз)
+            seg = повтор
         а, б = self._согласовать(seg)
         смесь, заряд_смеси = _вызвать(self.milieu, _ma.mix, а._живой(), б._живой(),
                                       position=место, units="ms")
@@ -768,18 +919,20 @@ class AudioSegment:
         длина = а._живой().tracks[0].sample_count
         итог, заряд = _вызвать(self.milieu, _ma.cut, смесь, 0, длина, units="samples")
         _отпустить(self.milieu, заряд_смеси)
+        if повтор is not None:
+            повтор.close()
         return self._новый(итог, заряд)
 
     @typhon_visible(
-        "Change the volume by volume_change decibels, as pydub's apply_gain — the "
-        "replacement for seg + 6 and seg - 3. Positive is louder.")
+        "Change the volume by volume_change decibels — seg + 6 and seg - 3 do the same. "
+        "Positive is louder.")
     def apply_gain(self, volume_change: float) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return self._по_дорожкам(_ma.gain_db, float(_число(volume_change, "volume_change")))
 
     @typhon_visible(
-        "Raise the volume so the loudest peak sits headroom decibels below full scale, as "
-        "pydub's normalize. A silent clip comes back unchanged.")
+        "Raise the volume so the loudest peak sits headroom decibels below full scale. "
+        "A silent clip comes back unchanged.")
     def normalize(self, headroom: float = 0.1) -> "AudioSegment":
         self.milieu.organism.stress(1)
         запас = float(_число(headroom, "headroom"))
@@ -789,14 +942,14 @@ class AudioSegment:
         return self._по_дорожкам(_ma.gain_db, -запас - пик)
 
     @typhon_visible(
-        "Fade in from silence over duration milliseconds, as pydub's fade_in. shape sets "
+        "Fade in from silence over duration milliseconds. shape sets "
         "the curve: 'linear' (as in pydub), 'quarter_sine', 'half_sine', 'exponential' or "
         "'logarithmic'.")
     def fade_in(self, duration: float, shape: str = "linear") -> "AudioSegment":
         return self._затухание(_ma.fade_in, duration, shape, "in")
 
     @typhon_visible(
-        "Fade out to silence over the last duration milliseconds, as pydub's fade_out. "
+        "Fade out to silence over the last duration milliseconds. "
         "shape takes the same values as fade_in.")
     def fade_out(self, duration: float, shape: str = "linear") -> "AudioSegment":
         return self._затухание(_ma.fade_out, duration, shape, "out")
@@ -812,7 +965,7 @@ class AudioSegment:
         return self._новый(звук, заряд)
 
     @typhon_visible(
-        "Change the sample rate, as pydub's set_frame_rate — for instance 16000 for speech "
+        "Change the sample rate — for instance 16000 for speech "
         "models.")
     def set_frame_rate(self, frame_rate: int) -> "AudioSegment":
         self.milieu.organism.stress(1)
@@ -823,7 +976,7 @@ class AudioSegment:
         return self._по_дорожкам(_ma.resample, частота)
 
     @typhon_visible(
-        "Make the clip mono (1) or stereo (2), as pydub's set_channels. Mono averages "
+        "Make the clip mono (1) or stereo (2). Mono averages "
         "the channels; stereo from mono copies the one channel to both.")
     def set_channels(self, channels: int) -> "AudioSegment":
         self.milieu.organism.stress(1)
@@ -837,23 +990,20 @@ class AudioSegment:
     # ── фильтры ──
 
     @typhon_visible(
-        "Cut frequencies above cutoff Hz, as pydub's low_pass_filter: 12 dB per octave."
-        "~~pydub's filter is gentler, 6 dB per octave, so the cut here is sharper.")
+        "Cut frequencies above cutoff Hz: 12 dB per octave.")
     def low_pass_filter(self, cutoff: float) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return self._по_дорожкам(_ma.biquad, "lowpass", float(_число(cutoff, "cutoff")))
 
     @typhon_visible(
-        "Cut frequencies below cutoff Hz, as pydub's high_pass_filter — high_pass_filter(80) "
-        "removes rumble. 12 dB per octave."
-        "~~pydub's filter is gentler, 6 dB per octave, so the cut here is sharper.")
+        "Cut frequencies below cutoff Hz — high_pass_filter(80) "
+        "removes rumble. 12 dB per octave.")
     def high_pass_filter(self, cutoff: float) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return self._по_дорожкам(_ma.biquad, "highpass", float(_число(cutoff, "cutoff")))
 
     @typhon_visible(
-        "filters::Keep only frequencies between low_cutoff_freq and high_cutoff_freq Hz, "
-        "as pydub's band_pass_filter.")
+        "filters::Keep only frequencies between low_cutoff_freq and high_cutoff_freq Hz.")
     def band_pass_filter(self, low_cutoff_freq: float,
                          high_cutoff_freq: float) -> "AudioSegment":
         self.milieu.organism.stress(1)
@@ -866,7 +1016,7 @@ class AudioSegment:
         return self._по_дорожкам(_ma.biquad, "bandpass", центр, центр / (верх - низ))
 
     @typhon_visible(
-        "filters::Boost or cut one band, as pydub's eq: focus_freq Hz, bandwidth Hz, "
+        "filters::Boost or cut one band: focus_freq Hz, bandwidth Hz, "
         "gain_dB. filter_mode is 'peak' (a bell around focus_freq), 'low_shelf' or "
         "'high_shelf'.")
     def eq(self, focus_freq: float, bandwidth: float = 100, channel_mode: str = "L+R",
@@ -885,8 +1035,8 @@ class AudioSegment:
                                  float(_число(gain_dB, "gain_dB")))
 
     @typhon_visible(
-        "filters::A graphic equaliser with one gain in dB per octave band, starting at "
-        "31.25 Hz — ten gains cover the audible range. NOT part of pydub.")
+        "filters,+::A graphic equaliser with one gain in dB per octave band, starting at "
+        "31.25 Hz — ten gains cover the audible range.")
     def graphic_eq(self, gains_db: list) -> "AudioSegment":
         self.milieu.organism.stress(1)
         if not isinstance(gains_db, (list, tuple)) or not gains_db:
@@ -896,8 +1046,8 @@ class AudioSegment:
         return self._по_дорожкам(_ma.graphic_eq, доли)
 
     @typhon_visible(
-        "filters::Keep the level from ever going above threshold_db dBFS, softly, so loud "
-        "parts do not clip. NOT part of pydub.")
+        "filters,+::Keep the level from ever going above threshold_db dBFS, softly, so loud "
+        "parts do not clip.")
     def limit(self, threshold_db: float = -1.0) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return self._по_дорожкам(_ma.limiter, float(_число(threshold_db, "threshold_db")))
@@ -905,7 +1055,7 @@ class AudioSegment:
     # ── правка ──
 
     @typhon_visible(
-        "edit::Cut out the part between two sample positions, as pydub's get_sample_slice.")
+        "edit::Cut out the part between two sample positions.")
     def get_sample_slice(self, start_sample: int = None,
                          end_sample: int = None) -> "AudioSegment":
         self.milieu.organism.stress(1)
@@ -915,10 +1065,7 @@ class AudioSegment:
                                units="samples")
         return self._новый(звук, заряд)
 
-    @typhon_visible(
-        "edit::Repeat the clip count times back to back — the replacement for seg * count. "
-        "NOT part of pydub.")
-    def repeat(self, count: int) -> "AudioSegment":
+    def _повторить(self, count):
         self.milieu.organism.stress(1)
         раз = _целое(count, "count")
         self.milieu.organism.stress_magnitude(раз, БИТ_СЧЁТА)
@@ -928,10 +1075,10 @@ class AudioSegment:
         return self._новый(звук, заряд)
 
     @typhon_visible(
-        "edit::Add another clip's signal to this one, multiplied by coefficient, starting at "
+        "edit,+::Add another clip's signal to this one, multiplied by coefficient, starting at "
         "position milliseconds. A negative coefficient flips the other signal upside down, "
         "so sum(seg, -1.0) of a clip with itself gives silence. Unlike overlay, the result "
-        "is as long as needed to hold both. NOT part of pydub.")
+        "is as long as needed to hold both.")
     def sum(self, seg: "AudioSegment", coefficient: float = 1.0,
             position: float = 0) -> "AudioSegment":
         self.milieu.organism.stress(1)
@@ -942,19 +1089,18 @@ class AudioSegment:
                                position=место, units="ms")
         return self._новый(звук, заряд)
 
-    @typhon_visible("edit::Play the clip backwards, as pydub's reverse.")
+    @typhon_visible("edit::Play the clip backwards.")
     def reverse(self) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return self._по_дорожкам(_ma.reverse_time)
 
-    @typhon_visible("edit::Flip the signal upside down, as pydub's invert_phase.")
+    @typhon_visible("edit::Flip the signal upside down.")
     def invert_phase(self) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return self._по_дорожкам(_ma.invert_value)
 
     @typhon_visible(
-        "edit::Split a multichannel clip into one mono clip per channel, as pydub's "
-        "split_to_mono.")
+        "edit::Split a multichannel clip into one mono clip per channel.")
     def split_to_mono(self) -> list:
         self.milieu.organism.stress(1)
         звук = self._живой()
@@ -968,14 +1114,14 @@ class AudioSegment:
             итог.append(self._новый(один, заряд))
         return итог
 
-    @typhon_visible("edit::Bytes per sample: 2 for 16-bit audio, as pydub's sample_width.")
+    @typhon_visible("edit::Bytes per sample: 2 for 16-bit audio.")
     @property
     def sample_width(self) -> int:
         self.milieu.organism.stress(1)
         звук = self._живой()
         return int(звук.tracks[0].bytes_per_sample) if звук.tracks else 0
 
-    @typhon_visible("edit::Number of samples per channel, as pydub's frame_count().")
+    @typhon_visible("edit::Number of samples per channel.")
     def frame_count(self) -> float:
         self.milieu.organism.stress(1)
         звук = self._живой()
@@ -984,8 +1130,8 @@ class AudioSegment:
     # ── анализ ──
 
     @typhon_visible(
-        "analysis::The strongest frequency in Hz — what note is playing. Uses the first "
-        "channel. NOT part of pydub.")
+        "analysis,+::The strongest frequency in Hz — what note is playing. Uses the first "
+        "channel.")
     def dominant_frequency(self) -> float:
         self.milieu.organism.stress(1)
         звук = self._живой()
@@ -995,8 +1141,8 @@ class AudioSegment:
         return float(частота)
 
     @typhon_visible(
-        "analysis::Find telephone keypad tones (DTMF) and return the keys pressed, in "
-        "order, as a list of strings. Uses the first channel. NOT part of pydub.")
+        "analysis,+::Find telephone keypad tones (DTMF) and return the keys pressed, in "
+        "order, as a list of strings. Uses the first channel.")
     def detect_dtmf(self) -> list:
         self.milieu.organism.stress(1)
         звук = self._живой()
@@ -1067,9 +1213,9 @@ class AudioSegment:
             _отпустить(self.milieu, заряд)
 
     @typhon_visible(
-        "Draw the waveform — the shape of the sound over time, in the style of an audio "
-        "editor — and return it as PNG bytes. start_ms and end_ms pick a part. NOT part "
-        "of pydub."
+        "+::Draw the waveform — the shape of the sound over time, in the style of an audio "
+        "editor — and return it as PNG bytes. start_ms and end_ms pick a part."
+        ""
         " Pass out_f, a file name such as 'wave.png', to also write it.")
     def waveform_image(self, width: int = 800, height: int = 200, start_ms: float = None,
                        end_ms: float = None, out_f: str = None) -> bytes:
@@ -1077,17 +1223,17 @@ class AudioSegment:
         return _и_в_файл(self.milieu, out_f, self._png(_ma.WaveformVisualizer, width, height, start_ms, end_ms))
 
     @typhon_visible(
-        "images::The waveform as raw pixels: returns (width, height, bytes). format is "
-        "'bgra' (4 bytes a pixel) or 'bgr' (3). NOT part of pydub.")
+        "images,+::The waveform as raw pixels: returns (width, height, bytes). format is "
+        "'bgra' (4 bytes a pixel) or 'bgr' (3).")
     def waveform_pixels(self, width: int = 800, height: int = 200, format: str = "bgra",
                         start_ms: float = None, end_ms: float = None) -> tuple:
         self.milieu.organism.stress(1)
         return self._сырые(_ma.WaveformVisualizer, width, height, format, start_ms, end_ms)
 
     @typhon_visible(
-        "Describe the clip as text you can read: an ASCII spectrogram — the way to hear audio "
+        "+::Describe the clip as text you can read: an ASCII spectrogram — the way to hear audio "
         "without a picture. " + _ОПИСАНИЕ_ТЕКСТА + " start_ms and end_ms pick a part; channel "
-        "picks one channel (-1, the default, mixes them). NOT part of pydub."
+        "picks one channel (-1, the default, mixes them)."
         " Pass out_f, a file name such as 'sound.txt', to also write it.")
     def spectrogram_text(self, rows: int = None, row_ms: float = None, start_ms: float = None, end_ms: float = None, channel: int = -1,
                          mode: str = "spectrum", musical: bool = False, notes: bool = False,
@@ -1194,13 +1340,13 @@ class AudioSegment:
                       channel=self._канал(channel), **_отрезок_мс(start_ms, end_ms))
 
     @typhon_visible(
-        "measure::The envelope as text you can read: one row per moment — time, dB below the "
+        "measure,+::The envelope as text you can read: one row per moment — time, dB below the "
         "peak and a bar of '#' (step_db per '#') — with the attack, peak, hold, cut and tail "
         "marked, and the envelope_shape summary in the header. hop_ms is the row step (grows "
         "on long sounds to keep at most max_rows rows); floor_db is how far below the peak to "
         "draw (-60). band=(low_hz, high_hz) looks at one band. title, footer ('' removes "
         "them), fence (False drops the ```text block). Pass out_f, a file name such as "
-        "'envelope.txt', to also write it. NOT part of pydub.")
+        "'envelope.txt', to also write it.")
     def envelope_text(self, hop_ms: float = 1.0, max_rows: int = 400, band: tuple = None,
                       floor_db: float = -60.0, step_db: float = 3.0, start_ms: float = None,
                       end_ms: float = None, channel: int = -1, title: str = None,
@@ -1316,8 +1462,8 @@ class AudioSegment:
             **_отрезок_мс(start_ms, end_ms)))
 
     @typhon_visible(
-        "Draw the spectrogram — which frequencies sound when — and return it as PNG bytes. "
-        "start_ms and end_ms pick a part. NOT part of pydub."
+        "+::Draw the spectrogram — which frequencies sound when — and return it as PNG bytes. "
+        "start_ms and end_ms pick a part."
         " Pass out_f, a file name such as 'wave.png', to also write it.")
     def spectrogram_image(self, width: int = 800, height: int = 300, start_ms: float = None,
                           end_ms: float = None, out_f: str = None) -> bytes:
@@ -1325,8 +1471,8 @@ class AudioSegment:
         return _и_в_файл(self.milieu, out_f, self._png(_ma.SpectreVisualizer, width, height, start_ms, end_ms))
 
     @typhon_visible(
-        "images::The spectrogram as raw pixels: returns (width, height, bytes). format is "
-        "'bgra' or 'bgr'. NOT part of pydub.")
+        "images,+::The spectrogram as raw pixels: returns (width, height, bytes). format is "
+        "'bgra' or 'bgr'.")
     def spectrogram_pixels(self, width: int = 800, height: int = 300, format: str = "bgra",
                            start_ms: float = None, end_ms: float = None) -> tuple:
         self.milieu.organism.stress(1)
@@ -1335,11 +1481,11 @@ class AudioSegment:
     # ── вывод ──
 
     @typhon_visible(
-        "Encode the clip and return the file's bytes, as pydub's export. format is 'mp3' "
+        "Encode the clip and return the file's bytes. format is 'mp3' "
         "or 'wav'; bitrate such as '192k' applies to mp3. Pass out_f, a file name, to "
         "also write it. Each mp3 export adds a few milliseconds of padding at the end, so "
         "keep editing the clip and export once.")
-    def export(self, out_f: str = None, format: str = "mp3",
+    def export(self, out_f: object = None, format: str = "mp3",
                bitrate: str = None) -> bytes:
         self.milieu.organism.stress(1)
         опции = _опции_экспорта(format, bitrate)
@@ -1363,11 +1509,12 @@ class AudioSegment:
 # ═════════════════════════ AudioSegment: конструкторы ═════════════════════════
 
 @typhon_type
-class PydubLimitedSubset:
+class PydubAudioSegmentModule:
     """Точка входа `AudioSegment`: откуда берутся клипы."""
 
+    TYPHON_MODULE = "pydub.audio_segment"
     TYPHON_DESCRIPTION = (
-        "Where clips come from, as pydub's AudioSegment class: from_file reads mp3, wav, "
+        "Where clips come from: from_file reads mp3, wav, "
         "flac, ogg, aac and more, the format is recognised from the data. A file is read "
         "piece by piece, not loaded whole; start_second and duration read only that part. "
         "For recordings too long to hold at once, open_stream gives the sound chunk by "
@@ -1398,9 +1545,9 @@ class PydubLimitedSubset:
                 источник.close()
 
     @typhon_visible(
-        "Open an audio file, as pydub's AudioSegment.from_file. file is a file name or "
+        "Open an audio file. file is a file name, a file opened with 'rb', or "
         "the file's bytes; format may be given but is recognised from the data anyway. "
-        "start_second and duration (seconds), as in pydub, keep only that part — and only "
+        "start_second and duration (seconds) keep only that part — and only "
         "that part is decoded, so a minute from the middle of a long recording is quick "
         "and small. Readable: wav, flac, mp3, aac (adts), ogg opus.")
     def from_file(self, file: object, format: str = None, start_second: float = None,
@@ -1408,27 +1555,27 @@ class PydubLimitedSubset:
         self.milieu.organism.stress(1)
         return self._из(file, start_second, duration)
 
-    @typhon_visible("Open an mp3 file, as pydub's AudioSegment.from_mp3.")
+    @typhon_visible("Open an mp3 file.")
     def from_mp3(self, file: object) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return self._из(file)
 
-    @typhon_visible("Open a wav file, as pydub's AudioSegment.from_wav.")
+    @typhon_visible("Open a wav file.")
     def from_wav(self, file: object) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return self._из(file)
 
-    @typhon_visible("Open an ogg file, as pydub's AudioSegment.from_ogg.")
+    @typhon_visible("Open an ogg file.")
     def from_ogg(self, file: object) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return self._из(file)
 
     @typhon_visible(
-        "Open a recording to go through it chunk by chunk — for files too long "
+        "+::Open a recording to go through it chunk by chunk — for files too long "
         "to hold as one clip (an hour of audio). chunk_ms is the length of each chunk. "
         "Returns an AudioStream: stream.read() gives the next chunk as an AudioSegment, "
-        "or None at the end; stream.seek(ms) jumps; close it when done. NOT part of "
-        "pydub.")
+        "or None at the end; stream.seek(ms) jumps; close it when done."
+        "")
     def open_stream(self, file: object, chunk_ms: float = 1000) -> "AudioStream":
         self.milieu.organism.stress(1)
         кусок = _число(chunk_ms, "chunk_ms")
@@ -1446,11 +1593,10 @@ class PydubLimitedSubset:
             raise
 
     @typhon_visible(
-        "Start saving a recording piece by piece: writer.write(seg) appends a "
+        "+::Start saving a recording piece by piece: writer.write(seg) appends a "
         "clip, writer.close() finishes the file. format is 'wav' or 'mp3' (bitrate such "
         "as '192k' for mp3). Sample rate and channels come from the first clip; later "
-        "clips are converted to match. The mp3 is the same as export of the joined clip. "
-        "NOT part of pydub.")
+        "clips are converted to match. The mp3 is the same as export of the joined clip.")
     def open_writer(self, out_f: str, format: str = "wav",
                     bitrate: str = None) -> "AudioWriter":
         self.milieu.organism.stress(1)
@@ -1462,8 +1608,8 @@ class PydubLimitedSubset:
         return писатель
 
     @typhon_visible(
-        "A mono clip of silence duration milliseconds long, as pydub's "
-        "AudioSegment.silent. frame_rate defaults to 11025 Hz, as in pydub.")
+        "A mono clip of silence duration milliseconds long: AudioSegment.silent("
+        "duration=1000). frame_rate defaults to 11025 Hz.")
     def silent(self, duration: float = 1000, frame_rate: int = 11025) -> "AudioSegment":
         self.milieu.organism.stress(1)
         длит = _число(duration, "duration")
@@ -1473,8 +1619,8 @@ class PydubLimitedSubset:
         return _тишина(self.milieu, длит, частота)
 
     @typhon_visible(
-        "An empty clip of zero length, as pydub's AudioSegment.empty — a starting point "
-        "for joining clips with append in a loop.")
+        "An empty clip of zero length — a starting point "
+        "for joining clips with + in a loop.")
     def empty(self) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return _тишина(self.milieu, 0, 44100)
@@ -1602,8 +1748,7 @@ class AudioStream:
         "A recording opened chunk by chunk with AudioSegment.open_stream — for long files. "
         "read() returns the next chunk as an AudioSegment (None at the end), seek(ms) jumps "
         "and returns where reading will continue, position is the current time in ms. "
-        "Close each chunk once used and the stream when done, so memory stays small. NOT "
-        "part of pydub.")
+        "Close each chunk once used and the stream when done, so memory stays small.")
 
     def __init__(self, milieu):
         # ⚠ Конструктор объекта фасада принимает только milieu (правило языка). Файл
@@ -1752,8 +1897,7 @@ class AudioWriter:
 
     TYPHON_DESCRIPTION = (
         "A file being saved piece by piece, from AudioSegment.open_writer. write(seg) "
-        "appends a clip, close() finishes the file — until then the file is incomplete. "
-        "NOT part of pydub.")
+        "appends a clip, close() finishes the file — until then the file is incomplete.")
 
     def __init__(self, milieu):
         # Конструктор — только milieu; файл открывает `_открыть` (из `open_writer`).
@@ -1887,17 +2031,7 @@ class AudioWriter:
 
 
 def _сведения_пробы(проба):
-    """`probe` библиотеки (AudioInfo или словарь Ogg) → общий словарь сведений."""
-    if isinstance(проба, dict):
-        частота = проба.get("sample_rate") or 0
-        отсчётов = проба.get("duration_samples")
-        return {
-            "codec": проба.get("codec"),
-            "frame_rate": int(частота),
-            "channels": int(проба.get("channels") or 0),
-            "duration_seconds": (None if отсчётов is None or not частота else
-                                 float(отсчётов) / частота),
-        }
+    """`probe` библиотеки (`AudioInfo`; с microaudio 1.4.0 — и для Ogg Opus) → сведения."""
     return {
         "codec_detail": проба.subtype,
         "frame_rate": int(проба.sample_rate),
@@ -1910,11 +2044,12 @@ def _сведения_пробы(проба):
 # ═════════════════════════ silence ═════════════════════════
 
 @typhon_type
-class PydubSilenceLimitedSubset:
+class PydubSilenceModule:
     """Точка входа `silence`: поиск тишины, как модуль pydub.silence."""
 
+    TYPHON_MODULE = "pydub.silence"
     TYPHON_DESCRIPTION = (
-        "Finding quiet and loud parts, as the pydub.silence module. Times are in "
+        "Finding quiet and loud parts. Times are in "
         "milliseconds. Loudness is measured over short windows of about 20 ms.")
 
     def __init__(self, milieu):
@@ -1932,7 +2067,7 @@ class PydubSilenceLimitedSubset:
         return [[int(round(к["start"])), int(round(к["end"]))] for к in куски]
 
     @typhon_visible(
-        "Find silent stretches, as pydub.silence.detect_silence: returns [[start_ms, "
+        "Find silent stretches: returns [[start_ms, "
         "end_ms], ...] for every part quieter than silence_thresh dBFS and at least "
         "min_silence_len ms long. The pydub default of -16 dBFS is loud; -40 suits most "
         "recordings. seek_step is accepted for compatibility and has no effect.")
@@ -1942,7 +2077,7 @@ class PydubSilenceLimitedSubset:
         return self._тихие(audio_segment, min_silence_len, silence_thresh)
 
     @typhon_visible(
-        "The parts between silences, as pydub.silence.detect_nonsilent: returns "
+        "The parts between silences: returns "
         "[[start_ms, end_ms], ...]. Same arguments as detect_silence.")
     def detect_nonsilent(self, audio_segment: "AudioSegment", min_silence_len: float = 1000,
                          silence_thresh: float = -16, seek_step: int = 1) -> list:
@@ -1951,7 +2086,7 @@ class PydubSilenceLimitedSubset:
 
     def _звучащие(self, seg, min_silence_len, silence_thresh):
         тихие = self._тихие(seg, min_silence_len, silence_thresh)
-        длина = seg.len()
+        длина = len(seg)
         итог = []
         начало = 0
         # Дополнение к тишине — перекладка готовых границ, не обработка сигнала.
@@ -1964,7 +2099,7 @@ class PydubSilenceLimitedSubset:
         return итог
 
     @typhon_visible(
-        "Cut a clip into pieces at its silences, as pydub.silence.split_on_silence: "
+        "Cut a clip into pieces at its silences: "
         "returns a list of clips. keep_silence ms of quiet is left at each edge; True "
         "keeps it all, False keeps none.")
     def split_on_silence(self, audio_segment: "AudioSegment", min_silence_len: float = 1000,
@@ -1972,7 +2107,7 @@ class PydubSilenceLimitedSubset:
                          seek_step: int = 1) -> list:
         self.milieu.organism.stress(1)
         звучащие = self._звучащие(audio_segment, min_silence_len, silence_thresh)
-        длина = audio_segment.len()
+        длина = len(audio_segment)
         if keep_silence is True:
             запас = длина
         elif keep_silence is False:
@@ -1982,13 +2117,13 @@ class PydubSilenceLimitedSubset:
         self.milieu.organism.stress(len(звучащие))
         итог = []
         for н, к in звучащие:
-            итог.append(audio_segment.cut(max(0, н - запас), min(длина, к + запас)))
+            итог.append(audio_segment._вырезать(max(0, н - запас), min(длина, к + запас)))
         return итог
 
     @typhon_visible(
-        "Find parts louder (mode='above') or quieter (mode='below') than threshold_db dBFS "
+        "+::Find parts louder (mode='above') or quieter (mode='below') than threshold_db dBFS "
         "and between min_len and max_len ms long — clicks, shouts, pauses. measure is "
-        "'rms' (average) or 'peak'. Returns [[start_ms, end_ms], ...]. NOT part of pydub.")
+        "'rms' (average) or 'peak'. Returns [[start_ms, end_ms], ...].")
     def detect_segments(self, audio_segment: "AudioSegment", threshold_db: float,
                         mode: str = "below", measure: str = "rms", min_len: float = 0,
                         max_len: float = None) -> list:
@@ -2020,7 +2155,7 @@ class Generator:
     """Генератор сигнала, как pydub.generators.Sine(…): сам звука не держит."""
 
     TYPHON_DESCRIPTION = (
-        "A tone generator, as pydub's Sine or Square. Call to_audio_segment to get a clip.")
+        "A tone generator or Square. Call to_audio_segment to get a clip.")
 
     def __init__(self, milieu, волна="sine", частота=440.0, дискр=44100, формат="s16"):
         self.milieu = milieu
@@ -2054,11 +2189,12 @@ class Generator:
 
 
 @typhon_type
-class PydubGeneratorsLimitedSubset:
+class PydubGeneratorsModule:
     """Точка входа `generators`: как модуль pydub.generators."""
 
+    TYPHON_MODULE = "pydub.generators"
     TYPHON_DESCRIPTION = (
-        "Tone generators, as the pydub.generators module: Sine, Square, Sawtooth and "
+        "Tone generators: Sine, Square, Sawtooth and "
         "Triangle. WhiteNoise is restricted here.")
 
     def __init__(self, milieu):
@@ -2076,24 +2212,24 @@ class PydubGeneratorsLimitedSubset:
             _отказ("bit_depth must be 16 or 32")
         return Generator(self.milieu, ВОЛНЫ[имя], частота, дискр, РАЗРЯДЫ[разряд])
 
-    @typhon_visible("A sine tone at freq Hz, as pydub.generators.Sine.")
+    @typhon_visible("A sine tone at freq Hz.")
     def Sine(self, freq: float, sample_rate: int = 44100, bit_depth: int = 16) -> "Generator":
         self.milieu.organism.stress(1)
         return self._генератор("Sine", freq, sample_rate, bit_depth)
 
-    @typhon_visible("A square wave at freq Hz, as pydub.generators.Square.")
+    @typhon_visible("A square wave at freq Hz.")
     def Square(self, freq: float, sample_rate: int = 44100,
                bit_depth: int = 16) -> "Generator":
         self.milieu.organism.stress(1)
         return self._генератор("Square", freq, sample_rate, bit_depth)
 
-    @typhon_visible("A sawtooth wave at freq Hz, as pydub.generators.Sawtooth.")
+    @typhon_visible("A sawtooth wave at freq Hz.")
     def Sawtooth(self, freq: float, sample_rate: int = 44100,
                  bit_depth: int = 16) -> "Generator":
         self.milieu.organism.stress(1)
         return self._генератор("Sawtooth", freq, sample_rate, bit_depth)
 
-    @typhon_visible("A triangle wave at freq Hz, as pydub.generators.Triangle.")
+    @typhon_visible("A triangle wave at freq Hz.")
     def Triangle(self, freq: float, sample_rate: int = 44100,
                  bit_depth: int = 16) -> "Generator":
         self.milieu.organism.stress(1)
@@ -2114,11 +2250,12 @@ def _клип(seg):
 
 
 @typhon_type
-class PydubEffectsLimitedSubset:
+class PydubEffectsModule:
     """Точка входа `effects`: как модуль pydub.effects — те же методы клипа функциями."""
 
+    TYPHON_MODULE = "pydub.effects"
     TYPHON_DESCRIPTION = (
-        "Effects as functions, as the pydub.effects module: normalize(seg), "
+        "Effects as functions: normalize(seg), "
         "low_pass_filter(seg, cutoff), high_pass_filter(seg, cutoff), invert_phase(seg). "
         "Each is also a method of the clip, as in pydub.")
 
@@ -2133,17 +2270,17 @@ class PydubEffectsLimitedSubset:
         self.milieu.organism.stress(1)
         return _клип(seg).normalize(headroom)
 
-    @typhon_visible("Cut the highs above cutoff Hz, as pydub.effects.low_pass_filter.")
+    @typhon_visible("Cut the highs above cutoff Hz.")
     def low_pass_filter(self, seg: "AudioSegment", cutoff: float) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return _клип(seg).low_pass_filter(cutoff)
 
-    @typhon_visible("Cut the lows below cutoff Hz, as pydub.effects.high_pass_filter.")
+    @typhon_visible("Cut the lows below cutoff Hz.")
     def high_pass_filter(self, seg: "AudioSegment", cutoff: float) -> "AudioSegment":
         self.milieu.organism.stress(1)
         return _клип(seg).high_pass_filter(cutoff)
 
-    @typhon_visible("Flip the waveform upside down, as pydub.effects.invert_phase.")
+    @typhon_visible("Flip the waveform upside down.")
     def invert_phase(self, seg: "AudioSegment") -> "AudioSegment":
         self.milieu.organism.stress(1)
         return _клип(seg).invert_phase()
@@ -2152,11 +2289,12 @@ class PydubEffectsLimitedSubset:
 # ═════════════════════════ utils ═════════════════════════
 
 @typhon_type
-class PydubUtilsLimitedSubset:
+class PydubUtilsModule:
     """Точка входа `utils`: перевод децибел, как pydub.utils."""
 
+    TYPHON_MODULE = "pydub.utils"
     TYPHON_DESCRIPTION = (
-        "Helpers, as the pydub.utils module: decibel conversions, mediainfo (facts about a "
+        "Helpers: decibel conversions, mediainfo (facts about a "
         "file without decoding it) and make_chunks (cut a clip into equal pieces); beyond "
         "pydub, summarize (a table of a set of sounds) and report_text (an analysis report "
         "as text).")
@@ -2166,7 +2304,7 @@ class PydubUtilsLimitedSubset:
         self._typhon_handle = None
 
     @typhon_visible(
-        "Decibels to a plain ratio, as pydub.utils.db_to_float: -6 gives about 0.5. With "
+        "Decibels to a plain ratio: -6 gives about 0.5. With "
         "using_amplitude=False the ratio is of power: -3 gives about 0.5.")
     def db_to_float(self, db: float, using_amplitude: bool = True) -> float:
         self.milieu.organism.stress(1)
@@ -2175,7 +2313,7 @@ class PydubUtilsLimitedSubset:
         return float(итог)
 
     @typhon_visible(
-        "A ratio to decibels, as pydub.utils.ratio_to_db: 0.5 gives about -6. Given val2, "
+        "A ratio to decibels: 0.5 gives about -6. Given val2, "
         "the ratio is ratio / val2. Zero gives -inf.")
     def ratio_to_db(self, ratio: float, val2: float = None,
                     using_amplitude: bool = True) -> float:
@@ -2191,11 +2329,11 @@ class PydubUtilsLimitedSubset:
         return float(итог)
 
     @typhon_visible(
-        "measure::A table of a set of sounds: items is a list of clips or file names (names, a list of "
+        "measure,+::A table of a set of sounds: items is a list of clips or file names (names, a list of "
         "labels, optional). Per sound: duration, sample rate, channels, peaks, whole_lufs, "
         "spectral centroid, stereo correlation, envelope type, attack and hold, f0, verdict, "
         "warnings (stereo problems, clipping); captions for a picture grid. Returns a dict; "
-        "report_text gives it as text. NOT part of pydub.")
+        "report_text gives it as text.")
     def summarize(self, items: list, names: list = None) -> dict:
         self.milieu.organism.stress(1)
         if not isinstance(items, (list, tuple)) or not items:
@@ -2215,11 +2353,11 @@ class PydubUtilsLimitedSubset:
                 и.close()
 
     @typhon_visible(
-        "measure::The text form of a report from an analysis method (loudness, stereo_stats, "
+        "measure,+::The text form of a report from an analysis method (loudness, stereo_stats, "
         "level_curve, envelope_shape, pitch_track, pitch_events, partials, compare, "
         "summarize): an English title, a '# ...' header and the data in a ```text block, "
         "written for reading. title and footer replace the first and last line ('' removes "
-        "them); fence=False drops the ```text block. NOT part of pydub.")
+        "them); fence=False drops the ```text block.")
     def report_text(self, report: dict, title: str = None, footer: str = None,
                     fence: bool = True) -> str:
         self.milieu.organism.stress(1)
@@ -2238,7 +2376,7 @@ class PydubUtilsLimitedSubset:
             _отказ("this dict is not a whole report from an analysis method (was it changed?)")
 
     @typhon_visible(
-        "Facts about an audio file without decoding it, as pydub.utils.mediainfo: a dict "
+        "Facts about an audio file without decoding it: a dict "
         "of strings in ffprobe's words — codec_name, format_name, sample_rate, channels, "
         "channel_layout, sample_fmt, duration (seconds), duration_ts, bit_rate, size. "
         "Reads only the headers; for some mp3 and aac the length needs a scan of the "
@@ -2258,7 +2396,7 @@ class PydubUtilsLimitedSubset:
         return итог
 
     @typhon_visible(
-        "Cut a clip into pieces chunk_length milliseconds long, as pydub.utils.make_chunks; "
+        "Cut a clip into pieces chunk_length milliseconds long; "
         "the last piece may be shorter. Returns a list of clips.")
     def make_chunks(self, audio_segment: "AudioSegment", chunk_length: float) -> list:
         self.milieu.organism.stress(1)
@@ -2275,7 +2413,7 @@ class PydubUtilsLimitedSubset:
         начало = 0.0
         while начало < всего:
             конец = начало + длина
-            итог.append(audio_segment.cut(начало, конец if конец < всего else None))
+            итог.append(audio_segment._вырезать(начало, конец if конец < всего else None))
             начало = конец
         return итог
 
@@ -2293,30 +2431,21 @@ _ИМЯ_КОДЕКА = {"wav-pcm": "pcm_s16le", "flac": "flac", "mp3": "mp3", "a
 
 def _как_ffprobe(проба, размер):
     """Сведения пробы — строками, как их отдаёт `pydub.utils.mediainfo` (из ffprobe)."""
-    if isinstance(проба, dict):
-        формат = проба.get("format") or ""
-        кодек = проба.get("codec") or ""
-        частота = int(проба.get("sample_rate") or 0)
-        каналы = int(проба.get("channels") or 0)
-        отсчётов = проба.get("duration_samples")
-        секунд = (float(отсчётов) / частота) if (отсчётов is not None and частота) else 0.0
-        вид = "s16"
-        бит = 16
-    else:
-        формат = проба.format
-        под = проба.subtype or ""
-        кодек = под.split("-")[0] if "-" in под else под
-        частота = int(проба.sample_rate)
-        каналы = int(проба.track_count)
-        секунд = float(проба.duration_ms) / 1000.0
-        вид = проба.sample_format
-        бит = int(_ma.bytes_per_sample(вид)) * 8
-        отсчётов = int(round(секунд * частота))
-        if кодек == "wav":
-            кодек = "pcm_%s%sle" % ("f" if вид.startswith("f") else
-                                    ("u" if вид == "u8" else "s"), бит)
-            if вид == "u8":
-                кодек = "pcm_u8"
+    # microaudio 1.4.0: `probe` отдаёт `AudioInfo` для всех форматов, Ogg Opus тоже.
+    формат = проба.format
+    под = проба.subtype or ""
+    кодек = под.split("-")[0] if "-" in под else под
+    частота = int(проба.sample_rate)
+    каналы = int(проба.track_count)
+    секунд = float(проба.duration_ms) / 1000.0
+    вид = проба.sample_format
+    бит = int(_ma.bytes_per_sample(вид)) * 8
+    отсчётов = int(round(секунд * частота))
+    if кодек == "wav":
+        кодек = "pcm_%s%sle" % ("f" if вид.startswith("f") else
+                                ("u" if вид == "u8" else "s"), бит)
+        if вид == "u8":
+            кодек = "pcm_u8"
     раскладка = _РАСКЛАДКА.get(каналы, "%d channels" % каналы)
     if формат == "wav" and каналы <= 2:
         # Простой WAV маски каналов не несёт — ffprobe так и пишет (как команда ffprobe).
@@ -2347,21 +2476,25 @@ def _как_ffprobe(проба, размер):
 ФАСАД = Facade(
     name="Pydub",
     description=(
-        "Pydub: audio editing in the style of the pydub library — open, cut, join, fade, "
-        "filter, analyse and export sound. Clips come from AudioSegment, silence finding "
-        "from silence, tones from generators, decibel conversions, file facts and chunks "
-        "from utils. Long recordings can be read and saved chunk by chunk. Areas marked "
-        "MORE, ON REQUEST are real and can be asked for."),
-    objects=[PydubLimitedSubset, AudioSegment, AudioStream, AudioWriter,
-             PydubSilenceLimitedSubset,
-             PydubGeneratorsLimitedSubset, Generator, PydubUtilsLimitedSubset,
-             PydubEffectsLimitedSubset],
+        "pydub: audio editing — open, cut, join, fade, filter, analyse and export sound. "
+        "Clips come from AudioSegment (`from pydub import AudioSegment`), silence finding "
+        "from pydub.silence, tones from pydub.generators, effects from pydub.effects, "
+        "decibel conversions, file facts and chunks from pydub.utils. Long recordings can be "
+        "read and saved chunk by chunk."),
+    objects=[PydubAudioSegmentModule, AudioSegment, generator, AudioStream, AudioWriter,
+             PydubSilenceModule,
+             PydubGeneratorsModule, Generator, PydubUtilsModule,
+             PydubEffectsModule],
+    python_modules={
+        "pydub": ["AudioSegment", "silence", "generators", "effects", "utils"],
+        "pydub.silence": "silence", "pydub.generators": "generators",
+        "pydub.effects": "effects", "pydub.utils": "utils"},
     entries={
-        "AudioSegment": PydubLimitedSubset,
-        "silence": PydubSilenceLimitedSubset,
-        "generators": PydubGeneratorsLimitedSubset,
-        "utils": PydubUtilsLimitedSubset,
-        "effects": PydubEffectsLimitedSubset,
+        "AudioSegment": PydubAudioSegmentModule,
+        "silence": PydubSilenceModule,
+        "generators": PydubGeneratorsModule,
+        "utils": PydubUtilsModule,
+        "effects": PydubEffectsModule,
     },
     groups=[
         Group("edit", "Sample-level cuts, repeat, sum, reverse, invert_phase, "

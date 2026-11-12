@@ -56,12 +56,12 @@ def _layout(planes):
     off = 0
     for name, tc, count in planes:
         if tc not in NUMERIC_TYPECODES:
-            raise MalformedError("арена: код %r не числовой" % (tc,))
+            raise MalformedError("arena: code %r is not numeric" % (tc,))
         if name in lay:
-            raise MalformedError("арена: плоскость %r дважды" % (name,))
+            raise MalformedError("arena: plane %r twice" % (name,))
         count = int(count)
         if count < 0:
-            raise MalformedError("арена: отрицательный размер плоскости %r" % (name,))
+            raise MalformedError("arena: negative size of plane %r" % (name,))
         lay[name] = (tc, off, count)
         off += count * _array.array(tc).itemsize
         off = (off + _ALIGN - 1) // _ALIGN * _ALIGN
@@ -95,7 +95,7 @@ class SharedArena:
             self._shm = _open_shm(size=total)
         except (OSError, MemoryError):
             h.release(total)
-            raise MemoryExceededError("арена общей памяти (%d Б) не выделилась" % total)
+            raise MemoryExceededError("shared memory arena (%d B) was not allocated" % total)
 
     @property
     def name(self):
@@ -258,7 +258,7 @@ class _Resolver(_pickle.Unpickler):
                 self._extra.append(av)
             return av.get(plane)
         if self._view is None:
-            raise MalformedError("задание ссылается на арену, а арены нет")
+            raise MalformedError("the job refers to an arena, but there is no arena")
         return self._view.get(key)
 
 

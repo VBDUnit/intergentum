@@ -30,7 +30,7 @@ from ..errors import TyphonError, ErrorKind
 # Подсказки для частых модулей, которых нет: модель пишет их по привычке.
 _ПОДСКАЗКИ = {
     "re": "Use `tre` instead -- it is already available: `tre.search(p, s)`",
-    "random": "There is no randomness here; the language description shows the sine hash",
+    "random": "There is no randomness here; your instructions show the sine hash",
 }
 
 _ИМЯ_В_ТЕКСТЕ = 64
@@ -197,6 +197,10 @@ def член_модуля(ev, модуль, имя_модуля, имя, pos):
         член = (ev.type_registry.member(модуль._type_name, имя)
                 if ev.type_registry is not None else None)
         if член is None:
+            # 0.11.0: тип, который модуль отдаёт (`from PIL.Image import Image`), — значение.
+            if _calls._экспорт(ev.type_registry, модуль._type_name, имя) is not None:
+                return "значение", _calls.прочитать_свойство(
+                    serotonin, ev.registry, ev.type_registry, модуль, имя)
             raise _нет_имени(имя, имя_модуля, pos)
         if член.get("вид") == "свойство":
             return "значение", _calls.прочитать_свойство(

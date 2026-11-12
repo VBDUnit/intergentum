@@ -214,7 +214,7 @@ def ring_points(radius, segments, sector_deg=360.0, y=0.0, start_deg=0.0, h=None
     hh = _builder_h(h)
     hh.stress()   # пол-в-единицу
     if not isinstance(segments, int):
-        raise MalformedError("ring_points: segments — целое")
+        raise MalformedError("ring_points: segments — integer")
     hh.bits_cost(segments, 30)                            # число от вызывающего (§14)
     if segments < 3:
         raise MalformedError("ring_points: segments >= 3")
@@ -496,7 +496,7 @@ def ear_clip(contour, holes=None, h=None):
     # шире плавно жжёт. Плата ДО возведения n² — иначе (n/6)² сам станет bigint-бомбой.
     hh.bits_cost(n, 16)                              # разрядность ДО n² (§14)
     if n < 3:
-        raise MalformedError("ear_clip: контур < 3 точек")
+        raise MalformedError("ear_clip: contour has < 3 points")
     hh.stress()                                      # §1 пол + §2 упорство
     hh.stress_amount(n / 8.0)                        # §3 атом (вершина) дёшев (§13/§23)
     hh.stress_amount((n / 6.0) ** 2)                 # §3 ЗУБЫ: ear clipping ~ n²
@@ -514,7 +514,7 @@ def ear_clip(contour, holes=None, h=None):
             hh.stress()
             hhl = list(hl)
             if len(hhl) < 3:
-                raise MalformedError("ear_clip: дырка < 3 точек")
+                raise MalformedError("ear_clip: hole has < 3 points")
             hh.stress()
             hh.stress_amount(len(hhl) / 8.0)
             if _signed_area2d(hhl) > 0:

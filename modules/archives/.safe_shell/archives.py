@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# external-environment
 """Команды SafeShell модуля архивов: zip, unzip, tar, gzip-семья, 7z, unrar, zgrep.
 
 **Маска** — утилиты Debian (реестр имён: `РЕЕСТР_имён_команд_SafeShell.md`). Формы выбраны по
@@ -2115,3 +2116,810 @@ class Unrar(_Файлы):
             строки.append("All OK")
         self._пиши(шапка + "\n".join(строки) + ("\n" if строки else ""))
         return 0
+
+
+# ═════════════════════════ версии и справки ═════════════════════════
+
+# Первое, чем модель проверяет утилиту, — `-version`, `--help`, `-list format` (трасса
+# модулей 09.11): отказ на них она читает как «утилиты нет». Ответы сняты с настоящих
+# утилит; справка — только по флагам, которые у команды есть. Обработка — обёрткой
+# главного метода: флаги добавляются к объявлению, ответ уходит до разбора остального.
+#
+# Правило: формы флага; out/err — тексты; код; «одна» — только если других слов нет
+# (`unzip -v` без архива — версия, с архивом — подробный список); пустые формы — команда
+# без единого слова; «значение» — флаг со значением (`-list format`).
+
+import inspect as _inspect_спр
+
+from safeshell.declaration import Flag as _Flag_спр, declaration_of as _объявление_спр
+
+
+def _ответ_справки(ctx, правило, значение=None):
+    out, err, код = правило["out"], правило["err"], правило["код"]
+    if правило.get("значение") is not None:
+        if (значение or "").lower() == правило["значение"]:
+            out = _ТЕКСТЫ_СПРАВОК.get("список", "")
+        else:
+            прог = _ПРЕФИКСЫ_СПРАВОК.get(правило["команда"], правило["команда"])
+            известные = ("color", "configure", "delegate", "font", "format", "magic",
+                         "module", "resource", "type")
+            if (значение or "").lower() in известные:
+                err = "%s: list type `%s' is not available; available: format\n" % (прог, значение)
+            else:
+                err = "%s: unrecognized list type `%s' @ error/%s.c/%sImageCommand/%s.\n" % (
+                    прог, значение, правило["команда"], правило["команда"].capitalize(),
+                    {"convert": 1979, "identify": 719}.get(правило["команда"], 0))
+            out, код = "", 1
+    if out:
+        ctx.write(out)
+    if err:
+        ctx.write_error(_ТЕКСТЫ_СПРАВОК.get(err, err))
+    return код
+
+
+def _справки(cls, правила):
+    д = _объявление_спр(cls)
+    занятые = set(д.supported_forms())
+    новые = []
+    for i, пр in enumerate(правила):
+        свои = [ф for ф in пр["формы"] if ф not in занятые]
+        if свои:
+            занятые.update(свои)
+            новые.append(_Flag_спр(*свои, param="_спр%d" % i,
+                                   takes_value=пр.get("значение") is not None,
+                                   description=("Print version information" if any(
+                                       "ver" in ф for ф in свои) else "Print help")))
+    оригинал = д.main
+    имена = [ф.param for ф in новые]
+
+    async def главный(self, ctx, *слова, **kw):
+        for имя in имена:
+            kw.pop(имя, None)
+        написано = [с for с in ctx.written if с.kind in ("flag", "plain")]
+        for пр in правила:
+            if not пр["формы"]:
+                if not написано:
+                    return _ответ_справки(ctx, пр)
+                continue
+            for i, с in enumerate(ctx.written):
+                if с.kind == "flag" and с.text in пр["формы"]:
+                    if пр["одна"] and len(написано) != 1:
+                        break
+                    значение = None
+                    if i + 1 < len(ctx.written) and ctx.written[i + 1].kind == "value":
+                        значение = ctx.written[i + 1].text
+                    return _ответ_справки(ctx, пр, значение)
+        итог = оригинал(self, ctx, *слова, **kw)
+        if _inspect_спр.isawaitable(итог):
+            итог = await итог
+        return итог
+
+    подпись = _inspect_спр.signature(оригинал)
+    параметры = list(подпись.parameters.values())
+    хвост = [п for п in параметры if п.kind is _inspect_спр.Parameter.VAR_KEYWORD]
+    параметры = [п for п in параметры if п.kind is not _inspect_спр.Parameter.VAR_KEYWORD]
+    параметры += [_inspect_спр.Parameter(имя, _inspect_спр.Parameter.KEYWORD_ONLY, default=None)
+                  for имя in имена] + хвост
+    главный.__signature__ = подпись.replace(parameters=параметры)
+    главный.__name__ = оригинал.__name__
+    главный.__safeshell_main__ = True
+    setattr(cls, оригинал.__name__, главный)
+    д.main = главный
+    д.flags = tuple(д.flags) + tuple(новые)
+    д.result_codes = frozenset(д.result_codes) | {пр["код"] for пр in правила} | (
+        {1} if any(пр.get("значение") is not None for пр in правила) else set())
+
+
+def _приложить_справки():
+    for значение in list(globals().values()):
+        if isinstance(значение, type):
+            д = _объявление_спр(значение)
+            if д is not None and д.cls is значение and д.name in _СПРАВКИ:
+                правила = [dict(пр, команда=д.name) for пр in _СПРАВКИ[д.name]]
+                _справки(значение, правила)
+
+_СПРАВКИ = {'zip': [{'формы': ['-h', '--help', '-?'],
+          'out': 'Copyright (c) 1990-2008 Info-ZIP - Type \'zip "-L"\' for software license.\n'
+                 'Zip 3.0 (July 5th 2008). Usage:\n'
+                 'zip [-options] [-b path] [-t mmddyyyy] [-n suffixes] [zipfile list] [-xi list]\n'
+                 '  The default action is to add or replace zipfile entries from list, which\n'
+                 '  can include the special name - to compress standard input.\n'
+                 '  If zipfile and list are omitted, zip compresses stdin to stdout.\n'
+                 '  -u   update: only changed or new files\n'
+                 '  -d   delete entries in zipfile\n'
+                 '  -m   move into zipfile (delete OS files)\n'
+                 '  -r   recurse into directories\n'
+                 "  -j   junk (don't record) directory names\n"
+                 '  -0   store only\n'
+                 '  -1   compress faster\n'
+                 '  -9   compress better\n'
+                 '  -q   quiet operation\n'
+                 '  -v   verbose operation/print version info\n'
+                 '  -x   exclude the following names\n'
+                 '  -y   store symbolic links as the link instead of the referenced file\n'
+                 '  \n',
+          'err': '',
+          'код': 0,
+          'одна': False,
+          'значение': None},
+         {'формы': ['-v'],
+          'out': 'Copyright (c) 1990-2008 Info-ZIP - Type \'zip "-L"\' for software license.\n'
+                 'This is Zip 3.0 (July 5th 2008), by Info-ZIP.\n'
+                 'Currently maintained by E. Gordon.  Please send bug reports to\n'
+                 'the authors using the web page at www.info-zip.org; see README for details.\n'
+                 '\n'
+                 'Latest sources and executables are at ftp://ftp.info-zip.org/pub/infozip,\n'
+                 'as of above date; see http://www.info-zip.org/ for other sites.\n'
+                 '\n'
+                 'Compiled with gcc 13.3.0 for Unix (Linux ELF).\n'
+                 '\n'
+                 'Zip special compilation options:\n'
+                 '\tUSE_EF_UT_TIME       (store Universal Time)\n'
+                 '\tBZIP2_SUPPORT        (bzip2 library version 1.0.8, 13-Jul-2019)\n'
+                 '\t    bzip2 code and library copyright (c) Julian R Seward\n'
+                 '\t    (See the bzip2 license for terms of use)\n'
+                 '\tSYMLINK_SUPPORT      (symbolic links supported)\n'
+                 '\tLARGE_FILE_SUPPORT   (can read and write large files on file system)\n'
+                 '\tZIP64_SUPPORT        (use Zip64 to store large files in archives)\n'
+                 '\tUNICODE_SUPPORT      (store and read UTF-8 Unicode paths)\n'
+                 '\tSTORE_UNIX_UIDs_GIDs (store UID/GID sizes/values using new extra field)\n'
+                 '\tUIDGID_NOT_16BIT     (old Unix 16-bit UID/GID extra field not used)\n'
+                 '\t[encryption, version 2.91 of 05 Jan 2007] (modified for Zip 3)\n'
+                 '\n'
+                 'Encryption notice:\n'
+                 '\tThe encryption code of this program is not copyrighted and is\n'
+                 '\tput in the public domain.  It was originally written in Europe\n'
+                 '\tand, to the best of our knowledge, can be freely distributed\n'
+                 '\tin both source and object forms from any country, including\n'
+                 '\tthe USA under License Exception TSU of the U.S. Export\n'
+                 '\tAdministration Regulations (section 740.13(e)) of 6 June 2002.\n'
+                 '\n'
+                 'Zip environment options:\n'
+                 '             ZIP:  [none]\n'
+                 '          ZIPOPT:  [none]\n',
+          'err': '',
+          'код': 0,
+          'одна': True,
+          'значение': None}],
+ 'unzip': [{'формы': [],
+            'out': 'UnZip 6.00 of 20 April 2009, by Debian. Original by Info-ZIP.\n'
+                   '\n'
+                   'Usage: unzip [-Z] [-opts[modifiers]] file[.zip] [list] [-x xlist] [-d exdir]\n'
+                   '  Default action is to extract files in list, except those in xlist, to '
+                   'exdir;\n'
+                   '  file[.zip] may be a wildcard.  -Z => ZipInfo mode ("unzip -Z" for usage).\n'
+                   '\n'
+                   '  -p  extract files to pipe, no messages\n'
+                   '  -l  list files (short format)\n'
+                   '  -t  test compressed archive data\n'
+                   '  -v  list verbosely/show version info\n'
+                   '  -x  exclude files that follow (in xlist)\n'
+                   '  -d  extract files into exdir\n'
+                   'modifiers:\n'
+                   '  -n  never overwrite existing files\n'
+                   '  -q  quiet mode (-qq => quieter)\n'
+                   '  -o  overwrite files WITHOUT prompting\n'
+                   '  -j  junk paths (do not make directories)\n'
+                   '\n'
+                   'See "unzip -hh" or unzip.txt for more help.  Examples:\n'
+                   '  unzip data1 -x joe   => extract all files except joe from zipfile data1.zip\n'
+                   '  unzip -p foo | more  => send contents of foo.zip via pipe into program more\n'
+                   '  unzip -fo foo ReadMe => quietly replace existing ReadMe if archive file '
+                   'newer\n',
+            'err': '',
+            'код': 0,
+            'одна': True,
+            'значение': None},
+           {'формы': ['-h', '--help'],
+            'out': 'UnZip 6.00 of 20 April 2009, by Debian. Original by Info-ZIP.\n'
+                   '\n'
+                   'Usage: unzip [-Z] [-opts[modifiers]] file[.zip] [list] [-x xlist] [-d exdir]\n'
+                   '  Default action is to extract files in list, except those in xlist, to '
+                   'exdir;\n'
+                   '  file[.zip] may be a wildcard.  -Z => ZipInfo mode ("unzip -Z" for usage).\n'
+                   '\n'
+                   '  -p  extract files to pipe, no messages\n'
+                   '  -l  list files (short format)\n'
+                   '  -t  test compressed archive data\n'
+                   '  -v  list verbosely/show version info\n'
+                   '  -x  exclude files that follow (in xlist)\n'
+                   '  -d  extract files into exdir\n'
+                   'modifiers:\n'
+                   '  -n  never overwrite existing files\n'
+                   '  -q  quiet mode (-qq => quieter)\n'
+                   '  -o  overwrite files WITHOUT prompting\n'
+                   '  -j  junk paths (do not make directories)\n'
+                   '\n'
+                   'See "unzip -hh" or unzip.txt for more help.  Examples:\n'
+                   '  unzip data1 -x joe   => extract all files except joe from zipfile data1.zip\n'
+                   '  unzip -p foo | more  => send contents of foo.zip via pipe into program more\n'
+                   '  unzip -fo foo ReadMe => quietly replace existing ReadMe if archive file '
+                   'newer\n',
+            'err': '',
+            'код': 0,
+            'одна': False,
+            'значение': None},
+           {'формы': ['-v'],
+            'out': 'UnZip 6.00 of 20 April 2009, by Debian. Original by Info-ZIP.\n'
+                   '\n'
+                   'Latest sources and executables are at ftp://ftp.info-zip.org/pub/infozip/ ;\n'
+                   'see ftp://ftp.info-zip.org/pub/infozip/UnZip.html for other sites.\n'
+                   '\n'
+                   'Compiled with gcc 13.2.0 for Unix (Linux ELF).\n'
+                   '\n'
+                   'UnZip special compilation options:\n'
+                   '        ACORN_FTYPE_NFS\n'
+                   '        COPYRIGHT_CLEAN (PKZIP 0.9x unreducing method not supported)\n'
+                   '        SET_DIR_ATTRIB\n'
+                   '        SYMLINKS (symbolic links supported, if RTL and file system permit)\n'
+                   '        TIMESTAMP\n'
+                   '        UNIXBACKUP\n'
+                   '        USE_EF_UT_TIME\n'
+                   '        USE_UNSHRINK (PKZIP/Zip 1.x unshrinking method supported)\n'
+                   '        USE_DEFLATE64 (PKZIP 4.x Deflate64(tm) supported)\n'
+                   '        UNICODE_SUPPORT [wide-chars, char coding: other] (handle UTF-8 paths)\n'
+                   '        LARGE_FILE_SUPPORT (large files over 2 GiB supported)\n'
+                   '        ZIP64_SUPPORT (archives using Zip64 for large files supported)\n'
+                   '        USE_BZIP2 (PKZIP 4.6+, using bzip2 lib version 1.0.8, 13-Jul-2019)\n'
+                   '        VMS_TEXT_CONV\n'
+                   '        WILD_STOP_AT_DIR\n'
+                   '        [decryption, version 2.11 of 05 Jan 2007]\n'
+                   '\n'
+                   'UnZip and ZipInfo environment options:\n'
+                   '           UNZIP:  [none]\n'
+                   '        UNZIPOPT:  [none]\n'
+                   '         ZIPINFO:  [none]\n'
+                   '      ZIPINFOOPT:  [none]\n',
+            'err': '',
+            'код': 0,
+            'одна': True,
+            'значение': None}],
+ 'tar': [{'формы': ['--version'],
+          'out': 'tar (GNU tar) 1.35\n'
+                 'Copyright (C) 2023 Free Software Foundation, Inc.\n'
+                 'License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>.\n'
+                 'This is free software: you are free to change and redistribute it.\n'
+                 'There is NO WARRANTY, to the extent permitted by law.\n'
+                 '\n'
+                 'Written by John Gilmore and Jay Fenlason.\n',
+          'err': '',
+          'код': 0,
+          'одна': False,
+          'значение': None},
+         {'формы': ['--help', '-?'],
+          'out': 'Usage: tar [OPTION...] [FILE]...\n'
+                 "GNU 'tar' saves many files together into a single tape or disk archive, and can\n"
+                 'restore individual files from the archive.\n'
+                 '\n'
+                 'Examples:\n'
+                 '  tar -cf archive.tar foo bar  # Create archive.tar from files foo and bar.\n'
+                 '  tar -tvf archive.tar         # List all files in archive.tar verbosely.\n'
+                 '  tar -xf archive.tar          # Extract all files from archive.tar.\n'
+                 '\n'
+                 ' Main operation mode:\n'
+                 '\n'
+                 '  -c, --create               create a new archive\n'
+                 '  -t, --list                 list the contents of an archive\n'
+                 '  -x, --extract, --get       extract files from an archive\n'
+                 '\n'
+                 ' Local file name selection:\n'
+                 '\n'
+                 '  -C, --directory=DIR        change to directory DIR\n'
+                 '      --exclude=PATTERN      exclude files, given as a PATTERN\n'
+                 '\n'
+                 ' Overwrite control:\n'
+                 '\n'
+                 "  -k, --keep-old-files       don't replace existing files when extracting,\n"
+                 '                             treat them as errors\n'
+                 '      --overwrite            overwrite existing files when extracting\n'
+                 '\n'
+                 ' Select output stream:\n'
+                 '\n'
+                 '  -O, --to-stdout            extract files to standard output\n'
+                 '\n'
+                 ' Handling of file attributes:\n'
+                 '\n'
+                 '      --no-same-owner        extract files as yourself (default for ordinary\n'
+                 '                             users)\n'
+                 '  -p, --preserve-permissions, --same-permissions\n'
+                 '                             extract information about file permissions\n'
+                 '                             (default for superuser)\n'
+                 '\n'
+                 ' Device selection and switching:\n'
+                 '\n'
+                 '  -f, --file=ARCHIVE         use archive file or device ARCHIVE\n'
+                 '\n'
+                 ' Compression options:\n'
+                 '\n'
+                 '  -a, --auto-compress        use archive suffix to determine the compression\n'
+                 '                             program\n'
+                 '  -j, --bzip2                filter the archive through bzip2\n'
+                 '  -J, --xz                   filter the archive through xz\n'
+                 '  -z, --gzip, --gunzip, --ungzip   filter the archive through gzip\n'
+                 '\n'
+                 ' File name transformations:\n'
+                 '\n'
+                 '      --strip-components=NUMBER   strip NUMBER leading components from file\n'
+                 '                             names on extraction\n'
+                 '\n'
+                 ' Informative output:\n'
+                 '\n'
+                 '  -v, --verbose              verbosely list files processed\n'
+                 '\n'
+                 ' Other options:\n'
+                 '\n'
+                 '  -?, --help                 give this help list\n'
+                 '      --usage                give a short usage message\n'
+                 '      --version              print program version\n',
+          'err': '',
+          'код': 0,
+          'одна': False,
+          'значение': None}],
+ 'gzip': [{'формы': ['-V', '--version'],
+           'out': 'gzip 1.12\n'
+                  'Copyright (C) 2018 Free Software Foundation, Inc.\n'
+                  'Copyright (C) 1993 Jean-loup Gailly.\n'
+                  'This is free software.  You may redistribute copies of it under the terms of\n'
+                  'the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n'
+                  'There is NO WARRANTY, to the extent permitted by law.\n'
+                  '\n'
+                  'Written by Jean-loup Gailly.\n',
+           'err': '',
+           'код': 0,
+           'одна': False,
+           'значение': None},
+          {'формы': ['-h', '--help'],
+           'out': 'Usage: gzip [OPTION]... [FILE]...\n'
+                  'Compress or uncompress FILEs (by default, compress FILES in-place).\n'
+                  '\n'
+                  'Mandatory arguments to long options are mandatory for short options too.\n'
+                  '\n'
+                  '  -c, --stdout      write on standard output, keep original files unchanged\n'
+                  '  -d, --decompress  decompress\n'
+                  '  -f, --force       force overwrite of output file and compress links\n'
+                  '  -h, --help        give this help\n'
+                  "  -k, --keep        keep (don't delete) input files\n"
+                  '  -l, --list        list compressed file contents\n'
+                  '  -n, --no-name     do not save or restore the original name and timestamp\n'
+                  '  -N, --name        save or restore the original name and timestamp\n'
+                  '  -q, --quiet       suppress all warnings\n'
+                  '  -r, --recursive   operate recursively on directories\n'
+                  '  -t, --test        test compressed file integrity\n'
+                  '  -v, --verbose     verbose mode\n'
+                  '  -V, --version     display version number\n'
+                  '  -1, --fast        compress faster\n'
+                  '  -9, --best        compress better\n'
+                  '\n'
+                  'With no FILE, or when FILE is -, read standard input.\n'
+                  '\n'
+                  'Report bugs to <bug-gzip@gnu.org>.\n',
+           'err': '',
+           'код': 0,
+           'одна': False,
+           'значение': None}],
+ 'gunzip': [{'формы': ['-V', '--version'],
+             'out': 'gunzip (gzip) 1.12\n'
+                    'Copyright (C) 2007, 2011-2018 Free Software Foundation, Inc.\n'
+                    'This is free software.  You may redistribute copies of it under the terms of\n'
+                    'the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n'
+                    'There is NO WARRANTY, to the extent permitted by law.\n'
+                    '\n'
+                    'Written by Paul Eggert.\n',
+             'err': '',
+             'код': 0,
+             'одна': False,
+             'значение': None},
+            {'формы': ['-h', '--help'],
+             'out': 'Usage: /usr/bin/gunzip [OPTION]... [FILE]...\n'
+                    'Uncompress FILEs (by default, in-place).\n'
+                    '\n'
+                    'Mandatory arguments to long options are mandatory for short options too.\n'
+                    '\n'
+                    '  -c, --stdout      write on standard output, keep original files unchanged\n'
+                    '  -f, --force       force overwrite of output file and compress links\n'
+                    "  -k, --keep        keep (don't delete) input files\n"
+                    '  -l, --list        list compressed file contents\n'
+                    '  -n, --no-name     do not save or restore the original name and timestamp\n'
+                    '  -N, --name        save or restore the original name and timestamp\n'
+                    '  -q, --quiet       suppress all warnings\n'
+                    '  -r, --recursive   operate recursively on directories\n'
+                    '  -t, --test        test compressed file integrity\n'
+                    '  -v, --verbose     verbose mode\n'
+                    '      --help        display this help and exit\n'
+                    '      --version     display version information and exit\n'
+                    '\n'
+                    'With no FILE, or when FILE is -, read standard input.\n'
+                    '\n'
+                    'Report bugs to <bug-gzip@gnu.org>.\n',
+             'err': '',
+             'код': 0,
+             'одна': False,
+             'значение': None}],
+ 'zcat': [{'формы': ['-V', '--version'],
+           'out': 'zcat (gzip) 1.12\n'
+                  'Copyright (C) 2007, 2011-2018 Free Software Foundation, Inc.\n'
+                  'This is free software.  You may redistribute copies of it under the terms of\n'
+                  'the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n'
+                  'There is NO WARRANTY, to the extent permitted by law.\n'
+                  '\n'
+                  'Written by Paul Eggert.\n',
+           'err': '',
+           'код': 0,
+           'одна': False,
+           'значение': None},
+          {'формы': ['-h', '--help'],
+           'out': 'Usage: /usr/bin/zcat [OPTION]... [FILE]...\n'
+                  'Uncompress FILEs to standard output.\n'
+                  '\n'
+                  '  -f, --force       force; read compressed data even from a terminal\n'
+                  '  -l, --list        list compressed file contents\n'
+                  '  -q, --quiet       suppress all warnings\n'
+                  '  -r, --recursive   operate recursively on directories\n'
+                  '  -t, --test        test compressed file integrity\n'
+                  '  -v, --verbose     verbose mode\n'
+                  '      --help        display this help and exit\n'
+                  '      --version     display version information and exit\n'
+                  '\n'
+                  'With no FILE, or when FILE is -, read standard input.\n'
+                  '\n'
+                  'Report bugs to <bug-gzip@gnu.org>.\n',
+           'err': '',
+           'код': 0,
+           'одна': False,
+           'значение': None}],
+ 'bzip2': [{'формы': ['-V', '--version', '-L', '--license'],
+            'out': '',
+            'err': 'bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.\n'
+                   '   \n'
+                   '   Copyright (C) 1996-2019 by Julian Seward.\n'
+                   '   \n'
+                   '   This program is free software; you can redistribute it and/or modify\n'
+                   '   it under the terms set out in the LICENSE file, which is included\n'
+                   '   in the bzip2 source distribution.\n'
+                   '   \n'
+                   '   This program is distributed in the hope that it will be useful,\n'
+                   '   but WITHOUT ANY WARRANTY; without even the implied warranty of\n'
+                   '   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\n'
+                   '   LICENSE file for more details.\n'
+                   '   \n',
+            'код': 0,
+            'одна': False,
+            'значение': None},
+           {'формы': ['-h', '--help'],
+            'out': '',
+            'err': 'bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.\n'
+                   '\n'
+                   '   usage: bzip2 [flags and input files in any order]\n'
+                   '\n'
+                   '   -h --help           print this message\n'
+                   '   -d --decompress     force decompression\n'
+                   '   -z --compress       force compression\n'
+                   "   -k --keep           keep (don't delete) input files\n"
+                   '   -f --force          overwrite existing output files\n'
+                   '   -t --test           test compressed file integrity\n'
+                   '   -c --stdout         output to standard out\n'
+                   '   -q --quiet          suppress noncritical error messages\n'
+                   '   -v --verbose        be verbose (a 2nd -v gives more)\n'
+                   '   -L --license        display software version & license\n'
+                   '   -V --version        display software version & license\n'
+                   '   -s --small          use less memory (at most 2500k)\n'
+                   '   -1 .. -9            set block size to 100k .. 900k\n'
+                   '   --fast              alias for -1\n'
+                   '   --best              alias for -9\n'
+                   '\n'
+                   "   If invoked as `bzip2', default action is to compress.\n"
+                   "              as `bunzip2',  default action is to decompress.\n"
+                   "              as `bzcat', default action is to decompress to stdout.\n"
+                   '\n'
+                   '   If no file names are given, bzip2 compresses or decompresses\n'
+                   '   from standard input to standard output.  You can combine\n'
+                   "   short flags, so `-v -4' means the same as -v4 or -4v, &c.\n"
+                   '\n',
+            'код': 0,
+            'одна': False,
+            'значение': None}],
+ 'bunzip2': [{'формы': ['-V', '--version', '-L', '--license'],
+              'out': '',
+              'err': 'bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.\n'
+                     '   \n'
+                     '   Copyright (C) 1996-2019 by Julian Seward.\n'
+                     '   \n'
+                     '   This program is free software; you can redistribute it and/or modify\n'
+                     '   it under the terms set out in the LICENSE file, which is included\n'
+                     '   in the bzip2 source distribution.\n'
+                     '   \n'
+                     '   This program is distributed in the hope that it will be useful,\n'
+                     '   but WITHOUT ANY WARRANTY; without even the implied warranty of\n'
+                     '   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\n'
+                     '   LICENSE file for more details.\n'
+                     '   \n',
+              'код': 0,
+              'одна': False,
+              'значение': None},
+             {'формы': ['-h', '--help'],
+              'out': '',
+              'err': 'bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.\n'
+                     '\n'
+                     '   usage: bunzip2 [flags and input files in any order]\n'
+                     '\n'
+                     '   -h --help           print this message\n'
+                     '   -d --decompress     force decompression\n'
+                     '   -z --compress       force compression\n'
+                     "   -k --keep           keep (don't delete) input files\n"
+                     '   -f --force          overwrite existing output files\n'
+                     '   -t --test           test compressed file integrity\n'
+                     '   -c --stdout         output to standard out\n'
+                     '   -q --quiet          suppress noncritical error messages\n'
+                     '   -v --verbose        be verbose (a 2nd -v gives more)\n'
+                     '   -L --license        display software version & license\n'
+                     '   -V --version        display software version & license\n'
+                     '   -s --small          use less memory (at most 2500k)\n'
+                     '   -1 .. -9            set block size to 100k .. 900k\n'
+                     '   --fast              alias for -1\n'
+                     '   --best              alias for -9\n'
+                     '\n'
+                     "   If invoked as `bzip2', default action is to compress.\n"
+                     "              as `bunzip2',  default action is to decompress.\n"
+                     "              as `bzcat', default action is to decompress to stdout.\n"
+                     '\n'
+                     '   If no file names are given, bzip2 compresses or decompresses\n'
+                     '   from standard input to standard output.  You can combine\n'
+                     "   short flags, so `-v -4' means the same as -v4 or -4v, &c.\n"
+                     '\n',
+              'код': 0,
+              'одна': False,
+              'значение': None}],
+ 'bzcat': [{'формы': ['-V', '--version', '-L', '--license'],
+            'out': '',
+            'err': 'bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.\n'
+                   '   \n'
+                   '   Copyright (C) 1996-2019 by Julian Seward.\n'
+                   '   \n'
+                   '   This program is free software; you can redistribute it and/or modify\n'
+                   '   it under the terms set out in the LICENSE file, which is included\n'
+                   '   in the bzip2 source distribution.\n'
+                   '   \n'
+                   '   This program is distributed in the hope that it will be useful,\n'
+                   '   but WITHOUT ANY WARRANTY; without even the implied warranty of\n'
+                   '   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\n'
+                   '   LICENSE file for more details.\n'
+                   '   \n',
+            'код': 0,
+            'одна': False,
+            'значение': None},
+           {'формы': ['-h', '--help'],
+            'out': '',
+            'err': 'bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.\n'
+                   '\n'
+                   '   usage: bzcat [flags and input files in any order]\n'
+                   '\n'
+                   '   -h --help           print this message\n'
+                   '   -d --decompress     force decompression\n'
+                   '   -z --compress       force compression\n'
+                   "   -k --keep           keep (don't delete) input files\n"
+                   '   -f --force          overwrite existing output files\n'
+                   '   -t --test           test compressed file integrity\n'
+                   '   -c --stdout         output to standard out\n'
+                   '   -q --quiet          suppress noncritical error messages\n'
+                   '   -v --verbose        be verbose (a 2nd -v gives more)\n'
+                   '   -L --license        display software version & license\n'
+                   '   -V --version        display software version & license\n'
+                   '   -s --small          use less memory (at most 2500k)\n'
+                   '   -1 .. -9            set block size to 100k .. 900k\n'
+                   '   --fast              alias for -1\n'
+                   '   --best              alias for -9\n'
+                   '\n'
+                   "   If invoked as `bzip2', default action is to compress.\n"
+                   "              as `bunzip2',  default action is to decompress.\n"
+                   "              as `bzcat', default action is to decompress to stdout.\n"
+                   '\n'
+                   '   If no file names are given, bzip2 compresses or decompresses\n'
+                   '   from standard input to standard output.  You can combine\n'
+                   "   short flags, so `-v -4' means the same as -v4 or -4v, &c.\n"
+                   '\n',
+            'код': 0,
+            'одна': False,
+            'значение': None}],
+ 'xz': [{'формы': ['-V', '--version'],
+         'out': 'xz (XZ Utils) 5.4.5\nliblzma 5.4.5\n',
+         'err': '',
+         'код': 0,
+         'одна': False,
+         'значение': None},
+        {'формы': ['-h', '--help'],
+         'out': 'Usage: xz [OPTION]... [FILE]...\n'
+                'Compress or decompress FILEs in the .xz format.\n'
+                '\n'
+                '  -z, --compress      force compression\n'
+                '  -d, --decompress    force decompression\n'
+                '  -t, --test          test compressed file integrity\n'
+                '  -l, --list          list information about .xz files\n'
+                "  -k, --keep          keep (don't delete) input files\n"
+                '  -f, --force         force overwrite of output file and (de)compress links\n'
+                "  -c, --stdout        write to standard output and don't delete input files\n"
+                '  -0 ... -9           compression preset; default is 6; take compressor *and*\n'
+                '                      decompressor memory usage into account before using 7-9!\n'
+                '  -e, --extreme       try to improve compression ratio by using more CPU time;\n'
+                '                      does not affect decompressor memory requirements\n'
+                '  -T, --threads=NUM   use at most NUM threads; the default is 1; set to 0\n'
+                '                      to use as many threads as there are processor cores\n'
+                '  -q, --quiet         suppress warnings; specify twice to suppress errors too\n'
+                '  -v, --verbose       be verbose; specify twice for even more verbose\n'
+                '  -h, --help          display this short help and exit\n'
+                '  -V, --version       display the version number and exit\n'
+                '\n'
+                'With no FILE, or when FILE is -, read standard input.\n'
+                '\n'
+                'Report bugs to <xz@tukaani.org> (in English or Finnish).\n'
+                'XZ Utils home page: <https://tukaani.org/xz/>\n',
+         'err': '',
+         'код': 0,
+         'одна': False,
+         'значение': None}],
+ 'unxz': [{'формы': ['-V', '--version'],
+           'out': 'xz (XZ Utils) 5.4.5\nliblzma 5.4.5\n',
+           'err': '',
+           'код': 0,
+           'одна': False,
+           'значение': None},
+          {'формы': ['-h', '--help'],
+           'out': 'Usage: unxz [OPTION]... [FILE]...\n'
+                  'Compress or decompress FILEs in the .xz format.\n'
+                  '\n'
+                  '  -z, --compress      force compression\n'
+                  '  -d, --decompress    force decompression\n'
+                  '  -t, --test          test compressed file integrity\n'
+                  '  -l, --list          list information about .xz files\n'
+                  "  -k, --keep          keep (don't delete) input files\n"
+                  '  -f, --force         force overwrite of output file and (de)compress links\n'
+                  "  -c, --stdout        write to standard output and don't delete input files\n"
+                  '  -0 ... -9           compression preset; default is 6; take compressor *and*\n'
+                  '                      decompressor memory usage into account before using 7-9!\n'
+                  '  -e, --extreme       try to improve compression ratio by using more CPU time;\n'
+                  '                      does not affect decompressor memory requirements\n'
+                  '  -T, --threads=NUM   use at most NUM threads; the default is 1; set to 0\n'
+                  '                      to use as many threads as there are processor cores\n'
+                  '  -q, --quiet         suppress warnings; specify twice to suppress errors too\n'
+                  '  -v, --verbose       be verbose; specify twice for even more verbose\n'
+                  '  -h, --help          display this short help and exit\n'
+                  '  -V, --version       display the version number and exit\n'
+                  '\n'
+                  'With no FILE, or when FILE is -, read standard input.\n'
+                  '\n'
+                  'Report bugs to <xz@tukaani.org> (in English or Finnish).\n'
+                  'XZ Utils home page: <https://tukaani.org/xz/>\n',
+           'err': '',
+           'код': 0,
+           'одна': False,
+           'значение': None}],
+ 'xzcat': [{'формы': ['-V', '--version'],
+            'out': 'xz (XZ Utils) 5.4.5\nliblzma 5.4.5\n',
+            'err': '',
+            'код': 0,
+            'одна': False,
+            'значение': None},
+           {'формы': ['-h', '--help'],
+            'out': 'Usage: xzcat [OPTION]... [FILE]...\n'
+                   'Compress or decompress FILEs in the .xz format.\n'
+                   '\n'
+                   '  -z, --compress      force compression\n'
+                   '  -d, --decompress    force decompression\n'
+                   '  -t, --test          test compressed file integrity\n'
+                   '  -l, --list          list information about .xz files\n'
+                   "  -k, --keep          keep (don't delete) input files\n"
+                   '  -f, --force         force overwrite of output file and (de)compress links\n'
+                   "  -c, --stdout        write to standard output and don't delete input files\n"
+                   '  -0 ... -9           compression preset; default is 6; take compressor *and*\n'
+                   '                      decompressor memory usage into account before using '
+                   '7-9!\n'
+                   '  -e, --extreme       try to improve compression ratio by using more CPU '
+                   'time;\n'
+                   '                      does not affect decompressor memory requirements\n'
+                   '  -T, --threads=NUM   use at most NUM threads; the default is 1; set to 0\n'
+                   '                      to use as many threads as there are processor cores\n'
+                   '  -q, --quiet         suppress warnings; specify twice to suppress errors too\n'
+                   '  -v, --verbose       be verbose; specify twice for even more verbose\n'
+                   '  -h, --help          display this short help and exit\n'
+                   '  -V, --version       display the version number and exit\n'
+                   '\n'
+                   'With no FILE, or when FILE is -, read standard input.\n'
+                   '\n'
+                   'Report bugs to <xz@tukaani.org> (in English or Finnish).\n'
+                   'XZ Utils home page: <https://tukaani.org/xz/>\n',
+            'err': '',
+            'код': 0,
+            'одна': False,
+            'значение': None}],
+ 'zgrep': [{'формы': ['-V', '--version'],
+            'out': 'zgrep (gzip) 1.12\n'
+                   'Copyright (C) 2010-2018 Free Software Foundation, Inc.\n'
+                   'This is free software.  You may redistribute copies of it under the terms of\n'
+                   'the GNU General Public License <https://www.gnu.org/licenses/gpl.html>.\n'
+                   'There is NO WARRANTY, to the extent permitted by law.\n'
+                   '\n'
+                   'Written by Jean-loup Gailly.\n',
+            'err': '',
+            'код': 0,
+            'одна': False,
+            'значение': None},
+           {'формы': ['--help'],
+            'out': 'Usage: /usr/bin/zgrep [OPTION]... [-e] PATTERN [FILE]...\n'
+                   'Look for instances of PATTERN in the input FILEs, using their\n'
+                   'uncompressed contents if they are compressed.\n'
+                   '\n'
+                   "OPTIONs are the same as for 'grep', except that the following 'grep'\n"
+                   'options are not supported: --dereference-recursive (-R), --directories (-d),\n'
+                   '--exclude, --exclude-from, --exclude-dir, --include, --null (-Z),\n'
+                   '--null-data (-z), and --recursive (-r).\n'
+                   '\n'
+                   'Report bugs to <bug-gzip@gnu.org>.\n',
+            'err': '',
+            'код': 0,
+            'одна': False,
+            'значение': None}],
+ '7z': [{'формы': ['-h', '--help'],
+         'out': '\n'
+                '7-Zip 23.01 (x64) : Copyright (c) 1999-2023 Igor Pavlov : 2023-06-20\n'
+                ' 64-bit locale=C.UTF-8 Threads:2 OPEN_MAX:20000\n'
+                '\n'
+                'Usage: 7z <command> [<switches>...] <archive_name> [<file_names>...] [@listfile]\n'
+                '\n'
+                '<Commands>\n'
+                '  e : Extract files from archive (without using directory names)\n'
+                '  l : List contents of archive\n'
+                '  t : Test integrity of archive\n'
+                '  x : eXtract files with full paths\n'
+                '\n'
+                '<Switches>\n'
+                '  -ao{a|s|t|u} : set Overwrite mode\n'
+                '  -bb[0-3] : set output log level\n'
+                '  -bd : disable progress indicator\n'
+                '  -bs{o|e|p}{0|1|2} : set output stream for output/error/progress line\n'
+                '  -m{Parameters} : set compression Method\n'
+                '    -mx[N] : set compression level: -mx1 (fastest) ... -mx9 (ultra)\n'
+                '  -o{Directory} : set Output directory\n'
+                '  -p{Password} : set Password\n'
+                '  -r[-|0] : Recurse subdirectories for name search\n'
+                '  -so : write data to stdout\n'
+                '  -t{Type} : Set type of archive\n'
+                '  -y : assume Yes on all queries\n',
+         'err': '',
+         'код': 0,
+         'одна': False,
+         'значение': None},
+        {'формы': [],
+         'out': '\n'
+                '7-Zip 23.01 (x64) : Copyright (c) 1999-2023 Igor Pavlov : 2023-06-20\n'
+                ' 64-bit locale=C.UTF-8 Threads:2 OPEN_MAX:20000\n'
+                '\n'
+                'Usage: 7z <command> [<switches>...] <archive_name> [<file_names>...] [@listfile]\n'
+                '\n'
+                '<Commands>\n'
+                '  e : Extract files from archive (without using directory names)\n'
+                '  l : List contents of archive\n'
+                '  t : Test integrity of archive\n'
+                '  x : eXtract files with full paths\n'
+                '\n'
+                '<Switches>\n'
+                '  -ao{a|s|t|u} : set Overwrite mode\n'
+                '  -bb[0-3] : set output log level\n'
+                '  -bd : disable progress indicator\n'
+                '  -bs{o|e|p}{0|1|2} : set output stream for output/error/progress line\n'
+                '  -m{Parameters} : set compression Method\n'
+                '    -mx[N] : set compression level: -mx1 (fastest) ... -mx9 (ultra)\n'
+                '  -o{Directory} : set Output directory\n'
+                '  -p{Password} : set Password\n'
+                '  -r[-|0] : Recurse subdirectories for name search\n'
+                '  -so : write data to stdout\n'
+                '  -t{Type} : Set type of archive\n'
+                '  -y : assume Yes on all queries\n',
+         'err': '',
+         'код': 0,
+         'одна': True,
+         'значение': None}]}
+
+_ТЕКСТЫ_СПРАВОК = {}
+_ПРЕФИКСЫ_СПРАВОК = {}
+
+_приложить_справки()
+# ═════════════════════════ конец: версии и справки ═════════════════════════

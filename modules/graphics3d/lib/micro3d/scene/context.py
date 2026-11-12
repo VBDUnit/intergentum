@@ -45,5 +45,5 @@ def _need_camera(context, what):
     """Проверка: запрошено камерозависимое, но контекста камеры нет → внятная ошибка."""
     if not isinstance(context, CameraContext):
         raise UnsupportedError(
-            "запрошено %s — требуется контекст камеры (CameraContext)" % (what,))
+            "%s requested — a camera context (CameraContext) is required" % (what,))
     return context

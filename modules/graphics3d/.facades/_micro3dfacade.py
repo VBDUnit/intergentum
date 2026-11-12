@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# external-environment
 """Фасад 3D под CadQuery, trimesh и Blender (bpy) — поверх micro3d.
 
 **Под что маскируется** (ресерч + замер на qwen3.8-27b и gemma-4-31b):
@@ -37,12 +38,29 @@
 настоящие словари.
 """
 
+_ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_type", "typhon_visible",
+               "typhon_constructor", "typhon_getitem", "typhon_setitem", "typhon_delitem",
+               "typhon_len", "typhon_iter", "typhon_next", "typhon_contains", "typhon_operator",
+               "typhon_unary", "typhon_compare", "typhon_repr", "typhon_str", "typhon_exclude",
+               "typhon_release", "NOT_MINE", "STOP", "is_script_file", "script_file_read",
+               "script_file_write", "script_file_name", "ScriptFileToken")
 try:
-    from typhon_heavy.facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_type, typhon_visible)
+    from typhon_heavy import facade_kit as _кит
 except ImportError:                                            # голый Python
-    from facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_type, typhon_visible)
+    import facade_kit as _кит
+(Facade, FacadeRefusal, Group, typhon_type, typhon_visible, typhon_constructor, typhon_getitem,
+ typhon_setitem, typhon_delitem, typhon_len, typhon_iter, typhon_next, typhon_contains,
+ typhon_operator, typhon_unary, typhon_compare, typhon_repr, typhon_str, typhon_exclude,
+ typhon_release, NOT_MINE, STOP, is_script_file, script_file_read, script_file_write,
+ script_file_name, ScriptFileToken) = (getattr(_кит, _и) for _и in _ИМЕНА_КИТА)
+
+
+def _усыновить(сам, готовый):
+    """Конструктор типа (0.11): объект уже создан языком; состояние собранного кодом
+    фасада объекта переносится в него."""
+    for к, з in готовый.__dict__.items():
+        if к not in ("milieu", "_typhon_handle"):
+            сам.__dict__[к] = з
 
 import math
 
@@ -51,11 +69,11 @@ import weakref
 from typing import Union
 
 # ⚠ Возврат «одно из» — только union-ом из typing: строка "Any" или `object` механика сверяет
-# по имени класса и роняет вызов («объявил возврат Any, а вернул BpyMaterial»), а union она
+# по имени класса и роняет вызов («объявил возврат Any, а вернул Material»), а union она
 # не углубляет (проверка возврата поверхностная).
-_ЭЛЕМЕНТ_BPY = Union["BpyObject", "BpyMaterial", "BpyMesh", "BpyModifier", "BpyNode",
-                     "BpyImage", "BpyWorld", "BpyLightData", "BpyCameraData", "BpyConstraint",
-                     "BpyCollectionObj", "BpyNodeLink", "BpyRampStop", "BpyScene", None]
+_ЭЛЕМЕНТ_BPY = Union["Object", "Material", "Mesh", "Modifier", "Node",
+                     "Image", "World", "Light", "Camera", "Constraint",
+                     "Collection", "NodeLink", "ColorRampElement", "Scene", None]
 _ЗНАЧЕНИЕ = Union[float, int, str, bool, tuple, None]
 
 import array as _array
@@ -397,6 +415,28 @@ def _выйти(мир):
         мир.учёт.организм = None
 
 
+def _меры(milieu, узел):
+    """Меры тела узла в мире (micro3d `Scene.measure`, 11.11): замкнутость, объём, площадь."""
+    мир = _мир(milieu)
+    return _делать(milieu, lambda: мир.сцена.measure(узел), менять=False)
+
+
+def _масса_треугольников(вершины, треугольники):
+    """Объём (со знаком) и центр масс замкнутой сетки — суммой тетраэдров от начала."""
+    V = 0.0
+    c = [0.0, 0.0, 0.0]
+    for a, b, d in треугольники:
+        p, q, r = вершины[a], вершины[b], вершины[d]
+        v = (p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0])
+             + p[2] * (q[0] * r[1] - q[1] * r[0])) / 6.0
+        V += v
+        for i in range(3):
+            c[i] += v * (p[i] + q[i] + r[i]) / 4.0
+    if abs(V) < 1e-300:
+        return 0.0, [0.0, 0.0, 0.0]
+    return V, [x / V for x in c]
+
+
 def _делать(milieu, работа, *арг, менять=True, **кв):
     """Единственная дверь в библиотеку.
 
@@ -637,16 +677,17 @@ def _набор_видов(n=None, views=None, projection="ortho"):
 
 
 _РЕНДЕРЕРЫ = {
-    "projection": "projection", "raycast": "raycast", "raytrace": "raytrace",
+    "projection": "projection", "gpu": "gpu", "raycast": "raycast", "raytrace": "raytrace",
     "pathtrace": "pathtrace",
 }
 
 
 def _рендерер(имя):
     if имя not in _РЕНДЕРЕРЫ:
-        _отказ("renderer is 'projection', 'raycast', 'raytrace' or 'pathtrace'")
-    return {"projection": _m.ProjectionRenderer, "raycast": _m.RaycastRenderer,
-            "raytrace": _m.RaytraceRenderer, "pathtrace": _m.PathtraceRenderer}[имя]()
+        _отказ("renderer is 'projection', 'gpu', 'raycast', 'raytrace' or 'pathtrace'")
+    return {"projection": _m.ProjectionRenderer, "gpu": _m.FastNativeAcceleratedRenderer,
+            "raycast": _m.RaycastRenderer, "raytrace": _m.RaytraceRenderer,
+            "pathtrace": _m.PathtraceRenderer}[имя]()
 
 
 def _манифест(ман):
@@ -931,11 +972,14 @@ def _fxaa(кадр):
 # ═════════════════════════ вход m3d ═════════════════════════
 
 @typhon_type
-class M3d:
+class M3dModule:
     """Родной цикл агента micro3d: отчёт, проверка, разметка, виды, текст сцены."""
 
+    TYPHON_MODULE = "m3d"
+
     TYPHON_DESCRIPTION = (
-        "The agent loop for 3D work (m3d). Build with cq, bpy or trimesh, then: "
+        "m3d — the agent loop for 3D work, beside cadquery, bpy and trimesh (no import "
+        "needed). Build with any of them, then: "
         "m3d.report() — what every action did to faces (born, gone, changed, with names and "
         "colours), materials, lights and stack; m3d.check() — mechanical problems (floating, "
         "intersecting, inside out, open, off frame, tiny); m3d.views() — one picture from 9 "
@@ -1068,7 +1112,7 @@ class M3d:
             фокус = [_узел(мир, o) for o in objects]
             фокус = фокус[0] if len(фокус) == 1 else фокус
         if renderer not in _РЕНДЕРЕРЫ:
-            _отказ("renderer is 'projection', 'raycast', 'raytrace' or 'pathtrace'")
+            _отказ("renderer is 'projection', 'gpu', 'raycast', 'raytrace' or 'pathtrace'")
         итог = {"views": [str(v.name) for v in набор], "size": [w, h]}
         for k, (имя, режим) in enumerate(режимы[mode]):
             def снять():
@@ -1156,7 +1200,8 @@ class M3d:
 
     @typhon_visible(
         "render::One frame of the scene with any renderer: renderer='projection' (fast "
-        "scanline), 'raycast', 'raytrace' (Whitted: exact mirrors and glass, no noise), "
+        "scanline), 'gpu' (on the video card: shadows, reflections, fast at large sizes), "
+        "'raycast', 'raytrace' (Whitted: exact mirrors and glass, no noise), "
         "'pathtrace' (global illumination, noisy at low samples) or 'progressive' (path "
         "tracing pass after pass for passes= or seconds=). view= a view name, or the active "
         "camera, or an iso view. size=(w, h); samples per pixel side; mode='faces' or "
@@ -1172,8 +1217,9 @@ class M3d:
                passes: int = None) -> bytes:
         self.milieu.organism.stress(1)
         мир = self._мир()
-        if renderer not in ("projection", "raycast", "raytrace", "pathtrace", "progressive"):
-            _отказ("renderer is 'projection', 'raycast', 'raytrace', 'pathtrace' or "
+        if renderer not in ("projection", "gpu", "raycast", "raytrace", "pathtrace",
+                            "progressive"):
+            _отказ("renderer is 'projection', 'gpu', 'raycast', 'raytrace', 'pathtrace' or "
                    "'progressive'")
         режим = None
         if mode is not None:
@@ -1451,6 +1497,33 @@ def _данные_экспорта(milieu, мир, расш, узел=None, **п
         параметры.setdefault("triangles", True)
         return _маски.export_file(сцена, расш, node=узел, container=мир.контейнер, **параметры)
     return bytes(_делать(milieu, записать, менять=False))
+
+
+def _путь_файла_скрипта(f, file_type=None):
+    """Имя для формата у файла, открытого скриптом: file_type или расширение имени."""
+    имя = script_file_name(f) or ""
+    if file_type is not None:
+        return "file." + _строка(file_type, "file_type").lower().lstrip(".")
+    if "." not in имя.rsplit("/", 1)[-1]:
+        _отказ("give file_type= for a file opened by the script, e.g. file_type='stl'")
+    return имя
+
+
+def _прочитать_файл_скрипта(milieu, f):
+    """Файл, открытый скриптом в 'rb': целиком, сразу, кусками — жетон живёт только во время
+    вызова."""
+    куски = []
+    всего = 0
+    while True:
+        кусок = script_file_read(f, 1 << 20)
+        if not кусок:
+            break
+        куски.append(кусок)
+        всего += len(кусок)
+        milieu.organism.stress(1 + len(кусок) // 65536)
+    if isinstance(f, ScriptFileToken):
+        milieu.organism.release(всего)
+    return b"".join(куски)
 
 
 def _импорт(milieu, мир, путь, данные=None, up=None, имя_узла=None):
@@ -2106,6 +2179,61 @@ def _меш_в_мире(мир, узел, цель):
     return pm.with_positions(новые)
 
 
+_ТЕКСТ_СОВПАДАЮЩИХ = ("Extrude failed: the new solid would share a face plane with the part "
+                      "(an outline running past the edge of the face, or flush with a side); "
+                      "keep the outline inside the face or shift it by 0.01")
+
+
+class _СовпадающиеГрани(FacadeRefusal):
+    """Выдавливание с грани отказано ядром из-за совпадающих плоскостей (контур за краем
+    грани, вровень с боком тела). `_твёрдое` ловит и строит призму отдельной частью;
+    остальные (переигрыш union) видят обычный отказ и идут следующим путём."""
+
+    def __init__(self):
+        super().__init__("value", _ТЕКСТ_СОВПАДАЮЩИХ)
+
+
+def _текст_отказа_стека(d):
+    """Отказ элемента стека → текст в словах CadQuery. У EXTRUDE_BOOLEAN_REFUSED (micro3d
+    12.11) по подсказке либы три случая: призма в материал, вырез в воздух, совпадающие
+    грани."""
+    if d.code == "EXTRUDE_BOOLEAN_REFUSED":
+        подсказка = str(getattr(d, "hint", "") or "")
+        if "into the material" in подсказка:
+            return ("Extrude failed: from this face a negative distance goes into the part, "
+                    "where joining adds nothing. Build outward with a positive distance, or "
+                    "cut a pocket with cutBlind(-depth)")
+        if "out into the air" in подсказка:
+            return ("cutBlind failed: from this face a positive depth goes out into the air "
+                    "and removes nothing. A pocket goes into the material: cutBlind(-depth)")
+        raise _СовпадающиеГрани()
+    return "%s failed: %s" % (_ИМЯ_ЭЛЕМЕНТА.get(type(d.item).__name__, "operation"),
+                              СТЕК.get(d.code, "the operation could not be done"))
+
+
+def _меры_слитого(milieu, узел):
+    """Меры детали, к которой части присоединены без слияния (union, когда ядро CAD не
+    смогло: совпадающие грани, другая поза). Части могут перекрываться — сумма их объёмов
+    тогда больше настоящего, как и площадь (внутренние стенки). CadQuery меряет слитое
+    тело, поэтому меряем точное полигональное объединение частей во временном узле; сама
+    деталь остаётся CAD."""
+    мир = _мир(milieu)
+
+    def мерить():
+        h = _m.Homeostasis()
+        части = [b.to_mesh(h) for b in узел.payload.bodies]
+        слитое = части[0]
+        for ч in части[1:]:
+            слитое = _m.boolean_union(слитое, ч, h)
+        # узлы деталей CadQuery стоят без позы (см. _меш_в_мире) — временный узел рядом
+        врем = мир.сцена.add(слитое, parent=узел.parent, name="__measure__")
+        try:
+            return мир.сцена.measure(врем)
+        finally:
+            мир.сцена.remove_node(врем)
+    return _делать(milieu, мерить, менять=False)
+
+
 def _найти_узел_по_id(мир, nid):
     for nd in мир.сцена.iter_nodes():
         if nd.id == nid:
@@ -2497,15 +2625,15 @@ def _точки_cq(значение, что="points"):
 class Workplane:
     """Объект CadQuery: тело + рабочая плоскость + выбор + ожидающий эскиз."""
 
+    TYPHON_QUALNAME = "cadquery.cq.Workplane"
     TYPHON_DESCRIPTION = (
-        "A CadQuery Workplane: chain calls as in CadQuery — cq.Workplane('XY').box(80, 60, "
+        "cadquery.Workplane: chain calls — cq.Workplane('XY').box(80, 60, "
         "10).faces('>Z').workplane().hole(5).edges('|Z').chamfer(1). Every call returns a "
-        "new object; the part is in the shared scene at once, so m3d.report() lists its faces "
+        "new object; the part is in the scene at once, so m3d.report() lists its faces "
         "and m3d.views() draws them. Selectors: >Z <Z +Z -Z |Z #Z, [n], %PLANE %CYLINDER "
         "%LINE %CIRCLE, and/or/not — and a face name from the picture or report, "
         ".faces('7'), or a feature tag, .faces('hole.wall'); .edges(('7', '8')) is the edge "
-        "between two faces. hole() takes a DIAMETER, circle() a RADIUS. Extras beyond "
-        "CadQuery: report(), history(), edit(step, ...), disable(step), modifier(...).")
+        "between two faces. hole() takes a DIAMETER, circle() a RADIUS.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -2521,6 +2649,11 @@ class Workplane:
         self._выбор = None            # _Выбор (faces/edges/vertices)
         self._родитель = None
         self._метки = None            # общий словарь меток цепочки
+
+    @typhon_constructor
+    def _создать(self, inPlane: object = "XY", origin: tuple = (0, 0, 0),
+                 obj: object = None) -> None:
+        _усыновить(self, CadqueryModule(self.milieu)._Workplane(inPlane, origin, obj))
 
     # ── копия ──
 
@@ -2638,8 +2771,7 @@ class Workplane:
             if т.узел is not None and isinstance(т.узел.payload, _m.MultiObject):
                 т.узел.payload.invalidate()
             d = плохие[0]
-            _отказ("%s failed: %s" % (_ИМЯ_ЭЛЕМЕНТА.get(type(d.item).__name__, "operation"),
-                                      СТЕК.get(d.code, "the operation could not be done")))
+            _отказ(_текст_отказа_стека(d))
 
     def _ядро(self):
         т = self._свежее_тело()
@@ -3351,10 +3483,30 @@ class Workplane:
 
         def работа(т):
             режим = _режим(т, combine)
+            работа.режим = режим
+            # ⚠ У либы призма CUT идёт в −direction (карман — внутрь от грани), у ADD и
+            # NEW — в +direction. CadQuery же даёт знак как есть: cutBlind(-4) — в материал,
+            # то есть против нормали грани. Значит, для CUT знак переворачиваем.
+            знак = -направление if режим == _m.MODE_CUT else направление
             фичи = _выдавить(w, т, контуры, глубина, режим, т.имя_фичи(имя), сдвиг,
-                             направление, насквозь)
+                             знак, насквозь)
             w._добавить(т, фичи)
-        return w._изменить(работа)
+        try:
+            return w._изменить(работа)
+        except _СовпадающиеГрани:
+            pass
+        if getattr(работа, "режим", None) == _m.MODE_ADD:
+            # Контур за краем грани или вровень с боком: ядро (булеан v0) не берёт
+            # совпадающие плоскости. Призма — отдельной частью и union(), как у
+            # CadQuery-записи box.union(...): деталь остаётся CAD, меры — по слитому.
+            резец = _ТелоCQ()
+            фичи = _выдавить(w._новый(грань=None), резец, контуры, глубина, _m.MODE_NEW,
+                             "extrude", сдвиг, направление)
+            резец.тело = _m.CADBody()
+            for ф in фичи:
+                резец.тело.add(ф)
+            return w._слить(резец, "union")
+        _отказ(_ТЕКСТ_СОВПАДАЮЩИХ)
 
     def _вырез_резцом(self, контуры, глубина, имя, сдвиг, направление, насквозь):
         """Вырез не с грани: либа режет выдавливанием только с грани тела, поэтому —
@@ -3961,7 +4113,7 @@ class Workplane:
 
     @typhon_visible("The solid as a shape object (BoundingBox(), exportStl), as CadQuery's "
                     "val().")
-    def val(self) -> "CqShape":
+    def val(self) -> "Shape":
         self.milieu.organism.stress(1)
         return self._форма()
 
@@ -3975,7 +4127,7 @@ class Workplane:
         return [self._форма()]
 
     @typhon_visible("The solid as a shape object, as CadQuery's findSolid().")
-    def findSolid(self) -> "CqShape":
+    def findSolid(self) -> "Shape":
         self.milieu.organism.stress(1)
         return self._форма(тело=True)
 
@@ -3990,7 +4142,7 @@ class Workplane:
         т = self._свежее_тело()
         if т is None or т.узел is None:
             _отказ("there is no solid yet: make one with box(), extrude() or revolve()")
-        ф = CqShape(self.milieu)
+        ф = Shape(self.milieu)
         ф._т = т
         ф._источник = self
         в = self._выбор
@@ -4012,14 +4164,14 @@ class Workplane:
     # ═══════ сверх CadQuery: цикл агента и стек ═══════
 
     @typhon_visible(
-        "NOT part of CadQuery: what the last calls did to faces — the same text as "
+        "+::what the last calls did to faces — the same text as "
         "m3d.report().")
     def report(self) -> str:
         self.milieu.organism.stress(1)
-        return M3d(self.milieu).report()
+        return M3dModule(self.milieu).report()
 
     @typhon_visible(
-        "NOT part of CadQuery: the feature history of this part, bottom to top — step "
+        "+::the feature history of this part, bottom to top — step "
         "number, kind, name, parameters and state. Use the number with edit(), disable().")
     def history(self) -> str:
         self.milieu.organism.stress(1)
@@ -4033,7 +4185,7 @@ class Workplane:
         return "\n".join(строки)
 
     @typhon_visible(
-        "NOT part of CadQuery: change a parameter of an earlier step — edit(1, depth=15) or "
+        "+::change a parameter of an earlier step — edit(1, depth=15) or "
         "edit('hole', d=8) — and the part is rebuilt above it, as a modifier stack; "
         "m3d.report() then lists the faces that changed. Parameters: Extrude depth, "
         "Hole d and depth, Chamfer d, Revolve angle, Bend/Twist angle, Taper amount, Bevel "
@@ -4073,13 +4225,13 @@ class Workplane:
                 _отказ("the edit failed: %s" % СТЕК.get(плохие[0].code, "invalid value"))
         return self._изменить(работа)
 
-    @typhon_visible("NOT part of CadQuery: switch a step off (kept in the history), as "
+    @typhon_visible("+::switch a step off (kept in the history), as "
                     "hiding a modifier in 3ds Max.")
     def disable(self, step: object) -> "Workplane":
         self.milieu.organism.stress(1)
         return self._вкл(step, False)
 
-    @typhon_visible("NOT part of CadQuery: switch a step back on.")
+    @typhon_visible("+::switch a step back on.")
     def enable(self, step: object) -> "Workplane":
         self.milieu.organism.stress(1)
         return self._вкл(step, True)
@@ -4094,7 +4246,7 @@ class Workplane:
         return self._изменить(работа)
 
     @typhon_visible(
-        "NOT part of CadQuery: put a mesh modifier on top of the part's stack, as in 3ds "
+        "+::put a mesh modifier on top of the part's stack, as in 3ds "
         "Max — kind 'bend' (angle, axis), 'twist' (angle, axis), 'taper' (amount, axis), "
         "'bevel' (amount, angle) or 'auto_smooth' (angle). Degrees; axis 'x', 'y' or 'z'. "
         "CAD steps added after it are skipped — add it last.")
@@ -4112,18 +4264,19 @@ class Workplane:
             т.тело.invalidate()
         return self._изменить(работа)
 
-    @typhon_visible("NOT part of CadQuery: the face names of this part, as m3d.faces().")
+    @typhon_visible("+::the face names of this part, as m3d.faces().")
     def faces_info(self) -> list:
         self.milieu.organism.stress(1)
-        return M3d(self.milieu).faces(self)
+        return M3dModule(self.milieu).faces(self)
 
 
 # ═════════════════════════ CadQuery: формы, значения, вход cq ═════════════════════════
 
 @typhon_type
-class CqBox:
+class BoundBox:
     """Габарит CadQuery: xmin…zmax, xlen…zlen, center."""
 
+    TYPHON_QUALNAME = "cadquery.occ_impl.geom.BoundBox"
     TYPHON_DESCRIPTION = ("A CadQuery BoundBox: xmin, xmax, ymin, ymax, zmin, zmax, xlen, ylen, "
                           "zlen, center (a Vector) and DiagonalLength.")
 
@@ -4199,12 +4352,13 @@ class CqBox:
 
 
 @typhon_type
-class CqShape:
+class Shape:
     """Форма CadQuery (val()): габарит и экспорт."""
 
+    TYPHON_QUALNAME = "cadquery.occ_impl.shapes.Shape"
     TYPHON_DESCRIPTION = (
-        "A CadQuery shape (from .val()): BoundingBox(), exportStl(path), isValid(). "
-        "Volume() and Area() are not measured here.")
+        "A CadQuery shape (from .val()): BoundingBox(), Volume(), Area(), Center(), "
+        "exportStl(path), isValid().")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -4214,7 +4368,7 @@ class CqShape:
         self._точки = None            # выбранные грани/рёбра: их точки в мире масок
 
     @typhon_visible("The axis-aligned bounding box (xmin…zmax, xlen, ylen, zlen, center).")
-    def BoundingBox(self, tolerance: float = None) -> "CqBox":
+    def BoundingBox(self, tolerance: float = None) -> "BoundBox":
         self.milieu.organism.stress(1)
         if self._точки:
             т = self._точки
@@ -4222,7 +4376,7 @@ class CqShape:
             hi = tuple(max(p[i] for p in т) for i in range(3))
         else:
             lo, hi = self._источник._габарит()
-        б = CqBox(self.milieu)
+        б = BoundBox(self.milieu)
         б._lo, б._hi = tuple(lo), tuple(hi)
         return б
 
@@ -4244,15 +4398,27 @@ class CqShape:
         self.milieu.organism.stress(1)
         _отказ(_НЕТ_ФОРМАТА[".step"])
 
-    @typhon_visible("rare::Volume is not measured here.")
-    def Volume(self) -> float:
-        self.milieu.organism.stress(1)
-        _отказ("volume is not measured here; the size is val().BoundingBox() (xlen, ylen, zlen)")
+    def _меры(self):
+        if self._т is None or self._т.узел is None:
+            _отказ("this shape has no solid yet")
+        узел = self._т.узел
+        if isinstance(узел.payload, _m.MultiObject) and len(узел.payload.bodies) > 1:
+            return _меры_слитого(self.milieu, узел)
+        return _меры(self.milieu, узел)
 
-    @typhon_visible("rare::Area is not measured here.")
+    @typhon_visible("Volume of the solid.")
+    def Volume(self, tolerance: float = None) -> float:
+        self.milieu.organism.stress(1)
+        м = self._меры()
+        if м.volume is None:
+            _отказ("the shape is not a closed solid (%d open edges): it has no volume"
+                   % int(м.open_edges or 0))
+        return float(м.volume)
+
+    @typhon_visible("Surface area of the shape.")
     def Area(self) -> float:
         self.milieu.organism.stress(1)
-        _отказ("area is not measured here; the size is val().BoundingBox() (xlen, ylen, zlen)")
+        return float(self._меры().area)
 
     @typhon_visible("Centre of the bounding box as a Vector (the centre of mass is not "
                     "measured here).")
@@ -4263,11 +4429,12 @@ class CqShape:
 
 @typhon_type
 class CqVector:
-    """cq.Vector: x, y, z без операторов."""
+    """cq.Vector: x, y, z и операторы."""
 
     TYPHON_DESCRIPTION = (
-        "A CadQuery Vector: .x .y .z, toTuple(), add(v), sub(v), multiply(k), dot(v), "
-        "cross(v), Length, normalized(). Operators + - * do not work here — use the methods.")
+        "cadquery.Vector(x, y, z) or Vector((x, y, z)): .x .y .z, v + w, v - w, v * 2, -v, "
+        "v == w, toTuple(), add(v), sub(v), multiply(k), dot(v), cross(v), Length, "
+        "normalized().")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -4282,6 +4449,64 @@ class CqVector:
 
     def _кортеж(self):
         return self._p
+
+    @typhon_constructor
+    def _создать(self, x: object = 0.0, y: float = 0.0, z: float = 0.0) -> None:
+        self.milieu.organism.stress(1)
+        if isinstance(x, (list, tuple)):
+            self._p = tuple(_число(c, "Vector") for c in (list(x) + [0.0, 0.0])[:3])
+        elif hasattr(x, "_кортеж"):
+            self._p = tuple(float(c) for c in x._кортеж()[:3])
+        else:
+            self._p = (_число(x, "x"), _число(y, "y"), _число(z, "z"))
+
+    def _операнд(self, o):
+        if isinstance(o, CqVector):
+            return o._p
+        if isinstance(o, (list, tuple)) and len(o) == 3 and all(
+                isinstance(c, (int, float)) and not isinstance(c, bool) for c in o):
+            return tuple(float(c) for c in o)
+        return None
+
+    @typhon_operator("+")
+    def _плюс(self, o):
+        self.milieu.organism.stress(1)
+        б = self._операнд(o)
+        return NOT_MINE if б is None else self.add(б)
+
+    @typhon_operator("-")
+    def _минус(self, o):
+        self.milieu.organism.stress(1)
+        б = self._операнд(o)
+        return NOT_MINE if б is None else self.sub(б)
+
+    @typhon_operator("*")
+    def _умножить(self, k):
+        self.milieu.organism.stress(1)
+        if isinstance(k, (int, float)) and not isinstance(k, bool):
+            return self.multiply(k)
+        return NOT_MINE
+
+    @typhon_operator("*", reflected=True)
+    def _умножить_слева(self, k):
+        self.milieu.organism.stress(1)
+        return self._умножить(k)
+
+    @typhon_unary("-")
+    def _противоположный(self):
+        self.milieu.organism.stress(1)
+        return self.multiply(-1.0)
+
+    @typhon_compare("==")
+    def _равен(self, o):
+        self.milieu.organism.stress(1)
+        б = self._операнд(o)
+        return NOT_MINE if б is None else _длина(_разн(self._p, б)) < 1e-7
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "Vector: (%s, %s, %s)" % tuple(repr(c) for c in self._p)
 
     @typhon_visible("x of the vector.")
     @property
@@ -4312,17 +4537,17 @@ class CqVector:
         self.milieu.organism.stress(1)
         return _длина(self._p)
 
-    @typhon_visible("Sum with another vector (instead of +).")
+    @typhon_visible("Sum with another vector, as v + w.")
     def add(self, v: object) -> "CqVector":
         self.milieu.organism.stress(1)
         return CqVector._из(self.milieu, _сумма(self._p, _вектор(v, "v")))
 
-    @typhon_visible("Difference with another vector (instead of -).")
+    @typhon_visible("Difference with another vector, as v - w.")
     def sub(self, v: object) -> "CqVector":
         self.milieu.organism.stress(1)
         return CqVector._из(self.milieu, _разн(self._p, _вектор(v, "v")))
 
-    @typhon_visible("The vector times a number (instead of *).")
+    @typhon_visible("The vector times a number, as v * k.")
     def multiply(self, k: float) -> "CqVector":
         self.milieu.organism.stress(1)
         s = _число(k, "k")
@@ -4345,16 +4570,22 @@ class CqVector:
 
 
 @typhon_type
-class CqColor:
+class Color:
     """cq.Color."""
 
-    TYPHON_DESCRIPTION = ("A CadQuery Color: cq.Color('red') or cq.Color(r, g, b, a) with "
-                          "values from 0 to 1; toTuple().")
+    TYPHON_QUALNAME = "cadquery.occ_impl.assembly.Color"
+    TYPHON_DESCRIPTION = ("cadquery.Color('red') or Color(r, g, b, a) with values from 0 to 1; "
+                          "toTuple().")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
         self._rgba = (0.8, 0.8, 0.8, 1.0)
+
+    @typhon_constructor
+    def _создать(self, name: object = None, g: float = None, b: float = None,
+                 a: float = 1.0) -> None:
+        _усыновить(self, CadqueryModule(self.milieu)._Color(name, g, b, a))
 
     @typhon_visible("The colour as (r, g, b, a) from 0 to 1.")
     def toTuple(self) -> tuple:
@@ -4363,11 +4594,12 @@ class CqColor:
 
 
 @typhon_type
-class CqLocation:
+class Location:
     """cq.Location: сдвиг и поворот."""
 
-    TYPHON_DESCRIPTION = ("A CadQuery Location: cq.Location((x, y, z)) or cq.Location((x, y, "
-                          "z), (ax, ay, az), angle_degrees) — for Assembly.add(loc=...).")
+    TYPHON_QUALNAME = "cadquery.occ_impl.geom.Location"
+    TYPHON_DESCRIPTION = ("cadquery.Location((x, y, z)) or Location((x, y, z), (ax, ay, az), "
+                          "angle_degrees) — for Assembly.add(loc=...).")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -4376,6 +4608,10 @@ class CqLocation:
         self._ось = (0.0, 0.0, 1.0)
         self._угол = 0.0
 
+    @typhon_constructor
+    def _создать(self, t: tuple = (0, 0, 0), axis: tuple = None, angle: float = 0.0) -> None:
+        _усыновить(self, CadqueryModule(self.milieu)._Location(t, axis, angle))
+
     @typhon_visible("The location as ((x, y, z), (ax, ay, az), angle).")
     def toTuple(self) -> tuple:
         self.milieu.organism.stress(1)
@@ -4383,16 +4619,23 @@ class CqLocation:
 
 
 @typhon_type
-class CqPlane:
+class Plane:
     """cq.Plane."""
 
-    TYPHON_DESCRIPTION = ("A CadQuery Plane: cq.Plane(origin, xDir, normal) or "
-                          "cq.Plane.named('XY'); pass it to cq.Workplane(plane).")
+    TYPHON_QUALNAME = "cadquery.occ_impl.geom.Plane"
+    TYPHON_DESCRIPTION = ("cadquery.Plane(origin, xDir, normal); pass it to "
+                          "cq.Workplane(plane). For a named plane pass the name itself: "
+                          "cq.Workplane('XZ').")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
         self._пл = _ПлCQ((0, 0, 0), (1, 0, 0), (0, 0, 1))
+
+    @typhon_constructor
+    def _создать(self, origin: tuple = (0, 0, 0), xDir: tuple = None,
+                 normal: tuple = (0, 0, 1)) -> None:
+        _усыновить(self, CadqueryModule(self.milieu)._Plane(origin, xDir, normal))
 
     @typhon_visible("Origin of the plane as a tuple.")
     @property
@@ -4414,8 +4657,10 @@ class CqPlane:
 
 
 @typhon_type
-class CqSelector:
+class Selector:
     """cq.selectors.*."""
+
+    TYPHON_QUALNAME = "cadquery.selectors.Selector"
 
     TYPHON_DESCRIPTION = ("A CadQuery selector object for faces(), edges(): "
                           "NearestToPointSelector((x, y, z)) or StringSyntaxSelector('>Z').")
@@ -4431,6 +4676,8 @@ class CqSelector:
 class CqSelectors:
     """cq.selectors."""
 
+    TYPHON_MODULE = "cadquery.selectors"
+
     TYPHON_DESCRIPTION = "CadQuery selector classes: NearestToPointSelector, StringSyntaxSelector."
 
     def __init__(self, milieu):
@@ -4438,16 +4685,16 @@ class CqSelectors:
         self._typhon_handle = None
 
     @typhon_visible("Selects the face or edge nearest to the point (x, y, z).")
-    def NearestToPointSelector(self, pnt: tuple) -> "CqSelector":
+    def NearestToPointSelector(self, pnt: tuple) -> "Selector":
         self.milieu.organism.stress(1)
-        с = CqSelector(self.milieu)
+        с = Selector(self.milieu)
         с._точка = _вектор(pnt, "pnt")
         return с
 
     @typhon_visible("A selector from the string syntax, such as '>Z'.")
-    def StringSyntaxSelector(self, selectorString: str) -> "CqSelector":
+    def StringSyntaxSelector(self, selectorString: str) -> "Selector":
         self.milieu.organism.stress(1)
-        с = CqSelector(self.milieu)
+        с = Selector(self.milieu)
         с._селектор = _строка(selectorString, "selectorString")
         return с
 
@@ -4456,6 +4703,7 @@ class CqSelectors:
 class CqExporters:
     """cq.exporters."""
 
+    TYPHON_MODULE = "cadquery.exporters"
     TYPHON_DESCRIPTION = (
         "CadQuery exporters: export(part, 'file.stl') — the type comes from the extension: "
         ".stl, .3mf, .glb, .gltf, .obj, .ply, .svg (line drawing; opt like CadQuery: "
@@ -4474,9 +4722,9 @@ class CqExporters:
         self.milieu.organism.stress(1)
         _строка(fname, "fname")
         мир = _мир(self.milieu)
-        if isinstance(w, CqShape):
+        if isinstance(w, Shape):
             узел = w._т.узел
-        elif isinstance(w, CqAssembly):
+        elif isinstance(w, Assembly):
             узел = w._узел_сборки()
         else:
             узел = _узел(мир, w, "part")
@@ -4529,6 +4777,7 @@ def _cq_svg(milieu, мир, узел, путь, opt):
 class CqImporters:
     """cq.importers."""
 
+    TYPHON_MODULE = "cadquery.importers"
     TYPHON_DESCRIPTION = ("CadQuery importers: importDXF('outline.dxf') gives a Workplane with "
                           "the outlines ready to extrude.")
 
@@ -4576,19 +4825,28 @@ class CqImporters:
 
 
 @typhon_type
-class CqAssembly:
+class Assembly:
     """cq.Assembly: группа узлов, цвета, положения."""
 
+    TYPHON_QUALNAME = "cadquery.assembly.Assembly"
     TYPHON_DESCRIPTION = (
-        "A CadQuery Assembly: cq.Assembly(name='robot'), .add(part, name='arm', "
-        "loc=cq.Location((x, y, z)), color=cq.Color('red')), .save('robot.glb'). Parts keep "
-        "their face names.")
+        "cadquery.Assembly(name='robot'), .add(part, name='arm', loc=cq.Location((x, y, z)), "
+        "color=cq.Color('red')), .save('robot.glb'). Parts keep their face names.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
         self._имя = "assembly"
         self._узел = None
+
+    @typhon_constructor
+    def _создать(self, obj: object = None, loc: object = None, name: str = None,
+                 color: object = None) -> None:
+        self.milieu.organism.stress(1)
+        if name is not None:
+            self._имя = _строка(name, "name")
+        if obj is not None:
+            self.add(obj, loc=loc, name=name, color=color)
 
     def _узел_сборки(self):
         мир = _мир(self.milieu)
@@ -4602,11 +4860,11 @@ class CqAssembly:
     @typhon_visible("Add a part (or another assembly) with an optional name, location and "
                     "colour, as CadQuery's Assembly.add.")
     def add(self, obj: object, loc: object = None, name: str = None,
-            color: object = None) -> "CqAssembly":
+            color: object = None) -> "Assembly":
         self.milieu.organism.stress(1)
         мир = _мир(self.milieu)
         группа = self._узел_сборки()
-        if isinstance(obj, CqAssembly):
+        if isinstance(obj, Assembly):
             узел = obj._узел_сборки()
         else:
             узел = _узел(мир, obj, "part")
@@ -4624,7 +4882,7 @@ class CqAssembly:
             if цвет is not None:
                 мир.сцена.set_material(n, _материал_цвета(цвет, name or n.name))
             if loc is not None:
-                if not isinstance(loc, CqLocation):
+                if not isinstance(loc, Location):
                     _не_тот_тип("loc is cq.Location((x, y, z))")
                 п = _поза(мир, n)
                 п.loc = loc._сдвиг
@@ -4650,29 +4908,26 @@ class CqAssembly:
 
 
 @typhon_type
-class Cq:
-    """Вход cq / cadquery."""
+class CadqueryModule:
+    """Вход cadquery (`import cadquery as cq`)."""
 
+    TYPHON_MODULE = "cadquery"
     TYPHON_DESCRIPTION = (
-        "CadQuery (cq, also cadquery): parametric parts. cq.Workplane('XY').box(80, 60, "
-        "10).faces('>Z').workplane().hole(5); cq.exporters.export(part, 'part.stl'); "
-        "cq.show_object(part, name='plate') — show_object is cq.show_object here. Parts are Z "
-        "up, sizes in millimetres by convention. Every part is in the shared scene at once: "
-        "m3d.report() lists its faces and m3d.views() shows them. No import is needed.")
+        "CadQuery: parametric parts. `import cadquery as cq`; "
+        "cq.Workplane('XY').box(80, 60, 10).faces('>Z').workplane().hole(5); "
+        "cq.exporters.export(part, 'part.stl'). Parts are Z up, sizes in millimetres by "
+        "convention. Every part is in the scene at once: m3d.report() lists its faces and "
+        "m3d.views() shows them.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
 
-    @typhon_visible(
-        "Start a chain on a plane: 'XY' (default, normal +Z), 'YZ', 'ZX', 'XZ', 'YX', "
-        "'ZY', 'front', 'back', 'left', 'right', 'top', 'bottom', or a cq.Plane; origin "
-        "moves it, as CadQuery's Workplane.")
-    def Workplane(self, inPlane: object = "XY", origin: tuple = (0, 0, 0),
+    def _Workplane(self, inPlane: object = "XY", origin: tuple = (0, 0, 0),
                   obj: object = None) -> "Workplane":
         self.milieu.organism.stress(1)
         w = Workplane(self.milieu)
-        if isinstance(inPlane, CqPlane):
+        if isinstance(inPlane, Plane):
             w._пл = inPlane._пл
         else:
             if inPlane not in ПЛОСКОСТИ:
@@ -4681,18 +4936,16 @@ class Cq:
             w._пл = _ПлCQ(_вектор(origin, "origin"), x, n)
         return w
 
-    @typhon_visible("A plane from origin, xDir and normal, as cq.Plane.")
-    def Plane(self, origin: tuple = (0, 0, 0), xDir: tuple = None,
-              normal: tuple = (0, 0, 1)) -> "CqPlane":
+    def _Plane(self, origin: tuple = (0, 0, 0), xDir: tuple = None,
+              normal: tuple = (0, 0, 1)) -> "Plane":
         self.milieu.organism.stress(1)
-        п = CqPlane(self.milieu)
+        п = Plane(self.milieu)
         n = _вектор(normal, "normal")
         x = _вектор(xDir, "xDir") if xDir is not None else _xdir_cq(_норм(n))
         п._пл = _ПлCQ(_вектор(origin, "origin"), x, n)
         return п
 
-    @typhon_visible("A vector (x, y, z), as cq.Vector.")
-    def Vector(self, x: object = 0.0, y: float = 0.0, z: float = 0.0) -> "CqVector":
+    def _Vector(self, x: object = 0.0, y: float = 0.0, z: float = 0.0) -> "CqVector":
         self.milieu.organism.stress(1)
         if isinstance(x, (list, tuple)):
             p = tuple(_число(c, "Vector") for c in (list(x) + [0.0, 0.0])[:3])
@@ -4700,23 +4953,20 @@ class Cq:
             p = (_число(x, "x"), _число(y, "y"), _число(z, "z"))
         return CqVector._из(self.milieu, p)
 
-    @typhon_visible("A colour by name ('red') or (r, g, b, a) from 0 to 1, as cq.Color.")
-    def Color(self, name: object = None, g: float = None, b: float = None,
-              a: float = 1.0) -> "CqColor":
+    def _Color(self, name: object = None, g: float = None, b: float = None,
+              a: float = 1.0) -> "Color":
         self.milieu.organism.stress(1)
-        ц = CqColor(self.milieu)
+        ц = Color(self.milieu)
         if g is not None and b is not None:
             ц._rgba = (_число(name, "r"), _число(g, "g"), _число(b, "b"), _число(a, "a"))
         else:
             ц._rgba = _цвет_cq(name if name is not None else "gray")
         return ц
 
-    @typhon_visible("A location: position (x, y, z), and optionally an axis and an angle in "
-                    "degrees, as cq.Location.")
-    def Location(self, t: tuple = (0, 0, 0), axis: tuple = None,
-                 angle: float = 0.0) -> "CqLocation":
+    def _Location(self, t: tuple = (0, 0, 0), axis: tuple = None,
+                 angle: float = 0.0) -> "Location":
         self.milieu.organism.stress(1)
-        л = CqLocation(self.milieu)
+        л = Location(self.milieu)
         if hasattr(t, "_кортеж"):
             t = t._кортеж()
         л._сдвиг = _вектор(t, "t")
@@ -4725,11 +4975,10 @@ class Cq:
             л._угол = _число(angle, "angle")
         return л
 
-    @typhon_visible("An assembly of parts, as cq.Assembly.")
-    def Assembly(self, obj: object = None, loc: object = None, name: str = None,
-                 color: object = None) -> "CqAssembly":
+    def _Assembly(self, obj: object = None, loc: object = None, name: str = None,
+                 color: object = None) -> "Assembly":
         self.milieu.organism.stress(1)
-        с = CqAssembly(self.milieu)
+        с = Assembly(self.milieu)
         if name is not None:
             с._имя = _строка(name, "name")
         if obj is not None:
@@ -4755,13 +5004,13 @@ class Cq:
         return CqSelectors(self.milieu)
 
     @typhon_visible(
-        "Show a part in the scene under a name and colour, as CQ-editor's show_object: "
+        "+::show_object of CQ-editor, here as cq.show_object: shows a part under a name and colour: "
         "options={'color': 'red' or (r, g, b), 'alpha': 0.5}. Every part is in the scene "
         "anyway; this names and colours it.")
     def show_object(self, obj: object, name: str = None, options: dict = None) -> str:
         self.milieu.organism.stress(1)
         мир = _мир(self.milieu)
-        if isinstance(obj, CqAssembly):
+        if isinstance(obj, Assembly):
             узел = obj._узел_сборки()
         else:
             узел = _узел(мир, obj, "part")
@@ -4783,18 +5032,15 @@ class Cq:
         _делать(self.milieu, показать)
         return узел.name
 
-    @typhon_visible("Same as show_object, for a part shown while debugging.")
+    @typhon_visible("+::debug of CQ-editor, here as cq.debug: show_object for a part shown while debugging.")
     def debug(self, obj: object, name: str = None) -> str:
         self.milieu.organism.stress(1)
         return self.show_object(obj, name, {"color": "red", "alpha": 0.4})
 
 
-@typhon_type
-class Cadquery(Cq):
-    """Тот же вход под полным именем `cadquery`."""
-
-    TYPHON_DESCRIPTION = ("The same as cq, under the full name cadquery: "
-                          "cadquery.Workplane('XY')...")
+CadqueryModule.TYPHON_EXPORTS = {"Workplane": Workplane, "Plane": Plane, "Vector": CqVector,
+                                 "Color": Color, "Location": Location, "Assembly": Assembly,
+                                 "Shape": Shape, "BoundBox": BoundBox}
 
 
 # ═════════════════════════ bpy: основа ═════════════════════════
@@ -4811,14 +5057,16 @@ _ВАТТ_В_КД = 1.0 / (4.0 * math.pi)
 
 
 @typhon_type
-class MathVector:
+class Vector:
     """mathutils.Vector: x, y, z (запись — в объект-владелец, если вектор его)."""
 
+    TYPHON_QUALNAME = "mathutils.Vector"
     TYPHON_DESCRIPTION = (
-        "A mathutils Vector: .x .y .z (.w) readable and writable — obj.location.x = 2 moves "
-        "the object; to_tuple(), copy(), length, normalized(), dot(v), cross(v), and instead "
-        "of operators: add(v), sub(v), mul(k), matmul(matrix), negate(). v[0] and v + w do "
-        "not work here.")
+        "mathutils.Vector((x, y, z)): .x .y .z (.w) and v[0] readable and writable — "
+        "obj.location.x = 2 or obj.location[2] = 1 moves the object; v + w, v - w, v * 2, "
+        "v / 2, -v, v * w (dot product), v == w, len(v), for c in v; to_tuple(), copy(), "
+        "length, normalized(), normalize(), dot(v), cross(v), angle(v), negate(), "
+        "to_track_quat(track, up).")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -4835,6 +5083,17 @@ class MathVector:
 
     def _кортеж(self):
         return tuple(self._p)
+
+    @typhon_constructor
+    def _создать(self, seq: object = (0.0, 0.0, 0.0)) -> None:
+        self.milieu.organism.stress(1)
+        if hasattr(seq, "_кортеж"):
+            seq = seq._кортеж()
+        if not isinstance(seq, (list, tuple)) or not 2 <= len(seq) <= 4:
+            _не_тот_тип("Vector() takes a sequence of 2, 3 or 4 numbers, such as "
+                        "Vector((0, 0, 1))")
+        self._p = [_число(c, "Vector") for c in seq]
+        self._запись = None
 
     def _поставить(self, i, x):
         self.milieu.organism.stress(1)
@@ -4894,9 +5153,9 @@ class MathVector:
         return tuple(self._p)
 
     @typhon_visible("A copy not bound to any object.")
-    def copy(self) -> "MathVector":
+    def copy(self) -> "Vector":
         self.milieu.organism.stress(1)
-        return MathVector._из(self.milieu, self._p)
+        return Vector._из(self.milieu, self._p)
 
     @typhon_visible("Length of the vector.")
     @property
@@ -4905,12 +5164,12 @@ class MathVector:
         return math.sqrt(sum(c * c for c in self._p))
 
     @typhon_visible("The vector scaled to length 1.")
-    def normalized(self) -> "MathVector":
+    def normalized(self) -> "Vector":
         self.milieu.organism.stress(1)
         L = math.sqrt(sum(c * c for c in self._p))
         if L < 1e-15:
-            return MathVector._из(self.milieu, self._p)
-        return MathVector._из(self.milieu, [c / L for c in self._p])
+            return Vector._из(self.milieu, self._p)
+        return Vector._из(self.milieu, [c / L for c in self._p])
 
     @typhon_visible("Scale this vector to length 1 in place.")
     def normalize(self) -> None:
@@ -4928,69 +5187,151 @@ class MathVector:
         return sum(a * b for a, b in zip(self._p, o))
 
     @typhon_visible("Cross product with another 3D vector.")
-    def cross(self, other: object) -> "MathVector":
+    def cross(self, other: object) -> "Vector":
         self.milieu.organism.stress(1)
-        return MathVector._из(self.milieu, _вект(tuple(self._p[:3]), _вектор(other, "other")))
+        return Vector._из(self.milieu, _вект(tuple(self._p[:3]), _вектор(other, "other")))
 
-    @typhon_visible("Sum with another vector (instead of +).")
-    def add(self, other: object) -> "MathVector":
+    @typhon_visible("The opposite vector in place, as Vector.negate().")
+    def negate(self) -> None:
         self.milieu.organism.stress(1)
-        o = _вектор(other, "other", len(self._p))
-        return MathVector._из(self.milieu, [a + b for a, b in zip(self._p, o)])
+        self._p = [-c for c in self._p]
+        if self._запись is not None:
+            self._запись(tuple(self._p))
 
-    @typhon_visible("Difference with another vector (instead of -).")
-    def sub(self, other: object) -> "MathVector":
+    # ── протокол: скобки, длина, перебор, операторы, печать — как у mathutils ──
+
+    def _операнд(self, o):
+        """Второй вектор (Vector или кортеж той же длины) или None — тогда не мой."""
+        if isinstance(o, Vector):
+            if len(o._p) != len(self._p):
+                _не_тот_тип("vectors must have the same size: %d and %d" % (
+                    len(self._p), len(o._p)))
+            return o._p
+        if isinstance(o, (list, tuple)) and len(o) == len(self._p) and all(
+                isinstance(c, (int, float)) and not isinstance(c, bool) for c in o):
+            return [float(c) for c in o]
+        return None
+
+    def _индекс(self, i):
+        if isinstance(i, bool) or not isinstance(i, int):
+            _не_тот_тип("vector indices must be integers, not %s" % type(i).__name__)
+        n = len(self._p)
+        if not -n <= i < n:
+            _отказ("vector[index]: index out of range")
+        return i % n
+
+    @typhon_getitem
+    def _взять_по(self, i):
         self.milieu.organism.stress(1)
-        o = _вектор(other, "other", len(self._p))
-        return MathVector._из(self.milieu, [a - b for a, b in zip(self._p, o)])
+        if isinstance(i, slice):
+            return tuple(self._p[i])
+        return self._p[self._индекс(i)]
 
-    @typhon_visible("The vector times a number (instead of *).")
-    def mul(self, k: float) -> "MathVector":
+    @typhon_setitem
+    def _поставить_по(self, i, v):
         self.milieu.organism.stress(1)
-        s = _число(k, "k")
-        return MathVector._из(self.milieu, [c * s for c in self._p])
+        self._поставить(self._индекс(i), v)
 
-    @typhon_visible("The opposite vector (instead of unary -).")
-    def negate(self) -> "MathVector":
+    @typhon_len
+    def _длина(self):
         self.milieu.organism.stress(1)
-        return MathVector._из(self.milieu, [-c for c in self._p])
+        return len(self._p)
 
-    @typhon_visible("Matrix times this vector (instead of matrix @ vector).")
-    def matmul(self, matrix: object) -> "MathVector":
+    @typhon_iter
+    def _перебор(self):
         self.milieu.organism.stress(1)
-        if not isinstance(matrix, MathMatrix):
-            _не_тот_тип("matmul takes a mathutils Matrix")
-        return MathVector._из(self.milieu, matrix._на_точку(tuple(self._p[:3])))
+        return list(self._p)
 
-    # операторы — для Python-кода; в языке TH они те же add/sub/mul/matmul
-    def __add__(self, o):
-        return self.add(o)
+    @typhon_operator("+")
+    def _плюс(self, o):
+        self.milieu.organism.stress(1)
+        б = self._операнд(o)
+        if б is None:
+            return NOT_MINE
+        return Vector._из(self.milieu, [a + b for a, b in zip(self._p, б)])
 
-    def __sub__(self, o):
-        return self.sub(o)
+    @typhon_operator("+", reflected=True)
+    def _плюс_слева(self, o):
+        self.milieu.organism.stress(1)
+        return self._плюс(o)
 
-    def __mul__(self, k):
-        return self.dot(k) if isinstance(k, MathVector) else self.mul(k)
+    @typhon_operator("-")
+    def _минус(self, o):
+        self.milieu.organism.stress(1)
+        б = self._операнд(o)
+        if б is None:
+            return NOT_MINE
+        return Vector._из(self.milieu, [a - b for a, b in zip(self._p, б)])
 
-    __rmul__ = __mul__
+    @typhon_operator("-", reflected=True)
+    def _минус_слева(self, o):
+        self.milieu.organism.stress(1)
+        б = self._операнд(o)
+        if б is None:
+            return NOT_MINE
+        return Vector._из(self.milieu, [b - a for a, b in zip(self._p, б)])
 
-    def __truediv__(self, k):
-        return self.mul(1.0 / _число(k, "k"))
+    @typhon_operator("*")
+    def _умножить(self, o):
+        self.milieu.organism.stress(1)
+        if isinstance(o, Vector):
+            return sum(a * b for a, b in zip(self._p, self._операнд(o)))
+        if isinstance(o, (int, float)) and not isinstance(o, bool):
+            return Vector._из(self.milieu, [c * o for c in self._p])
+        return NOT_MINE
 
-    def __neg__(self):
-        return self.negate()
+    @typhon_operator("*", reflected=True)
+    def _умножить_слева(self, o):
+        self.milieu.organism.stress(1)
+        return self._умножить(o)
 
+    @typhon_operator("/")
+    def _делить(self, o):
+        self.milieu.organism.stress(1)
+        if isinstance(o, (int, float)) and not isinstance(o, bool):
+            if o == 0:
+                _отказ("Vector division: divide by zero error")
+            return Vector._из(self.milieu, [c / o for c in self._p])
+        return NOT_MINE
+
+    @typhon_unary("-")
+    def _противоположный(self):
+        self.milieu.organism.stress(1)
+        return Vector._из(self.milieu, [-c for c in self._p])
+
+    @typhon_compare("==")
+    def _равен(self, o):
+        self.milieu.organism.stress(1)
+        б = self._операнд(o) if isinstance(o, (Vector, list, tuple)) else None
+        if б is None:
+            return NOT_MINE if not isinstance(o, Vector) else False
+        return list(self._p) == list(б)
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "Vector((%s))" % ", ".join(repr(c) for c in self._p)
+
+    @typhon_str
+    def _str(self):
+        self.milieu.organism.stress(1)
+        return "<Vector (%s)>" % ", ".join("%.4f" % c for c in self._p)
+
+    @typhon_exclude
     def __iter__(self):
         return iter(tuple(self._p))
 
+    @typhon_exclude
     def __len__(self):
         return len(self._p)
 
+    @typhon_exclude
     def __getitem__(self, i):
         return self._p[i]
 
+    @typhon_exclude
     def __repr__(self):
-        return "Vector((%s))" % ", ".join("%.4f" % c for c in self._p)
+        return self._repr()
 
     @typhon_visible("Angle to another vector in radians.")
     def angle(self, other: object) -> float:
@@ -5004,9 +5345,9 @@ class MathVector:
 
     @typhon_visible("The rotation that points the axis track ('-Z', 'Y'…) along this vector "
                     "with up ('Z', 'Y'…), as Vector.to_track_quat.")
-    def to_track_quat(self, track: str = "Z", up: str = "Y") -> "MathQuaternion":
+    def to_track_quat(self, track: str = "Z", up: str = "Y") -> "Quaternion":
         self.milieu.organism.stress(1)
-        return MathQuaternion._из(self.milieu, _трек(tuple(self._p[:3]), track, up))
+        return Quaternion._из(self.milieu, _трек(tuple(self._p[:3]), track, up))
 
 
 def _трек(d, track, up):
@@ -5048,12 +5389,14 @@ def _трек(d, track, up):
 
 
 @typhon_type
-class MathEuler:
+class Euler:
     """mathutils.Euler."""
 
-    TYPHON_DESCRIPTION = ("A mathutils Euler rotation in radians: .x .y .z (writable — "
-                          "obj.rotation_euler.z = math.radians(45) turns the object), "
-                          "to_tuple(), to_quaternion(), to_matrix().")
+    TYPHON_QUALNAME = "mathutils.Euler"
+    TYPHON_DESCRIPTION = ("mathutils.Euler((x, y, z), 'XYZ') — rotation in radians: .x .y .z "
+                          "and e[0] writable — obj.rotation_euler.z = math.radians(45) turns "
+                          "the object; len(e), for a in e; to_tuple(), to_quaternion(), "
+                          "to_matrix().")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -5076,6 +5419,66 @@ class MathEuler:
         self._e[i] = _число(v, "angle")
         if self._запись is not None:
             self._запись(tuple(self._e))
+
+    @typhon_constructor
+    def _создать(self, angles: object = (0.0, 0.0, 0.0), order: str = "XYZ") -> None:
+        self.milieu.organism.stress(1)
+        if _строка(order, "order") != "XYZ":
+            _отказ("rotation order: only 'XYZ' — the order Blender uses by default; "
+                   "convert other orders with to_quaternion() of an XYZ Euler")
+        self._e = list(_вектор(angles, "angles"))
+        self._запись = None
+
+    @typhon_visible("Rotation order (always 'XYZ').")
+    @property
+    def order(self) -> str:
+        return "XYZ"
+
+    def _индекс(self, i):
+        if isinstance(i, bool) or not isinstance(i, int):
+            _не_тот_тип("euler indices must be integers, not %s" % type(i).__name__)
+        if not -3 <= i < 3:
+            _отказ("euler[attribute]: array index out of range")
+        return i % 3
+
+    @typhon_getitem
+    def _взять_по(self, i):
+        self.milieu.organism.stress(1)
+        if isinstance(i, slice):
+            return tuple(self._e[i])
+        return self._e[self._индекс(i)]
+
+    @typhon_setitem
+    def _поставить_по(self, i, v):
+        self.milieu.organism.stress(1)
+        self._поставить(self._индекс(i), v)
+
+    @typhon_len
+    def _длина(self):
+        self.milieu.organism.stress(1)
+        return 3
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return list(self._e)
+
+    @typhon_compare("==")
+    def _равен(self, o):
+        self.milieu.organism.stress(1)
+        if not isinstance(o, Euler):
+            return NOT_MINE
+        return self._e == o._e
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "Euler((%s), 'XYZ')" % ", ".join(repr(c) for c in self._e)
+
+    @typhon_str
+    def _str(self):
+        self.milieu.organism.stress(1)
+        return "<Euler (x=%.4f, y=%.4f, z=%.4f), order='XYZ'>" % tuple(self._e)
 
     @typhon_visible("Rotation about X in radians (writable).")
     @property
@@ -5113,22 +5516,24 @@ class MathEuler:
         return tuple(self._e)
 
     @typhon_visible("The rotation as a Quaternion.")
-    def to_quaternion(self) -> "MathQuaternion":
+    def to_quaternion(self) -> "Quaternion":
         self.milieu.organism.stress(1)
-        return MathQuaternion._из(self.milieu, _кватернион_из_эйлера(self._e))
+        return Quaternion._из(self.milieu, _кватернион_из_эйлера(self._e))
 
     @typhon_visible("The rotation as a 3×3 Matrix.")
-    def to_matrix(self) -> "MathMatrix":
+    def to_matrix(self) -> "Matrix":
         self.milieu.organism.stress(1)
-        return MathMatrix._из_кватерниона(self.milieu, _кватернион_из_эйлера(self._e))
+        return Matrix._из_кватерниона(self.milieu, _кватернион_из_эйлера(self._e))
 
 
 @typhon_type
-class MathQuaternion:
+class Quaternion:
     """mathutils.Quaternion (w, x, y, z)."""
 
-    TYPHON_DESCRIPTION = ("A mathutils Quaternion (w, x, y, z): .w .x .y .z, to_euler(), "
-                          "to_matrix(); assign it to obj.rotation_quaternion or use its Euler.")
+    TYPHON_QUALNAME = "mathutils.Quaternion"
+    TYPHON_DESCRIPTION = ("mathutils.Quaternion((w, x, y, z)) or Quaternion(axis, angle): "
+                          ".w .x .y .z, q[0], len(q), for c in q, to_euler(), to_matrix(); "
+                          "assign it to obj.rotation_quaternion or use its Euler.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -5143,6 +5548,48 @@ class MathQuaternion:
 
     def _кортеж(self):
         return (self._q.w, self._q.x, self._q.y, self._q.z)
+
+    @typhon_constructor
+    def _создать(self, seq: object = (1.0, 0.0, 0.0, 0.0), angle: float = None) -> None:
+        self.milieu.organism.stress(1)
+        if angle is not None:
+            ось = _вектор(seq, "axis")
+            self._q = _m.Quat.from_axis_angle(_m.Vec3(*_норм(ось)), _число(angle, "angle"))
+            return
+        w, x, y, z = _вектор(seq, "Quaternion", 4)
+        self._q = _m.Quat(x, y, z, w)
+
+    @typhon_getitem
+    def _взять_по(self, i):
+        self.milieu.organism.stress(1)
+        к = self._кортеж()
+        if isinstance(i, slice):
+            return к[i]
+        if isinstance(i, bool) or not isinstance(i, int):
+            _не_тот_тип("quaternion indices must be integers, not %s" % type(i).__name__)
+        if not -4 <= i < 4:
+            _отказ("quaternion[attribute]: array index out of range")
+        return к[i]
+
+    @typhon_len
+    def _длина(self):
+        self.milieu.organism.stress(1)
+        return 4
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return list(self._кортеж())
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "Quaternion((%s))" % ", ".join(repr(c) for c in self._кортеж())
+
+    @typhon_str
+    def _str(self):
+        self.milieu.organism.stress(1)
+        return "<Quaternion (w=%.4f, x=%.4f, y=%.4f, z=%.4f)>" % self._кортеж()
 
     @typhon_visible("The real part w of the quaternion.")
     @property
@@ -5169,24 +5616,25 @@ class MathQuaternion:
         return self._q.z
 
     @typhon_visible("The rotation as Euler angles (XYZ, radians).")
-    def to_euler(self, order: str = "XYZ") -> "MathEuler":
+    def to_euler(self, order: str = "XYZ") -> "Euler":
         self.milieu.organism.stress(1)
-        return MathEuler._из(self.milieu, _эйлер_из_кватерниона(self._q))
+        return Euler._из(self.milieu, _эйлер_из_кватерниона(self._q))
 
     @typhon_visible("The rotation as a 3×3 Matrix.")
-    def to_matrix(self) -> "MathMatrix":
+    def to_matrix(self) -> "Matrix":
         self.milieu.organism.stress(1)
-        return MathMatrix._из_кватерниона(self.milieu, self._q)
+        return Matrix._из_кватерниона(self.milieu, self._q)
 
 
 @typhon_type
-class MathMatrix:
+class Matrix:
     """mathutils.Matrix 4×4 (3×3 — в левом верхнем углу)."""
 
+    TYPHON_QUALNAME = "mathutils.Matrix"
     TYPHON_DESCRIPTION = (
-        "A mathutils Matrix: Matrix.Translation(v), Matrix.Rotation(angle, 4, 'Z'), "
-        "Matrix.Scale(k, 4), Matrix.Identity(4); matmul(other) instead of @, "
-        "to_translation(), to_euler(), rows as tuples with to_list().")
+        "mathutils.Matrix(rows) — 4×4 (or 3×3) matrix: m[0] is a row Vector, m[0][3] a "
+        "number, len(m), for row in m; to_translation(), to_euler(), to_list(). "
+        "obj.matrix_world is one.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -5209,38 +5657,105 @@ class MathMatrix:
         Z = q.rotate(_m.Vec3(0, 0, 1))
         return cls._из(milieu, [[X.x, Y.x, Z.x, 0], [X.y, Y.y, Z.y, 0], [X.z, Y.z, Z.z, 0]])
 
+    @typhon_constructor
+    def _создать(self, rows: object = None) -> None:
+        self.milieu.organism.stress(1)
+        if rows is None:
+            return
+        if hasattr(rows, "_m"):
+            rows = rows._m
+        if not isinstance(rows, (list, tuple)) or len(rows) not in (3, 4):
+            _не_тот_тип("Matrix() takes 3 or 4 rows, such as Matrix(((1, 0, 0), (0, 1, 0), "
+                        "(0, 0, 1)))")
+        n = len(rows)
+        строки = [_вектор(r, "row", n) for r in rows]
+        готовая = Matrix._из(self.milieu, строки)
+        self._m = готовая._m
+        self._n = n
+
+    def _размер(self):
+        return getattr(self, "_n", 4)
+
+    @typhon_getitem
+    def _взять_по(self, i):
+        self.milieu.organism.stress(1)
+        n = self._размер()
+        if isinstance(i, bool) or not isinstance(i, int):
+            _не_тот_тип("matrix indices must be integers, not %s" % type(i).__name__)
+        if not -n <= i < n:
+            _отказ("matrix[attribute]: array index out of range")
+        строка = i % n
+        м = self
+
+        def запись(т, строка=строка):
+            м._m[строка][:len(т)] = [float(c) for c in т]
+        return Vector._из(self.milieu, self._m[строка][:n], запись)
+
+    @typhon_len
+    def _длина(self):
+        self.milieu.organism.stress(1)
+        return self._размер()
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return [self._взять_по(i) for i in range(self._размер())]
+
+    @typhon_compare("==")
+    def _равен(self, o):
+        self.milieu.organism.stress(1)
+        if not isinstance(o, Matrix):
+            return NOT_MINE
+        return self._m == o._m
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        n = self._размер()
+        строки = ["(%s)" % ", ".join(repr(c) for c in r[:n]) for r in self._m[:n]]
+        return "Matrix((" + ",\n        ".join(строки) + "))"
+
+    @typhon_str
+    def _str(self):
+        self.milieu.organism.stress(1)
+        n = self._размер()
+        строки = ["(%s)" % ", ".join("%.4f" % c for c in r[:n]) for r in self._m[:n]]
+        return "<Matrix %dx%d " % (n, n) + "\n            ".join(строки) + ">"
+
     def _на_точку(self, p):
         m = self._m
         return tuple(m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2] + m[i][3]
                      for i in range(3))
 
-    @typhon_visible("Matrix product (instead of @): this · other; with a Vector — the "
-                    "transformed point.")
-    def matmul(self, other: object) -> Union["MathVector", "MathMatrix"]:
+    @typhon_visible(
+        "+::m.matmul(v) — what m @ v means in Blender: the @ operator is not part of the "
+        "language, so the product is a call. With a Vector — the transformed point; with "
+        "a Matrix — the product matrix.")
+    def matmul(self, other: object) -> Union["Vector", "Matrix"]:
         self.milieu.organism.stress(1)
-        if isinstance(other, MathVector):
-            return MathVector._из(self.milieu, self._на_точку(tuple(other._p[:3])))
-        if not isinstance(other, MathMatrix):
+        if isinstance(other, Vector):
+            return Vector._из(self.milieu, self._на_точку(tuple(other._p[:3])))
+        if not isinstance(other, Matrix):
             _не_тот_тип("matmul takes a Matrix or a Vector")
         a, b = self._m, other._m
-        return MathMatrix._из(self.milieu, [[sum(a[i][k] * b[k][j] for k in range(4))
+        return Matrix._из(self.milieu, [[sum(a[i][k] * b[k][j] for k in range(4))
                                              for j in range(4)] for i in range(4)])
 
     def __matmul__(self, o):
         return self.matmul(o)
 
     @typhon_visible("The translation part as a Vector.")
-    def to_translation(self) -> "MathVector":
+    def to_translation(self) -> "Vector":
         self.milieu.organism.stress(1)
-        return MathVector._из(self.milieu, (self._m[0][3], self._m[1][3], self._m[2][3]))
+        return Vector._из(self.milieu, (self._m[0][3], self._m[1][3], self._m[2][3]))
 
     @typhon_visible("The rotation part as Euler angles.")
-    def to_euler(self) -> "MathEuler":
+    def to_euler(self) -> "Euler":
         self.milieu.organism.stress(1)
         m = self._m
         cols = [(m[0][j], m[1][j], m[2][j]) for j in range(3)]
         cols = [_норм(c) for c in cols]
-        return MathEuler._из(self.milieu, _эйлер_из_кватерниона(_кватернион_из_осей(*cols)))
+        return Euler._из(self.milieu, _эйлер_из_кватерниона(_кватернион_из_осей(*cols)))
 
     @typhon_visible("The rows as a list of lists.")
     def to_list(self) -> list:
@@ -5249,83 +5764,62 @@ class MathMatrix:
 
 
 @typhon_type
-class Mathutils:
+class MathutilsModule:
     """Вход mathutils."""
 
+    TYPHON_MODULE = "mathutils"
     TYPHON_DESCRIPTION = (
-        "Blender's mathutils: Vector((x, y, z)), Euler((x, y, z)), Quaternion((w, x, y, z)), "
-        "Matrix.Translation… as mathutils.Matrix_Translation(v), Matrix_Rotation(angle, size, "
-        "axis), Matrix_Scale(k, size), Matrix_Identity(size). Operators do not work here: "
-        "use v.add(w), v.sub(w), v.mul(k), m.matmul(v).")
+        "mathutils: Vector((x, y, z)), Euler((x, y, z), 'XYZ'), Quaternion((w, x, y, z)), "
+        "Matrix(rows). `from mathutils import Vector, Euler, Matrix`.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
 
-    @typhon_visible("A vector from a tuple (2, 3 or 4 numbers).")
-    def Vector(self, seq: object = (0.0, 0.0, 0.0)) -> "MathVector":
-        self.milieu.organism.stress(1)
-        if hasattr(seq, "_кортеж"):
-            seq = seq._кортеж()
-        if not isinstance(seq, (list, tuple)) or not 2 <= len(seq) <= 4:
-            _не_тот_тип("Vector takes 2, 3 or 4 numbers, such as Vector((0, 0, 1))")
-        return MathVector._из(self.milieu, [_число(c, "Vector") for c in seq])
-
-    @typhon_visible("Euler angles in radians (order XYZ).")
-    def Euler(self, angles: object = (0.0, 0.0, 0.0), order: str = "XYZ") -> "MathEuler":
-        self.milieu.organism.stress(1)
-        return MathEuler._из(self.milieu, _вектор(angles, "angles"))
-
-    @typhon_visible("A quaternion (w, x, y, z), or from an axis and an angle.")
-    def Quaternion(self, seq: object = (1.0, 0.0, 0.0, 0.0), angle: float = None) -> "MathQuaternion":
-        self.milieu.organism.stress(1)
-        if angle is not None:
-            ось = _вектор(seq, "axis")
-            return MathQuaternion._из(self.milieu, _m.Quat.from_axis_angle(
-                _m.Vec3(*_норм(ось)), _число(angle, "angle")))
-        w, x, y, z = _вектор(seq, "Quaternion", 4)
-        return MathQuaternion._из(self.milieu, _m.Quat(x, y, z, w))
-
-    @typhon_visible("Matrix.Translation(v) — a 4×4 translation matrix.")
-    def Matrix_Translation(self, vector: object) -> "MathMatrix":
+    @typhon_visible("+::Matrix.Translation(v) is written mathutils.Matrix_Translation(v) — a 4×4 translation matrix.")
+    def Matrix_Translation(self, vector: object) -> "Matrix":
         self.milieu.organism.stress(1)
         x, y, z = _вектор(vector, "vector")
-        return MathMatrix._из(self.milieu, [[1, 0, 0, x], [0, 1, 0, y], [0, 0, 1, z],
+        return Matrix._из(self.milieu, [[1, 0, 0, x], [0, 1, 0, y], [0, 0, 1, z],
                                             [0, 0, 0, 1]])
 
-    @typhon_visible("Matrix.Rotation(angle, size, axis) — axis 'X', 'Y', 'Z' or a vector.")
-    def Matrix_Rotation(self, angle: float, size: int = 4, axis: object = "Z") -> "MathMatrix":
+    @typhon_visible("+::Matrix.Rotation(angle, size, axis) is written mathutils.Matrix_Rotation(angle, size, axis): axis 'X', 'Y', 'Z' or a vector.")
+    def Matrix_Rotation(self, angle: float, size: int = 4, axis: object = "Z") -> "Matrix":
         self.milieu.organism.stress(1)
         ось = _ОСИ.get(axis.upper(), None) if isinstance(axis, str) else _вектор(axis, "axis")
         if ось is None:
             _отказ("axis is 'X', 'Y', 'Z' or a vector")
         q = _m.Quat.from_axis_angle(_m.Vec3(*_норм(ось)), _число(angle, "angle"))
-        return MathMatrix._из_кватерниона(self.milieu, q)
+        return Matrix._из_кватерниона(self.milieu, q)
 
-    @typhon_visible("Matrix.Scale(factor, size) — uniform scale.")
-    def Matrix_Scale(self, factor: float, size: int = 4) -> "MathMatrix":
+    @typhon_visible("+::Matrix.Scale(factor, size) is written mathutils.Matrix_Scale(factor, size): uniform scale.")
+    def Matrix_Scale(self, factor: float, size: int = 4) -> "Matrix":
         self.milieu.organism.stress(1)
         k = _число(factor, "factor")
-        return MathMatrix._из(self.milieu, [[k, 0, 0, 0], [0, k, 0, 0], [0, 0, k, 0],
+        return Matrix._из(self.milieu, [[k, 0, 0, 0], [0, k, 0, 0], [0, 0, k, 0],
                                             [0, 0, 0, 1]])
 
-    @typhon_visible("Matrix.Identity(size) — the identity matrix.")
-    def Matrix_Identity(self, size: int = 4) -> "MathMatrix":
+    @typhon_visible("+::Matrix.Identity(size) is written mathutils.Matrix_Identity(size).")
+    def Matrix_Identity(self, size: int = 4) -> "Matrix":
         self.milieu.organism.stress(1)
-        return MathMatrix(self.milieu)
+        return Matrix(self.milieu)
+
+
+MathutilsModule.TYPHON_EXPORTS = {"Vector": Vector, "Euler": Euler, "Quaternion": Quaternion,
+                                  "Matrix": Matrix}
 
 
 # ═════════════════════════ bpy: коллекция данных ═════════════════════════
 
 @typhon_type
-class BpyCollection:
-    """Коллекция Blender (bpy.data.objects, obj.modifiers, nodes…) без [] и for."""
+class bpy_prop_collection:
+    """Коллекция Blender (bpy.data.objects, obj.modifiers, nodes…): скобки, длина, перебор."""
 
     TYPHON_DESCRIPTION = (
         "A Blender collection (bpy.data.objects, materials, obj.modifiers, node_tree.nodes, "
-        "links…). Here use .get(name) instead of [name] and .values() instead of a for loop "
-        "over it: for o in bpy.data.objects.values(). Also keys(), items(), len(), find(name), "
-        "and new(...) / remove(item) where Blender has them.")
+        "links…): coll['Cube'] or coll[0], len(coll), for o in coll, 'Cube' in coll; "
+        "get(name), keys(), values(), items(), find(name), and new(...) / remove(item) "
+        "where Blender has them.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -5338,7 +5832,11 @@ class BpyCollection:
         self._что = "item"
 
     def _пары(self):
-        return list(self._все())
+        пары = list(self._все())
+        if getattr(self, "_сорт", False):
+            # bpy.data.* в Blender упорядочены по имени
+            пары.sort(key=lambda п: п[0])
+        return пары
 
     @typhon_visible("The item with this name, or default (None) — use it instead of [name].")
     def get(self, key: str, default: object = None) -> _ЭЛЕМЕНТ_BPY:
@@ -5363,10 +5861,46 @@ class BpyCollection:
         self.milieu.organism.stress(1)
         return self._пары()
 
-    @typhon_visible("Number of items (instead of len(collection)).")
-    def len(self) -> int:
+    @typhon_getitem
+    def _взять_по(self, key):
+        self.milieu.organism.stress(1)
+        пары = self._пары()
+        if isinstance(key, str):
+            for имя, x in пары:
+                if имя == key:
+                    return x
+            _отказ("bpy_prop_collection[key]: key not found; the names are in .keys()")
+        if isinstance(key, bool) or not isinstance(key, int):
+            _не_тот_тип("bpy_prop_collection[key]: invalid key, must be a string or an int, "
+                        "not %s" % type(key).__name__)
+        if not -len(пары) <= key < len(пары):
+            _отказ("bpy_prop_collection[index]: index out of range, size %d" % len(пары))
+        return пары[key][1]
+
+    @typhon_len
+    def _длина(self):
         self.milieu.organism.stress(1)
         return len(self._пары())
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return [x for _, x in self._пары()]
+
+    @typhon_contains
+    def _есть(self, key):
+        self.milieu.organism.stress(1)
+        if isinstance(key, str):
+            return any(имя == key for имя, _ in self._пары())
+        return any(x is key for _, x in self._пары())
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "<bpy_collection[%d], %s>" % (len(self._пары()), self._что_печать())
+
+    def _что_печать(self):
+        return getattr(self, "_печать", "bpy_prop_collection")
 
     @typhon_visible("Index of the item with this name, or -1.")
     def find(self, key: str) -> int:
@@ -5423,7 +5957,7 @@ class BpyCollection:
 
 
 def _коллекция(milieu, все, new=None, remove=None, link=None, unlink=None):
-    к = BpyCollection(milieu)
+    к = bpy_prop_collection(milieu)
     к._все = все
     к._new = new
     к._remove = remove
@@ -5433,7 +5967,7 @@ def _коллекция(milieu, все, new=None, remove=None, link=None, unlink
 
 
 def _vec_obj(milieu, p, запись=None):
-    return MathVector._из(milieu, p, запись)
+    return Vector._из(milieu, p, запись)
 
 
 def _к_вектору(v, что, n=3):
@@ -5487,23 +6021,30 @@ def _данные_объекта(milieu, узел):
         д = с.камеры.get(имя)
         if д is None:
             _отказ("this camera has no Blender camera data")
-        ф = BpyCameraData(milieu)
+        ф = Camera(milieu)
         ф._д = д
         return ф
     if тип == "EMPTY":
         return None
     if тип == "FONT":
-        ф = BpyTextData(milieu)
+        ф = TextCurve(milieu)
         ф._узел = узел
         return ф
-    ф = BpyMesh(milieu)
+    ф = Mesh(milieu)
     ф._узел = узел
     return ф
 
 
 @typhon_type
-class BpyMesh:
+class Mesh:
     """Данные меша объекта."""
+
+    TYPHON_QUALNAME = "bpy.types.Mesh"
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "bpy.data.meshes[%r]" % self.name
 
     TYPHON_DESCRIPTION = (
         "Mesh data of an object: vertices (each .co, .index), polygons (each .index, "
@@ -5544,7 +6085,7 @@ class BpyMesh:
         p = pm.positions
         out = []
         for i in range(pm.vertex_count):
-            v = BpyVertex(self.milieu)
+            v = MeshVertex(self.milieu)
             v._co = (p[3 * i], p[3 * i + 1], p[3 * i + 2])
             if _поза(self._мир(), self._узел).фикс:
                 v._co = _маски.generator_to_mask(v._co)
@@ -5577,7 +6118,7 @@ class BpyMesh:
                 n = (n[0] + (a[1] - b[1]) * (a[2] + b[2]), n[1] + (a[2] - b[2]) * (a[0] + b[0]),
                      n[2] + (a[0] - b[0]) * (a[1] + b[1]))
             L = _длина(n)
-            ф = BpyPolygon(self.milieu)
+            ф = MeshPolygon(self.milieu)
             ф._узел = self._узел
             ф._индекс = i
             ф._центр = c
@@ -5609,7 +6150,7 @@ class BpyMesh:
 
     @typhon_visible("Materials of the object: append(mat), pop(), clear(), values(), len().")
     @property
-    def materials(self) -> "BpyCollection":
+    def materials(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
         узел = self._узел
@@ -5620,14 +6161,14 @@ class BpyMesh:
                     for имя in с.слоты.get(узел.id, [])]
 
         def добавить(mat):
-            if mat is not None and not isinstance(mat, BpyMaterial):
+            if mat is not None and not isinstance(mat, Material):
                 _не_тот_тип("materials.append takes a material from bpy.data.materials")
             с.слоты.setdefault(узел.id, []).append(mat._имя if mat is not None else None)
             _назначить_материалы(milieu, узел)
 
         def убрать(mat):
             слоты = с.слоты.get(узел.id, [])
-            if mat is not None and isinstance(mat, BpyMaterial) and mat._имя in слоты:
+            if mat is not None and isinstance(mat, Material) and mat._имя in слоты:
                 слоты.remove(mat._имя)
             elif слоты:
                 слоты.pop()
@@ -5710,8 +6251,10 @@ def _сгладить(milieu, узел, угол):
 
 
 @typhon_type
-class BpyVertex:
+class MeshVertex:
     """Вершина меша."""
+
+    TYPHON_QUALNAME = "bpy.types.MeshVertex"
 
     TYPHON_DESCRIPTION = "A mesh vertex: .co (a Vector, read here), .index."
 
@@ -5723,9 +6266,9 @@ class BpyVertex:
 
     @typhon_visible("Position of the vertex (object coordinates).")
     @property
-    def co(self) -> "MathVector":
+    def co(self) -> "Vector":
         self.milieu.organism.stress(1)
-        return MathVector._из(self.milieu, self._co)
+        return Vector._из(self.milieu, self._co)
 
     @typhon_visible("Index of the vertex.")
     @property
@@ -5735,8 +6278,10 @@ class BpyVertex:
 
 
 @typhon_type
-class BpyPolygon:
+class MeshPolygon:
     """Полигон меша."""
+
+    TYPHON_QUALNAME = "bpy.types.MeshPolygon"
 
     TYPHON_DESCRIPTION = (
         "A polygon: .index, .normal, .center, .vertices, .material_index (writable — "
@@ -5762,15 +6307,15 @@ class BpyPolygon:
 
     @typhon_visible("Normal of the polygon (object coordinates).")
     @property
-    def normal(self) -> "MathVector":
+    def normal(self) -> "Vector":
         self.milieu.organism.stress(1)
-        return MathVector._из(self.milieu, self._нормаль)
+        return Vector._из(self.milieu, self._нормаль)
 
     @typhon_visible("Centre of the polygon (object coordinates).")
     @property
-    def center(self) -> "MathVector":
+    def center(self) -> "Vector":
         self.milieu.organism.stress(1)
-        return MathVector._из(self.milieu, self._центр)
+        return Vector._из(self.milieu, self._центр)
 
     @typhon_visible("Vertex indices of the polygon.")
     @property
@@ -5856,8 +6401,10 @@ def _в_редактируемый(мир, узел):
 
 
 @typhon_type
-class BpyTextData:
+class TextCurve:
     """Данные текстового объекта (FONT)."""
+
+    TYPHON_QUALNAME = "bpy.types.TextCurve"
 
     TYPHON_DESCRIPTION = ("Text data: body (the text), extrude (depth), size, "
                           "align_x ('LEFT', 'CENTER', 'RIGHT') — writable.")
@@ -5928,9 +6475,9 @@ class BpyTextData:
 
     @typhon_visible("Materials of the text object: append(mat).")
     @property
-    def materials(self) -> "BpyCollection":
+    def materials(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
-        м = BpyMesh(self.milieu)
+        м = Mesh(self.milieu)
         м._узел = self._узел
         return м.materials
 
@@ -5989,12 +6536,12 @@ def _модификаторы(milieu, узел):
         out = []
         стек = _стек_узла(узел) or []
         for i, элемент in enumerate(стек):
-            м = BpyModifier(milieu)
+            м = Modifier(milieu)
             м._узел = узел
             м._элемент = элемент
             out.append((_имя_модификатора(элемент, i), м))
         for д in с.доп_моды.get(узел.id, []):
-            м = BpyModifier(milieu)
+            м = Modifier(milieu)
             м._узел = узел
             м._доп = д
             out.append((д["name"], м))
@@ -6006,7 +6553,7 @@ def _модификаторы(milieu, узел):
         return _новый_модификатор(milieu, узел, _строка(name, "name"), _строка(type, "type"))
 
     def убрать(mod):
-        if not isinstance(mod, BpyModifier):
+        if not isinstance(mod, Modifier):
             _не_тот_тип("remove takes a modifier")
         mod._убрать()
     return _коллекция(milieu, все, new=новый, remove=убрать)
@@ -6034,7 +6581,7 @@ def _новый_модификатор(milieu, узел, имя, тип):
         д = {"name": имя, "type": тип, "object": None, "operation": "DIFFERENCE",
              "merge_threshold": 0.001, "show_viewport": True}
         с.доп_моды.setdefault(узел.id, []).append(д)
-        м = BpyModifier(milieu)
+        м = Modifier(milieu)
         м._узел = узел
         м._доп = д
         return м
@@ -6049,7 +6596,7 @@ def _новый_модификатор(milieu, узел, имя, тип):
     def добавить():
         мир.сцена.add_modifier(узел, элемент)
     _делать(milieu, добавить)
-    м = BpyModifier(milieu)
+    м = Modifier(milieu)
     м._узел = узел
     м._элемент = элемент
     м._тип = тип
@@ -6059,8 +6606,10 @@ def _новый_модификатор(milieu, узел, имя, тип):
 
 
 @typhon_type
-class BpyModifier:
+class Modifier:
     """Модификатор Blender — элемент стека узла."""
+
+    TYPHON_QUALNAME = "bpy.types.Modifier"
 
     TYPHON_DESCRIPTION = (
         "A modifier: name, type, show_viewport / show_render (False switches it off, kept "
@@ -6339,7 +6888,7 @@ class BpyModifier:
 
     @typhon_visible("BOOLEAN: the cutting object (writable).")
     @property
-    def object(self) -> "BpyObject":
+    def object(self) -> "Object":
         return self._параметр("object")
 
     @object.setter
@@ -6399,7 +6948,7 @@ def _ограничения(milieu, узел):
     def новый(type="TRACK_TO", name=None):
         if type not in ("TRACK_TO", "DAMPED_TRACK", "LOCKED_TRACK"):
             _отказ("constraints here: 'TRACK_TO', 'DAMPED_TRACK'")
-        о = BpyConstraint(milieu)
+        о = Constraint(milieu)
         о._узел = узел
         о._тип = type
         с.ограничения.setdefault(узел.id, []).append(о)
@@ -6413,8 +6962,10 @@ def _ограничения(milieu, узел):
 
 
 @typhon_type
-class BpyConstraint:
+class Constraint:
     """Ограничение TRACK_TO."""
+
+    TYPHON_QUALNAME = "bpy.types.Constraint"
 
     TYPHON_DESCRIPTION = ("A TRACK_TO constraint: target (an object, writable), track_axis "
                           "('TRACK_NEGATIVE_Z' for cameras and lights), up_axis ('UP_Y').")
@@ -6452,7 +7003,7 @@ class BpyConstraint:
 
     @typhon_visible("The object to look at (writable).")
     @property
-    def target(self) -> "BpyObject":
+    def target(self) -> "Object":
         self.milieu.organism.stress(1)
         return self._цель
 
@@ -6502,7 +7053,7 @@ class _СостояниеBpy:
     контекст (активный, выделенные, режим), настройки сцены и рендера."""
 
     def __init__(self):
-        self.фасады = {}            # id узла → BpyObject (одна личность у объекта)
+        self.фасады = {}            # id узла → Object (одна личность у объекта)
         self.выделенные = []        # id узлов
         self.активный = None        # id узла
         self.режим = "OBJECT"
@@ -6734,7 +7285,7 @@ def _объект(milieu, узел):
     с = _bpy(мир)
     о = с.фасады.get(узел.id)
     if о is None or о._узел is not узел:
-        о = BpyObject(milieu)
+        о = Object(milieu)
         о._узел = узел
         с.фасады[узел.id] = о
     return о
@@ -6756,15 +7307,22 @@ def _тип_объекта(узел):
 
 
 @typhon_type
-class BpyObject:
+class Object:
     """Объект Blender (bpy.types.Object) над узлом сцены."""
+
+    TYPHON_QUALNAME = "bpy.types.Object"
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "bpy.data.objects[%r]" % self.name
 
     TYPHON_DESCRIPTION = (
         "A Blender object: name, type ('MESH', 'LIGHT', 'CAMERA', 'EMPTY', 'FONT'), "
         "location, rotation_euler (radians), scale, dimensions — writable, also by "
         "component: obj.location.z = 1; data (mesh, light or camera data), modifiers, "
         "constraints, active_material, data.materials, parent, select_set(True), "
-        "hide_render. Collections: use obj.modifiers.get('Bevel') instead of ['Bevel']. "
+        "hide_render. Collections: obj.modifiers['Bevel'], for m in obj.modifiers. "
         "Extras: m3d_report(), m3d_params (live parameters of a primitive: radius, depth…).")
 
     def __init__(self, milieu):
@@ -6841,7 +7399,7 @@ class BpyObject:
 
     @typhon_visible("Position (writable): obj.location = (1, 2, 0) or obj.location.z = 1.")
     @property
-    def location(self) -> "MathVector":
+    def location(self) -> "Vector":
         self.milieu.organism.stress(1)
         return _vec_obj(self.milieu, self._поза().loc, lambda v: self._поставить("loc", v))
 
@@ -6853,11 +7411,11 @@ class BpyObject:
     @typhon_visible("Rotation in RADIANS, XYZ (writable): obj.rotation_euler = (0, 0, "
                     "math.radians(45)) or obj.rotation_euler.z = 1.2.")
     @property
-    def rotation_euler(self) -> "MathEuler":
+    def rotation_euler(self) -> "Euler":
         self.milieu.organism.stress(1)
         п = self._поза()
         e = п.rot if п.quat is None else _эйлер_из_кватерниона(п.quat)
-        return MathEuler._из(self.milieu, e, lambda v: self._поставить("rot", v))
+        return Euler._из(self.milieu, e, lambda v: self._поставить("rot", v))
 
     @rotation_euler.setter
     def rotation_euler(self, v):
@@ -6866,9 +7424,9 @@ class BpyObject:
 
     @typhon_visible("Rotation as a quaternion (w, x, y, z), writable.")
     @property
-    def rotation_quaternion(self) -> "MathQuaternion":
+    def rotation_quaternion(self) -> "Quaternion":
         self.milieu.organism.stress(1)
-        return MathQuaternion._из(self.milieu, self._поза().поворот_маски())
+        return Quaternion._из(self.milieu, self._поза().поворот_маски())
 
     @rotation_quaternion.setter
     def rotation_quaternion(self, v):
@@ -6887,7 +7445,7 @@ class BpyObject:
 
     @typhon_visible("Scale per axis (writable): obj.scale = (1, 1, 2).")
     @property
-    def scale(self) -> "MathVector":
+    def scale(self) -> "Vector":
         self.milieu.organism.stress(1)
         return _vec_obj(self.milieu, self._поза().scale, lambda v: self._поставить("scale", v))
 
@@ -6898,7 +7456,7 @@ class BpyObject:
 
     @typhon_visible("Size of the object's box in world units (writable — sets the scale).")
     @property
-    def dimensions(self) -> "MathVector":
+    def dimensions(self) -> "Vector":
         self.milieu.organism.stress(1)
         lo, hi = self._габарит_локальный()
         s = self._поза().scale
@@ -6941,7 +7499,7 @@ class BpyObject:
 
     @typhon_visible("Parent object (writable; None to unparent).")
     @property
-    def parent(self) -> "BpyObject":
+    def parent(self) -> "Object":
         self.milieu.organism.stress(1)
         узел = self._живой()
         мир = self._мир()
@@ -6965,11 +7523,27 @@ class BpyObject:
 
     @typhon_visible("World matrix (read only here) as a Matrix.")
     @property
-    def matrix_world(self) -> "MathMatrix":
+    def matrix_world(self) -> "Matrix":
         self.milieu.organism.stress(1)
-        м = self._живой().world_matrix()
-        вал = м.m if hasattr(м, "m") else м
-        return MathMatrix._из(self.milieu, [list(вал[r * 4:r * 4 + 4]) for r in range(4)])
+        # Из позы Blender (location, поворот, scale) и родителя — не мировая матрица узла:
+        # у генераторов под маской в узле стоит поправка осей, Blender её не знает.
+        loc = tuple(self.location._кортеж())
+        if self.rotation_mode == "QUATERNION":
+            q = self.rotation_quaternion
+            кв = _m.Quat(q.x, q.y, q.z, q.w)
+        else:
+            кв = _кватернион_из_эйлера(list(self.rotation_euler._кортеж()))
+        R = Matrix._из_кватерниона(self.milieu, кв)._m
+        sx, sy, sz = tuple(self.scale._кортеж())
+        м = [[R[0][0] * sx, R[0][1] * sy, R[0][2] * sz, loc[0]],
+             [R[1][0] * sx, R[1][1] * sy, R[1][2] * sz, loc[1]],
+             [R[2][0] * sx, R[2][1] * sy, R[2][2] * sz, loc[2]],
+             [0.0, 0.0, 0.0, 1.0]]
+        родитель = self.parent
+        if родитель is not None:
+            П = родитель.matrix_world._m
+            м = [[sum(П[i][k] * м[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+        return Matrix._из(self.milieu, м)
 
     # ── данные ──
 
@@ -6977,27 +7551,27 @@ class BpyObject:
                     "from_pydata), light data (energy, color…), camera data (lens…) or text "
                     "data (body, extrude, size).")
     @property
-    def data(self) -> Union["BpyMesh", "BpyLightData", "BpyCameraData", "BpyTextData", None]:
+    def data(self) -> Union["Mesh", "Light", "Camera", "TextCurve", None]:
         self.milieu.organism.stress(1)
         return _данные_объекта(self.milieu, self._живой())
 
     @typhon_visible("Modifier stack: obj.modifiers.new(name, type='BEVEL'), .get(name), "
                     ".values(), .remove(mod). CAD steps of a part made with cq show here too.")
     @property
-    def modifiers(self) -> "BpyCollection":
+    def modifiers(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         return _модификаторы(self.milieu, self._живой())
 
     @typhon_visible("Constraints: obj.constraints.new(type='TRACK_TO'), then .target = obj, "
                     ".track_axis = 'TRACK_NEGATIVE_Z', .up_axis = 'UP_Y'.")
     @property
-    def constraints(self) -> "BpyCollection":
+    def constraints(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         return _ограничения(self.milieu, self._живой())
 
     @typhon_visible("The first material of the object (writable).")
     @property
-    def active_material(self) -> "BpyMaterial":
+    def active_material(self) -> "Material":
         self.milieu.organism.stress(1)
         слоты = _bpy(self._мир()).слоты.get(self._живой().id) or []
         for имя in слоты:
@@ -7008,7 +7582,7 @@ class BpyObject:
     @active_material.setter
     def active_material(self, mat):
         self.milieu.organism.stress(1)
-        if not isinstance(mat, BpyMaterial):
+        if not isinstance(mat, Material):
             _не_тот_тип("active_material takes a material from bpy.data.materials")
         с = _bpy(self._мир())
         слоты = с.слоты.setdefault(self._живой().id, [])
@@ -7025,7 +7599,7 @@ class BpyObject:
         слоты = _bpy(self._мир()).слоты.get(self._живой().id) or []
         out = []
         for i, имя in enumerate(слоты):
-            сл = BpyMaterialSlot(self.milieu)
+            сл = MaterialSlot(self.milieu)
             сл._узел = self._живой()
             сл._индекс = i
             out.append(сл)
@@ -7105,43 +7679,45 @@ class BpyObject:
         self.milieu.organism.stress(1)
 
     @typhon_visible("The evaluated object (itself here), as evaluated_get(depsgraph).")
-    def evaluated_get(self, depsgraph: object = None) -> "BpyObject":
+    def evaluated_get(self, depsgraph: object = None) -> "Object":
         self.milieu.organism.stress(1)
         return self
 
     @typhon_visible("Mesh data of the evaluated object, as to_mesh().")
-    def to_mesh(self) -> "BpyMesh":
+    def to_mesh(self) -> "Mesh":
         self.milieu.organism.stress(1)
         return _данные_объекта(self.milieu, self._живой())
 
     # ── сверх Blender ──
 
     @typhon_visible(
-        "NOT part of Blender: live parameters of a primitive (radius, depth, width, "
+        "+::live parameters of a primitive (radius, depth, width, "
         "segments…) — change them after creation, as in 3ds Max: obj.m3d_params.set(radius=2). "
         "get() lists them.")
     @property
-    def m3d_params(self) -> "BpyParams":
+    def m3d_params(self) -> "M3dParams":
         self.milieu.organism.stress(1)
-        п = BpyParams(self.milieu)
+        п = M3dParams(self.milieu)
         п._узел = self._живой()
         return п
 
-    @typhon_visible("NOT part of Blender: what the last actions did to faces, as "
+    @typhon_visible("+::what the last actions did to faces, as "
                     "m3d.report().")
     def m3d_report(self) -> str:
         self.milieu.organism.stress(1)
-        return M3d(self.milieu).report()
+        return M3dModule(self.milieu).report()
 
-    @typhon_visible("NOT part of Blender: face names of this object, as m3d.faces(obj).")
+    @typhon_visible("+::face names of this object, as m3d.faces(obj).")
     def m3d_faces(self) -> list:
         self.milieu.organism.stress(1)
-        return M3d(self.milieu).faces(self)
+        return M3dModule(self.milieu).faces(self)
 
 
 @typhon_type
-class BpyMaterialSlot:
+class MaterialSlot:
     """Слот материала."""
+
+    TYPHON_QUALNAME = "bpy.types.MaterialSlot"
 
     TYPHON_DESCRIPTION = "A material slot of an object: .material (writable), .name."
 
@@ -7153,7 +7729,7 @@ class BpyMaterialSlot:
 
     @typhon_visible("The material in this slot (writable).")
     @property
-    def material(self) -> "BpyMaterial":
+    def material(self) -> "Material":
         self.milieu.organism.stress(1)
         слоты = _bpy(_мир(self.milieu)).слоты.get(self._узел.id) or []
         имя = слоты[self._индекс] if self._индекс < len(слоты) else None
@@ -7166,7 +7742,7 @@ class BpyMaterialSlot:
         слоты = с.слоты.setdefault(self._узел.id, [])
         while len(слоты) <= self._индекс:
             слоты.append(None)
-        слоты[self._индекс] = mat._имя if isinstance(mat, BpyMaterial) else None
+        слоты[self._индекс] = mat._имя if isinstance(mat, Material) else None
         _назначить_материалы(self.milieu, self._узел)
 
     @typhon_visible("Name of the material in the slot.")
@@ -7178,10 +7754,10 @@ class BpyMaterialSlot:
 
 
 @typhon_type
-class BpyParams:
+class M3dParams:
     """Живые параметры генератора (сверх Blender)."""
 
-    TYPHON_DESCRIPTION = ("NOT part of Blender: live parameters of a primitive object: get() "
+    TYPHON_DESCRIPTION = ("Live parameters of a primitive object (obj.m3d_params): get() "
                           "lists them, set(radius=2, segments=48) changes and rebuilds.")
 
     def __init__(self, milieu):
@@ -7388,7 +7964,7 @@ def _фасад_материала(milieu, имя):
     с = _bpy(мир)
     if имя not in с.материалы:
         return None
-    ф = BpyMaterial(milieu)
+    ф = Material(milieu)
     ф._имя = имя
     return ф
 
@@ -7676,8 +8252,15 @@ def _материал_из_шейдера(дерево, у, имя, milieu, з):
 # ── фасады материала и нод ──
 
 @typhon_type
-class BpyMaterial:
+class Material:
     """Материал Blender."""
+
+    TYPHON_QUALNAME = "bpy.types.Material"
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "bpy.data.materials[%r]" % self.name
 
     TYPHON_DESCRIPTION = (
         "A Blender material: use_nodes (set True), node_tree (nodes, links), and without "
@@ -7740,13 +8323,13 @@ class BpyMaterial:
 
     @typhon_visible("The node tree: nodes and links.")
     @property
-    def node_tree(self) -> "BpyNodeTree":
+    def node_tree(self) -> "NodeTree":
         self.milieu.organism.stress(1)
         з = self._з()
         if з.дерево is None:
             з.включить_ноды()
             з.use_nodes = False
-        д = BpyNodeTree(self.milieu)
+        д = NodeTree(self.milieu)
         д._дерево = з.дерево
         д._владелец = ("material", self._имя)
         return д
@@ -7816,8 +8399,10 @@ class BpyMaterial:
 
 
 @typhon_type
-class BpyNodeTree:
+class NodeTree:
     """Дерево нод материала, мира или композитора."""
+
+    TYPHON_QUALNAME = "bpy.types.NodeTree"
 
     TYPHON_DESCRIPTION = ("A node tree: nodes (get, new(type), remove, values) and links "
                           "(new(output_socket, input_socket), remove, clear).")
@@ -7835,7 +8420,7 @@ class BpyNodeTree:
 
     @typhon_visible("Nodes: .get('Principled BSDF'), .new('ShaderNodeTexImage'), .values().")
     @property
-    def nodes(self) -> "BpyCollection":
+    def nodes(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
         дерево = self._дерево
@@ -7871,7 +8456,7 @@ class BpyNodeTree:
 
     @typhon_visible("Links: .new(from_socket, to_socket), .remove(link), .clear().")
     @property
-    def links(self) -> "BpyCollection":
+    def links(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
         дерево = self._дерево
@@ -7880,13 +8465,13 @@ class BpyNodeTree:
         def все():
             out = []
             for вых, вх in дерево.связи:
-                л = BpyNodeLink(milieu)
+                л = NodeLink(milieu)
                 л._связь = (вых, вх)
                 out.append(("%s → %s" % (вых.узел.имя, вх.узел.имя), л))
             return out
 
         def новый(output=None, input=None, verify_limits=True, **_):
-            if not isinstance(output, BpyNodeSocket) or not isinstance(input, BpyNodeSocket):
+            if not isinstance(output, NodeSocket) or not isinstance(input, NodeSocket):
                 _не_тот_тип("links.new takes two sockets: node.outputs['Color'], "
                             "node.inputs['Base Color']")
             вых, вх = output._с, input._с
@@ -7894,7 +8479,7 @@ class BpyNodeTree:
                 вых, вх = вх, вых
             дерево.связать(вых, вх)
             владелец._грязь()
-            л = BpyNodeLink(milieu)
+            л = NodeLink(milieu)
             л._связь = (вых, вх)
             return л
 
@@ -7905,15 +8490,17 @@ class BpyNodeTree:
 
 
 def _фасад_ноды(milieu, у, дерево_ф):
-    н = BpyNode(milieu)
+    н = Node(milieu)
     н._у = у
     н._дерево = дерево_ф
     return н
 
 
 @typhon_type
-class BpyNode:
+class Node:
     """Нода дерева."""
+
+    TYPHON_QUALNAME = "bpy.types.Node"
 
     TYPHON_DESCRIPTION = (
         "A node: name, type, inputs and outputs — dicts by socket name: "
@@ -7930,7 +8517,7 @@ class BpyNode:
     def _сокеты(self, словарь, выход):
         out = {}
         for имя, с in словарь.items():
-            ф = BpyNodeSocket(self.milieu)
+            ф = NodeSocket(self.milieu)
             ф._с = с
             ф._дерево = self._дерево
             out[имя] = ф
@@ -7996,17 +8583,17 @@ class BpyNode:
 
     @typhon_visible("The picture of an Image Texture node (writable: bpy.data.images.load(...)).")
     @property
-    def image(self) -> "BpyImage":
+    def image(self) -> "Image":
         к = self._свойство("image")
         if к is None:
             return None
-        ф = BpyImage(self.milieu)
+        ф = Image(self.milieu)
         ф._к = к
         return ф
 
     @image.setter
     def image(self, v):
-        if v is not None and not isinstance(v, BpyImage):
+        if v is not None and not isinstance(v, Image):
             _не_тот_тип("image takes bpy.data.images.load(path)")
         self._свойство("image", None if v is None else v._к, True)
 
@@ -8049,9 +8636,9 @@ class BpyNode:
     @typhon_visible("Colour ramp of a Color Ramp node: .elements (a list of stops with "
                     ".position and .color, writable).")
     @property
-    def color_ramp(self) -> "BpyColorRamp":
+    def color_ramp(self) -> "ColorRamp":
         self.milieu.organism.stress(1)
-        р = BpyColorRamp(self.milieu)
+        р = ColorRamp(self.milieu)
         р._нода = self
         return р
 
@@ -8112,8 +8699,10 @@ class BpyNode:
 
 
 @typhon_type
-class BpyColorRamp:
+class ColorRamp:
     """color_ramp ноды Color Ramp."""
+
+    TYPHON_QUALNAME = "bpy.types.ColorRamp"
 
     TYPHON_DESCRIPTION = ("A colour ramp: elements — a list of stops (.position, .color "
                           "writable); elements_new(position) adds a stop.")
@@ -8130,7 +8719,7 @@ class BpyColorRamp:
         стопы = self._нода._у.свойства["ramp"]
         out = []
         for i in range(len(стопы)):
-            э = BpyRampStop(self.milieu)
+            э = ColorRampElement(self.milieu)
             э._нода = self._нода
             э._i = i
             out.append(э)
@@ -8138,8 +8727,10 @@ class BpyColorRamp:
 
 
 @typhon_type
-class BpyRampStop:
+class ColorRampElement:
     """Стоп цветовой рампы."""
+
+    TYPHON_QUALNAME = "bpy.types.ColorRampElement"
 
     TYPHON_DESCRIPTION = "A colour ramp stop: position (0..1) and color (RGBA), writable."
 
@@ -8178,8 +8769,10 @@ class BpyRampStop:
 
 
 @typhon_type
-class BpyNodeSocket:
+class NodeSocket:
     """Сокет ноды."""
+
+    TYPHON_QUALNAME = "bpy.types.NodeSocket"
 
     TYPHON_DESCRIPTION = ("A node socket: default_value (writable: a number or an RGBA "
                           "tuple), name, is_linked.")
@@ -8227,8 +8820,10 @@ class BpyNodeSocket:
 
 
 @typhon_type
-class BpyNodeLink:
+class NodeLink:
     """Связь нод."""
+
+    TYPHON_QUALNAME = "bpy.types.NodeLink"
 
     TYPHON_DESCRIPTION = "A link between two node sockets: from_node, to_node."
 
@@ -8270,8 +8865,15 @@ class _КартинкаBpy:
 
 
 @typhon_type
-class BpyImage:
+class Image:
     """Картинка Blender."""
+
+    TYPHON_QUALNAME = "bpy.types.Image"
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "bpy.data.images[%r]" % self.name
 
     TYPHON_DESCRIPTION = (
         "A Blender image (bpy.data.images.load(path)): name, filepath, size, "
@@ -8306,9 +8908,9 @@ class BpyImage:
 
     @typhon_visible("Colour space settings: .name is 'sRGB' or 'Non-Color' (writable).")
     @property
-    def colorspace_settings(self) -> "BpyColorspace":
+    def colorspace_settings(self) -> "ColorManagedInputColorspaceSettings":
         self.milieu.organism.stress(1)
-        ц = BpyColorspace(self.milieu)
+        ц = ColorManagedInputColorspaceSettings(self.milieu)
         ц._к = self._к
         return ц
 
@@ -8328,8 +8930,10 @@ class BpyImage:
 
 
 @typhon_type
-class BpyColorspace:
+class ColorManagedInputColorspaceSettings:
     """colorspace_settings."""
+
+    TYPHON_QUALNAME = "bpy.types.ColorManagedInputColorspaceSettings"
 
     TYPHON_DESCRIPTION = "Colour space of an image: name — 'sRGB' or 'Non-Color' (writable)."
 
@@ -8405,8 +9009,15 @@ def _освежить_мир(milieu):
 
 
 @typhon_type
-class BpyWorld:
+class World:
     """Мир (окружение) Blender."""
+
+    TYPHON_QUALNAME = "bpy.types.World"
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "bpy.data.worlds[%r]" % self.name
 
     TYPHON_DESCRIPTION = (
         "The world (background light): color (writable), use_nodes, node_tree with "
@@ -8454,12 +9065,12 @@ class BpyWorld:
 
     @typhon_visible("The world's node tree.")
     @property
-    def node_tree(self) -> "BpyNodeTree":
+    def node_tree(self) -> "NodeTree":
         self.milieu.organism.stress(1)
         w = self._w()
         if w.дерево is None:
             w.включить_ноды()
-        д = BpyNodeTree(self.milieu)
+        д = NodeTree(self.milieu)
         д._дерево = w.дерево
         д._владелец = ("world", self._имя)
         return д
@@ -8634,6 +9245,8 @@ def _вписанный_радиус(точки, c):
 @typhon_type
 class BpyOpsMesh:
     """bpy.ops.mesh."""
+
+    TYPHON_MODULE = "bpy.ops.mesh"
 
     TYPHON_DESCRIPTION = (
         "bpy.ops.mesh: primitive_cube_add, primitive_uv_sphere_add, primitive_ico_sphere_add, "
@@ -8821,7 +9434,7 @@ class BpyOpsMesh:
             с.грани[узел.id] = set() if текущий else None
         return _ГОТОВО
 
-    @typhon_visible("NOT part of Blender: select faces of the active object by name "
+    @typhon_visible("+::select faces of the active object by name "
                     "(from the picture or the report), or by direction: normal=(0, 0, 1) "
                     "takes the faces looking up.")
     def select_faces(self, names: list = None, extend: bool = False,
@@ -8835,7 +9448,7 @@ class BpyOpsMesh:
         if normal is not None:
             н = _к_вектору(normal, "normal")
             дл = math.sqrt(sum(x * x for x in н)) or 1.0
-            м = BpyMesh(self.milieu)
+            м = Mesh(self.milieu)
             м._узел = узел
             names = [p.m3d_name for p in м.polygons
                      if p.m3d_name and sum(a * b / дл for a, b in zip(p._нормаль, н)) > 0.5]
@@ -9016,6 +9629,8 @@ class BpyOpsMesh:
 @typhon_type
 class BpyOpsObject:
     """bpy.ops.object."""
+
+    TYPHON_MODULE = "bpy.ops.object"
 
     TYPHON_DESCRIPTION = (
         "bpy.ops.object: select_all, delete, duplicate, join, mode_set('EDIT'/'OBJECT'), "
@@ -9256,7 +9871,7 @@ class BpyOpsObject:
                 j = i + шаг if шаг in (-1, 1) else шаг
                 j = max(0, min(len(стек) - 1, j))
                 стек.insert(j, стек.pop(i))
-                м = BpyModifier(self.milieu)
+                м = Modifier(self.milieu)
                 м._узел = узел
                 м._элемент = э
                 м._перестроить()
@@ -9441,15 +10056,17 @@ def _применить_доп(milieu, узел, д):
 
 # ═════════════════════════ bpy: сцена, настройки, рендер ═════════════════════════
 
-_ДВИЖКИ = {"BLENDER_WORKBENCH": "projection", "BLENDER_EEVEE": "raytrace",
-           "BLENDER_EEVEE_NEXT": "raytrace", "CYCLES": "pathtrace"}
-_СВОИ_РЕНДЕРЕРЫ = {"PROJECTION": "projection", "RAYCAST": "raycast", "RAYTRACE": "raytrace",
+_ДВИЖКИ = {"BLENDER_WORKBENCH": "projection", "BLENDER_EEVEE": "gpu",
+           "BLENDER_EEVEE_NEXT": "gpu", "CYCLES": "pathtrace"}
+_СВОИ_РЕНДЕРЕРЫ = {"PROJECTION": "projection", "GPU": "gpu", "RAYCAST": "raycast", "RAYTRACE": "raytrace",
                    "PATHTRACE": "pathtrace", "PROGRESSIVE": "progressive"}
 
 
 @typhon_type
-class BpySettings:
+class PropertyGroup:
     """Группа настроек (render, cycles, eevee, display, view_settings, image_settings, m3d)."""
+
+    TYPHON_QUALNAME = "bpy.types.PropertyGroup"
 
     TYPHON_DESCRIPTION = (
         "A group of Blender settings with writable fields: scene.render (engine, "
@@ -9457,7 +10074,7 @@ class BpySettings:
         "use_freestyle, line_thickness, image_settings.file_format), scene.cycles (samples, "
         "time_limit, max_bounces, use_denoising, device), scene.eevee (taa_render_samples, "
         "use_bloom, use_gtao), scene.view_settings (exposure, gamma, view_transform, look), "
-        "scene.m3d (mode 'SHADED'/'FACES'/'MATERIALS', renderer — NOT part of Blender).")
+        "and, additionally available, scene.m3d (mode 'SHADED'/'FACES'/'MATERIALS', renderer).")
 
     _ПОЛЯ = {
         "render": {"engine": "engine", "resolution_x": "resolution_x",
@@ -9553,30 +10170,32 @@ def _настройка(имя, группа, тип=None):
 
 
 # поля групп — как свойства одного класса (у каждой группы свой набор, чужие — отказ)
-for _группа_имя, _поля in BpySettings._ПОЛЯ.items():
+for _группа_имя, _поля in PropertyGroup._ПОЛЯ.items():
     for _поле in _поля:
         _тип = {"resolution_x": int, "resolution_y": int, "resolution_percentage": int,
                 "samples": int, "max_bounces": int, "taa_render_samples": int,
                 "time_limit": float, "exposure": float, "gamma": float, "line_thickness": float,
                 "film_transparent": bool, "use_freestyle": bool, "use_denoising": bool,
                 "use_bloom": bool, "use_gtao": bool, "use_file_extension": bool}.get(_поле)
-        if hasattr(BpySettings, _поле):
+        if hasattr(PropertyGroup, _поле):
             continue
         _свойство = _настройка(_поле, _группа_имя, _тип)
         _свойство = property(_свойство.fget, _свойство.fset)
-        setattr(BpySettings, _поле, typhon_visible(
+        setattr(PropertyGroup, _поле, typhon_visible(
             "settings::Setting %s of scene.%s (writable)." % (_поле, _группа_имя))(_свойство))
 
 
 def _настройки(milieu, группа):
-    н = BpySettings(milieu)
+    н = PropertyGroup(milieu)
     н._группа = группа
     return н
 
 
 @typhon_type
-class BpyImageSettingsHolder:
+class ImageFormatSettings:
     """scene.render.image_settings — отдельный объект ради точечной записи."""
+
+    TYPHON_QUALNAME = "bpy.types.ImageFormatSettings"
 
     TYPHON_DESCRIPTION = "Holder of render.image_settings (file_format, color_mode)."
 
@@ -9586,8 +10205,15 @@ class BpyImageSettingsHolder:
 
 
 @typhon_type
-class BpyScene:
+class Scene:
     """bpy.context.scene."""
+
+    TYPHON_QUALNAME = "bpy.types.Scene"
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "bpy.data.scenes[%r]" % self.name
 
     TYPHON_DESCRIPTION = (
         "The scene: render, cycles, eevee, view_settings, display.shading, m3d (settings "
@@ -9611,48 +10237,48 @@ class BpyScene:
 
     @typhon_visible("Render settings: engine, resolution, filepath, image_settings…")
     @property
-    def render(self) -> "BpyRender":
+    def render(self) -> "RenderSettings":
         self.milieu.organism.stress(1)
-        р = BpyRender(self.milieu)
+        р = RenderSettings(self.milieu)
         р._группа = "render"
         return р
 
     @typhon_visible("Cycles settings: samples, time_limit, max_bounces, use_denoising.")
     @property
-    def cycles(self) -> "BpySettings":
+    def cycles(self) -> "PropertyGroup":
         self.milieu.organism.stress(1)
         return _настройки(self.milieu, "cycles")
 
     @typhon_visible("EEVEE settings: taa_render_samples, use_bloom, use_gtao.")
     @property
-    def eevee(self) -> "BpySettings":
+    def eevee(self) -> "PropertyGroup":
         self.milieu.organism.stress(1)
         return _настройки(self.milieu, "eevee")
 
     @typhon_visible("Colour management: exposure, gamma, view_transform, look.")
     @property
-    def view_settings(self) -> "BpySettings":
+    def view_settings(self) -> "PropertyGroup":
         self.milieu.organism.stress(1)
         return _настройки(self.milieu, "view_settings")
 
     @typhon_visible("Workbench display settings: display.shading.light.")
     @property
-    def display(self) -> "BpyDisplay":
+    def display(self) -> "View3DShading":
         self.milieu.organism.stress(1)
-        return BpyDisplay(self.milieu)
+        return View3DShading(self.milieu)
 
-    @typhon_visible("NOT part of Blender: scene.m3d.mode = 'FACES' renders the face markup "
+    @typhon_visible("+::scene.m3d.mode = 'FACES' renders the face markup "
                     "(every face in its colour with its name), 'MATERIALS' — material "
                     "markup; scene.m3d.renderer picks any renderer: 'PROJECTION', 'RAYCAST', "
                     "'RAYTRACE', 'PATHTRACE', 'PROGRESSIVE'.")
     @property
-    def m3d(self) -> "BpySettings":
+    def m3d(self) -> "PropertyGroup":
         self.milieu.organism.stress(1)
         return _настройки(self.milieu, "m3d")
 
     @typhon_visible("The camera used for renders (writable).")
     @property
-    def camera(self) -> "BpyObject":
+    def camera(self) -> "Object":
         self.milieu.organism.stress(1)
         мир = self._мир()
         с = _bpy(мир)
@@ -9675,36 +10301,36 @@ class BpyScene:
 
     @typhon_visible("The world (background light), writable.")
     @property
-    def world(self) -> "BpyWorld":
+    def world(self) -> "World":
         self.milieu.organism.stress(1)
         мир = self._мир()
         с = _bpy(мир)
         if с.мир_сцены is None:
             с.миры["World"] = _МирBpy("World")
             с.мир_сцены = "World"
-        w = BpyWorld(self.milieu)
+        w = World(self.milieu)
         w._имя = с.мир_сцены
         return w
 
     @world.setter
     def world(self, w):
         self.milieu.organism.stress(1)
-        if not isinstance(w, BpyWorld):
+        if not isinstance(w, World):
             _не_тот_тип("scene.world takes bpy.data.worlds.new(...)")
         _bpy(self._мир()).мир_сцены = w._имя
         _освежить_мир(self.milieu)
 
     @typhon_visible("All objects of the scene (a collection: .values(), .get(name)).")
     @property
-    def objects(self) -> "BpyCollection":
+    def objects(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         return _объекты(self.milieu)
 
     @typhon_visible("The scene's main collection: collection.objects.link(obj).")
     @property
-    def collection(self) -> "BpyCollectionObj":
+    def collection(self) -> "Collection":
         self.milieu.organism.stress(1)
-        return BpyCollectionObj(self.milieu)
+        return Collection(self.milieu)
 
     @typhon_visible("Go to frame n (there is no animation here; frame 1 is the scene).")
     def frame_set(self, frame: int, subframe: float = 0.0) -> None:
@@ -9738,26 +10364,28 @@ class BpyScene:
 
     @typhon_visible("Compositor node tree: nodes.new('CompositorNodeGlare'), links.new(...).")
     @property
-    def node_tree(self) -> "BpyNodeTree":
+    def node_tree(self) -> "NodeTree":
         self.milieu.organism.stress(1)
         с = _bpy(self._мир())
         if с.композитор is None:
             с.композитор = _ДеревоКомпозитора()
-        д = BpyNodeTree(self.milieu)
+        д = NodeTree(self.milieu)
         д._дерево = с.композитор
         д._владелец = ("compositor", None)
         return д
 
     @typhon_visible("Unit settings: system, scale_length (kept for scripts).")
     @property
-    def unit_settings(self) -> "BpyUnits":
+    def unit_settings(self) -> "UnitSettings":
         self.milieu.organism.stress(1)
-        return BpyUnits(self.milieu)
+        return UnitSettings(self.milieu)
 
 
 @typhon_type
-class BpyRender(BpySettings):
+class RenderSettings(PropertyGroup):
     """scene.render — с image_settings."""
+
+    TYPHON_QUALNAME = "bpy.types.RenderSettings"
 
     TYPHON_DESCRIPTION = ("Render settings: engine, resolution_x, resolution_y, "
                           "resolution_percentage, filepath, film_transparent, use_freestyle, "
@@ -9766,14 +10394,16 @@ class BpyRender(BpySettings):
 
     @typhon_visible("Image file settings: file_format, color_mode (writable).")
     @property
-    def image_settings(self) -> "BpySettings":
+    def image_settings(self) -> "PropertyGroup":
         self.milieu.organism.stress(1)
         return _настройки(self.milieu, "image_settings")
 
 
 @typhon_type
-class BpyDisplay:
+class View3DShading:
     """scene.display."""
+
+    TYPHON_QUALNAME = "bpy.types.View3DShading"
 
     TYPHON_DESCRIPTION = "Workbench display settings: shading (light, color_type)."
 
@@ -9783,14 +10413,16 @@ class BpyDisplay:
 
     @typhon_visible("Workbench shading settings: light ('STUDIO', 'FLAT'), color_type.")
     @property
-    def shading(self) -> "BpySettings":
+    def shading(self) -> "PropertyGroup":
         self.milieu.organism.stress(1)
         return _настройки(self.milieu, "display_shading")
 
 
 @typhon_type
-class BpyUnits:
+class UnitSettings:
     """scene.unit_settings."""
+
+    TYPHON_QUALNAME = "bpy.types.UnitSettings"
 
     TYPHON_DESCRIPTION = "Unit settings: system ('METRIC'), scale_length, length_unit."
 
@@ -9831,8 +10463,15 @@ class BpyUnits:
 
 
 @typhon_type
-class BpyCollectionObj:
+class Collection:
     """Коллекция сцены (bpy.types.Collection)."""
+
+    TYPHON_QUALNAME = "bpy.types.Collection"
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "bpy.data.collections[%r]" % self.name
 
     TYPHON_DESCRIPTION = ("A scene collection: objects (link(obj), unlink(obj), values()), "
                           "children (link(collection)), name.")
@@ -9850,7 +10489,7 @@ class BpyCollectionObj:
 
     @typhon_visible("Objects of the collection: link(obj), unlink(obj), values().")
     @property
-    def objects(self) -> "BpyCollection":
+    def objects(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
         мир = _войти_bpy(milieu)
@@ -9872,7 +10511,7 @@ class BpyCollectionObj:
 
     @typhon_visible("Child collections: link(collection).")
     @property
-    def children(self) -> "BpyCollection":
+    def children(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
         мир = _войти_bpy(milieu)
@@ -9882,13 +10521,13 @@ class BpyCollectionObj:
             out = []
             for nd in группа.children:
                 if isinstance(nd.payload, _m.Empty):
-                    к = BpyCollectionObj(milieu)
+                    к = Collection(milieu)
                     к._узел = nd
                     out.append((nd.name, к))
             return out
 
         def связать(к):
-            if not isinstance(к, BpyCollectionObj) or к._узел is None:
+            if not isinstance(к, Collection) or к._узел is None:
                 _не_тот_тип("children.link takes bpy.data.collections.new(name)")
             _делать(milieu, lambda: мир.сцена.set_parent(к._узел, группа))
         return _коллекция(milieu, все, link=связать)
@@ -10063,9 +10702,10 @@ def _рендер_bpy(milieu, путь=None):
     режим = {"FACES": _m.face_markup(), "MATERIALS": _m.material_markup()}.get(р["m3d_mode"])
     background = (0.0, 0.0, 0.0, 0.0) if р["film_transparent"] else None
     lighting = "default" if р["engine"] == "BLENDER_WORKBENCH" else None
+    стекло = None
     with _ВызовРендера("bpy.ops.render.render"):
         кадр, _ = _кадр_сцены(milieu, мир, рендерер, None, кам_узел, (w, h), режим, samples,
-                              пост or None, None, lighting, None, background, р["cycles_max_bounces"]
+                              пост or None, None, lighting, стекло, background, р["cycles_max_bounces"]
                               if рендерер in ("pathtrace", "raytrace", "progressive") else None,
                               seconds, passes)
     с.последний_кадр = кадр
@@ -10076,7 +10716,7 @@ def _рендер_bpy(milieu, путь=None):
         _сохранить_кадр(milieu, кадр, путь, _формат_файла(р))
     if р["use_freestyle"] and путь is not None:
         _делать(milieu, lambda: None, менять=False)
-        svg = M3d(milieu).svg(size=(w, h), stroke_width=float(р["line_thickness"]))
+        svg = M3dModule(milieu).svg(size=(w, h), stroke_width=float(р["line_thickness"]))
         _записать_файл(milieu, путь.rsplit(".", 1)[0] + ".svg", svg.encode("utf-8"))
         мир.журнал.append("render: Freestyle lines were saved as %s next to the picture" %
                           (путь.rsplit(".", 1)[0] + ".svg"))
@@ -10103,10 +10743,12 @@ def _путь_рендера(р):
 class BpyOpsRender:
     """bpy.ops.render."""
 
+    TYPHON_MODULE = "bpy.ops.render"
+
     TYPHON_DESCRIPTION = (
         "bpy.ops.render.render(write_still=True) renders the scene camera to "
         "scene.render.filepath with the chosen engine: BLENDER_WORKBENCH — fast "
-        "projection, BLENDER_EEVEE(_NEXT) — ray tracing with exact mirrors and glass, CYCLES "
+        "projection, BLENDER_EEVEE(_NEXT) — on the video card (shadows, reflections), CYCLES "
         "— path tracing (scene.cycles.samples). The result is also "
         "bpy.data.images.get('Render Result').")
 
@@ -10203,6 +10845,8 @@ def _импорт_bpy(milieu, путь, up=None):
 @typhon_type
 class BpyOpsIO:
     """Импорт и экспорт bpy.ops.wm / export_scene / import_scene / export_mesh / import_mesh."""
+
+    TYPHON_MODULE = "bpy.ops"
 
     TYPHON_DESCRIPTION = (
         "File operators under their Blender names, old and new: wm.stl_export / "
@@ -10409,6 +11053,8 @@ def _сброс_сцены(milieu, пустая):
 class BpyOpsUV:
     """bpy.ops.uv."""
 
+    TYPHON_MODULE = "bpy.ops.uv"
+
     TYPHON_DESCRIPTION = ("UV projections for image textures of the selected objects: "
                           "smart_project, cube_project, cylinder_project, sphere_project, unwrap.")
 
@@ -10454,6 +11100,8 @@ class BpyOpsUV:
 @typhon_type
 class BpyOpsTransform:
     """bpy.ops.transform."""
+
+    TYPHON_MODULE = "bpy.ops.transform"
 
     TYPHON_DESCRIPTION = ("Transform the selected objects: translate(value=(x, y, z)), "
                           "rotate(value=angle, orient_axis='Z'), resize(value=(sx, sy, sz)).")
@@ -10512,7 +11160,9 @@ class BpyOpsTransform:
 class BpyOpsM3d:
     """bpy.ops.m3d — сверх Blender."""
 
-    TYPHON_DESCRIPTION = ("NOT part of Blender: bpy.ops.m3d.report() — what the last actions "
+    TYPHON_MODULE = "bpy.ops.m3d"
+
+    TYPHON_DESCRIPTION = ("bpy.ops.m3d (additionally available): report() — what the last actions "
                           "did to faces; bpy.ops.m3d.views(path='check.png') — the 9-view face "
                           "markup picture.")
 
@@ -10524,20 +11174,20 @@ class BpyOpsM3d:
     def report(self) -> str:
         self.milieu.organism.stress(1)
         _освежить_материалы(self.milieu)
-        return M3d(self.milieu).report()
+        return M3dModule(self.milieu).report()
 
     @typhon_visible("The 9-view markup picture, as m3d.views(); returns its path.")
     def views(self, path: str = "views.png", mode: str = "faces") -> str:
         self.milieu.organism.stress(1)
         _освежить_материалы(self.milieu)
-        M3d(self.milieu).views(path=path, mode=mode)
+        M3dModule(self.milieu).views(path=path, mode=mode)
         return path
 
 
 # ═════════════════════════ bpy: данные ламп и камер (фасады) ═════════════════════════
 
 def _фасад_лампы(milieu, д):
-    ф = BpyLightData(milieu)
+    ф = Light(milieu)
     ф._д = д
     return ф
 
@@ -10584,8 +11234,15 @@ def _обновить_камеру_ф(self):
 
 
 @typhon_type
-class BpyLightData:
+class Light:
     """Данные лампы."""
+
+    TYPHON_QUALNAME = "bpy.types.Light"
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "bpy.data.lights[%r]" % self.name
 
     TYPHON_DESCRIPTION = (
         "Light data (obj.data of a light): type ('POINT', 'SUN', 'SPOT', 'AREA'), energy "
@@ -10608,13 +11265,20 @@ for _имя_п, _тип_п in (("type", str), ("energy", float), ("color", tuple
                        ("shadow_soft_size", float), ("spot_size", float),
                        ("spot_blend", float), ("size", float), ("size_y", float),
                        ("shape", str), ("angle", float)):
-    setattr(BpyLightData, _имя_п, typhon_visible("Light setting %s (writable)." % _имя_п)(
+    setattr(Light, _имя_п, typhon_visible("Light setting %s (writable)." % _имя_п)(
         _поле_данных(_имя_п, _тип_п, _обновить_лампу_ф)))
 
 
 @typhon_type
-class BpyCameraData:
+class Camera:
     """Данные камеры."""
+
+    TYPHON_QUALNAME = "bpy.types.Camera"
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "bpy.data.cameras[%r]" % self.name
 
     TYPHON_DESCRIPTION = (
         "Camera data (obj.data of a camera): type ('PERSP', 'ORTHO', 'PANO'), lens (mm), "
@@ -10636,7 +11300,7 @@ class BpyCameraData:
 
     @typhon_visible("Depth of field settings: use_dof, focus_distance, aperture_fstop.")
     @property
-    def dof(self) -> "BpyCameraData":
+    def dof(self) -> "Camera":
         self.milieu.organism.stress(1)
         return self
 
@@ -10659,7 +11323,7 @@ for _имя_п, _тип_п in (("type", str), ("lens", float), ("sensor_width", 
                        ("shift_y", float), ("clip_start", float), ("clip_end", float),
                        ("ortho_scale", float), ("panorama_type", str), ("fisheye_fov", float),
                        ("use_dof", bool), ("focus_distance", float), ("aperture_fstop", float)):
-    setattr(BpyCameraData, _имя_п, typhon_visible("Camera setting %s (writable)." % _имя_п)(
+    setattr(Camera, _имя_п, typhon_visible("Camera setting %s (writable)." % _имя_п)(
         _поле_данных(_имя_п, _тип_п, _обновить_камеру_ф)))
 
 
@@ -10679,13 +11343,13 @@ def _объекты(milieu):
         def создать():
             if object_data is None:
                 узел = мир.сцена.add_empty(name=мир.имя(имя), parent=мир.контейнер)
-            elif isinstance(object_data, BpyLightData):
+            elif isinstance(object_data, Light):
                 узел = _новый_объект_лампы(мир, имя, object_data._д)
-            elif isinstance(object_data, BpyCameraData):
+            elif isinstance(object_data, Camera):
                 узел = _новый_объект_камеры(мир, имя, object_data._д)
                 if с.камера_сцены is None:
                     с.камера_сцены = узел.id
-            elif isinstance(object_data, BpyMesh):
+            elif isinstance(object_data, Mesh):
                 исходный = object_data._узел
                 if исходный.name.startswith("__mesh_data__"):
                     узел = исходный
@@ -10718,8 +11382,10 @@ def _объекты(milieu):
 
 
 @typhon_type
-class BpyData:
+class BlendData:
     """bpy.data."""
+
+    TYPHON_QUALNAME = "bpy.types.BlendData"
 
     TYPHON_DESCRIPTION = (
         "Blender data: objects, meshes, materials, lights, cameras, images, worlds, "
@@ -10732,13 +11398,13 @@ class BpyData:
 
     @typhon_visible("All objects: get('Cube'), values(), new(name, data), remove(obj).")
     @property
-    def objects(self) -> "BpyCollection":
+    def objects(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         return _объекты(self.milieu)
 
     @typhon_visible("Mesh data: new(name) gives empty mesh data for from_pydata().")
     @property
-    def meshes(self) -> "BpyCollection":
+    def meshes(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
         мир = _войти_bpy(milieu)
@@ -10747,7 +11413,7 @@ class BpyData:
             out = []
             for nd in мир.узлы():
                 if _тип_объекта(nd) == "MESH":
-                    м = BpyMesh(milieu)
+                    м = Mesh(milieu)
                     м._узел = nd
                     out.append((_bpy(мир).меши_узлов.get(nd.id, nd.name), м))
             return out
@@ -10762,18 +11428,18 @@ class BpyData:
                 _bpy(мир).меши_узлов[узел.id] = name
                 узел_ref.append(узел)
             _делать(milieu, создать, менять=False)
-            м = BpyMesh(milieu)
+            м = Mesh(milieu)
             м._узел = узел_ref[0]
             return м
 
         def убрать(м):
-            if isinstance(м, BpyMesh) and м._узел in list(мир.сцена.iter_nodes()):
+            if isinstance(м, Mesh) and м._узел in list(мир.сцена.iter_nodes()):
                 _делать(milieu, lambda: мир.сцена.remove_node(м._узел))
         return _коллекция(milieu, все, new=новый, remove=убрать)
 
     @typhon_visible("Materials: new(name='Mat') — then use_nodes = True.")
     @property
-    def materials(self) -> "BpyCollection":
+    def materials(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
         мир = _войти_bpy(milieu)
@@ -10787,7 +11453,7 @@ class BpyData:
             return _фасад_материала(milieu, имя)
 
         def убрать(mat):
-            if isinstance(mat, BpyMaterial) and mat._имя in с.материалы:
+            if isinstance(mat, Material) and mat._имя in с.материалы:
                 del с.материалы[mat._имя]
                 for nid, слоты in с.слоты.items():
                     if mat._имя in слоты:
@@ -10799,7 +11465,7 @@ class BpyData:
 
     @typhon_visible("Light data: new(name, type='POINT'), then bpy.data.objects.new(name, data).")
     @property
-    def lights(self) -> "BpyCollection":
+    def lights(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
         с = _bpy(_войти_bpy(milieu))
@@ -10817,7 +11483,7 @@ class BpyData:
 
     @typhon_visible("Camera data: new(name), then bpy.data.objects.new(name, data).")
     @property
-    def cameras(self) -> "BpyCollection":
+    def cameras(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
         с = _bpy(_войти_bpy(milieu))
@@ -10825,7 +11491,7 @@ class BpyData:
         def все():
             out = []
             for k, д in с.камеры.items():
-                ф = BpyCameraData(milieu)
+                ф = Camera(milieu)
                 ф._д = д
                 out.append((k, ф))
             return out
@@ -10833,7 +11499,7 @@ class BpyData:
         def новый(name="Camera"):
             имя = _уникальное(с.камеры, _строка(name, "name"))
             с.камеры[имя] = _ДанныеКамеры(имя)
-            ф = BpyCameraData(milieu)
+            ф = Camera(milieu)
             ф._д = с.камеры[имя]
             return ф
         return _коллекция(milieu, все, new=новый)
@@ -10841,13 +11507,13 @@ class BpyData:
     @typhon_visible("Images: load(filepath) reads PNG, JPEG, HDR or EXR; get('Render Result') "
                     "after a render.")
     @property
-    def images(self) -> "BpyImages":
+    def images(self) -> "BlendDataImages":
         self.milieu.organism.stress(1)
-        return BpyImages(self.milieu)
+        return BlendDataImages(self.milieu)
 
     @typhon_visible("Worlds: new(name); assign with scene.world = w.")
     @property
-    def worlds(self) -> "BpyCollection":
+    def worlds(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
         с = _bpy(_войти_bpy(milieu))
@@ -10855,7 +11521,7 @@ class BpyData:
         def все():
             out = []
             for k in с.миры:
-                w = BpyWorld(milieu)
+                w = World(milieu)
                 w._имя = k
                 out.append((k, w))
             return out
@@ -10863,7 +11529,7 @@ class BpyData:
         def новый(name="World"):
             имя = _уникальное(с.миры, _строка(name, "name"))
             с.миры[имя] = _МирBpy(имя)
-            w = BpyWorld(milieu)
+            w = World(milieu)
             w._имя = имя
             return w
         return _коллекция(milieu, все, new=новый)
@@ -10871,7 +11537,7 @@ class BpyData:
     @typhon_visible("Collections (groups of objects): new(name), then "
                     "scene.collection.children.link(col) and col.objects.link(obj).")
     @property
-    def collections(self) -> "BpyCollection":
+    def collections(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
         мир = _войти_bpy(milieu)
@@ -10880,7 +11546,7 @@ class BpyData:
             out = []
             for nd in мир.узлы():
                 if isinstance(nd.payload, _m.Empty):
-                    к = BpyCollectionObj(milieu)
+                    к = Collection(milieu)
                     к._узел = nd
                     out.append((nd.name, к))
             return out
@@ -10889,7 +11555,7 @@ class BpyData:
             узел_ref = []
             _делать(milieu, lambda: узел_ref.append(мир.сцена.add_empty(
                 name=мир.имя(_строка(name, "name")), parent=мир.контейнер)))
-            к = BpyCollectionObj(milieu)
+            к = Collection(milieu)
             к._узел = узел_ref[0]
             _поза(мир, узел_ref[0])
             return к
@@ -10897,18 +11563,47 @@ class BpyData:
 
     @typhon_visible("Scenes: there is one, 'Scene'.")
     @property
-    def scenes(self) -> "BpyCollection":
+    def scenes(self) -> "bpy_prop_collection":
         self.milieu.organism.stress(1)
         milieu = self.milieu
-        return _коллекция(milieu, lambda: [("Scene", BpyScene(milieu))])
+        return _коллекция(milieu, lambda: [("Scene", Scene(milieu))])
 
+
+
+
+def _сортированная_коллекция(имя, печать):
+    """bpy.data.<имя>: по имени и с печатью Blender (`<bpy_collection[3], BlendDataObjects>`)."""
+    старое = BlendData.__dict__[имя]
+    f = старое.fget
+
+    def получить(self):
+        к = f(self)
+        if isinstance(к, bpy_prop_collection):
+            к._сорт = True
+            к._печать = печать
+        return к
+    получить.__name__ = f.__name__
+    получить.__qualname__ = f.__qualname__
+    получить.__annotations__ = dict(f.__annotations__)
+    получить.__dict__.update(f.__dict__)
+    setattr(BlendData, имя, property(получить))
+
+
+for _имя, _печать in (("objects", "BlendDataObjects"), ("meshes", "BlendDataMeshes"),
+                      ("materials", "BlendDataMaterials"), ("lights", "BlendDataLights"),
+                      ("cameras", "BlendDataCameras"), ("worlds", "BlendDataWorlds"),
+                      ("collections", "BlendDataCollections"), ("scenes", "BlendDataScenes")):
+    if isinstance(BlendData.__dict__.get(_имя), property):
+        _сортированная_коллекция(_имя, _печать)
 
 @typhon_type
-class BpyImages:
+class BlendDataImages:
     """bpy.data.images."""
 
-    TYPHON_DESCRIPTION = ("Images: load(filepath), get(name) (also 'Render Result'), "
-                          "values(), new(name, width, height).")
+    TYPHON_QUALNAME = "bpy.types.BlendDataImages"
+
+    TYPHON_DESCRIPTION = ("Images: load(filepath), images['Render Result'], get(name), "
+                          "len(images), for img in images, values(), keys().")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -10918,12 +11613,12 @@ class BpyImages:
         return _bpy(_войти_bpy(self.milieu))
 
     def _ф(self, к):
-        ф = BpyImage(self.milieu)
+        ф = Image(self.milieu)
         ф._к = к
         return ф
 
     @typhon_visible("Read an image file (PNG, JPEG, HDR, EXR), as images.load.")
-    def load(self, filepath: str, check_existing: bool = False) -> "BpyImage":
+    def load(self, filepath: str, check_existing: bool = False) -> "Image":
         self.milieu.organism.stress(1)
         с = self._с()
         путь = _строка(filepath, "filepath")
@@ -10937,8 +11632,8 @@ class BpyImages:
         с.картинки[к.имя] = к
         return self._ф(к)
 
-    @typhon_visible("The image with this name or default — use it instead of images[name].")
-    def get(self, key: str, default: object = None) -> "BpyImage":
+    @typhon_visible("The image with this name or default.")
+    def get(self, key: str, default: object = None) -> "Image":
         self.milieu.organism.stress(1)
         к = self._с().картинки.get(key)
         return self._ф(к) if к is not None else default
@@ -10953,15 +11648,48 @@ class BpyImages:
         self.milieu.organism.stress(1)
         return list(self._с().картинки)
 
+    @typhon_getitem
+    def _взять_по(self, key):
+        self.milieu.organism.stress(1)
+        все = list(self._с().картинки.values())
+        if isinstance(key, str):
+            к = self._с().картинки.get(key)
+            if к is None:
+                _отказ("bpy_prop_collection[key]: key not found; the names are in .keys()")
+            return self._ф(к)
+        if isinstance(key, bool) or not isinstance(key, int):
+            _не_тот_тип("bpy_prop_collection[key]: invalid key, must be a string or an int, "
+                        "not %s" % type(key).__name__)
+        if not -len(все) <= key < len(все):
+            _отказ("bpy_prop_collection[index]: index out of range, size %d" % len(все))
+        return self._ф(все[key])
+
+    @typhon_len
+    def _длина(self):
+        self.milieu.organism.stress(1)
+        return len(self._с().картинки)
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return self.values()
+
+    @typhon_contains
+    def _есть(self, key):
+        self.milieu.organism.stress(1)
+        return isinstance(key, str) and key in self._с().картинки
+
     @typhon_visible("rare::Blank images cannot be painted here; load a file or render.")
-    def new(self, name: str, width: int, height: int, alpha: bool = False) -> "BpyImage":
+    def new(self, name: str, width: int, height: int, alpha: bool = False) -> "Image":
         self.milieu.organism.stress(1)
         _отказ("blank images are not available here; load a picture with images.load(path)")
 
 
 @typhon_type
-class BpyViewLayer:
+class ViewLayer:
     """bpy.context.view_layer."""
+
+    TYPHON_QUALNAME = "bpy.types.ViewLayer"
 
     TYPHON_DESCRIPTION = ("The view layer: objects.active (writable — the active object), "
                           "update() (nothing to do here).")
@@ -10972,9 +11700,9 @@ class BpyViewLayer:
 
     @typhon_visible("Objects of the layer: .active (writable).")
     @property
-    def objects(self) -> "BpyLayerObjects":
+    def objects(self) -> "LayerObjects":
         self.milieu.organism.stress(1)
-        return BpyLayerObjects(self.milieu)
+        return LayerObjects(self.milieu)
 
     @typhon_visible("Update the scene (nothing to do here — changes apply at once).")
     def update(self) -> None:
@@ -10982,8 +11710,10 @@ class BpyViewLayer:
 
 
 @typhon_type
-class BpyLayerObjects:
+class LayerObjects:
     """view_layer.objects."""
+
+    TYPHON_QUALNAME = "bpy.types.LayerObjects"
 
     TYPHON_DESCRIPTION = ("view_layer.objects: active (writable), get(name), values().")
 
@@ -10993,7 +11723,7 @@ class BpyLayerObjects:
 
     @typhon_visible("The active object (writable).")
     @property
-    def active(self) -> "BpyObject":
+    def active(self) -> "Object":
         self.milieu.organism.stress(1)
         мир = _войти_bpy(self.milieu)
         узел = _активный(мир)
@@ -11009,7 +11739,7 @@ class BpyLayerObjects:
         _bpy(мир).активный = _узел(мир, obj).id
 
     @typhon_visible("The object with this name, or default.")
-    def get(self, key: str, default: object = None) -> "BpyObject":
+    def get(self, key: str, default: object = None) -> "Object":
         self.milieu.organism.stress(1)
         return _объекты(self.milieu).get(key, default)
 
@@ -11020,8 +11750,10 @@ class BpyLayerObjects:
 
 
 @typhon_type
-class BpyContext:
+class Context:
     """bpy.context."""
+
+    TYPHON_QUALNAME = "bpy.types.Context"
 
     TYPHON_DESCRIPTION = (
         "Blender context: object / active_object (the active object), selected_objects, "
@@ -11033,7 +11765,7 @@ class BpyContext:
 
     @typhon_visible("The active object.")
     @property
-    def object(self) -> "BpyObject":
+    def object(self) -> "Object":
         self.milieu.organism.stress(1)
         мир = _войти_bpy(self.milieu)
         узел = _активный(мир)
@@ -11041,7 +11773,7 @@ class BpyContext:
 
     @typhon_visible("The active object (same as context.object).")
     @property
-    def active_object(self) -> "BpyObject":
+    def active_object(self) -> "Object":
         return self.object
 
     @typhon_visible("Selected objects as a list.")
@@ -11055,22 +11787,22 @@ class BpyContext:
 
     @typhon_visible("The scene.")
     @property
-    def scene(self) -> "BpyScene":
+    def scene(self) -> "Scene":
         self.milieu.organism.stress(1)
         _войти_bpy(self.milieu)
-        return BpyScene(self.milieu)
+        return Scene(self.milieu)
 
     @typhon_visible("The view layer (objects.active).")
     @property
-    def view_layer(self) -> "BpyViewLayer":
+    def view_layer(self) -> "ViewLayer":
         self.milieu.organism.stress(1)
-        return BpyViewLayer(self.milieu)
+        return ViewLayer(self.milieu)
 
     @typhon_visible("The scene collection: collection.objects.link(obj).")
     @property
-    def collection(self) -> "BpyCollectionObj":
+    def collection(self) -> "Collection":
         self.milieu.organism.stress(1)
-        return BpyCollectionObj(self.milieu)
+        return Collection(self.milieu)
 
     @typhon_visible("Current mode: 'OBJECT' or 'EDIT_MESH'.")
     @property
@@ -11080,21 +11812,23 @@ class BpyContext:
 
     @typhon_visible("The object in edit mode, or None.")
     @property
-    def edit_object(self) -> "BpyObject":
+    def edit_object(self) -> "Object":
         self.milieu.organism.stress(1)
         if _bpy(_войти_bpy(self.milieu)).режим != "EDIT":
             return None
         return self.object
 
     @typhon_visible("The evaluated dependency graph (the scene itself here).")
-    def evaluated_depsgraph_get(self) -> "BpyScene":
+    def evaluated_depsgraph_get(self) -> "Scene":
         self.milieu.organism.stress(1)
-        return BpyScene(self.milieu)
+        return Scene(self.milieu)
 
 
 @typhon_type
 class BpyApp:
     """bpy.app."""
+
+    TYPHON_MODULE = "bpy.app"
 
     TYPHON_DESCRIPTION = "Blender version info: version (4, 2, 0), version_string."
 
@@ -11118,6 +11852,8 @@ class BpyApp:
 @typhon_type
 class BpyOps:
     """bpy.ops."""
+
+    TYPHON_MODULE = "bpy.ops"
 
     TYPHON_DESCRIPTION = ("Blender operators: mesh, object, render, wm, export_scene, "
                           "import_scene, export_mesh, import_mesh, uv, transform, m3d.")
@@ -11186,7 +11922,7 @@ class BpyOps:
         self.milieu.organism.stress(1)
         return BpyOpsTransform(self.milieu)
 
-    @typhon_visible("NOT part of Blender: report() and views() of the agent loop.")
+    @typhon_visible("+::report() and views() of the agent loop.")
     @property
     def m3d(self) -> "BpyOpsM3d":
         self.milieu.organism.stress(1)
@@ -11194,15 +11930,17 @@ class BpyOps:
 
 
 @typhon_type
-class Bpy:
+class BpyModule:
     """Вход bpy."""
 
+    TYPHON_MODULE = "bpy"
+
     TYPHON_DESCRIPTION = (
-        "Blender's bpy: bpy.ops (operators), bpy.data (objects, materials, lights, "
-        "cameras, images, worlds), bpy.context (object, scene, view_layer). The scene starts "
-        "like 'blender -b': a 2 m Cube, a Camera and a 1000 W point Light (only when the "
-        "shared scene is empty). Z up, metres, angles in RADIANS. Collections take .get(name) "
-        "instead of [name] and .values() instead of a for loop. No import is needed.")
+        "Blender 4.2 bpy (`import bpy`): bpy.ops (operators), bpy.data (objects, materials, "
+        "lights, cameras, images, worlds), bpy.context (object, scene, view_layer). The scene "
+        "starts like 'blender -b': a 2 m Cube, a Camera and a 1000 W point Light (only when "
+        "the scene is empty). Z up, metres, angles in RADIANS. bpy.data.objects['Cube'], "
+        "for o in bpy.data.objects, len(...), 'Cube' in bpy.data.objects.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -11216,15 +11954,15 @@ class Bpy:
 
     @typhon_visible("Data: bpy.data.objects, materials, lights, cameras, images, worlds…")
     @property
-    def data(self) -> "BpyData":
+    def data(self) -> "BlendData":
         self.milieu.organism.stress(1)
-        return BpyData(self.milieu)
+        return BlendData(self.milieu)
 
     @typhon_visible("Context: bpy.context.object, scene, view_layer, selected_objects.")
     @property
-    def context(self) -> "BpyContext":
+    def context(self) -> "Context":
         self.milieu.organism.stress(1)
-        return BpyContext(self.milieu)
+        return Context(self.milieu)
 
     @typhon_visible("Version info: bpy.app.version.")
     @property
@@ -11239,11 +11977,13 @@ class Bpy:
 class BMesh:
     """bmesh.new() — копия геометрии объекта для правки и to_mesh."""
 
+    TYPHON_QUALNAME = "bmesh.types.BMesh"
+
     TYPHON_DESCRIPTION = (
-        "A BMesh (bmesh.new(), bm.from_mesh(obj.data)): faces, verts, edges are lists "
-        "(iterate them; ensure_lookup_table is not needed); each face has .index, .normal, "
-        ".calc_center_median(), .m3d_name. Edit with bmesh.ops and write back with "
-        "bm.to_mesh(obj.data); bm.free().")
+        "A BMesh (bmesh.new(), bm.from_mesh(obj.data)): bm.faces, bm.verts, bm.edges — "
+        "for f in bm.faces, bm.faces[0], len(bm.faces), bm.faces.ensure_lookup_table(); each "
+        "face has .index, .normal, .calc_center_median(). Edit with bmesh.ops and write back "
+        "with bm.to_mesh(obj.data); bm.free().")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -11253,7 +11993,7 @@ class BMesh:
     @typhon_visible("Take the geometry of mesh data (obj.data), as bm.from_mesh.")
     def from_mesh(self, mesh: object) -> None:
         self.milieu.organism.stress(1)
-        if not isinstance(mesh, BpyMesh):
+        if not isinstance(mesh, Mesh):
             _не_тот_тип("from_mesh takes obj.data of a mesh object")
         self._узел = mesh._узел
 
@@ -11273,32 +12013,103 @@ class BMesh:
     def _данные(self):
         if self._узел is None:
             _отказ("this BMesh is empty: call bm.from_mesh(obj.data) first")
-        м = BpyMesh(self.milieu)
+        м = Mesh(self.milieu)
         м._узел = self._узел
         return м
 
-    @typhon_visible("Faces as a list (polygons of the mesh).")
+    @typhon_visible("The faces: for f in bm.faces, bm.faces[i], len(bm.faces).")
     @property
-    def faces(self) -> list:
+    def faces(self) -> "BMElemSeq":
         self.milieu.organism.stress(1)
-        return self._данные().polygons
+        return BMElemSeq._из(self.milieu, self._данные().polygons, "BMFaceSeq")
 
-    @typhon_visible("Vertices as a list.")
+    @typhon_visible("The vertices: for v in bm.verts, bm.verts[i], len(bm.verts).")
     @property
-    def verts(self) -> list:
+    def verts(self) -> "BMElemSeq":
         self.milieu.organism.stress(1)
-        return self._данные().vertices
+        return BMElemSeq._из(self.milieu, self._данные().vertices, "BMVertSeq")
 
-    @typhon_visible("Edges as a list of vertex index pairs.")
+    @typhon_visible("The edges (vertex index pairs): for e in bm.edges, len(bm.edges).")
     @property
-    def edges(self) -> list:
+    def edges(self) -> "BMElemSeq":
         self.milieu.organism.stress(1)
-        return self._данные().edges
+        return BMElemSeq._из(self.milieu, self._данные().edges, "BMEdgeSeq")
+
+
+@typhon_type
+class BMElemSeq:
+    """bm.faces / bm.verts / bm.edges: скобки, длина, перебор."""
+
+    TYPHON_QUALNAME = "bmesh.types.BMElemSeq"
+    TYPHON_DESCRIPTION = ("bm.faces, bm.verts or bm.edges: for f in bm.faces, bm.faces[i], "
+                          "len(bm.faces), bm.faces[:], ensure_lookup_table(), index_update().")
+
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._элементы = []
+        self._вид = "BMElemSeq"
+
+    @classmethod
+    def _из(cls, milieu, элементы, вид):
+        с = cls(milieu)
+        с._элементы = list(элементы)
+        с._вид = вид
+        return с
+
+    @typhon_visible("Make bm.faces[i] work — call it before indexing, as in Blender.")
+    def ensure_lookup_table(self) -> None:
+        self.milieu.organism.stress(1)
+
+    @typhon_visible("Renumber .index of the elements, as in Blender.")
+    def index_update(self) -> None:
+        self.milieu.organism.stress(1)
+
+    @typhon_getitem
+    def _взять_по(self, i):
+        self.milieu.organism.stress(1)
+        if isinstance(i, slice):
+            return self._элементы[i]
+        if isinstance(i, bool) or not isinstance(i, int):
+            _не_тот_тип("%s[index]: index must be an int, not %s" % (
+                self._вид, type(i).__name__))
+        if not -len(self._элементы) <= i < len(self._элементы):
+            _отказ("%s[index]: index out of range" % self._вид)
+        return self._элементы[i]
+
+    @typhon_len
+    def _длина(self):
+        self.milieu.organism.stress(1)
+        return len(self._элементы)
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return list(self._элементы)
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "<%s>" % self._вид
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._элементы)
+
+    @typhon_exclude
+    def __len__(self):
+        return len(self._элементы)
+
+    @typhon_exclude
+    def __getitem__(self, i):
+        return self._элементы[i]
 
 
 @typhon_type
 class BmeshOps:
     """bmesh.ops."""
+
+    TYPHON_MODULE = "bmesh.ops"
 
     TYPHON_DESCRIPTION = (
         "bmesh.ops on a BMesh with faces from bm.faces: extrude_face_region(bm, geom=faces) "
@@ -11315,8 +12126,10 @@ class BmeshOps:
         if not isinstance(bm, BMesh) or bm._узел is None:
             _не_тот_тип("the first argument is the BMesh (bm.from_mesh(obj.data) first)")
         имена = []
+        if isinstance(список, BMElemSeq):
+            список = список._элементы
         for f in список or []:
-            if isinstance(f, BpyPolygon) and f._имя:
+            if isinstance(f, MeshPolygon) and f._имя:
                 имена.append(f._имя)
         return имена
 
@@ -11355,8 +12168,8 @@ class BmeshOps:
         self.milieu.organism.stress(1)
         return self.inset_region(bm, faces, thickness, depth)
 
-    @typhon_visible("Extrude each face along its normal by distance — NOT part of bmesh: "
-                    "bmesh.ops.extrude_discrete_faces plus the move in one call (distance=).")
+    @typhon_visible("Extrude each face on its own, as bmesh.ops.extrude_discrete_faces; "
+                    "+::distance= also moves the new faces along their normals in the same call.")
     def extrude_discrete_faces(self, bm: object, faces: list = None, distance: float = 0.0,
                                **kw) -> dict:
         self.milieu.organism.stress(1)
@@ -11410,14 +12223,15 @@ class BmeshOps:
 
 
 @typhon_type
-class Bmesh:
+class BmeshModule:
     """Вход bmesh."""
 
+    TYPHON_MODULE = "bmesh"
+
     TYPHON_DESCRIPTION = (
-        "Blender's bmesh: bm = bmesh.new(); bm.from_mesh(obj.data); faces = [f for f in "
-        "bm.faces if f.normal.z > 0.5]; bmesh.ops.inset_region(bm, faces=faces, "
-        "thickness=0.1); bm.to_mesh(obj.data); bm.free(). bm.faces is a list here. No import "
-        "is needed.")
+        "bmesh (`import bmesh`): bm = bmesh.new(); bm.from_mesh(obj.data); faces = [f for f "
+        "in bm.faces if f.normal.z > 0.5]; bmesh.ops.inset_region(bm, faces=faces, "
+        "thickness=0.1); bm.to_mesh(obj.data); bm.free().")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -11502,7 +12316,7 @@ def _тм_увести(тм):
 def _тм_новый(milieu, начинка, имя="mesh", фикс=False, loc=(0.0, 0.0, 0.0), quat=None):
     мир = _мир(milieu)
     мир.единицы_от("trimesh")
-    тм = TrimeshMesh(milieu)
+    тм = Trimesh(milieu)
     тм._имя = имя
 
     def создать():
@@ -11520,7 +12334,7 @@ def _тм_новый(milieu, начинка, имя="mesh", фикс=False, loc=
 def _тм_из_cq(milieu, w, имя):
     """Меш trimesh поверх детали CadQuery: точный CAD-булеан вместо полигонального."""
     _мир(milieu).единицы_от("trimesh")
-    тм = TrimeshMesh(milieu)
+    тм = Trimesh(milieu)
     тм._cq = w
     тм._узел = w._т.узел
     тм._имя = имя
@@ -11554,7 +12368,7 @@ def _тм_cq_трансформ(тм, M):
 
 
 def _тм_из_узла(milieu, узел):
-    тм = TrimeshMesh(milieu)
+    тм = Trimesh(milieu)
     тм._узел = узел
     тм._имя = узел.name
     return тм
@@ -11651,12 +12465,12 @@ def _тм_трансформ(тм, M):
 
 
 def _тм_список(meshes, что):
-    if isinstance(meshes, TrimeshMesh):
+    if isinstance(meshes, Trimesh):
         return [meshes]
     if not isinstance(meshes, (list, tuple)) or not meshes:
         _не_тот_тип("%s takes a list of meshes" % что)
     for m in meshes:
-        if not isinstance(m, TrimeshMesh):
+        if not isinstance(m, Trimesh):
             _не_тот_тип("%s takes trimesh meshes" % что)
     return list(meshes)
 
@@ -11784,15 +12598,16 @@ def _тм_цвет(c):
 # ───────────────────────── объекты ─────────────────────────
 
 @typhon_type
-class TrimeshMesh:
+class Trimesh:
     """trimesh.Trimesh."""
+
+    TYPHON_QUALNAME = "trimesh.base.Trimesh"
 
     TYPHON_DESCRIPTION = (
         "A triangle mesh (trimesh.Trimesh): vertices, faces, face_normals, bounds, extents, "
         "centroid, apply_translation / apply_scale / apply_transform, union / difference / "
         "intersection, export(path) or export(file_type='stl') → bytes, visual.face_colors, "
-        "ray.intersects_location, copy(). Z up. NOT part of trimesh: report(), face_names, "
-        "extrude_faces, inset_faces, bevel_edges.")
+        "ray.intersects_location, copy(). Z up.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -11801,6 +12616,19 @@ class TrimeshMesh:
         self._запас = None
         self._имя = None
         self._cq = None
+
+    @typhon_constructor
+    def _создать(self, vertices: list = None, faces: list = None, process: bool = True,
+                 face_colors: list = None, **kw) -> None:
+        _усыновить(self, TrimeshModule(self.milieu)._Trimesh(vertices, faces, process,
+                                                             face_colors))
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        в, г = self._геом()[:2]
+        return "<trimesh.Trimesh(vertices.shape=(%d, 3), faces.shape=(%d, 3))>" % (
+            len(в), len(г))
 
     def _геом(self):
         return _тм_геометрия(self)
@@ -11895,10 +12723,10 @@ class TrimeshMesh:
     @typhon_visible("The axis-aligned bounding box as a box mesh (not added to the scene "
                     "picture: .extents, .bounds, .primitive.extents).")
     @property
-    def bounding_box(self) -> "TrimeshBox":
+    def bounding_box(self) -> "Box":
         self.milieu.organism.stress(1)
         lo, hi = _тм_габарит(self._геом()[0])
-        б = TrimeshBox(self.milieu)
+        б = Box(self.milieu)
         б._lo, б._hi = lo, hi
         return б
 
@@ -11925,59 +12753,69 @@ class TrimeshMesh:
         self.milieu.organism.stress(1)
         return {"name": _тм_узел_живой(self).name}
 
-    # ── меры (ждут автора) ──
+    # ── меры (micro3d `Scene.measure`) ──
 
-    @typhon_visible("rare::Volume is not measured here.")
+    def _меры(self):
+        return _меры(self.milieu, _тм_узел_живой(self))
+
+    @typhon_visible("Volume of the mesh (meaningful when it is watertight).")
     @property
     def volume(self) -> float:
         self.milieu.organism.stress(1)
-        _отказ("volume is not measured here; for size use mesh.extents and mesh.bounds")
+        м = self._меры()
+        if м.volume is not None:
+            return float(м.volume)
+        в, г = self._геом()
+        return float(_масса_треугольников(в, г)[0])
 
-    @typhon_visible("rare::Surface area is not measured here.")
+    @typhon_visible("Surface area of the mesh.")
     @property
     def area(self) -> float:
         self.milieu.organism.stress(1)
-        _отказ("area is not measured here; for size use mesh.extents and mesh.bounds")
+        return float(self._меры().area)
 
-    @typhon_visible("rare::Watertightness is not measured here.")
+    @typhon_visible("True when the mesh is closed: every edge is shared by exactly two faces.")
     @property
     def is_watertight(self) -> bool:
         self.milieu.organism.stress(1)
-        _отказ("is_watertight is not available here; m3d.check() reports open edges "
-               "('open') when the mesh has holes")
+        return bool(self._меры().closed)
 
-    @typhon_visible("rare::Mass properties are not measured here.")
-    @property
-    def mass_properties(self) -> dict:
-        self.milieu.organism.stress(1)
-        _отказ("mass properties are not measured here; for size use mesh.extents and "
-               "mesh.bounds, for the centre mesh.centroid")
-
-    @typhon_visible("rare::Centre of mass is not measured here.")
-    @property
-    def center_mass(self) -> list:
-        self.milieu.organism.stress(1)
-        _отказ("center_mass is not measured here; mesh.centroid gives the centre of the "
-               "surface")
-
-    @typhon_visible("rare::Volume checks are not available here.")
+    @typhon_visible("True when the mesh is watertight and its normals point outwards.")
     @property
     def is_volume(self) -> bool:
         self.milieu.organism.stress(1)
-        _отказ("is_volume is not available here; m3d.check() reports open edges and "
-               "flipped faces")
+        м = self._меры()
+        return bool(м.closed and not м.inside_out)
+
+    @typhon_visible("Centre of mass (uniform density) as [x, y, z].")
+    @property
+    def center_mass(self) -> list:
+        self.milieu.organism.stress(1)
+        в, г = self._геом()
+        return _масса_треугольников(в, г)[1]
+
+    @typhon_visible("Mass properties at density 1: volume, mass, center_mass, surface_area, "
+                    "is_watertight.")
+    @property
+    def mass_properties(self) -> dict:
+        self.milieu.organism.stress(1)
+        м = self._меры()
+        в, г = self._геом()
+        V, c = _масса_треугольников(в, г)
+        return {"volume": V, "mass": V, "density": 1.0, "center_mass": c,
+                "surface_area": float(м.area), "is_watertight": bool(м.closed)}
 
     # ── перемещение ──
 
     @typhon_visible("Move the mesh by [dx, dy, dz] (in place).")
-    def apply_translation(self, translation: list) -> "TrimeshMesh":
+    def apply_translation(self, translation: list) -> "Trimesh":
         self.milieu.organism.stress(1)
         d = _к_вектору(translation, "translation")
         _тм_трансформ(self, [[1, 0, 0, d[0]], [0, 1, 0, d[1]], [0, 0, 1, d[2]], [0, 0, 0, 1]])
         return self
 
     @typhon_visible("Scale the mesh about the origin: one number or [sx, sy, sz] (in place).")
-    def apply_scale(self, scaling: object) -> "TrimeshMesh":
+    def apply_scale(self, scaling: object) -> "Trimesh":
         self.milieu.organism.stress(1)
         s = _вектор_или_число(scaling, "scaling")
         if not isinstance(s, (list, tuple)):
@@ -11987,7 +12825,7 @@ class TrimeshMesh:
 
     @typhon_visible("Apply a 4×4 matrix (list of rows, e.g. from "
                     "trimesh.transformations.rotation_matrix) in place.")
-    def apply_transform(self, matrix: list) -> "TrimeshMesh":
+    def apply_transform(self, matrix: list) -> "Trimesh":
         self.milieu.organism.stress(1)
         _тм_трансформ(self, _матрица(matrix))
         return self
@@ -12002,7 +12840,7 @@ class TrimeshMesh:
         return M
 
     @typhon_visible("A separate copy of the mesh.")
-    def copy(self, include_cache: bool = False) -> "TrimeshMesh":
+    def copy(self, include_cache: bool = False) -> "Trimesh":
         self.milieu.organism.stress(1)
         мир = _мир(self.milieu)
         узел = _тм_узел_живой(self)
@@ -12021,19 +12859,19 @@ class TrimeshMesh:
     # ── булеан и склейка ──
 
     @typhon_visible("Union with another mesh or a list of meshes → a new mesh.")
-    def union(self, other: object, engine: str = None, check_volume: bool = True) -> "TrimeshMesh":
+    def union(self, other: object, engine: str = None, check_volume: bool = True) -> "Trimesh":
         self.milieu.organism.stress(1)
         return _тм_булеан(self.milieu, [self] + _тм_список(other, "union"), "union")
 
     @typhon_visible("This mesh minus another mesh (or a list) → a new mesh.")
     def difference(self, other: object, engine: str = None,
-                   check_volume: bool = True) -> "TrimeshMesh":
+                   check_volume: bool = True) -> "Trimesh":
         self.milieu.organism.stress(1)
         return _тм_булеан(self.milieu, [self] + _тм_список(other, "difference"), "difference")
 
     @typhon_visible("Common part with another mesh (or a list) → a new mesh.")
     def intersection(self, other: object, engine: str = None,
-                     check_volume: bool = True) -> "TrimeshMesh":
+                     check_volume: bool = True) -> "Trimesh":
         self.milieu.organism.stress(1)
         return _тм_булеан(self.milieu, [self] + _тм_список(other, "intersection"),
                           "intersection")
@@ -12072,7 +12910,7 @@ class TrimeshMesh:
         self.milieu.organism.stress(1)
 
     @typhon_visible("Same as merge_vertices plus remove_degenerate_faces.")
-    def process(self, validate: bool = False) -> "TrimeshMesh":
+    def process(self, validate: bool = False) -> "Trimesh":
         self.milieu.organism.stress(1)
         self._починка(lambda h, m: _m.clean_mesh(h, _m.weld_vertices(h, m)))
         return self
@@ -12108,18 +12946,18 @@ class TrimeshMesh:
 
     @typhon_visible("rare::Convex hull is not available here.")
     @property
-    def convex_hull(self) -> "TrimeshMesh":
+    def convex_hull(self) -> "Trimesh":
         self.milieu.organism.stress(1)
         _отказ("convex_hull is not available here; for an outer box use mesh.bounding_box")
 
     @typhon_visible("rare::Subdivision is not available here.")
-    def subdivide(self, face_index: list = None) -> "TrimeshMesh":
+    def subdivide(self, face_index: list = None) -> "Trimesh":
         self.milieu.organism.stress(1)
         _отказ("subdivide is not available here; make the primitive with more sections "
                "(icosphere(subdivisions=4), cylinder(sections=64))")
 
     @typhon_visible("rare::Simplification is not available here.")
-    def simplify_quadric_decimation(self, face_count: int = None, **kw) -> "TrimeshMesh":
+    def simplify_quadric_decimation(self, face_count: int = None, **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         _отказ("simplification is not available here; make the primitive with fewer sections")
 
@@ -12151,7 +12989,7 @@ class TrimeshMesh:
 
     @typhon_visible("Write a file by extension (stl, obj, ply, glb, gltf, 3mf, dxf, m3d); "
                     "without file_obj, with file_type= — the file as bytes.")
-    def export(self, file_obj: str = None, file_type: str = None, **kw) -> bytes:
+    def export(self, file_obj: object = None, file_type: str = None, **kw) -> bytes:
         self.milieu.organism.stress(1)
         мир = _мир(self.milieu)
         узел = _тм_узел_живой(self)
@@ -12160,6 +12998,10 @@ class TrimeshMesh:
                 _отказ("give a path, mesh.export('part.stl'), or file_type='stl' for bytes")
             return _данные_экспорта(self.milieu, мир, "." + _строка(file_type, "file_type")
                                     .lower().lstrip("."), узел)
+        if is_script_file(file_obj):
+            расш = "." + _путь_файла_скрипта(file_obj, file_type).rsplit(".", 1)[-1]
+            script_file_write(file_obj, _данные_экспорта(self.milieu, мир, расш, узел))
+            return None
         путь = _строка(file_obj, "file_obj")
         if file_type is not None and not путь.lower().endswith("." + file_type.lower()):
             путь = путь + "." + file_type.lower()
@@ -12171,18 +13013,18 @@ class TrimeshMesh:
     @typhon_visible("Colours and material: visual.face_colors = [r, g, b, a] (0–255), "
                     "visual.material.")
     @property
-    def visual(self) -> "TrimeshVisual":
+    def visual(self) -> "ColorVisuals":
         self.milieu.organism.stress(1)
-        в = TrimeshVisual(self.milieu)
+        в = ColorVisuals(self.milieu)
         в._тм = self
         return в
 
     @typhon_visible("Ray queries: ray.intersects_location(origins, directions), "
                     "intersects_first, intersects_any.")
     @property
-    def ray(self) -> "TrimeshRay":
+    def ray(self) -> "RayMeshIntersector":
         self.milieu.organism.stress(1)
-        р = TrimeshRay(self.milieu)
+        р = RayMeshIntersector(self.milieu)
         р._тм = self
         return р
 
@@ -12193,7 +13035,7 @@ class TrimeshMesh:
         return _мир(self.milieu).единицы if hasattr(_мир(self.milieu), "единицы") else None
 
     @typhon_visible("Convert units, e.g. convert_units('mm') (scales the mesh).")
-    def convert_units(self, desired: str, guess: bool = False) -> "TrimeshMesh":
+    def convert_units(self, desired: str, guess: bool = False) -> "Trimesh":
         self.milieu.organism.stress(1)
         шкала = {"m": 1.0, "meters": 1.0, "cm": 0.01, "mm": 0.001, "in": 0.0254,
                  "inches": 0.0254, "ft": 0.3048, "feet": 0.3048}
@@ -12204,13 +13046,13 @@ class TrimeshMesh:
 
     # ── своё ──
 
-    @typhon_visible("NOT part of trimesh: what changed in the scene, in words (face names, "
+    @typhon_visible("+::what changed in the scene, in words (face names, "
                     "colours, warnings).")
     def report(self) -> str:
         self.milieu.organism.stress(1)
-        return M3d(self.milieu).report()
+        return M3dModule(self.milieu).report()
 
-    @typhon_visible("NOT part of trimesh: short names of the faces (as on the m3d.views() "
+    @typhon_visible("+::short names of the faces (as on the m3d.views() "
                     "picture).")
     @property
     def face_names(self) -> list:
@@ -12231,28 +13073,30 @@ class TrimeshMesh:
         _делать(self.milieu, править)
         return self
 
-    @typhon_visible("NOT part of trimesh: extrude named faces by distance along their "
+    @typhon_visible("+::extrude named faces by distance along their "
                     "normals, extrude_faces(['4'], 0.5).")
-    def extrude_faces(self, faces: list, distance: float) -> "TrimeshMesh":
+    def extrude_faces(self, faces: list, distance: float) -> "Trimesh":
         self.milieu.organism.stress(1)
         return self._правка(_m.ExtrudeFaces(_число(distance, "distance")), faces=list(faces))
 
-    @typhon_visible("NOT part of trimesh: inset named faces, inset_faces(['4'], 0.1).")
-    def inset_faces(self, faces: list, thickness: float) -> "TrimeshMesh":
+    @typhon_visible("+::inset named faces, inset_faces(['4'], 0.1).")
+    def inset_faces(self, faces: list, thickness: float) -> "Trimesh":
         self.milieu.organism.stress(1)
         return self._правка(_m.InsetFaces(_число(thickness, "thickness")), faces=list(faces))
 
-    @typhon_visible("NOT part of trimesh: bevel the edges between named faces, "
+    @typhon_visible("+::bevel the edges between named faces, "
                     "bevel_edges([('4', '1')], 0.1).")
-    def bevel_edges(self, edges: list, amount: float) -> "TrimeshMesh":
+    def bevel_edges(self, edges: list, amount: float) -> "Trimesh":
         self.milieu.organism.stress(1)
         return self._правка(_m.BevelEdges(_число(amount, "amount")),
                             edges=[tuple(e) for e in edges])
 
 
 @typhon_type
-class TrimeshBox:
+class Box:
     """Габарит меша (mesh.bounding_box)."""
+
+    TYPHON_QUALNAME = "trimesh.primitives.Box"
 
     TYPHON_DESCRIPTION = "A bounding box: bounds, extents, centroid, primitive.extents, volume."
 
@@ -12282,7 +13126,7 @@ class TrimeshBox:
 
     @typhon_visible("The box itself (primitive.extents).")
     @property
-    def primitive(self) -> "TrimeshBox":
+    def primitive(self) -> "Box":
         self.milieu.organism.stress(1)
         return self
 
@@ -12295,8 +13139,10 @@ class TrimeshBox:
 
 
 @typhon_type
-class TrimeshVisual:
+class ColorVisuals:
     """mesh.visual."""
+
+    TYPHON_QUALNAME = "trimesh.visual.color.ColorVisuals"
 
     TYPHON_DESCRIPTION = (
         "Mesh colours: face_colors = [r, g, b, a] (0–255) — one colour for the whole mesh; "
@@ -12344,16 +13190,16 @@ class TrimeshVisual:
 
     @typhon_visible("Material of the mesh (writable: trimesh.visual.material.PBRMaterial).")
     @property
-    def material(self) -> "TrimeshMaterial":
+    def material(self) -> "PBRMaterial":
         self.milieu.organism.stress(1)
-        м = TrimeshMaterial(self.milieu)
+        м = PBRMaterial(self.milieu)
         м._визуал = self
         return м
 
     @material.setter
     def material(self, v):
         self.milieu.organism.stress(1)
-        if not isinstance(v, TrimeshMaterial):
+        if not isinstance(v, PBRMaterial):
             _не_тот_тип("visual.material takes trimesh.visual.material.PBRMaterial(...)")
         цвет, а = v._цвет
         self._поставить_цвет(цвет, v._металл, v._шерох, а)
@@ -12361,8 +13207,10 @@ class TrimeshVisual:
 
 
 @typhon_type
-class TrimeshMaterial:
+class PBRMaterial:
     """PBRMaterial."""
+
+    TYPHON_QUALNAME = "trimesh.visual.material.PBRMaterial"
 
     TYPHON_DESCRIPTION = ("A PBR material: baseColorFactor [r, g, b, a] (0–255 or 0–1), "
                           "metallicFactor, roughnessFactor — writable.")
@@ -12418,8 +13266,10 @@ class TrimeshMaterial:
 
 
 @typhon_type
-class TrimeshRay:
+class RayMeshIntersector:
     """mesh.ray."""
+
+    TYPHON_QUALNAME = "trimesh.ray.ray_triangle.RayMeshIntersector"
 
     TYPHON_DESCRIPTION = (
         "Ray queries against the mesh: intersects_location(ray_origins, ray_directions) → "
@@ -12510,6 +13360,15 @@ class TrimeshScene:
         self._typhon_handle = None
         self._меши = {}
 
+    @typhon_constructor
+    def _создать(self, geometry: object = None, **kw) -> None:
+        _усыновить(self, TrimeshModule(self.milieu)._Scene(geometry))
+
+    @typhon_repr
+    def _repr(self):
+        self.milieu.organism.stress(1)
+        return "<trimesh.Scene(len(geometry)=%d)>" % len(self._меши)
+
     @typhon_visible("Add a mesh (node_name names it; transform is a 4×4 list) and return "
                     "the name.")
     def add_geometry(self, geometry: object, node_name: str = None, geom_name: str = None,
@@ -12517,7 +13376,7 @@ class TrimeshScene:
         self.milieu.organism.stress(1)
         if isinstance(geometry, (list, tuple)):
             return [self.add_geometry(g) for g in geometry][-1] if geometry else None
-        if not isinstance(geometry, TrimeshMesh):
+        if not isinstance(geometry, Trimesh):
             _не_тот_тип("add_geometry takes a trimesh mesh")
         if transform is not None:
             geometry.apply_transform(transform)
@@ -12545,7 +13404,7 @@ class TrimeshScene:
                 _делать(self.milieu, lambda m=m: _тм_увести(m), менять=False)
 
     @typhon_visible("All meshes as a list, or one joined mesh with concatenate=True.")
-    def dump(self, concatenate: bool = False) -> Union["TrimeshMesh", list, None]:
+    def dump(self, concatenate: bool = False) -> Union["Trimesh", list, None]:
         self.milieu.organism.stress(1)
         сп = list(self._меши.values())
         if concatenate:
@@ -12580,7 +13439,7 @@ class TrimeshScene:
 
     @typhon_visible("Write the scene to a file by extension; with file_type= and no path — "
                     "bytes.")
-    def export(self, file_obj: str = None, file_type: str = None, **kw) -> bytes:
+    def export(self, file_obj: object = None, file_type: str = None, **kw) -> bytes:
         self.milieu.organism.stress(1)
         мир = _мир(self.milieu)
         for m in self._меши.values():
@@ -12589,6 +13448,10 @@ class TrimeshScene:
             if file_type is None:
                 _отказ("give a path, scene.export('scene.glb'), or file_type='glb' for bytes")
             return _данные_экспорта(self.milieu, мир, "." + file_type.lower().lstrip("."))
+        if is_script_file(file_obj):
+            расш = "." + _путь_файла_скрипта(file_obj, file_type).rsplit(".", 1)[-1]
+            script_file_write(file_obj, _данные_экспорта(self.milieu, мир, расш))
+            return None
         _экспорт(self.milieu, мир, _строка(file_obj, "file_obj"))
         return None
 
@@ -12600,7 +13463,7 @@ class TrimeshScene:
         for m in self._меши.values():
             _тм_узел_живой(m)
         with _ВызовРендера("trimesh.Scene.save_image"):
-            return M3d(self.milieu).render("raycast", "iso_front_right_top",
+            return M3dModule(self.milieu).render("raycast", "iso_front_right_top",
                                            tuple(resolution), path=path)
 
     @typhon_visible("rare::There is no screen here: use save_image or m3d.views().")
@@ -12630,6 +13493,8 @@ def _тм_генератор(milieu, начинка, имя, transform=None, ц�
 class TrimeshCreation:
     """trimesh.creation (и trimesh.primitives)."""
 
+    TYPHON_MODULE = "trimesh.creation"
+
     TYPHON_DESCRIPTION = (
         "Mesh makers (all centred at the origin, Z up, round shapes along Z): box(extents=, "
         "transform=, bounds=), cylinder(radius, height, sections), cone(radius, height), "
@@ -12642,7 +13507,7 @@ class TrimeshCreation:
 
     @typhon_visible("A box: extents=[dx, dy, dz] (1 by default) or bounds=[[lo], [hi]].")
     def box(self, extents: list = None, transform: list = None, bounds: list = None,
-            **kw) -> "TrimeshMesh":
+            **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         центр = (0.0, 0.0, 0.0)
         if bounds is not None:
@@ -12653,7 +13518,7 @@ class TrimeshCreation:
             e = _к_вектору(extents if extents is not None else (1, 1, 1), "extents")
         if min(e) <= 0:
             _отказ("box extents must be positive")
-        w = Cq(self.milieu).Workplane("XY").box(e[0], e[1], e[2])
+        w = CadqueryModule(self.milieu)._Workplane("XY").box(e[0], e[1], e[2])
         if any(abs(c) > 1e-15 for c in центр):
             w = w.translate(центр)
         тм = _тм_из_cq(self.milieu, w, "box")
@@ -12662,13 +13527,13 @@ class TrimeshCreation:
         return тм
 
     @typhon_visible("A cube — the same as box (trimesh has no cube; scripts write it).")
-    def cube(self, size: float = 1.0, extents: list = None, transform: list = None) -> "TrimeshMesh":
+    def cube(self, size: float = 1.0, extents: list = None, transform: list = None) -> "Trimesh":
         self.milieu.organism.stress(1)
         return self.box(extents if extents is not None else [size, size, size], transform)
 
     @typhon_visible("A cylinder along Z: radius, height, sections (32).")
     def cylinder(self, radius: float = 1.0, height: float = 1.0, sections: int = 32,
-                 segment: list = None, transform: list = None, **kw) -> "TrimeshMesh":
+                 segment: list = None, transform: list = None, **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         if segment is not None:
             _отказ("cylinder(segment=…) is not available here; give height= and move it with "
@@ -12676,14 +13541,14 @@ class TrimeshCreation:
         r, h = _число(radius, "radius"), _число(height, "height")
         if r <= 0 or h <= 0:
             _отказ("cylinder radius and height must be positive")
-        тм = _тм_из_cq(self.milieu, Cq(self.milieu).Workplane("XY").cylinder(h, r), "cylinder")
+        тм = _тм_из_cq(self.milieu, CadqueryModule(self.milieu)._Workplane("XY").cylinder(h, r), "cylinder")
         if transform is not None:
             _тм_трансформ(тм, _матрица(transform, "transform"))
         return тм
 
     @typhon_visible("A cone along Z (base at z=0 in trimesh — here as well): radius, height.")
     def cone(self, radius: float = 1.0, height: float = 1.0, sections: int = 32,
-             transform: list = None, **kw) -> "TrimeshMesh":
+             transform: list = None, **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         h = _число(height, "height")
         return _тм_генератор(self.milieu, _m.Cone(
@@ -12691,7 +13556,7 @@ class TrimeshCreation:
             segments=_целое(sections or 32, "sections")), "cone", transform, (0.0, 0.0, h / 2))
 
     @typhon_visible("A sphere from an icosahedron: subdivisions (2), radius (1).")
-    def icosphere(self, subdivisions: int = 2, radius: float = 1.0, **kw) -> "TrimeshMesh":
+    def icosphere(self, subdivisions: int = 2, radius: float = 1.0, **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         k = _целое(subdivisions, "subdivisions")
         r = _число(radius, "radius")
@@ -12700,7 +13565,7 @@ class TrimeshCreation:
         return _тм_генератор(self.milieu, начинка, "icosphere")
 
     @typhon_visible("A UV sphere: radius, count=[rings, segments].")
-    def uv_sphere(self, radius: float = 1.0, count: list = None, **kw) -> "TrimeshMesh":
+    def uv_sphere(self, radius: float = 1.0, count: list = None, **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         c = count or [32, 32]
         return _тм_генератор(self.milieu, _m.Sphere(
@@ -12709,7 +13574,7 @@ class TrimeshCreation:
 
     @typhon_visible("A capsule along Z: height (of the straight part), radius.")
     def capsule(self, height: float = 1.0, radius: float = 1.0, count: list = None,
-                transform: list = None) -> "TrimeshMesh":
+                transform: list = None) -> "Trimesh":
         self.milieu.organism.stress(1)
         r = _число(radius, "radius")
         h = _число(height, "height")
@@ -12719,7 +13584,7 @@ class TrimeshCreation:
     @typhon_visible("A torus around Z: major_radius (ring), minor_radius (tube).")
     def torus(self, major_radius: float = 1.0, minor_radius: float = 0.25,
               major_sections: int = 32, minor_sections: int = 32,
-              transform: list = None) -> "TrimeshMesh":
+              transform: list = None) -> "Trimesh":
         self.milieu.organism.stress(1)
         return _тм_генератор(self.milieu, _m.Torus(
             radius=_число(major_radius, "major_radius"),
@@ -12729,7 +13594,7 @@ class TrimeshCreation:
 
     @typhon_visible("A ring (tube) along Z: r_min, r_max, height.")
     def annulus(self, r_min: float = 0.5, r_max: float = 1.0, height: float = 1.0,
-                sections: int = 32, transform: list = None, **kw) -> "TrimeshMesh":
+                sections: int = 32, transform: list = None, **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         return _тм_генератор(self.milieu, _m.Tube(
             radius1=_число(r_max, "r_max"), radius2=_число(r_min, "r_min"),
@@ -12737,24 +13602,24 @@ class TrimeshCreation:
             "annulus", transform)
 
     @typhon_visible("rare::Extruding a 2D polygon is not available here.")
-    def extrude_polygon(self, polygon: object, height: float) -> "TrimeshMesh":
+    def extrude_polygon(self, polygon: object, height: float) -> "Trimesh":
         self.milieu.organism.stress(1)
         _отказ("extrude_polygon (shapely) is not available here; build the outline with "
                "cq.Workplane('XY').polyline(points).close().extrude(height)")
 
     @typhon_visible("Box primitive, as trimesh.primitives.Box(extents=).")
-    def Box(self, extents: list = None, transform: list = None, bounds: list = None) -> "TrimeshMesh":
+    def Box(self, extents: list = None, transform: list = None, bounds: list = None) -> "Trimesh":
         self.milieu.organism.stress(1)
         return self.box(extents, transform, bounds)
 
     @typhon_visible("Cylinder primitive, as trimesh.primitives.Cylinder(radius=, height=).")
     def Cylinder(self, radius: float = 1.0, height: float = 1.0, sections: int = 32,
-                 transform: list = None) -> "TrimeshMesh":
+                 transform: list = None) -> "Trimesh":
         self.milieu.organism.stress(1)
         return self.cylinder(radius, height, sections, None, transform)
 
     @typhon_visible("Sphere primitive, as trimesh.primitives.Sphere(radius=, center=).")
-    def Sphere(self, radius: float = 1.0, center: list = None, subdivisions: int = 3) -> "TrimeshMesh":
+    def Sphere(self, radius: float = 1.0, center: list = None, subdivisions: int = 3) -> "Trimesh":
         self.milieu.organism.stress(1)
         тм = self.icosphere(subdivisions, radius)
         if center is not None:
@@ -12762,7 +13627,7 @@ class TrimeshCreation:
         return тм
 
     @typhon_visible("Capsule primitive, as trimesh.primitives.Capsule(radius=, height=).")
-    def Capsule(self, radius: float = 1.0, height: float = 1.0, transform: list = None) -> "TrimeshMesh":
+    def Capsule(self, radius: float = 1.0, height: float = 1.0, transform: list = None) -> "Trimesh":
         self.milieu.organism.stress(1)
         return self.capsule(height, radius, None, transform)
 
@@ -12770,6 +13635,8 @@ class TrimeshCreation:
 @typhon_type
 class TrimeshTransformations:
     """trimesh.transformations."""
+
+    TYPHON_MODULE = "trimesh.transformations"
 
     TYPHON_DESCRIPTION = (
         "4×4 matrices as lists of rows: rotation_matrix(angle in RADIANS, direction, point), "
@@ -12850,6 +13717,8 @@ class TrimeshTransformations:
 class TrimeshBoolean:
     """trimesh.boolean."""
 
+    TYPHON_MODULE = "trimesh.boolean"
+
     TYPHON_DESCRIPTION = ("Booleans of a list of meshes: union([a, b]), difference([a, b]), "
                           "intersection([a, b]) → a new mesh; the inputs leave the picture.")
 
@@ -12858,19 +13727,19 @@ class TrimeshBoolean:
         self._typhon_handle = None
 
     @typhon_visible("Union of meshes.")
-    def union(self, meshes: list, engine: str = None, check_volume: bool = True, **kw) -> "TrimeshMesh":
+    def union(self, meshes: list, engine: str = None, check_volume: bool = True, **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         return _тм_булеан(self.milieu, meshes, "union")
 
     @typhon_visible("First mesh minus the others.")
     def difference(self, meshes: list, engine: str = None, check_volume: bool = True,
-                   **kw) -> "TrimeshMesh":
+                   **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         return _тм_булеан(self.milieu, meshes, "difference")
 
     @typhon_visible("Common part of meshes.")
     def intersection(self, meshes: list, engine: str = None, check_volume: bool = True,
-                     **kw) -> "TrimeshMesh":
+                     **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         return _тм_булеан(self.milieu, meshes, "intersection")
 
@@ -12879,6 +13748,8 @@ class TrimeshBoolean:
 class TrimeshUtil:
     """trimesh.util."""
 
+    TYPHON_MODULE = "trimesh.util"
+
     TYPHON_DESCRIPTION = "Helpers: concatenate([a, b, …]) joins meshes into one."
 
     def __init__(self, milieu):
@@ -12886,7 +13757,7 @@ class TrimeshUtil:
         self._typhon_handle = None
 
     @typhon_visible("Join meshes into one mesh (no merging); the inputs leave the picture.")
-    def concatenate(self, a: object, b: object = None) -> "TrimeshMesh":
+    def concatenate(self, a: object, b: object = None) -> "Trimesh":
         self.milieu.organism.stress(1)
         сп = _тм_список(a, "concatenate")
         if b is not None:
@@ -12897,6 +13768,8 @@ class TrimeshUtil:
 @typhon_type
 class TrimeshVisualNamespace:
     """trimesh.visual."""
+
+    TYPHON_MODULE = "trimesh.visual"
 
     TYPHON_DESCRIPTION = ("trimesh.visual: material.PBRMaterial(baseColorFactor=, "
                           "metallicFactor=, roughnessFactor=), random_color().")
@@ -12913,9 +13786,9 @@ class TrimeshVisualNamespace:
 
     @typhon_visible("A PBR material for mesh.visual.material.")
     def PBRMaterial(self, baseColorFactor: list = None, metallicFactor: float = 0.0,
-                    roughnessFactor: float = 0.5, name: str = None, **kw) -> "TrimeshMaterial":
+                    roughnessFactor: float = 0.5, name: str = None, **kw) -> "PBRMaterial":
         self.milieu.organism.stress(1)
-        м = TrimeshMaterial(self.milieu)
+        м = PBRMaterial(self.milieu)
         if baseColorFactor is not None:
             м._цвет = _тм_цвет(baseColorFactor)
         м._металл = _число(metallicFactor, "metallicFactor")
@@ -12923,7 +13796,7 @@ class TrimeshVisualNamespace:
         return м
 
     @typhon_visible("A simple material, as SimpleMaterial(diffuse=[r, g, b, a]).")
-    def SimpleMaterial(self, diffuse: list = None, **kw) -> "TrimeshMaterial":
+    def SimpleMaterial(self, diffuse: list = None, **kw) -> "PBRMaterial":
         self.milieu.organism.stress(1)
         return self.PBRMaterial(diffuse)
 
@@ -12943,15 +13816,18 @@ class TrimeshVisualNamespace:
 
 
 @typhon_type
-class Trimesh:
+class TrimeshModule:
     """Вход trimesh."""
 
+    TYPHON_MODULE = "trimesh"
+
     TYPHON_DESCRIPTION = (
-        "trimesh: load(path) (stl, obj, ply, glb, gltf, 3mf, 3ds, dxf, m3d), "
-        "Trimesh(vertices=, faces=), Scene(), creation.box / cylinder / icosphere …, "
-        "primitives.Box …, boolean.union / difference, util.concatenate, transformations "
-        "(radians), visual.material.PBRMaterial. Lists instead of numpy arrays. Z up. The "
-        "meshes go into the shared scene: m3d.views() shows them. No import is needed.")
+        "trimesh (`import trimesh`): load(path or file opened with 'rb', file_type=) — stl, "
+        "obj, ply, glb, gltf, 3mf, 3ds, dxf, m3d; Trimesh(vertices=, faces=), Scene(), "
+        "creation.box / cylinder / icosphere …, primitives.Box …, boolean.union / difference, "
+        "util.concatenate, transformations (radians), visual.material.PBRMaterial. vertices, "
+        "faces and matrices are plain lists of numbers. Z up. Meshes are in the scene at "
+        "once: m3d.views() shows them.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -12959,15 +13835,20 @@ class Trimesh:
 
     @typhon_visible("Read a file: one object → a mesh, several → a Scene "
                     "(force='mesh' joins them).")
-    def load(self, file_obj: str, file_type: str = None, force: str = None,
-             process: bool = True, **kw) -> Union["TrimeshMesh", "TrimeshScene"]:
+    def load(self, file_obj: object, file_type: str = None, force: str = None,
+             process: bool = True, **kw) -> Union["Trimesh", "TrimeshScene"]:
         self.milieu.organism.stress(1)
         мир = _мир(self.milieu)
-        путь = _строка(file_obj, "file_obj")
-        if file_type is not None and not путь.lower().endswith("." + file_type.lower()):
-            _отказ("give the file with its extension, e.g. 'part.%s'" % file_type.lower())
+        данные = None
+        if is_script_file(file_obj):
+            путь = _путь_файла_скрипта(file_obj, file_type)
+            данные = _прочитать_файл_скрипта(self.milieu, file_obj)
+        else:
+            путь = _строка(file_obj, "file_obj")
+            if file_type is not None and not путь.lower().endswith("." + file_type.lower()):
+                _отказ("give the file with its extension, e.g. 'part.%s'" % file_type.lower())
         было = set(nd.id for nd in мир.узлы())
-        _импорт(self.milieu, мир, путь)
+        _импорт(self.milieu, мир, путь, данные)
         новые = [nd for nd in мир.узлы() if nd.id not in было and nd.payload is not None
                  and _m.is_geometry(nd.payload)]
         меши = [_тм_из_узла(self.milieu, nd) for nd in новые]
@@ -12981,7 +13862,7 @@ class Trimesh:
         return с
 
     @typhon_visible("Read a file as one mesh.")
-    def load_mesh(self, file_obj: str, file_type: str = None, **kw) -> "TrimeshMesh":
+    def load_mesh(self, file_obj: str, file_type: str = None, **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         return self.load(file_obj, file_type, "mesh")
 
@@ -12990,17 +13871,15 @@ class Trimesh:
         self.milieu.organism.stress(1)
         return self.load(file_obj, file_type, "scene")
 
-    @typhon_visible("A mesh from lists: vertices=[[x, y, z], …], faces=[[a, b, c], …].")
-    def Trimesh(self, vertices: list = None, faces: list = None, process: bool = True,
-                face_colors: list = None, **kw) -> "TrimeshMesh":
+    def _Trimesh(self, vertices: list = None, faces: list = None, process: bool = True,
+                face_colors: list = None, **kw) -> "Trimesh":
         self.milieu.organism.stress(1)
         тм = _тм_из_списков(self.milieu, vertices or [], faces or [])
         if face_colors is not None:
             тм.visual.face_colors = face_colors
         return тм
 
-    @typhon_visible("A scene: Scene() or Scene([mesh, …]).")
-    def Scene(self, geometry: object = None, **kw) -> "TrimeshScene":
+    def _Scene(self, geometry: object = None, **kw) -> "TrimeshScene":
         self.milieu.organism.stress(1)
         с = TrimeshScene(self.milieu)
         if geometry is not None:
@@ -13052,23 +13931,30 @@ class Trimesh:
         return sorted(e.lstrip(".") for e in set(ЧТЕНИЕ) | set(ЗАПИСЬ))
 
 
+TrimeshModule.TYPHON_EXPORTS = {"Trimesh": Trimesh, "Scene": TrimeshScene}
+
+
 # ═════════════════════════ реестр типов и входов ═════════════════════════
 
-_ТИПЫ = [M3d, Workplane, CqShape, CqBox, CqVector, CqColor, CqLocation, CqPlane, CqSelector,
-         CqSelectors, CqExporters, CqImporters, CqAssembly, Cq, Cadquery,
-         MathVector, MathEuler, MathQuaternion, MathMatrix, Mathutils, BpyCollection, BpyMesh,
-         BpyVertex, BpyPolygon, BpyTextData, BpyModifier, BpyConstraint, BpyObject,
-         BpyMaterialSlot, BpyParams, BpyMaterial, BpyNodeTree, BpyNode, BpyColorRamp,
-         BpyRampStop, BpyNodeSocket, BpyNodeLink, BpyImage, BpyColorspace, BpyWorld, BpyOpsMesh,
-         BpyOpsObject, BpySettings, BpyImageSettingsHolder, BpyScene, BpyRender, BpyDisplay,
-         BpyUnits, BpyCollectionObj, BpyOpsRender, BpyOpsIO, BpyOpsUV, BpyOpsTransform,
-         BpyOpsM3d, BpyLightData, BpyCameraData, BpyData, BpyImages, BpyViewLayer,
-         BpyLayerObjects, BpyContext, BpyApp, BpyOps, Bpy, BMesh, BmeshOps, Bmesh,
-         TrimeshMesh, TrimeshBox, TrimeshVisual, TrimeshMaterial, TrimeshRay, TrimeshScene,
+_ТИПЫ = [M3dModule, Workplane, Shape, BoundBox, CqVector, Color, Location, Plane, Selector,
+         CqSelectors, CqExporters, CqImporters, Assembly, CadqueryModule,
+         Vector, Euler, Quaternion, Matrix, MathutilsModule, bpy_prop_collection, Mesh,
+         MeshVertex, MeshPolygon, TextCurve, Modifier, Constraint, Object,
+         MaterialSlot, M3dParams, Material, NodeTree, Node, ColorRamp,
+         ColorRampElement, NodeSocket, NodeLink, Image, ColorManagedInputColorspaceSettings, World, BpyOpsMesh,
+         BpyOpsObject, PropertyGroup, ImageFormatSettings, Scene, RenderSettings, View3DShading,
+         UnitSettings, Collection, BpyOpsRender, BpyOpsIO, BpyOpsUV, BpyOpsTransform,
+         BpyOpsM3d, Light, Camera, BlendData, BlendDataImages, ViewLayer,
+         LayerObjects, Context, BpyApp, BpyOps, BpyModule, BMesh, BMElemSeq, BmeshOps, BmeshModule,
+         Trimesh, Box, ColorVisuals, PBRMaterial, RayMeshIntersector, TrimeshScene,
          TrimeshCreation, TrimeshTransformations, TrimeshBoolean, TrimeshUtil,
-         TrimeshVisualNamespace, Trimesh]
-_ВХОДЫ = {"m3d": M3d, "cq": Cq, "cadquery": Cadquery, "bpy": Bpy, "bmesh": Bmesh,
-          "mathutils": Mathutils, "trimesh": Trimesh}
+         TrimeshVisualNamespace, TrimeshModule]
+_ВХОДЫ = {"m3d": M3dModule, "cadquery": CadqueryModule, "bpy": BpyModule, "bmesh": BmeshModule,
+          "mathutils": MathutilsModule, "trimesh": TrimeshModule}
+_МОДУЛИ_PYTHON = {
+    "m3d": "m3d", "cadquery": "cadquery", "bpy": "bpy", "bmesh": "bmesh",
+    "mathutils": "mathutils", "trimesh": "trimesh",
+}
 _ГРУППЫ = [
     Group("cq_view", "LOOK at a CadQuery part: render it from any side or with any renderer "
                      "(m3d.render), line drawing, sizes, load or save files"),
@@ -13102,42 +13988,42 @@ _ГРУППЫ = [
 _ВСЕ_ВИДЫ = ("cq_view", "bpy_view", "trimesh_view")
 
 _ВИД = {
-    "M3d": {"render", "svg", "ascii", "export", "import_file", "formats", "save", "load"},
-    "Cq": {"exporters", "importers", "show_object", "Workplane"},
-    "CqExporters": "*", "CqImporters": "*", "CqShape": "*", "CqBox": "*",
+    "M3dModule": {"render", "svg", "ascii", "export", "import_file", "formats", "save", "load"},
+    "CadqueryModule": {"exporters", "importers", "show_object", "Workplane"},
+    "CqExporters": "*", "CqImporters": "*", "Shape": "*", "BoundBox": "*",
     "Workplane": {"val", "vals", "size", "report", "history", "faces_info", "findSolid"},
-    "Bpy": "*", "BpyOps": {"object", "render", "wm", "import_scene", "import_mesh", "m3d",
+    "BpyModule": "*", "BpyOps": {"object", "render", "wm", "import_scene", "import_mesh", "m3d",
                            "export_scene", "export_mesh"},
     "BpyOpsObject": {"camera_add", "light_add", "select_all", "delete", "empty_add"},
     "BpyOpsRender": "*", "BpyOpsM3d": "*",
     "BpyOpsIO": {"gltf", "obj_import", "stl_import", "ply_import", "threemf", "autodesk_3ds",
                  "max3ds", "dxf", "obj", "stl", "ply", "read_homefile"},
-    "BpyData": {"objects", "cameras", "lights", "worlds", "scenes", "images"},
-    "BpyContext": "*", "BpyViewLayer": "*", "BpyLayerObjects": "*", "BpyApp": "*",
-    "BpyObject": {"name", "type", "location", "rotation_euler", "scale", "dimensions",
+    "BlendData": {"objects", "cameras", "lights", "worlds", "scenes", "images"},
+    "Context": "*", "ViewLayer": "*", "LayerObjects": "*", "BpyApp": "*",
+    "Object": {"name", "type", "location", "rotation_euler", "scale", "dimensions",
                   "data", "constraints", "matrix_world", "hide_render"},
-    "BpyConstraint": "*", "BpyCollection": {"get", "values", "keys", "new", "link"},
-    "BpyCollectionObj": "*",
-    "BpyLightData": "*",
-    "BpyCameraData": {"name", "type", "lens", "angle", "ortho_scale", "clip_start",
+    "Constraint": "*", "bpy_prop_collection": {"get", "values", "keys", "new", "link"},
+    "Collection": "*",
+    "Light": "*",
+    "Camera": {"name", "type", "lens", "angle", "ortho_scale", "clip_start",
                       "clip_end"},
-    "BpyScene": {"name", "camera", "world", "render", "cycles", "eevee", "display",
+    "Scene": {"name", "camera", "world", "render", "cycles", "eevee", "display",
                  "view_settings", "objects", "collection", "m3d"},
-    "BpyRender": {"get"},
-    "BpySettings": {"get"}, "BpyDisplay": "*", "BpyUnits": "*", "BpyWorld": "*",
-    "BpyNodeTree": "*", "BpyNode": {"name", "type", "inputs", "outputs", "bl_idname"},
-    "BpyNodeSocket": "*", "BpyImage": {"name", "filepath", "save_render"},
-    "BpyImages": {"get", "load"},
-    "Mathutils": {"Vector", "Euler"},
-    "MathVector": {"x", "y", "z", "add", "sub", "length", "normalized", "to_track_quat"},
-    "MathEuler": {"x", "y", "z"}, "MathQuaternion": {"to_euler"},
-    "Trimesh": {"load", "load_mesh", "load_scene", "Scene", "available_formats",
+    "RenderSettings": {"get"},
+    "PropertyGroup": {"get"}, "View3DShading": "*", "UnitSettings": "*", "World": "*",
+    "NodeTree": "*", "Node": {"name", "type", "inputs", "outputs", "bl_idname"},
+    "NodeSocket": "*", "Image": {"name", "filepath", "save_render"},
+    "BlendDataImages": {"get", "load"},
+    "MathutilsModule": {"Vector", "Euler"},
+    "Vector": {"x", "y", "z", "add", "sub", "length", "normalized", "to_track_quat"},
+    "Euler": {"x", "y", "z"}, "Quaternion": {"to_euler"},
+    "TrimeshModule": {"load", "load_mesh", "load_scene", "Scene", "available_formats",
                 "transformations"},
-    "TrimeshScene": "*", "TrimeshBox": "*", "TrimeshTransformations": "*",
-    "TrimeshMesh": {"bounds", "extents", "centroid", "center", "scale", "bounding_box",
+    "TrimeshScene": "*", "Box": "*", "TrimeshTransformations": "*",
+    "Trimesh": {"bounds", "extents", "centroid", "center", "scale", "bounding_box",
                     "vertices", "faces", "face_count", "export", "scene", "apply_transform",
                     "apply_translation", "apply_scale", "copy", "visual", "report"},
-    "TrimeshVisual": {"face_colors"},
+    "ColorVisuals": {"face_colors"},
 }
 
 # Ходовые настройки рендера — и в разделы bpy (остальные только в `settings`).
@@ -13145,12 +14031,19 @@ _ХОДОВЫЕ_НАСТРОЙКИ = {"engine", "resolution_x", "resolution_y", 
                       "filepath", "film_transparent", "samples"}
 
 
+_ТИПЫ_CQ = {"Workplane", "Shape", "BoundBox", "CqVector", "Color", "Location", "Plane",
+            "Selector", "CqSelectors", "CqExporters", "CqImporters", "Assembly", "CadqueryModule"}
+_ТИПЫ_TRIMESH = {"Trimesh", "Box", "ColorVisuals", "PBRMaterial", "RayMeshIntersector",
+                 "TrimeshScene", "TrimeshCreation", "TrimeshTransformations", "TrimeshBoolean",
+                 "TrimeshUtil", "TrimeshVisualNamespace", "TrimeshModule"}
+
+
 def _маска_типа(имя):
-    if имя == "M3d":
+    if имя == "M3dModule":
         return None
-    if имя.startswith("Cq") or имя in ("Workplane", "Cadquery"):
+    if имя in _ТИПЫ_CQ:
         return "cq"
-    if имя.startswith("Trimesh"):
+    if имя in _ТИПЫ_TRIMESH:
         return "trimesh"
     return "bpy"
 
@@ -13207,15 +14100,17 @@ _разложить_по_разделам(_ТИПЫ)
 ФАСАД = Facade(
     name="ThreeD",
     description=(
-        "3D modelling, materials and rendering in the style of CadQuery (cq), Blender's bpy "
-        "and trimesh, plus m3d — the agent loop that works with any of them: after every "
-        "action m3d.report() tells which faces were born, gone or changed, m3d.check() finds "
+        "3D modelling, materials and rendering: CadQuery (`import cadquery as cq`), Blender "
+        "4.2 bpy with bmesh and mathutils (`import bpy`), and trimesh (`import trimesh`). "
+        "All of them work on ONE scene: a part made with cadquery can be lit and rendered "
+        "with bpy. Additionally available: m3d — the agent loop: after every action "
+        "m3d.report() tells which faces were born, gone or changed, m3d.check() finds "
         "mechanical problems and m3d.views() draws every face in its own colour with its "
-        "name on it from 9 sides. All masks share ONE scene: a part made with cq can be lit "
-        "and rendered with bpy. No import is needed — the names are already here. Each mask "
-        "has two areas: *_view to only LOOK (open, camera, render) and *_edit to BUILD or "
-        "CHANGE (everything of that mask); take the one you need."),
+        "name on it from 9 sides. Each library has two areas: *_view to only LOOK (open, "
+        "camera, render) and *_edit to BUILD or CHANGE (everything of that library); take "
+        "the one you need."),
     objects=_ТИПЫ,
+    python_modules=_МОДУЛИ_PYTHON,
     entries=_ВХОДЫ,
     groups=_ГРУППЫ,
 )

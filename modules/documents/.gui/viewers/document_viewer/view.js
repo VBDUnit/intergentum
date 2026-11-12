@@ -63,9 +63,16 @@
       image.src = URL.createObjectURL(new Blob([answer.bytes], { type: answer.contentType || "image/svg+xml" }));
       slot.box.prepend(image);
     } catch (error) {
-      slot.loading = false;
-      if (error && error.code === "no_page") return;
-      say(error && error.code);
+      // Отказ одной страницы — надпись в её месте, а не слой на весь просмотрщик: слой во весь кадр перехватывал
+      // мышь, и уже нарисованные страницы переставали листаться (12.11). Повторного запроса нет: место помечено.
+      if (error && error.code === "no_page") {
+        slot.box.remove();
+        return;
+      }
+      const note = document.createElement("div");
+      note.className = "failed";
+      note.textContent = words()[error && error.code] || words().failed;
+      slot.box.append(note);
     }
   }
 

@@ -12,10 +12,11 @@
 import math
 from collections import Counter
 
-from ..core.limits import armed
+from ..core.limits import _builder_h, armed
+from ..scene.proximity import digest as _digest
 from ..brep.validate import brep_validate
-from ..brep.query import _point_in_brep_solid, _face_representative_point
-from ..core.constants import _PMC_IN
+from ..brep.query import _point_in_brep_solid, _face_representative_point, _face_normal_at
+from ..core.constants import _PMC_IN, _PMC_OUT
 from ..core.linalg import Vec3
 from ..scene.modifiers import _brep_to_mesh
 from ..brep import tess as _tess
@@ -33,46 +34,64 @@ def mesh_stats(brep, ang_step=0.2):
     нормалям (иначе не будет гладкого затенения квадрик), и по индексам даже идеальный бокс
     выглядит дырявым — 24 граничных ребра из 30, а по позициям 0.
     """
-    было = _tess.STITCH_STATS.get("расщеплений", 0)
+    было = _tess.STITCH_STATS.get("splits", 0)
     ms = _brep_to_mesh(brep, ang_step)
-    сшивок = _tess.STITCH_STATS.get("расщеплений", 0) - было
+    сшивок = _tess.STITCH_STATS.get("splits", 0) - было
     idx, ps = ms.indices, ms.positions
-    карта = {}
-    c = Counter()
-    V = 0.0
-    S = 0.0
+    # рёбра по позициям, объём, площадь — один обход на всю либу (`scene.proximity.digest`, DRY)
+    dg = _digest(ps, idx, None, 0, _builder_h(None), per_face=False)
     вывернутых = 0
-
-    def K(i):
-        t = (int(round(ps[3 * i] * 1e6)), int(round(ps[3 * i + 1] * 1e6)),
-             int(round(ps[3 * i + 2] * 1e6)))
-        return карта.setdefault(t, len(карта))
-
     for t in range(ms.triangle_count):
         a, b, d = idx[3 * t], idx[3 * t + 1], idx[3 * t + 2]
         A = Vec3(ps[3 * a], ps[3 * a + 1], ps[3 * a + 2])
         B = Vec3(ps[3 * b], ps[3 * b + 1], ps[3 * b + 2])
         C = Vec3(ps[3 * d], ps[3 * d + 1], ps[3 * d + 2])
-        cr = (B - A).cross(C - A)
-        S += cr.length() / 2.0
-        V += (A.x * (B.y * C.z - B.z * C.y) - A.y * (B.x * C.z - B.z * C.x)
-              + A.z * (B.x * C.y - B.y * C.x)) / 6.0
-        if cr.dot((A + B + C) * (1.0 / 3.0)) < 0:
+        if (B - A).cross(C - A).dot((A + B + C) * (1.0 / 3.0)) < 0:
             вывернутых += 1
-        ka, kb, kd = K(a), K(b), K(d)
-        for u, v in ((ka, kb), (kb, kd), (kd, ka)):
-            c[(min(u, v), max(u, v))] += 1
     return {
-        "треугольников": ms.triangle_count,
-        "вершин": ms.vertex_count,
-        "рёбер": len(c),
-        "граничных": sum(1 for n in c.values() if n == 1),
-        "герметичен": all(n != 1 for n in c.values()),
-        "объём": abs(V),
-        "площадь": S,
-        "вывернутых": вывернутых,
-        "сшивок": сшивок,
+        "triangles": ms.triangle_count,
+        "vertices": ms.vertex_count,
+        "edges": dg.edges,
+        "border_edges": dg.boundary,
+        "t_junctions": dg.tjunctions,
+        "watertight": dg.boundary == 0,
+        "volume": abs(dg.volume),
+        "area": dg.area,
+        "inverted": вывернутых,
+        "stitches": сшивок,
     }
+
+
+def orientation_faults(brep, step=1e-4):
+    """Грани, у которых сторона материала не та (АРХ_ВЫДАВЛИВАНИЕ_НА_ТЕЛЕ §3).
+
+    Точка грани плюс малый шаг по НАРУЖНОЙ нормали (поверхность × `face.orientation`) обязана быть
+    снаружи тела, минус шаг — внутри. Грань «внутрь» (IN/OUT), грань в толще материала (IN/IN) и
+    грань в воздухе (OUT/OUT) — нарушения. `brep_validate` смотрит топологию, а не сторону
+    материала; `mesh_stats["inverted"]` — нормаль к началу координат (годится для звёздных тел).
+    Шаг — доля габарита тела. Возвращает список `(индекс грани, "снаружи/внутри")`; пусто — верно."""
+    vs = [v.point for v in brep.all_vertices()]
+    if not vs:
+        return []
+    span = max(max(abs(p.x) for p in vs), max(abs(p.y) for p in vs), max(abs(p.z) for p in vs), 1e-12)
+    lo = [min(getattr(p, a) for p in vs) for a in "xyz"]
+    hi = [max(getattr(p, a) for p in vs) for a in "xyz"]
+    dl = step * max(max(h_ - l_ for h_, l_ in zip(hi, lo)), 1e-9 * span)
+    name = {_PMC_IN: "IN", _PMC_OUT: "OUT"}
+    out = []
+    for i, f in enumerate(brep.faces()):
+        if f.surface is None:
+            continue
+        X = _face_representative_point(f)
+        if X is None:
+            out.append((i, "no point"))
+            continue
+        n = _face_normal_at(f, X)
+        o = _point_in_brep_solid(X + n * dl, brep)
+        ii = _point_in_brep_solid(X - n * dl, brep)
+        if not (o == _PMC_OUT and ii == _PMC_IN):
+            out.append((i, "%s/%s" % (name.get(o, "ON"), name.get(ii, "ON"))))
+    return out
 
 
 def brep_report(brep, reference=None, ang_step=0.2):
@@ -95,32 +114,33 @@ def brep_report(brep, reference=None, ang_step=0.2):
     # Эйлер–Пуанкаре: V − E + F − R = 2(S − H), откуда род (число сквозных дыр) H = S − χ/2.
     род = S - (V - E + F - R) / 2.0
     отчёт = {
-        "V": V, "E": E, "F": F, "R": R, "оболочек": S, "хи": _хи,
-        "хи_минус_R": V - E + F - R,
-        "род": род,
-        "граней": len(грани),
-        "типы_граней": dict(типы),
-        "замкнутых_рёбер": замкнутых,
-        "швов": швов,
-        "висячих_рёбер": висячих,
-        "не_манифолд_рёбер": немани,
-        "инварианты": list(ошибки),
-        "меш": m,
-        "расхождения": [],
+        "V": V, "E": E, "F": F, "R": R, "shells": S, "chi": _хи,
+        "chi_minus_R": V - E + F - R,
+        "genus": род,
+        "faces": len(грани),
+        "face_types": dict(типы),
+        "closed_edges": замкнутых,
+        "seams": швов,
+        "dangling_edges": висячих,
+        "nonmanifold_edges": немани,
+        "invariants": list(ошибки),
+        "orientation": orientation_faults(brep),
+        "mesh": m,
+        "discrepancies": [],
     }
     if reference:
-        if "объём" in reference and reference["объём"]:
-            откл = abs(m["объём"] / reference["объём"] - 1.0)
-            отчёт["объём_отклонение"] = откл
-            if откл > reference.get("допуск", 0.025):
-                отчёт["расхождения"].append(
-                    "объём %.4f против %.4f (%.2f%%)"
-                    % (m["объём"], reference["объём"], откл * 100))
-        if "род" in reference and род is not None and abs(род - reference["род"]) > 1e-9:
-            отчёт["расхождения"].append("род %s против %s" % (род, reference["род"]))
-        if "граней" in reference and len(грани) != reference["граней"]:
-            отчёт["расхождения"].append("граней %d против %d"
-                                        % (len(грани), reference["граней"]))
+        if "volume" in reference and reference["volume"]:
+            откл = abs(m["volume"] / reference["volume"] - 1.0)
+            отчёт["volume_deviation"] = откл
+            if откл > reference.get("tolerance", 0.025):
+                отчёт["discrepancies"].append(
+                    "volume %.4f vs %.4f (%.2f%%)"
+                    % (m["volume"], reference["volume"], откл * 100))
+        if "genus" in reference and род is not None and abs(род - reference["genus"]) > 1e-9:
+            отчёт["discrepancies"].append("genus %s vs %s" % (род, reference["genus"]))
+        if "faces" in reference and len(грани) != reference["faces"]:
+            отчёт["discrepancies"].append("faces %d vs %d"
+                                        % (len(грани), reference["faces"]))
     return отчёт
 
 
@@ -130,25 +150,27 @@ def report_text(отчёт, заголовок=""):
     out = []
     if заголовок:
         out.append("=== %s ===" % заголовок)
-    out.append("  (V,E,F,R)=(%d,%d,%d,%d) оболочек=%s χ−R=%d род=%s"
-          % (отчёт["V"], отчёт["E"], отчёт["F"], отчёт["R"], отчёт["оболочек"],
-             отчёт["хи_минус_R"], отчёт["род"]))
-    out.append("  граней %d: %s" % (отчёт["граней"], отчёт["типы_граней"]))
-    out.append("  замкнутых рёбер %d, швов %d, висячих %d, не-манифолд %d"
-          % (отчёт["замкнутых_рёбер"], отчёт["швов"], отчёт["висячих_рёбер"],
-             отчёт["не_манифолд_рёбер"]))
-    m = отчёт["меш"]
-    out.append("  меш: %d треуг, граничных %d (%s), объём %.4f, площадь %.4f, вывернутых %d, сшивок %d"
-          % (m["треугольников"], m["граничных"],
-             "ГЕРМЕТИЧЕН" if m["герметичен"] else "ДЫРЯВЫЙ",
-             m["объём"], m["площадь"], m["вывернутых"], m["сшивок"]))
-    if отчёт["инварианты"]:
-        for e in отчёт["инварианты"]:
+    out.append("  (V,E,F,R)=(%d,%d,%d,%d) shells=%s χ−R=%d genus=%s"
+          % (отчёт["V"], отчёт["E"], отчёт["F"], отчёт["R"], отчёт["shells"],
+             отчёт["chi_minus_R"], отчёт["genus"]))
+    out.append("  faces %d: %s" % (отчёт["faces"], отчёт["face_types"]))
+    out.append("  closed edges %d, seams %d, dangling %d, non-manifold %d"
+          % (отчёт["closed_edges"], отчёт["seams"], отчёт["dangling_edges"],
+             отчёт["nonmanifold_edges"]))
+    m = отчёт["mesh"]
+    out.append("  mesh: %d tris, border %d (%s), volume %.4f, area %.4f, inverted %d, stitches %d"
+          % (m["triangles"], m["border_edges"],
+             "WATERTIGHT" if m["watertight"] else "LEAKY",
+             m["volume"], m["area"], m["inverted"], m["stitches"]))
+    if отчёт["invariants"]:
+        for e in отчёт["invariants"]:
             out.append("  ⚠ %s" % e)
-    for r in отчёт["расхождения"]:
-        out.append("  ⚠ РАСХОЖДЕНИЕ: %s" % r)
-    if not отчёт["инварианты"] and not отчёт["расхождения"] and m["герметичен"]:
-        out.append("  ✅ чисто")
+    for r in отчёт["discrepancies"]:
+        out.append("  ⚠ DISCREPANCY: %s" % r)
+    for i, side in отчёт.get("orientation", ()):
+        out.append("  ⚠ face %d: wrong material side (%s outside/inside)" % (i, side))
+    if not отчёт["invariants"] and not отчёт["discrepancies"] and m["watertight"] and not отчёт.get("orientation"):
+        out.append("  ✅ clean")
     return "\n".join(out)
 
 
@@ -181,15 +203,15 @@ def assert_body(brep, oracle=None, focus=None, n=2000, seed=1, tol_vol=0.025,
     """
     беды = []
     отч = brep_report(brep, ang_step=ang_step)
-    if отч["инварианты"]:
-        беды.extend(отч["инварианты"])
-    if not отч["меш"]["герметичен"]:
-        беды.append("меш НЕ герметичен: %d граничных рёбер" % отч["меш"]["граничных"])
+    if отч["invariants"]:
+        беды.extend(отч["invariants"])
+    if not отч["mesh"]["watertight"]:
+        беды.append("the mesh is NOT watertight: %d border edges" % отч["mesh"]["border_edges"])
     if reference_volume:
-        откл = abs(отч["меш"]["объём"] / reference_volume - 1.0)
+        откл = abs(отч["mesh"]["volume"] / reference_volume - 1.0)
         if откл > tol_vol:
-            беды.append("объём %.4f против %.4f (%.2f%%)"
-                        % (отч["меш"]["объём"], reference_volume, откл * 100))
+            беды.append("volume %.4f vs %.4f (%.2f%%)"
+                        % (отч["mesh"]["volume"], reference_volume, откл * 100))
     if oracle is not None:
         vs = [v.point for v in brep.all_vertices()]
         if vs:
@@ -213,6 +235,6 @@ def assert_body(brep, oracle=None, focus=None, n=2000, seed=1, tol_vol=0.025,
                 if oracle(p) != (_point_in_brep_solid(p, brep, 1e-9) == _PMC_IN):
                     промахи += 1
             if промахи:
-                беды.append("CSG: %d промахов из %d" % (промахи, len(точки)))
+                беды.append("CSG: %d misses out of %d" % (промахи, len(точки)))
     return беды
 

@@ -12,6 +12,7 @@
     facade_module, core_module             что подгрузить
     fs_rules, fs_base, deny_*              файловый доступ
     script_files                           файловые операции из самого скрипта
+    allow_del                              инструкция `del` (по умолчанию есть)
     DANGER_run_in_current_process          режим
 
 **Список растёт.** Обработчик запросов ядра — четырнадцатый. Каждый новый — правка в трёх
@@ -51,7 +52,8 @@ def проверить_параметры(source=None, serotonin=None, inputs=No
                         multiplier=None, cortisol_cap=None, facade_module=None,
                         core_module=None, fs_rules=None, fs_base=None,
                         on_core_request=None, run_in_current_process=False, timeout=None,
-                        on_output=None, без_исходника=False, script_files=False):
+                        on_output=None, без_исходника=False, script_files=False,
+                        allow_del=True, link_mode="deny", link_exceptions=None):
     """Проверить параметры прогона. ОДНА функция для `run`, `run_async` и объекта.
 
     Было: объект и `run` проверяли каждый своё. `serotonin=0` и `multiplier=0` `run`
@@ -191,7 +193,42 @@ def проверить_параметры(source=None, serotonin=None, inputs=No
         raise ValueError(
             "script_files=True, а файловой системы прогона нет: скрипту нечего открывать. "
             "Флаг работает вместе с core_module, fs_rules и fs_base")
+    if not isinstance(allow_del, bool):
+        raise ValueError("allow_del — True или False, получено %r" % (allow_del,))
+    _проверить_ссылки(link_mode, link_exceptions, core_module)
     return пути
+
+
+РЕЖИМЫ_ССЫЛОК = ("deny", "deny_except", "allow")
+
+
+def _проверить_ссылки(link_mode, link_exceptions, core_module):
+    """Режим ссылок и список папок-исключений: форма и согласованность.
+
+    Смысл путей (абсолютный ли, без шаблона ли) проверяет слой правил при сборке файловой
+    системы, как и правила: разбор пути — его дело. Ошибка там приходит хосту видом
+    `host_setup` с причиной в `debug`.
+    """
+    if not isinstance(link_mode, str) or link_mode not in РЕЖИМЫ_ССЫЛОК:
+        raise ValueError("link_mode — один из %s, получено %r"
+                         % (", ".join(РЕЖИМЫ_ССЫЛОК), link_mode))
+    if link_exceptions is not None:
+        if isinstance(link_exceptions, str) or not isinstance(link_exceptions, (list, tuple)):
+            raise ValueError("link_exceptions — список абсолютных путей папок, получено %r"
+                             % (link_exceptions,))
+        for путь in link_exceptions:
+            if not isinstance(путь, str) or not путь:
+                raise ValueError("link_exceptions — список путей, встретилось %r" % (путь,))
+        if link_exceptions and link_mode != "deny_except":
+            # Молча не действующий список оставил бы хоста в уверенности, что шрифты
+            # читаются по исключению.
+            raise ValueError("link_exceptions действуют только при link_mode=\"deny_except\", "
+                             "а задан %r" % (link_mode,))
+    if core_module is None and (link_mode != "deny" or link_exceptions):
+        # Без файловой системы ссылкам взяться неоткуда — режим не значил бы ничего.
+        raise ValueError(
+            "link_mode/link_exceptions заданы, а core_module нет: ссылки бывают только в "
+            "файлах прогона, а файловой системы у него нет")
 
 
 class TyphonHeavyRunParameters(object):
@@ -214,19 +251,19 @@ class TyphonHeavyRunParameters(object):
 
     __slots__ = ("source", "serotonin", "inputs", "values", "multiplier", "cortisol_cap",
                  "facade_module", "core_module", "fs_rules", "fs_base",
-                 "deny_symlinks", "deny_multilink", "on_core_request",
-                 "run_in_current_process", "timeout", "script_files")
+                 "link_mode", "link_exceptions", "on_core_request",
+                 "run_in_current_process", "timeout", "script_files", "allow_del")
 
     _ПОЛЯ = ("source", "serotonin", "inputs", "values", "multiplier", "cortisol_cap",
              "facade_module", "core_module", "fs_rules", "fs_base",
-             "deny_symlinks", "deny_multilink", "on_core_request",
-             "run_in_current_process", "timeout", "script_files")
+             "link_mode", "link_exceptions", "on_core_request",
+             "run_in_current_process", "timeout", "script_files", "allow_del")
 
     def __init__(self, source=None, serotonin=None, inputs=None, values=None,
                  multiplier=None, cortisol_cap=None, facade_module=None, core_module=None,
-                 fs_rules=None, fs_base=None, deny_symlinks=True, deny_multilink=True,
+                 fs_rules=None, fs_base=None, link_mode="deny", link_exceptions=None,
                  on_core_request=None, run_in_current_process=False, timeout=None,
-                 script_files=False):
+                 script_files=False, allow_del=True):
         object.__setattr__(self, "source", source)
         object.__setattr__(self, "serotonin", serotonin)
         object.__setattr__(self, "inputs", inputs)
@@ -237,8 +274,11 @@ class TyphonHeavyRunParameters(object):
         object.__setattr__(self, "core_module", core_module)
         object.__setattr__(self, "fs_rules", fs_rules)
         object.__setattr__(self, "fs_base", fs_base)
-        object.__setattr__(self, "deny_symlinks", bool(deny_symlinks))
-        object.__setattr__(self, "deny_multilink", bool(deny_multilink))
+        # Ссылки в файлах прогона (0.11.1, вместо двух флажков `deny_symlinks` /
+        # `deny_multilink`): `deny`, `deny_except` со списком папок, `allow`. Смысл — у слоя
+        # правил (`facades/fs_layer.py`), здесь — форма и согласованность.
+        object.__setattr__(self, "link_mode", link_mode)
+        object.__setattr__(self, "link_exceptions", link_exceptions)
         object.__setattr__(self, "on_core_request", on_core_request)
         object.__setattr__(self, "run_in_current_process", bool(run_in_current_process))
         # Сколько ждать ЗАДАЧУ. `None` — взять умолчание пула.
@@ -250,6 +290,8 @@ class TyphonHeavyRunParameters(object):
         # Скрипту можно работать с файлами (`open`, `os`) — в пределах правил прогона. Без
         # приведения к bool: проверка ниже отвергнет не-bool, а не поймёт его по-своему.
         object.__setattr__(self, "script_files", script_files)
+        # `del` у скрипта (0.10.0). По умолчанию есть; False — прежний отказ, побайтно.
+        object.__setattr__(self, "allow_del", allow_del)
         self._проверить()
 
     # ───────────────────────── неизменяемость ─────────────────────────
@@ -306,7 +348,11 @@ class TyphonHeavyRunParameters(object):
             fs_rules=self.fs_rules, fs_base=self.fs_base,
             on_core_request=self.on_core_request,
             run_in_current_process=self.run_in_current_process, timeout=self.timeout,
-            без_исходника=True, script_files=self.script_files)
+            без_исходника=True, script_files=self.script_files, allow_del=self.allow_del,
+            link_mode=self.link_mode, link_exceptions=self.link_exceptions)
+        if self.link_exceptions is not None:
+            # Свой кортеж: список хоста, поправленный после сборки, не должен менять объект.
+            object.__setattr__(self, "link_exceptions", tuple(self.link_exceptions))
         # ⚠ Порядок путей СОХРАНЯЕТСЯ: он определяет порядок в промпте, а модель читает
         # сверху вниз и первой должна видеть точку входа.
         object.__setattr__(self, "facade_module", пути)
@@ -323,7 +369,7 @@ class TyphonHeavyRunParameters(object):
                 куски.append("source=<%d символов>" % len(значение))
             elif имя == "on_core_request":
                 куски.append("on_core_request=<задан>")
-            elif имя in ("inputs", "values", "fs_rules"):
+            elif имя in ("inputs", "values", "fs_rules", "link_exceptions"):
                 куски.append("%s=<%d>" % (имя, len(значение)))
             else:
                 куски.append("%s=%r" % (имя, значение))

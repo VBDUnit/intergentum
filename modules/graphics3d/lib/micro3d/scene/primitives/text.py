@@ -158,6 +158,7 @@ class Text(GeneratedObject):
     persist = ("text", "font", "size", "height", "segments", "spacing", "family", "fonts")  # m3d: аргументы конструктора (АРХ_IO §2)
     __slots__ = ("text", "font", "size", "height", "segments", "spacing", "family", "_fonts")
     type_name = "text"
+    upright = True                 # стоит по вертикали сцены (АРХ_ОСИ §4.1)
 
     def __init__(self, text="Text", font="r", size=1.0, height=0.2,
                  segments=4, spacing=0.0, family="serif", fonts=None):
@@ -177,7 +178,7 @@ class Text(GeneratedObject):
     def _build(self, h):
         steps = _chk_seg(h, "segments", self.segments, 1)
         if not isinstance(self.text, str) or not self.text:
-            raise MalformedError("Text: пустая строка")
+            raise MalformedError("Text: empty string")
         if self.height <= 1e-9:
             raise MalformedError("Text: height > 0")
         # §7: бояться на этапе ПОДГОТОВКИ. Заряд по (буквы × детализация) ДО того, как
@@ -195,7 +196,7 @@ class Text(GeneratedObject):
         h.stress_amount(n_ch * steps * 4.0)            # §3 величина: буквы × детализация
         h.charge(n_ch * steps * 16384)                 # память списков ДО построения
         if self.font not in VARIANTS:
-            raise MalformedError("Text: начертание ∈ %s" % (list(VARIANTS),))
+            raise MalformedError("Text: style ∈ %s" % (list(VARIANTS),))
         face = self._fonts.face(self.family, self.font, h)
         s = self.size / float(face.upem)
 
@@ -227,7 +228,7 @@ class Text(GeneratedObject):
                         h.charge(gpm.vertex_count * 32)
             pen += face.advance(gid) * s + self.spacing
         if not glyph_pms:
-            raise MalformedError("Text: в строке нет глифов с контуром")
+            raise MalformedError("Text: the string has no glyphs with a contour")
         # объединить все глиф-группы в ОДИН PolyMesh (буквы независимы, не сшиваются)
         pm = _merge_polymeshes(h, glyph_pms)
         _string_caps_uv(pm, h)

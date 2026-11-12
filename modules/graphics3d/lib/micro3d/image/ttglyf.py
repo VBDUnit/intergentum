@@ -80,7 +80,7 @@ class TrueTypeFace(SfntFace):
         self._go, self._gl = reader.need("glyf")
         fmt = reader.index_to_loc_format
         if fmt not in (0, 1):
-            raise DecodeError("шрифт: indexToLocFormat %d" % fmt)
+            raise DecodeError("font: indexToLocFormat %d" % fmt)
         self._long = fmt == 1
         # зона базовой линии для привязки растра (как первая пара BlueValues CFF): глиф, стоящий на
         # базовой линии, перехлёстывает её на ~1.5 % em
@@ -105,7 +105,7 @@ class TrueTypeFace(SfntFace):
         if a == b:
             return 0, 0
         if b < a or b > self._gl:
-            raise DecodeError("шрифт: запись loca %d не по порядку или за glyf" % gid)
+            raise DecodeError("font: loca record %d out of order or past glyf" % gid)
         return self._go + a, self._go + b
 
     def _outline(self, gid, h, acc):
@@ -116,7 +116,7 @@ class TrueTypeFace(SfntFace):
         if a == b:
             return []
         if b - a < 10:
-            raise DecodeError("шрифт: глиф %d короче своего заголовка" % gid)
+            raise DecodeError("font: glyph %d is shorter than its header" % gid)
         nc = _i16(self.sfnt.data, a)
         if nc >= 0:
             return self._simple(a, b, nc, h, acc)
@@ -127,11 +127,11 @@ class TrueTypeFace(SfntFace):
         h.strangeness(nc, _P_CONTOURS)                 # заявленное — страх первым
         p = a + 10
         if p + 2 * nc + 2 > b:
-            raise DecodeError("шрифт: концы контуров за глифом")
+            raise DecodeError("font: contour ends past the glyph")
         ends = struct.unpack_from(">%dH" % nc, d, p) if nc else ()
         for i in range(1, nc):
             if ends[i] <= ends[i - 1]:
-                raise DecodeError("шрифт: концы контуров не по возрастанию")
+                raise DecodeError("font: contour ends not ascending")
         npts = ends[-1] + 1 if nc else 0
         h.strangeness(npts, _P_POINTS)
         acc[0] += npts
@@ -143,23 +143,23 @@ class TrueTypeFace(SfntFace):
         il = _u16(d, p)
         p += 2 + il                                     # инструкции: ПРОПУСК, никогда не исполняются
         if p > b:
-            raise DecodeError("шрифт: инструкции за глифом")
+            raise DecodeError("font: instructions past the glyph")
         flags = bytearray(npts)
         i = 0
         while i < npts:
             if p >= b:
-                raise DecodeError("шрифт: флаги за глифом")
+                raise DecodeError("font: flags past the glyph")
             f = d[p]
             p += 1
             flags[i] = f
             i += 1
             if f & _REPEAT:
                 if p >= b:
-                    raise DecodeError("шрифт: повтор флага за глифом")
+                    raise DecodeError("font: flag repeat past the glyph")
                 r = d[p]
                 p += 1
                 if i + r > npts:
-                    raise DecodeError("шрифт: повтор флага за числом точек")
+                    raise DecodeError("font: flag repeat past the point count")
                 flags[i:i + r] = bytes((f,)) * r
                 i += r
         xs = [0] * npts
@@ -168,13 +168,13 @@ class TrueTypeFace(SfntFace):
             f = flags[i]
             if f & _X_SHORT:
                 if p >= b:
-                    raise DecodeError("шрифт: координаты x за глифом")
+                    raise DecodeError("font: x coordinates past the glyph")
                 dv = d[p]
                 p += 1
                 v += dv if f & _X_SAME_POS else -dv
             elif not f & _X_SAME_POS:
                 if p + 2 > b:
-                    raise DecodeError("шрифт: координаты x за глифом")
+                    raise DecodeError("font: x coordinates past the glyph")
                 v += _i16(d, p)
                 p += 2
             xs[i] = v
@@ -184,13 +184,13 @@ class TrueTypeFace(SfntFace):
             f = flags[i]
             if f & _Y_SHORT:
                 if p >= b:
-                    raise DecodeError("шрифт: координаты y за глифом")
+                    raise DecodeError("font: y coordinates past the glyph")
                 dv = d[p]
                 p += 1
                 v += dv if f & _Y_SAME_POS else -dv
             elif not f & _Y_SAME_POS:
                 if p + 2 > b:
-                    raise DecodeError("шрифт: координаты y за глифом")
+                    raise DecodeError("font: y coordinates past the glyph")
                 v += _i16(d, p)
                 p += 2
             ys[i] = v
@@ -208,7 +208,7 @@ class TrueTypeFace(SfntFace):
         n = 0
         while True:
             if p + 4 > b:
-                raise DecodeError("шрифт: компонент за глифом")
+                raise DecodeError("font: component past the glyph")
             flags = _u16(d, p)
             gi = _u16(d, p + 2)
             p += 4
@@ -220,7 +220,7 @@ class TrueTypeFace(SfntFace):
             h.fear_total("glyph components", 1, _P_TASK_COMPONENTS)
             if flags & _ARG_WORDS:
                 if p + 4 > b:
-                    raise DecodeError("шрифт: аргументы компонента за глифом")
+                    raise DecodeError("font: component arguments past the glyph")
                 if flags & _ARGS_XY:
                     a1, a2 = _i16(d, p), _i16(d, p + 2)
                 else:
@@ -228,7 +228,7 @@ class TrueTypeFace(SfntFace):
                 p += 4
             else:
                 if p + 2 > b:
-                    raise DecodeError("шрифт: аргументы компонента за глифом")
+                    raise DecodeError("font: component arguments past the glyph")
                 a1, a2 = d[p], d[p + 1]
                 if flags & _ARGS_XY:                    # байты со знаком
                     a1 = a1 - 256 if a1 > 127 else a1
@@ -237,17 +237,17 @@ class TrueTypeFace(SfntFace):
             m00, m01, m10, m11 = 1.0, 0.0, 0.0, 1.0     # x' = m00·x + m10·y ; y' = m01·x + m11·y
             if flags & _HAVE_SCALE:
                 if p + 2 > b:
-                    raise DecodeError("шрифт: масштаб компонента за глифом")
+                    raise DecodeError("font: component scale past the glyph")
                 m00 = m11 = _f2dot14(d, p)
                 p += 2
             elif flags & _HAVE_XY_SCALE:
                 if p + 4 > b:
-                    raise DecodeError("шрифт: масштаб компонента за глифом")
+                    raise DecodeError("font: component scale past the glyph")
                 m00, m11 = _f2dot14(d, p), _f2dot14(d, p + 2)
                 p += 4
             elif flags & _HAVE_2X2:
                 if p + 8 > b:
-                    raise DecodeError("шрифт: матрица компонента за глифом")
+                    raise DecodeError("font: component matrix past the glyph")
                 m00, m01 = _f2dot14(d, p), _f2dot14(d, p + 2)
                 m10, m11 = _f2dot14(d, p + 4), _f2dot14(d, p + 6)
                 p += 8
@@ -268,7 +268,7 @@ class TrueTypeFace(SfntFace):
                 parent = [pt for c in out for pt in c]
                 kid = [pt for c in child for pt in c]
                 if not (0 <= a1 < len(parent) and 0 <= a2 < len(kid)):
-                    raise DecodeError("шрифт: якорная точка компонента вне диапазона")
+                    raise DecodeError("font: component anchor point out of range")
                 dx = parent[a1][0] - kid[a2][0]
                 dy = parent[a1][1] - kid[a2][1]
             if dx or dy:

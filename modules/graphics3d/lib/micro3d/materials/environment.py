@@ -28,12 +28,12 @@ def _rgb(v, what):
     try:
         t = tuple(float(c) for c in v)
     except (TypeError, ValueError):
-        raise MalformedError("%s: число или RGB" % what)
+        raise MalformedError("%s: a number or RGB" % what)
     if len(t) == 1:
         t = t * 3
     # знак любой: отрицательная яркость — пасхалка (АРХ_СВЕТ_КАМЕРЫ §0 п.1); NaN и ∞ — отказ
     if len(t) < 3 or any(c != c or c in (float("inf"), float("-inf")) for c in t[:3]):
-        raise MalformedError("%s: конечные числа" % what)
+        raise MalformedError("%s: finite numbers" % what)
     return t[:3]
 
 
@@ -41,19 +41,19 @@ def _field(value, mapping, default_mapping, what):
     """Значение → (узел-поле, константа или None)."""
     if isinstance(value, Node):
         if mapping is not None:
-            raise MalformedError("%s: проекция задаётся у текстуры, а не у готового узла" % what)
+            raise MalformedError("%s: the mapping is set on the texture, not on a ready node" % what)
         check_points([value], miss=True)               # поле над промахом: отказ ДО рендера
         return value, None
     if all(hasattr(value, a) for a in ("inputs", "coords_node", "evaluate")):    # текстура
         if mapping is not None and not isinstance(mapping, Mapping):
-            raise MalformedError("%s: mapping — проекция (Mapping)" % what)
+            raise MalformedError("%s: mapping — a projection (Mapping)" % what)
         if mapping is None and getattr(value, "mapping", None) is None:
             mapping = default_mapping                  # своя проекция текстуры — её выбор
         node = Tex(value, mapping)
         check_points([node], miss=True)                # поле над промахом: отказ ДО рендера
         return node, None
     if mapping is not None:
-        raise MalformedError("%s: проекция имеет смысл только у текстуры" % what)
+        raise MalformedError("%s: a mapping makes sense only on a texture" % what)
     return None, value
 
 
@@ -71,11 +71,11 @@ class Background:
             try:
                 c = tuple(float(x) for x in const)
             except (TypeError, ValueError):
-                raise MalformedError("Background: RGBA, текстура или узел")
+                raise MalformedError("Background: RGBA, a texture or a node")
             if len(c) == 3:
                 c = c + (1.0,)
             if len(c) != 4:
-                raise MalformedError("Background: RGBA (4 числа) или RGB")
+                raise MalformedError("Background: RGBA (4 numbers) or RGB")
             const = c
         self.node = node
         self.constant = const
@@ -107,9 +107,9 @@ class Environment:
         try:
             s = float(strength)
         except (TypeError, ValueError):
-            raise MalformedError("Environment.strength: конечное число")
+            raise MalformedError("Environment.strength: a finite number")
         if s != s or s in (float("inf"), float("-inf")):       # знак любой (пасхалка)
-            raise MalformedError("Environment.strength: конечное число")
+            raise MalformedError("Environment.strength: a finite number")
         self.node = node
         self.strength = s
         self.visible = bool(visible)
@@ -118,7 +118,7 @@ class Environment:
             self.mean = tuple(c * s for c in self.constant)
         else:
             self.constant = None
-            self.mean = tuple(c * s for c in _rgb(_mean_of(node), "Environment: среднее поля"))
+            self.mean = tuple(c * s for c in _rgb(_mean_of(node), "Environment: field mean"))
 
     @classmethod
     def of(cls, value):
@@ -157,13 +157,16 @@ def _mean_of(node):
     среднему — АРХ §22.9 п.4). Поле без текстуры на входе — значение в точке (константа)."""
     if isinstance(node, Tex):
         tex = node.texture
+        km = getattr(tex, "known_mean", None)          # средняя известна без растра (лайтбокс: ленивый)
+        if km is not None:
+            return km()
         params = {}
         for k, v in tex.inputs().items():
             pv = v
             if hasattr(v, "evaluate") and hasattr(v, "inputs"):
                 pv = _mean_of(Tex(v))
             elif isinstance(v, Node):
-                raise MalformedError("Environment: параметр-узел текстуры — среднее не определено")
+                raise MalformedError("Environment: a texture parameter node — the mean is undefined")
             params[k] = pv
         dims = node.inputs["coords"].dims
         p = (0.5,) * dims
@@ -171,4 +174,4 @@ def _mean_of(node):
         return tex.evaluate(Coords(p, big, big), params)
     if isinstance(node, Const):
         return node.value
-    raise MalformedError("Environment: среднее поля — у текстуры или константы")
+    raise MalformedError("Environment: field mean — only for a texture or a constant")

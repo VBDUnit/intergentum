@@ -2,13 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # external-environment
-"""Фасад документов над семейством microdoc 1.2.2. TyphonHeavy 0.7.1 / 0.8.0.
+"""Фасад документов над семейством microdoc 1.4.0. TyphonHeavy 0.11.0.
 
 **Что видит модель.** Пять привычных пакетов — `docx` (python-docx), `openpyxl`, `pptx`
-(python-pptx), `pypdf` (и он же `PyPDF2`), `markitdown` — готовы без импорта, как после
-`import docx` и т. д. Шестая точка — `doctools`: то, чего у этих пакетов нет и что умеет
-либа (ГОСТ-оформление, markdown/HTML → docx/pdf, рендер страниц в PNG/SVG, скрытое
-содержимое). Её описание говорит о себе прямо: в весах её нет, маскировать не подо что.
+(python-pptx), `pypdf` (и `PyPDF2`), `markitdown` — модулями, как в Python: импорт
+(`from docx.shared import Pt`, `from openpyxl.styles import Font`), типы с настоящими полными
+именами (`<class 'docx.document.Document'>`), вызов типа (`Font(bold=True)`,
+`pypdf.PdfReader(f)`), скобки и перебор (`ws['A1']`, `wb['Sheet']`, `for slide in
+prs.slides`), `with` у PDF, файл скрипта вместо пути. Подмодули (`docx.shared`,
+`openpyxl.styles`, `pptx.util`…) ведут на сам модуль: в нём их имена. Шестая точка —
+`doctools`: то, чего у этих пакетов нет и что умеет либа (ГОСТ-оформление, markdown/HTML →
+docx/pdf/pptx/xlsx с предупреждениями 1.4.0, рендер страниц, скрытое содержимое).
 
 **Как устроены docx/pptx/openpyxl.** Как и сами python-docx, python-pptx и openpyxl: объект —
 тонкая обёртка над XML части пакета. Чистую заготовку файла делает либа (`create`), дальше
@@ -34,12 +38,21 @@ import datetime as _dt
 import re
 from datetime import date, datetime, time      # для аннотаций возврата
 
+_ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_release", "typhon_type",
+               "typhon_visible", "typhon_constructor", "typhon_getitem", "typhon_setitem",
+               "typhon_delitem", "typhon_iter", "typhon_next", "typhon_len",
+               "typhon_contains", "typhon_str", "typhon_repr", "typhon_exclude", "NOT_MINE",
+               "STOP", "is_script_file", "script_file_read", "script_file_write",
+               "script_file_name", "ScriptFileToken")
 try:
-    from typhon_heavy.facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    from typhon_heavy import facade_kit as _кит
 except ImportError:                                            # голый Python
-    from facade_kit import (
-        Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible)
+    import facade_kit as _кит
+(Facade, FacadeRefusal, Group, typhon_release, typhon_type, typhon_visible,
+ typhon_constructor, typhon_getitem, typhon_setitem, typhon_delitem, typhon_iter, typhon_next,
+ typhon_len, typhon_contains, typhon_str, typhon_repr, typhon_exclude, NOT_MINE, STOP,
+ is_script_file, script_file_read, script_file_write, script_file_name, ScriptFileToken) = (
+    getattr(_кит, _и) for _и in _ИМЕНА_КИТА)
 
 import microooxml as _ooxml
 import microread as _read
@@ -159,6 +172,34 @@ class _Мост(_ooxml.Budget):
         self.__dict__["отражено"] = 0
 
 
+def _тексты_предупреждений(мост):
+    """Канал предупреждений документа (microdoc 1.4.0) → строки для скрипта. Свой текст, а
+    не str(Warn): тот пишет повторы по-русски."""
+    канал = getattr(мост, "_warnings", None)          # не трогаем, если не заводили
+    if канал is None:
+        return []
+    итог = []
+    for w in канал.items:
+        мост.общий.stress(1)
+        место = " ".join(str(x) for x in (w.part, w.ref) if x)
+        текст = "[%s] %s%s" % (w.code, (место + ": ") if место else "", w.message or "")
+        if w.count > 1:
+            текст += " (%d times)" % w.count
+        итог.append(текст)
+    return итог
+
+
+def _элемент_списка(список, idx, текст):
+    """obj[i] и obj[a:b] над списком — как у list: отрицательные с конца, срез — список."""
+    if isinstance(idx, slice):
+        return список[idx]
+    if isinstance(idx, bool) or not isinstance(idx, int):
+        _не_тот_тип("indices must be integers or slices")
+    if not -len(список) <= idx < len(список):
+        _отказ(текст)
+    return список[idx]
+
+
 # ═════════════════════════ отказы ═════════════════════════
 
 def _отказ(текст):
@@ -189,11 +230,38 @@ def _либа(функция, *арг, **кв):
 
 # ═════════════════════════ файлы ═════════════════════════
 
+ПОРЦИЯ_ФАЙЛА = 1 << 20
+
+
+def _прочитать_открытый(milieu, fp):
+    """Байты файла, открытого скриптом в 'rb' (жетон языка), — целиком, сразу, кусками:
+    жетон живёт только во время вызова. Заряд чтения отпускается, как у файла по имени:
+    дальше байты держит тот, кому они нужны."""
+    куски = []
+    всего = 0
+    while True:
+        кусок = script_file_read(fp, ПОРЦИЯ_ФАЙЛА)
+        if not кусок:
+            break
+        куски.append(кусок)
+        всего += len(кусок)
+        milieu.organism.stress_magnitude(всего, БИТ_ДЛИНЫ)
+    данные = b"".join(куски)
+    # Чтение жетона язык заряжает на кортизол фасада — отпускаем. Обычный файл Python
+    # (фасад в голом Python) не заряжается ничем, и отпускать нечего.
+    if isinstance(fp, ScriptFileToken):
+        milieu.organism.release(всего)
+    _оплатить(milieu.organism, всего)
+    return данные
+
+
 def _прочитать(milieu, путь, чего="file"):
     if isinstance(путь, (bytes, bytearray)):
         return bytes(путь)
+    if is_script_file(путь):
+        return _прочитать_открытый(milieu, путь)
     if not isinstance(путь, str):
-        _не_тот_тип("expected a file name as str")
+        _не_тот_тип("expected a file name or a file opened with 'rb'")
     try:
         данные = bytes(milieu.sfs.read_bytes(путь))
     except FileNotFoundError:
@@ -214,8 +282,13 @@ def _прочитать(milieu, путь, чего="file"):
 
 
 def _записать(milieu, путь, данные):
+    if is_script_file(путь):
+        длина = len(данные)
+        _оплатить(milieu.organism, длина)
+        script_file_write(путь, bytes(данные))
+        return
     if not isinstance(путь, str):
-        _не_тот_тип("expected a file name as str")
+        _не_тот_тип("expected a file name or a file opened with 'wb'")
     длина = len(данные)
     _оплатить(milieu.organism, длина)
     try:
@@ -493,6 +566,12 @@ EMU_TWIP = 635
 def _число(значение, что):
     if isinstance(значение, bool) or not isinstance(значение, (int, float)):
         _не_тот_тип("%s must be a number" % что)
+    return значение
+
+
+def _целое(значение, что):
+    if isinstance(значение, bool) or not isinstance(значение, int):
+        _не_тот_тип("%s must be a whole number" % что)
     return значение
 
 
@@ -807,11 +886,11 @@ def _новый_docx(milieu):
 class Document:
     """Документ Word: пакет либы и дерево главной части."""
 
+    TYPHON_QUALNAME = "docx.document.Document"
     TYPHON_DESCRIPTION = (
-        "A Word document, as python-docx's Document: docx.Document() makes a new one, "
-        "docx.Document('file.docx') opens one. Paragraphs, runs, tables, pictures, sections, "
-        "headers and footers, styles. Untouched parts of an opened file are saved back as "
-        "they were.")
+        ("A Word document: docx.Document() makes a new one, docx.Document('file.docx') "
+        "opens one. Paragraphs, runs, tables, pictures, sections, headers and footers, "
+        "styles. Untouched parts of an opened file are saved back as they were."))
 
     def __init__(self, milieu, пакет=None):
         self.milieu = milieu
@@ -1027,20 +1106,21 @@ class Document:
         return [Section(self.milieu, self, у) for у in узлы]
 
     @typhon_visible(
-        "Styles by name, as a plain dict: doc.styles['Normal'].font.size = Pt(12). Names are "
-        "as Word shows them ('Heading 1', 'List Bullet', 'Table Grid').")
+        "Styles by name: doc.styles['Normal'].font.size = Pt(12); 'Heading 1' in "
+        "doc.styles; for style in doc.styles. Names are as Word shows them ('Heading 1', "
+        "'List Bullet', 'Table Grid').")
     @property
-    def styles(self) -> dict:
+    def styles(self) -> "Styles":
         self.milieu.organism.stress(1)
         итог = {}
         for с in self._узлы_стилей():
             ст = Style(self.milieu, self, с)
             итог[ст.name] = ст
-        return итог
+        return Styles(self.milieu, итог)
 
     @typhon_visible(
-        "Document properties (title, author, subject, keywords, comments, category, "
-        "created, modified, last_modified_by, revision), as python-docx's core_properties.")
+        ("Document properties (title, author, subject, keywords, comments, category, "
+        "created, modified, last_modified_by, revision)."))
     @property
     def core_properties(self) -> "CoreProperties":
         self.milieu.organism.stress(1)
@@ -1054,13 +1134,14 @@ class Document:
                 for у in self._корень().find_all("wp:inline") if у.find_all("pic:pic")]
 
     @typhon_visible("Save the document to a .docx file: save('out.docx').")
-    def save(self, path_or_stream: str) -> None:
+    def save(self, path_or_stream: object) -> None:
         self.milieu.organism.stress(1)
         _записать(self.milieu, path_or_stream, self._живой().в_байты())
 
     @typhon_visible(
-        "Free the memory held by this document. Optional: everything is freed when the "
-        "script ends. The document cannot be used afterwards.")
+        ("+::Free the memory held by this document. Optional: everything is freed when the "
+        "script ends. The document cannot be used afterwards; a with block — with "
+        "docx.Document(p) as d: — calls it at the end."))
     @typhon_release
     def close(self) -> None:
         self.milieu.organism.stress(1)
@@ -1161,12 +1242,54 @@ def _положить_текст(р, текст):
 
 
 @typhon_type
+class Styles:
+    TYPHON_QUALNAME = "docx.styles.styles.Styles"
+    TYPHON_DESCRIPTION = (
+        "Styles of a document: styles['Heading 1'] by name, 'Normal' in styles, for style "
+        "in styles, len(styles).")
+
+    def __init__(self, milieu, по_имени=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._с = dict(по_имени or {})
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        self.milieu.organism.stress(1)
+        if not isinstance(key, str):
+            _не_тот_тип("a style is found by its name, such as 'Heading 1'")
+        if key not in self._с:
+            _отказ("no style with this name; the names are in [s.name for s in doc.styles]")
+        return self._с[key]
+
+    @typhon_contains
+    def __contains__(self, key):
+        self.milieu.organism.stress(1)
+        return key in self._с
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return len(self._с)
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return list(self._с.values())
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
+
+
+@typhon_type
 class Paragraph:
     """Абзац: обёртка над w:p (как у python-docx)."""
 
+    TYPHON_QUALNAME = "docx.text.paragraph.Paragraph"
     TYPHON_DESCRIPTION = (
-        "A paragraph, as python-docx's Paragraph: text, runs, style, alignment, "
-        "paragraph_format; add_run() adds formatted text.")
+        ("A paragraph: text, runs, style, alignment, paragraph_format; add_run() adds "
+        "formatted text."))
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -1284,10 +1407,11 @@ class Paragraph:
 class ParagraphFormat:
     """Формат абзаца над w:pPr (абзаца или стиля)."""
 
+    TYPHON_QUALNAME = "docx.text.parfmt.ParagraphFormat"
     TYPHON_DESCRIPTION = (
-        "Paragraph formatting, as python-docx's ParagraphFormat: alignment, space_before, "
-        "space_after, line_spacing, left_indent, right_indent, first_line_indent, "
-        "keep_with_next, keep_together, page_break_before, widow_control.")
+        ("Paragraph formatting: alignment, space_before, space_after, line_spacing, "
+        "left_indent, right_indent, first_line_indent, keep_with_next, keep_together, "
+        "page_break_before, widow_control."))
 
     def __init__(self, milieu, ppr=None):
         self.milieu = milieu
@@ -1485,10 +1609,10 @@ class ParagraphFormat:
 class Run:
     """Прогон текста: обёртка над w:r."""
 
+    TYPHON_QUALNAME = "docx.text.run.Run"
     TYPHON_DESCRIPTION = (
-        "A run of text with one formatting, as python-docx's Run: text, bold, italic, "
-        "underline, font (name, size, color.rgb, highlight_color…), add_break(), "
-        "add_picture().")
+        ("A run of text with one formatting: text, bold, italic, underline, font (name, "
+        "size, color.rgb, highlight_color…), add_break(), add_picture()."))
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -1609,9 +1733,9 @@ class RunFont:
     """Шрифт: обёртка над w:rPr прогона или стиля."""
 
     TYPHON_DESCRIPTION = (
-        "Character formatting, as python-docx's Font: name, size, bold, italic, underline, "
-        "strike, double_strike, all_caps, small_caps, superscript, subscript, hidden, "
-        "color.rgb, highlight_color.")
+        ("Character formatting: name, size, bold, italic, underline, strike, double_strike,"
+        " all_caps, small_caps, superscript, subscript, hidden, color.rgb, "
+        "highlight_color."))
 
     def __init__(self, milieu, rpr=None):
         self.milieu = milieu
@@ -1796,8 +1920,8 @@ class RunFont:
         задать(у, "w:ascii", значение)
         задать(у, "w:hAnsi", значение)
 
-    @typhon_visible("Font size, a length such as Pt(12) (size.pt is not available: compare "
-                    "with Pt(n)), or None when inherited.")
+    @typhon_visible(("Font size as a length (whole EMU, Pt(12) == 152400; points are size /"
+                    " 12700), or None when inherited."))
     @property
     def size(self) -> int | None:
         self.milieu.organism.stress(1)
@@ -1849,7 +1973,8 @@ class RunFont:
 class ColorFormat:
     """Цвет текста: w:color."""
 
-    TYPHON_DESCRIPTION = "Text color, as python-docx's ColorFormat: rgb and theme_color."
+    TYPHON_QUALNAME = "docx.dml.color.ColorFormat"
+    TYPHON_DESCRIPTION = "Text color: rgb and theme_color."
 
     def __init__(self, milieu, rpr=None):
         self.milieu = milieu
@@ -1893,8 +2018,7 @@ class Style:
     """Стиль документа: обёртка над w:style."""
 
     TYPHON_DESCRIPTION = (
-        "A style of the document, as python-docx's style objects: name, type, font, "
-        "paragraph_format, base_style.")
+        "A style of the document: name, type, font, paragraph_format, base_style.")
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -2000,9 +2124,10 @@ def _сетка(таблица):
 class Table:
     """Таблица: обёртка над w:tbl."""
 
+    TYPHON_QUALNAME = "docx.table.Table"
     TYPHON_DESCRIPTION = (
-        "A table, as python-docx's Table: cell(row, col), rows, columns, add_row(), "
-        "add_column(width), style, alignment. Rows and columns are lists.")
+        ("A table: cell(row, col), rows, columns, add_row(), add_column(width), style, "
+        "alignment. Rows and columns are lists."))
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -2127,7 +2252,7 @@ class Table:
 class Row:
     """Строка таблицы: w:tr."""
 
-    TYPHON_DESCRIPTION = "A table row, as python-docx's _Row: cells (a list) and height."
+    TYPHON_DESCRIPTION = "A table row: cells (a list) and height."
 
     def __init__(self, milieu, документ=None, узел=None, таблица=None):
         self.milieu = milieu
@@ -2170,7 +2295,7 @@ class Row:
 class Column:
     """Колонка таблицы: позиция в сетке."""
 
-    TYPHON_DESCRIPTION = "A table column, as python-docx's _Column: cells (a list) and width."
+    TYPHON_DESCRIPTION = "A table column: cells (a list) and width."
 
     def __init__(self, milieu, документ=None, таблица=None, индекс=None):
         self.milieu = milieu
@@ -2212,8 +2337,8 @@ class TableCell:
     """Ячейка таблицы: w:tc."""
 
     TYPHON_DESCRIPTION = (
-        "A table cell, as python-docx's _Cell: text, paragraphs, tables, add_paragraph(), "
-        "add_table(), merge(other), width, vertical_alignment.")
+        ("A table cell: text, paragraphs, tables, add_paragraph(), add_table(), "
+        "merge(other), width, vertical_alignment."))
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -2379,10 +2504,11 @@ class TableCell:
 class Section:
     """Раздел документа: w:sectPr."""
 
+    TYPHON_QUALNAME = "docx.section.Section"
     TYPHON_DESCRIPTION = (
-        "A document section, as python-docx's Section: page_width, page_height, orientation, "
-        "margins, header_distance, footer_distance, start_type, header, footer, "
-        "different_first_page_header_footer, first_page_header, first_page_footer.")
+        ("A document section: page_width, page_height, orientation, margins, "
+        "header_distance, footer_distance, start_type, header, footer, "
+        "different_first_page_header_footer, first_page_header, first_page_footer."))
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -2526,9 +2652,8 @@ class HeaderFooter:
     """Колонтитул раздела: часть header*.xml/footer*.xml по ссылке из sectPr."""
 
     TYPHON_DESCRIPTION = (
-        "A page header or footer, as python-docx's _Header/_Footer: paragraphs, tables, "
-        "add_paragraph(), add_table(), is_linked_to_previous. Touching paragraphs creates "
-        "it when the section has none.")
+        ("A page header or footer: paragraphs, tables, add_paragraph(), add_table(), "
+        "is_linked_to_previous. Touching paragraphs creates it when the section has none."))
 
     def __init__(self, milieu, документ=None, раздел=None, вид=None, какой=None):
         self.milieu = milieu
@@ -2739,8 +2864,8 @@ def _xml_картинки(пакет, rid, ширина, высота, номе�
 class InlineShape:
     """Картинка в тексте: wp:inline."""
 
-    TYPHON_DESCRIPTION = ("A picture placed in the text, as python-docx's InlineShape: "
-                          "width and height (assignable).")
+    TYPHON_QUALNAME = "docx.shape.InlineShape"
+    TYPHON_DESCRIPTION = "A picture placed in the text: width and height (assignable)."
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -2814,6 +2939,7 @@ def _часть_свойств(пакет, создать):
 class CoreProperties:
     """Свойства документа (docProps/core.xml) — общие у docx, xlsx и pptx."""
 
+    TYPHON_QUALNAME = "docx.opc.coreprops.CoreProperties"
     TYPHON_DESCRIPTION = (
         "Document properties: title, subject, author, keywords, comments, category, "
         "last_modified_by, content_status, language, identifier, version, revision (int), "
@@ -2891,25 +3017,15 @@ class CoreProperties:
 
 # ── docx.shared, docx.enum, сам модуль ──
 
-@typhon_type
-class Shared:
-    """Единицы и цвет: docx.shared (и pptx.util / pptx.dml.color — те же)."""
-
-    TYPHON_DESCRIPTION = (
-        "Lengths and colors, as docx.shared and pptx.util: Pt, Inches, Cm, Mm, Emu, Twips "
-        "return lengths (whole numbers of EMU, so Pt(12) == 152400); RGBColor(r, g, b) "
-        "returns the color as 'RRGGBB'.")
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
+class _Единицы:
+    """Единицы длины и цвет — общие у docx.shared и pptx.util / pptx.dml.color."""
 
     def _емю(self, значение, на, что):
         self.milieu.organism.stress(1)
         _число(значение, что)
         return int(round(значение * на))
 
-    @typhon_visible("Length from points: Pt(12).")
+    @typhon_visible("Length from points: Pt(12) — a whole number of EMU (152400).")
     def Pt(self, points: float) -> int:
         return self._емю(points, EMU_PT, "points")
 
@@ -2933,8 +3049,8 @@ class Shared:
     def Twips(self, twips: int) -> int:
         return self._емю(twips, EMU_TWIP, "twips")
 
-    @typhon_visible("Color from red, green, blue 0-255: RGBColor(0x1F, 0x4E, 0x79) returns "
-                    "'1F4E79'.")
+    @typhon_visible("Color from red, green, blue 0-255: RGBColor(0x1F, 0x4E, 0x79); prints "
+                    "as '1F4E79'.")
     def RGBColor(self, r: int, g: int, b: int) -> str:
         self.milieu.organism.stress(1)
         for к in (r, g, b):
@@ -2942,171 +3058,33 @@ class Shared:
                 _отказ("RGBColor() takes three integers 0-255")
         return "%02X%02X%02X" % (r, g, b)
 
-    @typhon_visible("Color from a hex string: RGBColor.from_string('1F4E79'); here "
-                    "RGBColor_from_string('1F4E79').")
+    @typhon_visible("+::Color from a hex string: RGBColor_from_string('1F4E79') — what "
+                    "RGBColor.from_string('1F4E79') gives.")
     def RGBColor_from_string(self, rgb_hex_str: str) -> str:
         self.milieu.organism.stress(1)
         return _цвет_hex(rgb_hex_str)
 
 
-@typhon_type
-class DocxEnumText:
-    TYPHON_DESCRIPTION = "Text enumerations, as docx.enum.text."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("Paragraph alignment: LEFT, CENTER, RIGHT, JUSTIFY, DISTRIBUTE.")
-    @property
-    def WD_ALIGN_PARAGRAPH(self) -> "WD_ALIGN_PARAGRAPH":
+def _свойство_перечня(класс, описание, имя=None):
+    """Перечень как член модуля: `docx.enum.text.WD_BREAK` и `from docx.enum.text import
+    WD_BREAK` — оба через этот член (подмодули ведут на сам модуль). класс — имя класса
+    перечня строкой: в теле класса модуля имя перечня уже занято самим членом."""
+    def получить(self):
         self.milieu.organism.stress(1)
-        return WD_ALIGN_PARAGRAPH(self.milieu)
+        return globals()[класс](self.milieu)
+    получить.__name__ = имя or класс
+    получить.__annotations__ = {"return": класс}
+    return typhon_visible(описание)(property(получить))
 
-    @typhon_visible("Same as WD_ALIGN_PARAGRAPH (older name).")
-    @property
-    def WD_PARAGRAPH_ALIGNMENT(self) -> "WD_ALIGN_PARAGRAPH":
+
+def _свойство_себя(имя, описание, тип):
+    """Подмодуль, который ведёт на сам модуль: `docx.shared` — это `docx`."""
+    def получить(self):
         self.milieu.organism.stress(1)
-        return WD_ALIGN_PARAGRAPH(self.milieu)
-
-    @typhon_visible("Break kinds: LINE, PAGE, COLUMN.")
-    @property
-    def WD_BREAK(self) -> "WD_BREAK":
-        self.milieu.organism.stress(1)
-        return WD_BREAK(self.milieu)
-
-    @typhon_visible("Highlight colors: YELLOW, BRIGHT_GREEN, TURQUOISE, PINK…")
-    @property
-    def WD_COLOR_INDEX(self) -> "WD_COLOR_INDEX":
-        self.milieu.organism.stress(1)
-        return WD_COLOR_INDEX(self.milieu)
-
-    @typhon_visible("Same as WD_COLOR_INDEX.")
-    @property
-    def WD_COLOR(self) -> "WD_COLOR_INDEX":
-        self.milieu.organism.stress(1)
-        return WD_COLOR_INDEX(self.milieu)
-
-    @typhon_visible("Underline kinds: SINGLE, DOUBLE, DOTTED, THICK, DASH, WAVY, WORDS.")
-    @property
-    def WD_UNDERLINE(self) -> "WD_UNDERLINE":
-        self.milieu.organism.stress(1)
-        return WD_UNDERLINE(self.milieu)
-
-    @typhon_visible("Line spacing rules: SINGLE, ONE_POINT_FIVE, DOUBLE, EXACTLY…")
-    @property
-    def WD_LINE_SPACING(self) -> "WD_LINE_SPACING":
-        self.milieu.organism.stress(1)
-        return WD_LINE_SPACING(self.milieu)
-
-
-@typhon_type
-class DocxEnumTable:
-    TYPHON_DESCRIPTION = "Table enumerations, as docx.enum.table."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("Table placement: LEFT, CENTER, RIGHT.")
-    @property
-    def WD_TABLE_ALIGNMENT(self) -> "WD_TABLE_ALIGNMENT":
-        self.milieu.organism.stress(1)
-        return WD_TABLE_ALIGNMENT(self.milieu)
-
-    @typhon_visible("Cell vertical alignment: TOP, CENTER, BOTTOM.")
-    @property
-    def WD_ALIGN_VERTICAL(self) -> "WD_ALIGN_VERTICAL":
-        self.milieu.organism.stress(1)
-        return WD_ALIGN_VERTICAL(self.milieu)
-
-    @typhon_visible("Same as WD_ALIGN_VERTICAL.")
-    @property
-    def WD_CELL_VERTICAL_ALIGNMENT(self) -> "WD_ALIGN_VERTICAL":
-        self.milieu.organism.stress(1)
-        return WD_ALIGN_VERTICAL(self.milieu)
-
-
-@typhon_type
-class DocxEnumSection:
-    TYPHON_DESCRIPTION = "Section enumerations, as docx.enum.section."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("Orientation: PORTRAIT, LANDSCAPE.")
-    @property
-    def WD_ORIENT(self) -> "WD_ORIENT":
-        self.milieu.organism.stress(1)
-        return WD_ORIENT(self.milieu)
-
-    @typhon_visible("Same as WD_ORIENT.")
-    @property
-    def WD_ORIENTATION(self) -> "WD_ORIENT":
-        self.milieu.organism.stress(1)
-        return WD_ORIENT(self.milieu)
-
-    @typhon_visible("Section start: CONTINUOUS, NEW_PAGE, NEW_COLUMN, EVEN_PAGE, ODD_PAGE.")
-    @property
-    def WD_SECTION(self) -> "WD_SECTION":
-        self.milieu.organism.stress(1)
-        return WD_SECTION(self.milieu)
-
-    @typhon_visible("Same as WD_SECTION.")
-    @property
-    def WD_SECTION_START(self) -> "WD_SECTION":
-        self.milieu.organism.stress(1)
-        return WD_SECTION(self.milieu)
-
-
-@typhon_type
-class DocxEnumStyle:
-    TYPHON_DESCRIPTION = "Style enumerations, as docx.enum.style."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("Style kinds: PARAGRAPH, CHARACTER, TABLE, LIST.")
-    @property
-    def WD_STYLE_TYPE(self) -> "WD_STYLE_TYPE":
-        self.milieu.organism.stress(1)
-        return WD_STYLE_TYPE(self.milieu)
-
-
-@typhon_type
-class DocxEnum:
-    TYPHON_DESCRIPTION = "Enumerations, as docx.enum: text, table, section, style."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("docx.enum.text: WD_ALIGN_PARAGRAPH, WD_BREAK, WD_COLOR_INDEX, "
-                    "WD_UNDERLINE, WD_LINE_SPACING.")
-    @property
-    def text(self) -> "DocxEnumText":
-        self.milieu.organism.stress(1)
-        return DocxEnumText(self.milieu)
-
-    @typhon_visible("docx.enum.table: WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL.")
-    @property
-    def table(self) -> "DocxEnumTable":
-        self.milieu.organism.stress(1)
-        return DocxEnumTable(self.milieu)
-
-    @typhon_visible("docx.enum.section: WD_ORIENT, WD_SECTION.")
-    @property
-    def section(self) -> "DocxEnumSection":
-        self.milieu.organism.stress(1)
-        return DocxEnumSection(self.milieu)
-
-    @typhon_visible("docx.enum.style: WD_STYLE_TYPE.")
-    @property
-    def style(self) -> "DocxEnumStyle":
-        self.milieu.organism.stress(1)
-        return DocxEnumStyle(self.milieu)
+        return self
+    получить.__name__ = имя
+    получить.__annotations__ = {"return": тип}
+    return typhon_visible(описание)(property(получить))
 
 
 def _открыть_ooxml(milieu, данные, формат, имя_пакета):
@@ -3121,22 +3099,25 @@ def _открыть_ooxml(milieu, данные, формат, имя_пакет�
 
 
 @typhon_type
-class DocxModule:
-    """Точка входа `docx` — как `import docx`."""
+class DocxModule(_Единицы):
+    """Точка входа `docx` — модуль python-docx. Подмодули (`docx.shared`, `docx.enum.text`…)
+    ведут на него же: в нём их имена."""
 
+    TYPHON_MODULE = "docx"
     TYPHON_DESCRIPTION = (
-        "python-docx, ready as `docx`: docx.Document() or docx.Document('in.docx'); units "
-        "and colors in docx.shared (Pt, Inches, Cm, RGBColor); enumerations in docx.enum "
-        "(docx.enum.text.WD_ALIGN_PARAGRAPH.CENTER). There is no import statement: write "
-        "docx.shared.Pt(12), not 'from docx.shared import Pt'.")
+        "Word documents (.docx): docx.Document() for a new one, docx.Document('in.docx') "
+        "to open one. Units and colors as in docx.shared (Pt, Inches, Cm, RGBColor), "
+        "enumerations as in docx.enum.text, docx.enum.table, docx.enum.section and "
+        "docx.enum.style (WD_ALIGN_PARAGRAPH, WD_BREAK…); `from docx.shared import Pt` and "
+        "docx.shared.Pt(12) both work.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
 
     @typhon_visible(
-        "Open a .docx file, or make a new empty document when no file is given: "
-        "Document(docx=None).")
+        "Open a .docx file — by name or a file opened with 'rb' — or make a new empty "
+        "document when no file is given: Document(docx=None).")
     def Document(self, docx: object = None) -> "Document":
         self.milieu.organism.stress(1)
         if docx is None:
@@ -3145,18 +3126,39 @@ class DocxModule:
         return Document(self.milieu, _открыть_ooxml(self.milieu, данные, "docx",
                                                      "Word (.docx)"))
 
-    @typhon_visible("Units and colors: Pt, Inches, Cm, Mm, Emu, Twips, RGBColor.")
-    @property
-    def shared(self) -> "Shared":
-        self.milieu.organism.stress(1)
-        return Shared(self.milieu)
+    shared = _свойство_себя("shared", "docx.shared: Pt, Inches, Cm, Mm, Emu, Twips, RGBColor.", "DocxModule")
+    enum = _свойство_себя("enum", "docx.enum: its submodules text, table, section, style.", "DocxModule")
+    text = _свойство_себя("text", "docx.enum.text: WD_ALIGN_PARAGRAPH, WD_BREAK, WD_COLOR_INDEX, "
+                          "WD_UNDERLINE, WD_LINE_SPACING.", "DocxModule")
+    table = _свойство_себя("table", "docx.enum.table: WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL.", "DocxModule")
+    section = _свойство_себя("section", "docx.enum.section: WD_ORIENT, WD_SECTION.", "DocxModule")
+    style = _свойство_себя("style", "docx.enum.style: WD_STYLE_TYPE.", "DocxModule")
 
-    @typhon_visible("Enumerations: docx.enum.text, docx.enum.table, docx.enum.section, "
-                    "docx.enum.style.")
-    @property
-    def enum(self) -> "DocxEnum":
-        self.milieu.organism.stress(1)
-        return DocxEnum(self.milieu)
+    WD_ALIGN_PARAGRAPH = _свойство_перечня(
+        "WD_ALIGN_PARAGRAPH", "Paragraph alignment: LEFT, CENTER, RIGHT, JUSTIFY, DISTRIBUTE.")
+    WD_PARAGRAPH_ALIGNMENT = _свойство_перечня(
+        "WD_ALIGN_PARAGRAPH", "Same as WD_ALIGN_PARAGRAPH.", "WD_PARAGRAPH_ALIGNMENT")
+    WD_BREAK = _свойство_перечня("WD_BREAK", "Break kinds: LINE, PAGE, COLUMN.")
+    WD_COLOR_INDEX = _свойство_перечня(
+        "WD_COLOR_INDEX", "Highlight colors: YELLOW, BRIGHT_GREEN, TURQUOISE, PINK…")
+    WD_COLOR = _свойство_перечня("WD_COLOR_INDEX", "Same as WD_COLOR_INDEX.", "WD_COLOR")
+    WD_UNDERLINE = _свойство_перечня(
+        "WD_UNDERLINE", "Underline kinds: SINGLE, DOUBLE, DOTTED, THICK, DASH, WAVY, WORDS.")
+    WD_LINE_SPACING = _свойство_перечня(
+        "WD_LINE_SPACING", "Line spacing rules: SINGLE, ONE_POINT_FIVE, DOUBLE, EXACTLY…")
+    WD_TABLE_ALIGNMENT = _свойство_перечня(
+        "WD_TABLE_ALIGNMENT", "Table placement: LEFT, CENTER, RIGHT.")
+    WD_ALIGN_VERTICAL = _свойство_перечня(
+        "WD_ALIGN_VERTICAL", "Cell vertical alignment: TOP, CENTER, BOTTOM.")
+    WD_CELL_VERTICAL_ALIGNMENT = _свойство_перечня(
+        "WD_ALIGN_VERTICAL", "Same as WD_ALIGN_VERTICAL.", "WD_CELL_VERTICAL_ALIGNMENT")
+    WD_ORIENT = _свойство_перечня("WD_ORIENT", "Orientation: PORTRAIT, LANDSCAPE.")
+    WD_ORIENTATION = _свойство_перечня("WD_ORIENT", "Same as WD_ORIENT.", "WD_ORIENTATION")
+    WD_SECTION = _свойство_перечня(
+        "WD_SECTION", "Section start: CONTINUOUS, NEW_PAGE, NEW_COLUMN, EVEN_PAGE, ODD_PAGE.")
+    WD_SECTION_START = _свойство_перечня("WD_SECTION", "Same as WD_SECTION.", "WD_SECTION_START")
+    WD_STYLE_TYPE = _свойство_перечня(
+        "WD_STYLE_TYPE", "Style kinds: PARAGRAPH, CHARACTER, TABLE, LIST.")
 
 
 # ═════════════════════════════════════════════════════════════════════════════════════
@@ -3346,7 +3348,8 @@ def _аргб(значение, что):
 class Color:
     """Цвет openpyxl."""
 
-    TYPHON_DESCRIPTION = "A color, as openpyxl.styles.Color: rgb is 'AARRGGBB'; theme, tint."
+    TYPHON_QUALNAME = "openpyxl.styles.colors.Color"
+    TYPHON_DESCRIPTION = "A color: rgb is 'AARRGGBB'; theme, tint."
 
     def __init__(self, milieu, rgb="00000000", theme=None, tint=0.0, indexed=None):
         self.milieu = milieu
@@ -3355,6 +3358,21 @@ class Color:
         self._theme = theme
         self._tint = tint
         self._indexed = indexed
+
+    @typhon_constructor
+    def _создать(self, rgb: str = "00000000", indexed: int = None, auto: bool = None,
+                 theme: int = None, tint: float = 0.0) -> None:
+        self.milieu.organism.stress(1)
+        if theme is not None:
+            _целое(theme, "theme")
+            self._theme = theme
+            _число(tint, "tint")
+            self._tint = float(tint)
+        elif indexed is not None:
+            _целое(indexed, "indexed")
+            self._indexed = indexed
+        else:
+            self._rgb = _аргб(rgb, "Color")
 
     @typhon_visible("Color as 'AARRGGBB' text.")
     @property
@@ -3455,13 +3473,24 @@ def _копирование(описание, тип):
 
 @typhon_type
 class Font(_Значение):
+    TYPHON_QUALNAME = "openpyxl.styles.fonts.Font"
     TYPHON_DESCRIPTION = (
-        "Cell font, as openpyxl.styles.Font: name, size, bold, italic, underline "
-        "('single', 'double'), strike, vertAlign ('superscript', 'subscript'), color "
-        "(a Color; color.rgb). Immutable: assign a new Font to cell.font.")
+        ("Cell font: name, size, bold, italic, underline ('single', 'double'), strike, "
+        "vertAlign ('superscript', 'subscript'), color (a Color; color.rgb). Immutable: "
+        "assign a new Font to cell.font."))
     ПОЛЯ = ("name", "size", "bold", "italic", "underline", "strike", "vertAlign", "color",
             "family", "scheme", "charset", "outline", "shadow", "condense", "extend", "b", "i",
             "u", "sz")
+
+    @typhon_constructor
+    def _создать(self, name: str = None, size: float = None, bold: bool = None, italic: bool = None,
+                underline: str = None, strike: bool = None, color: object = None,
+                vertAlign: str = None, b: bool = None, i: bool = None, u: str = None,
+                sz: float = None, family: int = None, scheme: str = None) -> None:
+        кв = {к: з for к, з in locals().items() if к != "self" and з is not None}
+        self.milieu.organism.stress(1)
+        self._п = _нормализовать_стиль(type(self), self.milieu, кв)._п
+
     name = _поле("name", "Typeface name such as 'Calibri'.")
     size = _поле("size", "Size in points.")
     bold = _поле("bold", "Bold: True or False.")
@@ -3532,10 +3561,19 @@ def _шрифт_из_узла(milieu, у):
 
 @typhon_type
 class PatternFill(_Значение):
+    TYPHON_QUALNAME = "openpyxl.styles.fills.PatternFill"
     TYPHON_DESCRIPTION = (
-        "Cell fill, as openpyxl.styles.PatternFill: fill_type ('solid' and other patterns or "
-        "None), start_color and end_color (also fgColor, bgColor) as Color.")
+        ("Cell fill: fill_type ('solid' and other patterns or None), start_color and "
+        "end_color (also fgColor, bgColor) as Color."))
     ПОЛЯ = ("fill_type", "start_color", "end_color", "patternType", "fgColor", "bgColor")
+
+    @typhon_constructor
+    def _создать(self, patternType: str = None, fgColor: object = None, bgColor: object = None,
+                fill_type: str = None, start_color: object = None, end_color: object = None) -> None:
+        кв = {к: з for к, з in locals().items() if к != "self" and з is not None}
+        self.milieu.organism.stress(1)
+        self._п = _нормализовать_стиль(type(self), self.milieu, кв)._п
+
     fill_type = _поле("fill_type", "Pattern such as 'solid', or None for no fill.")
     patternType = _поле("fill_type", "Same as fill_type.")
     start_color = _поле("start_color", "Foreground color of the pattern as a Color.", "Color")
@@ -3569,10 +3607,18 @@ def _заливка_из_узла(milieu, у):
 
 @typhon_type
 class Side(_Значение):
+    TYPHON_QUALNAME = "openpyxl.styles.borders.Side"
     TYPHON_DESCRIPTION = (
-        "One border line, as openpyxl.styles.Side: style ('thin', 'medium', 'thick', "
-        "'dashed', 'dotted', 'double', 'hair' and others, or None) and color.")
+        ("One border line: style ('thin', 'medium', 'thick', 'dashed', 'dotted', 'double', "
+        "'hair' and others, or None) and color."))
     ПОЛЯ = ("style", "color", "border_style")
+
+    @typhon_constructor
+    def _создать(self, style: str = None, color: object = None, border_style: str = None) -> None:
+        кв = {к: з for к, з in locals().items() if к != "self" and з is not None}
+        self.milieu.organism.stress(1)
+        self._п = _нормализовать_стиль(type(self), self.milieu, кв)._п
+
     style = _поле("style", "Line style such as 'thin', or None.")
     border_style = _поле("style", "Same as style.")
     color = _поле("color", "Line color as a Color, or None.", "Color")
@@ -3581,11 +3627,21 @@ class Side(_Значение):
 
 @typhon_type
 class Border(_Значение):
+    TYPHON_QUALNAME = "openpyxl.styles.borders.Border"
     TYPHON_DESCRIPTION = (
-        "Cell borders, as openpyxl.styles.Border: left, right, top, bottom, diagonal — "
-        "each a Side.")
+        "Cell borders: left, right, top, bottom, diagonal — each a Side.")
     ПОЛЯ = ("left", "right", "top", "bottom", "diagonal", "diagonalUp", "diagonalDown",
             "outline", "vertical", "horizontal")
+
+    @typhon_constructor
+    def _создать(self, left: "Side" = None, right: "Side" = None, top: "Side" = None,
+                bottom: "Side" = None, diagonal: "Side" = None, diagonalUp: bool = None,
+                diagonalDown: bool = None, outline: bool = None, vertical: "Side" = None,
+                horizontal: "Side" = None) -> None:
+        кв = {к: з for к, з in locals().items() if к != "self" and з is not None}
+        self.milieu.organism.stress(1)
+        self._п = _нормализовать_стиль(type(self), self.milieu, кв)._п
+
     left = _поле("left", "Left line as a Side.", "Side")
     right = _поле("right", "Right line as a Side.", "Side")
     top = _поле("top", "Top line as a Side.", "Side")
@@ -3619,12 +3675,22 @@ def _рамка_из_узла(milieu, у):
 
 @typhon_type
 class Alignment(_Значение):
+    TYPHON_QUALNAME = "openpyxl.styles.alignment.Alignment"
     TYPHON_DESCRIPTION = (
-        "Cell alignment, as openpyxl.styles.Alignment: horizontal ('left', 'center', "
-        "'right', 'justify', 'fill', 'general'), vertical ('top', 'center', 'bottom'), "
-        "wrap_text, shrink_to_fit, indent, text_rotation.")
+        ("Cell alignment: horizontal ('left', 'center', 'right', 'justify', 'fill', "
+        "'general'), vertical ('top', 'center', 'bottom'), wrap_text, shrink_to_fit, "
+        "indent, text_rotation."))
     ПОЛЯ = ("horizontal", "vertical", "wrap_text", "shrink_to_fit", "indent",
             "text_rotation", "wrapText", "shrinkToFit", "textRotation")
+
+    @typhon_constructor
+    def _создать(self, horizontal: str = None, vertical: str = None, textRotation: int = None,
+                wrapText: bool = None, shrinkToFit: bool = None, indent: int = None,
+                text_rotation: int = None, wrap_text: bool = None, shrink_to_fit: bool = None) -> None:
+        кв = {к: з for к, з in locals().items() if к != "self" and з is not None}
+        self.milieu.organism.stress(1)
+        self._п = _нормализовать_стиль(type(self), self.milieu, кв)._п
+
     horizontal = _поле("horizontal", "Horizontal alignment, or None.")
     vertical = _поле("vertical", "Vertical alignment, or None.")
     wrap_text = _поле("wrap_text", "Wrap long text: True or None.")
@@ -3821,22 +3887,31 @@ _ПУСТОЙ_ЛИСТ = (_ПРОЛОГ + '<worksheet xmlns="%s" xmlns:r="http:/
 class Workbook:
     """Книга Excel: пакет либы, xl/workbook.xml, общие строки, стили."""
 
+    TYPHON_QUALNAME = "openpyxl.workbook.workbook.Workbook"
     TYPHON_DESCRIPTION = (
-        "An Excel workbook, as openpyxl's Workbook: openpyxl.Workbook() makes a new one with "
-        "one sheet 'Sheet', openpyxl.load_workbook('in.xlsx') opens one. active, "
-        "sheetnames, worksheets, create_sheet(), remove(), copy_worksheet(), "
-        "get_sheet_by_name(), save(). wb['Name'] indexing is not available: use "
-        "wb.get_sheet_by_name('Name') or the worksheets list.")
+        ("An Excel workbook: openpyxl.Workbook() makes a new one with one sheet 'Sheet', "
+        "openpyxl.load_workbook('in.xlsx') opens one. active, sheetnames, worksheets, "
+        "create_sheet(), remove(), copy_worksheet(), save(). wb['Name'] is a sheet, del "
+        "wb['Name'] removes it, 'Name' in wb checks it, for ws in wb walks the sheets."))
 
     def __init__(self, milieu, пакет=None, только_значения=False):
         self.milieu = milieu
         self._typhon_handle = None
         self._пакет = пакет
-        self._книга = пакет.пакет.main_document() or "xl/workbook.xml"
+        self._книга = (пакет.пакет.main_document() if пакет is not None else None) \
+            or "xl/workbook.xml"
         self._только_значения = только_значения
         self._листы = {}            # имя части → Worksheet (одна обёртка на лист)
         self._строки = None          # общие строки: (список, словарь, корень, имя части)
         self._стили = None
+
+    @typhon_constructor
+    def _создать(self, write_only: bool = False, iso_dates: bool = False) -> None:
+        self.milieu.organism.stress(1)
+        данные = _заготовка(self.milieu, "xlsx", '<workbook><sheet name="Sheet"></sheet>'
+                                                 '</workbook>')
+        self._пакет = _Пакет(self.milieu, данные)
+        self._книга = self._пакет.пакет.main_document() or "xl/workbook.xml"
 
     # ── внутреннее ──
 
@@ -3984,14 +4059,40 @@ class Workbook:
         self.milieu.organism.stress(1)
         return [self._лист_по_узлу(у) for у in self._узлы_листов()]
 
-    @typhon_visible("The sheet with this name — openpyxl's wb['Name'] written as a call. "
-                    "Unknown name is refused.")
+    @typhon_visible("The sheet with this name (older form of wb['Name']).")
     def get_sheet_by_name(self, name: str) -> "Worksheet":
         self.milieu.organism.stress(1)
         for у in self._узлы_листов():
             if атр(у, "name") == name:
                 return self._лист_по_узлу(у)
         raise FacadeRefusal("value", "Worksheet does not exist.")
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        self.milieu.organism.stress(1)
+        if not isinstance(key, str):
+            _не_тот_тип("a workbook is indexed by sheet name: wb['Sheet1']")
+        return self.get_sheet_by_name(key)
+
+    @typhon_delitem
+    def __delitem__(self, key):
+        self.milieu.organism.stress(1)
+        self.remove(self[key])
+
+    @typhon_contains
+    def __contains__(self, key):
+        self.milieu.organism.stress(1)
+        return key in self.sheetnames
+
+    @typhon_iter
+    def _перебор(self):
+        """`for ws in wb` — листы по порядку."""
+        self.milieu.organism.stress(1)
+        return self.worksheets
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
 
     @typhon_visible("Position of a sheet in the workbook, from 0.")
     def index(self, worksheet: "Worksheet") -> int:
@@ -4099,7 +4200,7 @@ class Workbook:
         return CoreProperties(self.milieu, self._живой())
 
     @typhon_visible("Save the workbook to an .xlsx file: save('out.xlsx').")
-    def save(self, filename: str) -> None:
+    def save(self, filename: object) -> None:
         self.milieu.organism.stress(1)
         for лист in self._листы.values():
             лист._перед_записью()
@@ -4122,12 +4223,14 @@ class Workbook:
 class Worksheet:
     """Лист: дерево части worksheet и указатель ячеек (r, c) → узел c."""
 
+    TYPHON_QUALNAME = "openpyxl.worksheet.worksheet.Worksheet"
     TYPHON_DESCRIPTION = (
-        "A worksheet, as openpyxl's Worksheet: title, cell(row, column, value=None), "
-        "append(row), iter_rows(), iter_cols(), rows, columns, values, max_row, max_column, "
-        "merge_cells(), column_dimensions['A'].width, row_dimensions[1].height, "
-        "freeze_panes, auto_filter.ref, insert_rows()/delete_rows(). ws['A1'] indexing is "
-        "not available: use ws.cell_at('A1') or ws.cell(row=1, column=1), and ws.cell_range('A1:C3') for a block.")
+        ("A worksheet: title, cell(row, column, value=None), append(row), iter_rows(), "
+        "iter_cols(), rows, columns, values, max_row, max_column, merge_cells(), "
+        "column_dimensions['A'].width, row_dimensions[1].height, freeze_panes, "
+        "auto_filter.ref, insert_rows()/delete_rows(). ws['A1'] is a Cell (ws['A1'] = 5 "
+        "sets its value), ws['A1:C3'] the rows of a block, ws['A'] a column, ws[1] a row; "
+        "for row in ws walks the rows."))
 
     def __init__(self, milieu, книга=None, часть=None):
         self.milieu = milieu
@@ -4137,6 +4240,15 @@ class Worksheet:
         self._ряды = None             # r → узел row
         self._ячейки = None           # (r, c) → узел c
         self._обёртки = {}            # (r, c) → Cell
+
+    @typhon_repr
+    def __repr__(self):
+        self.milieu.organism.stress(1)
+        return '<Worksheet "%s">' % self.title
+
+    @typhon_str
+    def __str__(self):
+        return self.__repr__()
 
     # ── внутреннее ──
 
@@ -4277,20 +4389,73 @@ class Worksheet:
             к.value = value
         return к
 
-    @typhon_visible(
-        "Cells of a range such as 'A1:C3', as a list of rows (tuples of Cell) — openpyxl's "
-        "ws['A1:C3']. For one cell use cell_at('B2').")
-    def cell_range(self, range_string: str) -> list:
-        self.milieu.organism.stress(1)
-        r1, c1, r2, c2 = _диапазон(range_string)
-        return [tuple(self.cell(r, c) for c in range(c1, c2 + 1)) for r in range(r1, r2 + 1)]
+    def _блок(self, r1, c1, r2, c2):
+        return tuple(tuple(self.cell(r, c) for c in range(c1, c2 + 1))
+                     for r in range(r1, r2 + 1))
 
-    @typhon_visible("The cell at an address — openpyxl's ws['B2'] written as a call: "
-                    "cell_at('B2'). ws.cell_at('B2').value = 5.")
-    def cell_at(self, coordinate: str) -> "Cell":
+    def _по_ключу(self, ключ):
+        """ws['A1'] → Cell; ws['A1:C3'] → строки; ws['A'] / ws['A:C'] → столбцы;
+        ws[1] / ws['1:3'] → строки — как у openpyxl."""
+        if isinstance(ключ, slice):
+            if not isinstance(ключ.start, str) or not isinstance(ключ.stop, str) \
+                    or ключ.step is not None:
+                _не_тот_тип("a range of cells is written ws['A1':'C3'] or ws['A1:C3']")
+            ключ = ключ.start + ":" + ключ.stop
+        if isinstance(ключ, int) and not isinstance(ключ, bool):
+            r = self._int(ключ, "row")
+            if r < 1:
+                _отказ("Row or column values must be at least 1")
+            _r1, c1, _r2, c2 = self._границы()
+            return tuple(self.cell(r, c) for c in range(1, c2 + 1))
+        if not isinstance(ключ, str):
+            _не_тот_тип("a worksheet is indexed by an address such as 'A1', a range "
+                        "'A1:C3', a column 'A' or a row number")
+        ключ = ключ.replace("$", "").upper()
+        части = ключ.split(":")
+        if len(части) > 2 or not all(части):
+            _отказ("Invalid cell coordinates: a cell is written like 'A1', a range like "
+                   "'A1:C3'")
+        if all(ч.isalpha() for ч in части):                       # столбцы
+            c1 = _номер_колонки(части[0])
+            c2 = _номер_колонки(части[-1])
+            _r1, _c1, r2, _c2 = self._границы()
+            столбцы = tuple(tuple(self.cell(r, c) for r in range(1, r2 + 1))
+                            for c in range(min(c1, c2), max(c1, c2) + 1))
+            return столбцы[0] if len(части) == 1 else столбцы
+        if all(ч.isdigit() for ч in части):                       # строки
+            if len(части) == 1:
+                return self._по_ключу(int(части[0]))
+            r1, r2 = sorted((int(части[0]), int(части[1])))
+            _r1, _c1, _r2, c2 = self._границы()
+            return self._блок(r1, 1, r2, c2)
+        if len(части) == 1:
+            r, c = _разобрать_адрес(части[0])
+            return self.cell(r, c)
+        r1, c1, r2, c2 = _диапазон(ключ)
+        return self._блок(r1, c1, r2, c2)
+
+    @typhon_getitem
+    def __getitem__(self, key):
         self.milieu.organism.stress(1)
-        r, c = _разобрать_адрес(coordinate)
-        return self.cell(r, c)
+        return self._по_ключу(key)
+
+    @typhon_setitem
+    def __setitem__(self, key, value):
+        self.milieu.organism.stress(1)
+        if not isinstance(key, str):
+            _не_тот_тип("a value is put into one cell: ws['A1'] = value")
+        r, c = _разобрать_адрес(key.replace("$", ""))
+        self.cell(r, c).value = value
+
+    @typhon_iter
+    def _перебор(self):
+        """`for row in ws` — строки ячеек от A1 до последней занятой, как у openpyxl."""
+        self.milieu.organism.stress(1)
+        return self.iter_rows()
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
 
     @typhon_visible(
         "Add a row after the last used row: append([v1, v2, ...]) or append({'A': v, 3: v}).")
@@ -4466,34 +4631,25 @@ class Worksheet:
 
     @typhon_visible("Merged ranges: merged_cells.ranges is a list of strings like 'A1:C1'.")
     @property
-    def merged_cells(self) -> "MergedCells":
+    def merged_cells(self) -> "MultiCellRange":
         self.milieu.organism.stress(1)
         к = self._объединения()
-        return MergedCells(self.milieu, [атр(м, "ref") for м in _сдети(к, "mergeCell")]
+        return MultiCellRange(self.milieu, [атр(м, "ref") for м in _сдети(к, "mergeCell")]
                            if к is not None else [])
 
     # размеры колонок и строк
 
-    @typhon_visible(
-        "Column widths by letter, as a plain dict: column_dimensions['A'].width = 20. "
-        "Letters up to the last used column (at least A to AZ) are present.")
+    @typhon_visible("Column widths by letter: column_dimensions['A'].width = 20.")
     @property
-    def column_dimensions(self) -> dict:
+    def column_dimensions(self) -> "DimensionHolder":
         self.milieu.organism.stress(1)
-        до = max(self._границы()[3], 52)
-        self.milieu.organism.stress(до)
-        return {_буквы(c): ColumnDimension(self.milieu, self, c) for c in range(1, до + 1)}
+        return DimensionHolder(self.milieu, self, True)
 
-    @typhon_visible(
-        "Row heights by number, as a plain dict: row_dimensions[1].height = 30. Rows up to "
-        "the last used row plus 50 are present.")
+    @typhon_visible("Row heights by number: row_dimensions[1].height = 30.")
     @property
-    def row_dimensions(self) -> dict:
+    def row_dimensions(self) -> "DimensionHolder":
         self.milieu.organism.stress(1)
-        ряды = range(1, self._границы()[2] + 51)
-        число = len(ряды)
-        self.milieu.organism.stress(число)
-        return {r: RowDimension(self.milieu, self, r) for r in ряды}
+        return DimensionHolder(self.milieu, self, False)
 
     # закрепление, фильтр, вид
 
@@ -4665,11 +4821,12 @@ def _значение_ячейки(лист, у, r, c):
 class Cell:
     """Ячейка листа: координата и доступ к узлу c."""
 
+    TYPHON_QUALNAME = "openpyxl.cell.cell.Cell"
     TYPHON_DESCRIPTION = (
-        "A cell, as openpyxl's Cell: value (number, text, bool, date or a formula as "
-        "'=SUM(A1:A3)'), coordinate, row, column, column_letter, font, fill, border, "
-        "alignment, number_format, hyperlink, offset(). Styles are immutable objects from "
-        "openpyxl.styles: assign a new one.")
+        ("A cell: value (number, text, bool, date or a formula as '=SUM(A1:A3)'), "
+        "coordinate, row, column, column_letter, font, fill, border, alignment, "
+        "number_format, hyperlink, offset(). Styles are immutable objects from "
+        "openpyxl.styles: assign a new one."))
 
     def __init__(self, milieu, лист=None, r=None, c=None):
         self.milieu = milieu
@@ -4680,6 +4837,15 @@ class Cell:
 
     def _у(self, создать=True):
         return self._лист._узел(self._r, self._c, создать)
+
+    @typhon_repr
+    def __repr__(self):
+        self.milieu.organism.stress(1)
+        return "<Cell %r.%s%d>" % (self._лист.title, _буквы(self._c), self._r)
+
+    @typhon_str
+    def __str__(self):
+        return self.__repr__()
 
     def _s(self):
         у = self._у(False)
@@ -4907,8 +5073,12 @@ class Cell:
 
 
 @typhon_type
-class MergedCells:
-    TYPHON_DESCRIPTION = "Merged ranges of a sheet: ranges is a list of strings like 'A1:C1'."
+class MultiCellRange:
+    TYPHON_QUALNAME = "openpyxl.worksheet.cell_range.MultiCellRange"
+    TYPHON_DESCRIPTION = (
+        "Merged ranges of a sheet: ranges is a list of strings like 'A1:C1'; for r in "
+        "ws.merged_cells gives the same strings; 'B1' in ws.merged_cells tells whether a "
+        "cell is inside a merged range.")
 
     def __init__(self, milieu, диапазоны=None):
         self.milieu = milieu
@@ -4921,6 +5091,34 @@ class MergedCells:
         self.milieu.organism.stress(1)
         return list(self._д)
 
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return list(self._д)
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return len(self._д)
+
+    @typhon_contains
+    def __contains__(self, coord):
+        self.milieu.organism.stress(1)
+        if not isinstance(coord, str):
+            _не_тот_тип("a cell or a range is written as text: 'B1' or 'A1:C1'")
+        r1, c1, r2, c2 = _диапазон(coord.replace("$", ""))
+        число = len(self._д)
+        self.milieu.organism.stress(число)
+        for д in self._д:
+            a1, b1, a2, b2 = _диапазон(д)
+            if a1 <= r1 and r2 <= a2 and b1 <= c1 and c2 <= b2:
+                return True
+        return False
+
 
 def _колонки_листа(лист, создать):
     return (_спо_порядку(лист._корень(), "cols", _ПОРЯДОК_ЛИСТА) if создать
@@ -4928,8 +5126,77 @@ def _колонки_листа(лист, создать):
 
 
 @typhon_type
+class DimensionHolder:
+    TYPHON_QUALNAME = "openpyxl.worksheet.dimensions.DimensionHolder"
+    TYPHON_DESCRIPTION = (
+        "Column or row settings of a sheet: ws.column_dimensions['B'].width = 20, "
+        "ws.row_dimensions[3].height = 30. Any column letter or row number can be asked "
+        "for; for key in it gives the columns or rows up to the last used one.")
+
+    def __init__(self, milieu, лист=None, столбцы=True):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._лист = лист
+        self._столбцы = столбцы
+
+    def _номер(self, key):
+        if self._столбцы:
+            if not isinstance(key, str):
+                _не_тот_тип("columns are found by letter: column_dimensions['A']")
+            return _номер_колонки(key)
+        if isinstance(key, bool) or not isinstance(key, int) or key < 1:
+            _не_тот_тип("rows are found by number from 1: row_dimensions[1]")
+        return key
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        self.milieu.organism.stress(1)
+        н = self._номер(key)
+        if self._столбцы:
+            return ColumnDimension(self.milieu, self._лист, н)
+        return RowDimension(self.milieu, self._лист, н)
+
+    def _ключи(self):
+        r1, c1, r2, c2 = self._лист._границы()
+        до = c2 if self._столбцы else r2
+        self.milieu.organism.stress(до)
+        return [_буквы(н) for н in range(1, до + 1)] if self._столбцы \
+            else list(range(1, до + 1))
+
+    @typhon_contains
+    def __contains__(self, key):
+        self.milieu.organism.stress(1)
+        return key in self._ключи()
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return len(self._ключи())
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return self._ключи()
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
+
+    @typhon_visible("Column letters or row numbers up to the last used one, as a list.")
+    def keys(self) -> list:
+        self.milieu.organism.stress(1)
+        return self._ключи()
+
+    @typhon_visible("(key, settings) pairs up to the last used column or row, as a list.")
+    def items(self) -> list:
+        self.milieu.organism.stress(1)
+        return [(к, self[к]) for к in self._ключи()]
+
+
+@typhon_type
 class ColumnDimension:
-    TYPHON_DESCRIPTION = "A column's width and visibility, as openpyxl's ColumnDimension."
+    TYPHON_QUALNAME = "openpyxl.worksheet.dimensions.ColumnDimension"
+    TYPHON_DESCRIPTION = "A column's width and visibility."
 
     def __init__(self, milieu, лист=None, c=None):
         self.milieu = milieu
@@ -4997,7 +5264,8 @@ class ColumnDimension:
 
 @typhon_type
 class RowDimension:
-    TYPHON_DESCRIPTION = "A row's height and visibility, as openpyxl's RowDimension."
+    TYPHON_QUALNAME = "openpyxl.worksheet.dimensions.RowDimension"
+    TYPHON_DESCRIPTION = "A row's height and visibility."
 
     def __init__(self, milieu, лист=None, r=None):
         self.milieu = milieu
@@ -5045,6 +5313,7 @@ class RowDimension:
 
 @typhon_type
 class AutoFilter:
+    TYPHON_QUALNAME = "openpyxl.worksheet.filters.AutoFilter"
     TYPHON_DESCRIPTION = "Sheet autofilter: ref is the filtered range such as 'A1:D20'."
 
     def __init__(self, milieu, лист=None):
@@ -5100,6 +5369,7 @@ class SheetProperties:
 
 @typhon_type
 class SheetView:
+    TYPHON_QUALNAME = "openpyxl.worksheet.views.SheetView"
     TYPHON_DESCRIPTION = "Sheet view: showGridLines (bool), zoomScale (percent)."
 
     def __init__(self, milieu, лист=None):
@@ -5135,58 +5405,43 @@ class SheetView:
 # ── openpyxl.styles, openpyxl.utils, сам модуль ──
 
 @typhon_type
-class OpenpyxlStyles:
+class OpenpyxlModule:
+    """Точка входа `openpyxl`. Подмодули `openpyxl.styles`, `openpyxl.utils`,
+    `openpyxl.utils.cell` ведут на него же."""
+
+    TYPHON_MODULE = "openpyxl"
+    TYPHON_EXPORTS = {"Workbook": Workbook, "Font": Font, "PatternFill": PatternFill,
+                      "Border": Border, "Side": Side, "Alignment": Alignment, "Color": Color}
     TYPHON_DESCRIPTION = (
-        "Cell styles, as openpyxl.styles: Font, PatternFill, Border, Side, Alignment, Color. "
-        "Keyword arguments as in openpyxl: Font(bold=True, color='FF0000', size=12).")
+        "Excel workbooks (.xlsx): openpyxl.Workbook() for a new one, openpyxl.load_workbook("
+        "'in.xlsx', data_only=False) to open one. Cell styles as in openpyxl.styles (Font, "
+        "PatternFill, Border, Side, Alignment, Color), helpers as in openpyxl.utils "
+        "(get_column_letter…); `from openpyxl.styles import Font` works. Formulas are "
+        "stored, not calculated: with data_only=True a formula cell gives the value saved "
+        "by the program that last calculated it, or None.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
 
-    @typhon_visible("Font(name=None, size=None, bold=False, italic=False, underline=None, "
-                    "strike=False, color=None, vertAlign=None).")
-    def Font(self, **kwargs) -> "Font":
+    @typhon_visible(
+        "Open an .xlsx file — by name or a file opened with 'rb': load_workbook(filename, "
+        "read_only=False, data_only=False). data_only=True gives saved results of formulas "
+        "instead of the formulas.")
+    def load_workbook(self, filename: object, read_only: bool = False, keep_vba: bool = False,
+                      data_only: bool = False, keep_links: bool = True,
+                      rich_text: bool = False) -> "Workbook":
         self.milieu.organism.stress(1)
-        return _нормализовать_стиль(Font, self.milieu, kwargs)
+        данные = _прочитать(self.milieu, filename, "workbook")
+        пакет = _открыть_ooxml(self.milieu, данные, "xlsx", "Excel (.xlsx)")
+        return Workbook(self.milieu, пакет, bool(data_only))
 
-    @typhon_visible("PatternFill(fill_type=None, start_color=None, end_color=None); also "
-                    "patternType, fgColor, bgColor.")
-    def PatternFill(self, **kwargs) -> "PatternFill":
-        self.milieu.organism.stress(1)
-        return _нормализовать_стиль(PatternFill, self.milieu, kwargs)
-
-    @typhon_visible("Border(left=Side(), right=Side(), top=Side(), bottom=Side()).")
-    def Border(self, **kwargs) -> "Border":
-        self.milieu.organism.stress(1)
-        return _нормализовать_стиль(Border, self.milieu, kwargs)
-
-    @typhon_visible("Side(style=None, color=None): style 'thin', 'medium', 'thick'…")
-    def Side(self, **kwargs) -> "Side":
-        self.milieu.organism.stress(1)
-        return _нормализовать_стиль(Side, self.milieu, kwargs)
-
-    @typhon_visible("Alignment(horizontal=None, vertical=None, wrap_text=None, "
-                    "shrink_to_fit=None, indent=0, text_rotation=0).")
-    def Alignment(self, **kwargs) -> "Alignment":
-        self.milieu.organism.stress(1)
-        return _нормализовать_стиль(Alignment, self.milieu, kwargs)
-
-    @typhon_visible("Color(rgb='00000000'): a color from aRGB hex.")
-    def Color(self, rgb: str = "00000000") -> "Color":
-        self.milieu.organism.stress(1)
-        return Color(self.milieu, _аргб(rgb, "Color"))
-
-
-@typhon_type
-class OpenpyxlUtils:
-    TYPHON_DESCRIPTION = (
-        "Helpers, as openpyxl.utils (and openpyxl.utils.cell): get_column_letter, "
-        "column_index_from_string, coordinate_to_tuple, range_boundaries.")
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
+    styles = _свойство_себя("styles", "openpyxl.styles: Font, PatternFill, Border, Side, "
+                                      "Alignment, Color.", "OpenpyxlModule")
+    utils = _свойство_себя("utils", "openpyxl.utils: get_column_letter, "
+                                    "column_index_from_string, coordinate_to_tuple, "
+                                    "range_boundaries.", "OpenpyxlModule")
+    cell = _свойство_себя("cell", "openpyxl.utils.cell: the same helpers.", "OpenpyxlModule")
 
     @typhon_visible("Column letter from its number: get_column_letter(3) == 'C'.")
     def get_column_letter(self, col_idx: int) -> str:
@@ -5209,59 +5464,6 @@ class OpenpyxlUtils:
         self.milieu.organism.stress(1)
         r1, c1, r2, c2 = _диапазон(range_string)
         return c1, r1, c2, r2
-
-    @typhon_visible("The same helpers, as openpyxl.utils.cell.")
-    @property
-    def cell(self) -> "OpenpyxlUtils":
-        self.milieu.organism.stress(1)
-        return self
-
-
-@typhon_type
-class OpenpyxlModule:
-    """Точка входа `openpyxl`."""
-
-    TYPHON_DESCRIPTION = (
-        "openpyxl, ready as `openpyxl`: openpyxl.Workbook(), openpyxl.load_workbook("
-        "'in.xlsx', data_only=False); styles in openpyxl.styles (Font, PatternFill, Border, "
-        "Side, Alignment); helpers in openpyxl.utils. Formulas are stored, not calculated: "
-        "with data_only=True a formula cell gives the value saved by the program that "
-        "last calculated it, or None. Indexing by name (wb['Sheet'], ws['A1']) is not "
-        "available: use wb.get_sheet_by_name(), ws.cell_at('A1'), ws.cell_range('A1:C3').")
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("A new workbook with one empty sheet named 'Sheet'.")
-    def Workbook(self) -> "Workbook":
-        self.milieu.organism.stress(1)
-        данные = _заготовка(self.milieu, "xlsx", '<workbook><sheet name="Sheet"></sheet>'
-                                                 '</workbook>')
-        return Workbook(self.milieu, _Пакет(self.milieu, данные))
-
-    @typhon_visible(
-        "Open an .xlsx file: load_workbook(filename, read_only=False, data_only=False). "
-        "data_only=True gives saved results of formulas instead of the formulas.")
-    def load_workbook(self, filename: str, read_only: bool = False, keep_vba: bool = False,
-                      data_only: bool = False, keep_links: bool = True,
-                      rich_text: bool = False) -> "Workbook":
-        self.milieu.organism.stress(1)
-        данные = _прочитать(self.milieu, filename, "workbook")
-        пакет = _открыть_ooxml(self.milieu, данные, "xlsx", "Excel (.xlsx)")
-        return Workbook(self.milieu, пакет, bool(data_only))
-
-    @typhon_visible("Cell styles: Font, PatternFill, Border, Side, Alignment, Color.")
-    @property
-    def styles(self) -> "OpenpyxlStyles":
-        self.milieu.organism.stress(1)
-        return OpenpyxlStyles(self.milieu)
-
-    @typhon_visible("Helpers: get_column_letter, column_index_from_string…")
-    @property
-    def utils(self) -> "OpenpyxlUtils":
-        self.milieu.organism.stress(1)
-        return OpenpyxlUtils(self.milieu)
 
 
 # ═════════════════════════════════════════════════════════════════════════════════════
@@ -5399,11 +5601,20 @@ def _xml_заполнителя(тип, idx, n, место=None):
     геом = ""
     if место is not None:
         геом = ('<a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>' % место)
+    # Подзаголовок титульного слайда в шаблоне python-pptx — по центру, серый, без маркера
+    # (у мастера маркер есть у всех уровней основного текста).
+    список = _СТИЛЬ_ПОДЗАГОЛОВКА if тип == "subTitle" else "<a:lstStyle/>"
     return ('<p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s"/><p:cNvSpPr><a:spLocks noGrp="1"/>'
             '</p:cNvSpPr><p:nvPr><p:ph %s/></p:nvPr></p:nvSpPr><p:spPr>%s</p:spPr>'
-            '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p>'
+            '<p:txBody><a:bodyPr/>%s<a:p><a:endParaRPr lang="en-US"/></a:p>'
             '</p:txBody></p:sp>' % (n, _имя_заполнителя(тип, idx, n - 1), " ".join(ph),
-                                    геом))
+                                    геом, список))
+
+
+_СТИЛЬ_ПОДЗАГОЛОВКА = (
+    '<a:lstStyle><a:lvl1pPr marL="0" indent="0" algn="ctr"><a:buNone/><a:defRPr>'
+    '<a:solidFill><a:schemeClr val="tx1"><a:tint val="75000"/></a:schemeClr></a:solidFill>'
+    '</a:defRPr></a:lvl1pPr></a:lstStyle>')
 
 
 _ДЕРЕВО_ПУСТОЕ = ('<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/>'
@@ -5560,8 +5771,7 @@ class TextFont:
     """Шрифт DrawingML: a:rPr (прогона) или a:defRPr/endParaRPr (абзаца)."""
 
     TYPHON_DESCRIPTION = (
-        "Character formatting, as python-pptx's Font: name, size, bold, italic, underline, "
-        "color.rgb.")
+        "Character formatting: name, size, bold, italic, underline, color.rgb.")
 
     def __init__(self, milieu, rpr=None):
         self.milieu = milieu
@@ -5655,8 +5865,7 @@ class TextFont:
 class FillColor:
     """Цвет заливки a:solidFill/a:srgbClr внутри узла (шрифт, фигура, линия)."""
 
-    TYPHON_DESCRIPTION = ("A color, as python-pptx's ColorFormat: rgb ('RRGGBB') and "
-                          "theme_color.")
+    TYPHON_DESCRIPTION = "A color: rgb ('RRGGBB') and theme_color."
 
     def __init__(self, milieu, владелец=None, порядок=None, ещё=()):
         self.milieu = milieu
@@ -5700,8 +5909,7 @@ class FillColor:
 
 @typhon_type
 class TextRun:
-    TYPHON_DESCRIPTION = ("A run of text, as python-pptx's _Run: text, font, "
-                          "hyperlink.address.")
+    TYPHON_DESCRIPTION = "A run of text: text, font, hyperlink.address."
 
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
@@ -5746,7 +5954,7 @@ class TextRun:
 
 @typhon_type
 class Hyperlink:
-    TYPHON_DESCRIPTION = "Link of a run, as python-pptx's _Hyperlink: address."
+    TYPHON_DESCRIPTION = "Link of a run: address."
 
     def __init__(self, milieu, прогон=None):
         self.milieu = milieu
@@ -5782,9 +5990,8 @@ class Hyperlink:
 @typhon_type
 class TextParagraph:
     TYPHON_DESCRIPTION = (
-        "A paragraph of a text frame, as python-pptx's _Paragraph: text, runs, add_run(), "
-        "add_line_break(), level (0-8), alignment (PP_ALIGN), font, space_before, "
-        "space_after, line_spacing.")
+        ("A paragraph of a text frame: text, runs, add_run(), add_line_break(), level "
+        "(0-8), alignment (PP_ALIGN), font, space_before, space_after, line_spacing."))
 
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
@@ -5960,8 +6167,8 @@ class ParagraphFont(TextFont):
     прогон абзаца — иначе PowerPoint показывает прогоны своим шрифтом. Делаем так же."""
 
     TYPHON_DESCRIPTION = (
-        "Default character formatting of a paragraph, as python-pptx's paragraph.font: "
-        "name, size, bold, italic, underline, color.rgb. Applies to its runs too.")
+        ("Default character formatting of a paragraph: name, size, bold, italic, underline,"
+        " color.rgb. Applies to its runs too."))
 
     def __init__(self, milieu, rpr=None, абзац=None):
         super().__init__(milieu, rpr)
@@ -5999,9 +6206,10 @@ for _имя_св in ("size", "name", "underline"):
 
 @typhon_type
 class TextFrame:
+    TYPHON_QUALNAME = "pptx.text.text.TextFrame"
     TYPHON_DESCRIPTION = (
-        "Text of a shape, as python-pptx's TextFrame: text, paragraphs, add_paragraph(), "
-        "clear(), word_wrap, auto_size, vertical_anchor, margin_left/right/top/bottom.")
+        ("Text of a shape: text, paragraphs, add_paragraph(), clear(), word_wrap, "
+        "auto_size, vertical_anchor, margin_left/right/top/bottom."))
 
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
@@ -6184,11 +6392,11 @@ def _ph_совпадает(а, б):
 class Shape:
     """Фигура слайда: p:sp, p:pic, p:graphicFrame, p:grpSp, p:cxnSp."""
 
+    TYPHON_QUALNAME = "pptx.shapes.autoshape.Shape"
     TYPHON_DESCRIPTION = (
-        "A shape on a slide, as python-pptx's shape objects: shape_id, name, shape_type, "
-        "left, top, width, height, rotation, has_text_frame, text_frame, text, "
-        "is_placeholder, placeholder_format, fill, line, has_table, table, has_chart, "
-        "chart.")
+        ("A shape on a slide: shape_id, name, shape_type, left, top, width, height, "
+        "rotation, has_text_frame, text_frame, text, is_placeholder, placeholder_format, "
+        "fill, line, has_table, table, has_chart, chart."))
 
     def __init__(self, milieu, презентация=None, слайд=None, узел=None):
         self.milieu = milieu
@@ -6453,9 +6661,9 @@ class PlaceholderFormat:
 
 @typhon_type
 class FillFormat:
+    TYPHON_QUALNAME = "pptx.dml.fill.FillFormat"
     TYPHON_DESCRIPTION = (
-        "Fill, as python-pptx's FillFormat: solid() then fore_color.rgb; background() for "
-        "no fill; type.")
+        "Fill: solid() then fore_color.rgb; background() for no fill; type.")
 
     def __init__(self, milieu, владелец=None):
         self.milieu = milieu
@@ -6504,7 +6712,8 @@ class FillFormat:
 
 @typhon_type
 class LineFormat:
-    TYPHON_DESCRIPTION = "Outline, as python-pptx's LineFormat: color.rgb, width, fill."
+    TYPHON_QUALNAME = "pptx.dml.line.LineFormat"
+    TYPHON_DESCRIPTION = "Outline: color.rgb, width, fill."
 
     def __init__(self, milieu, сппр=None):
         self.milieu = milieu
@@ -6552,8 +6761,7 @@ class LineFormat:
 @typhon_type
 class SlideTable:
     TYPHON_DESCRIPTION = (
-        "A table on a slide, as python-pptx's Table: cell(row, col), rows, columns, "
-        "first_row, horz_banding.")
+        "A table on a slide: cell(row, col), rows, columns, first_row, horz_banding.")
 
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
@@ -6658,8 +6866,8 @@ class SlideTableColumn:
 @typhon_type
 class SlideTableCell:
     TYPHON_DESCRIPTION = (
-        "A cell of a slide table, as python-pptx's _Cell: text, text_frame, fill, "
-        "vertical_anchor, merge(other), margin_left/right/top/bottom.")
+        ("A cell of a slide table: text, text_frame, fill, vertical_anchor, merge(other), "
+        "margin_left/right/top/bottom."))
 
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
@@ -6783,16 +6991,21 @@ class SlideTableCell:
 # ── диаграммы (через Chart либы) ──
 
 @typhon_type
-class ChartData:
+class CategoryChartData:
+    TYPHON_QUALNAME = "pptx.chart.data.CategoryChartData"
     TYPHON_DESCRIPTION = (
-        "Data for shapes.add_chart(), as python-pptx's CategoryChartData: set categories "
-        "(a list), then add_series(name, values).")
+        "Data for shapes.add_chart(): CategoryChartData(), set categories (a list), then "
+        "add_series(name, values).")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
         self._категории = []
         self._серии = []
+
+    @typhon_constructor
+    def _создать(self, number_format: str = "General") -> None:
+        self.milieu.organism.stress(1)
 
     @typhon_visible("Category labels as a list. Assignable.")
     @property
@@ -6826,7 +7039,7 @@ def _спец_диаграммы(тип, данные, заголовок=None, 
     if тип not in _ДИАГРАММА_ПО_ЗНАЧЕНИЮ:
         _отказ("chart type is restricted here: use COLUMN_CLUSTERED, COLUMN_STACKED, "
                "BAR_CLUSTERED, BAR_STACKED, LINE, LINE_MARKERS or PIE")
-    if not isinstance(данные, ChartData):
+    if not isinstance(данные, CategoryChartData):
         _не_тот_тип("chart_data must be pptx.chart.data.CategoryChartData()")
     return {"тип": тип, "категории": list(данные._категории),
             "серии": [(и, list(з)) for и, з in данные._серии],
@@ -6854,8 +7067,8 @@ def _xml_диаграммы(пакет, спец, rid_данных):
 @typhon_type
 class PptxChart:
     TYPHON_DESCRIPTION = (
-        "A chart, as python-pptx's Chart: chart_type, has_title, chart_title, has_legend, "
-        "legend.position. Series are set by the ChartData given to add_chart().")
+        ("A chart: chart_type, has_title, chart_title, has_legend, legend.position. Series "
+        "are set by the CategoryChartData given to add_chart()."))
 
     def __init__(self, milieu, презентация=None, часть=None):
         self.milieu = milieu
@@ -6942,6 +7155,7 @@ class PptxChart:
 
 @typhon_type
 class ChartTitle:
+    TYPHON_QUALNAME = "pptx.chart.chart.ChartTitle"
     TYPHON_DESCRIPTION = "A chart title: text_frame.text."
 
     def __init__(self, milieu, диаграмма=None):
@@ -7038,10 +7252,11 @@ def _разобрать_фрагмент(пакет, xml):
 class SlideShapes:
     """Фигуры слайда: дерево p:spTree."""
 
+    TYPHON_QUALNAME = "pptx.shapes.shapetree.SlideShapes"
     TYPHON_DESCRIPTION = (
-        "Shapes of a slide, as python-pptx's SlideShapes: title, add_textbox(), "
-        "add_picture(), add_shape(), add_table(), add_chart(), placeholders. Iterating or "
-        "indexing slide.shapes directly is not available: use slide.shapes.to_list().")
+        "Shapes of a slide: title, add_textbox(), add_picture(), add_shape(), add_table(), "
+        "add_chart(), placeholders. for shape in slide.shapes, slide.shapes[0] and "
+        "len(slide.shapes) work.")
 
     def __init__(self, milieu, презентация=None, слайд=None):
         self.milieu = milieu
@@ -7064,10 +7279,27 @@ class SlideShapes:
         return tuple(_длина(з, что) or 0 for з, что in
                      ((left, "left"), (top, "top"), (width, "width"), (height, "height")))
 
-    @typhon_visible("All shapes in order, as a list (python-pptx's list(slide.shapes)).")
-    def to_list(self) -> list:
-        self.milieu.organism.stress(1)
+    def _все(self):
         return [self._фигура(у) for у in дети(self._дерево()) if у.tag in _ТЕГИ_ФИГУР]
+
+    @typhon_getitem
+    def __getitem__(self, idx):
+        self.milieu.organism.stress(1)
+        return _элемент_списка(self._все(), idx, "shape index out of range")
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return len(self._все())
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return self._все()
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
 
     @typhon_visible("The title placeholder shape, or None.")
     @property
@@ -7079,9 +7311,9 @@ class SlideShapes:
                 return self._фигура(у)
         return None
 
-    @typhon_visible("Placeholders by idx, as a plain dict: placeholders[1].text = '...'.")
+    @typhon_visible("Placeholders: placeholders[1] by idx, for ph in placeholders.")
     @property
-    def placeholders(self) -> dict:
+    def placeholders(self) -> "SlidePlaceholders":
         self.milieu.organism.stress(1)
         return self._сл.placeholders
 
@@ -7181,7 +7413,7 @@ class SlideShapes:
         "with chart_data = pptx.chart.data.CategoryChartData(). Returns the Shape; its "
         ".chart has has_legend, legend, chart_title. The chart stays editable in PowerPoint.")
     def add_chart(self, chart_type: int, x: int, y: int, cx: int, cy: int,
-                  chart_data: "ChartData") -> "Shape":
+                  chart_data: "CategoryChartData") -> "Shape":
         self.milieu.organism.stress(1)
         спец = _спец_диаграммы(chart_type, chart_data)
         пакет = self._пр._живой()
@@ -7212,9 +7444,10 @@ class SlideShapes:
 class Slide:
     """Слайд: часть ppt/slides/slideN.xml."""
 
+    TYPHON_QUALNAME = "pptx.slide.Slide"
     TYPHON_DESCRIPTION = (
-        "A slide, as python-pptx's Slide: shapes, placeholders (a dict by idx), "
-        "slide_layout, slide_id, notes_slide, has_notes_slide, background.")
+        ("A slide: shapes, placeholders (by idx), slide_layout, slide_id, notes_slide, "
+        "has_notes_slide, background."))
 
     def __init__(self, milieu, презентация=None, часть=None, ид=None):
         self.milieu = milieu
@@ -7250,23 +7483,23 @@ class Slide:
                         if у.tag in _ТЕГИ_ФИГУР]
         return []
 
-    @typhon_visible("Shapes of the slide (title, add_textbox, add_picture…; to_list()).")
+    @typhon_visible("Shapes of the slide: title, add_textbox, add_picture…; for shape in slide.shapes.")
     @property
     def shapes(self) -> "SlideShapes":
         self.milieu.organism.stress(1)
         return SlideShapes(self.milieu, self._пр, self)
 
-    @typhon_visible("Placeholders by idx, as a plain dict: slide.placeholders[1].text = "
-                    "'...'.")
+    @typhon_visible("Placeholders: slide.placeholders[1].text = '...' (by idx), for ph in "
+                    "slide.placeholders.")
     @property
-    def placeholders(self) -> dict:
+    def placeholders(self) -> "SlidePlaceholders":
         self.milieu.organism.stress(1)
         итог = {}
         for у in дети(_дерево_фигур(self._корень())):
             ph = _ph(у)
             if ph is not None:
                 итог[int(атр(ph, "idx", "0") or 0)] = Shape(self.milieu, self._пр, self, у)
-        return итог
+        return SlidePlaceholders(self.milieu, итог)
 
     @typhon_visible("The layout this slide was made from.")
     @property
@@ -7359,6 +7592,7 @@ class SlideBackground:
 
 @typhon_type
 class NotesSlide:
+    TYPHON_QUALNAME = "pptx.slide.NotesSlide"
     TYPHON_DESCRIPTION = "Speaker notes of a slide: notes_text_frame.text."
 
     def __init__(self, milieu, презентация=None, часть=None):
@@ -7383,9 +7617,10 @@ class NotesSlide:
 
 @typhon_type
 class SlideLayout:
+    TYPHON_QUALNAME = "pptx.slide.SlideLayout"
     TYPHON_DESCRIPTION = (
-        "A slide layout, as python-pptx's SlideLayout: name and placeholders (a list). "
-        "Pass it to prs.slides.add_slide().")
+        ("A slide layout: name and placeholders (a list). Pass it to "
+        "prs.slides.add_slide()."))
 
     def __init__(self, milieu, презентация=None, часть=None):
         self.milieu = milieu
@@ -7412,11 +7647,53 @@ class SlideLayout:
 
 
 @typhon_type
-class Slides:
+class SlidePlaceholders:
+    TYPHON_QUALNAME = "pptx.shapes.shapetree.SlidePlaceholders"
     TYPHON_DESCRIPTION = (
-        "Slides of a presentation, as python-pptx's Slides: add_slide(layout). Iterating, "
-        "indexing or len() of prs.slides directly is not available: use "
-        "prs.slides.to_list() (for slide in prs.slides.to_list(): ...).")
+        "Placeholders of a slide: placeholders[idx] by the placeholder's idx (1 is usually "
+        "the body), for ph in placeholders, len(placeholders).")
+
+    def __init__(self, milieu, по_номеру=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._п = dict(по_номеру or {})
+
+    @typhon_getitem
+    def __getitem__(self, idx):
+        self.milieu.organism.stress(1)
+        if isinstance(idx, bool) or not isinstance(idx, int):
+            _не_тот_тип("placeholders are found by their idx, a whole number")
+        if idx not in self._п:
+            _отказ("no placeholder on this slide with this idx; the idx values are in "
+                   "[ph.placeholder_format.idx for ph in slide.placeholders]")
+        return self._п[idx]
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return len(self._п)
+
+    @typhon_contains
+    def __contains__(self, idx):
+        self.milieu.organism.stress(1)
+        return idx in self._п
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return list(self._п.values())
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
+
+
+@typhon_type
+class Slides:
+    TYPHON_QUALNAME = "pptx.slide.Slides"
+    TYPHON_DESCRIPTION = (
+        "Slides of a presentation: add_slide(layout); for slide in prs.slides, "
+        "prs.slides[0] and len(prs.slides) work.")
 
     def __init__(self, milieu, презентация=None):
         self.milieu = milieu
@@ -7431,10 +7708,24 @@ class Slides:
             _не_тот_тип("add_slide() takes a slide layout from prs.slide_layouts")
         return self._пр._новый_слайд(slide_layout._часть)
 
-    @typhon_visible("All slides in order, as a list (python-pptx's list(prs.slides)).")
-    def to_list(self) -> list:
+    @typhon_getitem
+    def __getitem__(self, idx):
+        self.milieu.organism.stress(1)
+        return _элемент_списка(self._пр._слайды(), idx, "slide index out of range")
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return len(self._пр._слайды())
+
+    @typhon_iter
+    def _перебор(self):
         self.milieu.organism.stress(1)
         return self._пр._слайды()
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
 
     @typhon_visible("Position of a slide, from 0.")
     def index(self, slide: "Slide") -> int:
@@ -7457,11 +7748,12 @@ class Slides:
 class Presentation:
     """Презентация: пакет либы и ppt/presentation.xml."""
 
+    TYPHON_QUALNAME = "pptx.presentation.Presentation"
     TYPHON_DESCRIPTION = (
-        "A PowerPoint presentation, as python-pptx's Presentation: pptx.Presentation() makes "
-        "a new 4:3 one with the eleven standard layouts, pptx.Presentation('in.pptx') opens "
-        "one. slides, slide_layouts (a list: 0 Title Slide, 1 Title and Content, 5 Title "
-        "Only, 6 Blank…), slide_width, slide_height, core_properties, save().")
+        ("A PowerPoint presentation: pptx.Presentation() makes a new 4:3 one with the "
+        "eleven standard layouts, pptx.Presentation('in.pptx') opens one. slides, "
+        "slide_layouts (a list: 0 Title Slide, 1 Title and Content, 5 Title Only, 6 "
+        "Blank…), slide_width, slide_height, core_properties, save()."))
 
     def __init__(self, milieu, пакет=None):
         self.milieu = milieu
@@ -7528,7 +7820,7 @@ class Presentation:
         добавить(список, эл("p:sldId", {"id": str(ид), "r:id": rid}))
         return Slide(self.milieu, self, часть, ид)
 
-    @typhon_visible("Slides: prs.slides.add_slide(layout); prs.slides.to_list() to read them.")
+    @typhon_visible("Slides: prs.slides.add_slide(layout); for slide in prs.slides.")
     @property
     def slides(self) -> "Slides":
         self.milieu.organism.stress(1)
@@ -7587,13 +7879,14 @@ class Presentation:
         return CoreProperties(self.milieu, self._живой())
 
     @typhon_visible("Save to a .pptx file: save('out.pptx').")
-    def save(self, file: str) -> None:
+    def save(self, file: object) -> None:
         self.milieu.organism.stress(1)
         _записать(self.milieu, file, self._живой().в_байты())
 
     @typhon_visible(
-        "Free the memory held by this presentation. Optional: everything is freed when the "
-        "script ends. The presentation cannot be used afterwards.")
+        ("+::Free the memory held by this presentation. Optional: everything is freed when "
+        "the script ends. The presentation cannot be used afterwards; a with block calls "
+        "it at the end."))
     @typhon_release
     def close(self) -> None:
         self.milieu.organism.stress(1)
@@ -7604,6 +7897,7 @@ class Presentation:
 
 @typhon_type
 class SlideMaster:
+    TYPHON_QUALNAME = "pptx.slide.SlideMaster"
     TYPHON_DESCRIPTION = "A slide master: slide_layouts (a list) and name."
 
     def __init__(self, milieu, презентация=None, часть=None):
@@ -7631,199 +7925,27 @@ class SlideMaster:
 # ── pptx.util, pptx.enum, pptx.chart.data, pptx.dml.color, сам модуль ──
 
 @typhon_type
-class PptxEnumText:
-    TYPHON_DESCRIPTION = "Text enumerations, as pptx.enum.text."
+class PptxModule(_Единицы):
+    """Точка входа `pptx`. Подмодули (`pptx.util`, `pptx.dml.color`, `pptx.enum.text`,
+    `pptx.chart.data`…) ведут на него же."""
 
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("Paragraph alignment: LEFT, CENTER, RIGHT, JUSTIFY.")
-    @property
-    def PP_ALIGN(self) -> "PP_ALIGN":
-        self.milieu.organism.stress(1)
-        return PP_ALIGN(self.milieu)
-
-    @typhon_visible("Same as PP_ALIGN.")
-    @property
-    def PP_PARAGRAPH_ALIGNMENT(self) -> "PP_ALIGN":
-        self.milieu.organism.stress(1)
-        return PP_ALIGN(self.milieu)
-
-    @typhon_visible("Vertical anchor: TOP, MIDDLE, BOTTOM.")
-    @property
-    def MSO_ANCHOR(self) -> "MSO_ANCHOR":
-        self.milieu.organism.stress(1)
-        return MSO_ANCHOR(self.milieu)
-
-    @typhon_visible("Same as MSO_ANCHOR.")
-    @property
-    def MSO_VERTICAL_ANCHOR(self) -> "MSO_ANCHOR":
-        self.milieu.organism.stress(1)
-        return MSO_ANCHOR(self.milieu)
-
-    @typhon_visible("Auto-size: NONE, SHAPE_TO_FIT_TEXT, TEXT_TO_FIT_SHAPE.")
-    @property
-    def MSO_AUTO_SIZE(self) -> "MSO_AUTO_SIZE":
-        self.milieu.organism.stress(1)
-        return MSO_AUTO_SIZE(self.milieu)
-
-
-@typhon_type
-class PptxEnumShapes:
-    TYPHON_DESCRIPTION = "Shape enumerations, as pptx.enum.shapes."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("Autoshape kinds: RECTANGLE, ROUNDED_RECTANGLE, OVAL, RIGHT_ARROW, "
-                    "CHEVRON, STAR_5_POINT…")
-    @property
-    def MSO_SHAPE(self) -> "MSO_SHAPE":
-        self.milieu.organism.stress(1)
-        return MSO_SHAPE(self.milieu)
-
-    @typhon_visible("Same as MSO_SHAPE.")
-    @property
-    def MSO_AUTO_SHAPE_TYPE(self) -> "MSO_SHAPE":
-        self.milieu.organism.stress(1)
-        return MSO_SHAPE(self.milieu)
-
-    @typhon_visible("Shape kinds: PLACEHOLDER, PICTURE, TEXT_BOX, AUTO_SHAPE, TABLE, CHART.")
-    @property
-    def MSO_SHAPE_TYPE(self) -> "MSO_SHAPE_TYPE":
-        self.milieu.organism.stress(1)
-        return MSO_SHAPE_TYPE(self.milieu)
-
-    @typhon_visible("Placeholder kinds: TITLE, BODY, CENTER_TITLE, SUBTITLE…")
-    @property
-    def PP_PLACEHOLDER(self) -> "PP_PLACEHOLDER":
-        self.milieu.organism.stress(1)
-        return PP_PLACEHOLDER(self.milieu)
-
-
-@typhon_type
-class PptxEnumChart:
-    TYPHON_DESCRIPTION = "Chart enumerations, as pptx.enum.chart."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("Chart kinds: COLUMN_CLUSTERED, BAR_CLUSTERED, LINE, PIE…")
-    @property
-    def XL_CHART_TYPE(self) -> "XL_CHART_TYPE":
-        self.milieu.organism.stress(1)
-        return XL_CHART_TYPE(self.milieu)
-
-    @typhon_visible("Legend positions: BOTTOM, LEFT, RIGHT, TOP.")
-    @property
-    def XL_LEGEND_POSITION(self) -> "XL_LEGEND_POSITION":
-        self.milieu.organism.stress(1)
-        return XL_LEGEND_POSITION(self.milieu)
-
-
-@typhon_type
-class PptxEnum:
-    TYPHON_DESCRIPTION = "Enumerations, as pptx.enum: text, shapes, chart."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("pptx.enum.text: PP_ALIGN, MSO_ANCHOR, MSO_AUTO_SIZE.")
-    @property
-    def text(self) -> "PptxEnumText":
-        self.milieu.organism.stress(1)
-        return PptxEnumText(self.milieu)
-
-    @typhon_visible("pptx.enum.shapes: MSO_SHAPE, MSO_SHAPE_TYPE, PP_PLACEHOLDER.")
-    @property
-    def shapes(self) -> "PptxEnumShapes":
-        self.milieu.organism.stress(1)
-        return PptxEnumShapes(self.milieu)
-
-    @typhon_visible("pptx.enum.chart: XL_CHART_TYPE, XL_LEGEND_POSITION.")
-    @property
-    def chart(self) -> "PptxEnumChart":
-        self.milieu.organism.stress(1)
-        return PptxEnumChart(self.milieu)
-
-
-@typhon_type
-class PptxChartDataModule:
-    TYPHON_DESCRIPTION = "Chart data, as pptx.chart.data: CategoryChartData, ChartData."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("New chart data: set .categories, then .add_series(name, values).")
-    def CategoryChartData(self, number_format: str = "General") -> "ChartData":
-        self.milieu.organism.stress(1)
-        return ChartData(self.milieu)
-
-    @typhon_visible("Same as CategoryChartData().")
-    def ChartData(self, number_format: str = "General") -> "ChartData":
-        self.milieu.organism.stress(1)
-        return ChartData(self.milieu)
-
-    @typhon_visible("Scatter data: restricted here; use CategoryChartData with LINE.")
-    def XyChartData(self, number_format: str = "General") -> "ChartData":
-        self.milieu.organism.stress(1)
-        _отказ("XY (scatter) charts are restricted here: use CategoryChartData with a LINE "
-               "chart")
-
-
-@typhon_type
-class PptxChartModule:
-    TYPHON_DESCRIPTION = "Charts, as pptx.chart: chart data lives in pptx.chart.data."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("pptx.chart.data: CategoryChartData.")
-    @property
-    def data(self) -> "PptxChartDataModule":
-        self.milieu.organism.stress(1)
-        return PptxChartDataModule(self.milieu)
-
-
-@typhon_type
-class PptxDml:
-    TYPHON_DESCRIPTION = "Colors, as pptx.dml: pptx.dml.color.RGBColor."
-
-    def __init__(self, milieu):
-        self.milieu = milieu
-        self._typhon_handle = None
-
-    @typhon_visible("pptx.dml.color: RGBColor(r, g, b).")
-    @property
-    def color(self) -> "Shared":
-        self.milieu.organism.stress(1)
-        return Shared(self.milieu)
-
-
-@typhon_type
-class PptxModule:
-    """Точка входа `pptx`."""
-
+    TYPHON_MODULE = "pptx"
+    TYPHON_EXPORTS = {"CategoryChartData": CategoryChartData,
+                      "ChartData": CategoryChartData}
     TYPHON_DESCRIPTION = (
-        "python-pptx, ready as `pptx`: pptx.Presentation() or pptx.Presentation('in.pptx'); "
-        "units in pptx.util (Inches, Pt, Cm, Emu); colors pptx.dml.color.RGBColor; "
-        "enumerations in pptx.enum (pptx.enum.text.PP_ALIGN.CENTER, "
-        "pptx.enum.shapes.MSO_SHAPE.RECTANGLE, pptx.enum.chart.XL_CHART_TYPE.PIE); chart "
-        "data pptx.chart.data.CategoryChartData(). Collections that python-pptx lets you "
-        "iterate (prs.slides, slide.shapes) give a list through .to_list().")
+        "PowerPoint presentations (.pptx): pptx.Presentation() for a new one, "
+        "pptx.Presentation('in.pptx') to open one. Units as in pptx.util (Inches, Pt, Cm, "
+        "Emu), colors as in pptx.dml.color (RGBColor), enumerations as in pptx.enum.text, "
+        "pptx.enum.shapes and pptx.enum.chart (PP_ALIGN, MSO_SHAPE, XL_CHART_TYPE…), chart "
+        "data as in pptx.chart.data (CategoryChartData); `from pptx.util import Inches` "
+        "works.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
 
-    @typhon_visible("Open a .pptx file, or make a new empty 4:3 presentation when no file is "
-                    "given: Presentation(pptx=None).")
+    @typhon_visible("Open a .pptx file — by name or a file opened with 'rb' — or make a new "
+                    "empty 4:3 presentation when no file is given: Presentation(pptx=None).")
     def Presentation(self, pptx: object = None) -> "Presentation":
         self.milieu.organism.stress(1)
         if pptx is None:
@@ -7832,29 +7954,47 @@ class PptxModule:
         return Presentation(self.milieu, _открыть_ooxml(self.milieu, данные, "pptx",
                                                          "PowerPoint (.pptx)"))
 
-    @typhon_visible("Units: Inches, Pt, Cm, Mm, Emu (lengths in EMU).")
-    @property
-    def util(self) -> "Shared":
+    @typhon_visible("Scatter chart data: restricted here — CategoryChartData with a LINE "
+                    "chart draws the same points over categories.")
+    def XyChartData(self, number_format: str = "General") -> None:
         self.milieu.organism.stress(1)
-        return Shared(self.milieu)
+        _отказ("XY (scatter) charts are restricted here: use CategoryChartData with a LINE "
+               "chart")
 
-    @typhon_visible("Colors: pptx.dml.color.RGBColor(r, g, b).")
-    @property
-    def dml(self) -> "PptxDml":
-        self.milieu.organism.stress(1)
-        return PptxDml(self.milieu)
+    util = _свойство_себя("util", "pptx.util: Inches, Pt, Cm, Mm, Emu.", "PptxModule")
+    dml = _свойство_себя("dml", "pptx.dml: its submodule color.", "PptxModule")
+    color = _свойство_себя("color", "pptx.dml.color: RGBColor.", "PptxModule")
+    enum = _свойство_себя("enum", "pptx.enum: its submodules text, shapes, chart.", "PptxModule")
+    text = _свойство_себя("text", "pptx.enum.text: PP_ALIGN, MSO_ANCHOR, MSO_AUTO_SIZE.", "PptxModule")
+    shapes = _свойство_себя("shapes", "pptx.enum.shapes: MSO_SHAPE, MSO_SHAPE_TYPE, "
+                                      "PP_PLACEHOLDER.", "PptxModule")
+    chart = _свойство_себя("chart", "pptx.chart, and pptx.enum.chart: XL_CHART_TYPE, "
+                                    "XL_LEGEND_POSITION.", "PptxModule")
+    data = _свойство_себя("data", "pptx.chart.data: CategoryChartData.", "PptxModule")
 
-    @typhon_visible("Enumerations: pptx.enum.text, pptx.enum.shapes, pptx.enum.chart.")
-    @property
-    def enum(self) -> "PptxEnum":
-        self.milieu.organism.stress(1)
-        return PptxEnum(self.milieu)
-
-    @typhon_visible("Charts: pptx.chart.data.CategoryChartData().")
-    @property
-    def chart(self) -> "PptxChartModule":
-        self.milieu.organism.stress(1)
-        return PptxChartModule(self.milieu)
+    PP_ALIGN = _свойство_перечня(
+        "PP_ALIGN", "Paragraph alignment: LEFT, CENTER, RIGHT, JUSTIFY.")
+    PP_PARAGRAPH_ALIGNMENT = _свойство_перечня(
+        "PP_ALIGN", "Same as PP_ALIGN.", "PP_PARAGRAPH_ALIGNMENT")
+    MSO_ANCHOR = _свойство_перечня("MSO_ANCHOR", "Vertical anchor: TOP, MIDDLE, BOTTOM.")
+    MSO_VERTICAL_ANCHOR = _свойство_перечня(
+        "MSO_ANCHOR", "Same as MSO_ANCHOR.", "MSO_VERTICAL_ANCHOR")
+    MSO_AUTO_SIZE = _свойство_перечня(
+        "MSO_AUTO_SIZE", "Auto-size: NONE, SHAPE_TO_FIT_TEXT, TEXT_TO_FIT_SHAPE.")
+    MSO_SHAPE = _свойство_перечня(
+        "MSO_SHAPE", "Autoshape kinds: RECTANGLE, ROUNDED_RECTANGLE, OVAL, RIGHT_ARROW, "
+        "CHEVRON, STAR_5_POINT…")
+    MSO_AUTO_SHAPE_TYPE = _свойство_перечня(
+        "MSO_SHAPE", "Same as MSO_SHAPE.", "MSO_AUTO_SHAPE_TYPE")
+    MSO_SHAPE_TYPE = _свойство_перечня(
+        "MSO_SHAPE_TYPE", "Shape kinds: PLACEHOLDER, PICTURE, TEXT_BOX, AUTO_SHAPE, TABLE, "
+        "CHART.")
+    PP_PLACEHOLDER = _свойство_перечня(
+        "PP_PLACEHOLDER", "Placeholder kinds: TITLE, BODY, CENTER_TITLE, SUBTITLE…")
+    XL_CHART_TYPE = _свойство_перечня(
+        "XL_CHART_TYPE", "Chart kinds: COLUMN_CLUSTERED, BAR_CLUSTERED, LINE, PIE…")
+    XL_LEGEND_POSITION = _свойство_перечня(
+        "XL_LEGEND_POSITION", "Legend positions: BOTTOM, LEFT, RIGHT, TOP.")
 
 
 # ═════════════════════════════════════════════════════════════════════════════════════
@@ -8006,9 +8146,10 @@ class _ПисательPDF:
 
 @typhon_type
 class RectangleObject:
+    TYPHON_QUALNAME = "pypdf.generic.RectangleObject"
     TYPHON_DESCRIPTION = (
-        "A page box, as pypdf's RectangleObject: left, bottom, right, top, width, height "
-        "(points), lower_left, upper_right.")
+        ("A page box: left, bottom, right, top, width, height (points), lower_left, "
+        "upper_right."))
 
     def __init__(self, milieu, прям=None):
         self.milieu = milieu
@@ -8058,9 +8199,10 @@ class RectangleObject:
 class PageObject:
     """Страница: ссылка в документе читателя + свои правки (поворот), или пустая."""
 
+    TYPHON_QUALNAME = "pypdf.PageObject"
     TYPHON_DESCRIPTION = (
-        "A PDF page, as pypdf's PageObject: extract_text(), mediabox, cropbox, rotation, "
-        "rotate(angle), page_number, images.")
+        ("A PDF page: extract_text(), mediabox, cropbox, rotation, rotate(angle), "
+        "page_number, images."))
 
     def __init__(self, milieu, читатель=None, ref=None, наследуемое=None, номер=None, пустая=None):
         self.milieu = milieu
@@ -8235,10 +8377,11 @@ def _дописать(milieu, данные, повороты, мета):
 
 @typhon_type
 class DocumentInformation:
+    TYPHON_QUALNAME = "pypdf.generic.DocumentInformation"
     TYPHON_DESCRIPTION = (
-        "PDF metadata, as pypdf's DocumentInformation: title, author, subject, creator, "
-        "producer, creation_date, modification_date; get('/Title'); items(). Indexing "
-        "metadata['/Title'] is not available: use metadata.get('/Title').")
+        "PDF metadata: title, author, subject, creator, producer, creation_date, "
+        "modification_date; as a dict too — metadata['/Title'], get('/Title'), items(), "
+        "'/Title' in metadata.")
 
     def __init__(self, milieu, словарь=None):
         self.milieu = milieu
@@ -8287,6 +8430,38 @@ class DocumentInformation:
         self.milieu.organism.stress(1)
         return list(self._с)
 
+    @typhon_visible("Field values as a list.")
+    def values(self) -> list:
+        self.milieu.organism.stress(1)
+        return list(self._с.values())
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        self.milieu.organism.stress(1)
+        if key not in self._с:
+            _отказ("this field is not in the metadata: metadata.get(key) gives None for a "
+                   "missing field, metadata.keys() lists those present")
+        return self._с[key]
+
+    @typhon_contains
+    def __contains__(self, key):
+        self.milieu.organism.stress(1)
+        return key in self._с
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return len(self._с)
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1)
+        return list(self._с)
+
+    @typhon_exclude
+    def __iter__(self):
+        return iter(self._перебор())
+
 
 def _pdf_дата(з):
     if not isinstance(з, str):
@@ -8305,19 +8480,33 @@ def _pdf_дата(з):
 class PdfReader:
     """Читатель PDF: байты, документ micropdf, страницы."""
 
+    TYPHON_QUALNAME = "pypdf.PdfReader"
     TYPHON_DESCRIPTION = (
-        "Reads a PDF, as pypdf's PdfReader: PdfReader('in.pdf', password=None). pages (a "
-        "list), metadata, is_encrypted, decrypt(password), get_num_pages(), get_page(i).")
+        "Reads a PDF: PdfReader('in.pdf', password=None), or a file opened with 'rb'. pages "
+        "(a list), metadata, is_encrypted, decrypt(password), get_num_pages(), "
+        "get_page(i). Works in a with block.")
 
     def __init__(self, milieu, данные=None, пароль=None):
         self.milieu = milieu
         self._typhon_handle = None
-        self._данные = данные
+        self._данные = b""
         self._мост = _Мост(milieu.organism)
-        self._мост.charge(len(данные))         # байты файла живут, пока жив читатель
-        self._пароль = пароль
+        self._пароль = None
         self._документ = None
         self._страницы = None
+        self._зашифрован = False
+        if данные is not None:
+            self._загрузить(данные, пароль)
+
+    @typhon_constructor
+    def _создать(self, stream: object, strict: bool = False, password: object = None) -> None:
+        self.milieu.organism.stress(1)
+        self._загрузить(_прочитать(self.milieu, stream, "PDF"), password)
+
+    def _загрузить(self, данные, пароль):
+        self._данные = данные
+        self._мост.charge(len(данные))         # байты файла живут, пока жив читатель
+        self._пароль = пароль
         self._зашифрован = b"/Encrypt" in данные[-4096:] or b"/Encrypt" in данные[:4096]
         if данные[:5] != b"%PDF-" and b"%PDF-" not in данные[:1024]:
             _отказ("Stream has ended unexpectedly: this is not a PDF file")
@@ -8419,16 +8608,25 @@ class PdfReader:
 
 @typhon_type
 class PdfWriter:
+    TYPHON_QUALNAME = "pypdf.PdfWriter"
     TYPHON_DESCRIPTION = (
-        "Writes a PDF, as pypdf's PdfWriter: add_page(page), insert_page(page, index), "
-        "add_blank_page(width, height), append('in.pdf' or reader, pages=None), pages, "
-        "add_metadata({'/Title': ...}), write('out.pdf').")
+        "Writes a PDF: PdfWriter(), or PdfWriter(clone_from='in.pdf') to start with the pages "
+        "of a file. add_page(page), insert_page(page, index), add_blank_page(width, height), "
+        "append('in.pdf' or reader, pages=None), pages, add_metadata({'/Title': ...}), "
+        "write('out.pdf' or a file opened with 'wb'). Works in a with block.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
         self._страницы = []
         self._мета = {"/Producer": "pypdf"}
+
+    @typhon_constructor
+    def _создать(self, fileobj: object = "", clone_from: object = None) -> None:
+        self.milieu.organism.stress(1)
+        источник = clone_from if clone_from is not None else (fileobj or None)
+        if источник:
+            self.append(источник)
 
     def _читатель(self, источник):
         if isinstance(источник, PdfReader):
@@ -8554,7 +8752,7 @@ class PdfWriter:
         return _дописать(self.milieu, склеено, повороты, self._мета)
 
     @typhon_visible("Write the PDF to a file: write('out.pdf').")
-    def write(self, stream: str) -> None:
+    def write(self, stream: object) -> None:
         self.milieu.organism.stress(1)
         if not self._страницы:
             _отказ("cannot write a PDF without pages")
@@ -8569,14 +8767,19 @@ class PdfWriter:
 
 @typhon_type
 class PdfMerger:
+    TYPHON_QUALNAME = "PyPDF2.PdfMerger"
     TYPHON_DESCRIPTION = (
-        "Joins PDFs, as PdfMerger of PyPDF2 and older pypdf: append('a.pdf'), "
-        "merge(position, 'b.pdf'), write('out.pdf'), close().")
+        "Joins PDFs: PdfMerger(), append('a.pdf'), merge(position, 'b.pdf'), "
+        "write('out.pdf'), close(). Works in a with block.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
         self._п = PdfWriter(milieu)
+
+    @typhon_constructor
+    def _создать(self, strict: bool = False, fileobj: object = "") -> None:
+        self.milieu.organism.stress(1)
 
     @typhon_visible("Append all or some pages: append(fileobj, pages=None).")
     def append(self, fileobj: object, outline_item: object = None, pages: object = None,
@@ -8597,7 +8800,7 @@ class PdfMerger:
         self._п.add_metadata(infos)
 
     @typhon_visible("Write the joined PDF: write('out.pdf').")
-    def write(self, fileobj: str) -> None:
+    def write(self, fileobj: object) -> None:
         self._п.write(fileobj)
 
     @typhon_visible("Finish; the merger cannot be used afterwards.")
@@ -8611,71 +8814,59 @@ _СТАРЫЕ_ИМЕНА = {"PdfFileReader": "PdfReader", "PdfFileWriter": "PdfW
                  "PdfFileMerger": "PdfMerger"}
 
 
+class _СтарыеИменаPDF:
+    """Имена, которые PyPDF2 3.0 убрал: отказ с заменой, как у самого пакета."""
+
+    def _старое(self, имя):
+        self.milieu.organism.stress(1)
+        _отказ("%s is deprecated and was removed in PyPDF2 3.0.0. Use %s instead."
+               % (имя, _СТАРЫЕ_ИМЕНА[имя]))
+
+    @typhon_visible("Old name, removed in PyPDF2 3.0: use PdfReader.")
+    def PdfFileReader(self, *args, **kwargs) -> None:
+        self._старое("PdfFileReader")
+
+    @typhon_visible("Old name, removed in PyPDF2 3.0: use PdfWriter.")
+    def PdfFileWriter(self, *args, **kwargs) -> None:
+        self._старое("PdfFileWriter")
+
+    @typhon_visible("Old name, removed in PyPDF2 3.0: use PdfMerger.")
+    def PdfFileMerger(self, *args, **kwargs) -> None:
+        self._старое("PdfFileMerger")
+
+
 @typhon_type
-class PypdfModule:
+class PypdfModule(_СтарыеИменаPDF):
     """Точка входа `pypdf`."""
 
+    TYPHON_MODULE = "pypdf"
+    TYPHON_EXPORTS = {"PdfReader": PdfReader, "PdfWriter": PdfWriter}
     TYPHON_DESCRIPTION = (
-        "pypdf 5, ready as `pypdf`: pypdf.PdfReader('in.pdf') to read pages, text and "
-        "metadata; pypdf.PdfWriter() to join, split, rotate pages and set metadata.")
+        "PDF files, pypdf 5: pypdf.PdfReader('in.pdf') to read pages, text and metadata; "
+        "pypdf.PdfWriter() to join, split, rotate pages and set metadata.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
 
-    @typhon_visible("Open a PDF: PdfReader(stream, strict=False, password=None).")
-    def PdfReader(self, stream: object, strict: bool = False,
-                  password: object = None) -> "PdfReader":
-        self.milieu.organism.stress(1)
-        return PdfReader(self.milieu, _прочитать(self.milieu, stream, "PDF"), password)
-
-    @typhon_visible("A new empty PDF writer; PdfWriter(clone_from='in.pdf') starts with "
-                    "the pages of a file.")
-    def PdfWriter(self, fileobj: object = "", clone_from: object = None) -> "PdfWriter":
-        self.milieu.organism.stress(1)
-        п = PdfWriter(self.milieu)
-        источник = clone_from if clone_from is not None else (fileobj or None)
-        if источник:
-            п.append(источник)
-        return п
-
     @typhon_visible("Removed in pypdf 5.0: use PdfWriter (append files, then write).")
-    def PdfMerger(self, strict: bool = False) -> "PdfMerger":
+    def PdfMerger(self, *args, **kwargs) -> None:
         self.milieu.organism.stress(1)
         _отказ("PdfMerger is deprecated and was removed in pypdf 5.0.0. Use PdfWriter "
                "instead.")
 
-    def _старое(self, имя):
-        _отказ("%s is deprecated and was removed in PyPDF2 3.0.0. Use %s instead."
-               % (имя, _СТАРЫЕ_ИМЕНА[имя]))
-
-    @typhon_visible("Old name, removed in PyPDF2 3.0: use PdfReader.")
-    def PdfFileReader(self, *args, **kwargs) -> "PdfReader":
-        self.milieu.organism.stress(1)
-        self._старое("PdfFileReader")
-
-    @typhon_visible("Old name, removed in PyPDF2 3.0: use PdfWriter.")
-    def PdfFileWriter(self, *args, **kwargs) -> "PdfWriter":
-        self.milieu.organism.stress(1)
-        self._старое("PdfFileWriter")
-
-    @typhon_visible("Old name, removed in PyPDF2 3.0: use PdfMerger.")
-    def PdfFileMerger(self, *args, **kwargs) -> "PdfMerger":
-        self.milieu.organism.stress(1)
-        self._старое("PdfFileMerger")
-
 
 @typhon_type
-class PyPDF2Module(PypdfModule):
-    """Точка входа `PyPDF2` — то же, что pypdf."""
+class PyPDF2Module(_СтарыеИменаPDF):
+    """Точка входа `PyPDF2` — то же, что pypdf, и PdfMerger."""
 
-    TYPHON_DESCRIPTION = "PyPDF2, ready as `PyPDF2`: PdfReader, PdfWriter and PdfMerger, " \
-                         "as in PyPDF2 3.0."
+    TYPHON_MODULE = "PyPDF2"
+    TYPHON_EXPORTS = {"PdfReader": PdfReader, "PdfWriter": PdfWriter, "PdfMerger": PdfMerger}
+    TYPHON_DESCRIPTION = "PDF files, PyPDF2 3.0: PdfReader, PdfWriter and PdfMerger."
 
-    @typhon_visible("A new merger: append files, then write().")
-    def PdfMerger(self, strict: bool = False) -> "PdfMerger":
-        self.milieu.organism.stress(1)
-        return PdfMerger(self.milieu)
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
 
 
 # ═════════════════════════════════════════════════════════════════════════════════════
@@ -8732,6 +8923,7 @@ def _таблица_csv(текст, разделитель):
 
 @typhon_type
 class DocumentConverterResult:
+    TYPHON_QUALNAME = "markitdown.DocumentConverterResult"
     TYPHON_DESCRIPTION = ("Result of MarkItDown.convert(): text_content and markdown (the "
                           "same text), title.")
 
@@ -8762,26 +8954,34 @@ class DocumentConverterResult:
 
 @typhon_type
 class MarkItDown:
+    TYPHON_QUALNAME = "markitdown.MarkItDown"
     TYPHON_DESCRIPTION = (
-        "Converts files to Markdown, as markitdown's MarkItDown: convert('file') for DOCX, "
-        "PPTX, XLSX, PDF and text files (TXT, MD, CSV, JSON, HTML). Returns a result with "
-        "text_content.")
+        "Converts files to Markdown: MarkItDown().convert('file') for DOCX, PPTX, XLSX, PDF "
+        "and text files (TXT, MD, CSV, JSON, HTML). Returns a result with text_content.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
 
+    @typhon_constructor
+    def _создать(self, enable_plugins: bool = False, **kwargs) -> None:
+        self.milieu.organism.stress(1)
+
     @typhon_visible("Convert a file to Markdown: convert(source). Returns a "
                     "DocumentConverterResult (.text_content).")
-    def convert(self, source: str, **kwargs) -> "DocumentConverterResult":
+    def convert(self, source: object, **kwargs) -> "DocumentConverterResult":
         self.milieu.organism.stress(1)
-        if not isinstance(source, str):
-            _не_тот_тип("convert() takes a file name")
-        if re.match(r"^[a-z]+://", source):
-            _отказ("network sources are restricted here: download is not available, convert "
-                   "a local file")
+        if is_script_file(source):
+            имя = script_file_name(source) or ""
+        elif isinstance(source, str):
+            имя = source
+            if re.match(r"^[a-z]+://", source):
+                _отказ("network sources are restricted here: download is not available, "
+                       "convert a local file")
+        else:
+            _не_тот_тип("convert() takes a file name or a file opened with 'rb'")
         данные = _прочитать(self.milieu, source)
-        расш = source.rsplit(".", 1)[-1].lower() if "." in source else ""
+        расш = имя.rsplit(".", 1)[-1].lower() if "." in имя else ""
         if расш in _ТЕКСТОВЫЕ and данные[:2] != b"PK" and данные[:5] != b"%PDF-":
             текст = данные.decode("utf-8", "replace")
             if расш in ("csv", "tsv"):
@@ -8823,17 +9023,14 @@ def _html_в_md(html):
 
 @typhon_type
 class MarkitdownModule:
-    TYPHON_DESCRIPTION = ("markitdown, ready as `markitdown`: markitdown.MarkItDown()."
-                          "convert('file').text_content.")
+    TYPHON_MODULE = "markitdown"
+    TYPHON_EXPORTS = {"MarkItDown": MarkItDown}
+    TYPHON_DESCRIPTION = ("Files to Markdown: markitdown.MarkItDown().convert('file')"
+                          ".text_content.")
 
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
-
-    @typhon_visible("A converter: MarkItDown(enable_plugins=False).")
-    def MarkItDown(self, enable_plugins: bool = False, **kwargs) -> "MarkItDown":
-        self.milieu.organism.stress(1)
-        return MarkItDown(self.milieu)
 
 
 # ── doctools: своё ──
@@ -8902,8 +9099,9 @@ if _img is not None:
 class DocTools:
     """Точка входа `doctools`: то, чего у пакетов-образцов нет, а либа умеет."""
 
+    TYPHON_MODULE = "doctools"
     TYPHON_DESCRIPTION = (
-        "Document tools beyond python-docx/pypdf: make DOCX, PDF, PPTX, XLSX from Markdown "
+        "Document tools: make DOCX, PDF, PPTX, XLSX from Markdown "
         "or HTML, with Russian GOST styles (gost-7.32 research report, gost-2.105-eskd "
         "engineering documents, gost-r-7.0.97 office papers); convert DOCX, PPTX, XLSX to "
         "PDF; join, cut and split PDFs by page ranges; read any document as Markdown, HTML "
@@ -8929,15 +9127,16 @@ class DocTools:
         "PDF; PPTX takes HTML with <presentation><slide>…</slide></presentation>, XLSX "
         "takes <workbook><sheet name='…'>…</sheet></workbook>. style is one of the GOST "
         "styles (DOCX and PDF). <img src='pic.png'> takes pictures from files; SVG stays "
-        "vector in Office files. In DOCX, inline style=\"…\" attributes of the HTML work "
-        "on text (color, background, font-size, font-weight…), paragraphs (border, "
-        "background, margin-*, text-indent, line-height, text-align, page-break-before/"
-        "after) and table cells (background, borders, padding-*, vertical-align); text "
-        "properties set on a container (ul, ol, div, table, tr) pass to what is inside, as "
-        "in CSS. What the format cannot express does not stop the document: it is made, and "
-        "the skipped property is reported as a warning.")
+        "vector in Office files. Inline style=\"…\" attributes of the HTML work as in CSS "
+        "in every format: on text (color, background, font-size, font-weight…), "
+        "paragraphs and their containers (border, background, margin-*, text-indent, "
+        "line-height, text-align, page-break-before/after) and table cells (background, "
+        "borders, padding-*, vertical-align). Returns a list of warnings — what the format "
+        "could not express or what was missing, such as '[IGNORED] xlsx <td>: style "
+        "line-height: not expressible in xlsx'; an empty list means everything took "
+        "effect.")
     def create(self, path: str, markdown: str = None, html: str = None,
-               style: str = None) -> None:
+               style: str = None) -> list:
         self.milieu.organism.stress(1)
         if not isinstance(path, str):
             _не_тот_тип("path must be a file name")
@@ -8966,9 +9165,11 @@ class DocTools:
             картинки = _картинки_разметки(self.milieu, разметка, формат)
             писатель = _либа(_РЕЕСТР.need, "writers", формат)
             данные = _либа(писатель.write, разметка, style, картинки or None, None, мост)
+            предупреждения = _тексты_предупреждений(мост)
         finally:
             мост.вернуть_всё()
         _записать(self.milieu, path, данные)
+        return предупреждения
 
     @typhon_visible(
         "Read a document: read(path, as_='markdown', hidden='ignore', secondary='report', "
@@ -9181,6 +9382,14 @@ def _подложить(milieu, растр, фон):
 # одним списком, а не в сотне декораторов: так виден весь раскрой разом.
 
 _ГРУППЫ = {
+    "submodules": {
+        "DocxModule": ["shared", "enum", "text", "table", "section", "style",
+                       "WD_PARAGRAPH_ALIGNMENT", "WD_COLOR", "WD_CELL_VERTICAL_ALIGNMENT",
+                       "WD_ORIENTATION", "WD_SECTION_START"],
+        "OpenpyxlModule": ["styles", "utils"],
+        "PptxModule": ["util", "dml", "color", "enum", "text", "shapes", "chart", "data",
+                       "PP_PARAGRAPH_ALIGNMENT", "MSO_VERTICAL_ANCHOR", "MSO_AUTO_SHAPE_TYPE"],
+    },
     "docx_more": {
         "Section": ["left_margin", "right_margin", "top_margin", "bottom_margin",
                     "header_distance", "footer_distance", "gutter", "start_type",
@@ -9217,11 +9426,10 @@ _ГРУППЫ = {
         "Cell": ["data_type", "is_date", "parent", "offset", "has_style", "hyperlink",
                  "column_letter", "border", "alignment"],
         "Font": None, "PatternFill": None, "Side": None, "Border": None, "Alignment": None,
-        "Color": None, "MergedCells": None, "ColumnDimension": ["hidden"],
+        "Color": None, "MultiCellRange": None, "ColumnDimension": ["hidden"],
         "RowDimension": ["hidden"], "AutoFilter": None, "SheetProperties": None,
         "SheetView": None,
-        "OpenpyxlUtils": ["coordinate_to_tuple", "range_boundaries", "cell"],
-        "OpenpyxlStyles": ["Color"],
+        "OpenpyxlModule": ["coordinate_to_tuple", "range_boundaries", "cell"],
     },
     "pptx_more": {
         "Shape": ["rotation", "placeholder_format", "line", "shapes", "shape_id", "name",
@@ -9258,6 +9466,7 @@ _ГРУППЫ = {
                       "close", "add_blank_page"],
         "PdfMerger": ["merge", "add_metadata", "close"],
         "PypdfModule": ["PdfFileReader", "PdfFileWriter", "PdfFileMerger"],
+        "PyPDF2Module": ["PdfFileReader", "PdfFileWriter", "PdfFileMerger"],
     },
 }
 
@@ -9274,9 +9483,15 @@ def _в_группы():
                 член = inspect.getattr_static(класс, имя, None)
                 ф = член.fget if isinstance(член, property) else член
                 описание = getattr(ф, "_typhon_description", None)
-                if описание is None or "::" in описание:
+                if описание is None:
                     continue
-                setattr(ф, "_typhon_description", группа + "::" + описание)
+                if описание.startswith("+::"):          # своё расширение — и в группе
+                    описание = группа + "," + описание
+                elif "::" in описание:
+                    continue
+                else:
+                    описание = группа + "::" + описание
+                setattr(ф, "_typhon_description", описание)
     for перечень in _ПЕРЕЧНИ:
         for имя in dir(перечень):
             член = inspect.getattr_static(перечень, имя, None)
@@ -9294,32 +9509,42 @@ _в_группы()
 ФАСАД = Facade(
     name="Documents",
     description=(
-        "Office documents and PDF: python-docx as `docx`, openpyxl as `openpyxl`, "
-        "python-pptx as `pptx`, pypdf as `pypdf` (also `PyPDF2`), markitdown as "
-        "`markitdown` — ready without import. `doctools` adds Markdown/HTML to DOCX/PDF "
-        "with GOST styles, reading with hidden-content control, and drawing pages to "
-        "PNG/SVG. Objects of these packages cannot be indexed or iterated directly: "
-        "collections that need it are plain lists or dicts, or give one by .to_list()."),
+        "Office documents and PDF: python-docx (`docx`), openpyxl (`openpyxl`), "
+        "python-pptx (`pptx`), pypdf (`pypdf`, also `PyPDF2`), markitdown (`markitdown`). "
+        "`doctools` makes DOCX/PDF/PPTX/XLSX from Markdown or HTML (with GOST styles), "
+        "reads documents with control over hidden content, converts to PDF and draws pages "
+        "to PNG/SVG. Files are given by name or as a file opened with 'rb'/'wb'."),
     objects=[DocxModule, Document, Paragraph, ParagraphFormat, Run, RunFont, ColorFormat,
              Style, Table, Row, Column, TableCell, Section, HeaderFooter, InlineShape,
-             CoreProperties, Shared, DocxEnum, DocxEnumText, DocxEnumTable, DocxEnumSection,
-             DocxEnumStyle,
+             CoreProperties, Styles,
              OpenpyxlModule, Workbook, Worksheet, Cell, Color, Font, PatternFill, Side,
-             Border, Alignment, MergedCells, ColumnDimension, RowDimension, AutoFilter,
-             SheetProperties, SheetView, OpenpyxlStyles, OpenpyxlUtils,
+             Border, Alignment, MultiCellRange, DimensionHolder, ColumnDimension, RowDimension, AutoFilter,
+             SheetProperties, SheetView,
              PptxModule, Presentation, Slides, Slide, SlideShapes, Shape, PlaceholderFormat,
              TextFrame, TextParagraph, TextRun, TextFont, ParagraphFont, FillColor,
              FillFormat, LineFormat, Hyperlink, SlideTable, SlideTableRow, SlideTableColumn,
-             SlideTableCell, ChartData, PptxChart, ChartTitle, ChartLegend, SlideLayout,
-             SlideMaster, SlideBackground, NotesSlide, PptxEnum, PptxEnumText,
-             PptxEnumShapes, PptxEnumChart, PptxChartModule, PptxChartDataModule, PptxDml,
+             SlideTableCell, CategoryChartData, PptxChart, SlidePlaceholders, ChartTitle, ChartLegend,
+             SlideLayout, SlideMaster, SlideBackground, NotesSlide,
              PypdfModule, PyPDF2Module, PdfReader, PdfWriter, PdfMerger, PageObject,
              RectangleObject, DocumentInformation,
              MarkitdownModule, MarkItDown, DocumentConverterResult, DocTools] + _ПЕРЕЧНИ,
     entries={"docx": DocxModule, "openpyxl": OpenpyxlModule, "pptx": PptxModule,
              "pypdf": PypdfModule, "PyPDF2": PyPDF2Module, "markitdown": MarkitdownModule,
              "doctools": DocTools},
+    python_modules=dict(
+        [(м, "docx") for м in ("docx", "docx.shared", "docx.enum", "docx.enum.text",
+                               "docx.enum.table", "docx.enum.section", "docx.enum.style")]
+        + [(м, "openpyxl") for м in ("openpyxl", "openpyxl.styles", "openpyxl.utils",
+                                     "openpyxl.utils.cell")]
+        + [(м, "pptx") for м in ("pptx", "pptx.util", "pptx.dml", "pptx.dml.color",
+                                 "pptx.enum", "pptx.enum.text", "pptx.enum.shapes",
+                                 "pptx.enum.chart", "pptx.chart", "pptx.chart.data")]
+        + [("pypdf", "pypdf"), ("PyPDF2", "PyPDF2"), ("markitdown", "markitdown"),
+           ("doctools", "doctools")]),
     groups=[
+        Group("submodules", "Submodules as attributes — docx.shared, docx.enum.text, "
+                            "openpyxl.styles, pptx.util, pptx.enum.shapes… (each is the "
+                            "module itself) — and older names of enumerations"),
         Group("docx_more", "python-docx details: section margins and first/even page "
                            "headers, paragraph indents and keep rules, rarer font effects, "
                            "table columns and cell layout, style internals, more document "

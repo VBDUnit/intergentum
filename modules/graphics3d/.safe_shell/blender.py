@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# external-environment
 """Команда SafeShell `blender` — маска Blender 4.2 без Python.
 
 **Почему без Python.** Скрипт `blender -b -P x.py` — это код bpy. Код здесь исполняет

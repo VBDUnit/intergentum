@@ -23,6 +23,7 @@ from ..materials.material import (DEFAULT_MATERIAL, GlassMaterial, Material, Mat
                                         MultiMaterial, StandardMaterial)
 from ..materials.texture import (BitmapTexture, Checker, CheckerTexture, ColorTexture, Gradient,
                                        ImageTexture, Noise, NoiseTexture)
+from ..materials.lightbox import DefaultLightboxTexture
 from ..mesh.geometry import Mesh, PolyMesh
 from ..mesh.sets import LineSet, PointSet
 from ..mesh.table import PropertyTable
@@ -55,7 +56,7 @@ _LIST = (
     # материалы, текстуры, граф, окружение
     Material, StandardMaterial, GlassMaterial, MatteShadowMaterial, MultiMaterial,
     Checker, Noise, Gradient, ColorTexture, CheckerTexture, NoiseTexture, ImageTexture, BitmapTexture,
-    Image, Const, Attr, Tex, NormalMap, Component, Lerp, Mul, Add, DiffuseNode, GGXNode, MixNode,
+    DefaultLightboxTexture, Image, Const, Attr, Tex, NormalMap, Component, Lerp, Mul, Add, DiffuseNode, GGXNode, MixNode,
     LayerNode, StandardStackNode, DielectricNode, MediumNode,
     UVMap, XYZMap, PlanarMap, BoxMap, CylindricalMap, SphericalMap, FieldMap, ScreenMap, DirectionMap,
     Environment, Background, FontLibrary,

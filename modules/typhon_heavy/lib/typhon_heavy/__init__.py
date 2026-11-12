@@ -10,7 +10,7 @@
 typhon_heavy.regex и т.д.), но в публичный интерфейс не входит.
 """
 
-__version__ = "0.9.0"
+__version__ = "0.11.1"
 
 from .errors import TyphonError, ErrorKind, Position
 from .evaluator import RunResult
@@ -27,6 +27,13 @@ from .analyze import AnalyzeResult
 # ⚠ Декораторы берутся из ПАКЕТА РАЗМЕТКИ, а не из недр библиотеки: тот же файл импортирует
 # фасад в обычном Python, где Typhon не установлен.
 from .facade_kit import typhon_type, typhon_visible, typhon_release
+# Протокол объекта фасада (0.10.0): пометки, «не моё» и конец потока.
+from .facade_kit import (typhon_getitem, typhon_setitem, typhon_delitem, typhon_delattr,
+                         typhon_iter, typhon_next, typhon_len, typhon_contains, typhon_bool,
+                         typhon_str, typhon_repr, typhon_int, typhon_float, typhon_operator,
+                         typhon_unary, typhon_compare, typhon_exclude, NOT_MINE, STOP)
+# Вызов типа как класса в Python (0.11.0): `Font(bold=True)`.
+from .facade_kit import typhon_constructor
 from .values.DANGER_facade import TyphonCustomType
 from .values.DANGER_facade_object import Facade, Group
 from .run_params import TyphonHeavyRunParameters
@@ -49,6 +56,10 @@ __all__ = [
     "set_provider_settings", "get_provider_settings",
     "get_facades_prompt", "get_language_prompt", "get_language_and_facades_prompt",
     "TyphonCustomType", "typhon_type", "typhon_visible", "typhon_release", "Milieu",
+    "typhon_getitem", "typhon_setitem", "typhon_delitem", "typhon_delattr", "typhon_iter",
+    "typhon_next", "typhon_len", "typhon_contains", "typhon_bool", "typhon_str",
+    "typhon_repr", "typhon_int", "typhon_float", "typhon_operator", "typhon_unary",
+    "typhon_compare", "typhon_exclude", "NOT_MINE", "STOP", "typhon_constructor",
     "Facade", "Group", "TyphonHeavyRunParameters",
     "TyphonError", "ErrorKind", "Position",
     "tre",

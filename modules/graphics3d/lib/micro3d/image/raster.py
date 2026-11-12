@@ -97,7 +97,7 @@ def flatten_path(path, tolerance=DEFAULT_TOLERANCE, xform=None, h=None):
     h.charge(len(path) * _POINT_BYTES)                 # §16: прямые и концы — до разбора
     tol = float(tolerance)
     if not (tol > 0.0):
-        raise MalformedError("flatten_path: допуск > 0")
+        raise MalformedError("flatten_path: tolerance > 0")
     if xform is not None:
         a, b, c, d, e, f = (float(v) for v in xform)
 
@@ -113,7 +113,7 @@ def flatten_path(path, tolerance=DEFAULT_TOLERANCE, xform=None, h=None):
     have_sub = False
     for cmd in path:
         if not cmd:
-            raise MalformedError("flatten_path: пустая команда")
+            raise MalformedError("flatten_path: empty command")
         op = cmd[0]
         if op == "M":
             if len(cmd) != 3:
@@ -144,7 +144,7 @@ def flatten_path(path, tolerance=DEFAULT_TOLERANCE, xform=None, h=None):
             pts = [start]
             have_sub = True
         else:
-            raise MalformedError("flatten_path: команда %r (есть M, L, C, Z)" % (op,))
+            raise MalformedError("flatten_path: command %r (there are M, L, C, Z)" % (op,))
     if len(pts) >= 2:
         subpaths.append((pts, False))
     return subpaths
@@ -154,7 +154,7 @@ def _y_samples(samples, h):
     """K смещений подстрок внутри пикселя. K — параметр вызывающего: заряд по его разрядности ДО
     построения кортежа (§14) — 1e9 подстрок не материализуются."""
     if not isinstance(samples, int) or samples < 1:
-        raise MalformedError("заливка: samples — целое ≥ 1")
+        raise MalformedError("fill: samples — an integer ≥ 1")
     h.bits_cost(samples, 5)                            # до 32 подстрок даром, дальше кусает
     h.stress()
     h.stress_amount(samples / 4.0)
@@ -215,9 +215,9 @@ def fill_coverage(subpaths, width, height, rule="nonzero", samples=4, h=None):
     h = _builder_h(h)
     h.stress()
     if rule not in ("nonzero", "evenodd"):
-        raise MalformedError("заливка: правило nonzero | evenodd")
+        raise MalformedError("fill: rule nonzero | evenodd")
     if not isinstance(width, int) or not isinstance(height, int) or width < 1 or height < 1:
-        raise MalformedError("заливка: ширина и высота — целые ≥ 1")
+        raise MalformedError("fill: width and height — integers ≥ 1")
     h.bits_cost(width, 16); h.bits_cost(height, 16)    # §14: стороны маски от вызывающего
     rings = [sp[0] if isinstance(sp, tuple) else sp for sp in subpaths]
     ys = _y_samples(samples, h)

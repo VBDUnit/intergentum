@@ -50,9 +50,9 @@ class Selection:
 
     def __init__(self, poly, kind, indices=None):
         if not isinstance(poly, PolyMesh):
-            raise MalformedError("Selection: нужен PolyMesh")
+            raise MalformedError("Selection: needs a PolyMesh")
         if kind not in _SEL_KINDS:
-            raise MalformedError("Selection: тип %r не из %s" % (kind, sorted(_SEL_KINDS)))
+            raise MalformedError("Selection: type %r is not one of %s" % (kind, sorted(_SEL_KINDS)))
         self.poly = poly
         self.kind = kind
         self.indices = set(indices) if indices is not None else set()
@@ -69,7 +69,7 @@ class Selection:
             hi = len(p.he_vertex)
         for i in self.indices:
             if not (0 <= i < hi):
-                raise MalformedError("Selection: индекс %d вне диапазона [0,%d)" % (i, hi))
+                raise MalformedError("Selection: index %d out of range [0,%d)" % (i, hi))
 
     # ——— множество: базовые операции (состояние, без гормонов) ————————————————
     def add(self, index):
@@ -99,7 +99,7 @@ class Selection:
         return index in self.indices
 
     def __repr__(self):
-        return "Selection(%s, %d элем.)" % (self.kind, len(self.indices))
+        return "Selection(%s, %d items)" % (self.kind, len(self.indices))
 
     # ——— удобные конструкторы ————————————————————————————————————————————————
     @staticmethod
@@ -145,7 +145,7 @@ class Selection:
         треугольник в общем углу двух смежных рёбер).
         """
         if self.kind != SEL_EDGES:
-            raise MalformedError("shared_vertices: нужно выделение рёбер")
+            raise MalformedError("shared_vertices: needs an edge selection")
         if h is None:
             h = Homeostasis()
         h.stress()

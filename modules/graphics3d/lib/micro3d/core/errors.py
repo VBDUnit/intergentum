@@ -65,7 +65,7 @@ class CoreGapError(UnsupportedError, NotImplementedError):
 class AbstractMethodError(UnsupportedError, NotImplementedError):
     """Метод базы не реализован наследником — ошибка программы (стек её не прячет)."""
 
-    def __init__(self, message="метод базы не реализован наследником", code=None, hint=None):
+    def __init__(self, message="the base method is not implemented by the subclass", code=None, hint=None):
         super().__init__(message, code=code or CODE_NOT_IMPLEMENTED, hint=hint)
 
 
@@ -111,6 +111,23 @@ class WorkerLostError(Micro3DError, RuntimeError):
     рендер повторяется в одном процессе с предупреждением."""
 
 
+class GpuLostError(Micro3DError, RuntimeError):
+    """Устройство слоя «GPU ОС» потеряно (`АРХ_GPU_ОС.md` §2.2): драйвер сброшен или удалён
+    (`DXGI_ERROR_DEVICE_REMOVED`, сброс контекста GL, ошибка командного буфера Metal), процесс GPU
+    умер или завис. Класс отката: потребитель переходит на свой программный путь."""
+
+
+class GpuFallbackWarning(Micro3DWarning, RuntimeWarning):
+    """Слою «GPU ОС» нечего открыть (нет API на этой ОС, нет устройства, запрещено дверью) или
+    устройство потеряно — работа сделана программным путём (медленнее)."""
+
+
+class GpuApproxWarning(Micro3DWarning, RuntimeWarning):
+    """Кадр рендерера на видеокарте приближён (`АРХ_РЕНДЕР_GPU.md` §6а п.5): то, чего этап ещё не
+    умеет (тени, площадные лампы, поля материалов…), перечислено в тексте — агент видит, что кадр
+    не точен."""
+
+
 class DecodeError(Micro3DError):
     """Сбой декодирования, не сводимый к Malformed."""
 
@@ -118,8 +135,8 @@ class DecodeError(Micro3DError):
 class LimitExceededError(Micro3DError):
     """База для исчерпания вегетативных ресурсов. Текст несёт, что делать (`hint`): агент, получивший
     отказ лимита, иначе не знает, что запас — настройка, а не дефект (найдено в приёмке S1)."""
-    hint = ("работа или память за запасом процесса: уменьшите работу (размер кадра, samples, сегменты) "
-            "или поднимите запас — Scene(limits=Limits(multiplier=…))")
+    hint = ("work or memory beyond the process budget: reduce the work (frame size, samples, segments) or raise "
+            "the budget — Scene(limits=Limits(multiplier=…))")
 
     def __str__(self):
         msg = super().__str__()

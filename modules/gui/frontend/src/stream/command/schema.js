@@ -84,6 +84,16 @@ export const INTENT = Object.freeze({
   // args: { activity: id, chunks: [{ kind: 'text', text } | вложение] } — сообщение человека в ленту активности. Автор —
   // тул gui, бекенд помечает сообщение метой «от куратора»
   SEND_MESSAGE: 'send_message',
+  // Правка и удаление сообщения ленты (решение владельца 12.11; бекенд — server/edits.py): тул edit_message(_interroom)
+  // / delete_message(_interroom) лентой GUI-активности.
+  //   edit_message   { activity, message, count, chunks } — chunks: все чанки нового содержимого по порядку:
+  //     { kind: 'text', text, from? } (from — номер исходного чанка, чью мету текст наследует) |
+  //     { kind: 'chunk', index, id? } (исходный чанк как есть) | { kind: 'upload', upload } (новое вложение);
+  //     count — сколько чанков у сообщения видело окно (сверка «сообщение то же»)
+  //   delete_message { activity, message }
+  //   Отказы: message_gone, message_changed, edit_refused (тул отказал — text его ответа)
+  EDIT_MESSAGE: 'edit_message',
+  DELETE_MESSAGE: 'delete_message',
   // args: { task: строка, chunks?: [вложения] } — новый агент от GUI с задачей первым сообщением (плашка GUI-ноды)
   // → value: { activity: id }. Задача пустая и вложений нет — модуль gui пишет первое сообщение сам: шаблон настройки
   // [create_agent].empty_task рендером ядра; шаблон битый — отказ bad_empty_task и WARNING gui.empty_task_invalid
@@ -248,7 +258,8 @@ export const INTENT = Object.freeze({
 // Команды-тулы: ответ accepted, итог — уведомлением command_result (канон: все файловые операции, создание агента,
 // сообщения, связи, язык — тулы лентой GUI-активности).
 export const TOOL_INTENTS = new Set([
-  INTENT.CHANGE_LANGUAGE, INTENT.SET_DEFAULT_PROVIDER, INTENT.SEND_MESSAGE, INTENT.CREATE_AGENT, INTENT.MESSAGE_ALL, INTENT.LINK_ADD, INTENT.LINK_REMOVE,
+  INTENT.CHANGE_LANGUAGE, INTENT.SET_DEFAULT_PROVIDER, INTENT.SEND_MESSAGE, INTENT.EDIT_MESSAGE, INTENT.DELETE_MESSAGE,
+  INTENT.CREATE_AGENT, INTENT.MESSAGE_ALL, INTENT.LINK_ADD, INTENT.LINK_REMOVE,
   INTENT.WAIT_CANCEL, INTENT.FS_LIST, INTENT.FS_READ, INTENT.FS_READ_TEXT, INTENT.FS_WRITE_TEXT,
   INTENT.READ_SETTINGS, INTENT.WRITE_SETTINGS, INTENT.WRITE_SECRET_SETTING, INTENT.PALETTE_DROP,
 ]);

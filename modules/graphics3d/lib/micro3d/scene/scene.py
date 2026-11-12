@@ -21,6 +21,7 @@ from ..materials.environment import (Environment)
 from ..materials.material import (DEFAULT_MATERIAL)
 from ..mesh.geometry import (Mesh, PolyMesh, _KernelGeometry)
 from ..mesh.sets import (LineSet, PointSet)
+from ..core.axes import (Axes)
 from ..core.linalg import (Vec3, as_quat, as_vec3)
 from .cameras import (Camera, PerspectiveCamera, view_rotation)
 from .lights import (Light, PointLight)
@@ -29,6 +30,8 @@ from .factory import (_geom_bytes)
 from .names import (NameRegistry)
 from .track import (track as _track)
 from .check import (CheckSettings, SceneCheck, emit as _emit_findings)
+from .measure import contacts as _contacts, gap as _gap, measure as _measure
+from .sense import settle as _settle
 from ..mesh.surfaces import (SurfaceSettings, ensure_surfaces as _ensure_surfaces)
 from .modify import (boolean as _boolean, modify as _modify)
 
@@ -52,20 +55,25 @@ class Scene:
       - рендер/декод/энкод — свои процессы (заводят существо внутри).
     """
 
-    __slots__ = ("_active_h", "_live_bytes", "_limits", "root", "_next_id", "_next_salt",
+    __slots__ = ("_axes", "_active_h", "_live_bytes", "_limits", "root", "_next_id", "_next_salt",
                  "node_count", "_active_camera", "unit", "_environment", "_fonts", "_names", "_check",
                  "_check_sig", "_surfaces")
 
-    def __init__(self, limits=None, unit=1.0):
+    def __init__(self, limits=None, unit=1.0, up="Y"):
         """unit — метров в одной единице сцены (1.0 — метры, как glTF; 0.001 — мм). Читает его
         физика света: закон 1/d² считается в метрах, поэтому освещённость от лампы не зависит
-        от того, в чём моделили (ШАГ1_ФИЗИКА_МАТЕРИАЛА.md §3)."""
+        от того, в чём моделили (ШАГ1_ФИЗИКА_МАТЕРИАЛА.md §3).
+
+        up — вертикаль сцены (АРХ_ОСИ): «Y» (по умолчанию) или «Z» (как 3ds Max: пол XY, верх +Z, вид `top`
+        смотрит по −Z, `front` — вдоль +Y). Имена-НАПРАВЛЕНИЯ (`top`/`bottom`, «вверх», вид сверху, лампы над
+        сценой, генераторы «стоят») идут за вертикалью; имена-КООРДИНАТЫ (`XY`, ось `x`) — буквально."""
+        self._axes = Axes.of(up)
         try:
             u = float(unit)
         except (TypeError, ValueError, OverflowError):
-            raise MalformedError("unit: положительное конечное число (метров в единице сцены)")
+            raise MalformedError("unit: a positive finite number (meters per scene unit)")
         if not (u > 0.0) or u == float("inf"):
-            raise MalformedError("unit: положительное конечное число (метров в единице сцены)")
+            raise MalformedError("unit: a positive finite number (meters per scene unit)")
         self.unit = u
         self._limits = limits if limits is not None else DEFAULT
         self._active_h = None                  # существо ТЕКУЩЕГО процесса (или None)
@@ -99,8 +107,11 @@ class Scene:
             return self._names.sync(self, h)
 
     def mark(self):
-        """Отметка журнала изменений (АРХ §23.5): обёртка зовёт ДО своей операции."""
-        return self.names.mark()
+        """Отметка журнала изменений (АРХ §23.5): обёртка зовёт ДО своей операции. Отношения и контракты
+        прежних действий проверяются ДО отметки — в отчёт нового действия они не попадают."""
+        with self._process() as h:
+            _settle(self, h)
+            return self._names.mark()
 
     def track(self):
         """Отчёт действия (ТЗ_MVP М1): `with scene.track() as rep: …` → `rep.text()` — дельта имён,
@@ -143,6 +154,26 @@ class Scene:
         with self._process() as h:
             return _emit_findings(SceneCheck(self, camera, aspect).run(h))
 
+    def measure(self, node):
+        """Меры тела узла в мире (АРХ_МЕРЫ_И_СМЫСЛ §5) → `Measures`: замкнуто ли (и сколько открытых рёбер),
+        объём (у замкнутого), площадь, габарит, треугольники, грани, вырожденные грани, вывернутость.
+        `str(m)` — строка отчёта (по-английски)."""
+        with self._process() as h:
+            return _measure(self, node, h)
+
+    def gap(self, a, b, volume="sample"):
+        """Отношение двух тел → `Contact`: наименьшее расстояние, ближайшие точки и их места (грань /
+        ребро / вершина — короткие имена и цвета), вид — separate / touching (point / edge / face) /
+        intersecting (глубина, объём: `volume="sample"` выборкой, `"exact"` — точным булеаном) / inside.
+        Полоса касания — `check.rule("TOUCHING")`: rel, min_abs, max_abs (м)."""
+        with self._process() as h:
+            return _gap(self, a, b, h, volume=volume)
+
+    def contacts(self, volume="sample"):
+        """Все касания, пересечения и вложения тел сцены → [`Contact`] (какие детали стыкуются)."""
+        with self._process() as h:
+            return _contacts(self, h, volume=volume)
+
     def _render_check(self, camera_node, aspect):
         """Проверка перед кадром (`Renderer.render`): правила геометрии — раз на ревизию сцены
         (подпись: id узла, объект геометрии, мировая матрица), правила вида — раз на камеру/аспект
@@ -169,7 +200,32 @@ class Scene:
     def changes(self, since=0):
         """События после отметки: node_created/node_deleted, created/deleted/modified, split
         (родитель → дети), material_assigned — словари с узлом, локальным id и коротким именем."""
-        return self.names.events(since)
+        with self._process() as h:
+            _settle(self, h)                           # осмысленность: отношения и контракты операций
+            return self._names.events(since)
+
+    @property
+    def axes(self):
+        """Оси сцены (`core.axes.Axes`): поворот канон («Y вверх») → сцена; `axes.up` — вертикаль."""
+        return self._axes
+
+    @property
+    def up(self):
+        """Имя вертикали сцены: «Y» или «Z»."""
+        return self._axes.name
+
+    def set_up(self, up):
+        """Сменить вертикаль сцены (АРХ_ОСИ §2, §6 п.5): генераторы переобуваются («стоят» по новой вертикали),
+        позы узлов и CAD — координаты, они остаются как есть."""
+        with self._process():
+            ax = Axes.of(up)
+            if ax == self._axes:
+                return
+            self._axes = ax
+            for nd in self.iter_nodes():
+                hook = getattr(nd.payload, "on_axes", None)
+                if hook is not None:
+                    hook(ax, True)                     # смена осей самой сценой (не чужая рамка)
 
     @property
     def environment(self):
@@ -189,8 +245,8 @@ class Scene:
         """Существо активного процесса. Вне процесса — ошибка (объект существа не имеет)."""
         if self._active_h is None:
             raise Micro3DError(
-                "нет активного процесса: оберни правки в with scene.edit() "
-                "или вызывай через публичный API (он открывает микро-процесс)")
+                "no active process: wrap edits in with scene.edit() or call through the public API (it opens a "
+                "micro-process)")
         return self._active_h
 
     def _new_creature(self, log_px=None):
@@ -218,7 +274,7 @@ class Scene:
         """Открыть сессию правок (§8.1): рождается ОДНО существо на всю пачку правок.
         Верни его вызывающему; закрой end_editing(). Или используй `with scene.edit()`."""
         if self._active_h is not None:
-            raise Micro3DError("процесс уже открыт")
+            raise Micro3DError("a process is already open")
         self._active_h = self._new_creature()
         return self._active_h
 
@@ -259,7 +315,7 @@ class Scene:
         """Скопировать последовательность в array под существом (заряд ДО аллокации)."""
         n = len(seq)
         if n != components * vertex_count:
-            raise MalformedError("%s: длина %d != %d*%d" %
+            raise MalformedError("%s: length %d != %d*%d" %
                                  (what, n, components, vertex_count))
         self.h.bits_cost(n, 30)
         isz = Homeostasis._ITEMSIZE[typecode]
@@ -270,9 +326,9 @@ class Scene:
         try:
             return _array.array(typecode, seq)
         except (ValueError, TypeError, OverflowError):
-            raise MalformedError("%s: некорректные значения" % what)
+            raise MalformedError("%s: invalid values" % what)
         except MemoryError:
-            raise MemoryExceededError("%s: аллокация не удалась" % what)
+            raise MemoryExceededError("%s: allocation failed" % what)
 
     def _attach(self, node, parent):
         parent = parent if parent is not None else self.root
@@ -292,13 +348,13 @@ class Scene:
         `LookAtConstraint`). Подготовку объект делает сам (`on_added`): камера — активная, если
         первой нет; сырой меш — номера граней; стек и CAD — вычисление. → узел."""
         if not isinstance(obj, SceneObject):
-            raise MalformedError("add: нужен объект сцены (SceneObject), дано %s" % type(obj).__name__)
+            raise MalformedError("add: needs a scene object (SceneObject), given %s" % type(obj).__name__)
         if material is not None and not obj.accepts_material:
-            raise MalformedError("add: %s не принимает материал (нет поверхности)" % type(obj).__name__)
+            raise MalformedError("add: %s does not take a material (no surface)" % type(obj).__name__)
         if sum(x is not None for x in (rotation, view, target)) > 1:
-            raise MalformedError("add: поворот — одно из rotation, view, target")
+            raise MalformedError("add: rotation — one of rotation, view, target")
         if view is not None:
-            rotation = view_rotation(view)
+            rotation = view_rotation(view, self._axes)
         tnode = self._target_node(target)
         n = self._mk_node(name if name is not None else obj.type_name, obj, translation, rotation, scale)
         _shadow_flags(n, cast_shadows, receive_shadows)
@@ -345,11 +401,11 @@ class Scene:
         h = self.h
         np = len(positions)
         if np % 3 != 0:
-            raise MalformedError("positions: длина не кратна 3")
+            raise MalformedError("positions: length is not a multiple of 3")
         vcount = np // 3
         ni = len(indices)
         if ni % 3 != 0:
-            raise MalformedError("indices: длина не кратна 3")
+            raise MalformedError("indices: length is not a multiple of 3")
         tcount = ni // 3
         h.bits_cost(vcount, 30); h.bits_cost(tcount, 30)
 
@@ -373,7 +429,7 @@ class Scene:
         разбирая на буферы; материал по умолчанию — `DEFAULT_MATERIAL`. Стек тела вычисляется здесь
         же (`on_added`), диагностика — `body.stack_report()`. Общий путь — `add`."""
         if not isinstance(body, SceneObject) or not is_geometry(body):
-            raise MalformedError("add_body: нужен геометрический объект (CADBody, Mesh, …)")
+            raise MalformedError("add_body: needs a geometric object (CADBody, Mesh, …)")
         return self.add(body, parent, name, material if material is not None else DEFAULT_MATERIAL,
                         translation, rotation, scale, cast_shadows=cast_shadows, receive_shadows=receive_shadows)
 
@@ -383,10 +439,10 @@ class Scene:
         """Набор отрезков (`LineSet`): `positions` — плоский список xyz, `segments` — пары индексов."""
         h = self.h
         if len(positions) % 3 != 0:
-            raise MalformedError("positions: длина не кратна 3")
+            raise MalformedError("positions: length is not a multiple of 3")
         vcount = len(positions) // 3
         if len(segments) % 2 != 0:
-            raise MalformedError("segments: длина не кратна 2")
+            raise MalformedError("segments: length is not a multiple of 2")
         scount = len(segments) // 2
         h.bits_cost(vcount, 30); h.bits_cost(scount, 30)
         pos = self._adopt("f", positions, 3, vcount, "positions")
@@ -401,7 +457,7 @@ class Scene:
         """Облако точек (`PointSet`): `positions` — плоский список xyz, по желанию `colors` на точку."""
         h = self.h
         if len(positions) % 3 != 0:
-            raise MalformedError("positions: длина не кратна 3")
+            raise MalformedError("positions: length is not a multiple of 3")
         vcount = len(positions) // 3
         h.bits_cost(vcount, 30)
         pos = self._adopt("f", positions, 3, vcount, "positions")
@@ -422,20 +478,20 @@ class Scene:
         (АРХ_СВЕТ_КАМЕРЫ §4, §5). Первая камера сцены — активная. Общий путь — `add`."""
         cam = camera if camera is not None else PerspectiveCamera()
         if not isinstance(cam, Camera):
-            raise MalformedError("add_camera: нужна камера (Camera и наследники)")
+            raise MalformedError("add_camera: needs a camera (Camera and subclasses)")
         return self.add(cam, parent, name, None, translation, rotation, scale, view=view, target=target)
 
     def _target_node(self, target):
         """Цель наведения → узел этой сцены, точка (создать `Empty` позже — имя от узла) или None."""
         if target is None or isinstance(target, Node):
             if target is not None and target._scene is not self:
-                raise MalformedError("target: узел другой сцены")
+                raise MalformedError("target: a node of another scene")
             return target
         try:
             p = Vec3(*target) if not isinstance(target, Vec3) else target
             p = Vec3(float(p.x), float(p.y), float(p.z))
         except (TypeError, ValueError):
-            raise MalformedError("target: узел сцены или точка (x, y, z)") from None
+            raise MalformedError("target: a scene node or a point (x, y, z)") from None
         return p
 
     def _aim(self, node, tnode, target):
@@ -444,7 +500,7 @@ class Scene:
             return
         if isinstance(tnode, Vec3):
             tnode = self.add_empty(name="%s.target" % node.name, translation=tnode)
-        self.set_constraint(node, LookAtConstraint(tnode))
+        self.set_constraint(node, LookAtConstraint(tnode, up=self._axes.up))     # верх — вертикаль сцены (АРХ_ОСИ)
 
     @_scene_op
     def add_light(self, light=None, parent=None, name="light",
@@ -453,9 +509,9 @@ class Scene:
         точка: наведение сущностью (Target Spot/Direct Макса, АРХ_СВЕТ_КАМЕРЫ §5). Общий путь — `add`."""
         lt = light if light is not None else PointLight()
         if not isinstance(lt, Light):
-            raise MalformedError("add_light: нужна лампа (Light и наследники)")
+            raise MalformedError("add_light: needs a light (Light and subclasses)")
         if rotation is not None and target is not None:
-            raise MalformedError("add_light: rotation ИЛИ target, не оба")
+            raise MalformedError("add_light: rotation OR target, not both")
         return self.add(lt, parent, name, None, translation, rotation, scale, target=target)
 
     # ——— правки структуры/трансформа ——————————————————————————————————————————
@@ -491,7 +547,7 @@ class Scene:
         """
         self.h.stress()
         if constraint is not None and not isinstance(constraint, Constraint):
-            raise MalformedError("set_constraint: не Constraint")
+            raise MalformedError("set_constraint: not a Constraint")
         node._constraint = constraint
         node._touch_local()
         return node
@@ -500,9 +556,10 @@ class Scene:
         """Снять решатель (узел вернётся к собственному TRS-повороту)."""
         return self.set_constraint(node, None)
 
-    def look_at(self, node, target, up=(0.0, 1.0, 0.0)):
-        """Удобство: заставить узел смотреть на target-узел (Target Camera/Spot)."""
-        return self.set_constraint(node, LookAtConstraint(target, up=up))
+    def look_at(self, node, target, up=None):
+        """Удобство: заставить узел смотреть на target-узел (Target Camera/Spot); верх кадра — `up`, по умолчанию
+        вертикаль сцены (АРХ_ОСИ)."""
+        return self.set_constraint(node, LookAtConstraint(target, up=up if up is not None else self._axes.up))
 
     @_scene_op
     def set_parent(self, node, new_parent):
@@ -512,7 +569,7 @@ class Scene:
         h.stress()
         h.stress_amount(1)
         if node is self.root:
-            raise MalformedError("корень нельзя перепривязать")
+            raise MalformedError("the root cannot be re-parented")
         tgt = new_parent if new_parent is not None else self.root
         # цикл? climb от tgt вверх; если встретим node — цикл.
         # Заряд ВНУТРИ климба (§20): пред-существующее кольцо горит серотонином и
@@ -522,7 +579,7 @@ class Scene:
         while cur is not None:
             h.stress()
             if cur is node:
-                raise MalformedError("цикл в графе: new_parent — потомок node")
+                raise MalformedError("cycle in the graph: new_parent is a descendant of node")
             cur = cur.parent
         # отвязать от старого
         if node.parent is not None:
@@ -540,7 +597,7 @@ class Scene:
     def remove_node(self, node):
         """Удалить узел и его поддерево. Под серотонином (по числу узлов)."""
         if node is self.root:
-            raise MalformedError("корень нельзя удалить")
+            raise MalformedError("the root cannot be removed")
         h = self.h
         if node.parent is not None:
             try:
@@ -609,7 +666,7 @@ class Scene:
         """Сделать камеру активной (как выбрать вид в 3ds Max). node — узел камеры."""
         self.h.stress()
         if not isinstance(node.payload, Camera):
-            raise MalformedError("set_active_camera: узел не камера")
+            raise MalformedError("set_active_camera: the node is not a camera")
         self._active_camera = node.id
         return node
 

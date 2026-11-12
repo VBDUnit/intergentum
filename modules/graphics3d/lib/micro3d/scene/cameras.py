@@ -39,9 +39,9 @@ def _pos(v, what, allow_zero=False):
     try:
         x = float(v)
     except (TypeError, ValueError, OverflowError):
-        raise MalformedError("%s: положительное конечное число" % what) from None
+        raise MalformedError("%s: a positive finite number" % what) from None
     if not (x > 0.0 or (allow_zero and x == 0.0)) or x == float("inf"):
-        raise MalformedError("%s: положительное конечное число" % what)
+        raise MalformedError("%s: a positive finite number" % what)
     return x
 
 
@@ -73,11 +73,11 @@ class Camera(HelperObject):
         return math.log2(self.f_number * self.f_number / self.shutter) - math.log2(self.iso / 100.0)
 
     def projection_matrix(self, aspect):
-        raise UnsupportedError("%s: нет матрицы проекции (нелинейная камера)" % type(self).__name__)
+        raise UnsupportedError("%s: no projection matrix (non-linear camera)" % type(self).__name__)
 
     def fit(self, corners, center, radius, right, up, fwd, aspect, margin):
         """Кадрировать: подобрать оптику/плоскости → (расстояние от центра, новый центр)."""
-        raise UnsupportedError("%s не умеет кадрировать" % type(self).__name__)
+        raise UnsupportedError("%s cannot frame" % type(self).__name__)
 
     def bias_params(self):
         """(tan половины угла | None, видимая высота | None) — для сдвига линий к камере (TD-1)."""
@@ -96,7 +96,7 @@ class PerspectiveCamera(Camera):
         super().__init__(near, far, iso, shutter, f_number)
         self.sensor_mm = _pos(sensor_mm, "sensor_mm")
         if fov_y is not None and focal_mm is not None:
-            raise MalformedError("PerspectiveCamera: fov_y ИЛИ focal_mm, не оба")
+            raise MalformedError("PerspectiveCamera: fov_y OR focal_mm, not both")
         if focal_mm is not None:
             fov_y = 2.0 * math.atan(self.sensor_mm / (2.0 * _pos(focal_mm, "focal_mm")))
         self.fov_y = _pos(fov_y, "fov_y") if fov_y is not None else math.radians(50.0)
@@ -332,8 +332,20 @@ CORNER_VIEWS = tuple("iso_%s%s%s" % (a, b, c) for b in "pn" for a in "pn" for c 
 SIDE_VIEWS = tuple(_SIDES)
 
 
-def view_direction(name):
-    """Направление взгляда пресета (единичный кортеж)."""
+def _canon_view(name, axes):
+    """Имя пресета в КАНОНИЧЕСКОЙ рамке (АРХ_ОСИ §3): стороны и `iso` — направления (то же имя), углы `iso_pnp` —
+    координаты (сторона камеры по X, Y, Z буквально) → угол канона со знаками R⁻¹·s."""
+    if axes is None or axes.identity or name not in CORNER_VIEWS:
+        return name
+    s = axes.inv_vector(tuple(1.0 if ch == "p" else -1.0 for ch in name[4:]))
+    return "iso_" + "".join("p" if v > 0 else "n" for v in s)
+
+
+def view_direction(name, axes=None):
+    """Направление взгляда пресета (единичный кортеж) в осях сцены `axes` (None — канон «Y вверх»): стороны и
+    `iso` идут за вертикалью (`top` смотрит вниз), углы `iso_pnp` — буквально (АРХ_ОСИ §0)."""
+    if axes is not None and not axes.identity:
+        return axes.vector(view_direction(_canon_view(name, axes)))
     if name in _SIDES:
         return _SIDES[name][0]
     if name == "iso":
@@ -342,11 +354,14 @@ def view_direction(name):
         s = [1.0 if ch == "p" else -1.0 for ch in name[4:]]
         k = -1.0 / math.sqrt(3.0)
         return (s[0] * k, s[1] * k, s[2] * k)
-    raise MalformedError("вид: %s, iso или %s" % ("/".join(SIDE_VIEWS), "/".join(CORNER_VIEWS)))
+    raise MalformedError("view: %s, iso or %s" % ("/".join(SIDE_VIEWS), "/".join(CORNER_VIEWS)))
 
 
-def view_rotation(name):
-    """Поворот узла камеры для пресета вида (АРХ_СВЕТ_КАМЕРЫ §4) → Quat."""
+def view_rotation(name, axes=None):
+    """Поворот узла камеры для пресета вида (АРХ_СВЕТ_КАМЕРЫ §4) в осях сцены `axes` → Quat: верх кадра —
+    вертикаль сцены (у `top`/`bottom` — как у Макса)."""
+    if axes is not None and not axes.identity:
+        return axes.quat * view_rotation(_canon_view(name, axes))
     d = view_direction(name)
     up = _SIDES[name][1] if name in _SIDES else (0.0, 1.0, 0.0)
     return Quat.look_rotation(Vec3(*d), Vec3(*up))
