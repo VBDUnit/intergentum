@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Модуль защиты агентов от зацикливаний (архитектура модуля loop_guard §13; ТЗ TZ_loop_guard_12_11).
+# Пороги детекторов и лестница лечения живут в политиках (папка policies); здесь — выбор политики и рамки.
+
+[module]
+name = "loop_guard"
+
+[policies]
+#@ title = { ru = "Политика по умолчанию", en = "Default policy" }
+#@ help = { ru = "Имя файла политики из папки политик модуля (без .yaml); агенту другую политику выбирает его мета loop_guard.policy.", en = "Policy file name from the module policies folder (without .yaml); an agent gets another one by its meta loop_guard.policy." }
+default = "balanced"
+
+[mode]
+#@ title = { ru = "Только смотреть", en = "Observe only" }
+#@ help = { ru = "Детекторы работают, лечение не применяется: в журнал калибровки пишется, что было бы сделано. Для подбора порогов на своих прогонах.", en = "Detectors work, no treatment is applied: the calibration log says what would have been done. For tuning thresholds on your own runs." }
+observe = false
+
+[budget]
+#@ title = { ru = "Бюджет на порцию, мкс", en = "Budget per portion, µs" }
+#@ help = { ru = "Сколько микросекунд проверка одной порции генерации может занять; дольше — дорогие проверки пропускаются, о чём предупреждение.", en = "How many microseconds checking one generation portion may take; longer — expensive checks are skipped with a warning." }
+max_us_per_chunk = 200
+#@ title = { ru = "Поиск повтора — каждые N символов", en = "Repeat search every N characters" }
+#@ help = { ru = "Как часто по хвосту генерации ищется точный повтор блока текста.", en = "How often the generation tail is searched for an exact repeated block." }
+expensive_every_chars = 512
+#@ title = { ru = "Неточный анализ — после N токенов", en = "Fuzzy analysis after N tokens" }
+#@ help = { ru = "Неточные детекторы (кружение мысли, бедный словарь) включаются, когда поле генерации набрало столько токенов. Точный повтор ищется всегда.", en = "Fuzzy detectors (circling thought, poor vocabulary) start once a generation field reaches this many tokens. Exact repeats are searched always." }
+analysis_after_tokens = 1024
+
+[window]
+#@ title = { ru = "Хвост генерации, символов", en = "Generation tail, characters" }
+#@ help = { ru = "Сколько последних символов поля генерации смотрит поиск повтора (не больше 8192).", en = "How many last characters of a generation field the repeat search looks at (at most 8192)." }
+stream_chars = 4096
+#@ title = { ru = "Сообщений в памяти ленты", en = "Feed messages remembered" }
+#@ help = { ru = "Сколько последних сообщений и вызовов тулов агента помнят детекторы повторов ленты.", en = "How many last messages and tool calls of an agent the feed repeat detectors remember." }
+feed_messages = 12
+
+[stages]
+#@ title = { ru = "«Вылечен» держится, сек", en = "\"Healed\" shown for, sec" }
+#@ help = { ru = "Сколько секунд окно показывает стадию «вылечен», прежде чем метка снимается.", en = "How many seconds the window shows the \"healed\" stage before the mark is removed." }
+healed_hold_sec = 9
+
+[log]
+#@ title = { ru = "Журнал калибровки", en = "Calibration log" }
+#@ help = { ru = "Каждое срабатывание и лечение — в журнал (оповещение уровня TRACE): по нему подбираются пороги.", en = "Every detection and treatment goes to the log (TRACE notification): thresholds are tuned by it." }
+calibration = true
+#@ title = { ru = "Записей журнала в памяти", en = "Log entries kept in memory" }
+ring = 1992

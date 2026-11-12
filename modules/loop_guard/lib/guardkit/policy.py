@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Политика стража (П5 канона loop_guard): объект из файла, ничего не исполняет. Держит включённость и пороги
+детекторов, лестницу тактов (такт — список шагов-лечений), окна рецидива и режим «только смотреть».
+
+Проверка — при загрузке, целиком: неизвестный детектор, неизвестное лечение, кривой порог — `PolicyError` с путём до
+поля. Пороги детектора проверяет сам детектор (вызываемый `check(params) → params` из реестра вызывающего): либа не
+знает, какие у него пороги. Профиль может наследовать другой (`extends`): словари сливаются вглубь, списки (лестница)
+заменяются целиком."""
+import dataclasses
+
+
+class PolicyError(ValueError):
+    """Политика негодна: путь до поля и что не так."""
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Step:
+    """Шаг такта: имя лечения и его параметры (неизменяемые пары)."""
+    name: str
+    params: tuple = ()
+
+    def get(self, key, default=None):
+        return dict(self.params).get(key, default)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Policy:
+    name: str
+    description: str
+    observe: bool
+    detectors: tuple            # пары (имя, параметры-словарь) включённых детекторов
+    ladder: tuple               # такты: кортежи шагов
+    windows: tuple              # пары (имя окна, число)
+
+    def detector(self, name):
+        """Параметры включённого детектора или `None` — выключен."""
+        return dict(self.detectors).get(name)
+
+    def window(self, name):
+        return dict(self.windows)[name]
+
+    @classmethod
+    def from_dict(cls, raw, *, detectors, treatments, windows):
+        """`detectors` — имя → `check(params) → params`; `treatments` — допустимые имена лечений; `windows` — имя окна →
+        умолчание. Сырые данные — уже слитые с родителем (`merge`)."""
+        if not isinstance(raw, dict):
+            raise PolicyError('политика: верх файла — словарь')
+        meta = _section(raw, 'meta')
+        name = meta.get('name')
+        if not isinstance(name, str) or not name:
+            raise PolicyError('meta.name: имя политики — непустая строка')
+        description = meta.get('description', '')
+        observe = raw.get('observe', False)
+        if not isinstance(observe, bool):
+            raise PolicyError('observe: да или нет')
+        chosen = []
+        for detector, params in _section(raw, 'detectors').items():
+            if detector not in detectors:
+                raise PolicyError(f'detectors.{detector}: такого детектора нет (есть: {", ".join(sorted(detectors))})')
+            params = dict(params or {})
+            enabled = params.pop('enabled', True)
+            if not isinstance(enabled, bool):
+                raise PolicyError(f'detectors.{detector}.enabled: да или нет')
+            if not enabled:
+                continue
+            try:
+                chosen.append((detector, detectors[detector](params)))
+            except (TypeError, ValueError) as error:
+                raise PolicyError(f'detectors.{detector}: {error}') from None
+        ladder = raw.get('ladder')
+        if not isinstance(ladder, list) or not ladder:
+            raise PolicyError('ladder: лестница — непустой список тактов')
+        tacts = tuple(_tact(index, tact, treatments) for index, tact in enumerate(ladder))
+        windows_raw = _section(raw, 'windows')
+        for key in windows_raw:
+            if key not in windows:
+                raise PolicyError(f'windows.{key}: такого окна нет (есть: {", ".join(sorted(windows))})')
+        resolved = []
+        for key, default in windows.items():
+            value = windows_raw.get(key, default)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise PolicyError(f'windows.{key}: целое больше нуля')
+            resolved.append((key, value))
+        return cls(name, str(description), observe, tuple(chosen), tacts, tuple(resolved))
+
+
+def _section(raw, key):
+    value = raw.get(key, {})
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise PolicyError(f'{key}: словарь')
+    return value
+
+
+def _tact(index, tact, treatments):
+    if not isinstance(tact, list) or not tact:
+        raise PolicyError(f'ladder[{index}]: такт — непустой список шагов')
+    steps = []
+    for number, step in enumerate(tact):
+        if not isinstance(step, dict) or not isinstance(step.get('do'), str):
+            raise PolicyError(f'ladder[{index}][{number}]: шаг — словарь с полем do (имя лечения)')
+        if step['do'] not in treatments:
+            raise PolicyError(f'ladder[{index}][{number}].do: лечения «{step["do"]}» нет '
+                              f'(есть: {", ".join(sorted(treatments))})')
+        params = tuple(sorted((key, value) for key, value in step.items() if key != 'do'))
+        steps.append(Step(step['do'], params))
+    return tuple(steps)
+
+
+def merge(base, override):
+    """Слить сырые политики: словари — вглубь, прочее (списки, числа) — замена значением наследника."""
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged

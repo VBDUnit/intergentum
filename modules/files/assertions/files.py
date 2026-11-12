@@ -256,6 +256,36 @@ def ext_in(argument, list, ctx=None):
                     f'the extension {extension!r} is not in the list {list!r}')
 
 
+#: Символы, которых нет в строке пути (полный набор «однострочного значения»): управляющие C0 с переводом строки, DEL,
+#: невидимые и иные пробельные (NEL, неразрывный, огам, U+2000…U+200A, нулевой ширины, разделители строк и абзацев,
+#: узкий неразрывный, математический, соединитель слов, идеографический), bidi-переключатели, BOM. Обычный пробел
+#: внутри пути законен (`файл с пробелом.mp3`), по краям — нет. Одна правда для прав всех модулей: прежде этот набор
+#: (~70 символов, ~700 знаков YAML) расписывался деревом `str.contains_none_of_chars` в каждом поле пути каждого права
+#: генераторов `tools/rights_trees/` (трасса coral 12.11: блок прав навыка — сотни тысяч знаков).
+PLAIN_FORBIDDEN = frozenset(
+    [chr(code) for code in range(0x20)] + ['\x7f', '\x85', '\xa0', '\u1680']
+    + [chr(code) for code in range(0x2000, 0x2010)] + ['\u2028', '\u2029']
+    + [chr(code) for code in range(0x202a, 0x2030)] + ['\u205f', '\u2060', '\u2066', '\u2067', '\u2068', '\u2069',
+                                                       '\u3000', '\ufeff'])
+
+
+def is_plain_text(argument, max_length, ctx=None):
+    """Строка пути: от 1 до `max_length` символов, без управляющих и невидимых (`PLAIN_FORBIDDEN`), без пробела по
+    краям. Это форма строки, а не место: куда ведёт путь — `path.inside`, `path.on_virtual` и прочие."""
+    if not isinstance(argument, str):
+        return kit.fail(ctx, 'путь не текст', 'the path is not text')
+    if not 1 <= len(argument) <= max_length:
+        return kit.fail(ctx, f'длина пути {len(argument)}, допустимо от 1 до {max_length}',
+                        f'the path length is {len(argument)}, allowed 1 to {max_length}')
+    bad = next((char for char in argument if char in PLAIN_FORBIDDEN), None)
+    if bad is not None:
+        return kit.fail(ctx, f'в пути управляющий или невидимый символ U+{ord(bad):04X}',
+                        f'the path has a control or invisible character U+{ord(bad):04X}')
+    if argument[0] == ' ' or argument[-1] == ' ':
+        return kit.fail(ctx, 'путь начинается или кончается пробелом', 'the path starts or ends with a space')
+    return True
+
+
 def matches_glob(argument, glob, ctx=None, case='auto'):
     """Имя (последний компонент пути) — под маску `*` `?` `[..]` (своя, без регулярок)."""
     if not isinstance(argument, str):
@@ -456,6 +486,11 @@ ASSERTIONS = (
     _leaf('path.is_dir', is_dir_async, (VALUE_BASE,), 'путь — папка', 'the path is a folder', 'путь — папка'),
     _sync('path.ext_in', ext_in, (AssertionParameter('list', 'str'),), 'расширение файла входит в список {list}',
           'the file extension is in the list {list}', 'расширение имени из «;»-списка'),
+    _sync('path.is_plain_text', is_plain_text, (AssertionParameter('max_length', 'int'),),
+          'путь: от 1 до {max_length} символов, без управляющих и невидимых символов и без пробела по краям',
+          'a path: 1 to {max_length} characters, no control or invisible characters, no spaces at the ends',
+          'форма строки пути (длина, нет управляющих и невидимых символов, нет пробела по краям); место — другими '
+          'утверждениями path.*'),
     _sync('path.matches_glob', matches_glob, (AssertionParameter('glob', 'str'), CASE),
           'имя соответствует маске {glob}', 'the name matches the mask {glob}', 'имя под маску * ? [..]'),
     _leaf('path.on_virtual', on_virtual_async, (), 'путь на виртуальном носителе', 'the path is on a virtual medium',
