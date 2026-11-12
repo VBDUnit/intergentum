@@ -104,7 +104,8 @@ class CreateAgentSettings:
 
 #: Тулы, которые gui зовёт сам, — на них GUI-активность выдаёт себе права при старте (арх gui §13, v26.83).
 OWN_TOOLS = ['send_message', 'send_message_interroom', 'send_to_all', 'send_to_all_interroom', 'cancel_wait',
-             'change_language', 'create_agent']
+             'change_language', 'create_agent', 'edit_message', 'edit_message_interroom', 'delete_message',
+             'delete_message_interroom']
 STRENGTHS = ('strong', 'weak', 'room_root')
 
 
@@ -125,6 +126,10 @@ class ActionsSettings:
     комнаты, всегда зовёт обычный (решение 24.10)."""
     send_message: str = 'interroom'
     send_to_all: str = 'interroom'
+    #: Правка и удаление сообщения из окна (решение владельца 12.11): тулы `edit_message` / `delete_message` модуля
+    #: базовых тулов, права на них — свои тулы окна (`[rights].tools`).
+    edit_message: str = 'interroom'
+    delete_message: str = 'interroom'
 
 
 @dataclasses.dataclass
@@ -221,7 +226,7 @@ def check(settings):
             raise ValueError(f'настройка [{section}].{key} = {value}: допустимо {bound}')
     if bool(settings.server.tls_cert) != bool(settings.server.tls_key):
         raise ValueError('настройки [server].tls_cert и [server].tls_key задаются парой: HTTPS нужен и сертификат, и ключ')
-    for name in ('send_message', 'send_to_all'):
+    for name in ('send_message', 'send_to_all', 'edit_message', 'delete_message'):
         if getattr(settings.actions, name) not in ACTION_MODES:
             raise ValueError(f'настройка [actions].{name}: одно из {ACTION_MODES}')
     if settings.limits.window_uploads_max < settings.limits.chunk_upload_max:

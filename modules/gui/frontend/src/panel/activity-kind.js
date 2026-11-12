@@ -23,6 +23,8 @@ import { activitySettingsTexts as AST } from '../activity-settings/texts.js';
 
 export function defineActivityKind(panel, { mirror, feeds, commands, ended, colors = null, openSettings = null }) {
   const send = commands ? (id, chunks) => commands.send(INTENT.SEND_MESSAGE, { activity: id, chunks }) : null;
+  const edit = commands ? (id, args) => commands.send(INTENT.EDIT_MESSAGE, { activity: id, ...args }) : null;
+  const remove = commands ? (id, args) => commands.send(INTENT.DELETE_MESSAGE, { activity: id, ...args }) : null;
   const titles = new Map();
   panel.defineKind('activity', {
     tabHint: PT.tabHint,
@@ -45,7 +47,7 @@ export function defineActivityKind(panel, { mirror, feeds, commands, ended, colo
         head.appendChild(iconButton('src/icons/gear.svg', AST.open, () => openSettings(id), 'settings'));
         el.appendChild(head);
       }
-      const view = createFeedView(feeds, { send, inputMode: 'always' });
+      const view = createFeedView(feeds, { send, edit, remove, inputMode: 'always' });
       el.appendChild(view.el);
       view.bind(id);
       if (ended) ended.hold(id);
