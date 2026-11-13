@@ -9,7 +9,7 @@
 critical = false
 
 [archives.files]
-".facades/_archivesfacade.py" = "3fedb2abdf7648b21654a90fedf4d7d0"
+".facades/_archivesfacade.py" = "904ab44ffe6c001c2d1a87ff7166321b"
 ".facades/archives.py" = "bf467c1b250806a65a0c1b59de158eea"
 ".gui/about.toml" = "2a8595b72798af260e9cf52ed92456fd"
 ".gui/subtitles/archives.toml" = "d8d82c9f0a9ea3a8b1c98849a2dbc615"
@@ -2092,7 +2092,7 @@ critical = true
 "lib/patchlib/_text.py" = "15bb0bdbdef469f61a396aa514f964cb"
 "lib/patchlib/_types.py" = "4b3653543e22868bc0de6a8a0d7d919f"
 "lib/patchlib/LIB.toml" = "943326f6ccb3ad3e92375712fe71519d"
-"lib/safeshell/__init__.py" = "818c8161e821ebf0798c86e79c6b0dd1"
+"lib/safeshell/__init__.py" = "b690056b30edff73c02031d79344c700"
 "lib/safeshell/channel.py" = "2a7a660a3be74fc866eaeacaa0fec0de"
 "lib/safeshell/commands/__init__.py" = "88861eba878b5b8453c0371720e08d2e"
 "lib/safeshell/commands/base.py" = "f82a9b7227b03653d69f3cee7e2bdbce"
@@ -2110,12 +2110,12 @@ critical = true
 "lib/safeshell/fs_match.py" = "3b7d9c7518557447a55ee8e038557eda"
 "lib/safeshell/fs_rules.py" = "cc573159496f7117bd4ac69819b2763a"
 "lib/safeshell/guarded.py" = "f747e5c050e3b76b6e4fcdd901fa5a4f"
-"lib/safeshell/host.py" = "0c1e6b2e9d92f66026a9cebc98921859"
+"lib/safeshell/host.py" = "104ca103b7510e379d4d604a12355081"
 "lib/safeshell/host_default.py" = "1696dd16ba3e50a5c05bcd76768f11e3"
-"lib/safeshell/host_door.py" = "adf11ec64a00008b450517eb53af1369"
+"lib/safeshell/host_door.py" = "93791ef40476a2c6847d6e9bb9056e06"
 "lib/safeshell/launcher.py" = "4d87c620cca24b68f377bfcc1d7e53a6"
 "lib/safeshell/lexer.py" = "d9b794ea2d854b2c49a3a53846bda77c"
-"lib/safeshell/LIB.toml" = "e54b157972c4ceec4ed6b87309997d9a"
+"lib/safeshell/LIB.toml" = "e351cd4348f1e1339e375cf0a64959c8"
 "lib/safeshell/messages.py" = "51100ef02245bd4d378961ab39eeb763"
 "lib/safeshell/parser.py" = "bab27852503f04bd87cb02b5d113c88a"
 "lib/safeshell/paths.py" = "6c223f167e53913809c257518d97ccce"

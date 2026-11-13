@@ -46,6 +46,63 @@ _inside_handler: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 
+class _ВКонтексте:
+    """Дождаться корутины В ЗАДАННОМ КОНТЕКСТЕ - без новой задачи.
+
+    `await _ВКонтексте(coro, контекст)` исполняет `coro` в ТЕКУЩЕЙ задаче, но
+    каждый её шаг - внутри `контекст.run(...)`. Ровно так шагает свою корутину
+    сама задача `asyncio` (`Task.__step`); здесь то же, только задача прежняя.
+
+    ⚠ ЗАЧЕМ НЕ НОВАЯ ЗАДАЧА. В 0.7.1 действия уровня процесса и завершения
+    шли `контекст.run(door.start_background, …)` и ожиданием её. Это поменяло
+    три вещи, которых контракт не обещал (письмо сессии модулей, 13.11):
+
+        дверь вправе не дать задачу   система не даёт модулю задач, пока он
+                                      выгружается, - и `close()` не снимал
+                                      процесс вовсе: `kill` не исполнялся
+        отмена                        отменялось ожидание, а задача жила дальше
+                                      без хозяина
+        порядок                       действие кончалось до возврата, только
+                                      если задача вообще стартовала
+
+    Здесь задачи нет: отказывать нечему, отмена доходит до самой корутины,
+    порядок - как у обычного `await`. От двери не нужно ничего: шаги и то, что
+    корутина отдаёт циклу (будущие, «уступить»), проходят насквозь, без знания
+    о том, чей это цикл.
+
+    ⚠ Контекст КОПИРУЕТСЯ на каждое исполнение - как копировала бы новая
+    задача. Иначе две вложенные или одновременные корутины вошли бы в один и
+    тот же `Context` (`RuntimeError: cannot enter context`), а переменные,
+    выставленные одной, утекли бы в другую.
+    """
+
+    __slots__ = ("_coro", "_контекст")
+
+    def __init__(self, coro, контекст: contextvars.Context) -> None:
+        self._coro = coro
+        self._контекст = контекст.copy()
+
+    def __await__(self):
+        шаги = self._coro.__await__()
+        контекст = self._контекст
+        шаг, довод = шаги.send, None
+        while True:
+            try:
+                ожидаемое = контекст.run(шаг, довод)
+            except StopIteration as конец:
+                return конец.value
+            try:
+                довод = yield ожидаемое
+                шаг = шаги.send
+            except GeneratorExit:
+                контекст.run(шаги.close)
+                raise
+            except BaseException as беда:  # noqa: BLE001 - отмена в том числе
+                # Брошенное в ожидание (отмена задачи) - внутрь корутины, в
+                # том же контексте: её `finally` и `except` отработают в нём.
+                шаг, довод = шаги.throw, беда
+
+
 class _ЗакрытыйДоступ:
     """Доступ, отказывающий во всём: для обмена, чьих правил хост не знает.
 
@@ -141,6 +198,11 @@ class _Connection:
         self.busy = False
         self.commands: list[str] = []
         self._runs: dict[int, _Ящик] = {}
+        #: Контекст каждого прогона - снятый в `Host.run`, в задаче вызывающего.
+        #: Всё, что хозяин делает ОТ ИМЕНИ прогона (обращения команд, их
+        #: завершение), идёт в нём. Живёт, пока прогон идёт ИЛИ у него остались
+        #: экземпляры стороны хозяина, которым ещё предстоит завершение.
+        self._контексты: dict[int, contextvars.Context] = {}
         self._instances: dict[tuple[int, int], Any] = {}
         #: Обмены, чьи методы той стороны сейчас идут: номер -> хендл фона,
         #: и по прогону - какие номера его.
@@ -149,6 +211,8 @@ class _Connection:
         self._writer_lock = self.door.make_lock()
         self._pump = None
         self._ready = _Ящик(self.door)
+        #: Насос отработал смерть процесса (завершения позваны) - для `close()`.
+        self._насос_кончился = _Ящик(self.door)
         self.dead = False
         #: Снят хозяином. В строй не возвращается, даже если насос чтения
         #: ещё не заметил конца потока.
@@ -170,13 +234,36 @@ class _Connection:
         return not self.dead and not self.retired and self.worker.alive
 
     async def start(self) -> None:
-        self._pump = self.door.start_background(
-            self._read_loop(), "safeshell: чтение канала"
-        )
+        # ⚠ Чтение канала - задача УРОВНЯ ПРОЦЕССА: она живёт, пока жив процесс,
+        # и обслуживает все прогоны на нём. Рождается в контексте хоста, а не
+        # прогона, который случился поднять процесс: иначе она навсегда держала
+        # бы контекст первого агента - и всё, что запускалось из неё, шло бы от
+        # его имени (письмо сессии модулей, 13.11).
+        #
+        # Это ЕДИНСТВЕННАЯ задача уровня процесса, и она задача по природе: живёт
+        # дольше любого вызова. Остальное (подъём, снятие, поток ошибок) - ожидание
+        # в контексте хоста, без новой задачи (`_ВКонтексте`).
+        чтение = self._read_loop()
+        try:
+            self._pump = self.host.в_контексте_хоста(
+                self.door.start_background, чтение, "safeshell: чтение канала"
+            )
+        except Exception as err:  # noqa: BLE001 - дверь вправе не дать задачу
+            # ⚠ Дверь не дала задачу (система выгружает модуль). Корутина не
+            # начата - закрываем её сами, иначе «never awaited». Процесс уже
+            # поднят - снимаем: читать его некому, и сиротой он остаться не должен.
+            чтение.close()
+            await self.retire()
+            raise WorkerDied(
+                "рабочий процесс не поднялся: дверь не дала задачу чтения канала: "
+                f"{type(err).__name__}: {err}"
+            ) from err
         try:
             await self.door.wait_for(self._ready.взять(), self.host.startup_timeout)
         except TimeoutError:
-            details = await self.worker.failure_text(wait=self.host.stderr_wait)
+            details = await self.host.исполнить_от_хоста(
+                self.worker.failure_text(wait=self.host.stderr_wait)
+            )
             await self.retire()
             raise WorkerDied(
                 "рабочий процесс не поднялся"
@@ -211,11 +298,31 @@ class _Connection:
         """
         self.retired = True
         try:
-            await self.worker.kill(wait=self.host.kill_wait)
+            # Снятие - действие уровня процесса: от имени хоста, а не того
+            # прогона, кто случился его снять. Ожиданием, не новой задачей:
+            # при выгрузке модуля дверь задач не даёт, а снять процесс надо.
+            await self.host.исполнить_от_хоста(self.worker.kill(wait=self.host.kill_wait))
         except KillFailed as err:
             self.host.note_fault("kill", str(err))
+        except asyncio.CancelledError:
+            # ⚠ Вызывающего отменили посреди снятия (у выгрузки истёк срок, агента
+            # сняли). Прерванное снятие могло не дойти до конца - а хозяина у
+            # процесса больше не будет: соединение уже `retired`, в пул не
+            # вернётся. Поэтому снимаем ещё раз, ограниченно, и только потом
+            # отдаём отмену. Снятие уже умершего - не ошибка (контракт `kill`).
+            try:
+                await self.host.исполнить_от_хоста(
+                    self.worker.kill(wait=self.host.kill_wait)
+                )
+            except KillFailed as err:
+                self.host.note_fault("kill", str(err))
+            except asyncio.CancelledError:
+                self.host.note_fault(
+                    "kill", "снятие прервано повторной отменой; процесс мог остаться"
+                )
+            raise
 
-    def expect(self, run_id: int) -> _Ящик:
+    def expect(self, run_id: int, контекст: contextvars.Context | None = None) -> _Ящик:
         """Завести ожидание ответа на прогон.
 
         ⚠ Своя точка вместо того, чтобы Host лез в `_runs` напрямую. Поле
@@ -225,10 +332,24 @@ class _Connection:
         """
         ящик = _Ящик(self.door)
         self._runs[run_id] = ящик
+        self._контексты[run_id] = контекст if контекст is not None else contextvars.Context()
         return ящик
 
     def forget(self, run_id: int) -> None:
+        """Прогон кончился: новых обращений от него не обслуживать.
+
+        Контекст остаётся, пока у прогона есть экземпляры, ждущие завершения:
+        завершение (в том числе при смерти процесса) идёт от ЕГО имени.
+        """
         self._runs.pop(run_id, None)
+        self._снять_контекст_если_не_нужен(run_id)
+
+    def _снять_контекст_если_не_нужен(self, run_id: int) -> None:
+        if run_id in self._runs:
+            return
+        if any(прогон == run_id for прогон, _ in self._instances):
+            return
+        self._контексты.pop(run_id, None)
 
     async def _read_loop(self) -> None:
         try:
@@ -249,7 +370,29 @@ class _Connection:
             # непригоден - причина уходит в текст.
             self.death_reason = f"channel reader failed: {type(err).__name__}: {err}"
         finally:
-            await self._on_death()
+            try:
+                await self._on_death()
+            finally:
+                await self._насос_кончился.положить(True)
+
+    async def дождаться_насоса(self, срок: float) -> None:
+        """Дождаться, пока насос чтения отработает смерть процесса.
+
+        ⚠ Ждём ЯЩИК, а не хендл задачи: у хендла двери есть только `cancel()` и
+        `await`, и `wait_for` по сроку отменил бы сам насос посреди завершений.
+        А отменённый кем-то насос поднял бы в нас `CancelledError`, неотличимую
+        от отмены нас самих.
+        """
+        if self._pump is None or self.worker.alive:
+            # Насоса нет - нечего ждать. Процесс жив (снять не удалось, сбой
+            # `kill` уже записан) - насос не кончится, и ждать его - пустой срок.
+            return
+        try:
+            await self.door.wait_for(self._насос_кончился.взять(), срок)
+        except TimeoutError:
+            self.host.note_fault(
+                "pump", f"обслуживание снятого процесса не кончилось за {срок} с"
+            )
 
     async def _dispatch(self, message: dict) -> None:
         kind = message.get("t")
@@ -264,15 +407,47 @@ class _Connection:
             return
         if kind == Kind.CALL:
             номер, прогон = message["id"], message["run"]
+            контекст = self._контексты.get(прогон)
+            if прогон not in self._runs or контекст is None:
+                # ⚠ Прогон не идёт (кончился, отменён, чужой номер) - обращение
+                # НЕ обслуживается вовсе: обслужить его не от чьего имени, а
+                # от чужого - нельзя. Отказ - как у закрытого доступа.
+                await self._отказать_в_обмене(номер)
+                return
             # ⚠ Номер учитывается ДО запуска, хендл - после. Уборка живёт
             # внутри самой корутины (у хендла двери нет обратных вызовов), и
             # если дверь исполнит её сразу, запись о номере должна уже быть,
             # иначе уборка не найдёт, что убирать, и хендл повиснет навсегда.
             self._calls_by_run.setdefault(прогон, set()).add(номер)
             self._calls[номер] = None
-            хендл = self.door.start_background(
-                self._handle_call(message), f"safeshell: обмен {номер}"
-            )
+            # ⚠ В КОНТЕКСТЕ ПРОГОНА, а не чтения канала. Дверь копирует в
+            # фоновую задачу контекст того, кто её запустил; запусти её отсюда
+            # как есть - и обращение шло бы от имени того, в чьём контексте
+            # рождено чтение канала (до 0.7.1 - первого прогона процесса).
+            #
+            # Обмен - задача по природе: насос не ждёт его, а читает дальше
+            # (ответы, отмены, другие обмены).
+            обработчик = self._handle_call(message)
+            try:
+                хендл = контекст.run(
+                    self.door.start_background, обработчик, f"safeshell: обмен {номер}",
+                )
+            except Exception as err:  # noqa: BLE001 - дверь вправе не дать задачу
+                # ⚠ Дверь не дала задачу. Прежде исключение улетало из насоса,
+                # и канал умирал для ВСЕХ прогонов процесса. Теперь отказ -
+                # только этому обмену: команда получает обычную ошибку операции,
+                # метод стороны хозяина не вызывается, хозяин узнаёт из `faults`.
+                обработчик.close()
+                self._calls.pop(номер, None)
+                self._calls_by_run.get(прогон, set()).discard(номер)
+                self.host.note_fault(
+                    "background",
+                    f"дверь не дала задачу обмену: {type(err).__name__}: {err}",
+                )
+                await self._отказать_в_обмене(
+                    номер, "host is shutting down", kind="internal"
+                )
+                return
             if номер in self._calls:
                 self._calls[номер] = хендл
             return
@@ -284,12 +459,18 @@ class _Connection:
                 хендл.cancel()
             return
         if kind == Kind.TEARDOWN:
-            await self._teardown(
-                message["run"],
-                message["link"],
-                message["command"],
-                TeardownReason(message["reason"]),
+            # Завершение - от имени ПРОГОНА, чья команда завершается. Ждём его
+            # здесь же: результат прогона идёт по каналу после завершений, и
+            # вызывающий получит ответ, когда открытое уже закрыто.
+            run = message["run"]
+            await self._от_имени_прогона(
+                run,
+                self._teardown(
+                    run, message["link"], message["command"],
+                    TeardownReason(message["reason"]),
+                ),
             )
+            self._снять_контекст_если_не_нужен(run)
             return
 
     # -- обмены ------------------------------------------------------------
@@ -396,6 +577,28 @@ class _Connection:
             self._calls.pop(message["id"], None)
             self._calls_by_run.get(message["run"], set()).discard(message["id"])
 
+    async def _от_имени_прогона(self, run: int, coro):
+        """Исполнить и дождаться - в контексте прогона, БЕЗ новой задачи.
+
+        Контекста нет (прогон давно кончился) - в ПУСТОМ контексте: честный
+        отказ того, что требует «кто действует», лучше действия от чужого
+        имени.
+        """
+        контекст = self._контексты.get(run) or contextvars.Context()
+        return await _ВКонтексте(coro, контекст)
+
+    async def _отказать_в_обмене(
+        self, exchange_id: int, text: str = "Permission denied", kind: str = "denied"
+    ) -> None:
+        """Ответ-отказ на обмен, который обслуживать нельзя."""
+        try:
+            await self.send({
+                "t": Kind.REPLY, "id": exchange_id, "ok": False, "value": None,
+                "text": text, "kind": kind,
+            })
+        except Exception:  # noqa: BLE001 - процесс мог уже умереть
+            pass
+
     async def _send_refusal(self, exchange_id: int, text: str) -> None:
         """Отказ вместо ответа, который не удалось уложить."""
         try:
@@ -436,6 +639,18 @@ class _Connection:
             # последствия накапливаются - ровно то, для чего заведены счётчики.
             self.host.note_teardown_fault(command, reason, err)
 
+    async def _завершить_при_смерти(self, instance, declaration) -> None:
+        try:
+            outcome = getattr(instance, declaration.teardown_host.__name__)(
+                TeardownReason.WORKER_DIED
+            )
+            if inspect.isawaitable(outcome):
+                await outcome
+        except Exception as err:  # noqa: BLE001
+            self.host.note_teardown_fault(
+                declaration.name, TeardownReason.WORKER_DIED, err
+            )
+
     # -- смерть процесса ---------------------------------------------------
 
     async def _on_death(self) -> None:
@@ -461,24 +676,22 @@ class _Connection:
         for (run, link), instance in list(self._instances.items()):
             declaration = self.host.registry.lookup_any_or_none(instance)
             if declaration is not None and declaration.teardown_host is not None:
-                try:
-                    outcome = getattr(instance, declaration.teardown_host.__name__)(
-                        TeardownReason.WORKER_DIED
-                    )
-                    if inspect.isawaitable(outcome):
-                        await outcome
-                except Exception as err:  # noqa: BLE001
-                    self.host.note_teardown_fault(
-                        declaration.name, TeardownReason.WORKER_DIED, err
-                    )
+                # ⚠ Каждое завершение - от имени СВОЕГО прогона, а не чтения
+                # канала, в котором заметили смерть.
+                await self._от_имени_прогона(
+                    run, self._завершить_при_смерти(instance, declaration)
+                )
         self._instances.clear()
+        self._контексты.clear()
 
         # ⚠ Подъём тоже ждёт ответа. Процесс, умерший до готовности без порчи
         # канала (упал при загрузке файла команды и закрыл поток), прежде не
         # будил ожидание подъёма вовсе, и вызывающий ждал весь срок подъёма
         # вместо того, чтобы сразу получить причину.
         if not self._ready.готово:
-            details = (await self.worker.failure_text(wait=self.host.stderr_wait)).strip()
+            details = (await self.host.исполнить_от_хоста(
+                self.worker.failure_text(wait=self.host.stderr_wait)
+            )).strip()
             await self._ready.положить(
                 беда=WorkerDied(
                     "рабочий процесс умер при подъёме"
@@ -594,6 +807,7 @@ class Host:
         windows: bool | None = None,
         links: str | None = None,
         link_exceptions: list[str] | None = None,
+        context: contextvars.Context | None = None,
     ) -> None:
         """⚠ Правила доступа к файлам ОБЯЗАТЕЛЬНЫ - у хоста или у прогона.
 
@@ -627,6 +841,13 @@ class Host:
         (запрещены, кроме папок `link_exceptions`, и там только на чтение) или
         `allow`. Список проверяется здесь, при создании.
 
+        `context` - контекст УРОВНЯ ПРОЦЕССА: в нём поднимаются и снимаются
+        рабочие процессы и рождается чтение их каналов. Не задан - контекст
+        того, кто создаёт хост (`contextvars.copy_context()` здесь). ⚠ Хост
+        создают от имени МОДУЛЯ, а не изнутри первого тула: созданный лениво
+        внутри прогона, он унаследовал бы контекст этого агента. Всё, что
+        делается от имени ПРОГОНА, идёт в контексте, снятом в `run()`.
+
         `door` - дверь хоста (`host_door.HostMethods`) для ЭТОГО хоста. Не
         задана - берётся текущая (`host_door.get_host()`): по умолчанию это
         стандартная библиотека, в системе - дверь, подставленная модулем.
@@ -637,6 +858,8 @@ class Host:
         # негде и перенаправления с шаблонами отказывают при написанных и
         # зарегистрированных командах.
         self.services = dict(services or {})
+        #: Контекст уровня процесса (см. `context`).
+        self._контекст_хоста = context if context is not None else contextvars.copy_context()
         self.paths = list(paths)
         self.access = access
         self.door = door if door is not None else get_host()
@@ -778,6 +1001,15 @@ class Host:
             )
         return self.rules, self.base
 
+    def в_контексте_хоста(self, функция, *args):
+        """Вызвать функцию в контексте уровня процесса (см. `context`)."""
+        return self._контекст_хоста.run(функция, *args)
+
+    async def исполнить_от_хоста(self, coro):
+        """Исполнить и дождаться - в контексте уровня процесса, БЕЗ новой задачи
+        (см. `_ВКонтексте`): дверь вправе задач не давать, а снять процесс надо."""
+        return await _ВКонтексте(coro, self._контекст_хоста)
+
     def documentation(
         self,
         only: list[str] | set[str] | None = None,
@@ -861,9 +1093,24 @@ class Host:
                         connection.busy = True
                         return connection
                 if len(self._connections) < self.pool_size:
-                    worker = await start_worker(self.door, self._worker_arguments())
+                    # Подъём - действие уровня процесса: процесс общий для всех
+                    # прогонов, а не того, кто случился его поднять.
+                    #
+                    # ⚠ Отмена посреди `spawn` - забота двери (контракт
+                    # `HostMethods.spawn`): хендла у нас ещё нет, снимать нечего.
+                    worker = await self.исполнить_от_хоста(
+                        start_worker(self.door, self._worker_arguments())
+                    )
                     connection = _Connection(worker, self, self.generation)
-                    await connection.start()
+                    try:
+                        await connection.start()
+                    except BaseException:
+                        # ⚠ Процесс поднят, но в пул не попал: подъём не дождался
+                        # готовности или вызывающего отменили. Хозяина у процесса
+                        # не будет - снимаем здесь же, иначе сирота.
+                        if not connection.retired:
+                            await connection.retire()
+                        raise
                     connection.busy = True
                     self._connections.append(connection)
                     return connection
@@ -878,9 +1125,29 @@ class Host:
         await self._notify_pool()
 
     async def close(self) -> None:
-        for connection in list(self._connections):
-            await connection.retire()
+        """Снять все процессы и дождаться конца их обслуживания.
+
+        ⚠ Новых задач у двери НЕ просит: система вправе не давать их, пока модуль
+        выгружается, а снять процессы надо именно тогда.
+
+        Возвращается, когда процессы сняты И насосы чтения отработали смерть:
+        завершения команд (`teardown_host`, причина `worker_died`) уже позваны.
+        Ожидание насоса ограничено `kill_wait`.
+        """
+        соединения = list(self._connections)
         self._connections.clear()
+        отмена: BaseException | None = None
+        for connection in соединения:
+            try:
+                await connection.retire()
+            except asyncio.CancelledError as err:
+                # ⚠ Отменили посреди - остальные процессы всё равно снимаем:
+                # из пула они уже убраны, хозяина у них больше не будет.
+                отмена = err
+        if отмена is not None:
+            raise отмена
+        for connection in соединения:
+            await connection.дождаться_насоса(self.kill_wait)
 
     def set_paths(self, paths: list[str]) -> int:
         """Смена состава увеличивает поколение (§4.5).
@@ -951,11 +1218,15 @@ class Host:
         # ⚠ ДО взятия процесса: неверные правила не должны ни занять процесс,
         # ни уйти в него.
         доступ = self._доступ_прогона(rules, base)
+        # ⚠ Контекст ВЫЗЫВАЮЩЕГО - «кто действует». Всё, что хозяин сделает от
+        # имени этого прогона (обращения команд, их завершение), пойдёт в нём,
+        # а не в контексте чтения канала (письмо сессии модулей, 13.11).
+        контекст = contextvars.copy_context()
 
         connection = await self._acquire()
         self._next_run += 1
         run_id = self._next_run
-        ящик = connection.expect(run_id)
+        ящик = connection.expect(run_id, контекст)
         self._доступ_прогонов[run_id] = доступ
         #: Дошёл ли ответ на прогон. Не дошёл (отмена вызывающим, срок,
         #: смерть) - процесс в строй не возвращается.
