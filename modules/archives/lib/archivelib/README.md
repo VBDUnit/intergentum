@@ -11,8 +11,8 @@
 | Формат | Чтение | Запись |
 |---|---|---|
 | ZIP | store, deflate, bzip2, LZMA; WinZip-AES, ZipCrypto; Zip64, data descriptor | store, deflate; Zip64 сам; член потоком |
-| RAR 3.x / 4.x | store, LZ, PPMd; фильтры (E8, E8E9, delta, audio, RGB, Itanium); solid; многотомные (`.partN.rar`, `.rar/.r00`); AES-128 (`-p`, `-hp`); Unicode-имена | — |
-| RAR5 | store, LZ (m1–m5, алгоритм RAR7); фильтры (delta, E8, E8E9, ARM); solid; многотомные; AES-256 (`-p`, `-hp`); BLAKE2sp; ссылки показываются, но не создаются | — |
+| RAR 3.x / 4.x | store, LZ, PPMd; фильтры (E8, E8E9, delta, audio, RGB, Itanium); solid; многотомные (`.partN.rar`, `.rar/.r00`); AES-128 (`-p`, `-hp`), в том числе вместе с solid; Unicode-имена | — |
+| RAR5 | store, LZ (m1–m5, алгоритм RAR7); фильтры (delta, E8, E8E9, ARM); solid; многотомные; AES-256 (`-p`, `-hp`), в том числе вместе с solid; BLAKE2sp; ссылки показываются, но не создаются | — |
 | 7z | copy, LZMA, LZMA2, PPMd, BCJ (x86/ARM/ARMT/PPC/SPARC/IA64), BCJ2; AES-256, зашифрованные заголовки; solid-папки | — |
 | tar | ustar, GNU long name, PAX; `.tar.gz` / `.tar.bz2` / `.tar.xz` | ustar, PAX при нужде; `.tar.gz` / `.tar.bz2` / `.tar.xz` |
 | gzip / bzip2 / xz | одиночный файл как архив из одного члена (имя из заголовка gzip) | один член; gzip хранит имя и время |
@@ -156,7 +156,7 @@ tar нужны первые 263 байта (`ustar` в заголовке), ос
 | `CorruptArchive` | данные битые |
 | `UnsupportedFeature` | формат распознан, возможность не реализована |
 | `MemberNotFound` | нет члена с таким именем (это ещё и `KeyError`) |
-| `PasswordRequired` / `BadPassword` | пароль не дан / не подошёл |
+| `PasswordRequired` / `BadPassword` | пароль не дан / не подошёл. Если пароль подтверждён проверочным значением или заголовками `-hp`, сбой распаковки или суммы — `CorruptArchive`, а не `BadPassword`; `BadPassword` «неверный пароль или повреждённые данные» остаётся там, где пароль проверить нечем (RAR3 `-p`, RAR5 без проверочного значения) |
 | `UnsafeMember` | опасный член при записи на диск (побег, ссылка, специмя, опасный тип, коллизия) |
 | `DecodeError` | битая base-кодировка (называет позицию и вид ошибки) |
 

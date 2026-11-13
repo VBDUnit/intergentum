@@ -5,7 +5,7 @@
 | cipher | kernel | — | — | — | НЕТ |  |
 | settings_markup | kernel | — | — | — | НЕТ |  |
 | yaml | kernel | — | — | — | НЕТ |  |
-| archivelib | archives | 2.1.1 |  | ready | да |  |
+| archivelib | archives | 2.2.0 |  | ready | да |  |
 | fontgate | documents | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microbarcode | documents | 1.0.0 | поставка microbarcode 1.0.0 (чистка), 27.10 | ready | да |  |
 | microdocx | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |

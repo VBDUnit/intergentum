@@ -45,6 +45,10 @@ class Rar3Archive(Archive):
         self._volumes = [stream] + (volumes or [])
         self._arc_flags = None      # флаги блока архива (читаются лениво)
         self._hp = False            # заголовки зашифрованы (-hp)
+        # пароль подтверждён: заголовки -hp расшифровались и сошлись по CRC
+        self._pw_confirmed = False
+        self._order_map = None      # id члена → номер в порядке архива
+        self._keys = {}             # соль → (ключ, вектор)
 
     def _archive_flags(self):
         """Флаги блока архива: он не шифруется даже при -hp, читается без пароля."""
@@ -121,70 +125,114 @@ class Rar3Archive(Archive):
         return [_entry_of3(fe) for fe in members]
 
     def _scan_encrypted_headers3(self, arc):
-        """RAR3 -hp: соль(8) после ARCHIVE-блока, дальше зашифрованные заголовки.
-        Заголовок и данные каждого блока — отдельные CBC (один key/iv), выровнены 16."""
+        """RAR3 -hp: после блока архива каждый заголовок идёт так: соль (8 байт),
+        затем заголовок, зашифрованный AES-128-CBC ключом и вектором из пароля и
+        этой соли, выровненный до 16. Данные файла лежат открыто по смещению
+        после заголовка, зашифрованные ключом из соли файла (или из соли
+        заголовка, если своей у файла нет); их длина — упакованный размер."""
         if self._password is None:
             raise PasswordRequired("RAR3: archive headers are encrypted")
-        salt_off = arc.data_offset       # сразу после ARCHIVE-заголовка
-        self._stream.seek(salt_off)
-        salt = self._stream.read(8)
-        key, iv = derive_key_iv(self._password, salt, self._creature)
-        self._enc_key = key
-        self._enc_iv = iv
-
-        enc_start = salt_off + 8
-        # сюда втягивается ВЕСЬ остаток файла. Размер — вход от врага,
-        # поэтому кортизол поднимается ДО чтения, по заявленной длине. Держим
-        # заряженным всё время скана: буфер живёт до конца разбора.
-        self._stream.seek(0, 2)
-        _enc_len = max(self._stream.tell() - enc_start, 0)
-        self._creature.stress_field(_enc_len, "rar3-hp-size")
-        self._creature.charge(_enc_len, "rar3-hp-buf")
-        self._stream.seek(enc_start)
-        enc_all = self._stream.read()
-
+        stream = self._stream
+        stream.seek(0, 2)
+        end = stream.tell()
         entries = []
-        pos = 0
-        guard = 0
-        while pos + 16 <= len(enc_all):
-            guard += 1
-            # упорство вместо капа (см. RAR5 decrypt_headers_hp)
-            self._creature.stress(1 + (guard >> 6), "rar3-hp-header")
-            # расшифровать очередной блок-заголовок (свой CBC с iv)
-            chunk = enc_all[pos:pos + 512]
-            dec = decrypt_cbc(key, iv, chunk)
-            if len(dec) < 7:
-                break
+        pos = arc.data_offset            # сразу после блока архива
+        while pos + 8 + 16 <= end:
+            self._creature.stress(1, "rar3-hp-header")
+            stream.seek(pos)
+            salt = stream.read(8)
+            key, iv = self._key_for_salt(salt)
+            first = stream.read(16)
+            dec = decrypt_cbc(key, iv, first, self._creature)
             crc, btype, flags, hsize = _unpack_block_head(dec)
-            if btype == BLOCK_END or hsize < 7:
+            if hsize < 7:
+                raise self._hp_header_failure(entries)
+            enc_len = aligned16(hsize)
+            if enc_len > 16:
+                self._creature.stress_field(hsize, "rar3-hp-header")
+                stream.seek(pos + 8)
+                body = stream.read(enc_len)
+                if len(body) < enc_len:
+                    raise self._hp_header_failure(entries)
+                dec = decrypt_cbc(key, iv, body, self._creature)
+            # CRC заголовка — младшие 16 бит CRC32 от байта 2 до конца
+            # заголовка: несошедшийся первый заголовок — неверный пароль
+            if zlib.crc32(dec[2:hsize]) & 0xFFFF != crc:
+                raise self._hp_header_failure(entries)
+            self._pw_confirmed = True
+            if btype == BLOCK_END:
                 break
-            # полный заголовок: hsize (+add_size если флаг)
-            add_size = 0
-            if flags & 0x8000:
-                add_size = _u32(dec, 7)
-            header_plain = dec[:hsize]
-            # выровненная длина зашифрованного заголовка
-            enc_hdr_len = aligned16(hsize)
-            data_enc_off = pos + enc_hdr_len
+            add_size = _u32(dec, 7) if flags & 0x8000 else 0
+            data_off = pos + 8 + enc_len
             if btype == BLOCK_FILE:
-                fe = self._parse_encrypted_file(header_plain, add_size,
-                                                data_enc_off)
+                blk = _make_block(dec[:hsize], add_size, data_off)
+                fe = parse_file_header(blk, self._creature)
+                fe._enc_data_off = salt          # соль заголовка: запасной ключ данных
                 self._by_name[fe.name] = fe
+                self._file_order.append(fe)
                 entries.append(_entry_of3(fe, hp=True))
-            # следующий блок: после заголовка + выровненных данных
-            enc_data_len = aligned16(add_size) if add_size else 0
-            pos = data_enc_off + enc_data_len
-        self._enc_all = enc_all
-        if not entries:
+            nxt = data_off + add_size
+            if nxt <= pos:
+                raise CorruptArchive("RAR3: block chain does not advance")
+            pos = nxt
+        if not self._pw_confirmed:
             raise BadPassword("RAR3: wrong password (headers could not be decrypted)")
         return entries
 
-    def _parse_encrypted_file(self, header_plain, add_size, data_enc_off):
-        """Разобрать расшифрованный FILE-заголовок RAR3 → Rar3FileEntry-подобный."""
-        blk = _make_block(header_plain, add_size, data_enc_off)
-        fe = parse_file_header(blk, self._creature)
-        fe._enc_data_off = data_enc_off      # смещение зашифр. данных в enc_all
-        return fe
+    def _key_for_salt(self, salt):
+        """Ключ и вектор из пароля и соли; вывод дорогой (2^18 раундов SHA-1),
+        поэтому один раз на соль."""
+        kv = self._keys.get(salt)
+        if kv is None:
+            kv = derive_key_iv(self._password, salt, self._creature)
+            self._keys[salt] = kv
+        return kv
+
+    def _hp_header_failure(self, entries):
+        """Заголовок -hp не сошёлся: на первом — неверный пароль, дальше —
+        повреждённые данные (пароль уже подтверждён первым заголовком)."""
+        if not self._pw_confirmed:
+            return BadPassword("RAR3: wrong password (encrypted headers)")
+        return CorruptArchive("RAR3: damaged encrypted header after {0} members".format(len(entries)))
+
+    def _order_index(self, fe):
+        """Номер члена в порядке архива (карта строится один раз)."""
+        if self._order_map is None:
+            self._creature.stress(1 + (len(self._file_order) >> 4), "rar3-order-map")
+            self._order_map = {id(g): i for i, g in enumerate(self._file_order)}
+        idx = self._order_map.get(id(fe))
+        if idx is None:
+            raise MemberNotFound(fe.name)
+        return idx
+
+    def _starts_solid_group(self, fe):
+        """Первый член solid-группы флага solid не несёт: группу выдаёт
+        следующий член с флагом."""
+        nxt = self._order_index(fe) + 1
+        return nxt < len(self._file_order) and self._file_order[nxt].solid
+
+    def _decrypt_member(self, fe, name):
+        """Расшифровать данные члена ключом из пароля и соли файла (при -hp без
+        своей соли — из соли его заголовка). Данные читаются по смещению."""
+        if self._password is None:
+            raise PasswordRequired("RAR3: member {0!r} is encrypted".format(name))
+        salt = fe.salt if fe.salt is not None else fe._enc_data_off
+        if salt is None:
+            raise CorruptArchive("RAR3: no salt for encrypted member {0!r}".format(name))
+        key, iv = self._key_for_salt(salt)
+        enc = self._read_pack(fe)
+        return decrypt_cbc(key, iv, enc[:len(enc) & ~15], self._creature)
+
+    def _unpack_failure(self, name, cause=None):
+        """Сбой распаковки или суммы зашифрованного члена. Пароль подтверждён
+        заголовками -hp — значит повреждены данные; иначе (у RAR3 -p нет
+        проверочного значения) правда может быть неверный пароль."""
+        if self._pw_confirmed:
+            detail = " ({0})".format(cause) if cause is not None else ""
+            return CorruptArchive(
+                "RAR3: damaged data in {0!r}; the password is correct{1}".format(name, detail))
+        return BadPassword("RAR3: wrong password or damaged data ({0!r})".format(name))
+
 
 
     def open_member(self, name):
@@ -197,30 +245,26 @@ class Rar3Archive(Archive):
         if fe.method != M_STORE and fe.unp_ver not in _SUPPORTED_UNP_VER:
             raise UnsupportedFeature(
                 "RAR3: compression version {0} is not supported".format(fe.unp_ver))
+        if fe.method != M_STORE and (fe.solid or self._starts_solid_group(fe)):
+            # член solid-группы (зашифрованный или нет): группа распаковывается
+            # общим потоком один раз и кэшируется
+            out = self._extract_solid(fe, name)
+            return _Rar3MemStream(_entry_of3(fe, self._hp), self._creature, out)
+
         if fe.encrypted:
-            if self._password is None:
-                raise PasswordRequired("RAR3: member {0!r} is encrypted".format(name))
-            if fe._enc_data_off is not None:
-                # -hp: данные — отдельный CBC тем же ключом, в буфере enc_all
-                enc = self._enc_all[fe._enc_data_off:fe._enc_data_off + aligned16(fe.pack_size)]
-                packed = decrypt_cbc(self._enc_key, self._enc_iv, enc, self._creature)
-            else:
-                # -p: ключ из пароля и соли файла
-                key, iv = derive_key_iv(self._password, fe.salt, self._creature)
-                packed = decrypt_cbc(key, iv, self._read_pack(fe), self._creature)
-            packed = packed[:fe.pack_size]
+            packed = self._decrypt_member(fe, name)
             try:
                 if fe.method == M_STORE:
                     out = packed[:fe.unp_size]
                 else:
                     out = rar3_decompress(packed, fe.unp_size, self._creature)
-            except CorruptArchive:
-                raise BadPassword("RAR3: wrong password or damaged data ({0!r})".format(name))
+            except CorruptArchive as e:
+                raise self._unpack_failure(name, e)
             if len(out) != fe.unp_size:
-                raise BadPassword("RAR3: wrong password or damaged data ({0!r})".format(name))
+                raise self._unpack_failure(name)
             if fe.crc is not None and (zlib.crc32(out) & 0xFFFFFFFF) != fe.crc \
                     and self._cp.verify_crc:
-                raise BadPassword("RAR3: wrong password ({0!r})".format(name))
+                raise self._unpack_failure(name, "CRC mismatch")
             return _Rar3MemStream(_entry_of3(fe, self._hp), self._creature, out)
 
         if fe.method == M_STORE:
@@ -230,9 +274,6 @@ class Rar3Archive(Archive):
                 _entry_of3(fe, self._hp), self._creature, self._stream,
                 fe.data_offset, fe.pack_size, crc)
 
-        if fe.solid:
-            out = self._extract_solid(fe, name)
-            return _Rar3MemStream(_entry_of3(fe, self._hp), self._creature, out)
         # методы 0x31-0x35: Unpack29 (LZ; PPMd-блоки → отдельный слой)
         self._creature.stress(1 + (fe.pack_size >> 16), "rar3-read-pack")
         packed = self._read_pack(fe)
@@ -271,10 +312,7 @@ class Rar3Archive(Archive):
         а store-члены копируются как есть и состояние распаковщика не трогают.
         """
         order = self._file_order
-        try:
-            idx = order.index(fe)
-        except ValueError:
-            raise MemberNotFound(name)
+        idx = self._order_index(fe)
         start = idx
         while start > 0 and order[start].solid:
             start -= 1
@@ -290,6 +328,7 @@ class Rar3Archive(Archive):
         sizes = []
         lz_members = []
         total = 0
+        any_enc = False
         for k in range(start, end + 1):
             g = order[k]
             self._creature.stress(1, "rar3-solid-member")
@@ -298,13 +337,22 @@ class Rar3Archive(Archive):
             if g.unp_ver not in _SUPPORTED_UNP_VER:
                 raise UnsupportedFeature(
                     "RAR3: compression version {0} is not supported".format(g.unp_ver))
-            packed_parts.append(self._read_pack(g))
+            if g.encrypted:
+                packed_parts.append(self._decrypt_member(g, g.name))
+                any_enc = True
+            else:
+                packed_parts.append(self._read_pack(g))
             sizes.append(g.unp_size)
             lz_members.append(k)
             total += g.unp_size
 
         self._creature.stress(2 + (total >> 20), "rar3-solid-decompress")
-        full = rar3_decompress_solid(packed_parts, sizes, self._creature) if lz_members else b""
+        try:
+            full = rar3_decompress_solid(packed_parts, sizes, self._creature) if lz_members else b""
+        except CorruptArchive as e:
+            if any_enc:
+                raise self._unpack_failure(name, e)
+            raise
 
         parts = {}
         pos = 0
@@ -316,11 +364,16 @@ class Rar3Archive(Archive):
                 pos += g.unp_size
             elif g.is_dir:
                 piece = b""
+            elif g.encrypted:
+                piece = self._decrypt_member(g, g.name)[:g.unp_size]
+                held += len(piece)
             else:
                 piece = self._read_pack(g)[:g.unp_size]
                 held += len(piece)
             if g.crc is not None and self._cp.verify_crc and not g.is_dir:
                 if (zlib.crc32(piece) & 0xFFFFFFFF) != g.crc:
+                    if g.encrypted:
+                        raise self._unpack_failure(g.name, "CRC mismatch")
                     raise CorruptArchive(
                         "RAR3 solid: CRC mismatch for {0!r}".format(g.name))
             parts[k] = piece

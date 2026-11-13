@@ -32,7 +32,7 @@ class Rar3FileEntry:
     __slots__ = ("name", "pack_size", "unp_size", "crc", "method", "unp_ver",
                  "flags", "host_os", "attr", "salt", "data_offset", "mtime",
                  "is_dir", "encrypted", "solid", "split_before", "split_after",
-                 "_enc_data_off", "segments")
+                 "_enc_data_off", "segments")   # _enc_data_off: соль заголовка -hp
 
     def __init__(self, **kw):
         for k in self.__slots__:
