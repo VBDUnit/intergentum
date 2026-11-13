@@ -23,7 +23,7 @@ import struct
 from ..base import Archive, MemberStream, Entry
 from ...safety import MemberKind
 from ...safety.content_policy import ContentPolicy
-from ...exceptions import CorruptArchive, MemberNotFound
+from ...exceptions import CorruptArchive, MemberNotFound, BadPassword
 from ...veg import KIB_SHIFT
 from .primitives import ByteReader, PID
 from .header import parse_header, _parse_streams_info
@@ -69,6 +69,10 @@ class SevenZipArchive(Archive):
         self._folder_cache = {}         # index folder → распакованные bytes (курсор)
         self._member_map = {}           # имя → (folder_idx, offset, size, crc)
         self._hdr_enc = None            # заголовок зашифрован (читается лениво)
+        # пароль подтверждён: зашифрованный заголовок расшифровался, распаковался
+        # и разобрался. У 7z-AES проверочного значения нет, иначе пароль
+        # проверить нечем
+        self._pw_confirmed = False
 
     @property
     def headers_encrypted(self):
@@ -126,11 +130,19 @@ class SevenZipArchive(Archive):
         # определить тип: encoded (сжатый) или plain
         r = ByteReader(nh, self._creature)
         first = r.read_byte()
+        hdr_enc = False
         if first == PID.ENCODED_HEADER:
             # ХЕДЕР-БОМБА: заголовок сам сжат — распаковать со страхом
-            nh = self._decode_encoded_header(nh)
+            nh, hdr_enc = self._decode_encoded_header(nh)
         # разобрать (уже plain) заголовок
-        streams, files = parse_header(nh, self._creature)
+        try:
+            streams, files = parse_header(nh, self._creature)
+        except CorruptArchive:
+            if hdr_enc:
+                raise BadPassword("7z: wrong password or damaged data (encrypted header)")
+            raise
+        if hdr_enc:
+            self._pw_confirmed = True
         self._streams = streams
         self._files = files
         return self._build_entries()
@@ -143,9 +155,23 @@ class SevenZipArchive(Archive):
         if pid != PID.ENCODED_HEADER:
             raise CorruptArchive("7z: ENCODED_HEADER expected")
         si = _parse_streams_info(r, self._creature)
+        if not si.folders:
+            raise CorruptArchive("7z: encoded header without folders")
         # распаковать единственный folder заголовка
-        data = self._decode_folder_data(si, 0)
-        return data
+        enc = folder_encrypted(si.folders[0])
+        data = self._decode_guarded(si, 0, "encrypted header")
+        return data, enc
+
+    def _decode_guarded(self, streams, folder_idx, what):
+        """Распаковать folder. Folder с AES при неподтверждённом пароле: сбой
+        распаковки — неверный пароль либо порча, BadPassword; при
+        подтверждённом — порча, CorruptArchive."""
+        try:
+            return self._decode_folder_data(streams, folder_idx)
+        except CorruptArchive:
+            if folder_encrypted(streams.folders[folder_idx]) and not self._pw_confirmed:
+                raise BadPassword("7z: wrong password or damaged data ({0})".format(what))
+            raise
 
     def _decode_folder_data(self, streams, folder_idx):
         """Прочитать упакованные потоки folder и распаковать его целиком."""
@@ -241,7 +267,7 @@ class SevenZipArchive(Archive):
         # солид-курсор: folder распаковывается один раз и кэшируется.
         # первый доступ платит распаковкой; повторный — из кэша.
         if folder_idx not in self._folder_cache:
-            data = self._decode_folder_data(self._streams, folder_idx)
+            data = self._decode_guarded(self._streams, folder_idx, repr(name))
             # распакованная папка оседает в кэше как живая память, пока открыт архив
             self._creature.charge(len(data), "7z-folder-cache")
             self._folder_cache[folder_idx] = data
@@ -250,6 +276,12 @@ class SevenZipArchive(Archive):
         entry = self._find_entry(name)
         # проверка CRC подпотока, если задан
         if crc is not None and self._cp.verify_crc:
-            self._cp.verify_crc32(folder_data[offset:offset + size], crc, name)
+            try:
+                self._cp.verify_crc32(folder_data[offset:offset + size], crc, name)
+            except CorruptArchive:
+                if (folder_encrypted(self._streams.folders[folder_idx])
+                        and not self._pw_confirmed):
+                    raise BadPassword("7z: wrong password or damaged data ({0!r})".format(name))
+                raise
         return _SevenZipMemberStream(entry, self._creature, folder_data,
                                      offset, size)
