@@ -23,8 +23,17 @@ const STYLE = `
 .r3 { box-sizing: border-box; padding: 8px; display: flex; flex-direction: column; gap: 6px; color: var(--ink); font-size: 13px; }
 .r3__frame { position: relative; width: 100%; background: var(--bg-sunk); border-radius: 4px; overflow: hidden; }
 .r3__frame > canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
-.r3__box { position: absolute; box-sizing: border-box; border: 2px solid var(--accent, #4aa3ff); border-radius: 2px;
-  box-shadow: 0 0 0 1px rgba(0,0,0,.35); pointer-events: none; }
+/* тайл в работе — уголки-скобки, как у рендера по тайлам в 3ds Max: белые тонкие углы, середины сторон пусты */
+.r3__box { position: absolute; box-sizing: border-box; pointer-events: none; --c: 28%; --w: 1px; --ink: #fff;
+  background:
+    linear-gradient(var(--ink), var(--ink)) top left / var(--c) var(--w) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) top left / var(--w) var(--c) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) top right / var(--c) var(--w) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) top right / var(--w) var(--c) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom left / var(--c) var(--w) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom left / var(--w) var(--c) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom right / var(--c) var(--w) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom right / var(--w) var(--c) no-repeat; }
 .r3__bar { height: 6px; border-radius: 3px; background: var(--bg-sunk); overflow: hidden; }
 .r3__bar > div { height: 100%; background: var(--accent, #4aa3ff); transition: width .2s linear; }
 .r3__line { display: flex; justify-content: space-between; color: var(--ink-mut); font-variant-numeric: tabular-nums; }

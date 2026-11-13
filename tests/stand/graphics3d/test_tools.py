@@ -249,6 +249,32 @@ class ToolsStand(_ToolCalls):
                 checked += 1
         self.assertGreater(checked, 0)
 
+    async def test_render_live_with_processes_shows_one_box_per_process(self):
+        """Многопроцессный рендер (арх §3.1, `[render].max_processes`): тайлов «в работе» — по одному на процесс (голова
+        очереди воркера), кадр — тот же, что в одном процессе."""
+        scene = self.scene()
+        with scene.edit():
+            scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
+        chunk = self.chunk(self.m3d.encode_m3d(scene), 'model/x-m3d', 'm3d')
+        frames = {}
+        for workers in (1, 3):
+            active, last = [], None
+            parameters = {'camera': 'front_cam', 'width': 160, 'height': 120, 'engine': 'RAYTRACE', 'workers': workers,
+                          'progress_every': 0.1}
+            async with self.effector('converter_model_render_live').session_async(chunk, parameters) as session:
+                async for frame in session:
+                    found, progress = frame.meta.find_visible('graphics3d.render_progress')
+                    active.append(len(progress['active']))
+                    last = frame
+            frames[workers] = bytes(await last.read_all_async())
+            self.assertLessEqual(max(active), workers, active)
+            if workers > 1:
+                self.assertIn(workers, active, 'в разгар рендера заняты все процессы')
+        png = importlib.import_module('modules.graphics3d.lib.micro3d.image.png')
+        organism = importlib.import_module('modules.graphics3d.lib.micro3d.core.limits').Homeostasis
+        one, many = (png.decode_png(frames[n], organism()) for n in (1, 3))
+        self.assertEqual(bytes(one.data), bytes(many.data), 'кадр не зависит от числа процессов')
+
     async def test_render_scene_progressive_goes_by_passes(self):
         self.attach('desk', self.m3d.encode_m3d(self.scene()))
         feed = await self.call('render_scene', scene='desk.m3d', engine='PROGRESSIVE', samples='3',
