@@ -19,6 +19,12 @@ class InfoSettings:
 
 
 @dataclasses.dataclass
+class ReportSettings:
+    compact_faces: int = 30
+    compact_tail: int = 30
+
+
+@dataclasses.dataclass
 class CreateSettings:
     segments: int = 32
     rings: int = 16
@@ -120,6 +126,7 @@ class Graphics3dSettings:
     scene: SceneSettings = dataclasses.field(default_factory=SceneSettings)
     axes: AxesSettings = dataclasses.field(default_factory=AxesSettings)
     info: InfoSettings = dataclasses.field(default_factory=InfoSettings)
+    report: ReportSettings = dataclasses.field(default_factory=ReportSettings)
     create: CreateSettings = dataclasses.field(default_factory=CreateSettings)
     mesh: MeshSettings = dataclasses.field(default_factory=MeshSettings)
     cad: CadSettings = dataclasses.field(default_factory=CadSettings)

@@ -16,6 +16,8 @@
   шага; версия не пишется.
 - `analyzer_model_check` (`model/*` → структура): проверка сцены (находки), меры тел, все касания, пересечения и
   вложения — одним текстом и числами (тул `analyze_model`)."""
+import re
+
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, EffectorInputError, Field, Processor, Schema
@@ -790,6 +792,68 @@ def contact_lines(scene, only=None):
     return lines
 
 
+def _volume_text(value):
+    """Объём словами: тела не было — «none», иначе шесть значащих цифр."""
+    return 'none' if value is None else f'{value:.6g}'
+
+
+#: Строка грани в отчёте масок: «+ 4L8 sky blue next to: …», «~ 3 olive …», «− 4B orange», «÷ 3 olive … → …»
+#: (грань разрезана).
+FACE_SIGNS = ('+ ', '~ ', '\u2212 ', '\u00f7 ')
+#: Заголовок объекта в отчёте масок: «object "horiz":».
+OBJECT_HEADER = re.compile(r'^\s*object "(.+)":\s*$')
+
+
+def _face_line(line):
+    return line.lstrip().startswith(FACE_SIGNS)
+
+
+def compact_report(text, limit, tail):
+    """Отчёт правки длиннее `limit` строк о гранях → грани сводкой по объекту, прочее как есть, в конце — `tail`
+    последних строк полного отчёта (решение владельца 13.11: на крупной правке список граней — сотни строк, находки и
+    касания в конце тонут). Не длиннее — `None` (отчёт идёт целиком)."""
+    lines = text.splitlines()
+    faces = sum(1 for line in lines if _face_line(line))
+    if limit <= 0 or faces <= limit:
+        return None
+    out, summary, current = [], {}, None
+    for line in lines:
+        header = OBJECT_HEADER.match(line)
+        if header:
+            current = header.group(1)
+            out.append(line)
+            summary[current] = {'+': [], '~': [], '\u2212': [], '\u00f7': [], 'at': len(out)}
+            out.append(None)
+            continue
+        if _face_line(line):
+            words = line.split()
+            if current is not None and len(words) > 1:
+                summary[current][words[0]].append(words[1])
+            continue
+        out.append(line)
+    for name, kinds in summary.items():
+        parts = []
+        for sign in ('+', '~', '\u00f7', '\u2212'):
+            names = kinds[sign]
+            if names:
+                shown = ', '.join(names) if len(names) <= 4 else f'{names[0]} … {names[-1]}'
+                parts.append(f'{sign} {len(names)} ({shown})')
+        out[kinds['at']] = '  faces: ' + (' · '.join(parts) if parts else 'none')
+    body = [line for line in out if line is not None]
+    end = [f'  {line}' for line in lines[-tail:]] if tail > 0 else []
+    return body, faces, end
+
+
+def _volumes(scene, cont, names):
+    """Объёмы изменённых тел по имени (единицы сцены³); тела нет — `None`."""
+    out = {}
+    with masks.using(scene):
+        for node in scene.iter_nodes(cont):
+            if node is not cont and node.name in names and is_geometry(node.payload):
+                out[node.name] = scene.measure(node).volume
+    return out
+
+
 class ApplySession(Micro3dSession):
     """Сцена `.m3d` + шаги → новая версия; отчёт и диагностика — в мете."""
 
@@ -797,7 +861,8 @@ class ApplySession(Micro3dSession):
         steps = parameters['steps']
         if not isinstance(steps, (list, tuple)) or not steps:
             raise EffectorInputError('steps: a non-empty list of steps {op: …}')
-        scene = decode_m3d(await body(input), limits=limits(parameters)).scene
+        data = await body(input)
+        scene = decode_m3d(data, limits=limits(parameters)).scene
         cont = masks.container(scene, create=False)
         if cont is None:
             raise EffectorInputError('the scene has no objects container: open or import it with the 3D tools first')
@@ -825,11 +890,32 @@ class ApplySession(Micro3dSession):
             contacts = contact_lines(scene, only=changed)
             parts.append('contacts of the changed objects:\n' + '\n'.join(f'  {line}' for line in contacts)
                          if contacts else NO_CONTACTS)
+        text = '\n\n'.join(part for part in parts if part)
+        short = compact_report(text, int(parameters['compact_faces']), int(parameters['compact_tail']))
+        if short is not None:
+            text = self._shortened(short, data, parameters, scene, cont, changed)
         chunk = DetachedBinaryChunk(encode_m3d(scene), type_hint=formats.M3D.hint,
                                     extension=formats.M3D.extensions[0])
-        chunk.meta.set(AREA_SEMILOCAL, REPORT_KEY, {'text': '\n\n'.join(part for part in parts if part),
-                                                    'warnings': caught.texts()})
+        chunk.meta.set(AREA_SEMILOCAL, REPORT_KEY, {'text': text, 'warnings': caught.texts()})
         return chunk
+
+    @staticmethod
+    def _shortened(short, data, parameters, scene, cont, changed):
+        """Сжатый отчёт: пометка, объёмы изменённых тел «было → стало», отчёт со сводкой граней, конец полного."""
+        body, faces, end = short
+        lines = [f'the report is shortened: {faces} face lines became a summary per object; every face of an object '
+                 f'— get_object_info']
+        after = _volumes(scene, cont, changed)
+        if after:
+            before_scene = decode_m3d(data, limits=limits(parameters)).scene
+            before = _volumes(before_scene, masks.container(before_scene, create=False), set(after))
+            volumes = [f'{name} {_volume_text(before.get(name))} \u2192 {_volume_text(value)}'
+                       for name, value in sorted(after.items())]
+            lines.append('volume, scene units\u00b3: ' + '; '.join(volumes))
+        lines += body
+        if end:
+            lines += ['', f'the last {len(end)} lines of the full report:'] + end
+        return '\n'.join(lines)
 
 
 class DiagnosticsSession(Micro3dSession):
@@ -954,7 +1040,10 @@ def effectors(settings):
     multiplier = multiplier_field(settings.limits.multiplier)
     return [
         Processor(name='processor_model_apply', session=ApplySession, execution=EXECUTION_POOL_ONLY,
-                  types=(formats.M3D.hint,), parameters=(Field('steps', 'list'), multiplier),
+                  types=(formats.M3D.hint,),
+                  parameters=(Field('steps', 'list'),
+                              Field('compact_faces', 'int', default=settings.report.compact_faces),
+                              Field('compact_tail', 'int', default=settings.report.compact_tail), multiplier),
                   cost=CODEC_COST, max_duration=CODEC_DURATION),
         Analyzer(name='analyzer_model_measure', session=MeasureSession, execution=EXECUTION_POOL_ONLY,
                  input_types=formats.MODEL_HINTS, parameters=(Field('object', 'str', default=''), multiplier),

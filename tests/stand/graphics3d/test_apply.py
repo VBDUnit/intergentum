@@ -55,6 +55,26 @@ class ApplyStand(Graphics3dStandCase):
         self.assertIn('nothing was cut', text, text)
         self.assertNotIn('None', text, 'события смысла — словами либы, не «None»')
 
+    async def test_a_big_report_is_shortened_with_volumes_and_its_end(self):
+        """Решение владельца 13.11: строк о гранях больше порога — грани сводкой по объекту, объём изменённых тел
+        «было → стало», последние строки полного отчёта; меньше порога — отчёт целиком."""
+        steps = [{'op': 'create', 'type': 'CYLINDER', 'name': 'hole', 'location': [0, 0, 1],
+                  'params': {'radius': 0.4, 'depth': 4, 'vertices': 16}},
+                 {'op': 'boolean', 'object': 'box', 'target': 'hole', 'operation': 'DIFFERENCE'}]
+        made = await within(self.effector('processor_model_apply').invoke_async(
+            self.two_boxes(), {'steps': steps, 'compact_faces': 5, 'compact_tail': 4}), 300)
+        text = self.report(made)
+        self.assertIn('the report is shortened', text)
+        self.assertRegex(text, r'volume, scene units³: box 8 → 7\.0\d+')
+        self.assertIn('  faces: + ', text)
+        self.assertIn('the last 4 lines of the full report:', text)
+        face_lines = [line for line in text.splitlines() if line.lstrip().startswith(('+ ', '~ ', '− ', '÷ '))]
+        self.assertLessEqual(len(face_lines), 4, 'отдельные строки граней — только в конце полного отчёта')
+        whole = self.report(await within(self.effector('processor_model_apply').invoke_async(
+            self.two_boxes(), {'steps': steps, 'compact_faces': 0}), 300))
+        self.assertNotIn('shortened', whole)
+        self.assertGreater(len(whole.splitlines()), len(text.splitlines()))
+
     async def test_a_bad_step_is_an_input_refusal_with_its_number(self):
         source = self.two_boxes()
         cases = (({'op': 'extrude', 'object': 'box', 'faces': ['ZZ'], 'amount': 1}, 'step 1 (extrude)'),

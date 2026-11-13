@@ -35,6 +35,16 @@ z = "+y"
 #@ default = true
 faces = true
 
+[report]
+#@ title = { ru = "Сжимать отчёт правки, если строк о гранях больше", en = "Shorten an edit report with more face lines than" }
+#@ help = { ru = "Отчёт правки перечисляет каждую родившуюся, изменённую и ушедшую грань; на крупной правке это сотни строк, и важное (находки, касания) тонет. Больше этого числа строк о гранях — грани сводкой по объекту, объём изменённых тел «было → стало» и конец полного отчёта. 0 — не сжимать.", en = "An edit report lists every face born, changed and gone; a big edit makes hundreds of lines and the important part (findings, contacts) drowns. More face lines than this — faces as a summary per object, the volume of changed bodies before → after and the end of the full report. 0 — never shorten." }
+#@ default = 30
+compact_faces = 30
+#@ title = { ru = "Строк конца полного отчёта в сжатом", en = "Lines of the full report end in a shortened one" }
+#@ help = { ru = "Сколько последних строк полного отчёта добавить к сжатому: в конце — касания и находки.", en = "How many last lines of the full report to add to the shortened one: contacts and findings are at the end." }
+#@ default = 30
+compact_tail = 30
+
 [create]
 #@ title = { ru = "Сегментов по кругу", en = "Segments around" }
 #@ help = { ru = "Разбиение тел вращения по умолчанию.", en = "Default subdivision of bodies of revolution." }
