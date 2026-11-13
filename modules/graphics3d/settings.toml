@@ -86,6 +86,23 @@ hardware = true
 #@ help = { ru = "Картинка видов для модели и проверка видами.", en = "The views picture for the model and the views check." }
 #@ default = 256
 size = 256
+#@ title = { ru = "Раскраска картинки видов", en = "Colouring of the views picture" }
+#@ help = { ru = "Чем различать части на картинке, которую видит модель: поверхности (каждая своим цветом и именем — одинаковые детали различимы), полигоны или тела целиком.", en = "How the picture the model sees tells parts apart: surfaces (each in its own colour and name — identical parts stay distinct), polygons, or whole bodies." }
+#@ type = "enum"
+#@ values = ["surface", "polygon", "node"]
+#@ labels.surface = { ru = "Поверхности", en = "Surfaces" }
+#@ labels.polygon = { ru = "Полигоны", en = "Polygons" }
+#@ labels.node = { ru = "Тела", en = "Bodies" }
+#@ default = "surface"
+markup_level = "surface"
+#@ title = { ru = "Тел больше — раскраска телами", en = "More bodies — colour by body" }
+#@ help = { ru = "Если тел в сцене больше этого числа, картинка видов раскрашивается телами целиком: подписи поверхностей большой сборки сливаются в кашу. 0 — не переходить.", en = "If the scene has more bodies than this, the views picture is coloured by whole bodies: surface labels of a big assembly turn into a mess. 0 — never switch." }
+#@ default = 20
+node_level_bodies = 20
+#@ title = { ru = "Сетка поверх картинки видов", en = "Wireframe over the views picture" }
+#@ help = { ru = "Рёбра треугольников поверх раскраски. На гладких телах даёт густую штриховку — по умолчанию выключена.", en = "Triangle edges over the colouring. Smooth bodies get dense hatching — off by default." }
+#@ default = false
+wireframe = false
 
 [ascii_views]
 #@ title = { ru = "Ракурсы ASCII-видов", en = "ASCII view angles" }

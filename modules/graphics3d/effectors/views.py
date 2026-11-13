@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """«Первый взгляд» на сцену для модели (арх §6.2, §9): два маршрутизируемых конвертера — с каждой подсказки 3D.
 
-- `converter_model_views` → `image/bgra8`: шесть ортографических видов коллажем, разметка деталей (цвета и подписи —
-  те же, что в отчётах и на тестовом рендере), сверху — видимое имя файла; проекцией, стандартным светом. Дальше
+- `converter_model_views` → `image/bgra8`: шесть ортографических видов коллажем, разметка поверхностей или тел (`[views].markup_level`; цвета и
+  подписи — те же, что в отчётах и на тестовом рендере), сверху — видимое имя файла; проекцией, стандартным светом. Дальше
   картинку доводит до модели модуль картинок (повторный прогон политики инференса; этот модуль о нём не знает).
 - `converter_model_ascii_views` → `text/plain`: ASCII-виды с ракурсов `[ascii_views].views`, над каждым — подпись
   ракурса, сверху — видимое имя файла.
@@ -30,6 +30,8 @@ from modules.graphics3d.lib.micro3d.image.text import draw_text, size_for_cap
 from modules.graphics3d.lib.micro3d.io.m3d import decode_m3d
 from modules.graphics3d.lib.micro3d.render.background import MARKUP_BACKGROUND
 from modules.graphics3d.lib.micro3d.render.framebuffer import Framebuffer
+from modules.graphics3d.lib.micro3d.render.overlay import Wire
+from modules.graphics3d.lib.micro3d.scene.entity import is_geometry
 
 MANIFEST_KEY = 'graphics3d.manifest'
 #: Видимое имя сцены, чью картинку видов несёт чанк (арх §15; сжатие ставит её на место старой версии, §6.3).
@@ -65,6 +67,23 @@ def caption(chunk):
     return str(getattr(chunk, 'visible_name', '') or '')
 
 
+def markup_mode(scene, parameters):
+    """Режим разметки картинки видов (решение владельца 13.11): поверхности — каждая своим цветом и именем, так
+    одинаковые детали различимы (STL с четырьмя дисками — одно тело, раскраска телами давала один цвет на всё, и
+    модель насчитала восемь); тел больше порога — тела целиком: подписи поверхностей сборки сливаются. Сетка
+    треугольников поверх — флагом."""
+    level = str(parameters['markup_level'])
+    limit = int(parameters['node_level_bodies'])
+    if level != 'node' and limit > 0:
+        bodies = sum(1 for node in scene.iter_nodes() if is_geometry(node.payload))
+        if bodies > limit:
+            level = 'node'
+    mode = micro3d.face_markup(level=level)
+    if parameters['wireframe']:
+        mode.overlays = mode.overlays + (Wire(),)
+    return mode
+
+
 class ViewsSession(Micro3dSession):
     """Сцена → коллаж шести видов с разметкой деталей (`image/bgra8`), манифест — в мете результата."""
 
@@ -73,7 +92,7 @@ class ViewsSession(Micro3dSession):
         side = int(parameters['size'])
         with lib_axes(scene):
             result = micro3d.render_views(scene, views=masks.view_set(list(PICTURE_VIEWS)),
-                                          mode=micro3d.face_markup(level='node'), width=side, height=side,
+                                          mode=markup_mode(scene, parameters), width=side, height=side,
                                           renderer='projection', lighting='default')
         frame = titled(result.collage, caption(input), scene, Homeostasis(limits(parameters)))
         chunk = rawimage.bgra8_chunk(frame.width, frame.height, frame.to_bgra8(), source_format='views')
@@ -169,7 +188,10 @@ def effectors(settings):
     return [
         Converter(name='converter_model_views', session=ViewsSession, execution=EXECUTION_POOL_ONLY,
                   pairs=tuple((hint, 'image/bgra8') for hint in formats.MODEL_HINTS),
-                  parameters=(Field('size', 'int', default=views.size), multiplier),
+                  parameters=(Field('size', 'int', default=views.size),
+                              Field('markup_level', 'str', default=views.markup_level),
+                              Field('node_level_bodies', 'int', default=views.node_level_bodies),
+                              Field('wireframe', 'bool', default=views.wireframe), multiplier),
                   routable=True, lossy=True, cost=VIEWS_COST, max_duration=CODEC_DURATION),
         Converter(name='converter_model_ascii_views', session=AsciiViewsSession, execution=EXECUTION_POOL_ONLY,
                   pairs=tuple((hint, 'text/plain') for hint in formats.MODEL_HINTS),
