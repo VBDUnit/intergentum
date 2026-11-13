@@ -120,6 +120,40 @@ class RebuildTest(Stage4Case):
         self.assertNotIn(LOOP.strip(), looped, 'хвост повтора вырезан целиком')
 
 
+DRIP_POLICY = '''extends: balanced
+meta: {name: drip_test}
+max_drill_level: rebuild
+ladder:
+  - - {do: rebuild}
+  - - {do: stop}
+'''
+
+
+class RebuildBadgeTest(Stage4Case):
+    """Такт, где пересборка — единственное заметное лечение: окно видит капельницу (`drip`)."""
+    SCRIPT = RebuildTest.SCRIPT
+    COMPANIONS = ('compress',)
+    FILES = {'policies/drip_test.yaml': DRIP_POLICY}
+
+    async def test_the_window_sees_the_drip(self):
+        agent = self.agent(meta=((AREA_GLOBAL, 'loop_guard.policy', 'drip_test'),))
+        seen = []
+
+        def record(payload):
+            carrier = payload.carrier
+            if getattr(carrier, 'id', None) == agent:
+                found, stage = carrier.meta.find_visible('loop_guard.stage')
+                if found and stage.get('state') == 'treating':
+                    seen.append(stage.get('treatment'))
+            return None
+        self.subscribe(self.kernel, 'after_kernel_change_activity_meta_atomic', record, module='watcher')
+        self.history(agent)
+        self.add(agent, 'go on')
+        ok = await self.wait_for(lambda: bool(seen), 10.0)
+        self.assertTrue(ok, self.dump(agent))
+        self.assertEqual(seen[0], 'drip')
+
+
 class RebuildWithoutCompressTest(Stage4Case):
     SCRIPT = RebuildTest.SCRIPT
     FILES = RebuildTest.FILES
