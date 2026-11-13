@@ -62,13 +62,13 @@
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "299ddfb3ff3ca0c4e510088da24037f6"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "30d4ee1c40ab649e033d68e264848b38"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "e9f357962e5c27afb91d6f745f43643a"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "2a367bcb7e9777766ad5a2ab687fee7c"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
 "docs_ru/canon/architecture/modules/architecture_module_local_engines.md" = "5924e87caf41f285c73b2b612b3f0413"
 "docs_ru/canon/architecture/modules/architecture_module_local_models.md" = "cc13315fb51f2613bec35307439c4f05"
-"docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "5deb39e6cb291c3f4b06f4d13e9e0b9d"
+"docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "af9a9bfd283cc3d5a62e364315c2cc24"
 "docs_ru/canon/architecture/modules/architecture_module_mail.md" = "163f5d9473d24bbf8cd888243b256cf5"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "6c70c67bb91404aacf3d69c8ca0c70f6"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "503e1ca160f23e60e77c93554a567dd2"
@@ -77,7 +77,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "f1a0d1af9bf07fe01d9b24584dca98d8"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "f2ef978f37bc2b1f52c53f395623bd25"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "ad1db51827b00d2ac0e53ccf310c7094"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "dc5250e93e86a05377e0031606c35968"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "50f43d07e30099962d1fe7782a7fc017"
@@ -110,7 +110,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "1a890da8dfa635ab3a14c49fa41ce946"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "74e628d27ba1ef2cc84e9f71f961ff97"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "ad307689fbc035f690bf3116f52ca5d6"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
@@ -1236,4 +1236,9 @@ files = 158
 [[history]]
 date = "2026-11-12"
 verdict = "v26.197: loop_guard этап 2 (решения владельца 12.11, код в main 0a09fd49): ABORT_RETRY через inference_request_generation без NEW_SEED, потолок сверла max_drill_level, реакция situational, правило chronic, лестницы профилей по коду, устройство длинной пломбы; инференс — публичная функция inference_request_generation"
+files = 158
+
+[[history]]
+date = "2026-11-13"
+verdict = "v26.198: loop_guard этап 2, продолжение (решения владельца 12–13.11, код в main): D5 по полю thinking и банку маркеров, D4 и D8 только журнал, ветки лестницы и профиль think_close, FORCE_CLOSE_THINK через inference_continue_generation без резерва токенов, LOGIT_BIAS снят, REBUILD с anti_loop.yaml, котики, банки файлами, журнал — оповещения TRACE, мета loop_guard.stage; инференс — continue_generation и поля continuation/accepted_types; распознаватель — find_call_start и гуид-проверка реализована"
 files = 158
