@@ -8,7 +8,7 @@
 линтер ролей и навыков (`tests/lint/test_role_convention.py`). Консьерж модель субагентам не выбирает: `provider`, `model`, `generation_params` у него не разрешены."""
 import os
 
-from tests.stand.roles._support import BASIC_TOOLS, MODULE, SOURCE_DIR, RolesStandCase
+from tests.stand.roles._support import BASIC_TOOLS, GUI, MODULE, NET, SOURCE_DIR, RolesStandCase
 
 CONCIERGE = os.path.join(SOURCE_DIR, '.roles', 'concierge.md')
 #: Аргументы тулов консьержа — по их регистрациям (`modules/roles/tools/agents.py`, `agent_room.py`,
@@ -29,12 +29,12 @@ EXPECTED = {
 }
 #: Утверждения модулей, которых этот стенд не грузит (графы, файлы): такие деревья строго, со всеми модулями и на примерах, проверяет
 #: стенд прав (`tests/stand/rights/scenario_stock_rights.py`).
-FOREIGN_ASSERTIONS = ('graphs.', 'path.')
+FOREIGN_ASSERTIONS = ('graphs.', 'path.', 'gui.')
 NOT_GIVEN = {'provider', 'model', 'generation_params'}
 
 
 class ConciergeRoleTest(RolesStandCase):
-    TABLE = {MODULE: {'critical': True}, BASIC_TOOLS: {'critical': True}}
+    TABLE = {MODULE: {'critical': True}, BASIC_TOOLS: {'critical': True}, NET: {'critical': True}, GUI: {'critical': True}}
 
     def role(self):
         with open(CONCIERGE, encoding='utf-8') as stream:

@@ -226,6 +226,8 @@ def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):
 INFERENCE = 'inference'
 RECOGNIZER = 'recognizer'
 BASIC_TOOLS = 'basic_tools'
+NET = 'net'
+GUI = 'gui'
 
 
 def module_set():
@@ -242,6 +244,11 @@ def module_set():
         # грузит их только тот стенд, кому они нужны (`TABLE` с BASIC_TOOLS).
         shutil.copytree(os.path.join(ROOT, 'modules', BASIC_TOOLS), os.path.join(folder, BASIC_TOOLS),
                         ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        # Окно и сеть под ним: утверждение «вызов разрешил человек» (`gui.user_confirmed`) стоит в правах консьержа;
+        # грузит их только тот стенд, кому они нужны (`TABLE` с GUI).
+        for name in (NET, GUI):
+            shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name),
+                            ignore=shutil.ignore_patterns('__pycache__', 'tests', 'node_modules'))
         shelf = os.path.join(folder, SHELF)
         os.makedirs(os.path.join(shelf, '.roles'))
         with open(os.path.join(shelf, 'main.py'), 'w', encoding='utf-8') as handle:
