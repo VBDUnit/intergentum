@@ -134,6 +134,24 @@ class ToolLoopTest(LoopGuardStandCase):
         ok = await self.wait_for(lambda: len(self.fills(agent)) == 1, 10.0)
         self.assertTrue(ok, self.dump(agent))
 
+    async def test_a_treated_tool_loop_is_not_judged_again_by_later_messages(self):
+        """Тройки вызова в кольце остаются, но новые сообщения без вызова тула их не пересуживают: иначе каждая
+        следующая реплика здорового агента была бы рецидивом, и лестница дошла бы до остановки (трасса sardine)."""
+        agent = self.agent()
+        for _ in range(3):
+            self.put_slot(agent, agent, tool='read_file', args=(('path', 'a.txt'),), chunks=(TextChunk('empty'),))
+        ok = await self.wait_for(lambda: len(self.fills(agent)) == 1, 10.0)
+        self.assertTrue(ok, self.dump(agent))
+        await self.quiet(0.5)
+        for text in ('The file is empty, so I will create it.', 'Creating the file now.', 'Done, the file exists.'):
+            self.add(agent, text, author=agent)
+        await self.quiet(0.5)
+        tools = [str(n.payload) for n in self.calibration() if 'детектор tools ' in str(n.payload)]
+        self.assertEqual(sum('решение open' in note for note in tools), 1, tools)
+        self.assertFalse(any('решение escalate' in note for note in tools), tools)
+        self.assertEqual(len(self.fills(agent)), 1, 'рецидива не было — пломба одна')
+        self.assertFalse(self.stopped())
+
     async def test_polling_with_a_changing_result_is_progress(self):
         agent = self.agent()
         for percent in (10, 40, 70, 100):

@@ -10,7 +10,7 @@
 import collections
 
 from modules.loop_guard import state
-from modules.loop_guard.detectors.base import FeedDetector, FeedTarget, only, positive, ratio
+from modules.loop_guard.detectors.base import RING_OWN, FeedDetector, FeedTarget, only, positive, ratio
 from modules.loop_guard.lib import guardkit
 from modules.loop_guard.memory import fingerprint
 
@@ -20,6 +20,7 @@ KEYS = ('suspect', 'confirm', 'shingle', 'min_words')
 class FuzzyDetector(FeedDetector):
     name = 'fuzzy'
     exact = False
+    ring = RING_OWN
 
     def check(self, params):
         only(params, KEYS)

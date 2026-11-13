@@ -17,7 +17,7 @@ from kernel.acts import names as act_names
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_TRACE, SEVERITY_WARNING
 from modules.loop_guard import cure, detectors, policy, stages, state
-from modules.loop_guard.detectors.base import CHARS_PER_TOKEN, FEED, STREAM
+from modules.loop_guard.detectors.base import CHARS_PER_TOKEN, FEED, RING_FEED, RING_OWN, RING_TOOLS, STREAM
 from modules.loop_guard.lib import guardkit
 from modules.loop_guard.memory import Memory, canonical, fingerprint, normalized
 
@@ -143,20 +143,25 @@ def finished(ctx, activity, message):
     mine = own(message, agent_id)
     text = _text(message)
     memory.last_own_text = text if mine and text else None
+    changed = set()                                      # кольца, куда легла новая запись (их детекторы и судят)
     if text:
         memory.feed.append((mine, fingerprint(normalized(text)), message.id))
+        changed.add(RING_FEED)
+        if mine:
+            changed.add(RING_OWN)
     tool = _value(message.meta, TOOL_KEY)
     if _value(message.meta, ANSWER_KEY) is True and isinstance(tool, str):
         args = _value(message.meta, ARGS_KEY)
         memory.tools.append((fingerprint(f'{tool}\n{canonical(args)}\n{normalized(text)}'), message.id))
-    elif not text:
+        changed.add(RING_TOOLS)
+    if not changed:
         return
     chosen, observe = policy.of(activity)
     if mine:
         _watch(ctx, agent_id, chosen, messages=1)
     for name, params in chosen.detectors:
         detector = detectors.REGISTRY[name]
-        if detector.scope == FEED:
+        if detector.scope == FEED and detector.ring in changed:
             verdict = detector.message(ctx, memory, params)
             if verdict is not None:
                 judge(ctx, agent_id, verdict, chosen, observe)
