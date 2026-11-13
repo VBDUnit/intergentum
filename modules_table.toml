@@ -15,7 +15,7 @@ critical = false
 ".gui/subtitles/archives.toml" = "d8d82c9f0a9ea3a8b1c98849a2dbc615"
 ".gui/viewers/archive_viewer/viewer.toml" = "f97eab3861ab4a5b84bd9eb472eb2ad1"
 ".safe_shell/archives.py" = "b691d3ad0878ac6c24cb62434f67f622"
-".skills/archives-basics/SKILL.md" = "52c43dfb46437bc8d64bd3bc34ac4fdb"
+".skills/archives-basics/SKILL.md" = "c1ec3e79482d32aeb1a553f4ae4d7f75"
 ".skills/archives-safety/SKILL.md" = "72af3714aaf1323f07bd85a90edfc32a"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/archive.py" = "93eb29cb25cef36a5e2ceeee8ed4b476"
@@ -23,7 +23,7 @@ critical = false
 "effectors/inspect.py" = "300111c3190587582ce58cbcab222612"
 "effectors/pack.py" = "31b7c68ddebcce30baa5370150d39128"
 "effectors/recognize.py" = "d087deec9b37e289594895cf90f1af0b"
-"engine.py" = "9e95574974c860c2b303282ea79d858c"
+"engine.py" = "69327c880713402ed851b0d8f6e80765"
 "formats.py" = "2b327c51cad9b7ce5cb0087cd9bcd2e0"
 "lib/archivelib/__init__.py" = "3a2466a350837f43aa17f9d51382fb62"
 "lib/archivelib/codec/__init__.py" = "44d88aa161d6a315d0b6d4321aee37e1"
@@ -91,11 +91,11 @@ critical = false
 "settings.toml" = "58cac9da473cd61c1c72262c41763d48"
 "snapshot.py" = "0e1576ba19d4b950644d43aed1bf30a2"
 "state.py" = "3376ecba78c620ee7a6677fca4eefe0e"
-"texts.py" = "0a884f3de0725a3a697dd3ca6ab26a05"
+"texts.py" = "8c697eecb9da13740740f67b6044ead3"
 "tools/common.py" = "8944da883619603ce359b71eb6d3a11e"
 "tools/create.py" = "090e5582b513ce96a90f5f71b09ac747"
 "tools/extract.py" = "67e823044bb0941441e394a4b0a7cc75"
-"tools/inspect.py" = "c948cecaf6b4c44774a5102293f5ba21"
+"tools/inspect.py" = "04981a88563ec05ff29b9f3b41726ea2"
 
 [autocompress]
 critical = false
@@ -2324,7 +2324,7 @@ critical = true
 "texts/ru.toml" = "6568fa94ae17aeea470e852ecdf5579e"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/packages.py" = "6ff6a7b3d12aa2aa0bcabdc4f924c49b"
-"tools/run_python.py" = "3d6bc4c0f291b5b883ce34635e641ade"
+"tools/run_python.py" = "67aa2f9b48d7f6d0ae90b3e87f930d65"
 
 [typhon_light]
 critical = true

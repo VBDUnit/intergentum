@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Лентовые точки `/mnt/feed`, `/mnt/temp`, `/mnt/results` в командах — у каждого прогона свои (трасса flute 13.11).
+
+Ленты показывают файлами затенённые акты модуля работы с файлами, а чья лента за точкой, акт узнаёт по контексту
+действия вызывающего. SafeShell 0.7.0 обслуживает обращения команд к файлам из задачи чтения канала процесса оболочки,
+а она рождена в контексте прогона, поднявшего процесс: следующие прогоны на том же процессе ходят к файлам от имени
+первого (его тула уже нет — точек «нет»; жив — чужие ленты). Чинится в либе (письмо автору 13.11,
+`LETTER_safeshell_run_context_13_11`); до её версии тесты ниже помечены ожидаемо падающими — с версией пометка
+снимается.
+
+> **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
+"""
+import importlib
+import os
+import shutil
+import tempfile
+import unittest
+
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.message import Message
+from kernel.launch_config import LaunchConfiguration
+from tests._support.frames import as_module
+from tests._support.module_packages import load_modules
+from tests.base import ROOT
+from tests.stand.safe_shell._support import BEFORE_DELETE, MODULE, ShellStandCase
+
+FILES = 'files'
+_SET = []
+
+
+def module_set():
+    """Папка набора: оболочка и модуль работы с файлами (он показывает ленты файлами)."""
+    if not _SET:
+        import atexit
+        folder = tempfile.mkdtemp(prefix='fmaos-shell-feed-')
+        atexit.register(shutil.rmtree, folder, True)
+        for name in (MODULE, FILES):
+            shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name),
+                            ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        _SET.append(folder)
+    return _SET[0]
+
+
+class FeedPointsTest(ShellStandCase):
+    async def asyncSetUp(self):
+        await super(ShellStandCase, self).asyncSetUp()
+        self.kernel = self.make_tools_kernel(launch=LaunchConfiguration(settings_dir=self.tmp_dir('settings-')))
+        load_modules(self.kernel, module_set(), {MODULE: {'critical': True}, FILES: {'critical': True}})
+        self.room_id, self.root = self.room(self.kernel)
+        self.module = importlib.import_module(f'modules.{MODULE}.main')
+        self.module_state = importlib.import_module(f'modules.{MODULE}.state')
+        self.work = os.path.realpath(self.tmp_dir())
+
+    def attach(self, activity_id, name, extension, data):
+        with as_module('tester'):
+            chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+                data, extension=extension, identifier=new_identifier_with_custom_tail(ChunkId, name))
+            self.kernel.activities.kernel_add_message_atomic(activity_id, Message((chunk,), author=activity_id))
+
+    async def call_as(self, agent, line, commands):
+        """`run_shell_command` от имени агента `agent` → текст финального сообщения его ленты."""
+        feeds, launched = {}, []
+
+        def grab(payload):
+            if launched and payload.activity_id == launched[0]:
+                feeds['feed'] = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(payload.activity_id).messages
+
+        self.subscribe(self.kernel, BEFORE_DELETE, grab, module=f'grab-{len(launched)}-{agent}')
+        launched.append(self.launch(self.kernel, agent, 'run_shell_command', (('line', line), ('commands', commands))))
+        await self.wait_gone(self.kernel, launched[0])
+        return self.text_of(feeds['feed'][-1])
+
+    @unittest.expectedFailure       # SafeShell 0.7.0: обращения к файлам — в контексте первого прогона процесса
+    async def test_every_run_sees_its_feed(self):
+        self.attach(self.root, 'note', 'txt', b'hello\n')
+        for attempt in range(3):
+            text = await self.call_as(self.root, 'cat /mnt/feed/note.txt', 'cat')
+            self.assertIn('hello', text, f'прогон {attempt + 1}: {text}')
+
+    @unittest.expectedFailure       # то же: второй агент получил бы ленты первого
+    async def test_agents_do_not_see_each_others_feeds(self):
+        other = self.agent(self.kernel, self.room_id)
+        self.attach(self.root, 'mine', 'txt', b'root file\n')
+        self.attach(other, 'theirs', 'txt', b'other file\n')
+        first = await self.call_as(self.root, 'ls /mnt/feed', 'ls')
+        second = await self.call_as(other, 'ls /mnt/feed', 'ls')
+        self.assertIn('mine.txt', first, first)
+        self.assertNotIn('theirs.txt', first, first)
+        self.assertIn('theirs.txt', second, second)
+        self.assertNotIn('mine.txt', second, second)

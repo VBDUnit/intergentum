@@ -125,7 +125,7 @@ def _names(pairs):
 async def archive_test(archive_path, password=None):
     chunk, _fmt = await archive(archive_path)
     found = await analyze(chunk, 'analyzer_archive_integrity', {'password': password or ''})
-    count = len(found['ok']) + len(found['broken']) + len(found['password']) + len(found['unsupported'])
+    count = sum(len(found[key]) for key in ('ok', 'broken', 'password', 'bad_password', 'unsupported'))
     if count == len(found['ok']):
         return texts.text('test_ok', name=chunk.visible_name, count=count)
     out = [texts.text('test_report', name=chunk.visible_name, ok=len(found['ok']), count=count)]
@@ -134,6 +134,8 @@ async def archive_test(archive_path, password=None):
         out.append(texts.text('test_broken', names=_names(found['broken'])))
     if found['password']:
         out.append(texts.text('test_password', names=_names(found['password'])))
+    if found['bad_password']:
+        out.append(texts.text('test_bad_password', names=_names(found['bad_password'])))
     if found['unsupported']:
         out.append(texts.text('test_unsupported', names=_names(found['unsupported'])))
     return '\n'.join(out)
