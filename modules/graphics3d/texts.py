@@ -63,8 +63,11 @@ TEXTS = {
                        'запишите сцену целиком.',
                  'en': 'one object is not written to .m3d: take glb (lossless for meshes and materials) or write the '
                        'whole scene.'},
-    'changed': {'ru': 'Изменено: {scene} → {file}. Дальше передавайте в scene эту версию.',
-                'en': 'Changed: {scene} → {file}. Pass this version in scene from now on.'},
+    # Имя новой версии в ленте агента тул не знает: занятое имя ядро продолжает припиской « (2)», « (3)»… (арх 005).
+    'changed': {'ru': 'Изменено: {scene}. Новая версия приложена к этому ответу; в вашей ленте у неё следующее '
+                      'свободное имя той же сцены ({file} → {stem} (2).{ext}, (3)…) — дальше передавайте в scene её.',
+                'en': 'Changed: {scene}. The new version is attached to this answer; in your feed it has the next free '
+                      'name of the same scene ({file} → {stem} (2).{ext}, (3)…) — pass that one in scene from now on.'},
     'analyzed': {'ru': 'Проверка и меры сцены {scene}:', 'en': 'Checks and measures of the scene {scene}:'},
     'exported': {'ru': 'Записано: {scene} → {files}.', 'en': 'Written: {scene} → {files}.'},
     'neighbours': {'ru': 'Главный файл ссылается на соседей по их именам: сохраняйте их в одну папку под этими '

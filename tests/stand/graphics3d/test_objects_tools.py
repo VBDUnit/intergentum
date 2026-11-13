@@ -42,7 +42,7 @@ class ObjectsToolsStand(_ToolCalls):
         text, (scene,) = await self.answer('create_object', scene='desk.m3d', type='LIGHT', name='sun',
                                            parameters='light_type: SUN\nenergy: 3')
         self.assertIn('created sun (LIGHT)', text, text)
-        text, (scene,) = await self.answer('set_active_camera', scene=await self.keep(scene), frame='true')
+        text, (scene,) = await self.answer('frame_objects', scene=await self.keep(scene))
         self.assertIn('added camera', text, text)
         self.assertIn('frames the whole scene', text, text)
         self.assertIsNotNone((await self.decoded(scene)).active_camera())

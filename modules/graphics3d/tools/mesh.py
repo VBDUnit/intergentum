@@ -12,6 +12,7 @@ from modules.graphics3d import limits, state, texts
 from modules.graphics3d.tools.common import (GROUP_OBJECTS, GROUP_VIEW, Refusal, choice, descriptor, effector,
                                              m3d_of, named, refusing, report_text, scene_chunk, stem, vector,
                                              visible)
+from modules.graphics3d.tools.common import changed_text
 from modules.graphics3d.tools.common import parameters as read_parameters
 
 GROUP_MESH = 'scene_mesh'
@@ -96,7 +97,7 @@ async def apply_steps(scene, steps):
     source = await m3d_of(chunk, fmt)
     made = await effector('processor_model_apply').invoke_async(source, {'steps': list(steps)})
     result = named(made, stem(chunk, scene))
-    lines = [texts.text('changed', scene=visible(chunk) or scene, file=visible(result))]
+    lines = [changed_text(visible(chunk) or scene, result)]
     return '\n'.join(lines + report_text(made)), result
 
 

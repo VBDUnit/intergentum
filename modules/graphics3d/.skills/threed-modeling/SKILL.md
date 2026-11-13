@@ -11,8 +11,9 @@ a short name with its colour), **contacts** of the changed objects (who touches 
 new version of the scene. Then you **look**: a labelled picture where every face carries the same name and colour as
 in the report. Numbers decide whether a step is right; the picture tells you which name you mean.
 
-A scene is a `.m3d` file (an attachment or a file). Every edit gives a new version under the same name — always go
-on from the newest one. Axes are Blender's: Z is up, rotations are Euler XYZ in radians, names and parameters are
+A scene is a `.m3d` file (an attachment or a file). Every edit attaches a new version; in your feed it gets the next
+free name of the scene: `desk.m3d`, then `desk (2).m3d`, `desk (3).m3d`… Always pass the newest one in `scene` —
+`desk.m3d` stays the first version. Axes are Blender's: Z is up, rotations are Euler XYZ in radians, names and parameters are
 Blender's (`CUBE`, `UV_SPHERE`, `size`, `radius`, `depth`).
 
 ## Three ways to the same scene
@@ -40,7 +41,7 @@ They change the same scene and can be mixed: a tool after a script, a script aft
   `K-M-N`), `select_edges_by_angle`, `boolean_operation` (slow: seconds to minutes), `mesh_cleanup`;
   modifiers `add_modifier`, `set_modifier`, `remove_modifier`, `apply_modifiers`.
 - Look: `set_material` (or `faces=` for some faces only), `set_material_nodes`, `set_texture`, `set_world`,
-  `set_active_camera` (with `frame=true` — frame the scene).
+  `set_active_camera`, `frame_objects` (move a camera to frame the scene or one object).
 - Checks: `analyze_model` (measures, contacts, problems), `scene_check_settings`.
 - Pictures: `get_viewport_screenshot`, `render_ascii`, `render_scene` (final, minutes).
 - Paths only inside the working folder or `/mnt/…`; no shell besides `blender`.
@@ -911,11 +912,31 @@ tools:
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
             - assert: str.contains_none_of_chars
               chars: "/\\:*?\"<>|"
-      frame:
+  - tool: frame_objects
+    arguments:
+      scene:
         constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      camera:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 120
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+            - assert: str.contains_none_of_chars
+              chars: "/\\:*?\"<>|"
       objects:
         constraint: |
           assert: bool.all
@@ -2148,12 +2169,13 @@ Copy this checklist and tick items as you go:
   Write them as checks: "table top 120×60×4 cm on 4 legs; legs touch the floor and the top by a face".
 - [ ] 2. **Start**: `scene_new(name="desk", unit="0.01")` or `import_model` of a given file.
 - [ ] 3. **One edit**: `create_object(scene="desk.m3d", type="CUBE", name="top", location="[0, 0, 74]",
-  parameters="size: 1")` then `modify_object(scene="desk.m3d", object_name="top", scale="[120, 60, 4]")`.
+  parameters="size: 1")` then `modify_object(scene="desk (2).m3d", object_name="top", scale="[120, 60, 4]")`.
 - [ ] 4. **Read the answer**: the report (new face names), contacts ("touches … by face", "intersects … depth"),
   warnings. Parts that must touch — a contact by face; parts that must not cross — no "intersects".
-- [ ] 5. **Look**: `get_viewport_screenshot(scene="desk.m3d")` — four views (front, right, top, iso) in one
+- [ ] 5. **Look**: `get_viewport_screenshot(scene="desk (3).m3d")` — four views (front, right, top, iso) in one
   picture, faces labelled. Check the picture against the report; take the next name from it.
-- [ ] 6. **Next edit by a name**: `extrude_faces(scene="desk.m3d", object_name="top", faces="3", amount="2")`,
+- [ ] 6. **Next edit by a name**, on the newest version: `extrude_faces(scene="desk (3).m3d", object_name="top",
+  faces="3", amount="2")`,
   `bevel_edges(…, edges="1-4", amount="0.5")`.
 - [ ] 7. Repeat 3–6 until every check of step 1 holds; `analyze_model(scene="desk.m3d")` — no problems left.
 - [ ] 8. Final picture only if the user wants one: `render_scene(scene="desk.m3d", engine="EEVEE")`; export:

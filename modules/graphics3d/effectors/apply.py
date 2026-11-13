@@ -436,12 +436,14 @@ def step_camera(scene, cont, step):
     """Активная камера и (или) кадрирование объектов камерой (без камеры — добавится перспективная)."""
     lines = []
     camera = find_node(scene, cont, step['camera']) if step.get('camera') else scene.active_camera()
-    if step.get('camera'):
+    if step.get('camera') and not step.get('frame'):
         if not isinstance(camera.payload, micro3d.Camera):
             raise EffectorInputError(f'{camera.name!r} is not a camera')
         scene.set_active_camera(camera)
         lines.append(f'active camera: {camera.name}')
     if step.get('frame'):
+        if camera is not None and not isinstance(camera.payload, micro3d.Camera):
+            raise EffectorInputError(f'{camera.name!r} is not a camera')
         if camera is None:
             camera = masks.blender.create_object(scene, 'CAMERA')
             scene.set_active_camera(camera)

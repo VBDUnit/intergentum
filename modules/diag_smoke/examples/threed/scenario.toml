@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Смоук трёх дверей 3D (требование владельца 12.11): агент правит сцену тулами (создать, выдавить грань по имени из
+# отчёта, касания, картинка коллажом, ASCII, экспорт), скриптом run_python (import cadquery as cq — деталь с
+# отверстием и фаской в STL; import bpy — сцена с лампой и материалом, рендер в PNG) и командой blender; файлы
+# ложатся в рабочую папку копии.
+name = "threed"
+title = "3D scenes through tools, run_python scripts and the blender command"
+timeout_sec = 900
+
+[root]
+kind = "agent"
+role = "worker"
+
+[expect]
+files = ["part.stl", "bpy_scene.png", "bpy_scene.m3d"]
+last_answer_contains = "SMOKE DONE"

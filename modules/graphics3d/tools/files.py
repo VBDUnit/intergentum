@@ -21,6 +21,7 @@ from modules.graphics3d import formats, limits, texts
 from modules.graphics3d.lib import micro3d_masks as masks
 from modules.graphics3d.tools.common import (GROUP_IO, Refusal, file_chunk, is_path, descriptor, effector, key_values,
                                              m3d_of, named, refusing, report_text, scene_chunk, stem, vector, visible)
+from modules.graphics3d.tools.common import changed_text
 
 #: Ключ меты кодера: имя файла соседа (`effectors.codecs.FILE_NAME_KEY`) и имя прочитанного (`ROOT_KEY`).
 FILE_NAME_KEY = 'graphics3d.file_name'
@@ -144,7 +145,7 @@ async def merge_into(target, target_name, other, object_name, place):
     made = await effector('processor_model_apply').invoke_async(
         target, {'steps': [dict(place, op='merge', data=bytes(await other.read_all_async()), name=object_name)]})
     result = named(made, target_name)
-    lines = [texts.text('changed', scene=visible(target) or target_name, file=visible(result))]
+    lines = [changed_text(visible(target) or target_name, result)]
     return '\n'.join(lines + report_text(made)), result
 
 

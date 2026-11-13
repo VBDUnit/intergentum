@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#
+# «Модель» смоука threed: на каждый ход — следующий шаг по числу уже сделанных (метка SMOKESTEP в своих репликах).
+# Три двери к одной сцене: тулы модуля 3D, скрипты run_python (так, как их пишет модель: import cadquery as cq,
+# import bpy), команда blender. Новая версия сцены в ленте агента — следующее свободное имя (desk (2).m3d,
+# desk (3).m3d), её и передаёт «модель». Удачный шаг узнаётся по словам ответа тула или по метке OK-… из скрипта.
+
+def cwd_of(request):
+    at = request.find("CWD<")
+    if at < 0:
+        return ""
+    rest = request[at + 4:]
+    return rest[:rest.find(">")]
+
+def call(step, tool, arguments):
+    body = "SMOKESTEP " + str(step) + "\ntool: " + tool + "\n"
+    for pair in arguments:
+        body = body + pair + "\n"
+    return body
+
+def python(step, cwd, lines):
+    body = "SMOKESTEP " + str(step) + "\ntool: run_python\npackages: ThreeD\npaths: " + cwd + " rw\nscript: |\n"
+    for line in lines:
+        body = body + "  " + line + "\n"
+    return body
+
+#: Что печатает каждый удачный шаг.
+MARKS = ["Scene created: desk.m3d", "created top (CUBE)", "collapsed to an editable mesh", "contacts:",
+         "Test render of", "ASCII render of", "OK-cq", "OK-bpy", "Blender 4.2.0"]
+
+def report(request):
+    missing = [mark for mark in MARKS if mark not in request]
+    return ("SMOKE DONE: missing=" + " | ".join(missing) + " errors=" +
+            str(request.count("Error while running")) + " grants=" + str(request.count("tool-grants")))
+
+def agent(request):
+    step = request.count("SMOKESTEP ")
+    cwd = cwd_of(request)
+    if step == 0:
+        return "SMOKESTEP 0\ntool: run_python\nscript: |\n  print(\"C\" + \"WD<\" + os.getcwd() + \">\")\n"
+    if step == 1:
+        return call(1, "load_skill", ["skill_name: threed-modeling"])
+    if step == 2:
+        return call(2, "scene_new", ["name: desk", "unit: 0.01"])
+    if step == 3:
+        return call(3, "create_object", ["scene: desk.m3d", "type: CUBE", "name: top", "location: [0, 0, 1]",
+                                         "parameters: |", "  size: 2"])
+    if step == 4:
+        return call(4, "extrude_faces", ["scene: desk (2).m3d", "object_name: top", "faces: 1", "amount: 0.5"])
+    if step == 5:
+        return call(5, "analyze_model", ["scene: desk (3).m3d"])
+    if step == 6:
+        return call(6, "get_viewport_screenshot", ["scene: desk (3).m3d", "max_size: 256"])
+    if step == 7:
+        return call(7, "render_ascii", ["scene: desk (3).m3d", "views: front", "cols: 40", "rows: 16"])
+    if step == 8:
+        return python(8, cwd, [
+            'import cadquery as cq',
+            'part = (cq.Workplane("XY").box(40, 30, 8)',
+            '        .faces(">Z").workplane().hole(6)',
+            '        .edges("|Z").chamfer(1))',
+            'cq.exporters.export(part, "part.stl")',
+            'print(m3d.check())',
+            'print("OK-" + "cq", os.path.getsize("part.stl") > 0)'])
+    if step == 9:
+        return python(9, cwd, [
+            'import bpy',
+            'bpy.ops.mesh.primitive_cube_add(size=2, location=(0, 0, 1))',
+            'cube = bpy.context.active_object',
+            'mat = bpy.data.materials.new("red")',
+            'mat.diffuse_color = (0.8, 0.1, 0.1, 1.0)',
+            'cube.data.materials.append(mat)',
+            'bpy.ops.object.light_add(type="SUN", location=(3, -3, 6))',
+            'bpy.ops.object.camera_add(location=(6, -6, 5))',
+            'cam = bpy.context.active_object',
+            'bpy.context.scene.camera = cam',
+            'scene = bpy.context.scene',
+            'scene.render.engine = "BLENDER_WORKBENCH"',
+            'scene.render.resolution_x = 160',
+            'scene.render.resolution_y = 120',
+            'scene.render.filepath = "bpy_scene.png"',
+            'bpy.ops.render.render(write_still=True)',
+            'm3d.save("bpy_scene.m3d")',
+            'print("OK-" + "bpy", os.path.getsize("bpy_scene.png") > 0)'])
+    if step == 10:
+        return ("SMOKESTEP 10\ntool: run_shell_command\ncommands: blender\npaths: " + cwd +
+                " rw\nline: blender --version\n")
+    return report(request)
+
+def human(conversation):
+    if conversation == "":
+        return "Make the smoke 3D scene and files in the working folder."
+    if "SMOKE DONE" in conversation:
+        return "CLOSE"
+    return "WAIT"

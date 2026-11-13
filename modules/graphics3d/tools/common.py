@@ -198,6 +198,15 @@ def named(chunk, tail):
     return state.CTX.kernel_copy_chunk_atomic(chunk, identifier=identifier)
 
 
+def changed_text(scene, result):
+    """Строка «изменено» ответа правки: имя новой версии в ленте агента тул не знает (ядро даст следующее свободное:
+    `desk (2).m3d`, `desk (3).m3d`…) — ответ говорит это словами, а не обещает чужое имя."""
+    name = visible(result)
+    head, _, ext = name.rpartition('.')
+    base = head.rpartition(' (')[0] if head.endswith(')') and ' (' in head else head
+    return texts.text('changed', scene=scene, file=name, stem=base or name, ext=ext or 'm3d')
+
+
 def visible(chunk):
     return str(getattr(chunk, 'visible_name', '') or '')
 

@@ -71,7 +71,7 @@ NAMES_BAD = ['', 'a/b', 'x\x00', 'x' * 4001, 'a|b']
 
 #: Вид аргумента → (пропускает, отвергает); строки «@…» — пути в рабочей папке.
 CASES = {
-    'path': (['@desk.m3d', '/mnt/feed/desk.m3d', '@sub/a.glb', '@x.stl', '@picture.png'],
+    'path': (['@desk.m3d', '/mnt/feed/desk.m3d', '@sub/a.glb', '@x.stl', '@picture.png', 'desk.m3d', 'desk (2).m3d'],
              ['', '/etc/passwd', '@../out.m3d', ' /etc/x', 'a\x00b']),
     'name': (NAME_OK, NAME_BAD),
     'vector': (VECTOR_OK, VECTOR_BAD),
@@ -107,7 +107,7 @@ ENUMS = {
     ('set_texture', 'texture_type'): ('CHECKER', 'NOISE', 'GRADIENT', 'IMAGE'),
     ('set_texture', 'input'): ('base_color', 'roughness', 'metallic', 'emission_color', 'normal'),
     ('set_texture', 'mapping'): ('UV', 'XYZ', 'PLANAR', 'BOX', 'CYLINDRICAL', 'SPHERICAL', 'SCREEN', 'DIRECTION'),
-    ('set_active_camera', 'fit'): ('tight', 'box', 'sphere'),
+    ('frame_objects', 'fit'): ('tight', 'box', 'sphere'),
     ('mesh_cleanup', 'operation'): ('MERGE_BY_DISTANCE', 'DISSOLVE_DEGENERATE', 'RECALC_NORMALS', 'AUTO_SMOOTH',
                                     'TO_POLY', 'TO_MESH'),
     ('add_modifier', 'type'): ('BEVEL', 'SIMPLE_DEFORM', 'SMOOTH_BY_ANGLE', 'EDGE_SPLIT'),
@@ -131,7 +131,7 @@ KIND = {'scene': 'path', 'filepath': 'path', 'other': 'path', 'image': 'path', '
 SPECIAL = {('extrude_faces', 'amount'): 'signed', ('bevel_edges', 'amount'): 'signed',
            ('inset_faces', 'amount'): 'share', ('create_object', 'target'): 'target',
            ('get_scene_info', 'faces'): 'flag', ('delete_object', 'object_name'): 'names',
-           ('set_active_camera', 'objects'): 'name', ('modify_object', 'parent'): 'name_or_empty',
+           ('frame_objects', 'objects'): 'name', ('modify_object', 'parent'): 'name_or_empty',
            ('modify_object', 'target'): 'target_or_empty'}
 
 

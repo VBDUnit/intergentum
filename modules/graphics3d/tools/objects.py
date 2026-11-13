@@ -87,12 +87,15 @@ WORLD = {
     'en': 'The scene world (as World in Blender): color [r, g, b], strength, visible (seen as the background). The '
           'world gives light itself; with no lamps the render takes the default light.'}
 CAMERA = {
-    'ru': 'Активная камера (с неё рендер по умолчанию) и (или) кадрирование: frame=true — камера встаёт так, чтобы '
-          'объект (objects — одно имя; пусто — вся сцена) поместился с запасом margin; fit: tight, box, sphere. Нет '
-          'камеры — добавится перспективная.',
-    'en': 'The active camera (the default render view) and/or framing: frame=true places the camera so that the '
-          'object (objects — one name; empty — the whole scene) fits with the margin; fit: tight, box, sphere. With '
-          'no camera a perspective one is added.'}
+    'ru': 'Активная камера сцены — с неё рендер по умолчанию (как выбрать камеру сцены в Blender).',
+    'en': 'The active camera of the scene — the default render view (as choosing the scene camera in Blender).'}
+FRAME = {
+    'ru': 'Кадрировать камерой: камера (по умолчанию — активная) встаёт так, чтобы объект (objects — одно имя; пусто — '
+          'вся сцена) поместился с запасом margin, направление взгляда то же; fit: tight, box, sphere. Нет камеры — '
+          'добавится перспективная и станет активной.',
+    'en': 'Frame with a camera: the camera (the active one by default) moves so that the object (objects — one name; '
+          'empty — the whole scene) fits with the margin, looking the same way; fit: tight, box, sphere. With no '
+          'camera a perspective one is added and made active.'}
 
 
 def _vectors(location, rotation, scale):
@@ -199,9 +202,14 @@ async def set_world(scene, color=None, strength=None, visible=None):
 
 
 @refusing
-async def set_active_camera(scene, camera=None, objects=None, frame=None, fit=None, margin=None):
-    step = {'op': 'camera', 'camera': (camera or '').strip(), 'frame': bool(_flag(frame, 'frame')),
-            'objects': _words(objects), 'fit': (fit or 'tight').strip()}
+async def set_active_camera(scene, camera):
+    return await apply_steps(scene, [{'op': 'camera', 'camera': (camera or '').strip()}])
+
+
+@refusing
+async def frame_objects(scene, camera=None, objects=None, fit=None, margin=None):
+    step = {'op': 'camera', 'camera': (camera or '').strip(), 'frame': True, 'objects': _words(objects),
+            'fit': (fit or 'tight').strip()}
     if margin is not None and str(margin).strip():
         step['margin'] = read_parameters(f'margin: {margin}', 'margin')['margin']
     return await apply_steps(scene, [step])
@@ -445,13 +453,15 @@ def tools(settings):
                      ToolArgument('visible', 'text', flag, optional=True)],
                     group=GROUP_LOOK), set_world),
         (descriptor('set_active_camera', CAMERA,
+                    [scene, ToolArgument('camera', 'text', {'ru': 'имя камеры', 'en': 'the camera name'})],
+                    group=GROUP_LOOK), set_active_camera),
+        (descriptor('frame_objects', FRAME,
                     [scene, ToolArgument('camera', 'text', {'ru': 'имя камеры', 'en': 'the camera name'},
                                          optional=True),
-                     ToolArgument('frame', 'text', flag, optional=True, default='false'),
                      ToolArgument('objects', 'text', {'ru': 'что кадрировать', 'en': 'what to frame'}, optional=True),
                      ToolArgument('fit', 'text', {'ru': 'tight, box или sphere', 'en': 'tight, box or sphere'},
                                   optional=True, default='tight'),
                      ToolArgument('margin', 'text', {'ru': 'запас кадра', 'en': 'the frame margin'}, optional=True,
                                   default='1.15')],
-                    group=GROUP_LOOK), set_active_camera),
+                    group=GROUP_LOOK), frame_objects),
     ]
