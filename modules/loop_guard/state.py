@@ -16,6 +16,10 @@ POLICIES = {}
 TEXTS = {}
 #: Маркеры размышлений (`banks/markers.toml`, `markers.Markers`).
 MARKERS = None
+#: Банк котиков для пломбы-картинки: пары (путь, тип) из `banks/cats/`.
+CATS = ()
+#: Политика сжатия «против петель» (`rebuild/anti_loop.yaml`, структура).
+ANTI_LOOP = None
 SUBSCRIPTIONS = ()
 #: Агент → `memory.Memory` (окна и кольца детекторов).
 MEMORY = ConcurrentDict('loop-guard-memory')
@@ -32,12 +36,14 @@ OVERBUDGET = ConcurrentDict('loop-guard-overbudget')
 
 
 def reset():
-    global CTX, SETTINGS, POLICIES, TEXTS, MARKERS, SUBSCRIPTIONS, MEMORY, INCIDENTS, EPOCH, OVERBUDGET, SEQUENCE, CURING
+    global CTX, SETTINGS, POLICIES, TEXTS, MARKERS, CATS, ANTI_LOOP, SUBSCRIPTIONS, MEMORY, INCIDENTS, EPOCH, OVERBUDGET, SEQUENCE, CURING
     CTX = None
     SETTINGS = None
     POLICIES = {}
     TEXTS = {}
     MARKERS = None
+    CATS = ()
+    ANTI_LOOP = None
     SUBSCRIPTIONS = ()
     MEMORY = ConcurrentDict('loop-guard-memory')
     INCIDENTS = ConcurrentDict('loop-guard-incidents')

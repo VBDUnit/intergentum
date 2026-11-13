@@ -492,3 +492,27 @@ class DiscoveryFailureTermTest(DiscoveryFailureTest):
         for turn in range(3):
             await self.generate(agent, f'turn {turn}', turn + 1)
         self.assertGreaterEqual(len(self.lab_listings()), 3, 'нулевой срок — опрос на каждой генерации')
+
+
+class AcceptedTypesTest(ProviderStandCase):
+    """`inference_get_provider_for` говорит, какие типы модель агента ест нативно (стык loop_guard, пломба-картинка
+    `FILL_IMAGE`: котик — только модели, которая видит картинки): текст всегда, плюс нативные типы семейства по
+    модальностям карточки модели."""
+    SETTINGS_TAIL = '[models.dummy-model]\nmodalities = ["text", "image"]\n'
+
+    def provider_for(self, agent):
+        with as_module(TESTER):
+            return self.kernel.modules.kernel_call_module_function_non_atomic(MODULE, 'inference_get_provider_for',
+                                                                             agent)
+
+    async def test_a_seeing_model_accepts_images(self):
+        types = self.provider_for(self.agent())['accepted_types']
+        self.assertIn('text/plain', types)
+        self.assertIn('image/png', types)
+
+
+class TextOnlyTypesTest(AcceptedTypesTest):
+    SETTINGS_TAIL = ''
+
+    async def test_a_seeing_model_accepts_images(self):
+        self.assertEqual(self.provider_for(self.agent())['accepted_types'], ['text/plain'])
