@@ -17,7 +17,7 @@
 поменяла бы агента навсегда (вопрос архитектору в отчёте)."""
 from kernel.activities import ContentComparison, MessageNotFoundError
 from kernel.modules.model import FUNCTION_NON_ATOMIC
-from modules.loop_guard import state, texts
+from modules.loop_guard import repeats, state, texts
 from modules.loop_guard.detectors.base import FIELD_THINKING, StreamTarget
 from modules.loop_guard.markers import FINALIZE
 from modules.loop_guard.treatments.base import INFERENCE, Treatment
@@ -107,9 +107,9 @@ def _cut(ctx, text, period):
     до него."""
     cut = len(text)
     if period:
-        repetition = ctx.kernel_find_repetition_atomic(text[-TAIL_CHARS:], period, 2)
-        if repetition is not None:
-            cut = len(text) - repetition.length + repetition.period
+        loop = repeats.find(ctx, text, TAIL_CHARS, period)
+        if loop is not None:
+            cut = loop.start + loop.period
     finals = [end for _start, end, kind in state.MARKERS.events(text, 0, cut) if kind == FINALIZE]
     if finals:
         ends = [text.find(mark, finals[-1], cut) for mark in SENTENCE_ENDS]

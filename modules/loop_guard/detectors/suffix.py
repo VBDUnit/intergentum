@@ -2,11 +2,13 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """D2 — подстрочный, основной (П1 канона); D3 — его же дешёвый триггер на коротком окне.
 
-Детектор повторений ядра (`kernel_find_repetition_atomic`) находит в конце хвоста блок, повторённый подряд целиком,
-без вставок между повторами — ровно критерий петли владельца (12.11). Блок короче `min_block` считается группами: для
+Поиск — `repeats.find`: детектор повторений ядра находит в конце текста блок, повторённый подряд целиком, без вставок
+между повторами — ровно критерий петли владельца (12.11); короткие блоки — символами по хвосту, длинные (абзац) — по
+строкам и предложениям всего поля. Блок короче `min_block` считается группами: для
 «abc» × 100 группа — 7 блоков (21 символ), значит 14 «повторов». Так короткая фраза по кругу ловится, а «ха-ха» — нет.
 Уровень: `suspect` повторов — подозрение (журнал), `confirm` — петля (внутри блока кода — `code_confirm`), `severe` —
 тяжёлый. Блок-оформление (линейки) — не петля (D9)."""
+from modules.loop_guard import repeats
 from modules.loop_guard.detectors.base import StreamDetector, StreamTarget, branch_of, only, positive
 from modules.loop_guard.detectors.legit import in_code, is_filler
 from modules.loop_guard.lib import guardkit
@@ -30,37 +32,33 @@ class SuffixDetector(StreamDetector):
         return checked
 
     def trigger(self, ctx, text, params):
-        found = self._find(ctx, text[-params['trigger_chars']:], params)
+        found = _groups(repeats.by_chars(ctx, text, params['trigger_chars']), params)
         return found is not None and found[1] >= params['suspect']
 
     def portion(self, ctx, text, start, params, message_id, field, window, notes):
-        found = self._find(ctx, text[-window:], params)
+        found = _groups(repeats.find(ctx, text, window, cache=notes.setdefault('units', {})), params)
         if found is None:
             return None
-        repetition, groups = found
+        loop, groups = found
         if groups < params['suspect']:
             return None
-        confirm = params['code_confirm'] if in_code(text, len(text) - repetition.length) else params['confirm']
+        confirm = params['code_confirm'] if in_code(text, loop.start) else params['confirm']
         if groups >= max(params['severe'], confirm):
             level = guardkit.SEVERE
         elif groups >= confirm:
             level = guardkit.CONFIRMED
         else:
             level = guardkit.SUSPECT
-        block = ''.join(repetition.pattern)
-        return guardkit.Verdict(self.name, level, self.scope, key=fingerprint(normalized(block)),
-                                period=repetition.period, repeats=groups,
-                                target=StreamTarget(message_id, field, repetition.period), source=self.name,
+        return guardkit.Verdict(self.name, level, self.scope, key=fingerprint(normalized(loop.pattern)),
+                                period=loop.period, repeats=groups,
+                                target=StreamTarget(message_id, field, loop.period), source=self.name,
                                 branch=branch_of(field))
 
-    @staticmethod
-    def _find(ctx, tail, params):
-        """Повтор в конце `tail` и число групп по `min_block` символов → `(Repetition, группы)` или `None`."""
-        repetition = ctx.kernel_find_repetition_atomic(tail, 1, 2)
-        if repetition is None:
-            return None
-        block = ''.join(repetition.pattern)
-        if not block.strip() or is_filler(block):
-            return None
-        group = -(-params['min_block'] // repetition.period)          # блоков в группе: до min_block символов
-        return repetition, repetition.repeats // group
+
+def _groups(loop, params):
+    """Повтор и число групп по `min_block` символов → `(Loop, группы)` или `None`: блок короче `min_block` считается
+    группами (для «abc» × 100 группа — 7 блоков); блок-оформление (линейки) — не петля (D9)."""
+    if loop is None or not loop.pattern.strip() or is_filler(loop.pattern):
+        return None
+    group = -(-params['min_block'] // loop.period)
+    return loop, loop.repeats // group

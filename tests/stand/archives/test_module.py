@@ -149,3 +149,41 @@ class PoliticsStand(ArchivesStandCase):
             for target in ('text/plain', 'image/png'):
                 with self.assertRaises(MultimodalError, msg=f'{hint} → {target}'):
                     self.kernel.multimodal.kernel_find_route_non_atomic(hint, target)
+
+
+class IntegrityKindsStand(ArchivesStandCase):
+    """Отчёт целостности различает «пароля нет» и «пароль не подошёл» (трасса flute 13.11: на переданный, но не
+    принятый либой пароль агент получал «нужен пароль» и просил у человека другой). Различие задаёт вид исключения
+    либы; архив подставной — живого образца с отказом пароля на члене у стенда нет (RAR5 со сплошным сжатием и
+    шифрованием ждёт версии либы)."""
+
+    def test_missing_and_wrong_password_are_apart(self):
+        engine = importlib.import_module(f'modules.{MODULE}.engine')
+        al = engine.al
+        errors = {'a.txt': None, 'b.txt': al.PasswordRequired('no password'), 'c.txt': al.BadPassword('wrong'),
+                  'd.txt': al.CorruptArchive('crc'), 'e.txt': al.UnsupportedFeature('method')}
+
+        class Member:
+            def __init__(self, name):
+                self.name = name
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def chunks(self, _size):
+                if errors[self.name] is not None:
+                    raise errors[self.name]
+                yield b'x'
+
+        archive = types.SimpleNamespace(
+            iter_entries=lambda: [types.SimpleNamespace(name=n, is_dir=False, kind=al.MemberKind.FILE) for n in errors],
+            open_member=Member)
+        found = engine.integrity(archive)
+        self.assertEqual(found['ok'], ['a.txt'])
+        self.assertEqual([n for n, _ in found['password']], ['b.txt'])
+        self.assertEqual([n for n, _ in found['bad_password']], ['c.txt'])
+        self.assertEqual([n for n, _ in found['broken']], ['d.txt'])
+        self.assertEqual([n for n, _ in found['unsupported']], ['e.txt'])

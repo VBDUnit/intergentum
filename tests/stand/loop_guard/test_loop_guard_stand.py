@@ -36,6 +36,32 @@ class SilentCorpusTest(LoopGuardStandCase):
         self.assertEqual(len(self.requests), len(CORPUS), 'лишних генераций нет')
 
 
+class SilentCorpusFineStreamTest(LoopGuardStandCase):
+    """Тот же корпус, но потоком по 3 и по 7 символов — как токены живой модели: ряд `────` без пробелов подолгу стоит в
+    конце потока, и детектор не должен принять его за петлю."""
+
+    async def test_legit_texts_in_small_portions_are_never_treated(self):
+        for portion in (3, 7):
+            for index, text in enumerate(CORPUS):
+                with self.subTest(portion=portion, text=index):
+                    agent = self.agent()
+                    self.stream(agent, text, portion=portion)
+                    await self.quiet(0.05)
+                    self.assertEqual(self.fills(agent), [], text[:120])
+        await self.quiet()
+        self.assertEqual(self.treated(), [], [str(n.payload) for n in self.treated()][:3])
+
+
+class FineStreamLoopTest(LoopGuardStandCase):
+    """Петля потоком по 3 символа ловится так же, как по словам."""
+
+    async def test_a_loop_in_small_portions_is_caught(self):
+        agent = self.agent()
+        self.stream(agent, 'First I open it. ' + LOOP * 14, portion=3, finish=False)
+        ok = await self.wait_for(lambda: len(self.fills(agent)) == 1, 10.0)
+        self.assertTrue(ok, self.dump(agent))
+
+
 class SameShortAnswersTest(LoopGuardStandCase):
     SCRIPT = ([{'content': 'ok'}],)
 
@@ -73,6 +99,43 @@ class StreamLoopTest(LoopGuardStandCase):
         self.assertTrue(regulations, 'надбавка температуры — регулировкой инференса')
         self.assertEqual(len(self.requests), 2)
         self.assertFalse(self.stopped())
+
+
+LONG_PARAGRAPH = ('The concierge read the report from its child carefully and noticed the two scanned receipts at the end. '
+                  'It decided not to bother the operator with them yet and created a second helper whose role included '
+                  'the image tools. That helper read both scans in under a minute. One receipt was for a printer '
+                  'cartridge, the other for a team lunch, and neither had anything to do with the suppliers. The '
+                  'concierge noted that in a single line, checked the totals against the table once more, compared the '
+                  'two currencies, wrote down the three invoices without a due date, and only then started to put the '
+                  'final answer together for the operator, keeping every number exactly as the bookkeeper had found it.')
+
+
+class LongParagraphLoopTest(LoopGuardStandCase):
+    """Абзац длиннее окна посимвольного поиска (~700 символов, пять копий — больше 3500): петля ловится поиском по
+    предложениям и вырезается целиком, первое вхождение остаётся."""
+    SCRIPT = ([{'content': 'Here is the plan.\n\n' + ('\n\n' + LONG_PARAGRAPH) * 9}], [{'content': HEALED_ANSWER}])
+    GUARD = {('window', 'stream_chars'): 2048}
+
+    async def test_a_long_paragraph_loop_is_caught_and_cut(self):
+        agent = self.agent()
+        self.add(agent, 'summarise the day')
+        ok = await self.wait_for(lambda: len(self.answers(agent)) == 2, 10.0)
+        self.assertTrue(ok, self.dump(agent))
+        looped = self.text_of(self.answers(agent)[0])
+        self.assertEqual(looped.count(LONG_PARAGRAPH), 1, f'одна копия абзаца: {len(looped)} символов')
+        self.assertEqual(len(self.fills(agent)), 1)
+
+
+class TwoLongParagraphsAreNotALoopTest(LoopGuardStandCase):
+    """Длинный абзац дважды подряд — не петля (подтверждение — от пяти повторов)."""
+    SCRIPT = ([{'content': 'Here is the plan.\n\n' + ('\n\n' + LONG_PARAGRAPH) * 2 + '\n\nThat is all.'}],)
+
+    async def test_two_copies_are_silent(self):
+        agent = self.agent()
+        self.add(agent, 'summarise the day')
+        await self.settle(agent)
+        await self.quiet()
+        self.assertEqual(self.treated(), [])
 
 
 class RelapseStopTest(LoopGuardStandCase):
@@ -133,6 +196,24 @@ class ToolLoopTest(LoopGuardStandCase):
             self.put_slot(agent, agent, tool='read_file', args=(('path', 'a.txt'),), chunks=(TextChunk('empty'),))
         ok = await self.wait_for(lambda: len(self.fills(agent)) == 1, 10.0)
         self.assertTrue(ok, self.dump(agent))
+
+    async def test_a_treated_tool_loop_is_not_judged_again_by_later_messages(self):
+        """Тройки вызова в кольце остаются, но новые сообщения без вызова тула их не пересуживают: иначе каждая
+        следующая реплика здорового агента была бы рецидивом, и лестница дошла бы до остановки (трасса sardine)."""
+        agent = self.agent()
+        for _ in range(3):
+            self.put_slot(agent, agent, tool='read_file', args=(('path', 'a.txt'),), chunks=(TextChunk('empty'),))
+        ok = await self.wait_for(lambda: len(self.fills(agent)) == 1, 10.0)
+        self.assertTrue(ok, self.dump(agent))
+        await self.quiet(0.5)
+        for text in ('The file is empty, so I will create it.', 'Creating the file now.', 'Done, the file exists.'):
+            self.add(agent, text, author=agent)
+        await self.quiet(0.5)
+        tools = [str(n.payload) for n in self.calibration() if 'детектор tools ' in str(n.payload)]
+        self.assertEqual(sum('решение open' in note for note in tools), 1, tools)
+        self.assertFalse(any('решение escalate' in note for note in tools), tools)
+        self.assertEqual(len(self.fills(agent)), 1, 'рецидива не было — пломба одна')
+        self.assertFalse(self.stopped())
 
     async def test_polling_with_a_changing_result_is_progress(self):
         agent = self.agent()

@@ -3,7 +3,7 @@
 """D7 — вызов тула по кругу (П1 канона, критичный): кольцо отпечатков троек «тул, аргументы, результат». Тот же вызов с
 тем же результатом подряд — петля (цикл A→B→A→B — блок длины 2). Меняется результат — прогресс (опрос статуса), тройки
 разные, повтора нет. Сверло ответы тулов не трогает (слоты — механика ядра): прицела нет, лечат пломба и сэмплинг."""
-from modules.loop_guard.detectors.base import FeedDetector, only, positive
+from modules.loop_guard.detectors.base import RING_TOOLS, FeedDetector, only, positive
 from modules.loop_guard.lib import guardkit
 from modules.loop_guard.memory import fingerprint
 
@@ -12,6 +12,7 @@ KEYS = ('suspect', 'confirm')
 
 class ToolsDetector(FeedDetector):
     name = 'tools'
+    ring = RING_TOOLS
 
     def check(self, params):
         only(params, KEYS)

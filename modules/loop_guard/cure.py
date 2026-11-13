@@ -15,7 +15,7 @@ from modules.loop_guard.treatments.base import Cure
 #: Счётчик ситуаций зацикливания агента (П, канон §15).
 COUNT_KEY = 'loop_incidents_count'
 #: Что показывать окну, если в такте несколько заметных шагов: самое «мультяшное» первым.
-BADGE_ORDER = ('ambulance', 'cat', 'pill', 'restart', 'drill', 'thermometer')
+BADGE_ORDER = ('ambulance', 'cat', 'pill', 'restart', 'drip', 'drill', 'thermometer')
 
 
 def _badge(steps):

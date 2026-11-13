@@ -47,7 +47,11 @@ class Rar5Archive(Archive):
         self._solid_cache = {}
         self._volumes = [stream] + (volumes or [])
         self._first_block = None    # первый блок после сигнатуры (читается лениво)
+        self._order_map = None      # id члена → номер в порядке архива
         self._hp = False            # заголовки зашифрованы (-hp)
+        # пароль подтверждён: заголовки -hp расшифровались и сошлись по CRC
+        # (и по проверочному значению, если оно записано)
+        self._pw_confirmed = False
 
     _FORMAT = "rar5"
 
@@ -179,6 +183,7 @@ class Rar5Archive(Archive):
         blocks = decrypt_headers_hp(all_data, enc_block.next_offset(), hdr_key,
                                     self._creature)
 
+        self._pw_confirmed = True
         entries = []
         for header_plain, htype, raw_data_offset, data_size in blocks:
             if htype == H_ENDARC:
@@ -198,17 +203,15 @@ class Rar5Archive(Archive):
             raise MemberNotFound(name)
         if fe.is_dir:
             raise CorruptArchive("RAR5: {0!r} is a directory".format(name))
+        if fe.solid or self._starts_solid_group(fe):
+            # член solid-группы (зашифрованный или нет): группа распаковывается
+            # общим потоком один раз и кэшируется
+            data = self._extract_solid5(fe, name)
+            return _Rar5MemStream(_entry5(fe, self._hp), self._creature, data)
+
         if fe.encrypted:
-            if self._password is None:
-                raise PasswordRequired("RAR5: member {0!r} is encrypted".format(name))
-            if not fe.crypt_record:
-                raise CorruptArchive("RAR5: no encryption record for {0!r}".format(name))
+            packed, hash_key, checked = self._decrypt_member(fe, name)
             extended = _check_algo(fe)
-            # данные (и при -hp, и при открытых заголовках) лежат по data_offset,
-            # шифруются своим вектором из записи шифрования файла
-            enc = self._read_pack5(fe)
-            packed, hash_key = decrypt_file_data(self._password, fe.crypt_record, enc,
-                                                 self._creature)
             try:
                 if fe.method == 0:
                     out = packed[:fe.unp_size]
@@ -216,13 +219,11 @@ class Rar5Archive(Archive):
                     window_size = 0x20000 << fe.dict_size_exp
                     out = rar5_decompress(packed, fe.unp_size, window_size,
                                           self._creature, extended)
-            except CorruptArchive:
-                raise BadPassword(
-                    "RAR5: wrong password or damaged data ({0!r})".format(name))
+            except CorruptArchive as e:
+                raise self._unpack_failure(fe, name, checked, e)
             if len(out) != fe.unp_size:
-                raise BadPassword(
-                    "RAR5: wrong password or damaged data ({0!r})".format(name))
-            self._verify5(fe, out, name, hash_key)
+                raise self._unpack_failure(fe, name, checked, None)
+            self._verify5(fe, out, name, hash_key, checked)
             return _Rar5MemStream(_entry5(fe, self._hp), self._creature, out)
 
         if fe.method == 0:
@@ -232,9 +233,6 @@ class Rar5Archive(Archive):
                 _entry5(fe, self._hp), self._creature, self._stream,
                 fe.data_offset, fe.pack_size, crc)
 
-        if fe.solid:
-            data = self._extract_solid5(fe, name)
-            return _Rar5MemStream(_entry5(fe, self._hp), self._creature, data)
         # методы 1-5: LZ-распаковка
         extended = _check_algo(fe)
         packed = self._read_pack5(fe)
@@ -243,11 +241,52 @@ class Rar5Archive(Archive):
         self._verify5(fe, data, name, None)
         return _Rar5MemStream(_entry5(fe, self._hp), self._creature, data)
 
-    def _verify5(self, fe, data, name, hash_key):
-        """Сверить CRC32 или BLAKE2sp; при подмешанных суммах — через ключ."""
+    def _order_index(self, fe):
+        """Номер члена в порядке архива (карта строится один раз)."""
+        if self._order_map is None:
+            self._creature.stress(1 + (len(self._file_order) >> 4), "rar5-order-map")
+            self._order_map = {id(g): i for i, g in enumerate(self._file_order)}
+        idx = self._order_map.get(id(fe))
+        if idx is None:
+            raise MemberNotFound(fe.name)
+        return idx
+
+    def _starts_solid_group(self, fe):
+        """Первый член solid-группы флага solid не несёт: группу выдаёт
+        следующий член с флагом."""
+        nxt = self._order_index(fe) + 1
+        return nxt < len(self._file_order) and self._file_order[nxt].solid
+
+    # ---- шифрование членов ----
+    def _decrypt_member(self, fe, name):
+        """Прочитать и расшифровать данные члена своим вектором из его записи
+        шифрования. Вернуть (данные, ключ подмешивания или None, пароль
+        подтверждён)."""
+        if self._password is None:
+            raise PasswordRequired("RAR5: member {0!r} is encrypted".format(name))
+        if not fe.crypt_record:
+            raise CorruptArchive("RAR5: no encryption record for {0!r}".format(name))
+        enc = self._read_pack5(fe)
+        packed, hash_key, checked = decrypt_file_data(
+            self._password, fe.crypt_record, enc, self._creature)
+        return packed, hash_key, checked or self._pw_confirmed
+
+    def _unpack_failure(self, fe, name, checked, cause):
+        """Ошибка распаковки расшифрованного члена. Пароль подтверждён — значит
+        повреждены данные; не подтверждён — правда может быть неверный пароль."""
+        if checked:
+            detail = " ({0})".format(cause) if cause is not None else ""
+            return CorruptArchive(
+                "RAR5: damaged data in {0!r}; the password is correct{1}".format(name, detail))
+        return BadPassword("RAR5: wrong password or damaged data ({0!r})".format(name))
+
+    def _verify5(self, fe, data, name, hash_key, pw_checked=False):
+        """Сверить CRC32 или BLAKE2sp; при подмешанных суммах — через ключ.
+        Несовпадение подмешанной суммы при непроверенном пароле — BadPassword:
+        другой ключ даёт другую сумму; при проверенном — повреждённые данные."""
         if not self._cp.verify_crc:
             return
-        bad = BadPassword if hash_key is not None else CorruptArchive
+        bad = BadPassword if hash_key is not None and not pw_checked else CorruptArchive
         if fe.crc is not None:
             crc = zlib.crc32(data) & 0xFFFFFFFF
             if hash_key is not None:
@@ -287,10 +326,7 @@ class Rar5Archive(Archive):
         члены с данными; каталоги и store-члены — мимо распаковщика.
         """
         order = self._file_order
-        try:
-            idx = order.index(fe)
-        except ValueError:
-            raise MemberNotFound(name)
+        idx = self._order_index(fe)
         start = idx
         while start > 0 and order[start].solid:
             start -= 1
@@ -305,6 +341,7 @@ class Rar5Archive(Archive):
         packed_list = []
         sizes = []
         lz_members = []
+        keys = {}                   # член → (ключ подмешивания, пароль подтверждён)
         total = 0
         max_dict_exp = 0
         extended = False
@@ -313,10 +350,15 @@ class Rar5Archive(Archive):
             self._creature.stress(1, "rar5-solid-member")
             if g.is_dir or g.method == 0 or g.pack_size == 0:
                 continue
-            if g.encrypted:
-                raise UnsupportedFeature("RAR5: encrypted solid archives are not supported")
             extended = _check_algo(g) or extended
-            packed_list.append(self._read_pack5(g))
+            if g.encrypted:
+                # каждый член расшифровывается своим вектором, распаковывается
+                # общим потоком группы
+                plain, hkey, checked = self._decrypt_member(g, g.name)
+                keys[k] = (hkey, checked)
+                packed_list.append(plain)
+            else:
+                packed_list.append(self._read_pack5(g))
             sizes.append(g.unp_size)
             lz_members.append(k)
             total += g.unp_size
@@ -325,9 +367,15 @@ class Rar5Archive(Archive):
         window_size = 0x20000 << max_dict_exp
 
         self._creature.stress(2 + (total >> 20), "rar5-solid-decompress")
-        full = (rar5_decompress_solid(packed_list, sizes, window_size,
-                                      self._creature, extended)
-                if lz_members else b"")
+        try:
+            full = (rar5_decompress_solid(packed_list, sizes, window_size,
+                                          self._creature, extended)
+                    if lz_members else b"")
+        except CorruptArchive as e:
+            if keys and not all(c for (_h, c) in keys.values()):
+                raise BadPassword("RAR5: wrong password or damaged data (solid group of {0!r})".format(name))
+            raise CorruptArchive("RAR5: damaged data in the solid group of {0!r}{1}: {2}".format(
+                name, "; the password is correct" if keys else "", e))
 
         parts = {}
         pos = 0
@@ -339,11 +387,17 @@ class Rar5Archive(Archive):
                 pos += g.unp_size
             elif g.is_dir:
                 piece = b""
+            elif g.encrypted:
+                plain, hkey, checked = self._decrypt_member(g, g.name)
+                keys[k] = (hkey, checked)
+                piece = plain[:g.unp_size]
+                held += len(piece)
             else:
                 piece = self._read_pack5(g)[:g.unp_size]
                 held += len(piece)
             if not g.is_dir:
-                self._verify5(g, piece, g.name, None)
+                hkey, checked = keys.get(k, (None, False))
+                self._verify5(g, piece, g.name, hkey, checked)
             parts[k] = piece
         # кэш держит распакованную группу, пока открыт архив: кортизол по факту
         # положенного, без учёта дельт

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "archivelib"
-version = "2.1.1"
+version = "2.2.0"
 source_repo = ""
 source_commit = ""
 status = "ready"

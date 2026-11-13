@@ -166,7 +166,9 @@ ADDITIONAL_MESSAGES = (
     'the declared packages; in a package everything is forbidden except what its description lists.',
     'Files: every path is forbidden except three folders — /mnt/feed (attachments of the caller\'s feed, read only), '
     '/mnt/temp (drafts for this run), /mnt/results (what returns to the caller) — and the paths listed in the paths '
-    'argument.',
+    'argument. The three /mnt folders hold files only, without subfolders: write files straight into them '
+    '(os.makedirs there is refused). The working folder is open only when it is listed in paths, even though '
+    'os.getcwd() prints it.',
     'The inputs folder is private both ways: files there are yours, other agents do not see them, and you do not see '
     'theirs — including agents you spawned. To hand data to another agent, attach a chunk to send_message.',
     'Folders are private to the run: two parallel scripts do not see each other\'s files, and the folders vanish when '

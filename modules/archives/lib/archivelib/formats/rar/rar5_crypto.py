@@ -100,16 +100,19 @@ def parse_crypt_record(body):
 
 
 def decrypt_file_data(password, crypt_record, enc_data, creature=None):
-    """Расшифровать данные файла. Вернуть (данные, ключ контрольных сумм или None)."""
+    """Расшифровать данные файла. Вернуть (данные, ключ контрольных сумм или
+    None, проверен ли пароль по проверочному значению записи)."""
     rec = parse_crypt_record(crypt_record)
-    if rec.check is not None and not check_password(
-            password, rec.salt, rec.kdf_count, rec.check, creature):
-        raise BadPassword("RAR5: wrong password")
+    checked = False
+    if rec.check is not None:
+        if not check_password(password, rec.salt, rec.kdf_count, rec.check, creature):
+            raise BadPassword("RAR5: wrong password")
+        checked = True
     key, hash_key = derive_key(password, rec.salt, rec.kdf_count, creature)
     data = bytes(enc_data)
     data = data[:len(data) & ~15]
     plain = aes_cbc_decrypt(key, rec.iv, data, creature)
-    return plain, (hash_key if rec.tweaked else None)
+    return plain, (hash_key if rec.tweaked else None), checked
 
 
 def tweak_crc32(hash_key, crc):

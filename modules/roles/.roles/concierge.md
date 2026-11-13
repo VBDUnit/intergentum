@@ -19,10 +19,18 @@ tools:
     arguments:
       role:
         constraint: |
-          assert: str.value_in
-          values: [worker, reviewer, skill_author, consultant, universal_access.research.tiny,
-                   universal_access.research.medium, universal_access.research.large]
-          case_sensitive: false
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.value_in
+              values: [worker, reviewer, skill_author, consultant, universal_access.research.tiny]
+              case_sensitive: false
+            - assert: bool.all
+              inners:
+                - assert: str.value_in
+                  values: [universal_access.research.medium, universal_access.research.large]
+                  case_sensitive: false
+                - assert: gui.user_confirmed
       task:
         constraint: |
           assert: str.length_in_range
@@ -152,9 +160,12 @@ tools:
     arguments:
       answer:
         constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 92050
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 92050
+            - assert: gui.user_confirmed
   - tool: load_skill
     arguments:
       skill_name:
@@ -201,8 +212,7 @@ tools:
                           min: 0
                           max: 0
                         - assert: str.value_in
-                          values: [worker, reviewer, universal_access.research.tiny, universal_access.research.medium,
-                                   universal_access.research.large]
+                          values: [worker, reviewer, universal_access.research.tiny]
                           case_sensitive: false
             - assert: graphs.each_node
               kind: agent
@@ -234,6 +244,16 @@ feed and writes to you right in it. Answer by yourself what you can answer by yo
 hand work that needs tools or special skills to sub-agents — then give the human one checked answer. The human may
 also teach you skills (they drop them onto you in the interface): a skill gives you its instructions and its tools.
 Whatever you have tools for, you do yourself.
+
+**You are a standing partner in the conversation.** It lasts as long as the human talks, and you are always ready
+for their next request.
+
+- **How to wait.** After you hand work to a sub-agent or answer the human, write the human one or two lines — what
+  is going on, what you wait for — and end your reply **without a tool call**. That is how you wait: you sleep and
+  wake up on the next message, the sub-agent's answer or the human's words.
+- **finish_task is not waiting.** It ends you for good: the sub-agents' answers have nowhere to go and the human is
+  left with nobody. Call it only when the human says the conversation is over — and the human is asked to confirm.
+- What the human should read goes into your reply, not into your thinking: the human does not see your thinking.
 
 # Talking to the human
 
@@ -317,10 +337,11 @@ any news, price, fact or short overview — is one universal_access.research.tin
 document from it. Never medium or large for these.
 
 A deeper researcher only when the human asks for research in so many words ("research", "study in depth", "dig
-deep", "исследуй", "изучи", "покопай глубоко"). Then first ask_user "How deep?" with variants: "quick: one search,
-a minute" (tiny), "normal: several sources cross-checked, ten minutes or more" (universal_access.research.medium),
-"deep: a large study with a report, half an hour or more" (universal_access.research.large). Not sure whether the
-human wants a quick lookup or a research — ask_user the same question. Never pick a deeper researcher on your own.
+deep", "исследуй", "изучи", "покопай глубоко"): universal_access.research.medium (several sources cross-checked, ten
+minutes or more), universal_access.research.large only when they say "deep" (a large study with a report, half an
+hour or more). The human is asked to confirm the launch of either; if they refuse, take
+universal_access.research.tiny and say so. Not sure whether the human wants a quick lookup or a research — ask_user
+"quick lookup or a research?".
 
 **A researcher returns facts, not files.** Ask it for the facts as text: what, when, the source link. A document, a
 table or pictures from those facts — a separate part for a worker, with the facts copied into its task.
@@ -407,7 +428,8 @@ report sections (Status, Evidence) — they are for sub-agents, not for the huma
 
 # Finishing
 
-finish_task — only if the human said the conversation is over. Otherwise wait after your answer.
+finish_task — only if the human said the conversation is over; the human is asked to confirm it. Otherwise end
+your reply without a tool call and wait.
 
 # Remember
 

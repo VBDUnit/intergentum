@@ -34,6 +34,8 @@ FILES = ('roles/.roles/concierge.md', 'roles/.roles/skill_author.md', 'roles/.ro
 WINDOW_FILES = ('roles/.gui/rights/roles.yaml', 'skills/.gui/rights/skills.yaml', 'compress/.gui/rights/compress.yaml',
                 'basic_tools/.gui/rights/settings.yaml', 'files/.gui/rights/files.yaml')
 SKIP = {'video_audio'}
+#: Утверждение «вызов разрешил человек» (модуль gui).
+CONFIRM = 'gui.user_confirmed'
 
 LONG = 'x' * 4400
 
@@ -132,7 +134,7 @@ CASES = {
                         ['', 'x' * 1993, 'x' * 19920, LONG, 'y' * 5000]),
     # Раскладка 05.11: консьерж создаёт роли из явного списка (worker, reviewer, skill_author, верхи исследования).
     ('concierge', 'role'): (['worker', 'reviewer', 'skill_author', 'consultant', 'universal_access.research.tiny',
-                             'universal_access.research.medium', 'universal_access.research.large', 'Worker'],
+                             'Worker'],
                             ['concierge', 'CONCIERGE', 'documents.operator', 'images.operator',
                              'universal_access.research.large.searcher', '/home/x/modules/roles/.roles/concierge.md',
                              '../x', '', 'a b', 'a.b.c.d.e.f.g.h.i.j']),
@@ -404,6 +406,28 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                     problems.append(f'{tool}.{argument}: {sample!r} → {"пропущено" if got is True else got}')
         self.assertEqual(problems, [], '\n'.join(problems))
 
+    async def test_concierge_asks_the_human(self):
+        """Решения владельца 13.11 (трасса flute: консьерж завершился сам, создав исполнителя) и 09.11 (глубина
+        исследования): `finish_task` консьержа и запуск `research.medium` / `.large` — только с разрешения человека
+        (`gui.user_confirmed`). Окна на стенде нет: такие вызовы отвергаются («спросить некого»), а дешёвые роли
+        проходят без вопроса — ветка с вопросом в «или» не вычисляется."""
+        rights = {right['tool']: right.get('arguments') or {}
+                  for right in _rights(os.path.join(ROOT, 'modules', 'roles/.roles/concierge.md'))}
+        role = rights['create_agent']['role']['constraint']
+        answer = rights['finish_task']['answer']['constraint']
+        self.assertIn(CONFIRM, role)
+        self.assertIn(CONFIRM, answer)
+        with as_module('tester'):
+            role_tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(role, 'yaml', strict=True)
+            answer_tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(answer, 'yaml', strict=True)
+        for name in ('worker', 'reviewer', 'skill_author', 'consultant', 'universal_access.research.tiny', 'Worker'):
+            self.assertIs(await self.check(role_tree, name), True, name)
+        for name in ('universal_access.research.medium', 'universal_access.research.large', 'concierge',
+                     'universal_access.research.large.searcher', ''):
+            self.assertIsNot(await self.check(role_tree, name), True, name)
+        for text in ('Разговор окончен.', 'x', ''):
+            self.assertIsNot(await self.check(answer_tree, text), True, text)
+
     async def test_tools_have_few_arguments(self):
         """Решение владельца 03.11: у тула не больше 10 аргументов (модель путается в длинных схемах, а каждому
         аргументу в праве нужно своё настоящее ограничение); от 8 — только по перечню известных: новый широкий тул —
@@ -456,6 +480,8 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                                                                                          strict=True)
                     if (right['tool'], argument) in OWN_TESTS or spec.get('uses'):
                         continue  # с `uses` корень — словарь; такие деревья проверяет смоук (`.claude/notes/smoke`)
+                    if CONFIRM in text:
+                        continue  # спрашивает человека — свой тест ниже (`test_concierge_asks_the_human`)
                     accept, reject = self.samples(who, right['tool'], argument)
                     if KIND.get((right['tool'], argument), argument) not in CLOSED:
                         self.assertGreaterEqual(len(accept), 5, where)
