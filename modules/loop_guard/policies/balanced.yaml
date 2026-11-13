@@ -28,6 +28,8 @@ detectors:
   messages: { monologue: 3, ping_pong: 6 }
   # D7: тот же вызов тула с тем же результатом подряд (меняется результат — прогресс, не петля).
   tools: { suspect: 2, confirm: 3 }
+  # D8: свои сообщения почти одинаковые (Жаккар по шинглам из трёх слов) — неточный: только журнал.
+  fuzzy: { suspect: 0.7, confirm: 0.8, shingle: 3, min_words: 8 }
 
 # Потолок силы сверла (keep_first < all < tail): удар на потолке взводит ситуационную петлю.
 max_drill_level: tail
@@ -40,7 +42,8 @@ ladder:
   - - { do: abort }
     - { do: drill_all }
     - { do: sampling_shift_delta, param: temperature, value: 0.4 }
-    - { do: fill_text_l }
+    # Котик из банка (бренд-приём архитектора); модель картинок не видит или банк пуст — длинная текстовая пломба.
+    - { do: fill_image }
   - - { do: abort }
     - { do: drill_tail }
     - { do: abort_retry }

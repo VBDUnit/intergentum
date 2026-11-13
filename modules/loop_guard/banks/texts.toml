@@ -93,3 +93,13 @@ ru = [
   "{Так, я думал достаточно|Достаточно, останавливаюсь на одном варианте|Хватит рассуждать}. {Ответ|Формулирую ответ}: ",
   "{Формулирую окончательный ответ|Отвечаю по тому, что уже выяснил}{.|:} ",
 ]
+
+# Обёртка пломбы-картинки (FILL_IMAGE; шаблон №10 ресерча): внешний факт сбоя, картинка не относится к задаче,
+# вернуться к задаче. Картинка — между вступлением и замыканием.
+[cat_intro]
+en = ["{A malfunction occurred|Something went wrong} in your previous output: {it kept repeating itself|it got stuck in a loop}. {Here is an image that has nothing to do with the task|Below is an unrelated picture} — {look at it and reset|take a breath}."]
+ru = ["{В твоём прошлом ответе произошёл сбой|Твой прошлый ответ сломался}: {он повторял сам себя|он застрял в петле}. {Вот картинка, не относящаяся к задаче|Ниже — посторонняя картинка}: {посмотри на неё и переключись|отвлекись на секунду}."]
+
+[cat_outro]
+en = ["{Now get back to the task|Back to work}: {take the next concrete step|do one new thing}, {without repeating earlier text|in fresh words}, {or finish the task if it is done|or call finish_task if the work is complete}."]
+ru = ["{Теперь вернись к задаче|Возвращайся к работе}: {сделай следующий конкретный шаг|сделай одно новое действие}, {не повторяя прежний текст|новыми словами}, {или заверши задачу, если всё готово|или вызови finish_task, если работа сделана}."]

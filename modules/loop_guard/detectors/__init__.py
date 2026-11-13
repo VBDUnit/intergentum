@@ -4,6 +4,7 @@
 включает его по имени, лечения о нём не знают."""
 from modules.loop_guard.detectors.base import BRANCH_THINK
 from modules.loop_guard.detectors.diversity import DiversityDetector
+from modules.loop_guard.detectors.fuzzy import FuzzyDetector
 from modules.loop_guard.detectors.literal import LiteralDetector
 from modules.loop_guard.detectors.messages import MessagesDetector
 from modules.loop_guard.detectors.suffix import SuffixDetector
@@ -11,7 +12,8 @@ from modules.loop_guard.detectors.think import ThinkDetector
 from modules.loop_guard.detectors.tools import ToolsDetector
 
 REGISTRY = {detector.name: detector for detector in (LiteralDetector(), SuffixDetector(), DiversityDetector(),
-                                                     ThinkDetector(), MessagesDetector(), ToolsDetector())}
+                                                     ThinkDetector(), MessagesDetector(), ToolsDetector(),
+                                                     FuzzyDetector())}
 #: Ветки лестницы, которые называют детекторы (политика может описать им свои лестницы).
 BRANCHES = frozenset((BRANCH_THINK,))
 

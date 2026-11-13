@@ -34,7 +34,9 @@ def agent_activity(activity_id):
 
 
 def inference_get_provider_for(activity_id):
-    """Селекция провайдера агенту без побочек (арх §3.1): провайдер, модель и слитая карточка; не выбран — причина."""
+    """Селекция провайдера агенту без побочек (арх §3.1): провайдер, модель и слитая карточка; не выбран — причина.
+    `continuation` — умеет ли модель доделать полуответ (способ или `None`); `accepted_types` — типы, которые модель ест
+    нативно (текст всегда и нативные типы семейства по модальностям карточки)."""
     agent_activity(activity_id)
     return _picked(regulations.of(state.CTX, activity_id))
 
@@ -52,6 +54,8 @@ def _picked(regs):
             'context_window_known': info.context_window_known if info else False,
             'max_output': info.max_output if info else 0,
             'tools_placement': info.tools_placement if info else None, 'continuation': _continuation(provider, info),
+            'accepted_types': list(families.family_of(provider.family).accepted_types(
+                info.modalities if info else knowledge.DEFAULT_MODALITIES)),
             'reason': None}
 
 

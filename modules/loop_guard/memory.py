@@ -28,7 +28,7 @@ class FieldWindow:
 
 
 class Memory:
-    __slots__ = ('message_id', 'fields', 'feed', 'tools', 'done', 'order')
+    __slots__ = ('message_id', 'fields', 'feed', 'tools', 'done', 'order', 'last_own_text', 'notes')
 
     def __init__(self, feed_size):
         self.message_id = None               # ответ, чей поток сейчас смотрим
@@ -37,6 +37,8 @@ class Memory:
         self.tools = collections.deque(maxlen=feed_size)   # (отпечаток тройки «тул, аргументы, результат», id ответа)
         self.done = set()
         self.order = collections.deque()
+        self.last_own_text = None            # текст последнего своего законченного сообщения (для D8)
+        self.notes = {}                      # записные книжки ленточных детекторов
 
     def window(self, message_id, field):
         """Окно поля потока; новый ответ — окна с нуля."""

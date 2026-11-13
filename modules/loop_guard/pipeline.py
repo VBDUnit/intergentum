@@ -142,6 +142,7 @@ def finished(ctx, activity, message):
         return
     mine = own(message, agent_id)
     text = _text(message)
+    memory.last_own_text = text if mine and text else None
     if text:
         memory.feed.append((mine, fingerprint(normalized(text)), message.id))
     tool = _value(message.meta, TOOL_KEY)
