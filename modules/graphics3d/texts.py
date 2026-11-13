@@ -37,6 +37,11 @@ TEXTS = {
     'shot_plain': {'ru': 'Тестовый рендер {scene}: нормальное качество, {where}, {width}x{height}, {engine}.',
                    'en': 'Test render of {scene}: normal quality, {where}, {width}x{height}, {engine}.'},
     'shot_default': {'ru': 'виды по умолчанию', 'en': 'the default views'},
+    'preview': {'ru': 'Проверка видами {scene}: {views}, {projection}, разметка {level}, кадр — {target}, '
+                       '{width}x{height}.',
+                'en': 'Views check of {scene}: {views}, {projection}, {level} markup, framing {target}, '
+                      '{width}x{height}.'},
+    'preview_all': {'ru': 'вся сцена', 'en': 'the whole scene'},
     'engine_card': {'ru': 'видеокарта', 'en': 'graphics card'},
     'engine_scanline': {'ru': 'сканлайн', 'en': 'scanline'},
     'ascii': {'ru': 'ASCII-рендер {scene}:', 'en': 'ASCII render of {scene}:'},

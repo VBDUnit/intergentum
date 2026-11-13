@@ -28,6 +28,7 @@ from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
 COPIES = ('graphics3d', 'files')
 DOORS = ('run_python', 'run_shell_command')
+SKILLS = ('threed-modeling', 'threed-detailing', 'threed-rendering', 'threed-looking')
 _SET = []
 
 
@@ -88,6 +89,7 @@ CASES = {
     'count': (['1', '2', '10', '256', '100'], ['0', '257', '-1', '1.5', '']),
     'steps': (['1', '8', '16', '64', '32'], ['0', '65', '-1', '2.5', '']),
     'max_size': (['64', '800', '2048', '128', '1024'], ['63', '2049', '', '1e3', '-800']),
+    'view_side': (['64', '256', '1024', '96', '512'], ['63', '1025', '', '1e3', '-256']),
     'resolution': (['16', '640', '4096', '480', '1920'], ['15', '4097', '', '1.5', '-640']),
     'samples': (['1', '4', '64', '16', '2'], ['0', '65', '', '1.5', '-4']),
     'cols': (['20', '60', '200', '90', '120'], ['19', '201', '', '1.5', '-60']),
@@ -114,6 +116,8 @@ ENUMS = {
     ('boolean_operation', 'operation'): ('UNION', 'DIFFERENCE', 'INTERSECT'),
     ('scene_check_settings', 'rule'): None,
     ('get_viewport_screenshot', 'level'): ('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL'),
+    ('render_preview', 'level'): ('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL'),
+    ('render_preview', 'projection'): ('ORTHO', 'PERSP'),
     ('render_scene', 'engine'): ('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE'),
     ('render_ascii', 'mode'): ('BRIGHTNESS', 'BLOCK', 'BLOCK5', 'BLOCK3'),
     ('export_model', 'format'): ('m3d', 'glb', 'gltf', 'obj', 'stl', 'ply', '3mf', 'dxf'),
@@ -132,7 +136,8 @@ SPECIAL = {('extrude_faces', 'amount'): 'signed', ('bevel_edges', 'amount'): 'si
            ('inset_faces', 'amount'): 'share', ('create_object', 'target'): 'target',
            ('get_scene_info', 'faces'): 'flag', ('delete_object', 'object_name'): 'names',
            ('frame_objects', 'objects'): 'name', ('modify_object', 'parent'): 'name_or_empty',
-           ('modify_object', 'target'): 'target_or_empty'}
+           ('modify_object', 'target'): 'target_or_empty', ('render_preview', 'objects'): 'name',
+           ('render_preview', 'size'): 'view_side'}
 
 
 def kind_of(tool, argument):
@@ -178,9 +183,12 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
 
     async def test_rights_cover_exactly_the_tools_and_their_arguments(self):
         tools = self.tools()
-        rights = {right['tool']: right for right in self.rights('threed-modeling') if right['tool'] not in DOORS}
+        rights = {right['tool']: right for skill in SKILLS for right in self.rights(skill)
+                  if right['tool'] not in DOORS}
         module = set(tools)
-        self.assertEqual(set(rights), module)
+        self.assertEqual(set(rights), module, 'каждый тул модуля — в одном из навыков 3D')
+        modeling = {right['tool'] for right in self.rights('threed-modeling')}
+        self.assertLessEqual(len(modeling - set(DOORS)), 20, 'ядро тулов моделирования — не больше двадцати (13.11)')
         for name, right in rights.items():
             with self.subTest(tool=name):
                 declared = {argument.name for argument in tools[name].arguments}
@@ -191,7 +199,7 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
 
     async def test_every_tree_loads_strictly_and_defaults_pass(self):
         tools = self.tools()
-        for right in self.rights('threed-modeling'):
+        for right in (right for skill in SKILLS for right in self.rights(skill)):
             if right['tool'] in DOORS:
                 continue
             for argument in tools[right['tool']].arguments:
@@ -202,7 +210,7 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
                         self.assertTrue(await self.passes(tree, argument.default), argument.default)
 
     async def test_legitimate_values_pass_and_others_are_refused(self):
-        for right in self.rights('threed-modeling'):
+        for right in (right for skill in SKILLS for right in self.rights(skill)):
             tool = right['tool']
             if tool in DOORS:
                 continue
