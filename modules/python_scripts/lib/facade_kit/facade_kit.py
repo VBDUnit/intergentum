@@ -96,9 +96,13 @@ def виден_ли(член):
     ⚠ Живёт в пакете, а не в библиотеке: метку читает и объявление фасада (`Facade` проверяет
     группы ДО регистрации, когда реестра ещё нет), и сам реестр. Одно место на обоих.
     """
-    if isinstance(член, property):
-        return член.fget is not None and getattr(член.fget, VISIBLE_ATTR, False)
-    return getattr(член, VISIBLE_ATTR, False)
+    # ⚠ 0.10.0: метку читаем СТАТИЧЕСКИ. Член класса — что угодно, вплоть до объекта
+    # библиотеки с `__getattr__`; обычный `getattr` позвал бы его код при регистрации.
+    import inspect
+    if issubclass(type(член), property):
+        return (член.fget is not None
+                and inspect.getattr_static(член.fget, VISIBLE_ATTR, False) is True)
+    return inspect.getattr_static(член, VISIBLE_ATTR, False) is True
 
 
 class FacadeRefusal(ValueError, TypeError):
@@ -261,6 +265,364 @@ def typhon_release(func):
     return func
 
 
+# ─────────────────────── протокол объекта (0.10.0) ───────────────────────
+#
+# ⚠ ОДИН ИСТОЧНИК. Таблица ниже — единственный перечень пометок протокола. Из неё
+# берут: декораторы (какие операторы законны), регистрация (какие дандеры требуют решения
+# автора), диспетчер языка (что зовётся и что проверяется в возврате), промпт и каталог
+# (какими словами назвать возможность), тест-наблюдатель (образцы на голодный запас).
+# Новая пометка без ветки диспетчера или без образца в наблюдателе — красный тест.
+#
+# ⚠ ЯЗЫК ЗОВЁТ ПО ПОМЕТКЕ, НЕ ПО ИМЕНИ. `__add__` без пометки язык не зовёт никогда.
+# Пометку можно ставить и на сам дандер — тогда один метод служит обоим мирам: обычному
+# Python (там работает дандер) и TyphonHeavy (там работает пометка).
+
+PROTOCOL_ATTR = "_typhon_protocol"     # кортеж ключей таблицы на функции
+EXCLUDE_ATTR = "_typhon_exclude"       # «дандер есть, скрипту не даю»
+
+# «Не моё» у оператора и сравнения — В ТОЧНОСТИ питоновский `NotImplemented`: тогда
+# `__add__`, вернувший его, ведёт себя одинаково в обоих мирах (Python пробует отражённый,
+# TyphonHeavy тоже).
+NOT_MINE = NotImplemented
+
+
+class _Стоп(object):
+    """Конец потока у `@typhon_next`. Одиночка; из языка недостижим."""
+
+    __slots__ = ()
+    _единственный = None
+
+    def __new__(cls):
+        if cls._единственный is None:
+            cls._единственный = object.__new__(cls)
+        return cls._единственный
+
+    def __repr__(self):
+        return "facade_kit.STOP"
+
+    def __reduce__(self):
+        return "STOP"
+
+
+STOP = _Стоп()
+
+# Операторы — те же, что у языка. Отражённые дандеры — с `r`.
+#
+# ⚠ `@` (матричного умножения) НЕТ: в языке нет такого оператора, и пометка на нём не
+# сработала бы никогда — мёртвая возможность в таблице хуже отсутствующей. `__matmul__`
+# поэтому не дандер протокола и решения автора не требует.
+_ОПЕРАТОРЫ = (
+    ("+", "add"), ("-", "sub"), ("*", "mul"), ("/", "truediv"), ("//", "floordiv"),
+    ("%", "mod"), ("**", "pow"), ("&", "and"), ("|", "or"), ("^", "xor"),
+    ("<<", "lshift"), (">>", "rshift"),
+)
+_УНАРНЫЕ = (("-", "neg", "-obj"), ("+", "pos", "+obj"), ("~", "invert", "~obj"),
+            ("abs", "abs", "abs(obj)"))
+_СРАВНЕНИЯ = (("==", "eq"), ("!=", "ne"), ("<", "lt"), ("<=", "le"), (">", "gt"),
+              (">=", "ge"))
+
+
+class Пометка(object):
+    """Строка таблицы протокола.
+
+        ключ       кортеж: ("len",), ("operator", "+", False), ("compare", "==") ...
+        запись     как это пишется в скрипте — эти слова идут в промпт и каталог
+        дандеры    дандеры Python, которым пометка соответствует (решение автора обязательно)
+        аргументов сколько значений метод получает от языка
+        возврат    что метод обязан вернуть (проверяет диспетчер):
+                     "value"         любое значение языка
+                     "none"          ничего
+                     "bool"          bool
+                     "len"           int ≥ 0, не bool
+                     "str"           str
+                     "int"/"float"   int (не bool) / float
+                     "iter"          список или объект своего фасада с `@typhon_next`
+                     "next"          значение или STOP
+                     "value|mine"    значение или NOT_MINE
+                     "bool|mine"     bool или NOT_MINE
+    """
+
+    __slots__ = ("ключ", "запись", "дандеры", "аргументов", "возврат")
+
+    def __init__(self, ключ, запись, дандеры, аргументов, возврат):
+        self.ключ = ключ
+        self.запись = запись
+        self.дандеры = дандеры
+        self.аргументов = аргументов
+        self.возврат = возврат
+
+    def __repr__(self):
+        return "Пометка(%r)" % (self.ключ,)
+
+
+def _собрать_таблицу():
+    т = [
+        Пометка(("getitem",), "obj[key]", ("__getitem__",), 1, "value"),
+        Пометка(("setitem",), "obj[key] = v", ("__setitem__",), 2, "none"),
+        Пометка(("delitem",), "del obj[key]", ("__delitem__",), 1, "none"),
+        # `__delattr__` в перечне ЗАПРЕЩЁННЫХ (его дёргает сам механизм доступа к членам),
+        # поэтому дандера у пометки нет: метод носит обычное имя.
+        Пометка(("delattr",), "del obj.name", (), 1, "none"),
+        Пометка(("iter",), "for x in obj", ("__iter__",), 0, "iter"),
+        Пометка(("next",), "a stream step", ("__next__",), 0, "next"),
+        Пометка(("len",), "len(obj)", ("__len__",), 0, "len"),
+        Пометка(("contains",), "x in obj", ("__contains__",), 1, "bool"),
+        Пометка(("bool",), "if obj:", ("__bool__",), 0, "bool"),
+        Пометка(("str",), "str(obj)", ("__str__",), 0, "str"),
+        Пометка(("repr",), "repr(obj)", ("__repr__",), 0, "str"),
+        Пометка(("int",), "int(obj)", ("__int__",), 0, "int"),
+        Пометка(("float",), "float(obj)", ("__float__",), 0, "float"),
+    ]
+    for оп, имя in _ОПЕРАТОРЫ:
+        т.append(Пометка(("operator", оп, False), "obj %s x" % оп, ("__%s__" % имя,), 1,
+                         "value|mine"))
+        т.append(Пометка(("operator", оп, True), "x %s obj" % оп, ("__r%s__" % имя,), 1,
+                         "value|mine"))
+    for оп, имя, запись in _УНАРНЫЕ:
+        т.append(Пометка(("unary", оп), запись, ("__%s__" % имя,), 0, "value"))
+    for оп, имя in _СРАВНЕНИЯ:
+        т.append(Пометка(("compare", оп), "obj %s x" % оп, ("__%s__" % имя,), 1, "bool|mine"))
+    return tuple(т)
+
+
+ПРОТОКОЛ = _собрать_таблицу()
+ПОМЕТКИ = {п.ключ: п for п in ПРОТОКОЛ}
+
+# `with obj:` идёт через `@typhon_release` (он старше протокола). Дандеры `__enter__` и
+# `__exit__` — тоже решение автора: законны, если у типа есть освобождающий метод (язык
+# закрывает объект им), иначе — только с `@typhon_exclude`.
+ДАНДЕРЫ_WITH = ("__enter__", "__exit__")
+
+# Дандер → пометки, которые его «покрывают». Выводится из таблицы, вторым списком не пишется.
+ДАНДЕРЫ_ПРОТОКОЛА = frozenset([д for п in ПРОТОКОЛ for д in п.дандеры]
+                              + list(ДАНДЕРЫ_WITH))
+
+# Срабатывают ВНЕ контроля языка — их дёргает сам механизм Python (доступ к членам, сборщик
+# мусора, создание подкласса). Отказ регистрации при любой пометке. Список закрывающий.
+ЗАПРЕЩЁННЫЕ_ДАНДЕРЫ = frozenset(("__getattr__", "__getattribute__", "__setattr__",
+                                 "__delattr__", "__del__", "__init_subclass__",
+                                 "__class_getitem__"))
+
+
+def _функция_метки(func, кто):
+    """Пометки протокола ставятся на ОБЫЧНУЮ функцию в теле класса — не на свойство и не
+    на staticmethod: язык зовёт метод объекта."""
+    import types
+    if type(func) is not types.FunctionType:
+        raise FacadeError(
+            "@%s ставится на метод (функцию в теле класса), а получено %s. Если пометка "
+            "стоит со скобками там, где их не нужно, — уберите их: @%s"
+            % (кто, type(func).__name__, кто))
+    return func
+
+
+def _пометить(func, ключ, кто):
+    _функция_метки(func, кто)
+    прежние = func.__dict__.get(PROTOCOL_ATTR, ())
+    if ключ in прежние:
+        raise FacadeError("@%s стоит на методе %s дважды" % (кто, func.__name__))
+    func.__dict__[PROTOCOL_ATTR] = прежние + (ключ,)
+    return func
+
+
+def _простая_пометка(имя):
+    ключ = (имя,)
+    кто = "typhon_" + имя
+
+    def декоратор(func):
+        return _пометить(func, ключ, кто)
+    декоратор.__name__ = кто
+    декоратор.__doc__ = "Пометка протокола: `%s`. См. таблицу `ПРОТОКОЛ`." % ПОМЕТКИ[ключ].запись
+    return декоратор
+
+
+typhon_getitem = _простая_пометка("getitem")
+typhon_setitem = _простая_пометка("setitem")
+typhon_delitem = _простая_пометка("delitem")
+typhon_delattr = _простая_пометка("delattr")
+typhon_iter = _простая_пометка("iter")
+typhon_next = _простая_пометка("next")
+typhon_len = _простая_пометка("len")
+typhon_contains = _простая_пометка("contains")
+typhon_bool = _простая_пометка("bool")
+typhon_str = _простая_пометка("str")
+typhon_repr = _простая_пометка("repr")
+typhon_int = _простая_пометка("int")
+typhon_float = _простая_пометка("float")
+
+
+def _оператор_из_таблицы(вид, оп, кто):
+    if not isinstance(оп, str):
+        raise FacadeError(
+            "@%s пишется со знаком в скобках: @%s(\"+\"). Получено %s"
+            % (кто, кто, type(оп).__name__))
+    известные = sorted({к[1] for к in ПОМЕТКИ if к[0] == вид})
+    if оп not in известные:
+        raise FacadeError(
+            "@%s(%r): такого знака нет. Возможные: %s" % (кто, оп, ", ".join(известные)))
+
+
+def typhon_operator(оп, reflected=False):
+    """`obj + x` (или `x + obj` при `reflected=True`). Метод получает другой операнд и
+    возвращает результат или `NOT_MINE` — как питоновский `NotImplemented`."""
+    _оператор_из_таблицы("operator", оп, "typhon_operator")
+    if not isinstance(reflected, bool):
+        raise FacadeError("reflected у typhon_operator — True или False")
+    ключ = ("operator", оп, reflected)
+    return lambda func: _пометить(func, ключ, "typhon_operator")
+
+
+def typhon_unary(оп):
+    """`-obj`, `+obj`, `~obj`, `abs(obj)`: `@typhon_unary("-")` и т. д."""
+    _оператор_из_таблицы("unary", оп, "typhon_unary")
+    ключ = ("unary", оп)
+    return lambda func: _пометить(func, ключ, "typhon_unary")
+
+
+def typhon_compare(оп):
+    """`obj == x` и `!= < <= > >=`. Возврат — bool или `NOT_MINE`."""
+    _оператор_из_таблицы("compare", оп, "typhon_compare")
+    ключ = ("compare", оп)
+    return lambda func: _пометить(func, ключ, "typhon_compare")
+
+
+def typhon_exclude(func):
+    """Дандер есть (для обычного Python), а скрипту в TyphonHeavy я его НЕ даю.
+
+    Typhon такой метод не зовёт никогда. Нужна там, где дандер протокола есть, а давать
+    его скрипту автор не хочет: например, `__eq__` нужен самому фасаду внутри.
+    """
+    _функция_метки(func, "typhon_exclude")
+    func.__dict__[EXCLUDE_ATTR] = True
+    return func
+
+
+# ─────────────── имена типов как в Python (0.11.0) ───────────────
+#
+# Видимое имя типа — ИМЯ КЛАССА. Три необязательные строки на классе (как TYPHON_DESCRIPTION):
+#
+#   TYPHON_MODULE   = "zipfile"            тип — модуль Python: печать `<module 'zipfile'>`,
+#                                          `type(...)` — `<class 'module'>`, ошибки — текстом
+#                                          модуля. Имя класса тогда внутреннее, нигде не видно.
+#   TYPHON_QUALNAME = "PIL.Image.Image"    полное имя обычного типа для `type(x)`: печать
+#                                          `<class 'PIL.Image.Image'>`. Последнее звено — имя класса.
+#   TYPHON_EXPORTS  = {"Image": Image}     что модуль отдаёт ТИПОМ: `Image.Image`,
+#                                          `from PIL.Image import Image`. Только типы этого фасада.
+#
+# Тип, полученный из экспорта, можно вызвать, как класс в Python: `Font(bold=True)`. Для этого у
+# типа есть метод с пометкой `@typhon_constructor`: язык создаёт объект (`Font(milieu)`) и зовёт
+# помеченный метод с аргументами скрипта. Без него — `cannot create 'Font' instances`.
+
+MODULE_ATTR = "TYPHON_MODULE"
+QUALNAME_ATTR = "TYPHON_QUALNAME"
+EXPORTS_ATTR = "TYPHON_EXPORTS"
+CONSTRUCTOR_ATTR = "_typhon_constructor"
+
+
+def typhon_constructor(func):
+    """Метод, который язык зовёт при вызове ТИПА: `Font(bold=True)`. Получает аргументы скрипта
+    (как обычный метод — с аннотациями и проверкой платежа), возвращает ничего."""
+    _функция_метки(func, "typhon_constructor")
+    func.__dict__[CONSTRUCTOR_ATTR] = True
+    return func
+
+
+def конструктор_ли(func):
+    import types
+    return type(func) is types.FunctionType and func.__dict__.get(CONSTRUCTOR_ATTR) is True
+
+
+def пометки_протокола(func):
+    """Ключи протокола на функции (пусто — нет). Читает только словарь ОБЫЧНОЙ функции:
+    чужой объект с `__getattr__` здесь не спрашивается."""
+    import types
+    if type(func) is not types.FunctionType:
+        return ()
+    return func.__dict__.get(PROTOCOL_ATTR, ())
+
+
+def исключён_ли(func):
+    import types
+    if type(func) is not types.FunctionType:
+        return False
+    return func.__dict__.get(EXCLUDE_ATTR, False) is True
+
+
+# ─────────────────────── файл скрипта как аргумент (0.10.0) ───────────────────────
+#
+# Скрипт передаёт методу пакета открытый файл: `doc = docx.Document(f)`. Фасад получает НЕ
+# сам файл скрипта (внутри него — файловая система прогона), а ЖЕТОН. У жетона нет методов и
+# полей: с ним можно только позвать функции ниже. Чтение и запись идут через сам файл
+# скрипта — та же позиция, тот же буфер, те же правила и тексты ошибок.
+#
+# ⚠ Жетон действует ТОЛЬКО во время вызова, которому передан: держать файл после возврата
+# фасад не вправе (Pillow читает лениво — `Image.open(f)` обязан дочитать сразу).
+#
+# В обычном Python (копия этого файла рядом с фасадом) те же функции принимают обычный
+# двоичный файл: `open(path, "rb")`.
+
+class ScriptFileToken(object):
+    """Жетон файла скрипта. Непрозрачен: только функции `script_file_*`."""
+
+    __slots__ = ("_доступ",)
+
+    def __init__(self, доступ):
+        object.__setattr__(self, "_доступ", доступ)
+
+    def __setattr__(self, имя, значение):
+        raise AttributeError("ScriptFileToken is opaque")
+
+    def __repr__(self):
+        return "<script file>"
+
+
+def _двоичный_файл_python(value):
+    import io
+    return isinstance(value, (io.BufferedIOBase, io.RawIOBase))
+
+
+def is_script_file(value):
+    """Файл ли это, переданный скриптом (под TyphonHeavy — жетон, в Python — двоичный файл)."""
+    return type(value) is ScriptFileToken or _двоичный_файл_python(value)
+
+
+def _проверить_размер(n):
+    if type(n) is not int or n < 0:
+        raise ValueError("script_file_read: n — целое ≥ 0")
+
+
+def script_file_read(value, n):
+    """До `n` байт; `b""` — конец файла. Под TyphonHeavy за байты платит прогон (серотонин,
+    до чтения), а память прочитанного ложится на кортизол фасада: отпустите её
+    `organism.release(len(данные))`, когда отдадите байты — как со своими файлами."""
+    _проверить_размер(n)
+    if type(value) is ScriptFileToken:
+        return value._доступ.прочитать(n)
+    if _двоичный_файл_python(value):
+        return value.read(n)
+    raise TypeError("script_file_read: not a script file")
+
+
+def script_file_write(value, data):
+    """Записать байты. Возвращает число записанных байтов."""
+    if type(data) is not bytes:
+        raise TypeError("script_file_write: data — bytes")
+    if type(value) is ScriptFileToken:
+        return value._доступ.записать(data)
+    if _двоичный_файл_python(value):
+        return value.write(data)
+    raise TypeError("script_file_write: not a script file")
+
+
+def script_file_name(value):
+    """Путь, как его написал скрипт, — для текста сообщений."""
+    if type(value) is ScriptFileToken:
+        return value._доступ.имя()
+    if _двоичный_файл_python(value):
+        return str(getattr(value, "name", ""))
+    raise TypeError("script_file_name: not a script file")
+
+
 def typhon_type(cls):
     """Пометить класс как тип, видимый из языка.
 
@@ -381,6 +743,16 @@ class Organism:
 # Маркер в тексте, а не второй параметр декоратора, по той же причине, по какой метка групп
 # живёт в описании: правится вместе с методом и не может с ним разъехаться.
 РАЗДЕЛИТЕЛЬ_СРАВНЕНИЯ = "~~"
+#
+# ⚠ 0.11.0: сравнения в промпт НЕ ИДУТ НИКОГДА. «Unlike PIL…» выдаёт агенту, что перед ним не
+# оригинал; промпт говорит только «доступно ровно это» и «дополнительно доступно это».
+# Маркер по-прежнему разбирается (старые фасады не ломаются), текст после него отбрасывается.
+
+# Метка «дополнительно» (0.11.0): члена нет у оригинала, он есть только здесь. Пишется как
+# группа: `"+::Render an SVG document."`, вместе с группой — `"vector,+::…"`. Это не группа:
+# объявлять её не нужно, в промпте такой член стоит у своего типа под строкой «Additionally
+# available». Знак, а не слово: слово могло бы совпасть с именем настоящей группы.
+МЕТКА_ДОПОЛНИТЕЛЬНО = "+"
 
 МИНИМУМ_ЧЛЕНОВ_В_ГРУППЕ = 2
 
@@ -398,6 +770,10 @@ class Group:
         if not isinstance(name, str) or not name.strip():
             raise FacadeError(
                 "имя группы должно быть непустой строкой")
+        if name.strip() == МЕТКА_ДОПОЛНИТЕЛЬНО:
+            raise FacadeError(
+                "имя группы %r занято меткой «дополнительно доступно» (члены, которых нет у "
+                "оригинала). Назовите группу иначе" % МЕТКА_ДОПОЛНИТЕЛЬНО)
         if РАЗДЕЛИТЕЛЬ_ИМЁН in name or РАЗДЕЛИТЕЛЬ_ГРУПП in name:
             # Иначе метка `"a,b::текст"` не разберётся однозначно.
             raise FacadeError(
@@ -418,10 +794,11 @@ class Facade:
     объект, который создался, зарегистрируется без сюрпризов.
     """
 
-    __slots__ = ("name", "description", "objects", "groups", "unpaid", "entries")
+    __slots__ = ("name", "description", "objects", "groups", "unpaid", "entries",
+                 "python_modules")
 
     def __init__(self, name, description, objects, groups=(), DANGER_unpaid=False,
-                 entries=None):
+                 entries=None, python_modules=None):
         if not isinstance(name, str) or not name.strip():
             raise FacadeError(
                 "имя фасада должно быть непустой строкой")
@@ -441,8 +818,63 @@ class Facade:
                 "фасад %s объявляет две группы с одним именем" % self.name)
         self.unpaid = bool(DANGER_unpaid)
         self.entries = self._проверить_точки_входа(entries)
+        self.python_modules = self._проверить_модули_python(python_modules)
 
         self._сверить_группы()
+
+    # Встроенные модули ЯЗЫКА: фасад не вправе заявить их своими — `import math` перестал бы
+    # значить одно и то же в разных прогонах.
+    _МОДУЛИ_ЯЗЫКА = frozenset(("math", "tre", "os", "os.path"))
+
+    def _проверить_модули_python(self, python_modules):
+        """Какие модули Python заменяет фасад (0.9.0): `import` в скрипте находит их здесь.
+
+            python_modules={"PIL": ["Image", "ImageDraw"]}   `from PIL import Image`
+            python_modules={"docx": "docx"}                  `import docx` → точка входа
+
+        Ключ — имя модуля через точку; значение — список точек входа этого фасада либо одна
+        точка входа, которая и есть модуль. Всё проверяется здесь, до регистрации: имена —
+        идентификаторы, точки — из `entries`, встроенные модули языка не заявляются.
+        """
+        if python_modules is None:
+            return {}
+        if not isinstance(python_modules, dict):
+            raise FacadeError(
+                "python_modules фасада %s — словарь «имя модуля Python → точки входа», "
+                "получено %s" % (self.name, type(python_modules).__name__))
+        import keyword
+        итог = {}
+        for модуль, точки in python_modules.items():
+            if (not isinstance(модуль, str) or not модуль
+                    or not all(ч.isidentifier() and not keyword.iskeyword(ч)
+                               and not ч.startswith("_") for ч in модуль.split("."))):
+                raise FacadeError(
+                    "модуль %r фасада %s — не имя модуля: нужны идентификаторы через точку, "
+                    "без ключевых слов и подчёркивания в начале" % (модуль, self.name))
+            if модуль in self._МОДУЛИ_ЯЗЫКА or модуль.split(".", 1)[0] in self._МОДУЛИ_ЯЗЫКА:
+                raise FacadeError(
+                    "фасад %s заявляет модуль %r, а он встроен в язык. Встроенные модули "
+                    "(%s) фасаду не принадлежат"
+                    % (self.name, модуль, ", ".join(sorted(self._МОДУЛИ_ЯЗЫКА))))
+            if isinstance(точки, str):
+                список = [точки]
+            elif isinstance(точки, (list, tuple)) and точки:
+                список = list(точки)
+            else:
+                raise FacadeError(
+                    "модуль %s фасада %s: значение — имя точки входа или непустой список "
+                    "имён, получено %r" % (модуль, self.name, точки))
+            for точка in список:
+                if not isinstance(точка, str) or точка not in self.entries:
+                    raise FacadeError(
+                        "модуль %s фасада %s ссылается на %r, которого нет в entries. "
+                        "Импортировать можно только точки входа самого фасада"
+                        % (модуль, self.name, точка))
+            if len(set(список)) != len(список):
+                raise FacadeError(
+                    "модуль %s фасада %s перечисляет точку входа дважды" % (модуль, self.name))
+            итог[модуль] = точки if isinstance(точки, str) else tuple(список)
+        return итог
 
     def _проверить_точки_входа(self, entries):
         """Точки входа: имя в скрипте → тип из `objects`. Объявляет их сам фасад.
@@ -562,7 +994,9 @@ def разобрать_описание(текст):
     группы = ()
     if РАЗДЕЛИТЕЛЬ_ГРУПП in остаток:
         голова, остаток = остаток.split(РАЗДЕЛИТЕЛЬ_ГРУПП, 1)
-        группы = tuple(и.strip() for и in голова.split(РАЗДЕЛИТЕЛЬ_ИМЁН) if и.strip())
+        # Метка «дополнительно» — не группа: её читает `дополнительный_ли`.
+        группы = tuple(и.strip() for и in голова.split(РАЗДЕЛИТЕЛЬ_ИМЁН)
+                       if и.strip() and и.strip() != МЕТКА_ДОПОЛНИТЕЛЬНО)
 
     сравнение = None
     if РАЗДЕЛИТЕЛЬ_СРАВНЕНИЯ in остаток:
@@ -570,6 +1004,14 @@ def разобрать_описание(текст):
         сравнение = хвост.strip() or None
 
     return группы, остаток.strip(), сравнение
+
+
+def дополнительный_ли(текст):
+    """Стоит ли в описании члена метка `+::` — члена нет у оригинала (0.11.0)."""
+    if РАЗДЕЛИТЕЛЬ_ГРУПП not in текст:
+        return False
+    голова = текст.split(РАЗДЕЛИТЕЛЬ_ГРУПП, 1)[0]
+    return any(и.strip() == МЕТКА_ДОПОЛНИТЕЛЬНО for и in голова.split(РАЗДЕЛИТЕЛЬ_ИМЁН))
 
 
 def _видимые_члены(класс):
