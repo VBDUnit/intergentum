@@ -158,6 +158,18 @@ class ViewsStand(Graphics3dStandCase):
         self.assertTrue(found)
         self.assertTrue(manifest, manifest)
 
+    def test_views_markup_level_by_settings_and_body_count(self):
+        """Решение владельца 13.11: поверхности по умолчанию, тела — если тел больше порога; сетка — флагом."""
+        from modules.graphics3d.effectors.views import markup_mode
+        scene = self.scene()                                   # два тела
+        settings = {'markup_level': 'surface', 'node_level_bodies': 20, 'wireframe': False}
+        self.assertIn('face.surface_id', markup_mode(scene, settings).elements)
+        self.assertEqual(markup_mode(scene, settings).overlays, ())
+        self.assertIn('face.node_id', markup_mode(scene, dict(settings, node_level_bodies=1)).elements)
+        self.assertIn('face.surface_id', markup_mode(scene, dict(settings, node_level_bodies=0)).elements)
+        self.assertIn('face.node_id', markup_mode(scene, dict(settings, markup_level='node')).elements)
+        self.assertEqual(len(markup_mode(scene, dict(settings, wireframe=True)).overlays), 1)
+
     async def test_ascii_views_have_captions(self):
         chunk = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
         text = await within(self.effector('converter_model_ascii_views').invoke_async(

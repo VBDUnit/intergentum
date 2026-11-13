@@ -47,6 +47,9 @@ class ViewportSettings:
 @dataclasses.dataclass
 class ViewsSettings:
     size: int = 256
+    markup_level: str = 'surface'
+    node_level_bodies: int = 20
+    wireframe: bool = False
 
 
 @dataclasses.dataclass
