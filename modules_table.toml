@@ -598,7 +598,7 @@ critical = false
 "effectors/apply.py" = "4fec4e06b52fa8cd7b4bfb158905727d"
 "effectors/codecs.py" = "43f718990cc16b02b5a78f747f8bdabf"
 "effectors/common.py" = "926925cf4d56d032c7afa8e2adde3143"
-"effectors/live.py" = "0e3b7fb4d30420b602c22a390e9c1749"
+"effectors/live.py" = "efec4317365ba6a20cf656389f409efe"
 "effectors/references.py" = "1b02317e59ddc419da931574e9171893"
 "effectors/scene.py" = "e57d9388907775aad16be0862299b3a4"
 "effectors/viewer.py" = "7f021c2c62f092ced8360e29b2dddcac"
@@ -852,7 +852,7 @@ critical = false
 "tools/mesh.py" = "867ccf6c7874ee4821a61887c6ea1474"
 "tools/objects.py" = "3c8a52a20042bf4e74ec3969bc366ccc"
 "tools/scene.py" = "ecfcc78ee4e481d1855671f90dd42414"
-"tools/view.py" = "7811bfb64c33a33dee1ee9b08ccefa9e"
+"tools/view.py" = "3aee6226d19e3476c529d0d6b9d5d6c2"
 
 [graphs]
 critical = false

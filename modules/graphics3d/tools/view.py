@@ -201,20 +201,28 @@ async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None,
 
 
 async def live_render(chunk, parameters):
-    """Финал потоком кадров (`converter_model_render_live`): каждый промежуточный кадр — новое сообщение в ленте тула
-    (картинка, строка хода и мета хода — их рисует вид ноды `render`), итоговый — результат тула. Оборвётся тул до
-    итога — последним в ленте останется сообщение хода, по нему видно, где рендер встал. Сеанс закрывается и при
-    отмене тула: рендер в воркере прерывается."""
+    """Финал потоком (`converter_model_render_live`): каждое обновление хода — новое сообщение в ленте тула (строка
+    хода, опорный кадр целиком или новые тайлы кусками; мета хода с рамками кусков `boxes` — их рисует вид ноды
+    `render`), итоговый кадр — результат тула. Оборвётся тул до итога — последним в ленте останется сообщение хода, по
+    нему видно, где рендер встал. Сеанс закрывается и при отмене тула: рендер в воркере прерывается."""
     ctx = state.CTX
     activity = ctx.kernel_get_current_activity_atomic()
+    parts, boxes = [], []
     async with effector('converter_model_render_live').session_async(chunk, parameters) as session:
         async for frame in session:
             found, progress = frame.meta.find_visible(PROGRESS_KEY)
-            if found and progress.get('final'):
+            progress = progress if found else {}
+            if progress.get('final'):
                 return frame
-            message = Message((TextChunk(progress_line(progress if found else {})), frame), author=activity.id)
-            message.meta.set(AREA_SEMILOCAL, PROGRESS_KEY, progress if found else {})
+            parts.append(frame)
+            boxes.append(progress.get('box'))
+            if not progress.get('last', True):
+                continue
+            message = Message((TextChunk(progress_line(progress)), *parts), author=activity.id)
+            message.meta.set(AREA_SEMILOCAL, PROGRESS_KEY,
+                             dict(progress, boxes=boxes, layer=progress.get('layer', 'key')))
             ctx.kernel_add_message_atomic(activity.id, message)
+            parts, boxes = [], []
     raise RuntimeError('converter_model_render_live: the stream ended without the final frame')
 
 
