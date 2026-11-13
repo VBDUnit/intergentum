@@ -1613,7 +1613,7 @@ critical = true
 "state.py" = "07345be63f9d0ddeb495dc9a384f1a2d"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/diagnostics.py" = "b9ca834378cfd32e51c06d895879a037"
-"tools/finish_task.py" = "c0648cd71ed0a4ff3bc8707a4cbb25b4"
+"tools/finish_task.py" = "d0a21341bd3580049a26739242eb9b8f"
 "tools/open_attachment.py" = "88cbc48b1527ddf14cdb06234ed14f4b"
 
 [inference_effectors]

@@ -269,12 +269,23 @@ class FinishTaskAttachmentsTest(ToolsStandCase):
         self.assertEqual([getattr(item, 'text', None) for item in chunks], ['done', None])
         self.assertEqual(chunks[1].body_token, chunk.body_token, 'тот же блок, по ссылке')
 
-    async def test_only_attachments_is_the_copy_and_then_the_chunks(self):
+    async def test_answer_is_required(self):
+        """Ответ обязателен (письмо сессии ролей 13.11, трассы flute и omaha): вызов без `answer` обходил право на
+        него, а копия последнего сообщения уходила постановщику случайным текстом."""
+        info = self.kernel.tools.kernel_get_tool_info_atomic('finish_task')
+        arguments = {argument.name: argument for argument in info.arguments}
+        self.assertFalse(arguments['answer'].optional)
+        for language in ('ru', 'en'):
+            self.assertNotIn('last message' if language == 'en' else 'последнее сообщение', info.description[language])
+
+    async def test_only_attachments_is_refused(self):
+        from kernel.tools.errors import ToolArgumentsError
         agent = self.child()
         chunk = self.picture(agent)
-        chunks = await self.finish(agent, (('attachments', (chunk,)),))
-        self.assertTrue(chunks[0].text.startswith('The agent finished its work'), chunks[0].text)
-        self.assertEqual(chunks[-1].body_token, chunk.body_token)
+        with self.assertRaises(ToolArgumentsError) as caught:
+            self.launch(agent, 'finish_task', (('attachments', (chunk,)),))
+        self.assertIn('answer', str(caught.exception))
+        self.assertTrue(self.acts.kernel_activity_exists_atomic(agent), 'отказ запуска — агент жив')
 
     async def test_only_answer_is_the_echo(self):
         agent = self.child()

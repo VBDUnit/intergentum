@@ -260,22 +260,16 @@ class FinishTaskTest(InferenceStandCase):
         self.assertTrue(ok, 'агент удалён после заполнения слота finish_task')
         self.assertEqual(len(self.requests), 1, 'генерации после finish_task нет')
 
-    async def test_finish_task_without_an_answer_returns_the_last_answer(self):
-        results = []
-
-        def keep(payload):
-            if payload.tool_name == 'finish_task':
-                results.append(payload)
-            return None
-        self.subscribe(self.kernel, 'tool_activity_finished_atomic', keep, module='finish-watch')
+    async def test_finish_task_without_an_answer_is_refused(self):
+        """Без ответа запуск отклоняется (ответ обязателен, письмо сессии ролей 13.11): агент жив."""
+        from kernel.tools.errors import ToolArgumentsError
         agent = self.agent()
         self.add(agent, 'work')
         await self.settle(agent)
-        tool = self.launch(agent, 'finish_task')
-        self.put_slot(agent, tool, tool='finish_task')
-        await self.wait_for(lambda: not self.acts.kernel_activity_exists_atomic(agent), 5.0)
-        self.assertEqual(len(results), 1)
-        self.assertEqual(results[0].outcome, 'result')
+        with self.assertRaises(ToolArgumentsError):
+            self.launch(agent, 'finish_task')
+        await self.quiet()
+        self.assertTrue(self.acts.kernel_activity_exists_atomic(agent))
 
     async def test_finish_task_of_a_room_root_deletes_the_room(self):
         self.add(self.root, 'work')
