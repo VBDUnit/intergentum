@@ -13,7 +13,8 @@
 from kernel.entities.message import MessageNotInFeedError
 from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.recognizer import state, texts
-from modules.recognizer.launch import check
+from modules.recognizer.detector.model import Segment
+from modules.recognizer.launch import check, pipeline
 from modules.recognizer.launch.common import EXTENDED_KEY, TYPE_KEY, TYPE_TOOL, snapshot_meta
 from modules.recognizer.rights import body as bodies
 from modules.recognizer.rights import machine
@@ -149,6 +150,19 @@ def recognizer_parse_right(message):
                             for name, rule in parsed.arguments.items()}}
 
 
+def recognizer_find_call_start(text):
+    """Где в тексте начинается первый вызов тула — законченный или оборванный на середине (потуга) → позиция или
+    `None` (стык loop_guard, `FORCE_CLOSE_THINK`: размышление не обрезается и не закрывается внутри начатого вызова,
+    канон loop_guard П2). Тот же детектор, что разбирает сообщения: маркеры колей и самолокализация по известным именам
+    тулов; текст смотрится как обычный ответ (не размышление). Ничего не исполняет и не пишет."""
+    if not text:
+        return None
+    ctx = state.CTX
+    report = state.DETECTOR.detect((Segment(0, text, None),), lambda name: pipeline.known(ctx, name))
+    starts = [call.span[0] for call in report.calls] + [attempt.span[0] for attempt in report.attempts]
+    return min(starts) if starts else None
+
+
 FUNCTIONS = (
     ('recognizer_is_tool_allowed', recognizer_is_tool_allowed, FUNCTION_ATOMIC,
      'Можно ли активности тул: машина прав распознавателя без проверки аргументов → {allowed, reason}.'),
@@ -165,6 +179,9 @@ FUNCTIONS = (
     ('recognizer_parse_right', recognizer_parse_right, FUNCTION_NON_ATOMIC,
      'Разбор сообщения-права: {tool, deny, extended, description, arguments: {имя: описание}} или None — не право. '
      'Деревья ограничений наружу не отдаются.'),
+    ('recognizer_find_call_start', recognizer_find_call_start, FUNCTION_NON_ATOMIC,
+     'Где в тексте начинается первый вызов тула (законченный или оборванный) — позиция или None. Ничего не '
+     'исполняет.'),
     ('recognizer_tool_targets', recognizer_tool_targets, FUNCTION_NON_ATOMIC,
      'К каким активностям из кандидатов активность может применить тул через аргумент — список; права или '
      'ограничения на аргумент нет — пустой (у необязательного без ограничения — только его умолчание). Подсказка '

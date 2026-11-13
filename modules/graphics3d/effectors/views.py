@@ -19,7 +19,7 @@ import contextlib
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
-from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, Field
+from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, EffectorInputError, Field
 from modules.graphics3d import formats, rawimage
 from modules.graphics3d.effectors.common import CODEC_DURATION, Micro3dSession, body, limits, multiplier_field
 from modules.graphics3d.lib import micro3d
@@ -102,6 +102,39 @@ class AsciiViewsSession(Micro3dSession):
         return TextChunk('\n\n'.join(parts), type_hint='text/plain')
 
 
+#: Режимы ASCII-рендера (имена тула — заглавными; режимы microimg либы).
+ASCII_MODES = ('BRIGHTNESS', 'BLOCK', 'BLOCK5', 'BLOCK3')
+
+
+class AsciiSession(Micro3dSession):
+    """Сцена → ASCII-рендер по параметрам (`text/plain`): камера сцены (по имени, иначе активная) или виды масок
+    по очереди с подписями; режим, палитра знаков, инверсия, размер."""
+
+    async def run(self, input, parameters, caught):
+        from modules.graphics3d.effectors.scene import find_camera, view_names
+        mode = str(parameters['mode']).upper()
+        if mode not in ASCII_MODES:
+            raise EffectorInputError(f'mode is one of {", ".join(ASCII_MODES)}; got {parameters["mode"]!r}')
+        scene = scene_of(await body(input), input.type_hint, parameters)
+        cols, rows = int(parameters['cols']), int(parameters['rows'])
+        views, camera = str(parameters['views'] or ''), str(parameters['camera'] or '')
+        options = {'cols': cols, 'rows': rows, 'mode': mode.lower(), 'invert': bool(parameters['invert']),
+                   'renderer': micro3d.ProjectionRenderer(), 'lighting': 'default'}
+        if parameters['ramp']:
+            options['ramp'] = str(parameters['ramp'])
+        parts = []
+        with lib_axes(scene):
+            node = find_camera(scene, camera) if camera else (None if views else scene.active_camera())
+            if node is not None:
+                parts.append(f'[camera {node.name}]\n{micro3d.render_ascii(scene, node, **options).rstrip()}')
+            else:
+                for view in view_names(views, parameters['default_views']):
+                    shot = masks.view_camera(scene, view, aspect=cols * 4 / float(rows * 8), projection='ortho')
+                    parts.append(f'[{view}]\n{micro3d.render_ascii(scene, shot, **options).rstrip()}')
+        parts += [f'warning: {line}' for line in caught.texts()]
+        return TextChunk('\n\n'.join(parts), type_hint='text/plain')
+
+
 def titled(collage, name, scene, h):
     """Коллаж с полосой подписи сверху — видимым именем файла (нет имени — коллаж как есть)."""
     if not name:
@@ -144,4 +177,13 @@ def effectors(settings):
                               Field('cols', 'int', default=ascii_views.cols),
                               Field('rows', 'int', default=ascii_views.rows), multiplier),
                   routable=True, lossy=True, cost=VIEWS_COST, max_duration=CODEC_DURATION),
+        Converter(name='converter_model_ascii', session=AsciiSession, execution=EXECUTION_POOL_ONLY,
+                  pairs=tuple((hint, 'text/plain') for hint in formats.MODEL_HINTS),
+                  parameters=(Field('views', 'str', default=''), Field('camera', 'str', default=''),
+                              Field('default_views', 'list', default=list(ascii_views.views)),
+                              Field('cols', 'int', default=ascii_views.cols),
+                              Field('rows', 'int', default=ascii_views.rows),
+                              Field('mode', 'str', default='BRIGHTNESS'), Field('ramp', 'str', default=''),
+                              Field('invert', 'bool', default=False), multiplier),
+                  routable=False, lossy=True, cost=VIEWS_COST, max_duration=CODEC_DURATION),
     ]

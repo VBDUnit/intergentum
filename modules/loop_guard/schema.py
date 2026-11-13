@@ -17,7 +17,7 @@ class ModeSettings:
 
 @dataclasses.dataclass
 class BudgetSettings:
-    max_us_per_chunk: int = 200
+    max_us_per_chunk: int = 1992
     expensive_every_chars: int = 512
     analysis_after_tokens: int = 1024
 
@@ -36,7 +36,6 @@ class StagesSettings:
 @dataclasses.dataclass
 class LogSettings:
     calibration: bool = True
-    ring: int = 1992
 
 
 @dataclasses.dataclass

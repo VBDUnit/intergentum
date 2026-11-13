@@ -5,16 +5,24 @@
 ожиданий)."""
 
 from kernel.entities.activity import AgentActivity
-from kernel.entities.meta import AREA_GLOBAL
+from kernel.activities import ContentComparison
+from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from modules.inference import state
 from modules.inference.agents import regulations
 from modules.inference.metrics import bank
-from modules.inference.pipeline import stop
+from modules.inference.pipeline import gate, stop
 from modules.inference.pipeline.gate import DISABLE_KEY
+from modules.inference.build import request as request_builder, view
 from modules.inference.providers import knowledge, selection
+from modules.inference.providers.families import base as families
 
 REASON_NOT_AGENT = 'не агентная активность'
 REASON_DISABLED = 'disable'
+
+
+#: Полуответ не менялся с прочтения: те же чанки (сравнение по тождеству).
+SAME_CHUNKS = ContentComparison(identity=True)
 
 
 def agent_activity(activity_id):
@@ -26,7 +34,9 @@ def agent_activity(activity_id):
 
 
 def inference_get_provider_for(activity_id):
-    """Селекция провайдера агенту без побочек (арх §3.1): провайдер, модель и слитая карточка; не выбран — причина."""
+    """Селекция провайдера агенту без побочек (арх §3.1): провайдер, модель и слитая карточка; не выбран — причина.
+    `continuation` — умеет ли модель доделать полуответ (способ или `None`); `accepted_types` — типы, которые модель ест
+    нативно (текст всегда и нативные типы семейства по модальностям карточки)."""
     agent_activity(activity_id)
     return _picked(regulations.of(state.CTX, activity_id))
 
@@ -43,7 +53,18 @@ def _picked(regs):
             'context_window': info.context_window if info else knowledge.DEFAULT_CONTEXT_WINDOW,
             'context_window_known': info.context_window_known if info else False,
             'max_output': info.max_output if info else 0,
-            'tools_placement': info.tools_placement if info else None, 'reason': None}
+            'tools_placement': info.tools_placement if info else None, 'continuation': _continuation(provider, info),
+            'accepted_types': list(families.family_of(provider.family).accepted_types(
+                info.modalities if info else knowledge.DEFAULT_MODALITIES)),
+            'reason': None}
+
+
+def _continuation(provider, info):
+    """Способ доделать полуответ (`continuation_style` карточки модели, арх §17а), если семейство провайдера его
+    умеет; иначе `None`."""
+    if info is None or not families.family_of(provider.family).continues(info.continuation_style):
+        return None
+    return info.continuation_style
 
 
 def _window(found):
@@ -101,6 +122,57 @@ async def inference_abort_generation(activity_id):
     """Вежливо прервать генерацию агента (стык loop_guard): поток закрывается `abort`, полученное остаётся, М-5,
     `inference.interrupted`; ретраев нет — прерывание воля звонящего. Генерации нет — `False`."""
     return await stop.abort(activity_id)
+
+
+def inference_request_generation(activity_id):
+    """Запустить генерацию агента, как будто в ленту пришла чужая реплика (решение владельца 12.11: остановить есть —
+    запустить открыть; стык loop_guard — перезапуск шага без пломбы, регулировка агента генерацию не будит). Тот же путь,
+    что у нового сообщения: гейт, замок, задача; на паузе мира — после снятия. → `True` — генерация поставлена;
+    `False` — не нужна (выключен, незаполненный слот) или уже идёт (повтор не взводится: идущая и так видит ленту).
+    Ответ за моделью и лентой: если лента кончается ответом самого агента, генерировать нечего — задача так и решит."""
+    agent_activity(activity_id)
+    ctx = state.CTX
+    if state.LOCKS.contains(activity_id) or not gate.wants_generation(ctx, activity_id):
+        return False
+    gate.consider(ctx, activity_id)
+    return True
+
+
+def inference_continue_generation(activity_id, message_id, prefix=''):
+    """Доделать полуответ агента (стык loop_guard, `FORCE_CLOSE_THINK`; ТЗ `TZ_loop_guard_12_11` §10): следующая
+    генерация пишет в это же сообщение, продолжая его как есть сейчас, способом карточки модели — тем же путём, что у
+    политики ретрая `continuation` (арх §17а), но по явной просьбе: причина обрыва не важна. Ответ должен быть
+    последним в ленте агента и его собственным, иначе `ValueError`. → `True` — генерация поставлена; `False` — модель
+    продолжать не умеет (`continuation` у `inference_get_provider_for` пуст), генерация не нужна или уже идёт, либо
+    ответ поменялся, пока дописывался `prefix`.
+
+    `prefix` — с чего начать продолжение: ложится в ответ чанком поля `content` (метка поля — инференса) и уходит
+    модели частью полуответа (мостик стража зацикливаний, закрывающий размышление)."""
+    agent_activity(activity_id)
+    ctx = state.CTX
+    messages = request_builder.in_range(ctx.kernel_get_feed_snapshot_non_atomic(activity_id).messages)
+    last = messages[-1] if messages else None
+    if last is None or last.id != message_id or not view.is_own(last, activity_id, view.meta(last)):
+        raise ValueError(f'{message_id!r}: не последний собственный ответ агента {activity_id!r} — доделывать нечего')
+    if _picked(regulations.of(ctx, activity_id)).get('continuation') is None:
+        return False
+    if state.LOCKS.contains(activity_id) or not gate.wants_generation(ctx, activity_id):
+        return False
+    if prefix and not _append_prefix(ctx, activity_id, message_id, prefix):
+        return False
+    state.CONTINUE.set(activity_id, message_id)
+    gate.consider(ctx, activity_id)
+    return True
+
+
+def _append_prefix(ctx, activity_id, message_id, prefix):
+    """Начало продолжения — чанк поля ответа в конец полуответа «сравнить и заменить» по тем же чанкам."""
+    chunks = ctx.kernel_get_message_atomic(activity_id, message_id).chunks_non_atomic()
+    chunk = TextChunk(prefix)
+    chunk.meta.set(AREA_SEMILOCAL, view.FIELD_KEY, view.FIELD_CONTENT)
+    exchanged, _current = ctx.kernel_compare_exchange_message_content_atomic(
+        activity_id, message_id, tuple(chunks) + (chunk,), chunks, comparison=SAME_CHUNKS)
+    return exchanged
 
 
 def inference_get_provider_budget_info(provider):
@@ -189,6 +261,13 @@ FUNCTIONS = (
     ('inference_can_serve', inference_can_serve,
      'может ли инференс обслужить агента: (true, None) либо (false, причина) — не агент, disable, провайдер не '
      'выбран, провайдер остывает после 429', 'non_atomic'),
+    ('inference_request_generation', inference_request_generation,
+     'запустить генерацию агента, как от новой чужой реплики в ленте: true — поставлена (на паузе мира — после '
+     'снятия), false — не нужна или уже идёт', 'non_atomic'),
+    ('inference_continue_generation', inference_continue_generation,
+     'доделать полуответ агента: следующая генерация продолжает его в том же сообщении способом карточки модели, '
+     'начав с prefix (если дан); ответ — последний собственный в ленте агента; true — поставлена, false — модель продолжать не умеет, генерация '
+     'не нужна или уже идёт', 'non_atomic'),
     ('inference_abort_generation', inference_abort_generation,
      'вежливо прервать идущую генерацию агента: полученное остаётся с пометкой interrupted, повторов нет; true — '
      'генерация была и прервана, false — генерации не было', 'async'),

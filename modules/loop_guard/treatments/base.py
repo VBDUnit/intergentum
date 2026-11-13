@@ -19,9 +19,11 @@ class Cure:
     verdict: object
     number: int
     tact: int
+    policy: object = None
     used_before: tuple = ()
     used: list = dataclasses.field(default_factory=list)
     stopped: bool = False
+    armed: bool = False          # сверло ударило на потолке силы политики
 
 
 class Treatment:
@@ -34,6 +36,12 @@ class Treatment:
         """Есть ли всё нужное (модуль загружен) — первая проверка обязательной процедуры; функции проверяются на месте
         вызова."""
         return all(ctx.kernel_module_exists_atomic(module) for module in self.needs)
+
+    def missing(self, cure):
+        """Чего не хватает лечению здесь и сейчас — строка для журнала; `''` — применимо. По умолчанию — модулей из
+        `needs`; лечение с условиями на агента (умеет ли модель продолжать) дополняет проверку."""
+        absent = [module for module in self.needs if not cure.ctx.kernel_module_exists_atomic(module)]
+        return ', '.join(absent)
 
     async def apply(self, cure, step):
         raise NotImplementedError

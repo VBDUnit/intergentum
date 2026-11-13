@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* Вид ноды тула render_scene (модуль graphics3d): финальный рендер по ходу работы. Тул держит в своей ленте одно
-   сообщение хода — картинку PNG (промежуточный кадр: готовые тайлы на местах, прочее — фон) и мету
-   graphics3d.render_progress: { fraction, unit, done, total, view, width_px, height_px, active: [[x0,y0,x1,y1],…],
-   final }. Вид рисует кадр во всю ширину ноды, поверх — рамки тайлов в работе (проценты от размеров кадра, CSS),
-   под ним — полосу и процент готового. Тело картинки — api.body(сообщение, номер чанка) окна; пока окно его не
-   даёт — только рамки на сером поле и процент. Тул кончился — нода уходит вместе с ним. */
+/* Вид ноды тула render_scene (модуль graphics3d): финальный рендер по ходу работы (решение владельца 13.11). Каждое
+   обновление хода — новое сообщение ленты тула: строка хода, картинки и мета graphics3d.render_progress: { fraction,
+   unit, done, total, view, width_px, height_px, active: [[x0,y0,x1,y1],…], layer: 'key' | 'tiles', boxes: [рамка на
+   каждую картинку], final }. Опорный (key) — кадр целиком; tiles — только тайлы, готовые с прошлого раза, кусками с
+   рамками. Вид держит свой холст: опорный рисует целиком, куски — поверх по рамкам; всю стопку заново не перерисовывает.
+   При первом показе (или после скрытия ноды) начинает с последнего опорного и накладывает куски после него. Поверх
+   холста — рамки тайлов в работе (CSS), под ним — полоса и процент. Тела картинок — api.body(сообщение, номер чанка). */
 
 const KEY = 'graphics3d.render_progress';
 const TEXTS = {
@@ -21,9 +22,18 @@ const TEXTS = {
 const STYLE = `
 .r3 { box-sizing: border-box; padding: 8px; display: flex; flex-direction: column; gap: 6px; color: var(--ink); font-size: 13px; }
 .r3__frame { position: relative; width: 100%; background: var(--bg-sunk); border-radius: 4px; overflow: hidden; }
-.r3__frame > img { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
-.r3__box { position: absolute; box-sizing: border-box; border: 2px solid var(--accent, #4aa3ff); border-radius: 2px;
-  box-shadow: 0 0 0 1px rgba(0,0,0,.35); pointer-events: none; }
+.r3__frame > canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+/* тайл в работе — уголки-скобки, как у рендера по тайлам в 3ds Max: белые тонкие углы, середины сторон пусты */
+.r3__box { position: absolute; box-sizing: border-box; pointer-events: none; --c: 28%; --w: 1px; --ink: #fff;
+  background:
+    linear-gradient(var(--ink), var(--ink)) top left / var(--c) var(--w) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) top left / var(--w) var(--c) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) top right / var(--c) var(--w) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) top right / var(--w) var(--c) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom left / var(--c) var(--w) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom left / var(--w) var(--c) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom right / var(--c) var(--w) no-repeat,
+    linear-gradient(var(--ink), var(--ink)) bottom right / var(--w) var(--c) no-repeat; }
 .r3__bar { height: 6px; border-radius: 3px; background: var(--bg-sunk); overflow: hidden; }
 .r3__bar > div { height: 100%; background: var(--accent, #4aa3ff); transition: width .2s linear; }
 .r3__line { display: flex; justify-content: space-between; color: var(--ink-mut); font-variant-numeric: tabular-nums; }
@@ -43,6 +53,29 @@ export function latest(feed, meta) {
     }
   }
   return null;
+}
+
+// Что дорисовать: сообщения хода по порядку; с пустым холстом — от последнего опорного, иначе — новые после
+// нарисованных. → [{ message, layer, pieces: [{ index, box }] }].
+export function plan(feed, meta, drawn) {
+  const steps = [];
+  for (const m of feed) {
+    if (!m.own) continue;
+    const p = meta(m, 'graphics3d', KEY);
+    if (!p || typeof p !== 'object' || p.final) continue;
+    const pictures = [];
+    m.chunks.forEach((c, i) => { if (c.kind === 'binary' && c.hint === 'image/png') pictures.push(i); });
+    const boxes = Array.isArray(p.boxes) ? p.boxes : [];
+    steps.push({ message: m, layer: p.layer === 'tiles' ? 'tiles' : 'key',
+                 pieces: pictures.map((index, k) => ({ index, box: boxes[k] || null })) });
+  }
+  let from = 0;
+  if (!drawn.size) {
+    for (let i = steps.length - 1; i >= 0; i--) if (steps[i].layer === 'key') { from = i; break; }
+  } else {
+    for (let i = steps.length - 1; i >= 0; i--) if (drawn.has(steps[i].message.id)) { from = i + 1; break; }
+  }
+  return steps.slice(from);
 }
 
 // Рамки тайлов в работе — в процентах от размеров кадра (кадр тянется по ширине ноды, рамки — вместе с ним).
@@ -72,8 +105,7 @@ export function mount(host, api) {
   api.el('style', null, host).textContent = STYLE;
   const root = api.el('div', 'r3', host);
   const frame = api.el('div', 'r3__frame', root);
-  const img = api.el('img', null, frame);
-  img.alt = '';
+  const canvas = api.el('canvas', null, frame);
   const layer = api.el('div', null, frame);
   const bar = api.el('div', 'r3__bar', root);
   const fill = api.el('div', null, bar);
@@ -81,22 +113,38 @@ export function mount(host, api) {
   const left = api.el('span', null, line);
   const right = api.el('span', null, line);
   const note = api.el('div', 'r3__note', root);
+  const ctx = canvas.getContext('2d');
 
-  let shownKey = '', url = '', generation = 0, alive = true;
+  const drawn = new Set();
+  let queue = Promise.resolve(), alive = true;
 
-  function setImage(entry) {
-    // одна и та же картинка не тянется дважды: ключ — сообщение и размер тела
-    const chunk = entry.message.chunks[entry.index];
-    const key = `${entry.message.id}:${chunk ? chunk.size : 0}:${entry.progress.done}:${entry.progress.final}`;
-    if (key === shownKey || entry.index < 0 || typeof api.body !== 'function') return;
-    shownKey = key;
-    const mine = ++generation;
-    api.body(entry.message, entry.index).then((bytes) => {
-      if (!alive || mine !== generation) return;
-      const next = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
-      img.onload = () => { if (url) URL.revokeObjectURL(url); url = next; };
-      img.src = next;
-    }).catch(() => {});      // кадр не пришёл (сообщение переписано следующим) — покажется следующий
+  async function picture(message, index) {
+    const bytes = await api.body(message, index);
+    return createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+  }
+
+  // Рисование — строго по порядку сообщений: одна цепочка обещаний; кусок, который не пришёл, пропускается.
+  function paint(p) {
+    if (typeof api.body !== 'function') return;
+    for (const step of plan(api.feed, api.meta, drawn)) {
+      drawn.add(step.message.id);
+      queue = queue.then(async () => {
+        if (!alive) return;
+        if (canvas.width !== p.width_px || canvas.height !== p.height_px) {
+          canvas.width = p.width_px; canvas.height = p.height_px;
+        }
+        for (const piece of step.pieces) {
+          try {
+            const bitmap = await picture(step.message, piece.index);
+            if (!alive) return;
+            const [x0, y0] = step.layer === 'tiles' && piece.box ? piece.box : [0, 0];
+            if (step.layer === 'key') ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(bitmap, x0, y0);
+            bitmap.close && bitmap.close();
+          } catch (e) { /* тело не пришло — следующий опорный кадр всё поправит */ }
+        }
+      });
+    }
   }
 
   function render() {
@@ -121,10 +169,10 @@ export function mount(host, api) {
     left.textContent = p.final ? tx('done')
       : `${p.total ? `${tx(p.unit || 'tiles')} ${p.done}/${p.total}` : ''}${p.view ? ` · ${tx('view')} ${p.view + 1}` : ''}`;
     right.textContent = `${pct}%`;
-    setImage(entry);
+    paint(p);
   }
 
   const off = api.on('feed', render);
   render();
-  return { destroy() { alive = false; off(); if (url) URL.revokeObjectURL(url); } };
+  return { destroy() { alive = false; off(); } };
 }

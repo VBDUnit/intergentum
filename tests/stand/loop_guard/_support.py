@@ -10,6 +10,10 @@ import importlib
 import os
 import shutil
 
+from kernel.activities import MessageNotFoundError
+from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_SEMILOCAL
+
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.stand.inference._support import InferenceStandCase, TESTER, as_module, module_set
@@ -41,7 +45,9 @@ class LoopGuardStandCase(InferenceStandCase):
 
     async def asyncTearDown(self):
         inference = importlib.import_module(f'modules.{INFERENCE}.state')
-        await self.wait_for(lambda: inference.TASKS.size() == 0, 5.0)   # пломба будит генерацию — дождаться её
+        guard = self.guard_state
+        await self.wait_for(lambda: guard.CURING.get() == 0 and inference.TASKS.size() == 0, 10.0)  # лечение и
+        # разбуженная пломбой генерация дорабатывают до выгрузки
         await super().asyncTearDown()
 
     def agent_meta(self, agent, key):
@@ -64,6 +70,30 @@ class LoopGuardStandCase(InferenceStandCase):
         """Были ли лечения или вердикты уровня «подтверждено» — журнал калибровки с решением open/escalate."""
         return [n for n in self.calibration() if 'решение open' in str(n.payload) or 'решение escalate' in str(n.payload)
                 or 'было бы open' in str(n.payload)]
+
+    def stream(self, agent, text, *, field='content', portion=5, finish=True):
+        """Ответ агента потоком, как пишет инференс (`pipeline/answer.py`): сообщение с меткой «идёт поток», порции по
+        `portion` символов склеиваются в хвостовой чанк поля, в конце метка снимается. Дамми режет поток по словам, а
+        живая модель — по токенам: строка `────` без пробелов приходит кусками, и поток подолгу кончается на ней."""
+        from kernel.entities.message import Message
+        first = TextChunk(text[:portion])
+        with as_module(INFERENCE):
+            first.meta.set(AREA_SEMILOCAL, 'inference.field', field)
+            message = Message((first,), author=agent)
+            message.meta.set(AREA_SEMILOCAL, 'inference.token_receiving', True)
+            message_id = self.acts.kernel_add_message_atomic(agent, message)
+            for at in range(portion, len(text), portion):
+                if not self.acts.kernel_activity_exists_atomic(agent):
+                    return message_id
+                try:
+                    self.acts.kernel_append_chunk_atomic(agent, message_id, TextChunk(text[at:at + portion]),
+                                                         concatenate=True)
+                except MessageNotFoundError:
+                    return message_id                    # ответ убрал страж (сверло) — поток кончился
+            if finish:
+                self.acts.kernel_get_message_atomic(agent, message_id).meta.set(
+                    AREA_SEMILOCAL, 'inference.token_receiving', False)
+        return message_id
 
     async def report(self, agent, pattern=None, severity='confirmed'):
         with as_module(TESTER):

@@ -73,10 +73,10 @@ SKILLS = {
                           'render_formula', 'generate_qr', 'generate_barcode', 'merge_pdf', 'split_pdf',
                           'render_pages_overview'},
                          FACADES['documents'], ('qrencode',)),
-    'threed-modeling': ('graphics3d', 'threed', 'only',
-                        {'scene_new', 'get_scene_info', 'get_viewport_screenshot', 'import_model', 'export_model'},
-                        FACADES['graphics3d'], ()),  # команда blender — заглушка без Python (--version/--help)
-    'threed-looking': ('graphics3d', 'threed', 'only', {'get_scene_info', 'get_viewport_screenshot'}, (), ()),
+    'threed-modeling': ('graphics3d', 'threed', 'all-except', set(), FACADES['graphics3d'], COMMANDS['graphics3d']),
+    'threed-looking': ('graphics3d', 'threed', 'only',
+                       {'get_scene_info', 'get_object_info', 'get_viewport_screenshot', 'analyze_model',
+                        'select_edges_by_angle', 'render_ascii'}, (), ()),
 }
 LADDER = {'get_alive_parent_id', 'send_message', 'finish_task'}
 
@@ -175,23 +175,111 @@ def door_shell(commands, modes):
                                   'context': length(1, CONTEXT_CHARS)})
 
 
-# --- тулы 3D (генератора у модуля пока нет: деревья здесь, по справкам аргументов тулов) ---
+# --- тулы 3D (генератора у модуля нет: деревья здесь, по телам тулов `modules/graphics3d/tools/*.py`) ---
+THREED_OBJECT_TYPES = ('CUBE', 'PLANE', 'GRID', 'UV_SPHERE', 'ICO_SPHERE', 'CYLINDER', 'CONE', 'TORUS', 'CIRCLE',
+                       'PYRAMID', 'TUBE', 'CISTERN', 'SPINDLE', 'TORUS_KNOT', 'HEDRA', 'TEAPOT', 'LOGO', 'TEXT', 'EMPTY',
+                       'LIGHT', 'CAMERA')
+THREED_VIEWS = ['front', 'back', 'left', 'right', 'top', 'bottom', 'iso'] + [
+    f'iso_{a}_{b}_{c}' for a in ('front', 'back') for b in ('left', 'right') for c in ('top', 'bottom')] + [
+    'sides', 'sides_and_corners']
+THREED_RULES = ('FLOATING', 'INTERPENETRATION', 'INSIDE_OUT', 'OPEN', 'OFF_FRAME', 'TINY', 'TOUCHING', 'NO_EFFECT',
+                'EMPTY_RESULT', 'DEGENERATE', 'NOT_TOUCHING', 'TOUCH_ONLY', 'SELF_INTERSECT', 'INTERSECTS',
+                'INSIDE_ANOTHER', 'NEAREST')
+
+
+def signed(lo, hi, digits=16):
+    """Число со знаком (сдвиг, длина): цифры, точка, минус, экспонента — и конечное в диапазоне."""
+    return all_(length(1, digits), 'assert: str.chars_only_from\nchars: "0123456789.-+e"',
+                f'assert: str.as_number\ninner:\n  assert: num.is_finite_in_range\n  min: {lo}\n  max: {hi}')
+
+
 def threed_tools():
     scene = path_text()
     name = all_(length(1, 120), no_ctrl(), 'assert: str.contains_none_of_chars\nchars: "/\\\\:*?\\"<>|"')
     vector = all_(length(5, 64), 'assert: str.chars_only_from\nchars: "0123456789.,-+e[] "')
-    views = ['front', 'back', 'left', 'right', 'top', 'bottom', 'iso'] + [
-        f'iso_{a}_{b}_{c}' for a in ('front', 'back') for b in ('left', 'right') for c in ('top', 'bottom')]
+    names = all_(length(1, 4000), no_ctrl(), 'assert: str.contains_none_of_chars\nchars: "/\\\\:*?\\"<>|"')
+    lines = lambda n: all_(length(1, n), no_ctrl().replace('\\x0a', ''))
+    # имена видов — как в коде тула, с учётом регистра (`TOP` тул не знает)
+    views = listed(',', ', ', THREED_VIEWS).replace('case_sensitive: false', 'case_sensitive: true')
+    params = lines(4000)
+    target = any_(name, vector)
+    pose = {'location': vector, 'rotation': vector, 'scale': vector}
     return (
         ('scene_new', {'name': name, 'unit': decimal(0.0001, 1000)}),
         ('get_scene_info', {'scene': scene, 'faces': flag()}),
-        ('get_viewport_screenshot', {'scene': scene, 'level': values(('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL'), True),
-                                     'view': values(views, True), 'camera': name, 'max_size': integer(64, 2048, 4)}),
+        ('get_object_info', {'scene': scene, 'object_name': name}),
+        ('create_object', {'scene': scene, 'type': values(THREED_OBJECT_TYPES), 'name': name, **pose, 'parent': name,
+                           'target': target, 'parameters': params}),
+        ('modify_object', {'scene': scene, 'object_name': name, **pose, 'parent': any_(length(0, 0), name),
+                           'target': any_(length(0, 0), target), 'parameters': params, 'cast_shadows': flag(),
+                           'receive_shadows': flag(), 'name': name}),
+        ('duplicate_object', {'scene': scene, 'object_name': name, 'name': name, **pose,
+                              'count': integer(1, 256, 3), 'offset': vector}),
+        ('group_objects', {'scene': scene, 'objects': names, 'name': name}),
+        ('join_objects', {'scene': scene, 'objects': names, 'name': name}),
+        ('separate_object', {'scene': scene, 'object_name': name}),
+        ('create_curve', {'scene': scene, 'points': lines(200000), 'closed': flag(), 'holes': lines(200000),
+                          'steps': integer(1, 64, 2), 'name': name, 'location': vector, 'rotation': vector}),
+        ('curve_to_mesh', {'scene': scene, 'object_name': name,
+                           'operation': values(('EXTRUDE', 'REVOLVE', 'SWEEP', 'LOFT', 'APEX')), 'path': name,
+                           'second': name, 'parameters': params, 'name': name}),
+        ('set_material', {'scene': scene, 'object_name': name, 'material_name': name,
+                          'type': values(('STANDARD', 'GLASS', 'SHADOW_CATCHER')), 'parameters': params,
+                          'faces': names}),
+        ('set_material_nodes', {'scene': scene, 'object_name': name, 'material_name': name,
+                                'nodes': lines(INPUTS_CHARS)}),
+        ('set_texture', {'scene': scene, 'object_name': name,
+                         'texture_type': values(('CHECKER', 'NOISE', 'GRADIENT', 'IMAGE')),
+                         'input': values(('base_color', 'roughness', 'metallic', 'emission_color', 'normal')),
+                         'image': path_text(),
+                         'mapping': values(('UV', 'XYZ', 'PLANAR', 'BOX', 'CYLINDRICAL', 'SPHERICAL', 'SCREEN',
+                                            'DIRECTION')),
+                         'parameters': params}),
+        ('set_world', {'scene': scene, 'color': vector, 'strength': decimal(0, 1000000), 'visible': flag()}),
+        ('set_active_camera', {'scene': scene, 'camera': name}),
+        ('frame_objects', {'scene': scene, 'camera': name, 'objects': name,
+                           'fit': values(('tight', 'box', 'sphere')), 'margin': decimal(1, 10)}),
+        ('extrude_faces', {'scene': scene, 'object_name': name, 'faces': names, 'amount': signed(-1e6, 1e6)}),
+        ('inset_faces', {'scene': scene, 'object_name': name, 'faces': names, 'amount': decimal(0, 1)}),
+        ('bevel_edges', {'scene': scene, 'object_name': name, 'edges': names, 'amount': signed(-1e6, 1e6)}),
+        ('bridge_faces', {'scene': scene, 'object_name': name, 'faces': names}),
+        ('move_vertices', {'scene': scene, 'object_name': name, 'vertices': names, 'offset': vector}),
+        ('select_edges_by_angle', {'scene': scene, 'object_name': name, 'angle': decimal(0, 180)}),
+        ('mesh_cleanup', {'scene': scene, 'object_name': name,
+                          'operation': values(('MERGE_BY_DISTANCE', 'DISSOLVE_DEGENERATE', 'RECALC_NORMALS',
+                                               'AUTO_SMOOTH', 'TO_POLY', 'TO_MESH')),
+                          'threshold': decimal(0, 1000000)}),
+        ('add_modifier', {'scene': scene, 'object_name': name,
+                          'type': values(('BEVEL', 'SIMPLE_DEFORM', 'SMOOTH_BY_ANGLE', 'EDGE_SPLIT')),
+                          'parameters': params}),
+        ('set_modifier', {'scene': scene, 'object_name': name, 'modifier': name, 'parameters': params}),
+        ('remove_modifier', {'scene': scene, 'object_name': name, 'modifier': name}),
+        ('apply_modifiers', {'scene': scene, 'object_name': name}),
+        ('boolean_operation', {'scene': scene, 'object_name': name, 'target': name,
+                               'operation': values(('UNION', 'DIFFERENCE', 'INTERSECT'))}),
+        ('delete_object', {'scene': scene, 'object_name': names}),
+        ('scene_check_settings', {'scene': scene, 'rule': values(THREED_RULES), 'enabled': flag(),
+                                  'threshold': decimal(0, 1000000), 'ignore': names, 'unignore': names,
+                                  'tolerance': decimal(0, 1), 'surfaces_enabled': flag(),
+                                  'surface_angle': decimal(0, 180), 'object_name': name}),
+        ('analyze_model', {'scene': scene, 'object_name': name}),
+        ('get_viewport_screenshot', {'scene': scene, 'level': values(('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL')),
+                                     'views': views, 'camera': name, 'markup': flag(), 'hardware': flag(),
+                                     'max_size': integer(64, 2048, 4)}),
+        ('render_scene', {'scene': scene,
+                          'engine': values(('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE')),
+                          'resolution_x': integer(16, 4096, 4), 'resolution_y': integer(16, 4096, 4),
+                          'samples': integer(1, 64, 2), 'camera': name, 'views': views}),
+        ('render_ascii', {'scene': scene, 'cols': integer(20, 200, 3), 'rows': integer(10, 100, 3),
+                          'mode': values(('BRIGHTNESS', 'BLOCK', 'BLOCK5', 'BLOCK3')),
+                          'ramp': all_(length(2, 64), no_ctrl()), 'invert': flag(), 'views': views, 'camera': name}),
         ('import_model', {'filepath': path_text(), 'scene': scene, 'name': name, 'location': vector,
                           'rotation': vector}),
         ('export_model', {'scene': scene, 'format': values(('m3d', 'glb', 'gltf', 'obj', 'stl', 'ply', '3mf', 'dxf')),
                           'object_name': name, 'name': name,
                           'parameters': all_(length(1, 400), no_ctrl().replace('\\x0a', ''))}),
+        ('merge_scenes', {'scene': scene, 'other': path_text(), 'name': name, 'location': vector,
+                          'rotation': vector}),
     )
 
 

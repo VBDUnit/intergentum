@@ -15,12 +15,16 @@ class Incident:
     watch_chars: int = 0         # символов новой генерации после такта
     watch_messages: int = 0      # своих сообщений агента после такта
     used: tuple = ()             # номера текстов банков, уже применённых в инциденте
+    armed: bool = False          # сверло уже било на потолке силы: рецидив — ситуационная петля (П3)
+    pivoted: bool = False        # реакция на ситуационную петлю уже была
+    branch: str = ''             # ветка лестницы политики, по которой лечится ('' — основная)
 
     def start_tact(self, tact):
         return dataclasses.replace(self, tact=tact, curing=True, watch_chars=0, watch_messages=0)
 
-    def tact_done(self, used=()):
-        return dataclasses.replace(self, curing=False, used=self.used + tuple(used))
+    def tact_done(self, used=(), armed=False, pivoted=False):
+        return dataclasses.replace(self, curing=False, used=self.used + tuple(used), armed=self.armed or armed,
+                                   pivoted=self.pivoted or pivoted)
 
     def watched(self, chars=0, messages=0):
         return dataclasses.replace(self, watch_chars=self.watch_chars + chars,

@@ -14,6 +14,7 @@ from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_ERROR
 from modules.loop_guard import detectors, state, treatments
 from modules.loop_guard.lib import guardkit
+from modules.loop_guard.treatments.drill import DRILL_LEVELS
 
 FOLDER = 'policies'
 SUFFIX = '.yaml'
@@ -61,7 +62,8 @@ def _build(name, raw, seen=()):
         base = _flat(parent, raw, seen + (name,))
         data = guardkit.merge(base, {key: value for key, value in data.items() if key != 'extends'})
     return guardkit.Policy.from_dict(data, detectors=detectors.checks(), treatments=frozenset(treatments.REGISTRY),
-                                     windows=WINDOWS)
+                                     windows=WINDOWS, drill_levels=DRILL_LEVELS,
+                                     branches=detectors.BRANCHES)
 
 
 def _flat(name, raw, seen):

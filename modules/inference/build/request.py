@@ -25,7 +25,8 @@ REASON_CONTINUATION_UNAVAILABLE = 'continuation_unavailable'
 CONTINUABLE = frozenset(('network', 'watchdog', 'unload', 'pause_overflow'))
 
 
-def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, continuation=False, forms=None):
+def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, continuation=False, forms=None,
+          requested=None):
     """`(запрос, None, якорь)` либо `(None, причина, None)`; якорь — id последнего сообщения диапазона (после него
     ляжет ответ). `messages` — снимки сообщений ленты агента по порядку.
 
@@ -34,7 +35,10 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
 
     `continuation` (политика ретрая, арх §17а): диапазон кончается оборванным ответом агента — запрос его доделывает
     (`request['continuation']` — способ карточки модели; якорь — сам полуответ, ответ пишется в него); способа нет —
-    `(None, REASON_CONTINUATION_UNAVAILABLE, id полуответа)`."""
+    `(None, REASON_CONTINUATION_UNAVAILABLE, id полуответа)`.
+
+    `requested` — id ответа, который просили доделать (`inference_continue_generation`): если диапазон кончается им,
+    он доделывается, по какой бы причине ни был оборван (просьба явная)."""
     render = settings.render
     words = speaker.Words(ctx, render)
     own_stamp = provider.stamp(model)
@@ -89,7 +93,8 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
     if not out:
         return None, REASON_EMPTY, None
     style = None
-    if continuation and out[-1]['role'] == ROLE_ASSISTANT and _continuable(agent_id, *last):
+    if (continuation or requested is not None) and out[-1]['role'] == ROLE_ASSISTANT \
+            and _continuable(agent_id, *last, requested):
         if not families.family_of(provider.family).continues(info.continuation_style):
             return None, REASON_CONTINUATION_UNAVAILABLE, last[0].id
         style = info.continuation_style
@@ -131,15 +136,17 @@ def in_range(messages):
     return out
 
 
-def _continuable(agent_id, message, values):
-    """Оборванный ответ самого агента, который `continuation` доделывает: обрыв — не по просьбе; вызовов в нём нет
-    (шаг 1: полуответ с вызовом — правилом пар, шаг 2)."""
-    if not view.is_own(message, agent_id, values) or values.get(view.INTERRUPTED_KEY) is not True \
-            or values.get(view.HIDDEN_KEY) is True:
+def _continuable(agent_id, message, values, requested=None):
+    """Оборванный ответ самого агента, который `continuation` доделывает: обрыв — не по просьбе (или доделать
+    попросили явно — `requested`); вызовов в нём нет (шаг 1: полуответ с вызовом — правилом пар, шаг 2)."""
+    if not view.is_own(message, agent_id, values) or values.get(view.HIDDEN_KEY) is True:
         return False
-    usage = values.get(view.USAGE_KEY)
-    if not isinstance(usage, dict) or usage.get('interrupted_by') not in CONTINUABLE:
-        return False
+    if message.id != requested:
+        if values.get(view.INTERRUPTED_KEY) is not True:
+            return False
+        usage = values.get(view.USAGE_KEY)
+        if not isinstance(usage, dict) or usage.get('interrupted_by') not in CONTINUABLE:
+            return False
     return not any(view.chunk_value(chunk, view.FIELD_KEY) == view.FIELD_TOOL_CALLS for chunk in message.chunks)
 
 

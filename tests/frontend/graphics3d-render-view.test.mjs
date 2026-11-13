@@ -3,7 +3,7 @@
 // Вид ноды тула render_scene (модуль graphics3d): последнее сообщение хода, рамки тайлов в процентах кадра, процент
 // готового. Запуск: node tests/frontend/graphics3d-render-view.test.mjs
 import { metaOf } from '../../modules/gui/frontend/src/views/graph/tool-view-data.js';
-import { latest, boxes, percent, mount } from '../../modules/graphics3d/.gui/tool_views/render/view.js';
+import { latest, boxes, percent, plan, mount } from '../../modules/graphics3d/.gui/tool_views/render/view.js';
 
 let failed = 0;
 const check = (cond, what, extra) => { if (!cond) { failed++; console.log('FAIL', what, extra ?? ''); } else console.log('ok  ', what); };
@@ -23,6 +23,16 @@ check(b.length === 2, 'пустая рамка отброшена', b);
 check(b[1].left === 25 && b[1].top === 0 && b[1].width === 25 && b[1].height === 50, 'рамка — в процентах кадра', b[1]);
 check(boxes({ ...progress, final: true }).length === 0, 'итог — без рамок');
 check(percent(progress) === 25 && percent({ ...progress, fraction: -1 }) === 25 && percent({ final: true }) === 100, 'процент');
+const step = (id, layer, n) => ({ id, own: true, chunks: [{ kind: 'text', text: 'Rendering' }].concat(
+  Array.from({ length: n }, () => ({ kind: 'binary', hint: 'image/png', size: 10 }))),
+  meta: [{ area: 'semilocal', name: 'graphics3d.render_progress', owner: 'graphics3d',
+           value: { layer, boxes: Array.from({ length: n }, (_, i) => [i * 8, 0, i * 8 + 8, 8]), width_px: 64, height_px: 8 } }] });
+const run = [step('k1', 'key', 1), step('t1', 'tiles', 2), step('k2', 'key', 1), step('t2', 'tiles', 3)];
+const first = plan(run, metaOf, new Set());
+check(first.map((s) => s.message.id).join() === 'k2,t2', 'пустой холст — от последнего опорного', first.map((s) => s.message.id));
+check(first[1].pieces.length === 3 && first[1].pieces[2].index === 3 && first[1].pieces[2].box[0] === 16, 'куски: номер чанка и рамка');
+const later = plan(run.concat([step('t3', 'tiles', 1)]), metaOf, new Set(['k2', 't2']));
+check(later.length === 1 && later[0].message.id === 't3', 'дальше — только новые сообщения');
 check(typeof mount === 'function', 'mount');
 
 console.log(failed ? `\n${failed} FAIL` : '\nвсё ok');

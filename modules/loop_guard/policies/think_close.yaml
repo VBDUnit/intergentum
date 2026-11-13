@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# Профиль «закрывать размышления» (П5 канона loop_guard, ветка D5; приложение 2, §8.6.2). Наследует balanced, но
+# петли размышлений — кружение мысли (D5) и точный повтор в поле размышления — лечит своей лестницей: обрыв и
+# закрытие размышления с продолжением ответа (где модель умеет продолжать; иначе пломба), потом перезапуск шага,
+# потом остановка. Стоково не включён: по решению владельца 12.11 кружение мысли только пишется в журнал; профиль —
+# для агентов, которым так велено меткой loop_guard.policy, после калибровки порогов по журналу.
+
+extends: balanced
+
+meta:
+  name: think_close
+  description: Like balanced, but thinking loops are cut and closed so the model answers; then restart; then stop
+
+detectors:
+  # D5: кружение мысли — лечить (treat), пороги — §8.6.1 приложения 2.
+  think: { treat: true }
+
+branches:
+  think:
+    - - { do: abort }
+      - { do: force_close_think }
+    - - { do: abort }
+      - { do: drill_tail }
+      - { do: abort_retry }
+    - - { do: abort }
+      - { do: stop }

@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# Стоковая политика по умолчанию (П5 канона loop_guard; ТЗ TZ_loop_guard_12_11 §5). Лечится только точный повтор:
-# блок текста подряд без вставок между повторами (решение владельца 12.11). Этап 1: без сверла по ленте и без
-# длинной пломбы — такт 1 и 2: обрыв, обрезка повтора в ответе, короткая пломба, надбавка температуры; такт 3 — стоп.
+# Стоковая политика по умолчанию (П5 канона loop_guard: лестница спеки §5.1; ТЗ TZ_loop_guard_12_11 §5). Лечится
+# только точный повтор: блок текста подряд без вставок между повторами (решение владельца 12.11).
+# Лестница: два такта лечения (сверло сильнее, пломба длиннее, выборка теплее) → перезапуск шага → реакция на
+# ситуационную петлю (сверло на потолке не помогло — причина не в контексте) → остановка.
 
 meta:
   name: balanced
-  description: Exact repeats only; cut the repeat, short instruction, warmer sampling; stop on the third relapse
+  description: Exact repeats only; cut the repeat, instruction, warmer sampling; restart; change of approach; stop
 
 observe: false
 
@@ -17,10 +18,21 @@ detectors:
   # D2: блок в конце потока повторён подряд. Блок короче min_block считается группами до min_block символов.
   # Внутри блока кода подтверждение — от code_confirm (повторяющиеся строки кода бывают законно).
   suffix: { min_block: 20, suspect: 3, confirm: 5, severe: 10, code_confirm: 8, trigger_chars: 512 }
+  # D4: бедный словарь хвоста (доля разных слов, сжимаемость) — неточный: только журнал, после порога анализа.
+  diversity: { words: 256, ttr: 0.3, cr: 0.25, every: 1024 }
+  # D5: кружение мысли в размышлении (переключения, «пришёл к ответу и передумал») — неточный: по решению владельца
+  # 12.11 только журнал (treat: false); лечить — профиль think_close.
+  think: { switch_suspect: 4, switch_confirm: 6, interval_suspect: 200, interval_confirm: 150, rollback_suspect: 2,
+           rollback_confirm: 3, treat: false }
   # D6: свои сообщения ленты — одинаковые подряд без чужих между (монолог) или пара «своё-чужое» по кругу.
   messages: { monologue: 3, ping_pong: 6 }
   # D7: тот же вызов тула с тем же результатом подряд (меняется результат — прогресс, не петля).
   tools: { suspect: 2, confirm: 3 }
+  # D8: свои сообщения почти одинаковые (Жаккар по шинглам из трёх слов) — неточный: только журнал.
+  fuzzy: { suspect: 0.7, confirm: 0.8, shingle: 3, min_words: 8 }
+
+# Потолок силы сверла (keep_first < all < tail): удар на потолке взводит ситуационную петлю.
+max_drill_level: tail
 
 ladder:
   - - { do: abort }
@@ -28,11 +40,28 @@ ladder:
     - { do: sampling_shift_delta, param: temperature, value: 0.2 }
     - { do: fill_text_s }
   - - { do: abort }
-    - { do: drill_keep_first }
+    - { do: drill_all }
     - { do: sampling_shift_delta, param: temperature, value: 0.4 }
+    # Котик из банка (бренд-приём архитектора); модель картинок не видит или банк пуст — длинная текстовая пломба.
+    - { do: fill_image }
+  - - { do: abort }
+    - { do: drill_tail }
+    - { do: abort_retry }
+  - - { do: abort }
+    - { do: drill_tail }
     - { do: fill_text_s }
   - - { do: abort }
     - { do: stop }
+
+# Ситуационная петля: вместо сверла и пломбы такта — предложение сменить подход.
+situational:
+  - { do: suggest_pivot }
+
+# Хроник: агент зацикливается в который раз — его база выборки мала, поднять её навсегда (с потолком).
+chronic:
+  after_incidents: 3
+  steps:
+    - { do: sampling_shift_base, param: temperature, value: 0.1, max: 1.2 }
 
 windows:
   # Окно рецидива: столько символов новой генерации или своих сообщений после такта без повтора — инцидент закрыт.

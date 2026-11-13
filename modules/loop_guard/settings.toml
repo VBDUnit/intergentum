@@ -17,9 +17,9 @@ default = "balanced"
 observe = false
 
 [budget]
-#@ title = { ru = "Бюджет на порцию, мкс", en = "Budget per portion, µs" }
-#@ help = { ru = "Сколько микросекунд проверка одной порции генерации может занять; дольше — дорогие проверки пропускаются, о чём предупреждение.", en = "How many microseconds checking one generation portion may take; longer — expensive checks are skipped with a warning." }
-max_us_per_chunk = 200
+#@ title = { ru = "Бюджет на поиск повтора, мкс", en = "Budget per repeat search, µs" }
+#@ help = { ru = "Сколько микросекунд может занять один поиск точного повтора (по хвосту 4096 символов — около 400 мкс). Дольше — следующий поиск ждёт нового окна, о чём предупреждение.", en = "How many microseconds one exact-repeat search may take (about 400 µs over a 4096-character tail). Longer — the next search waits for a new window, with a warning." }
+max_us_per_chunk = 1992
 #@ title = { ru = "Поиск повтора — каждые N символов", en = "Repeat search every N characters" }
 #@ help = { ru = "Как часто по хвосту генерации ищется точный повтор блока текста.", en = "How often the generation tail is searched for an exact repeated block." }
 expensive_every_chars = 512
@@ -42,7 +42,5 @@ healed_hold_sec = 9
 
 [log]
 #@ title = { ru = "Журнал калибровки", en = "Calibration log" }
-#@ help = { ru = "Каждое срабатывание и лечение — в журнал (оповещение уровня TRACE): по нему подбираются пороги.", en = "Every detection and treatment goes to the log (TRACE notification): thresholds are tuned by it." }
+#@ help = { ru = "Каждое срабатывание и лечение — в журнал: оповещение ядра уровня TRACE, оно ложится в общую трассу системы (своего хранилища у модуля нет). По журналу подбираются пороги.", en = "Every detection and treatment goes to the log: a TRACE kernel notification that lands in the system-wide trace (the module keeps no storage of its own). Thresholds are tuned by it." }
 calibration = true
-#@ title = { ru = "Записей журнала в памяти", en = "Log entries kept in memory" }
-ring = 1992

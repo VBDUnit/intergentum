@@ -77,6 +77,10 @@ import { activitySettingsTexts as AST } from '../activity-settings/texts.js';
 
 const SETTINGS_TITLE = AST.open;
 
+
+// Отказ транспорта — итогом, как у вызова прямо в странице: договор call/download — промис { status, reason, text }, не reject
+// (песочница теперь отклоняет промис, если метод хозяина бросил — sandbox-view.js).
+const asResult = (e) => ({ status: 'error', reason: (e && e.reason) || 'other', text: null });
 export const CUSTOM_TAB = 'custom_tab';
 const TAB_W = 420;   // желаемая ширина панели с вкладкой (px; панель открывается заново — side-panel.js)
 const DEFAULT_ICON = 'src/icons/palette.svg';
@@ -279,7 +283,7 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
       if (my !== generation || !alive) return;
       sandbox = createSandboxView({ host, src, title: id, controls: SANDBOX_CONTROLS, styles: SANDBOX_STYLES,
         fields: { tab: api.tab, module: frames ? { i: frames.i, p: frames.p.slice() } : null, lang: Lang.current(), theme: theme(), lod: 2, state: api.state, opened: api.opened },
-        events: ['state', 'lang', 'theme', 'open'], rpc: { call: (op, args) => api.call(op, args), download: (op, args) => api.download(op, args), 'activity.show': (id) => { api.activity.show(id); return Promise.resolve(null); }, 'activity.openSettings': (id) => { api.activity.openSettings(id); return Promise.resolve(null); }, 'graph.holdAnimation': () => { api.graph.holdAnimation(); return Promise.resolve(null); } },
+        events: ['state', 'lang', 'theme', 'open'], rpc: { call: (op, args) => api.call(op, args).catch(asResult), download: (op, args) => api.download(op, args).catch(asResult), 'activity.show': (id) => { api.activity.show(id); return Promise.resolve(null); }, 'activity.openSettings': (id) => { api.activity.openSettings(id); return Promise.resolve(null); }, 'graph.holdAnimation': () => { api.graph.holdAnimation(); return Promise.resolve(null); } },
         onState: (v) => api.setState(v), onError: (e) => failed(e) });
     } catch (err) { if (my === generation) failed(err); }
   }

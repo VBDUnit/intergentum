@@ -266,6 +266,7 @@ class DeclarationTest(PublicFunctionsCase):
             'recognizer_get_tool_grants_chain': FUNCTION_ATOMIC,
             'recognizer_tool_targets': FUNCTION_NON_ATOMIC,
             'recognizer_parse_right': FUNCTION_NON_ATOMIC,
+            'recognizer_find_call_start': FUNCTION_NON_ATOMIC,
         })
 
     async def test_catalog_tools_are_registered(self):

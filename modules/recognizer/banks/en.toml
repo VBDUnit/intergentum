@@ -77,3 +77,4 @@
 "catalog.nested" = "a nested assertion tree"
 "catalog.skeleton" = "Tree skeleton for a constraint (replace the angle brackets):"
 "catalog.more" = "…and {count} more: add words to the query."
+"confirm.question" = "{You are calling|You call} {tool} {again|once more} with the same arguments. {If this is on purpose|If you mean it}, {first|before that} {write a separate message with|reply with a message containing} the code {code}, {then|and then} {call the tool again yourself|repeat the call yourself}. {If not|If the repeat is not needed}, {take a different step|move on to the next step}."

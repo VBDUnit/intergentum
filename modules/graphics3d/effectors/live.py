@@ -3,19 +3,20 @@
 """Финальный рендер по ходу работы (арх §7.6, §8: `[render].show_progress`; ТЗ живого рендера 12.11) —
 `converter_model_render_live`: сцена → поток PNG-кадров.
 
-Промежуточный кадр — раз в долю `progress_every` готового (наблюдатель хода либы): готовые тайлы на своих местах,
-остальное — фон; на кадре мета хода `graphics3d.render_progress` — доля, единицы хода, тайлы в работе
-`(x0, y0, x1, y1)` в пикселях кадра. Последний элемент потока — итоговый кадр (`final`), с манифестом и
-предупреждениями, как у тестового рендера. Промежуточных кадров нет при `progress = false`.
+Обновление хода — раз в долю `progress_every` готового (наблюдатель хода либы); на каждом элементе — мета хода
+`graphics3d.render_progress`: доля, единицы хода, тайлы в работе `(x0, y0, x1, y1)` в пикселях кадра, слой (`key` —
+кадр целиком, `tiles` — кусок с рамкой `box`) и `last` у последнего элемента обновления (решение владельца 13.11).
+Кадр одной камеры тайлами: между опорными кадрами (раз в `KEY_EVERY` хода) — только тайлы, готовые с прошлого раза,
+вырезанными PNG; прочее — кадр целиком. Последний элемент потока — итоговый кадр (`final`), с манифестом и
+предупреждениями, как у тестового рендера. Хода нет при `progress = false`.
 
 Либа рендерит синхронно и сообщает ход наблюдателем, поэтому рендер идёт в пуле потоков слоя `sync`, а кадры
-приходят сеансу почтовым ящиком с потолком: медленный потребитель видит последний кадр, старые вытесняются (итоговый
-вытеснить нельзя — он кладётся последним и без потолка). Закрытие сеанса (отмена тула, таймаут) поднимает флаг
+приходят сеансу почтовым ящиком (без потолка: кусок тайлов терять нельзя). Закрытие сеанса (отмена тула, таймаут) поднимает флаг
 останова — наблюдатель на следующем вызове прерывает рендер исключением, как велит либа."""
 from kernel.entities.meta import AREA_SEMILOCAL
-from kernel.multimodal import END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter, Field
+from kernel.multimodal import END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter, ExternalClass, Field
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
-from modules.graphics3d import formats
+from modules.graphics3d import formats, state
 from modules.graphics3d.effectors.common import Warnings, body, input_refusal, limits, multiplier_field, prepare
 from modules.graphics3d.effectors.scene import MANIFEST_KEY, RENDER_COST, WARNINGS_KEY, draw, manifest_entries
 from modules.graphics3d.effectors.views import scene_of
@@ -29,8 +30,8 @@ from sync.threads import run_in_pool
 
 #: Мета хода на каждом кадре потока.
 PROGRESS_KEY = 'graphics3d.render_progress'
-#: Промежуточных кадров в ящике, не больше: медленный потребитель получает свежий, старый вытесняется.
-QUEUE_LIMIT = 2
+#: Опорный кадр целиком — раз в такую долю хода; между ними — только новые тайлы кусками (решение владельца 13.11).
+KEY_EVERY = 0.25
 #: Предел времени финала, секунды: трассировка путей на чистом Python — минуты–десятки минут (арх §7.6; решение
 #: владельца 12.11 — час, свой у живого рендера; у тестового рендера предел прежний).
 LIVE_DURATION = 3600.0
@@ -48,12 +49,34 @@ def png_of(picture, ceiling):
     return encode_png(picture.width, picture.height, 4, picture.to_rgba8(), Homeostasis(ceiling))
 
 
+def _crop_png(rgba, width, box, ceiling):
+    """Кусок кадра (RGBA8 строками сверху вниз) по рамке `(x0, y0, x1, y1)` → PNG."""
+    x0, y0, x1, y1 = box
+    row = (x1 - x0) * 4
+    data = bytearray(row * (y1 - y0))
+    for line, y in enumerate(range(y0, y1)):
+        at = (y * width + x0) * 4
+        data[line * row:(line + 1) * row] = rgba[at:at + row]
+    return encode_png(x1 - x0, y1 - y0, 4, data, Homeostasis(ceiling))
+
+
+def _single_frame(scene, parameters):
+    """Один кадр (камера по имени или активная, не коллаж видов) — только у него ход идёт тайлами одного холста."""
+    if str(parameters.get('views') or '') or str(parameters.get('engine') or '').upper() == 'PROGRESSIVE':
+        return False
+    return bool(parameters.get('camera')) or scene.active_camera() is not None
+
+
 def _boxes(tiles):
     return [[int(x0), int(y0), int(x1), int(y1)] for x0, y0, x1, y1 in tiles]
 
 
 class LiveRenderSession(AsyncEffectorSession):
-    """Поток кадров рендера: промежуточные (по ходу) и итоговый последним."""
+    """Поток кадров рендера: промежуточные (по ходу) и итоговый последним. `GUARD` — сторож многопроцессного рендера
+    (замок на машину); у этого класса его нет — рендер в одном процессе; паспорт берёт наследника с замком из кода
+    внешней среды."""
+
+    GUARD = None
 
     async def open(self, input=None):
         self.input = input
@@ -105,8 +128,9 @@ class LiveRenderSession(AsyncEffectorSession):
         prepare()
         with Warnings() as caught:
             scene = scene_of(data, hint, parameters)
-            observer = self._observer(limits(parameters)) if parameters.get('progress', True) else None
-            picture, frames, _ = draw(scene, parameters, observer)
+            observer = (self._observer(limits(parameters), _single_frame(scene, parameters))
+                        if parameters.get('progress', True) else None)
+            picture, frames, _ = draw(scene, parameters, observer, stopped=self._stop.get, guard=self.GUARD)
             chunk = DetachedBinaryChunk(png_of(picture, limits(parameters)), type_hint='image/png', extension='png')
             chunk.meta.set(AREA_SEMILOCAL, PROGRESS_KEY,
                            {'fraction': 1.0, 'unit': '', 'done': 0, 'total': 0, 'view': 0, 'views': 0,
@@ -117,10 +141,13 @@ class LiveRenderSession(AsyncEffectorSession):
                 chunk.meta.set(AREA_SEMILOCAL, WARNINGS_KEY, warnings)
             return chunk
 
-    def _observer(self, ceiling):
-        """Наблюдатель хода либы → промежуточные кадры в ящик. У коллажа ход идёт по видам по очереди: номер вида
-        растёт, когда ход очередного вида дошёл до конца."""
-        place = {'view': 0}
+    def _observer(self, ceiling, layered):
+        """Наблюдатель хода либы → обновления хода в ящик (решение владельца 13.11). Рендер тайлами одного кадра
+        (`layered`) отдаёт куски: только тайлы, готовые с прошлого раза, вырезанными PNG с координатами — вид рисует
+        их поверх своего холста; раз в долю `KEY_EVERY` — опорный кадр целиком (с него вид собирает холст заново, его
+        видит вызвавший, если тул оборвётся). Прочие (проходы прогрессивного, этапы видеокарты, коллаж видов) —
+        кадр целиком на каждое обновление. Обновление — несколько элементов потока; у последнего `last`."""
+        place = {'view': 0, 'key': None}
 
         def made(main):
             return lambda fraction, progress: observe(main, fraction, progress)
@@ -131,24 +158,43 @@ class LiveRenderSession(AsyncEffectorSession):
             frame = progress.frame()
             if frame is not None:
                 picture = frame[main]
-                chunk = DetachedBinaryChunk(png_of(picture, ceiling), type_hint='image/png', extension='png')
-                chunk.meta.set(AREA_SEMILOCAL, PROGRESS_KEY, {
-                    'fraction': -1.0 if fraction is None else float(fraction), 'unit': str(progress.unit),
-                    'done': int(progress.done), 'total': int(progress.total or 0), 'view': place['view'],
-                    'views': 0, 'width_px': picture.width, 'height_px': picture.height,
-                    'active': _boxes(progress.active), 'final': False})
-                self._box.post_bounded(('frame', chunk), QUEUE_LIMIT, evict_oldest=True)
+                base = {'fraction': -1.0 if fraction is None else float(fraction), 'unit': str(progress.unit),
+                        'done': int(progress.done), 'total': int(progress.total or 0), 'view': place['view'],
+                        'views': 0, 'width_px': picture.width, 'height_px': picture.height,
+                        'active': _boxes(progress.active), 'final': False}
+                tiles = layered and progress.unit == 'tiles' and fraction is not None
+                step = int(float(fraction) / KEY_EVERY) if fraction is not None else None
+                if not tiles or step != place['key']:
+                    place['key'] = step
+                    self._post_part(base, 'key', [0, 0, picture.width, picture.height],
+                                    png_of(picture, ceiling), True)
+                else:
+                    pieces = _boxes(progress.new_tiles)
+                    if pieces:
+                        rgba = picture.to_rgba8()
+                        for index, box in enumerate(pieces):
+                            self._post_part(base, 'tiles', box, _crop_png(rgba, picture.width, box, ceiling),
+                                            index == len(pieces) - 1)
             if progress.total and progress.done >= progress.total:
                 place['view'] += 1
 
         return made
+
+    def _post_part(self, base, layer, box, data, last):
+        chunk = DetachedBinaryChunk(data, type_hint='image/png', extension='png')
+        chunk.meta.set(AREA_SEMILOCAL, PROGRESS_KEY, dict(base, layer=layer, box=box, last=last))
+        # без потолка: кусок тайлов терять нельзя — вид дорисовывает холст по кускам
+        self._box.post(('frame', chunk))
 
 
 def effectors(settings):
     """Паспорт: финал по ходу работы (пул, поток на выходе, не маршрутизируемый)."""
     side = settings.viewport.max_size
     return [
-        Converter(name='converter_model_render_live', session=LiveRenderSession, execution=EXECUTION_POOL_ONLY,
+        Converter(name='converter_model_render_live',
+                  session=ExternalClass('modules.graphics3d.effectors.external_environment.render',
+                                        'LockedLiveRenderSession'),
+                  execution=EXECUTION_POOL_ONLY,
                   output_stream=True, pairs=tuple((hint, 'image/png') for hint in formats.MODEL_HINTS),
                   parameters=(Field('level', 'str', default='SURFACE'), Field('views', 'str', default=''),
                               Field('camera', 'str', default=''), Field('width', 'int', default=side),
@@ -157,6 +203,7 @@ def effectors(settings):
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
                               Field('progress', 'bool', default=bool(settings.render.show_progress)),
+                              Field('workers', 'int', default=int(state.RENDER_PROCESSES)),
                               Field('progress_every', 'float', default=float(settings.render.progress_every)),
                               multiplier_field(settings.limits.multiplier)),
                   routable=False, lossy=True, cost=RENDER_COST, max_duration=LIVE_DURATION),

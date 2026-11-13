@@ -15,6 +15,8 @@ FOLDER = os.path.dirname(__file__)
 BEFORE_ACTIVITY_DELETED = 'before_kernel_delete_activity_atomic'
 SNAPSHOT_LOADING = 'snapshot_loading_atomic'
 SETTINGS_CHANGED = 'module_settings_changed_atomic'
+#: Политика сжатия «против петель» для пересборки ленты (передаётся модулю сжатия структурой).
+ANTI_LOOP_FILE = os.path.join('rebuild', 'anti_loop.yaml')
 
 
 def _settings(ctx):
@@ -22,8 +24,15 @@ def _settings(ctx):
 
 
 def _texts_and_policies(ctx):
-    from modules.loop_guard import policy, texts
+    from kernel.acts import names as act_names
+    from modules.loop_guard import markers, policy, texts
+    from modules.loop_guard.treatments import fill
     state.TEXTS = texts.load(ctx, FOLDER)
+    state.MARKERS = markers.load(ctx, FOLDER)
+    state.CATS = fill.cats(ctx, FOLDER)
+    read = ctx.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME)
+    state.ANTI_LOOP = ctx.kernel_load_yaml_non_atomic(read.run(os.path.join(FOLDER, ANTI_LOOP_FILE)).value
+                                                      .decode('utf-8'))
     state.POLICIES = policy.load(ctx, FOLDER, state.SETTINGS.policies.default)
 
 

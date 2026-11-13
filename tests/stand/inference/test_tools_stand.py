@@ -58,6 +58,7 @@ class RegistryTest(ToolsStandCase):
                         for info in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
         expected = {'inference_get_provider_for': 'non_atomic', 'inference_get_context_window': 'non_atomic',
                     'inference_can_serve': 'non_atomic', 'inference_abort_generation': 'async',
+                    'inference_request_generation': 'non_atomic', 'inference_continue_generation': 'non_atomic',
                     'inference_get_metrics': 'atomic', 'inference_get_provider_metrics': 'atomic',
                     'inference_get_provider_budget_info': 'atomic'}
         for name, function_class in expected.items():

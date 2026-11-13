@@ -6,15 +6,15 @@
 стандартным светом: секунды. Работа — конвертером модуля `converter_model_render` в пуле (тело либу не зовёт, арх
 §7.0). Ответ — текст (короткое имя → объект, цвет, пиксели, подписано ли; предупреждения либы) и кадр сырьём картинок
 (`image/bgra8`; кодирование и доводка под модель — у модуля картинок). Снапшот-контракт — РЕСТАРТ, только чтение."""
-from kernel.activities import KEEP_META
 from kernel.entities.message import Message
+from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
 from modules.graphics3d import limits, state, texts
 from modules.graphics3d.effectors.live import PROGRESS_KEY
 from modules.graphics3d.effectors.scene import ENGINES as RENDER_ENGINES
 from modules.graphics3d.effectors.scene import LEVELS, WARNINGS_KEY
-from modules.graphics3d.effectors.views import MANIFEST_KEY
+from modules.graphics3d.effectors.views import ASCII_MODES, MANIFEST_KEY
 from modules.graphics3d.lib import micro3d_masks as masks
 from modules.graphics3d.tools.common import (GROUP_VIEW, Refusal, choice, descriptor, effector, named, refusing,
                                              scene_chunk, stem, visible)
@@ -134,22 +134,26 @@ RENDER_DESCRIPTION = {
     'ru': 'Финальный рендер сцены — когда нужен итог или пользователь просит качество. engine (имена Blender): '
           'WORKBENCH — сканлайн стандартным светом (секунды); EEVEE — видеокарта (быстро; без видеокарты — сканлайн); '
           'CYCLES — трассировка путей: реальный свет, тени, стекло — минуты, samples — сэмплов на сторону пикселя; '
-          'RAYCAST, RAYTRACE — между ними. Свет, материалы и мир — сцены. Ракурс — камера сцены (по умолчанию — '
+          'RAYCAST, RAYTRACE — между ними; PROGRESSIVE — трассировка путей проходами (samples — число проходов), только '
+          'кадр камерой. Свет, материалы и мир — сцены. Ракурс — камера сцены (по умолчанию — '
           'активная) или виды коллажом, как у get_viewport_screenshot. Для взгляда по ходу работы берите '
           'get_viewport_screenshot — он быстрее.',
     'en': 'A final render of the scene — when a result is needed or the user asks for quality. engine (Blender '
           'names): WORKBENCH — scanline with the default light (seconds); EEVEE — the graphics card (fast; with no '
           'card — scanline); CYCLES — path tracing: real light, shadows, glass — minutes, samples — samples per pixel '
-          'side; RAYCAST, RAYTRACE — in between. Light, materials and world come from the scene. The angle is a scene '
+          'side; RAYCAST, RAYTRACE — in between; PROGRESSIVE — path tracing in passes (samples is the number of passes), '
+          'a camera frame only. Light, materials and world come from the scene. The angle is a scene '
           'camera (the active one by default) or views as a collage, as in get_viewport_screenshot. For a look while '
           'working take get_viewport_screenshot — it is faster.',
 }
-ENGINE_HELP = {'ru': 'WORKBENCH, EEVEE, CYCLES, RAYCAST или RAYTRACE', 'en': 'WORKBENCH, EEVEE, CYCLES, RAYCAST or RAYTRACE'}
-SAMPLES_HELP = {'ru': 'сэмплов на сторону пикселя (CYCLES, RAYTRACE)', 'en': 'samples per pixel side (CYCLES, RAYTRACE)'}
+ENGINE_HELP = {'ru': 'WORKBENCH, EEVEE, CYCLES, RAYCAST, RAYTRACE или PROGRESSIVE',
+               'en': 'WORKBENCH, EEVEE, CYCLES, RAYCAST, RAYTRACE or PROGRESSIVE'}
+SAMPLES_HELP = {'ru': 'сэмплов на сторону пикселя (CYCLES, RAYTRACE); проходов (PROGRESSIVE)',
+                'en': 'samples per pixel side (CYCLES, RAYTRACE); passes (PROGRESSIVE)'}
 WIDTH_HELP = {'ru': 'ширина кадра, пикселей', 'en': 'frame width, pixels'}
 HEIGHT_HELP = {'ru': 'высота кадра, пикселей', 'en': 'frame height, pixels'}
-#: Таймаут финала по умолчанию, секунды: по пределу времени эффектора рендера (дольше его пул всё равно не даст).
-RENDER_TIMEOUT = 600
+#: Таймаут финала по умолчанию, секунды: час — как предел времени эффектора рендера по ходу (решение владельца 12.11).
+RENDER_TIMEOUT = 3600
 
 
 def _whole(text, default, argument, low, high):
@@ -197,26 +201,76 @@ async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None,
 
 
 async def live_render(chunk, parameters):
-    """Финал потоком кадров (`converter_model_render_live`): промежуточные — одним сообщением хода в ленте тула
-    (картинка и мета хода, сообщение переписывается каждым новым кадром — его рисует вид ноды `render`), итоговый —
-    результат. Сеанс закрывается и при отмене тула: рендер в воркере прерывается."""
+    """Финал потоком (`converter_model_render_live`): каждое обновление хода — новое сообщение в ленте тула (строка
+    хода, опорный кадр целиком или новые тайлы кусками; мета хода с рамками кусков `boxes` — их рисует вид ноды
+    `render`), итоговый кадр — результат тула. Оборвётся тул до итога — последним в ленте останется сообщение хода, по
+    нему видно, где рендер встал. Сеанс закрывается и при отмене тула: рендер в воркере прерывается."""
     ctx = state.CTX
     activity = ctx.kernel_get_current_activity_atomic()
-    shown = None
+    parts, boxes = [], []
     async with effector('converter_model_render_live').session_async(chunk, parameters) as session:
         async for frame in session:
             found, progress = frame.meta.find_visible(PROGRESS_KEY)
-            if found and progress.get('final'):
+            progress = progress if found else {}
+            if progress.get('final'):
                 return frame
-            message = Message((frame,), author=activity.id)
-            if shown is None:
-                ctx.kernel_add_message_atomic(activity.id, message)
-                shown = message.id
-            else:
-                ctx.kernel_replace_message_content_atomic(activity.id, shown, message, KEEP_META)
-            live = ctx.kernel_get_message_atomic(activity.id, shown)
-            live.meta.set(AREA_SEMILOCAL, PROGRESS_KEY, progress if found else {})
+            parts.append(frame)
+            boxes.append(progress.get('box'))
+            if not progress.get('last', True):
+                continue
+            message = Message((TextChunk(progress_line(progress)), *parts), author=activity.id)
+            message.meta.set(AREA_SEMILOCAL, PROGRESS_KEY,
+                             dict(progress, boxes=boxes, layer=progress.get('layer', 'key')))
+            ctx.kernel_add_message_atomic(activity.id, message)
+            parts, boxes = [], []
     raise RuntimeError('converter_model_render_live: the stream ended without the final frame')
+
+
+def progress_line(progress):
+    """Строка хода словами: доля и счёт единиц (тайлы, проходы, виды)."""
+    fraction = progress.get('fraction', -1.0)
+    share = f'{round(100 * fraction)}%' if isinstance(fraction, float) and fraction >= 0 else '…'
+    done, total, unit = progress.get('done', 0), progress.get('total', 0), progress.get('unit') or 'steps'
+    return texts.text('rendering', share=share, done=done, total=total, unit=unit)
+
+
+ASCII_DESCRIPTION = {
+    'ru': 'Текстовый рендер сцены знаками — для того, кто не видит картинок, или для быстрого взгляда текстом. '
+          'Ракурс — камера сцены (по умолчанию — активная) или виды через запятую (front, iso, sides…; без камеры '
+          'в сцене — виды по умолчанию), над каждым — подпись. mode: BRIGHTNESS — яркость знаками палитры, BLOCK / '
+          'BLOCK5 / BLOCK3 — блочные знаки (чётче силуэт). ramp — своя палитра от тёмного к светлому, invert — '
+          'наоборот.',
+    'en': 'A text render of the scene with characters — for one who cannot see pictures, or a quick look as text. '
+          'The angle is a scene camera (the active one by default) or views through commas (front, iso, sides…; '
+          'with no camera in the scene — the default views), each with a caption above. mode: BRIGHTNESS — '
+          'brightness by the ramp characters, BLOCK / BLOCK5 / BLOCK3 — block characters (a sharper outline). ramp '
+          '— your own ramp from dark to light, invert — the other way round.',
+}
+COLS_HELP = {'ru': 'ширина одного вида, знаков', 'en': 'width of one view, characters'}
+ROWS_HELP = {'ru': 'высота одного вида, строк', 'en': 'height of one view, lines'}
+MODE_HELP = {'ru': 'BRIGHTNESS, BLOCK, BLOCK5 или BLOCK3', 'en': 'BRIGHTNESS, BLOCK, BLOCK5 or BLOCK3'}
+RAMP_HELP = {'ru': 'палитра знаков от тёмного к светлому', 'en': 'the character ramp from dark to light'}
+INVERT_HELP = {'ru': 'true — светлое тёмными знаками', 'en': 'true — light with dark characters'}
+
+
+@refusing
+async def render_ascii(scene, cols=None, rows=None, mode=None, ramp=None, invert=None, views=None, camera=None):
+    settings = state.SETTINGS
+    width = _whole(cols, settings.ascii_views.cols, 'cols', *limits.ASCII_COLS)
+    height = _whole(rows, settings.ascii_views.rows, 'rows', *limits.ASCII_ROWS)
+    kind = choice(mode or 'BRIGHTNESS', ASCII_MODES, 'mode')
+    palette = str(ramp or '')
+    if len(palette) == 1 or len(palette) > limits.MAX_RAMP:
+        raise Refusal(texts.text('bad_argument', error=f'ramp: from 2 to {limits.MAX_RAMP} characters'))
+    views = (views or '').strip()
+    camera = (camera or '').strip()
+    if views and camera:
+        raise Refusal(texts.text('bad_argument', error='give views or camera, not both'))
+    chunk, fmt = await scene_chunk(scene)
+    text = await effector('converter_model_ascii').invoke_async(
+        chunk, {'views': views, 'camera': camera, 'cols': width, 'rows': height, 'mode': kind, 'ramp': palette,
+                'invert': flag(invert, 'invert', False)})
+    return '\n'.join([texts.text('ascii', scene=visible(chunk) or scene), text.text])
 
 
 def tools(settings):
@@ -243,4 +297,14 @@ def tools(settings):
                      ToolArgument('camera', 'text', CAMERA_HELP, optional=True),
                      ToolArgument('views', 'text', VIEWS_HELP, optional=True)],
                     group=GROUP_RENDER, timeout=RENDER_TIMEOUT), render_scene),
+        (descriptor('render_ascii', ASCII_DESCRIPTION,
+                    [ToolArgument('scene', 'text', SCENE_HELP),
+                     ToolArgument('cols', 'text', COLS_HELP, optional=True, default=str(settings.ascii_views.cols)),
+                     ToolArgument('rows', 'text', ROWS_HELP, optional=True, default=str(settings.ascii_views.rows)),
+                     ToolArgument('mode', 'text', MODE_HELP, optional=True, default='BRIGHTNESS'),
+                     ToolArgument('ramp', 'text', RAMP_HELP, optional=True),
+                     ToolArgument('invert', 'text', INVERT_HELP, optional=True, default='false'),
+                     ToolArgument('views', 'text', VIEWS_HELP, optional=True),
+                     ToolArgument('camera', 'text', CAMERA_HELP, optional=True)],
+                    group=GROUP_RENDER), render_ascii),
     ]

@@ -82,3 +82,30 @@ class ApplyStand(Graphics3dStandCase):
         only = await within(self.effector('analyzer_model_check').invoke_async(self.two_boxes(), {'object': 'lid'}),
                             300)
         self.assertEqual(only['bodies'], 1)
+
+    async def test_measures_of_the_scene_and_one_body(self):
+        answer = await within(self.effector('analyzer_model_measure').invoke_async(self.two_boxes()), 300)
+        self.assertEqual((answer['bodies'], answer['triangles'], answer['vertices'], answer['faces']), (2, 24, 16, 12))
+        self.assertAlmostEqual(answer['volume'], 9.0)
+        self.assertAlmostEqual(answer['height'], 3.0)
+        self.assertTrue(answer['closed'])
+        only = await within(self.effector('analyzer_model_measure').invoke_async(self.two_boxes(), {'object': 'lid'}),
+                            300)
+        self.assertEqual((only['bodies'], only['volume']), (1, 1.0))
+
+    async def test_measure_and_check_clean_assertions(self):
+        from kernel.rules import CheckContext
+
+        async def check(spec, argument):
+            tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(spec, format='structure', strict=True)
+            self.assertFalse(tree.is_sync_allowed, 'сцена считается в пуле — только асинхронно')
+            return await within(tree.check_async(argument, CheckContext(reason_depth=-1, language='en')), 300)
+
+        scene = self.two_boxes()
+        spec = {'assert': 'scene.measure', 'name': 'triangles', 'inner': {'assert': 'num.in_range', 'min': 1,
+                                                                          'max': 100}}
+        self.assertIs(await check(spec, scene), True)
+        spec['inner'] = {'assert': 'num.in_range', 'min': 1, 'max': 10}
+        self.assertIsNot(await check(spec, scene), True)
+        self.assertIs(await check({'assert': 'scene.check_clean', 'kinds': ['INSIDE_OUT']}, scene), True)
+        self.assertIs(await check({'assert': 'scene.check_clean'}, scene), True)

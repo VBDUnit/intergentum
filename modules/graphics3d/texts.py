@@ -39,6 +39,9 @@ TEXTS = {
     'shot_default': {'ru': 'виды по умолчанию', 'en': 'the default views'},
     'engine_card': {'ru': 'видеокарта', 'en': 'graphics card'},
     'engine_scanline': {'ru': 'сканлайн', 'en': 'scanline'},
+    'ascii': {'ru': 'ASCII-рендер {scene}:', 'en': 'ASCII render of {scene}:'},
+    'rendering': {'ru': 'Рендер идёт: {share} ({unit} {done}/{total}).',
+                  'en': 'Rendering: {share} ({unit} {done}/{total}).'},
     'rendered': {'ru': 'Рендер {scene}: {engine}, {where}, {width}x{height}, сэмплов на сторону пикселя: {samples}.',
                  'en': 'Render of {scene}: {engine}, {where}, {width}x{height}, samples per pixel side: {samples}.'},
     'shot_active': {'ru': 'активная камера сцены (без неё — виды по умолчанию)',
@@ -54,16 +57,19 @@ TEXTS = {
     'warnings': {'ru': 'Предупреждения:', 'en': 'Warnings:'},
     'imported': {'ru': 'Прочитано: {file} → объект {object} в сцене {scene}.',
                  'en': 'Read: {file} → object {object} in the scene {scene}.'},
-    'm3d_import': {'ru': 'это уже сцена .m3d: передавайте её в scene других тулов как есть; слить две сцены .m3d '
-                         'пока нельзя — экспортируйте одну в glb и импортируйте её в другую.',
-                   'en': 'this is already a .m3d scene: pass it in scene of other tools as is; merging two .m3d scenes '
-                         'is not available yet — export one to glb and import it into the other.'},
+    'm3d_import': {'ru': 'это уже сцена .m3d: передавайте её в scene других тулов как есть; влить её в другую сцену '
+                         '— import_model со scene или merge_scenes.',
+                   'en': 'this is already a .m3d scene: pass it in scene of other tools as is; to merge it into another '
+                         'scene — import_model with scene, or merge_scenes.'},
     'm3d_part': {'ru': 'один объект в .m3d не записывается: возьмите glb (без потерь для мешей и материалов) или '
                        'запишите сцену целиком.',
                  'en': 'one object is not written to .m3d: take glb (lossless for meshes and materials) or write the '
                        'whole scene.'},
-    'changed': {'ru': 'Изменено: {scene} → {file}. Дальше передавайте в scene эту версию.',
-                'en': 'Changed: {scene} → {file}. Pass this version in scene from now on.'},
+    # Имя новой версии в ленте агента тул не знает: занятое имя ядро продолжает припиской « (2)», « (3)»… (арх 005).
+    'changed': {'ru': 'Изменено: {scene}. Новая версия приложена к этому ответу; в вашей ленте у неё следующее '
+                      'свободное имя той же сцены ({file} → {stem} (2).{ext}, (3)…) — дальше передавайте в scene её.',
+                'en': 'Changed: {scene}. The new version is attached to this answer; in your feed it has the next free '
+                      'name of the same scene ({file} → {stem} (2).{ext}, (3)…) — pass that one in scene from now on.'},
     'analyzed': {'ru': 'Проверка и меры сцены {scene}:', 'en': 'Checks and measures of the scene {scene}:'},
     'exported': {'ru': 'Записано: {scene} → {files}.', 'en': 'Written: {scene} → {files}.'},
     'neighbours': {'ru': 'Главный файл ссылается на соседей по их именам: сохраняйте их в одну папку под этими '

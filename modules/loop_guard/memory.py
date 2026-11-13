@@ -15,17 +15,20 @@ DONE_MEMORY = 64
 
 
 class FieldWindow:
-    """Поле генерации (`content`, `thinking`) текущего ответа: сколько символов уже просмотрено и сколько набралось с
-    последнего дорогого такта."""
-    __slots__ = ('seen', 'since_expensive')
+    """Поле генерации (`content`, `thinking`) текущего ответа: сколько символов уже просмотрено; сколько набралось с
+    последнего дорогого такта — у каждого дорогого детектора своё; записные книжки детекторов; `alert` — неточный
+    детектор что-то заподозрил: дорогой поиск точного повтора идёт чаще (П1: подозрение учащает проверку)."""
+    __slots__ = ('seen', 'since', 'notes', 'alert')
 
     def __init__(self):
         self.seen = 0
-        self.since_expensive = 0
+        self.since = {}
+        self.notes = {}
+        self.alert = False
 
 
 class Memory:
-    __slots__ = ('message_id', 'fields', 'feed', 'tools', 'done', 'order')
+    __slots__ = ('message_id', 'fields', 'feed', 'tools', 'done', 'order', 'last_own_text', 'notes')
 
     def __init__(self, feed_size):
         self.message_id = None               # ответ, чей поток сейчас смотрим
@@ -34,6 +37,8 @@ class Memory:
         self.tools = collections.deque(maxlen=feed_size)   # (отпечаток тройки «тул, аргументы, результат», id ответа)
         self.done = set()
         self.order = collections.deque()
+        self.last_own_text = None            # текст последнего своего законченного сообщения (для D8)
+        self.notes = {}                      # записные книжки ленточных детекторов
 
     def window(self, message_id, field):
         """Окно поля потока; новый ответ — окна с нуля."""
