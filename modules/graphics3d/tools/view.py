@@ -6,8 +6,8 @@
 стандартным светом: секунды. Работа — конвертером модуля `converter_model_render` в пуле (тело либу не зовёт, арх
 §7.0). Ответ — текст (короткое имя → объект, цвет, пиксели, подписано ли; предупреждения либы) и кадр сырьём картинок
 (`image/bgra8`; кодирование и доводка под модель — у модуля картинок). Снапшот-контракт — РЕСТАРТ, только чтение."""
-from kernel.activities import KEEP_META
 from kernel.entities.message import Message
+from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
 from modules.graphics3d import limits, state, texts
@@ -152,8 +152,8 @@ SAMPLES_HELP = {'ru': 'сэмплов на сторону пикселя (CYCLES
                 'en': 'samples per pixel side (CYCLES, RAYTRACE); passes (PROGRESSIVE)'}
 WIDTH_HELP = {'ru': 'ширина кадра, пикселей', 'en': 'frame width, pixels'}
 HEIGHT_HELP = {'ru': 'высота кадра, пикселей', 'en': 'frame height, pixels'}
-#: Таймаут финала по умолчанию, секунды: по пределу времени эффектора рендера (дольше его пул всё равно не даст).
-RENDER_TIMEOUT = 600
+#: Таймаут финала по умолчанию, секунды: час — как предел времени эффектора рендера по ходу (решение владельца 12.11).
+RENDER_TIMEOUT = 3600
 
 
 def _whole(text, default, argument, low, high):
@@ -201,26 +201,29 @@ async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None,
 
 
 async def live_render(chunk, parameters):
-    """Финал потоком кадров (`converter_model_render_live`): промежуточные — одним сообщением хода в ленте тула
-    (картинка и мета хода, сообщение переписывается каждым новым кадром — его рисует вид ноды `render`), итоговый —
-    результат. Сеанс закрывается и при отмене тула: рендер в воркере прерывается."""
+    """Финал потоком кадров (`converter_model_render_live`): каждый промежуточный кадр — новое сообщение в ленте тула
+    (картинка, строка хода и мета хода — их рисует вид ноды `render`), итоговый — результат тула. Оборвётся тул до
+    итога — последним в ленте останется сообщение хода, по нему видно, где рендер встал. Сеанс закрывается и при
+    отмене тула: рендер в воркере прерывается."""
     ctx = state.CTX
     activity = ctx.kernel_get_current_activity_atomic()
-    shown = None
     async with effector('converter_model_render_live').session_async(chunk, parameters) as session:
         async for frame in session:
             found, progress = frame.meta.find_visible(PROGRESS_KEY)
             if found and progress.get('final'):
                 return frame
-            message = Message((frame,), author=activity.id)
-            if shown is None:
-                ctx.kernel_add_message_atomic(activity.id, message)
-                shown = message.id
-            else:
-                ctx.kernel_replace_message_content_atomic(activity.id, shown, message, KEEP_META)
-            live = ctx.kernel_get_message_atomic(activity.id, shown)
-            live.meta.set(AREA_SEMILOCAL, PROGRESS_KEY, progress if found else {})
+            message = Message((TextChunk(progress_line(progress if found else {})), frame), author=activity.id)
+            message.meta.set(AREA_SEMILOCAL, PROGRESS_KEY, progress if found else {})
+            ctx.kernel_add_message_atomic(activity.id, message)
     raise RuntimeError('converter_model_render_live: the stream ended without the final frame')
+
+
+def progress_line(progress):
+    """Строка хода словами: доля и счёт единиц (тайлы, проходы, виды)."""
+    fraction = progress.get('fraction', -1.0)
+    share = f'{round(100 * fraction)}%' if isinstance(fraction, float) and fraction >= 0 else '…'
+    done, total, unit = progress.get('done', 0), progress.get('total', 0), progress.get('unit') or 'steps'
+    return texts.text('rendering', share=share, done=done, total=total, unit=unit)
 
 
 ASCII_DESCRIPTION = {
