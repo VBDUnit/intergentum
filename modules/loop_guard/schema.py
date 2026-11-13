@@ -36,7 +36,6 @@ class StagesSettings:
 @dataclasses.dataclass
 class LogSettings:
     calibration: bool = True
-    ring: int = 1992
 
 
 @dataclasses.dataclass

@@ -6,7 +6,7 @@
 поэтому друг на друга не накладываются; задачи лечения её не читают (всё нужное им — в вердикте). Инцидент
 (`INCIDENTS`) неизменяемый и меняется целиком «сравнить и заменить» словаря: его меняют и обработчики, и задачи."""
 from sync.atomic import Atomic
-from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
+from sync.collections_concurrent import ConcurrentDict
 
 CTX = None
 SETTINGS = None
@@ -27,14 +27,12 @@ EPOCH = Atomic(0)
 SEQUENCE = Atomic(0)
 #: Сколько задач лечения идёт сейчас (выгрузка их не рвёт: дорабатывают, канон §4; стенд ждёт их конца).
 CURING = Atomic(0)
-#: Журнал калибровки: последние записи (П6 канона), ограничен `[log].ring`.
-LOG = ConcurrentQueue('loop-guard-log')
 #: Агент → сколько раз подряд дорогой такт вышел за бюджет (предупреждение — раз на серию).
 OVERBUDGET = ConcurrentDict('loop-guard-overbudget')
 
 
 def reset():
-    global CTX, SETTINGS, POLICIES, TEXTS, MARKERS, SUBSCRIPTIONS, MEMORY, INCIDENTS, EPOCH, LOG, OVERBUDGET, SEQUENCE, CURING
+    global CTX, SETTINGS, POLICIES, TEXTS, MARKERS, SUBSCRIPTIONS, MEMORY, INCIDENTS, EPOCH, OVERBUDGET, SEQUENCE, CURING
     CTX = None
     SETTINGS = None
     POLICIES = {}
@@ -44,7 +42,6 @@ def reset():
     MEMORY = ConcurrentDict('loop-guard-memory')
     INCIDENTS = ConcurrentDict('loop-guard-incidents')
     EPOCH = Atomic(EPOCH.get() + 1)
-    LOG = ConcurrentQueue('loop-guard-log')
     OVERBUDGET = ConcurrentDict('loop-guard-overbudget')
     SEQUENCE = Atomic(0)
     CURING = Atomic(0)
