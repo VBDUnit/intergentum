@@ -35,6 +35,8 @@ US = 1_000_000
 #: проверку). Вчетверо — 128 символов при умолчании 512: поиск по хвосту в 4096 символов ~0,4 мс, на порцию генерации
 #: выходит в пределах бюджета.
 ALERT_SPEEDUP = 4
+#: Запись в книжке детектора: какой уровень подозрения на этом поле уже записан в журнал.
+NOTED = 'noted_level'
 
 
 def _value(meta, key):
@@ -106,6 +108,10 @@ def portion(ctx, activity, message):
                                        notes)
         if verdict is None:
             continue
+        if verdict.level < guardkit.CONFIRMED:
+            if verdict.level <= notes.get(NOTED, guardkit.NONE):
+                continue                                 # то же подозрение на том же поле — журнал уже знает
+            notes[NOTED] = verdict.level
         if not detector.exact:
             window.alert = True                          # подозрение учащает поиск точного повтора (П1)
         judge(ctx, agent_id, verdict, chosen, observe)
@@ -229,8 +235,8 @@ def calibrate(ctx, agent_id, verdict, decision, observe, chosen):
     """Журнал калибровки (П6): кто, какой детектор, уровень, повторы, решение; тексты — никогда (Redaction §14а).
     Журнал — оповещения ядра TRACE `loop_guard.calibration`: они ложатся в журнал снимков (центральная трасса), своего
     хранилища у модуля нет."""
-    if not state.SETTINGS.log.calibration:
-        return
+    if not state.SETTINGS.log.calibration or decision.action == guardkit.IGNORE:
+        return                                           # «уже лечится» — журналу не новость
     what = 'было бы ' if observe and decision.action in (guardkit.OPEN, guardkit.ESCALATE) else ''
     ctx.kernel_notify_atomic(SEVERITY_TRACE, 'loop_guard.calibration',
                              f'агент {agent_id.value}: детектор {verdict.detector} ({verdict.source}), уровень '

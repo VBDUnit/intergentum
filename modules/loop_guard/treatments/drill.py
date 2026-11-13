@@ -15,13 +15,14 @@
   петля, не сжимается (`keep` сообщений перед петлёй, умолчание 1). Модуля сжатия нет — замена `drill_tail`.
 
 В потоке ответ агента обрывается до сверла (шаг `abort`), поток за это время успевает дописать ещё копий — поэтому
-повтор ищется заново по окончательному тексту поля (детектором повторений ядра, блок не короче прицела). Замена —
+повтор ищется заново по окончательному тексту поля (`repeats.find`: символами и по предложениям — длинный абзац
+вырезается целиком; блок не короче прицела). Замена —
 копией чанка ядра и «сравнить и заменить» по тем же чанкам (`pitfalls.md`, чужая мета чанка: мета инференса на поле
 сохраняется); не сошлось — перечитать и снова. В ленте удаляются только свои сообщения агента; чужие и ответы тулов
 (слоты — механика ядра) не трогаются."""
 from kernel.activities import ContentComparison, MessageNotFoundError
 from kernel.modules.model import FUNCTION_ASYNC
-from modules.loop_guard import state
+from modules.loop_guard import repeats, state
 from modules.loop_guard.detectors.base import FeedTarget, StreamTarget
 from modules.loop_guard.treatments.base import Treatment
 
@@ -143,11 +144,10 @@ def _trim(ctx, agent_id, target, level):
         if index is None:
             return
         text = chunks[index].text
-        repetition = ctx.kernel_find_repetition_atomic(text[-TAIL_CHARS:], target.period, 2)
-        if repetition is None:
+        loop = repeats.find(ctx, text, TAIL_CHARS, target.period)
+        if loop is None:
             return
-        start = len(text) - repetition.length
-        cut = start + repetition.period if level == KEEP_FIRST else start
+        cut = loop.start + loop.period if level == KEEP_FIRST else loop.start
         new = list(chunks)
         new[index] = ctx.kernel_copy_chunk_atomic(chunks[index], content=text[:cut])
         exchanged, _current = ctx.kernel_compare_exchange_message_content_atomic(

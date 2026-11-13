@@ -74,5 +74,29 @@ def _asserts():
     return '```python\n' + 'self.assertTrue(ok)\n' * 4 + 'self.assertEqual(count, 4)\n```'
 
 
+def _unicode_box():
+    """Таблица псевдографикой (вывод тулов и ответы моделей): длинные ряды `─`, `═`, `│` — оформление, не петля."""
+    top, middle, bottom = '┌' + '─' * 60 + '┐', '├' + '─' * 60 + '┤', '└' + '─' * 60 + '┘'
+    rows = [f'│ {f"task {index}: done in {index * 3} s":<58} │' for index in range(1, 16)]
+    return 'Status:\n' + '\n'.join([top] + rows[:1] + [middle] + rows[1:] + [bottom]) + '\n' + '═' * 80 + '\nAll done.'
+
+
+def _dots_grid():
+    """Поле игры или карта: точки и решётки рядами."""
+    return 'Board:\n' + '\n'.join('.' * 30 + '#' + '.' * 30 for _ in range(20)) + '\nYour move.'
+
+
+def _csv_zeros():
+    return 'matrix.csv:\n' + '\n'.join(','.join(['0'] * 16) for _ in range(40)) + '\nSaved.'
+
+
+def _ellipsis():
+    return 'Loading' + '…' * 40 + ' done. Waiting' + '.' * 60 + ' ready.'
+
+
+def _dashes():
+    return 'Chapter one\n' + '—' * 50 + '\nIt began on a quiet morning.\n' + '–' * 50 + '\nThe end.'
+
+
 CORPUS = (_code(), _table(), _numbered(), _separators(), _log(), _poem(), _json(), _reasoning(), _hexdump(), _box(),
-          _html(), _asserts())
+          _html(), _asserts(), _unicode_box(), _dots_grid(), _csv_zeros(), _ellipsis(), _dashes())
