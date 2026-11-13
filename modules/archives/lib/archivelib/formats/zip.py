@@ -26,7 +26,8 @@ from ..safety import MemberKind
 from ..safety.content_policy import ContentPolicy, Crc32Checker
 from ..codec.pipeline import Passthrough
 from ..codec.inflate import DeflateInflate, Bzip2Inflate, ZipLzmaInflate
-from ..exceptions import CorruptArchive, UnsupportedFeature, PasswordRequired, MemberNotFound
+from ..exceptions import (CorruptArchive, UnsupportedFeature, PasswordRequired,
+                          BadPassword, MemberNotFound)
 from ..veg import KIB_SHIFT
 from .dostime import dos_to_unix
 from ..crypto.schemes import WinZipAesScheme, ZipCryptoScheme
@@ -64,7 +65,7 @@ class _ZipEntry:
     """Внутренняя запись CD со всем, что нужно для выдачи члена."""
     __slots__ = ("name", "name_raw", "method", "comp_size", "uncomp_size", "crc",
                  "lfh_offset", "flag", "is_dir", "kind",
-                 "aes_strength", "aes_method", "mtime")
+                 "aes_strength", "aes_method", "aes_version", "mtime", "dos_time")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -144,8 +145,10 @@ class _MemoryMemberStream(MemberStream):
     через фильтр инфляции. Для шифрованных членов (WinZip-AES/ZipCrypto), где весь
     зашифрованный блок читается и дешифруется целиком (HMAC-проверка до выдачи)."""
 
-    def __init__(self, entry, creature, comp_data, filt, crc_checker):
+    def __init__(self, entry, creature, comp_data, filt, crc_checker,
+                 weak_password_check=False):
         super().__init__(entry, creature)
+        self._weak_pw = weak_password_check
         self._comp = comp_data
         self._pos = 0
         self._filter = filt
@@ -154,8 +157,14 @@ class _MemoryMemberStream(MemberStream):
         self._pending = bytearray()
 
     def _read_chunk(self, size):
-        while len(self._pending) < size and not self._finished:
-            self._pump()
+        try:
+            while len(self._pending) < size and not self._finished:
+                self._pump()
+        except CorruptArchive as e:
+            if self._weak_pw:
+                raise BadPassword("zip: wrong password or damaged data ({0!r}: {1})".format(
+                    self._entry.name, e))
+            raise
         if self._pending:
             out = bytes(self._pending[:size])
             del self._pending[:size]
@@ -246,16 +255,16 @@ class ZipArchive(Archive):
                 extra_raw, comp_size, uncomp_size, lfh_off)
 
             is_dir = name.endswith("/")
-            aes_strength = aes_method = None
+            aes_strength = aes_method = aes_version = None
             if method == _M_AES:
-                aes_strength, aes_method = self._parse_aes_extra(extra_raw)
+                aes_strength, aes_method, aes_version = self._parse_aes_extra(extra_raw)
             ze = _ZipEntry(
                 name=name, name_raw=bytes(name_raw), method=method, comp_size=comp_size,
                 uncomp_size=uncomp_size, crc=crc, lfh_offset=lfh_off,
                 flag=flag, is_dir=is_dir,
                 kind=MemberKind.DIR if is_dir else MemberKind.FILE,
-                aes_strength=aes_strength, aes_method=aes_method,
-                mtime=dos_to_unix(mdate, mtime))
+                aes_strength=aes_strength, aes_method=aes_method, aes_version=aes_version,
+                mtime=dos_to_unix(mdate, mtime), dos_time=mtime)
             zentries.append(ze)
             entries.append(ze_to_entry(ze))
 
@@ -298,16 +307,19 @@ class ZipArchive(Archive):
             data_offset, ze.comp_size, filt, crc_checker)
 
     def _parse_aes_extra(self, extra_raw):
-        """Разобрать WinZip-AES extra-поле (id 0x9901): вернуть (strength, real_method)."""
+        """Разобрать WinZip-AES extra-поле (id 0x9901): вернуть (strength,
+        real_method, vendor_version). Версия 2 (AE-2) обнуляет CRC: целостность
+        держит только HMAC."""
         i = 0
         while i + 4 <= len(extra_raw):
             hid, hlen = struct.unpack("<HH", extra_raw[i:i + 4])
             body = extra_raw[i + 4:i + 4 + hlen]
             if hid == 0x9901 and len(body) >= 7:
                 # version(2) vendor(2)="AE" strength(1) method(2)
+                version = struct.unpack("<H", body[0:2])[0]
                 strength = body[4]
                 real_method = struct.unpack("<H", body[5:7])[0]
-                return strength, real_method
+                return strength, real_method, version
             i += 4 + hlen
         raise CorruptArchive("WinZip-AES: extra field 0x9901 missing")
 
@@ -338,7 +350,8 @@ class ZipArchive(Archive):
                           uncomp_size=ze.uncomp_size, crc=ze.crc, lfh_offset=0,
                           flag=0, is_dir=False, kind=ze.kind)
         filt = self._make_filter(inner)
-        crc_checker = Crc32Checker(ze.crc, name, self._cp)
+        # AE-2 обнуляет CRC намеренно: сверять нечего, HMAC уже сверен выше
+        crc_checker = Crc32Checker(None if ze.aes_version == 2 else ze.crc, name, self._cp)
         return _MemoryMemberStream(ze_to_entry(ze), self._creature,
                                    plaintext_comp, filt, crc_checker)
 
@@ -350,8 +363,13 @@ class ZipArchive(Archive):
         self._stream.seek(data_offset)
         blob = self._stream.read(ze.comp_size)
         scheme = ZipCryptoScheme()
-        # проверочный байт: старший байт CRC (или времени для data descriptor)
-        check = (ze.crc >> 24) & 0xFF
+        # проверочный байт (APPNOTE 6.1.6): старший байт CRC, а при data
+        # descriptor (бит 3) — старший байт DOS-времени: CRC ещё неизвестен,
+        # когда пишется заголовок шифрования
+        if ze.flag & _FLAG_DATA_DESCRIPTOR:
+            check = (ze.dos_time >> 8) & 0xFF
+        else:
+            check = (ze.crc >> 24) & 0xFF
         plaintext_comp = scheme.decrypt(self._password, blob, check_byte=check,
                                         creature=self._creature)
         inner = _ZipEntry(name=ze.name, method=ze.method, comp_size=len(plaintext_comp),
@@ -359,8 +377,11 @@ class ZipArchive(Archive):
                           flag=0, is_dir=False, kind=ze.kind)
         filt = self._make_filter(inner)
         crc_checker = Crc32Checker(ze.crc, name, self._cp)
+        # проверочный байт ZipCrypto пропускает чужой пароль с вероятностью
+        # 1/256: сбой распаковки или CRC значит неверный пароль либо порчу
         return _MemoryMemberStream(ze_to_entry(ze), self._creature,
-                                   plaintext_comp, filt, crc_checker)
+                                   plaintext_comp, filt, crc_checker,
+                                   weak_password_check=True)
 
     # ---- разбор EOCD / поиск CD ----
     def _find_eocd(self, stream, size):
@@ -514,7 +535,7 @@ def ze_to_entry(ze):
     encrypted = bool(ze.flag & _FLAG_ENCRYPTED) or ze.method == _M_AES
     real = ze.aes_method if ze.method == _M_AES else ze.method
     crc = ze.crc
-    if ze.method == _M_AES and not crc:
+    if ze.method == _M_AES and (ze.aes_version == 2 or not crc):
         crc = None          # AE-2 обнуляет CRC: целостность держит HMAC
     if ze.is_dir:
         method = None

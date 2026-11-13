@@ -77,7 +77,10 @@ class WinZipAesScheme(CryptoScheme):
         if auth_code is not None:
             actual = hmac.new(keys["hmac_key"], ciphertext, hashlib.sha1).digest()
             if not hmac.compare_digest(actual[:_WINZIP_AUTH_LEN], auth_code):
-                raise BadPassword("WinZip-AES: authentication code mismatch (wrong password or damaged data)")
+                # пароль уже подтверждён проверочным значением в derive_key:
+                # несошедшийся HMAC — порча данных
+                raise CorruptArchive("WinZip-AES: authentication code mismatch: damaged data; "
+                                     "the password is correct")
         # AES-CTR, счётчик LE начиная с 1
         counter0 = (1).to_bytes(16, "little")
         return aes_ctr(keys["key"], ciphertext, counter0,

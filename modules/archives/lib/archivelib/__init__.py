@@ -60,7 +60,7 @@ from .formats import open, open_nested, create, sniff
 from .formats import ZipWriter, TarWriter, SingleFileWriter, SevenZipArchive
 from .formats import SingleFileArchive, gzip_stored_name, gzip_stored_mtime
 
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 
 __all__ = [
     # открыть / создать
