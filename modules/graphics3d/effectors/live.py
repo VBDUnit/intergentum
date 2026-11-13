@@ -14,9 +14,9 @@
 приходят сеансу почтовым ящиком (без потолка: кусок тайлов терять нельзя). Закрытие сеанса (отмена тула, таймаут) поднимает флаг
 останова — наблюдатель на следующем вызове прерывает рендер исключением, как велит либа."""
 from kernel.entities.meta import AREA_SEMILOCAL
-from kernel.multimodal import END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter, Field
+from kernel.multimodal import END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter, ExternalClass, Field
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
-from modules.graphics3d import formats
+from modules.graphics3d import formats, state
 from modules.graphics3d.effectors.common import Warnings, body, input_refusal, limits, multiplier_field, prepare
 from modules.graphics3d.effectors.scene import MANIFEST_KEY, RENDER_COST, WARNINGS_KEY, draw, manifest_entries
 from modules.graphics3d.effectors.views import scene_of
@@ -72,7 +72,11 @@ def _boxes(tiles):
 
 
 class LiveRenderSession(AsyncEffectorSession):
-    """Поток кадров рендера: промежуточные (по ходу) и итоговый последним."""
+    """Поток кадров рендера: промежуточные (по ходу) и итоговый последним. `GUARD` — сторож многопроцессного рендера
+    (замок на машину); у этого класса его нет — рендер в одном процессе; паспорт берёт наследника с замком из кода
+    внешней среды."""
+
+    GUARD = None
 
     async def open(self, input=None):
         self.input = input
@@ -126,7 +130,7 @@ class LiveRenderSession(AsyncEffectorSession):
             scene = scene_of(data, hint, parameters)
             observer = (self._observer(limits(parameters), _single_frame(scene, parameters))
                         if parameters.get('progress', True) else None)
-            picture, frames, _ = draw(scene, parameters, observer)
+            picture, frames, _ = draw(scene, parameters, observer, stopped=self._stop.get, guard=self.GUARD)
             chunk = DetachedBinaryChunk(png_of(picture, limits(parameters)), type_hint='image/png', extension='png')
             chunk.meta.set(AREA_SEMILOCAL, PROGRESS_KEY,
                            {'fraction': 1.0, 'unit': '', 'done': 0, 'total': 0, 'view': 0, 'views': 0,
@@ -187,7 +191,10 @@ def effectors(settings):
     """Паспорт: финал по ходу работы (пул, поток на выходе, не маршрутизируемый)."""
     side = settings.viewport.max_size
     return [
-        Converter(name='converter_model_render_live', session=LiveRenderSession, execution=EXECUTION_POOL_ONLY,
+        Converter(name='converter_model_render_live',
+                  session=ExternalClass('modules.graphics3d.effectors.external_environment.render',
+                                        'LockedLiveRenderSession'),
+                  execution=EXECUTION_POOL_ONLY,
                   output_stream=True, pairs=tuple((hint, 'image/png') for hint in formats.MODEL_HINTS),
                   parameters=(Field('level', 'str', default='SURFACE'), Field('views', 'str', default=''),
                               Field('camera', 'str', default=''), Field('width', 'int', default=side),
@@ -196,6 +203,7 @@ def effectors(settings):
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
                               Field('progress', 'bool', default=bool(settings.render.show_progress)),
+                              Field('workers', 'int', default=int(state.RENDER_PROCESSES)),
                               Field('progress_every', 'float', default=float(settings.render.progress_every)),
                               multiplier_field(settings.limits.multiplier)),
                   routable=False, lossy=True, cost=RENDER_COST, max_duration=LIVE_DURATION),

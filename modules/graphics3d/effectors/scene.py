@@ -13,6 +13,7 @@
   сцены; ракурсы — виды масок (имена Blender) одним коллажом с подписями видов (`views`: перечень через запятую,
   `sides`, `sides_and_corners`) или камера сцены по имени; без ракурса и камеры — активная камера, без неё — виды
   `[viewport].views`. Манифест разметки — в мету кадра (общий на все виды коллажа)."""
+import contextlib
 import math
 
 from kernel.entities.chunks import TextChunk
@@ -135,10 +136,11 @@ def renderer(hardware, engine=''):
     return micro3d.FastNativeAcceleratedRenderer() if hardware else micro3d.ProjectionRenderer()
 
 
-def draw(scene, parameters, observer=None):
+def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None):
     """Кадр по параметрам рендера → `(картинка, кадры либы)`: камерой (по имени, иначе активной) или коллажом видов.
     `observer(главный элемент кадра)` → наблюдатель хода либы `on_progress(доля, ход)` (у коллажа — на каждый вид по
-    очереди)."""
+    очереди). Многопроцессный рендер (`workers` > 1) идёт под `guard(stopped)` — замком «один такой рендер на машину»
+    из кода внешней среды (`effectors/external_environment/render.py`); без сторожа — в одном процессе."""
     level = str(parameters['level']).upper()
     if level not in LEVELS:
         raise EffectorInputError(f'level is one of {", ".join(LEVELS)}; got {parameters["level"]!r}')
@@ -156,11 +158,15 @@ def draw(scene, parameters, observer=None):
     if engine_name == 'PROGRESSIVE' and views:
         raise EffectorInputError('PROGRESSIVE renders one camera frame: give a camera or none (the active camera), '
                                  'not views')
+    workers = int(parameters.get('workers') or 1) if guard is not None else 1
+    if workers > 1:
+        # многопроцессный рендер либы (арх §3.1): процессы — пулом либы, один такой рендер на машину (замок)
+        light['workers'] = workers
     if observer is not None:
         light['on_progress'] = observer(mode.main)
         light['progress_every'] = float(parameters.get('progress_every') or 0.05)
     engine = renderer(bool(parameters['hardware']), engine_name)
-    with lib_axes(scene):
+    with lib_axes(scene), (guard(stopped) if workers > 1 else contextlib.nullcontext()):
         node = find_camera(scene, camera) if camera else (None if views else scene.active_camera())
         if engine_name == 'PROGRESSIVE':
             # проходы трассировки путей, свод — среднее; `samples` — число проходов (арх §7.6), ход — по проходам
