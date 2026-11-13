@@ -42,7 +42,5 @@ healed_hold_sec = 9
 
 [log]
 #@ title = { ru = "Журнал калибровки", en = "Calibration log" }
-#@ help = { ru = "Каждое срабатывание и лечение — в журнал (оповещение уровня TRACE): по нему подбираются пороги.", en = "Every detection and treatment goes to the log (TRACE notification): thresholds are tuned by it." }
+#@ help = { ru = "Каждое срабатывание и лечение — в журнал: оповещение ядра уровня TRACE, оно ложится в общую трассу системы (своего хранилища у модуля нет). По журналу подбираются пороги.", en = "Every detection and treatment goes to the log: a TRACE kernel notification that lands in the system-wide trace (the module keeps no storage of its own). Thresholds are tuned by it." }
 calibration = true
-#@ title = { ru = "Записей журнала в памяти", en = "Log entries kept in memory" }
-ring = 1992

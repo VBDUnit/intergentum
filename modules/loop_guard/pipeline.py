@@ -220,14 +220,11 @@ def _watch(ctx, agent_id, chosen, chars=0, messages=0):
 
 
 def calibrate(ctx, agent_id, verdict, decision, observe, chosen):
-    """Журнал калибровки (П6): кто, какой детектор, уровень, повторы, решение; тексты — никогда (Redaction §14а)."""
+    """Журнал калибровки (П6): кто, какой детектор, уровень, повторы, решение; тексты — никогда (Redaction §14а).
+    Журнал — оповещения ядра TRACE `loop_guard.calibration`: они ложатся в журнал снимков (центральная трасса), своего
+    хранилища у модуля нет."""
     if not state.SETTINGS.log.calibration:
         return
-    entry = (agent_id.value, verdict.detector, verdict.level_name, verdict.repeats, verdict.period, decision.action,
-             decision.tact, observe, chosen.name, verdict.source)
-    state.LOG.enqueue(entry)
-    while state.LOG.size() > state.SETTINGS.log.ring:
-        state.LOG.try_dequeue()
     what = 'было бы ' if observe and decision.action in (guardkit.OPEN, guardkit.ESCALATE) else ''
     ctx.kernel_notify_atomic(SEVERITY_TRACE, 'loop_guard.calibration',
                              f'агент {agent_id.value}: детектор {verdict.detector} ({verdict.source}), уровень '
