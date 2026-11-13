@@ -73,10 +73,24 @@ SKILLS = {
                           'render_formula', 'generate_qr', 'generate_barcode', 'merge_pdf', 'split_pdf',
                           'render_pages_overview'},
                          FACADES['documents'], ('qrencode',)),
-    'threed-modeling': ('graphics3d', 'threed', 'all-except', set(), FACADES['graphics3d'], COMMANDS['graphics3d']),
+    # решение владельца 13.11: навык моделирования — ядро тулов (описания тулов — десятки тысяч токенов контекста
+    # агента), прочее — соседними навыками по намерению
+    'threed-modeling': ('graphics3d', 'threed', 'only',
+                        {'scene_new', 'get_scene_info', 'get_object_info', 'import_model', 'export_model',
+                         'create_object', 'modify_object', 'duplicate_object', 'join_objects', 'delete_object',
+                         'boolean_operation', 'extrude_faces', 'inset_faces', 'bevel_edges', 'move_vertices',
+                         'set_material', 'get_viewport_screenshot', 'render_preview', 'analyze_model'},
+                        FACADES['graphics3d'], COMMANDS['graphics3d']),
+    'threed-detailing': ('graphics3d', 'threed', 'only',
+                         {'create_curve', 'curve_to_mesh', 'add_modifier', 'set_modifier', 'remove_modifier',
+                          'apply_modifiers', 'bridge_faces', 'select_edges_by_angle', 'mesh_cleanup',
+                          'separate_object', 'group_objects', 'merge_scenes', 'scene_check_settings'}, (), ()),
+    'threed-rendering': ('graphics3d', 'threed', 'only',
+                         {'set_material_nodes', 'set_texture', 'set_world', 'set_active_camera', 'frame_objects',
+                          'render_scene', 'render_ascii'}, (), ()),
     'threed-looking': ('graphics3d', 'threed', 'only',
-                       {'get_scene_info', 'get_object_info', 'get_viewport_screenshot', 'analyze_model',
-                        'select_edges_by_angle', 'render_ascii'}, (), ()),
+                       {'get_scene_info', 'get_object_info', 'get_viewport_screenshot', 'render_preview',
+                        'analyze_model', 'select_edges_by_angle', 'render_ascii'}, (), ()),
 }
 LADDER = {'get_alive_parent_id', 'send_message', 'finish_task'}
 
@@ -266,6 +280,10 @@ def threed_tools():
         ('get_viewport_screenshot', {'scene': scene, 'level': values(('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL')),
                                      'views': views, 'camera': name, 'markup': flag(), 'hardware': flag(),
                                      'max_size': integer(64, 2048, 4)}),
+        ('render_preview', {'scene': scene, 'objects': name,
+                            'views': any_(values(('SIDES', 'SIDES_AND_CORNERS')), views),
+                            'level': values(('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL')),
+                            'projection': values(('ORTHO', 'PERSP')), 'size': integer(64, 1024, 4)}),
         ('render_scene', {'scene': scene,
                           'engine': values(('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE')),
                           'resolution_x': integer(16, 4096, 4), 'resolution_y': integer(16, 4096, 4),

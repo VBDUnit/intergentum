@@ -14,6 +14,7 @@ from modules.graphics3d import limits, state, texts
 from modules.graphics3d.effectors.live import PROGRESS_KEY
 from modules.graphics3d.effectors.scene import ENGINES as RENDER_ENGINES
 from modules.graphics3d.effectors.scene import LEVELS, WARNINGS_KEY
+from modules.graphics3d.effectors.scene import view_names as masks_view_names
 from modules.graphics3d.effectors.views import ASCII_MODES, MANIFEST_KEY
 from modules.graphics3d.lib import micro3d_masks as masks
 from modules.graphics3d.tools.common import (GROUP_VIEW, Refusal, choice, descriptor, effector, named, refusing,
@@ -124,6 +125,61 @@ async def get_viewport_screenshot(scene, level, max_size, views=None, camera=Non
                         engine=texts.text('engine_card' if on_card else 'engine_scanline'))]
     if with_markup:
         lines += legend(manifest if found else {})
+    if found_warnings and warnings:
+        lines.append(texts.text('warnings'))
+        lines += [f'  {line}' for line in warnings]
+    return '\n'.join(lines), result
+
+
+PREVIEW_DESCRIPTION = {
+    'ru': 'Проверка видами — рассмотреть сцену или одну деталь со всех сторон, ничего не меняя. Коллаж видов с '
+          'подписями, разметка теми же именами и цветами, что в отчётах (по умолчанию OBJECT — детали, видно стыки и '
+          'зазоры). objects — имя одного объекта: виды кадрируются на нём, крупно (мелкая деталь, узкое место, угол '
+          'рамы); без него — вся сцена. views: SIDES (6 сторон, по умолчанию), SIDES_AND_CORNERS (14) или ракурсы '
+          'через запятую (front, top, iso_front_right_top …). projection: ORTHO (без искажений — размеры и стыки) '
+          'или PERSP (объём). Перед финалом и когда картинка после правки непонятна.',
+    'en': 'A views check — look at the scene or one part from every side without changing anything. A collage of '
+          'labelled views, marked with the same names and colours as in reports (OBJECT — parts — by default: joints '
+          'and gaps show). objects — the name of one object: the views frame it, close up (a small part, a narrow '
+          'place, a frame corner); without it — the whole scene. views: SIDES (6 sides, the default), '
+          'SIDES_AND_CORNERS (14) or angles through commas (front, top, iso_front_right_top …). projection: ORTHO (no '
+          'distortion — sizes and joints) or PERSP (volume). Before the final and whenever the picture after an edit '
+          'is unclear.',
+}
+PREVIEW_VIEWS_HELP = {'ru': 'SIDES (6), SIDES_AND_CORNERS (14) или ракурсы через запятую',
+                      'en': 'SIDES (6), SIDES_AND_CORNERS (14) or angles through commas'}
+OBJECTS_HELP = {'ru': 'имя одного объекта — кадрировать виды на нём; пусто — вся сцена',
+                'en': 'the name of one object — frame the views on it; empty — the whole scene'}
+PROJECTION_HELP = {'ru': 'ORTHO или PERSP', 'en': 'ORTHO or PERSP'}
+VIEW_SIDE_HELP = {'ru': 'сторона одного вида, пикселей', 'en': 'the side of one view, pixels'}
+
+
+@refusing
+async def render_preview(scene, views, level, projection, size, objects=None):
+    """Проверка видами (арх §7.5): тот же конвертер, что у тестового рендера, с кадрированием на объекте."""
+    marking = choice(level, LEVELS, 'level')
+    look = choice(projection, ('ORTHO', 'PERSP'), 'projection')
+    words = (views or '').strip()
+    preset = words.upper()
+    angles = 'sides' if preset in ('', 'SIDES') else ('sides_and_corners' if preset == 'SIDES_AND_CORNERS'
+                                                      else words)
+    count = len(masks_view_names(angles, ()))
+    columns = 1 if count == 1 else (2 if count <= 4 else (3 if count <= 9 else 4))
+    rows = -(-count // columns)
+    side = _whole(size, state.SETTINGS.views.size, 'size', 64, limits.VIEWPORT_SIDE[1] // columns)
+    target = (objects or '').strip()
+    if ',' in target:
+        raise Refusal(texts.text('bad_argument', error='objects: one object (group several first)'))
+    chunk, fmt = await scene_chunk(scene)
+    frame = await effector('converter_model_render').invoke_async(
+        chunk, {'level': marking, 'views': angles, 'camera': '', 'width': side * columns, 'height': side * rows,
+                'markup': True, 'hardware': False, 'focus': target, 'projection': look})
+    result = named(frame, f'{stem(chunk, scene)}_preview')
+    found, manifest = result.meta.find_visible(MANIFEST_KEY)
+    found_warnings, warnings = result.meta.find_visible(WARNINGS_KEY)
+    lines = [texts.text('preview', scene=visible(chunk) or scene, views=angles, projection=look, level=marking,
+                        target=target or texts.text('preview_all'), width=side * columns, height=side * rows)]
+    lines += legend(manifest if found else {})
     if found_warnings and warnings:
         lines.append(texts.text('warnings'))
         lines += [f'  {line}' for line in warnings]
@@ -286,6 +342,14 @@ def tools(settings):
                      ToolArgument('max_size', 'text', SIZE_HELP, optional=True,
                                   default=str(settings.viewport.max_size))],
                     group=GROUP_VIEW), get_viewport_screenshot),
+        (descriptor('render_preview', PREVIEW_DESCRIPTION,
+                    [ToolArgument('scene', 'text', SCENE_HELP),
+                     ToolArgument('objects', 'text', OBJECTS_HELP, optional=True),
+                     ToolArgument('views', 'text', PREVIEW_VIEWS_HELP, optional=True, default='SIDES'),
+                     ToolArgument('level', 'text', LEVEL_HELP, optional=True, default='OBJECT'),
+                     ToolArgument('projection', 'text', PROJECTION_HELP, optional=True, default='ORTHO'),
+                     ToolArgument('size', 'text', VIEW_SIDE_HELP, optional=True, default=str(settings.views.size))],
+                    group=GROUP_VIEW), render_preview),
         (descriptor('render_scene', RENDER_DESCRIPTION,
                     [ToolArgument('scene', 'text', SCENE_HELP),
                      ToolArgument('engine', 'text', ENGINE_HELP, optional=True, default=settings.render.engine),

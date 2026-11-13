@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # graphics3d: картинка видов
+area = "modules"                                  # graphics3d: навыки и render_preview
 tz = "docs_ru/dev/TZ/TZ_graphics3d_stage2.md"

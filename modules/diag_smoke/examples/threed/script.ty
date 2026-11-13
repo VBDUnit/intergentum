@@ -27,7 +27,7 @@ def python(step, cwd, lines):
 
 #: Что печатает каждый удачный шаг.
 MARKS = ["Scene created: desk.m3d", "created top (CUBE)", "collapsed to an editable mesh", "contacts:",
-         "Test render of", "ASCII render of", "OK-cq", "OK-bpy", "Blender 4.2.0"]
+         "Test render of", "Views check of", "OK-cq", "OK-bpy", "Blender 4.2.0"]
 
 def report(request):
     missing = [mark for mark in MARKS if mark not in request]
@@ -53,7 +53,7 @@ def agent(request):
     if step == 6:
         return call(6, "get_viewport_screenshot", ["scene: desk (3).m3d", "max_size: 256"])
     if step == 7:
-        return call(7, "render_ascii", ["scene: desk (3).m3d", "views: front", "cols: 40", "rows: 16"])
+        return call(7, "render_preview", ["scene: desk (3).m3d", "objects: top", "views: front, top", "size: 96"])
     if step == 8:
         return python(8, cwd, [
             'import cadquery as cq',
