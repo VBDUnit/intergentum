@@ -207,7 +207,7 @@ class ToolsStand(_ToolCalls):
                 self.assertIn(engine, text)
                 self.assertFalse(frame.meta.find_visible('graphics3d.manifest')[1], 'финал — без разметки')
 
-    async def test_render_scene_shows_its_progress_in_one_message_of_its_feed(self):
+    async def test_render_scene_shows_its_progress_in_its_feed(self):
         scene = self.scene()
         with scene.edit():
             scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
@@ -216,10 +216,13 @@ class ToolsStand(_ToolCalls):
                                resolution_y='72', camera='front_cam')
         progress_of = lambda message: {key.name: value for key, value in message.meta}.get('graphics3d.render_progress')
         shown = [message for message in feed if progress_of(message) is not None]
-        self.assertEqual(len(shown), 1, 'ход рендера — одно сообщение, переписываемое кадрами')
-        (picture,) = shown[0].chunks
+        self.assertGreaterEqual(len(shown), 1, 'ход рендера — новыми сообщениями в ленте тула')
+        last = shown[-1]
+        self.assertNotIn('no_forward', {key.name for key, _ in last.meta}, 'ход — обычное сообщение')
+        text, picture = last.chunks
+        self.assertIn('Rendering:', text.text)
         self.assertEqual(picture.type_hint, 'image/png')
-        progress = progress_of(shown[0])
+        progress = progress_of(last)
         self.assertFalse(progress['final'])
         self.assertEqual((progress['width_px'], progress['height_px']), (96, 72))
         self.assertEqual(progress['unit'], 'tiles')

@@ -40,6 +40,8 @@ TEXTS = {
     'engine_card': {'ru': 'видеокарта', 'en': 'graphics card'},
     'engine_scanline': {'ru': 'сканлайн', 'en': 'scanline'},
     'ascii': {'ru': 'ASCII-рендер {scene}:', 'en': 'ASCII render of {scene}:'},
+    'rendering': {'ru': 'Рендер идёт: {share} ({unit} {done}/{total}).',
+                  'en': 'Rendering: {share} ({unit} {done}/{total}).'},
     'rendered': {'ru': 'Рендер {scene}: {engine}, {where}, {width}x{height}, сэмплов на сторону пикселя: {samples}.',
                  'en': 'Render of {scene}: {engine}, {where}, {width}x{height}, samples per pixel side: {samples}.'},
     'shot_active': {'ru': 'активная камера сцены (без неё — виды по умолчанию)',
