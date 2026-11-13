@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "safeshell"
-version = "0.7.0"
-source_repo = "поставка SafeShell 0.7.0 (12.11.2026): исключения из запрета ссылок"
+version = "0.7.2"
+source_repo = "поставка SafeShell 0.7.2 (13.11.2026): контекст прогона; снятие процесса при выгрузке"
 source_commit = ""
 status = "ready"
 mirrors = []

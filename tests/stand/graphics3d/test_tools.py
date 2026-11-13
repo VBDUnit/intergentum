@@ -91,6 +91,32 @@ class ToolsStand(_ToolCalls):
         for short in manifest:
             self.assertIn(f'  {short}', text, 'каждое короткое имя — в списке ответа')
 
+    # --- render_preview: рассмотреть сцену или деталь, ничего не меняя (арх §7.5) ---
+
+    async def test_preview_frames_one_object_close_up(self):
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, (whole,) = await self.answer('render_preview', scene='desk.m3d', size='64')
+        found, manifest = whole.meta.find_visible('graphics3d.manifest')
+        self.assertEqual({entry['node'] for entry in manifest.values()}, {'plate', 'leg'})
+        self.assertIn('SIDES'.lower(), text)
+        text, (close,) = await self.answer('render_preview', scene='desk.m3d', objects='leg', views='front, top',
+                                           projection='PERSP', size='64')
+        self.assertEqual(close.visible_name.rsplit('.', 1)[0], 'desk_preview')
+        found, near = close.meta.find_visible('graphics3d.manifest')
+        leg = sum(entry['pixels'] for entry in near.values() if entry['node'] == 'leg')
+        leg_whole = sum(entry['pixels'] for entry in manifest.values() if entry['node'] == 'leg') / 3
+        self.assertGreater(leg, leg_whole, 'на кадре детали она крупнее, чем на виде всей сцены')
+        self.assertIn('leg', text)
+        self.assertIn('PERSP', text)
+
+    async def test_preview_refuses_unknown_object_and_several(self):
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, chunks = await self.answer('render_preview', scene='desk.m3d', objects='nope', size='64')
+        self.assertEqual(chunks, ())
+        self.assertIn('nope', text)
+        text, chunks = await self.answer('render_preview', scene='desk.m3d', objects='leg, plate', size='64')
+        self.assertEqual(chunks, ())
+
     async def test_screenshot_levels_and_views(self):
         self.attach('desk', self.m3d.encode_m3d(self.scene()))
         text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', level='object', views='top',

@@ -72,5 +72,5 @@ class ViewerStand(Graphics3dStandCase):
             manifest = tomllib.load(stream)
         self.assertEqual(sorted(manifest['types']), sorted(formats.MODEL_HINTS))
         self.assertEqual(manifest['backend'], 'render_scene_view')
-        self.assertEqual(manifest['options'], {'interactive': True, 'wants_wheel': False})
+        self.assertEqual(manifest['options'], {'interactive': True, 'wants_wheel': False, 'inline': True})
         self.assertTrue(os.path.exists(os.path.join(VIEWER_DIR, 'bridge.js')))

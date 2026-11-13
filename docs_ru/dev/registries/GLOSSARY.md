@@ -14,8 +14,8 @@
 | События смысловые | 44 |
 | События производные | 173 |
 | События модулей | 26 |
-| Ключи меты | 108 |
-| Настройки | 600 |
+| Ключи меты | 109 |
+| Настройки | 598 |
 | Оповещения | 245 |
 | Модули | 45 |
 | **Конфликты** | **47** |
@@ -1661,6 +1661,7 @@ _из `concept_120` и §15 арх-доков_
 | `loop_guard.disable` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `loop_guard.incident` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `loop_guard.policy` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `loop_guard.stage` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `mcp.annotations` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `mcp.config` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `mcp.id` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
@@ -1736,8 +1737,6 @@ _из §13 арх-доков модулей_
 | `auth.<сервер>` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
 | `background.result_group` | docs_ru/canon/architecture/modules/architecture_module_basic_tools.md | — |  |
 | `banks.*` | docs_ru/canon/architecture/modules/architecture_module_idle_guard.md | — | семейство |
-| `banks.cat_images` | docs_ru/canon/architecture/modules/architecture_module_loop_guard.md | — |  |
-| `banks.heal_texts` | docs_ru/canon/architecture/modules/architecture_module_loop_guard.md | — |  |
 | `behavior.default_file_name` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
 | `behavior.replace_policy` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |
 | `behavior.zero_size_ok` | docs_ru/canon/architecture/modules/architecture_module_download.md | — |  |

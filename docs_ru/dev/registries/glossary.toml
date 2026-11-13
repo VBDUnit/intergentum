@@ -1588,6 +1588,7 @@ meta_key = [
     "loop_guard.disable",
     "loop_guard.incident",
     "loop_guard.policy",
+    "loop_guard.stage",
     "mcp.annotations",
     "mcp.config",
     "mcp.id",
@@ -1659,8 +1660,6 @@ setting = [
     "auth.<сервер>",
     "background.result_group",
     "banks.*",
-    "banks.cat_images",
-    "banks.heal_texts",
     "behavior.default_file_name",
     "behavior.replace_policy",
     "behavior.zero_size_ok",
@@ -2543,8 +2542,8 @@ tool = 309
 event_semantic = 44
 event_derived = 173
 event_module = 26
-meta_key = 108
-setting = 600
+meta_key = 109
+setting = 598
 notification = 245
 module = 45
 conflicts = 47

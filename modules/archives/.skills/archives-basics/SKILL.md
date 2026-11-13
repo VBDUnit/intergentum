@@ -562,3 +562,12 @@ deny: []
   password.
 - **Write:** zip, tar, tar.gz, tar.bz2, tar.xz; gz, bz2 and xz hold exactly one file. rar and 7z are not created: say
   so before you start and offer zip.
+
+## Scripts and commands: where files can go
+
+- `/mnt/feed`, `/mnt/temp` and `/mnt/results` hold files only, without subfolders: `os.makedirs("/mnt/temp/out")` is
+  refused. Write members straight into `/mnt/temp` or `/mnt/results` by their base names, or use archive_extract
+  without dest.
+- The working folder is open to `run_python` and `run_shell_command` only when you list it in `paths` (its full path
+  or a subfolder, with a mode). Without it `os.listdir(".")` and relative names fail even though `os.getcwd()` prints
+  the folder.

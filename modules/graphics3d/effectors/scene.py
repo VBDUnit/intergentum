@@ -119,6 +119,8 @@ def view_names(text, default):
 #: Движки финала словами Blender → рендерер либы (то же соответствие, что у маски `bpy` фасада: WORKBENCH —
 #: сканлайн стандартным светом, EEVEE — видеокарта, CYCLES — трассировка путей) и сверх Blender — RAYCAST, RAYTRACE.
 ENGINES = ('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE')
+#: Проекция видов коллажа (арх §7.5 `render_preview`).
+PROJECTIONS = ('ORTHO', 'PERSP')
 
 
 def renderer(hardware, engine=''):
@@ -180,8 +182,16 @@ def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None):
         columns = 1 if len(names) == 1 else (2 if len(names) <= 4 else (3 if len(names) <= 9 else 4))
         rows = -(-len(names) // columns)
         side = max(64, min(width // columns, height // rows))
-        result = micro3d.render_views(scene, views=masks.view_set(names), mode=mode, width=side, height=side,
-                                      renderer=engine, columns=columns, **light)
+        projection = str(parameters.get('projection') or 'ORTHO').upper()
+        if projection not in PROJECTIONS:
+            raise EffectorInputError(f'projection is ORTHO or PERSP; got {parameters.get("projection")!r}')
+        # кадрирование видов на одном объекте (арх §7.5 `render_preview`, `objects`): временные камеры либы, сцена
+        # не меняется — «рассмотреть деталь» без правки
+        focus = str(parameters.get('focus') or '')
+        target = find_node(scene, masks.container(scene, create=False), focus) if focus else None
+        result = micro3d.render_views(scene, views=masks.view_set(names, projection=projection.lower()), mode=mode,
+                                      width=side, height=side, renderer=engine, columns=columns, focus=target,
+                                      **light)
         return result.collage, tuple(result.frames.values()), len(names)
 
 
@@ -287,7 +297,9 @@ def effectors(settings):
                               Field('markup', 'bool', default=True),
                               Field('hardware', 'bool', default=bool(settings.viewport.hardware)),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
-                              Field('engine', 'str', default=''), Field('samples', 'int', default=1), multiplier),
+                              Field('engine', 'str', default=''), Field('samples', 'int', default=1),
+                              Field('focus', 'str', default=''), Field('projection', 'str', default='ORTHO'),
+                              multiplier),
                   routable=False, lossy=True, cost=RENDER_COST, max_duration=CODEC_DURATION),
         Converter(name='converter_model_text', session=TextSession, execution=EXECUTION_POOL_ONLY,
                   pairs=tuple((hint, 'text/plain') for hint in formats.MODEL_HINTS),

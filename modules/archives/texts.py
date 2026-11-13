@@ -56,6 +56,7 @@ TEXTS = {
     'test_report': {'ru': '{name}: целы {ok} из {count}.', 'en': '{name}: {ok} of {count} intact.'},
     'test_broken': {'ru': 'Битые: {names}', 'en': 'Damaged: {names}'},
     'test_password': {'ru': 'Нужен пароль: {names}', 'en': 'Need a password: {names}'},
+    'test_bad_password': {'ru': 'Пароль не подошёл: {names}', 'en': 'The password did not fit: {names}'},
     'test_unsupported': {'ru': 'Не проверить (не поддержано): {names}', 'en': 'Cannot check (unsupported): {names}'},
     'nothing_to_pack': {'ru': 'нечего упаковать: дайте вложения (files) и/или пути (paths).',
                         'en': 'nothing to pack: give attachments (files) and/or paths (paths).'},

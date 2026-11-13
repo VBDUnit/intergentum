@@ -163,8 +163,10 @@ def _walk(archive, path, level, depth, password, found):
 
 def integrity(archive):
     """Прочитать каждый файл до конца (контрольные суммы сверяет библиотека при чтении): `{ok, broken, password,
-    unsupported}` — списки имён; `broken` и прочие — пары `(имя, подробность)`."""
-    ok, broken, password, unsupported = [], [], [], []
+    bad_password, unsupported}` — списки имён; `broken` и прочие — пары `(имя, подробность)`. `password` — пароля нет,
+    `bad_password` — пароль дан, а библиотека его не приняла: это разные ответы агенту (трасса flute 13.11: «нужен пароль»
+    при переданном пароле — агент решил, что пароля не дали, и попросил у человека другой)."""
+    ok, broken, password, bad_password, unsupported = [], [], [], [], []
     for entry in list(archive.iter_entries()):
         if entry.is_dir or entry.kind != al.MemberKind.FILE:
             continue
@@ -173,13 +175,15 @@ def integrity(archive):
                 for _ in member.chunks(WINDOW):
                     pass
             ok.append(entry.name)
-        except (al.PasswordRequired, al.BadPassword) as error:
+        except al.PasswordRequired as error:
             password.append((entry.name, str(error)))
+        except al.BadPassword as error:
+            bad_password.append((entry.name, str(error)))
         except al.UnsupportedFeature as error:
             unsupported.append((entry.name, str(error)))
         except al.CorruptArchive as error:
             broken.append((entry.name, str(error)))
-    return {'ok': ok, 'broken': broken, 'password': password, 'unsupported': unsupported}
+    return {'ok': ok, 'broken': broken, 'password': password, 'bad_password': bad_password, 'unsupported': unsupported}
 
 
 def read_member(archive, name):

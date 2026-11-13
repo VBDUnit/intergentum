@@ -18,6 +18,10 @@ You answer from the scene text, measures and labelled pictures; you change nothi
 - `get_viewport_screenshot` — a labelled picture: four views in one by default, `views="sides"` (6) or
   `"sides_and_corners"` (14), one view (`views="top"`) or a scene camera; `level` SURFACE, POLYGON, OBJECT,
   MATERIAL; `markup=false` — how it really looks.
+- `render_preview` — look at one object close up from every side, nothing changes:
+  `render_preview(scene="frame.m3d", objects="corner_left")`; `views="SIDES_AND_CORNERS"` — 14 views;
+  `projection="PERSP"` — volume, `ORTHO` (default) — exact sizes and joints. Use it when a part is small, thin or
+  hidden in the whole-scene picture; look before you guess.
 - `render_ascii` — the same views as characters, if you cannot see pictures.
 
 A scene is a `.m3d` attachment or a file path in the working folder; other 3D formats open the same way.
@@ -200,6 +204,75 @@ tools:
                 assert: num.in_range
                 min: 64
                 max: 2048
+  - tool: render_preview
+    arguments:
+      scene:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      objects:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 120
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+            - assert: str.contains_none_of_chars
+              chars: "/\\:*?\"<>|"
+      views:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.value_in
+              values: ["SIDES", "SIDES_AND_CORNERS"]
+              case_sensitive: false
+            - assert: str.split_each
+              separators: [","]
+              inner:
+                assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: str.length_in_range
+                    min: 0
+                    max: 0
+                  - assert: str.value_in
+                    values: ["front", "back", "left", "right", "top", "bottom", "iso", "iso_front_left_top", "iso_front_left_bottom", "iso_front_right_top", "iso_front_right_bottom", "iso_back_left_top", "iso_back_left_bottom", "iso_back_right_top", "iso_back_right_bottom", "sides", "sides_and_corners", " front", " back", " left", " right", " top", " bottom", " iso", " iso_front_left_top", " iso_front_left_bottom", " iso_front_right_top", " iso_front_right_bottom", " iso_back_left_top", " iso_back_left_bottom", " iso_back_right_top", " iso_back_right_bottom", " sides", " sides_and_corners"]
+                    case_sensitive: true
+      level:
+        constraint: |
+          assert: str.value_in
+          values: ["SURFACE", "POLYGON", "OBJECT", "MATERIAL"]
+          case_sensitive: false
+      projection:
+        constraint: |
+          assert: str.value_in
+          values: ["ORTHO", "PERSP"]
+          case_sensitive: false
+      size:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 64
+                max: 1024
   - tool: render_ascii
     arguments:
       scene:

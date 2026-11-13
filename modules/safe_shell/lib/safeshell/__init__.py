@@ -6,4 +6,4 @@
 `safeshell.parser.inspect`; дверь хоста — `safeshell.host_door`.
 """
 
-__version__ = "0.7.0"
+__version__ = "0.7.2"
