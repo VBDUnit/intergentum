@@ -37,7 +37,7 @@
 | milieu_fs | python_scripts | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да |  |
 | fontgate | safe_shell | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | patchlib | safe_shell | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
-| safeshell | safe_shell | 0.7.0 | поставка SafeShell 0.7.0 (12.11.2026): исключения из запрета ссылок | ready | да |  |
+| safeshell | safe_shell | 0.7.2 | поставка SafeShell 0.7.2 (13.11.2026): контекст прогона; снятие процесса при выгрузке | ready | да |  |
 | fontgate | typhon_heavy | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да |  |
 | typhon_heavy | typhon_heavy | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026, публичная сборка 13): подача «это Python», return a, b, генератор с целью в скобках, %-форматирование, сторож 15 минут, режим ссылок | ready | да |  |

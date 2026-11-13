@@ -346,7 +346,9 @@ def _у_библиотеки(milieu, что=None):
     except archivelib.BadPassword:
         _не_то("Bad password for file %r" % (что or "the archive",))
     except archivelib.PasswordRequired:
-        _не_то("File %r is encrypted, password required for extraction" % (что or "the archive",))
+        _не_то("File %r is encrypted, password required for extraction: setpassword(pwd) "
+               "or read(name, pwd=...) for zip and rar, password= when opening a 7z"
+               % (что or "the archive",))
     except archivelib.UnsupportedFeature as e:
         _не_то("That compression method is not supported: %s" % e)
     except archivelib.DecodeError as e:
@@ -1056,21 +1058,59 @@ class _Читатель:
             if к not in ("milieu", "_typhon_handle"):
                 self.__dict__[к] = з
 
-    def _начать(self, milieu, архив, байт, пароль):
+    def _начать(self, milieu, архив, байт, пароль, откуда=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._а = архив
         self._пароль = пароль
         self._записи = None
         self._заряжено = 0
+        # Откуда открыт (путь или байты с томами, или член внешнего архива) — чтобы открыть
+        # заново с другим паролем: у библиотеки пароль задаётся при открытии, а у образцов
+        # он приходит позже — setpassword(pwd) или read(name, pwd=...).
+        self._откуда = откуда
+        # rar с зашифрованными заголовками, открытый без пароля: как у rarfile, конструктор не
+        # падает, падают namelist() и прочие, пока не задан setpassword(pwd).
+        self._ждёт = архив is None and откуда is not None
         if байт:
             milieu.organism.charge(байт)
             self._заряжено = байт
 
     def _живой(self):
         if self._а is None:
+            if self.__dict__.get("_ждёт"):
+                _не_то("the archive's file list is encrypted, password required: call "
+                       "setpassword(pwd) first")
             _не_то("Attempt to use ZIP archive that was already closed")
         return self._а
+
+    def _переоткрыть(self, пароль):
+        """Тот же архив с другим паролем: открыть заново из источника, старый закрыть.
+        Пароль проверяется сразу, где его есть чем проверить (зашифрованные заголовки)."""
+        откуда = self.__dict__.get("_откуда")
+        if откуда is None:
+            _не_то("the password is given when opening this archive")
+        if откуда[0] == "член":
+            архив, _, _, _ = _открыть_вложенный(self.milieu, откуда[1], пароль)
+        else:
+            архив = _открыть(self.milieu, откуда[1], пароль, откуда[2])
+        старый = self._а
+        self._а = архив
+        self._пароль = пароль
+        self._записи = None
+        self._ждёт = False
+        self.__dict__.pop("_каталоги", None)
+        if старый is not None:
+            _закрыть_архив(self.milieu, старый)
+        return self
+
+    def _задать_пароль(self, pwd):
+        """setpassword(pwd): действует на всё, что читается после."""
+        пароль = _пароль(pwd)
+        if пароль == self._пароль and not self.__dict__.get("_ждёт"):
+            return None
+        self._переоткрыть(пароль)
+        return None
 
     def _члены(self):
         if self._записи is None:
@@ -1110,13 +1150,14 @@ class _Читатель:
         if пароль is not None and _пароль(пароль) != self._пароль:
             # Пароль на один вызов: у библиотеки он задаётся при открытии, поэтому архив
             # открывается заново с этим паролем. Редкий путь — `read(name, pwd=...)`.
-            return self._с_паролем(_пароль(пароль)).read(имя)
+            а = self._с_паролем(_пароль(пароль))._живой()
         with _у_библиотеки(self.milieu, имя):
             return bytes(а.read(имя))
 
     def _с_паролем(self, пароль):
-        _не_то("give the password when opening the archive (pwd= or setpassword) — a "
-               "different password per member is restricted here")
+        """Пароль одного вызова (read/open/extract/extractall с pwd=), отличный от заданного:
+        архив открывается заново с ним и дальше читается с ним."""
+        return self._переоткрыть(пароль)
 
     def _поток(self, имя):
         а = self._живой()
@@ -1252,6 +1293,7 @@ class _Читатель:
         а = self._а
         self._а = None
         self._записи = None
+        self._ждёт = False
         if а is not None:
             _закрыть_архив(self.milieu, а)
         if self._заряжено:
@@ -1259,16 +1301,43 @@ class _Читатель:
             self._заряжено = 0
 
 
-def _открыть_читателя(milieu, file, pwd, тома=None):
+def _открыть_читателя(milieu, file, pwd, тома=None, отложить=False):
+    """→ (архив, байт, пароль, откуда). отложить=True (rarfile): архив с зашифрованными
+    заголовками без пароля не роняет конструктор — архив None, ждёт setpassword."""
     if isinstance(file, ExtFile):
-        return _открыть_вложенный(milieu, file, pwd)
+        return _открыть_вложенный(milieu, file, pwd, отложить)
     источник = _источник(milieu, file, "the archive")
     пароль = _пароль(pwd)
+    байт = len(источник) if isinstance(источник, bytes) else 0
+    откуда = ("источник", источник, тома)
+    if отложить and пароль is None:
+        архив = _открыть_или_ждать(milieu, lambda мост: archivelib.open(
+            источник, password=None, volumes=тома, creature=мост), _имя_пути(источник))
+        return архив, байт, пароль, откуда
     архив = _открыть(milieu, источник, пароль, тома)
-    return архив, (len(источник) if isinstance(источник, bytes) else 0), пароль
+    return архив, байт, пароль, откуда
 
 
-def _открыть_вложенный(milieu, член, pwd):
+def _открыть_или_ждать(milieu, открыть, что):
+    """Открыть без пароля; заголовки зашифрованы (PasswordRequired) — None: ждём пароля."""
+    мост = _организм(milieu)
+    try:
+        with _у_библиотеки(milieu, что):
+            try:
+                архив = открыть(мост)
+            except archivelib.PasswordRequired:
+                архив = None
+    except BaseException:
+        мост.отпустить_всё()
+        raise
+    if архив is None:
+        мост.отпустить_всё()
+        return None
+    _МОСТЫ[id(архив)] = мост
+    return архив
+
+
+def _открыть_вложенный(milieu, член, pwd, отложить=False):
     """Член архива, открытый как архив: `zipfile.ZipFile(z.open("inner.zip"))`.
 
     ⚠ Через `archivelib.open_nested`, а не через байты члена: вложенный архив разбирается
@@ -1280,9 +1349,14 @@ def _открыть_вложенный(milieu, член, pwd):
     if член._родитель is None or член._поток is None:
         _не_то("I/O operation on closed file.")
     пароль = _пароль(pwd)
+    откуда = ("член", член, None)
+    if отложить and пароль is None:
+        архив = _открыть_или_ждать(milieu, lambda мост: archivelib.open_nested(
+            член._родитель, член._имя, password=None), член._имя)
+        return архив, 0, пароль, откуда
     with _у_библиотеки(milieu, член._имя):
         архив = archivelib.open_nested(член._родитель, член._имя, password=пароль)
-    return архив, 0, пароль
+    return архив, 0, пароль, откуда
 
 
 # ═════════════════════════ zipfile ═════════════════════════
@@ -1294,17 +1368,19 @@ class ZipFile(_Читатель):
     TYPHON_QUALNAME = "zipfile.ZipFile"
     TYPHON_DESCRIPTION = (
         ("An open zip: zipfile.ZipFile(file, mode='r', compression=ZIP_STORED, "
-        "compresslevel=None, pwd=None). file is a file name, a file opened with 'rb', the "
-        "archive's bytes, or a member opened with open() — an archive inside an archive; "
-        "pwd opens an encrypted one. mode 'r' reads: infolist(), namelist(), "
+        "compresslevel=None). file is a file name, a file opened with 'rb', the "
+        "archive's bytes, or a member opened with open() — an archive inside an archive. "
+        "Encrypted: z.setpassword(b'secret'), or read(name, pwd=b'secret') for one call "
+        "(pwd= when opening works too). mode 'r' reads: infolist(), namelist(), "
         "getinfo(name), read(name), open(name), extract, extractall. 'w' writes a new zip "
         "(to a file name, or None to build it in memory and finish with getvalue()), 'x' "
         "the same but refuses an existing file, 'a' adds to an existing one: "
         "writestr(name, data), write(filename, arcname), mkdir(name). Close it — a with "
         "block does — since closing is what finishes a zip being written."))
 
-    def __init__(self, milieu, архив=None, байт=0, пароль=None, писатель=None, куда=None):
-        self._начать(milieu, архив, байт, пароль)
+    def __init__(self, milieu, архив=None, байт=0, пароль=None, писатель=None, куда=None,
+                 откуда=None):
+        self._начать(milieu, архив, байт, пароль, откуда)
         self._w = писатель
         self._куда = куда
         self._готово = None
@@ -1352,6 +1428,10 @@ class ZipFile(_Читатель):
         "or a string)."))
     def read(self, name: object, pwd: object = None) -> bytes:
         self.milieu.organism.stress(1)
+        if pwd is not None and _пароль(pwd) != self._пароль and self.__dict__.get("_w") is None:
+            # пароль вызова — до всего прочего: у rar с зашифрованным списком без него
+            # не прочесть даже имена
+            self._с_паролем(_пароль(pwd))
         self._читающий()
         имя = self._имя_члена(name)
         self.milieu.organism.stress_magnitude(len(имя), БИТ_ИМЕНИ)
@@ -1407,18 +1487,15 @@ class ZipFile(_Читатель):
         return self._проверить_все()
 
     @typhon_visible(
-        ("Set the password used for encrypted members. Must come before the first read of "
-        "an encrypted member."))
+        ("Set the password for encrypted members (bytes or text), as zipfile's "
+        "setpassword: z.setpassword(b'secret') before read(); read(name, pwd=...) gives one "
+        "for a single call."))
     def setpassword(self, pwd: object) -> None:
         self.milieu.organism.stress(1)
-        пароль = _пароль(pwd)
-        if пароль == self._пароль:
-            return None
         if self._w is not None:
             _не_то("setpassword() applies to reading; zip archives are written unencrypted "
                    "here")
-        # Пароль у библиотеки задаётся при открытии — открываем заново, если источник есть.
-        _не_то("give the password when opening: zipfile.ZipFile(file, pwd=...)")
+        return self._задать_пароль(pwd)
 
     @typhon_visible(
         ("+::Work out what is dangerous WITHOUT unpacking: members that would escape the "
@@ -1640,11 +1717,11 @@ class ZipfileModule:
         if mode not in ("r", "w", "x", "a"):
             _не_то("ZipFile requires mode 'r', 'w', 'x', or 'a'")
         if mode == "r":
-            архив, байт, пароль = _открыть_читателя(self.milieu, file, pwd)
+            архив, байт, пароль, откуда = _открыть_читателя(self.milieu, file, pwd)
             if _вид(архив) != "zip":
                 self.milieu.trace("opened as zip, but the bytes are another kind of archive",
                                   detail=_вид(архив))
-            return ZipFile(self.milieu, архив, байт, пароль)
+            return ZipFile(self.milieu, архив, байт, пароль, откуда=откуда)
         return self._на_запись(file, mode, compression, compresslevel)
 
     def _на_запись(self, file, mode, compression, compresslevel):
@@ -2016,7 +2093,7 @@ class TarfileModule:
         источник = fileobj if fileobj is not None else name
         if источник is None:
             _не_то("nothing to open: give a file name or fileobj=")
-        архив, байт, _ = _открыть_читателя(self.milieu, источник, None)
+        архив, байт, _, _ = _открыть_читателя(self.milieu, источник, None)
         if _вид(архив) not in ("tar", "cpio", "ar"):
             вид = _вид(архив)
             _закрыть_архив(self.milieu, архив)
@@ -2088,19 +2165,30 @@ class RarFile(_Читатель):
 
     TYPHON_QUALNAME = "rarfile.RarFile"
     TYPHON_DESCRIPTION = (
-        ("An open rar: rarfile.RarFile(file, pwd=None, volumes=None). For a multi-part rar "
+        ("An open rar: rarfile.RarFile(file). Encrypted: rf.setpassword('secret'), or "
+        "read(name, pwd='secret') for one call (pwd= when opening works too). For a "
+        "multi-part rar "
         "opened by name the other parts are found next to the first (name.part2.rar … or "
         "name.r00 …); with bytes, pass the other parts as volumes, in order. infolist(), "
         "namelist(), getinfo(name), read(name), open(name), extract, extractall, "
         "testrar(). Close it, or use a with block."))
 
-    def __init__(self, milieu, архив=None, байт=0, пароль=None):
-        self._начать(milieu, архив, байт, пароль)
+    def __init__(self, milieu, архив=None, байт=0, пароль=None, откуда=None):
+        self._начать(milieu, архив, байт, пароль, откуда)
 
     @typhon_constructor
     def _создать(self, file: object, mode: str = "r", pwd: object = None,
                  volumes: list = None) -> None:
         self._усыновить(RarfileModule(self.milieu)._RarFile(file, mode, pwd, volumes))
+
+    @typhon_visible(
+        ("Set the password (text or bytes), as rarfile's setpassword: "
+        "rf = rarfile.RarFile('a.rar'); rf.setpassword('secret'); then namelist(), read(). "
+        "A rar with an encrypted file list opens without it, but lists nothing until it is "
+        "set."))
+    def setpassword(self, pwd: object) -> None:
+        self.milieu.organism.stress(1)
+        return self._задать_пароль(pwd)
 
     @typhon_visible("Every member as ZipInfo-like objects: filename, file_size, date_time.")
     def infolist(self) -> list:
@@ -2126,6 +2214,10 @@ class RarFile(_Читатель):
     @typhon_visible("The bytes of one member.")
     def read(self, name: object, pwd: object = None) -> bytes:
         self.milieu.organism.stress(1)
+        if pwd is not None and _пароль(pwd) != self._пароль and self.__dict__.get("_w") is None:
+            # пароль вызова — до всего прочего: у rar с зашифрованным списком без него
+            # не прочесть даже имена
+            self._с_паролем(_пароль(pwd))
         self._живой()
         имя = self._имя_члена(name)
         self.milieu.organism.stress_magnitude(len(имя), БИТ_ИМЕНИ)
@@ -2137,6 +2229,8 @@ class RarFile(_Читатель):
         self.milieu.organism.stress(1)
         if mode != "r":
             _не_то("rar archives are read-only")
+        if pwd is not None and _пароль(pwd) != self._пароль:
+            self._с_паролем(_пароль(pwd))
         self._живой()
         имя = self._имя_члена(name)
         self.milieu.organism.stress_magnitude(len(имя), БИТ_ИМЕНИ)
@@ -2147,6 +2241,8 @@ class RarFile(_Читатель):
     def extract(self, member: object, path: str = None, pwd: object = None,
                 filter: str = None) -> str:
         self.milieu.organism.stress(1)
+        if pwd is not None and _пароль(pwd) != self._пароль:
+            self._с_паролем(_пароль(pwd))
         self._живой()
         return self._извлечь_один(member, path, filter)
 
@@ -2156,6 +2252,8 @@ class RarFile(_Читатель):
     def extractall(self, path: str = None, members: list = None, pwd: object = None,
                    filter: str = None) -> "ExtractResult":
         self.milieu.organism.stress(1)
+        if pwd is not None and _пароль(pwd) != self._пароль:
+            self._с_паролем(_пароль(pwd))
         self._живой()
         return self._распаковать(path, members, filter)
 
@@ -2217,8 +2315,9 @@ class RarfileModule:
         if mode != "r":
             _не_то("rar archives are read-only")
         тома = self._тома(file, volumes)
-        архив, байт, пароль = _открыть_читателя(self.milieu, file, pwd, тома)
-        return RarFile(self.milieu, архив, байт, пароль)
+        архив, байт, пароль, откуда = _открыть_читателя(self.milieu, file, pwd, тома,
+                                                        отложить=True)
+        return RarFile(self.milieu, архив, байт, пароль, откуда=откуда)
 
     def _тома(self, file, volumes):
         if volumes is not None:
@@ -2284,8 +2383,8 @@ class SevenZipFile(_Читатель):
         "made with encrypted headers hides even the list of files: without the password "
         "nothing inside can be seen. Close it, or use a with block."))
 
-    def __init__(self, milieu, архив=None, байт=0, пароль=None):
-        self._начать(milieu, архив, байт, пароль)
+    def __init__(self, milieu, архив=None, байт=0, пароль=None, откуда=None):
+        self._начать(milieu, архив, байт, пароль, откуда)
 
     @typhon_constructor
     def _создать(self, file: object, mode: str = "r", password: object = None) -> None:
@@ -2391,6 +2490,8 @@ class SevenZipFile(_Читатель):
 
 
 def _нужен_пароль(читатель):
+    if читатель._а is None and читатель.__dict__.get("_ждёт"):
+        return True
     а = читатель._живой()
     if getattr(а, "headers_encrypted", False):
         return True
@@ -2460,8 +2561,8 @@ class Py7zrModule:
         if mode != "r":
             _не_то("writing 7z archives is restricted here; to pack files use zipfile "
                    "with mode 'w' or tarfile with mode 'w:xz'")
-        архив, байт, пароль = _открыть_читателя(self.milieu, file, password)
-        return SevenZipFile(self.milieu, архив, байт, пароль)
+        архив, байт, пароль, откуда = _открыть_читателя(self.milieu, file, password)
+        return SevenZipFile(self.milieu, архив, байт, пароль, откуда=откуда)
 
     @typhon_visible("Whether a file name or bytes hold a 7z. Never raises.")
     def is_7zfile(self, file: object) -> bool:

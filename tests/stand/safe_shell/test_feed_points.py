@@ -5,9 +5,9 @@
 Ленты показывают файлами затенённые акты модуля работы с файлами, а чья лента за точкой, акт узнаёт по контексту
 действия вызывающего. SafeShell 0.7.0 обслуживает обращения команд к файлам из задачи чтения канала процесса оболочки,
 а она рождена в контексте прогона, поднявшего процесс: следующие прогоны на том же процессе ходят к файлам от имени
-первого (его тула уже нет — точек «нет»; жив — чужие ленты). Чинится в либе (письмо автору 13.11,
-`LETTER_safeshell_run_context_13_11`); до её версии тесты ниже помечены ожидаемо падающими — с версией пометка
-снимается.
+первого (его тула уже нет — точек «нет»; жив — чужие ленты). Починено в либе: с SafeShell 0.7.1 обращение команды
+обслуживается в контексте своего прогона, снятом в `Host.run()`; 0.7.2 сохранила это и вернула снятие процесса при
+выгрузке модуля (письма автору 13.11 и его ответы).
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -46,6 +46,7 @@ class FeedPointsTest(ShellStandCase):
     async def asyncSetUp(self):
         await super(ShellStandCase, self).asyncSetUp()
         self.kernel = self.make_tools_kernel(launch=LaunchConfiguration(settings_dir=self.tmp_dir('settings-')))
+        self.addAsyncCleanup(self.kernel.kernel_shutdown_async)
         load_modules(self.kernel, module_set(), {MODULE: {'critical': True}, FILES: {'critical': True}})
         self.room_id, self.root = self.room(self.kernel)
         self.module = importlib.import_module(f'modules.{MODULE}.main')
@@ -71,14 +72,12 @@ class FeedPointsTest(ShellStandCase):
         await self.wait_gone(self.kernel, launched[0])
         return self.text_of(feeds['feed'][-1])
 
-    @unittest.expectedFailure       # SafeShell 0.7.0: обращения к файлам — в контексте первого прогона процесса
     async def test_every_run_sees_its_feed(self):
         self.attach(self.root, 'note', 'txt', b'hello\n')
         for attempt in range(3):
             text = await self.call_as(self.root, 'cat /mnt/feed/note.txt', 'cat')
             self.assertIn('hello', text, f'прогон {attempt + 1}: {text}')
 
-    @unittest.expectedFailure       # то же: второй агент получил бы ленты первого
     async def test_agents_do_not_see_each_others_feeds(self):
         other = self.agent(self.kernel, self.room_id)
         self.attach(self.root, 'mine', 'txt', b'root file\n')
@@ -89,3 +88,14 @@ class FeedPointsTest(ShellStandCase):
         self.assertNotIn('theirs.txt', first, first)
         self.assertIn('theirs.txt', second, second)
         self.assertNotIn('mine.txt', second, second)
+
+    @unittest.expectedFailure       # протокол доступа SafeShell синхронный: холодное тело — EAGAIN (письмо автору 13.11)
+    async def test_cold_attachment_is_read(self):
+        """Тело вложения ушло на диск — команды всё равно его читают (трасса flute 13.11: `unrar x` по rar на 29 МБ
+        через полторы минуты получил «Resource temporarily unavailable»)."""
+        self.attach(self.root, 'cold', 'txt', b'cold body\n' * 8000)       # больше шапки: шапка всегда в памяти
+        chunk = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(self.root).messages[-1].chunks[0]
+        cooled = await chunk.request_cool_async()
+        self.assertTrue(cooled.changed, cooled)
+        text = await self.call_as(self.root, 'cat /mnt/feed/cold.txt', 'cat')
+        self.assertIn('cold body', text, text)
