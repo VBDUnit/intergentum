@@ -5,5 +5,5 @@
 # не по автору коммита: ветки и авторы врут, а маркер отражает задание.
 
 [session]
-area = "modules"                                  # навык tools: яма прогресса
+area = "modules"                                  # graphics3d: ход рендера слоями
 tz = "plan/TZ_graphics3d_stage2_v2_2026-11-12.md"

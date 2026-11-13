@@ -5,6 +5,7 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import importlib
 import os
 
 from kernel.entities.chunks import TextChunk
@@ -208,26 +209,45 @@ class ToolsStand(_ToolCalls):
                 self.assertFalse(frame.meta.find_visible('graphics3d.manifest')[1], 'финал — без разметки')
 
     async def test_render_scene_shows_its_progress_in_its_feed(self):
+        """Ход — новыми сообщениями: опорные кадры целиком и между ними новые тайлы кусками; кусок совпадает с тем же
+        местом итогового кадра пиксель в пиксель (решение владельца 13.11)."""
         scene = self.scene()
         with scene.edit():
             scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
         self.attach('desk', self.m3d.encode_m3d(scene))
-        feed = await self.call('render_scene', scene='desk.m3d', engine='raycast', resolution_x='96',
-                               resolution_y='72', camera='front_cam')
+        feed = await self.call('render_scene', scene='desk.m3d', engine='raycast', resolution_x='320',
+                               resolution_y='240', camera='front_cam')
         progress_of = lambda message: {key.name: value for key, value in message.meta}.get('graphics3d.render_progress')
         shown = [message for message in feed if progress_of(message) is not None]
-        self.assertGreaterEqual(len(shown), 1, 'ход рендера — новыми сообщениями в ленте тула')
+        layers = [progress_of(message)['layer'] for message in shown]
+        self.assertEqual(layers[0], 'key', layers)
+        self.assertIn('tiles', layers, layers)
         last = shown[-1]
         self.assertNotIn('no_forward', {key.name for key, _ in last.meta}, 'ход — обычное сообщение')
-        text, picture = last.chunks
-        self.assertIn('Rendering:', text.text)
-        self.assertEqual(picture.type_hint, 'image/png')
+        self.assertIn('Rendering:', last.chunks[0].text)
         progress = progress_of(last)
-        self.assertFalse(progress['final'])
-        self.assertEqual((progress['width_px'], progress['height_px']), (96, 72))
-        self.assertEqual(progress['unit'], 'tiles')
+        self.assertEqual((progress['width_px'], progress['height_px']), (320, 240))
         self.assertTrue(all(len(box) == 4 for box in progress['active']), progress)
+        png = importlib.import_module('modules.graphics3d.lib.micro3d.image.png')
+        organism = importlib.import_module('modules.graphics3d.lib.micro3d.core.limits').Homeostasis
+        final = png.decode_png(bytes(await feed[-1].chunks[-1].read_all_async()), organism())
         self.assertEqual(feed[-1].chunks[-1].type_hint, 'image/png', 'итог — последним сообщением')
+        checked = 0
+        for message in shown:
+            meta = progress_of(message)
+            if meta['layer'] != 'tiles':
+                continue
+            pieces = [chunk for chunk in message.chunks if getattr(chunk, 'type_hint', '') == 'image/png']
+            self.assertEqual(len(pieces), len(meta['boxes']))
+            for chunk, (x0, y0, x1, y1) in zip(pieces, meta['boxes']):
+                piece = png.decode_png(bytes(await chunk.read_all_async()), organism())
+                self.assertEqual((piece.width, piece.height), (x1 - x0, y1 - y0))
+                for row in range(y1 - y0):
+                    want = bytes(final.data[((y0 + row) * final.width + x0) * 4:((y0 + row) * final.width + x1) * 4])
+                    got = bytes(piece.data[row * piece.width * 4:(row + 1) * piece.width * 4])
+                    self.assertEqual(got, want, f'тайл {(x0, y0, x1, y1)}, строка {row}')
+                checked += 1
+        self.assertGreater(checked, 0)
 
     async def test_render_scene_progressive_goes_by_passes(self):
         self.attach('desk', self.m3d.encode_m3d(self.scene()))
