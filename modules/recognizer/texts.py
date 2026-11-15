@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тексты для модели (ТЗ 2.3 §2.14): отказы, вопросы, замечания, потуги, заглушка секрета — всегда вариативные.
+"""Тексты для модели (ТЗ 2.3 §2.14): отказы, вопросы, замечания, потуги — всегда вариативные; заглушка секрета —
+одна строка реестра служебных текстов ядра без вариантов (концепт «Секретные аргументы тулов»).
 
 Шаблоны — банки модуля `banks/<язык>.toml` (варианты `{a|b}`, параметры `{имя}` без «|»). Рендер вариантов
 (`kernel_try_render_text_non_atomic`, `VARIANTS_ONLY`) под замком нельзя, поэтому строки готовит заранее фоновая
@@ -17,6 +18,7 @@ import os
 import tomllib
 
 from kernel.acts import names as act_names
+from kernel.language import pick_text
 from kernel.render import VARIANTS_ONLY
 from modules.recognizer import state
 from sync.collections_concurrent import ConcurrentQueue
@@ -29,8 +31,9 @@ BANKS_FOLDER = 'banks'
 BANK_SECTION = 'texts'
 LANGUAGES = ('ru', 'en')
 REFILL_TASK = 'recognizer.texts.refill'
-#: Шаблон заглушки секрета — из настроек `[secrets].stub_template` (арх модуля §13), не из банков; в очередях — тем же
-#: ключом, что шаблоны банков.
+#: Шаблон заглушки секрета — из настроек `[secrets].stub_template`, дефолт которых — константа ядра
+#: `SECRET_PLACEHOLDER` (арх модуля §13, решение владельца 15.11), не из банков; в очередях — тем же ключом, что
+#: шаблоны банков.
 SECRET_STUB = 'secret_stub'
 
 
@@ -51,9 +54,11 @@ def load(ctx):
             raise BankError(f'{path}: нет секции [{BANK_SECTION}] со строками-шаблонами')
         if SECRET_STUB in table:
             raise BankError(f'{path}: шаблон «{SECRET_STUB}» — настройка [secrets].stub_template, не банк')
-        stub = state.SETTINGS.secrets.stub_template.get(language)
+        #: Заглушка — одна строка на всю систему, языков у неё меньше, чем банков модуля (дефолт — константа ядра с
+        #: одним ключом `en`), поэтому берётся общей цепочкой отката: язык → язык системы → английский.
+        stub = pick_text(state.SETTINGS.secrets.stub_template, language)
         if not isinstance(stub, str) or not stub:
-            raise BankError(f'[secrets].stub_template: нет шаблона заглушки на языке «{language}»')
+            raise BankError('[secrets].stub_template: нет ни одного шаблона заглушки')
         banks[language] = dict(table, **{SECRET_STUB: stub})
     keys = set(banks[DEFAULT_LANGUAGE])
     for language, table in banks.items():

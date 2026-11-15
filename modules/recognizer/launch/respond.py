@@ -30,6 +30,7 @@ from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.entities.predicates import MessagePredicate
 from kernel.events.errors import EventCascadeError, EventVetoedError
 from kernel.notifications import SEVERITY_INFO
+from kernel.tools import is_secret_placeholder
 from kernel.tools.errors import ToolArgumentsError, ToolDisabledError, ToolNotFoundError
 from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
@@ -57,6 +58,9 @@ REFUSE = 'refuse'
 NOTE = 'note'
 #: Причина отказа звена, на котором распознаватель споткнулся (изоляция сбоя).
 BROKEN = 'broken'
+#: Причина отказа «значение секретного аргумента — текст системной заглушки» (концепт «Секретные аргументы
+#: тулов»; ТЗ `TZ_secret_placeholder_single_source`).
+SECRET_STUB = 'secret_stub'
 #: Класс ошибки доклада ядру: сбой — внутри синхронного обработчика распознавателя (арх 080 §3).
 ERROR_KIND = 'event_handler_error'
 
@@ -231,11 +235,20 @@ def _decide(turn, call, exact):
     tool = ctx.kernel_find_tool_atomic(best.tool, False)[0] if best is not None else None
     arguments = best.arguments if best is not None else ()
     hidden = secret_args.collect(call, tool, arguments)
+    defects = tuple(call.defects) + tuple(best.defects) if best is not None else tuple(call.defects)
+    # Значение секретного аргумента — текст системной заглушки: модель вернула в секрет строку, которую система
+    # поставила в её же ленту (концепт «Секретные аргументы тулов»; ТЗ `TZ_secret_placeholder_single_source`).
+    # Отказ до запуска и **выше** ветки `unaccounted`: полезная причина должна быть первой и не должна копиться в
+    # серию ошибок записи — вызов записан правильно, сломано только значение.
+    stub = _stub_argument(hidden)
+    if stub is not None:
+        return _Link(call, REFUSE, tool, arguments,
+                     texts.text('refused.secret_stub', tool=call.name, argument=stub), SECRET_STUB, hidden,
+                     decision.similarity, defects)
     if kind == outcomes.EXECUTE and call.zone in ASK_ZONES:
         kind = outcomes.ASK
     if kind == outcomes.ASK and len(decision.band) <= 1 and call.zone not in ASK_ZONES:
         kind = outcomes.REMARK                           # вопрос — только ничья тулов; иначе — факт (ТЗ контракта §2.2)
-    defects = tuple(call.defects) + tuple(best.defects) if best is not None else tuple(call.defects)
     if best is None:
         return _Link(call, REFUSE, None, (), texts.text('refused.unknown', tool=call.name), 'unknown')
     if call.unaccounted and call.zone not in ASK_ZONES:
@@ -258,6 +271,17 @@ def _failed(turn, call):
     """Ошибка записи вызова — в серию агента (образец после `[remarks].sample_after` подряд); черновик в закрытом
     размышлении не вызов — серию не трогает."""
     return call.zone != ZONE_THINKING_CLOSED and notes.streak(turn.ctx, turn.activity_id, True)
+
+
+def _stub_argument(hidden):
+    """Имя секретного аргумента, значение которого — текст системной заглушки (предикат реестра служебных текстов
+    ядра), или `None`. Проверяются только секретные аргументы того тула, которому вызов, — их отобрал
+    `secret_args.collect`: заглушка в обычном аргументе — беда команды, а не секретная механика, такой тул
+    исполняется (ТЗ `TZ_secret_placeholder_single_source` §4)."""
+    if hidden is None:
+        return None
+    return next((name for name, value in hidden.arguments
+                 if name in hidden.secrets and is_secret_placeholder(_as_text(value))), None)
 
 
 def _plane(call):

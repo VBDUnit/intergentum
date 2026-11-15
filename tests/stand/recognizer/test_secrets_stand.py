@@ -3,15 +3,22 @@
 """Секреты (ТЗ 2.3 §2.8; концепт «Секретные аргументы тулов»; вердикт 21.10, вопрос 2 (а)): в ленте секрет не
 переживает обработчик — у вызова без ошибок заменяется только литерал значения, у кривого или неоднозначного — весь
 вызов эталоном ядра с заглушками; тело получает настоящее значение; отказ по правам секрет тоже прячет; чужая мета
-чанка (метка поля инференса) на месте — замена через копию чанка и «сравнить и заменить» ядра."""
+чанка (метка поля инференса) на месте — замена через копию чанка и «сравнить и заменить» ядра.
+
+Значение-заглушка (ТЗ `TZ_secret_placeholder_single_source`, решение владельца 15.11): вернула модель текст
+системной заглушки в секретный аргумент — тул не запускается, а отказывает с причиной; отдельный класс ниже."""
 from kernel.activities import added_messages
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.events import FORM_SYNC
+from kernel.tools import SECRET_PLACEHOLDER
 from tests._support.waiting import wait_until_async
 from tests.stand.recognizer._support import SEMILOCAL, RecognizerStandCase, TESTER, A, as_module
 
 SECRET = 'pw1992x0905'
+#: Текст системной заглушки — тот же, что стоит в ленте на месте ранее отправленного секрета (константа ядра,
+#: не копия в тесте: расхождение текстов и есть причина трассы `larch_20261114_131021`).
+STUB = SECRET_PLACEHOLDER['en']
 CALL = '<tool_call>{{"name": "login", "arguments": {args}}}</tool_call>'
 
 
@@ -131,6 +138,86 @@ class CanonicalTest(SecretsCase):
         text = self.message_text(message_id)
         self.assertTrue(text.startswith('пароль ' + SECRET + '\n'))
         self.assertEqual(text.count(SECRET), 1)
+
+
+class StubAsValueTest(SecretsCase):
+    """Значение секретного аргумента — текст системной заглушки (концепт «Секретные аргументы тулов»; ТЗ
+    `TZ_secret_placeholder_single_source`, трасса `larch_20261114_131021`): модель вернула в секрет строку, которую
+    система поставила в её же ленту. Тул не запускается — отказ с причиной и именем аргумента: тело с заведомо
+    неверным секретом ответило бы ложное «не подошёл», и модель пошла бы гадать."""
+
+    def stub_call(self, password=None, user='bob'):
+        return CALL.format(args='{"user": "%s", "password": "%s"}' % (user, STUB if password is None else password))
+
+    def refusal(self):
+        """Текст последнего ответа — он обязан быть заполненным отказом, а не слотом."""
+        answer = self.answers()[-1]
+        self.assertTrue(self.meta_of(answer)['recognizer.refused'], self.text_of(answer))
+        return self.text_of(answer)
+
+    async def test_a_stub_as_a_secret_value_is_refused_before_the_body(self):
+        self.right(self.agent_id, 'login')
+        self.say(self.agent_id, self.stub_call())
+        text = self.refusal()
+        self.assertIn('password', text, 'отказ называет аргумент: модель знает, куда положить значение')
+        self.assertNotIn(SECRET, text, 'значения в отказе нет')
+        self.assertEqual(self.started, [], 'тело не вызвано')
+        self.assertEqual(self.acts.kernel_find_activity_atomic(self.agent_id).children_atomic(), (),
+                         'инструментальной активности нет')
+
+    async def test_a_stub_returned_in_any_spelling_is_refused(self):
+        """Сверка — не по сырому `==` (В6): та же строка без угловых скобок, в другом регистре и с чужими
+        пробелами внутри — тоже заглушка, `==` промахнулся бы ровно там, где механика нужнее всего."""
+        self.right(self.agent_id, 'login')
+        for value in (STUB, STUB[1:-1], STUB.lower(), '  %s  ' % STUB, STUB.replace(' THE TOOL', '   THE    TOOL')):
+            self.say(self.agent_id, self.stub_call(value))
+            self.assertIn('password', self.refusal(), value[:40])
+            self.assertEqual(self.started, [], value[:40])
+
+    async def test_the_real_password_still_runs_and_the_stub_stands_in_the_feed(self):
+        self.right(self.agent_id, 'login')
+        message_id = self.say(self.agent_id, self.stub_call(SECRET))
+        await self.body_got(SECRET)
+        self.assertNotIn('recognizer.refused', self.meta_of(self.answers()[-1]))
+        self.assertIn(STUB, self.message_text(message_id), 'в ленте — заглушка, настоящее значение только телу')
+
+    async def test_a_refused_stub_call_hides_the_secret_of_the_sibling_call(self):
+        """Сокрытие в `finally` общее для всех исходов: рядом с отказанным вызовом-заглушкой исполняется вызов с
+        настоящим паролем — секрет не переживает обработчик."""
+        self.right(self.agent_id, 'login')
+        message_id = self.say(self.agent_id, self.stub_call(SECRET) + '\n' + self.stub_call())
+        await self.body_got(SECRET)
+        self.assertNotIn(SECRET, self.message_text(message_id))
+        self.assertEqual(len(self.answers()), 2, 'два вызова — два ответа подряд')
+
+    async def test_the_refusal_does_not_grow_the_record_error_streak(self):
+        """Отказ по заглушке — не ошибка записи вызова: вызов записан правильно, сломано только значение. Серии
+        `recognizer.error_streak` он не копит (порог `[remarks].sample_after` = 3) и образец вызова не дописывает."""
+        self.right(self.agent_id, 'login')
+        for _attempt in range(4):
+            self.say(self.agent_id, self.stub_call())
+        self.assertNotIn('tool: login', self.refusal(), 'образца вызова к отказу нет')
+        activity = self.acts.kernel_find_activity_atomic(self.agent_id)
+        found, value = activity.meta.find_visible('recognizer.error_streak')
+        self.assertFalse(found and value, f'серия ошибок записи: {value!r}')
+
+    async def test_a_stub_in_an_ordinary_argument_runs_the_tool(self):
+        """Заглушка в не-секретном аргументе — беда команды, а не секретная механика: такой тул исполняется."""
+        self.right(self.agent_id, 'read_file')
+        self.say(self.agent_id, '<tool_call>{{"name": "read_file", "arguments": {{"path": "{stub}"}}}}</tool_call>'
+                    .format(stub=STUB))
+        await wait_until_async(lambda: bool(self.started))
+        self.assertNotIn('recognizer.refused', self.meta_of(self.answers()[-1]))
+        self.assertEqual(self.started[0]['path'], STUB)
+
+    async def test_a_stub_in_a_payload_call_refuses_the_chain(self):
+        """Нагрузка обёртки разбирается как вызов своего тула, поэтому секрет проверяется по его регистрации."""
+        self.register_tool('run_later', arguments=(), wraps_next_call=True)
+        self.right(self.agent_id, 'run_later')
+        self.right(self.agent_id, 'login')
+        self.say(self.agent_id, '<tool_call>{"name": "run_later", "arguments": {}}</tool_call>\n' + self.stub_call())
+        self.assertIn('password', self.refusal(), 'отказ — по секретному аргументу тула нагрузки')
+        self.assertEqual(self.started, [])
 
 
 class RefusalReasonTest(SecretsCase):

@@ -4,6 +4,8 @@
 (`kernel_get_module_settings_atomic(schema)`)."""
 import dataclasses
 
+from kernel.tools import SECRET_PLACEHOLDER
+
 RELIABILITY_TOKEN = 'token'
 RELIABILITY_TAG = 'tag'
 
@@ -90,9 +92,14 @@ class TriadSettings:
 
 @dataclasses.dataclass
 class SecretSettings:
-    """Заглушка секретного аргумента (арх модуля §13): вариативный шаблон по языкам; умолчание — в `settings.toml`,
-    здесь пусто: без шаблона на каждом языке банков модуль не грузится (`texts.load`)."""
-    stub_template: dict[str, str] = dataclasses.field(default_factory=dict)
+    """Заглушка секретного аргумента — **люк переопределения** поверх реестра служебных текстов ядра (арх модуля §13;
+    решение владельца 15.11, ТЗ `TZ_secret_placeholder_single_source`): единственный источник текста — константа
+    ядра `SECRET_PLACEHOLDER`, её же узнаёт предикат `is_secret_placeholder`; здесь её копия как дефолт, в
+    `settings.toml` ключ не указан. Переопределение обязано сохранять маркер ядра
+    (`SECRET_PLACEHOLDER_MARKER`) — без него заглушку перестанут узнавать и отказ, и права, и сжатие. Языков у
+    текста может быть меньше, чем банков модуля: `texts.load` берёт его цепочкой отката `pick_text` (один
+    английский текст годится и русскому банку)."""
+    stub_template: dict[str, str] = dataclasses.field(default_factory=lambda: dict(SECRET_PLACEHOLDER))
 
 
 @dataclasses.dataclass

@@ -379,11 +379,6 @@ max_grants = 65536
 #@ default = false
 deny_lethal_triad = false
 
-[secrets]
-#@ title = { ru = "Заглушка секретного аргумента", en = "Secret argument stub" }
-#@ help = { ru = "Чем заменяется секретное значение в истории переписки: модель должна понять, что данные были и скрыты. Варианты {a|b} — разные формулировки.", en = "What replaces a secret value in the conversation history: the model must understand that the data was there and is hidden. Variants {a|b} give different wordings." }
-stub_template = { ru = "<{здесь были|тут были} валидные данные, но они {скрыты|убраны} из истории переписки, так как секретные>", en = "<valid data was here, hidden from the conversation history because it is secret>" }
-
 [guid_check]
 #@ title = { ru = "Проверка повторных вызовов", en = "Repeated call check" }
 #@ help = { ru = "Спит, пока в системе нет модуля зацикливаний.", en = "Sleeps while the system has no loop guard module." }

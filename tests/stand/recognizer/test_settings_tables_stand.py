@@ -1,15 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Настройки, которые канон объявил настройками (арх модуля §13, §5а; письмо канонической сессии 21.10): таблица
-штрафов `[detector.penalties]`, нормализации `[[detector.normalizations]]` и шаблон заглушки секрета
-`[secrets].stub_template` — живут в `settings.toml`, а не в коде. Новый формат вызова — строка настроек. Порог
-накопителя замечаний `[remarks].debt_threshold` и предел выдачи цепочки прав `[rights].max_grants` — тоже настройки
-(решение архитектора 22.10: все числа модуля — в настройках)."""
+штрафов `[detector.penalties]` и нормализации `[[detector.normalizations]]` — живут в `settings.toml`, а не в коде.
+Новый формат вызова — строка настроек. Порог накопителя замечаний `[remarks].debt_threshold` и предел выдачи
+цепочки прав `[rights].max_grants` — тоже настройки (решение архитектора 22.10: все числа модуля — в настройках).
+Шаблон заглушки секрета `[secrets].stub_template` — люк переопределения: ключа в файле поставки нет, дефолт схемы
+берёт единственный текст системы из реестра служебных текстов ядра (ТЗ `TZ_secret_placeholder_single_source`,
+решение владельца 15.11)."""
 import importlib
 import os
 import tomllib
 import unittest
 
+from kernel.language import pick_text
+from kernel.tools import SECRET_PLACEHOLDER, SECRET_PLACEHOLDER_MARKER, is_secret_placeholder
 from tests.stand.recognizer._support import MODULE, SOURCE_DIR, RecognizerStandCase, package, settings
 from tests.stand.recognizer.test_catalog_stand import texts_pieces
 
@@ -22,10 +26,10 @@ CANON_PENALTIES = {
     'arg_renamed_tokens': 0.85, 'in_thinking': 0.8, 'name_typo': 0.8, 'name_tokens': 0.75, 'glued_arguments': 0.7,
     'closed_brackets': 0.6, 'arg_renamed_edit': 0.6, 'arg_unknown': 0.6, 'arg_missing': 0.5, 'expression_value': 0.5,
 }
-CANON_STUB = {
-    'ru': '<{здесь были|тут были} валидные данные, но они {скрыты|убраны} из истории переписки, так как секретные>',
-    'en': '<valid data was here, hidden from the conversation history because it is secret>',
-}
+#: Заглушка секрета — дословно текст реестра служебных текстов ядра (`SECRET_PLACEHOLDER`), один на систему и без
+#: вариативности; пин сверяется с константой в `test_the_kernel_text_and_the_luk_default_share_one_marker`.
+CANON_STUB = {'en': '<SYSTEM-EDITED HISTORY — THIS IS A PLACEHOLDER, NOT THE VALUE YOU SENT. THE TOOL RECEIVED '
+                    'THE REAL SECRET. DO NOT RE-SEND THIS TEXT, RE-SEND THE REAL VALUE FROM THE TASK>'}
 
 
 def _code(name):
@@ -215,17 +219,37 @@ class GlueTest(DetectorFromSettings):
 
 
 class SecretStubTest(RecognizerStandCase):
-    def test_template_lives_in_settings_with_canon_defaults(self):
+    """Заглушка секретного аргумента: единственный источник текста — реестр служебных текстов ядра, а
+    `[secrets].stub_template` — люк переопределения с дефолтом из него (концепт «Секретные аргументы тулов»;
+    ТЗ `TZ_secret_placeholder_single_source`, решение владельца 15.11)."""
+
+    def test_the_default_is_the_kernel_text_and_the_key_is_not_in_the_file(self):
         self.assertEqual(settings().secrets.stub_template, CANON_STUB)
-        self.assertEqual(_raw_settings()['secrets']['stub_template'], CANON_STUB)
+        self.assertNotIn('secrets', _raw_settings(),
+                         'ключа в файле поставки нет: копия текста ядра в настройках — это второй источник')
         for language in ('ru', 'en'):
             with open(os.path.join(SOURCE_DIR, 'banks', f'{language}.toml'), 'rb') as handle:
                 self.assertNotIn('secret_stub', tomllib.load(handle)['texts'], 'шаблон заглушки — не в банках')
 
+    def test_the_kernel_text_and_the_luk_default_share_one_marker(self):
+        """Скрепка: текст ядра и дефолт люка не разошлись и не обзавелись вариативностью — иначе в ленте несколько
+        образцов одного и того же, и модель возвращает их как значение (трасса `larch_20261114_131021`)."""
+        self.assertEqual(CANON_STUB, dict(SECRET_PLACEHOLDER))
+        for template in settings().secrets.stub_template.values():
+            self.assertIn(SECRET_PLACEHOLDER_MARKER, template)
+            self.assertTrue(is_secret_placeholder(template), 'дефолт люка обязан узнаваться предикатом ядра')
+        self.assertTrue(all('|' not in line for line in CANON_STUB.values()), 'вариативности у заглушки нет')
+
+    def test_the_stub_is_one_line_for_every_bank_language(self):
+        """Языков у заглушки меньше, чем банков модуля: английский текст годится и русскому банку (иначе модуль не
+        грузился бы, стоило тексту ядра остаться на одном языке)."""
+        templates = {language: pick_text(settings().secrets.stub_template, language) for language in ('ru', 'en')}
+        self.assertEqual(set(templates.values()), {CANON_STUB['en']})
+
     def test_stub_text_comes_from_the_settings_template(self):
         texts = self.code('texts')
         stub = texts.text(texts.SECRET_STUB)
-        pieces = texts_pieces(CANON_STUB[texts.language()])
+        pieces = texts_pieces(pick_text(CANON_STUB, texts.language()))
         rest = stub
         for options in pieces:
             for option in sorted(options, key=len, reverse=True):
