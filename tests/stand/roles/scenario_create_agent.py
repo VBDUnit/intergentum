@@ -179,6 +179,22 @@ class ExtendedTest(CreateAgentCase):
         self.assertIsNone(meta(extended[0], 'role_filepath'), 'переживает смену роли')
         self.assertTrue(outcome.text)
 
+    async def test_extra_rights_of_a_secret_tool_carry_the_notice(self):
+        """Доп-право строится тем же `right_async`, что и право роли, — напоминание о секретном аргументе доезжает
+        и до него (ТЗ `TZ_secret_placeholder_single_source` §5)."""
+        rights = ('- tool: shelf_secret\n  arguments:\n    path:\n      constraint: |\n        assert: const.true\n'
+                  '    password:\n      constraint: |\n        assert: str.length_in_range\n        min: 1\n'
+                  '        max: 1992\n')
+        outcome = await self.create(('role', 'coding'), ('task', 't'), ('extra_rights', rights),
+                                    tool='create_agent_extended')
+        agents = self.agents_created()
+        self.assertEqual(len(agents), 1, outcome.text)
+        [agent] = agents
+        rights = [self.kernel.kernel_parse_strict_yaml_non_atomic(text(message))[0]
+                  for message in self.feed(agent) if meta(message, 'type') == 'tool']
+        [secret] = [item for item in rights if item['tool'] == 'shelf_secret']
+        self.assertIn(self.code('state').SETTINGS.descriptions.secret_notice, secret['description'])
+
     async def test_extra_rights_repeating_a_role_tool_are_a_warning(self):
         """ТЗ «Пачки прав» §4.4: доп-право на тул, который даёт роль, сужает право — WARNING."""
         self.allow_loud('roles.duplicate_tool_right')

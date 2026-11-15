@@ -72,6 +72,14 @@ TOOLS = (
          arguments=(ToolArgument('path', description={'en': 'Path ({{shelf.allowed}}).', 'ru': 'Путь ({{shelf.allowed}}).'}),)),
     dict(name='shelf_lod', description={'en': 'Look {{#lod}}very closely at everything{{#or}}closely{{/lod}}.',
                                         'ru': 'Смотреть {{#lod}}очень внимательно на всё{{#or}}внимательно{{/lod}}.'}),
+    #: Тул с секретным аргументом: на него смотрит напоминание, которое модуль дописывает в описание права
+    #: (`build/rights.py`; концепт «Секретные аргументы тулов»). Ключ `{{shelf.allowed}}` в описании аргумента —
+    #: чтобы пересборка права после расширения ограничения была видна в тексте (тот же приём, что у `shelf_scope`).
+    dict(name='shelf_secret', description={'en': 'Open a vault file.', 'ru': 'Открыть файл хранилища.'},
+         arguments=(ToolArgument('path', description={'en': 'Vault path under {{shelf.allowed}}.',
+                                                      'ru': 'Путь к хранилищу в {{shelf.allowed}}.'}),
+                    ToolArgument('password', secret=True,
+                                 description={'en': 'Vault password.', 'ru': 'Пароль хранилища.'}))),
 )
 
 

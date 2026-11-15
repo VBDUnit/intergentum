@@ -55,6 +55,10 @@ deny_lethal_triad = false
 #@ help = { ru = "На каком языке описания тулов и аргументов уходят в сообщения-права и анонсы ролей; нет перевода — английский.", en = "Language of tool and argument descriptions in right messages and role announces; no translation means English." }
 #@ default = "en"
 inference_language = "en"
+#@ title = { ru = "Напоминание о секретных аргументах", en = "Secret argument notice" }
+#@ help = { ru = "Что модуль дописывает в описание тула права, у которого есть секретный аргумент: значение доходит до тула, но в ленте на его месте заглушка, поэтому настоящее значение нужно держать у себя и присылать каждым вызовом. Пустая строка — дописки нет.", en = "What the module appends to the tool description of a right when the tool has a secret argument: the value reaches the tool, but the feed shows a placeholder in its place, so the real value must be kept and sent with every call. An empty string means no notice." }
+#@ default = "Secret arguments reach the tool intact, but the feed shows a placeholder in place of the value: keep the real value yourself and send it again on every call."
+secret_notice = "Secret arguments reach the tool intact, but the feed shows a placeholder in place of the value: keep the real value yourself and send it again on every call."
 
 [render]
 #@ title = { ru = "Ненайденный ключ в прозе роли", en = "Missing key in role prose" }

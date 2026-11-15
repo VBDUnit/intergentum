@@ -260,6 +260,11 @@ class NoTunnelsTest(ExtendCase):
 
 SCOPE = 'shelf_scope'
 SCOPE_RIGHT = {'tool': SCOPE, 'arguments': {'path': {'constraint': 'assert: str.starts_with\nprefix: /data\n'}}}
+#: Тул с секретным аргументом: по его праву видно, что дописку модуля переживает пересборка (`DescriptionRefreshTest`).
+SECRET = 'shelf_secret'
+SECRET_RIGHT = {'tool': SECRET, 'arguments': {
+    'path': {'constraint': 'assert: str.starts_with\nprefix: /data\n'},
+    'password': {'constraint': 'assert: str.length_in_range\nmin: 1\nmax: 1992\n'}}}
 
 
 class DescriptionRefreshTest(ExtendCase):
@@ -271,20 +276,34 @@ class DescriptionRefreshTest(ExtendCase):
         await super().asyncSetUp()
         await self.acall('roles_set_tool_grant', self.top, SCOPE, SCOPE_RIGHT, 'add')
 
-    def grant_text(self):
+    def grant_text(self, tool=SCOPE):
         with as_module('tester'):
             for message in self.acts.kernel_get_feed_snapshot_non_atomic(self.top).messages:
                 text = ''.join(chunk.text for chunk in message.chunks if hasattr(chunk, 'text'))
-                if text.startswith(f'tool: {SCOPE}\n'):
+                if text.startswith(f'tool: {tool}\n'):
                     return message, text
-        self.fail('права на тул нет')
+        self.fail(f'права на тул {tool} нет')
 
-    def description(self):
-        _message, text = self.grant_text()
+    def description(self, tool=SCOPE):
+        _message, text = self.grant_text(tool)
         return self.kernel.kernel_parse_strict_yaml_non_atomic(text)[0]
 
     async def extend_scope(self):
         return await self.acall('roles_extend_tool_argument_limit', self.top, SCOPE, 'path', SKILLS, None)
+
+    def notice(self):
+        return self.code('state').SETTINGS.descriptions.secret_notice
+
+    async def test_the_secret_notice_survives_the_rerender(self):
+        """Пересборка права после расширения ограничения идёт тем же `right_async`, что и сборка роли, — дописка
+        модуля о секретных аргументах появляется заново, а не застывает и не теряется (ТЗ
+        `TZ_secret_placeholder_single_source` §5, решение владельца 15.11)."""
+        await self.acall('roles_set_tool_grant', self.top, SECRET, SECRET_RIGHT, 'add')
+        self.assertIn(self.notice(), self.description(SECRET)['description'])
+        await self.acall('roles_extend_tool_argument_limit', self.top, SECRET, 'path', SKILLS, None)
+        after = self.description(SECRET)
+        self.assertIn('/skills', after['arguments']['path']['description'], 'описание аргумента пересобрано')
+        self.assertIn(self.notice(), after['description'], 'напоминание дописано снова')
 
     async def test_extend_rerenders_the_tool_and_argument_descriptions(self):
         before = self.description()

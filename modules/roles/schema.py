@@ -43,6 +43,10 @@ class TabooSettings:
 @dataclasses.dataclass
 class DescriptionsSettings:
     inference_language: str = 'en'
+    #: Напоминание о секретных аргументах, которое модуль дописывает в описание права (концепт «Секретные аргументы
+    #: тулов»; ТЗ `TZ_secret_placeholder_single_source`, решение владельца 15.11). Пустая строка — дописки нет.
+    secret_notice: str = ('Secret arguments reach the tool intact, but the feed shows a placeholder in place of the '
+                          'value: keep the real value yourself and send it again on every call.')
 
 
 @dataclasses.dataclass

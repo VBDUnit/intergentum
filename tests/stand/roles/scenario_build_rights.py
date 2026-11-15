@@ -104,3 +104,71 @@ class CheckRightsTest(RolesStandCase):
     async def test_registered_as_non_atomic(self):
         functions = {item.name: item for item in self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)}
         self.assertEqual(functions['roles_check_rights'].function_class, FUNCTION_NON_ATOMIC)
+
+
+class SecretNoticeTest(RolesStandCase):
+    """Напоминание о секретных аргументах дописывает **модуль** в описание права (`build/rights.py`; концепт
+    «Секретные аргументы тулов», ТЗ `TZ_secret_placeholder_single_source` §5, решение владельца 15.11): модель
+    видит его ровно там, где читает про тул, и в следующий раз несёт настоящее значение, а не текст заглушки из
+    собственной истории. Через `right_async` проходят все источники прав, поэтому здесь — Grant-API навыка, а
+    роль, доп-право и пересборка проверяются в своих сценариях."""
+
+    #: Оба обязательных аргумента ограничены: обязательный аргумент без ограничения сделал бы право
+    #: «ничего не дающим», и вместо проверки напоминания тест проверял бы пометку о мёртвом праве.
+    SECRET = {'tool': 'shelf_secret', 'arguments': {
+        'path': {'constraint': 'assert: const.true\n'},
+        'password': {'constraint': 'assert: str.length_in_range\nmin: 1\nmax: 1992\n'}}}
+
+    async def build(self, rights, strong=True):
+        return await self.call_async('roles_build_rights', rights, strong)
+
+    def notice(self):
+        """Текст напоминания — из настроек модуля, а не из головы теста: иначе тест скреплён с кодом только словом."""
+        notice = self.code('state').SETTINGS.descriptions.secret_notice
+        self.assertTrue(notice, 'напоминание настроено: пустая строка — другой сценарий')
+        return notice
+
+    def description(self, message):
+        return self.kernel.kernel_parse_strict_yaml_non_atomic(text(message))[0]['description']
+
+    async def test_a_tool_with_a_secret_argument_carries_the_notice(self):
+        [message] = await self.build([self.SECRET])
+        description = self.description(message)
+        self.assertIn('vault file', description, 'описание тула на месте')
+        self.assertIn(self.notice(), description)
+
+    async def test_a_tool_without_secrets_carries_nothing(self):
+        for right in (READ, {'tool': 'shelf_plain'}, {'tool': 'shelf_net',
+                                                      'arguments': {'url': {'constraint': 'assert: const.true\n'}}}):
+            with self.subTest(tool=right['tool']):
+                [message] = await self.build([right])
+                self.assertNotIn(self.notice(), self.description(message))
+
+    async def test_a_weak_right_carries_it_too(self):
+        """Сила права на текст напоминания не влияет: слабое право читается моделью так же."""
+        [message] = await self.build([self.SECRET], strong=False)
+        self.assertIn(self.notice(), self.description(message))
+
+    async def test_an_empty_setting_switches_the_notice_off(self):
+        """Пустая строка в `[descriptions].secret_notice` — дописки нет (оператор вправе выключить напоминание);
+        иначе в каждом описании с секретным тулом висели бы пустые скобки."""
+        notice = self.notice()
+        [with_notice] = await self.build([self.SECRET])
+        full = self.description(with_notice)
+        self.assertIn(f'\n[{notice}]', full, 'до очистки напоминание дописано')
+        settings = self.code('state').SETTINGS.descriptions
+        self.addCleanup(setattr, settings, 'secret_notice', settings.secret_notice)
+        settings.secret_notice = ''
+        [without] = await self.build([self.SECRET])
+        self.assertEqual(self.description(without), full.replace(f'\n[{notice}]', ''))
+
+    async def test_a_broken_right_keeps_both_tails(self):
+        """Пометка о мёртвом праве дописывается после напоминания, а не вместо него: модель должна видеть и запрет
+        вызывать тул, и то, как система обращается с секретами."""
+        self.allow_loud('roles.role_file_invalid')
+        broken = {'tool': 'shelf_secret', 'arguments': {'path': {'constraint': 'assert: no.such\n'},
+                                                        'password': {'constraint': 'assert: const.true\n'}}}
+        [message] = await self.build([broken])
+        description = self.description(message)
+        self.assertIn(self.notice(), description)
+        self.assertIn('This grant is broken', description)

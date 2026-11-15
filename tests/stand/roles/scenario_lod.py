@@ -13,6 +13,11 @@ from tests.stand.roles._support import RolesStandCase, role_text
 LONG = 'Read every line of the code twice, compare it with the plan, write down each doubt, and only then act. ' * 6
 PROSE = '{{#lod}}' + LONG + '{{#or}}Act carefully.{{/lod}}\n'
 RIGHT_LOD = 'tools:\n  - tool: shelf_lod\n'
+#: Право на тул с секретным аргументом в той же роли: по нему видно, что напоминание модуля переживает спуск
+#: детализации (`SecretNoticeLodTest`; ТЗ `TZ_secret_placeholder_single_source` §5).
+RIGHT_SECRET = ('  - tool: shelf_secret\n    arguments:\n      path:\n        constraint: |\n'
+                '          assert: const.true\n      password:\n        constraint: |\n'
+                '          assert: str.length_in_range\n          min: 1\n          max: 1992\n')
 
 
 def text(message):
@@ -108,3 +113,37 @@ class CreateAgentLodTest(LodCase):
         pack = self.main_pack(agent)
         self.assertEqual(meta(pack[0], 'roles.lod'), 1.0)
         self.assertIsNotNone(meta(pack[0], 'roles.budget_left'))
+
+
+class SecretNoticeLodTest(LodCase):
+    """Напоминание о секретных аргументах модуль дописывает **вне** блоков `{{#lod}}`, поэтому его не срезает спуск
+    детализации: это правило для модели, а не пояснение (`architecture_040_kernel.md` §6.4; ТЗ
+    `TZ_secret_placeholder_single_source` §5, решение владельца 15.11)."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        # Та же роль, что у остальных сценариев спуска, плюс право на тул с секретным аргументом.
+        self.put_role('careful.md', role_text('careful', tools=RIGHT_LOD + RIGHT_SECRET, prose=PROSE))
+
+    def notice(self):
+        notice = self.code('state').SETTINGS.descriptions.secret_notice
+        self.assertTrue(notice, 'напоминание настроено: пустая строка — другой сценарий')
+        return notice
+
+    def secret_description(self, pack):
+        for message in pack:
+            if meta(message, 'type') != 'tool':
+                continue
+            document = self.kernel.kernel_parse_strict_yaml_non_atomic(text(message))[0]
+            if document['tool'] == 'shelf_secret':
+                return document['description']
+        self.fail('права на тул с секретным аргументом в пачке нет')
+
+    async def test_the_notice_survives_the_descent_to_the_floor(self):
+        self.allow_loud('roles.lod_floor')
+        self.assertIn(self.notice(), self.secret_description(await self.install(1_000_000)))
+        pack = await self.install(1)
+        self.assertEqual(meta(pack[0], 'roles.lod'), 0.0, 'детализация на дне')
+        description = self.secret_description(pack)
+        self.assertIn(self.notice(), description, 'напоминание — вне lod-блоков')
+        self.assertIn('vault file', description, 'описание тула тоже без lod-блоков')

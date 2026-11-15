@@ -3,13 +3,14 @@
 """Тексты сообщений-прав набора роли (ТЗ 2.5 §2.6 п.4–5; приложение распознавателя «Регламент сообщения-права»).
 
 Право — строгий YAML ядра (текст — дверью ядра «структура → текст строгого YAML»): шапка `tool` первой строкой,
-`description` — готовый текст тула, `taboo_kept`, `arguments.<имя>` — готовый текст аргумента с прозой ограничения,
+`description` — готовый текст тула плюс дописки модуля (напоминание о секретных аргументах, пометка о мёртвом праве),
+`taboo_kept`, `arguments.<имя>` — готовый текст аргумента с прозой ограничения,
 `constraint` (дерево текстом), `uses`. Запрет — `tool` + `deny: true`. Право на тул, которого нет, — заметка без
 шапки `tool`: распознаватель её правом не примет. Право, которое ничего не даст (обязательный аргумент без
 ограничения, дерево не загружается, у тула нет такого аргумента), остаётся правом с пометкой для модели и WARNING
 оператору — так велит канон концепта ролей. Тексты для модели — по-английски."""
 from kernel.rules.errors import RulesEngineError
-from modules.roles import rolefile
+from modules.roles import rolefile, state
 from modules.roles.build import descriptions
 
 TABOOS = ('untrusted', 'confidential', 'external')
@@ -100,6 +101,18 @@ async def right_async(ctx, right, info, language, kept, missing_owners, *, lod=1
     detail = dict(lod=lod, counts=counts)
     description = await descriptions.render_async(ctx, info, info.describe(language), None, trees, missing_owners,
                                                   **detail)
+    # Напоминание о секретных аргументах дописывает **модуль**, а не владелец тула и не автор роли: механика общая,
+    # владельцы повторили бы её десятки раз, а автор роли её не знает и дублировать не должен (концепт «Секретные
+    # аргументы тулов»; ТЗ `TZ_secret_placeholder_single_source`, решение владельца 15.11). Через `right_async`
+    # проходят все источники прав — файл роли и доп-роли, гранты навыков, доп-права и пересборка после правки
+    # ограничений, — поэтому дописка появляется везде и её переживает пересборка. Строка дописывается уже после
+    # `render_async`, то есть вне блоков `{{#lod}}`: это правило, а не пояснение, детализация срезать его не вправе
+    # (арх 040 §6.4). Пустая строка в настройке — дописки нет, иначе в описании висели бы пустые скобки.
+    # Секретность читается из `info.arguments`: наружу ядро отдаёт `ToolInfo` (дескриптор без тела), а свойство
+    # `secret_names` — у `Tool`, до которого модуля нет.
+    notice = state.SETTINGS.descriptions.secret_notice
+    if notice and any(argument.secret for argument in info.arguments):
+        description = f'{description}\n[{notice}]'
     if broken:
         description = (f'{description}\n[This grant is broken and gives nothing: {"; ".join(broken)}. Do not call '
                        f'{right["tool"]}.]')
