@@ -7,6 +7,7 @@
 """
 import os
 
+from kernel.tools import SECRET_PLACEHOLDER
 from tests.stand.archives._support import RAR_PASSWORD, ArchivesStandCase, tar_gz_bytes
 
 
@@ -54,6 +55,38 @@ class ListingStand(ArchivesStandCase):
         self.assertIn('all intact', await self.text('archive_test', archive_path=(self.fixture('sample_ppmd.7z'),)))
         locked = await self.text('archive_test', archive_path=(self.fixture('sample_7z_aes.7z'),))
         self.assertIn('Need a password', locked)
+
+
+class PasswordStand(ArchivesStandCase):
+    """Парольные различия отказов на новом тексте заглушки (ТЗ `TZ_secret_placeholder_single_source` §8). Модуль
+    архивов правок не требует: его `password` и `bad_password` — разные тексты (`engine.refusal_of` по
+    `PasswordRequired` и `BadPassword`), и тест фиксирует это против новой строки. Распознавателя в этом стенде нет
+    (`_support.py:93` грузит два модуля), поэтому отказ «модель вернула заглушку» здесь не проверяется — он в стенде
+    распознавателя и в трассе 110."""
+
+    #: Заглушка реестра служебных текстов ядра — та строка, которую модель возвращает в аргумент вместо пароля.
+    STUB = SECRET_PLACEHOLDER['en']
+
+    async def test_wrong_password_is_not_a_missing_one(self):
+        text = await self.text('archive_list', archive_path=(self.fixture('r5_enc_data.rar'),), password='no-such')
+        self.assertIn('is wrong', text)
+        self.assertNotIn('give the password', text)
+
+    async def test_the_system_stub_is_an_ordinary_wrong_password(self):
+        """Заглушка для модуля — не «пароля нет»: библиотека честно отвечает `BadPassword`, и агент видит «не подошёл».
+        Именно это в трассе `larch_20261114_131021` и вводило в заблуждение; чинит её отказ распознавателя, а не
+        тексты модуля, — значит тексты обязаны остаться различимыми и на новой строке."""
+        text = await self.text('archive_list', archive_path=(self.fixture('r5_enc_data.rar'),), password=self.STUB)
+        self.assertIn('is wrong', text)
+        self.assertNotIn('give the password', text)
+
+    async def test_the_right_password_lists_and_extracts(self):
+        listed = await self.text('archive_list', archive_path=(self.fixture('r5_enc_data.rar'),),
+                                 password=RAR_PASSWORD)
+        self.assertIn('format rar5', listed)
+        answer = await self.answer('archive_extract', archive_path=(self.fixture('r5_enc_data.rar'),),
+                                   password=RAR_PASSWORD)
+        self.assertTrue(answer[1:], 'верный пароль — члены извлечены')
 
 
 class ExtractStand(ArchivesStandCase):
