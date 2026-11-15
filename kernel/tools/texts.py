@@ -3,8 +3,10 @@
 """Служебные тексты ядра в лентах инструментальных активностей — банки на двух языках (приложение к ТЗ 1.10 §7):
 вводная и завершающая строки первого сообщения, заглушка секретного аргумента, ошибка тела, замечание о таймауте,
 «прервано», отказ предварительной проверки, выгрузка модуля, отказ настройки корневой комнаты, имя комнаты без
-тула. Язык — язык системы."""
+тула. Язык — язык системы, кроме заглушки секретного аргумента: она одна на всю систему и всегда английская
+(концепт «Секретные аргументы тулов»), и здесь же — предикат, по которому система узнаёт её в аргументе."""
 from kernel.language import pick_text
+from kernel.lib.text_normalize import normalize
 
 FIRST_MESSAGE = {
     'ru': {'header': '# тул `{name}` вызван с аргументами:',
@@ -14,7 +16,18 @@ FIRST_MESSAGE = {
            'no_arguments': '# tool `{name}` called without arguments',
            'footer': '# these are all the arguments passed to the tool'},
 }
-SECRET_PLACEHOLDER = {'ru': '[секретный аргумент скрыт]', 'en': '[secret argument hidden]'}
+#: Заглушка секретного аргумента (концепт «Секретные аргументы тулов»): одна строка на всю систему, всегда
+#: английская, без вариативности и переводов — по ней система узнаёт своё вмешательство в ленту, а варианты и
+#: переводы плодят образцы, которые модель возвращает как значение (ТЗ `TZ_secret_placeholder_single_source`,
+#: решение владельца 15.11). Словарь языков сохранён с одним ключом: `pick_text` при любом языке системы отдаёт
+#: английский.
+SECRET_PLACEHOLDER = {'en': '<SYSTEM-EDITED HISTORY — THIS IS A PLACEHOLDER, NOT THE VALUE YOU SENT. THE TOOL '
+                            'RECEIVED THE REAL SECRET. DO NOT RE-SEND THIS TEXT, RE-SEND THE REAL VALUE FROM THE '
+                            'TASK>'}
+#: Маркер заглушки — первая фраза эталона (в тексте она идёт сразу за открывающей скобкой, которая обрамляет
+#: скаляр) и одновременно признак узнавания (`is_secret_placeholder` ниже): люк `[secrets].stub_template`
+#: распознавателя меняет текст, но не маркер. Правится только вместе с предикатом, это отдельная строка канона.
+SECRET_PLACEHOLDER_MARKER = 'SYSTEM-EDITED HISTORY'
 BODY_ERROR = {'ru': 'ошибка тула `{name}`: {error}', 'en': 'tool `{name}` error: {error}'}
 BAD_RESULT = {'ru': 'ошибка тула `{name}`: тело вернуло значение неподдерживаемого типа {type}',
               'en': 'tool `{name}` error: the body returned a value of unsupported type {type}'}
@@ -80,3 +93,36 @@ def pick(bank, language):
 def timeout_text(language, name, seconds, variant):
     variants = pick(TIMEOUT, language)
     return variants[variant % len(variants)].format(name=name, seconds=seconds)
+
+
+#: Приведение значения к виду сравнения с заглушкой (ТЗ `TZ_secret_placeholder_single_source`, решение владельца
+#: 15.11): по краям снимаются угловые скобки и пробелы (модель возвращает заглушку и с ними, и без них, а печать
+#: вызова обрамляет значение), регистр не учитывается, повторы пробелов и табов внутри схлопываются. Операции —
+#: готовые, слоя `kernel/lib/text_normalize.py` (general-coding §5.8).
+PLACEHOLDER_COMPARE = (('trimmed', {'chars': '< >\t'}),
+                       ('cased', {'mode': 'casefold'}),
+                       ('deduped', {'chars': ' \t'}))
+
+
+def placeholder_form(text):
+    """Вид строки для сверки с заглушкой: `PLACEHOLDER_COMPARE` по порядку."""
+    return normalize(text, PLACEHOLDER_COMPARE)
+
+
+#: Вид эталонной заглушки и её маркера считается один раз при импорте: строки неизменяемы (концепт «Секретные
+#: аргументы тулов»), предикат зовётся из синхронного обработчика распознавателя.
+STUB_FORM = placeholder_form(SECRET_PLACEHOLDER['en'])
+MARKER_FORM = placeholder_form(SECRET_PLACEHOLDER_MARKER)
+
+
+def is_secret_placeholder(value):
+    """Значение секретного аргумента — текст системной заглушки, а не секрет (концепт «Секретные аргументы
+    тулов»; ТЗ `TZ_secret_placeholder_single_source`)? Истина — когда приведённое значение совпадает с эталоном
+    или содержит его маркер: совпадение проверяется отдельно, хотя маркер стоит в начале эталона, — текст
+    заглушки правится свободно, а маркер живёт отдельной строкой канона, и сверка обязана держать оба. Маркер
+    нужен и для люка `[secrets].stub_template`: переопределённый текст остаётся заглушкой, пока начинается с него.
+    Не-строка (чанк, `None`) и пустое после приведения значение — ложь."""
+    if not isinstance(value, str):
+        return False
+    form = placeholder_form(value)
+    return bool(form) and (form == STUB_FORM or MARKER_FORM in form)
