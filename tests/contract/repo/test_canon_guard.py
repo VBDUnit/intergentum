@@ -137,5 +137,16 @@ class CommitGuardTest(FmaosTestCase):
         commits = (self._commit('t1', 'tools', 'tools/canon_guard.py', 'tools/lint/run.py'),)
         self.assertEqual(canon_guard.commit_violations(commits), [])
 
+    def test_the_parts_summary_is_printable_in_the_console_codepage(self):
+        """Перечень частей печатается в консоль кодировки оператора (Windows — `cp1251`) и появляется ровно там,
+        где придраться не к чему: рамочный знак в нём валил бы ступень прогона тестов ложной причиной (заход
+        15.11: ветка из трёх частей — ядро, модули, оснастка — умерла на печати чистой проверки)."""
+        commits = (self._commit('k1', 'kernel', 'kernel/tools/texts.py'),
+                   self._commit('m1', 'modules', 'modules/recognizer/texts.py'),
+                   self._commit('m2', 'modules', 'modules/recognizer/schema.py'),
+                   self._commit('t1', 'tools', 'tools/lint/rules_reuse.py'))
+        self.assertEqual(canon_guard.parts_summary(commits), 'kernel (1) -> modules (2) -> tools (1)')
+        self.assertEqual(canon_guard.parts_summary(()), 'коммитов нет')
+
 if __name__ == '__main__':
     unittest.main()

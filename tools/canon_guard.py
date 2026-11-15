@@ -241,6 +241,22 @@ def cmd_seal(verdict, root=ROOT):
     return 0
 
 
+#: Разделитель частей в перечне областей. Только ASCII: строка печатается в консоль кодировки оператора
+#: (Windows — `cp1251`), и печатается именно тогда, когда ветка чиста, — умереть на рамочном знаке там, где
+#: сторожа не к чему придраться, значит валить ступень прогона тестов ложной причиной.
+AREA_SEPARATOR = ' -> '
+
+
+def parts_summary(commits):
+    """Части ветки по маркерам: «kernel (1) -> modules (1)»; нет коммитов — «коммитов нет»."""
+    parts = []
+    for commit in commits:
+        if not parts or parts[-1][0] != commit.area:
+            parts.append([commit.area, 0])
+        parts[-1][1] += 1
+    return AREA_SEPARATOR.join(f'{name} ({count})' for name, count in parts) or 'коммитов нет'
+
+
 def cmd_guard(base=None, root=ROOT):
     area, tz = current_area(root)
     base = base or DEFAULT_BASE
@@ -263,13 +279,7 @@ def cmd_guard(base=None, root=ROOT):
             print(f'[ОТКАЗ] коммит {v.sha[:7]}: заход области «{v.area}» ({v.tz}) меняет чужую область: {v.path}')
     if bad:
         return 1
-    parts = []
-    for commit in commits:
-        if not parts or parts[-1][0] != commit.area:
-            parts.append([commit.area, 0])
-        parts[-1][1] += 1
-    sequence = ' → '.join(f'{name} ({count})' for name, count in parts) or 'коммитов нет'
-    print(f'сторож: коммитов от «{base}» — {len(commits)}, части по маркеру: {sequence}; '
+    print(f'сторож: коммитов от «{base}» — {len(commits)}, части по маркеру: {parts_summary(commits)}; '
           f'чужих областей не тронуто; текущий заход — «{area}» ({tz})')
     return 0
 
