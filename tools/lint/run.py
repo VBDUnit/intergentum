@@ -28,7 +28,8 @@ ALL_RULES = (rules_postfix.RULES + rules_imports.RULES + rules_placement.RULES +
              + rules_remote.RULES + rules_pause_aware.RULES + rules_roles_skills.RULES + rules_assertions.RULES)
 #: Правила по репозиторию целиком: `(правило, проверка(корень, разобранные файлы))` — зовутся один раз за прогон, когда
 #: в прогоне есть код модулей (сверка перечня документа двойного назначения с кодом, арх 000).
-REPO_RULES = tuple(rules_pause_aware.REPO_RULES + rules_roles_skills.REPO_RULES + rules_assertions.REPO_RULES)
+REPO_RULES = tuple(rules_pause_aware.REPO_RULES + rules_roles_skills.REPO_RULES + rules_assertions.REPO_RULES
+                   + rules_reuse.REPO_RULES)
 
 USAGE = 'использование: python tools/lint/run.py [--scope kernel|modules|sync|tools|tests|all] [--allow-unsafe-modules]'
 

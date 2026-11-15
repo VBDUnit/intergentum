@@ -2,9 +2,16 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Линтер «готовый механизм берётся, а не пишется заново» (ревизия заходов 1.1–1.10, этап 11; плашка п.18).
 
-Четыре правила против повторения находок ревью `docs_ru/dev/TZ/code_reviews/phase1_01_10_review.md`:
+Пять правил по файлу против повторения находок ревью `docs_ru/dev/TZ/code_reviews/phase1_01_10_review.md`:
 приватные поля коллекций слоя снаружи слоя (F-02); константный `sanity` (F-05); вывод идентичности мимо
-`kernel/action_context.py` (F-07); приватное чужой подсистемы ядра через её поле (F-16, F-21).
+`kernel/action_context.py` (F-07); приватное чужой подсистемы ядра через её поле (F-16, F-21); литерал
+перечисления ядра вне файла-владельца (S-08…S-12).
+
+Правило по репозиторию целиком (`REPO_RULES`): текст-маркер заглушки секретного аргумента написан ровно в одном
+файле (`kernel/tools/texts.py`) — вторая строка того же смысла это второй образец, который модель возвращает как
+значение (трасса `larch_20261114_131021`; ТЗ `TZ_secret_placeholder_single_source`, В5). Маркер линтер читает из
+литерала константы владельца: своего написания у линтера нет, иначе проверка разойдётся с кодом ровно там, где
+должна была его ловить; сбой чтения — отказ с адресом, не молчание.
 
 Детекторы — упрощённые, по синтаксическому дереву, как велит ТЗ ревизии; что они не ловят — ловят contract-тесты
 (`test_feed_api`, `test_activities_public_contract`). Исключения — только областью или файлом, названным
@@ -12,9 +19,10 @@
 в ревью; как только вердикт исполнен, строка снимается, и правило действует без скидок.
 """
 import ast
+import os
 
-from tools.lint.core import (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULE_LIBS, AREA_MODULES, AREA_SYNC, Rule,
-                             Violation, dotted)
+from tools.lint.core import (AREA_KERNEL, AREA_KERNEL_ACT_BODIES, AREA_MODULE_LIBS, AREA_MODULES, AREA_SYNC, SKIP_DIRS,
+                             SYSTEM_AREAS, Rule, Violation, area_of, dotted)
 
 SRC_006_5 = 'architecture_006_sync_primitives §5 (составные операции — методами коллекции, никогда замком снаружи)'
 SRC_006_2 = 'architecture_006_sync_primitives §2 (вердикт v26.53-gd: always_wait не существует; sanity — минимум)'
@@ -230,4 +238,88 @@ RULE_ENUMERATION_LITERAL = Rule(
     'файла-владельца: берётся константа владельца — одно написание, опечатка ловится до запуска',
     _check_enumeration_literals)
 
+#: Файл-владелец текста заглушки секретного аргумента: единственное место в системе, где она написана.
+STUB_OWNER = 'kernel/tools/texts.py'
+#: Имя константы, из которой линтер берёт маркер: своего написания маркера у линтера нет (В5), иначе проверка
+#: разошлась бы с кодом в тот же миг, что и тексты в ленте.
+STUB_MARKER = 'SECRET_PLACEHOLDER_MARKER'
+#: Что сканируется: код и данные поведения модулей (`banks/*.toml`, `settings.toml`) — исторически второй образец
+#: заглушки жил именно в настройках распознавателя, а не в коде.
+STUB_SUFFIXES = ('.py', '.toml')
+SRC_SECRET_STUB = ('концепт «Секретные аргументы тулов»; арх модуля recognizer §13; '
+                   'ТЗ TZ_secret_placeholder_single_source §2 и §8 (решение владельца 15.11, В5)')
+
+
+class StubSourceError(ValueError):
+    """Владелец текста заглушки не читается: правило отказывает с адресом, а не молчит."""
+
+
+def read_stub_marker(root):
+    """Маркер заглушки — из литерала константы владельца (`ast`, без импорта ядра: линтер не поднимает мир)."""
+    path = os.path.join(root, *STUB_OWNER.split('/'))
+    if not os.path.isfile(path):
+        raise StubSourceError(f'{STUB_OWNER}: файл-владелец текста заглушки не найден')
+    with open(path, encoding='utf-8') as stream:
+        tree = ast.parse(stream.read(), filename=STUB_OWNER)
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            names = [target.id for target in node.targets if isinstance(target, ast.Name)]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names = [node.target.id]
+        else:
+            continue
+        if STUB_MARKER not in names:
+            continue
+        if not (isinstance(node.value, ast.Constant) and isinstance(node.value.value, str) and node.value.value):
+            raise StubSourceError(f'{STUB_OWNER}:{node.lineno}: {STUB_MARKER} — непустая строка-литерал')
+        return node.value.value
+    raise StubSourceError(f'{STUB_OWNER}: константы {STUB_MARKER} нет — линтер не знает, что искать')
+
+
+def stub_files(root):
+    """Файлы системных областей с текстами: `[(путь от корня, путь на диске)]` (тесты — фикстуры, их не судят)."""
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        inside_module = os.path.relpath(dirpath, root).replace(os.sep, '/').split('/')[0] == AREA_MODULES
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and (not d.startswith('.') or inside_module)]
+        for name in sorted(filenames):
+            if not name.endswith(STUB_SUFFIXES):
+                continue
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, root).replace(os.sep, '/')
+            if area_of(rel) in SYSTEM_AREAS:
+                out.append((rel, path))
+    return out
+
+
+def check_stub_single_source(root, units):
+    """Строка-маркер заглушки вне файла-владельца → нарушение на каждой строке, где она написана.
+
+    `units` не нужны: банки текстов и `settings.toml` — не питон, разобранных файлов среди них нет, а именно там
+    второй образец и заводят. Регистр не спасает: сравнение приведено к нижнему."""
+    try:
+        marker = read_stub_marker(root).casefold()
+    except (StubSourceError, OSError, SyntaxError, UnicodeDecodeError) as error:
+        return [Violation(STUB_OWNER, 1, 0, RULE_STUB_SINGLE_SOURCE, str(error))]
+    out = []
+    for rel, path in stub_files(root):
+        if rel == STUB_OWNER:
+            continue
+        with open(path, encoding='utf-8', errors='replace') as stream:
+            for number, line in enumerate(stream, 1):
+                if marker in line.casefold():
+                    out.append(Violation(rel, number, 0, RULE_STUB_SINGLE_SOURCE,
+                                         f'текст заглушки написан здесь: берут SECRET_PLACEHOLDER и {STUB_MARKER} '
+                                         f'из {STUB_OWNER}'))
+    return out
+
+
+RULE_STUB_SINGLE_SOURCE = Rule(
+    'secret_stub_single_source', SRC_SECRET_STUB, SYSTEM_AREAS,
+    'текст-маркер заглушки секретного аргумента пишется ровно в одном месте: второй образец модель возвращает '
+    'как значение и ходит гадать вместо работы',
+    lambda unit: [])
+
 RULES = [RULE_SYNC_PRIVATE, RULE_CONSTANT_SANITY, RULE_IDENTITY, RULE_FOREIGN_PRIVATE, RULE_ENUMERATION_LITERAL]
+#: Правила по репозиторию целиком: `run.py` зовёт их один раз на все разобранные файлы.
+REPO_RULES = [(RULE_STUB_SINGLE_SOURCE, check_stub_single_source)]
