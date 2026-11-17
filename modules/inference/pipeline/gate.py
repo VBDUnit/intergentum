@@ -47,7 +47,8 @@ def consider(ctx, activity_id):
     if found:
         return                                    # идёт генерация: она переоценит ленту по своему концу
     from modules.inference.pipeline import generation
-    token = object()
+    from modules.inference.pipeline.stop import Control
+    token = Control()
     handle = ctx.kernel_spawn_task_non_atomic(generation.run, ctx, activity_id, token,
                                               name=f'inference.generation {activity_id.value}')
     state.TASKS.set(activity_id, (token, handle))

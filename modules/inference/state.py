@@ -4,7 +4,8 @@
 контекст, настройки, провайдеры и таблица диалектов, замок генерации на активность и ручки идущих задач.
 
 Замок — `ConcurrentDict` «активность → BUSY | RECHECK» (арх §6.1): одна генерация на ленту, пачка событий во время
-генерации — одна догоняющая. Ручки задач — для отмены при удалении агента (ТЗ 2.2 И9). Открытые потоки (агент →
+генерации — одна догоняющая. Записи задач — `(Control, TaskHandle)`: причина отмены и владение ресурсом привязаны
+к этой задаче, не к id агента (`pipeline/stop.py`). Открытые потоки (агент →
 `StreamRecord`) — признак «генерация идёт» для прерывания снаружи и пища сторожа (§6.4). Эпоха — номер жизни мира в
 глазах модуля: вливание снимка её сдвигает, и задача прошлой жизни в новую ленту не пишет (§8б). Банки метрик агентов
 и счётчики провайдеров — оперативная память (арх §9: в снимок не входят); подписки публичных событий — `EVENTS`.
@@ -69,14 +70,11 @@ NATIVE_TOOLS_REFUSED = ConcurrentDict('inference-native-tools-refused')
 STREAMS = ConcurrentDict('inference-open-streams')
 #: Места у провайдеров: имя → `(предел, AsyncSemaphore)` (`pipeline/slots.py`).
 SLOTS = ConcurrentDict('inference-provider-slots')
-#: Открытие потока: агент → «открывается» / «остановить после открытия» (`pipeline/stop.py`).
-CONNECTING = ConcurrentDict('inference-connecting')
 #: Просьбы «доделай этот ответ» (`inference_continue_generation`): агент → id его полуответа; берёт следующая сборка.
 CONTINUE = ConcurrentDict('inference-continue-requests')
 GUI_TEMPLATE = {}
 GUI_TEXTS = {}
 EPOCH = Atomic(0)
-WATCHDOG_HITS = ConcurrentDict('inference-watchdog-hits')
 ORPHANS = ConcurrentDict('inference-orphan-streams')
 PAUSED = ConcurrentDict('inference-paused-agents')
 RESUME_WAITER = Atomic(0)
@@ -96,7 +94,7 @@ POLITICS_ORDER = ConcurrentQueue('inference-politics-order')
 
 def reset():
     global CTX, SETTINGS, PROVIDERS, DIALECTS, LOCKS, TASKS, SUBSCRIPTIONS, ACTS, TOOLS, FUNCTIONS, EVENTS, BANKS
-    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, DISCOVERING, OVERRIDES_WARNED, USAGE_WARNED, NATIVE_TOOLS_REFUSED, STREAMS, SLOTS, CONNECTING, CONTINUE, GUI_TEMPLATE, GUI_TEXTS, EPOCH, WATCHDOG_HITS
+    global PROVIDER_STATS, SAMPLING, CARDS, DROPPED, DISCOVERED, DISCOVERY_FAILED, DISCOVERING, OVERRIDES_WARNED, USAGE_WARNED, NATIVE_TOOLS_REFUSED, STREAMS, SLOTS, CONTINUE, GUI_TEMPLATE, GUI_TEXTS, EPOCH
     global ORPHANS, PAUSED, RESUME_WAITER, RESTORED, WATCHDOG, CLOSING, RIGHTS_BLIND
     global POLICY_GLOBAL, POLICY_PROVIDERS, POLITICS_ADDITIONS, POLITICS_WARNED, POLITICS_FORMS, POLITICS_ORDER
     CTX = None
@@ -123,12 +121,10 @@ def reset():
     NATIVE_TOOLS_REFUSED = ConcurrentDict('inference-native-tools-refused')
     STREAMS = ConcurrentDict('inference-open-streams')
     SLOTS = ConcurrentDict('inference-provider-slots')
-    CONNECTING = ConcurrentDict('inference-connecting')
     CONTINUE = ConcurrentDict('inference-continue-requests')
     GUI_TEMPLATE = {}
     GUI_TEXTS = {}
     EPOCH = Atomic(EPOCH.get() + 1)              # новая жизнь модуля: задачи прежней ничего не пишут
-    WATCHDOG_HITS = ConcurrentDict('inference-watchdog-hits')
     ORPHANS = ConcurrentDict('inference-orphan-streams')
     PAUSED = ConcurrentDict('inference-paused-agents')
     RESUME_WAITER = Atomic(0)

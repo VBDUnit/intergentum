@@ -50,12 +50,11 @@ def _cut(ctx, agent_id, record):
     found, entry = state.TASKS.try_get(agent_id)
     if not found or not state.STREAMS.contains(agent_id):
         return
-    if not state.WATCHDOG_HITS.try_add(agent_id, True):
+    control, handle = entry
+    if not control.request_watchdog(record, handle):
         return                                         # уже режем этот поток
     ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.watchdog_interrupted',
                              f'сторож оборвал молчащий поток (агент {agent_id.value})')
-    _token, handle = entry
-    handle.cancel()                                    # задача увидит пометку и уйдёт в политику ретрая сама
 
 
 def _orphan(ctx, agent_id, message_id):

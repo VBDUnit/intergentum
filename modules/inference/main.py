@@ -113,9 +113,10 @@ async def prepare_unload_async(ctx):
     ставит М-5 оставшимся."""
     import asyncio
     state.CLOSING.set(1)
-    handles = [handle for _agent, (_token, handle) in state.TASKS.snapshot()]
-    for handle in handles:
-        handle.cancel()
+    entries = state.TASKS.snapshot()
+    handles = [handle for _agent, (_control, handle) in entries]
+    for _agent, (control, handle) in entries:
+        control.request_stop(handle)
     failure = None
     for handle in handles:
         try:
@@ -148,8 +149,8 @@ def unload(ctx):
             continue
         message.meta.set_many(AREA_SEMILOCAL, [(TOKEN_RECEIVING_KEY, False), (USAGE_KEY, {'interrupted_by': 'unload'}),
                                                (INTERRUPTED_KEY, True)])
-    for _agent, (_token, handle) in state.TASKS.snapshot():
-        handle.cancel()
+    for _agent, (control, handle) in state.TASKS.snapshot():
+        control.request_stop(handle)
     if state.WATCHDOG is not None:
         state.WATCHDOG.cancel()
     for name in reversed(state.TOOLS):

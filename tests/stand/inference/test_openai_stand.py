@@ -6,6 +6,7 @@
 сервер не запущен — «инференс не настроен» без подмены; пустая модель LM Studio — загруженная; обрыв потока —
 сетевой сбой и ретрай; прерывание снаружи будит читающий поток сразу."""
 import json
+import importlib
 import os
 import socket
 
@@ -350,6 +351,23 @@ class AbortTest(OpenAIStandCase):
         self.assertIs(done, True)
         self.assertLess(world.monotonic() - started, 1.5, 'прерывание не ждёт паузы поставщика')
         self.assertIs(self.meta_of(self.answers(agent)[0]).get('inference.interrupted'), True)
+
+    async def test_user_stop_overrides_watchdog_without_a_second_http_request(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hi')
+        self.assertTrue(await self.wait_for(lambda: self.answers(agent) and self.answers(agent)[0].chunks, 9.0))
+        state = importlib.import_module('modules.inference.state')
+        watchdog = importlib.import_module('modules.inference.pipeline.watchdog')
+        found, record = state.STREAMS.try_get(agent)
+        self.assertTrue(found)
+        with as_module(MODULE):
+            watchdog._cut(state.CTX, agent, record)
+        with as_module(TESTER):
+            self.assertTrue(await self.kernel.modules.kernel_call_module_function_async(
+                MODULE, 'inference_abort_generation', agent))
+        await self.quiet()
+        self.assertEqual(len([r for r in self.stub.requests if r[0] == 'POST']), 1)
+        self.assertIsNone(state.CTX.kernel_find_activity_atomic(agent).meta.find_visible('inference.phase')[1])
 
 
 class OneShotTest(OpenAIStandCase):

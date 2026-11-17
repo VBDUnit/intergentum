@@ -61,9 +61,11 @@ async def run(ctx, agent_id, token):
     try:
         while True:
             try:
-                failed_at = await _generate(ctx, agent_id, failed_at)
+                token.check()
+                failed_at = await _generate(ctx, agent_id, failed_at, token)
+                token.check()
             except stop.GenerationStopped:
-                break                                    # остановили при подключении: как отмена — без перепроверки
+                break                                    # явная остановка — без перепроверки
             finally:
                 if state.EPOCH.get() == epoch:
                     phase.clear(ctx, agent_id)          # генерации нет — ключа фазы нет
@@ -88,7 +90,7 @@ def _release(agent_id):
     return previous == state.RECHECK
 
 
-async def _generate(ctx, agent_id, failed_at):
+async def _generate(ctx, agent_id, failed_at, control):
     """Одна генерация с политикой ретрая: кандидаты — цепочка селекторов; попытка — `_attempt`. Возврат — якорь
     провалившейся серии или пустого ответа (`None` — серии не было или она удалась)."""
     if ctx.kernel_is_world_paused_atomic():
@@ -113,15 +115,18 @@ async def _generate(ctx, agent_id, failed_at):
     position = 0
     attempt = 0
     while True:
+        control.check()
         provider, model = candidates[position]
         slot = await slots.take(ctx, agent_id, provider)
         if slot is slots.GONE:
             return None
         try:
-            failure = await _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at if attempt == 0 else None)
+            failure = await _attempt(ctx, agent_id, regs, provider, model, attempt,
+                                     failed_at if attempt == 0 else None, control)
         finally:
             if slot is not None:
                 slot.release()                           # место — на попытку: пауза перед повтором его не держит
+        control.check()
         if failure is None:
             return None
         kind, error, message_id, anchor = failure
@@ -201,7 +206,7 @@ def _exhausted(ctx, agent_id, provider, kind, attempts):
                                  f'(агент {agent_id.value})')
 
 
-async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
+async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, control):
     """Одна попытка генерации: `None` — дело сделано или делать нечего; иначе `(вид сбоя, ошибка, id полуответа,
     якорь)`. `failed_at` — якорь прошлой провалившейся серии: лента не сдвинулась — делать нечего."""
     quirks = state.DIALECTS.get(provider.dialect)
@@ -260,7 +265,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     source = sources.source_of(ctx, family, agent_id)
     phase.set_phase(ctx, agent_id, phase.SENDING)
     body = family.serialize(request, quirks)
-    talon, failure = await _open(ctx, agent_id, provider, model, source, body, options)
+    talon, failure = await _open(ctx, agent_id, provider, model, source, body, options, control)
     if failure is not None:
         kind = retry.classify(failure, quirks)
         if kind == retry.KIND_REJECTED and request.get('tools') and _tools_refused(ctx, provider, model, failure):
@@ -269,6 +274,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     phase.set_phase(ctx, agent_id, phase.PREFILL)
     epoch = state.EPOCH.get()
     record = state.StreamRecord(talon, ctx.kernel_create_stopwatch_atomic(state.SETTINGS.generation.watchdog_timeout_sec))
+    control.reading(record)
     state.STREAMS.set(agent_id, record)
     meter = bank.Meter(ctx, provider.name, model, bank.now(ctx))
     writer = AnswerWriter(ctx, agent_id, stamp, anchor, alive=lambda: state.EPOCH.get() == epoch)
@@ -285,6 +291,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
     closed = False
     try:
         while True:
+            control.check()
             portion = await source.next(talon)
             record.stopwatch.restart()
             meter.portion(portion['events'], bank.now(ctx))
@@ -293,7 +300,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
             if ctx.kernel_is_world_paused_atomic():
                 # Накопление не паузится, изъятие в ленту — стоит; фору сторожу даёт событие «сняли паузу».
                 if stream.queue(portion['events']) and not portion['done']:
-                    await source.finish(talon, MODE_ABORT)
+                    await _finish(source, talon, MODE_ABORT, control)
                     closed = True
                     break
                 if portion['done']:
@@ -340,8 +347,8 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
         stream.flush()
         _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_NETWORK)
         return kind, error, writer.message_id, anchor
-    except asyncio.CancelledError:
-        hit, _value = state.WATCHDOG_HITS.try_remove(agent_id)
+    except (asyncio.CancelledError, stop.GenerationStopped):
+        hit = control.take_watchdog(record)
         if state.CTX is not ctx:
             raise                                        # модуль выгружен: писать нечем и некуда
         if hit and state.EPOCH.get() == epoch:
@@ -354,13 +361,14 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at):
         _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_CANCELLED)
         raise
     finally:
+        control.closing()
         state.STREAMS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value is record
                                        else (found, value))
         if not closed and state.CTX is ctx:               # модуль выгружен — актов его уже нет
-            await source.finish(talon, mode)
+            await _finish(source, talon, mode, control)
 
 
-async def _open(ctx, agent_id, provider, model, source, body, options):
+async def _open(ctx, agent_id, provider, model, source, body, options, control):
     """Открыть поток → `(талон, None)` либо `(None, ответ мира)`. Пока ждём акт открытия, остановка задачу не
     отменяет (открытый поток закрыть было бы некому), а помечает: поток открылся — закрываем сами и выходим
     (`pipeline/stop.py`)."""
@@ -369,18 +377,27 @@ async def _open(ctx, agent_id, provider, model, source, body, options):
     except OSError as error:
         return None, error
     talon = failure = None
-    stop.connecting(agent_id)                            # без ожиданий до входа в акт
+    control.protect()                                    # без ожиданий до входа в акт
     try:
         talon = await source.begin(provider, model, body, options, secret)
     except OSError as error:
         failure = error
     finally:
-        stopped = stop.connected(agent_id)
+        stopped = control.unprotect()
     if stopped:
         if failure is None:
-            await source.finish(talon, MODE_ABORT)
+            await _finish(source, talon, MODE_ABORT, control)
         raise stop.GenerationStopped(f'генерация агента {agent_id.value} остановлена при подключении')
     return talon, failure
+
+
+async def _finish(source, talon, mode, control):
+    """Не отменять завершающий акт: он единственный владелец освобождения потока."""
+    control.closing()
+    try:
+        await source.finish(talon, mode)
+    finally:
+        control.unprotect()
 
 
 async def _forms_async(ctx, messages, regs, provider, info):

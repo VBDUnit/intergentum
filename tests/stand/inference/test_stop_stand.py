@@ -7,6 +7,8 @@
 После остановки: фазы нет, следа провала (`inference.generation_failed`) нет — это воля человека, не сбой; повтора
 нет; новое сообщение ленты — новая генерация. При подключении задача не отменяется посреди акта открытия потока
 (открытый поток потерялся бы): остановка ждёт, пока поток откроется, и закрывает его."""
+import importlib
+
 from kernel.action_context import identity_of
 from tests.stand.inference._support import MODULE, TESTER, as_module
 from tests.stand.inference.test_gui_stand import RU
@@ -94,3 +96,55 @@ class StopWhileConnectingTest(StopCase):
         self.assertEqual(store.talon_count(), 0, 'потока без хозяина не осталось')
         self.assertEqual(self.answers(agent), [], 'ответа нет: остановили до первой порции')
         await self.assert_alive_after(agent, 1)
+
+
+class StopAndWatchdogTest(StopCase):
+    """Причины отмены накладываются до доставки CancelledError — без зависимости от таймингов ОС."""
+
+    SCRIPT = ([{'content': 'first'}, {'stall': 0.6}, {'content': 'last'}],)
+    OVERRIDES = {**FAST_RETRY, ('generation', 'chunk_tokens'): 1}
+
+    async def race(self, stop_first):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        self.assertTrue(await self.wait_for(lambda: self.answers(agent) and self.answers(agent)[0].chunks, 5.0))
+        state = importlib.import_module('modules.inference.state')
+        watchdog = importlib.import_module('modules.inference.pipeline.watchdog')
+        found, record = state.STREAMS.try_get(agent)
+        self.assertTrue(found)
+        control, handle = state.TASKS.try_get(agent)[1]
+        if stop_first:
+            control.request_stop(handle)
+        with as_module(MODULE):
+            watchdog._cut(state.CTX, agent, record)
+        self.assertTrue(await self.abort(agent))
+        self.assertEqual(len(self.requests), 1, 'стоп сильнее таймаута при любом порядке запросов')
+        self.assertEqual([mode for _talon, mode in self.finishes], ['abort'])
+        self.assert_stopped(agent)
+        answer = self.meta_of(self.answers(agent)[0])
+        self.assertTrue(answer['inference.interrupted'])
+        self.assertEqual(answer['inference.usage']['interrupted_by'], 'cancelled')
+        await self.assert_alive_after(agent, 1)
+
+    async def test_watchdog_then_stop_does_not_retry(self):
+        await self.race(False)
+
+    async def test_stop_then_watchdog_does_not_retry(self):
+        await self.race(True)
+
+    async def test_a_previous_stream_cannot_cancel_a_new_generation(self):
+        agent = self.agent()
+        self.add(agent, 'hi')
+        self.assertTrue(await self.wait_for(lambda: self.answers(agent) and self.answers(agent)[0].chunks, 5.0))
+        state = importlib.import_module('modules.inference.state')
+        watchdog = importlib.import_module('modules.inference.pipeline.watchdog')
+        old = state.STREAMS.try_get(agent)[1]
+        await self.abort(agent)
+        self.add(agent, 'continue')
+        self.assertTrue(await self.wait_for(lambda: state.STREAMS.contains(agent), 5.0))
+        with as_module(MODULE):
+            watchdog._cut(state.CTX, agent, old)
+        await self.settle(agent, 2)
+        self.assertEqual(len(self.requests), 2)
+        self.assertFalse(self.notifications(self.kernel, 'inference.watchdog_interrupted'))
+        self.assertFalse(self.meta_of(self.answers(agent)[-1]).get('inference.interrupted'))

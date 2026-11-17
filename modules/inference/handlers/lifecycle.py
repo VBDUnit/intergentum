@@ -28,7 +28,7 @@ DEFAULT_PROVIDER_GLOBAL = 'default_inference_provider'
 def on_activity_deleting(payload):
     _found, entry = state.TASKS.try_remove(payload.activity_id)
     if entry is not None:
-        entry[1].cancel()
+        entry[0].request_stop(entry[1])
     state.LOCKS.try_remove(payload.activity_id)
     state.BANKS.try_remove(payload.activity_id)
     state.CONTINUE.try_remove(payload.activity_id)
@@ -55,9 +55,9 @@ async def warm_model_lists(ctx):
 
 def on_snapshot_loading(payload):
     state.EPOCH.increment()
-    for _agent, (_token, handle) in state.TASKS.snapshot():
-        handle.cancel()
-    for collection in (state.TASKS, state.LOCKS, state.STREAMS, state.ORPHANS, state.PAUSED, state.WATCHDOG_HITS,
+    for _agent, (control, handle) in state.TASKS.snapshot():
+        control.request_stop(handle)
+    for collection in (state.TASKS, state.LOCKS, state.STREAMS, state.ORPHANS, state.PAUSED,
                        state.RESTORED):
         collection.clear()
     return None
