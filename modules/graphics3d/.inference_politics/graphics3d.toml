@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Дополнение модуля трёхмерной графики к политике инференса (арх graphics3d §6.2): 3D идёт к модели файлом, а «первым
-# взглядом» — его вид по способности модели. Зрячей — картинка шести видов с разметкой деталей и именем файла
+# взглядом» — его вид по способности модели. Зрячей — шесть ортографических видов и перспектива, мягкий AO,
+# разметка поверхностей и имя файла
 # (`converter_model_views`, дальше её доводит до пределов модели модуль картинок повторным прогоном — этот модуль о нём
 # не знает); текстовой — ASCII-виды с подписями ракурсов и именем файла (`converter_model_ascii_views`). Цепочки строит
 # маршрутизатор: у каждой подсказки 3D к картинке и к тексту ровно одно ребро. Тип проверяется по байтам (`type`), не по
@@ -13,7 +14,7 @@
 
 [meta]
 name = "graphics3d"
-description = "3D scenes reach a seeing model as a six-view picture with the file name, a blind one as ASCII views; EXR and HDR as raw pixels"
+description = "3D scenes reach a seeing model as six orthographic views and one perspective with soft AO and surface markup, a blind one as ASCII views; EXR and HDR as raw pixels"
 
 # Зрячая модель, 3D-сцена: картинка видов.
 [[conversion]]

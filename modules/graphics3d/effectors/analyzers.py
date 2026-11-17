@@ -16,13 +16,13 @@ from kernel.multimodal import (UNIVERSAL_BINARY, Analyzer, AsyncSingleShotSessio
                                SyncAttemptRefusedError)
 from modules.graphics3d import formats, measure
 from modules.graphics3d.effectors.common import HEAD_DURATION
+from modules.graphics3d.effectors.views import picture_size
 
 #: Ключ версии сцены — строка.
 TEXT = Schema((Field('value', 'str'),))
 RECOGNIZED = Schema((Field('value', 'any'), Field('extensions', 'list', default=[])))
 INT = Schema((Field('value', 'int'),))
-#: Видов в картинке видов (арх §6.2: шесть ортографических) и подписи ракурса у ASCII-вида — строк сверх рисунка.
-VIEWS_IN_PICTURE = 6
+#: Подписи ракурса у ASCII-вида — строк сверх рисунка.
 ASCII_CAPTION_LINES = 2
 
 
@@ -65,10 +65,11 @@ class VersionKeySession(SingleShotSession):
 
 
 def scene_tokens(parameters):
-    """Цена сцены: плашка + большее из картинки видов (шесть видов × сторона²) и ASCII-видов (ракурсы × столбцы ×
+    """Цена сцены: плашка + большее из фактического холста видов (с подписями и пустой ячейкой) и ASCII-видов (ракурсы × столбцы ×
     строки с подписями)."""
     side = parameters['views_size']
-    picture = math.ceil(VIEWS_IN_PICTURE * side * side / parameters['pixels_per_token'])
+    width, height = picture_size(side)
+    picture = math.ceil(width * height / parameters['pixels_per_token'])
     chars = parameters['ascii_views'] * (parameters['ascii_cols'] + 1) * (parameters['ascii_rows'] + ASCII_CAPTION_LINES)
     text = math.ceil(chars / parameters['chars_per_token'])
     return parameters['stub_tokens'] + max(picture, text)

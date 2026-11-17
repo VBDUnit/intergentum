@@ -2,46 +2,47 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """«Первый взгляд» на сцену для модели (арх §6.2, §9): два маршрутизируемых конвертера — с каждой подсказки 3D.
 
-- `converter_model_views` → `image/bgra8`: шесть ортографических видов коллажем, разметка поверхностей или тел (`[views].markup_level`; цвета и
-  подписи — те же, что в отчётах и на тестовом рендере), сверху — видимое имя файла; проекцией, стандартным светом. Дальше
+- `converter_model_views` → `image/bgra8`: шесть ортографических видов и перспектива коллажем, мягкий AO,
+  разметка поверхностей или тел (`[views].markup_level`; цвета и
+  подписи — те же, что в отчётах и на тестовом рендере), сверху — видимое имя файла; GPU с резервом сканлайна,
+  стандартным светом. Дальше
   картинку доводит до модели модуль картинок (повторный прогон политики инференса; этот модуль о нём не знает).
 - `converter_model_ascii_views` → `text/plain`: ASCII-виды с ракурсов `[ascii_views].views`, над каждым — подпись
   ракурса, сверху — видимое имя файла.
 
 Почему маршрутизируемые (арх §6.2): без них модель не знает, что в файле, пока не позовёт тул; выход ограничен
-независимо от входа (картинка — шесть видов × `[views].size`², текст — ракурсы × столбцы × строки), работа растёт с
+независимо от входа (картинка — ограниченная сетка 4×2 с подписями, текст — ракурсы × столбцы × строки), работа растёт с
 треугольниками, но её держит вегетативный запас либы (непосильное отказывает до начала).
 
 Оси и виды — общей либой масок (`micro3d_masks`): виды названы и направлены как в Blender; сцена с контейнером масок
 (её писали тулы или скрипты фасада, файл чужого формата кладётся под него при чтении) на время рендера
 поворачивается в оси либы; `.m3d` без контейнера (её писала голая либа) — уже в осях либы."""
 import contextlib
+import math
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, EffectorInputError, Field
 from modules.graphics3d import formats, rawimage
-from modules.graphics3d.effectors.common import CODEC_DURATION, Micro3dSession, body, limits, multiplier_field
+from modules.graphics3d.limits import VIEWPORT_SIDE
+from modules.graphics3d.effectors.common import CODEC_DURATION, Micro3dSession, body, limits, multiplier_field, renderer
 from modules.graphics3d.lib import micro3d
 from modules.graphics3d.lib import micro3d_masks as masks
-from modules.graphics3d.lib.micro3d.core.limits import Homeostasis
-from modules.graphics3d.lib.micro3d.core.names import LABEL_FONT
-from modules.graphics3d.lib.micro3d.image.text import draw_text, size_for_cap
 from modules.graphics3d.lib.micro3d.io.m3d import decode_m3d
-from modules.graphics3d.lib.micro3d.render.background import MARKUP_BACKGROUND
-from modules.graphics3d.lib.micro3d.render.framebuffer import Framebuffer
+from modules.graphics3d.lib.micro3d.core.names import MIN_LABEL_CAP
+from modules.graphics3d.lib.micro3d.render.labels import LABEL_KEGL
 from modules.graphics3d.lib.micro3d.render.overlay import Wire
+from modules.graphics3d.lib.micro3d.render.views import VIEW_LABEL_CAP
 from modules.graphics3d.lib.micro3d.scene.entity import is_geometry
 
 MANIFEST_KEY = 'graphics3d.manifest'
 #: Видимое имя сцены, чью картинку видов несёт чанк (арх §15; сжатие ставит её на место старой версии, §6.3).
 VIEWS_OF_KEY = 'graphics3d.views_of'
-#: Виды картинки «первого взгляда» (арх §6.2: шесть ортографических).
+#: CANON-QUESTION: согласованное ТЗ 18.11: шесть ортографических + перспектива, мягкий AO на всех семи.
 PICTURE_VIEWS = masks.SIX
-#: Высота прописной подписи имени файла над коллажем, px (как подписи видов либы — 10 px) и белила подписи.
-TITLE_CAP = 10
-TITLE_INK = (0.95, 0.95, 0.95)
-#: Цена ребра: проекция на чистом Python — секунды на сцену, дороже кодека.
+#: Согласованная обычная сетка из восьми одинаковых ячеек, последняя пустая.
+PICTURE_COLUMNS, PICTURE_ROWS = 4, 2
+#: Reference score: six 256 px scanline views without AO (also the unchanged ASCII estimate).
 VIEWS_COST = 400
 
 
@@ -67,6 +68,35 @@ def caption(chunk):
     return str(getattr(chunk, 'visible_name', '') or '')
 
 
+def picture_size(side, titled=True):
+    """Actual canvas, including empty cell, view labels and optional title (for token estimates)."""
+    band = 2 * VIEW_LABEL_CAP
+    return PICTURE_COLUMNS * side, PICTURE_ROWS * (side + band) + (band if titled else 0)
+
+
+def picture_views():
+    """Mixed projections through the existing masks; call inside lib_axes."""
+    return micro3d.ViewSet(list(masks.view_set(list(PICTURE_VIEWS))) + [
+        masks.make_view('perspective', 'iso_front_right_top', projection='persp')])
+
+
+def picture_cost(settings):
+    """Estimate from the selected path, configured area and existing SSAO sample count.
+
+    Calibration: 6 scanline views 3.9 s; 7 views + 16-sample AO 8.9 s scanline / 7.0 s native
+    (Linux llvmpipe, 256 px, 512-triangle tube). GPU accelerates shading, not the Python SSAO.
+    No device discovery in init; a recovered device failure may cost the slower scanline path.
+    """
+    shading = 0.6 if settings.viewport.hardware else 1.0
+    ao = settings.views.ao_samples / 16.0 if settings.views.ao_strength else 0.0
+    width, height = picture_size(settings.views.size)
+    # Charge the whole eight-cell canvas, not just the seven rendered rectangles. Reference:
+    # the former 3×2 layout at 256 px with the same library labels and title.
+    band = 2 * VIEW_LABEL_CAP
+    reference = 3 * 256 * (2 * (256 + band) + band)
+    return max(1, math.ceil(VIEWS_COST * width * height / reference * (shading + ao)))
+
+
 def markup_mode(scene, parameters):
     """Режим разметки картинки видов (решение владельца 13.11): поверхности — каждая своим цветом и именем, так
     одинаковые детали различимы (STL с четырьмя дисками — одно тело, раскраска телами давала один цвет на всё, и
@@ -78,27 +108,42 @@ def markup_mode(scene, parameters):
         bodies = sum(1 for node in scene.iter_nodes() if is_geometry(node.payload))
         if bodies > limit:
             level = 'node'
-    mode = micro3d.face_markup(level=level)
+    ao = {}
+    strength = float(parameters['ao_strength'])
+    if strength:
+        radius = micro3d.bounding_sphere(scene)[1] * float(parameters['ao_radius_ratio'])
+        ao = {'ao_radius': radius, 'ao_radius_px': int(parameters['ao_radius_px']),
+              'ao_samples': int(parameters['ao_samples']), 'ao_strength': strength}
+    minimum = int(parameters['label_min_cap'])
+    if not MIN_LABEL_CAP <= minimum <= VIEWPORT_SIDE[1]:
+        raise EffectorInputError(f'label_min_cap: {MIN_LABEL_CAP}–{VIEWPORT_SIDE[1]} pixels')
+    kegl = tuple(math.ceil(cap * minimum / MIN_LABEL_CAP) for cap in LABEL_KEGL)
+    mode = micro3d.face_markup(level=level, kegl=kegl, **ao)
     if parameters['wireframe']:
         mode.overlays = mode.overlays + (Wire(),)
     return mode
 
 
 class ViewsSession(Micro3dSession):
-    """Сцена → коллаж шести видов с разметкой деталей (`image/bgra8`), манифест — в мете результата."""
+    """Сцена → семь размеченных видов с AO (`image/bgra8`), манифест — в мете результата."""
 
     async def run(self, input, parameters, caught):
-        scene = scene_of(await body(input), input.type_hint, parameters)
         side = int(parameters['size'])
+        if not VIEWPORT_SIDE[0] <= side <= VIEWPORT_SIDE[1]:
+            raise EffectorInputError(f'size: {VIEWPORT_SIDE[0]}–{VIEWPORT_SIDE[1]} pixels per view')
+        scene = scene_of(await body(input), input.type_hint, parameters)
         with lib_axes(scene):
-            result = micro3d.render_views(scene, views=masks.view_set(list(PICTURE_VIEWS)),
+            result = micro3d.render_views(scene, views=picture_views(),
                                           mode=markup_mode(scene, parameters), width=side, height=side,
-                                          renderer='projection', lighting='default')
-        frame = titled(result.collage, caption(input), scene, Homeostasis(limits(parameters)))
+                                          renderer=renderer(bool(parameters['hardware'])), lighting='default',
+                                          columns=PICTURE_COLUMNS, title=caption(input))
+        frame = result.collage
         chunk = rawimage.bgra8_chunk(frame.width, frame.height, frame.to_bgra8(), source_format='views')
         chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest_value(result.manifest))
         if caption(input):
             chunk.meta.set(AREA_SEMILOCAL, VIEWS_OF_KEY, caption(input))
+        if caught.texts():
+            chunk.meta.set(AREA_SEMILOCAL, 'graphics3d.warnings', caught.texts())
         return chunk
 
 
@@ -154,22 +199,6 @@ class AsciiSession(Micro3dSession):
         return TextChunk('\n\n'.join(parts), type_hint='text/plain')
 
 
-def titled(collage, name, scene, h):
-    """Коллаж с полосой подписи сверху — видимым именем файла (нет имени — коллаж как есть)."""
-    if not name:
-        return collage
-    band = 2 * TITLE_CAP
-    width, height = collage.width, collage.height
-    frame = Framebuffer(h, width, height + band)
-    frame.clear(*MARKUP_BACKGROUND)
-    frame.color[band * width * 4:] = collage.color[:width * height * 4]
-    family, variant = LABEL_FONT
-    size = size_for_cap(scene.fonts, family, variant, TITLE_CAP, h)
-    draw_text(frame.color, width, height + band, TITLE_CAP // 2, int(1.5 * TITLE_CAP), name, TITLE_INK, scene.fonts,
-              family, variant, size, h)
-    return frame
-
-
 def manifest_value(manifest):
     """Манифест разметки либы — значением меты (набор 078): короткое имя → имя, узел, пиксели по видам."""
     out = {}
@@ -191,8 +220,14 @@ def effectors(settings):
                   parameters=(Field('size', 'int', default=views.size),
                               Field('markup_level', 'str', default=views.markup_level),
                               Field('node_level_bodies', 'int', default=views.node_level_bodies),
-                              Field('wireframe', 'bool', default=views.wireframe), multiplier),
-                  routable=True, lossy=True, cost=VIEWS_COST, max_duration=CODEC_DURATION),
+                              Field('wireframe', 'bool', default=views.wireframe),
+                              Field('hardware', 'bool', default=bool(settings.viewport.hardware)),
+                              Field('ao_strength', 'float', default=views.ao_strength),
+                              Field('ao_radius_ratio', 'float', default=views.ao_radius_ratio),
+                              Field('ao_radius_px', 'int', default=views.ao_radius_px),
+                              Field('ao_samples', 'int', default=views.ao_samples),
+                              Field('label_min_cap', 'int', default=views.label_min_cap), multiplier),
+                  routable=True, lossy=True, cost=picture_cost(settings), max_duration=CODEC_DURATION),
         Converter(name='converter_model_ascii_views', session=AsciiViewsSession, execution=EXECUTION_POOL_ONLY,
                   pairs=tuple((hint, 'text/plain') for hint in formats.MODEL_HINTS),
                   parameters=(Field('views', 'list', default=list(ascii_views.views)),

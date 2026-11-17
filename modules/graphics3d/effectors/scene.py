@@ -23,7 +23,7 @@ from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, EffectorInputError
 from modules.graphics3d import formats, rawimage
 from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, HEAD_DURATION, Micro3dSession,
                                                  body, find_node, limits,
-                                                 multiplier_field)
+                                                 multiplier_field, renderer)
 from modules.graphics3d.effectors.views import MANIFEST_KEY, lib_axes, scene_of
 from modules.graphics3d.lib import micro3d
 from modules.graphics3d.lib import micro3d_masks as masks
@@ -121,21 +121,6 @@ def view_names(text, default):
 ENGINES = ('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE')
 #: Проекция видов коллажа (арх §7.5 `render_preview`).
 PROJECTIONS = ('ORTHO', 'PERSP')
-
-
-def renderer(hardware, engine=''):
-    """Рендерер: движок финала по имени, иначе видеокарта (сама уходит на сканлайн при отказе) или сканлайн."""
-    if engine == 'EEVEE':
-        return micro3d.FastNativeAcceleratedRenderer()
-    if engine in ('CYCLES', 'PROGRESSIVE'):
-        return micro3d.PathtraceRenderer()
-    if engine == 'RAYCAST':
-        return micro3d.RaycastRenderer()
-    if engine == 'RAYTRACE':
-        return micro3d.RaytraceRenderer()
-    if engine == 'WORKBENCH':
-        return micro3d.ProjectionRenderer()
-    return micro3d.FastNativeAcceleratedRenderer() if hardware else micro3d.ProjectionRenderer()
 
 
 def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None):

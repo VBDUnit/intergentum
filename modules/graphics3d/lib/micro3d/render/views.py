@@ -145,38 +145,49 @@ def _camera(scene, view, focus, aspect, margin):
 
 
 def render_views(scene, views=None, mode="face_markup", width=256, height=256, renderer="raycast",
-                 focus=None, columns=None, margin=FRAME_MARGIN, **kw):
+                 focus=None, columns=None, margin=FRAME_MARGIN, title="", **kw):
     """Снять набор видов (по умолчанию `ViewSet.sides()`) режимом `mode` (по умолчанию — разметка
     граней: коллаж и манифест для агента; None — обычный кадр). `**kw` — аргументы рендера.
+    `title` — общая подпись над коллажем, под тем же бюджетом, без второй копии холста.
     → `ViewSetResult`. Сцена не меняется (камеры временные)."""
     views = ViewSet.sides() if views is None else (views if isinstance(views, ViewSet) else ViewSet(views))
     R = _renderer(renderer)
     w = max(1, int(width)); ht = max(1, int(height))
     n = len(views)
+    if not isinstance(title, str):
+        raise MalformedError("render_views.title: a string")
     with scene._process(log_px=n * w * ht) as h:     # один процесс на N кадров: холст — весь набор
         h.stress()
         h.bits_cost(n, 16)
         h.stress_amount(n * w * ht / 1024.0)          # заряд за все кадры — до первого (§8)
-        aspect = w / float(ht)
-        cams = {v.name: _camera(scene, v, focus, aspect, margin) for v in views}
-        dirs = {v.name: v.frame(scene.axes)[0] for v in views}
-        # ортография: противоположные виды — общая высота кадра (масштаб сравним)
-        for v in views:
-            if v.projection != "ortho":
-                continue
-            for u in views:
-                if (u is not v and u.projection == "ortho"
-                        and sum(a * b for a, b in zip(dirs[u.name], dirs[v.name])) < -0.999999):
-                    a, b = cams[v.name].payload, cams[u.name].payload
-                    a.height = b.height = max(a.height, b.height)
-        if mode is None:                               # кадр вида — всегда путь элементов (RenderResult)
-            kw = dict(kw, elements=list(dict.fromkeys(list(kw.get("elements") or ()) + ["color"])))
-        own = shared_pool(kw)
-        if own is not None:
-            kw = dict(kw, pool=own)
+        cols, rows, cw, ch = _collage_layout(n, w, ht, columns, bool(title))
+        h.bits_cost(cw * ch, 30)
+        # Reserve the eventual canvas while frames are alive: RGBA fp32 + depth fp32.
+        # Otherwise a large batch could spend its budget before discovering its collage cannot fit.
+        reserved = h.charge(cw * ch * 20)
+        own = None
         try:
-            frames = {v.name: R.render(scene, cams[v.name], w, ht, mode=mode, **kw) for v in views}
+            aspect = w / float(ht)
+            cams = {v.name: _camera(scene, v, focus, aspect, margin) for v in views}
+            dirs = {v.name: v.frame(scene.axes)[0] for v in views}
+            # ортография: противоположные виды — общая высота кадра (масштаб сравним)
+            for v in views:
+                if v.projection != "ortho":
+                    continue
+                for u in views:
+                    if (u is not v and u.projection == "ortho"
+                            and sum(a * b for a, b in zip(dirs[u.name], dirs[v.name])) < -0.999999):
+                        a, b = cams[v.name].payload, cams[u.name].payload
+                        a.height = b.height = max(a.height, b.height)
+            if mode is None:                               # кадр вида — всегда путь элементов (RenderResult)
+                kw = dict(kw, elements=list(dict.fromkeys(list(kw.get("elements") or ()) + ["color"])))
+            own = shared_pool(kw)
+            if own is not None:
+                kw = dict(kw, pool=own)
+            with R.batch():
+                frames = {v.name: R.render(scene, cams[v.name], w, ht, mode=mode, **kw) for v in views}
         finally:
+            h.release(reserved)
             if own is not None:
                 own.close()
         res = ViewSetResult()
@@ -185,7 +196,7 @@ def render_views(scene, views=None, mode="face_markup", width=256, height=256, r
         res.order = tuple(v.name for v in views)
         res.main = resolve_mode(mode).main if mode is not None else "color"
         res.manifest = _manifest(res)
-        _collage(res, scene, w, ht, columns, h)
+        _collage(res, scene, w, ht, columns, h, title)
         return res
 
 
@@ -202,21 +213,28 @@ def _manifest(res):
     return out
 
 
-def _collage(res, scene, w, ht, columns, h):
-    n = len(res.order)
+def _collage_layout(n, w, ht, columns, titled=False):
     cols = int(columns) if columns else int(math.ceil(math.sqrt(n * ht / float(w))))
     cols = max(1, min(n, cols))
     rows = (n + cols - 1) // cols
+    return cols, rows, cols * w, rows * (ht + 2 * VIEW_LABEL_CAP) + (2 * VIEW_LABEL_CAP if titled else 0)
+
+
+def _collage(res, scene, w, ht, columns, h, title=""):
+    cols, rows, CW, CH = _collage_layout(len(res.order), w, ht, columns, bool(title))
     lh = 2 * VIEW_LABEL_CAP
-    CW = cols * w; CH = rows * (ht + lh)
+    band = lh if title else 0
     fb = Framebuffer(h, CW, CH)
     fb.clear(*MARKUP_BACKGROUND)
     col = fb.color
     br, bg, bb = MARKUP_BACKGROUND[:3]
     fam, var = LABEL_FONT
     size = size_for_cap(scene.fonts, fam, var, VIEW_LABEL_CAP, h)
+    if title:
+        draw_text(col, CW, CH, VIEW_LABEL_CAP // 2, int(1.5 * VIEW_LABEL_CAP), title, _INK,
+                  scene.fonts, fam, var, size, h)
     for k, name in enumerate(res.order):
-        x0 = (k % cols) * w; y0 = (k // cols) * (ht + lh)
+        x0 = (k % cols) * w; y0 = band + (k // cols) * (ht + lh)
         el = res.frames[name][res.main]
         data = el.data
         h.stress()

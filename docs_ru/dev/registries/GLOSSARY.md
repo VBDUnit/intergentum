@@ -15,7 +15,7 @@
 | События производные | 173 |
 | События модулей | 26 |
 | Ключи меты | 112 |
-| Настройки | 598 |
+| Настройки | 602 |
 | Оповещения | 245 |
 | Модули | 45 |
 | **Конфликты** | **47** |
@@ -379,7 +379,7 @@ _имя несёт класс операции: `kernel_<смысл>_<класс
 | `kernel_set_settings_secret_async` | docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/modules/appendix_gui_settings_markup.md, docs_ru/canon/architecture/modules/architecture_module_basic_tools.md, docs_ru/canon/architecture/modules/architecture_module_gui.md | kernel/modules/context.py:277, kernel/modules/manager.py:1487, kernel/modules/protocol.py:59 |  |
 | `kernel_set_snapshot_long_atomic` | docs_ru/canon/architecture/kernel/architecture_000_overview.md, docs_ru/canon/architecture/kernel/architecture_090_snapshots.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | kernel/modules/context.py:387, kernel/modules/protocol.py:86, kernel/snapshots/manager.py:660 |  |
 | `kernel_set_tool_enabled_atomic` | docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md | kernel/modules/context.py:1403, kernel/modules/protocol.py:503, kernel/tools/manager.py:544 |  |
-| `kernel_shadow_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md | kernel/acts/manager.py:443, kernel/modules/context.py:660, kernel/modules/protocol.py:204 |  |
+| `kernel_shadow_act_atomic` | docs_ru/canon/architecture/kernel/architecture_041_external_acts.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md | kernel/acts/manager.py:443, kernel/modules/context.py:660, kernel/modules/protocol.py:204 |  |
 | `kernel_shutdown_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md, docs_ru/canon/architecture/kernel/architecture_080_errors.md, docs_ru/canon/architecture/modules/architecture_module_bootstrap.md, docs_ru/dev/events_catalog_scopes.md | kernel/kernel.py:505, kernel/modules/context.py:453, kernel/modules/protocol.py:117 |  |
 | `kernel_spawn_self_process_async` | docs_ru/canon/architecture/kernel/architecture_030_room.md, docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md | kernel/rooms/launch.py:62 |  |
 | `kernel_spawn_task_non_atomic` | docs_ru/canon/architecture/kernel/architecture_040_kernel.md, docs_ru/canon/architecture/kernel/architecture_060_modules.md, docs_ru/canon/architecture/kernel/architecture_080_errors.md, docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md, docs_ru/canon/architecture/modules/architecture_module_roles.md | kernel/modules/context.py:336, kernel/modules/manager.py:1129, kernel/modules/protocol.py:69 |  |
@@ -2248,6 +2248,8 @@ _из §13 арх-доков модулей_
 | `tools.line_width` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `tools.list_depth` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.list_filter` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `tools.list_max_line_length` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `tools.list_max_lines` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.max_patterns` | docs_ru/canon/architecture/modules/architecture_module_typhon_light.md | — |  |
 | `tools.optional_over` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
 | `tools.patch_fuzz` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
@@ -2259,6 +2261,8 @@ _из §13 арх-доков модулей_
 | `tools.resize_filter` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `tools.resolve_resource_links` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
 | `tools.restore.<сервер>.<тул>` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — | семейство |
+| `tools.sealed_max_files_per_folder` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
+| `tools.sealed_max_folders_per_folder` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.search_content_ext` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.search_content_max_results` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.search_content_max_size` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
@@ -2269,7 +2273,6 @@ _из §13 арх-доков модулей_
 | `tools.search_max_seconds` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.text_size` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
 | `tools.timeout_sec` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
-| `tools.tree_max_entries` | docs_ru/canon/architecture/modules/architecture_module_files.md | — |  |
 | `tools.trust_annotations` | docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md | — |  |
 | `tools.view_max_tokens` | docs_ru/canon/architecture/modules/architecture_module_recorder.md | — |  |
 | `tools.watermark_opacity` | docs_ru/canon/architecture/modules/architecture_module_images.md | — |  |
@@ -2297,6 +2300,7 @@ _из §13 арх-доков модулей_
 | `viewer.cache_bytes` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `viewer.call_timeout_s` | docs_ru/canon/architecture/modules/architecture_module_gui.md | — |  |
 | `viewer.width` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
+| `viewport.hardware` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
 | `viewport.max_size` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |
 | `views.<имя>.*` | docs_ru/canon/architecture/modules/architecture_module_budget_control.md | — | семейство |
 | `views.size` | docs_ru/canon/architecture/modules/architecture_module_graphics3d.md | — |  |

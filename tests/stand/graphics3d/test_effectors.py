@@ -147,28 +147,88 @@ class PictureStand(Graphics3dStandCase):
 
 
 class ViewsStand(Graphics3dStandCase):
+    def test_invalid_new_settings_are_refused(self):
+        from modules.graphics3d.schema import ViewsSettings
+        for field, value in (('ao_samples', 257), ('ao_radius_px', 0), ('ao_strength', float('nan')),
+                              ('ao_radius_ratio', 0), ('label_min_cap', 6)):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                ViewsSettings(**{field: value})
+
+    def test_picture_cost_tracks_the_selected_path_and_work(self):
+        from modules.graphics3d.effectors.views import picture_cost, picture_size
+        from modules.graphics3d.schema import Graphics3dSettings
+        settings = Graphics3dSettings()
+        native = picture_cost(settings)
+        settings.viewport.hardware = False
+        self.assertGreater(picture_cost(settings), native)
+        settings.views.ao_strength = 0
+        self.assertLess(picture_cost(settings), native)
+        settings.views.size = 512
+        self.assertGreater(picture_cost(settings), native)
+        self.assertEqual(picture_size(256), (1024, 572))
+
     async def test_views_picture_of_any_scene_type(self):
-        chunk = self.chunk(self.encoded('glb'), 'model/gltf-binary', 'glb')
-        picture = await within(self.effector('converter_model_views').invoke_async(chunk, {'size': 64}), 300)
-        self.assertEqual(picture.type_hint, 'image/bgra8')
-        found, info = picture.meta.find_visible('images.raw')
-        self.assertTrue(found)
-        self.assertEqual(info['width_px'] * info['height_px'] * 4, picture.size)
-        found, manifest = picture.meta.find_visible('graphics3d.manifest')
-        self.assertTrue(found)
-        self.assertTrue(manifest, manifest)
+        for fmt, hint in (('m3d', 'model/x-m3d'), ('glb', 'model/gltf-binary'), ('stl', 'model/stl'),
+                          ('obj', 'model/obj'), ('ply', 'model/ply'), ('3mf', 'model/3mf')):
+            with self.subTest(format=fmt):
+                chunk = self.chunk(self.encoded(fmt), hint, fmt)
+                picture = await within(self.effector('converter_model_views').invoke_async(chunk, {'size': 64}), 300)
+                self.assertEqual(picture.type_hint, 'image/bgra8')
+                found, info = picture.meta.find_visible('images.raw')
+                self.assertTrue(found)
+                self.assertEqual(info['width_px'] * info['height_px'] * 4, picture.size)
+                self.assertEqual((info['width_px'], info['height_px']), (256, 188))
+                found, manifest = picture.meta.find_visible('graphics3d.manifest')
+                self.assertTrue(found)
+                self.assertTrue(manifest, manifest)
+                self.assertEqual({view for item in manifest.values() for view in item['views']},
+                                 {'front', 'back', 'left', 'right', 'top', 'bottom', 'perspective'})
+
+    def test_ao_world_radius_scales_with_the_model(self):
+        import dataclasses
+        from modules.graphics3d.effectors.views import markup_mode
+        from modules.graphics3d.schema import ViewsSettings
+        settings = dataclasses.asdict(ViewsSettings())
+        modes = []
+        for scale in (1, 10):
+            scene = self.m3d.Scene()
+            scene.add_box(size=scale, name='scaled')
+            modes.append(markup_mode(scene, settings))
+        ao = [next(pp for pp in mode.post if type(pp).__name__ == 'SSAO') for mode in modes]
+        self.assertAlmostEqual(ao[1].radius, ao[0].radius * 10)
+        self.assertEqual(ao[0].radius_px, ao[1].radius_px)
+
+    async def test_size_is_bounded_before_the_input_is_decoded(self):
+        from kernel.multimodal import EffectorInputError
+        chunk = self.chunk(b'not a scene', 'model/x-m3d', 'm3d')
+        for side in (0, 2049):
+            with self.subTest(side=side), self.assertRaisesRegex(EffectorInputError, 'size'):
+                await within(self.effector('converter_model_views').invoke_async(chunk, {'size': side}))
+
+    def test_first_look_has_six_orthographic_and_one_perspective_camera(self):
+        from modules.graphics3d.effectors.views import lib_axes, picture_views
+        scene = self.scene()
+        with lib_axes(scene):
+            views = list(picture_views())
+        self.assertEqual([v.projection for v in views], ['ortho'] * 6 + ['persp'])
+        self.assertEqual(views[-1].name, 'perspective')
 
     def test_views_markup_level_by_settings_and_body_count(self):
         """Решение владельца 13.11: поверхности по умолчанию, тела — если тел больше порога; сетка — флагом."""
         from modules.graphics3d.effectors.views import markup_mode
         scene = self.scene()                                   # два тела
-        settings = {'markup_level': 'surface', 'node_level_bodies': 20, 'wireframe': False}
+        settings = {'markup_level': 'surface', 'node_level_bodies': 20, 'wireframe': False,
+                    'ao_strength': 0.5, 'ao_radius_ratio': 0.25, 'ao_radius_px': 8, 'ao_samples': 16,
+                    'label_min_cap': 14}
         self.assertIn('face.surface_id', markup_mode(scene, settings).elements)
         self.assertEqual(markup_mode(scene, settings).overlays, ())
         self.assertIn('face.node_id', markup_mode(scene, dict(settings, node_level_bodies=1)).elements)
         self.assertIn('face.surface_id', markup_mode(scene, dict(settings, node_level_bodies=0)).elements)
         self.assertIn('face.node_id', markup_mode(scene, dict(settings, markup_level='node')).elements)
         self.assertEqual(len(markup_mode(scene, dict(settings, wireframe=True)).overlays), 1)
+        from modules.graphics3d.lib.micro3d.render.post_light import SSAO
+        self.assertTrue(any(isinstance(pp, SSAO) for pp in markup_mode(scene, settings).post))
+        self.assertFalse(any(isinstance(pp, SSAO) for pp in markup_mode(scene, dict(settings, ao_strength=0)).post))
 
     async def test_ascii_views_have_captions(self):
         chunk = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')

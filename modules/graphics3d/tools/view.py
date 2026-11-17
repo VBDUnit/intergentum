@@ -173,7 +173,7 @@ async def render_preview(scene, views, level, projection, size, objects=None):
     chunk, fmt = await scene_chunk(scene)
     frame = await effector('converter_model_render').invoke_async(
         chunk, {'level': marking, 'views': angles, 'camera': '', 'width': side * columns, 'height': side * rows,
-                'markup': True, 'hardware': False, 'focus': target, 'projection': look})
+                'markup': True, 'hardware': bool(state.SETTINGS.viewport.hardware), 'focus': target, 'projection': look})
     result = named(frame, f'{stem(chunk, scene)}_preview')
     found, manifest = result.meta.find_visible(MANIFEST_KEY)
     found_warnings, warnings = result.meta.find_visible(WARNINGS_KEY)

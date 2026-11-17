@@ -7,6 +7,9 @@
 по ходу — решение владельца 04.11)."""
 import dataclasses
 
+from modules.graphics3d.lib.micro3d.core.names import MIN_LABEL_CAP
+from modules.graphics3d.limits import VIEWPORT_SIDE
+
 
 @dataclasses.dataclass
 class SceneSettings:
@@ -56,6 +59,26 @@ class ViewsSettings:
     markup_level: str = 'surface'
     node_level_bodies: int = 20
     wireframe: bool = False
+    # One quarter of bounding-sphere radius: same physical neighbourhood under uniform scaling.
+    ao_radius_ratio: float = 0.25
+    # Existing SSAO defaults: bounded 8 px neighbourhood, 16 samples; half-strength keeps palette readable.
+    ao_radius_px: int = 8
+    ao_samples: int = 16
+    ao_strength: float = 0.5
+    # Library's tested 7 px minimum after a 2:1 reduction (1024 px collage -> 512 px provider).
+    label_min_cap: int = 14
+
+    def __post_init__(self):
+        if not 0 <= self.ao_strength <= 1:
+            raise ValueError('views.ao_strength: a finite number in [0, 1]')
+        if not 0 < self.ao_radius_ratio <= 1:
+            raise ValueError('views.ao_radius_ratio: a finite fraction in (0, 1]')
+        if not 1 <= self.ao_radius_px <= 64:
+            raise ValueError('views.ao_radius_px: integer 1–64 (SSAO library limit)')
+        if not 1 <= self.ao_samples <= 256:
+            raise ValueError('views.ao_samples: integer 1–256 (SSAO library limit)')
+        if not MIN_LABEL_CAP <= self.label_min_cap <= VIEWPORT_SIDE[1]:
+            raise ValueError(f'views.label_min_cap: integer {MIN_LABEL_CAP}–{VIEWPORT_SIDE[1]}')
 
 
 @dataclasses.dataclass

@@ -12,7 +12,7 @@
 """
 import ctypes as _C
 
-from ..core.errors import GpuLostError, UnsupportedError
+from ..core.errors import GpuLostError, GpuExecutionError
 from .shader import SLOT_INTERNAL, generate
 
 OS = "win"
@@ -212,7 +212,7 @@ class _Device:
     def _probe(self):
         got = com(self._dev, DEVICE["GetFeatureLevel"], _C.c_uint)()
         if got != self.level:                       # сверка таблицы: номер метода не тот — дальше нельзя
-            raise UnsupportedError("gpu.d3d11: GetFeatureLevel = 0x%X, expected 0x%X (method table?)"
+            raise GpuExecutionError("gpu.d3d11: GetFeatureLevel = 0x%X, expected 0x%X (method table?)"
                                    % (got, self.level))
         name, vendor = self._adapter()
         if vendor == _VENDOR_MICROSOFT:
@@ -242,7 +242,7 @@ class _Device:
         out = _C.c_void_p()
         hr = self._d(name, _C.c_long, *argt, _C.POINTER(_C.c_void_p))(*args, _C.byref(out))
         if hr < 0:
-            raise UnsupportedError("gpu.d3d11: %s — HRESULT 0x%08X" % (name, hr & 0xFFFFFFFF))
+            raise GpuExecutionError("gpu.d3d11: %s — HRESULT 0x%08X" % (name, hr & 0xFFFFFFFF))
         return out
 
     def buffer_create(self, size, kind, stride, data):
@@ -272,7 +272,7 @@ class _Device:
         hr = self._c("Map", _C.c_long, _C.c_void_p, _C.c_uint, _C.c_uint, _C.c_uint, _C.POINTER(_Mapped))(
             staging, 0, 1, 0, _C.byref(mp))
         if hr < 0:
-            raise UnsupportedError("gpu.d3d11: Map — HRESULT 0x%08X" % (hr & 0xFFFFFFFF))
+            raise GpuExecutionError("gpu.d3d11: Map — HRESULT 0x%08X" % (hr & 0xFFFFFFFF))
         try:
             if rows == 1:
                 return _C.string_at(mp.pData, nbytes_row)
@@ -351,7 +351,7 @@ class _Device:
                 n = com(err, BLOB["GetBufferSize"], _C.c_size_t)()
                 msg = _C.string_at(p, n).decode("utf-8", "replace")
                 release(err)
-            raise UnsupportedError("gpu.d3d11: shader %s (%s) did not compile: %s" % (label, target.decode(), msg))
+            raise GpuExecutionError("gpu.d3d11: shader %s (%s) did not compile: %s" % (label, target.decode(), msg))
         release(err)
         return code
 
@@ -532,7 +532,7 @@ def _compiler():
         try:
             f = _C.WinDLL("d3dcompiler_47.dll").D3DCompile
         except OSError:
-            raise UnsupportedError("gpu.d3d11: no d3dcompiler_47.dll (Windows 10+)")
+            raise GpuExecutionError("gpu.d3d11: no d3dcompiler_47.dll (Windows 10+)")
         f.argtypes = [_C.c_char_p, _C.c_size_t, _C.c_char_p, _C.c_void_p, _C.c_void_p, _C.c_char_p, _C.c_char_p,
                       _C.c_uint, _C.c_uint, _C.POINTER(_C.c_void_p), _C.POINTER(_C.c_void_p)]
         f.restype = _C.c_long
@@ -543,7 +543,7 @@ def _compiler():
 def open_device(platform, software):
     """Устройство D3D11: `software` — WARP, иначе видеокарта. None — создать не удалось."""
     if platform != OS:
-        raise UnsupportedError("gpu.d3d11: a Windows backend, the door platform is %s" % (platform,))
+        raise GpuExecutionError("gpu.d3d11: a Windows backend, the door platform is %s" % (platform,))
     try:
         d3d = _C.WinDLL("d3d11.dll")
     except OSError:

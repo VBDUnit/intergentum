@@ -111,6 +111,14 @@ class WorkerLostError(Micro3DError, RuntimeError):
     рендер повторяется в одном процессе с предупреждением."""
 
 
+class GpuExecutionError(UnsupportedError):
+    """A backend cannot initialize/compile/execute a GPU operation; scanline may still work.
+
+    Distinct from malformed input, exhausted budgets and generic unsupported scene features.
+    Subclasses UnsupportedError to preserve existing consumers' error handling.
+    """
+
+
 class GpuLostError(Micro3DError, RuntimeError):
     """Устройство слоя «GPU ОС» потеряно (`АРХ_GPU_ОС.md` §2.2): драйвер сброшен или удалён
     (`DXGI_ERROR_DEVICE_REMOVED`, сброс контекста GL, ошибка командного буфера Metal), процесс GPU

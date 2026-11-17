@@ -11,7 +11,7 @@ Mesa помечено `EGL_MESA_device_software` (llvmpipe), остальные 
 """
 import ctypes as _C
 
-from ..core.errors import UnsupportedError
+from ..core.errors import GpuExecutionError
 from .shader import SLOT_INTERNAL, generate
 
 OS = "linux"
@@ -157,13 +157,13 @@ class _Context:
         if f is None:
             addr = self._egl.eglGetProcAddress(name.encode())
             if not addr:
-                raise UnsupportedError("gpu.gl: no function %s" % name)
+                raise GpuExecutionError("gpu.gl: no function %s" % name)
             f = self._fn[key] = _C.CFUNCTYPE(restype, *argtypes)(addr)
         return f
 
     def make_current(self):
         if not self._egl.eglMakeCurrent(self._dpy, None, None, self._ctx):
-            raise UnsupportedError("gpu.gl: eglMakeCurrent refused")
+            raise GpuExecutionError("gpu.gl: eglMakeCurrent refused")
 
     def _probe(self):
         get_s = self.proc("glGetString", _C.c_char_p, _C.c_uint)
@@ -199,7 +199,7 @@ class _Context:
     def _check(self, where):
         e = self._gl("glGetError")
         if e:
-            raise UnsupportedError("gpu.gl: GL error 0x%X in %s" % (e, where))
+            raise GpuExecutionError("gpu.gl: GL error 0x%X in %s" % (e, where))
 
     def _ready(self):
         self.make_current()
@@ -303,7 +303,7 @@ class _Context:
             if not ok.value:
                 log = _C.create_string_buffer(8192)
                 self._gl("glGetShaderInfoLog", sh, 8192, None, log)
-                raise UnsupportedError("gpu.gl: shader %s did not compile: %s" % (label, log.value.decode("utf-8", "replace")))
+                raise GpuExecutionError("gpu.gl: shader %s did not compile: %s" % (label, log.value.decode("utf-8", "replace")))
             self._gl("glAttachShader", p, sh)
             shaders.append(sh)
         self._gl("glLinkProgram", p)
@@ -314,7 +314,7 @@ class _Context:
         if not ok.value:
             log = _C.create_string_buffer(8192)
             self._gl("glGetProgramInfoLog", p, 8192, None, log)
-            raise UnsupportedError("gpu.gl: program %s did not link: %s" % (label, log.value.decode("utf-8", "replace")))
+            raise GpuExecutionError("gpu.gl: program %s did not link: %s" % (label, log.value.decode("utf-8", "replace")))
         return p
 
     def program_create(self, shader):
@@ -358,7 +358,7 @@ class _Context:
             self._gl("glDrawBuffers", len(colors), bufs)
             st = self._gl("glCheckFramebufferStatus", _FB)
             if st != 0x8CD5:
-                raise UnsupportedError("gpu.gl: the target set is incomplete (0x%X)" % st)
+                raise GpuExecutionError("gpu.gl: the target set is incomplete (0x%X)" % st)
             self._fbos[key] = fb
         self._gl("glBindFramebuffer", _FB, fb)
         return fb
@@ -496,7 +496,7 @@ def _new_context(egl, dpy):
 def open_device(platform, software):
     """Устройство GL 4.3 core: `software` — программное (llvmpipe), иначе видеокарта. None — такого нет."""
     if platform != OS:
-        raise UnsupportedError("gpu.gl: a Linux backend, the door platform is %s" % (platform,))
+        raise GpuExecutionError("gpu.gl: a Linux backend, the door platform is %s" % (platform,))
     egl = _egl()
     if egl is None:
         return None

@@ -14,6 +14,7 @@ import warnings
 from kernel.multimodal import AsyncSingleShotSession, EffectorInputError, Field
 from modules.graphics3d import libdoor
 from modules.graphics3d.lib import fontgate
+from modules.graphics3d.lib import micro3d
 from modules.graphics3d.lib.micro3d.core import host as micro3d_host
 from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, LimitExceededError, MalformedError,
                                                          Micro3DWarning, UnsupportedError)
@@ -67,6 +68,21 @@ def limits(parameters):
 def multiplier_field(value):
     """Параметр сеанса «множитель запаса» с умолчанием из `[limits].multiplier`."""
     return Field('multiplier', 'float', default=float(value))
+
+
+def renderer(hardware, engine=''):
+    """Existing engine selection, shared by automatic views and explicit diagnostic renders."""
+    if engine == 'EEVEE':
+        return micro3d.FastNativeAcceleratedRenderer()
+    if engine in ('CYCLES', 'PROGRESSIVE'):
+        return micro3d.PathtraceRenderer()
+    if engine == 'RAYCAST':
+        return micro3d.RaycastRenderer()
+    if engine == 'RAYTRACE':
+        return micro3d.RaytraceRenderer()
+    if engine == 'WORKBENCH':
+        return micro3d.ProjectionRenderer()
+    return micro3d.FastNativeAcceleratedRenderer() if hardware else micro3d.ProjectionRenderer()
 
 
 class Warnings:

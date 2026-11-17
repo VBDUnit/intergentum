@@ -56,6 +56,14 @@ class Renderer:
         """(статус, причина): "exact" | "approx" | "unsupported" (АРХ §10.5)."""
         return "unsupported", "renderer %r does not produce render elements" % self.name
 
+    def batch(self):
+        """Scope of one multi-frame operation; no retained state in ordinary renderers.
+
+        A backend may remember an unavailable device within this scope, never across operations.
+        A renderer instance, like its scene, is not shared between simultaneous operations.
+        """
+        return _contextlib.nullcontext(self)
+
     def render(self, scene, camera_node=None, width=400, height=300, channels=None, elements=None,
                mode=None, **kw):
         """Кадр сцены камерой `camera_node` (None — активная) размером `width`×`height`.

@@ -101,7 +101,7 @@ from .brep.tess import (_tess_dedup, _tess_area2, _tess_cross, _tess_pt_in_tri, 
 from .brep.topology import (BVertex, BEdge, BCoEdge, BLoop, BFace, BShell, BSolid, BRep, _fwd_coedge, _rev_coedge, brep_translate, _brep_remove_face, brep_rotate)  # noqa
 from .brep.validate import (_tol_snap, _enforce_tol_hierarchy, brep_validate)  # noqa
 from .core.constants import (_PMC_OUT, _PMC_IN, _PMC_ON, _BOOL_UNION, _BOOL_INTERSECTION, _BOOL_DIFFERENCE, KIND_SPLINE, KIND_POLY, KIND_MESH, KIND_BODY, _KINDS, Payload, StackItem)  # noqa
-from .core.errors import (Micro3DError, MalformedError, UnsupportedError, GeometryCoreError, CoreGapError, AbstractMethodError, UsageError, MissingKeyError, StackError, StackWarning, Micro3DWarning, GeometryWarning, ParallelFallbackWarning, GpuFallbackWarning, GpuApproxWarning, GpuLostError, DecodeError, LimitExceededError, EffortExhaustedError, MemoryExceededError, CODE_KIND_MISMATCH, CODE_CONVERTED_DOWN, CODE_FEATURE_AFTER_DOWNGRADE, CODE_DISABLED, CODE_EMPTY_BODY, CODE_NO_SKETCH, CODE_SKETCH_ON_MESH, CODE_PARAMS_IGNORED, CODE_TOBODY_NOT_PLANAR, CODE_SELECTOR_EMPTY, CODE_SELECTOR_AMBIGUOUS, CODE_BOOLEAN_TARGET_EMPTY, CODE_NOT_IMPLEMENTED, Diag)  # noqa
+from .core.errors import (Micro3DError, MalformedError, UnsupportedError, GeometryCoreError, CoreGapError, AbstractMethodError, UsageError, MissingKeyError, StackError, StackWarning, Micro3DWarning, GeometryWarning, ParallelFallbackWarning, GpuFallbackWarning, GpuApproxWarning, GpuLostError, GpuExecutionError, DecodeError, LimitExceededError, EffortExhaustedError, MemoryExceededError, CODE_KIND_MISMATCH, CODE_CONVERTED_DOWN, CODE_FEATURE_AFTER_DOWNGRADE, CODE_DISABLED, CODE_EMPTY_BODY, CODE_NO_SKETCH, CODE_SKETCH_ON_MESH, CODE_PARAMS_IGNORED, CODE_TOBODY_NOT_PLANAR, CODE_SELECTOR_EMPTY, CODE_SELECTOR_AMBIGUOUS, CODE_BOOLEAN_TARGET_EMPTY, CODE_NOT_IMPLEMENTED, Diag)  # noqa
 from .core.fmt import (_fmt, _vec3)  # noqa
 from .core.ident import (stable_id)  # noqa
 from .core.limits import (_INF, _ceil_pos, Limits, DEFAULT, Homeostasis, _Descent, _CortisolScope, Representation, _builder_h, _chk_seg)  # noqa
@@ -218,7 +218,7 @@ __all__ = [
     "DecodeError",
     # предупреждения (все — наследники Micro3DWarning; хост доводит их до агента)
     "Micro3DWarning", "StackWarning", "GeometryWarning", "ParallelFallbackWarning", "GpuFallbackWarning",
-    "GpuApproxWarning", "GpuLostError",
+    "GpuApproxWarning", "GpuLostError", "GpuExecutionError",
     "CubeFallbackWarning", "DofAccumulationWarning",
     # вегетатика
     "Homeostasis", "Limits",

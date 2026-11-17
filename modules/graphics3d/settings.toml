@@ -87,7 +87,7 @@ max_size = 800
 #@ default = ["front", "right", "top", "iso"]
 views = ["front", "right", "top", "iso"]
 #@ title = { ru = "Аппаратное ускорение", en = "Hardware acceleration" }
-#@ help = { ru = "Тестовый рендер на видеокарте (быстро); нет видеокарты или драйвер сбоит — сам переходит на сканлайн. Выключено — сразу сканлайн. Агент может выбрать сам аргументом hardware.", en = "The test render on the graphics card (fast); with no card or a failing driver it falls back to scanline by itself. Off — scanline at once. The agent may choose with the hardware argument." }
+#@ help = { ru = "Быстрые диагностические рендеры и автоматический обзор на видеокарте; при отказе — сканлайн. Выключено — сразу сканлайн. get_viewport_screenshot сохраняет явный аргумент hardware.", en = "Fast diagnostic renders and automatic views use the GPU, with scanline fallback on failure. Off means scanline immediately. get_viewport_screenshot keeps its explicit hardware argument." }
 #@ default = true
 hardware = true
 
@@ -113,6 +113,30 @@ node_level_bodies = 20
 #@ help = { ru = "Рёбра треугольников поверх раскраски. На гладких телах даёт густую штриховку — по умолчанию выключена.", en = "Triangle edges over the colouring. Smooth bodies get dense hatching — off by default." }
 #@ default = false
 wireframe = false
+#@ title = { ru = "Сила мягкого AO", en = "Soft AO strength" }
+#@ help = { ru = "Затемнение углублений на всех семи видах первого обзора; подписи и обводка не затемняются. 0 — выключить AO.", en = "Occlusion shading on all seven first-look views; labels and outlines stay unchanged. 0 disables AO." }
+#@ min = 0.0
+#@ max = 1.0
+#@ default = 0.5
+ao_strength = 0.5
+#@ title = { ru = "Радиус AO относительно модели", en = "AO radius relative to model" }
+#@ help = { ru = "Доля радиуса ограничивающей сферы модели. Одинаковая форма при равномерном масштабировании сохраняет характер AO.", en = "Fraction of the model bounding-sphere radius. Uniformly scaled shapes keep comparable AO." }
+#@ min = 0.01
+#@ max = 1.0
+#@ default = 0.25
+ao_radius_ratio = 0.25
+#@ title = { ru = "Окрестность AO, пикселей", en = "AO neighbourhood, pixels" }
+#@ help = { ru = "Экранный радиус существующего SSAO; предел библиотеки 1–64.", en = "Screen-space radius of the existing SSAO; library limit 1–64." }
+#@ default = 8
+ao_radius_px = 8
+#@ title = { ru = "Выборок AO на пиксель", en = "AO samples per pixel" }
+#@ help = { ru = "Число соседей SSAO; предел библиотеки 1–256. Больше выборок — больше работы.", en = "SSAO neighbour samples; library limit 1–256. More samples require more work." }
+#@ default = 16
+ao_samples = 16
+#@ title = { ru = "Минимальная высота подписи, пикселей", en = "Minimum label cap height, pixels" }
+#@ help = { ru = "Высота прописной подписи поверхности в исходном обзоре. 14 сохраняет библиотечный минимум 7 после уменьшения 2:1. Непоместившиеся подписи остаются в манифесте.", en = "Surface label cap height in the original overview. 14 preserves the library minimum of 7 after 2:1 reduction. Labels that do not fit remain in the manifest." }
+#@ default = 14
+label_min_cap = 14
 
 [ascii_views]
 #@ title = { ru = "Ракурсы ASCII-видов", en = "ASCII view angles" }

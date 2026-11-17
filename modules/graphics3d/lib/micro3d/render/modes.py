@@ -26,6 +26,7 @@ from .post import Composite, DepthToGray, Display, NormalsToColor, ToColor
 from ..core.names import LABEL_FONT
 from .labels import LABEL_KEGL, Colorize, Labels, MaterialColor, Outline, Over, Shade
 from .post_denoise import Denoise, Fireflies
+from .post_light import SSAO
 
 
 class RenderMode:
@@ -87,7 +88,8 @@ _LEVELS = {"surface": ("face.surface_id", "face.surface_color"),
            "node": ("face.node_id", "face.node_color")}
 
 
-def face_markup(text="index", kegl=LABEL_KEGL, font=LABEL_FONT, level="surface"):
+def face_markup(text="index", kegl=LABEL_KEGL, font=LABEL_FONT, level="surface", ao_radius=None,
+                ao_radius_px=8, ao_samples=16, ao_strength=0.5):
     """Разметка граней для агента (АРХ §14.3, §14.5): палитра поверх затенения, обводка граней,
     подписи внутри видимых пикселей (кегли — высота прописной, px; АРХ §24; `font` — (семейство,
     вариант) библиотеки шрифтов сцены, по умолчанию встроенный Noto Sans — АРХ_ШРИФТЫ §4); манифест — у результата. Фон по умолчанию — нейтральный серый
@@ -95,15 +97,19 @@ def face_markup(text="index", kegl=LABEL_KEGL, font=LABEL_FONT, level="surface")
 
     `level` (ТЗ_MVP М3): `surface` (по умолчанию) — поверхности (грань CAD / группа сглаживания /
     угол, `Scene.surfaces`), подпись — имя грани-основателя; `polygon` — каждый полигон; `node` —
-    деталь целиком, подпись — имя узла."""
+    деталь целиком, подпись — имя узла. `ao_radius` включает существующий SSAO (мировой радиус);
+    `ao_radius_px` и `ao_samples` ограничивают соседство/работу. Мягкое затемнение палитры
+    `ao_strength` (0…1) — до обводки и подписей; id, имена и фон не изменяются. По умолчанию AO нет."""
     if level not in _LEVELS:
         raise MalformedError("face_markup.level: %s" % "|".join(_LEVELS))
     ids, cols = _LEVELS[level]
     if level == "node":
         text = "node"
+    shade = Shade(ao="ssao" if ao_radius is not None else None, ao_strength=ao_strength)
+    ao = (SSAO(radius=ao_radius, radius_px=ao_radius_px, samples=ao_samples),) if ao_radius is not None else ()
     return RenderMode(
         "face_markup", elements=("face", ids, cols, "coverage"),
-        post=(Colorize(cols), Shade(), Outline(ids if level != "polygon" else "face"),
+        post=(Colorize(cols),) + ao + (shade, Outline(ids if level != "polygon" else "face"),
               Composite("markup", "outline", (0.0, 0.0, 0.0)),
               Labels(source=ids, colors=cols, text=text, kegl=kegl, font=font), Over("markup", "labels")),
         main="markup", outputs=("markup", "labels", "outline", ids),

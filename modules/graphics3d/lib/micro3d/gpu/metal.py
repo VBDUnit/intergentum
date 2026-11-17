@@ -10,7 +10,7 @@
 import ctypes as _C
 import platform as _platform
 
-from ..core.errors import GpuLostError, UnsupportedError
+from ..core.errors import GpuLostError, GpuExecutionError
 from .shader import SLOT_INTERNAL, generate
 
 OS = "darwin"
@@ -160,7 +160,7 @@ class _Device:
         try:
             b = msg(self._dev, b"newBufferWithLength:options:", _V, (_SZ, _SZ), size, 0)     # Shared
             if not b:
-                raise UnsupportedError("gpu.metal: buffer of %d bytes not created" % size)
+                raise GpuExecutionError("gpu.metal: buffer of %d bytes not created" % size)
             p = msg(b, b"contents")
             if data is not None:
                 _C.memmove(p, data, size)
@@ -192,7 +192,7 @@ class _Device:
             msg(td, b"setStorageMode:", None, (_SZ,), 2)                      # Private
             t = msg(self._dev, b"newTextureWithDescriptor:", _V, (_V,), td)
             if not t:
-                raise UnsupportedError("gpu.metal: texture %s %d×%d not created" % (fmt, w, hh))
+                raise GpuExecutionError("gpu.metal: texture %s %d×%d not created" % (fmt, w, hh))
             r = _Res("texture", t, fmt=fmt, w=w, h=hh)
             if data is not None:
                 st = msg(self._dev, b"newBufferWithLength:options:", _V, (_SZ, _SZ), len(data), 0)
@@ -268,7 +268,7 @@ class _Device:
             lib = msg(self._dev, b"newLibraryWithSource:options:error:", _V, (_V, _V, _C.POINTER(_V)),
                       _nsstr(text.encode("utf-8")), None, _C.byref(err))
             if not lib:
-                raise UnsupportedError("gpu.metal: shader %s did not compile: %s" % (shader.name, self._err(err)))
+                raise GpuExecutionError("gpu.metal: shader %s did not compile: %s" % (shader.name, self._err(err)))
             names = (b"cs_main",) if shader.kind == "compute" else (b"vs_main", b"fs_main")
             fns = [msg(lib, b"newFunctionWithName:", _V, (_V,), _nsstr(n)) for n in names]
             r = _Res("program", None, shader=shader, lib=lib, fns=fns, pipes={})
@@ -277,11 +277,11 @@ class _Device:
                 r.pso = msg(self._dev, b"newComputePipelineStateWithFunction:error:", _V, (_V, _C.POINTER(_V)),
                             fns[0], _C.byref(err))
                 if not r.pso:
-                    raise UnsupportedError("gpu.metal: pipeline %s: %s" % (shader.name, self._err(err)))
+                    raise GpuExecutionError("gpu.metal: pipeline %s: %s" % (shader.name, self._err(err)))
                 g = shader.group
                 mx = msg(r.pso, b"maxTotalThreadsPerThreadgroup", _SZ)
                 if g[0] * g[1] * g[2] > mx:
-                    raise UnsupportedError("gpu.metal: %s — group %s exceeds %d threads of this pipeline" % (
+                    raise GpuExecutionError("gpu.metal: %s — group %s exceeds %d threads of this pipeline" % (
                         shader.name, g, mx))
             return r
         finally:
@@ -313,7 +313,7 @@ class _Device:
         p = msg(self._dev, b"newRenderPipelineStateWithDescriptor:error:", _V, (_V, _C.POINTER(_V)), d, _C.byref(err))
         msg(d, b"release", None)
         if not p:
-            raise UnsupportedError("gpu.metal: raster pipeline %s: %s" % (prog.shader.name, self._err(err)))
+            raise GpuExecutionError("gpu.metal: raster pipeline %s: %s" % (prog.shader.name, self._err(err)))
         prog.pipes[key] = p
         return p
 
@@ -472,7 +472,7 @@ class _Device:
 def open_device(platform, software):
     """Устройство Metal по умолчанию. `software` — None всегда (программного Metal нет)."""
     if platform != OS:
-        raise UnsupportedError("gpu.metal: a macOS backend, the door platform is %s" % (platform,))
+        raise GpuExecutionError("gpu.metal: a macOS backend, the door platform is %s" % (platform,))
     if software:
         return None
     rt = _runtime()

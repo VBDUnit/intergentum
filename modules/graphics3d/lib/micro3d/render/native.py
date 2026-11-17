@@ -16,11 +16,12 @@
 Ни одного вызова API видеокарты: только контракт слоя (`gpu.device`, `gpu.shader`).
 """
 import array as _array
+import contextlib
 import math
 import struct as _struct
 import warnings as _warnings
 
-from ..core.errors import (GpuApproxWarning, GpuFallbackWarning, GpuLostError, LimitExceededError, MalformedError,
+from ..core.errors import (GpuApproxWarning, GpuExecutionError, GpuFallbackWarning, GpuLostError, LimitExceededError, MalformedError,
                            UnsupportedError)
 from ..gpu.device import gpu_limits, gpu_open
 from ..gpu.shader import Shader
@@ -49,6 +50,7 @@ from .elements import MEAN, MIN, NEAREST, TOPN, TileSamples, raster_support, res
 from .native_lights import (LSTRIDE, MIS_SALT, SELF_TRIS, _AREA, _HARD, _LEAFP, _LOBE, _MESH, _MIRROR,
                             _MISW, _PRE, _RVIS, _SKY, _VIS, _lerp_mu, _tok, _trace)
 from .native_stacks import ENV, FCO, GRO, MTO, LEAF, MSTRIDE, NFIELDS, NRO, SPO, _attr_rows, _f4, _stacks
+from .native_check import SuspiciousFrame, inspect_frame
 from .shading import (RenderJob, _check_pass, _mesh_pass, attach_ao, _post_pass, apply_lighting, apply_shadow_mode, check_lighting,
                       check_shadows)
 
@@ -1067,6 +1069,15 @@ def _fill(fb, name, comps, raw, first=0, into=0, stride=None, rect=None, src=Non
     if plane is None:
         return
     a = _array.array(typ)
+    itemsize = a.itemsize
+    if rect is None:
+        required = fb.width * fb.height * sch * itemsize
+    else:
+        x0, y0, x1, y1 = rect
+        sx0, sy0, sw = src
+        required = ((y1 - 1 - sy0) * sw + x1 - sx0) * sch * itemsize
+    if len(raw) < required or len(raw) % (sch * itemsize) or (rect is None and len(raw) != required):
+        raise GpuLostError('native readback: truncated or invalid texture bytes for %s' % name)
     a.frombytes(raw)
     st = stride or comps
     conv = (lambda v: v) if a.typecode == plane.typecode else (lambda v: _array.array(plane.typecode, v))
@@ -1096,6 +1107,22 @@ class FastNativeAcceleratedRenderer(Renderer):
     name = "native"
     shades = True
 
+    def __init__(self, reflect_environment=True):
+        super().__init__(reflect_environment=reflect_environment)
+        self._batch_depth = 0
+        self._fallback_reason = None
+
+    @contextlib.contextmanager
+    def batch(self):
+        """Remember a confirmed failure for this operation only; nested scopes share it."""
+        self._batch_depth += 1
+        try:
+            yield self
+        finally:
+            self._batch_depth -= 1
+            if not self._batch_depth:
+                self._fallback_reason = None
+
     def element_support(self, name):
         st = SUPPORT.get(name)
         if st is not None:
@@ -1113,10 +1140,9 @@ class FastNativeAcceleratedRenderer(Renderer):
         h = scene._active_h if scene._active_h is not None else scene.h
         h.stress()
         h.stress_amount(width * height / 256.0)
-        dev = gpu_open()
-        if dev is None:
-            return self._fallback(scene, camera_node, width, height, want_normal, kw,
-                                  "there is no GPU and no software fallback of the GPU OS layer")
+        if self._fallback_reason is not None:
+            return self._scanline(scene, camera_node, width, height, want_normal, kw)
+        dev, why, suspicion = None, None, None
         notes = set()
 
         def one(scene_, node, w, h_, want_normal=False, **pkw):
@@ -1125,6 +1151,9 @@ class FastNativeAcceleratedRenderer(Renderer):
                 raise _NotOnDevice(fb_)
             return fb_
         try:
+            dev = gpu_open()
+            if dev is None:
+                raise _NotOnDevice("there is no GPU and no software fallback of the GPU OS layer")
             if not cam.payload.linear:
                 fb = render_cube(one, scene, cam, width, height, want_normal, kw)
             elif getattr(cam.payload, "dof", False):
@@ -1132,18 +1161,41 @@ class FastNativeAcceleratedRenderer(Renderer):
             else:
                 fb = one(scene, cam, width, height, want_normal=want_normal, **kw)
         except _NotOnDevice as e:
-            return self._fallback(scene, camera_node, width, height, want_normal, kw, str(e))
-        except GpuLostError as e:
-            return self._fallback(scene, camera_node, width, height, want_normal, kw, "device lost: %s" % e)
+            why = str(e)
+        except (GpuLostError, GpuExecutionError) as e:
+            why = "GPU execution failed: %s" % e
+        except SuspiciousFrame as e:
+            suspicion = e.check
         finally:
-            dev.close()
+            if dev is not None:
+                dev.close()
+        # Device and temporary native buffers are released before reserving software resources.
+        if why is not None:
+            self._failure(why)
+            return self._scanline(scene, camera_node, width, height, want_normal, kw)
+        if suspicion is not None:
+            fb = self._scanline(scene, camera_node, width, height, want_normal, kw)
+            try:
+                check = inspect_frame(fb, h, original=True)
+                if suspicion.differs(check):
+                    self._failure('%s; scanline confirmation differs' % suspicion.reason)
+            except BaseException:
+                fb.close_shm()
+                raise
+            # Legitimately uniform/dark/empty: software agrees, no false device-failure warning.
+            # Reuse the single software confirmation instead of rendering a third time.
+            return fb
         if notes:
             _warnings.warn(GpuApproxWarning("FastNativeAccelerated: approximated — " + "; ".join(sorted(notes))),
                            stacklevel=3)
         return fb
 
-    def _fallback(self, scene, camera_node, width, height, want_normal, kw, why):
+    def _failure(self, why):
+        if self._batch_depth:
+            self._fallback_reason = why
         _warnings.warn(GpuFallbackWarning("FastNativeAccelerated: %s — frame by the scanline renderer" % why), stacklevel=3)
+
+    def _scanline(self, scene, camera_node, width, height, want_normal, kw):
         return ProjectionRenderer()._render_frame(scene, camera_node, width, height, want_normal=want_normal, **kw)
 
 
@@ -1219,6 +1271,9 @@ def _native_frame(dev, scene, camera_node, width, height, want_normal=False, bac
             stages = _Stages(progress, 1)
             _draw(dev, fb, pkg, width, height, samples, ex, tonemap, luma, shading, notes, h, job.request, ov,
                   mesh_pass, stages)
+            check = inspect_frame(fb, h, geometry=bool(len(pkg.tri_node)))
+            if check.reason:
+                raise SuspiciousFrame(check)
         except _MissOutside as e:
             fb.close_shm()
             return str(e)

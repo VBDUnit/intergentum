@@ -2171,6 +2171,8 @@ setting = [
     "tools.line_width",
     "tools.list_depth",
     "tools.list_filter",
+    "tools.list_max_line_length",
+    "tools.list_max_lines",
     "tools.max_patterns",
     "tools.optional_over",
     "tools.patch_fuzz",
@@ -2182,6 +2184,8 @@ setting = [
     "tools.resize_filter",
     "tools.resolve_resource_links",
     "tools.restore.<сервер>.<тул>",
+    "tools.sealed_max_files_per_folder",
+    "tools.sealed_max_folders_per_folder",
     "tools.search_content_ext",
     "tools.search_content_max_results",
     "tools.search_content_max_size",
@@ -2192,7 +2196,6 @@ setting = [
     "tools.search_max_seconds",
     "tools.text_size",
     "tools.timeout_sec",
-    "tools.tree_max_entries",
     "tools.trust_annotations",
     "tools.view_max_tokens",
     "tools.watermark_opacity",
@@ -2220,6 +2223,7 @@ setting = [
     "viewer.cache_bytes",
     "viewer.call_timeout_s",
     "viewer.width",
+    "viewport.hardware",
     "viewport.max_size",
     "views.<имя>.*",
     "views.size",
@@ -2546,7 +2550,7 @@ event_semantic = 44
 event_derived = 173
 event_module = 26
 meta_key = 112
-setting = 598
+setting = 602
 notification = 245
 module = 45
 conflicts = 47

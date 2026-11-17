@@ -165,12 +165,20 @@ class Shade(PostProcessor):
     locality = PIXEL
 
     def __init__(self, layer="colorize", base="color", output="markup", k0=0.35, k1=0.65,
-                 norm=0.6):
+                 norm=0.6, ao=None, ao_strength=0.5):
         self.layer = layer; self.base = base; self.output = output
         self.k0 = k0; self.k1 = k1; self.norm = norm
+        if isinstance(ao_strength, bool) or not isinstance(ao_strength, (int, float)) or not 0 <= ao_strength <= 1:
+            raise MalformedError("Shade.ao_strength: a finite number in [0, 1]")
+        self.ao = ao
+        self.ao_strength = float(ao_strength)
 
     def inputs(self):
-        return (self.layer, self.base)
+        return (self.layer, self.base) + ((self.ao,) if self.ao is not None else ())
+
+    def check(self, els):
+        if self.ao is not None and els[self.ao].comps != 1:
+            raise MalformedError("Shade.ao: a scalar occlusion buffer")
 
     def outputs(self):
         return (self.output,)
@@ -180,6 +188,7 @@ class Shade(PostProcessor):
 
     def run(self, bufs, rect, params, h):
         lay = bufs.read(self.layer); col = bufs.read(self.base); dst = bufs.write(self.output)
+        ao = bufs.read(self.ao) if self.ao is not None else None
         k0 = self.k0; k1 = self.k1; inv_n = 1.0 / self.norm
         h.stress()
         h.stress_amount((rect[2] - rect[0]) * (rect[3] - rect[1]) / 4096.0)
@@ -191,6 +200,8 @@ class Shade(PostProcessor):
                 if al > 0.0:
                     s = luminance(cr, cg, cb) * inv_n
                     s = k0 + k1 * (1.0 if s > 1.0 else s)
+                    if ao is not None:
+                        s *= 1.0 - self.ao_strength * (1.0 - ao[i])
                     u = 1.0 - al
                     dst[j] = cr * u + lay[j] * s * al
                     dst[j + 1] = cg * u + lay[j + 1] * s * al
