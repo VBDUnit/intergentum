@@ -178,7 +178,7 @@ function takeModules(w) {
 export function takeChanges(w, modulesFrom = w) {
   const out = {
     epoch: w.epoch, resets: w.resets,
-    acts: [...new Set(w.dirtyActs)].filter((a) => w.A.used[a]), msgs: [...new Set(w.dirtyMsgs)].filter((m) => w.M.used[m]),
+    acts: w.dirtyActs.filter((a) => w.A.used[a]), msgs: w.dirtyMsgs.filter((m) => w.M.used[m]),
     goneActs: w.goneActs, goneMsgs: w.goneMsgs,
     notifications: w.newNotes,
     globals: takeGlobals(w),

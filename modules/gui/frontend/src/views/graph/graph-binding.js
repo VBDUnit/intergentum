@@ -27,9 +27,9 @@
    - GUI-активность (тул launch_gui модуля gui) → пресет 'gui'.
    Эмиттер, пришедший позже ребёнка (ссылка разрешилась в модели потом), даёт только ребро.
 
-   Готовая замена модели того же источника согласуется по полным ID: совместимые тела сохраняются, дети
-   перепривязываются пакетом, отсутствующие тела удаляются от кончиков. Рождение тела имеет отдельный lifetime:
-   ни повторный activityId, ни смена событийного u.gen не отнимают у хозяина владение прежним телом.
+   Ограничение движка: родителя тела не сменить. Если ушёл узелок, у которого в движке остались живые дети (I-кадр
+   или оживление с живыми потомками — редкость), он висит бусиной до ухода детей; ожившая активность рождается
+   отдельным телом, рёбра к детям — по разрешившимся ссылкам модели.
 
    Изменения копятся из такта зеркала. В такте графа (до engine.frame) накопленное уходит в движок ОДНОЙ командой
    через его очередь (demiurge.enqueue({op: 'exec'})): у движка единый вход событий — команды исполняются шагом 2
@@ -79,15 +79,13 @@ export function createGraphBinding(engine, mirror, colors = null) {
   // Тело опознаём по индексу: в режиме хозяина движок тел сам не освобождает (только dissolve и clearWorld), индекс
   // наш до растворения. «i.gen» движка для этого не годится: поколение тела меняется и при жизни (kill в рождении).
   const pending = { created: new Set(), died: new Set(), attr: new Set(), gone: [], freed: false, world: false };   // I-кадр (resets) — те же gone / created / attr
-  let reconcile = false;
   const stats = { spawned: 0, killed: 0, dissolved: 0, undissolved: 0, goneUnbound: 0, lost: 0, edges: 0, worlds: 0, instant: 0, freed: 0 };
 
   const off = mirror.watch((ch) => {
     if (ch.world) {
       // новый мир: всё прежнее сносится целиком (clearWorld в flush), уход старых активностей не нужен
       pending.world = true;
-      reconcile = !!ch.reconcile;
-      pending.gone.length = 0; pending.created.clear(); pending.died.clear(); pending.attr.clear();
+      pending.gone.length = 0; pending.died.clear(); pending.attr.clear();
       for (const a of ch.created) pending.created.add(a);
       for (const a of ch.died) pending.died.add(a);
       for (const a of ch.attr) pending.attr.add(a);
@@ -107,13 +105,12 @@ export function createGraphBinding(engine, mirror, colors = null) {
     return next;
   }
 
-  // Проверяем конкретное рождение, а не обратный индекс activityId → тело: новый одноимённый экземпляр не должен
-  // скрывать старый. Если индекс уже переиспользован, lifetime отличается — чужое тело не трогаем.
+  // Тело наше, пока движок отвечает, что у активности это тело. В режиме хозяина движок тел сам не освобождает; если
+  // освободил (нарушение договора — ошибка движка), индекс может уже принадлежать чужой активности: такое тело не
+  // трогаем (ни kill, ни dissolve — попали бы в чужое), считаем пропажу, активность получит новое тело при ensure.
   const actOf = [];                               // индекс тела → id активности (на момент рождения)
-  const lifetimeOf = [];                          // индекс тела → конкретное рождение, независимо от карты activityId
-  const kindOfBody = [], roomOfBody = [];
   let lostWarned = false;
-  const ours = (i, id) => i >= 0 && id != null && actOf[i] === id && lifetimeOf[i] === d.bodyLifetime(i);
+  const ours = (i, id) => i >= 0 && id != null && actOf[i] === id && engine.bodyOfActivity(id) === i;
   function lost(i, id, what) {
     stats.lost++;
     if (!lostWarned) { lostWarned = true; console.error(`[graph] тело ${i} активности ${id} пропало у движка без команды хозяина (${what}); такие тела не трогаем — см. stats.lost`); }
@@ -125,8 +122,6 @@ export function createGraphBinding(engine, mirror, colors = null) {
     nodeOf = grow(nodeOf, a, -1); sgenOf = grow(sgenOf, a); edgeOf = grow(edgeOf, a);
     slotOf = grow(slotOf, i, -1); bornOf = grow(bornOf, i); deadOf = grow(deadOf, i);
     nodeOf[a] = i; sgenOf[a] = A.sgen[a]; edgeOf[a] = 0; slotOf[i] = a; bornOf[i] = ++born; actOf[i] = A.id[a]; deadOf[i] = 0;
-    lifetimeOf[i] = d.bodyLifetime(i);
-    kindOfBody[i] = A.kind[a]; roomOfBody[i] = A.room[a] >= 0 ? A.id[A.room[a]] : null;
     stats.spawned++;
   }
 
@@ -235,7 +230,7 @@ export function createGraphBinding(engine, mirror, colors = null) {
   }
 
   function flush() {
-    if (pending.world && !reconcile) clearWorld();
+    if (pending.world) clearWorld();
     if (queued || !hasPending()) return false;
     queued = true;
     d.enqueue({ op: 'exec', run: () => { queued = false; apply(); } });
@@ -261,7 +256,7 @@ export function createGraphBinding(engine, mirror, colors = null) {
   // отвязаны (slotOf = −1) — молчим.
   engine.onNodeFreed = (id, info) => {
     const i = info.i, a = i >= 0 && i < slotOf.length ? slotOf[i] : -1;
-    if (a < 0 || nodeOf[a] !== i || sgenOf[a] !== A.sgen[a] || actOf[i] !== info.activityId || lifetimeOf[i] !== info.lifetime) return;
+    if (a < 0 || actOf[i] !== info.activityId) return;
     slotOf[i] = -1; nodeOf[a] = -1; undissolved.delete(i); fading.delete(a);
     stats.freed++;
     if (A.present[a] && (A.flags[a] & FADING)) mirror.freed(a, A.sgen[a]);
@@ -289,7 +284,6 @@ export function createGraphBinding(engine, mirror, colors = null) {
   let holdUntil = 0;
   const held = () => performance.now() < holdUntil;
   function apply() {
-    if (pending.world && reconcile) { reconcileWorld(); return; }
     killedAtBirth.clear();
     const quiet = held();
     instant = (loading && pending.created.size > 0) || quiet;
@@ -356,53 +350,6 @@ export function createGraphBinding(engine, mirror, colors = null) {
     instant = false;
   }
 
-  // Новая модель того же источника: переназначаем слоты по полным ID, а тела сохраняем.
-  // Никакой рекурсии удаления/повторного полного сканирования на каждый ушедший узел.
-  function reconcileWorld() {
-    pending.world = false; reconcile = false; instant = true;
-    const previous = new Map(), owned = [];
-    for (let i = 0; i < actOf.length; i++) if (ours(i, actOf[i])) {
-      owned.push(i);
-      const a = slotOf[i];
-      if (a >= 0 && nodeOf[a] === i) previous.set(actOf[i], i);
-    }
-    nodeOf.fill(-1); slotOf.fill(-1); edgeOf.fill(0); fading.clear(); undissolved.clear();
-    const kept = new Set(), active = [];
-    for (let a = 0; a < A.cap; a++) if (A.present[a]) {
-      active.push(a);
-      const i = previous.get(A.id[a]), room = A.room[a] >= 0 ? A.id[A.room[a]] : null;
-      if (i === undefined || kindOfBody[i] !== A.kind[a] || roomOfBody[i] !== room) continue;
-      nodeOf = grow(nodeOf, a, -1); sgenOf = grow(sgenOf, a); edgeOf = grow(edgeOf, a);
-      nodeOf[a] = i; slotOf[i] = a; sgenOf[a] = A.sgen[a]; kept.add(i);
-      d.setBodyAlive(i, !!(A.flags[a] & ALIVE)); deadOf[i] = A.flags[a] & ALIVE ? 0 : 1;
-    }
-    // Все сохранившиеся уже привязаны: ensure не создаст копию из-за нового номера слота.
-    for (const a of active) ensure(a, 0);
-    const parents = [], edges = [];
-    for (const a of active) {
-      const i = node(a), room = node(A.room[a]), em = node(A.emitter[a]);
-      const sameRoom = em >= 0 && A.room[A.emitter[a]] === A.room[a];
-      parents.push({ i, parent: A.kind[a] === KIND_ROOM ? em : sameRoom ? em : room });
-      const src = edgeSource(a);
-      if (A.kind[a] !== KIND_ROOM && src >= 0 && node(src) >= 0) {
-        edges.push([node(src), i, A.kind[a] === KIND_TOOL ? 1 : 0]); edgeOf[a] = 1;
-      }
-      metaLook(a);
-      const look = activityLook(A, a), gui = isGuiActivity(A, a);
-      engine.setNodeLook(i, { label: A.kind[a] === KIND_TOOL && !gui ? '' : look.title,
-        kind: kindOf(a, look),
-        ...(A.kind[a] === KIND_ROOM ? { tone: roomTone(A, a) } : !gui && colors ? { tone: colors.tone(A.id[a]) } : {}) });
-    }
-    if (!d.reparentBodies(parents)) throw new Error('graph: результирующее дерево тел некорректно');
-    d.replaceEdges(edges);
-    const removed = owned.filter((i) => !kept.has(i));
-    for (const i of d.dissolveBodies(removed, { fadeMs: 0 })) undissolved.set(i, actOf[i]);
-    stats.dissolved += removed.length - undissolved.size; stats.undissolved = undissolved.size;
-    for (const id of sent.keys()) if (!mirror.byId.has(id)) sent.delete(id);
-    pending.created.clear(); pending.died.clear(); pending.attr.clear(); pending.gone.length = 0; pending.freed = false;
-    killedAtBirth.clear(); loading = false; instant = false;
-  }
-
   // Заголовок ноды: у агента — «Агент 1b» на языке интерфейса (слово — интерфейс, имя из id — данные); у тула — имя
   // тула, у GUI — своё (activity-look.js). Язык сменился — заголовки агентов на лету.
   function kindOf(a, look = activityLook(A, a)) {
@@ -429,7 +376,7 @@ export function createGraphBinding(engine, mirror, colors = null) {
     holdAnimation() { holdUntil = performance.now() + HOLD_ANIMATION_MS; },
     hasPending: () => !queued && hasPending(),
     // id активности → индекс тела движка (или −1); бусина — тоже тело активности
-    nodeOfActivity(id) { const a = mirror.byId.get(id); return a === undefined ? -1 : node(a); },
+    nodeOfActivity(id) { return engine.bodyOfActivity(id); },
     /* Активность тела (или null): своё тело — по записи рождения. */
     activityOfNode(i) { const id = actOf[i]; return ours(i, id) ? id : null; },
     /* Подпись шапки ноды активности, какой её ставит связка («Агент b», у тула — его вид); нет такой — null.

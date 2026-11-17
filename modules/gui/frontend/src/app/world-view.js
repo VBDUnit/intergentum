@@ -20,7 +20,7 @@ const BLOCKED = new Set([...TOOL_INTENTS, INTENT.ACTIVITY_MENU_CLICK, INTENT.ACT
 const pick = (v) => (v == null ? '' : typeof v === 'string' ? v : v[Lang.current()] || v.en || Object.values(v)[0] || '');
 
 export function createWorldView(mirror, commands) {
-  let spec = null, requested = null;
+  let spec = null;
   const watchers = new Set();
   // «живой мир» — пустое значение (null из 078 канал отдаёт и как {}): мир модуля — только с модулем
   const set = (v) => {
@@ -29,18 +29,14 @@ export function createWorldView(mirror, commands) {
     for (const fn of watchers) fn(spec);
   };
   mirror.listen('notice', ({ kind, value }) => {
-    if (kind === 'hello' && value) requested = value.world_view && value.world_view.module ? value.world_view : null;
-    else if (kind === NOTICE.WORLD_VIEW) requested = value && value.module ? value : null;
+    if (kind === 'hello' && value) set(value.world_view || null);
+    else if (kind === NOTICE.WORLD_VIEW) set(value || null);
   });
-  mirror.worldView.watch((state) => {
-    if (state.phase === 'idle') set(null);
-    else if (state.phase === 'published' || state.phase === 'ready') set(state.shown);
-  });
-  commands.setGuard((intent) => ((requested || spec) && BLOCKED.has(intent) ? { reason: 'world_view', text: t(TT.blocked) } : null));
+  commands.setGuard((intent) => (spec && BLOCKED.has(intent) ? { reason: 'world_view', text: t(TT.blocked) } : null));
 
   return {
     get active() { return spec; },
-    leave: () => commands.send(INTENT.WORLD_VIEW_LEAVE, { intent: mirror.worldView.begin() }),
+    leave: () => commands.send(INTENT.WORLD_VIEW_LEAVE, {}),
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
   };
 }

@@ -28,7 +28,6 @@
     // 1.3 · выравниватель — единственная дверь в укладку (словарь трёх событий З-1)
     this.aligner = new R26.Aligner(universe).setBackend(this._makeBackend());
     this.meta = [];
-    this._bodySerial = 0;   // lifetime: не меняется от kill/событий, не сбрасывается clearWorld
     this.presets = PRESETS;
     this._initEvents(256);
   }
@@ -275,7 +274,7 @@
     }
     this.meta[idx] = { label: spec.label || '', preset: spec.preset || null, kind: spec.kind || spec.preset, kind0: spec.kind || spec.preset, roomId: spec.roomId, tone: spec.tone || null,
                        activityId: spec.activityId != null ? spec.activityId : null,   // id данных хозяина — уходит контролу (§7ж)
-                       w: p.w, h: p.h, lookV: 0, lifetime: ++this._bodySerial };   // G2 · размер разворота
+                       w: p.w, h: p.h, lookV: 0 };   // G2 · какого размера станет, когда развернётся (холодный side-массив)
     this._actSet(spec.activityId, idx);
     if (parent >= 0 && u.wake) u.wake(parent);
     // Если родитель — растворяющийся узелок, он снова топологически значим → перестаёт гаснуть.
@@ -750,7 +749,7 @@
     // (корневая — полный лес) + свой остров (рамка пустой комнаты).
     this.aligner.added(idx); this.aligner.markIsland(idx);
     this.meta[idx] = { label: spec.label || '', kind: 'room', tone: spec.tone || null, pid: spec.pid || null, angle: spec.angle || 0,
-                       activityId: spec.activityId != null ? spec.activityId : null, lookV: 0, lifetime: ++this._bodySerial };
+                       activityId: spec.activityId != null ? spec.activityId : null, lookV: 0 };
     this._actSet(spec.activityId, idx);
     return idx;
   };
@@ -774,86 +773,6 @@
   Demiurge.prototype.bodyOfActivity = function (id) {
     const i = this._byAct ? this._byAct.get(id) : undefined;
     return i !== undefined && (this.u.flags[i] & 1) ? i : -1;
-  };
-  // Идентичность конкретного рождения, включая старое тело того же activityId. O(1).
-  Demiurge.prototype.bodyLifetime = function (i) {
-    return i >= 0 && (this.u.flags[i] & 1) && this.meta[i] ? this.meta[i].lifetime : null;
-  };
-  // Хозяин согласует состояние существующего тела, сохраняя позицию и пользовательский размер.
-  // Запись целей/факта — только соответствующими скоупами тика (намерения 14/15).
-  Demiurge.prototype.setBodyAlive = function (i, alive) {
-    const u = this.u, m = this.meta[i];
-    if (!this.hostLifecycle || !m || !(u.flags[i] & 1)) return false;
-    const was = !!(u.flags[i] & 32), room = u.roomIdx[i];
-    if (was === !!alive && !this._isDissolving(i)) return true;
-    u.gen[i]++; // отменить отложенные события прежнего состояния, lifetime остаётся
-    u.flags[i] &= ~(4 | 8 | 64);
-    if (alive) u.flags[i] |= 32; else u.flags[i] &= ~32;
-    if (room >= 0 && was !== !!alive) u.memberLive[room] += alive ? 1 : -1;
-    if (this._instFree) this._instFree.delete(i);
-    u.setIntent(i, alive ? 14 : 15, 0, 0, m.w || u.get_fact_size_w(i), m.h || u.get_fact_size_h(i));
-    this._memDirty(i);
-    u.wake(i);
-    return true;
-  };
-
-  // Пакет смен родителей в той же комнате. Валидация всего результирующего леса O(N+E),
-  // расцепка/сцепка O(1) на тело; не повторяем обход предков для каждого потомка.
-  Demiurge.prototype.reparentBodies = function (changes) {
-    const u = this.u, parents = new Map();
-    for (const { i, parent } of changes) {
-      if (!(u.flags[i] & 1) || (parent >= 0 && !(u.flags[parent] & 1))) return false;
-      if (parent >= 0 && parent !== u.roomIdx[i] && u.roomIdx[parent] !== u.roomIdx[i]) return false;
-      parents.set(i, parent);
-    }
-    const seen = new Uint8Array(u.count);
-    for (const i of parents.keys()) {
-      let p = i; const path = [];
-      while (p >= 0 && !seen[p]) { seen[p] = 1; path.push(p); p = parents.has(p) ? parents.get(p) : u.parentIdx[p]; }
-      if (p >= 0 && seen[p] === 1) return false;
-      for (const j of path) seen[j] = 2;
-    }
-    for (const [i, parent] of parents) {
-      const old = u.parentIdx[i];
-      if (old === parent) continue;
-      const member = !(u.flags[i] & 128);
-      if (old >= 0) {
-        const prev = u.prevSibling[i], next = u.nextSibling[i];
-        if (prev >= 0) u.nextSibling[prev] = next; else u.firstChild[old] = next;
-        if (next >= 0) u.prevSibling[next] = prev; else u.lastChild[old] = prev;
-        if (member) { u.memberKids[old]--; this._memDirty(old); }
-        if ((u.flags[old] & 4) && u.firstChild[old] < 0) u._reap.push(old, u.gen[old]);
-      }
-      u.parentIdx[i] = parent; u.prevSibling[i] = -1; u.nextSibling[i] = -1;
-      if (parent >= 0) {
-        const tail = u.lastChild[parent];
-        if (tail >= 0) u.nextSibling[tail] = i; else u.firstChild[parent] = i;
-        u.prevSibling[i] = tail; u.lastChild[parent] = i;
-        if (member) { u.memberKids[parent]++; this._memDirty(parent); }
-      }
-      this.aligner.resized(i); u.wake(i);
-    }
-    u._orderDirty = 1;
-    return true;
-  };
-  Demiurge.prototype.replaceEdges = function (edges) {
-    this.u.edgeCount = 0; this.u.edgeFree.length = 0; this.u.edgesByBody.clear();
-    for (const [a, b, kind] of edges) this.addEdge(a, b, kind);
-  };
-  Demiurge.prototype.dissolveBodies = function (indices, opts) {
-    const u = this.u, children = new Map(), ready = [], rejected = [];
-    for (const i of indices) if (u.flags[i] & 1) children.set(i, 0);
-    for (const i of children.keys()) {
-      const p = u.parentIdx[i];
-      if (children.has(p)) children.set(p, children.get(p) + 1);
-    }
-    for (const [i, n] of children) if (!n) ready.push(i);
-    for (let at = 0; at < ready.length; at++) {
-      const i = ready[at], p = u.parentIdx[i];
-      if (!this.dissolve(i, opts)) rejected.push(i);
-      if (children.has(p)) { const n = children.get(p) - 1; children.set(p, n); if (!n) ready.push(p); }
-    }
-    return rejected;
   };
   Demiurge.prototype._killRoomHost = function (r) {
     const u = this.u;
@@ -949,7 +868,7 @@
     u.instantList.length = 0;
     if (u.relaxList) { for (let k = 0; k < u.relaxList.length; k++) u.set_relax_request(u.relaxList[k], 0); u.relaxList.length = 0; }
     for (let i = 0; i < u.count; i++) u.flags[i] = 0;
-    u.count = 0; u.freelist.length = 0; u.edgeCount = 0; u.edgeFree.length = 0; u.edgesByBody.clear();
+    u.count = 0; u.freelist.length = 0; u.edgeCount = 0; u.edgeFree.length = 0;
     u.activeCount = 0; u._checksum = 0; u._tickNo = 0; u.dirtyN = 0;
     if (u._reap) u._reap.length = 0;
     if (u.set_root_order) u.set_root_order([]);
@@ -1177,7 +1096,7 @@
         if (E && E._evq && typeof E.onNodeFreed === 'function') {
           const g = u.gen[idx] | 0, IF = this._instFree, inst = IF && IF.get(idx) === g, m = this.meta[idx];
           E._evq.push({ t: 'free', id: E.nodeIdOf(idx), i: idx, act: m && m.activityId != null ? m.activityId : null,
-            lifetime: m && m.lifetime, bead: u.get_target_morph(idx) < 0.5, reason: (u.flags[idx] & 64) ? (inst ? 'instant' : 'dissolve') : 'death' });
+            bead: u.get_target_morph(idx) < 0.5, reason: (u.flags[idx] & 64) ? (inst ? 'instant' : 'dissolve') : 'death' });
         }
         if (this._instFree) this._instFree.delete(idx); }
       this._actDrop(idx);
@@ -1609,8 +1528,8 @@
   // вид тела «нода»: намерение этого такта главнее цели морфа (цели ещё не применены)
   Demiurge.prototype._viewIsNode = function (i) {
     const u = this.u, k = u.intentKind[i];
-    if (k === 9 || k === 5 || k === 8 || k === 14) return true;
-    if (k === 1 || k === 13 || k === 12 || k === 3 || k === 4 || k === 15) return false;
+    if (k === 9 || k === 5 || k === 8) return true;
+    if (k === 1 || k === 13 || k === 12 || k === 3 || k === 4) return false;
     return u.get_target_morph(i) >= 0.5;
   };
   // КОРОБКА ПО ЧЛЕНСТВУ (скоуп целей): парящая — 0×0 (санитизация stabilizer2 / box-physics исключает её по построению);
@@ -1700,11 +1619,7 @@
     for (let k = 0; k < L.length; k++) {
       const i = L[k], kind = u.intentKind[i];
       if (!kind || !(u.flags[i] & 1)) continue;
-      if (kind === 14 || kind === 15) {
-        const node = u.cls[i] !== CLS.ROOM, alive = kind === 14;
-        if (node) { u.set_target_size(i, alive ? u.intentW[i] : CFG.ghostW, alive ? u.intentH[i] : CFG.ghostH); this._writeBox(i); }
-        u.set_target_morph(i, !node || alive ? 1 : 0); u.set_target_opacity(i, 1); u.set_target_glow(i, 0);
-      } else if (kind === 1 || kind === 9 || kind === 13) {
+      if (kind === 1 || kind === 9 || kind === 13) {
         const inst = kind === 9;   // 9 — мгновенное рождение: сразу развёрнута, без ореола; 13 — родилась и умерла (Д-11)
         u.set_target_size(i, inst ? u.intentW[i] : CFG.ghostW, inst ? u.intentH[i] : CFG.ghostH);
         this._writeBox(i);   // по членству: парящая — 0×0, instant (участник) — нодовая
@@ -1773,10 +1688,7 @@
     for (let k = 0; k < L.length; k++) {
       const i = L[k], kind = u.intentKind[i];
       if (!kind || !(u.flags[i] & 1)) continue;
-      if (kind === 14 || kind === 15) {
-        if (u.cls[i] !== CLS.ROOM) u.set_fact_size(i, u.get_target_size_w(i), u.get_target_size_h(i));
-        u.set_fact_morph(i, u.get_target_morph(i)); u.set_fact_opacity(i, 1); u.set_fact_glow(i, 0);
-      } else if (kind === 1 || kind === 13) {
+      if (kind === 1 || kind === 13) {
         // Старт НА РОДИТЕЛЕ (палочка растёт от него). Связь, а не снимок: позиция эмиттера
         // берётся СЕЙЧАС, а не в момент spawn — иначе он успевает уехать пружиной (замер Э12:
         // промах тождественно равен уезду родителя, до 8.7px). Метрика одна — гарантирует setIntentEmitter.

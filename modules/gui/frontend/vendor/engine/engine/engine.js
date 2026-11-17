@@ -1216,7 +1216,7 @@
       // Д-26: тело освобождено (гашение кончилось, индекс свободен) — ровно один раз на тело
       if (ev.t === 'free') {
         const f = this.onNodeFreed;
-        if (typeof f === 'function') { try { f(ev.id, { i: ev.i, lifetime: ev.lifetime, activityId: ev.act, bead: ev.bead, reason: ev.reason }); } catch (e) { console.error('[R26] onNodeFreed:', e); } }
+        if (typeof f === 'function') { try { f(ev.id, { i: ev.i, activityId: ev.act, bead: ev.bead, reason: ev.reason }); } catch (e) { console.error('[R26] onNodeFreed:', e); } }
         continue;
       }
       if (ev.t === 'unfold') {   // Д-40: разворот новорождённого узелка в ноду (тело живо и того же поколения)

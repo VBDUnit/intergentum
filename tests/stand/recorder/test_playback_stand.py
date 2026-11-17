@@ -139,9 +139,9 @@ class DeleteAndSeekTest(RecorderStandCase):
         files = self.files(recording)
         position = len(files) - 2
         other = (await self.tab('play_open', {'recording': recording, 'position': position}, OTHER))['world_view']
-        opened = await self.tab('play_open', {'recording': recording, 'position': position})
+        await self.tab('play_open', {'recording': recording, 'position': position})
         self.say('после записи')
-        answer = await self.tab('play_return_here', window=dict(self.window, world_view_shown=opened['world_view']))
+        answer = await self.tab('play_return_here')
         self.assertIsNone(answer['world_view'])
         self.assertEqual(answer['seek']['dropped'], 1)
         self.assertEqual(self.texts(self.kernel, self.root), ['раз', 'два'])
@@ -155,17 +155,6 @@ class DeleteAndSeekTest(RecorderStandCase):
         self.assertFalse(listed[0]['hit'], 'снос мира при вливании точку «исчез агент» не будит')
         self.assertTrue(self.notifications(self.kernel, code='recorder.seek_performed'))
         self.resume()
-
-    async def test_return_here_refuses_an_unshown_target(self):
-        recording = await self.record_some(('раз', 'два'))
-        before = self.files(recording)
-        opened = await self.tab('play_open', {'recording': recording, 'position': 0})
-        with self.assertRaisesRegex(ValueError, 'ещё не показан'):
-            await self.tab('play_return_here')
-        await self.tab('play_seek', {'position': len(before) - 1})
-        with self.assertRaisesRegex(ValueError, 'ещё не показан'):
-            await self.tab('play_return_here', window=dict(self.window, world_view_shown=opened['world_view']))
-        self.assertEqual(self.files(recording), before, 'отказ не обрезает запись')
 
 
 class InterfaceTest(RecorderStandCase):

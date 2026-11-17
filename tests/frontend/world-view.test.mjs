@@ -11,11 +11,10 @@ let failed = 0;
 const check = (cond, what, detail) => { if (!cond) { failed++; console.log('FAIL', what, detail ?? ''); } else console.log('ok  ', what); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const packs = [], notices = [], modulePacks = [], replies = new Map();
+const packs = [], notices = [], replies = new Map();
 const core = createCore((msg) => {
   if (msg.type === 'pack') { packs.push(msg); setTimeout(() => core.onMessage({ type: 'ack' }), 0); }
   else if (msg.type === 'notice') notices.push(msg);
-  else if (msg.type === 'modules') modulePacks.push(msg.modules);
   else if (msg.type === 'reply') { const r = replies.get(msg.req); if (r) { replies.delete(msg.req); r(msg); } }
 });
 let req = 0;
@@ -38,10 +37,10 @@ await sleep(400);
 check(notices.some((n) => n.kind === NOTICE.WORLD_VIEW && n.value && n.value.module === 'timeline_demo' && n.value.banner), 'окну — уведомление world_view');
 check(last().world !== liveWorld, 'мир окна — новый (мир модуля)');
 const a1 = acts();
-const tabBefore = modulePacks.filter((p) => p.frames && p.frames.some(([n]) => n === 'timeline_demo')).length;
+const tabBefore = packs.filter((p) => p.modules && p.modules.frames && p.modules.frames.some(([n]) => n === 'timeline_demo')).length;
 await sleep(600);
 check(acts() === a1, 'мир модуля стоит, пока живой идёт', `${a1} → ${acts()}`);
-const tabAfter = modulePacks.filter((p) => p.frames && p.frames.some(([n]) => n === 'timeline_demo')).length;
+const tabAfter = packs.filter((p) => p.modules && p.modules.frames && p.modules.frames.some(([n]) => n === 'timeline_demo')).length;
 check(tabAfter > tabBefore, 'пульт модуля живой: его состояние идёт из живого мира', `${tabBefore} → ${tabAfter}`);
 check(a1 > 0, 'в кадрах модуля есть мир', a1);
 
