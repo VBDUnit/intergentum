@@ -74,7 +74,7 @@ def int_to_text(serotonin, n, base=10):
     каждую цифру и за стоимость деления убывающего числа. Питоновские `str`/`hex`/`oct`/`bin`
     не вызываются."""
     if not (2 <= base <= 36):
-        raise TyphonError(ErrorKind.VALUE, "base must be between 2 and 36", None)
+        raise TyphonError(ErrorKind.VALUE, "base must be between 2 and 36", None, guest_type='ValueError')
     neg = n < 0
     m = -n if neg else n
     digits = []
@@ -212,13 +212,13 @@ def _parse_spec(serotonin, spec):
         while i < n and "0" <= spec[i] <= "9":
             i += 1
         if i == start:
-            raise TyphonError(ErrorKind.VALUE, "Format specifier missing precision", None)
+            raise TyphonError(ErrorKind.VALUE, "Format specifier missing precision", None, guest_type='ValueError')
         precision = _spec_int(serotonin, spec[start:i])
     typ = None
     if i < n:
         typ, i = spec[i], i + 1
     if i != n:
-        raise TyphonError(ErrorKind.VALUE, "Invalid format specifier %r" % spec, None)
+        raise TyphonError(ErrorKind.VALUE, "Invalid format specifier %r" % spec, None, guest_type='ValueError')
     return {"fill": fill, "align": align, "sign": sign, "alt": alt, "zero": zero,
             "width": width, "grouping": grouping, "precision": precision, "type": typ,
             "explicit_fill": explicit_fill, "width_str": width_str}
@@ -335,11 +335,11 @@ def _format_int(serotonin, n, sp):
         typ = "d"
     base = _INT_BASES.get(typ)
     if base is None:
-        raise TyphonError(ErrorKind.VALUE, "unknown format code for object of type %r" % typ, None)
+        raise TyphonError(ErrorKind.VALUE, "unknown format code for object of type %r" % typ, None, guest_type='ValueError')
     if sp["precision"] is not None:
-        raise TyphonError(ErrorKind.VALUE, "Precision not allowed in integer format specifier", None)
+        raise TyphonError(ErrorKind.VALUE, "Precision not allowed in integer format specifier", None, guest_type='ValueError')
     if sp["grouping"] == "," and base != 10:
-        raise TyphonError(ErrorKind.VALUE, "Cannot specify ',' with this type", None)
+        raise TyphonError(ErrorKind.VALUE, "Cannot specify ',' with this type", None, guest_type='ValueError')
     negative = n < 0
     mag = int_to_text(serotonin, -n if negative else n, base)
     if typ == "X":
@@ -353,11 +353,11 @@ def _format_int(serotonin, n, sp):
 
 def _format_str(serotonin, s, sp):
     if sp["type"] not in (None, "s"):
-        raise TyphonError(ErrorKind.VALUE, "unknown format code for str: %r" % sp["type"], None)
+        raise TyphonError(ErrorKind.VALUE, "unknown format code for str: %r" % sp["type"], None, guest_type='ValueError')
     if sp["sign"] != "-" or sp["alt"] or sp["grouping"]:
-        raise TyphonError(ErrorKind.VALUE, "Sign not allowed in string format specifier", None)
+        raise TyphonError(ErrorKind.VALUE, "Sign not allowed in string format specifier", None, guest_type='ValueError')
     if sp["align"] == "=":
-        raise TyphonError(ErrorKind.VALUE, "'=' alignment not allowed in string format specifier", None)
+        raise TyphonError(ErrorKind.VALUE, "'=' alignment not allowed in string format specifier", None, guest_type='ValueError')
     body = s if sp["precision"] is None else s[:sp["precision"]]
     return _assemble_str(serotonin, body, sp)
 
@@ -372,7 +372,7 @@ def _format_float(serotonin, x, sp):
     if typ == "n":                                  # локале-зависимый → наш машинно-независимый
         typ = "g"
     if typ not in _FLOAT_TYPES:
-        raise TyphonError(ErrorKind.VALUE, "unknown format code for a float: %r" % typ, None)
+        raise TyphonError(ErrorKind.VALUE, "unknown format code for a float: %r" % typ, None, guest_type='ValueError')
     core = ""                                       # «цифровой» указатель: только #, точность, тип
     if sp["alt"]:
         core += "#"
@@ -385,7 +385,7 @@ def _format_float(serotonin, x, sp):
     try:
         mag = format(abs(x), core)                  # ← ядро Python: округление и запись e/f/g
     except (ValueError, TypeError):
-        raise TyphonError(ErrorKind.VALUE, "invalid format specifier for a float", None)
+        raise TyphonError(ErrorKind.VALUE, "invalid format specifier for a float", None, guest_type='ValueError')
     serotonin.stress(1)
     serotonin.stress_magnitude(len(mag), _ДЛИНА_БИТ)
     serotonin.stress(len(mag))
@@ -573,14 +573,14 @@ def _format_decimal(serotonin, d, sp):
     typ = sp["type"]
     if typ not in _DECIMAL_TYPES:
         raise TyphonError(ErrorKind.VALUE,
-                          "Unknown format code %r for object of type 'Decimal'" % typ, None)
+                          "Unknown format code %r for object of type 'Decimal'" % typ, None, guest_type='ValueError')
     if typ == "n" and sp["grouping"]:
-        raise TyphonError(ErrorKind.VALUE, "Cannot specify ',' with 'n'", None)
+        raise TyphonError(ErrorKind.VALUE, "Cannot specify ',' with 'n'", None, guest_type='ValueError')
     if sp["zero"] and sp["align"] is not None:
-        raise TyphonError(ErrorKind.VALUE, "'0' flag is not allowed with explicit alignment", None)
+        raise TyphonError(ErrorKind.VALUE, "'0' flag is not allowed with explicit alignment", None, guest_type='ValueError')
     if sp["width_str"].startswith("0"):
         raise TyphonError(ErrorKind.VALUE,
-                          "invalid format specifier: width must not start with zero", None)
+                          "invalid format specifier: width must not start with zero", None, guest_type='ValueError')
     if d.is_special():
         return _dec_special_text(serotonin, d, sp)
     layout = _dec_layout(serotonin, d, typ, sp["precision"])
@@ -703,6 +703,9 @@ def to_text(serotonin, value, level=0):
     """str()-форма значения (обычный текст): то, что подставляется в f-поле без указателя и при !s.
     Числа — нашим выводом (без питоновских str/format); строка — она сама; логическое — True/False;
     «ничего» — None; коллекция — нашим обходом (элементы в repr)."""
+    from . import DANGER_exceptions as exceptions
+    if isinstance(value, exceptions.ExceptionValue):
+        return exceptions.text(serotonin, value, False, level)
     if value is None:
         return _stress(serotonin, "None")
     # Печать типа совпадает с питоновской: `str(int)` даёт `<class 'int'>`. Совпадение
@@ -778,6 +781,9 @@ def _reject_render(value, что):
 def to_repr(serotonin, value, level=0):
     """repr()-форма. Отличается от to_text только для строк (кавычки+экранирование). Для коллекций
     совпадает (элементы и так в repr). Числа/логическое/«ничего» — как str."""
+    from . import DANGER_exceptions as exceptions
+    if isinstance(value, exceptions.ExceptionValue):
+        return exceptions.text(serotonin, value, True, level)
     if isinstance(value, str):
         return _str_repr(serotonin, value)
     if isinstance(value, (list, tuple, ddict.TyphonDict, sv.TyphonSet)):
@@ -889,5 +895,11 @@ def format_value(serotonin, value, spec):
                           debug="указатель формата неприменим к хэндлу пакета")
         # 0.10.0: тот же текст, что у `str(obj)` (`@typhon_str` у живого); мёртвый — капсула.
         return to_text(serotonin, value)
+    from . import DANGER_exceptions as exceptions
+    if isinstance(value, exceptions.ExceptionValue):
+        if spec:
+            raise TyphonError(ErrorKind.TYPE, "unsupported format string passed to exception",
+                              guest_type="TypeError")
+        return exceptions.text(serotonin, value)
     # ХВОСТ форматирования — тот же случай, см. to_text.
     _reject_render(value, "не выводится по указателю формата")

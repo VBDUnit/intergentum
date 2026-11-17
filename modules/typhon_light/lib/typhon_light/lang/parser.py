@@ -10,7 +10,7 @@
   - Выражения — по таблице приоритетов («сила сцепления» у каждого оператора), один общий
     цикл восхождения вместо лесенки из полутора десятков уровней грамматики. Сюда же —
     цепочки сравнений (`a < b < c`), тернарник (`a if c else b`), морж (`n := v`).
-  - Подпрограммы (`def`) есть, только на нулевом уровне. Классов, `lambda`, `import`, `try` и
+  - Подпрограммы (`def`) есть, только на нулевом уровне. Классов, `lambda`, `with` и
     прочих конструкций Python нет; `def`/`lambda`/`class` и др. не ключевые слова для
     лексера, а на такую конструкцию парсер даёт отказ-расхождение с объяснением
     (см. _ABSENT_CONSTRUCTS).
@@ -90,7 +90,7 @@ _ЭТО_НЕ_PYTHON = ("Only what is listed in your instructions is allowed here
 #
 # Проверка «верно ли это в Python» остаётся полезной, но она вторична: она отделяет
 # `def f(*a)` (форма верна, конструкции нет) от `def f(*)` (форма неверна). Для `class`,
-# `with`, `try` она не нужна вовсе — там нет ни одной рабочей формы.
+# `with`, `class` она не нужна вовсе — там нет ни одной рабочей формы.
 #
 # Формат записи: ключевое слово -> (признак, текст).
 _ABSENT_CONSTRUCTS = {
@@ -104,24 +104,6 @@ _ABSENT_CONSTRUCTS = {
     "class": ("class",
               "classes and user-defined types are blocked here. Use a dict for named fields "
               "and a tuple for a fixed set"),
-    "import": ("import",
-               "import is blocked here: outside code cannot be loaded. The `math` and `tre` "
-               "modules are already available -- write `math.sin(x)` directly"),
-    "from": ("import",
-             "import is blocked here: outside code cannot be loaded. The `math` and `tre` "
-             "modules are already available -- write `math.sin(x)` directly"),
-    "try": ("try",
-            "exception handling is blocked here: any error ends the run immediately and "
-            "cannot be caught. Check the condition first -- `if k in d:` instead of try/except"),
-    "except": ("try",
-               "exception handling is blocked here: any error ends the run immediately. Check "
-               "the condition first -- `if k in d:` instead of try/except"),
-    "finally": ("try",
-                "exception handling is blocked here, and `finally` with it: the run either "
-                "reaches the end or stops with an error"),
-    "raise": ("raise",
-              "raising errors is blocked here: any error ends the run at once. To signal a "
-              "problem, return a value you can check -- `None`, a flag, or a text"),
     "with": ("with",
              "context managers are blocked here: there is nothing to manage -- no files, no "
              "connections, no external resources of any kind"),
@@ -137,9 +119,6 @@ _ABSENT_CONSTRUCTS = {
     "nonlocal": ("nonlocal",
                  "`nonlocal` is blocked here: functions cannot be nested, so there is no "
                  "enclosing function to reach into. Use `global` to write to an outer name"),
-    "assert": ("assert",
-               "`assert` is blocked here: it exists to raise an exception, and exceptions are "
-               "blocked too. Check the condition with `if`"),
 }
 
 # Конструкции, которые ловятся не по ключевому слову, а по форме записи.
@@ -247,8 +226,8 @@ class _Parser:
         t = self._cur()
         return t.type == Tok.NAME and t.value == value
 
-    def _error(self, message, position=None):
-        raise TyphonError(ErrorKind.SYNTAX, message, position or self._cur().position)
+    def _error(self, message, position=None, mismatch=None, debug=None):
+        raise TyphonError(ErrorKind.PYTHON_MISMATCH if mismatch else ErrorKind.SYNTAX, message, position or self._cur().position, mismatch=mismatch, debug=debug, guest_type=None if mismatch else "SyntaxError")
 
     def _расхождение(self, признак, объяснение, position=None):
         """Отказ на ПИТОНОВСКУЮ форму, которой здесь нет.
@@ -344,6 +323,8 @@ class _Parser:
             out.append(self._parse_while()); return
         if self._at_name("for"):
             out.append(self._parse_for()); return
+        if self._at_name("try"):
+            out.append(self._parse_try()); return
         if self._at_name("def"):
             out.append(self._parse_funcdef()); return
         if self._at_name("elif") or self._at_name("else"):
@@ -362,6 +343,10 @@ class _Parser:
         self._expect_newline()
 
     def _parse_simple_stmt(self):
+        if self._at_name("raise"): return self._parse_raise()
+        if self._at_name("assert"): return self._parse_assert()
+        if self._at_name("import"): return self._parse_import()
+        if self._at_name("from"): return self._parse_from()
         if self._at_name("break"):
             p = self._advance().position; return self._new(ast.Break, pos=p)
         if self._at_name("continue"):
@@ -449,13 +434,155 @@ class _Parser:
             self._advance()
         return self._new(ast.Global, имена, pos=p)
 
+
+    def _parse_try(self):
+        self.serotonin.stress(1)
+        p = self._advance().position
+        self._expect_op(":")
+        body = self._parse_suite()
+        handlers = []
+        bare = False
+        while self._at_name("except"):
+            self.serotonin.stress(1)
+            hp = self._advance().position
+            if self._at_op("*"):
+                self._error(_отказ("`except*` is blocked here; use ordinary except handlers."),
+                            hp, mismatch="exception-groups")
+            if bare:
+                self._error("default 'except:' must be last", hp)
+            spec = None if self._at_op(":") else self.parse_expr()
+            target = None
+            if self._at_name("as"):
+                self._advance()
+                target = self._new(ast.Name, self._имя_после("as"), pos=self._cur().position)
+            bare = spec is None
+            self._expect_op(":")
+            handlers.append(self._new(ast.ExceptHandler, spec, target,
+                                      self._parse_suite(), pos=hp))
+        orelse = []
+        if self._at_name("else"):
+            if not handlers:
+                self._error("'else' requires an except handler")
+            self._advance(); self._expect_op(":")
+            orelse = self._parse_suite()
+        finalbody = []
+        has_finally = self._at_name("finally")
+        if has_finally:
+            self._advance(); self._expect_op(":")
+            finalbody = self._parse_suite()
+        if not handlers and not has_finally:
+            self._error("expected 'except' or 'finally' block")
+        return self._new(ast.Try, body, handlers, orelse, finalbody, pos=p)
+
+
+    def _parse_raise(self):
+        self.serotonin.stress(1)
+        p = self._advance().position
+        value = cause = None
+        if not (self._at_type(Tok.NEWLINE) or self._at_type(Tok.ENDMARKER) or self._at_op(";")):
+            value = self.parse_expr()
+            if self._at_name("from"):
+                self._advance()
+                cause = self.parse_expr()
+        return self._new(ast.Raise, value, cause, pos=p)
+
+
+    def _parse_assert(self):
+        self.serotonin.stress(1)
+        p = self._advance().position
+        test = self.parse_expr()
+        message = None
+        if self._at_op(","):
+            self._advance()
+            message = self.parse_expr()
+        return self._new(ast.Assert, test, message, pos=p)
+
+
+    def _импорт_вне_функции(self, позиция):
+        """Блоки модуля разрешены; локальные импорты в def пока запрещены."""
+        self.serotonin.stress(1)
+        if getattr(self, "_внутри_функции", False):
+            self._error(_отказ(
+                "import is allowed at module level, including its blocks, but not inside `def`. "
+                "Move it to the top level."), позиция, mismatch="import-nested")
+
+
+    def _имя_модуля(self):
+        """`a.b.c` → строка. Каждый компонент — имя, не ключевое слово."""
+        части = [self._имя_после("import")]
+        while self._at_op("."):
+            self._advance()
+            части.append(self._имя_после("."))
+        return ".".join(части)
+
+
+    def _имя_после(self, что):
+        t = self._cur()
+        if t.type != Tok.NAME or t.value in KEYWORDS:
+            self._error("expected a name after '%s'" % что)
+        self._advance()
+        self.serotonin.stress(1)
+        self.serotonin.stress(len(t.value))
+        return t.value
+
+
+    def _прозвище(self):
+        if not self._at_name("as"):
+            return None
+        self._advance()
+        return self._имя_после("as")
+
+
+    def _parse_import(self):
+        p = self._advance().position                      # 'import'
+        self._импорт_вне_функции(p)
+        имена = []
+        while True:
+            полное = self._имя_модуля()
+            имена.append((полное, self._прозвище()))
+            if not self._at_op(","):
+                break
+            self._advance()
+        return self._new(ast.Import, имена, pos=p)
+
+
+    def _parse_from(self):
+        p = self._advance().position                      # 'from'
+        self._импорт_вне_функции(p)
+        уровень = 0
+        while self._at_op(".") or self._at_op("..."):
+            уровень += len(self._advance().value)
+        модуль = ""
+        if not (уровень and self._at_name("import")):
+            модуль = self._имя_модуля()
+        self._expect_name("import")
+        if self._at_op("*"):
+            self._advance()
+            return self._new(ast.ImportFrom, модуль, [("*", None)], уровень, pos=p)
+        скобки = self._at_op("(")
+        if скобки:
+            self._advance()
+        имена = []
+        while True:
+            имя = self._имя_после("import")
+            имена.append((имя, self._прозвище()))
+            if not self._at_op(","):
+                break
+            self._advance()
+            if скобки and self._at_op(")"):
+                break                                      # висячая запятая — только в скобках
+        if скобки:
+            self._expect_op(")")
+        return self._new(ast.ImportFrom, модуль, имена, уровень, pos=p)
+
+
     def _parse_funcdef(self):
         """`def имя(параметры):` — объявление подпрограммы.
 
-        Только позиционные параметры: ни значений по умолчанию, ни `*args`, ни `**kwargs`.
+        Обычные параметры с дефолтами; без `*args` и `**kwargs`.
         Цель языка — процедурное программирование в духе VB6, а не питоновский зоопарк;
         каждая добавленная форма расширяет поверхность, которую надо охранять."""
-        if getattr(self, "_внутри_функции", False):
+        if getattr(self, "_внутри_функции", False) or self.depth:
             # Только нулевой уровень. Вложенные объявления запрещены НЕ из
             # экономии, а потому что от них зависит вся остальная модель: раз вложенных
             # функций нет, нет и захвата переменных объемлющей функции — захватывать
@@ -471,6 +598,8 @@ class _Parser:
         имя = self._advance().value
         self._expect_op("(")
         параметры = []
+        умолчания = []
+        есть_умолчание = False
         увиденные = set()        # проверка повтора — по множеству: по списку она квадратична
         while not self._at_op(")"):
             if self._at_op("*") or self._at_op("**"):
@@ -496,11 +625,14 @@ class _Parser:
                 # Иначе второй параметр молча затёр бы первый, и вызов повёл бы себя
                 # непонятно: ошибка вылезла бы внутри тела, далеко от причины.
                 self._error("duplicate argument '%s' in function definition" % имя_параметра, p)
+            умолчание = None
             if self._at_op("="):
-                self._расхождение(
-                    "default-args",
-                    "default values for parameters are blocked here: pass every argument "
-                    "explicitly", p)
+                self._advance()
+                умолчание = self.parse_expr()
+                есть_умолчание = True
+            elif есть_умолчание:
+                self._error("non-default argument follows default argument")
+            умолчания.append(умолчание)
             параметры.append(имя_параметра)
             увиденные.add(имя_параметра)
             if not self._at_op(","):
@@ -527,7 +659,7 @@ class _Parser:
             тело = self._parse_suite()
         finally:
             self._внутри_функции = False
-        return self._new(ast.FunctionDef, имя, параметры, тело, pos=p)
+        return self._new(ast.FunctionDef, имя, параметры, тело, умолчания, pos=p)
 
     def _parse_expr_or_assign(self):
         p = self._cur().position
@@ -1294,3 +1426,7 @@ class _Parser:
             else:
                 out.append("\\"); out.append(e); i += 2
         return "".join(out)
+
+
+def _отказ(text):
+    return text + " " + _ЭТО_НЕ_PYTHON

@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "typhon_light"
 version = "0.6.11"
-source_repo = "поставка TyphonLight 0.6.11 (12.11.2026): печать задачи дочитывается до рамки конца вывода"
-source_commit = ""
+source_repo = "https://github.com/VBDUnit/TyphonLight"
+source_commit = "1c928a62b71c576e9c5ba577de4df75dc206a686"
 status = "ready"
 mirrors = []
 binary_paths = []

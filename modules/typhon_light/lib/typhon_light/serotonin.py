@@ -64,6 +64,15 @@ class Serotonin:
     def __init__(self, amount):
         _check_nonneg_int(amount, "запас серотонина")
         self.remaining = amount
+        self._terminal_error = None
+
+    def check_running(self):
+        if self._terminal_error is not None:
+            raise self._terminal_error
+
+    def mark_terminal(self, error):
+        if self._terminal_error is None:
+            self._terminal_error = error
 
     def stress(self, amount):
         """Списать amount единиц.
@@ -90,6 +99,7 @@ class Serotonin:
         реальной величины, и код поехал бы дальше. Ловит её только явная проверка типа
         внутри `_check_nonneg_int`.
         """
+        self.check_running()
         _check_nonneg_int(amount, "стоимость операции")
         if amount < 1:
             amount = 1                     # пол в единицу: меньше единицы не стоит ничто
@@ -98,7 +108,9 @@ class Serotonin:
             # Текст намеренно не называет механизм ограничения (слово «серотонин» внутреннее),
             # но называет причину, чтобы автор знал, что сократить. По-английски, как и
             # остальные отказы.
-            raise TyphonError(ErrorKind.BURNOUT, "Analysis of the run reports: the script did too much work. Reduce the amount of data or the number of steps")
+            error = TyphonError(ErrorKind.BURNOUT, "Analysis of the run reports: the script did too much work. Reduce the amount of data or the number of steps")
+            self.mark_terminal(error)
+            raise error
 
     def stress_magnitude(self, n, floor_bits):
         """Испугаться ВЕЛИЧИНЫ числа, не трогая само число.

@@ -163,11 +163,11 @@ class InstanceRegistry:
     номер сам, в поле `_typhon_handle` базового класса. Поэтому `id()` не нужен.
 
     ⚠ **`allowed_types` живёт ЗДЕСЬ, а не протаскивается параметром.**
-    
+
     Сначала я провёл его отдельным аргументом через шесть сигнатур — от эвалюатора через
     `resolve_*` в `DANGER_ops` до `завернуть_возврат` и его рекурсии. Архитектор заметил, что
     это странно: должно быть несколько мест проверки, а остальные к ним обращаются.
-    
+
     Он прав. Реестр экземпляров уже передаётся во все эти функции и живёт ровно прогон —
     тот же срок, что нужен видимости типов. Носитель контекста был, я его не использовал и
     завёл второй.
@@ -351,28 +351,33 @@ class InstanceRegistry:
         означает, что объект остался живым и доживёт до следующей задачи в том же процессе.
         Проглотить это молча было верно, пока процесс умирал вместе с прогоном; теперь нет.
         """
-        serotonin.stress(1)                      # за сам факт сноса
-        сбоев = 0
-        живые = list(self._map.items())
-        self._map = {}
-        for handle_id, пара in живые:
-            serotonin.stress(1)                  # за каждый освобождаемый объект
-            self._released.add(handle_id)
-            if release_lookup is None:
-                continue
-            объект, имя_типа = пара
-            освободитель = release_lookup(имя_типа)
-            if освободитель is None:
-                continue
-            serotonin.stress(1)                  # за сам вызов освобождения
+        count = 0
+        failures = 0
+        with serotonin._cleanup_scope():
             try:
-                освободитель(объект)
-            except Exception:
-                # Показать диагностику здесь некому: результат прогона уже сформирован.
-                # Но ФАКТ сбоя считается и уходит наверх — воркер по нему решает, можно ли
-                # возвращаться в пул.
-                сбоев += 1
-        return len(живые), сбоев
+                serotonin.stress(1)
+                while self._map:
+                    serotonin.stress(1)
+                    handle_id, (obj, type_name) = self._map.popitem()
+                    self._released.add(handle_id)
+                    count += 1
+                    if release_lookup is None:
+                        continue
+                    release = release_lookup(type_name)
+                    if release is None:
+                        continue
+                    try:
+                        serotonin.stress(1)
+                        release(obj)
+                    except Exception:
+                        failures += 1
+            except TyphonError:
+                # Резерв уборки тоже конечен. Незавершённое освобождение — грязный
+                # worker, не успешная уборка: вызывающий обязан вывести его из пула.
+                failures += len(self._map)
+            finally:
+                self._map.clear()
+        return count, failures
 
     # ───────────────────────── наблюдение (для тестов и диагностики) ─────────────────────────
 

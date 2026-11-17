@@ -44,11 +44,11 @@ def is_math_module(value):
 # ───────────────────────── помощники ─────────────────────────
 
 def _type_error(msg):
-    raise TyphonError(ErrorKind.TYPE, msg)
+    raise TyphonError(ErrorKind.TYPE, msg, guest_type='TypeError')
 
 
 def _value_error(msg):
-    raise TyphonError(ErrorKind.VALUE, msg)
+    raise TyphonError(ErrorKind.VALUE, msg, guest_type='ValueError')
 
 
 def _arity(serotonin, args, lo, hi, name):
@@ -65,7 +65,7 @@ def _to_float(serotonin, x):
         try:
             return float(x)
         except OverflowError:
-            _value_error("int too large to convert to float")
+            raise TyphonError(ErrorKind.VALUE, "int too large to convert to float", guest_type="OverflowError")
     if isinstance(x, float):
         return x
     from . import DANGER_decimal as _dec
@@ -109,9 +109,9 @@ def _domain(serotonin, fn, *a):
     except ValueError as e:
         _value_error(str(e) or "math domain error")
     except OverflowError as e:
-        _value_error(str(e) or "math range error")
+        raise TyphonError(ErrorKind.VALUE, str(e) or "math range error", guest_type="OverflowError")
     except ZeroDivisionError as e:
-        _value_error(str(e) or "float division by zero")
+        raise TyphonError(ErrorKind.VALUE, str(e) or "float division by zero", guest_type="ZeroDivisionError")
 
 
 # ───────────────────────── Кат.1: float-домен, stress(1) ─────────────────────────

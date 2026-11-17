@@ -38,8 +38,8 @@
 | safeshell | safe_shell | 0.7.2 | поставка SafeShell 0.7.2 (13.11.2026): контекст прогона; снятие процесса при выгрузке | ready | да |  |
 | fontgate | typhon_heavy | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да |  |
-| typhon_heavy | typhon_heavy | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026, публичная сборка 13): подача «это Python», return a, b, генератор с целью в скобках, %-форматирование, сторож 15 минут, режим ссылок | ready | да |  |
-| typhon_light | typhon_light | 0.6.11 | поставка TyphonLight 0.6.11 (12.11.2026): печать задачи дочитывается до рамки конца вывода | ready | да |  |
+| typhon_heavy | typhon_heavy | 0.11.1 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
+| typhon_light | typhon_light | 0.6.11 | https://github.com/VBDUnit/TyphonLight | ready | да |  |
 | html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
 | microaudio | video_audio | 1.4.0 | поставка microaudio 1.4.0 (одно имя, probe → AudioInfo), 05.11; пометка внешней среды у host_default — хозяин | ready | да |  |
 | microimg | video_audio | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |

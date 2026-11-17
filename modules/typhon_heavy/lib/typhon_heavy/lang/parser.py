@@ -114,25 +114,6 @@ _ABSENT_CONSTRUCTS = {
         "`from ... import` is a statement here, not part of an expression: write it on its "
         "own line at the top level of the script, e.g. `from math import sqrt`."), "import"),
 
-    "try": (_отказ(
-        "`try`: exception handling is blocked here: any error ends the run immediately and "
-        "cannot be caught. Check the condition first -- `if k in d:` instead of try/except."),
-        "try"),
-    "except": (_отказ(
-        "`except` is blocked here: exception handling does not exist, and any error ends the run. "
-        "Check conditions in advance, e.g. `if k in d`."), "try"),
-    "finally": (_отказ(
-        # ⚠ Рецепт дописан: перебор показал, что этот текст его не имел.
-        #
-        # Без рецепта честный агент сдастся там, где раньше искал бы альтернативу — а `finally`
-        # обычно пишут ради освобождения ресурса, и сказать, что с ним делать, есть что.
-        "`finally` is blocked here: there is no exception handling to clean up after. The "
-        "run either reaches the end or stops entirely — put the cleanup at the end of the "
-        "script, or release package objects right after use."), "try"),
-    "raise": (_отказ(
-        "`raise` is blocked here: you cannot raise errors yourself. To stop the run early with a value, use "
-        "`exit(value)`."), "raise"),
-
     "yield": (_отказ(
         "`yield`: generators are blocked here: a function cannot be suspended and resumed. "
         "Build a list, or use a comprehension."), "yield"),
@@ -150,10 +131,6 @@ _ABSENT_CONSTRUCTS = {
         # проверка стоит именно на этой фразе. Здесь речь о ВЛОЖЕННЫХ, но подстрока та же.
         "`nonlocal` is blocked here: nested functions are blocked too, so there is no enclosing scope to reach "
         "into. Use `global` to write to a top-level variable."), "nonlocal"),
-
-    "assert": (_отказ(
-        "`assert` is blocked here. Write the check explicitly: `if not condition: "
-        "exit('message')`."), "assert"),
 
     "del": (_отказ(
         "`del` is blocked here: names and elements are not deleted. Assign a new value, or build a new list "
@@ -304,7 +281,7 @@ class _Parser:
         """
         вид = ErrorKind.PYTHON_MISMATCH if mismatch else ErrorKind.SYNTAX
         raise TyphonError(вид, message, position or self._cur().position, mismatch=mismatch,
-                          debug=debug)
+                          debug=debug, guest_type=None if mismatch else "SyntaxError")
 
     def _expect_type(self, type_):
         t = self._cur()
@@ -366,8 +343,70 @@ class _Parser:
             self._error("f-string: expecting '}'")
         return node
 
+    def _parse_try(self):
+        self.serotonin.stress(1)
+        p = self._advance().position
+        self._expect_op(":")
+        body = self._parse_suite()
+        handlers = []
+        bare = False
+        while self._at_name("except"):
+            self.serotonin.stress(1)
+            hp = self._advance().position
+            if self._at_op("*"):
+                self._error(_отказ("`except*` is blocked here; use ordinary except handlers."),
+                            hp, mismatch="exception-groups")
+            if bare:
+                self._error("default 'except:' must be last", hp)
+            spec = None if self._at_op(":") else self.parse_expr()
+            target = None
+            if self._at_name("as"):
+                self._advance()
+                target = self._new(ast.Name, self._имя_после("as"), pos=self._cur().position)
+            bare = spec is None
+            self._expect_op(":")
+            handlers.append(self._new(ast.ExceptHandler, spec, target,
+                                      self._parse_suite(), pos=hp))
+        orelse = []
+        if self._at_name("else"):
+            if not handlers:
+                self._error("'else' requires an except handler")
+            self._advance(); self._expect_op(":")
+            orelse = self._parse_suite()
+        finalbody = []
+        has_finally = self._at_name("finally")
+        if has_finally:
+            self._advance(); self._expect_op(":")
+            finalbody = self._parse_suite()
+        if not handlers and not has_finally:
+            self._error("expected 'except' or 'finally' block")
+        return self._new(ast.Try, body, handlers, orelse, finalbody, pos=p)
+
+    def _parse_raise(self):
+        self.serotonin.stress(1)
+        p = self._advance().position
+        value = cause = None
+        if not (self._at_type(Tok.NEWLINE) or self._at_type(Tok.ENDMARKER) or self._at_op(";")):
+            value = self.parse_expr()
+            if self._at_name("from"):
+                self._advance()
+                cause = self.parse_expr()
+        return self._new(ast.Raise, value, cause, pos=p)
+
+    def _parse_assert(self):
+        self.serotonin.stress(1)
+        p = self._advance().position
+        test = self.parse_expr()
+        message = None
+        if self._at_op(","):
+            self._advance()
+            message = self.parse_expr()
+        return self._new(ast.Assert, test, message, pos=p)
+
     def _parse_line(self, out):
         """Одна логическая строка: составная инструкция ИЛИ простые через ';' до конца строки."""
+        if self._at_name("try"):
+            out.append(self._parse_try()); return
         if self._at_name("def"):
             out.append(self._parse_funcdef()); return
         if self._at_name("if"):
@@ -397,6 +436,10 @@ class _Parser:
         self._expect_newline()
 
     def _parse_simple_stmt(self):
+        if self._at_name("raise"):
+            return self._parse_raise()
+        if self._at_name("assert"):
+            return self._parse_assert()
         if self._at_name("return"):
             p = self._advance().position
             # `return` без значения — законен: функция может ничего не возвращать (Sub в
@@ -487,18 +530,13 @@ class _Parser:
 
     # ───────── import ─────────
 
-    def _только_верхний_уровень(self, позиция):
-        """`import` — только на верхнем уровне скрипта (или текста `exec`).
-
-        ⚠ Проверка в РАЗБОРЕ, а не в исполнении: импорт внутри `if` или `def` — ошибка формы,
-        и ловить её надо до того, как скрипт начнёт тратить запас. `self.depth` растёт в
-        каждом теле блока (`_parse_suite`), включая однострочное `if x: import m`.
-        """
-        if self.depth or self._уровень_функции:
+    def _импорт_вне_функции(self, позиция):
+        """Блоки модуля разрешены; локальные импорты в def пока запрещены."""
+        self.serotonin.stress(1)
+        if self._уровень_функции:
             self._error(_отказ(
-                "import works only at the top level of the script here: not inside `def`, "
-                "`if`, `for`, `while` or `with`. Move it to the top."),
-                позиция, mismatch="import-nested")
+                "import is allowed at module level, including its blocks, but not inside `def`. "
+                "Move it to the top level."), позиция, mismatch="import-nested")
 
     def _имя_модуля(self):
         """`a.b.c` → строка. Каждый компонент — имя, не ключевое слово."""
@@ -525,7 +563,7 @@ class _Parser:
 
     def _parse_import(self):
         p = self._advance().position                      # 'import'
-        self._только_верхний_уровень(p)
+        self._импорт_вне_функции(p)
         имена = []
         while True:
             полное = self._имя_модуля()
@@ -537,7 +575,7 @@ class _Parser:
 
     def _parse_from(self):
         p = self._advance().position                      # 'from'
-        self._только_верхний_уровень(p)
+        self._импорт_вне_функции(p)
         уровень = 0
         while self._at_op(".") or self._at_op("..."):
             уровень += len(self._advance().value)
@@ -713,16 +751,20 @@ class _Parser:
         середине, потратив запас.
         """
         p = self._advance().position                      # 'def'
-        if self._уровень_функции:
+        if self._уровень_функции or self.depth:
+            where = "a `def`" if self._уровень_функции else "a block"
             self._error(_отказ(
-                "A `def` inside a `def` is blocked here: functions live only at the top "
-                "level. Move it out — you can still call it from inside."),
+                "A `def` inside %s is blocked here: functions live only at the top "
+                "level. Move it out — you can still call it from inside." % where),
                 mismatch="nested-def")
         if not self._at_type(Tok.NAME):
             self._error("expected a function name after 'def'")
         имя = self._advance().value
         self._expect_op("(")
         параметры = []
+        имена_параметров = set()
+        умолчания = []
+        есть_умолчание = False
         while not self._at_op(")"):
             if параметры:
                 self._expect_op(",")
@@ -745,17 +787,18 @@ class _Parser:
                 # Помечается только полная форма: `def f(a:)` неверна и в Python.
                 полная = self._peek(1).type == Tok.NAME
                 self._error(_АННОТАЦИЯ_ТИПА, mismatch="annotation" if полная else None)
+            умолчание = None
             if self._at_op("="):
-                # ⚠ Помечается только ПОЛНАЯ форма: за `=` должно стоять значение.
-                # `def f(a=)` — обрубок, неверный и в Python; сказать про него «нет значений
-                # по умолчанию» значит увести от настоящей причины (не дописано значение).
-                полная = self._peek(1).type in (Tok.NUMBER, Tok.STRING, Tok.NAME)
-                self._error(_отказ(
-                    "Default parameter values are blocked here: pass every argument "
-                    "explicitly at the call site."),
-                    mismatch="default-args" if полная else None)
-            if имя_п in параметры:
+                self._advance()
+                умолчание = self.parse_expr()
+                есть_умолчание = True
+            elif есть_умолчание:
+                self._error("non-default argument follows default argument")
+            умолчания.append(умолчание)
+            self.serotonin.stress(len(имя_п))
+            if имя_п in имена_параметров:
                 self._error("duplicate argument '%s' in function definition" % имя_п)
+            имена_параметров.add(имя_п)
             параметры.append(имя_п)
         self._expect_op(")")
         стрелка = self._peek(1)
@@ -769,7 +812,7 @@ class _Parser:
             тело = self._parse_suite()
         finally:
             self._уровень_функции -= 1
-        return self._new(ast.FuncDef, имя, параметры, тело, pos=p)
+        return self._new(ast.FuncDef, имя, параметры, тело, умолчания, pos=p)
 
     def _parse_while(self):
         p = self._advance().position                      # 'while'

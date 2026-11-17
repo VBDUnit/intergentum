@@ -156,7 +156,12 @@ class Organism:
     # этом работают её кодом, а не нашей копией — копия разошлась бы с оригиналом при первой
     # же правке библиотеки.
     def charge(self, amount):
-        return self.cortisol.charge(amount)
+        self.serotonin.check_running()
+        try:
+            return self.cortisol.charge(amount)
+        except TyphonError as error:
+            self.serotonin.mark_terminal(error)
+            raise
 
     def release(self, amount):
         return self.cortisol.release(amount)

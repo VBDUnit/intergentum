@@ -370,6 +370,14 @@ class TypeRegistry:
         тип = self._тип(type_name)
         return dict(тип["члены"]) if тип is not None else {}
 
+    def interface_tables(self, serotonin, type_name):
+        """Внутренние декларации без копирования и исполнения свойств."""
+        serotonin.stress(1)
+        тип = self._тип(type_name)
+        if тип is None:
+            return ()
+        return (тип["члены"], тип.get("экспорты", {}))
+
     def class_of(self, type_name):
         тип = self._тип(type_name)
         return тип["класс"] if тип is not None else None

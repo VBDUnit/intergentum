@@ -38,10 +38,10 @@ def opt(name, default, kw_ok=True):
 
 
 def _type_error(msg):
-    raise TyphonError(ErrorKind.TYPE, msg)
+    raise TyphonError(ErrorKind.TYPE, msg, guest_type='TypeError')
 
 
-def bind(serotonin, method_name, spec, args, kwargs):
+def bind(serotonin, method_name, spec, args, kwargs, *, fill_defaults=False):
     """Связать позиционные `args` и именованные `kwargs` в плоский кортеж позиционных по `spec`.
 
     spec=None → метод не принимает именованные: при непустых kwargs — чистая ошибка, иначе args как есть.
@@ -67,6 +67,7 @@ def bind(serotonin, method_name, spec, args, kwargs):
         return tuple(args)
 
     n = len(spec)
+    serotonin.stress(n)  # слоты и обход сигнатуры — до выделения
     if len(args) > n:
         _type_error("%s() got %d positional arguments, but takes at most %d"
                     % (method_name, len(args), n))
@@ -78,6 +79,9 @@ def bind(serotonin, method_name, spec, args, kwargs):
     for key, val in kwargs.items():
         idx = None
         for i in range(n):
+            serotonin.stress(1)
+            serotonin.stress(len(key))
+            serotonin.stress(len(spec[i][0]))
             if spec[i][0] == key and spec[i][1]:          # имя совпало и параметр можно по имени
                 idx = i
                 break
@@ -96,6 +100,31 @@ def bind(serotonin, method_name, spec, args, kwargs):
             _type_error("%s() missing required argument %r" % (method_name, name))
 
     out = []
-    for i in range(last + 1):
+    for i in range(n if fill_defaults else last + 1):
         out.append(spec[i][3] if slots[i] is _UNSET else slots[i])   # внутренний пропуск → умолчание
     return tuple(out)
+
+
+_PENDING_DEFAULT = object()
+
+
+def bind_function(serotonin, name, params, expressions, defaults, args, kwargs):
+    """Тот же связыватель, но полный кадр и явное состояние ещё не исполненного def."""
+    serotonin.stress(1)
+    serotonin.stress(len(params))
+    spec = []
+    for i, parameter in enumerate(params):
+        serotonin.stress(1)
+        serotonin.stress(len(parameter))
+        if expressions[i] is None:
+            spec.append(req(parameter))
+        else:
+            spec.append(opt(parameter, _PENDING_DEFAULT if defaults is None else defaults[i]))
+    result = bind(serotonin, name, spec, args, kwargs, fill_defaults=True)
+    for value in result:
+        serotonin.stress(1)
+        if value is _PENDING_DEFAULT:
+            raise TyphonError(ErrorKind.NAME,
+                             "default arguments of %s are not initialized; execute its def first "
+                             "or pass every argument explicitly" % name, guest_type='NameError')
+    return result

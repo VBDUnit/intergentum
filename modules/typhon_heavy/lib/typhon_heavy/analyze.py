@@ -34,6 +34,8 @@ def _external_names():
     # ⚠ 0.9.0: `os` и `open` — имена ЯЗЫКА при файлах скрипта (`script_files`). Анализ про
     # флаг прогона не знает, но входом они не бывают ни при каком флаге: без него прогон
     # откажет на самом имени, с ним — имя есть. Предложить хосту дать вход `os` — ложь.
+    from .exception_catalog import PARENTS
+    names |= set(PARENTS)
     names |= {"os", "open"}
     return names
 
@@ -171,6 +173,12 @@ class _NameWalker:
             self.walk(node.body, False, deeper)
             return
 
+        if t == "ExceptHandler":
+            self.walk(node.type, False, deeper)
+            self.walk(node.target, True, deeper)
+            self.walk(node.body, False, deeper)
+            return
+
         if t == "WithItem":                 # with expr as target: цель — запись
             self.walk(node.expr, False, deeper)
             self.walk(node.target, True, deeper)
@@ -253,6 +261,7 @@ class _NameWalker:
         прочее читается из модуля.
         """
         self.functions[node.name] = len(node.params)
+        self.walk(node.defaults, False, level)
         вложенный = _NameWalker(self.serotonin)
         вложенный.walk(node.body, False, level)
         глобальные = вложенный.globals
@@ -292,6 +301,13 @@ class _NameWalker:
     def _maybe_dynamic(self, call, level=0):
         """eval(...)/exec(...): литеральную строку-код разбираем рекурсивно; вычисляемую — слепое пятно."""
         func = call.func
+        if isinstance(func, ast.Name) and func.id in ("dir", "hasattr"):
+            if (func.id == "hasattr" and len(call.args) == 2
+                    and isinstance(call.args[0], ast.Name)
+                    and isinstance(call.args[1], ast.Str)):
+                self.member_calls.setdefault(call.args[0].id, set()).add(call.args[1].value)
+            else:
+                self.dynamic_members = True
         if isinstance(func, ast.Name) and func.id in ("eval", "exec") and call.args:
             arg = call.args[0]
             if isinstance(arg, ast.Str):

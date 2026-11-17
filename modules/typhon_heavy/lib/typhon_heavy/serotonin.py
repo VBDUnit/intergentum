@@ -51,6 +51,38 @@ class Serotonin:
     def __init__(self, amount):
         _check_nonneg_int(amount, "запас серотонина")
         self.remaining = amount
+        self._terminal_error = None
+        self._initial_amount = amount
+        self._cleanup_meter = None
+        self._in_cleanup = False
+
+    def _cleanup_scope(self):
+        # Только доверенный снос реестра; не применяется к гостевому with/finally.
+        from contextlib import contextmanager
+
+        @contextmanager
+        def scope():
+            if self._in_cleanup:
+                raise RuntimeError("nested infrastructure cleanup")
+            if self._cleanup_meter is None:
+                self._cleanup_meter = Serotonin(self._initial_amount)
+            self._in_cleanup = True
+            try:
+                yield
+            finally:
+                self._in_cleanup = False
+        return scope()
+
+    def mark_terminal(self, error):
+        """Защёлка на весь прогон; гостевой код не имеет доступа к счётчику."""
+        if not isinstance(error, TyphonError) or error.guest_type is not None:
+            raise ValueError("only terminal Typhon errors can stop a run")
+        if self._terminal_error is None:
+            self._terminal_error = error
+
+    def check_running(self):
+        if self._terminal_error is not None:
+            raise self._terminal_error
 
     def stress(self, amount):
         """Списать amount единиц.
@@ -77,6 +109,9 @@ class Serotonin:
         реальной величины, и код поехал бы дальше. Ловит её только явная проверка типа
         внутри `_check_nonneg_int`.
         """
+        if self._in_cleanup and self._terminal_error is not None:
+            return self._cleanup_meter.stress(amount)
+        self.check_running()
         _check_nonneg_int(amount, "стоимость операции")
         if amount < 1:
             amount = 1                     # пол в единицу: меньше единицы не стоит ничто
@@ -96,7 +131,11 @@ class Serotonin:
             # ТЕРЯЛИСЬ — то есть исчезало ровно то, что объясняет, почему прогон остановился.
             # Поймано тестом `test_отдаётся_ПРИ_ВЫГОРАНИИ`; нынешние 104 символа проходят —
             # проверено доставкой сообщений фасада.
-            raise TyphonError(ErrorKind.BURNOUT, ТЕКСТ_ВЫГОРАНИЯ)
+            error = TyphonError(ErrorKind.BURNOUT, ТЕКСТ_ВЫГОРАНИЯ)
+            self.mark_terminal(error)
+            if self._in_cleanup:
+                return self._cleanup_meter.stress(amount)
+            raise error
 
     def stress_magnitude(self, n, floor_bits):
         """Испугаться ВЕЛИЧИНЫ числа, не трогая само число.

@@ -27,6 +27,7 @@ from .values import DANGER_render as render
 from .values import DANGER_convert as convert
 from .errors import TyphonError, ErrorKind
 from .config import depth_cost
+from .values import DANGER_exceptions as exceptions
 from . import builtins
 
 
@@ -71,9 +72,12 @@ class _Функция(object):
     Хранится в отдельной таблице, а не в пространстве имён: имя функции нельзя положить в
     переменную, передать аргументом или вернуть — только вызвать. Держи мы её в `names`,
     `f` без скобок вернуло бы объект, и пришлось бы объяснять, что это за значение."""
-    __slots__ = ("имя", "параметры", "тело", "pos", "присваиваемые", "из_вложенного")
+    __slots__ = ("имя", "параметры", "тело", "pos", "присваиваемые", "из_вложенного", "default_exprs", "defaults", "node")
 
     def __init__(self, имя, параметры, тело, pos, из_вложенного=False):
+        self.default_exprs = []
+        self.defaults = None
+        self.node = None
         self.имя = имя
         self.параметры = параметры
         self.тело = тело
@@ -125,7 +129,7 @@ def _имя_не_найдено(имя, позиция):
             ErrorKind.PYTHON_MISMATCH,
             "`%s` is blocked here. %s" % (имя, _ЭТО_НЕ_PYTHON),
             позиция, mismatch="blocked-builtin")
-    return TyphonError(ErrorKind.NAME, "name %r is not defined" % имя, позиция)
+    return TyphonError(ErrorKind.NAME, "name %r is not defined" % имя, позиция, guest_type="NameError")
 
 
 # Цена объявления подпрограммы. Лексер и парсер остро реагируют на `def`: это не одна
@@ -150,6 +154,8 @@ class Evaluator:
         # Таблица подпрограмм. ОДНА на прогон: функции бывают только нулевого уровня, а
         # значит `exec("def f(): ...")` изнутри другой функции кладёт `f` сюда же.
         self.функции = {}
+        self._active_exceptions = []
+        self._прозвища = {}
         # Пространство имён ГОЛОВНОГО кода. Внутри вызова `self.names` подменяется на
         # локальные кадра, а внешние остаются доступны через это поле — так `_name` может
         # читать наружу без объявлений, как в Python.
@@ -177,6 +183,8 @@ class Evaluator:
             ast.Assign: self._exec_assign, ast.AugAssign: self._exec_augassign,
             ast.If: self._exec_if, ast.While: self._exec_while, ast.For: self._exec_for,
             ast.Break: self._exec_break, ast.Continue: self._exec_continue, ast.Pass: self._exec_pass,
+            ast.Try: self._exec_try, ast.Raise: self._exec_raise, ast.Assert: self._exec_assert,
+            ast.Import: self._exec_import, ast.ImportFrom: self._exec_import_from,
             ast.FunctionDef: self._exec_funcdef, ast.Return: self._exec_return,
             ast.Global: self._exec_global, ast.Delete: self._exec_delete,
         }
@@ -204,6 +212,7 @@ class Evaluator:
     # ───────── выполнение инструкций ─────────
 
     def _exec(self, stmt):
+        self.serotonin.check_running()
         # стресс и глубина — как у выражений (одна общая «крутилка»). Тело цикла каждый проход
         # выполняется на одной и той же глубине, поэтому цикл линеен, не экспонента.
         self.depth += 1
@@ -247,10 +256,22 @@ class Evaluator:
         self.serotonin.stress(len(stmt.params))
         self.функции[stmt.name] = _Функция(stmt.name, stmt.params, stmt.body, stmt.pos,
                                            из_вложенного=self.вложенный_прогон > 0)
+        self.функции[stmt.name].default_exprs = stmt.defaults
+        self.функции[stmt.name].node = stmt
 
     def _exec_funcdef(self, stmt):
-        # Повторное объявление законно и просто перезаписывает: так же ведёт себя Python.
-        self._объявить(stmt)
+        function = self.функции.get(stmt.name)
+        if function is None or function.node is not stmt:
+            self._объявить(stmt)
+            function = self.функции[stmt.name]
+        self.serotonin.stress(len(stmt.params))
+        values = []
+        for expr in stmt.defaults:
+            self.serotonin.stress(1)
+            values.append(self.eval_node(expr) if expr is not None else None)
+        if self.функции.get(stmt.name) is function:
+            function.defaults = values
+        return None
 
     def _exec_return(self, stmt):
         if not self._кадры:
@@ -287,6 +308,8 @@ class Evaluator:
             ops.del_item(self.serotonin, container, self.eval_node(index))
             return
         if isinstance(цель, ast.Attribute):
+            from .values.DANGER_member_names import check
+            check(цель.attr)
             # Удалять члены значений нельзя ни у одного типа языка — тексты Python.
             obj = self.eval_node(цель.value)
             from .values import DANGER_methods as methods
@@ -302,11 +325,15 @@ class Evaluator:
     def _удалить_имя(self, node):
         имя = node.id
         self._плата_за_имя(имя)
+        global_scope = not self._кадры or имя in self._кадры[-1]["глобальные"]
+        if global_scope and имя in self._прозвища:
+            del self._прозвища[имя]
+            return
         if self._кадры:
             кадр = self._кадры[-1]
             if имя in кадр["глобальные"]:
                 if имя not in self._внешние:
-                    raise TyphonError(ErrorKind.NAME, "name %r is not defined" % имя, node.pos)
+                    raise TyphonError(ErrorKind.NAME, "name %r is not defined" % имя, node.pos, guest_type="NameError")
                 del self._внешние[имя]
                 return
             # `del x` делает `x` локальной (как присваивание): внешняя через неё не видна
@@ -324,7 +351,7 @@ class Evaluator:
             del self.names[имя]
             return
         if имя not in self.names:
-            raise TyphonError(ErrorKind.NAME, "name %r is not defined" % имя, node.pos)
+            raise TyphonError(ErrorKind.NAME, "name %r is not defined" % имя, node.pos, guest_type="NameError")
         del self.names[имя]
 
     def _exec_global(self, stmt):
@@ -349,19 +376,16 @@ class Evaluator:
             кадр["глобальные"].add(имя)
             кадр["локальные"].discard(имя)
 
-    def _вызвать_функцию(self, функция, аргументы, pos):
+    def _вызвать_функцию(self, функция, аргументы, pos, kwargs=None):
         """Выполнить тело подпрограммы.
 
         Глубина НЕ считается отдельно: вход в тело увеличивает ту же `self.depth`, что и
         вложенность выражений, — и это правильно. Рекурсия с тяжёлым телом опаснее рекурсии
         с лёгким, а раздельные счётчики эту разницу скрывали бы: каждый видел бы
         свою половину, а питоновский стек платит за произведение."""
-        if len(аргументы) != len(функция.параметры):
-            raise TyphonError(
-                ErrorKind.TYPE,
-                "%s() takes %d positional argument(s) but %d were given"
-                % (функция.имя, len(функция.параметры), len(аргументы)), pos)
-
+        from .values.DANGER_argbind import bind_function
+        аргументы = bind_function(self.serotonin, функция.имя, функция.параметры,
+                                  функция.default_exprs, функция.defaults, аргументы, kwargs or {})
         self.serotonin.stress(1)                              # пол: плата за сам вызов
         self.serotonin.stress(len(функция.параметры))         # раскладка аргументов по именам
         локальные = dict(zip(функция.параметры, аргументы))
@@ -424,6 +448,7 @@ class Evaluator:
                 # без платы повторялся бы на каждой.
                 self.serotonin.stress(1)
                 if isinstance(у, list):
+                    self.serotonin.stress(len(у))
                     стек.extend(у)
                     continue
                 if not isinstance(у, ast.Node) or isinstance(у, ast.FunctionDef):
@@ -433,7 +458,9 @@ class Evaluator:
                 for поле in у._fields:
                     стек.append(getattr(у, поле))
 
-        def обойти(узлы):
+        def обойти(узлы, level=0):
+            self.serotonin.stress(depth_cost(level))
+            self.serotonin.stress(len(узлы))
             for узел in узлы:
                 self.serotonin.stress(1)                      # пол за инструкцию
                 if isinstance(узел, ast.FunctionDef):
@@ -450,15 +477,158 @@ class Evaluator:
                         self._collect_target_names(цель, найденные)
                 elif isinstance(узел, ast.For):
                     self._collect_target_names(узел.target, найденные)
-                    обойти(узел.body)
+                    обойти(узел.body, level + 1)
                 elif isinstance(узел, ast.While):
-                    обойти(узел.body)
+                    обойти(узел.body, level + 1)
                 elif isinstance(узел, ast.If):
-                    обойти(узел.body); обойти(узел.orelse)
+                    обойти(узел.body, level + 1); обойти(узел.orelse, level + 1)
+                elif isinstance(узел, ast.Try):
+                    обойти(узел.body, level + 1)
+                    обойти(узел.orelse, level + 1)
+                    обойти(узел.finalbody, level + 1)
+                    for handler in узел.handlers:
+                        self.serotonin.stress(1)
+                        if handler.target is not None:
+                            self._collect_target_names(handler.target, найденные)
+                        обойти(handler.body, level + 1)
                 моржи([getattr(узел, поле) for поле in узел._fields
-                       if поле not in ("body", "orelse")])
+                       if поле not in ("body", "orelse", "finalbody", "handlers")])
         обойти(тело)
         return найденные
+
+
+    def _ordinary(self, error):
+        # Только явная классификация источника открывает путь к гостевому коду.
+        if error.guest_type is None:
+            self.serotonin.mark_terminal(error)
+            raise error
+        self.serotonin.check_running()
+        self.serotonin.stress(1)
+        return error
+
+
+    def _exception_value(self, error):
+        self.serotonin.stress(1)
+        if error.guest_value is None:
+            error.guest_value = exceptions.from_error(self.serotonin, error)
+        return error.guest_value
+
+
+    def _exec_try(self, stmt):
+        self.serotonin.stress(1)
+        pending = None
+        try:
+            try:
+                self._exec_block(stmt.body)
+            except TyphonError as error:
+                self._ordinary(error)
+                self.serotonin.stress(1)
+                self._active_exceptions.append(error)
+                try:
+                    for handler in stmt.handlers:
+                        self.serotonin.stress(1)
+                        if handler.type is not None:
+                            spec = self.eval_node(handler.type)
+                            if not exceptions.matches(self.serotonin, self._exception_value(error), spec):
+                                continue
+                        if handler.target is not None:
+                            self._assign_to(handler.target, self._exception_value(error))
+                        try:
+                            self._exec_block(handler.body)
+                        finally:
+                            # Служебная очистка привязки, даже при окончательном останове.
+                            if handler.target is not None:
+                                scope = (self._внешние if self._кадры and handler.target.id in self._кадры[-1]["глобальные"] else self.names)
+                                scope.pop(handler.target.id, None)
+                        break
+                    else:
+                        raise
+                finally:
+                    self._active_exceptions.pop()
+            else:
+                self._exec_block(stmt.orelse)
+        except TyphonError as error:
+            pending = self._ordinary(error)
+        except (_Break, _Continue, _Exit, _Return) as control:
+            pending = control
+        # Хостовые исключения и немаркированные отказы сюда НЕ проходят.
+        self.serotonin.check_running()
+        active = isinstance(pending, TyphonError)
+        if active:
+            self.serotonin.stress(1)
+            self._active_exceptions.append(pending)
+        try:
+            self._exec_block(stmt.finalbody)
+        finally:
+            if active:
+                self._active_exceptions.pop()
+        if pending is not None:
+            raise pending
+
+
+    def _exec_raise(self, stmt):
+        self.serotonin.stress(1)
+        if stmt.value is None:
+            if not self._active_exceptions:
+                raise TyphonError(ErrorKind.VALUE, "No active exception to reraise",
+                                  guest_type="RuntimeError")
+            # Один транспорт при повторном raise не копит хостовые кадры.
+            raise self._active_exceptions[-1].with_traceback(None)
+        value = exceptions.normalize(self.serotonin, self.eval_node(stmt.value))
+        if stmt.cause is not None:
+            cause = self.eval_node(stmt.cause)
+            value._cause = (None if cause is None else exceptions.normalize(self.serotonin, cause))
+        raise exceptions.to_error(self.serotonin, value)
+
+
+    def _exec_assert(self, stmt):
+        self.serotonin.stress(1)
+        if not ops.truthiness(self.serotonin, self.eval_node(stmt.test)):
+            args = () if stmt.message is None else (self.eval_node(stmt.message),)
+            value = exceptions.create(self.serotonin, exceptions.type_by_name("AssertionError"), args)
+            raise exceptions.to_error(self.serotonin, value)
+
+
+    def _проверить_контекст_импорта(self, pos):
+        self.serotonin.stress(1)
+        if self._кадры:
+            raise TyphonError(ErrorKind.PYTHON_MISMATCH,
+                              "import inside a function is blocked, including eval/exec; move it to the top level",
+                              pos, mismatch="import-nested")
+
+    def _связать_импорт(self, name, value):
+        self._плата_за_имя(name)
+        self._прозвища.pop(name, None)
+        self.names[name] = value
+
+    def _exec_import(self, node):
+        self._проверить_контекст_импорта(node.pos)
+        from .values import DANGER_imports as imports
+        for name, alias in node.names:
+            self.serotonin.stress(1)
+            value = imports.module(self.serotonin, name, node.pos)
+            self._связать_импорт(alias if alias is not None else name, value)
+
+    def _exec_import_from(self, node):
+        self._проверить_контекст_импорта(node.pos)
+        from .values import DANGER_imports as imports
+        if node.level:
+            raise TyphonError(ErrorKind.PYTHON_MISMATCH,
+                              "relative imports are blocked; use math or tre", node.pos, mismatch="import")
+        if node.names and node.names[0][0] == "*":
+            raise TyphonError(ErrorKind.PYTHON_MISMATCH,
+                              "import * is blocked; import names one by one", node.pos, mismatch="import-star")
+        value = imports.module(self.serotonin, node.module, node.pos)
+        for name, alias in node.names:
+            self.serotonin.stress(1)
+            method, member = imports.member(self.serotonin, value, name, node.pos)
+            target = alias if alias is not None else name
+            self._плата_за_имя(target)
+            if method:
+                self.names.pop(target, None)
+                self._прозвища[target] = (value, name)
+            else:
+                self._связать_импорт(target, member)
 
     def _exec_block(self, body):
         for stmt in body:
@@ -561,9 +731,12 @@ class Evaluator:
             if self._кадры:
                 кадр = self._кадры[-1]
                 if target.id in кадр["глобальные"]:
+                    self._прозвища.pop(target.id, None)
                     self._внешние[target.id] = value
                     return
                 кадр["локальные"].add(target.id)
+            else:
+                self._прозвища.pop(target.id, None)
             self.names[target.id] = value
             return
         if isinstance(target, ast.Subscript):
@@ -623,6 +796,7 @@ class Evaluator:
     # ───────── обход с стрессом по глубине ─────────
 
     def eval_node(self, node):
+        self.serotonin.check_running()
         self.depth += 1
         try:
             self.serotonin.stress(1)                            # пол: плата за сам шаг
@@ -715,7 +889,7 @@ class Evaluator:
                 raise TyphonError(
                     ErrorKind.NAME,
                     "cannot access local variable '%s' where it is not associated with a value%s" % (node.id, подсказка),
-                    node.pos)
+                    node.pos, guest_type="UnboundLocalError")
             # Внешние имена ЧИТАЮТСЯ без объявлений — как в Python.
             if node.id in self._внешние:
                 if node.id in self.input_reads:
@@ -733,6 +907,8 @@ class Evaluator:
                 ErrorKind.PYTHON_MISMATCH,
                 "`%s` is a function, not a value: it can only be called. Write `%s(...)`. %s"
                 % (node.id, node.id, _ЭТО_НЕ_PYTHON), node.pos, mismatch="func-as-value")
+        if node.id in self._прозвища:
+            raise TyphonError(ErrorKind.PYTHON_MISMATCH, "function is not a value; call it by name", node.pos, mismatch="func-as-value")
         module = builtins.get_module(node.id)       # модули-пространства (re) доступны без import
         if module is not None:
             return module
@@ -947,22 +1123,6 @@ class Evaluator:
         # x.метод(...) — порядок как в Python: объект, разрешение метода, потом аргументы (позиционные,
         # затем именованные). Связывание имён по спецификации метода прячется в обёртке слоя значений;
         # метод, не принимающий именованных аргументов, отвергнет их там же чистой ошибкой.
-        obj = attr_node.value
-        # Статический метод типа: ИмяТипа.attr(...), где имя НЕ затенено переменной (float.fromhex,
-        # dict.fromkeys). Имя типа не материализуется как значение — ловим паттерн здесь.
-        if isinstance(obj, ast.Name):
-            self._плата_за_имя(obj.id)
-        if isinstance(obj, ast.Name) and obj.id not in self.names and builtins.has_statics(obj.id):
-            impl = builtins.static_lookup(obj.id, attr_node.attr)
-            if impl is None:
-                raise TyphonError(ErrorKind.TYPE,
-                                  "type object '%s' has no attribute %r" % (obj.id, attr_node.attr),
-                                  attr_node.pos)
-            args = [self.eval_node(a) for a in arg_nodes]
-            kwargs = {}
-            for kw in kw_nodes:
-                kwargs[kw.arg] = self.eval_node(kw.value)
-            return builtins.call_static(self, obj.id, attr_node.attr, args, kwargs)
         value = self.eval_node(attr_node.value)
         method = ops.resolve_method(self.serotonin, value, attr_node.attr)   # нет метода → чистая ошибка
         args = [self.eval_node(a) for a in arg_nodes]
@@ -987,15 +1147,32 @@ class Evaluator:
         # переменная с тем же именем её не затеняет и наоборот.
         функция = self.функции.get(name)
         if функция is not None:
-            if kw_nodes:
-                raise TyphonError(ErrorKind.TYPE,
-                                  "keyword arguments are restricted for user-defined functions: pass arguments positionally", name_node.pos)
             аргументы = [self.eval_node(a) for a in arg_nodes]
-            return self._вызвать_функцию(функция, аргументы, name_node.pos)
-        if name in self.names:
-            value = self.names[name]
+            kwargs = {kw.arg: self.eval_node(kw.value) for kw in kw_nodes}
+            return self._вызвать_функцию(функция, аргументы, name_node.pos, kwargs)
+        if name in self.names or (self._кадры and (name in self._внешние or name in self._кадры[-1]["локальные"])):
+            value = self._name(name_node)
+            if exceptions.type_name(value) is not None:
+                args = [self.eval_node(a) for a in arg_nodes]
+                kwargs = {kw.arg: self.eval_node(kw.value) for kw in kw_nodes}
+                if kwargs:
+                    raise TyphonError(ErrorKind.TYPE, "exception constructors take no keyword arguments", guest_type="TypeError")
+                return exceptions.create(self.serotonin, value, args)
             raise TyphonError(ErrorKind.TYPE,
-                              "'%s' object is not callable" % ops.type_name(value), name_node.pos)
+                              "'%s' object is not callable" % ops.type_name(value), name_node.pos, guest_type="TypeError")
+        if name in self._прозвища:
+            module, member = self._прозвища[name]
+            method = ops.resolve_method(self.serotonin, module, member)
+            args = [self.eval_node(a) for a in arg_nodes]
+            kwargs = {kw.arg: self.eval_node(kw.value) for kw in kw_nodes}
+            return method(self.serotonin, args, kwargs)
+        exception_type = exceptions.type_by_name(name)
+        if exception_type is not None:
+            args = [self.eval_node(a) for a in arg_nodes]
+            kwargs = {kw.arg: self.eval_node(kw.value) for kw in kw_nodes}
+            if kwargs:
+                raise TyphonError(ErrorKind.TYPE, "exception constructors take no keyword arguments", guest_type="TypeError")
+            return exceptions.create(self.serotonin, exception_type, args)
         if not builtins.is_builtin(name):
             raise _имя_не_найдено(name, name_node.pos)
         args = [self.eval_node(a) for a in arg_nodes]
@@ -1197,6 +1374,7 @@ def __run_internal(source, serotonin, inputs=None, output_sink=None):
         return RunResult(False, None, serotonin.remaining, clean, ev.input_reads,
                          ev.вывод.собранное())
     except TyphonError as e:
+        e.guest_value = None
         return RunResult(False, None, serotonin.remaining, e, ev.input_reads,
                          ev.вывод.собранное())
     except Exception as сбой:

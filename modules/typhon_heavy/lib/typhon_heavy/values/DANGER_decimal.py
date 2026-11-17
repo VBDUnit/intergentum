@@ -67,11 +67,11 @@ _HASH_NAN = sys.hash_info.nan          # 0; константа вместо id-�
 # ───────────────────────── ошибки-помощники ─────────────────────────
 
 def _value_error(message):
-    raise TyphonError(ErrorKind.VALUE, message)
+    raise TyphonError(ErrorKind.VALUE, message, guest_type='ValueError')
 
 
 def _type_error(message):
-    raise TyphonError(ErrorKind.TYPE, message)
+    raise TyphonError(ErrorKind.TYPE, message, guest_type='TypeError')
 
 
 # ───────────── протокол операторов ─────────────
@@ -1145,7 +1145,7 @@ def truediv(a, b):
         serotonin.stress(1)
         if a.is_zero():
             _value_error("invalid operation: 0 / 0")
-        raise TyphonError(ErrorKind.ZERO_DIVISION, "division by zero")
+        raise TyphonError(ErrorKind.ZERO_DIVISION, "division by zero", guest_type='ZeroDivisionError')
 
     if a.is_zero():
         _stress_exp_arith(serotonin, a.exp, b.exp)
@@ -1233,7 +1233,7 @@ def floordiv(a, b):
         # конечное // inf = 0 со знаком
         return make_fin(serotonin, a.sign ^ b.sign, (0,), 0)
     if b.is_zero():
-        raise TyphonError(ErrorKind.ZERO_DIVISION, "division by zero")
+        raise TyphonError(ErrorKind.ZERO_DIVISION, "division by zero", guest_type='ZeroDivisionError')
     serotonin.stress(1)                                    # пол: плата за сам шаг
     serotonin.stress(CAP)                                  # потолок точности типа
     serotonin.stress(CAP)                                  # и ещё раз: работа квадратична
@@ -1264,7 +1264,7 @@ def mod(a, b):
         serotonin.stress(1)
         _value_error("remainder of infinity is undefined")
     if b.is_zero():
-        raise TyphonError(ErrorKind.ZERO_DIVISION, "integer division or modulo by zero")
+        raise TyphonError(ErrorKind.ZERO_DIVISION, "integer division or modulo by zero", guest_type='ZeroDivisionError')
     if b.is_inf():
         # 5 % inf = 5 (Python)
         serotonin.stress(1)
@@ -1389,7 +1389,7 @@ def power(a, exponent):
     elif isinstance(exponent, int):
         n = exponent
     else:
-        _type_error("non-integer power of Decimal is restricted here")
+        raise TyphonError(ErrorKind.TYPE, "non-integer power of Decimal is restricted here")
 
     # Знак результата у особых оснований — как у Python: минус остаётся только при нечётной
     # степени отрицательного (в т.ч. `-0` и `-Infinity`).
@@ -1405,7 +1405,7 @@ def power(a, exponent):
         # по-прежнему 1: так и у Python.
         if a.is_zero():
             raise TyphonError(ErrorKind.VALUE, "invalid operation: 0 ** 0", None,
-                              debug="Decimal: 0 в нулевой степени не определён, как у decimal Python")
+                              debug="Decimal: 0 в нулевой степени не определён, как у decimal Python", guest_type='ValueError')
         return make_fin(serotonin, 0, (1,), 0)        # x**0 = 1, и `Infinity ** 0` тоже
 
     if a.is_inf():

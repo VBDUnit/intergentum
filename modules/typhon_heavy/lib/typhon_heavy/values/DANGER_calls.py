@@ -468,20 +468,27 @@ def _вызвать_и_проверить(serotonin, имя_типа, имя_ч�
     гормоны вместо настоящей причины падения и будет искать не там. Поэтому проверка после
     исключения делается, но её результат не поднимается — падение важнее.
     """
+    serotonin.check_running()
     было = serotonin.remaining
     try:
         результат = вызов()
-    except TyphonError:
+    except TyphonError as error:
+        serotonin.check_running()
+        if error.guest_type is None:
+            serotonin.mark_terminal(error)
         raise                                  # своя ошибка (в т.ч. выгорание) идёт как есть
     except _kit_отказ() as отказ:
+        serotonin.check_running()
         # ⚠ ОТКАЗ ФАСАДА СКРИПТУ — пропускается с текстом, как собственный отказ механики.
         #
         # Раньше отказ с рецептом («WhiteNoise is blocked here; use Sine instead») попадал в
         # общую ветку ниже и превращался в «failed inside the package: ValueError» — текст
         # терялся целиком.
         raise TyphonError(ErrorKind.VALUE if отказ.kind == "value" else ErrorKind.TYPE,
-                          отказ.message, None)
+                          отказ.message, None,
+                          guest_type="ValueError" if отказ.kind == "value" else "TypeError")
     except Exception as e:
+        serotonin.check_running()
         # Сырое питоновское исключение из фасада наружу не уходит: это и раскрытие
         # внутреннего устройства, и непредсказуемый для скрипта тип ошибки.
         # ⚠ Вид FACADE, а не INTERNAL: сломался переходник к библиотеке, а не интерпретатор.
@@ -492,13 +499,20 @@ def _вызвать_и_проверить(serotonin, имя_типа, имя_ч�
         #
         # Теперь, когда у фасада есть `FacadeRefusal` для отказа с текстом, сюда попадает то,
         # что фасад не объяснил. Честно сказать можно только это.
-        raise TyphonError(
+        error = TyphonError(
             ErrorKind.FACADE,
             "%s.%s failed inside the package with %s, and the package did not explain why. "
             "Check the values you passed; if they are right, the package has a bug"
             % (имя_типа, имя_члена, type(e).__name__),
             None)
-    _проверить_платёж(serotonin, было, имя_типа, имя_члена, неоплачиваемый)
+        serotonin.mark_terminal(error)
+        raise error
+    serotonin.check_running()
+    try:
+        _проверить_платёж(serotonin, было, имя_типа, имя_члена, неоплачиваемый)
+    except TyphonError as error:
+        serotonin.mark_terminal(error)
+        raise
     return результат
 
 
@@ -714,12 +728,12 @@ def вызвать_метод(serotonin, registry, type_registry, handle, имя
         if экспорт is not None:                    # `Image.Image(...)`: вызов типа модуля
             return вызвать_тип(serotonin, registry, type_registry, экспорт, args, kwargs)
         raise TyphonError(ErrorKind.TYPE,
-                          _нет_такого_члена(type_registry, имя_типа, имя_члена), None)
+                          _нет_такого_члена(type_registry, имя_типа, имя_члена), None, guest_type='AttributeError')
     if член["вид"] == "свойство":
         raise TyphonError(
             ErrorKind.TYPE,
             "%s.%s is a property, not a method: read it without ()"
-            % (_имя(type_registry, имя_типа), имя_члена), None)
+            % (_имя(type_registry, имя_типа), имя_члена), None, guest_type='TypeError')
 
     # ⚠ ОСВОБОЖДАЮЩИЙ МЕТОД ИДЁТ ДРУГИМ ПУТЁМ, и это требование п. 7.8 спеки:
     # «освобождает всегда Typhon++, никогда не сам метод». Если бы `close` вызывался как
@@ -764,7 +778,7 @@ def _проверить_имена_аргументов(type_registry, имя_т
             кто = (имя_члена if модуль is not None
                    else "%s.%s" % (_объект(type_registry, имя_типа), имя_члена))
             raise TyphonError(ErrorKind.TYPE, "%s() got an unexpected keyword argument '%s'"
-                              % (кто, имя), None)
+                              % (кто, имя), None, guest_type='TypeError')
 
 
 def _вызов_метода(serotonin, registry, type_registry, объект, имя_типа, имя_члена, член, args,
@@ -812,7 +826,7 @@ def прочитать_свойство(serotonin, registry, type_registry, hand
         if экспорт is not None:
             return значение_типа(serotonin, type_registry, экспорт)
         raise TyphonError(ErrorKind.TYPE,
-                          _нет_атрибута(type_registry, имя_типа, имя_члена), None)
+                          _нет_атрибута(type_registry, имя_типа, имя_члена), None, guest_type='AttributeError')
     видимое = _имя(type_registry, имя_типа)
     if член["вид"] != "свойство":
         # Метод без скобок — не значение. Иначе скрипт получил бы в переменную питоновскую
@@ -844,12 +858,12 @@ def записать_свойство(serotonin, registry, type_registry, handle
     if член is None:
         raise TyphonError(ErrorKind.TYPE,
                           "'%s' object attribute '%s' is read-only"
-                          % (_объект(type_registry, имя_типа), имя_члена), None)
+                          % (_объект(type_registry, имя_типа), имя_члена), None, guest_type='AttributeError')
     видимое = _имя(type_registry, имя_типа)
     if член["вид"] != "свойство" or not член["запись"]:
         raise TyphonError(
             ErrorKind.TYPE,
-            "%s.%s is read-only" % (видимое, имя_члена), None)
+            "%s.%s is read-only" % (видимое, имя_члена), None, guest_type='AttributeError')
 
     serotonin.stress(ЦЕНА_ГРАНИЦЫ)
     serotonin.stress(1)                       # за присваиваемое значение

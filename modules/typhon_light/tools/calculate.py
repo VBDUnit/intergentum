@@ -120,19 +120,25 @@ async def calculate(expression, inputs=None, context=None):
 
 DESCRIPTION_HEAD = {
     'ru': 'Посчитать выражение или выполнить короткий алгоритм на Python. Запрещено всё, кроме: значений, if/for/'
-          'while, включений, f-строк, `def` верхнего уровня с вызовом по имени, `del`, встроенных функций, `math` и `tre` '
-          'без импорта, `print` и `exit(значение)`. Результат — значение последнего выражения или exit(значение); '
+          'while, включений, f-строк, `def` верхнего уровня с дефолтами и именованными аргументами, `dict(name=value)`, '
+          '`dir(obj)`, `hasattr(obj, name)`, `try/except/else/finally`, `raise`, `assert`, `del`, встроенных функций, '
+          '`math` и `tre` с необязательным import на уровне модуля, `print` и `exit(значение)`. '
+          'Результат — значение последнего выражения или exit(значение); '
           'печать print видна в ответе. Входные данные — аргументом inputs: ключи приходят переменными.',
     'en': 'Calculate an expression or run a short algorithm in Python. Everything is forbidden except: values, if/for/'
-          'while, comprehensions, f-strings, top-level `def` called by name, `del`, the built-in functions, `math` and `tre` '
-          'without import, `print` and `exit(value)`. The result is the value of the last expression or exit(value); '
+          'while, comprehensions, f-strings, top-level `def` with defaults and keyword arguments, `dict(name=value)`, '
+          '`dir(obj)`, `hasattr(obj, name)`, `try/except/else/finally`, `raise`, `assert`, `del`, the built-in functions, '
+          '`math` and `tre` with optional import at module level, `print` and `exit(value)`. '
+          'The result is the value of the last expression or exit(value); '
           'print output is shown in the answer. Input data — the inputs argument: its keys arrive as variables.',
 }
 DESCRIPTION_MEDIUM = {
     'ru': 'Есть: целые произвольной длины, float, Decimal, строки, байты, списки, словари, множества, кортежи; if/while/'
-          'for, списковые включения, def верхнего уровня; математика (math) и регулярные выражения (tre) без импорта.',
+          'for, списковые включения, def с дефолтами и именованными аргументами, try/except/else/finally, '
+          'raise, assert, dir/hasattr по разрешённому интерфейсу; math и tre доступны без импорта.',
     'en': 'Available: arbitrary-length int, float, Decimal, str, bytes, list, dict, set, tuple; if/while/for, list '
-          'comprehensions, top-level def; math and regular expressions (tre) without import.',
+          'comprehensions, top-level def with defaults and keywords, try/except/else/finally, raise, assert, '
+          'dir/hasattr over the allowed interface; math and tre are available without import.',
 }
 DESCRIPTION_SHORT = {'ru': 'Есть основные встроенные функции.', 'en': 'The basic built-in functions are available.'}
 #: Конструкции рендерера, которые испортили бы промпт языка внутри описания (арх 040: блоки `{{…}}` и группы

@@ -33,6 +33,7 @@ Token = namedtuple("Token", ["type", "value", "position"])
 # `def`, `return`, `global` сюда не входят: парсер узнаёт их по имени в начале инструкции,
 # поэтому вне этой позиции они остаются обычными именами. Классов и импортов в языке нет.
 KEYWORDS = frozenset({
+    "as", "try", "except", "finally", "raise", "assert", "import", "from",
     "if", "elif", "else", "while", "for", "in",
     "and", "or", "not", "is",
     "True", "False", "None",

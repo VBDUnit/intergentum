@@ -111,7 +111,7 @@ class TyphonError(Exception):
     что половина накопленного опыта потеряется.
     """
 
-    def __init__(self, kind, message, position=None, mismatch=None, debug=None):
+    def __init__(self, kind, message, position=None, mismatch=None, debug=None, *, guest_type=None):
         if not isinstance(kind, str) or not kind:
             raise ValueError("error kind must be a non-empty string")
         if not isinstance(message, str):
@@ -121,6 +121,14 @@ class TyphonError(Exception):
         self.mismatch = mismatch
         if position is not None and not isinstance(position, Position):
             raise ValueError("position must be a Position or None")
+        from .exception_catalog import PARENTS, GUEST_ERROR_KINDS
+        if guest_type is not None:
+            if (not isinstance(guest_type, str) or guest_type not in PARENTS
+                    or kind not in GUEST_ERROR_KINDS or mismatch is not None):
+                raise ValueError("invalid guest exception classification")
+        self.guest_value = None  # только виртуальное значение; не сериализуется
+        self.guest_type = guest_type
+        self.guest_message = message  # public без позиции; никогда не debug
         self.kind = kind
         # ⚠ ПОЗИЦИЯ ВХОДИТ В ТЕКСТ, а не только в поле.
         #

@@ -69,7 +69,7 @@ class FunctionDef(Node):
 
     Объявления бывают ТОЛЬКО на нулевом уровне — вложенных функций нет, поэтому нет и
     захвата переменных объемлющей функции: захватывать нечего."""
-    _fields = ("name", "params", "body")
+    _fields = ("name", "params", "body", "defaults")
 
 class Return(Node):
     """Возврат из подпрограммы. `value` может быть None — тогда функция вернёт `none`.
@@ -192,3 +192,36 @@ class SetComp(Node):
 
 class Comprehension(Node):
     _fields = ("target", "iter", "ifs")   # for target in iter [if cond ...]
+
+
+class Try(Node):
+    _fields = ("body", "handlers", "orelse", "finalbody")
+
+
+
+class ExceptHandler(Node):
+    _fields = ("type", "target", "body")
+
+
+
+class Raise(Node):
+    _fields = ("value", "cause")
+
+
+
+class Assert(Node):
+    _fields = ("test", "message")
+
+
+
+class Import(Node):
+    """`import a.b as c, d` — `names`: список (полное имя через точку, прозвище или None)."""
+    _fields = ("names",)
+
+
+
+class ImportFrom(Node):
+    """`from модуль import a as b, c` — `module`: имя через точку; `names`: список (имя, прозвище
+    или None); `*` — имя `"*"` (отказ при исполнении, с перечнем); `level` — число точек
+    относительного импорта (отказ при исполнении)."""
+    _fields = ("module", "names", "level")

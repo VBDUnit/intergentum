@@ -52,6 +52,7 @@ def модули_фасадов(ev):
     ⚠ Два выданных прогону фасада, заявивших один модуль, — ошибка настройки хоста: неясно,
     чей `Image`. Ловится при сборке прогона (`проверить_модули_прогона`), сюда не доходит.
     """
+    ev.serotonin.stress(1)
     from . import DANGER_files as _files
     tr = ev.type_registry
     разрешённые = getattr(ev.registry, "allowed_types", None)
@@ -73,13 +74,18 @@ def модули_фасадов(ev):
         точки_фасада = tr.entries_of(библиотека)            # имя в скрипте → имя типа
         for модуль, точки in модули.items():
             ev.serotonin.stress(1)
+            ev.serotonin.stress(len(модуль))
             if isinstance(точки, str):
+                ev.serotonin.stress(len(точки))
                 объект = созданные.get(точки_фасада.get(точки))
                 if объект is not None:
                     итог[модуль] = объект
                 continue
             выданные = {}
+            ev.serotonin.stress(len(точки))
             for точка in точки:
+                ev.serotonin.stress(1)
+                ev.serotonin.stress(len(точка))
                 объект = созданные.get(точки_фасада.get(точка))
                 if объект is not None:
                     выданные[точка] = объект
@@ -107,25 +113,46 @@ def конфликт_модулей(type_registry, разрешённые):
     return None
 
 
-def _перечень(модули):
-    return ", ".join(sorted(и for и in модули if "." not in и))
+def _перечень(serotonin, модули):
+    serotonin.stress(1)
+    serotonin.stress(len(модули))
+    names = []
+    for name in модули:
+        serotonin.stress(1)
+        serotonin.stress(len(name))
+        if "." not in name:
+            names.append(name)
+    from .DANGER_methods import _merge_sort
+    names = _merge_sort(serotonin, names)
+    serotonin.stress(len(names))
+    for name in names:
+        serotonin.stress(len(name))
+    return ", ".join(names)
 
 
-def нет_модуля(ev, модули, полное, pos):
+def нет_модуля(ev, модули, полное, pos, *, relative=False):
     """Модуля нет у этого прогона — один ответ для несуществующего и невыданного."""
-    текст = "module %s is not available here; available: %s" % (_имя(полное), _перечень(модули))
+    ev.serotonin.stress(1)
+    ev.serotonin.stress(len(полное))
+    текст = "module %s is not available here; available: %s" % (_имя(полное), _перечень(ev.serotonin, модули))
     подсказка = _ПОДСКАЗКИ.get(полное)
     # ⚠ Отказ обязан давать ЗАМЕНУ, а не только диагноз (сторож `test_python_mismatch`
     # поймал первую версию без неё): модель, узнавшая «нет», без рецепта пробует следующий
     # модуль из памяти.
     текст += ". " + (подсказка if подсказка is not None else
                      "Use these, or write the code without the module")
-    raise TyphonError(ErrorKind.PYTHON_MISMATCH, текст, pos, mismatch="import")
+    if relative:
+        raise TyphonError(ErrorKind.PYTHON_MISMATCH, текст, pos, mismatch="import")
+    raise TyphonError(ErrorKind.NAME, текст, pos, guest_type="ModuleNotFoundError")
 
 
 def найти_модуль(ev, модули, полное, pos):
     ev.serotonin.stress(1)                                   # поиск модуля — единица (ТЗ 4.2)
     ev.serotonin.stress(len(полное))
+    from .DANGER_member_names import check
+    for component in полное.split("."):
+        ev.serotonin.stress(1)
+        check(component)
     значение = модули.get(полное)
     if значение is None:
         нет_модуля(ev, модули, полное, pos)
@@ -134,6 +161,7 @@ def найти_модуль(ev, модули, полное, pos):
 
 def _члены(ev, модуль):
     """Имена, которые можно взять из модуля, — для отказа `import *`."""
+    ev.serotonin.stress(1)
     from . import DANGER_math as _math
     from . import DANGER_regex as _re
     from . import DANGER_files as _files
@@ -146,7 +174,7 @@ def _члены(ev, модуль):
         return sorted(_files._ФУНКЦИИ_OS) + ["path"]
     if isinstance(модуль, _files.OsPathModule):
         return sorted(_files._ФУНКЦИИ_PATH)
-    точки = _files.точки_пространства(модуль)
+    точки = _files.точки_пространства(ev.serotonin, модуль)
     if точки is not None:
         return точки
     if _handles.is_handle(модуль) and ev.type_registry is not None:
@@ -155,8 +183,14 @@ def _члены(ev, модуль):
 
 
 def отказ_звёздочке(ev, модуль, имя_модуля, pos):
+    ev.serotonin.stress(1)
+    ev.serotonin.stress(len(имя_модуля))
     члены = _члены(ev, модуль)
     if члены:
+        ev.serotonin.stress(len(члены))
+        for имя in члены:
+            ev.serotonin.stress(1)
+            ev.serotonin.stress(len(имя))
         перечень = "%s has: %s" % (_имя(имя_модуля), ", ".join(члены))
     else:
         перечень = "its members are listed in the description"
@@ -167,11 +201,14 @@ def отказ_звёздочке(ev, модуль, имя_модуля, pos):
         pos, mismatch="import-star")
 
 
-def _нет_имени(имя, имя_модуля, pos):
-    return TyphonError(
-        ErrorKind.PYTHON_MISMATCH,
-        "cannot import name %s from %s" % (_имя(имя), _имя(имя_модуля)), pos,
-        mismatch="import")
+def _нет_имени(serotonin, имя, имя_модуля, pos, *, private=False):
+    serotonin.stress(1)
+    serotonin.stress(len(имя))
+    serotonin.stress(len(имя_модуля))
+    message = "cannot import name %s from %s" % (_имя(имя), _имя(имя_модуля))
+    if private:
+        return TyphonError(ErrorKind.PYTHON_MISMATCH, message, pos, mismatch="import")
+    return TyphonError(ErrorKind.NAME, message, pos, guest_type="ImportError")
 
 
 def член_модуля(ev, модуль, имя_модуля, имя, pos):
@@ -187,12 +224,13 @@ def член_модуля(ev, модуль, имя_модуля, имя, pos):
     serotonin = ev.serotonin
     serotonin.stress(1)
     serotonin.stress(len(имя))
-    if имя.startswith("_"):
-        raise _нет_имени(имя, имя_модуля, pos)
+    from .DANGER_member_names import is_public
+    if not is_public(имя):
+        raise _нет_имени(serotonin, имя, имя_модуля, pos, private=True)
     from . import DANGER_files as _files
-    точки = _files.точки_пространства(модуль)
+    точки = _files.точки_пространства(ev.serotonin, модуль)
     if точки is not None and имя not in точки:
-        raise _нет_имени(имя, имя_модуля, pos)
+        raise _нет_имени(serotonin, имя, имя_модуля, pos)
     if _handles.is_handle(модуль):
         член = (ev.type_registry.member(модуль._type_name, имя)
                 if ev.type_registry is not None else None)
@@ -201,7 +239,7 @@ def член_модуля(ev, модуль, имя_модуля, имя, pos):
             if _calls._экспорт(ev.type_registry, модуль._type_name, имя) is not None:
                 return "значение", _calls.прочитать_свойство(
                     serotonin, ev.registry, ev.type_registry, модуль, имя)
-            raise _нет_имени(имя, имя_модуля, pos)
+            raise _нет_имени(serotonin, имя, имя_модуля, pos)
         if член.get("вид") == "свойство":
             return "значение", _calls.прочитать_свойство(
                 serotonin, ev.registry, ev.type_registry, модуль, имя)
@@ -211,4 +249,4 @@ def член_модуля(ev, модуль, имя_модуля, имя, pos):
         return "значение", getter(serotonin)
     if _methods.lookup(модуль, имя) is not None:
         return "функция", None
-    raise _нет_имени(имя, имя_модуля, pos)
+    raise _нет_имени(serotonin, имя, имя_модуля, pos)

@@ -49,14 +49,14 @@ def _check(serotonin, encoding, errors):
     """Проверить кодировку и политику ошибок по белому списку. Вернуть нормализованное имя кодировки."""
     serotonin.stress(1)                              # самозаряд слоя (≥1) ДО любой работы
     if not isinstance(encoding, str):
-        raise TyphonError(ErrorKind.TYPE, "encoding name must be a string")
+        raise TyphonError(ErrorKind.TYPE, "encoding name must be a string", guest_type='TypeError')
     enc = _normalize(encoding)
     if enc not in _ENCODINGS:
         raise TyphonError(ErrorKind.VALUE,
-                          "unknown encoding: %r" % encoding)
+                          "unknown encoding: %r" % encoding, guest_type='ValueError')
     if not isinstance(errors, str) or errors not in _ERRORS:
         raise TyphonError(ErrorKind.VALUE,
-                          "errors policy must be 'strict', 'replace' or 'ignore'")
+                          "errors policy must be 'strict', 'replace' or 'ignore'", guest_type='ValueError')
     return enc
 
 
@@ -75,7 +75,7 @@ def encode(serotonin, text, encoding, errors="strict"):
     try:
         return text.encode(enc, errors)
     except UnicodeError as e:
-        raise TyphonError(ErrorKind.VALUE, "encoding failed", debug="не удалось закодировать строку: %s" % e)
+        raise TyphonError(ErrorKind.VALUE, "encoding failed", debug="не удалось закодировать строку: %s" % e, guest_type='ValueError')
 
 
 def decode(serotonin, data, encoding, errors="strict"):
@@ -87,4 +87,4 @@ def decode(serotonin, data, encoding, errors="strict"):
     try:
         return data.decode(enc, errors)
     except UnicodeError as e:
-        raise TyphonError(ErrorKind.VALUE, "decoding failed", debug="не удалось раскодировать байты: %s" % e)
+        raise TyphonError(ErrorKind.VALUE, "decoding failed", debug="не удалось раскодировать байты: %s" % e, guest_type='ValueError')

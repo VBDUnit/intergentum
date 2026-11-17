@@ -39,11 +39,11 @@ from ..lang import ast_nodes as ast
 
 
 def _type_err(msg):
-    raise TyphonError(ErrorKind.TYPE, msg, None)
+    raise TyphonError(ErrorKind.TYPE, msg, None, guest_type='TypeError')
 
 
 def _value_err(msg):
-    raise TyphonError(ErrorKind.VALUE, msg, None)
+    raise TyphonError(ErrorKind.VALUE, msg, None, guest_type='ValueError')
 
 
 def _arity(name, args, lo, hi):
@@ -84,6 +84,9 @@ def _public_type(v):
     эту точку; узнать об этом надо на первом же прогоне, а не через год."""
     if v is None:
         return "none"
+    from ..values import DANGER_exceptions as exceptions
+    if isinstance(v, exceptions.ExceptionValue):
+        return exceptions.type_name(v._type)
     t = type(v)
     if t is bool:
         return "bool"
@@ -378,7 +381,7 @@ def _b_float(ev, args, kwargs):
         try:
             return float(v)
         except OverflowError:
-            _value_err("int too large to convert to float")
+            raise TyphonError(ErrorKind.VALUE, "int too large to convert to float", guest_type="OverflowError")
     if type(v) is float:
         ev.serotonin.stress(1); return v
     if type(v) is str:
@@ -482,17 +485,42 @@ def _b_set(ev, args, kwargs):
     return ops.make_set(s, elements)             # дедуп + проверка допустимости элементов
 
 
+def _b_dir(ev, args, kwargs):
+    _arity("dir", args, 1, 1); _no_kwargs("dir", kwargs)
+    ev.serotonin.stress(1)
+    from ..values.DANGER_introspection import member_names
+    return member_names(ev.serotonin, args[0])
+
+
+def _b_hasattr(ev, args, kwargs):
+    _arity("hasattr", args, 2, 2); _no_kwargs("hasattr", kwargs)
+    ev.serotonin.stress(1)
+    from ..values.DANGER_introspection import has_member
+    return has_member(ev.serotonin, args[0], args[1])
+
+
 def _b_dict(ev, args, kwargs):
-    _arity("dict", args, 0, 1); _no_kwargs("dict", kwargs)
-    if not args:
-        return ops.make_dict(ev.serotonin, [])
-    pairs = []
-    for it in ops.iter_elements(ev.serotonin, args[0]):
-        kv = list(ops.iter_elements(ev.serotonin, it))
-        if len(kv) != 2:
-            _value_err("dictionary update sequence element has wrong length; 2 is required")
-        pairs.append((kv[0], kv[1]))
-    return ops.make_dict(ev.serotonin, pairs)
+    _arity("dict", args, 0, 1)
+    s = ev.serotonin
+    s.stress(1)
+    result = ops.make_dict(s, [])
+    if args:
+        if isinstance(args[0], ddict.TyphonDict):
+            for key, value in ddict.iter_pairs(args[0]):
+                s.stress(1)
+                ddict.__safe__set__(result, key, value)
+        else:
+            for it in ops.iter_elements(s, args[0]):
+                s.stress(1)
+                kv = list(ops.iter_elements(s, it))
+                if len(kv) != 2:
+                    _value_err("dictionary update sequence element has length other than 2")
+                ddict.__safe__set__(result, kv[0], kv[1])
+    for key, value in kwargs.items():
+        s.stress(1)
+        s.stress(len(key))
+        ddict.__safe__set__(result, key, value)
+    return result
 
 
 # ───────── числовые ─────────
@@ -712,9 +740,18 @@ def _b_id(ev, args, kwargs):
 def _isinstance_check(ev, тип_значения, spec):
     ev.serotonin.stress(1)                                  # рекурсивно: стресс за каждую проверку
     if types_mod.это_тип(spec):
-        # Наследования нет по построению: классов в языке нет, наследовать нечему. Значит
-        # `isinstance` — это ровно «тип совпал», и это полное описание, а не упрощение.
-        return тип_значения == spec
+        # Одиночки: сравнение сводится к тождеству.
+        from ..values import DANGER_exceptions as exceptions
+        actual = exceptions.type_name(тип_значения)
+        expected = exceptions.type_name(spec)
+        if actual is not None and expected is not None:
+            while actual is not None:
+                ev.serotonin.stress(1)
+                if actual == expected:
+                    return True
+                actual = exceptions.PARENTS[actual]
+            return False
+        return тип_значения is spec
     if type(spec) is tuple:
         # Кортеж оставлен: `isinstance(x, (int, str))` законен и в Python.
         for s in spec:
@@ -933,10 +970,12 @@ def _run_nested(ev, code, name):
         # переданного текста — после (общий вид с TyphonHeavy):
         # `line 2: in the code passed to eval(), line 1: invalid syntax`.
         raise TyphonError(ошибка.kind, "in the code passed to %s(), %s" % (name, ошибка.message),
-                          None, mismatch=ошибка.mismatch, debug=ошибка.debug)
+                          None, mismatch=ошибка.mismatch, debug=ошибка.debug,
+                          guest_type=ошибка.guest_type)
     result = None
     ev.вложенный_прогон += 1                            # строку ошибке даст инструкция скрипта
     try:
+        ev._собрать_функции(module.body)
         for stmt in module.body:                        # то же серотонин, те же имена, та же глубина
             value = ev._exec(stmt)
             result = value if isinstance(stmt, ast.ExprStmt) else None
@@ -1013,6 +1052,7 @@ _REGISTRY = {
     "bytes": _b_bytes,
     "Decimal": _b_decimal,
     "bool": _b_bool, "chr": _b_chr, "ord": _b_ord, "hex": _b_hex, "oct": _b_oct, "bin": _b_bin,
+    "dir": _b_dir, "hasattr": _b_hasattr,
     "list": _b_list, "tuple": _b_tuple, "dict": _b_dict, "abs": _b_abs, "pow": _b_pow,
     "set": _b_set,
     "divmod": _b_divmod, "min": _b_min, "max": _b_max, "sum": _b_sum, "round": _b_round,
@@ -1027,108 +1067,8 @@ def is_builtin(name):
     return name in _REGISTRY
 
 
-# ───────── статические методы типов (Фаза 2, под-шаг 2: float.fromhex, dict.fromkeys; позже str/bytes.maketrans) ─────────
-# В Python это статики/классметоды типа: float.fromhex(...), dict.fromkeys(...). Имя типа НЕ
-# материализуется как значение (str(5) зовётся по имени); статик зовётся как ТипИмя.attr(...) —
-# эвалюатор ловит этот паттерн в _call_method и идёт сюда. Каждый impl списывает сам (сторож проверяет).
-
-def _st_float_fromhex(ev, args, kwargs):
-    _arity("float.fromhex", args, 1, 1); _no_kwargs("float.fromhex", kwargs)
-    s = args[0]
-    if not isinstance(s, str):
-        _type_err("fromhex() argument must be str")
-    ev.serotonin.stress(1)
-    ev.serotonin.stress_magnitude(len(s), _ДЛИНА_БИТ)
-    ev.serotonin.stress(len(s))
-    try:
-        return float.fromhex(s)
-    except ValueError:
-        _value_err("invalid hexadecimal floating-point string")
-
-
-def _st_dict_fromkeys(ev, args, kwargs):
-    _arity("dict.fromkeys", args, 1, 2); _no_kwargs("dict.fromkeys", kwargs)
-    value = args[1] if len(args) == 2 else None
-    pairs = [(k, value) for k in ops.iter_elements(ev.serotonin, args[0])]   # заряд за обход
-    return ops.make_dict(ev.serotonin, pairs)                               # дедуп+валидация ключей+заряд
-
-
-def _st_str_maketrans(ev, args, kwargs):
-    _arity("str.maketrans", args, 1, 3); _no_kwargs("str.maketrans", kwargs)
-    s = ev.serotonin
-    if len(args) == 1:
-        from ..values import DANGER_dictionary as ddict
-        d = args[0]
-        if not isinstance(d, ddict.TyphonDict):
-            _type_err("if you give only one argument to maketrans it must be a dict")
-        pairs = ddict.iter_pairs(d)                       # списывает ∝ размеру
-        s.stress(1)
-        s.stress_magnitude(len(pairs), _ДЛИНА_БИТ)
-        s.stress(len(pairs))
-        pydict = {}
-        for k, v in pairs:
-            pydict[k] = v
-        try:
-            table = str.maketrans(pydict)
-        except (ValueError, TypeError):
-            _value_err("keys in translate table must be strings or integers")
-    else:
-        x, y = args[0], args[1]
-        if not isinstance(x, str) or not isinstance(y, str) or (len(args) == 3 and not isinstance(args[2], str)):
-            _type_err("maketrans() arguments must be str")
-        if len(x) != len(y):
-            _value_err("the first two maketrans arguments must have equal length")
-        z = args[2] if len(args) == 3 else ""
-        s.stress(1)
-        s.stress_magnitude(len(x), _ДЛИНА_БИТ)
-        s.stress_magnitude(len(z), _ДЛИНА_БИТ)
-        s.stress(len(x))
-        s.stress(len(z))
-        table = str.maketrans(x, y, z) if len(args) == 3 else str.maketrans(x, y)
-    return ops.make_dict(s, list(table.items()))          # Python dict {int: int|str|None} → TyphonDict
-
-
-def _st_bytes_maketrans(ev, args, kwargs):
-    _arity("bytes.maketrans", args, 2, 2); _no_kwargs("bytes.maketrans", kwargs)
-    frm, to = args[0], args[1]
-    if not isinstance(frm, bytes) or not isinstance(to, bytes):
-        _type_err("maketrans() arguments must be bytes")
-    if len(frm) != len(to):
-        _value_err("maketrans arguments must have same length")
-    ev.serotonin.stress(1)
-    ev.serotonin.stress_magnitude(len(frm), _ДЛИНА_БИТ)
-    ev.serotonin.stress(256)                             # таблица перекодировки
-    ev.serotonin.stress(len(frm))                # результат — таблица из 256 байт
-    return bytes.maketrans(frm, to)
-
-
-# ИНВАРИАНТ ОТКРЫТИЯ (см. баннер над _REGISTRY): статики тоже гостедоступны и тоже ОБЯЗАНЫ списывать сами;
-# сторож проверяет и их (поверхность статиков). Добавил статик → добавь ему сэмпл в test_guardrail.py.
-_STATICS = {
-    "float": {"fromhex": _st_float_fromhex},
-    "dict": {"fromkeys": _st_dict_fromkeys},
-    "str": {"maketrans": _st_str_maketrans},
-    "bytes": {"maketrans": _st_bytes_maketrans},
-}
-
-
-def has_statics(typename):
-    return typename in _STATICS
-
-
-def static_lookup(typename, attr):
-    table = _STATICS.get(typename)
-    return table.get(attr) if table is not None else None
-
-
-def call_static(ev, typename, attr, args, kwargs):
-    """Вызов статика типа: базовый стресс (дисп+аргументы, как в call), потом impl (он списывает и сам)."""
-    ev.serotonin.stress(1)
-    ev.serotonin.stress_magnitude(len(args), _АРГУМЕНТЫ_БИТ)
-    ev.serotonin.stress_magnitude(len(kwargs), _АРГУМЕНТЫ_БИТ)
-    ev.serotonin.stress(len(args))
-    ev.serotonin.stress(len(kwargs))
-    return _STATICS[typename][attr](ev, args, kwargs)
+# Одна таблица с уровнем значений: промпт и сторож берут имена отсюда.
+from ..values.DANGER_statics import TABLE as _STATICS
 
 
 # Модули-пространства имён, доступные в языке БЕЗ import (как встроенные имена).

@@ -61,11 +61,11 @@ class Match:
 # ───────────────────────── помощники ─────────────────────────
 
 def _type_error(msg):
-    raise TyphonError(ErrorKind.TYPE, msg)
+    raise TyphonError(ErrorKind.TYPE, msg, guest_type='TypeError')
 
 
 def _value_error(msg):
-    raise TyphonError(ErrorKind.VALUE, msg)
+    raise TyphonError(ErrorKind.VALUE, msg, guest_type='ValueError')
 
 
 def _arity(name, args, lo, hi):

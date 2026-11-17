@@ -99,7 +99,7 @@ def get_language_prompt():
 
     # ── модули ──
     заголовок = " AND ".join("`%s`" % м for м in модули)
-    блок = ["## \u26a0 MODULES: %s \u2014 ALREADY HERE, NO IMPORT\n" % заголовок]
+    блок = ["## \u26a0 MODULES: %s \u2014 ALREADY HERE, NO IMPORT NEEDED\n" % заголовок]
     for модуль in модули:
         члены = _члены_модуля(модуль)
         описание = _ОПИСАНИЕ_МОДУЛЯ.get(модуль, "")
@@ -117,6 +117,8 @@ def get_language_prompt():
     куски.append(_ЧЕГО_НЕТ)
     куски.append(_ЦЕНА % _decimal.CAP)
     куски.append(_ОШИБКИ)
+    from .exception_catalog import PARENTS
+    куски.append("Supported virtual exception types: " + ", ".join(PARENTS))
     return "\n---\n\n".join(куски)
 
 
@@ -158,10 +160,11 @@ _ОПИСАНИЕ_МОДУЛЯ = {
     "tre": " \u2014 regular expressions. `tre.search(\"a+\", \"bbaaa\")` finds `\"aaa\"`:",
 }
 
-_ВРЕЗКА_ПРО_МОДУЛИ = """> **This is the single most common thing people miss.** There is no `import` here,
-> and the natural conclusion \u2014 "so there are no modules" \u2014 is WRONG. The modules
-> listed above are always present, fully working, and need no import. Write `math.sin(x)`
-> directly.
+_ВРЕЗКА_ПРО_МОДУЛИ = """> The built-in virtual modules math and tre are always present.
+> You may use import/from for these two modules, including in module-level try/if/loops.
+> Import inside def (including eval/exec called there), relative import and import * are blocked.
+> No external code is loaded. An unavailable module raises ModuleNotFoundError;
+> a missing public imported member raises ImportError.
 """
 
 # ⚠ Каждая конструкция ниже ПРОВЕРЕНА ЗАПУСКОМ на этом дереве. Обещать несуществующее хуже,
@@ -202,8 +205,9 @@ def other():
 global counter         inside a function: write to an outer variable
 ```
 
-Think procedural programming, 1980s-90s style: subroutines, and that is all. No decorators,
-no default values, no `*args`, no keyword arguments, no nested definitions, no closures.
+Named subroutines support default values and named arguments; no decorators; no `*args`, `**kwargs`, nested definitions or closures.
+Defaults are evaluated once when def executes; a forward call must supply any defaults not yet initialized.
+`dict(color="red", width=2)` also accepts named items.
 A function is **not a value**: you cannot store it in a variable, pass it, or return it --
 only call it.
 
@@ -255,8 +259,9 @@ int("5")                    same name, called: type and conversion are one thing
 ```
 
 Types are ordinary values: compare them, print them, put them in a variable or a list. What
-they cannot do is anything class-like -- there is no inheritance, no attributes, no way to
-make your own. `isinstance` here means exactly "the type matches", nothing more.
+you cannot do is create new types or inspect private attributes. Ordinary types match exactly;
+virtual exceptions have a fixed inheritance hierarchy. The existing static methods also work
+through a type value, e.g. T=float; T.fromhex("1"). Methods cannot be stored as values.
 
 **The full set of type names:**
 
@@ -279,10 +284,8 @@ an exact number, you wanted the capitalised name.
 ## WHAT IS BLOCKED
 
 ```
-import        blocked, and not needed: the modules above are already here
 lambda        blocked \u2014 a function is not a value here
 class         blocked: no classes, no custom types
-try / except  blocked: any error ends the run at once
 files         blocked: no open(), no paths, no file system of any kind
 network       blocked
 time          blocked: no clock, no date, no sleep
@@ -328,14 +331,20 @@ for i in range(200):
 Do not hand-roll a linear congruential generator either: it produces visible regular
 patterns, and you will spend attempts tuning the multipliers.
 
-### No `try` / `except`: check first
+### Inspecting the allowed interface and handling errors
 
-There is no way to catch an error, so check the condition before acting:
+`dir(obj)` lists public members; `hasattr(obj, name)` checks declared availability without
+calling a getter. Names starting OR ending in _ are forbidden; hasattr returns False for them.
+Methods cannot become values; getattr, vars, setattr and delattr are blocked.
 
-```
-if key in table:         instead of   try: table[key]
-    value = table[key]                except KeyError: ...
-```
+Use ordinary try/except/else/finally, raise (including bare raise and raise ... from), and assert.
+Catch matching virtual exception types, tuples of them, or use bare except last. The binding
+in except ... as e is deleted on exit. str(e), repr(e), e.args and type(e) are available.
+else runs only after normal completion; finally runs on ordinary errors and control transfers.
+Infrastructure stops cannot be caught or resumed and do not execute guest finally.
+Exception objects cannot be returned to the host: return safe data such as str(e) instead.
+ExceptionGroup and except* remain blocked. There are no files or resource managers.
+
 """
 
 # Советы по скорости — без слов о цене и пределе (письмо модулей 12.11): из «цены» и

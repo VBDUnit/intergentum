@@ -106,7 +106,8 @@ class _Lexer:
     def _error(self, message, position=None, mismatch=None, debug=None):
         """Отказ разбора. С `mismatch` — расхождение с Python, без — обычная ошибка."""
         вид = ErrorKind.PYTHON_MISMATCH if mismatch else ErrorKind.SYNTAX
-        raise TyphonError(вид, message, position or self._pos(), mismatch=mismatch, debug=debug)
+        raise TyphonError(вид, message, position or self._pos(), mismatch=mismatch, debug=debug,
+                          guest_type=None if mismatch else "SyntaxError")
 
     # ───────── основной цикл ─────────
 

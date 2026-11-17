@@ -38,5 +38,5 @@ KEYWORDS = frozenset({
     "True", "False", "None",
     "break", "continue", "pass",
     # 0.9.0: оператор `with` (как `using` в C#). `as` — его часть и часть `import ... as`.
-    "with", "as",
+    "with", "as", "try", "except", "finally", "raise", "assert",
 })

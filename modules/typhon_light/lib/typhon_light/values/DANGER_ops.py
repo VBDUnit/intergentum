@@ -45,7 +45,12 @@ from . import DANGER_lazy as _lazy
 # ───────────────────────── ошибки-помощники ─────────────────────────
 
 def _err(kind, message):
-    return TyphonError(kind, message)
+    # Эти помощники обслуживают проверенные обычные операции; защитные пути ниже
+    # создают немаркированный TyphonError напрямую.
+    guest = {ErrorKind.TYPE: "TypeError", ErrorKind.VALUE: "ValueError",
+             ErrorKind.INDEX: "IndexError", ErrorKind.KEY: "KeyError",
+             ErrorKind.ZERO_DIVISION: "ZeroDivisionError"}.get(kind)
+    return TyphonError(kind, message, guest_type=guest)
 
 
 def _type_error(message):
@@ -72,6 +77,9 @@ def type_name(v):
     Имена — питоновские: `'NoneType' object is not callable` узнаётся с первого взгляда.
     Для модулей и объектов регулярок — наши имена из `DANGER_types`: у агента `type(tre)`
     печатается как `<class 'tre'>`, и текст ошибки обязан говорить тем же словом."""
+    from . import DANGER_exceptions as exceptions
+    if isinstance(v, exceptions.ExceptionValue):
+        return exceptions.type_name(v._type)
     if v is None:
         return "NoneType"
     from . import DANGER_types as _types
@@ -156,7 +164,8 @@ def _object_like_types():
         # Тип-значение сюда же: сравнивается ТОЖДЕСТВОМ, как и остальные объектоподобные.
         # Для типов это не приближение, а точное поведение — они одиночки, и двух объектов
         # с одним именем не бывает.
-        _OBJECT_LIKE_TYPES = (_lazy.LazySeq, _re.ReModule, _re.Pattern, _re.Match,
+        from .DANGER_exceptions import ExceptionValue
+        _OBJECT_LIKE_TYPES = (ExceptionValue, _lazy.LazySeq, _re.ReModule, _re.Pattern, _re.Match,
                               _math.MathModule, _probe.Probe, _types.ТипЗначения)
     return _OBJECT_LIKE_TYPES
 
@@ -186,6 +195,9 @@ def is_typhon_value(v):
 def truthiness(serotonin, v):
     """Истинность значения (для if/while/and/or — их выполняет интерпретатор на слое 5)."""
     serotonin.stress(1)
+    from .DANGER_exceptions import ExceptionValue
+    if isinstance(v, ExceptionValue):
+        return True
     if v is None:
         return False
     if isinstance(v, bool):
@@ -937,7 +949,7 @@ def _compare(serotonin, a, b, level=0):
     na, nb = _num_kind(a), _num_kind(b)
     if na is not None and nb is not None:
         if {na, nb} == {"float", "decimal"}:
-            _type_error("comparison between 'float' and 'Decimal' is restricted")
+            raise TyphonError(ErrorKind.TYPE, "comparison between 'float' and 'Decimal' is restricted")
         x = int(a) if isinstance(a, bool) else a
         y = int(b) if isinstance(b, bool) else b
         if isinstance(x, Dec) or isinstance(y, Dec):
@@ -1279,21 +1291,19 @@ def resolve_method(serotonin, value, name):
     """Разрешить обращение `value.name` как вызов метода по белому списку.
 
     Сама диспетчеризация «точки» — это операция, поэтому списывает стресс (>=1). Бан имён,
-    начинающихся с подчёркивания (служебные/дандеры) — ДО всякого белого списка. Затем поиск
+    начинающихся или заканчивающихся подчёркиванием — ДО всякого белого списка. Затем поиск
     в реестре методов по типу значения. Возвращает callable, который интерпретатор вызовет
     как method(serotonin, args, kwargs): связывание имён по спецификации метода — внутри обёртки.
     Чего нет в списке — чистая ошибка.
     """
     serotonin.stress(1)
-    if not isinstance(name, str) or not name:
-        _type_error("attribute name must be a non-empty string")
-    if name.startswith("_"):
-        raise _err(ErrorKind.VALUE, "access to dunder attributes is restricted")
+    from .DANGER_member_names import check
+    check(name)
     from . import DANGER_methods as methods   # отложенный импорт, чтобы не было кольца импорта
     method = methods.lookup(value, name)
     if method is None:
         _нет_у_decimal(value, name)
-        _type_error("'%s' object has no attribute '%s'" % (type_name(value), name))
+        raise TyphonError(ErrorKind.TYPE, "'%s' object has no attribute '%s'" % (type_name(value), name), guest_type="AttributeError")
     return method
 
 
@@ -1302,15 +1312,15 @@ def resolve_member_read(serotonin, value, name):
     Диспетчеризация — операция, берёт стресс (>=1). Имена с подчёркиванием забанены ДО списка.
     Возвращает связанный геттер (serotonin) -> результат; чего нет в списке чтения — чистая ошибка."""
     serotonin.stress(1)
-    if not isinstance(name, str) or not name:
-        _type_error("attribute name must be a non-empty string")
-    if name.startswith("_"):
-        raise _err(ErrorKind.VALUE, "access to dunder attributes is restricted")
+    from .DANGER_member_names import check
+    check(name)
     from . import DANGER_methods as methods
     getter = methods.member_read_lookup(value, name)
     if getter is None:
-        _нет_у_decimal(value, name)
-        _type_error("'%s' object has no attribute '%s'" % (type_name(value), name))
+        if methods.lookup(value, name) is not None:
+            _член_как_значение(value, name)
+        _нет_у_decimal(value, name)                 # `d.real`, `d.sqrt` без вызова
+        raise TyphonError(ErrorKind.TYPE, "'%s' object has no attribute '%s'" % (type_name(value), name), guest_type="AttributeError")
     return getter
 
 
@@ -1319,14 +1329,12 @@ def resolve_member_write(serotonin, value, name):
     Берёт стресс (>=1), банит подчёркивания. Возвращает связанный сеттер (serotonin, new) -> None;
     чего нет в списке записи — чистая ошибка."""
     serotonin.stress(1)
-    if not isinstance(name, str) or not name:
-        _type_error("attribute name must be a non-empty string")
-    if name.startswith("_"):
-        raise _err(ErrorKind.VALUE, "access to dunder attributes is restricted")
+    from .DANGER_member_names import check
+    check(name)
     from . import DANGER_methods as methods
     setter = methods.member_write_lookup(value, name)
     if setter is None:
-        _type_error("'%s' object attribute '%s' is read-only" % (type_name(value), name))
+        raise TyphonError(ErrorKind.TYPE, "'%s' object attribute '%s' is read-only" % (type_name(value), name))
     return setter
 
 
@@ -1431,3 +1439,29 @@ def iter_stream(serotonin, value, контекст=None):
     if isinstance(value, _lazy.LazySeq):
         return value.stream(serotonin)
     return iter(iter_elements(serotonin, value, контекст))
+
+
+def _член_как_значение(value, name):
+    """Метод или функция модуля, взятые БЕЗ вызова: `s = math.sqrt`, `key=xs.count`.
+
+    ⚠ Раньше здесь был текст «'module' object has no attribute 'sqrt'» — неправда: атрибут
+    есть, а ошибка в том, что функцию нельзя положить в переменную. Автор, прочитавший «нет
+    атрибута», искал опечатку там, где её нет. Собственные и встроенные функции отвечали так
+    уже давно (`x = len`) — теперь так же члены, с тем же признаком."""
+    from . import DANGER_math as _math
+    from . import DANGER_regex as _re
+    if _math.is_math_module(value):
+        полное = "math.%s" % name
+    elif isinstance(value, _re.ReModule):
+        полное = "tre.%s" % name
+    else:
+        полное = None
+    if полное is not None:
+        текст = ("`%s` is a function, not a value: it can only be called, `%s(...)`. "
+                 "Functions are not values here, so they cannot be passed as arguments "
+                 "either" % (полное, полное))
+    else:
+        текст = ("`.%s` is a method of %s, not a value: it can only be called, `x.%s(...)`. "
+                 "Methods are not values here, so they cannot be passed as arguments "
+                 "either" % (name, type_name(value), name))
+    raise TyphonError(ErrorKind.PYTHON_MISMATCH, текст, None, mismatch="func-as-value")

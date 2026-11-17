@@ -66,11 +66,11 @@ _HASH_INF = sys.hash_info.inf
 # ───────────────────────── ошибки-помощники ─────────────────────────
 
 def _value_error(message):
-    raise TyphonError(ErrorKind.VALUE, message)
+    raise TyphonError(ErrorKind.VALUE, message, guest_type='ValueError')
 
 
 def _type_error(message):
-    raise TyphonError(ErrorKind.TYPE, message)
+    raise TyphonError(ErrorKind.TYPE, message, guest_type='TypeError')
 
 
 # ───────────── протокол операторов ─────────────
@@ -1146,7 +1146,7 @@ def truediv(a, b):
         serotonin.stress(1)
         if a.is_zero():
             _value_error("invalid operation: 0 / 0")
-        raise TyphonError(ErrorKind.ZERO_DIVISION, "division by zero")
+        raise TyphonError(ErrorKind.ZERO_DIVISION, "division by zero", guest_type='ZeroDivisionError')
 
     if a.is_zero():
         _stress_exp_arith(serotonin, a.exp, b.exp)
@@ -1232,7 +1232,7 @@ def floordiv(a, b):
         # конечное // inf = 0 со знаком
         return make_fin(serotonin, a.sign ^ b.sign, (0,), 0)
     if b.is_zero():
-        raise TyphonError(ErrorKind.ZERO_DIVISION, "division by zero")
+        raise TyphonError(ErrorKind.ZERO_DIVISION, "division by zero", guest_type='ZeroDivisionError')
     serotonin.stress(1)                                    # пол: плата за сам шаг
     serotonin.stress(CAP)                                  # потолок точности типа
     serotonin.stress(CAP)                                  # и ещё раз: работа квадратична
@@ -1264,7 +1264,7 @@ def mod(a, b):
         serotonin.stress(1)
         _value_error("invalid operation: remainder of Infinity")
     if b.is_zero():
-        raise TyphonError(ErrorKind.ZERO_DIVISION, "integer modulo by zero")
+        raise TyphonError(ErrorKind.ZERO_DIVISION, "integer modulo by zero", guest_type='ZeroDivisionError')
     if b.is_inf():
         # 5 % inf = 5 (Python)
         serotonin.stress(1)
@@ -1388,7 +1388,7 @@ def power(a, exponent):
     elif isinstance(exponent, int):
         n = exponent
     else:
-        _type_error("a non-integer power of a Decimal is restricted")
+        raise TyphonError(ErrorKind.TYPE, "a non-integer power of a Decimal is restricted")
 
     if n == 0:
         serotonin.stress(1)

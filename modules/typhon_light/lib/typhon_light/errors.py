@@ -88,7 +88,7 @@ class TyphonError(ValueError):
     который пришлось бы стеречь отдельно.
     """
 
-    def __init__(self, kind, message, position=None, mismatch=None, debug=None):
+    def __init__(self, kind, message, position=None, mismatch=None, debug=None, *, guest_type=None):
         if not isinstance(kind, str) or not kind:
             raise ValueError("вид ошибки должен быть непустой строкой")
         if not isinstance(message, str):
@@ -102,6 +102,14 @@ class TyphonError(ValueError):
                 raise ValueError("признак расхождения должен быть непустой строкой")
             if kind != ErrorKind.PYTHON_MISMATCH:
                 raise ValueError("признак расхождения ставится только к python_mismatch")
+        from .exception_catalog import PARENTS, GUEST_ERROR_KINDS
+        if guest_type is not None:
+            if (not isinstance(guest_type, str) or guest_type not in PARENTS
+                    or kind not in GUEST_ERROR_KINDS or mismatch is not None):
+                raise ValueError("invalid guest exception classification")
+        self.guest_value = None  # только виртуальное значение; не сериализуется
+        self.guest_type = guest_type
+        self.guest_message = message  # public без позиции; никогда не debug
         self.kind = kind
         # ⚠ ПОЗИЦИЯ ВПИСЫВАЕТСЯ В ТЕКСТ СРАЗУ, а не остаётся отдельным полем.
         #

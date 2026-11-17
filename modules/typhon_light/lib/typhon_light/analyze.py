@@ -31,21 +31,34 @@ def _external_names():
     from . import builtins
     names = set(builtins._REGISTRY.keys())
     names |= {"tre", "math", "probe"}      # модули-пространства (probe и так выключен, но исключаем)
+    from .exception_catalog import PARENTS
+    names |= set(PARENTS)
     return names
 
 
-def _собрать_global(тело):
+def _собрать_global(serotonin, тело):
     """Имена, объявленные `global` в теле функции — на любой глубине вложенности блоков."""
+    serotonin.stress(1)
     найденные = set()
 
-    def обойти(узлы):
+    def обойти(узлы, level=0):
+        serotonin.stress(depth_cost(level))
+        serotonin.stress(len(узлы))
         for узел in узлы:
+            serotonin.stress(1)
             if isinstance(узел, ast.Global):
-                найденные.update(узел.names)
+                serotonin.stress(len(узел.names))
+                for name in узел.names:
+                    serotonin.stress(len(name))
+                    найденные.add(name)
             elif isinstance(узел, ast.If):
-                обойти(узел.body); обойти(узел.orelse)
+                обойти(узел.body, level + 1); обойти(узел.orelse, level + 1)
+            elif isinstance(узел, ast.Try):
+                обойти(узел.body, level + 1); обойти(узел.orelse, level + 1); обойти(узел.finalbody, level + 1)
+                for handler in узел.handlers:
+                    обойти(handler.body, level + 1)
             elif isinstance(узел, (ast.While, ast.For)):
-                обойти(узел.body)
+                обойти(узел.body, level + 1)
     обойти(тело)
     return найденные
 
@@ -123,16 +136,35 @@ class _NameWalker:
             (self.assigns if store else self.reads).add(node.id)
             return
 
+        if t == "ExceptHandler":
+            self.walk(node.type, False, deeper)
+            self.walk(node.target, True, deeper)
+            self.walk(node.body, False, deeper)
+            return
+        if t == "Import":
+            for name, alias in node.names:
+                self.serotonin.stress(1)
+                self.serotonin.stress(len(name))
+                self.assigns.add(alias if alias is not None else name.split(".", 1)[0])
+            return
+        if t == "ImportFrom":
+            for name, alias in node.names:
+                self.serotonin.stress(1)
+                self.serotonin.stress(len(name))
+                self.assigns.add(alias if alias is not None else name)
+            return
+
         if t == "FunctionDef":              # def имя(параметры): тело
             # Имя функции — НЕ переменная: его нельзя прочитать или присвоить, только
             # вызвать. Поэтому оно не идёт ни в reads, ни в assigns, а живёт отдельно.
             self.functions[node.name] = len(node.params)
+            self.walk(node.defaults, False, deeper)
             # Параметры и всё, что присваивается в теле, — локальные. Без этого разделения
             # `free` включал бы `x` из `def f(x)` как «имя, которое должен дать хост», и
             # проверка «скрипт читает только переданное» теряла бы смысл.
             вложенный = _NameWalker(self.serotonin)
             вложенный.walk(node.body, False, deeper)
-            глобальные = _собрать_global(node.body)
+            глобальные = _собрать_global(self.serotonin, node.body)
             локальные = (set(node.params) | (вложенный.assigns - глобальные))
             self.locals |= локальные
             self.functions.update(вложенный.functions)

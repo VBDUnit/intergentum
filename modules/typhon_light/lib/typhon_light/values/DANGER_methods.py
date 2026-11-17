@@ -51,11 +51,11 @@ _ПОВТОР_БИТ = 17
 
 
 def _type_error(message):
-    raise TyphonError(ErrorKind.TYPE, message)
+    raise TyphonError(ErrorKind.TYPE, message, guest_type='TypeError')
 
 
 def _value_error(message):
-    raise TyphonError(ErrorKind.VALUE, message)
+    raise TyphonError(ErrorKind.VALUE, message, guest_type='ValueError')
 
 
 def _as_sequence(serotonin, значение):
@@ -343,13 +343,13 @@ def _l_pop(serotonin, lst, *a):
         _type_error("pop expected at most 1 argument")
     serotonin.stress(1)
     if not lst:
-        raise TyphonError(ErrorKind.INDEX, "pop from empty list")
+        raise TyphonError(ErrorKind.INDEX, "pop from empty list", guest_type='IndexError')
     if a:
         i = _need_int("pop", a[0])
         if i < 0:
             i += len(lst)
         if i < 0 or i >= len(lst):
-            raise TyphonError(ErrorKind.INDEX, "index out of range")
+            raise TyphonError(ErrorKind.INDEX, "index out of range", guest_type='IndexError')
         _плата_за_сдвиг(serotonin, len(lst) - i)        # хвост за удалённым сдвигается
         return lst.pop(i)
     return lst.pop()
@@ -433,7 +433,7 @@ def _l_copy(serotonin, lst, *a):
 
 def _l_sort(serotonin, lst, *a):
     if a:
-        _type_error("sort() arguments are restricted")
+        raise TyphonError(ErrorKind.TYPE, "sort() arguments are restricted")
     serotonin.stress(1)
     serotonin.stress_magnitude(len(lst), _ДЛИНА_БИТ)
     serotonin.stress(len(lst))
@@ -493,7 +493,7 @@ def _d_pop(serotonin, d, *a):
         return value
     if len(a) == 2:
         return a[1]
-    raise TyphonError(ErrorKind.KEY, "key not found")
+    raise TyphonError(ErrorKind.KEY, "key not found", guest_type='KeyError')
 
 def _d_update(serotonin, d, *a):
     serotonin.stress(1)                       # самозаряд слоя
@@ -918,7 +918,7 @@ def _resolve_base(serotonin, base, args, kwargs, numbering, auto):
         numbering[0] = "auto"
         idx = auto[0]; auto[0] += 1
         if idx >= len(args):
-            raise TyphonError(ErrorKind.INDEX, "Replacement index out of range for positional args tuple", None)
+            raise TyphonError(ErrorKind.INDEX, "Replacement index out of range for positional args tuple", None, guest_type='IndexError')
         return args[idx]
     if base.isdecimal():
         if len(base) > _ЦИФР_ИНДЕКСА:
@@ -928,10 +928,10 @@ def _resolve_base(serotonin, base, args, kwargs, numbering, auto):
         numbering[0] = "manual"
         idx = int(base)
         if idx >= len(args):
-            raise TyphonError(ErrorKind.INDEX, "Replacement index %d out of range for positional args tuple" % idx, None)
+            raise TyphonError(ErrorKind.INDEX, "Replacement index %d out of range for positional args tuple" % idx, None, guest_type='IndexError')
         return args[idx]
     if base not in kwargs:
-        raise TyphonError(ErrorKind.KEY, "missing named field %r" % base, None)
+        raise TyphonError(ErrorKind.KEY, "missing named field %r" % base, None, guest_type='KeyError')
     return kwargs[base]
 
 
@@ -989,7 +989,7 @@ def _format_template(serotonin, template, args, kwargs, depth, numbering, auto):
     вложенности — поэтому передаётся в рекурсию."""
     serotonin.stress(depth_cost(depth))                    # экспоненциальный заряд за глубину — ДО любой работы
     if depth > _FORMAT_MAX_DEPTH:
-        _value_error("Max string recursion exceeded")
+        raise TyphonError(ErrorKind.VALUE, "Max string recursion exceeded")
     serotonin.stress(1)                    # разбор + литеральные куски (≤ длины)
     serotonin.stress_magnitude(len(template), _ДЛИНА_БИТ)
     serotonin.stress(len(template))
@@ -1483,13 +1483,13 @@ def _set_remove(serotonin, s, *a):
     _need_args("remove", a, 1)
     ops.check_dict_key(serotonin, a[0])                  # как в Python: недопустимый элемент → ошибка даже тут
     if not sv.discard(s, a[0]):
-        raise TyphonError(ErrorKind.KEY, "set.remove(x): x not in set")
+        raise TyphonError(ErrorKind.KEY, "set.remove(x): x not in set", guest_type='KeyError')
     return None
 
 def _set_pop(serotonin, s, *a):
     _need_args("pop", a, 0)
     if sv.length(s) == 0:
-        raise TyphonError(ErrorKind.KEY, "pop from an empty set")
+        raise TyphonError(ErrorKind.KEY, "pop from an empty set", guest_type='KeyError')
     return sv.pop_first(s)
 
 def _set_clear(serotonin, s, *a):
@@ -1635,7 +1635,7 @@ def _d_popitem(serotonin, d, *a):
     serotonin.stress(1)
     found, pair = ddict.popitem(d)                      # последняя пара (LIFO)
     if not found:
-        raise TyphonError(ErrorKind.KEY, "popitem(): dictionary is empty")
+        raise TyphonError(ErrorKind.KEY, "popitem(): dictionary is empty", guest_type='KeyError')
     return pair                                          # (ключ, значение)
 
 
@@ -1722,12 +1722,64 @@ def lookup(value, name):
     """Найти реализацию метода `name` для значения `value` по белому списку.
     Возвращает обёртку bound(serotonin, args, kwargs) (связывание по спецификации) или None.
     bool проверяется отдельной веткой до int и получает таблицу int (bool — подтип int)."""
+    from . import DANGER_types as types
+    if types.это_тип(value):
+        from .DANGER_statics import lookup as static_lookup
+        return static_lookup(value, name)
     from . import DANGER_regex as _re     # re-семейство (модуль/шаблон/совпадение) — свои методы
     if _re.is_regex_value(value):
         return _re.lookup(value, name)
     from . import DANGER_math as _math     # модуль math — свои функции
     if _math.is_math_module(value):
         return _math.lookup(value, name)
+    table = method_table(value)
+    impl = table.get(name)
+    if impl is None:
+        return None
+    if name in _RAW_METHODS:                       # format: сырые (args, kwargs) — нужны именованные поля
+        return lambda serotonin, args, kwargs: impl(serotonin, value, args, kwargs)
+    # str/list/tuple/dict пока именованных аргументов не принимают (spec=None): связыватель отвергнет
+    # kwargs той же чистой ошибкой, а позиционные пропустит как есть. Включить их по имени — дело
+    # будущего шага (дать им спецификации), это уже не ломает контракт.
+    from . import DANGER_argbind as _ab
+    return lambda serotonin, args, kwargs: impl(serotonin, value, *_ab.bind(serotonin, name, None, args, kwargs))
+
+
+def member_read_lookup(value, name):
+    """Связанный геттер (serotonin) -> результат для ЧИТАЕМОГО члена `value.name`, или None.
+    По-типовые белые списки чтения, симметрично методам. str/list/tuple/dict пока читаемых членов
+    не имеют (у питоновских примитивов их по сути нет) — вернут None (= чистый отказ выше)."""
+    from . import DANGER_exceptions as exceptions
+    if isinstance(value, exceptions.ExceptionValue):
+        return exceptions.member_read_lookup(value, name)
+    from . import DANGER_regex as _re
+    if _re.is_regex_value(value):
+        return _re.member_read_lookup(value, name)
+    from . import DANGER_math as _math
+    if _math.is_math_module(value):
+        return _math.member_read_lookup(value, name)
+    from . import DANGER_probe as _probe       # пробник для тестов; в работе выключен флагом
+    if _probe.is_probe(value):
+        return _probe.member_read_lookup(value, name)
+    return None
+
+
+def member_write_lookup(value, name):
+    """Связанный сеттер (serotonin, new) -> None для ЗАПИСЫВАЕМОГО члена `value.name = ...`, или None.
+    Пока единственный тип с записываемыми членами — пробник (a/b можно, c нельзя). re-объекты и
+    примитивы неизменяемы → None (= чистый отказ выше)."""
+    from . import DANGER_probe as _probe       # пробник для тестов; в работе выключен флагом
+    if _probe.is_probe(value):
+        return _probe.member_write_lookup(value, name)
+    return None
+
+
+def method_table(value):
+    """Сама таблица примитивного типа: общая для вызова и описания интерфейса."""
+    from . import DANGER_types as types
+    if types.это_тип(value):
+        from .DANGER_statics import table_for
+        return table_for(value)
     if isinstance(value, str):
         table = _STR_METHODS
     elif isinstance(value, bytes):
@@ -1751,40 +1803,5 @@ def lookup(value, name):
         if isinstance(value, _dec.Dec):
             table = _DEC_METHODS
         else:
-            return None
-    impl = table.get(name)
-    if impl is None:
-        return None
-    if name in _RAW_METHODS:                       # format: сырые (args, kwargs) — нужны именованные поля
-        return lambda serotonin, args, kwargs: impl(serotonin, value, args, kwargs)
-    # str/list/tuple/dict пока именованных аргументов не принимают (spec=None): связыватель отвергнет
-    # kwargs той же чистой ошибкой, а позиционные пропустит как есть. Включить их по имени — дело
-    # будущего шага (дать им спецификации), это уже не ломает контракт.
-    from . import DANGER_argbind as _ab
-    return lambda serotonin, args, kwargs: impl(serotonin, value, *_ab.bind(serotonin, name, None, args, kwargs))
-
-
-def member_read_lookup(value, name):
-    """Связанный геттер (serotonin) -> результат для ЧИТАЕМОГО члена `value.name`, или None.
-    По-типовые белые списки чтения, симметрично методам. str/list/tuple/dict пока читаемых членов
-    не имеют (у питоновских примитивов их по сути нет) — вернут None (= чистый отказ выше)."""
-    from . import DANGER_regex as _re
-    if _re.is_regex_value(value):
-        return _re.member_read_lookup(value, name)
-    from . import DANGER_math as _math
-    if _math.is_math_module(value):
-        return _math.member_read_lookup(value, name)
-    from . import DANGER_probe as _probe       # пробник для тестов; в работе выключен флагом
-    if _probe.is_probe(value):
-        return _probe.member_read_lookup(value, name)
-    return None
-
-
-def member_write_lookup(value, name):
-    """Связанный сеттер (serotonin, new) -> None для ЗАПИСЫВАЕМОГО члена `value.name = ...`, или None.
-    Пока единственный тип с записываемыми членами — пробник (a/b можно, c нельзя). re-объекты и
-    примитивы неизменяемы → None (= чистый отказ выше)."""
-    from . import DANGER_probe as _probe       # пробник для тестов; в работе выключен флагом
-    if _probe.is_probe(value):
-        return _probe.member_write_lookup(value, name)
-    return None
+            return {}
+    return table

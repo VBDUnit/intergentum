@@ -201,7 +201,7 @@ def __safe__get__(d, key):
     d._serotonin.stress(1)                    # слой платит сам, не полагаясь на _find
     i = _find(d, key)
     if i < 0:
-        raise TyphonError(ErrorKind.KEY, "key not found")
+        raise TyphonError(ErrorKind.KEY, "key not found", guest_type="KeyError")
     return d._pairs[i][1]
 
 

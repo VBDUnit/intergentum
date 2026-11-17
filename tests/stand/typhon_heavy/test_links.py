@@ -40,6 +40,13 @@ def link_set(with_files):
         for name in (MODULE, FILES) if with_files else (MODULE,):
             shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name),
                             ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        if with_files:
+            # Стенд не создаёт рабочую папку в настоящих «Документах» пользователя.
+            settings = os.path.join(folder, FILES, 'settings.toml')
+            with open(settings, encoding='utf-8') as handle:
+                text = handle.read()
+            with open(settings, 'w', encoding='utf-8') as handle:
+                handle.write(text.replace('override = ""', f'override = {plain!r}'))
         settings = os.path.join(folder, MODULE, 'settings.toml')
         with open(settings, encoding='utf-8') as handle:
             text = handle.read()

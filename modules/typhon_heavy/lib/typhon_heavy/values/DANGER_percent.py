@@ -28,11 +28,11 @@ _ТИПЫ = "diouxXeEfFgGcrsa%"
 
 
 def _ошибка_типа(текст):
-    raise TyphonError(ErrorKind.TYPE, текст, None)
+    raise TyphonError(ErrorKind.TYPE, текст, None, guest_type='TypeError')
 
 
 def _ошибка_значения(текст):
-    raise TyphonError(ErrorKind.VALUE, текст, None)
+    raise TyphonError(ErrorKind.VALUE, текст, None, guest_type='ValueError')
 
 
 class _Аргументы(object):
@@ -60,7 +60,7 @@ class _Аргументы(object):
             _ошибка_типа("format requires a mapping")
         найдено, v = ddict.lookup(self.словарь, имя)
         if not найдено:
-            raise TyphonError(ErrorKind.KEY, repr(имя), None)
+            raise TyphonError(ErrorKind.KEY, repr(имя), None, guest_type='KeyError')
         return v
 
 

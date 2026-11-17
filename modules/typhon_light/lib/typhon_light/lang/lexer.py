@@ -104,7 +104,7 @@ class _Lexer:
         self.tokens.append(Token(type_, value, position))
 
     def _error(self, message, position=None):
-        raise TyphonError(ErrorKind.SYNTAX, message, position or self._pos())
+        raise TyphonError(ErrorKind.SYNTAX, message, position or self._pos(), guest_type="SyntaxError")
 
     # ───────── основной цикл ─────────
 

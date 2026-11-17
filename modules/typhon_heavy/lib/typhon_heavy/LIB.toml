@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "typhon_heavy"
 version = "0.11.1"
-source_repo = "поставка TyphonHeavy 0.11.1 (12.11.2026, публичная сборка 13): подача «это Python», return a, b, генератор с целью в скобках, %-форматирование, сторож 15 минут, режим ссылок"
-source_commit = ""
+source_repo = "https://github.com/VBDUnit/TyphonHeavy"
+source_commit = "7a0df4e254995f83dc03a1ead40d3314e6c2c67f"
 status = "ready"
 mirrors = []
 binary_paths = []

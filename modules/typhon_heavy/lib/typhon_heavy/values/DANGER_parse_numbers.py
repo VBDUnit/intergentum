@@ -71,7 +71,7 @@ def parse_int_digits(serotonin, digits, base, position=None):
         if d is None or d >= base:
             raise TyphonError(ErrorKind.VALUE,
                               "invalid digit %r for base %d" % (ch, base),
-                              position)
+                              position, guest_type='ValueError')
         # Шаг и разрядность накопленного — разные опасности, списываются по отдельности.
         serotonin.stress(1)                              # шаг перевода
         serotonin.stress_magnitude(result, _РЕЗУЛЬТАТ_БИТ)   # гейт по разрядности
@@ -100,7 +100,7 @@ def parse_float_text(serotonin, text, position=None):
     try:
         return float(text)
     except (ValueError, OverflowError):
-        raise TyphonError(ErrorKind.VALUE, "could not convert string to float", position)
+        raise TyphonError(ErrorKind.VALUE, "could not convert string to float", position, guest_type='ValueError')
 
 
 _INT_PREFIX = {"x": 16, "o": 8, "b": 2}     # 0x/0o/0b → основание
@@ -130,7 +130,7 @@ def parse_int_text(serotonin, text, base=10, position=None):
     serotonin.stress_magnitude(len(text), _ЗАПИСЬ_БИТ)   # гейт по длине записи
     serotonin.stress(len(text))                      # стресс за просмотр всей строки
     if base != 0 and not (2 <= base <= 36):
-        raise TyphonError(ErrorKind.VALUE, "int() base must be >= 2 and <= 36, or 0", position)
+        raise TyphonError(ErrorKind.VALUE, "int() base must be >= 2 and <= 36, or 0", position, guest_type='ValueError')
     s = text.strip()                            # int() обрезает пробелы по краям
     s = _ascii_цифры(s)                         # `int('١٢٣')` — 123, как у Python
     i, n = 0, len(s)
@@ -150,7 +150,7 @@ def parse_int_text(serotonin, text, base=10, position=None):
         ch = s[j]
         if ch == "_":
             if not prev_digit and not (had_prefix and j == i):
-                raise TyphonError(ErrorKind.VALUE, "invalid literal for int()", position)
+                raise TyphonError(ErrorKind.VALUE, "invalid literal for int()", position, guest_type='ValueError')
             prev_digit = False
             j += 1
             continue
@@ -158,12 +158,12 @@ def parse_int_text(serotonin, text, base=10, position=None):
         prev_digit = True
         j += 1
     if not digits:
-        raise TyphonError(ErrorKind.VALUE, "invalid literal for int()", position)
+        raise TyphonError(ErrorKind.VALUE, "invalid literal for int()", position, guest_type='ValueError')
     if not prev_digit:                          # закончилось подчёркиванием
-        raise TyphonError(ErrorKind.VALUE, "invalid literal for int()", position)
+        raise TyphonError(ErrorKind.VALUE, "invalid literal for int()", position, guest_type='ValueError')
     if base == 0 and not had_prefix and len(digits) > 1 and digits[0] == "0" \
             and any(d != "0" for d in digits):
-        raise TyphonError(ErrorKind.VALUE, "invalid literal for int() with base 0", position)
+        raise TyphonError(ErrorKind.VALUE, "invalid literal for int() with base 0", position, guest_type='ValueError')
     return sign * parse_int_digits(serotonin, "".join(digits), eff, position)
 
 
@@ -193,7 +193,7 @@ def parse_decimal_text(serotonin, text, position=None):
     s = _ascii_цифры(s)
     i, n = 0, len(s)
     if n == 0:
-        raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position)
+        raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position, guest_type='ValueError')
     sign = 0
     if s[i] in "+-":
         sign = 1 if s[i] == "-" else 0
@@ -223,7 +223,7 @@ def parse_decimal_text(serotonin, text, position=None):
         while i < n and "0" <= s[i] <= "9":
             frac_part.append(s[i]); i += 1
     if not int_part and not frac_part:
-        raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position)
+        raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position, guest_type='ValueError')
     exp = 0
     if i < n and s[i] in "eE":
         i += 1
@@ -235,10 +235,10 @@ def parse_decimal_text(serotonin, text, position=None):
         while i < n and "0" <= s[i] <= "9":
             edigits.append(s[i]); i += 1
         if not edigits:
-            raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position)
+            raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position, guest_type='ValueError')
         exp = esign * parse_int_digits(serotonin, "".join(edigits), 10, position)
     if i != n:
-        raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position)
+        raise TyphonError(ErrorKind.VALUE, _НЕ_DECIMAL, position, guest_type='ValueError')
     coeff = int_part + frac_part
     exp = exp - len(frac_part)
     serotonin.stress(1)                               # пол: плата за сам шаг

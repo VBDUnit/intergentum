@@ -166,6 +166,11 @@ def from_typhon(serotonin, value, level=0, memo=None, registry=None):
     Память (memo) ключуется по тождеству объекта (id), не по значению — иначе разные объекты с
     равным содержимым склеились бы в один.
     """
+    from .DANGER_exceptions import ExceptionValue
+    if isinstance(value, ExceptionValue):
+        serotonin.stress(1)
+        raise TyphonError(ErrorKind.TYPE,
+                          "exception objects cannot leave the script; return str(e) or safe e.args data")
     if memo is None:
         memo = {}                                      # свежая память на каждую верхнеуровневую выдачу
     if value is None:

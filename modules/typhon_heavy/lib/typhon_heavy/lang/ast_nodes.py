@@ -73,10 +73,11 @@ class FuncDef(Node):
     """Объявление подпрограммы. Только на нулевом уровне.
 
     ⚠ Цель — процедурное программирование в стиле VB6, а не питоновские функции. Нет
-    декораторов, значений по умолчанию, распаковки, вложенных объявлений. Возникает вопрос
+    декораторов, распаковки, вложенных объявлений. Дефолты — выражения defaults,
+    выровненные по params; None означает обязательный параметр. Возникает вопрос
     «а делать ли X, ведь в Python оно есть» — сверяемся с VB6, и почти всегда ответ «нет».
     """
-    _fields = ("name", "params", "body")
+    _fields = ("name", "params", "body", "defaults")
 
 class Return(Node):
     """Возврат из подпрограммы. `value` может быть None — тогда функция вернёт `none`.
@@ -107,6 +108,19 @@ class Delete(Node):
 
 class ExprStmt(Node):
     _fields = ("value",)           # выражение как инструкция
+
+
+class Try(Node):
+    _fields = ("body", "handlers", "orelse", "finalbody")
+
+class ExceptHandler(Node):
+    _fields = ("type", "target", "body")
+
+class Raise(Node):
+    _fields = ("value", "cause")
+
+class Assert(Node):
+    _fields = ("test", "message")
 
 
 class With(Node):
