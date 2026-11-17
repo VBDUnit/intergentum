@@ -45,7 +45,7 @@ class PathsTest(RecognizerStandCase):
         self.assertEqual(self.got[0]['files'], (first, second))
         self.assertEqual(self.got[0]['password'], 'very-private')
         self.assertEqual(len([m for m in self.calls() if self.meta_of(m).get('recognizer.tool') == 'show']), 1)
-        self.assertNotIn('<pending attachment', '\n'.join(self.text_of(m) for m in self.calls()))
+        self.assertNotIn('ATTACHMENT PENDING', '\n'.join(self.text_of(m) for m in self.calls()))
         self.assert_no_warnings(self.kernel)
 
     def test_no_read_right_aborts_target(self):
@@ -53,8 +53,40 @@ class PathsTest(RecognizerStandCase):
         self.right(other, 'show')
         self.say(other, 'tool: show\nfiles: /a.bin')
         answers = [m for m in self.feed(other) if self.meta_of(m).get('answer')]
-        self.assertEqual(len(answers), 2)
+        self.assertEqual(len(answers), 1)
         self.assertTrue(all(self.meta_of(m).get('recognizer.refused') for m in answers))
+        self.assertFalse(any('tool: show' in self.text_of(m) for m in self.feed(other)
+                             if self.meta_of(m).get('type') != 'tool'))
+
+    def test_failed_read_removes_target_and_late_success_cannot_launch_it(self):
+        from kernel.entities.chunks import TextChunk
+        self.say(self.agent_id, 'tool: show\nfiles: ["/a.bin", "/b.bin"]\npassword: private-value')
+        reads = self.reads()
+        target = next(m for m in self.calls() if self.meta_of(m).get('recognizer.path_pending'))
+        self.assertIn('not the argument you supplied', self.text_of(target))
+        with as_module(TESTER):
+            self.acts.kernel_replace_message_content_atomic(self.agent_id, reads[0].id,
+                                                            Message((TextChunk('file missing'),)), 'keep_meta')
+        self.assertNotIn(target.id, [m.id for m in self.calls()])
+        self.assertEqual(self.code('state').PATH_SECRETS.snapshot(), ())
+        self.deliver(reads[1])
+        self.assertFalse(self.got)
+        self.assertEqual(len(self.reads()), 2)
+        self.assertFalse(any(self.meta_of(m).get('recognizer.tool') == 'show' for m in self.calls()))
+        self.assert_no_warnings(self.kernel)
+
+    def test_copied_attachment_placeholders_are_refused_without_reading(self):
+        attachment = self.code('launch.attachments')
+        for enabled in (True, False):
+            self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = enabled
+            for stub in ('<pending attachment 1>', attachment.pending_placeholder(2)):
+                self.say(self.agent_id, f'tool: show\nfiles: ["/real.bin", "{stub}"]')
+                answer = self.calls()[-1]
+                self.assertTrue(self.meta_of(answer).get('recognizer.refused'))
+                self.assertIn('not a file path or attachment ID', self.text_of(answer))
+        self.assertEqual(self.reads(), [])
+        self.assertFalse(self.got)
+        self.assert_no_warnings(self.kernel)
 
     def test_virtual_missing_names_never_read_files(self):
         for prefix in ('/mnt/feed/', '/mnt/temp/', '/mnt/results/'):

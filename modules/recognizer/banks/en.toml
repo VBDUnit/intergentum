@@ -81,6 +81,8 @@
 "confirm.question" = "{You are calling|You call} {tool} {again|once more} with the same arguments. {If this is on purpose|If you mean it}, {first|before that} {write a separate message with|reply with a message containing} the code {code}, {then|and then} {call the tool again yourself|repeat the call yourself}. {If not|If the repeat is not needed}, {take a different step|move on to the next step}."
 
 "paths.failed" = "Tool {tool} was not started: a required file could not be read. See the read_binary_file response."
+"paths.pending" = "{prefix}{number}. Automatic file reading has not finished. This is not the argument you supplied, not a file path and not an attachment ID. Do not copy this placeholder into tool calls.>"
+"refused.attachment_stub" = "Tool {tool} was not started: argument {argument} contains {a system placeholder|a placeholder from system-edited history}, not a file path or attachment ID. Supply a real path or an existing attachment name. If earlier reading failed, fix the cause shown in the read_binary_file response; do not copy the placeholder."
 "paths.restored" = "Tool {tool} was not started: pending file preparation was interrupted by snapshot restoration. Issue a new call if needed."
 "paths.unloaded" = "Tool {tool} was not started: pending file preparation was interrupted because the recognizer was unloaded."
 "paths.changed" = "Tool {tool} was not started: its pending call was edited while files were being read."
