@@ -140,6 +140,10 @@ class ToolsSettings:
     tree_max_entries: int = 2000
     # Глубина list_dir по умолчанию: один уровень (ТЗ «Порядок 04.11» §1).
     list_depth: int = 1
+    max_files_per_folder: int = 128
+    max_folders_per_folder: int = 128
+    sealed_max_files_per_folder: int = 10
+    sealed_max_folders_per_folder: int = 10
     get_markdown_toc_level: int = 5
     list_filter: str = '*'
     search_content_ext: str = '*text'
@@ -159,7 +163,8 @@ class ToolsSettings:
                                 ('search_max_seconds', 1, 3600), ('edit_snippet_lines', 0, 20), ('patch_fuzz', 0, 3)):
             _range('tools', name, getattr(self, name), low, high)
         for name in ('text_max_size', 'search_content_max_size', 'search_max_scan_names', 'search_max_scan_content',
-                     'search_max_results', 'search_content_max_results'):
+                     'search_max_results', 'search_content_max_results', 'max_files_per_folder',
+                     'max_folders_per_folder', 'sealed_max_files_per_folder', 'sealed_max_folders_per_folder'):
             if getattr(self, name) < 1:
                 raise ValueError(f'[tools].{name} must be at least 1, got {getattr(self, name)}')
         if not self.list_filter:

@@ -41,7 +41,7 @@ class RegistrationStand(FilesStandCase):
             act = self.act(name)
             self.assertTrue(act.is_shadowed, name)
             self.assertEqual(act.owner, MODULE, name)
-        self.assertEqual(set(state.ACTS), {'fs.known_dir.get', 'fs.link.read', 'vdisk.volume.create',
+        self.assertEqual(set(state.ACTS), {'fs.known_dir.get', 'fs.link.read', 'fs.dir.names', 'fs.dir.names_async', 'vdisk.volume.create',
                                            'vdisk.volume.delete', 'vdisk.volume.list', 'vdisk.volume.dump',
                                            'vdisk.volume.load', 'vdisk.volume.capture', 'vdisk.volume.restore',
                                            'vdisk.volume.share', 'vdisk.volume.attach'})

@@ -116,10 +116,15 @@ class FilesIoTest(ActionsCase):
     async def test_folder_listing_has_every_entry(self):
         file_id = await self.entry('a.txt', b'a')
         os.makedirs(os.path.join(self.workspace, 'sub'), exist_ok=True)
+        for index in range(130):
+            with open(os.path.join(self.workspace, f'many-{index:03}.txt'), 'wb') as stream:
+                stream.write(b'x')
         listing = await self.result_of('fs_list', id=self.root_id())
         self.assertEqual(listing['status'], 'done', listing)
         rows = {row[3]: row for row in listing['value']['entries']}
         self.assertIn('a.txt', rows)
+        self.assertTrue(all(f'many-{index:03}.txt' in rows for index in range(130)),
+                        'GUI явно запрашивает полный список, лимит агента 128 его не обрезает')
         self.assertEqual((rows['a.txt'][0], rows['a.txt'][1], rows['a.txt'][2]), (file_id, self.root_id(), 'f'))
         self.assertIsInstance(rows['a.txt'][6], int, 'время — микросекунды, как в кадре')
         if 'sub' in rows:

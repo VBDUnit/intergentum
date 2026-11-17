@@ -134,8 +134,9 @@ def entries(path):
 
 
 def _names(folder, dirs_only):
+    from modules.files.acts.listing import NAME
     try:
-        listed = entries(folder)
+        listed = _act(NAME).run(folder).value
     except (FileNotFoundError, NotADirectoryError, PermissionError):
         return ()
     return tuple(entry.name for entry in listed if entry.is_dir or not dirs_only)

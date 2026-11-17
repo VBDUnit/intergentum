@@ -95,6 +95,8 @@ def _current(root):
 
 
 def _check(root):
+    if root is None:                            # разовое чтение описания тулом, без модели дерева
+        return
     if not _current(root):
         raise _Stopped(f'tree job for root {root.key!r} outlived its model (module unloaded or model replaced)')
 
@@ -387,7 +389,7 @@ class FolderMark:
         self.sealed, self.look, self.icon = sealed, look, icon
 
 
-async def _descriptor(root, path):
+async def _descriptor(root, path, *, with_icon=True):
     """Описание папки `.folder.toml` (письмо сессии gui 30.10): `[folder]`, `icon` — файл значка в этой же папке
     (SVG или PNG, не больше `ICON_MAX` байт), `sealed` — в дереве как файл, внутрь не заходить. Нет описания —
     обычная папка; описание битое или значок негодный — WARNING с причиной (раз на папку и причину), то, что годно,
@@ -419,7 +421,12 @@ async def _descriptor(root, path):
     if not isinstance(icon, str) or not icon or '/' in icon or '\\' in icon or icon in ('.', '..'):
         _warn(path, f'{DESCRIPTOR}: icon must be a file name in the same folder')
         return FolderMark(sealed)
-    return FolderMark(sealed, await _icon(root, path, icon), icon)
+    return FolderMark(sealed, await _icon(root, path, icon) if with_icon else None, icon)
+
+
+async def folder_mark(path):
+    """Описание для list_dir: та же проверка TOML, значок для текстового листинга читать не нужно."""
+    return await _descriptor(None, path, with_icon=False)
 
 
 async def _icon(root, path, name):

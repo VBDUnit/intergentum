@@ -75,6 +75,8 @@ FIXED = {
     # --- листинги и сведения ---
     'listing_header': {'ru': '{path}: {count}', 'en': '{path}: {count}'},
     'listing_empty': {'ru': '{path}: ничего', 'en': '{path}: nothing'},
+    'listing_totals': {'ru': '(всего в папке {files} файлов и {folders} подпапок)',
+                       'en': '({files} files and {folders} subfolders in this folder in total)'},
     'file_info': {'ru': 'файл {path}\nразмер: {size} байт\nизменён: {modified}\nсоздан: {created}\nправа: {mode}\nштамп: {stamp}',
                   'en': 'file {path}\nsize: {size} bytes\nmodified: {modified}\ncreated: {created}\nmode: {mode}\nstamp: {stamp}'},
     'dir_info': {'ru': 'папка {path}\nэлементов: {count}\nизменена: {modified}\nсоздана: {created}\nправа: {mode}',

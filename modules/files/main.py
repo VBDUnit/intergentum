@@ -28,13 +28,21 @@ def _platform(ctx):
 
 
 def _acts(ctx):
-    from modules.files.acts import known_dir, links
+    from modules.files.acts import known_dir, links, listing
     from kernel.acts import ActArgument
+    from kernel.acts import names as act_names
     names = []
     for name, body, categories, description in known_dir.ACTS + links.ACTS:
         argument = ActArgument('kind', kind='str') if name == known_dir.NAME else ActArgument('path', kind='path')
         ctx.kernel_register_act_atomic(name, body, categories, (argument,), SYNC, description, kind=KIND_BARE,
                                        visibility=PUBLIC)
+        names.append(name)
+    for name, body, mode, prototype in (
+            (listing.NAME, listing.names, SYNC, act_names.FS_DIR_LIST_ACT_NAME),
+            (listing.ASYNC_NAME, listing.names_async, ASYNC, act_names.async_twin(act_names.FS_DIR_LIST_ACT_NAME))):
+        ctx.kernel_register_act_atomic(name, body, ('local', 'filesystem'), (ActArgument('path', kind='path'),),
+                                       mode, 'имена и виды детей папки без получения размеров файлов',
+                                       kind=KIND_WRAPPED, visibility=PUBLIC, wrapper=router.make_wrapper(prototype))
         names.append(name)
     names += _vdisk_acts(ctx)
     state.ACTS = tuple(names)

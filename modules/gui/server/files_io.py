@@ -202,7 +202,9 @@ class FilesIoIntents:
         entry_id, path = self._path(args, DIR_KINDS)
 
         async def job():
-            data, failed = await self._data(LIST_TOOL, (('path', path), ('max_entries', LIST_ALL)))
+            data, failed = await self._data(LIST_TOOL, (('path', path), ('max_entries', LIST_ALL),
+                                                       ('max_files_per_folder', LIST_ALL),
+                                                       ('max_folders_per_folder', LIST_ALL)))
             if failed:
                 return failed
             if 'refused' in data:

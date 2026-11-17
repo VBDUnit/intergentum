@@ -69,6 +69,12 @@
     max_entries:
       constraint: |
         assert: const.true
+    max_files_per_folder:
+      constraint: |
+        assert: const.true
+    max_folders_per_folder:
+      constraint: |
+        assert: const.true
     format:
       constraint: |
         assert: const.true

@@ -140,6 +140,27 @@ tree_max_entries = 2000
 #@ default = 1
 list_depth = 1
 
+#@ title = { ru = "Файлов в каждой папке", en = "Files per folder" }
+#@ help = { ru = "Умолчание max_files_per_folder у list_dir. Положительное целое число.", en = "Default max_files_per_folder for list_dir. A positive integer." }
+#@ min = 1
+#@ default = 128
+max_files_per_folder = 128
+#@ title = { ru = "Подпапок в каждой папке", en = "Subfolders per folder" }
+#@ help = { ru = "Умолчание max_folders_per_folder у list_dir. Скрытые подпапки не обходятся.", en = "Default max_folders_per_folder for list_dir. Omitted subfolders are not traversed." }
+#@ min = 1
+#@ default = 128
+max_folders_per_folder = 128
+#@ title = { ru = "Файлов в запечатанной папке", en = "Files per sealed folder" }
+#@ help = { ru = "Дополнительный предел list_dir при sealed = true в .folder.toml; меньший лимит аргумента сохраняется.", en = "Additional list_dir ceiling for sealed = true in .folder.toml; a smaller argument limit still applies." }
+#@ min = 1
+#@ default = 10
+sealed_max_files_per_folder = 10
+#@ title = { ru = "Подпапок в запечатанной папке", en = "Subfolders per sealed folder" }
+#@ help = { ru = "Дополнительный предел подпапок list_dir при sealed = true в .folder.toml; скрытые не обходятся.", en = "Additional list_dir subfolder ceiling for sealed = true in .folder.toml; omitted subfolders are not traversed." }
+#@ min = 1
+#@ default = 10
+sealed_max_folders_per_folder = 10
+
 #@ group = { ru = "Поиск", en = "Search" }
 #@ title = { ru = "Расширения поиска по содержимому", en = "Extensions for content search" }
 #@ help = { ru = "Список через «;» (например «*.py;*.md») или «*text» — все файлы, которые выглядят текстовыми.", en = "A «;»-separated list (for example «*.py;*.md») or «*text» — every file that looks like text." }

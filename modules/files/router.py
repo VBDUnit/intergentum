@@ -185,26 +185,25 @@ def target_of(path):
 
 # --- гейты реального пути ---
 
-def _dot_folder(clean):
-    parts = clean.split('/')
-    return any(part.startswith('.') and part not in ('.', '..') for part in parts[:-1]) or \
-        (bool(parts) and parts[-1].startswith('.') and parts[-1] not in ('.', '..'))
+def _dot_folder(clean, folder=False):
+    parts = clean.rstrip('/').split('/')
+    return any(part.startswith('.') and part not in ('.', '..') for part in (parts if folder else parts[:-1]))
 
 
-def gate_real(target, mutating):
+def gate_real(target, mutating, folder=False):
     """Отказ в обёртке до тела: «только виртуальные» (скоуп или настройка), запись в служебные папки на точку."""
     if state.VIRTUAL_ONLY.get() is not None or state.SETTINGS.real_fs.deny_real:
         raise os_errors.denied(target.path)
-    if mutating and state.SETTINGS.safety.deny_dot_write and target.clean is not None and _dot_folder(target.clean):
+    if mutating and state.SETTINGS.safety.deny_dot_write and target.clean is not None and _dot_folder(target.clean, folder):
         raise os_errors.denied(target.path)
 
 
-def gate_volume(target, mutating):
+def gate_volume(target, mutating, folder=False):
     """Гейты ветки тома: «только виртуальные» с именем диска пускает только на этот диск; запись в папки на точку."""
     only = state.VIRTUAL_ONLY.get()
     if isinstance(only, str) and vdisks.by_name(only) is not target.volume:
         raise os_errors.denied(target.path)
-    if mutating and state.SETTINGS.safety.deny_dot_write and _dot_folder(target.inner.lstrip('/') or '.'):
+    if mutating and state.SETTINGS.safety.deny_dot_write and _dot_folder(target.inner.lstrip('/') or '.', folder):
         raise os_errors.denied(target.path)
 
 
@@ -522,7 +521,6 @@ def _volume_args(spec, args, targets):
     operation = spec[0]
     if operation in (UNSUPPORTED, STREAM_WRITE):
         raise os_errors.not_supported(args[0])        # потоков на томе пока нет (заход 1)
-    gate_volume(targets[0], _mutating(spec, args))
     new_args = list(args)
     for position, target in zip(spec[1], targets):
         new_args[position] = vdisk_address.encode(operation, target.volume.library, target.inner)
@@ -572,6 +570,17 @@ def _gate_pass(base):
         raise os_errors.denied(None)
 
 
+def _gates(spec, args, targets, *, folder=False):
+    for target in targets:
+        gate = gate_volume if target.volume is not None else gate_real
+        gate(target, _mutating(spec, args), folder or spec[0] in (DIR_CREATE, DIR_DELETE))
+
+
+def _rename_needs_kind(spec, targets):
+    return (spec[0] == RENAME and state.SETTINGS.safety.deny_dot_write and
+            any((target.clean or '').rstrip('/').rsplit('/', 1)[-1].startswith('.') for target in targets))
+
+
 def make_wrapper(name):
     """Обёртка затеняющего акта `name`: синхронная у синхронного акта, асинхронная у двойника и троек."""
     base = base_name(name)
@@ -618,12 +627,15 @@ def make_wrapper(name):
             branch, targets, body_args = _route(spec, args)
             if branch == 'feed':
                 return await feed_async(operation, targets, args, raise_external_touched)
-            if branch == 'vdisk':
-                return await _volume_call_async(call_body, spec, args, targets)
             if branch == 'mixed':
                 raise os_errors.cross_device(args[0], args[1])
-            for target in targets:
-                gate_real(target, _mutating(spec, args))
+            _gates(spec, args, targets)
+            if _rename_needs_kind(spec, targets):
+                info_act = state.CTX.kernel_get_act_atomic(act_names.async_twin(act_names.FS_FILE_INFO_ACT_NAME))
+                found = (await info_act.run_async(targets[0].path)).value
+                _gates(spec, args, targets, folder=found.is_dir)
+            if branch == 'vdisk':
+                return await _volume_call_async(call_body, spec, args, targets)
             parent = _parent_of_points(operation, targets)
             if parent is None:
                 return await call_body(parents_of(spec, args, targets), *body_args)
@@ -639,12 +651,14 @@ def make_wrapper(name):
         branch, targets, body_args = _route(spec, args)
         if branch == 'feed':
             return feed_sync(operation, targets, args, raise_external_touched)
-        if branch == 'vdisk':
-            return _volume_call(call_body, spec, args, targets)
         if branch == 'mixed':
             raise os_errors.cross_device(args[0], args[1])
-        for target in targets:
-            gate_real(target, _mutating(spec, args))
+        _gates(spec, args, targets)
+        if _rename_needs_kind(spec, targets):
+            found = state.CTX.kernel_get_act_atomic(act_names.FS_FILE_INFO_ACT_NAME).run(targets[0].path).value
+            _gates(spec, args, targets, folder=found.is_dir)
+        if branch == 'vdisk':
+            return _volume_call(call_body, spec, args, targets)
         parent = _parent_of_points(operation, targets)
         if parent is None:
             return call_body(parents_of(spec, args, targets), *body_args)
