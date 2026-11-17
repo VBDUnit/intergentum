@@ -12,6 +12,9 @@ change one knob, and repeat until the numbers say what you meant. A person liste
 
 ## Tools you get and their limits
 
+- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
+  package, request its overview, then the relevant named `section` for full API details.
+
 - `run_python` with `packages: "Pydub"` — renders the sound: paste the blocks of `references/blocks.md`, then your
   recipe; write WAV to `/mnt/results/`. Scripts are slow: one sound up to about 1 s per call.
 - `audio_measure` — numbers of one sound: `what=summary` first; then `envelope`, `pitch`, `partials`, `stereo`,
@@ -500,6 +503,23 @@ tools:
           assert: str.length_in_range
           min: 0
           max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: describe_package
+    arguments:
+      package:
+        constraint: |
+          assert: str.value_in
+          values: ["Pydub"]
+          case_sensitive: false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
       context:
         constraint: |
           assert: str.length_in_range

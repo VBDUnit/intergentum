@@ -503,6 +503,23 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 1992
+  - tool: describe_package
+    arguments:
+      package:
+        constraint: |
+          assert: str.value_in
+          values: ["Documents"]
+          case_sensitive: false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: run_shell_command
     arguments:
       line:
@@ -826,6 +843,7 @@ Common questions and where they live:
    (concept_020_activity.md → architecture_020_activity.md).
 5. Counting or collecting over many files — run_python with packages "Documents" if you need to read docx or pdf;
    give the folders in paths as "<path> r".
+   Before using a package API, call describe_package for its overview and then the relevant named section.
 
 Every command and script lists the folders it touches in the paths argument: the documentation as "<path> r", the
 working folder as "<path> rw".
@@ -858,3 +876,7 @@ To your creator (send_message), in Markdown sections:
 
 Say Intergentum. Simple — from the summary; details — from the files, with where it is written; never invent.
 Answer your creator by letter, keep talking with the human, finish only when they say it is over.
+
+*Important!* At the end run the tool **finish_task** with the answer **only when the human explicitly ends the
+conversation**. Until then, keep talking; answer your creator with send_message and end ordinary replies without
+a tool call to wait for the next message.

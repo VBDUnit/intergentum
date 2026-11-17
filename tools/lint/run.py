@@ -20,7 +20,7 @@ if ROOT not in sys.path:
 
 from tools.lint import (core, rules_assertions, rules_clock, rules_context, rules_events, rules_external, rules_imports,
                         rules_layers, rules_libs, rules_pause_aware, rules_placement, rules_postfix, rules_remote,
-                        rules_reuse, rules_roles_skills)
+                        rules_reuse, rules_roles_skills, rules_python_packages)
 
 #: Все правила всех линтеров; порядок применения — по `id` (core.check_units).
 ALL_RULES = (rules_postfix.RULES + rules_imports.RULES + rules_placement.RULES + rules_events.RULES + rules_reuse.RULES
@@ -29,7 +29,7 @@ ALL_RULES = (rules_postfix.RULES + rules_imports.RULES + rules_placement.RULES +
 #: Правила по репозиторию целиком: `(правило, проверка(корень, разобранные файлы))` — зовутся один раз за прогон, когда
 #: в прогоне есть код модулей (сверка перечня документа двойного назначения с кодом, арх 000).
 REPO_RULES = tuple(rules_pause_aware.REPO_RULES + rules_roles_skills.REPO_RULES + rules_assertions.REPO_RULES
-                   + rules_reuse.REPO_RULES)
+                   + rules_reuse.REPO_RULES + rules_python_packages.REPO_RULES)
 
 USAGE = 'использование: python tools/lint/run.py [--scope kernel|modules|sync|tools|tests|all] [--allow-unsafe-modules]'
 

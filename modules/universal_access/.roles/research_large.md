@@ -312,7 +312,7 @@ A manager failed: read its Not done, give that part once more with a clearer tas
 
 # Final answer
 
-finish_task with the answer in Markdown sections:
+*Important!* At the end run the tool **finish_task** with the answer in Markdown sections:
 ## Status — done, partial, blocked or failed
 ## Result
 ## Evidence — sources as links

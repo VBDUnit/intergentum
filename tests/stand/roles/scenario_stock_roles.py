@@ -87,7 +87,7 @@ class ConciergeRoleTest(RolesStandCase):
 CONSULTANT = os.path.join(SOURCE_DIR, '.roles', 'consultant.md')
 #: Консультант (решение владельца 09.11): читает документацию установки, пишет только в рабочую папку, веба нет.
 CONSULTANT_TOOLS = {'list_dir', 'get_file_info', 'read_file', 'read_binary_file', 'search_files', 'write_file',
-                    'run_python', 'run_shell_command', 'load_skill', 'get_alive_parent_id', 'send_message',
+                    'run_python', 'describe_package', 'run_shell_command', 'load_skill', 'get_alive_parent_id', 'send_message',
                     'finish_task'}
 #: Пишущие команды safe_shell — консультанту не даются (документацию он не меняет).
 WRITING_COMMANDS = ('sed', 'mv', 'cp', 'rm', 'mkdir', 'patch')

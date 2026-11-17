@@ -14,7 +14,7 @@
 | События смысловые | 44 |
 | События производные | 173 |
 | События модулей | 26 |
-| Ключи меты | 109 |
+| Ключи меты | 112 |
 | Настройки | 598 |
 | Оповещения | 245 |
 | Модули | 45 |
@@ -1683,6 +1683,9 @@ _из `concept_120` и §15 арх-доков_
 | `recognizer.deferred_checks` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `recognizer.interrupt` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `recognizer.malformed_suspect` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `recognizer.path_pending` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `recognizer.path_read` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
+| `recognizer.path_slot` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `recognizer.process_after_resume` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `recognizer.refused` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |
 | `recognizer.remark_debt` | docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md | — |  |

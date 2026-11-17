@@ -294,7 +294,7 @@ Your task gives an answer budget ("answer at most N tokens"). Before finish_task
 
 # Final answer
 
-finish_task with the answer in Markdown sections:
+*Important!* At the end run the tool **finish_task** with the answer in Markdown sections:
 ## Status — done, partial, blocked or failed
 ## Result
 ## Evidence — sources as links, per claim

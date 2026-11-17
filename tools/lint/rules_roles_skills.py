@@ -32,6 +32,7 @@ import os
 import re
 import tomllib
 
+from kernel.lib.strict_yaml import StrictYamlError, loads
 from tools.lint.core import LEVEL_HINT, MODULE_AREAS, Rule, Violation
 
 SRC = ('решение владельца 02.11 (разбор трассы fir): ограничение аргумента права обязано ограничивать; перечень — '
@@ -426,6 +427,82 @@ RULE_UNKNOWN = Rule('unknown_role_or_skill_in_rights', SRC_UNKNOWN, MODULE_AREAS
                     'право перечисляет роль или навык, которых нет в репозитории', lambda unit: [])
 
 
+# --- явная инструкция завершиться (решение владельца 17.11) ---
+
+FINISH_INSTRUCTION = '*Important!* At the end run the tool **finish_task** with the answer'
+SRC_FINISH = ('решение владельца 17.11.2026: docs_ru/dev/TZ/TZ_role_finish_instruction_17_11.md; '
+              'навык roles §8; concept_110 §11: роль с finish_task явно велит вызвать тул в конце работы')
+_LOD_MARKER = re.compile(r'\{\{#lod\}\}|\{\{/lod\}\}')
+_CODE_FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
+
+
+def permanent_prose(text):
+    """Проза без комментариев, цитат, кода и любых веток LOD: стоп-инструкция не должна исчезать при сжатии роли."""
+    text = re.sub(r'<!--[\s\S]*?(?:-->|\Z)', '', text)
+    depth, fence = 0, None
+    for line in text.splitlines():
+        marker = _CODE_FENCE.match(line)
+        if fence is not None:
+            if marker and marker.group(1)[0] == fence[0] and len(marker.group(1)) >= len(fence):
+                fence = None
+            continue
+        if line.lstrip().startswith('>'):
+            continue
+        if depth == 0 and marker:
+            fence = marker.group(1)
+            continue
+        visible, start = [], 0
+        for match in _LOD_MARKER.finditer(line):
+            if depth == 0:
+                visible.append(line[start:match.start()])
+            depth += 1 if match.group() == '{{#lod}}' else -1
+            depth = max(0, depth)
+            start = match.end()
+        if depth == 0:
+            visible.append(line[start:])
+        line = ''.join(visible)
+        yield line
+
+
+def check_finish_instruction(root, units):
+    out = []
+    for path in role_files(root):
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        rel = os.path.relpath(path, root).replace(os.sep, '/')
+        lines = text.split('\n')
+        try:
+            if lines[0].strip() != '---':
+                raise ValueError('нет YAML-шапки роли')
+            end = next(index for index in range(1, len(lines)) if lines[index].strip() == '---')
+            [header] = loads('\n'.join(lines[1:end]))
+            if not isinstance(header, dict):
+                raise ValueError('шапка роли — отображение')
+            tools = header.get('tools') or []
+            if not isinstance(tools, list) or any(not isinstance(right, dict) for right in tools):
+                raise ValueError('tools — список прав')
+            granted = any(str(right.get('tool', '')).casefold() == 'finish_task' and not right.get('deny')
+                          for right in tools)
+            denied = {str(name).casefold() for name in header.get('deny') or ()}
+            if not granted or denied & {'finish_task', '*'}:
+                continue
+            prose = '\n'.join(lines[end + 1:])
+            if not any(line.strip().startswith(FINISH_INSTRUCTION) and
+                       (len(line.strip()) == len(FINISH_INSTRUCTION) or
+                        not line.strip()[len(FINISH_INSTRUCTION)].isalnum()) for line in permanent_prose(prose)):
+                out.append(Violation(rel, end + 2, 0, RULE_FINISH,
+                                     f'есть право на finish_task, но нет постоянной инструкции «{FINISH_INSTRUCTION} …»'))
+        except (StrictYamlError, ValueError, StopIteration) as error:
+            out.append(Violation(rel, 1, 0, RULE_FINISH, f'инструкция завершения не проверена: {error}'))
+    return out
+
+
+RULE_FINISH = Rule('role_finish_instruction', SRC_FINISH, MODULE_AREAS,
+                   'роль с правом finish_task без явной выделенной инструкции вызвать этот тул в конце работы',
+                   lambda unit: [])
+
+
 RULES = []
 REPO_RULES = [(RULE_RIGHTS, check_rights), (RULE_TWINS, check_twins), (RULE_CONVENTION, check_convention),
-              (RULE_DUPLICATE, check_duplicates), (RULE_UNKNOWN, check_unknown_names)]
+              (RULE_DUPLICATE, check_duplicates), (RULE_UNKNOWN, check_unknown_names),
+              (RULE_FINISH, check_finish_instruction)]

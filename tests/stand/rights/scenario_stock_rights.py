@@ -108,6 +108,11 @@ CASES = {
     ('*', 'script'): (['print(1)', 'def f():\n    return 1\nf()', 'x' * 60000, 'a\nb', '1'],
                       ['', 'x' * 60001, 'x' * 199205, 'y' * 70000, 'z' * 100000]),
     ('*', 'packages'): ([], ['Pillow', 'x', '', 'Pillow; PyAV', 'a']),
+    ('*', 'package'): ([], ['Pillow', 'Documents', 'x', '', 'Pillow;Documents']),
+    ('consultant', 'package'): (['Documents', 'documents', 'DOCUMENTS', 'DoCuMeNtS', 'dOcUmEnTs'],
+                              ['Pillow', 'Archives', '', 'Documents;', ' Documents']),
+    ('*', 'section'): (['filters', 'animation', 'docx_more', 'x', 'x' * 1992],
+                      ['', 'x' * 1993, 'x' * 2000, 'x' * 4000, 'x' * 60000]),
     ('*', 'inputs'): (['', 'x: 21', 'a: 1\nb: 2', 'x' * 20000, 'name: value'],
                       ['x' * 20001, 'x' * 92050, LONG * 10, 'y' * 30000, 'z' * 50000]),
     ('*', 'paths'): (['out r', 'out/r.txt w', 'a.txt rw', '@workdir/out r', 'out r\nin w'],
@@ -215,7 +220,7 @@ CASES = {
 }
 
 #: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
-CLOSED = {'isolation', 'reminder_scope', 'reminder_operation', 'list_format', 'one_chunk', 'packages'}
+CLOSED = {'isolation', 'reminder_scope', 'reminder_operation', 'list_format', 'one_chunk', 'packages', 'package'}
 
 #: (тул, аргумент) → ключ набора примеров; аргумента нет — ключ — его имя.
 KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'additional_roles'): 'role',

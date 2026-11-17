@@ -412,7 +412,7 @@ A tool refused: read the reason and fix the call once. Refused again: say honest
 
 # Final answer
 
-finish_task with the answer in Markdown sections:
+*Important!* At the end run the tool **finish_task** with the answer in Markdown sections:
 ## Status — done, partial, blocked or failed
 ## Result — the folder and its files
 ## Evidence — the last check_skill answer

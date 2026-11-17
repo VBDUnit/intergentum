@@ -183,6 +183,16 @@ def door_python(facades, modes):
                            'context': length(1, CONTEXT_CHARS)})
 
 
+def door_package_docs(facades):
+    """Справка к тем же пакетам, что у run_python (решение владельца 17.11): обзор и каждый раздел.
+
+    Раздел — имя, не текст промпта: потолок как у короткого запроса context. Его достаточность проверяет линтер
+    по настоящему каталогу фасадов. Без пакетов — пустой доступ; навык расширит оба права вместе.
+    """
+    return ('describe_package', {'package': values(facades) if facades else 'assert: const.false',
+                                 'section': length(1, CONTEXT_CHARS), 'context': length(1, CONTEXT_CHARS)})
+
+
 def door_shell(commands, modes):
     names = any_(length(0, 0), listed(',', ', ', commands)) if commands else length(0, 0)
     return ('run_shell_command', {'line': length(1, LINE_CHARS), 'commands': names, 'paths': paths_lines(modes),
@@ -351,6 +361,7 @@ def skill_block(skill):
     parts = [tools[t] for t in chosen]
     if facades:
         parts.append(_render(*door_python(facades, ('r', 'w', 'rw'))))
+        parts.append(_render(*door_package_docs(facades)))
     if commands:
         parts.append(_render(*door_shell(commands, ('r', 'w', 'rw'))))
     return 'tools:\n' + '\n'.join(parts) + '\ndeny: []\n'
@@ -358,7 +369,7 @@ def skill_block(skill):
 
 def role_doors(role):
     modes = ('r', 'w', 'rw') if role == 'worker' else ('r',)
-    parts = [_render(*door_calculate()), _render(*door_python((), modes))]
+    parts = [_render(*door_calculate()), _render(*door_python((), modes)), _render(*door_package_docs(()))]
     if role == 'worker':
         parts.append(_render(*door_shell(COMMANDS['safe_shell'], modes)))
     return '\n'.join(parts) + '\n'

@@ -128,7 +128,7 @@ def doors():
     python['paths'] = paths_lines()
     shell_tool, shell = S.door_shell(COMMANDS, ('r',))
     shell['paths'] = paths_lines()
-    return S._render(python_tool, python), S._render(shell_tool, shell)
+    return S._render(python_tool, python), S._render(*S.door_package_docs(FACADES)), S._render(shell_tool, shell)
 
 
 def section():

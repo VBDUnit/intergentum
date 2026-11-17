@@ -11,6 +11,9 @@ The archive tools are named archive_* — they are not in common agent toolkits,
 
 ## Tools you get and their limits
 
+- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
+  package, request its overview, then the relevant named `section` for full API details.
+
 - `archive_tree`, `archive_list`, `archive_test` — look inside; `archive_extract` — take members out (as attachments,
   or to `dest` on disk); `archive_create` — pack attachments or paths. `password` is a secret argument. Paths — the
   working folder or virtual media.
@@ -468,6 +471,23 @@ tools:
           assert: str.length_in_range
           min: 0
           max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: describe_package
+    arguments:
+      package:
+        constraint: |
+          assert: str.value_in
+          values: ["Archives"]
+          case_sensitive: false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
       context:
         constraint: |
           assert: str.length_in_range

@@ -9,6 +9,9 @@ description: How to work with audio and video here — facts first, then a story
 
 ## Tools you get and their limits
 
+- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
+  package, request its overview, then the relevant named `section` for full API details.
+
 - The `audio_*` and `video_*` tools of this module except sound synthesis (`audio_generate` comes with
   `video-audio-synthesis`): facts, storyboard, frames, subtitles, sound extraction, spectrogram, cutting, gain,
   filters, silence, measuring and comparing. Inputs — attachments or a `path`; results — attachments or a `dest` file;
@@ -2064,6 +2067,23 @@ tools:
           assert: str.length_in_range
           min: 0
           max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: describe_package
+    arguments:
+      package:
+        constraint: |
+          assert: str.value_in
+          values: ["PyAV", "OpenCV", "Pydub"]
+          case_sensitive: false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
       context:
         constraint: |
           assert: str.length_in_range

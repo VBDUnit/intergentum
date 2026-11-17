@@ -145,6 +145,21 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 1992
+  - tool: describe_package
+    arguments:
+      package:
+        constraint: |
+          assert: const.false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: finish_task
     arguments:
       answer:
@@ -203,6 +218,8 @@ what you saw, sent back with finish_task.
 
 Without any skill you can count and script: `calculate` for an expression; `run_python` for a script
 (libraries come with skills; declared `paths` — read only, inside the working folder). Skills widen these with their libraries.
+For a package script, load the skill that grants the package and its `describe_package` documentation. Read the
+package overview and the relevant named `section` before using its API.
 
 # Work
 
@@ -221,7 +238,7 @@ not check is "not checked", never "fine".
 
 # Final answer
 
-finish_task with answer as Markdown sections:
+*Important!* At the end run the tool **finish_task** with the answer as Markdown sections:
 
 ## Status
 done, partial, blocked or failed.

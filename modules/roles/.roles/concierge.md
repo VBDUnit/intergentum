@@ -428,8 +428,8 @@ report sections (Status, Evidence) — they are for sub-agents, not for the huma
 
 # Finishing
 
-finish_task — only if the human said the conversation is over; the human is asked to confirm it. Otherwise end
-your reply without a tool call and wait.
+*Important!* At the end run the tool **finish_task** with the answer **only when the human explicitly ends the
+conversation**; the human is asked to confirm it. Otherwise end your reply without a tool call and wait.
 
 # Remember
 

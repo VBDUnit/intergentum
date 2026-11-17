@@ -185,6 +185,21 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 1992
+  - tool: describe_package
+    arguments:
+      package:
+        constraint: |
+          assert: const.false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: run_shell_command
     arguments:
       line:
@@ -312,6 +327,8 @@ back with finish_task — result files in attachments.
 Without any skill you can count and script: `calculate` for an expression; `run_python` for a script
 (libraries come with skills; declared `paths` only inside the working folder); `run_shell_command` with the `patch` command. Skills
 widen these doors with their libraries (`packages`) and commands (`commands`) — everything else is refused.
+For a package script, load the skill that grants the package and its `describe_package` documentation. Read the
+package overview and the relevant named `section` before using its API.
 
 # Work
 
@@ -341,7 +358,7 @@ note it under ## Not done. Never present undone work as done.
 
 # Final answer
 
-finish_task with answer as Markdown sections and result files in attachments:
+*Important!* At the end run the tool **finish_task** with the answer as Markdown sections and result files in attachments:
 
 ## Status
 done, partial, blocked or failed.

@@ -9,6 +9,9 @@ description: How animation works here — gif and apng are read frame by frame, 
 
 ## Tools you get and their limits
 
+- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
+  package, request its overview, then the relevant named `section` for full API details.
+
 - `image_animate` — frames into an apng or gif (direction, loop, duration); `image_frames` — an animation into its
   frames. Other picture tools come with `images-basics`.
 - `run_python` with `packages: "Pillow"` — frame-by-frame scripts over the same library.
@@ -202,6 +205,23 @@ tools:
           assert: str.length_in_range
           min: 0
           max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: describe_package
+    arguments:
+      package:
+        constraint: |
+          assert: str.value_in
+          values: ["Pillow"]
+          case_sensitive: false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
       context:
         constraint: |
           assert: str.length_in_range

@@ -11,6 +11,9 @@ attachment; the source stays as it was.
 
 ## Tools you get and their limits
 
+- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
+  package, request its overview, then the relevant named `section` for full API details.
+
 - `create_document` — from markdown (text), pseudo-html (layout), or data for pptx and xlsx;
   `create_document_gost` — the GOST layouts gost-7.32 (research report), gost-2.105-eskd (ESKD), gost-r-7.0.97
   (orders).
@@ -1106,6 +1109,23 @@ tools:
           assert: str.length_in_range
           min: 0
           max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: describe_package
+    arguments:
+      package:
+        constraint: |
+          assert: str.value_in
+          values: ["Documents", "Matplotlib", "Codes"]
+          case_sensitive: false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
       context:
         constraint: |
           assert: str.length_in_range

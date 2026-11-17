@@ -9,6 +9,9 @@ description: How to work with pictures here — which formats can be read and wh
 
 ## Tools you get and their limits
 
+- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
+  package, request its overview, then the relevant named `section` for full API details.
+
 - The `image_*` tools of this module except animation and vector rendering (those come with `images-animation` and
   `images-vector`): info and colours, crop, rotate, resize, colour and curves, drawing, text, watermark, caption,
   paste, canvas, charts and diagrams. Pictures are attachments; sizes are capped by the module's limits (a refusal
@@ -1940,6 +1943,23 @@ tools:
           assert: str.length_in_range
           min: 0
           max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: describe_package
+    arguments:
+      package:
+        constraint: |
+          assert: str.value_in
+          values: ["Pillow"]
+          case_sensitive: false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
       context:
         constraint: |
           assert: str.length_in_range
