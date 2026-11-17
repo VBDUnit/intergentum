@@ -139,6 +139,10 @@ tree_max_entries = 2000
 #@ help = { ru = "На сколько уровней вглубь list_dir показывает, если агент не дал max_depth. От 1 до 64.", en = "How many levels deep list_dir shows when the agent gives no max_depth. From 1 to 64." }
 #@ default = 1
 list_depth = 1
+#@ title = { ru = "Диагностика list_dir", en = "list_dir diagnostics" }
+#@ help = { ru = "Писать этапы обхода, пути и грубое время выполнения в ленту каждого list_dir, включая вызовы GUI. Увеличивает объём трассы; включать для диагностики зависаний.", en = "Write traversal steps, paths and coarse elapsed time to each list_dir feed, including GUI calls. Increases recording size; enable to diagnose stalls." }
+#@ default = false
+list_debug = false
 
 #@ title = { ru = "Файлов в каждой папке", en = "Files per folder" }
 #@ help = { ru = "Умолчание max_files_per_folder у list_dir. Положительное целое число.", en = "Default max_files_per_folder for list_dir. A positive integer." }

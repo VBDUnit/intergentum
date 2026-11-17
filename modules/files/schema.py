@@ -140,6 +140,7 @@ class ToolsSettings:
     tree_max_entries: int = 2000
     # Глубина list_dir по умолчанию: один уровень (ТЗ «Порядок 04.11» §1).
     list_depth: int = 1
+    list_debug: bool = False
     max_files_per_folder: int = 128
     max_folders_per_folder: int = 128
     sealed_max_files_per_folder: int = 10
