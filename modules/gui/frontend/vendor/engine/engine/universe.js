@@ -161,6 +161,7 @@
     this.edgeCount = 0;
     this.edgeCap = 64;
     this.edgeFree = [];      // тумбстоуны рёбер (после kill) — переиспользуются addEdge, edgeCount не пухнет
+    this.edgesByBody = new Map();   // удаление тел: O(степень), без сканирования всех E для каждого из N тел
 
     // ПОРЯДОК ОБХОДА «РОДИТЕЛИ РАНЬШЕ ДЕТЕЙ» (топологический). Цель ребёнка = ПОЗИЦИЯ РОДИТЕЛЯ + слот,
     // поэтому обход по индексу слота давал ребёнку УСТАРЕВШУЮ позицию родителя, если индекс родителя
@@ -946,20 +947,32 @@
     this.edgeSrc[e] = a; this.edgeDst[e] = b;
     this.edgeKind[e] = kind || 0;
     this.edgeRest[e] = this.cfg.colGap;
+    for (const i of [a, b]) {
+      let set = this.edgesByBody.get(i);
+      if (!set) this.edgesByBody.set(i, (set = new Set()));
+      set.add(e);
+    }
     return e;
   };
 
   // M4: снять все рёбра, касающиеся тела (тумбстоун + в freelist); разбудить уцелевшие концы
   Universe.prototype.removeEdgesTouching = function (idx) {
     const free = this.edgeFree;
-    for (let e = 0; e < this.edgeCount; e++) {
-      if (this.edgeSrc[e] === idx || this.edgeDst[e] === idx) {
+    const touching = this.edgesByBody.get(idx);
+    if (!touching) return;
+    for (const e of touching) {
         const other = this.edgeSrc[e] === idx ? this.edgeDst[e] : this.edgeSrc[e];
-        if (other >= 0) this.wake(other);
+        if (other >= 0) {
+          this.wake(other);
+          if (other !== idx) {
+            const set = this.edgesByBody.get(other);
+            if (set) { set.delete(e); if (!set.size) this.edgesByBody.delete(other); }
+          }
+        }
         this.edgeSrc[e] = -1; this.edgeDst[e] = -1;
         free.push(e);
-      }
     }
+    this.edgesByBody.delete(idx);
   };
 
   Universe.prototype._grow = function () {

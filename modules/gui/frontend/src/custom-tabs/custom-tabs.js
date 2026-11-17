@@ -155,10 +155,13 @@ export function createCustomTabs(mirror, commands) {
     // запросами и могут обогнать друг друга в сети: seq — номер события окна, бекенд отбрасывает событие старее
     // последнего полученного по этой вкладке (быстрое «открыли и закрыли» не превратится у модуля в «открыта навсегда»).
     event(tab, event) { return commands.send(INTENT.CUSTOM_TAB_EVENT, { module: tab.module, tab: tab.tab, event, seq: ++eventSeq }); },
-    call(tab, op, args) {
+    call(tab, op, args, options = {}) {
       // value итога — ответ модуля как есть (бекенд кладёт его полем value ответа)
-      return commands.send(INTENT.CUSTOM_TAB_CALL, { module: tab.module, tab: tab.tab, op: String(op), args: args === undefined ? null : args, language: Lang.current() })
-        .then((r) => ({ ...r, value: r.value && typeof r.value === 'object' && 'value' in r.value ? r.value.value : null }));
+      return commands.send(INTENT.CUSTOM_TAB_CALL, { module: tab.module, tab: tab.tab, op: String(op), args: args === undefined ? null : args, language: Lang.current(), world_view_intent: options.intent, world_view_shown: options.shown })
+        .then((r) => {
+          if (options.intent != null && r.status !== 'done') mirror.link.send({ type: 'view_error', intent: options.intent, error: r.text || r.reason });
+          return { ...r, value: r.value && typeof r.value === 'object' && 'value' in r.value ? r.value.value : null };
+        });
     },
     // Файл из вкладки: модуль описал файл → одноразовая ссылка → обычная загрузка браузера (в память окна файл не
     // поднимается). Без бекенда (стенд) — отказ no_backend.
@@ -200,7 +203,7 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
   }
 
   let mounted = null, sandbox = null, generation = 0, alive = true, tab = null;
-  const listeners = { state: new Set(), lang: new Set(), theme: new Set(), open: new Set() };
+  const listeners = { state: new Set(), lang: new Set(), theme: new Set(), open: new Set(), world_view: new Set() };
   const fire = (ev, v) => { for (const fn of listeners[ev]) { try { fn(v); } catch (e) { console.error('[вкладка модуля]', e); } } };
   let frames = null;                  // { i, p } своего модуля
 
@@ -211,7 +214,7 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
     get theme() { return theme(); },
     lod: 2,
     on(ev, fn) { const s = listeners[ev]; if (!s) return () => {}; s.add(fn); return () => s.delete(fn); },
-    call(op, args) { return tab ? tabs.call(tab, op, args) : Promise.resolve({ status: 'refused', reason: 'no_tab', text: null }); },
+    call(op, args, options) { return tab ? tabs.call(tab, op, args, options) : Promise.resolve({ status: 'refused', reason: 'no_tab', text: null }); },
     download(op, args) { return tab ? tabs.download(tab, op, args) : Promise.resolve({ status: 'refused', reason: 'no_tab', text: null }); },
     // Активность мира (письмо budget_control 02.11): показать (перелёт и выделение) или открыть окно её настроек.
     activity: {
@@ -220,6 +223,8 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
     },
     // Граф окна. holdAnimation() — погасить анимацию графа этого окна на 1 с от последнего вызова (мотают запись:
     // кадр показывается сразу, как при загрузке мира). Включает обратно таймер графа — парной «включи» нет.
+    get worldViewState() { return mirror.worldView.state; },
+    worldView: { begin: () => mirror.worldView.begin(), get state() { return mirror.worldView.state; } },
     graph: { holdAnimation() { Bus.emit(GRAPH_HOLD_ANIMATION, null, 'custom-tab'); } },
     get state() { return tabs.savedState(id); },
     get opened() { return tabs.openedData(id); },
@@ -242,6 +247,7 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
   }
   const offLang = Lang.watch(() => { fire('lang', Lang.current()); if (sandbox) sandbox.set('lang', Lang.current()); });
   // модуль снова попросил открыть эту вкладку — данные ей (уже открытой)
+  const offView = mirror.worldView.watch((v) => { fire('world_view', v); if (sandbox) sandbox.set('worldViewState', v, { event: 'world_view', payload: v }); });
   const offOpen = tabs.onOpen((which, data) => {
     if (which !== id) return;
     fire('open', data);
@@ -282,8 +288,8 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
       const src = await tabs.source(tab);
       if (my !== generation || !alive) return;
       sandbox = createSandboxView({ host, src, title: id, controls: SANDBOX_CONTROLS, styles: SANDBOX_STYLES,
-        fields: { tab: api.tab, module: frames ? { i: frames.i, p: frames.p.slice() } : null, lang: Lang.current(), theme: theme(), lod: 2, state: api.state, opened: api.opened },
-        events: ['state', 'lang', 'theme', 'open'], rpc: { call: (op, args) => api.call(op, args).catch(asResult), download: (op, args) => api.download(op, args).catch(asResult), 'activity.show': (id) => { api.activity.show(id); return Promise.resolve(null); }, 'activity.openSettings': (id) => { api.activity.openSettings(id); return Promise.resolve(null); }, 'graph.holdAnimation': () => { api.graph.holdAnimation(); return Promise.resolve(null); } },
+        fields: { worldViewState: mirror.worldView.state, tab: api.tab, module: frames ? { i: frames.i, p: frames.p.slice() } : null, lang: Lang.current(), theme: theme(), lod: 2, state: api.state, opened: api.opened },
+        events: ['state', 'lang', 'theme', 'open', 'world_view'], rpc: { 'worldView.begin': () => Promise.resolve(api.worldView.begin()), call: (op, args, options) => api.call(op, args, options).catch(asResult), download: (op, args) => api.download(op, args).catch(asResult), 'activity.show': (id) => { api.activity.show(id); return Promise.resolve(null); }, 'activity.openSettings': (id) => { api.activity.openSettings(id); return Promise.resolve(null); }, 'graph.holdAnimation': () => { api.graph.holdAnimation(); return Promise.resolve(null); } },
         onState: (v) => api.setState(v), onError: (e) => failed(e) });
     } catch (err) { if (my === generation) failed(err); }
   }
@@ -316,7 +322,7 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
       if (tb) tabs.event(tb, 'closed');
       unmount();
       if (offFrames) offFrames();
-      offTabs(); offLang(); offOpen(); themeObs.disconnect();
+      offTabs(); offLang(); offOpen(); offView(); themeObs.disconnect();
       root.remove();
     },
   };
