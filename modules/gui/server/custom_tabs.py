@@ -114,11 +114,20 @@ class CustomTabIntents:
         if op.startswith(RESERVED):
             raise Refused('bad_command', f'op с «{RESERVED}» шлёт только сам gui (события вкладки и окна)')
         from modules.gui.server.actions import Action
+        intent = args.get('world_view_intent')
+        intent = 0 if intent is None else intent
+        if not isinstance(intent, int) or isinstance(intent, bool) or intent < 0:
+            raise Refused('bad_command', 'world_view_intent — неотрицательное целое')
+        ticket = self._server.windows.ticket(command.session.id, intent)   # до вызова: ответы приходят не по порядку вызовов
+        if args.get('world_view_intent') is None:
+            intent = self._server.windows.intent_of(command.session.id)
         action = Action(self._server.calls, opener(self._server, command.session, tab.module))
-        ticket = self._server.windows.ticket(command.session.id)   # до вызова: ответы приходят не по порядку вызовов
         try:
+            context = self._contracts.context(command)
+            if args.get('world_view_shown') is not None:
+                context['world_view_shown'] = self._server.windows.shown_context(command, args['world_view_shown'], tab.module)
             value = await self._contracts.call(tab.module, CALL, tab.name, op, args.get('args'),
-                                               self._contracts.context(command), action=action)
+                                               context, action=action)
         except Refused as refusal:
             if refusal.reason == 'failed':
                 self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.custom_tab_call_failed',
@@ -127,5 +136,5 @@ class CustomTabIntents:
         finally:
             action.close()
         self._server.windows.touch(command.session.id, tab.module, tab.name)
-        self._server.windows.apply_answer(tab.module, tab.name, value, command, ticket)   # ключ `world_view` — окну вызова
+        self._server.windows.apply_answer(tab.module, tab.name, value, command, ticket, intent)
         return tab, value

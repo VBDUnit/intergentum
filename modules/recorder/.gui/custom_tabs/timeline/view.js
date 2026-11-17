@@ -155,11 +155,15 @@ export function mount(host, api) {
 
   let model = fold(api.module);
   let myKey = null;                  // ключ этого окна в model.watching
+  let requested = null;
+  let viewState = api.worldViewState || api.worldView.state;
+  let latestIntent = viewState.intent;
   let shown = null;                  // последний ответ просмотра: { world_view, frame, interface }
   let recordings = { total: 0, items: [] };
   let listVersion = null;
   let dragging = false;
   let busy = false;
+  let viewError = false;
   let restoring = false;             // окно уже смотрит запись (вкладку открыли заново) — подтянуть кадр
   let leaving = false;               // окно вышло из записи по нашему ответу, а модель с watching ещё старая
   let selected = null;               // запись, выбранная щелчком в дереве файлов (не включена)
@@ -210,15 +214,16 @@ export function mount(host, api) {
   // показывает кадр, пока ползунок тянут. В полёте не больше одного вызова; пока он идёт, копится только последний кадр.
   let scrubBusy = false, scrubNext = null;
   function scrub(position) {
-    if (shown && shown.frame && shown.frame.position === position && !scrubBusy) { paintFrameLabel(); return; }   // уже показан
-    paintFrameLabel(position);
-    if (scrubBusy) { scrubNext = position; return; }
-    scrubBusy = true;
-    call('play_seek', { position }).then((v) => {
-      scrubBusy = false;
-      take(v);
-      if (scrubNext !== null) { const next = scrubNext; scrubNext = null; scrub(next); }
-    });
+    if (shown && shown.frame && shown.frame.position === position && !scrubBusy && viewState.phase === 'ready') return;
+    const intent = api.worldView.begin(); // до очереди RPC: предыдущая цель уже устарела
+    scrubNext = { position, intent };
+    drainScrub();
+  }
+  async function drainScrub() {
+    if (scrubBusy || !scrubNext) return;
+    const next = scrubNext; scrubNext = null; scrubBusy = true;
+    try { take(await call('play_seek', { position: next.position }, next.intent)); }
+    finally { scrubBusy = false; drainScrub(); }
   }
 
   // Анимация графа этого окна — погашена, пока тянут ползунок (настройка модуля, по умолчанию да). Ручка gui сама
@@ -268,10 +273,14 @@ export function mount(host, api) {
   const stopNext = holdStep(nextBtn, +1);
 
   // --- вызовы ---
-  async function call(op, args) {
+  const viewingOps = new Set(['play_open', 'play_seek', 'play_step', 'play_close']);
+  async function call(op, args, begun) {
+    const intent = viewingOps.has(op) ? await (begun === undefined ? api.worldView.begin() : begun) : undefined;
+    if (intent !== undefined) latestIntent = Math.max(latestIntent, intent);
     busy = true;
     try {
-      const r = await api.call(op, args);
+      const r = await api.call(op, args, { intent, shown: op === 'play_return_here' ? viewState.shown : undefined });
+      if (intent !== undefined && intent !== latestIntent) return undefined;
       note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
       return r && r.status === 'done' ? r.value : undefined;
     } finally {
@@ -290,9 +299,16 @@ export function mount(host, api) {
   // ответ просмотра: { world_view, frame, interface } | { world_view: null }
   function take(value) {
     if (value === undefined) return;
-    if (value && 'world_view' in value && value.world_view === null) { shown = null; leaving = true; }
-    else if (value && value.world_view) { shown = value; leaving = false; }
+    if (value && 'world_view' in value && value.world_view === null) { shown = null; requested = null; leaving = true; }
+    else if (value && value.world_view) { requested = value; leaving = false; syncShown(); }
     paint();
+  }
+
+  function syncShown() {
+    const spec = viewState.shown;
+    if (requested && spec && spec.intent === latestIntent &&
+        spec.source === requested.world_view.source && spec.position.at === requested.frame.position &&
+        (viewState.phase === 'published' || viewState.phase === 'ready')) shown = requested;
   }
 
   async function refreshList() {
@@ -412,23 +428,25 @@ export function mount(host, api) {
 
   function paintPlayback() {
     let watching = myWatch();
-    if (!watching) { shown = null; leaving = false; } // окно вышло из записи (кнопкой вкладки, плашкой gui, gone)
+    if (!watching) { shown = null; requested = null; leaving = false; } // окно вышло из записи (кнопкой вкладки, плашкой gui, gone)
     if (leaving) watching = null;                    // ответ «вышли» пришёл раньше модели — модели не верим
-    if (watching && !shown && !restoring) {
+    if (watching && !shown && !requested && !restoring) {
       restoring = true;
       call('play_seek', { position: watching.at }).then((v) => { restoring = false; take(v); });
     }
-    const replay = !!(watching && shown);
+    const replay = !!(watching && (shown || requested));
     showing.textContent = `${tx('showing')} ${tx(replay ? 'replay' : 'live')}`;
     showing.classList.toggle('rt__blink', replay);
     play.style.display = replay ? '' : 'none';
     if (!replay) return;
-    const f = shown.frame;
+    const f = (requested || shown).frame;
     if (!dragging) slider.update({ min: 0, max: Math.max(1, f.count - 1), value: f.position });
     paintFrameLabel();
-    const missing = shown.interface && shown.interface.exists === false;
+    const info = requested || shown;
+    const missing = info.interface && info.interface.exists === false;
     warn.textContent = missing ? `⚠ ${tx('noInterface')}` : '';
-    hereBtn.update({ label: tx('returnHere'), disabled: missing });
+    hereBtn.update({ label: tx('returnHere'), disabled: missing || viewState.phase !== 'ready',
+      busy: viewState.phase === 'loading' || viewState.phase === 'published' });
     stopBtn.update({ label: tx('stop') });
   }
 
@@ -502,6 +520,12 @@ export function mount(host, api) {
     paint();
   }
 
+  const offView = api.on('world_view', (v) => {
+    viewState = v; latestIntent = Math.max(latestIntent, v.intent);
+    if (v.phase === 'error') { viewError = true; note.textContent = tx('failed') + (v.error || ''); }
+    else if (viewError) { viewError = false; note.textContent = ''; }
+    syncShown(); paintPlayback();
+  });
   const offState = api.on('state', (ev) => { model = fold(ev); onModel(); });
   const offLang = api.on('lang', () => { paintForm(); paint(); });
   const offOpen = api.on('open', opened);
@@ -512,7 +536,7 @@ export function mount(host, api) {
 
   return {
     destroy() {
-      offState(); offLang(); offOpen();
+      offState(); offLang(); offOpen(); offView();
       stopPrev(); stopNext(); stopHolding();
       for (const off of offs) off();
       for (const row of bpRows) { Toggle.release(row.toggle); Button.release(row.del); }

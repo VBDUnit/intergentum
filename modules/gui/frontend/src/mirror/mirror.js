@@ -32,6 +32,15 @@ export function createMirror() {
   const feedSubs = new Map();     // id → {refs, state, listeners:Set}
   const bodyReqs = new Map();
   let reqSeq = 0;
+  let viewIntent = 0, viewScope = 0;
+  const viewWatchers = new Set();
+  let viewState = { phase: 'idle', intent: 0, shown: null };
+  function viewStatus(value) {
+    if (value.intent !== viewIntent) return;
+    if (value.scope != null) viewScope = value.scope;
+    viewState = { ...viewState, ...value };
+    for (const fn of viewWatchers) fn(viewState);
+  }
   let fsWatched = [];              // раскрытые папки дерева — последний набор (новому воркеру после перезапуска)
 
   const A = {
@@ -52,7 +61,19 @@ export function createMirror() {
     pause(on) { m.paused = on; link.send({ type: 'pause', on }); },
     resync() { link.send({ type: 'resync' }); },
     // граф погасил бусину узелка (флаг FADING) — шаг 2 растворения: модель отпускает запись (world.js, freeGhost)
-    freed(slot, sgen) { link.send({ type: 'freed', slot, sgen }); },
+    freed(slot, sgen) { link.send({ type: 'freed', slot, sgen, world: m.world }); },
+    worldView: {
+      begin() {
+        const intent = ++viewIntent;
+        for (const r of bodyReqs.values()) r.reject(new Error('представление меняется'));
+        bodyReqs.clear();
+        viewStatus({ phase: 'loading', intent });
+        link.send({ type: 'view_intent', intent });
+        return intent;
+      },
+      get state() { return viewState; },
+      watch(fn) { viewWatchers.add(fn); return () => viewWatchers.delete(fn); },
+    },
     // представления: fn(changes) в такте, когда что-то изменилось
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     // глобальная переменная мира: fn(значение | undefined) сразу (если известна) и при каждом изменении
@@ -112,6 +133,7 @@ export function createMirror() {
     m.world = null;
     for (const [req, r] of bodyReqs) { bodyReqs.delete(req); r.reject(new Error('воркер перезапущен')); }
     if (m.sourceCfg) link.send({ type: 'start', source: m.sourceCfg });
+    link.send({ type: 'view_intent', intent: viewIntent });
     if (m.paused) link.send({ type: 'pause', on: true });
     for (const id of feedSubs.keys()) link.send({ type: 'subscribe', id });
     if (fsWatched.length) link.send({ type: 'fs_watch', ids: fsWatched });
@@ -119,6 +141,8 @@ export function createMirror() {
 
   link.onMessage((msg) => {
     if (msg.type === 'pack') { packs.push(msg); Clock.wake(); }
+    else if (msg.type === 'world_view_status') viewStatus(msg);
+    else if (msg.type === 'modules') applyModules(msg.modules);
     else if (msg.type === 'body') {
       const r = bodyReqs.get(msg.req);
       if (!r) return;
@@ -139,11 +163,20 @@ export function createMirror() {
       // world — источник перезапущен, мир новый; diedUs — время смерти по кадру (параллельно died; null — неизвестно:
       // смерть пришла в I-кадре или перезагрузке — когда умерла на самом деле, не знаем)
       const changes = { created: [], died: [], diedUs: [], attr: [], feed: [], gone: [], resets: false, world: false, fs: null };
-      for (const p of packs.splice(0)) applyPack(p, changes);
-      link.send({ type: 'ack' });
+      const received = packs.splice(0), accepted = [];
+      for (const p of received) {
+        const ok = (p.intent == null || p.intent === viewIntent) && (p.scope == null || p.scope === viewScope) &&
+          (!p.view || !viewState.spec || p.view.revision === viewState.spec.revision);
+        if (ok) { applyPack(p, changes); accepted.push(p); }
+        else link.send({ type: 'ack', seq: p.seq, accepted: false });
+      }
       m.lastApplyMs = performance.now() - t0;
       if (changes.created.length || changes.died.length || changes.attr.length || changes.feed.length || changes.gone.length || changes.resets || changes.fs) {
         for (const fn of watchers) fn(changes);
+      }
+      for (const p of accepted) {
+        if (p.view) viewStatus({ phase: 'published', intent: viewIntent, shown: p.view, spec: p.view });
+        link.send({ type: 'ack', seq: p.seq, accepted: true });
       }
     },
   });
@@ -295,7 +328,7 @@ export function createMirror() {
     const req = ++reqSeq;
     return new Promise((resolve, reject) => {
       bodyReqs.set(req, { resolve, reject });
-      link.send({ type: 'body', req, msg, sgen, index });
+      link.send({ type: 'body', req, msg, sgen, index, world: m.world });
     });
   }
 

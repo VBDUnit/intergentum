@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+// Оснастка: настоящий движок, его такты и DOM; кадры 078, привязка и оформление GUI.
+import { createGraphBinding } from '../../modules/gui/frontend/src/views/graph/graph-binding.js';
+import { createCaptions } from '../../modules/gui/frontend/src/views/graph/caption.js';
+import { createWorld, takeChanges } from '../../modules/gui/frontend/src/world/world.js';
+import { applyFrameBytes } from '../../modules/gui/frontend/src/world/apply.js';
+import { encodeBlock } from '../../modules/gui/frontend/src/stream/codec078/writer.js';
+import * as B from '../../modules/gui/frontend/src/stream/frame/build.js';
+
+export async function testGraphReplacement(check) {
+  const host = document.createElement('div');
+  host.style.cssText = 'width:1000px;height:700px;position:relative'; document.body.append(host);
+  const engine = R26.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+    config: { debugHud: false, accessValidator: true, enableAnimations: false,
+      assetsBase: '/modules/gui/frontend/vendor/engine/assets/' } });
+  engine.attach(host);
+  let w = createWorld();
+  const A = { cap: 0 }, watchers = new Set();
+  const mirror = { A, get byId() { return w.byId; },
+    watch(fn) { watchers.add(fn); return () => watchers.delete(fn); }, listen() { return () => {}; }, freed() {} };
+  const binding = createGraphBinding(engine, mirror), captions = createCaptions(engine, binding, mirror);
+  const u = engine.universe, d = engine.demiurge;
+  const header = (n) => B.header({ kind: 'I', number: n, base: null, timeUs: n });
+  const activity = (id, kind, room, emitter, meta = B.meta()) => B.activity({ id, kind, room, emitter, meta, rootId: kind === 'room' ? (id === 'room' ? 'parent' : 'child') : null, createdUs: 1 });
+  const decoration = B.meta([['global', 'gui.caption_override', null, 'custom'],
+    ['local', 'gui.caption', 'gui', 'CUSTOM CAPTION'], ['global', 'gui.caption_progress', null, 50]]);
+  const scene = (decorated, many = 0) => [activity('room', 'room', null, null),
+    activity('parent', 'agent', 'room', 'room', decorated ? decoration : B.meta()),
+    activity('nested', 'room', 'room', 'parent'), activity('child', 'agent', 'nested', 'nested'),
+    ...Array.from({ length: many }, (_, k) => activity(`tool${k}`, 'tool', 'nested', k < 8 ? 'child' : `tool${Math.floor((k - 8) / 8)}`))];
+  let serial = 0;
+  async function replace(records) {
+    w = createWorld();
+    check((await applyFrameBytes(w, encodeBlock([header(++serial), ...records]))).ok, 'I frame');
+    const changes = takeChanges(w);
+    Object.assign(A, w.A, { present: w.A.used,
+      meta: w.A.meta.map((m) => m ? [...m.values()].map((v) => [v.area, v.name, v.owner, v.value]) : []) });
+    for (const fn of watchers) fn({ world: true, resets: true, created: changes.acts, attr: [], died: [], gone: [] });
+    // Порядок production graph-view: очередь → оформление → полный кадр. Ещё такт — оформление новых тел.
+    for (let n = 0; n < 4; n++) { binding.flush(); captions.sync(); engine.step(1 / 60); }
+    check(engine.debug.check().length === 0, 'engine invariants: ' + JSON.stringify(engine.debug.check()));
+    check(!u._halted && !u.stats.nanTrap, 'lifecycle/NaN guard');
+    check(binding.stats.lost === 0 && binding.stats.undissolved === 0, 'lost or undissolved bodies');
+    const ids = [];
+    for (let i = 0; i < u.count; i++) if (u.flags[i] & 1) {
+      ids.push(d.meta[i].activityId);
+      const fact = [0, 0], target = [0, 0];
+      R26.math.getWorldPos(u, i, fact); R26.math.localTargetToWorld(u, i, target);
+      check([...fact, ...target].every(Number.isFinite), 'non-finite world coordinates');
+    }
+    check(ids.length === w.byId.size && new Set(ids).size === ids.length, 'projection body set');
+    for (let e = 0; e < engine.dom.edgeEls.length; e++) if (engine.dom.edgeEls[e]?.parentNode) {
+      check(e < u.edgeCount && u.edgeSrc[e] >= 0 && u.edgeDst[e] >= 0, 'orphan DOM edge');
+      check((u.flags[u.edgeSrc[e]] & 1) && (u.flags[u.edgeDst[e]] & 1), 'DOM edge to missing body');
+    }
+  }
+  try {
+    await replace(scene(true, 20));
+    check(d.meta[binding.nodeOfActivity('parent')].kind === 'CUSTOM CAPTION', 'initial caption');
+    const camera = engine.getCamera();
+    for (let i = 0; i < 8; i++) {
+      await replace(scene(true, i % 2 ? 20 : 0));
+      check(d.meta[binding.nodeOfActivity('parent')].kind === 'CUSTOM CAPTION', 'caption after reset');
+      check(d.meta[binding.nodeOfActivity('parent')].progress === 0.5, 'progress after reset');
+      check(JSON.stringify(engine.getCamera()) === JSON.stringify(camera), 'camera changed by replacement');
+    }
+    await replace(scene(false));
+    check(d.meta[binding.nodeOfActivity('parent')].progress == null, 'stale progress');
+    check(d.meta[binding.nodeOfActivity('parent')].kind !== 'CUSTOM CAPTION', 'stale caption');
+    // Функциональная проверка ёмкости, без аппаратно-зависимых порогов времени.
+    for (const count of [1000, 10000]) {
+      await replace(scene(false, count));
+      await replace(scene(true));
+      check(u.edgeCount === 1, 'large-to-small edge set');
+    }
+    await replace([]);
+    check(!engine.dom.edgeEls.some((el) => el?.parentNode), 'edges after empty scene');
+  } finally { captions.destroy(); binding.destroy(); engine.detach(); host.remove(); }
+}
