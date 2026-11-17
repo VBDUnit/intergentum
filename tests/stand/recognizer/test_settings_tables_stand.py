@@ -303,3 +303,10 @@ class LimitsTest(RecognizerStandCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class AttachmentDefaultTest(unittest.TestCase):
+    def test_path_repair_is_enabled_in_schema_and_shipped_settings(self):
+        self.assertTrue(_code('schema').AttachmentSettings().allow_paths_instead_of_chunks)
+        self.assertTrue(settings().attachments.allow_paths_instead_of_chunks)
+        self.assertTrue(_raw_settings()['attachments']['allow_paths_instead_of_chunks'])

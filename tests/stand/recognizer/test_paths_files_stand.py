@@ -58,3 +58,26 @@ class PathsFilesTest(RecognizerStandCase):
         self.assertEqual(len(answers), 2)
         self.assertTrue(all(m.chunks for m in answers))
         self.assert_no_warnings(self.kernel)
+
+    async def test_list_dir_dot_stays_a_path_with_option_on_and_off(self):
+        world.makedirs(self.workspace + '/nested', exist_ok=True)
+        world.write_bytes(self.workspace + '/nested/marker.txt', b'marker')
+        constraints = self.always_true('list_dir').replace(
+            '  path:\n    constraint: |\n      assert: const.true\n',
+            '  path:\n    constraint: |\n      assert: path.inside\n      dir: "{{global.working_dir}}"\n')
+        self.right(self.agent_id, 'list_dir', extra=constraints)
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = enabled
+                message_id = self.say(self.agent_id, 'tool: list_dir\npath: .\nmax_depth: 3\nformat: yaml')
+                def answer():
+                    feed = self.feed(self.agent_id)
+                    position = next(i for i, message in enumerate(feed) if message.id == message_id)
+                    return feed[position + 1]
+                self.assertTrue(await self.wait_for(lambda: bool(answer().chunks)))
+                text = self.text_of(answer())
+                self.assertIn(self.workspace.replace('\\', '/'), text)
+                self.assertIn('marker.txt', text)
+                self.assertFalse(self.meta_of(answer()).get('recognizer.refused'))
+                self.assertFalse(any(self.meta_of(m).get('recognizer.path_read') for m in self.feed(self.agent_id)))
+        self.assert_no_warnings(self.kernel)
