@@ -34,6 +34,9 @@
         assert: const.true
 - tool: write_file
   arguments:
+    mode:
+      constraint: |
+        assert: const.true
     path:
       constraint: |
         assert: const.true
@@ -57,31 +60,19 @@
     path:
       constraint: |
         assert: const.true
-    files:
-      constraint: |
-        assert: const.true
-    folders:
-      constraint: |
-        assert: const.true
     max_depth:
       constraint: |
         assert: const.true
     filter:
       constraint: |
         assert: const.true
-    max_entries:
+    max_lines:
       constraint: |
         assert: const.true
-    max_files_per_folder:
-      constraint: |
-        assert: const.true
-    max_folders_per_folder:
+    max_line_length:
       constraint: |
         assert: const.true
     format:
-      constraint: |
-        assert: const.true
-    context:
       constraint: |
         assert: const.true
 - tool: read_binary_file

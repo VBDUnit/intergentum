@@ -9,10 +9,16 @@ import dataclasses
 import importlib
 import os
 
+from kernel.entities.chunks import TextChunk
+from tests._support.frames import as_module
 from tests.stand.files.test_tools_reading import MARKDOWN, ToolsCase
 
 
 class WriteTest(ToolsCase):
+    def chunk(self, data):
+        with as_module('tester'):
+            return self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(data, extension='bin')
+
     def read(self, name):
         with open(os.path.join(self.workspace, self.rel(name)), 'rb') as handle:
             return handle.read()
@@ -29,6 +35,84 @@ class WriteTest(ToolsCase):
         self.put('bom.txt', '﻿старое\n'.encode('utf-8'))
         await self.call('write_file', path=self.rel('bom.txt'), text='новое\n')
         self.assertEqual(self.read('bom.txt'), '﻿новое\n'.encode('utf-8'))
+
+    async def test_auto_binary_keeps_original_bytes_even_for_text(self):
+        self.module_state.SETTINGS.tools.text_max_size = 2
+        self.module_state.SETTINGS.feed_io.window_bytes = 3
+        for name, data in (('utf8.txt', 'новое\n'.encode('utf-8')),
+                           ('bom.txt', 'новое\n'.encode('utf-8-sig')),
+                           ('raw.bin', b'\x00\xff\r\n'), ('empty.bin', b'')):
+            self.put(name, 'старый текст в windows-1251\r\n'.encode('cp1251'))
+            answer = await self.call('write_file', path=self.rel(name), content=(self.chunk(data),))
+            self.assertEqual(self.read(name), data, answer)
+            self.assertIn(str(len(data)), answer)
+
+    async def test_text_chunk_and_forced_utf8_transport_preserve_destination_format(self):
+        for name, content, mode in (('text.txt', TextChunk('новый\nтекст\n'), 'auto'),
+                                    ('upload.txt', self.chunk('новый\nтекст\n'.encode('utf-8')), 'text')):
+            self.put(name, 'старый текст в windows-1251\r\n'.encode('cp1251'))
+            answer = await self.call('write_file', path=self.rel(name), content=(content,), mode=mode)
+            self.assertEqual(self.read(name), 'новый\r\nтекст\r\n'.encode('cp1251'), answer)
+
+    async def test_binary_expect_and_yaml_reply(self):
+        self.put('s.bin', b'original')
+        info = await self.call('get_file_info', path=self.rel('s.bin'))
+        stamp = info.rsplit(' ', 1)[-1]
+        answer = await self.call('write_file', path=self.rel('s.bin'), content=(self.chunk(b'\xffnew'),),
+                                 expect=stamp, format='yaml')
+        data = self.kernel.kernel_load_yaml_non_atomic(answer)
+        self.assertEqual((data['size'], self.read('s.bin')), (4, b'\xffnew'))
+        self.assertNotEqual(data['stamp'], stamp)
+        stale = await self.call('write_file', path=self.rel('s.bin'), content=(self.chunk(b'bad'),),
+                                expect=stamp, format='yaml')
+        self.assertTrue(self.kernel.kernel_load_yaml_non_atomic(stale)['changed'])
+        self.assertEqual(self.read('s.bin'), b'\xffnew')
+
+    async def test_create_accepts_both_chunk_kinds_and_refuses_existing(self):
+        for name, content, expected in (('binary.txt', self.chunk(b'\xff\x00'), b'\xff\x00'),
+                                        ('text.txt', TextChunk('привет'), 'привет'.encode('utf-8'))):
+            answer = await self.call('create_file', path=self.rel(name), content=(content,))
+            self.assertEqual(self.read(name), expected, answer)
+            await self.call('create_file', path=self.rel(name), content=(self.chunk(b'replacement'),))
+            self.assertEqual(self.read(name), expected)
+        answer = await self.call('create_file', path=self.rel('encoded.txt'),
+                                 content=(self.chunk('привет'.encode('utf-8')),), mode='text', encoding='cp1251')
+        self.assertEqual(self.read('encoded.txt'), 'привет'.encode('cp1251'), answer)
+
+    async def test_invalid_input_leaves_destination_untouched(self):
+        self.put('keep', b'keep')
+        for args in ({'content': (self.chunk(b'\xff'),), 'mode': 'text'},
+                     {'content': (self.chunk(b'x'),), 'encoding': 'cp1251'},
+                     {'content': (TextChunk('x'),), 'mode': 'attachment'},
+                     {'text': 'x', 'mode': 'attachment'}, {'text': 'x', 'mode': 'guess'},
+                     {'text': 'x', 'content': (self.chunk(b'x'),)},
+                     {'content': (self.chunk(b'x'), self.chunk(b'y'))}, {}):
+            answer = await self.call('write_file', path=self.rel('keep'), **args)
+            self.assertEqual(self.read('keep'), b'keep', answer)
+        self.module_state.SETTINGS.tools.text_max_size = 1
+        answer = await self.call('write_file', path=self.rel('keep'),
+                                 content=(self.chunk(b'long'),), mode='text')
+        self.assertEqual(self.read('keep'), b'keep', answer)
+
+    async def test_attachment_mode_and_binary_overwrite_directory_refusal(self):
+        answer = await self.call('write_file', path=self.rel('new/deep/file.bin'),
+                                 content=(self.chunk(b'\xff'),), mode='attachment')
+        self.assertEqual(self.read('new/deep/file.bin'), b'\xff', answer)
+        answer = await self.call('write_file', path=self.rel('new'), content=(self.chunk(b'bad'),))
+        self.assertTrue(os.path.isdir(os.path.join(self.workspace, self.rel('new'))), answer)
+
+    async def test_binary_content_uses_virtual_disk_routing(self):
+        await self.call('create_virtual_disk', name='/universal-write', size='4MB', children_visible='false')
+        try:
+            for tool in ('write_file', 'create_file'):
+                path = f'/universal-write/{tool}.txt'
+                answer = await self.call(tool, path=path, content=(self.chunk(b'\xff\x00'),))
+                found = await self.call('get_file_info', path=path, format='yaml')
+                self.assertEqual(self.kernel.kernel_load_yaml_non_atomic(found)['size'], 2, answer)
+                await self.call('write_file', path=path, content=(TextChunk('text'),))
+                self.assertIn('text', await self.call('read_file', path=path))
+        finally:
+            await self.call('delete_virtual_disk', name='/universal-write')
 
     async def test_unencodable_character_leaves_file_untouched(self):
         original = 'текст в windows-1251 для проверки\r\n'.encode('cp1251')

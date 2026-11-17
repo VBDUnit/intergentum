@@ -11,10 +11,10 @@
 
 - **`fs_read_text { id, limit }`** → `read_file(path, mode=text, max_len, format=yaml)` → `{text, encoding, newline, bom, mtime,
   size, expect, truncated}`; не текст — отказ `not_text` (окно покажет файл двоичным).
-- **`fs_write_text { id, text | upload, expect }`** → `write_file(path, text | content, expect, format=yaml)` →
+- **`fs_write_text { id, text | upload, expect }`** → `write_file(path, text | content, expect, mode=text, format=yaml)` →
   `{mtime, size, expect}`; штамп не совпал — `changed` со свежими `{mtime, size, expect}` в значении. Большой текст —
   чанком из мешка загрузок (аргумент `content`).
-- **`fs_list { id }`** → `list_dir(path, max_entries)` (`format=yaml`, один уровень) → `{entries, total}`; запись —
+- **`fs_list { id }`** → `list_dir(path, max_lines=1000000, max_line_length=1000000)` (`format=yaml`, один уровень) → `{entries, total}`; запись —
   кортеж той же формы, что запись дерева в кадре: `[id, родитель, вид, имя, размер, создан (мкс), изменён (мкс),
   флаги]`. Строка без номера записи дерева (модель её ещё не держит) отдаётся с `id = None`: окно её показывает, но не
   открывает.
@@ -176,7 +176,7 @@ class FilesIoIntents:
             self._server.uploads.check(upload, command.session)
 
         async def job():
-            arguments = (('path', path),)
+            arguments = (('path', path), ('mode', 'text'))
             chunks = ()
             if upload is not None:
                 chunk = await self._server.uploads.take(upload, command.session)
@@ -202,9 +202,8 @@ class FilesIoIntents:
         entry_id, path = self._path(args, DIR_KINDS)
 
         async def job():
-            data, failed = await self._data(LIST_TOOL, (('path', path), ('max_entries', LIST_ALL),
-                                                       ('max_files_per_folder', LIST_ALL),
-                                                       ('max_folders_per_folder', LIST_ALL)))
+            data, failed = await self._data(LIST_TOOL, (('path', path), ('max_lines', LIST_ALL),
+                                                       ('max_line_length', LIST_ALL)))
             if failed:
                 return failed
             if 'refused' in data:

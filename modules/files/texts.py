@@ -74,6 +74,16 @@ FIXED = {
              'en': 'about {from_percent}–{to_percent}% of the file (bytes {start}–{end} of {size})'},
     # --- листинги и сведения ---
     'listing_header': {'ru': '{path}: {count}', 'en': '{path}: {count}'},
+    'listing_partial': {'ru': '… список неполный (max_lines={limit}); уточни path/filter',
+                         'en': '… partial listing (max_lines={limit}); narrow path/filter'},
+    'listing_clamped': {'ru': 'Пути сокращены; не копируй их, уточни path/filter.',
+                         'en': 'Paths are abbreviated; do not copy them, narrow path/filter.'},
+    'listing_filter_conflict': {'ru': 'filter: ??only_dirs?? и ??only_files?? нельзя указывать вместе',
+                                 'en': 'filter: ??only_dirs?? and ??only_files?? cannot be combined'},
+    'listing_width_depth': {'ru': 'max_line_length={width}: для YAML с max_depth={depth} нужно не меньше {minimum} '
+                                 'символов, включая отступы и маркер сокращения',
+                            'en': 'max_line_length={width}: YAML with max_depth={depth} needs at least {minimum} '
+                                  'characters including indentation and the clamp marker'},
     'listing_empty': {'ru': '{path}: ничего', 'en': '{path}: nothing'},
     'listing_totals': {'ru': '(всего в папке {files} файлов и {folders} подпапок)',
                        'en': '({files} files and {folders} subfolders in this folder in total)'},
@@ -121,8 +131,12 @@ FIXED = {
                   'en': 'content is exactly one chunk, {count} given'},
     'content_too_large': {'ru': '«{name}»: {size} байт — больше потолка {limit} байт для текста; файл не тронут',
                           'en': '«{name}»: {size} bytes — over the {limit}-byte limit for text; the file is untouched'},
-    'content_not_utf8': {'ru': '«{name}» — не текст в UTF-8; файл не тронут (двоичное пишет write_binary_file)',
-                         'en': '«{name}» is not UTF-8 text; the file is untouched (write_binary_file writes binary)'},
+    'content_not_utf8': {'ru': '«{name}» — не текст в UTF-8; файл не тронут (для исходных байтов используй mode=auto)',
+                         'en': '«{name}» is not UTF-8 text; the file is untouched (use mode=auto for original bytes)'},
+    'binary_encoding': {'ru': 'encoding применяется только к тексту; убери encoding для записи исходных байтов '
+                             'или укажи mode=text для преобразования текста UTF-8',
+                        'en': 'encoding applies only to text; omit encoding to write original bytes or use '
+                              'mode=text to convert UTF-8 text'},
     'written': {'ru': '{path}: записано {lines} строк, {size} байт ({codec})',
                 'en': '{path}: {lines} lines, {size} bytes written ({codec})'},
     'written_binary': {'ru': '{path}: записано {size} байт', 'en': '{path}: {size} bytes written'},

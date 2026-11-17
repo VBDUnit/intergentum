@@ -46,16 +46,6 @@ tools:
                 suffix: " "
             - assert: path.inside
               dir: "{{global.working_dir}}/research"
-      files:
-        constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
-      folders:
-        constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
       max_depth:
         constraint: |
           assert: bool.all
@@ -70,48 +60,6 @@ tools:
                 assert: num.in_range
                 min: 1
                 max: 16
-      max_entries:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 5
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 5000
-      max_files_per_folder:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 5
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 5000
-      max_folders_per_folder:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 5
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 5000
       filter:
         constraint: |
           assert: bool.all
@@ -126,11 +74,6 @@ tools:
           assert: str.value_in
           values: [text, yaml]
           case_sensitive: false
-      context:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1992
   - tool: read_file
     arguments:
       mode:
@@ -193,6 +136,10 @@ tools:
           case_sensitive: false
   - tool: write_file
     arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text]
       path:
         constraint: |
           assert: bool.all

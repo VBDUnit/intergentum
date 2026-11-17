@@ -71,7 +71,7 @@ def refuse(key, **values):
     return Refusal(texts.text(key, **values))
 
 
-def answers(body):
+def answers(body, refusal_render=None):
     """Тело тула: `Refusal` и ответ мира `OSError` → текст ответа агенту (при `format=yaml` — `{refused: текст}`);
     остальное — как есть (баг тела)."""
     @functools.wraps(body)
@@ -79,9 +79,10 @@ def answers(body):
         try:
             return await body(**arguments)
         except Refusal as refusal:
-            return _refused(refusal.text, arguments.get('format'), refusal.data)
+            answer = _refused(refusal.text, arguments.get('format'), refusal.data)
         except OSError as error:
-            return _refused(world_text(error), arguments.get('format'))
+            answer = _refused(world_text(error), arguments.get('format'))
+        return refusal_render(answer, arguments) if refusal_render is not None else answer
     return wrapper
 
 
@@ -205,13 +206,14 @@ def meta(*, reading, compress=None, direct=False):
     return tuple(pairs)
 
 
-def tool(body, group, ru, en, arguments, *, reading, contract, timeout=TIMEOUT_LOCAL, compress=None, direct=False):
+def tool(body, group, ru, en, arguments, *, reading, contract, timeout=TIMEOUT_LOCAL, compress=None, direct=False,
+         refusal_render=None):
     """Пара «дескриптор регистрации, тело» и контракт восстановления; описание — со справкой о лентовых точках."""
     description = {'ru': ru + FEED_NOTE['ru'], 'en': en + FEED_NOTE['en']}
     descriptor = dict(name=body.__name__, description=description, arguments=tuple(arguments), group=group,
                       external=True, meta=meta(reading=reading, compress=compress, direct=direct), required=False,
                       default_timeout=timeout)
-    return descriptor, answers(body), contract
+    return descriptor, answers(body, refusal_render), contract
 
 
 def virtual_twin_descriptor(descriptor):

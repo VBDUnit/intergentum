@@ -16,6 +16,8 @@ import shutil
 import tempfile
 
 from kernel.entities.activity import AgentActivityParams
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
 from kernel.launch_config import LaunchConfiguration
 from tests._support.frames import as_module
 from tests._support.module_packages import load_modules
@@ -82,6 +84,8 @@ class ParentsUnderRealRights(ToolsAsyncContractCase):
         arguments = {path_argument: {'constraint': inside}}
         arguments.update({name: {'constraint': 'assert: str.length_in_range\nmin: 0\nmax: 1000000\n'}
                           for name in others})
+        if tool == 'write_file':
+            arguments['mode'] = {'constraint': 'assert: str.value_in\nvalues: [auto, text, attachment]\n'}
         with as_module('tester'):
             await self.kernel.modules.kernel_call_module_function_async(
                 'roles', 'roles_set_tool_grant', activity_id, tool, {'tool': tool, 'arguments': arguments}, 'add')
@@ -103,6 +107,37 @@ class ParentsUnderRealRights(ToolsAsyncContractCase):
             self.assertEqual(stream.read(), '# plan\n')
         self.assertIn(self.research, done.text, 'в ответе — верхняя созданная папка')
         self.assertIn('gpu_nvidia_ai', done.text)
+
+    async def test_listing_limits_are_defaults_without_a_right_to_override(self):
+        os.makedirs(self.research, exist_ok=True)
+        with open(os.path.join(self.research, 'file.txt'), 'w', encoding='utf-8') as stream:
+            stream.write('file')
+        agent = self.agent()
+        await self.grant_inside(agent, 'list_dir', 'path', ('filter', 'format', 'max_depth'))
+
+        async def recognized(arguments):
+            acts = self.kernel.activities
+            before = len(acts.kernel_get_feed_snapshot_non_atomic(agent).messages)
+            with as_module('tester'):
+                text = self.kernel.kernel_generate_tool_call_text_atomic('list_dir', arguments)
+                message = Message((TextChunk(text),), author=agent)
+                acts.kernel_add_message_atomic(agent, message)
+
+            def reply():
+                feed = acts.kernel_get_feed_snapshot_non_atomic(agent).messages
+                return [''.join(c.text for c in m.chunks if isinstance(c, TextChunk))
+                        for m in feed[before:] if m.id != message.id and m.chunks]
+
+            self.assertTrue(await self.wait_for(lambda: any(reply())))
+            return '\n'.join(reply())
+
+        done = await recognized((('path', self.research),))
+        self.assertIn('file.txt', done)
+        for name in ('max_lines', 'max_line_length'):
+            denied = await recognized((('path', self.research), (name, '1000000')))
+            self.assertIn(name, denied)
+            self.assertNotIn('file.txt', denied)
+        self.assert_no_warnings(self.kernel)
 
     async def test_write_binary_file_creates_missing_folders(self):
         agent = self.agent()

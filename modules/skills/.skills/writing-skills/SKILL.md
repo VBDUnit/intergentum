@@ -12,7 +12,8 @@ You never put a skill on a shelf yourself. A skill can grant rights to tools, so
 
 ## Tools your role must give you
 This skill grants no tools. Your role gives them as direct rights:
-- `write_file` — write the skill files into the working folder.
+- `write_file` — write the skill files into the working folder with `text`; use `mode: text` when converting
+  an uploaded UTF-8 chunk into text. Binary `content` in `mode: auto` is saved byte for byte.
 - `find_tools(query)`, `describe_any_tool(name)` — find tools and their arguments, even ones you cannot use.
 - `list_assertions(query)`, `describe_assertion(name)` — the assertions that constrain arguments, with parameters and a tree skeleton.
 - `build_tool_grant(tool_name, constraints)` — text of one right for the rights block, with its problems.
@@ -37,7 +38,7 @@ Copy this checklist and tick items as you go:
 Rights are the dangerous part: the agent keeps them until its role changes. Ask for the minimum.
 1. Find the tool: `find_tools("write file")`, then `describe_any_tool("write_file")` for its arguments.
 2. Every argument the skill lets the agent pass gets a real constraint — no argument is harmless, `const.true` is refused. Find the assertion: `list_assertions("path inside")`, then `describe_assertion("path.inside")` for the parameters.
-3. Build the right: `build_tool_grant("write_file", "path:\n  assert: path.inside\n  dir: '{{global.working_dir}}/reports'\ntext:\n  assert: str.length_in_range\n  min: 0\n  max: 199205\n")`. Fix what it lists.
+3. Build the right: `build_tool_grant("write_file", "path:\n  assert: path.inside\n  dir: '{{global.working_dir}}/reports'\ntext:\n  assert: str.length_in_range\n  min: 0\n  max: 199205\nmode:\n  assert: str.value_in\n  values: [auto, text]\n")`. Fix what it lists.
 4. Put all rights into one block in the body, right under "Tools and their limits": a fenced code block whose info string is `tool-grants`, with the sections `tools:` (the rights) and `deny:` (tool names to forbid). Format and examples: `references/rights.md`.
 5. Repeat every limit in prose next to the block: the model reads prose, the system enforces the block. They must say the same.
 Never ask for: role changes, the full tool list, creating agents, teaching skills to others — a skill cannot grant them. Reading the skill's own folder is given automatically; do not add it.

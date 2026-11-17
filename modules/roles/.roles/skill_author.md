@@ -96,6 +96,10 @@ tools:
               dir: "{{global.working_dir}}"
   - tool: write_file
     arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text]
       path:
         constraint: |
           assert: bool.all

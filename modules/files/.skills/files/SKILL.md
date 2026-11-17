@@ -11,12 +11,19 @@ the working folder and on virtual media only; anything outside is refused.
 
 ## Tools you get and their limits
 
-- `list_dir`, `get_file_info` — what is where; up to 16 levels deep, up to 5000 entries per answer.
+- `list_dir`, `get_file_info` — what is where; up to 16 levels deep. Listing defaults to 128 lines and 512
+  characters per line (YAML counts entries). These rights do not allow overriding the output limits.
+  Use `filter="*.md;??only_files??"` for files or `filter="seq_*;??only_dirs??"` for folders.
+  For a partial listing narrow the folder or mask. Never copy paths marked `...[*path_was_clamped*]...` into
+  another tool: they are abbreviated. Choose a narrower listing to obtain the complete path.
 - `read_file` — auto: small text directly, other files as attachments; `mode: text` forces text (up to 199205
   characters per call), `mode: attachment` returns the original file. `read_binary_file` always returns an attachment.
 - `search_files` — by name or by content (text, word, glob, regex); up to 1000 results. A file as `path` — the
   lines of that file (like grep).
-- `write_file` — a text file; `write_binary_file` — an attachment saved as a file. Writing (and `move_file`,
+- `write_file` — text via `text`, or one attachment via `content`. In default `mode: auto`, text chunks use the
+  file's encoding; binary chunks keep their exact bytes, even if they contain text. `mode: text` interprets a binary
+  chunk as UTF-8 text and converts it to the destination encoding. `mode: attachment` requires a binary chunk;
+  omit `encoding` when saving original bytes. `write_binary_file` remains available for compatibility. Writing (and `move_file`,
   `copy_file`) normally makes missing folders of the path itself; if the answer still says the folder does not
   exist, the operator turned that off — create it with `create_directory` and write again.
 - `copy_file`, `create_directory`, `delete_file`.
@@ -54,16 +61,6 @@ tools:
                 - assert: path.inside
                   dir: "{{global.working_dir}}"
                 - assert: path.on_virtual
-      files:
-        constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
-      folders:
-        constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
       max_depth:
         constraint: |
           assert: bool.all
@@ -78,48 +75,6 @@ tools:
                 assert: num.in_range
                 min: 1
                 max: 16
-      max_entries:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 5000
-      max_files_per_folder:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 5000
-      max_folders_per_folder:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 5000
       filter:
         constraint: |
           assert: bool.all
@@ -134,11 +89,6 @@ tools:
           assert: str.value_in
           values: [text, yaml]
           case_sensitive: false
-      context:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1992
   - tool: get_file_info
     arguments:
       path:
@@ -357,6 +307,19 @@ tools:
           max: 1992
   - tool: write_file
     arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text, attachment]
+      content:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
       path:
         constraint: |
           assert: bool.all
@@ -627,10 +590,10 @@ deny: []
 Copy this checklist and tick items as you go:
 - [ ] 1. Look before you touch: `list_dir(path=".", max_depth="2")`.
 - [ ] 2. Read what you need: `read_file(path="notes.md")`; a picture or a document —
-  `read_binary_file(path="photo.png")`, it comes as an attachment for the tools of its type.
+  `read_file(path="photo.png", mode="attachment")`, it comes as an attachment for the tools of its type.
 - [ ] 3. Do the work with the tools of your other skills; their results come to you as attachments.
 - [ ] 4. Save only what the human should keep: a text — `write_file(path="report.md", text="…")`; an
-  attachment — `write_binary_file(path="result.png", content="<attachment name>")`.
+  attachment — `write_file(path="result.png", content="<attachment name>")`.
 - [ ] 5. Verify (below), then report.
 
 ## Verify

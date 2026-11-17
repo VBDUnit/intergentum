@@ -11,6 +11,10 @@ One fenced code block in the body of SKILL.md, info string `tool-grants`, strict
 tools:
   - tool: write_file
     arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text]
       path:
         constraint: |
           assert: path.inside
@@ -62,6 +66,10 @@ A skill that writes reports into one folder and must not delete or run commands:
 tools:
   - tool: write_file
     arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text]
       path:
         constraint: |
           assert: path.inside

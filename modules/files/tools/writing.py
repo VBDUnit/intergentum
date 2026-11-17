@@ -4,8 +4,10 @@
 `edit_markdown_section`, `append_markdown_section`, `create_directory`, `move_file`, `copy_file`, `delete_file`.
 
 Пишущие по существующему путь не подставляют (вид `EXISTING`); у нового пути (вид `NEW`) родителя тул не проверяет —
-недостающие папки создаёт акт записи модуля по настройке `[write].create_parents`, иначе отвечает мир. Запись — в кодировке файла с его BOM и переводами строк (канон кодировок), новые файлы — по
-`[encoding]`. Проверка штампа `expect` и запись — под замком файла модуля: окна «проверил, потом записал» нет.
+недостающие папки создаёт акт записи модуля по настройке `[write].create_parents`, иначе отвечает мир. Текст — в
+кодировке файла с его BOM и переводами строк, новые текстовые файлы — по `[encoding]`; бинарные вложения — исходными
+байтами без перекодирования. Проверка штампа `expect` и запись — под замком файла модуля: окна «проверил, потом
+записал» нет.
 Ответ — отчёт: что изменилось и фрагмент вокруг правки с номерами строк.
 
 Восстановление после снимка (арх §16): дописывания и перенос — ОБРЫВ; остальное — РЕСТАРТ, у `copy_file` без
@@ -13,14 +15,17 @@
 import dataclasses
 
 from kernel.acts import names as act_names
-from kernel.entities.chunks import TextChunk
+from kernel.entities.chunks import BinaryChunk, TextChunk
 from modules.files import fuzzy, markdown, state, texts
 from modules.files.public import binary
 from modules.files.tools import paths as pathing
 from modules.files.tools import textfile
 from modules.files.tools.common import (ABORT, FORMAT_YAML, GROUP_WRITING, RESTART, RESTARTED, TIMEOUT_HEAVY, argument,
-                                        as_bool, as_format, data_answer, format_argument, joined, locked, refuse, tool)
+                                        as_bool, as_choice, as_format, data_answer, format_argument, joined, locked,
+                                        refuse, tool)
 from modules.files.tools.reading import find_section
+
+WRITE_MODES = ('auto', 'text', 'attachment')
 
 
 def _line_count(text):
@@ -29,9 +34,9 @@ def _line_count(text):
 
 # --- целиком ---
 
-async def write_file(path, text=None, content=None, expect=None, encoding=None, format=None):
+async def write_file(path, text=None, content=None, expect=None, encoding=None, format=None, mode=None):
     form = as_format(format)
-    text = await _new_text(text, content)
+    value = await _new_content(text, content, mode, encoding)
     located = await pathing.locate_async(path, pathing.NEW)
     target = located.path
     async with locked(target):
@@ -39,31 +44,44 @@ async def write_file(path, text=None, content=None, expect=None, encoding=None, 
         textfile.check_expect(target, found, expect)
         if found is not None and found.is_dir:
             raise refuse('not_a_file', path=target)
-        decoded = None
-        if found is not None and (encoding is not None or state.SETTINGS.encoding.auto_detect_overwrite):
-            decoded = await textfile.file_format(target, encoding, found)
-        data, codec = textfile.encoded(text, decoded, encoding)
-        await textfile.write_bytes(target, data)
+        if isinstance(value, BinaryChunk):
+            await binary.write_chunk(value, target)
+            report = texts.text('written_binary', path=target, size=value.size)
+        else:
+            decoded = None
+            if found is not None and (encoding is not None or state.SETTINGS.encoding.auto_detect_overwrite):
+                decoded = await textfile.file_format(target, encoding, found)
+            data, codec = textfile.encoded(value, decoded, encoding)
+            await textfile.write_bytes(target, data)
+            report = texts.text('written', path=target, lines=_line_count(value), size=len(data), codec=codec)
         if form == FORMAT_YAML:
             written = await textfile.info(target)
             return data_answer(located, stamp=textfile.stamp(written, target), size=written.size,
                                modified=textfile.moment(written.modified))
-    return texts.text('written', path=target, lines=_line_count(text), size=len(data), codec=codec)
+    return report
 
 
-async def _new_text(text, content):
-    """Новое содержимое `write_file`: ровно одно из `text` (строкой) и `content` (один чанк — большой текст из окна
-    едет чанком через мешок загрузок, а не копией в аргументах; канон gui «Редактор текстовых файлов»). Текстовый чанк
-    — его текст, бинарный — байты UTF-8, не больше `[tools].text_max_size`."""
+async def _new_content(text, content, mode, encoding):
+    """Общий вход записи/создания: auto выбирает по виду чанка, не по байтам и расширению. В text бинарный чанк
+    — транспорт UTF-8 для редактора GUI; в attachment допустим только бинарный чанк без перекодирования."""
+    chosen = as_choice('mode', 'auto' if mode is None else mode, WRITE_MODES)
     if (text is None) == (not content):
         raise refuse('text_or_content')
     if text is not None:
+        if chosen == 'attachment':
+            raise refuse('one_binary_chunk', count=0)
         return text
     if len(content) != 1:
         raise refuse('one_chunk', count=len(content))
     chunk = content[0]
+    if chosen == 'attachment' and not isinstance(chunk, BinaryChunk):
+        raise refuse('one_binary_chunk', count=len(content))
     if isinstance(chunk, TextChunk):
         return chunk.text
+    if chosen != 'text':
+        if encoding is not None:
+            raise refuse('binary_encoding')
+        return chunk
     limit = state.SETTINGS.tools.text_max_size
     if chunk.size > limit:
         raise refuse('content_too_large', name=chunk.visible_name, size=chunk.size, limit=limit)
@@ -73,15 +91,22 @@ async def _new_text(text, content):
         raise refuse('content_not_utf8', name=chunk.visible_name) from None
 
 
-async def create_file(path, text, encoding=None):
+async def create_file(path, text=None, encoding=None, content=None, mode=None):
+    value = await _new_content(text, content, mode, encoding)
     located = await pathing.locate_async(path, pathing.NEW)
     target = located.path
-    data, codec = textfile.encoded(text, None, encoding)
-    try:
-        await textfile.write_bytes(target, data, False)
-    except FileExistsError:
-        raise refuse('exists', path=target) from None
-    return texts.text('written', path=target, lines=_line_count(text), size=len(data), codec=codec)
+    async with locked(target):
+        if await textfile.link_info(target) is not None:
+            raise refuse('exists', path=target)
+        try:
+            if isinstance(value, BinaryChunk):
+                await binary.write_chunk(value, target, overwrite=False)
+                return texts.text('written_binary', path=target, size=value.size)
+            data, codec = textfile.encoded(value, None, encoding)
+            await textfile.write_bytes(target, data, False)
+        except FileExistsError:
+            raise refuse('exists', path=target) from None
+    return texts.text('written', path=target, lines=_line_count(value), size=len(data), codec=codec)
 
 
 # --- дописывание строки ---
@@ -304,21 +329,35 @@ def _section():
                     'section heading (may go without # and numbering; a path through « > »)')
 
 
+def _content():
+    return argument('content', 'или содержимое одним вложением: текстовый чанк либо бинарные байты',
+                    'or content as one attachment: a text chunk or binary bytes', optional=True, kind='chunks')
+
+
+def _mode():
+    return argument('mode', 'auto — по виду входа: текст либо исходные байты; text — текст (бинарный чанк как UTF-8); '
+                    'attachment — только исходные байты бинарного чанка, без encoding',
+                    'auto — by input kind: text or original bytes; text — text (a binary chunk as UTF-8); '
+                    'attachment — only original binary chunk bytes, without encoding',
+                    optional=True, default='auto')
+
+
 def descriptors():
     path = argument('path', PATH_RU, PATH_EN)
     return (
-        tool(write_file, GROUP_WRITING, 'Перезаписать текстовый файл целиком (нет — создать). Существующий пишется в '
-             'своей кодировке, с его BOM и переводами строк. Для правки куска — edit_file.',
-             'Overwrite a whole text file (create it when missing). An existing file keeps its encoding, BOM and line '
-             'breaks. To change a piece — edit_file.',
+        tool(write_file, GROUP_WRITING, 'Записать файл целиком (нет — создать). Текст сохраняет кодировку, BOM и '
+             'переводы строк существующего файла; бинарное вложение записывается побайтно. Для правки куска — edit_file.',
+             'Write a whole file (create it when missing). Text keeps the existing encoding, BOM and line breaks; '
+             'a binary attachment is written byte for byte. To change a piece — edit_file.',
              (path, argument('text', 'новое содержимое (или content)', 'new content (or content)', optional=True),
-              argument('content', 'или новое содержимое одним чанком: текстовым либо байтами UTF-8',
-                       'or the new content as one chunk: a text chunk or UTF-8 bytes', optional=True, kind='chunks'),
-              _expect(), _encoding(), format_argument()),
+              _content(), _expect(), _encoding(), format_argument(), _mode()),
              reading=False, contract=RESTART),
-        tool(create_file, GROUP_WRITING, 'Создать новый текстовый файл; уже существует — отказ.',
-             'Create a new text file; refused when it exists.',
-             (path, argument('text', 'содержимое', 'content'), _encoding()), reading=False, contract=RESTART),
+        tool(create_file, GROUP_WRITING, 'Создать новый файл из текста или вложения; уже существует — отказ. '
+             'Текст — в выбранной кодировке, бинарное вложение — исходными байтами.',
+             'Create a new file from text or an attachment; refused when it exists. Text uses the chosen encoding, '
+             'a binary attachment keeps its original bytes.',
+             (path, argument('text', 'содержимое (или content)', 'content (or content)', optional=True),
+              _encoding(), _content(), _mode()), reading=False, contract=RESTART),
         tool(append_to_file, GROUP_WRITING, 'Дописать строку в конец файла (журналы, списки).',
              'Append a line to the end of a file (logs, lists).',
              (path, argument('line', 'что дописать', 'what to append'), _expect(), _encoding()),

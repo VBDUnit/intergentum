@@ -133,13 +133,17 @@ get_markdown_toc_level = 5
 
 #@ group = { ru = "Листинги", en = "Listings" }
 #@ title = { ru = "Фильтр имён по умолчанию", en = "Default name filter" }
-#@ help = { ru = "Маска имён файлов для list_dir, если агент свою не дал; папки видны всегда.", en = "File name mask for list_dir when the agent gives none; folders are always shown." }
+#@ help = { ru = "Маски имён через ; для list_dir. ??only_dirs?? — только папки, ??only_files?? — только файлы.", en = "Name masks separated by ; for list_dir. ??only_dirs?? selects folders, ??only_files?? selects files." }
 #@ default = "*"
 list_filter = "*"
-#@ title = { ru = "Лимит узлов дерева каталогов", en = "Directory tree node limit" }
-#@ help = { ru = "Сколько файлов и папок list_dir показывает самое большее. От 10 до 1 000 000.", en = "At most how many files and folders list_dir shows. From 10 to 1,000,000." }
-#@ default = 2000
-tree_max_entries = 2000
+#@ title = { ru = "Строк в ответе list_dir", en = "list_dir answer lines" }
+#@ help = { ru = "Умолчание max_lines: строки всего текстового ответа, включая заголовок и предупреждения; в YAML — число записей. От 1 до 1 000 000.", en = "Default max_lines: all text answer lines, including header and warnings; YAML counts entries. From 1 to 1,000,000." }
+#@ default = 128
+list_max_lines = 128
+#@ title = { ru = "Длина строки list_dir", en = "list_dir line length" }
+#@ help = { ru = "Умолчание max_line_length: длинные пути сокращаются с явным маркером. YAML учитывает отступы, кавычки и экранирование. От 64 до 1 000 000.", en = "Default max_line_length: long paths are shortened with an explicit marker. YAML accounts for indentation, quotes and escaping. From 64 to 1,000,000." }
+#@ default = 512
+list_max_line_length = 512
 #@ title = { ru = "Глубина списка папки", en = "Folder listing depth" }
 #@ help = { ru = "На сколько уровней вглубь list_dir показывает, если агент не дал max_depth. От 1 до 64.", en = "How many levels deep list_dir shows when the agent gives no max_depth. From 1 to 64." }
 #@ default = 1
@@ -149,18 +153,8 @@ list_depth = 1
 #@ default = false
 list_debug = false
 
-#@ title = { ru = "Файлов в каждой папке", en = "Files per folder" }
-#@ help = { ru = "Умолчание max_files_per_folder у list_dir. Положительное целое число.", en = "Default max_files_per_folder for list_dir. A positive integer." }
-#@ min = 1
-#@ default = 128
-max_files_per_folder = 128
-#@ title = { ru = "Подпапок в каждой папке", en = "Subfolders per folder" }
-#@ help = { ru = "Умолчание max_folders_per_folder у list_dir. Скрытые подпапки не обходятся.", en = "Default max_folders_per_folder for list_dir. Omitted subfolders are not traversed." }
-#@ min = 1
-#@ default = 128
-max_folders_per_folder = 128
 #@ title = { ru = "Файлов в запечатанной папке", en = "Files per sealed folder" }
-#@ help = { ru = "Дополнительный предел list_dir при sealed = true в .folder.toml; меньший лимит аргумента сохраняется.", en = "Additional list_dir ceiling for sealed = true in .folder.toml; a smaller argument limit still applies." }
+#@ help = { ru = "Дополнительный предел list_dir при sealed = true в .folder.toml; общий бюджет max_lines сохраняется.", en = "Additional list_dir ceiling for sealed = true in .folder.toml; the total max_lines budget still applies." }
 #@ min = 1
 #@ default = 10
 sealed_max_files_per_folder = 10

@@ -106,18 +106,18 @@ class ListingTest(ToolsCase):
         self.put('a.py', 'x')
         self.put('b.md', 'yy')
         self.put('sub/c.py', 'z')
-        files = await self.call('list_dir', path=self.rel(), folders='false')
+        files = await self.call('list_dir', path=self.rel(), filter='??only_files??')
         self.assertIn('a.py', files)
         self.assertNotIn('sub/', files)
-        folders = await self.call('list_dir', path=self.rel(), files='false')
+        folders = await self.call('list_dir', path=self.rel(), filter='??only_dirs??')
         self.assertIn('sub/', folders)
         self.assertNotIn('a.py', folders)
         only_py = await self.call('list_dir', path=self.rel(), filter='*.py')
         self.assertNotIn('b.md', only_py)
-        self.assertIn('sub/', only_py, 'маска — по файлам: папки видны, иначе по дереву не пройти')
-        nothing = await self.call('list_dir', path=self.rel(), files='false', folders='false')
-        self.assertIn('files', nothing)
-        self.assertIn('folders', nothing)
+        self.assertNotIn('sub/', only_py, 'маска применяется к именам выбранных объектов')
+        nothing = await self.call('list_dir', path=self.rel(), filter='??only_files??;??only_dirs??')
+        self.assertIn('only_files', nothing)
+        self.assertIn('only_dirs', nothing)
 
     async def test_listing_names_a_similar_folder_and_does_not_list_it(self):
         """Похожее не подставляется (права на чужой путь распознаватель не проверял — решение владельца 09.11):
@@ -154,7 +154,7 @@ class ListingTest(ToolsCase):
         shallow = await self.call('list_dir', path=self.rel('t'))
         self.assertNotIn('deep/', shallow)
         self.assertIn('max_depth', shallow, 'глубже потолка есть — сказано, как посмотреть')
-        cut = await self.call('list_dir', path=self.rel('t'), max_depth='3', max_entries='2')
+        cut = await self.call('list_dir', path=self.rel('t'), max_depth='3', max_lines='4')
         self.assertNotIn('b.txt', cut)
 
     async def test_bad_number_is_a_text_refusal(self):
@@ -195,7 +195,7 @@ class ListingYamlTest(ToolsCase):
         self.put('a.py', 'x')
         self.put('b.md', 'yy')
         self.put('sub/c.py', 'z')
-        listed = await self.yaml('list_dir', path=self.rel(), filter='*.py;*.md')
+        listed = await self.yaml('list_dir', path=self.rel())
         self.assertTrue(listed['path'].endswith(self.rel()), listed)
         self.assertEqual([(entry['name'], entry['kind']) for entry in listed['entries']],
                          [('sub', 'd'), ('a.py', 'f'), ('b.md', 'f')])
@@ -209,7 +209,7 @@ class ListingYamlTest(ToolsCase):
         self.assertNotIn('entries', listed['entries'][0], 'глубже потолка — без entries')
         self.assertEqual(listed['depth_limit'], 1)
         self.put('.hidden', 'h')
-        hidden = await self.yaml('list_dir', path=self.rel(), filter='.hidden', folders='false')
+        hidden = await self.yaml('list_dir', path=self.rel(), filter='.hidden;??only_files??')
         self.assertTrue(hidden['entries'][0]['hidden'])
         empty = await self.yaml('list_dir', path=self.rel('sub'), filter='*.txt')
         self.assertEqual(empty['entries'], [])
@@ -240,7 +240,7 @@ class ListingYamlTest(ToolsCase):
                          [('a', 'd', [('deep', 'd', [('x.txt', 'f', None)])]), ('b.txt', 'f', None)])
         self.assertNotIn('cut_at', tree)
         self.assertNotIn('depth_limit', tree, 'всё видно — потолка глубины не было')
-        cut = await self.yaml('list_dir', path=self.rel('t'), max_depth='3', max_entries='2')
+        cut = await self.yaml('list_dir', path=self.rel('t'), max_depth='3', max_lines='2')
         self.assertEqual(cut['cut_at'], 2)
 
     async def test_refusal_is_yaml_too_and_a_bad_format_is_text(self):

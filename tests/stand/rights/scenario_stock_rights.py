@@ -200,9 +200,8 @@ CASES = {
                             ['/etc/passwd', ' /etc', '/etc ', 'a\r/etc', '../outside', '', 'a\n/etc', 'C:\\Windows\\x']),
     ('*', 'name_mask'): (['*.py', '*.py;*.md', 'report*', '*', 'a b.txt'], ['', 'x' * 1993, 'a\nb', 'a\x00b', '\t*.py']),
     ('*', 'list_format'): (['text', 'yaml', 'TEXT', 'Yaml'], ['json', '', ' text', 'xml', 'txt']),
-    # Пределы list_dir у ролей — по смыслу окна модели (сессия ролей 04.11): глубина до 16, записей до 5000.
+    # Глубину list_dir роли могут менять; размеры ответа — только умолчания (решение владельца 17.11).
     ('*', 'tree_depth'): (['1', '16', '09', '2', '8'], ['0', '17', '64', '', '-1', '1.5', 'x']),
-    ('*', 'tree_entries'): (['1', '2000', '5000', '10', '0005'], ['0', '5001', '1000000', '', '-5', '2e3', '12345678']),
     ('*', 'one_chunk'): (['@chunk', '@chunk_binary', '@chunk_empty'], ['@chunks2', '@chunks16', '', 'abc', '@chunks0']),
     ('*', 'diff'): (['<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE', 'x', 'x' * 199205, 'а\nб', '?'],
                     ['', 'x' * 199206, 'y' * 300000, LONG * 50, 'z' * 250000]),
@@ -220,7 +219,12 @@ CASES = {
 }
 
 #: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
-CLOSED = {'isolation', 'reminder_scope', 'reminder_operation', 'list_format', 'one_chunk', 'packages', 'package'}
+CLOSED = {'isolation', 'reminder_scope', 'reminder_operation', 'list_format', 'one_chunk', 'packages', 'package',
+          'write_mode', 'read_mode'}
+
+CASES[('*', 'write_mode')] = (['auto', 'text'], ['', 'binary', 'attachment', 'AUTO', 'text ', 'text\n', 'guess'])
+CASES[('*', 'read_mode')] = (['auto', 'text', 'attachment', 'AUTO', 'Text', 'ATTACHMENT'],
+                            ['', 'binary', 'text ', 'text\n', 'guess'])
 
 #: (тул, аргумент) → ключ набора примеров; аргумента нет — ключ — его имя.
 KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'additional_roles'): 'role',
@@ -231,6 +235,7 @@ KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'add
         ('send_message_interroom', 'chunks'): 'chunks', ('create_agent', 'attachments'): 'chunks',
         ('create_agent_room', 'attachments'): 'chunks', ('describe_any_tool', 'name'): 'tool_name',
         ('describe_assertion', 'name'): 'assertion_name', ('write_file', 'text'): 'file_text',
+        ('write_file', 'mode'): 'write_mode', ('read_file', 'mode'): 'read_mode',
         ('write_secret_setting', 'value'): 'secret_value', ('read_settings', 'target'): 'target_name',
         ('write_settings', 'target'): 'target_name', ('write_secret_setting', 'target'): 'target_name',
         ('finish_task', 'answer'): 'answer', ('compress_context', 'target_activity_id'): 'any_target',
@@ -241,8 +246,7 @@ KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'add
         ('reminder', 'operation'): 'reminder_operation',
         ('copy_file', 'source'): 'path', ('copy_file', 'destination'): 'path', ('move_file', 'source'): 'path',
         ('move_file', 'destination'): 'path', ('list_dir', 'filter'): 'name_mask', ('list_dir', 'format'): 'list_format',
-        ('list_dir', 'files'): 'flag', ('list_dir', 'folders'): 'flag', ('get_file_info', 'format'): 'list_format',
-        ('list_dir', 'max_depth'): 'tree_depth', ('list_dir', 'max_entries'): 'tree_entries',
+        ('get_file_info', 'format'): 'list_format', ('list_dir', 'max_depth'): 'tree_depth',
         ('write_binary_file', 'content'): 'one_chunk', ('apply_diff', 'dry_run'): 'flag', ('copy_file', 'overwrite'): 'flag',
         ('delete_file', 'recursive'): 'flag'}
 #: Уже ограниченные до разбора и не переписанные — проверяются своими тестами модулей.
@@ -260,8 +264,8 @@ KNOWN_WIDE = {'read_file_lines', 'insert_into_file', 'image_watermark', 'create_
               'create_shading_virtual_disk', 'create_global_disk', 'create_shading_global_disk', 'apply_patch',
               'plot_stat', 'plot_chart', 'generate_qr', 'create_agent_room', 'create_agent_extended', 'edit_file',
               'search_files',
-              # Сигнатура — решение владельца 04.11 (ТЗ «Порядок 04.11» §1): один тул вместо трёх.
-              'list_dir',
+              # Универсальное чтение/запись (решение владельца 17.11): явный mode для текста и вложений.
+              'read_file', 'write_file',
               # Аргумент `language` (скачивание как браузер) — решения владельца 07.11 и 09.11.
               'fetch', 'open'}
 #: Сверх потолка — до правки своим модулем (письмо головной сессии 03.11).

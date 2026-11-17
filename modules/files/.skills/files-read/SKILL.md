@@ -10,7 +10,11 @@ You get eyes for the human's files: look, read, search. You change nothing on di
 
 ## Tools you get and their limits
 
-- `list_dir`, `get_file_info` — what is where; up to 16 levels deep, up to 5000 entries per answer.
+- `list_dir`, `get_file_info` — what is where; up to 16 levels deep. Listing defaults to 128 lines and 512
+  characters per line (YAML counts entries). These rights do not allow overriding the output limits.
+  Use `filter="*.md;??only_files??"` for files or `filter="seq_*;??only_dirs??"` for folders.
+  For a partial listing narrow the folder or mask. Never copy paths marked `...[*path_was_clamped*]...` into
+  another tool: they are abbreviated. Choose a narrower listing to obtain the complete path.
 - `read_file` — auto: small text directly, other files as attachments; `mode: text` forces text (up to 199205
   characters per call), `mode: attachment` returns the original file. `read_binary_file` always returns an attachment.
 - `search_files` — by name or by content (text, word, glob, regex); up to 1000 results. A file as `path` — the
@@ -49,16 +53,6 @@ tools:
                 - assert: path.inside
                   dir: "{{global.working_dir}}"
                 - assert: path.on_virtual
-      files:
-        constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
-      folders:
-        constraint: |
-          assert: str.value_in
-          values: ["true", "false"]
-          case_sensitive: false
       max_depth:
         constraint: |
           assert: bool.all
@@ -73,48 +67,6 @@ tools:
                 assert: num.in_range
                 min: 1
                 max: 16
-      max_entries:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 5000
-      max_files_per_folder:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 5000
-      max_folders_per_folder:
-        constraint: |
-          assert: bool.all
-          inners:
-            - assert: str.length_in_range
-              min: 1
-              max: 4
-            - assert: str.chars_only_from
-              chars: "0123456789"
-            - assert: str.as_number
-              inner:
-                assert: num.in_range
-                min: 1
-                max: 5000
       filter:
         constraint: |
           assert: bool.all
@@ -129,11 +81,6 @@ tools:
           assert: str.value_in
           values: [text, yaml]
           case_sensitive: false
-      context:
-        constraint: |
-          assert: str.length_in_range
-          min: 1
-          max: 1992
   - tool: get_file_info
     arguments:
       path:
