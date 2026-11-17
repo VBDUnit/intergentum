@@ -13,11 +13,9 @@ import re
 from kernel.entities.predicates import MessagePredicate, SearchOptions
 from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
-from modules.recognizer.detector.model import ParseFailure, StepBudget
+from modules.recognizer.detector.model import FAIL_BUDGET, FAIL_NESTING, ParseFailure, StepBudget
 
 PATH_SEPARATORS = ('/', '\\')
-#: Список вложений — плоский: строки внутри скобок, глубже не бывает.
-_LIST_NESTING = 1
 PENDING_PREFIX = '<SYSTEM-EDITED HISTORY: ATTACHMENT PENDING #'
 
 
@@ -97,23 +95,28 @@ def resolve(ctx, activity_id, value):
 def _items(value):
     if isinstance(value, (list, tuple)):
         items = value
-    elif isinstance(value, str) and value.strip().startswith('[') and '"' in value:
-        items = _array(value.strip())
+    elif isinstance(value, str):
+        text = value.strip()
+        if text.startswith(('[', '{')):
+            try:
+                items, end, _ = loose_json.parse(text, 0, StepBudget(2 * len(text) + 1),
+                                                 state.SETTINGS.detector.max_nesting)
+            except ParseFailure as error:
+                if '"' in text or error.reason in (FAIL_BUDGET, FAIL_NESTING):
+                    raise AttachmentBadList(value) from None
+                return (value,)                 # например, настоящее имя [draft].pdf
+            if text[end:].strip():
+                if '"' in text:
+                    raise AttachmentBadList(value)
+                return (value,)
+            if not isinstance(items, list):
+                raise AttachmentBadList(value)
+        else:
+            return (value,)
     else:
-        return (_text(value),)
+        raise AttachmentBadList(_text(value))
     if not all(isinstance(item, str) for item in items):
         raise AttachmentBadList(_text(value))
-    return items
-
-
-def _array(text):
-    # Шаг разбора — не больше двух на символ (символ и, у элемента, разделитель за ним): бюджет — из длины, не из данных.
-    try:
-        items, end, _ = loose_json.parse(text, 0, StepBudget(2 * len(text) + 1), _LIST_NESTING)
-    except ParseFailure:
-        raise AttachmentBadList(text) from None
-    if not isinstance(items, list) or text[end:].strip():
-        raise AttachmentBadList(text)
     return items
 
 

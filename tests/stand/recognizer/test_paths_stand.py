@@ -233,3 +233,76 @@ class PathsTest(RecognizerStandCase):
             result = self.code('handlers.restore').on_tool_restoring(ToolRestoringPayload(
                 activity_id=self.agent_id, tool_name='wrap', arguments=(('tool', payload),)))
         self.assertIn('intentionally not saved', await dict(result.substitutions)['body']())
+
+    def test_structured_values_are_not_converted_to_file_paths(self):
+        values = ('{"role":"worker","value":["archive.rar"]}',
+                  '["/valid.bin", {"value":"archive.rar"}]',
+                  '[["archive.rar"]]', '42', 'true', 'null')
+        for enabled in (True, False):
+            self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = enabled
+            for value in values:
+                with self.subTest(enabled=enabled, value=value):
+                    self.say(self.agent_id, '<tool_call>{"name":"show","arguments":{"files":' +
+                             value + '}}</tool_call>')
+                    answer = self.calls()[-1]
+                    self.assertTrue(self.meta_of(answer).get('recognizer.refused'))
+                    self.assertIn('flat list of strings', self.text_of(answer))
+                    self.assertEqual(self.reads(), [])
+        self.assertFalse(self.got)
+        self.assert_no_warnings(self.kernel)
+
+    def test_yaml_and_native_object_text_are_refused_without_rewriting(self):
+        calls = ['tool: show\nfiles:\n  role: worker\n  value: ["archive.rar"]',
+                 'tool: show\nfiles:\n  - /valid.bin\n  - role: worker\n    value: archive.rar',
+                 'tool: show\nfiles:\n  - ["archive.rar"]',
+                 'tool: show\nfiles:\n  - - archive.rar']
+        with as_module(TESTER):
+            calls.append(self.kernel.kernel_generate_tool_call_text_atomic(
+                'show', (('files', '{"role":"worker","value":["archive.rar"]}'),)))
+            calls.append(self.kernel.kernel_generate_tool_call_text_atomic('show', (('files', '[42]'),)))
+            calls.append(self.kernel.kernel_generate_tool_call_text_atomic('show', (('files', '{}'),)))
+            calls.append(self.kernel.kernel_generate_tool_call_text_atomic('show', (('files', '[[42]]'),)))
+        for text in calls:
+            original = self.say(self.agent_id, text)
+            source = next(m for m in self.calls() if m.id == original)
+            self.assertEqual(self.text_of(source), text)
+            self.assertIn('flat list of strings', self.text_of(self.calls()[-1]))
+            self.assertEqual(self.reads(), [])
+        self.assert_no_warnings(self.kernel)
+
+    def test_bracketed_filename_is_not_mistaken_for_a_list(self):
+        self.say(self.agent_id, 'tool: show\nfiles: [draft].pdf')
+        self.assertEqual(len(self.reads()), 1)
+        self.assertEqual(self.meta_of(self.reads()[0])['recognizer.args'], 'path=[draft].pdf')
+        self.assert_no_warnings(self.kernel)
+
+    async def test_multiline_paths_are_still_supported(self):
+        self.say(self.agent_id, 'tool: show\nfiles: |-\n  /one.bin\n  /two.bin')
+        self.assertEqual(len(self.reads()), 2)
+        chunks = tuple(self.deliver(slot) for slot in self.reads())
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got[0]['files'], chunks)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_yaml_list_of_quoted_paths_is_supported(self):
+        self.say(self.agent_id, 'tool: show\nfiles:\n  - "/one.bin"\n  - "/two.bin"')
+        self.assertEqual(len(self.reads()), 2)
+        self.assertTrue(any('path: /one.bin' in self.text_of(m) for m in self.calls()))
+        chunks = tuple(self.deliver(slot) for slot in self.reads())
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got[0]['files'], chunks)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_structures_remain_valid_for_text_arguments(self):
+        got = []
+
+        async def target(**arguments):
+            got.append(arguments)
+            return 'done'
+        self.register_tool('text_target', target, arguments=(A('data'),))
+        self.right(self.agent_id, 'text_target')
+        self.say(self.agent_id, 'tool: text_target\ndata:\n  role: worker\n  value: ["archive.rar"]')
+        self.assertTrue(await self.wait_for(lambda: bool(got)))
+        self.assertEqual(got[0]['data'], '{"role": "worker", "value": ["archive.rar"]}')
+        self.assertEqual(self.reads(), [])
+        self.assert_no_warnings(self.kernel)

@@ -208,7 +208,7 @@ class Detector:
         if localizer.hint == HINT_PYTHON:
             return HINT_PYTHON, pycall.decode_many(region, budget, self._nesting)
         if localizer.hint == HINT_YAML:
-            return HINT_YAML, loose_yaml.parse_documents(region, budget)
+            return HINT_YAML, loose_yaml.parse_documents(region, budget, self._nesting)
         return self._decode_any(region, localizer.open, known, budget)
 
     def _decode_any(self, region, marker, known, budget):
@@ -234,7 +234,7 @@ class Detector:
         if '<invoke name=' in stripped:
             return 'xml_invoke', self._decode_invokes(stripped, budget)
         if stripped.startswith(loose_yaml.NAME_KEY + ':'):
-            return 'yaml', loose_yaml.parse_documents(stripped, budget)
+            return 'yaml', loose_yaml.parse_documents(stripped, budget, self._nesting)
         if stripped.startswith('<'):
             named = dialects.decode_xml_function_name_tag(stripped, known, budget, self._nesting)
             if named is not None:
@@ -372,7 +372,7 @@ class Detector:
                     start = offsets[index]
                     stop = offsets[end - 1] + len(lines[end - 1])
                     try:
-                        items = loose_yaml.parse_documents(text[start:stop], StepBudget(self._region_steps))
+                        items = loose_yaml.parse_documents(text[start:stop], StepBudget(self._region_steps), self._nesting)
                     except ParseFailure:
                         index += 1
                         continue

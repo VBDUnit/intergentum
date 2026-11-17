@@ -13,7 +13,7 @@
 "refused.arguments" = "{Tool|The tool} {tool} did not start: {detail}"
 "refused.attachment" = "{Tool|The tool} {tool} did not start: attachment «{name}» was not found in this conversation or up the branch."
 "refused.attachment_file" = "{Tool|The tool} {tool} did not start: «{name}» is a file path, not an attachment. {Read|First read} the file with the read_binary_file tool and {pass|give} the name of the resulting attachment."
-"refused.attachment_list" = "{Tool|The tool} {tool} did not start: the list of attachments {is malformed|cannot be parsed}: {name}. Write the names one per line or as a list of strings."
+"refused.attachment_list" = "{Tool|The tool} {tool} did not start: the list of attachments {is malformed|has an invalid format}: {name}. Supply a string with names or file paths one per line, or a flat list of strings. Numbers, objects and nested lists are not attachment names."
 "refused.unavailable" = "{Tool|The tool} {tool} is {unavailable now|not available at the moment}: {detail}"
 "refused.no_payload" = "{Tool|The tool} {tool} did not start: it runs the next call, and there is no call after it in the message. Write the call you need right after it."
 "refused.chain_depth" = "A chain of {count} calls is longer than the limit of {limit}: it did not start."

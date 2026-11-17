@@ -297,6 +297,22 @@ class SelfLocalizationTest(DetectorCase):
     def test_yaml_unknown_tool_is_data(self):
         self.assertEqual(self.detect('tool: молоток\nвес: 3\n').calls, ())
 
+    def test_yaml_collection_and_literal_have_different_types(self):
+        block = '  role: worker\n  value:\n    - "archive.rar"'
+        structured = self.one('tool: write_file\ncontent:\n' + block)
+        literal = self.one('tool: write_file\ncontent: |-\n' + block)
+        self.assertEqual(dict(structured.arguments)['content'], {'role': 'worker', 'value': ['archive.rar']})
+        self.assertEqual(dict(literal.arguments)['content'], 'role: worker\nvalue:\n  - "archive.rar"')
+        self.assertEqual(structured.defects, ())
+
+    def test_yaml_block_collections_respect_depth_and_step_budget(self):
+        from modules.recognizer.detector import loose_yaml
+        from modules.recognizer.detector.model import ParseFailure, StepBudget
+        text = 'tool: write_file\ncontent:\n  outer:\n    inner:\n      - file.bin'
+        for steps, depth in ((1000, 2), (1, 20)):
+            with self.subTest(steps=steps, depth=depth), self.assertRaises(ParseFailure):
+                loose_yaml.parse_documents(text, StepBudget(steps), depth)
+
     def test_cline_xml(self):
         call = self.one('<read_file>\n<path>a.txt</path>\n</read_file>')
         self.assertEqual(call.arguments, (('path', 'a.txt'),))

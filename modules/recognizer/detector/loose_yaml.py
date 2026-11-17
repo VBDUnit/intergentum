@@ -8,8 +8,11 @@
 внутри значения и `---` с отступом — содержимое; разделитель документов — `---` с нулевой колонки.
 
 Терпит с дефектом `yaml_indent`: табы в отступах, многострочное значение без `|` (продолжение строк отступом).
-Значения в кавычках — законный YAML, без дефекта. Вложенных отображений в аргументах нет: такое значение — текстом."""
-from modules.recognizer.detector.model import FAIL_NO_NAME, FAIL_SYNTAX, YAML_INDENT, Defect, ParseFailure
+Значения в кавычках — законный YAML, без дефекта. Блочные коллекции сохраняют структуру: проверка вида аргумента
+принадлежит запуску, а не колее; явный блок-литерал всегда остаётся текстом."""
+from modules.recognizer.detector import loose_json
+from modules.recognizer.detector.model import (FAIL_BUDGET, FAIL_NESTING, FAIL_NO_NAME, FAIL_SYNTAX,
+                                               YAML_INDENT, Defect, ParseFailure)
 
 NAME_KEY = 'tool'
 
@@ -39,7 +42,7 @@ def _key_of(line):
     return key, rest.strip()
 
 
-def parse_documents(text, budget):
+def parse_documents(text, budget, max_nesting):
     """Документы вызова → список `(имя, аргументы-пары, дефекты)`; первый ключ документа — `tool`."""
     defects = []
     lines = text[:-1].split('\n') if text.endswith('\n') else text.split('\n')   # за последним «\n» строки нет
@@ -94,15 +97,81 @@ def parse_documents(text, budget):
         else:
             while block and not block[-1].strip():
                 block.pop()
-            items = [item.strip() for item in block]
-            if items and all(item.startswith('- ') or item == '-' for item in items if item):
-                value = '\n'.join(item[2:].strip() for item in items if item)
-            else:
-                value = _dedent(block)
+            value = _block_value(block, budget, max_nesting, defects)
         current[1].append((key, value))
     if not documents:
         raise ParseFailure(FAIL_NO_NAME)
     return [(name, tuple(arguments), tuple(defects)) for name, arguments in documents]
+
+
+def _block_value(block, budget, remaining, defects):
+    """Блочная коллекция по отступам; скалярное продолжение остаётся текстом.
+
+    Использует ту же грамматику пар и литералов, что документ вызова. Ни имён аргументов,
+    ни схем тулов здесь нет. Глубина и работа ограничены бюджетами детектора.
+    """
+    lines = _dedent(block).split('\n')
+    budget.charge(len(lines))
+    first = next((line for line in lines if line.strip() and not line.startswith('#')), '')
+    sequence = first == '-' or first.startswith('- ')
+    if not sequence and _key_of(first) is None:
+        return _dedent(block)
+    if remaining <= 0:
+        raise ParseFailure(FAIL_NESTING)
+    result = [] if sequence else {}
+    i = 0
+    while i < len(lines):
+        budget.charge()
+        line = lines[i]
+        i += 1
+        if not line.strip() or line.startswith('#'):
+            continue
+        if sequence:
+            if not (line == '-' or line.startswith('- ')):
+                raise ParseFailure(FAIL_SYNTAX, 'ожидался элемент списка YAML')
+            key, rest = None, line[1:].strip()
+        else:
+            pair = _key_of(line)
+            if pair is None:
+                raise ParseFailure(FAIL_SYNTAX, 'ожидалась пара отображения YAML')
+            key, rest = pair
+        child = []
+        while i < len(lines) and (not lines[i].strip() or lines[i].startswith(' ')):
+            budget.charge()
+            child.append(lines[i])
+            i += 1
+        header = _literal_header(rest)
+        if header is not None:
+            value = _literal(child, *header)
+        elif sequence and (_key_of(rest) is not None or rest == '-' or rest.startswith('- ')):
+            # «- key: value» / «- - value» начинает коллекцию в элементе списка.
+            value = _block_value(['  ' + rest] + child, budget, remaining - 1, defects)
+        elif not rest:
+            value = _block_value(child, budget, remaining - 1, defects)
+        elif child and any(item.strip() for item in child):
+            value = '\n'.join([_unquote(rest)] + [item.strip() for item in child]).rstrip('\n')
+        else:
+            value = _collection_scalar(rest, budget, remaining - 1, defects)
+        if sequence:
+            result.append(value)
+        else:
+            result[key] = value
+    return result
+
+
+def _collection_scalar(text, budget, remaining, defects):
+    """Flow-коллекция внутри блочной — тем же бюджетированным парсером, что JSON-колея."""
+    if text.startswith(('[', '{')):
+        try:
+            value, end, inner = loose_json.parse(text, 0, budget, remaining)
+        except ParseFailure as error:
+            if error.reason in (FAIL_BUDGET, FAIL_NESTING):
+                raise
+        else:
+            if not text[end:].strip():
+                defects.extend(inner)
+                return value
+    return _unquote(text)
 
 
 def _untab(line):
