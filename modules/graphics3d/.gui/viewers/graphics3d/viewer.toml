@@ -9,6 +9,7 @@ types = [
     "application/x-3ds", "image/vnd.dxf",
 ]
 backend = "render_scene_view"
+describe = "render_scene_view"
 scripts = ["bridge.js"]
 
 [options]

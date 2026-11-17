@@ -34,7 +34,16 @@ const ViewerBridge = (() => {
 
   /** Тело чанка целиком: одним вызовом, а крупное — окнами по размеру из `gui.info`. */
   async function body() {
+    const metrics = (await call('preview_info', {})).payload;
+    if (!metrics || !Number.isSafeInteger(metrics.decoded_bytes)) throw refusal('raw_needs_meta');
+    await call('gui.memory', { bytes: metrics.decoded_bytes });
     const info = (await call("gui.info", {})).payload || {};
+    // RAW — контракт пикселей с метаданными, а не браузерный файл. Передаём только PNG/APNG с сервера.
+    if (/^image\/(?:bgra8|bgra16|gray8|gray16|gray32f|bgra32f)$/.test(info.type || "")) {
+      const answer = await call("png", {});
+      if (answer.bytes === null) throw refusal("failed");
+      return { bytes: answer.bytes, contentType: answer.contentType };
+    }
     const size = Number(info.size) || 0;
     if (size <= ONE_PIECE_BYTES) {
       const answer = await call("gui.body", {});

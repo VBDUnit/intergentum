@@ -6,7 +6,9 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
+import json
 import os
+import struct
 import tomllib
 
 from kernel.modules import FUNCTION_ASYNC
@@ -25,6 +27,48 @@ class _Api:
 
 
 class ViewerStand(Graphics3dStandCase):
+    async def test_all_declared_model_formats_render_or_report_missing_dependencies(self):
+        formats = importlib.import_module(f'modules.{MODULE}.formats')
+        def block(tag, data):
+            return struct.pack('<HI', tag, len(data) + 6) + data
+        vertices = block(0x4110, struct.pack('<H9f', 3, 0, 0, 0, 1, 0, 0, 0, 1, 0))
+        faces = block(0x4120, struct.pack('<5H', 1, 0, 1, 2, 0))
+        three_ds = block(0x4d4d, block(0x3d3d, block(0x4000, b'triangle\0' + block(0x4100, vertices + faces))))
+        for fmt in formats.MODELS:
+            if fmt.lib == '3ds':
+                data = three_ds
+            elif fmt.lib == 'dxf':
+                scene = self.m3d.Scene()
+                scene.add(self.m3d.Spline([self.m3d.SplineVertex(p) for p in
+                    ((0, 0, 0), (1, 0, 0), (1, 0, 1))], closed=True), name='outline')
+                data = self.encoded(fmt.lib, scene)
+            else:
+                data = self.encoded(fmt.lib)
+            for hint in (None, 'application/octet-stream', 'image/png'):
+                with self.subTest(format=fmt.hint, hint=hint):
+                    chunk = self.chunk(data, hint, fmt.extensions[0])
+                    found = await self.kernel.multimodal.kernel_detect_content_type_or_ambiguity_async(chunk, chunk.extension)
+                    self.assertEqual(found.content_type, fmt.hint)
+                    kind, value = await self.view(chunk, 'glb')
+                    if kind == 'struct':
+                        self.assertTrue(fmt.files, value)
+                        self.assertEqual(value['error'], 'bad_input')
+                    else:
+                        self.assertEqual(kind, 'model/gltf-binary')
+                        self.assertTrue(value.startswith(b'glTF'))
+
+    async def test_viewer_bounds_are_world_space_after_translation(self):
+        scene = self.m3d.Scene()
+        scene.add_box(name='offset', width=2, height=4, depth=6, translation=(100, -200, 300))
+        chunk = self.chunk(self.m3d.encode_m3d(scene), 'model/x-m3d', 'm3d')
+        kind, data = await self.view(chunk, 'glb')
+        self.assertEqual(kind, 'model/gltf-binary')
+        size, tag = struct.unpack_from('<II', data, 12)
+        self.assertEqual(tag, 0x4e4f534a)
+        document = json.loads(data[20:20 + size])
+        bounds = next(value['bbox'] for value in document['extensions'].values() if 'bbox' in value)
+        self.assertEqual(bounds, [[99, -202, 297], [101, -198, 303]])
+
     async def view(self, chunk, op, args=None):
         modules = self.kernel.modules
         with as_module('gui'):

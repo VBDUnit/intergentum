@@ -84,6 +84,23 @@ class FeedSettings:
 
 
 @dataclasses.dataclass
+class ContentSettings:
+    """Ленивое распознавание по спросу и независимый бюджет представлений (ТЗ GUI 17.11)."""
+    window_active: int = 4
+    window_queue: int = 64
+    server_active: int = 16
+    server_queue: int = 256
+    timeout_s: int = 5
+    auto_bytes: int = 4 * 1024 * 1024
+    manual_bytes: int = 64 * 1024 * 1024
+    transfers: int = 4
+    window_bytes: int = 128 * 1024 * 1024
+    decoded_bytes: int = 256 * 1024 * 1024
+    stream_part_bytes: int = 1024 * 1024
+    stream_bytes_per_s: int = 4 * 1024 * 1024
+
+
+@dataclasses.dataclass
 class MenuSettings:
     state_timeout_s: int = 3
 
@@ -174,6 +191,7 @@ class GuiSettings:
     viewer: ViewerSettings = dataclasses.field(default_factory=ViewerSettings)
     world_view: WorldViewSettings = dataclasses.field(default_factory=WorldViewSettings)
     feed: FeedSettings = dataclasses.field(default_factory=FeedSettings)
+    content: ContentSettings = dataclasses.field(default_factory=ContentSettings)
     menu: MenuSettings = dataclasses.field(default_factory=MenuSettings)
     journal: JournalSettings = dataclasses.field(default_factory=JournalSettings)
     create_agent: CreateAgentSettings = dataclasses.field(default_factory=CreateAgentSettings)
@@ -188,6 +206,18 @@ class GuiSettings:
 
 #: Нижние (и верхние) границы таблицы §13: путь → (минимум, максимум | None).
 RANGES = (
+    ('content.window_active', 1, 64),
+    ('content.window_queue', 1, 4096),
+    ('content.server_active', 1, 256),
+    ('content.server_queue', 1, 16384),
+    ('content.timeout_s', 1, 300),
+    ('content.auto_bytes', 1024, None),
+    ('content.manual_bytes', 1024, None),
+    ('content.transfers', 1, 64),
+    ('content.window_bytes', 1024, None),
+    ('content.decoded_bytes', 1024, None),
+    ('content.stream_part_bytes', 1, None),
+    ('content.stream_bytes_per_s', 1, None),
     ('server.port', 1, 65535),
     ('stream.fps', 1, 20),
     ('stream.ring_size', 16, None),
@@ -224,6 +254,8 @@ def check(settings):
         if value < low or (high is not None and value > high):
             bound = f'{low}–{high}' if high is not None else f'не меньше {low}'
             raise ValueError(f'настройка [{section}].{key} = {value}: допустимо {bound}')
+    if not settings.content.auto_bytes <= settings.content.manual_bytes <= settings.content.window_bytes:
+        raise ValueError('content: auto_bytes <= manual_bytes <= window_bytes')
     if bool(settings.server.tls_cert) != bool(settings.server.tls_key):
         raise ValueError('настройки [server].tls_cert и [server].tls_key задаются парой: HTTPS нужен и сертификат, и ключ')
     for name in ('send_message', 'send_to_all', 'edit_message', 'delete_message'):

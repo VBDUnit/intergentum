@@ -64,6 +64,54 @@ class ImagesGuiStandCase(SnapshotsAsyncContractCase):
 
 
 class ViewerTest(ImagesGuiStandCase):
+    async def test_preview_metrics_reads_long_jpeg_header_within_budget(self):
+        public = importlib.import_module('modules.images.public.viewer')
+        viewer_api = importlib.import_module('modules.gui.server.viewers').ViewerApi
+        frame = self.lib.make_frame(6, 4, 'bgra8', bytes((10, 20, 30, 255)) * 24)
+        jpeg = self.lib.encode_jpeg(frame, quality=80)
+        padding = bytes(6000)
+        data = jpeg[:2] + b'\xff\xe1' + (len(padding) + 2).to_bytes(2, 'big') + padding + jpeg[2:]
+        chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint='image/jpeg')
+        _kind, metrics = await public.render_image_view(str(chunk.id), 'preview_info', {},
+            viewer_api(chunk, preview_limit=10000, preview_memory=100000))
+        self.assertEqual((metrics['width_px'], metrics['height_px'], metrics['decoded_bytes']), (6, 4, 96))
+
+    async def test_raw_from_another_producer_is_inline_and_transmitted_as_png(self):
+        from kernel.entities.meta import AREA_SEMILOCAL
+        from tests._support.frames import as_module
+        chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+            bytes((10, 20, 30, 255)) * 24, type_hint='image/bgra8', extension='raw')
+        with as_module('graphics3d'):
+            chunk.meta.set(AREA_SEMILOCAL, 'images.raw',
+                           {'width_px': 6, 'height_px': 4, 'pixel_format': 'bgra8'})
+            chunk.meta.set(AREA_SEMILOCAL, 'images.frame_bounds', [[0, -1]])
+        api = importlib.import_module('modules.gui.server.viewers').ViewerApi(chunk)
+        public = importlib.import_module('modules.images.public.viewer')
+        kind, data = await public.render_image_view(str(chunk.id), 'png', {}, api)
+        self.assertEqual(kind, 'image/png')
+        frame = self.lib.decode(data).frames[0]
+        self.assertEqual((frame.meta.width, frame.meta.height), (6, 4))
+        self.assertEqual(frame.data, bytes((10, 20, 30, 255)) * 24)
+        registry = importlib.import_module('modules.gui.public.viewers').registry_value()
+        self.assertTrue(registry['image_bgra8']['inline'])
+
+    async def test_foreign_raw_sixteen_bit_png_preserves_samples(self):
+        from kernel.entities.meta import AREA_SEMILOCAL
+        from tests._support.frames import as_module
+        pixels = bytes((1, 2, 3, 4, 5, 6, 255, 255)) * 6
+        chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+            pixels, type_hint='image/bgra16', extension='raw')
+        with as_module('graphics3d'):
+            chunk.meta.set(AREA_SEMILOCAL, 'images.raw',
+                           {'width_px': 3, 'height_px': 2, 'pixel_format': 'bgra16'})
+        api = importlib.import_module('modules.gui.server.viewers').ViewerApi(chunk)
+        public = importlib.import_module('modules.images.public.viewer')
+        kind, data = await public.render_image_view(str(chunk.id), 'png', {}, api)
+        self.assertEqual(kind, 'image/png')
+        frame = self.lib.decode(data).frames[0]
+        self.assertEqual(frame.meta.pixel_format, 'bgra16')
+        self.assertEqual(frame.data, pixels)
+
     @staticmethod
     def tga(width, height, bgr):
         """Несжатый TGA 24 бита снизу вверх — руками: кодировщика tga у библиотеки нет."""

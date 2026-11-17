@@ -28,6 +28,8 @@ import { decodeBlock } from '../stream/codec078/reader.js';
 import { toDict, fromDict } from '../stream/command/codec.js';
 import { Lang } from '../core/lang/index.js';
 import { IframeHost } from '../../vendor/controls/l4/iframe_host.js';
+import { createContentDemand } from './content-demand.js';
+import { createPreviewTransfers } from './preview-transfer.js';
 
 const VIEWER_CALL = 0x10100;
 const VIEWER_RESULT = 0x10101;
@@ -44,12 +46,16 @@ export const normalizeType = (hint) => String(hint || '').toLowerCase().replace(
 const plainOf = (v) => (Array.isArray(v) ? v.map(plainOf) : v && v.t === T.DICT ? fromDict(v) : v);
 const failure = (code, message) => Object.assign(new Error(message || code), { code });
 
-export function createModuleViewers(mirror) {
+export function createModuleViewers(mirror, commands) {
   let registry = {};
   let session = null;
   const documents = new Map();      // id просмотрщика → { text | null, promise }
   const known = new Map();          // id чанка ядра → { hint, name, size } — для вкладки «открыть крупно»
   const watchers = new Set();
+  const typeWatchers = new Set();
+  const notify = (event) => { for (const fn of typeWatchers) fn(event); };
+  const detection = createContentDemand(commands, notify);
+  const previews = createPreviewTransfers(commands);
 
   function prefetch() {
     const b = mirror.backendSource;
@@ -70,36 +76,72 @@ export function createModuleViewers(mirror) {
     documents.clear();
     prefetch();
     for (const fn of watchers) fn();
+    notify();
   };
   const off = mirror.listen('notice', ({ kind, value }) => {
-    if (kind === 'hello' && value) { session = value.session || session; set(value.viewers); }
+    if (kind === 'hello' && value) { session = value.session || session; previews.reset(); previews.configure(value.content); detection.invalidate(value.content?.revision || 0); detection.configure(value.content); set(value.viewers); }
     else if (kind === 'viewers' && value) set(value);
+    else if (kind === 'content_revision') detection.invalidate(value);
+    else if (kind === 'content_capacity') notify({ capacity: true });
+  });
+  const resetDetection = mirror.watch(changes => {
+    if (changes.resets || changes.world) { known.clear(); previews.reset(); detection.invalidate(); }
   });
 
   let requestSeq = 0;
-  async function call(id, source, op, args, signal) {
+  async function call(id, source, op, args, signal, scope, part = null) {
     const b = mirror.backendSource;
     if (!b) throw failure('no-backend');
+    if (op !== 'gui.preview') {
+      const desc = await scope.describe(async () => (await call(id, source, 'gui.preview', {}, signal, scope)).payload);
+      if (desc.decoded_bytes != null && op !== 'preview_info' && op !== 'gui.info') {
+        try { scope.ensureMemory(desc.decoded_bytes); }
+        catch (error) { scope.onLimit?.(); throw error; }
+      }
+    }
     const body = encodeBlock([{ t: T.RECORD, label: VIEWER_CALL,
       fields: [VERSION, ++requestSeq, source, op, toDict({ ...(args || {}), language: Lang.current() })] }]);
-    const r = await fetch(`${b.origin}/api/viewer/${encodeURIComponent(id)}/call`, {
+    const answer = await scope.fetch(`${b.origin}/api/viewer/${encodeURIComponent(id)}/call`, {
       method: 'POST', body, cache: 'no-store', signal,
       headers: { 'X-Token': b.token, 'X-Session': session || '', 'Content-Type': 'application/octet-stream' },
-    });
-    if (!r.ok) throw failure(CODE_BY_STATUS[r.status] || 'failed', await r.text().catch(() => ''));
+    }, part);
+    const r = answer.response;
     const contentType = (r.headers.get('content-type') || '').split(';')[0].trim();
-    const data = await r.arrayBuffer();
+    const data = answer.payload;
     if (contentType !== STRUCT_TYPE) return { contentType, payload: data };
     const { values } = await decodeBlock(new Uint8Array(data));
     const rec = values[0];
     if (!rec || rec.t !== T.RECORD || rec.label !== VIEWER_RESULT) throw failure('failed', 'not a VIEWER_RESULT');
-    return { contentType, payload: plainOf(rec.fields[2]) };
+    const payload = plainOf(rec.fields[2]);
+    if (payload?.error === 'preview_too_large' || payload?.error === 'preview_memory') {
+      scope.onLimit?.(payload.representation_bytes); throw failure('too-large');
+    }
+    return { contentType, payload };
   }
   // Вызовы всех песочниц просмотрщиков — сюда (либа в сеть не ходит). Чанк либы несёт источник и id просмотрщика.
   IframeHost.setCallHandler(async ({ chunk, op, args, signal }) => {
     if (!chunk || chunk.type !== VIEWER_CHUNK || !chunk.viewer || !chunk.source) throw failure('no-backend');
     try {
-      return await call(chunk.viewer, chunk.source, op, args, signal);
+      if (op === 'gui.stream.release') {
+        chunk.previewScope.releasePart(args.part);
+        return { contentType: STRUCT_TYPE, payload: { ok: true } };
+      }
+      if (op === 'gui.stream.read') {
+        const scope = chunk.previewScope;
+        const desc = await scope.describe(async () => (await call(chunk.viewer, chunk.source, 'gui.preview', {}, signal, scope)).payload);
+        const part = await scope.beginPart(args.size ?? desc.part_bytes, signal);
+        try {
+          const result = await call(chunk.viewer, chunk.source, desc.operation, args, signal, scope, part);
+          if (!(result.payload instanceof ArrayBuffer)) throw failure('failed', 'stream part must be bytes');
+          return { contentType: result.contentType, payload: { part: part.token, bytes: result.payload } };
+        } catch (error) { scope.releasePart(part.token); throw error; }
+      }
+      if (op === 'gui.memory') {
+        try { chunk.previewScope.reserveMemory(args.bytes); }
+        catch (error) { chunk.previewScope.onLimit?.(); throw error; }
+        return { contentType: STRUCT_TYPE, payload: { ok: true } };
+      }
+      return await call(chunk.viewer, chunk.source, op, args, signal, chunk.previewScope);
     } catch (e) {
       if (e && e.code === 'changed' && typeof chunk.onChanged === 'function') chunk.onChanged();
       throw e;
@@ -108,6 +150,36 @@ export function createModuleViewers(mirror) {
 
   const entryOf = (hint) => (hint ? registry[normalizeType(hint)] || null : null);
   const documentNow = (id) => { const rec = documents.get(id); return rec ? rec.text : null; };
+
+  function previewBinding(ctrl, source) {
+    let scope = null, manual = false;
+    const binding = {
+      get scope() { return scope; },
+      blocked: false,
+      bytes: 0,
+      temperature(temp) {
+        if (temp === 'cold') { scope?.close(); scope = null; return; }
+        if (!scope) {
+          scope = previews.scope(source);
+          if (manual) scope.promote();
+          const created = scope;
+          scope.onLimit = (bytes) => {
+            if (scope !== created) return;
+            if (Number.isSafeInteger(bytes) && bytes >= 0) binding.bytes = bytes;
+            ctrl.update({ chunk: { ...ctrl.opts.chunk, size: binding.bytes }, clickToLoadBytes: -1,
+              previewSizeUnknown: binding.bytes === 0 });
+            binding.blocked = true; ctrl.heavyPinned = false; ctrl.heavyClickOnly = true; ctrl.setTemp('cold');
+          };
+          scope.onBusy = () => created.onLimit();
+        }
+        scope.pause(temp !== 'live');
+        if (ctrl.opts?.chunk) ctrl.opts.chunk.previewScope = scope;
+      },
+      load() { manual = true; if (binding.blocked) scope?.promote(); binding.blocked = false; ctrl.update({ clickToLoadBytes: Infinity }); ctrl.heavyClickOnly = false; },
+      close() { scope?.close(); scope = null; },
+    };
+    return binding;
+  }
 
   // Чанк либы для источника: id — ключ показа (по нему либа помнит состояние просмотрщика), source — для трубы.
   const libChunk = ({ key, entry, source, name, size, onChanged }) => ({
@@ -118,9 +190,12 @@ export function createModuleViewers(mirror) {
   // не спрашиваем — человек сам открыл). Документ ещё не пришёл — ждём его.
   function mount(host, { entry, source, key, name, size, onChanged, onError }) {
     const ctrl = IframeHost.lease();
+    const binding = previewBinding(ctrl, source);
     let alive = true;
-    const opts = () => ({ chunk: libChunk({ key, entry, source, name, size, onChanged }), srcdoc: documentNow(entry.viewer) || '',
-      options: entry.view || {}, stateKey: key, title: name || entry.viewer, lod: 2, clickToLoadBytes: Infinity });
+    const opts = () => ({ chunk: { ...libChunk({ key, entry, source, name, size, onChanged }), size: binding.bytes,
+      sourceSize: size }, srcdoc: documentNow(entry.viewer) || '',
+      options: entry.view || {}, stateKey: key, title: name || entry.viewer, lod: 2, clickToLoadBytes: Infinity,
+      onLoadRequest: binding.load, onTemperature: binding.temperature });
     const start = () => { if (alive) { ctrl.mount(host, opts()); ctrl.heavyPinned = true; } };
     if (documentNow(entry.viewer) != null) start();
     else {
@@ -129,13 +204,25 @@ export function createModuleViewers(mirror) {
       if (!rec) { if (onError) onError(new Error('no backend')); }
       else rec.promise.then(start, (e) => { if (alive && onError) onError(e); });
     }
-    return { destroy() { alive = false; IframeHost.release(ctrl); } };
+    return { destroy() { alive = false; binding.close(); IframeHost.release(ctrl); } };
   }
 
   let opener = null;
   return {
     // реестр: подсказка типа → запись просмотрщика или null
     match: entryOf,
+    detect: (source) => detection.acquire(source),
+    detectionCounts: detection.counts,
+    previewScope: previews.scope,
+    previewBinding,
+    previewCounts: previews.counts,
+    call,
+    async body(source, scope, signal) {
+      const b = mirror.backendSource;
+      if (!b) throw failure('no-backend');
+      return (await scope.fetch(`${b.origin}/api/content/body/${encodeURIComponent(source)}`, {
+        signal, headers: { 'X-Token': b.token, 'X-Session': session || '' }, cache: 'no-store' })).payload;
+    },
     // «Открыть» источник-чанк во вкладке справа (хозяин окна задаёт, как: main.js — вид панели «chunk»)
     setOpener(fn) { opener = typeof fn === 'function' ? fn : null; },
     open(cid) { if (opener && cid) opener(cid); },
@@ -143,10 +230,11 @@ export function createModuleViewers(mirror) {
     libChunk,
     mount,
     // id чанка ядра → сведения для вкладки «открыть крупно» (лента запоминает, вкладка читает)
-    remember(cid, info) { if (cid) known.set(cid, info); },
+    remember(cid, info) { if (cid) { known.delete(cid); known.set(cid, info); while (known.size > 512) known.delete(known.keys().next().value); } },
     known(cid) { return known.get(cid) || null; },
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
-    destroy() { off(); watchers.clear(); IframeHost.setCallHandler(null); },
+    watchTypes(fn) { typeWatchers.add(fn); return () => typeWatchers.delete(fn); },
+    destroy() { off(); resetDetection(); previews.reset(); detection.invalidate(); watchers.clear(); typeWatchers.clear(); IframeHost.setCallHandler(null); },
   };
 }
 

@@ -17,6 +17,7 @@
 (function () {
   var V = window.viewer, M = window.micro3dViewer;
   if (!V || !M) return;
+  M.configure({ reserveMemory: function (bytes) { return V.call('gui.memory', { bytes: bytes }); } });
   var FEED_MAX_HEIGHT = 330;          // слот ленты — до 320 px (viewers.md §6), крупный вид — выше
   var ASPECT = 720 / 1280;            // пропорция кадра снимка ([viewer] настроек модуля)
   var layout = null, heightAsked = false, timer = null;

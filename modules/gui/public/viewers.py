@@ -52,6 +52,8 @@ class Viewer:
     #: Явный порядок файлов (`scripts`, `styles` манифеста) или пусто — по именам.
     scripts: tuple = ()
     styles: tuple = ()
+    #: Необязательная публичная async-функция сведений о представлении (без тяжёлой подготовки).
+    describe: str | None = None
 
     @property
     def id(self):
@@ -65,19 +67,19 @@ class Viewer:
         """Запись для снимка — значение замкнутого набора 078."""
         return {'module': self.module, 'name': self.name, 'folder': self.folder, 'options': dict(self.options),
                 'backend': self.backend, 'scripts': list(self.scripts),
-                'styles': list(self.styles)}
+                'styles': list(self.styles), 'describe': self.describe}
 
     @classmethod
     def from_value(cls, value):
         return cls(value['module'], value['name'], value['folder'], tuple(sorted(value['options'].items())),
-                   value['backend'], tuple(value['scripts']), tuple(value['styles']))
+                   value['backend'], tuple(value['scripts']), tuple(value['styles']), value.get('describe'))
 
 
 def options_of(options):
     """Опции манифеста или вызова → кортеж пар (только известные ключи; неизвестные — ошибка, чтобы опечатка не
     проглатывалась)."""
     options = dict(options or {})
-    unknown = sorted(set(options) - set(OPTION_KEYS) - {'backend'})
+    unknown = sorted(set(options) - set(OPTION_KEYS) - {'backend', 'describe'})
     if unknown:
         raise ValueError(f'неизвестные опции просмотрщика: {", ".join(unknown)}')
     out = {'interactive': bool(options.get('interactive', False)), 'wants_wheel': bool(options.get('wants_wheel', False)),
@@ -147,6 +149,8 @@ def registry_value():
                                           for key, value in options.get('view', ())},
                                  'native': viewer.module in trusted,
                                  'inline': _inline(options.get('inline'), content_type)}
+            if viewer.describe:
+                out[content_type]['describe'] = True
     return out
 
 
@@ -210,7 +214,16 @@ def gui_register_chunk_viewer(content_type, viewer_dir, options=None):
     folder = viewer_dir if os.path.isabs(viewer_dir) else os.path.join(ctx.kernel_get_module_info_atomic(owner).path,
                                                                           viewer_dir)
     backend = options.get('backend') if isinstance(options.get('backend'), str) and options.get('backend') else None
-    viewer = Viewer(owner, os.path.basename(os.path.normpath(folder)), folder, options_of(options), backend)
+    describe = options.get('describe')
+    if describe is not None and (not isinstance(describe, str) or not describe):
+        raise ValueError('describe — имя публичной функции модуля')
+    if describe:
+        from kernel.modules import FUNCTION_ASYNC
+        if not any(info.name == describe and info.function_class == FUNCTION_ASYNC
+                   for info in ctx.kernel_get_module_public_functions_atomic(owner)):
+            raise ValueError('describe — имя асинхронной публичной функции своего модуля')
+    viewer = Viewer(owner, os.path.basename(os.path.normpath(folder)), folder, options_of(options), backend,
+                    describe=describe)
     register(ctx, owner, (content_type,), viewer)
     return None
 

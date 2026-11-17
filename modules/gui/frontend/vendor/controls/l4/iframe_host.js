@@ -258,6 +258,7 @@ function factory() {
   const revive = (e) => {
     e.preventDefault();
     if (ctrl.heavyFrozen) return;      // слепок не оживает
+    if (typeof ctrl.opts?.onLoadRequest === 'function') ctrl.opts.onLoadRequest();
     ctrl.heavyPinned = true;
     Heavy.touch(ctrl);
   };
@@ -319,7 +320,7 @@ function factory() {
         done();
         if (this._iframe !== iframe) return;        // песочницу убили — отвечать некому
         const payload = res && res.payload;
-        const tr = payload instanceof ArrayBuffer ? [payload] : [];
+        const tr = payload instanceof ArrayBuffer ? [payload] : payload?.bytes instanceof ArrayBuffer ? [payload.bytes] : [];
         this._reply({type: 'r26:reply', id, ok: true, contentType: res && res.contentType, payload}, tr);
       }, (e) => {
         done();
@@ -354,7 +355,8 @@ function factory() {
       }
       pState.textContent = t !== 'cold' ? (t === 'warm' ? Texts.t('iframe.warm') : '')
         : this.heavyClickOnly && !this.heavyPinned
-          ? Texts.t('iframe.clickToLoad', {size: Texts.fmtBytes(this._bytes)})
+          ? this.opts?.previewSizeUnknown ? Texts.t('iframe.clickToLoadUnknown')
+            : Texts.t('iframe.clickToLoad', {size: Texts.fmtBytes(this._bytes)})
           : Texts.t('iframe.sleeping');
     },
     _paintLabel() {
@@ -510,6 +512,7 @@ function factory() {
       if (!t) return;
       this._pendingTemp = null;
       this._temp = t;
+      if (typeof this.opts?.onTemperature === 'function') this.opts.onTemperature(t);
       node.dataset.temp = t;
       this._paintPosterState();
       if (t === 'cold') {

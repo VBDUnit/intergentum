@@ -254,6 +254,12 @@ ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_item
 
 
 def init(ctx):
+    from modules.gui_probe.content import gui_probe_content_describe, gui_probe_content_render
+    from kernel.modules import FUNCTION_ASYNC
+    ctx.kernel_register_public_function_atomic('gui_probe_content_describe', gui_probe_content_describe,
+                                               'bounded representation description probe', FUNCTION_ASYNC)
+    ctx.kernel_register_public_function_atomic('gui_probe_content_render', gui_probe_content_render,
+                                               'bounded stream probe', FUNCTION_ASYNC)
     from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
     CALLS.clear()
     LISTENERS.clear()

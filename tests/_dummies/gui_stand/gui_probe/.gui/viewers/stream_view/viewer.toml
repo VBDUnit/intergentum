@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "stream_view"
+types = ["application/x-probe-stream"]
+backend = "gui_probe_content_render"
+describe = "gui_probe_content_describe"
+[options]
+inline = true

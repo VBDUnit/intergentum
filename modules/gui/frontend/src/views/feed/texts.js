@@ -5,6 +5,7 @@
 import { defineTexts } from '../../core/lang/index.js';
 
 export const feedTexts = defineTexts('feed', {
+  loadPreview: { en: 'Load preview', ru: 'Загрузить просмотр' },
   placeholder: { en: 'Message…', ru: 'Сообщение…' },
   thinking: { en: 'Thinking', ru: 'Размышление' },   // заголовок складки размышлений модели
   // заголовки спойлеров служебного (chunks.js); {name} — имя роли, навыка, тула

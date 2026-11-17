@@ -37,11 +37,18 @@ def _int(args, key):
 
 
 async def render_scene_view(chunk_id, op, args, api=None):
+    if op == 'preview_info':
+        # Точный размер GLB станет известен только после ограниченной подготовки в пуле.
+        return STRUCT, {'version': 1, 'mode': 'finite', 'content_type': GLB_HINT,
+                        'bytes': None, 'decoded_bytes': None, 'resources': []}
     if op not in ('glb', 'png'):
         return STRUCT, {'error': 'unknown_op'}
     if api is None:
         return STRUCT, {'error': 'no_chunk'}
     chunk = api.chunk
+    memory = getattr(api, 'preview_memory', None)
+    if memory is not None and chunk.size > memory:
+        return STRUCT, {'error': 'preview_memory'}
     fmt = await measure.recognize_async(chunk)
     if fmt is None or fmt is formats.UNDECIDED or fmt not in formats.MODELS:
         return STRUCT, {'error': 'not_scene'}
@@ -49,7 +56,10 @@ async def render_scene_view(chunk_id, op, args, api=None):
     args = dict(args or {})
     try:
         if op == 'glb':
-            made = await state.CTX.kernel_get_effector_atomic('converter_model_view').invoke_async(chunk, {})
+            limits = {} if memory is None else {'memory_bytes': memory}
+            made = await state.CTX.kernel_get_effector_atomic('converter_model_view').invoke_async(chunk, limits)
+            if getattr(api, 'preview_limit', None) is not None and made.size > api.preview_limit:
+                return STRUCT, {'error': 'preview_too_large', 'representation_bytes': made.size}
             return GLB_HINT, bytes(await made.read_all_async())
         parameters = {key: value for key, value in (('width', _int(args, 'width')), ('height', _int(args, 'height')))
                       if value is not None}

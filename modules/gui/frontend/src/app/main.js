@@ -122,7 +122,7 @@ contributeWorldPauseBanner('main', worldPause);
 // виды нод тулов от модулей (.gui/tool_views): реестр из hello — слушать с самого начала
 mirror.toolViews = createToolViews(mirror);
 // просмотрщики модулей (.gui/viewers): реестр из hello — окно файлов открывает ими документы, картинки, архивы
-setModuleViewers(createModuleViewers(mirror));
+setModuleViewers(createModuleViewers(mirror, commands));
 const links = createLinksState(mirror, commands);    // связи: кто кому может писать, ожидания, импульсы
 const reach = createMessageReach(mirror, commands);  // кому может писать GUI — «Написать всем»
 const colors = createActivityColors(mirror);          // цвета активностей: мета gui.color или подобранный (activity-color.js)

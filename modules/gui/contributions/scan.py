@@ -525,7 +525,12 @@ class Scanner:
             lists[key] = tuple(value)
         options = options_of(manifest.get('options'))
         types = tuple(self._ctx.kernel_normalize_type_hint_atomic(item) for item in types)
-        return types, Viewer(module, name, path, options, backend, lists['scripts'], lists['styles'])
+        describe = manifest.get('describe')
+        if describe is not None and (not isinstance(describe, str) or not describe or not any(
+                info.name == describe and info.function_class == FUNCTION_ASYNC
+                for info in self._ctx.kernel_get_module_public_functions_atomic(module))):
+            raise InvalidContribution('describe — имя асинхронной публичной функции модуля')
+        return types, Viewer(module, name, path, options, backend, lists['scripts'], lists['styles'], describe)
 
     async def _tool_views(self, module, folder):
         """Виды нод тулов модуля: подпапка на вид с `view.toml` и `view.js`. Маски `tools` — только тулы этого же

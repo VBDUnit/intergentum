@@ -87,6 +87,14 @@ class GuiServer:
         links_io.LinkIntents(ctx, self, contracts, tool_intents).register(self.commands)
         self.view_sources = view_sources.ViewSources(ctx, self, tool_intents)
         self.view_sources.register(self.commands)
+        from modules.gui.server.content_detection import ContentDetection
+        self.content_detection = ContentDetection(ctx, self, settings.content)
+        self.content_detection.register(self.commands)
+        from modules.gui.server.preview_budget import PreviewBudget
+        self.preview_budget = PreviewBudget(ctx, self, settings.content)
+        self.preview_budget.register(self.commands)
+        from modules.gui.server.content_body import ContentBody, PREFIX as CONTENT_BODY_PREFIX
+        self.routes.api_prefixes.append(('GET', CONTENT_BODY_PREFIX, ContentBody(self).get))
         self.uploads.register(self.commands)
         self.zone = ZoneResidents(ctx, self)
         self.reach = Reach(ctx, self, contracts)
@@ -115,6 +123,9 @@ class GuiServer:
         self.uploads.sweep()
         self.downloads.sweep()
         self.view_sources.sweep()
+        self.preview_budget.sweep()
+        self.content_detection.work.request_sweep()
+        self.viewer_routes.sweep()
         self.windows.tick()
 
     async def transport_send(self, session, status, headers, data, more):
@@ -170,6 +181,7 @@ class GuiServer:
                 'position': position, 'kernel_language': texts.language(), 'languages': list(texts.LANGUAGES),
                 'language_next': pending.get('kernel_language'),
                 'look': look_of(settings),
+                'content': dict(vars(self.preview_budget.settings), revision=self.content_detection.revision),
                 'lan_urls': [], 'qr': None, 'caps': self.reach.snapshot(), 'viewers': viewers.registry_value(),
                 'tool_views': tool_views.registry_value(), 'custom_tabs': custom_tabs.registry_value(),
                 'world_view': self.windows.view_of(session.id),

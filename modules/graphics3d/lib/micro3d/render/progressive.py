@@ -69,8 +69,7 @@ def render_progressive(scene, camera_node=None, width=400, height=300, renderer=
         from .pool import RenderPool               # процессы — внешняя среда, лениво (ТЗ_ЛИНТЕР п.4)
         own = pool = RenderPool(workers)
     try:
-        # graphics3d: часы — только при останове по времени (`seconds=`); с `passes=` хост без часов (арх модуля §3.2).
-        # Правка нашей копии — автору в письме 12.11.
+        # Часы нужны только при останове по времени; фиксированное число проходов не требует двери часов.
         t0 = _host.monotonic() if seconds is not None else 0.0
         acc = {}
         first = None

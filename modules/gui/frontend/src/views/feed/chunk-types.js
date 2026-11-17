@@ -23,7 +23,8 @@ import { ChunkRegistry } from '../../../vendor/controls/l4/chunk_host.js';
 import { TextChunk } from '../../../vendor/controls/l4/chunk_text.js';
 import { ImageChunk } from '../../../vendor/controls/l4/chunk_image.js';
 import { IframeHost } from '../../../vendor/controls/l4/iframe_host.js';
-import { IMAGE_TYPE, VIEWER_CARD, THINK_OPEN, THINK_CLOSE, FOLD_OPEN, FOLD_CLOSE } from './chunks.js';
+import { IMAGE_TYPE, VIEWER_CARD, CONTENT_TYPE, resolveLibChunk, THINK_OPEN, THINK_CLOSE, FOLD_OPEN, FOLD_CLOSE } from './chunks.js';
+import { watchContent } from '../../viewers/content-visibility.js';
 import { t, format } from '../../core/lang/index.js';
 import { VIEWER_CHUNK, moduleViewers } from '../../viewers/module-viewers.js';
 import { feedTexts } from './texts.js';
@@ -37,9 +38,63 @@ export function installChunkTypes(bodies) {
   ChunkRegistry.register(IMAGE_TYPE, imageComplex(bodies));
   ChunkRegistry.register(VIEWER_CHUNK, viewerComplex());
   ChunkRegistry.register(VIEWER_CARD, cardComplex(bodies));
+  ChunkRegistry.register(CONTENT_TYPE, contentComplex(bodies));
   const title = () => t(feedTexts.thinking);
   TextChunk.setFolds([{ open: THINK_OPEN, close: THINK_CLOSE, title },
     { open: FOLD_OPEN, close: FOLD_CLOSE, title: foldTitle }]);
+}
+
+function contentComplex(bodies) {
+  const image = imageComplex(bodies), viewer = viewerComplex(), card = cardComplex(bodies);
+  function make() {
+    const node = document.createElement('div');
+    let opts = null, child = null, kind = null, demand = null, stop = null, unwatch = null;
+    let visible = false, generation = 0, currentChunk = null, blocked = false;
+    function clear() {
+      generation++; demand?.release(); demand = null;
+      if (child) kind.release(child);
+      child = kind = currentChunk = null; node.replaceChildren();
+    }
+    function show(chunk, complex) {
+      if (child) kind.release(child);
+      node.replaceChildren(); kind = complex; currentChunk = chunk; child = complex.lease();
+      child.mount(node, { ...opts, chunk });
+    }
+    function refresh() {
+      clear();
+      blocked = false;
+      if (!opts) return;
+      const c = opts.chunk, v = moduleViewers();
+      v?.remember(c.source, { hint: c.mime, name: c.name, size: c.size });
+      show({ ...c, cid: c.source }, card);
+      if (!visible || !v) return;
+      const mine = generation;
+      demand = v.detect(c.source);
+      demand.promise.then(result => {
+        if (!opts || generation !== mine || !visible) return;
+        const resolved = resolveLibChunk(c, result);
+        show(resolved, resolved.type === IMAGE_TYPE ? image : resolved.type === VIEWER_CHUNK ? viewer : card);
+      }, error => { if (generation === mine) blocked = error.code === 'busy'; });
+    }
+    return {
+      mount(host, o) {
+        opts = o; host.append(node);
+        stop = watchContent(node, () => opts?.lod ?? 2, next => { visible = next; refresh(); });
+        unwatch = moduleViewers()?.watchTypes(event => { if (!event?.capacity || (visible && blocked)) refresh(); });
+        refresh();
+      },
+      update(o) {
+        const changed = opts?.chunk.source !== o.chunk.source;
+        opts = o;
+        if (changed) refresh();
+        else if (o.lod !== 2 && visible) { visible = false; refresh(); }
+        else child?.update({ ...o, chunk: currentChunk });
+      },
+      unmount() { stop?.(); unwatch?.(); stop = unwatch = null; opts = null; clear(); node.remove(); visible = false; },
+      reset() { this.unmount(); },
+    };
+  }
+  return { type: CONTENT_TYPE, interactive: true, trust: 'iframe', lease: make, release: c => c.unmount() };
 }
 
 // заголовок спойлера служебного по захвату «код|имя» (chunks.js); зовётся при отрисовке и сменой языка
@@ -55,18 +110,23 @@ function foldTitle(cap) {
 function imageComplex(bodies) {
   function make() {
     let inner = null, opts = null, want = null;
+    const loadButton = document.createElement('button');
+    loadButton.textContent = t(feedTexts.loadPreview); loadButton.hidden = true;
+    loadButton.addEventListener('click', () => { if (want) bodies.releaseImage(want); want = null; load(true); });
     const view = () => {
       const ch = opts.chunk, ready = ch && ch.ref ? bodies.imageNow(ch.ref) : null;
       return { ...opts, chunk: ready ? { ...ch, src: ready.url, w: ready.w, h: ready.h } : { ...ch, src: '' } };
     };
-    const load = () => {
+    const load = (manual = false) => {
       const ch = opts && opts.chunk;
-      if (!ch || !ch.ref || (opts.lod | 0) === 0 || bodies.imageNow(ch.ref)) return;
+      if (!ch || !ch.ref || opts.lod !== 2 || want === ch.ref) return;
+      if (want) bodies.releaseImage(want);
       const ref = ch.ref;
       want = ref;
-      bodies.image(ref, ch.mime).then(() => {
+      loadButton.hidden = true;
+      bodies.image(ref, ch.mime, manual).then(() => {
         if (inner && want === ref) inner.update(view());   // всё ещё тот же чанк в этом просмотрщике
-      }, (e) => console.warn('[лента] тело картинки не пришло:', e && e.message));
+      }, () => { if (inner && want === ref) loadButton.hidden = false; });
     };
     return {
       mount(host, o) {
@@ -78,6 +138,7 @@ function imageComplex(bodies) {
         if (ch && ch.ref && bodies.imageNow(ch.ref)) inner.node.style.setProperty('--chunk-img-fade', '0s');
         else inner.node.style.removeProperty('--chunk-img-fade');
         inner.mount(host, view());
+        host.appendChild(loadButton);
         load();
       },
       update(o) {
@@ -87,7 +148,7 @@ function imageComplex(bodies) {
       },
       // клик по картинке — смена вида у просмотрщика либы (банк состояний по id чанка)
       toggleView() { return inner && inner.toggleView ? inner.toggleView() : false; },
-      unmount() { want = null; if (inner) { ImageChunk.release(inner); inner = null; } opts = null; },
+      unmount() { if (want) bodies.releaseImage(want); want = null; loadButton.remove(); if (inner) { ImageChunk.release(inner); inner = null; } opts = null; },
       reset() { this.unmount(); },
     };
   }
@@ -104,11 +165,15 @@ function imageComplex(bodies) {
 // поднимаем, когда придёт.
 function viewerComplex() {
   function make() {
-    let inner = null, opts = null, unwatch = null;
+    let inner = null, opts = null, unwatch = null, binding = null;
     const full = (o) => {
       const v = moduleViewers(), ch = o && o.chunk;
       const entry = v && ch ? v.match(ch.mime) : null;
-      return { ...o, srcdoc: (v && ch && v.documentNow(ch.viewer)) || '', options: (entry && entry.view) || {},
+      return { ...o, chunk: { ...ch, sourceSize: ch?.size, size: binding?.bytes || 0, previewScope: binding?.scope }, size: 0,
+        clickToLoadBytes: binding?.blocked ? -1 : Infinity,
+        previewSizeUnknown: binding?.blocked && !binding.bytes,
+        onLoadRequest: () => binding?.load(), onTemperature: temp => binding?.temperature(temp),
+        srcdoc: (v && ch && v.documentNow(ch.viewer)) || '', options: (entry && entry.view) || {},
         stateKey: ch && ch.id, title: ch && ch.name, onOpen: () => { if (v && ch) v.open(ch.source); } };
     };
     const ready = (o) => { const v = moduleViewers(), ch = o && o.chunk; return !!(v && ch && v.documentNow(ch.viewer) != null); };
@@ -116,13 +181,14 @@ function viewerComplex() {
       mount(host, o) {
         opts = o;
         inner = IframeHost.lease();
+        binding = moduleViewers().previewBinding(inner, o.chunk.source);
         inner.mount(host, full(o));
         if (!ready(o) && moduleViewers()) {
           unwatch = moduleViewers().watch(() => { if (inner && opts && ready(opts)) { unwatch(); unwatch = null; inner.update(full(opts)); } });
         }
       },
       update(o) { opts = o; if (inner) inner.update(full(o)); },
-      unmount() { if (unwatch) { unwatch(); unwatch = null; } if (inner) { IframeHost.release(inner); inner = null; } opts = null; },
+      unmount() { if (unwatch) { unwatch(); unwatch = null; } binding?.close(); binding = null; if (inner) { IframeHost.release(inner); inner = null; } opts = null; },
       reset() { this.unmount(); },
     };
   }

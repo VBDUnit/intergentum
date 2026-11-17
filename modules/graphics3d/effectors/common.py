@@ -57,7 +57,11 @@ def prepare():
 
 def limits(parameters):
     """Запас работы и потолок живой памяти одной операции (арх §9: ≈5·10⁷ единиц, 2 ГиБ; множитель — настройкой)."""
-    return Limits(multiplier=float(parameters.get('multiplier', 1.0)))
+    multiplier = float(parameters.get('multiplier', 1.0))
+    memory = parameters.get('memory_bytes')
+    if memory is not None:
+        return Limits(cortisol=max(1, int(min(1 << 31, int(memory)) / max(multiplier, 1e-12))), multiplier=multiplier)
+    return Limits(multiplier=multiplier)
 
 
 def multiplier_field(value):

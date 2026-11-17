@@ -135,6 +135,66 @@ wait_s = 60
 #@ apply = "hot"
 keep_s = 60
 
+#@ title = { ru = "Распознавание и представления", en = "Content recognition and previews" }
+#@ advanced = true
+[content]
+#@ title = { ru = "Распознавания окна", en = "Window recognitions" }
+#@ type = "int"
+#@ default = 4
+window_active = 4
+#@ title = { ru = "Очередь распознаваний окна", en = "Window recognition queue" }
+#@ type = "int"
+#@ default = 64
+window_queue = 64
+#@ title = { ru = "Распознавания сервера", en = "Server recognitions" }
+#@ type = "int"
+#@ default = 16
+server_active = 16
+#@ title = { ru = "Очередь распознаваний сервера", en = "Server recognition queue" }
+#@ type = "int"
+#@ default = 256
+server_queue = 256
+#@ title = { ru = "Срок распознавания", en = "Recognition timeout" }
+#@ type = "duration"
+#@ unit = "s"
+#@ default = 5
+timeout_s = 5
+#@ title = { ru = "Автоматический просмотр", en = "Automatic preview" }
+#@ help.ru = "Общий предел байтов подготовленного представления, включая связанные ответы. Размер исходного вложения не используется вместо размера просмотра."
+#@ help.en = "Total bytes of a prepared representation, including related replies. Independent of source attachment size."
+#@ type = "size"
+#@ unit = "B"
+#@ default = 4194304
+auto_bytes = 4194304
+#@ title = { ru = "Просмотр после нажатия", en = "Preview after confirmation" }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 67108864
+manual_bytes = 67108864
+#@ title = { ru = "Передачи окна", en = "Window transfers" }
+#@ type = "int"
+#@ default = 4
+transfers = 4
+#@ title = { ru = "Данные представлений окна", en = "Window representation data" }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 134217728
+window_bytes = 134217728
+#@ title = { ru = "Память представлений окна", en = "Window representation memory" }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 268435456
+decoded_bytes = 268435456
+#@ title = { ru = "Предел порции потока", en = "Stream part limit" }
+#@ type = "size"
+#@ unit = "B"
+#@ default = 1048576
+stream_part_bytes = 1048576
+#@ title = { ru = "Скорость загрузки потока (байт/с)", en = "Stream transfer rate (bytes/s)" }
+#@ type = "int"
+#@ default = 4194304
+stream_bytes_per_s = 4194304
+
 #@ title = { ru = "Просмотрщики вложений", en = "Attachment viewers" }
 #@ advanced = true
 [viewer]

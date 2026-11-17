@@ -39,6 +39,19 @@ class IsFormatSession(SingleShotSession):
         return _answer(fmt if fmt is not None and fmt.name == parameters['format'] else None)
 
 
+class IsImageAsyncSession(AsyncSingleShotSession):
+    async def process(self, input, parameters):
+        head = bytes(await input.read_async(0, min(input.size, formats.HEAD)))
+        return _answer(formats.recognize(head))
+
+
+class IsFormatAsyncSession(AsyncSingleShotSession):
+    async def process(self, input, parameters):
+        head = bytes(await input.read_async(0, min(input.size, formats.HEAD)))
+        fmt = formats.recognize(head)
+        return _answer(fmt if fmt is not None and fmt.name == parameters['format'] else None)
+
+
 def _value(measures, what):
     if what == 'width':
         return measures.width_px
@@ -99,10 +112,12 @@ def effectors(settings, normalize):
     """Паспорта анализаторов (в порядке канона: распознавание → показатели → токены). `normalize` — нормализация
     подсказки типа ядром (`kernel_normalize_type_hint_atomic`): имя анализатора токенов строится только ей."""
     tokens_settings, limits = settings.tokens, settings.limits_image
-    made = [Analyzer(name='analyzer_image_is_content', session=IsImageSession, universality=UNIVERSAL_BINARY,
+    made = [Analyzer(name='analyzer_image_is_content', session=IsImageSession, async_session=IsImageAsyncSession,
+                     universality=UNIVERSAL_BINARY,
                      output_schema=_RECOGNIZED, cost=1, max_duration=HEAD_DURATION)]
     for fmt in formats.ENCODED:
         made.append(Analyzer(name=f'analyzer_image_{fmt.name}_is_content', session=IsFormatSession,
+                             async_session=IsFormatAsyncSession,
                              universality=UNIVERSAL_BINARY, parameters=(Field('format', 'str', default=fmt.name),),
                              output_schema=_RECOGNIZED, cost=1, max_duration=HEAD_DURATION))
     for what in MEASURES:

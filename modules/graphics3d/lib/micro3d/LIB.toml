@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "micro3d"
-version = "1.0.1"
-source_repo = "поставка 3D 12.11 вечер (micro3d 1.0.1)"
-source_commit = ""
+version = "1.0.2"
+source_repo = "https://github.com/VBDUnit/micro3d"
+source_commit = "2d4600d0be91cbb1517dea236b891e417d19a49a"
 status = "ready"
-mirrors = []
-binary_paths = []

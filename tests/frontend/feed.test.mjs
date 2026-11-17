@@ -4,7 +4,7 @@
 // Зеркало — подделка, которая ведёт себя как mirror.applyFeed (полная лента, дельта: изменённые, хвосты, порядок).
 // Запуск: node tests/frontend/feed.test.mjs
 import { createFeedModel, REVEAL_MS } from '../../modules/gui/frontend/src/views/feed/feed-model.js';
-import { isServiceMessage, toLibMessage, THINK_OPEN, THINK_CLOSE, FOLD_OPEN, FOLD_CLOSE, answerToolOf } from '../../modules/gui/frontend/src/views/feed/chunks.js';
+import { isServiceMessage, toLibMessage, THINK_OPEN, THINK_CLOSE, FOLD_OPEN, FOLD_CLOSE, answerToolOf, CONTENT_TYPE } from '../../modules/gui/frontend/src/views/feed/chunks.js';
 import { AUTHOR } from '../../modules/gui/frontend/src/world/world.js';
 import { createFeedState, applyFeedPack } from '../../modules/gui/frontend/src/mirror/feed-state.js';
 import { createCore } from '../../modules/gui/frontend/src/world/core.js';
@@ -143,10 +143,10 @@ a.ops = [];
 const obj6 = a.msgs[a.msgs.length - 1];
 fm.delta({ rawTails: [{ slot: 6, chunk: { kind: 'binary', id: 'pic.png', hint: 'image/png', ext: 'png', size: 10, body: 2 } }] });
 check(a.ops.join() === 'changed' && a.msgs[a.msgs.length - 1] === obj6, 'хвост с новым чанком → changed, объект тот же', a.ops.join());
-check(obj6.chunks.length === 2 && obj6.chunks[1].type === 'body-image' && obj6.chunks[1].ref.index === 1, 'новый чанк — картинка со ссылкой на тело');
+check(obj6.chunks.length === 2 && obj6.chunks[1].type === CONTENT_TYPE && obj6.chunks[1].ref.index === 1 && obj6.chunks[1].source === 'pic.png', 'новый чанк — ленивый слот с исходной ссылкой на тело');
 const blob = fm.msg(7, '', { chunks: [{ kind: 'binary', id: 'data.bin', hint: 'application/octet-stream', ext: 'bin', size: 99, body: 3 }] });
 fm.delta({ add: [blob] });
-check(a.msgs[a.msgs.length - 1].chunks[0].type === 'blob', 'незнакомый тип — blob (плашка «Скачать»)');
+check(a.msgs[a.msgs.length - 1].chunks[0].type === CONTENT_TYPE && a.msgs[a.msgs.length - 1].chunks[0].mime === 'application/octet-stream', 'неизвестная подсказка тоже допускает ленивое распознавание');
 
 // 9б. Стрим новыми текстовыми чанками (режим «appended» источника) — тоже допечатывается
 a.ops = [];

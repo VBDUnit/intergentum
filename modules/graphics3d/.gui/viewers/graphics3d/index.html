@@ -66,6 +66,8 @@ body.hot #bar, body.menu #bar { opacity:1; }                         /* надп
 // ─────────────────────────────────────────────────────────────────────────────
 var EXT = 'MICRO3D_view';
 var CAP_SIDE = 2048, CAP_PX = 2097152;           // потолок буфера рисования (решение владельца: 2K)
+var CAP_MEMORY = 268435456, reserveMemory = null; // предел подготовки; хост может дополнительно разрешать память
+var loadTicket = 0, cancelPreparation = null;
 var SETTLE_MS = 2000, REFINE_MS = 200;
 var EDGE_BOUNDARY = 1, EDGE_FACE = 2, EDGE_DIAGONAL = 4;
 var QUALITY = {
@@ -103,12 +105,13 @@ var canvas = $('cv'), host = $('host');
 // режимы: «каркас» — как Hidden Line у Макса (задние рёбра спрятаны), «каркас (прозрачно)» — все рёбра
 var MODES = ['wire', 'wirex', 'flat', 'smooth', 'hq', 'markup'];
 function isWire(m) { return m === 'wire' || m === 'wirex'; }
-var S = { v: 1, mode: 'hq', shadows: true, edges: false, diag: false, hard: false, sil: true, labels: true,
+var S = { v: 1, mode: 'hq', shadows: true, edges: true, diag: false, hard: true, sil: true, labels: true,
           fxaa: null, quality: 'medium', scale: 1.0, level: 'face', cam: null,
           reflections: true };                     // отражение окружения (ТЗ_ОКРУЖЕНИЕ E0; цепочка в снимке — E5)
 var lang = 'ru', theme = 'dark', layout = 'panel', wheel = !window.viewer, openButton = !window.viewer;
 var listeners = [];
 var model = null, gl = null, R = null;            // модель (данные JS), GL, ресурсы GL
+var pipelines = {}, glEpoch = 0, hardwareSide = 0, hardwareTexture = 0; // ресурсы контекста, не отдельной модели
 var vp = { rect: null, scale: 0, visible: true, gesture: false };
 var fixedSize = null;
 // язык: вшитые ru/en и 'custom' — таблица хоста; недостающий ключ — из английской (ТЗ §1.3а, V8)
@@ -697,13 +700,23 @@ function m3to4(n) {                                               // mat3 по �
 // ─────────────────────────────────────────────────────────────────────────────
 function compile(src, type) {
   var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(s));
   return s;
 }
-function program(name) {
-  var sp = SHADERS[name], p = gl.createProgram();
-  gl.attachShader(p, compile(sp.vs, gl.VERTEX_SHADER)); gl.attachShader(p, compile(sp.fs, gl.FRAGMENT_SHADER));
+async function program(name) {
+  var epoch = glEpoch, sp = SHADERS[name], p = gl.createProgram();
+  var shaders = [compile(sp.vs, gl.VERTEX_SHADER), compile(sp.fs, gl.FRAGMENT_SHADER)];
+  shaders.forEach(function (shader) { gl.attachShader(p, shader); });
   gl.linkProgram(p);
+  var parallel = gl.getExtension('KHR_parallel_shader_compile');
+  if (parallel) while (!gl.getProgramParameter(p, parallel.COMPLETION_STATUS_KHR)) {
+    if (gl.isContextLost() || epoch !== glEpoch) throw Error('WebGL context lost');
+    await new Promise(function (done) { setTimeout(done, 0); });
+  }
+  if (epoch !== glEpoch || gl.isContextLost()) throw Error('WebGL context lost');
+  for (var shader of shaders) {
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(shader));
+    gl.deleteShader(shader);
+  }
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link ' + name + ': ' + gl.getProgramInfoLog(p));
   var bi = gl.getUniformBlockIndex(p, 'C0');
   if (bi !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, bi, 0);
@@ -731,14 +744,26 @@ function bindTex(pr, name, tex) {
   gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex || null);
 }
 // текстура данных: texels текселей RGBA по DATA_W в строке; kind 'f' — RGBA32F, 'u' — RGBA32UI
-function dataTex(arr, texels, kind) {
+async function dataTex(arr, texels, kind, mine, ticket) {
   var w = DATA_W, h = Math.max(1, Math.ceil(texels / w));
-  if (h > gl.getParameter(gl.MAX_TEXTURE_SIZE)) fail('size');
-  var full = kind === 'u' ? new Uint32Array(w * h * 4) : new Float32Array(w * h * 4);
-  full.set(arr.subarray ? arr.subarray(0, Math.min(arr.length, full.length)) : arr);
+  if (h > hardwareTexture || w > hardwareTexture) fail('size');
   var tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
-  if (kind === 'u') gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, w, h, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, full);
-  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, full);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, kind === 'u' ? gl.RGBA32UI : gl.RGBA32F, w, h);
+  // Не отдаём драйверу десятки мегабайт одним синхронным вызовом: до 64 строк за порцию.
+  for (var row = 0; row < h; row += 64) {
+    var rows = Math.min(64, h - row), begin = row * w * 4, count = rows * w * 4;
+    var part = arr.subarray(begin, Math.min(arr.length, begin + count));
+    if (part.length < count) {
+      var padded = kind === 'u' ? new Uint32Array(count) : new Float32Array(count);
+      padded.set(part); part = padded;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, row, w, rows, kind === 'u' ? gl.RGBA_INTEGER : gl.RGBA,
+                     kind === 'u' ? gl.UNSIGNED_INT : gl.FLOAT, part);
+    if (row + rows < h) await new Promise(function (done) { setTimeout(done, 0); });
+    if (model !== mine || ticket !== loadTicket) { gl.deleteTexture(tx); throw Error('superseded upload'); }
+  }
+  gl.bindTexture(gl.TEXTURE_2D, tx);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   return tx;
 }
@@ -773,13 +798,26 @@ function initGL() {
   gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: true, premultipliedAlpha: true,
                                        preserveDrawingBuffer: false, powerPreference: 'high-performance' });
   if (!gl) return false;
-  canvas.addEventListener('webglcontextlost', function (e) { e.preventDefault(); R = null; }, false);
-  canvas.addEventListener('webglcontextrestored', function () { R = null; if (model) { uploadModel(); requestRender(); } }, false);
+  cacheHardware();
+  canvas.addEventListener('webglcontextlost', function (e) {
+    e.preventDefault(); ++glEpoch; ++loadTicket;
+    if (cancelPreparation) cancelPreparation();
+    if (model) model.gpuReady = false;
+    R = null; pipelines = {};
+  }, false);
+  canvas.addEventListener('webglcontextrestored', function () {
+    R = null; cacheHardware();
+    if (model) uploadModel().then(requestRender, function (e) { showMsg(t('bad') + e.message); });
+  }, false);
   return true;
 }
-function limits() {
+function cacheHardware() {
   var vd = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
-  return Math.min(CAP_SIDE, gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), vd[0], vd[1]);
+  hardwareTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  hardwareSide = Math.min(hardwareTexture, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), vd[0], vd[1]);
+}
+function limits() {
+  return Math.min(CAP_SIDE, hardwareSide);
 }
 
 function makeTarget(w, h, samples) {
@@ -813,10 +851,18 @@ function buffer(target, data) {
   var b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); return b;
 }
 
-function uploadModel() {
-  R = { shade: program('shade'), markup: program('markup'), pick: program('pick'), depth: program('depth'),
-        edge: program('edge'), blit: program('blit'), target: null, shadow: null, shadowKey: '',
-        tex: {}, white: null, pending: [] };
+async function uploadModel(ticket) {
+  if (ticket == null) ticket = loadTicket;
+  var mine = model;
+  mine.gpuReady = false;
+  async function pauseUpload() { await new Promise(function (done) { setTimeout(done, 0); }); if (model !== mine || ticket !== loadTicket) throw Error("superseded upload"); }
+  var made = { target: null, shadow: null, shadowKey: '', tex: {}, white: null, pending: [] };
+  for (var name of ['shade', 'markup', 'pick', 'depth', 'edge', 'blit']) {
+    if (!pipelines[name]) pipelines[name] = program(name);
+    made[name] = await pipelines[name];
+    await pauseUpload();
+  }
+  R = made;
   R.empty = gl.createVertexArray();
   // текстуры материалов (картинки — асинхронно; кадр перерисуется, когда придут)
   R.texOf = function (ti, srgb) {
@@ -825,12 +871,12 @@ function uploadModel() {
     R.tex[key] = null;
     var td = model.textures[ti]; if (!td) return null;
     var done; R.pending.push(new Promise(function (r) { done = r; }));
-    var im = model.images[td.source]; if (!im || im.bufferView == null) return null;
+    var im = model.images[td.source]; if (!im || im.bufferView == null) { done(); return null; }
     var bv = model.g.doc.bufferViews[im.bufferView];
     var bytes = model.g.bin.slice(bv.byteOffset || 0, (bv.byteOffset || 0) + bv.byteLength);
     var smp = model.samplers[td.sampler] || {};
     createImageBitmap(new Blob([bytes], { type: im.mimeType || 'image/png' })).then(function (bmp) {
-      if (!R) return;
+      if (!R || model !== mine || ticket !== loadTicket) { bmp.close(); done(); return; }
       var tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
@@ -841,27 +887,29 @@ function uploadModel() {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, smp.magFilter || gl.LINEAR);
       var an = gl.getExtension('EXT_texture_filter_anisotropic');
       if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, 8);
-      R.tex[key] = tx; R.shadowKey = ''; requestRender(); done();
+      R.tex[key] = tx; R.shadowKey = ''; bmp.close(); requestRender(); done();
     }, function () { done(); });
     return null;
   };
   // таблица цветов граней — текстура (номер грани в модели → цвет), строка DATA_W
   var FW = DATA_W, total = Math.max(1, model.faceTotal), FH = Math.ceil(total / FW);
-  function faceTex(field) {
+  async function faceTex(field) {
     var px = new Uint8Array(FW * FH * 4);
-    model.meshes.forEach(function (ms) {
-      if (!ms.faces) return;
+    for (var ms of model.meshes) {
+      if (!ms.faces) continue;
       var c = ms.faces[field];
       for (var f = 0; f < ms.faces.count; f++) {
+        if (f && f % 32768 === 0) await pauseUpload();
         var s = (ms.base + f) * 4; px[s] = c[3 * f]; px[s + 1] = c[3 * f + 1]; px[s + 2] = c[3 * f + 2]; px[s + 3] = 255;
       }
-    });
+    }
+    if (model !== mine || ticket !== loadTicket) throw Error('superseded upload');
     var tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, FW, FH, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     return tx;
   }
-  R.faceTex = faceTex('color'); R.surfTex = faceTex('surfaceColor');
+  R.faceTex = await faceTex('color'); R.surfTex = await faceTex('surfaceColor');
   // таблица ламп: 4 текселя RGBA32F на лампу, MAX_LIGHTS строк — заполняется в кадре
   // ниже ламп (строки с MAX_LIGHTS) — атлас цепочки отражения окружения, если он есть в снимке
   var EC = model.envChain, LW = EC ? Math.max(4, EC.w) : 4, LH = MAX_LIGHTS + (EC ? EC.h : 0);
@@ -871,13 +919,15 @@ function uploadModel() {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   // геометрия: вершины (4 текселя: позиция, нормаль, uv, касательная) и треугольники (i0, i1, i2, грань) —
   // текстурами; рисуется без индексов, вершина треугольника — по VERTEX_ID
-  model.meshes.forEach(function (ms) {
+  for (var ms of model.meshes) {
     ms.gl = [];
-    ms.prims.forEach(function (p) {
+    for (var p of ms.prims) {
       var n = p.vcount, o = { mode: p.mode, src: p };
+      ms.gl.push(o); // владение регистрируется до первого await, чтобы отмена освободила частичную загрузку
       if (p.mode === 4) {
         var vd = new Float32Array(n * 16);
         for (var v = 0; v < n; v++) {
+          if (v && v % 32768 === 0) await pauseUpload();
           var q = v * 16;
           vd[q] = p.pos[3 * v]; vd[q + 1] = p.pos[3 * v + 1]; vd[q + 2] = p.pos[3 * v + 2];
           if (p.nrm) { vd[q + 4] = p.nrm[3 * v]; vd[q + 5] = p.nrm[3 * v + 1]; vd[q + 6] = p.nrm[3 * v + 2]; }
@@ -886,14 +936,16 @@ function uploadModel() {
         }
         var tc = Math.floor((p.idx ? p.idx.length : n) / 3), td = new Uint32Array(tc * 4);
         for (var tr = 0; tr < tc; tr++) {
+          if (tr && tr % 32768 === 0) await pauseUpload();
           for (var k = 0; k < 3; k++) td[4 * tr + k] = p.idx ? p.idx[3 * tr + k] : 3 * tr + k;
           td[4 * tr + 3] = p.triFace ? p.triFace[tr] : tr;
         }
-        o.vtx = dataTex(vd, n * 4, 'f'); o.tris = dataTex(td, tc, 'u'); o.count = tc * 3;
+        o.vtx = await dataTex(vd, n * 4, 'f', mine, ticket); o.tris = await dataTex(td, tc, 'u', mine, ticket); o.count = tc * 3;
       } else if (p.mode === 1 || p.mode === 0) {                  // отрезки и точки — квадами шейдера рёбер
         var segs = p.mode === 1 ? Math.floor((p.idx ? p.idx.length : n) / 2) : (p.idx ? p.idx.length : n);
         var ed = new Float32Array(segs * 16);
         for (var e = 0; e < segs; e++) {
+          if (e && e % 32768 === 0) await pauseUpload();
           var a, b;
           if (p.mode === 1) { a = p.idx ? p.idx[2 * e] : 2 * e; b = p.idx ? p.idx[2 * e + 1] : 2 * e + 1; }
           else { a = b = p.idx ? p.idx[e] : e; }
@@ -901,25 +953,27 @@ function uploadModel() {
           ed[r] = p.pos[3 * a]; ed[r + 1] = p.pos[3 * a + 1]; ed[r + 2] = p.pos[3 * a + 2]; ed[r + 3] = 1;
           ed[r + 4] = p.pos[3 * b]; ed[r + 5] = p.pos[3 * b + 1]; ed[r + 6] = p.pos[3 * b + 2]; ed[r + 7] = 32;
         }
-        o.edges = dataTex(ed, segs * 4, 'f'); o.count = segs;
+        o.edges = await dataTex(ed, segs * 4, 'f', mine, ticket); o.count = segs;
       }
-      ms.gl.push(o);
-    });
+    }
     if (ms.edges) {                                                // рёбра: (p0, cos), (p1, флаги), n1, n2
       var E = ms.edges, ne = E.count, inst = new Float32Array(ne * 16);
       var pos = ms.prims.length ? ms.prims[0].pos : null;
       for (var j = 0; j < ne && pos; j++) {
+        if (j && j % 32768 === 0) await pauseUpload();
         var ia = E.v[2 * j] * 3, ib = E.v[2 * j + 1] * 3, w = j * 16;
         inst[w] = pos[ia]; inst[w + 1] = pos[ia + 1]; inst[w + 2] = pos[ia + 2]; inst[w + 3] = E.cos[j];
         inst[w + 4] = pos[ib]; inst[w + 5] = pos[ib + 1]; inst[w + 6] = pos[ib + 2]; inst[w + 7] = E.flags[j];
         for (var c = 0; c < 3; c++) { inst[w + 8 + c] = E.n[6 * j + c]; inst[w + 12 + c] = E.n[6 * j + 3 + c]; }
       }
-      ms.edgeTex = dataTex(inst, ne * 4, 'f'); ms.edgeN = ne;
+      ms.edgeTex = await dataTex(inst, ne * 4, 'f', mine, ticket); ms.edgeN = ne;
     }
     var nm = new Float32Array(9), iv = inv(ms.matrix);
     nm[0] = iv[0]; nm[1] = iv[4]; nm[2] = iv[8]; nm[3] = iv[1]; nm[4] = iv[5]; nm[5] = iv[9]; nm[6] = iv[2]; nm[7] = iv[6]; nm[8] = iv[10];
     ms.nrmM = m3to4(nm);
-  });
+  }
+  if (model !== mine || ticket !== loadTicket) throw Error('superseded upload');
+  mine.gpuReady = true;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1128,6 +1182,13 @@ function requestRender() {
 function projection(G, T) {
   var aspect = G.W / G.H, P;
   if (fixedSize) aspect = T.w / T.h;
+  if (!C.sceneM) {
+    // Мировой габарит уже рассчитан при загрузке. На кадр — только центр сферы, без обхода сетки.
+    // Запас 5% у границ; near растёт вдали для точности depth-буфера и уменьшается вблизи поверхности.
+    var depth = -xform(viewMatrix(), model.center)[2], margin = model.radius * 1.05;
+    C.near = Math.max(model.radius * 1e-5, depth - margin);
+    C.far = Math.max(C.near * 2, depth + margin);
+  }
   P = C.ortho ? ortho(C.height / 2, aspect, C.near, C.far)
               : perspective(C.fov, aspect, C.near, C.far, C.shift[0], C.shift[1]);
   if (!fixedSize && (G.w < G.W || G.h < G.H)) {                   // окно кадра: только видимая часть
@@ -1173,7 +1234,7 @@ function lightTable(L, maps) {
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, MAX_LIGHTS, gl.RGBA, gl.FLOAT, t);
 }
 function draw() {
-  if (!model || !gl || !R || document.hidden || vp.visible === false) return;
+  if (!model || !model.gpuReady || !gl || !R || document.hidden || vp.visible === false) return;
   var t0 = performance.now();
   var G = ensureTarget(false), T = R.target, q = QUALITY[S.quality] || QUALITY.medium;
   var hq = S.mode === 'hq', useSh = hq && S.shadows;
@@ -1837,39 +1898,134 @@ function stateChanged() {
 // ─────────────────────────────────────────────────────────────────────────────
 // Загрузка
 // ─────────────────────────────────────────────────────────────────────────────
-function load(buf) {
+async function load(buf) {
+  var ticket = ++loadTicket;
+  if (cancelPreparation) cancelPreparation();
+  try {
+    if (buf && buf.buffer instanceof ArrayBuffer && !(buf instanceof ArrayBuffer))
+      buf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    var mdl = await prepareModel(buf, ticket);
+    if (ticket !== loadTicket) throw Error('superseded load');
+    if (!initGL()) { model = null; return {fallback: await showFallback()}; }
+    if (R) disposeModel();
+    model = mdl; showMsg(''); clearLabels(); stopInertia(); idCache = { key: '', W: 0, H: 0, ids: null };
+    await uploadModel(ticket);
+    if (ticket !== loadTicket) throw Error('superseded load');
+    C = cameraFromScene(); applyCam();
+    (model.materials || []).forEach(function (m) {
+      var p = m.pbrMetallicRoughness || {};
+      [[p.baseColorTexture, true], [p.metallicRoughnessTexture, false], [m.normalTexture, false], [m.emissiveTexture, true]]
+        .forEach(function (x) { if (x[0]) R.texOf(x[0].index, x[1]); });
+    });
+    await Promise.all(R.pending);
+    if (ticket !== loadTicket) throw Error('superseded load');
+    ensureTarget(true); requestRender(); buildBar();
+    return { tris: model.tris, edges: model.edges, faces: model.faceTotal };
+  } catch (e) {
+    if (ticket === loadTicket) showMsg(t('bad') + (e && e.message ? e.message : e));
+    throw e;
+  }
+}
+function prepareModel(buf, ticket) {
+  // Разбор и проверки геометрии — в отдельном потоке; хост разрешает память до больших выделений.
+  var functions = [m4, add, sub, scl, dot, len, xform, fail, parseGLB, halfToFloat, envChain, buildModel];
+  var code = 'var EXT=' + JSON.stringify(EXT) + ';var LIM=' + JSON.stringify(LIM) + ';' +
+    functions.map(function (f) { return f.toString(); }).join('\n') + '\n(' + modelWorker.toString() + ')();';
+  var url = URL.createObjectURL(new Blob([code], {type:'text/javascript'}));
   return new Promise(function (resolve, reject) {
-    try {
-      if (buf && buf.buffer instanceof ArrayBuffer && !(buf instanceof ArrayBuffer))
-        buf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-      var mdl = buildModel(buf);
-      if (!initGL()) { model = null; showFallback().then(function (ok) { resolve({ fallback: ok }); }); return; }
-      if (R) disposeModel();
-      model = mdl; showMsg(''); clearLabels(); stopInertia(); idCache = { key: '', W: 0, H: 0, ids: null };
-      uploadModel();
-      C = cameraFromScene(); applyCam();
-      // текстуры материалов — до первого кадра (картинки декодируются асинхронно)
-      (model.materials || []).forEach(function (m) {
-        var p = m.pbrMetallicRoughness || {};
-        [[p.baseColorTexture, true], [p.metallicRoughnessTexture, false], [m.normalTexture, false], [m.emissiveTexture, true]]
-          .forEach(function (x) { if (x[0]) R.texOf(x[0].index, x[1]); });
-      });
-      var mine = model;
-      Promise.all(R.pending).then(function () {
-        if (model !== mine) return;
-        ensureTarget(true);
-        draw(); buildBar();
-        resolve({ tris: model.tris, edges: model.edges, faces: model.faceTotal });
-      });
-    } catch (e) {
-      showMsg(t('bad') + (e && e.message ? e.message : e)); reject(e);
+    var worker, finished = false, timer;
+    try { worker = new Worker(url); } catch (error) { URL.revokeObjectURL(url); reject(error); return; }
+    function end() {
+      if (finished) return;
+      finished = true; clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(url);
+      if (cancelPreparation === abort) cancelPreparation = null;
     }
+    function abort() { end(); reject(Error('superseded load')); }
+    cancelPreparation = abort;
+    timer = setTimeout(function () { end(); reject(Error('model preparation timed out')); }, 60000);
+    worker.onerror = function (event) { end(); reject(new Error(event.message)); };
+    worker.onmessage = function (event) {
+      var data = event.data;
+      if (data.memory != null) {
+        Promise.resolve().then(function () {
+          if (!Number.isSafeInteger(data.memory) || data.memory < 0 || data.memory > CAP_MEMORY) throw Error('preview memory budget');
+          return reserveMemory ? reserveMemory(data.memory) : null;
+        }).then(function () {
+          if (!finished && ticket === loadTicket) worker.postMessage(data.next || 'prepare');
+        }, function (error) { end(); reject(error); });
+      } else if (data.error) { end(); reject(new Error(data.error)); }
+      else { end(); resolve(data.model); }
+    };
+    worker.postMessage(buf, [buf]);
   });
 }
+function modelWorker() {
+  var buffer;
+  onmessage = function (event) {
+    try {
+      if (event.data instanceof ArrayBuffer) {
+        buffer = event.data;
+        postMessage({memory:buffer.byteLength * 8, next:'measure'}); return;
+      }
+      if (event.data === 'measure') {
+        var g = parseGLB(buffer), doc = g.doc, ext = (doc.extensions || {})[EXT] || {};
+        var memory = buffer.byteLength * 2 + new DataView(buffer).getUint32(12, true) * 8;
+        (doc.accessors || []).forEach(function (a) {
+          var components = {SCALAR:1,VEC2:2,VEC3:3,VEC4:4}[a.type] || 16;
+          memory += a.count * components * 8;
+        });
+        (doc.meshes || []).forEach(function (mesh) {
+          (mesh.primitives || []).forEach(function (p) {
+            var positions = doc.accessors[p.attributes.POSITION];
+            memory += positions.count * 128;
+            var indices = p.indices == null ? positions : doc.accessors[p.indices];
+            memory += indices.count * 16;
+          });
+          var me = (mesh.extensions || {})[EXT] || {};
+          memory += ((me.edges && me.edges.count) || 0) * 128 + ((me.faces && me.faces.count) || 0) * 64;
+        });
+        (doc.images || []).forEach(function (im) {
+          var bv = doc.bufferViews[im.bufferView], at = bv.byteOffset || 0;
+          var dv = new DataView(g.bin.buffer, g.bin.byteOffset + at, bv.byteLength);
+          if (bv.byteLength < 24 || dv.getUint32(0) !== 0x89504e47) throw Error('unknown texture dimensions');
+          memory += dv.getUint32(16) * dv.getUint32(20) * 12;
+        });
+        var chain = ext.environment && ext.environment.chain;
+        if (chain) memory += chain.width * chain.height * 32;
+        if (!Number.isSafeInteger(memory) || memory < 0) throw Error('preview memory budget');
+        postMessage({memory:memory});
+      } else {
+        var model = buildModel(buffer);
+        delete model.g.accessor;
+        var transfers = new Set();
+        function collect(value) {
+          if (!value || typeof value !== 'object') return;
+          if (ArrayBuffer.isView(value)) { transfers.add(value.buffer); return; }
+          if (value instanceof ArrayBuffer) { transfers.add(value); return; }
+          Object.keys(value).forEach(function (key) { collect(value[key]); });
+        }
+        collect(model); postMessage({model:model}, Array.from(transfers));
+      }
+    } catch (error) { postMessage({error:String(error.message || error)}); }
+  };
+}
 function disposeModel() {
-  // контекст тот же: ресурсы старой модели отпускает сборщик вместе с объектами; цели — явно
+  // WebGL-объекты освобождаем явно: сборка JS-ссылок не гарантирует освобождения памяти GPU.
   if (R && R.target) freeTarget(R.target);
   if (R && R.shadow) { gl.deleteTexture(R.shadow.tex); gl.deleteFramebuffer(R.shadow.fb); }
+  if (R) {
+    var textures = new Set();
+    Object.keys(R.tex || {}).forEach(function (key) { if (R.tex[key]) textures.add(R.tex[key]); });
+    ['white', 'faceTex', 'surfTex', 'lights'].forEach(function (key) { if (R[key]) textures.add(R[key]); });
+    (model && model.meshes || []).forEach(function (mesh) {
+      if (mesh.edgeTex) textures.add(mesh.edgeTex);
+      (mesh.gl || []).forEach(function (primitive) {
+        ['vtx', 'tris', 'edges'].forEach(function (key) { if (primitive[key]) textures.add(primitive[key]); });
+      });
+    });
+    textures.forEach(function (texture) { gl.deleteTexture(texture); });
+    if (R.empty) gl.deleteVertexArray(R.empty);
+  }
   R = null;
 }
 $('file').addEventListener('change', function (e) {
@@ -1909,11 +2065,13 @@ var api = {
     if (o.reflections !== undefined) S.reflections = !!o.reflections;  // отражение окружения (E0)
     // пределы хоста — простые потолки (страница — превью, без вегетативки): снимок (байты, число элементов
     // массива, граней) и буфер рисования (сторона, пикселей); не число > 0 — прежнее значение
+    if (typeof o.reserveMemory === 'function' || o.reserveMemory === null) reserveMemory = o.reserveMemory;
     if (o.limits && typeof o.limits === 'object') {
       var lm = o.limits, pos = function (v) { return typeof v === 'number' && isFinite(v) && v >= 1; };
       ['bytes', 'count', 'faces'].forEach(function (k) { if (pos(lm[k])) LIM[k] = Math.floor(lm[k]); });
       if (pos(lm.side)) CAP_SIDE = Math.floor(lm.side);
       if (pos(lm.px)) CAP_PX = Math.floor(lm.px);
+      if (pos(lm.memory)) CAP_MEMORY = Math.floor(lm.memory);
     }
     buildBar();
     requestRender();
@@ -1950,7 +2108,7 @@ var api = {
   labels: function () { return labelReport; },
   // для гейтов и для хоста: кадр сейчас (RGBA сверху вниз) и выбор грани в пикселе буфера
   renderNow: function () {
-    if (!model) return null;
+    if (!model || !model.gpuReady) return null;
     interacting = false; draw();
     var T = R.target, px = new Uint8Array(T.w * T.h * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.resolve); gl.readPixels(0, 0, T.w, T.h, gl.RGBA, gl.UNSIGNED_BYTE, px);

@@ -9,6 +9,8 @@
 
    ref — где тело: {slot, sgen, index} (сообщение по слоту и поколению, номер чанка) — из chunks.js. */
 
+import { moduleViewers } from '../../viewers/module-viewers.js';
+
 const CACHE_CAP = 96;
 
 // Ключ тела: id чанка ядра (чанк неизменяем — тот же id, те же байты; переживает I-кадр), нет id — где лежит сейчас
@@ -16,13 +18,19 @@ const keyOf = (ref) => (ref.cid ? `id:${ref.cid}` : `${ref.slot}:${ref.sgen}:${r
 
 export function createBodies(mirror) {
   const images = new Map();     // ключ → { state: 'loading'|'ready', url, w, h, promise } (порядок — давность)
+  mirror.watch(changes => {
+    if (!changes.resets && !changes.world) return;
+    for (const e of images.values()) { e.scope.close(); if (e.url) URL.revokeObjectURL(e.url); }
+    images.clear();
+  });
 
   function touch(k, e) { images.delete(k); images.set(k, e); }
 
-  function evict() {
+  function evict(allUnused = false) {
     for (const [k, e] of images) {
-      if (images.size <= CACHE_CAP) break;
-      if (e.state === 'loading') continue;
+      if (!allUnused && images.size <= CACHE_CAP) break;
+      if (e.state === 'loading' || e.users) continue;
+      e.scope.close();
       if (e.url) URL.revokeObjectURL(e.url);
       images.delete(k);
     }
@@ -37,23 +45,43 @@ export function createBodies(mirror) {
       return e && e.state === 'ready' ? e : null;
     },
     /* Картинка: → Promise<{ url, w, h }>. Повторный запрос того же тела — тот же промис. */
-    image(ref, mime) {
+    image(ref, mime, manual = false) {
       const k = keyOf(ref);
       let e = images.get(k);
-      if (e) { touch(k, e); return e.promise; }
-      e = { state: 'loading', url: null, w: 0, h: 0, promise: null };
-      e.promise = bytesOf(ref).then((bytes) => {
+      if (e) { e.users++; touch(k, e); return e.promise; }
+      const viewers = moduleViewers(), scope = viewers.previewScope(ref.cid);
+      if (manual) scope.promote();
+      e = { state: 'loading', url: null, w: 0, h: 0, promise: null, scope, users: 1 };
+      const entry = viewers.match(mime);
+      e.promise = (async () => {
+        if (!entry) throw Object.assign(new Error('unknown_dimensions'), { code: 'unknown_dimensions' });
+        const answer = await viewers.call(entry.viewer, ref.cid, 'gui.preview', {}, null, scope);
+        await scope.describe(() => Promise.resolve(answer.payload));
+        if (answer.payload?.error || !Number.isSafeInteger(answer.payload?.decoded_bytes)) {
+          throw Object.assign(new Error('unknown_dimensions'), { code: 'unknown_dimensions' });
+        }
+        try { scope.reserveMemory(answer.payload.decoded_bytes); }
+        catch (error) { if (error.code !== 'too-large') throw error; evict(true); scope.reserveMemory(answer.payload.decoded_bytes); }
+        return new Uint8Array(await viewers.body(ref.cid, scope));
+      })().then((bytes) => {
         const url = URL.createObjectURL(new Blob([bytes], { type: mime || 'application/octet-stream' }));
         const img = new Image();
         img.src = url;
         return img.decode().then(() => {
           Object.assign(e, { state: 'ready', url, w: img.naturalWidth, h: img.naturalHeight });
+          scope.complete();
           return e;
         }, (err) => { URL.revokeObjectURL(url); throw err; });
-      }).catch((err) => { if (images.get(k) === e) images.delete(k); throw err; });   // следующий показ — новая попытка
+      }).catch((err) => { scope.close(); if (images.get(k) === e) images.delete(k); throw err; });
       images.set(k, e);
       evict();
       return e.promise;
+    },
+    releaseImage(ref) {
+      const k = keyOf(ref), e = images.get(k);
+      if (!e) return;
+      e.users = Math.max(0, e.users - 1);
+      if (!e.users && e.state === 'loading') { e.scope.close(); images.delete(k); }
     },
     /* Отдать тело файлом (плашка «Скачать»). */
     async download(ref, name, mime) {

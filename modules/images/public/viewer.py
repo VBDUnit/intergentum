@@ -13,7 +13,7 @@
 - `op = "info"` — размеры, число кадров и их длительности словарём.
 
 Сырьё конвейера (`image/bgra8` и родня; решение владельца 27.10) показывается: размеры и формат — в мете чанка
-`images.raw` и `images.frame_bounds`, которую бекенду отдаёт `api.meta()` gui (арх gui §8, v26.114); `png`, `frame` и
+`images.raw` и `images.frame_bounds` из видимой меты `api.chunk` независимо от производителя; `png`, `frame` и
 `info` работают с ним как с любым растром. Float-сырьё (`image/gray32f`, `image/bgra32f`; канон v26.170) — после
 перевода в 8 бит `normalize` (диапазон значений кадра → 0…255); `info` называет исходный формат.
 
@@ -23,13 +23,12 @@
 
 Эффекторам идёт сам чанк из кадра (`api.chunk`, ответ сессии gui 28.10): тело в память не копируется; формат — по
 шапке, прочитанной окном."""
-from kernel.entities.meta import AREA_SEMILOCAL, MetaKey
 from kernel.multimodal import EffectorExecutionError
-from modules.images import formats, measure, raw, state
+from modules.images import formats, measure, raw
 from modules.images.tools.common import effector, eight_bit, save, typed
 from modules.images.lib import microimg
 
-OPS = ('png', 'svg', 'frame', 'info')
+OPS = ('png', 'svg', 'frame', 'info', 'preview_info')
 STRUCT = 'application/x-fmaos-record'
 #: Коды ожидаемых отказов — кадр знает их и пишет человеку на языке окна.
 NOT_IMAGE, NOT_RASTER, NOT_METAFILE, NO_FRAME, BROKEN = 'not_image', 'not_raster', 'not_metafile', 'no_frame', 'broken'
@@ -50,13 +49,10 @@ async def _head(chunk):
     return bytes(await chunk.read_async(0, min(formats.HEAD, chunk.size)))
 
 
-def _raw_image(api, data, chunk_id):
-    """Сырой чанк: тело + мета `images.raw` / `images.frame_bounds` из снимка меты gui (`api.meta()`, полные имена
-    ключей; писатель — этот модуль) → анимация либы."""
-    found, owner = api.meta(), state.CTX.module_name
-    meta, bounds = (found.get(MetaKey(AREA_SEMILOCAL, key, owner).full) for key in (raw.RAW_KEY, raw.BOUNDS_KEY))
+def _raw_image(api, data):
+    """Общий контракт сырья: видимая мета чанка независимо от модуля-производителя."""
     try:
-        return raw.from_values(meta, bounds, data, chunk_id)
+        return raw.from_bytes(api.chunk, data)
     except raw.RawError:
         raise _Refused(RAW_NEEDS_META) from None
 
@@ -79,9 +75,37 @@ async def _bytes(chunk):
     return bytes(await chunk.read_all_async())
 
 
-async def _render(chunk_id, op, args, api):
+async def _preview_metrics(api):
     if api.type_hint in formats.PIPELINE_HINTS:
-        image = _raw_image(api, bytes(await api.read_all_async()), chunk_id)
+        return measure.from_raw(api.chunk)
+    # Длинный EXIF и число кадров анимации могут не поместиться в первый блок.
+    # Расширяем окно только в конечном бюджете представления и серверной памяти.
+    cap = min(api.size, getattr(api, 'preview_limit', None) or api.size,
+              getattr(api, 'preview_memory', None) or api.size)
+    size = min(formats.HEAD, cap)
+    while True:
+        data = bytes(await api.read_async(0, size))
+        try:
+            return measure.from_data(data)
+        except measure.NeedMoreData:
+            if size >= cap:
+                raise
+            size = min(cap, max(size + 1, size * 2))
+
+
+async def _render(chunk_id, op, args, api):
+    if op == 'preview_info':
+        try:
+            metrics = await _preview_metrics(api)
+        except (raw.RawError, ValueError, measure.NeedMoreData):
+            return STRUCT, {'error': 'unknown_dimensions'}
+        return STRUCT, {'width_px': metrics.width_px, 'height_px': metrics.height_px,
+                        'version': 1, 'mode': 'finite', 'resources': [],
+                        'content_type': 'image/png' if api.type_hint in formats.PIPELINE_HINTS else api.type_hint,
+                        'bytes': None if api.type_hint in formats.PIPELINE_HINTS else api.size,
+                        'decoded_bytes': metrics.width_px * metrics.height_px * 4 * max(1, metrics.frame_count)}
+    if api.type_hint in formats.PIPELINE_HINTS:
+        image = _raw_image(api, bytes(await api.read_all_async()))
         fmt = image.frames[0].meta.pixel_format
         if op != 'info':
             image = await eight_bit(image)
@@ -126,7 +150,16 @@ async def render_image_view(chunk_id, op, args, api):
     """Публичная функция (асинхронная): `(content_type, payload)` — байты для браузера либо словарь."""
     if op not in OPS:
         raise ValueError(f'op is one of {", ".join(OPS)}, got {op!r}')
+    memory = getattr(api, 'preview_memory', None)
+    if op != 'preview_info' and memory is not None and api.size > memory:
+        return STRUCT, {'error': 'preview_memory'}
     try:
+        if op != 'preview_info' and memory is not None:
+            _kind, metrics = await _render(chunk_id, 'preview_info', {}, api)
+            if 'error' in metrics:
+                return STRUCT, metrics
+            if metrics['decoded_bytes'] > memory:
+                return STRUCT, {'error': 'preview_memory'}
         return await _render(chunk_id, op, args, api)
     except _Refused as refusal:
         return STRUCT, {'error': refusal.code}

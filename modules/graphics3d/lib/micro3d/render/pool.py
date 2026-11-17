@@ -351,8 +351,7 @@ class RenderPool:
                     sent[i].append(r)
             if done is not None and stop is None and error is None:
                 try:
-                    # graphics3d: «в работе» — голова очереди каждого воркера (он считает её сейчас); второй тайл
-                    # очереди (`_INFLIGHT`) только ждёт — скобок столько, сколько процессов. Правка копии — автору 13.11.
+                    # В работе — только голова FIFO каждого воркера; второй элемент предварительно загружен.
                     on_tile(done, tuple(q[0] for q in sent if q))
                 except BaseException as e:   # noqa: BLE001 — остановка рендера наблюдателем
                     stop = e

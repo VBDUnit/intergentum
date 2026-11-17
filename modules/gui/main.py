@@ -80,8 +80,11 @@ def _subscriptions(ctx):
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.modules import ALL_MODULES_LOADED, MODULE_SETTINGS_CHANGED
     from kernel.snapshots import SNAPSHOT_LOADED, SNAPSHOT_LOADING
-    from modules.gui.handlers import ask, caption, confirm, contributions, links, reseat, settings
+    from modules.gui.handlers import ask, caption, confirm, content, contributions, links, reseat, settings
     state.SUBSCRIPTIONS = (
+        *(ctx.kernel_subscribe_atomic(event, content.on_effectors_changed, FORM_SYNC) for event in
+          ('after_kernel_register_effector_atomic', 'after_kernel_delete_effector_atomic',
+           'after_kernel_delete_effector_async')),
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, contributions.on_all_modules_loaded, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, links.on_all_modules_loaded, FORM_ASYNC_TASK),

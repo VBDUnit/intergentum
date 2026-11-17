@@ -25,8 +25,8 @@
 кешируются (`[viewer].cache_bytes`): чанк неизменяем, ответ на тот же вопрос тот же.
 
 Id просмотрщика — `<модуль>.<папка>` (`public/viewers.py`)."""
-import asyncio
 import collections
+import dataclasses
 import os
 
 from kernel.blocks.errors import BlockError
@@ -39,6 +39,10 @@ from modules.gui.public import viewers as registry
 from modules.gui.server import channel
 from modules.gui.server.live import body_content_type
 from modules.gui.server.static import mime_of
+from modules.gui.server.content_work import ContentWork, WorkBusy, WorkGone
+from modules.gui.server.commands import Refused
+from modules.gui.server.preview_budget import PART_HEADER
+from modules.gui.server.representation import description
 
 PREFIX = '/api/viewer/'
 INFO_ACT = 'fs.file.info_async'
@@ -67,8 +71,11 @@ class ViewerApi:
     Остальное (файлы, эффекторы, оповещения) бекенд-часть делает сама, своим контекстом: она — публичная функция своего
     модуля (решение владельца 28.10)."""
 
-    def __init__(self, chunk):
+    def __init__(self, chunk, preview_limit=None, preview_memory=None, type_hint=None):
         self._chunk = chunk
+        self.preview_limit = preview_limit
+        self.preview_memory = preview_memory
+        self._type_hint = type_hint
 
     @property
     def chunk(self):
@@ -83,7 +90,7 @@ class ViewerApi:
 
     @property
     def type_hint(self):
-        return self._chunk.type_hint
+        return self._type_hint or self._chunk.type_hint
 
     async def read_async(self, offset, size):
         return bytes(await self._chunk.read_async(offset, size))
@@ -165,12 +172,21 @@ class ViewerRoutes:
         #: Id просмотрщика → (подпись файлов, строка документа).
         self._documents = {}
         self._cache = AnswerCache(settings.viewer.cache_bytes)
+        self._preparations = ContentWork(server, dataclasses.replace(settings.content,
+            timeout_s=settings.viewer.call_timeout_s, window_active=settings.content.transfers), 'preview')
+
+    def sweep(self):
+        self._preparations.request_sweep()
 
     def register(self, routes):
         routes.api_prefixes.append(('GET', PREFIX, self.get))
         routes.api_prefixes.append(('POST', PREFIX, self.post))
 
     async def _answer(self, request, status, data, headers):
+        if status == 200 and request.headers.get('x-preview'):
+            view = self._server.preview_budget.view(request)
+            if view is None or not await self._server.preview_budget.consume(view, len(data), request.headers.get(PART_HEADER)):
+                status, data, headers = 413, b'preview budget exceeded', {'content-type': TEXT}
         request.started = True
         await self._transport.send(request.session, status, headers, data, False, self._timeout)
 
@@ -241,6 +257,18 @@ class ViewerRoutes:
             request_id, chunk_id, op, args = read_call(bytes(body))
         except BadCall as error:
             return await self._text(request, 400, str(error))
+        try:
+            preview = await self._server.preview_budget.ensure(request, chunk_id)
+        except Refused:
+            return await self._text(request, 429, 'preview window budget exhausted')
+        if preview is None:
+            return await self._text(request, 404, 'preview not available')
+        if preview.viewer not in (None, viewer.id):
+            return await self._text(request, 409, 'preview belongs to another viewer')
+        part = request.headers.get(PART_HEADER)
+        if part and (not preview.representation or preview.representation['mode'] != 'stream' or
+                     op != preview.representation['operation'] or not preview.parts.contains(part)):
+            return await self._text(request, 409, 'stream part not available')
         if op.startswith(STANDARD_PREFIX):
             return await self._standard(request, viewer, request_id, chunk_id, op, args)
         if not viewer.has_backend:
@@ -248,13 +276,21 @@ class ViewerRoutes:
         chunk = self._chunk(request, chunk_id)
         if chunk is None:
             return await self._text(request, 404, 'chunk not available')
-        key = (viewer.id, chunk_id, op, _frozen(args))
+        allowance = preview.parts.try_get(part)[1].limit if part else preview.limit
+        key = (viewer.id, id(chunk), chunk_id, op, _frozen(args), allowance, self._server.preview_budget.settings.decoded_bytes)
         cached = self._cache.get(key)
         if cached is None:
             try:
-                async with asyncio.timeout(state.SETTINGS.viewer.call_timeout_s):
-                    result = await self._render(viewer, chunk, chunk_id, op, args)
-                content_type, data = self._shape(request_id, result)
+                async def prepare():
+                    result = await self._render(viewer, chunk, chunk_id, op, args,
+                        allowance,
+                        request.headers.get(HEADER_SESSION, ''), f'viewer:{request_id}')
+                    return self._shape(request_id, result)
+                self._preparations.limits.timeout_s = state.SETTINGS.viewer.call_timeout_s
+                content_type, data = await self._preparations.run(key, prepare,
+                    request.headers.get(HEADER_SESSION, ''), str(request_id))
+            except (WorkBusy, WorkGone):
+                return await self._text(request, 429, 'preview busy')
             except TimeoutError:
                 self._failed(viewer, op, 'timeout')
                 return await self._text(request, 504, 'viewer backend timed out')
@@ -278,6 +314,8 @@ class ViewerRoutes:
         - `gui.body` (`offset`, `size` — по желанию) — тело чанка (окно), типом из подсказки чанка; больше
           `STANDARD_BODY_MAX` за раз — 413, читать окнами;
         - `gui.asset` (`name`) — файл из `assets/` просмотрщика (путь — с якорем, выйти за папку нельзя)."""
+        if op == 'gui.preview':
+            return await self._description(request, viewer, request_id, chunk_id, args)
         if op == STANDARD_ASSET:
             name = args.get('name')
             path = self._static.resolve(name, os.path.join(viewer.folder, ASSETS)) if isinstance(name, str) and name \
@@ -288,6 +326,9 @@ class ViewerRoutes:
                 info = await self._run(INFO_ACT, path)
                 if info[3] or info[0] > STANDARD_BODY_MAX:
                     return await self._text(request, 404 if info[3] else 413, 'asset is not a file or too large')
+                view = self._server.preview_budget.view(request)
+                if view is None or info[0] > self._server.preview_budget.remaining(view, request.headers.get(PART_HEADER)):
+                    return await self._text(request, 413, 'preview budget exceeded')
                 data = await self._run(READ_ACT, path)
             except OSError:                                 # нет файла, нет прав — ответ мира
                 return await self._text(request, 404, 'no such asset')
@@ -297,13 +338,24 @@ class ViewerRoutes:
         if chunk is None:
             return await self._text(request, 404, 'chunk not available')
         if op == STANDARD_INFO:
-            content_type, data = self._shape(request_id, ('struct', {'size': chunk.size, 'type': chunk.type_hint}))
+            try:
+                detected = await self._server.content_detection.resolve(chunk,
+                    request.headers.get(HEADER_SESSION, ''), f'info:{request_id}')
+            except (WorkBusy, WorkGone):
+                return await self._text(request, 429, 'recognition busy')
+            except TimeoutError:
+                return await self._text(request, 504, 'recognition timed out')
+            content_type, data = self._shape(request_id, ('struct', {'size': chunk.size,
+                'type': detected.content_type or chunk.type_hint}))
             return await self._answer(request, 200, data, dict(ANSWER_HEADERS, **{'content-type': content_type}))
         if op == STANDARD_BODY:
             offset, size = args.get('offset', 0), args.get('size')
             if type(offset) is not int or offset < 0 or (size is not None and (type(size) is not int or size < 0)):
                 return await self._text(request, 400, 'gui.body: offset и size — целые не меньше нуля')
             length = max(0, chunk.size - offset) if size is None else min(size, max(0, chunk.size - offset))
+            view = self._server.preview_budget.view(request)
+            if view is None or length > self._server.preview_budget.remaining(view, request.headers.get(PART_HEADER)):
+                return await self._text(request, 413, 'preview budget exceeded')
             if length > STANDARD_BODY_MAX:
                 return await self._text(request, 413, f'gui.body: больше {STANDARD_BODY_MAX} байт за раз — окнами')
             try:
@@ -334,14 +386,47 @@ class ViewerRoutes:
         self._ctx.kernel_notify_atomic(SEVERITY_WARNING, 'gui.viewer_backend_failed',
                                        {'viewer': viewer.id, 'op': op, 'reason': reason})
 
-    async def _render(self, viewer, chunk, chunk_id, op, args):
+    async def _description(self, request, viewer, request_id, source, args):
+        chunk = self._chunk(request, source)
+        view = self._server.preview_budget.view(request, source)
+        if chunk is None or view is None:
+            return await self._text(request, 404, 'preview not available')
+        try:
+            if view.representation is None:
+                async def describe():
+                    value = None
+                    if viewer.describe:
+                        _mime, value = await self._render(viewer, chunk, source, 'preview_info', args, view.limit,
+                            view.session, f'describe:{request_id}', function=viewer.describe)
+                    return description(value, self._server.preview_budget.settings, view.limit)
+                made = await self._preparations.run(('describe', viewer.id, id(chunk), view.limit, _frozen(args)),
+                    describe, view.session, f'describe:{request_id}')
+                await self._server.preview_budget.configure(view, made, viewer.id)
+            content_type, data = self._shape(request_id, ('struct', view.representation))
+        except (WorkBusy, WorkGone):
+            return await self._text(request, 429, 'description busy')
+        except Refused:
+            return await self._text(request, 404, 'preview no longer available')
+        except TimeoutError:
+            return await self._text(request, 504, 'description timed out')
+        except Exception as error:
+            if _changed(error):
+                return await self._text(request, 409, 'changed')
+            self._failed(viewer, 'gui.preview', type(error).__name__)
+            return await self._text(request, 502, 'invalid representation description')
+        return await self._answer(request, 200, data, dict(ANSWER_HEADERS, **{'content-type': content_type}))
+
+    async def _render(self, viewer, chunk, chunk_id, op, args, preview_limit=None, session='', ticket='viewer', function=None):
         ctx = self._ctx
+        function = function or viewer.backend
         info = next((item for item in ctx.kernel_get_module_public_functions_atomic(viewer.module)
-                     if item.name == viewer.backend), None) if ctx.kernel_module_exists_atomic(viewer.module) else None
+                     if item.name == function), None) if ctx.kernel_module_exists_atomic(viewer.module) else None
         if info is None:
             raise LookupError(f'у модуля «{viewer.module}» нет функции «{viewer.backend}»')
-        kwargs = {'api': ViewerApi(chunk)} if 'api' in info.signature else {}
-        return await ctx.kernel_call_module_function_async(viewer.module, viewer.backend, chunk_id, op, args, **kwargs)
+        detected = await self._server.content_detection.resolve(chunk, session, ticket)
+        kwargs = {'api': ViewerApi(chunk, preview_limit, self._server.preview_budget.settings.decoded_bytes,
+                                  detected.content_type)} if 'api' in info.signature else {}
+        return await ctx.kernel_call_module_function_async(viewer.module, function, chunk_id, op, args, **kwargs)
 
 
 def _changed(error):

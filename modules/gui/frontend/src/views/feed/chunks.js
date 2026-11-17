@@ -80,6 +80,7 @@ function messageFold(m) {
 export const IMAGE_TYPE = 'body-image';
 // вложение с просмотрщиком модуля, которое модуль не показывает прямо в ленте: карточка «Открыть» / «Скачать»
 export const VIEWER_CARD = 'fmaos-viewer-card';
+export const CONTENT_TYPE = 'fmaos-content';
 const isImage = (hint) => typeof hint === 'string' && /^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(hint);
 
 export function messageKey(m) { return m.id || `${m.slot}:${m.sgen}`; }
@@ -103,13 +104,19 @@ export function toLibChunk(c, msg, index) {
   // Просмотрщик модуля (решение владельца 03.11; viewers/module-viewers.js): источник — id чанка ядра. Модуль сказал
   // «прямо в ленте» (inline) — песочница просмотрщика в строке; иначе — карточка «Открыть» (вкладка справа). Картинки
   // лента рисует сама (дёшево и сразу, без «щёлкни — загрузить»): их просмотрщик — по двойному щелчку, во вкладке.
+  return { type: c.id ? CONTENT_TYPE : 'blob', id, source: c.id, mime: c.hint || null,
+    size: c.size, name, ref };
+}
+
+export function resolveLibChunk(c, result) {
   const viewers = moduleViewers();
-  const entry = viewers && c.id ? viewers.match(c.hint) : null;
-  if (entry) viewers.remember(c.id, { hint: c.hint, name, size: c.size });
-  if (entry && entry.inline) return { ...viewers.libChunk({ key: c.id, entry, source: c.id, name, size: c.size }), mime: c.hint, ref };
-  if (isImage(c.hint)) return { type: IMAGE_TYPE, id, mime: c.hint, size: c.size, name, ref };
-  if (entry) return { type: VIEWER_CARD, id, mime: c.hint, size: c.size, name, ref, cid: c.id };
-  return { type: 'blob', id, mime: c.hint || null, size: c.size, name, ref };
+  const hint = result.ambiguous ? null : result.type || c.mime;
+  const entry = viewers && hint ? viewers.match(hint) : null;
+  viewers?.remember(c.source, { hint, name: c.name, size: c.size });
+  if (isImage(hint)) return { ...c, type: IMAGE_TYPE, mime: hint };
+  if (entry && entry.inline) return { ...viewers.libChunk({ key: c.id, entry, source: c.source,
+    name: c.name, size: c.size }), mime: hint, ref: c.ref };
+  return { ...c, type: VIEWER_CARD, mime: hint, cid: c.source };
 }
 
 /* Сообщение модели → сообщение либы. who(authorId) → { nature: 'agent'|'tool', name } — кто автор (из зеркала);

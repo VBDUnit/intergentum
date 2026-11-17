@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+// Настоящий DOM, Ticker, комплексы ленты, песочница и страница micro3d. Без сторонних библиотек.
+import { installChunkTypes } from '../../modules/gui/frontend/src/views/feed/chunk-types.js';
+import { ChunkRegistry } from '../../modules/gui/frontend/vendor/controls/l4/chunk_host.js';
+import { Ticker } from '../../modules/gui/frontend/vendor/controls/l1/ticker.js';
+import { createContentDemand } from '../../modules/gui/frontend/src/viewers/content-demand.js';
+import { createModuleViewers, setModuleViewers } from '../../modules/gui/frontend/src/viewers/module-viewers.js';
+import { defineViewerKind } from '../../modules/gui/frontend/src/viewers/viewer-kind.js';
+import { T } from '../../modules/gui/frontend/src/stream/codec078/format.js';
+import { encodeBlock } from '../../modules/gui/frontend/src/stream/codec078/writer.js';
+import { decodeBlock } from '../../modules/gui/frontend/src/stream/codec078/reader.js';
+import { toDict } from '../../modules/gui/frontend/src/stream/command/codec.js';
+
+const results = [];
+function check(condition, name) { if (!condition) throw Error(name); results.push(name); }
+const frames = async () => { for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame); };
+async function until(test) {
+  const end = performance.now() + 10000;
+  while (!test()) { if (performance.now() > end) throw Error('browser stand deadline'); await frames(); }
+}
+
+async function lifecycle() {
+  const pending = [], notices = new Set(); let calls = 0, cancellations = 0;
+  const demand = createContentDemand({ send(name) {
+    if (name === 'content_cancel') { cancellations++; return Promise.resolve({ status: 'done' }); }
+    calls++;
+    return new Promise(resolve => pending.push(() => resolve({ status: 'done', value: { revision: 0, type: 'text/x-probe' } })));
+  } }, event => { for (const listener of notices) listener(event); });
+  setModuleViewers({ detect: source => demand.acquire(source), remember() {}, match: () => null,
+    watchTypes(fn) { notices.add(fn); return () => notices.delete(fn); } });
+  installChunkTypes({ download: async () => {}, imageNow: () => null });
+  const clip = document.createElement('div');
+  clip.style.cssText = 'position:absolute;left:0;top:40px;width:400px;height:120px;overflow:hidden';
+  const host = document.createElement('div'); host.style.height = '100px'; clip.append(host); document.body.append(clip);
+  const complex = ChunkRegistry.get('fmaos-content'), ctrl = complex.lease();
+  let opts = { lod: 0, chunk: { type: 'fmaos-content', id: 'a', source: 'a', mime: null, size: 100, name: 'a.stl' } };
+  ctrl.mount(host, opts); await frames();
+  check(calls === 0, 'mounted low LOD does not recognize');
+  opts = { ...opts, lod: 2 }; ctrl.update(opts); Ticker.request(); await until(() => calls === 1);
+  clip.style.left = '20000px'; Ticker.request(); await frames();
+  check(cancellations === 1, 'leaving the engine viewport releases demand');
+  pending.shift()(); await frames();
+  check(!host.querySelector('iframe'), 'late result does not create a hidden iframe');
+  clip.style.left = '0'; opts = { ...opts, chunk: { ...opts.chunk, id: 'b', source: 'b', name: 'b.stl' } };
+  ctrl.update(opts); Ticker.request(); await until(() => calls === 2); pending.shift()(); await frames();
+  check(host.textContent.includes('text/x-probe'), 'reused slot applies the new source');
+  clip.style.left = '20000px'; Ticker.request(); await frames(); clip.style.left = '0'; Ticker.request(); await frames();
+  check(calls === 2, 'returning to view uses cached type');
+  clip.style.display = 'none'; Ticker.request(); await frames();
+  check(demand.counts().active === 0 && demand.counts().queued === 0, 'closed fold has no pending work');
+  complex.release(ctrl); clip.remove(); check(notices.size === 0, 'unmount removes subscriptions');
+  setModuleViewers(null);
+}
+
+async function independentPanel() {
+  const original = window.fetch;
+  let notice, world, kind, ready = false, infos = 0, streamMode = false, released = 0;
+  let detectionType = 'model/stl', detections = 0;
+  const html = '<!doctype html><body><script>(async()=>{if(viewer.options.stream){const r=await viewer.call("gui.stream.read",{size:8});if(r.payload.bytes.byteLength!==8)throw Error("part bytes");await viewer.call("gui.stream.release",{part:r.payload.part});}else await viewer.call("gui.info",{});parent.postMessage({panelReady:true},"*");})();<\/script>';
+  window.fetch = async (url, options) => {
+    if (!String(url).endsWith('/call')) return new Response(html);
+    const { values } = await decodeBlock(new Uint8Array(options.body));
+    const fields = values[0].fields, op = fields[3];
+    if (op === 'gui.info') infos++;
+    if (op === 'segment') return new Response(new Uint8Array(8));
+    const payload = op === 'gui.preview' ? { version: 1, mode: 'finite', transfer_bytes: null, decoded_bytes: null } : { size: 100, type: 'model/stl' };
+    if (op === 'gui.preview' && streamMode) Object.assign(payload, { mode: 'stream', operation: 'segment', part_bytes: 8, buffer_bytes: 16, bytes_per_s: 1024 });
+    return new Response(encodeBlock([{ t: T.RECORD, label: 0x10101, fields: [1, fields[1], toDict(payload)] }]),
+      { headers: { 'Content-Type': 'application/x-fmaos-record' } });
+  };
+  const onMessage = e => { if (e.data?.panelReady) ready = true; };
+  addEventListener('message', onMessage);
+  const viewers = createModuleViewers({ backendSource: { origin: location.origin, token: 'fixture' },
+    listen(_type, fn) { notice = fn; return () => {}; }, watch(fn) { world = fn; return () => {}; } }, {
+    async send(name, args) {
+      if (name === 'content_preview_part_end') released++;
+      if (name === 'content_detect') detections++;
+      return { status: 'done', value: name === 'content_detect' ? { revision: 0, type: detectionType, size: 100 } :
+        name === 'content_preview_part_begin' ? { part: 'p1', limit: args.bytes } : { token: 'preview', limit: 4194304 } };
+    },
+  });
+  setModuleViewers(viewers);
+  const entry = { viewer: 'fixture.panel', inline: true, view: {}, backend: false };
+  notice({ kind: 'hello', value: { session: 'fixture', viewers: { model_stl: entry } } });
+  await until(() => viewers.documentNow(entry.viewer));
+  defineViewerKind({ defineKind(_name, value) { kind = value; }, open() {} });
+  viewers.remember('outside-frustum', { name: 'source.stl', hint: 'model/stl' });
+  const panel = kind.create('outside-frustum');
+  panel.el.style.cssText = 'position:absolute;left:420px;top:40px;width:400px;height:300px';
+  document.body.append(panel.el);
+  await until(() => ready);
+  check(infos === 1 && !!panel.el.querySelector('iframe'), 'right panel loads independently of feed LOD and frustum');
+  panel.destroy(); await frames();
+  const cached = viewers.detect('outside-frustum'); await cached.promise; cached.release();
+  check(detections === 1, 'panel and feed share source detection cache');
+  detectionType = 'model/obj'; world({ world: true });
+  const replaced = viewers.detect('outside-frustum');
+  check((await replaced.promise).type === 'model/obj' && detections === 2, 'world reset with the same source ID clears stale decisions');
+  replaced.release(); detectionType = 'model/stl'; world({ world: true });
+  ready = false; streamMode = true; entry.view = { stream: true };
+  const streamPanel = kind.create('outside-frustum');
+  streamPanel.el.style.cssText = 'position:absolute;left:420px;top:40px;width:400px;height:300px';
+  document.body.append(streamPanel.el); await until(() => ready);
+  check(released === 1, 'sandbox streams a transferred part and explicitly releases it through GUI');
+  streamPanel.destroy(); viewers.destroy(); await frames();
+  check(viewers.previewCounts().reserved === 0 && viewers.previewCounts().decoded === 0, 'panel close releases budgets');
+  window.fetch = original; removeEventListener('message', onMessage); setModuleViewers(null);
+}
+
+function millionModel() {
+  const w = 1001, h = 501, positions = new Float32Array(w * h * 3), indices = new Uint32Array(1000000 * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 3; positions[i] = x; positions[i + 1] = y; }
+  let j = 0;
+  for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
+    const a = y * w + x;
+    indices.set([a, a + 1, a + w, a + 1, a + w + 1, a + w], j); j += 6;
+  }
+  const document = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: positions.byteLength + indices.byteLength }],
+    bufferViews: [{ buffer: 0, byteLength: positions.byteLength }, { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: w * h, type: 'VEC3', min: [0, 0, 0], max: [1000, 500, 0] },
+      { bufferView: 1, componentType: 5125, count: indices.length, type: 'SCALAR' }] };
+  const json = new TextEncoder().encode(JSON.stringify(document));
+  const headSize = (json.length + 3) & ~3, total = 28 + headSize + positions.byteLength + indices.byteLength;
+  const bytes = new Uint8Array(total), view = new DataView(bytes.buffer);
+  view.setUint32(0, 0x46546c67, true); view.setUint32(4, 2, true); view.setUint32(8, total, true);
+  view.setUint32(12, headSize, true); view.setUint32(16, 0x4e4f534a, true); bytes.fill(32, 20, 20 + headSize); bytes.set(json, 20);
+  view.setUint32(20 + headSize, positions.byteLength + indices.byteLength, true); view.setUint32(24 + headSize, 0x004e4942, true);
+  bytes.set(new Uint8Array(positions.buffer), 28 + headSize); bytes.set(new Uint8Array(indices.buffer), 28 + headSize + positions.byteLength);
+  return bytes.buffer;
+}
+
+async function geometry() {
+  const frame = document.createElement('iframe'); frame.style.cssText = 'width:640px;height:400px';
+  const loaded = new Promise(resolve => frame.onload = resolve);
+  frame.src = '/modules/graphics3d/.gui/viewers/graphics3d/index.html'; document.body.append(frame); await loaded;
+  const buffer = millionModel(), model = frame.contentWindow.micro3dViewer;
+  document.querySelector('#responsive').focus();
+  let events = 0, last = performance.now(), lag = 0;
+  const input = () => events++;
+  document.addEventListener('keydown', input);
+  const timer = setInterval(() => { const now = performance.now(); lag = Math.max(lag, now - last - 20); last = now; }, 20);
+  const begin = performance.now();
+  try {
+    await model.load(buffer);
+    const preparation = { geometry_ms: performance.now() - begin,
+      max_lag_ms: Math.max(lag, performance.now() - last - 20), input_events: events };
+    clearInterval(timer);
+    results.push(preparation);
+    await frames();
+    preparation.first_paint_ms = performance.now() - begin - preparation.geometry_ms;
+    check(model.info().tris === 1000000, 'real million-triangle GLB loads in browser');
+    check(events > 0, 'trusted keyboard input is processed during geometry preparation');
+    check(preparation.max_lag_ms < 250, 'preparation event-loop delay remains below 250 ms');
+  } finally { clearInterval(timer); document.removeEventListener('keydown', input); frame.remove(); }
+}
+
+globalThis.contentTestDone = (async () => {
+  try {
+    await lifecycle(); await independentPanel();
+    // Производительность micro3d — отдельный заход, не критерий приёмки модуля GUI.
+    if (new URLSearchParams(location.search).get('geometry') === '1') await geometry();
+    return { ok: true, results };
+  }
+  catch (error) { return { ok: false, error: error.stack || String(error), results }; }
+})().then(value => { document.querySelector('#results').textContent = JSON.stringify(value); return value; });

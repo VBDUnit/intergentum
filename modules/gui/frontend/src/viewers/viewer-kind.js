@@ -23,13 +23,19 @@ export function defineViewerKind(panel) {
       box.className = 'panel-file__viewer';
       body.append(box); el.append(body);
       const viewers = moduleViewers(), info = viewers && viewers.known(id);
-      const entry = info && viewers.match(info.hint);
       const fail = (reason) => { const p = document.createElement('div'); p.className = 'panel-file__note'; bindText(p, T(FT.viewerFailed, { reason })); box.replaceChildren(p); };
-      let handle = null;
-      if (!entry) fail('no viewer');
-      else handle = viewers.mount(box, { entry, source: id, key: `chunk:${id}`, name: info.name, size: info.size,
-        onError: (err) => fail(String(err && err.message || err)) });
-      return { el, onShow() {}, onHide() {}, destroy() { if (handle) handle.destroy(); el.remove(); } };
+      let handle = null, alive = true;
+      const demand = viewers?.detect(id);
+      if (!demand) fail('no viewer');
+      else demand.promise.then(result => {
+        if (!alive) return;
+        const hint = result.ambiguous ? null : result.type || info?.hint;
+        const entry = viewers.match(hint);
+        if (!entry) { fail('no viewer'); return; }
+        handle = viewers.mount(box, { entry, source: id, key: `chunk:${id}`, name: info?.name || id,
+          size: result.size, onError: err => fail(String(err?.message || err)) });
+      }, err => { if (alive) fail(err.code || 'failed'); });
+      return { el, onShow() {}, onHide() {}, destroy() { alive = false; demand?.release(); handle?.destroy(); el.remove(); } };
     },
   });
   const viewers = moduleViewers();

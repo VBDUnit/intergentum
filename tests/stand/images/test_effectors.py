@@ -21,6 +21,19 @@ class RecognitionStand(ImagesStandCase):
         ok, answer = self.effector('analyzer_image_jpeg_is_content').try_invoke(chunk)
         self.assertEqual(answer['value'], None)
 
+
+class ColdRecognitionStand(ImagesStandCase):
+    OVERRIDES = {'block_header_size': 32}
+
+    async def test_async_recognition_reads_a_cold_header(self):
+        path = self.tmp_dir('cold-image') + '/image.png'
+        with open(path, 'wb') as target:
+            target.write(self.lib.encode_png(self.frame()) + bytes(10000))
+        chunk = await self.kernel.activities.kernel_create_binary_chunk_from_file_async(path, want_cold=True)
+        self.assertIsNone(chunk.try_read(0, 4096))
+        result = await self.kernel.multimodal.kernel_detect_content_type_or_ambiguity_async(chunk)
+        self.assertEqual(result.content_type, 'image/png')
+
     async def test_measures_and_tokens_from_the_header(self):
         chunk = self.png(40, 30)
         for name, expected in (('analyzer_image_width', 40), ('analyzer_image_height', 30),
