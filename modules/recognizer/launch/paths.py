@@ -59,7 +59,7 @@ def _plan(turn, chain):
                 if path is not None:
                     bindings.append((call_index, name, position, len(paths)))
                     paths.append(path)
-                    visible = f'<pending attachment {len(paths)}>'
+                    visible = attachments.pending_placeholder(len(paths))
                 parts.append(visible)
             arguments.append((name, '\n'.join(parts)))
         calls.append((link.tool.name, tuple(arguments)))
@@ -233,6 +233,11 @@ def abort(ctx, caller, target, reason):
     if not plan:
         return
     _close(target)
+    if reason == 'paths.failed':
+        # История содержит только состоявшиеся чтения и их ответы. Поздний ответ другого
+        # чтения не найдёт план и не сможет воскресить цель. Секреты уже удалены выше.
+        ctx.kernel_remove_message_atomic(caller, target.id)
+        return
     mark_scanned(target)
     tool = plan['calls'][0][0]
     ctx.kernel_insert_message_after_atomic(caller, target.id,

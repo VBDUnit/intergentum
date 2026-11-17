@@ -257,6 +257,11 @@ def _decide(turn, call, exact):
         return _Link(call, REFUSE, tool, arguments,
                      texts.text('refused.secret_stub', tool=call.name, argument=stub), SECRET_STUB, hidden,
                      decision.similarity, defects)
+    stub = attachments.placeholder_argument(tool, arguments)
+    if stub is not None:
+        return _Link(call, REFUSE, tool, arguments,
+                     texts.text('refused.attachment_stub', tool=call.name, argument=stub), 'attachment_stub', hidden,
+                     decision.similarity, defects)
     if kind == outcomes.EXECUTE and call.zone in ASK_ZONES:
         kind = outcomes.ASK
     if kind == outcomes.ASK and len(decision.band) <= 1 and call.zone not in ASK_ZONES:

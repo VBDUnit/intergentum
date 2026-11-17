@@ -41,22 +41,36 @@ class PathsFilesTest(RecognizerStandCase):
 
     async def test_missing_file_does_not_start_target(self):
         self.say(self.agent_id, 'tool: show\nfiles: missing.bin')
-        self.assertTrue(await self.wait_for(lambda: any(self.meta_of(m).get('recognizer.refused')
+        self.assertTrue(await self.wait_for(lambda: any(self.meta_of(m).get('answer') and m.chunks
                                                        for m in self.feed(self.agent_id))))
         self.assertEqual(self.got, [])
         self.assertFalse(any(self.meta_of(m).get('recognizer.path_pending') for m in self.feed(self.agent_id)))
+        self.assertFalse(any('tool: show' in self.text_of(m) for m in self.feed(self.agent_id)
+                             if self.meta_of(m).get('type') != 'tool'))
         self.assert_no_warnings(self.kernel)
 
     async def test_path_constraint_is_checked_by_normal_read_pipeline(self):
         world.write_bytes(self.workspace + '/denied.bin', b'must not reach target')
         self.right(self.agent_id, 'read_binary_file', extra='arguments:\n  path:\n    constraint: |\n      assert: const.false\n')
         self.say(self.agent_id, 'tool: show\nfiles: denied.bin')
-        self.assertTrue(await self.wait_for(lambda: any(self.meta_of(m).get('recognizer.refused')
+        self.assertTrue(await self.wait_for(lambda: any(self.meta_of(m).get('answer') and m.chunks
                                                        for m in self.feed(self.agent_id))))
         self.assertEqual(self.got, [])
         answers = [m for m in self.feed(self.agent_id) if self.meta_of(m).get('answer')]
-        self.assertEqual(len(answers), 2)
+        self.assertEqual(len(answers), 1)
         self.assertTrue(all(m.chunks for m in answers))
+        self.assertIn('constraint', self.text_of(answers[0]).lower())
+        self.assertFalse(any(self.meta_of(m).get('recognizer.path_pending') for m in self.feed(self.agent_id)))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_placeholder_as_read_path_is_refused_before_filesystem(self):
+        stub = self.code('launch.attachments').pending_placeholder(1)
+        for value in (stub, '<pending attachment 1>'):
+            self.say(self.agent_id, f'tool: read_binary_file\npath: {value}')
+            answer = self.feed(self.agent_id)[-1]
+            self.assertTrue(self.meta_of(answer).get('recognizer.refused'))
+            self.assertIn('not a file path or attachment ID', self.text_of(answer))
+            self.assertNotIn('OSError', self.text_of(answer))
         self.assert_no_warnings(self.kernel)
 
     async def test_list_dir_dot_stays_a_path_with_option_on_and_off(self):

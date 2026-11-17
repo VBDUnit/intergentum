@@ -8,14 +8,38 @@
 ближайший (свежие сообщения раньше старых, своя лента раньше предков); имя сравнивается целиком. Любая строка не
 разрешилась — вызов не стартует (набор атомарен). Синхронно, под замком: ядро принимает такой аргумент только чанками,
 поэтому подстановка — до создания активности."""
+import re
+
 from kernel.entities.predicates import MessagePredicate, SearchOptions
-from modules.recognizer import state
+from modules.recognizer import state, texts
 from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import ParseFailure, StepBudget
 
 PATH_SEPARATORS = ('/', '\\')
 #: Список вложений — плоский: строки внутри скобок, глубже не бывает.
 _LIST_NESTING = 1
+PENDING_PREFIX = '<SYSTEM-EDITED HISTORY: ATTACHMENT PENDING #'
+
+
+def pending_placeholder(number):
+    """Служебный текст ожидания; не значение, которое прислала модель."""
+    return texts.text('paths.pending', prefix=PENDING_PREFIX, number=number)
+
+
+def placeholder_argument(tool, arguments):
+    """Отказать до автозамены и проверки пути, в том числе для заглушек из старой истории."""
+    if tool is None:
+        return None
+    names = {argument.name for argument in tool.arguments if argument.kind == 'chunks'}
+    if tool.name == 'read_binary_file':
+        names.add('path')
+    for name, value in arguments:
+        if name not in names:
+            continue
+        text = _text(value)
+        if PENDING_PREFIX in text or re.search(r'<pending attachment [0-9]+>', text):
+            return name
+    return None
 
 
 class AttachmentRefused(LookupError):
