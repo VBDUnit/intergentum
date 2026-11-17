@@ -177,20 +177,38 @@
 
 Что за кадры показывает модуль, gui не знает: понятий «запись», «воспроизведение» у него нет.
 - **Включить / сдвинуть / выключить** — ключ `world_view` в ответе модуля на `custom_tab_call`: окну вызова — личное
-  уведомление `world_view {module, source, position, banner, button, check_s}` или `world_view null`;
+  уведомление `world_view {module, source, position, banner, button, check_s, revision, intent}`;
+  выход — `{revision, intent}` без `module` (старое `null` также читается фронтендом);
   переподключённое окно — поле `world_view` в `hello`. `banner` — надпись плашки, `button` — подпись кнопки возврата
   (тексты модуля; нет — запасные gui). Первая версия — только GUI главной комнаты мира; иначе модулю
   `gui.world_view_ended` (`out_of_zone`).
-- **Кадры** — `world_view_frames {fresh}` (Ф) → `gui_world_view_frames(source, cursor, target, context)` модуля →
-  `{reset, frames, more, position}` | `{gone: true}`. Курсор держит бекенд; `fresh` — мир окна не из этого источника.
+- **Кадры** — `world_view_frames {fresh, revision}` (Ф) → `gui_world_view_frames(source, cursor, target, context)` модуля →
+  `{reset, frames, more, position, revision}` | `{gone: true}` | `{stale: true, revision}`. Курсор держит бекенд;
+  `fresh` требует I. Ответ старой ревизии не продвигает курсор новой, даже у того же `source`.
   Окно: один запрос в полёте, стоит на месте — раз в `check_s` («жив ли»). Отказы: `no_world_view`, `no_function`,
   `failed` (в том числе кадров больше `[world_view].frames_max`).
 - **Тела** — `GET /api/world_view/body/<знак>?hint=<тип>` (токен, сессия — `X-Session`) →
   `gui_world_view_body(source, token, offset, size, context)` окнами по 64 КиБ; тела нет — 404.
-- **Возврат** — `world_view_leave` (Ф) → окну `world_view null`, модулю `gui.world_view_ended` (`user`).
+- **Возврат** — `world_view_leave {intent?}` (Ф) → окну выход с ревизией, модулю `gui.world_view_ended` (`user`).
 - **Окно на это время.** Кадры живого потока идут в отдельный живой мир: из него — состояния модулей (пульты вкладок
   живые). На экране — мир модуля. Возврат — I-кадр живого мира. Действия, меняющие мир (команды-тулы, меню, правка
   настроек активности), — отказ `world_view` без бекенда.
+
+**Атомарная публикация и готовность (17.11).** `revision` — билет бекенда; `intent` — порядковое намерение окна,
+выданное `api.worldView.begin()` до очереди вызовов вкладки. `custom_tab_call` принимает необязательные
+`world_view_intent` и `world_view_shown: {revision, intent}`. Старшие намерения отменяют младшие независимо от
+порядка ответов. Состояние окна, курсор и билет меняются одной операцией `WindowControl`.
+
+При `reset: true` окно строит новую модель из I и следующих P; при `false` продолжает рабочую базу без её полной
+копии. До `more: false` и проверки актуальности зеркало остаётся прежним. Отброшенные выданные байты требуют
+следующего `fresh: true`. Пакеты worker, их подтверждения и освобождения тел привязаны к версии; старые не меняют
+новую модель. Живые состояния модулей идут независимо от сборки исторического мира.
+
+После применения полной пачки зеркалом окно посылает `world_view_shown {revision, intent}` (Ф). Бекенд принимает
+его только для законченной текущей цепочки; иначе `stale_world_view`. Операция вкладки, требующая показанного
+состояния, передаёт `world_view_shown` в `custom_tab_call`; gui проверяет подтверждение и добавляет в контекст
+модуля `world_view_shown` с непрозрачными `source`, `position` и ревизией. Модуль дополнительно сверяет свою цель
+перед действием. Отключённая кнопка сама по себе не является проверкой бекенда.
 
 ## 5а. Просмотрщики (Э9)
 
@@ -235,7 +253,7 @@
 | `viewers` | общее | реестр просмотрщиков целиком (§5а) | регистрация или снятие просмотрщика после старта | Э9 |
 | `tool_views` | общее | `{views}` — реестр видов нод тулов целиком (§5б) | после скана `.gui`, при правке `[views].trusted` | 28.10 |
 | `custom_tabs` | общее | `{tabs}` — реестр вкладок модулей целиком (§5в) | после скана `.gui`, при правке `[views].trusted` | 29.10 |
-| `world_view` | личное | `{module, source, position, banner, button, check_s}` или `null` (§5г) | ответ модуля с `world_view`; возврат | 30.10 |
+| `world_view` | личное | `{module, source, position, banner, button, check_s, revision, intent}`; при выходе `{revision, intent}` без `module` (§5г) | ответ модуля с `world_view`; возврат | 17.11 |
 | `custom_tab_open` | личное | `{id, data}` — модуль пультом открыл свою вкладку в этом окне (§5в) | `action.open_custom_tab` в функции, вызванной действием человека из этого окна | 30.10 |
 
 ## 7. Коды отказов (`reason`)

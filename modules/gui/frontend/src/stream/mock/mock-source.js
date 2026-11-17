@@ -626,6 +626,7 @@ export function createMockSource(opts = {}) {
     return encodeReply({ requestId, status: STATUS.ACCEPTED });
   }
   const noSettings = (fn) => (args) => (settings.has(args.id) ? { status: STATUS.REFUSED, reason: 'settings_file' } : fn(args));
+  let viewRevision = 0, viewIntent = 0;
   const handlers = {
     [INTENT.CHANGE_LANGUAGE](args) {
       const lang = args.language;
@@ -693,17 +694,33 @@ export function createMockSource(opts = {}) {
     [INTENT.ABOUT]: () => about.about(),
     // вкладки модулей: вызов, события, мир модуля в окне (как gui: ключ world_view в ответе модуля — окну уведомление)
     [INTENT.CUSTOM_TAB_CALL](args) {
+      if (args.world_view_intent != null && args.world_view_intent < viewIntent) return { status: STATUS.DONE, value: { value: null } };
       const r = customTabs.call(args);
       const answer = r.status === STATUS.DONE && r.value ? r.value.value : null;
-      if (answer && typeof answer === 'object' && 'world_view' in answer) notices.push({ kind: NOTICE.WORLD_VIEW, value: answer.world_view ? { module: args.module, ...answer.world_view, check_s: 2 } : null });
+      if (answer && typeof answer === 'object' && 'world_view' in answer) {
+        viewRevision++; viewIntent = args.world_view_intent ?? viewIntent;
+        notices.push({ kind: NOTICE.WORLD_VIEW, value: answer.world_view ?
+          { module: args.module, ...answer.world_view, check_s: 2, revision: viewRevision, intent: viewIntent } :
+          { revision: viewRevision, intent: viewIntent } });
+      }
       return r;
     },
     [INTENT.CUSTOM_TAB_EVENT]: (args) => customTabs.event(args),
-    [INTENT.WORLD_VIEW_FRAMES]: (args) => customTabs.frames(args),
+    [INTENT.WORLD_VIEW_FRAMES](args) {
+      if (args.revision != null && args.revision !== viewRevision) return { status: STATUS.DONE, value: { stale: true, revision: viewRevision } };
+      const r = customTabs.frames(args);
+      if (r.value) r.value.revision = viewRevision;
+      return r;
+    },
+    world_view_shown: (args) => ({ status: args.revision === viewRevision && args.intent === viewIntent ? STATUS.DONE : STATUS.REFUSED, value: {} }),
     [INTENT.ROLE_TITLES]() { return { status: STATUS.DONE, value: { titles: roleTitles() } }; },
     [INTENT.WORLD_PAUSE]() { worldPaused = true; pending.push(B.globalVar('kernel_pause', true)); return { status: STATUS.DONE, value: { paused: true } }; },
     [INTENT.WORLD_RESUME]() { worldPaused = false; pending.push(B.globalVar('kernel_pause', false)); return { status: STATUS.DONE, value: { paused: false } }; },
-    [INTENT.WORLD_VIEW_LEAVE]() { customTabs.leave(); notices.push({ kind: NOTICE.WORLD_VIEW, value: null }); return { status: STATUS.DONE, value: {} }; },
+    [INTENT.WORLD_VIEW_LEAVE](args) {
+      customTabs.leave(); viewIntent = args.intent ?? viewIntent;
+      notices.push({ kind: NOTICE.WORLD_VIEW, value: { revision: ++viewRevision, intent: viewIntent } });
+      return { status: STATUS.DONE, value: {} };
+    },
     // щелчок в дереве файлов — «модулям», подписанным на щелчки (как gui: их функция с пультом; пульт может открыть
     // их вкладку — окну уведомление custom_tab_open)
     [INTENT.FILES_TREE_CLICK](args) {

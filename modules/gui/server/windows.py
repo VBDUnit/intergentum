@@ -51,7 +51,7 @@ NOTICE = 'world_view'
 ENDED = RESERVED + 'world_view_ended'
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True)
 class WorldView:
     """Окно показывает мир модуля: `source` и `position` — значения модуля (gui их не разбирает), `banner` и `button` —
     его тексты плашки и кнопки возврата (строка или банк языков)."""
@@ -62,10 +62,23 @@ class WorldView:
     banner: object
     button: object
     cursor: object = None
+    revision: int = 0
+    intent: int = 0
+    complete: bool = False
+    shown: bool = False
 
     def notice(self):
         return {'module': self.module, 'source': self.source, 'position': self.position, 'banner': self.banner,
-                'button': self.button, 'check_s': state.SETTINGS.world_view.check_s}
+                'button': self.button, 'check_s': state.SETTINGS.world_view.check_s,
+                'revision': self.revision, 'intent': self.intent}
+
+
+@dataclasses.dataclass(frozen=True)
+class WindowControl:
+    ticket: int = 0
+    applied: int = 0
+    intent: int = 0
+    view: object = None
 
 
 class Windows:
@@ -75,17 +88,15 @@ class Windows:
         self._contracts = contracts
         #: Окно → модули, которых оно касается: `{модуль: имя вкладки}` (событие идёт через вкладку модуля).
         self._touched = ConcurrentDict(name='gui-window-modules')
-        #: Окно → `WorldView`.
-        self._views = ConcurrentDict(name='gui-window-world-view')
+        #: Окно → неизменяемый WindowControl: билет, намерение и WorldView меняются вместе.
+        self._controls = ConcurrentDict(name='gui-window-control')
         #: Окно без потока → с какого момента (часы — срок внешней среды).
         self._orphans = ConcurrentDict(name='gui-window-orphans')
         #: Окно → номер последнего выданного билета: билет берёт каждый вызов вкладки до ответа модуля и каждый выход из
         #: подмены мира. Ответы модулей приходят в порядке готовности, а не в порядке вызовов: `world_view` из ответа
-        #: применяется, только если его билет новее последнего применённого (`_applied`). Так поздний ответ «сдвинь» не
+        #: применяется, только если его билет новее последнего применённого и намерение актуально. Поздний «сдвинь» не
         #: вернёт окно в подмену после кнопки возврата, а из двух сдвигов побеждает последний вызванный.
         #: Ушедшее окно билеты не теряет (поздний ответ ему — устаревший).
-        self._tickets = ConcurrentDict(name='gui-window-tickets')
-        self._applied = ConcurrentDict(name='gui-window-applied')
         #: (окно, модуль, вкладка) → номер последнего принятого события вкладки (`seq` окна): команды окна идут
         #: отдельными запросами и могут обогнать друг друга — старое событие отбрасывается.
         self._event_seq = ConcurrentDict(name='gui-window-event-seq')
@@ -96,7 +107,8 @@ class Windows:
 
     def register(self, commands, routes):
         for name, handler in (('custom_tab_event', self.tab_event), ('bye', self.bye),
-                              ('world_view_frames', self.frames), ('world_view_leave', self.leave)):
+                              ('world_view_frames', self.frames), ('world_view_leave', self.leave),
+                              ('world_view_shown', self.shown)):
             commands.add(name, FUNCTION, handler)
         routes.api_prefixes.append(('GET', BODY_PREFIX, self.body))
 
@@ -182,10 +194,10 @@ class Windows:
 
     def tick(self):
         """Такт трансляции: окна без потока дольше `[stream].window_gone_s` — ушли."""
-        if self._touched.size() == 0 and self._views.size() == 0 and self._orphans.size() == 0:
+        if self._touched.size() == 0 and self._controls.size() == 0 and self._orphans.size() == 0:
             return
         sessions = self._server.broadcaster.sessions
-        ids = {key for key, _ in self._touched.snapshot()} | {key for key, _ in self._views.snapshot()}
+        ids = {key for key, _ in self._touched.snapshot()} | {key for key, control in self._controls.snapshot() if control.view is not None}
         now = None
         for session_id in ids:
             found, session = sessions.try_get(session_id)
@@ -203,8 +215,9 @@ class Windows:
         """Окно ушло: модулю, чей мир оно показывало, — `gui.world_view_ended` (`window_gone`), всем модулям окна —
         `gui.window_gone`."""
         context = self._context(session_id, language)
-        self._claim(session_id, self.ticket(session_id))    # поздние ответы ушедшему окну — устаревшие
-        _, entry = self._views.try_remove(session_id)     # снять и взять — одной операцией: между ними не вклиниться
+        previous = self._update(session_id, lambda c: dataclasses.replace(c, ticket=c.ticket + 1,
+                                applied=c.ticket + 1, view=None))
+        entry = previous.view
         _, touched = self._touched.try_remove(session_id)
         self._orphans.try_remove(session_id)
         modules = dict(touched or {})
@@ -218,23 +231,29 @@ class Windows:
 
     def view_of(self, session_id):
         """Для `hello` переподключённого окна: что оно сейчас показывает (`None` — живой мир)."""
-        found, entry = self._views.try_get(session_id)
-        return entry.notice() if found else None
+        control = self._control(session_id)
+        return control.view.notice() if control.view is not None else {'revision': control.applied, 'intent': control.intent}
 
     def in_zone(self):
         """Первая версия: подмена мира — только у GUI главной комнаты мира (её зона — весь мир)."""
         return self._server.room_id == self._ctx.kernel_get_main_room_atomic()
 
-    def ticket(self, session_id):
-        """Новый билет окна (растущее целое) — до вызова модуля, ответ которого может нести `world_view`."""
-        found, previous = self._tickets.add(session_id, 1)
-        return (previous if found else 0) + 1
+    def _control(self, session_id):
+        return self._controls.try_get(session_id)[1] or WindowControl()
 
-    def _claim(self, session_id, ticket):
-        """Поставить билет последним применённым, если он новее, → удалось ли (одной операцией под замком словаря)."""
-        found, previous = self._applied.update_or_remove(
-            session_id, lambda has, was: (True, ticket if not has or was < ticket else was))
-        return not found or previous < ticket
+    def _update(self, session_id, change):
+        """Единственная точка линейного изменения билета, намерения, мира и курсора окна."""
+        _, previous = self._controls.update_or_remove(session_id,
+            lambda has, c: (True, change(c if has else WindowControl())))
+        return previous or WindowControl()
+
+    def ticket(self, session_id, intent=None):
+        previous = self._update(session_id, lambda c: dataclasses.replace(c, ticket=c.ticket + 1,
+            intent=max(c.intent, intent) if intent is not None else c.intent))
+        return previous.ticket + 1
+
+    def intent_of(self, session_id):
+        return self._control(session_id).intent
 
     def resend_view(self, session):
         """Подключение потока окна: что оно сейчас показывает — мир модуля или живой (`None`). Личное уведомление,
@@ -244,21 +263,19 @@ class Windows:
     def _send(self, session, value):
         self._server.broadcaster.send_personal(session, channel.notice(None, NOTICE, value))
 
-    def apply_answer(self, module, tab, value, command, ticket):
+    def apply_answer(self, module, tab, value, command, ticket, intent=0):
         """Ответ `gui_custom_tab_call` с ключом `world_view` — окну, откуда пришёл вызов; `ticket` — билет, взятый до
         вызова (`ticket()`). Устаревший ответ (после него окно уже меняли) не применяется: модуль своё уже узнал —
         `gui.world_view_ended` при выходе или ответ на более поздний вызов."""
         if not isinstance(value, dict) or 'world_view' not in value:
             return
         spec, session = value['world_view'], command.session
-        if not self._claim(session.id, ticket):
-            return
         context = self._contracts.context(command)
-        found, was = self._views.try_get(session.id)
         if spec is None:
-            if found and was.module == module:
-                self._views.try_remove(session.id)
-                self._send(session, None)
+            previous = self._update(session.id, lambda c: dataclasses.replace(c, applied=ticket, view=None)
+                if c.applied < ticket and (not intent or c.intent == intent) and c.view is not None and c.view.module == module else c)
+            if previous.applied < ticket and (not intent or previous.intent == intent) and previous.view is not None and previous.view.module == module:
+                self._send(session, {'revision': ticket, 'intent': previous.intent})
             return
         if not isinstance(spec, dict) or 'source' not in spec:
             raise Refused('failed', 'world_view — {source, position, banner, button} или None')
@@ -266,37 +283,48 @@ class Windows:
         if not self.in_zone():
             self._spawn_event(module, tab, ENDED, {'source': source, 'reason': 'out_of_zone'}, context)
             return
-        if found and was.module != module:
+        def change(c):
+            if c.applied >= ticket or (intent and c.intent != intent):
+                return c
+            was = c.view
+            same = was is not None and was.module == module and was.source == source
+            entry = WorldView(module, tab, source, spec.get('position'), spec.get('banner'), spec.get('button'),
+                              was.cursor if same else None, revision=ticket, intent=intent)
+            return dataclasses.replace(c, applied=ticket, view=entry)
+        previous = self._update(session.id, change)
+        if previous.applied >= ticket or (intent and previous.intent != intent):
+            return
+        was = previous.view
+        if was is not None and was.module != module:
             self._spawn_event(was.module, was.tab, ENDED, {'source': was.source, 'reason': 'replaced'}, context)
-        same = found and was.module == module and was.source == source
-        entry = WorldView(module, tab, source, spec.get('position'), spec.get('banner'), spec.get('button'),
-                         was.cursor if same else None)
-        self._views.set(session.id, entry)
         self.touch(session.id, module, tab)
-        self._send(session, entry.notice())
+        self._send(session, change(previous).view.notice())
 
     def _entry(self, command):
-        found, entry = self._views.try_get(command.session.id)
-        if not found:
+        entry = self._control(command.session.id).view
+        if entry is None:
             raise Refused('no_world_view')
         return entry
 
-    def _end(self, session, entry, reason, context):
+    def _end(self, session, entry, reason, context, expected_intent=None):
         """Окно возвращается к живому миру не по ответу модуля: окну — живой мир, модулю — `gui.world_view_ended`."""
         # Снять, только если окно всё ещё показывает именно этот мир — одной операцией под замком словаря (между
         # проверкой и снятием другая задача могла его сменить). Окно уже показывает другое (модуль сменил источник,
         # другой модуль подменил мир своим, окно вышло) — выход устаревший: ответ на запрос кадров старого источника
         # пришёл позже смены; прежний владелец своё `world_view_ended` уже получил при смене, окно не трогать.
-        found, now = self._views.update_or_remove(session.id, lambda has, was: (has and was is not entry, was))
-        if not (found and now is entry):
+        expected = entry.intent if expected_intent is None else expected_intent
+        previous = self._update(session.id, lambda c: dataclasses.replace(c, ticket=c.ticket + 1,
+            applied=c.ticket + 1, view=None) if c.view is entry and c.intent == expected else c)
+        if previous.view is not entry or previous.intent != expected:
             return
-        self._claim(session.id, self.ticket(session.id))   # ответы на вызовы, начатые до выхода, — устаревшие
-        self._send(session, None)
+        self._send(session, {'revision': previous.ticket + 1, 'intent': previous.intent})
         self._spawn_event(entry.module, entry.tab, ENDED, {'source': entry.source, 'reason': reason}, context)
 
     async def frames(self, args, command):
         """Окно тянет кадры модуля до текущей позиции. `fresh` — мир окна не из этого источника: курсор заново."""
         entry = self._entry(command)
+        if args.get('revision', entry.revision) != entry.revision:
+            return {'stale': True, 'revision': entry.revision}
         context = self._contracts.context(command)
         cursor = None if args.get('fresh') else entry.cursor
         try:
@@ -314,29 +342,57 @@ class Windows:
         limit = state.SETTINGS.world_view.frames_max
         if sum(len(item) for item in frames) > limit:
             raise Refused('failed', f'кадров больше потолка [world_view].frames_max ({limit} Б)')
-        # Курсор — сколько кадров этого источника окно уже применило; он про окно и источник, а не про позицию. Пока шёл
-        # вызов, сдвиг мог заменить запись (новая позиция, тот же источник) — курсор из ответа кладётся в текущую
-        # запись того же источника, иначе он терялся, следующий запрос уходил с курсором «позади» окна, и окно тянуло
-        # мир заново с I (письмо сессии модулей 06.11). Окно тянет кадры по одному запросу за раз — ответы не обгоняют
-        # друг друга.
-        found, now = self._views.try_get(command.session.id)
-        if found and now.module == entry.module and now.source == entry.source:
-            now.cursor = value.get('cursor')
+        # Курсор — выданные байты, а не подтверждение публикации. Продвигаем только захваченную запись: ответ от
+        # старой цели или прошлого открытия того же source не может изменить новый просмотр. Клиент, отбросивший
+        # уже выданную порцию, обязан запросить fresh; ready подтверждается отдельной командой shown.
+        previous = self._update(command.session.id, lambda c: dataclasses.replace(c,
+            view=dataclasses.replace(entry, cursor=value.get('cursor'), complete=not value.get('more')))
+            if c.view is entry and c.intent == entry.intent else c)
+        if previous.view is not entry or previous.intent != entry.intent:
+            return {'stale': True, 'revision': entry.revision}
         return {'reset': bool(value.get('reset')), 'frames': frames, 'more': bool(value.get('more')),
-                'position': entry.position}
+                'position': entry.position, 'revision': entry.revision}
+
+    async def shown(self, args, command):
+        """Подтверждение зеркала: вся цепочка именно этой ревизии опубликована."""
+        entry = self._entry(command)
+        if args.get('revision') != entry.revision or args.get('intent') != entry.intent or not entry.complete:
+            raise Refused('stale_world_view')
+        previous = self._update(command.session.id, lambda c: dataclasses.replace(c,
+            view=dataclasses.replace(entry, shown=True)) if c.view is entry and c.intent == entry.intent else c)
+        if previous.view is not entry or previous.intent != entry.intent:
+            raise Refused('stale_world_view')
+        return {}
+
+    def shown_context(self, command, proof, module):
+        control = self._control(command.session.id)
+        entry = control.view
+        if (entry is None or not isinstance(proof, dict) or entry.module != module or not entry.shown or not entry.complete
+                or control.intent != entry.intent
+                or proof.get('revision') != entry.revision or proof.get('intent') != entry.intent):
+            raise Refused('stale_world_view')
+        return entry.notice()
 
     async def leave(self, args, command):
         """Кнопка возврата к живому миру на плашке."""
-        found, entry = self._views.try_get(command.session.id)
-        if found:
-            self._end(command.session, entry, 'user', self._contracts.context(command))
+        intent = args.get('intent')
+        if intent is not None:
+            if not isinstance(intent, int) or isinstance(intent, bool) or intent < 0:
+                raise Refused('bad_command', 'intent — неотрицательное целое')
+            self.ticket(command.session.id, intent)
+        control = self._control(command.session.id)
+        if intent is not None and intent != control.intent:
+            return {}
+        entry = control.view
+        if entry is not None:
+            self._end(command.session, entry, 'user', self._contracts.context(command), control.intent)
         return {}
 
     async def body(self, request, user, body):
         """Тело чанка подменённого мира по знаку — у модуля-владельца, окнами чтения."""
         token = request.path[len(BODY_PREFIX):]
         found, session = self._server.broadcaster.sessions.try_get(request.headers.get('x-session', ''))
-        entry = self._views.try_get(session.id)[1] if found else None
+        entry = self._control(session.id).view if found else None
         if entry is None or not token:
             return await self._missing(request)
         context = self._context(session.id)

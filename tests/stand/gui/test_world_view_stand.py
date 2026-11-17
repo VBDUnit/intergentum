@@ -86,7 +86,7 @@ class WorldViewTest(WorldViewCase):
         await self.done('world_view_frames', fresh=True)
         del self.probe.SOURCES['r1']
         self.assertEqual(await self.done('world_view_frames'), {'gone': True})
-        self.assertIsNone(await self.wait_notice('world_view', 2), 'окну — живой мир')
+        self.assertNotIn('module', await self.wait_notice('world_view', 2), 'окну — живой мир')
         self.assertTrue(await self.wait_for(lambda: self.calls('gui.world_view_ended'), 5))
         self.assertEqual(self.calls('gui.world_view_ended')[0][2], {'source': 'r1', 'reason': 'gone'})
         status, reason, _, _ = await self.intent('world_view_frames')
@@ -96,11 +96,11 @@ class WorldViewTest(WorldViewCase):
         self.probe.SOURCES['r1'] = self.frames_of(2)
         await self.watch('r1', 0)
         await self.done('custom_tab_call', module=PROBE, tab='counter', op='stop')
-        self.assertIsNone(await self.wait_notice('world_view', 2))
+        self.assertNotIn('module', await self.wait_notice('world_view', 2))
         self.assertFalse(self.calls('gui.world_view_ended'), 'выход по ответу модуля — без события')
         await self.watch('r1', 0)
         await self.done('world_view_leave')
-        self.assertIsNone(await self.wait_notice('world_view', 4))
+        self.assertNotIn('module', await self.wait_notice('world_view', 4))
         self.assertTrue(await self.wait_for(lambda: self.calls('gui.world_view_ended'), 5))
         self.assertEqual(self.calls('gui.world_view_ended')[0][2]['reason'], 'user')
 
@@ -141,7 +141,64 @@ class OrderTest(WorldViewCase):
         return importlib.import_module('modules.gui.server.commands').CommandContext(session, None, 'ru', 0)
 
     def entry(self):
-        return self.windows._views.try_get(self.session)[1]
+        return self.windows._control(self.session).view
+
+    async def test_shown_requires_complete_current_revision(self):
+        self.probe.SOURCES['r1'] = self.frames_of(3)
+        await self.done('custom_tab_call', module=PROBE, tab='counter', op='watch',
+                        args={'source': 'r1', 'position': 1}, world_view_intent=10)
+        proof = {'revision': self.entry().revision, 'intent': 10}
+        status, reason, _, _ = await self.intent('world_view_shown', **proof)
+        self.assertEqual((status, reason), ('refused', 'stale_world_view'), 'не загружена цепочка')
+        await self.done('world_view_frames', fresh=True, revision=proof['revision'])
+        await self.done('world_view_shown', **proof)
+        self.assertTrue(self.entry().shown)
+        self.assertEqual(self.windows.shown_context(self.command(), proof, PROBE)['position'], 1)
+        await self.watch('r1', 2)
+        status, reason, _, _ = await self.intent('world_view_shown', **proof)
+        self.assertEqual((status, reason), ('refused', 'stale_world_view'), 'старый ack не включает новую цель')
+
+    async def test_pending_new_intent_rejects_old_module_answer(self):
+        self.probe.SOURCES['r1'] = self.frames_of(2)
+        old = self.windows.ticket(self.session, 10)
+        self.windows.ticket(self.session, 11)  # ответ ещё не пришёл
+        self.windows.apply_answer(PROBE, 'counter', {'world_view': {'source': 'r1', 'position': 0}}, self.command(), old, 10)
+        self.assertIsNone(self.entry())
+
+    async def test_older_leave_and_gone_do_not_cancel_new_intent(self):
+        self.probe.SOURCES['r1'] = self.frames_of(2)
+        await self.done('custom_tab_call', module=PROBE, tab='counter', op='watch',
+                        args={'source': 'r1', 'position': 0}, world_view_intent=10)
+        old = self.entry()
+        await self.done('world_view_leave', intent=9)
+        self.assertIs(self.entry(), old)
+        self.windows.ticket(self.session, 11)
+        self.windows._end(self.command().session, old, 'gone', self.windows._contracts.context(self.command()))
+        self.assertIs(self.entry(), old, 'gone старой цели не отменяет уже поступившее намерение')
+        await self.done('world_view_leave', intent=12)
+        self.assertIsNone(self.entry())
+
+    async def test_close_reopen_same_source_rejects_old_frame_result(self):
+        self.probe.SOURCES['r1'] = self.frames_of(4)
+        await self.watch('r1', 1)
+        original, changed = self.windows._contracts.call, []
+
+        async def call(module, name, *args, **kwargs):
+            answer = await original(module, name, *args, **kwargs)
+            if name == 'gui_world_view_frames' and not changed:
+                changed.append(True)
+                await self.done('world_view_leave')
+                await self.watch('r1', 3)
+            return answer
+        self.windows._contracts.call = call
+        try:
+            answer = await self.done('world_view_frames', fresh=True)
+        finally:
+            self.windows._contracts.call = original
+        self.assertTrue(answer['stale'])
+        self.assertIsNone(self.entry().cursor)
+        next_answer = await self.done('world_view_frames', fresh=True)
+        self.assertEqual(len(next_answer['frames']), 4)
 
     async def test_late_answer_does_not_override_a_newer_one(self):
         self.probe.SOURCES['r1'] = self.frames_of(3)
@@ -158,9 +215,8 @@ class OrderTest(WorldViewCase):
         self.windows.apply_answer(PROBE, 'counter', {'world_view': {'source': 'r1', 'position': 1}}, self.command(), seek)
         self.assertIsNone(self.entry(), 'окно осталось в живом мире')
 
-    async def test_shift_during_frames_keeps_the_cursor(self):
-        """Сдвиг пришёл, пока шёл запрос кадров (письмо сессии модулей 06.11): курсор ответа — в новую запись того же
-        источника; следующий запрос продолжает с него, а не тянет мир заново с I."""
+    async def test_shift_during_frames_rejects_the_old_cursor(self):
+        """Отброшенные байты не продвигают курсор новой цели; клиент начинает с I."""
         self.probe.SOURCES['r1'] = self.frames_of(4)
         await self.watch('r1', 1)
         original, shifted = self.windows._contracts.call, []
@@ -174,12 +230,12 @@ class OrderTest(WorldViewCase):
         self.windows._contracts.call = call
         try:
             first = await self.done('world_view_frames', fresh=True)
-            self.assertEqual((first['reset'], len(first['frames'])), (True, 2), 'I и P до позиции 1')
+            self.assertTrue(first['stale'])
             second = await self.done('world_view_frames')
         finally:
             self.windows._contracts.call = original
-        self.assertEqual(self.probe.FRAME_CALLS[-1], ('r1', 1, 3), 'второй запрос — с курсора первого ответа')
-        self.assertEqual((second['reset'], len(second['frames'])), (False, 2), 'только недостающие P, без I')
+        self.assertEqual(self.probe.FRAME_CALLS[-1], ('r1', None, 3), 'отброшенная порция не продвинула курсор')
+        self.assertEqual((second['reset'], len(second['frames'])), (True, 4), 'новая цель целиком с I')
 
     async def test_stale_gone_does_not_end_the_new_source(self):
         self.probe.SOURCES['r1'] = self.frames_of(2)

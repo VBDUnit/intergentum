@@ -7,7 +7,8 @@
 // Протокол (главный → ядро):
 //   {type:'start', source:{kind:'mock', scenario, seed, streaming, periodMs} | {kind:'backend', origin, token}}
 //     — (пере)запуск источника
-//   {type:'pause', on}  {type:'resync'}  {type:'ack'}  — ack: главный поток накатил пачку, можно следующую
+//   {type:'pause', on}  {type:'resync'}  {type:'ack',seq,accepted} — подтверждение конкретной пачки
+//   {type:'view_intent',intent} — новое намерение до RPC; прежние публикации уже неактуальны
 //   {type:'subscribe', id} / {type:'unsubscribe', id}  — ленты, которые главный поток показывает
 //   {type:'body', req, msg, sgen, index}  — тело бинарного чанка (сообщение по слоту и поколению, индекс чанка)
 //   {type:'command', req, intent, args}  — намерение пользователя бекенду: ядро кодирует его в 078 и отдаёт источнику
@@ -19,18 +20,19 @@
 //   {type:'notice', kind, value}  — уведомление модуля gui без запроса (разобрано из 078)
 //
 // Мир модуля в окне (решение владельца 30.10; бекенд — server/windows.py): уведомление world_view
-// { module, source, position, banner, button, check_s } — окно показывает мир из кадров модуля вместо живого; null —
+// { module, source, position, banner, button, check_s, revision, intent } — цель мира модуля; без module —
 // снова живой. Что это за кадры и откуда они, gui не знает — это дело модуля. На это время живой источник остаётся
 // подключённым (уведомления, команды), его кадры идут в отдельный живой мир (wLive), а на экране — мир из кадров,
 // которые ядро тянет командой world_view_frames { fresh } (fresh — мир не из этого источника, начать с I). Из живого
 // мира в пачку идут только состояния модулей: модели вкладок — пульты, не мир, и на это время они живые. Запрос один
-// в полёте: новая позиция, пока ответ не пришёл, — следующий запрос после него (ответы применяются все, по порядку:
-// курсор держит бекенд). Стоим на месте — раз в check_s тот же запрос: «источник жив?». Выход — новый мир и I-кадр
+// в полёте: view-loader собирает всю цепочку до публикации, новая цель отменяет старую. Отбросили выданные байты —
+// следующий запрос fresh (курсор держит бекенд). Стоим на месте — раз в check_s «источник жив?». Выход — новый мир и I-кадр
 // живого источника. Тела чанков — у источника по знаку с пометкой подмены.
 
 import { createWorld, takeChanges, sweepGhosts, nextGhostDueMs, freeGhost, AF, AD, MD, CHUNK, BODY, chunkText, plainValue } from './world.js';
 import { META_AREA } from '../stream/frame/schema.js';
 import { applyFrameBytes } from './apply.js';
+import { createViewLoader, sameViewValue } from './view-loader.js';
 import { dirListing, rootsListing } from './files.js';
 import { createMockSource } from '../stream/mock/mock-source.js';
 import { createBackendSource } from '../stream/backend/backend-source.js';
@@ -54,10 +56,12 @@ export function createCore(post) {
   let source = null;
   let awaitingAck = false, packTimer = null, ghostTimer = null;
   const subs = new Map();          // id активности → {slot, sgen} последней отправки ленты (−1 — ещё не отправлялась)
+  const ghostIds = new Set();      // счётчик статистики обновляется дельтой, без O(N) на каждый маленький P
   let fsWatch = new Set();         // id папок дерева файлов, раскрытых на экране
   const fsFresh = new Set();       // подписанные, но ещё не отправленные (или после I) — отдать целиком
   let log = [];                    // события для консоли с прошлой пачки
   let queue = Promise.resolve();   // кадры применяются строго по одному
+  let noticeRevision = -1;
   const st = {
     frames: 0, iFrames: 0, pFrames: 0, degenerate: 0, bytes: 0, applyMs: 0, applyMax: 0, lastKind: '', lastNumber: null,
     anomalies: 0, errors: 0, gaps: 0, packs: 0, packBytes: 0, ghostsDissolved: 0, startedAt: performance.now(),
@@ -67,6 +71,7 @@ export function createCore(post) {
   // Новый мир с нуля (смена источника, подмена мира и выход из неё): у зеркала — новый мир, ленты — заново.
   function freshWorld() {
     w = createWorld();
+    ghostIds.clear();
     worldSeq++;
     subs.forEach((s) => { s.slot = -1; });
     fsFresh.clear(); for (const id of fsWatch) fsFresh.add(id);
@@ -76,6 +81,7 @@ export function createCore(post) {
     if (source) source.stop();
     leaveView(false);
     freshWorld();
+    noticeRevision = -1;
     Object.assign(st, { frames: 0, iFrames: 0, pFrames: 0, degenerate: 0, bytes: 0, applyMs: 0, applyMax: 0, anomalies: 0, errors: 0, gaps: 0 });
     if (cfg.kind === 'backend') {
       source = createBackendSource(cfg);
@@ -96,96 +102,83 @@ export function createCore(post) {
       const n = u8 instanceof Uint8Array ? await decodeNotice(u8) : u8;
       // «живой мир» приходит пустым значением (null из 078 канал отдаёт и как {}): мир модуля — только с модулем
       const spec = (v) => (v && typeof v === 'object' && v.module ? v : null);
-      if (n.kind === 'world_view') onView(spec(n.value));
-      else if (n.kind === 'hello' && n.value && 'world_view' in n.value) onView(spec(n.value.world_view));
+      const value = n.kind === 'world_view' ? n.value : n.kind === 'hello' && n.value ? n.value.world_view : undefined;
+      if (value !== undefined) {
+        if (value && value.revision != null) {
+          if (value.revision < noticeRevision) return;
+          noticeRevision = value.revision;
+        }
+        onView(spec(value));
+      }
       post({ type: 'notice', kind: n.kind, value: n.value });
     } catch (e) { note('error', `уведомление не разобрано: ${e.message}`); }
   }
 
   // --- мир модуля в окне ------------------------------------------------------------------------------------------
 
-  let view = null;                // { spec, busy, again, fresh, timer }
-  let wLive = null;               // живой мир на время подмены: из него — состояния модулей (пульты вкладок)
-  let viewReq = 1 << 30;           // номера своих команд (не пересекаются с командами главного потока)
-  // значения 078 модуля (строка, число, словарь…) — сравнение по строению
-  const sameValue = (a, b) => {
-    if (a === b) return true;
-    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
-    const ka = Object.keys(a), kb = Object.keys(b);
-    return ka.length === kb.length && ka.every((k) => sameValue(a[k], b[k]));
-  };
-  const sameSource = (a, b) => !!a && !!b && a.module === b.module && sameValue(a.source, b.source);
+  let view = null, wLive = null;
+  let viewReq = 1 << 30, viewIntent = 0, viewScope = 0, packSeq = 0, ackSeq = 0;
+  let pendingViewPack = null, shownIdentity = null, viewLoading = false;
 
   function onView(spec) {
     if (!spec) { leaveView(true); return; }
-    if (view && sameSource(view.spec, spec)) {
-      view.spec = spec;
-      pullFrames();
+    if (!view) {
+      clearTimeout(ghostTimer);
+      const scope = ++viewScope;
+      wLive = w;
+      view = createViewLoader({
+        async load(args) {
+          const r = await decodeReply(await source.command(encodeCommand({ requestId: ++viewReq, intent: 'world_view_frames', args })));
+          if (r.status !== 'done') throw new Error(`world_view: ${r.reason || r.status} ${r.text || ''}`);
+          return r.value || {};
+        },
+        publish(model, meta) {
+          w = model;
+          if (meta.replacement) {
+            ghostIds.clear();
+            worldSeq++;
+            subs.forEach((s) => { s.slot = -1; });
+            for (const id of fsWatch) fsFresh.add(id);
+          }
+          return new Promise((resolve, reject) => {
+            pendingViewPack = { ...meta, resolve, reject, identity: { module: meta.spec.module, source: meta.spec.source, world: model.frame && model.frame.world, pid: model.frame && model.frame.pid } };
+            schedulePack();
+          });
+        },
+        status(value) {
+          if (scope !== viewScope) return;
+          viewLoading = value.phase !== 'ready' && value.phase !== 'idle';
+          post({ type: 'world_view_status', scope, ...value });
+          if (value.phase === 'gone') leaveView(true);
+          if (value.phase === 'error') note('error', value.error);
+          if (value.phase === 'ready') {
+            if (packDue) schedulePack();
+            clearTimeout(viewTimer);
+            const current = view;
+            viewTimer = setTimeout(() => { if (view === current && current) current.poll(); }, Math.max(1, Number(value.spec.check_s) || 2) * 1000);
+          }
+        },
+      });
+      view.invalidate(viewIntent);
+    }
+    if ((spec.intent || 0) === viewIntent) post({ type: 'world_view_status', phase: 'loading', intent: viewIntent, scope: viewScope, spec });
+    view.select(spec);
+  }
+
+  let viewTimer = null;
+  function leaveView(live) {
+    clearTimeout(viewTimer);
+    if (!view) {
+      post({ type: 'world_view_status', phase: 'idle', intent: viewIntent, scope: viewScope, shown: null, spec: null });
+      if (live && viewIntent > 0 && source) source.requestI();
       return;
     }
-    if (!view) note('info', `мир модуля ${spec.module} вместо живого`);
-    clearTimeout(view && view.timer);
-    view = { spec, busy: false, again: false, fresh: true, timer: 0 };
-    if (!wLive) wLive = w;          // живой мир остаётся — его кадры идут дальше, пульты модулей не прыгают
-    freshWorld();
-    schedulePack();
-    pullFrames();
-  }
-
-  // live — вернуться к живому миру (новый мир и I-кадр живого источника); false — источник и так меняется
-  function leaveView(live) {
-    if (!view) return;
-    clearTimeout(view.timer);
-    view = null;
-    wLive = null;
+    view.dispose(); view = null; wLive = null; viewLoading = false; shownIdentity = null; viewScope++;
+    if (pendingViewPack) { pendingViewPack.resolve(false); pendingViewPack = null; }
+    post({ type: 'world_view_status', phase: 'idle', intent: viewIntent, scope: viewScope, shown: null, spec: null });
     if (!live) return;
-    note('info', 'снова живой мир');
-    freshWorld();
-    schedulePack();
+    freshWorld(); schedulePack();
     if (source) source.requestI();
-  }
-
-  async function pullFrames() {
-    const pb = view;
-    if (!pb) return;
-    if (pb.busy) { pb.again = true; return; }
-    pb.busy = true;
-    clearTimeout(pb.timer);
-    try {
-      for (;;) {
-        pb.again = false;
-        const req = ++viewReq;
-        const r = await decodeReply(await source.command(encodeCommand({ requestId: req, intent: 'world_view_frames', args: { fresh: pb.fresh } })));
-        if (view !== pb) return;
-        if (r.status !== 'done') { note('warn', `кадры мира модуля: ${r.reason || r.status} ${r.text || ''}`); break; }
-        const v = r.value || {};
-        if (v.gone) { leaveView(true); return; }
-        pb.fresh = false;
-        for (const u8 of v.frames || []) {
-          const res = await applyFrameBytes(w, u8);
-          if (view !== pb) return;
-          if (!res.ok) { note('warn', `мир модуля: разрыв цепочки (${res.detail}) — заново с I`); pb.fresh = true; pb.again = true; break; }
-        }
-        schedulePack();
-        if (!v.more && !pb.again) break;
-      }
-    } catch (e) {
-      // Исключение посреди кадра (письмо сессии модулей 06.11) оставляет мир полусброшенным: I-кадр оборван между
-      // beginReset и endReset, слоты могут быть выданы дважды. Продолжать на нём нельзя — каждая следующая пачка падала
-      // бы, и экран замирал до перезагрузки. Поэтому — новый мир и сразу заново с I.
-      if (view === pb) {
-        note('error', `кадры мира модуля: ${e.message} — мир заново с I`);
-        freshWorld(); schedulePack();
-        pb.fresh = true; pb.retry = true;
-      }
-    } finally {
-      if (view === pb) {
-        pb.busy = false;
-        const s = Math.max(1, Number(pb.spec.check_s) || 2);
-        const soon = pb.retry; pb.retry = false;
-        pb.timer = setTimeout(pullFrames, soon ? 0 : s * 1000);   // «источник жив?» и новые кадры, если модуль дописал
-      }
-    }
   }
 
   // pulse — номер пустого кадра у пульса с номером (null — голый пульс или обычный кадр)
@@ -218,7 +211,15 @@ export function createCore(post) {
     st.lastKind = r.degenerate ? 'P0' : r.kind;
     if (r.number !== null) st.lastNumber = r.number;
     if (r.anomalies && r.anomalies.length) { st.anomalies += r.anomalies.length; for (const a of r.anomalies.slice(0, 5)) note('warn', a); }
-    scheduleGhosts();
+    if (!view) scheduleGhosts();
+    else {
+      // У невидимого живого мира нет тел движка, подтверждение гашения ему не требуется.
+      sweepGhosts(wLive, performance.now());
+      for (const a of wLive.going.keys()) freeGhost(wLive, a, wLive.A.sgen[a]);
+      const changes = takeChanges(wLive);
+      if (changes.modules) post({ type: 'modules', modules: changes.modules });
+      wLive.files.dirty.clear(); wLive.files.rootsDirty = false; wLive.files.reset = false;
+    }
     // Пустой кадр («ничего не изменилось») пачку не порождает: главному потоку нечего делать. Только статистика
     // для консоли — не чаще раза в секунду.
     if (!r.degenerate || performance.now() - lastPackAt > 1000) schedulePack();
@@ -228,6 +229,7 @@ export function createCore(post) {
 
   function scheduleGhosts() {
     clearTimeout(ghostTimer);
+    if (view) return;
     const due = nextGhostDueMs(w, performance.now());
     if (due === Infinity) return;
     ghostTimer = setTimeout(() => {
@@ -249,9 +251,17 @@ export function createCore(post) {
 
   function sendPack() {
     packTimer = null;
-    if (awaitingAck) return;
+    if (awaitingAck || (view && (viewLoading || view.busy) && !pendingViewPack)) return;
     packDue = false;
     const pack = buildPack();
+    pack.seq = ++packSeq; ackSeq = pack.seq;
+    pack.scope = viewScope;
+    pack.intent = pendingViewPack ? pendingViewPack.intent : viewIntent;
+    if (pendingViewPack) {
+      pack.view = pendingViewPack.spec;
+      pack.reconcile = pendingViewPack.replacement && sameViewValue(shownIdentity, pendingViewPack.identity);
+      pendingViewPack.seq = pack.seq;
+    }
     awaitingAck = true;
     lastPackAt = performance.now();
     st.packs++;
@@ -262,6 +272,8 @@ export function createCore(post) {
   function buildPack() {
     const ch = takeChanges(w, view && wLive ? wLive : w);
     const A = w.A;
+    for (const g of ch.goneActs) ghostIds.delete(g.id);
+    for (const a of ch.acts) { if (A.flags[a] & AF.ALIVE) ghostIds.delete(A.id[a]); else ghostIds.add(A.id[a]); }
     // Активности: строки «как есть сейчас» для изменённых. Числа — typed arrays (передача владения).
     const n = ch.acts.length;
     const rows = {
@@ -293,7 +305,7 @@ export function createCore(post) {
       log, stats: {
         ...st, applyAvg: avgP, source: source ? source.stats() : null,
         world: {
-          acts: A.live, ghosts: countGhosts(), msgs: w.M.live, chunks: w.C.live, bodies: w.B.live,
+          acts: A.live, ghosts: ghostIds.size, msgs: w.M.live, chunks: w.C.live, bodies: w.B.live,
           arena: w.arena.top, arenaGarbage: w.arena.garbage, waiting: w.waiting.size, fading: w.fading.size,
           files: { entries: w.files.live, used: w.files.used, budget: w.files.budget, watched: fsWatch.size },
           globals: w.globals.size, modules: [...w.modules.keys()], processes: w.processes.size,
@@ -323,13 +335,6 @@ export function createCore(post) {
     }
     F.reset = false; F.rootsDirty = false; F.dirty.clear(); fsFresh.clear();
     return out;
-  }
-
-  function countGhosts() {
-    let g = 0;
-    const A = w.A;
-    for (let a = 0; a < A.top; a++) if (A.used[a] && !(A.flags[a] & AF.ALIVE)) g++;
-    return g;
   }
 
   // Ленты подписанных активностей: целиком при подписке/пересборке/смене слота, иначе — дельта.
@@ -447,7 +452,11 @@ export function createCore(post) {
   // прошлого запуска из кеша браузера не подменит тело этого (Б-32).
   const runOf = (frame) => (frame ? [...(frame.world || []), frame.pid].map(String).join('.') : '');
 
-  async function fetchBody({ req, msg, sgen, index }) {
+  async function fetchBody({ req, msg, sgen, index, world }) {
+    if ((world != null && world !== worldSeq) || (view && (viewLoading || view.busy))) {
+      post({ type: 'body', req, ok: false, error: 'представление меняется' }); return;
+    }
+    const requestWorld = worldSeq;
     const M = w.M, C = w.C, B = w.B;
     if (!M.used[msg] || M.sgen[msg] !== sgen) { post({ type: 'body', req, ok: false, error: 'сообщения уже нет' }); return; }
     const c = M.chunks[msg][index];
@@ -461,6 +470,7 @@ export function createCore(post) {
       const bytes = view && source.fetchViewBody
         ? await source.fetchViewBody(B.token[b], C.hint[c]) : await source.fetchBody(B.token[b], runOf(w.frame));
       if (B.used[b] && B.sgen[b] === bsgen) { B.state[b] = BODY.HERE; B.data[b] = bytes; }
+      if (requestWorld !== worldSeq || (view && viewLoading)) throw new Error('представление изменилось');
       const copy = bytes.slice();
       post({ type: 'body', req, ok: true, bytes: copy }, [copy.buffer]);
     } catch (e) {
@@ -492,8 +502,32 @@ export function createCore(post) {
         case 'start': startSource(msg.source); break;
         case 'pause': if (source) source.pause(msg.on); note('info', msg.on ? 'поток на паузе' : 'поток идёт'); schedulePack(); break;
         case 'resync': if (source) source.requestI(); note('info', 'запрошен I-кадр'); break;
+        case 'view_intent':
+          viewIntent = msg.intent;
+          if (view) view.invalidate(viewIntent);
+          break;
+        case 'view_error':
+          if (msg.intent !== viewIntent) break;
+          viewLoading = !!view;
+          post({ type: 'world_view_status', phase: 'error', intent: viewIntent, error: msg.error });
+          if (!view && source) source.requestI();
+          break;
         case 'ack':
+          if (msg.seq != null && msg.seq !== ackSeq) break;
           awaitingAck = false;
+          if (pendingViewPack && pendingViewPack.seq === ackSeq) {
+            const p = pendingViewPack; pendingViewPack = null;
+            const accepted = msg.accepted !== false && p.intent === viewIntent;
+            if (accepted) {
+              shownIdentity = p.identity;
+            }
+            if (accepted && p.spec.revision != null) {
+              const requestId = ++viewReq;
+              source.command(encodeCommand({ requestId, intent: 'world_view_shown',
+                args: { revision: p.spec.revision, intent: p.intent } })).then(decodeReply)
+                .then((r) => { if (r.status === 'done') p.resolve(true); else p.reject(new Error(r.text || r.reason || r.status)); }, p.reject);
+            } else p.resolve(accepted);
+          }
           if (packDue) schedulePack();
           break;
         case 'subscribe': subs.set(msg.id, { slot: -1, sgen: 0 }); schedulePack(); break;
@@ -509,7 +543,7 @@ export function createCore(post) {
         case 'command': runCommand(msg); break;
         case 'mock': if (source && source.debug) { source.debug(msg.op, msg.args); schedulePack(); } break;   // отладка стенда
         // граф погасил бусину узелка (шаг 2 растворения, world.js — sweepGhosts / freeGhost)
-        case 'freed': if (freeGhost(w, msg.slot, msg.sgen)) { st.ghostsDissolved++; scheduleGhosts(); schedulePack(); } break;
+        case 'freed': if (!view && msg.world === worldSeq && freeGhost(w, msg.slot, msg.sgen)) { st.ghostsDissolved++; scheduleGhosts(); schedulePack(); } break;
         default: note('warn', `незнакомое сообщение ${msg.type}`);
       }
     },

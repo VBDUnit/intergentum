@@ -88,8 +88,11 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
         return playback.close(context)
     if op == 'play_return_here':
         _args(args)
-        _, watch, _ = playback.current(context)
         async with state.OPERATIONS.held(state.alive):
+            _, watch, _ = playback.current(context)
+            shown = context.get('world_view_shown')
+            if not isinstance(shown, dict) or shown.get('source') != watch.recording or shown.get('position') != {'at': watch.position, 'epoch': watch.epoch}:
+                raise ValueError('play_return_here: выбранный кадр ещё не показан')
             summary = await seek.return_here(watch.recording, watch.position)
         playback.forget(playback.window_of(context))
         return {'world_view': None, 'seek': summary}
