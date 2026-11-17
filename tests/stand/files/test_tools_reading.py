@@ -274,7 +274,7 @@ class EditorYamlTest(ToolsCase):
 
     async def test_binary_file_is_a_not_text_refusal(self):
         self.put('b.bin', bytes(range(256)) * 4)
-        data = await self.yaml('read_file', path=self.rel('b.bin'))
+        data = await self.yaml('read_file', path=self.rel('b.bin'), mode='text')
         self.assertTrue(data['not_text'])
         self.assertIn('refused', data)
 
@@ -339,7 +339,7 @@ class ReadingTest(ToolsCase):
 
     async def test_binary_file_is_refused_with_advice(self):
         self.put('img.bin', b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + bytes(64))
-        answer = await self.call('read_file', path=self.rel('img.bin'))
+        answer = await self.call('read_file', path=self.rel('img.bin'), mode='text')
         self.assertIn('read_binary_file', answer)
 
     async def test_folder_is_refused(self):

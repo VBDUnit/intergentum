@@ -8,6 +8,9 @@
 # окон линтер опасных утверждений не судит (судит роли и навыки).
 - tool: read_file
   arguments:
+    mode:
+      constraint: |
+        assert: const.true
     path:
       constraint: |
         assert: const.true

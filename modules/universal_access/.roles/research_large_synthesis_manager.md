@@ -133,6 +133,11 @@ tools:
           max: 1992
   - tool: read_file
     arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text, attachment]
+          case_sensitive: false
       path:
         constraint: |
           assert: bool.all

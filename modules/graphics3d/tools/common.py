@@ -4,8 +4,8 @@
 
 - **`scene` — текстом** (арх §7.0): без слеша — видимое имя вложения, его ищет восходящий поиск ядра по ленте тула и
   выше по родословной (`MessagePredicate(chunk_name=…)`, навык modules §6а; свежее раньше старого — то есть последняя
-  версия сцены); со слешем — путь к файлу: чанк, привязанный к файлу, дверью ядра, а путь виртуальной точки или диска
-  — публичной функцией модуля файлов по обязательной процедуре (навык modules, pitfalls §0в). Тип — по байтам, не по
+  версия сцены); со слешем — путь к файлу: публичной функцией модуля файлов по обязательной процедуре
+  (навык modules, pitfalls §0в). Тип — по байтам, не по
   подсказке (pitfalls «подсказка типа — не тип»): эффекторам — копия чанка с подсказкой своего формата.
 - **Результат-сцена или кадр — с коротким видимым именем**: хвост id — имя источника (без приписки ядра ` (N)`) и
   слово операции; уникальность в ленте держит ядро (` (N)`, арх 005).
@@ -129,22 +129,21 @@ async def _attachment(name):
 
 
 async def file_chunk(path):
-    """Файл → чанк, привязанный к файлу (`kernel_create_binary_chunk_from_file_async`, в память не поднимается); путь
-    вне настоящего диска (лентовая точка, виртуальный диск — их затеняет модуль файлов) → `read_binary_file_pf_async`
-    модуля файлов по обязательной процедуре (060 §9)."""
+    """Маршрутизация, канонизация и гейты — одной публичной дверью files (060 §9).
+
+    Ошибка files не повод пробовать ядро: это обошло бы запрет реальных дисков и виртуальные пути на Windows.
+    Без files сохранено самостоятельное чтение настоящего абсолютного пути (у 3D нет жёстких зависимостей).
+    """
     ctx = state.CTX
     extension = path.rsplit('.', 1)[-1].lower() if '.' in path.rsplit('/', 1)[-1] else 'bin'
     try:
-        try:
-            return await ctx.kernel_create_binary_chunk_from_file_async(path, extension=extension, want_cold=True)
-        except FileNotFoundError:
-            if not ctx.kernel_module_exists_atomic(FILES):
-                raise
+        if ctx.kernel_module_exists_atomic(FILES):
             functions = {item.name: item for item in ctx.kernel_get_module_public_functions_atomic(FILES)}
             found = functions.get(READ_BINARY)
             if found is None or found.function_class != FUNCTION_ASYNC:
-                raise
+                raise Refusal(texts.text('no_file', path=path, error='files.read_binary_file_pf_async is unavailable'))
             return await ctx.kernel_call_module_function_async(FILES, READ_BINARY, path)
+        return await ctx.kernel_create_binary_chunk_from_file_async(path, extension=extension, want_cold=True)
     except OSError as error:
         raise Refusal(texts.text('no_file', path=path, error=error.strerror or error)) from error
 

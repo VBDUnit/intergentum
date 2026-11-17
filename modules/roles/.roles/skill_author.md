@@ -170,6 +170,11 @@ tools:
           case_sensitive: false
   - tool: read_file
     arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text, attachment]
+          case_sensitive: false
       path:
         constraint: |
           assert: bool.all

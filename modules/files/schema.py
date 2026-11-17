@@ -134,6 +134,8 @@ def _range(section, name, value, low, high):
 class ToolsSettings:
     # Умолчания аргументов тулов (арх §13): лимиты чтения, листингов и поиска; дефолт кладётся в регистрацию тула.
     read_max_len: int = 10000
+    # Auto: текст целиком поднимается только в пределах этого порога исходных байтов; иначе — вложение.
+    read_auto_text_max_size: int = 32768
     read_line_numbers: bool = True
     # Потолок файла для операций над текстом целиком (строки, разделы markdown, правки), байты; больше — read_file_part.
     text_max_size: int = 33554432
@@ -163,7 +165,7 @@ class ToolsSettings:
                                 ('get_markdown_toc_level', 1, 6), ('search_max_depth', 1, 64),
                                 ('search_max_seconds', 1, 3600), ('edit_snippet_lines', 0, 20), ('patch_fuzz', 0, 3)):
             _range('tools', name, getattr(self, name), low, high)
-        for name in ('text_max_size', 'search_content_max_size', 'search_max_scan_names', 'search_max_scan_content',
+        for name in ('text_max_size', 'read_auto_text_max_size', 'search_content_max_size', 'search_max_scan_names', 'search_max_scan_content',
                      'search_max_results', 'search_content_max_results', 'max_files_per_folder',
                      'max_folders_per_folder', 'sealed_max_files_per_folder', 'sealed_max_folders_per_folder'):
             if getattr(self, name) < 1:

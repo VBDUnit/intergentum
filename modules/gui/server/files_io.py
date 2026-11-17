@@ -9,7 +9,7 @@
 даёт модуль файлов (`files_tree.entry_path` — его публичная функция). Все четыре — команды-тулы: приём сразу, итог —
 уведомлением `command_result`.
 
-- **`fs_read_text { id, limit }`** → `read_file(path, max_len, format=yaml)` → `{text, encoding, newline, bom, mtime,
+- **`fs_read_text { id, limit }`** → `read_file(path, mode=text, max_len, format=yaml)` → `{text, encoding, newline, bom, mtime,
   size, expect, truncated}`; не текст — отказ `not_text` (окно покажет файл двоичным).
 - **`fs_write_text { id, text | upload, expect }`** → `write_file(path, text | content, expect, format=yaml)` →
   `{mtime, size, expect}`; штамп не совпал — `changed` со свежими `{mtime, size, expect}` в значении. Большой текст —
@@ -152,7 +152,7 @@ class FilesIoIntents:
         limit = args.get('limit')
 
         async def job():
-            arguments = (('path', path),)
+            arguments = (('path', path), ('mode', 'text'))
             if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
                 arguments += (('max_len', str(limit)),)
             data, failed = await self._data(READ_TEXT_TOOL, arguments)

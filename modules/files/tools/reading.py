@@ -20,6 +20,9 @@ from modules.files.tools.common import (FORMAT_YAML, GROUP_READING, RESTART, TIM
 COMPRESS = 'Из содержимого {{path}} оставь только то, что нужно для: {{context}}'
 COMPRESS_SECTION = 'Из раздела «{{section}}» файла {{path}} оставь только то, что нужно для: {{context}}'
 COMPRESS_MANY = 'Из содержимого файлов {{paths}} оставь только то, что нужно для: {{context}}'
+#: Способ доставки файла; format определяет оформление только текстовой ветки.
+READ_MODES = ('auto', 'text', 'attachment')
+MODE_AUTO, MODE_TEXT, MODE_ATTACHMENT = READ_MODES
 #: Разделители путей `read_multiple_files`: `;` по канону и перевод строки (модели пишут столбиком).
 PATH_SEPARATORS = (';', '\n')
 #: Строк контекста `diff_files` по умолчанию (арх §7: деф. 3, без настройки).
@@ -43,6 +46,10 @@ def _header(located, decoded, found, with_stamp):
 async def _read_one(path_text, max_len, numbers, encoding, with_stamp=False):
     located = await pathing.locate_async(path_text, pathing.READ)
     decoded, found = await textfile.read_text(located.path, encoding)
+    return _text_answer(located, decoded, found, max_len, numbers, with_stamp)
+
+
+def _text_answer(located, decoded, found, max_len, numbers, with_stamp):
     text = decoded.text
     if not text:
         return joined(_header(located, decoded, found, with_stamp), texts.text('empty_file'))
@@ -55,12 +62,49 @@ async def _read_one(path_text, max_len, numbers, encoding, with_stamp=False):
     return joined(_header(located, decoded, found, with_stamp), body, tail)
 
 
-async def read_file(path, max_len=None, line_numbers=None, context=None, stamp=None, encoding=None, format=None):
+async def read_file(path, max_len=None, line_numbers=None, context=None, stamp=None, encoding=None, format=None, mode=None):
+    mode = as_choice('mode', mode if mode is not None else MODE_AUTO, READ_MODES)
+    form = as_format(format)
+    encoding = textfile.check_encoding(encoding)
     limit = as_int('max_len', max_len if max_len is not None else state.SETTINGS.tools.read_max_len, low=1)
-    if as_format(format) == FORMAT_YAML:
+    if mode != MODE_TEXT:
+        return await _read_auto(path, limit, _numbers(line_numbers), encoding,
+                                as_bool('stamp', stamp) if stamp is not None else False, form, mode)
+    if form == FORMAT_YAML:
         return await _read_data(path, limit, encoding)
     with_stamp = as_bool('stamp', stamp) if stamp is not None else False
     return await _read_one(path, limit, _numbers(line_numbers), encoding, with_stamp)
+
+
+async def _read_auto(path, limit, numbers, encoding, with_stamp, form, mode):
+    """Один исходный чанк: большой файл — ссылкой ядра, маленький текст — ограниченным чтением его тела.
+
+    Права и пути уже прошли штатные двери; text/attachment не являются вызовами других тулов.
+    """
+    located = await pathing.locate_async(path, pathing.READ)
+    found = await textfile.info(located.path)
+    if found is None:
+        raise FileNotFoundError(2, 'No such file or directory', located.path)
+    chunk = await binary.read_chunk(located.path, found)
+    cap = min(state.SETTINGS.tools.read_auto_text_max_size, state.SETTINGS.tools.text_max_size)
+    if mode == MODE_ATTACHMENT or chunk.size > cap:
+        return chunk
+    # Распознанный контейнер/медиаданные не становятся текстом из-за ASCII-шапки (PDF, например).
+    # Синтаксис text/* и стандартные текстовые application/* — семантика MIME, не список расширений файлов.
+    hint = (chunk.type_hint or '').split(';', 1)[0].casefold()
+    textual = hint.startswith('text/') or hint.endswith(('+json', '+xml')) or hint in (
+        'application/json', 'application/xml', 'application/javascript', 'application/yaml', 'application/toml')
+    if hint and not textual:
+        return chunk
+    data = bytes(await chunk.read_async(0, chunk.size))
+    if encoding is None and textio.looks_binary(data[:state.SETTINGS.binary.probe_size]):
+        return chunk
+    decoded = textio.decode(data, encoding, detect=state.SETTINGS.encoding.auto_detect_read)
+    if decoded.damaged:
+        return chunk
+    if form == FORMAT_YAML:
+        return _data_answer(located, decoded, found, limit)
+    return _text_answer(located, decoded, found, limit, numbers, with_stamp)
 
 
 async def _read_data(path_text, limit, encoding):
@@ -69,6 +113,10 @@ async def _read_data(path_text, limit, encoding):
     Бинарный файл — отказ с `not_text`: окно покажет его двоичным."""
     located = await pathing.locate_async(path_text, pathing.READ)
     decoded, found = await textfile.read_text(located.path, encoding)
+    return _data_answer(located, decoded, found, limit)
+
+
+def _data_answer(located, decoded, found, limit):
     values = dict(text=decoded.text[:limit], encoding=decoded.codec, newline=decoded.newline, bom=bool(decoded.bom),
                   stamp=textfile.stamp(found, located.path), size=found.size,
                   modified=textfile.moment(found.modified), truncated=len(decoded.text) > limit)
@@ -292,15 +340,21 @@ def descriptors():
     path = argument('path', PATH_RU, PATH_EN)
     numbers_ru, numbers_en = NUMBERS_NOTE['ru'], NUMBERS_NOTE['en']
     return (
-        tool(read_file, GROUP_READING, 'Прочитать текстовый файл целиком с ограничением длины.' + numbers_ru,
-             'Read a whole text file within a length limit.' + numbers_en,
+        tool(read_file, GROUP_READING, 'Прочитать файл: auto — небольшой текст непосредственно, остальные файлы '
+             'вложением; text — текст с ограничением длины; attachment — исходный файл вложением. '
+             'max_len и format относятся только к тексту.' + numbers_ru,
+             'Read a file: auto returns small text directly and other files as attachments; text reads text within '
+             'a length limit; attachment returns the original file as an attachment. max_len and format affect '
+             'only text.' + numbers_en,
              (path, argument('max_len', 'лимит знаков', 'character limit', optional=True,
                              default=settings.tools.read_max_len),
+              argument('mode', 'auto, text или attachment', 'auto, text or attachment', optional=True,
+                       default=MODE_AUTO),
               _line_numbers(), context_argument(),
               argument('stamp', 'true — шапкой ответа кодировка, переводы строк, BOM и штамп для expect',
                        'true — the answer starts with the encoding, line breaks, BOM and the stamp for expect',
                        optional=True, default=False),
-              _encoding(), format_argument()), reading=True, contract=RESTART, compress=COMPRESS),
+              _encoding(), format_argument()), reading=True, contract=RESTART),
         tool(read_file_part, GROUP_READING, 'Прочитать примерный кусок файла по процентам длины: быстро, но '
              'неточно — для больших файлов.', 'Read an approximate piece of a file by percent of its length: fast '
              'but inexact — for big files.',
