@@ -9,6 +9,8 @@ LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
 
 TEXTS = {
+    'secret_lost': {'ru': 'Исполнение прервано загрузкой снимка: использованный секретный аргумент намеренно не сохранён.',
+                    'en': 'Execution interrupted by snapshot restoration: a secret argument used in this call was intentionally not saved.'},
     'not_archive': {'ru': '{name} — не архив: по содержимому это не zip, tar, 7z, rar, gzip, bzip2, xz, cpio или ar.',
                     'en': '{name} is not an archive: by its content it is not zip, tar, 7z, rar, gzip, bzip2, xz, '
                           'cpio or ar.'},

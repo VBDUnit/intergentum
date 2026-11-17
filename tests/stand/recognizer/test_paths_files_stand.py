@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Настоящие файлы и пересылка: чтения заполняют слоты, цель получает бинарные чанки."""
+from tests._support import world
+from tests._support.module_packages import load_modules
+from tests.stand.recognizer._support import A, RecognizerStandCase, paths_module_set
+
+
+class PathsFilesTest(RecognizerStandCase):
+    def load_modules(self):
+        folder, self.workspace = paths_module_set()
+        load_modules(self.kernel, folder, {name: {'critical': True} for name in ('recognizer', 'files', 'forwarding')})
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = True
+        self.agent_id = self.agent()
+        self.got = []
+
+        async def show(files):
+            self.got.append(tuple([bytes(await chunk.read_all_async()) for chunk in files]))
+            return 'target finished'
+        self.register_tool('show', show, arguments=(A('files', 'chunks'),), external=True)
+        self.right(self.agent_id, 'show')
+        self.right(self.agent_id, 'read_binary_file')
+
+    async def test_two_real_files_and_target_all_use_slots(self):
+        world.write_bytes(self.workspace + '/one.bin', b'one')
+        world.write_bytes(self.workspace + '/two.bin', b'two')
+        self.say(self.agent_id, 'tool: show\nfiles: ["one.bin", "two.bin"]')
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got, [(b'one', b'two')])
+        self.assertTrue(await self.wait_for(lambda: any('target finished' in self.text_of(m)
+                                                        for m in self.feed(self.agent_id))))
+        answers = [m for m in self.feed(self.agent_id) if self.meta_of(m).get('answer')]
+        self.assertEqual([self.meta_of(m)['recognizer.tool'] for m in answers],
+                         ['read_binary_file', 'read_binary_file', 'show'])
+        self.assertTrue(all(m.chunks for m in answers))
+        self.assertTrue(all(not self.meta_of(m).get('compress.disable') for m in answers))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_missing_file_does_not_start_target(self):
+        self.say(self.agent_id, 'tool: show\nfiles: missing.bin')
+        self.assertTrue(await self.wait_for(lambda: any(self.meta_of(m).get('recognizer.refused')
+                                                       for m in self.feed(self.agent_id))))
+        self.assertEqual(self.got, [])
+        self.assertFalse(any(self.meta_of(m).get('recognizer.path_pending') for m in self.feed(self.agent_id)))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_path_constraint_is_checked_by_normal_read_pipeline(self):
+        world.write_bytes(self.workspace + '/denied.bin', b'must not reach target')
+        self.right(self.agent_id, 'read_binary_file', extra='arguments:\n  path:\n    constraint: |\n      assert: const.false\n')
+        self.say(self.agent_id, 'tool: show\nfiles: denied.bin')
+        self.assertTrue(await self.wait_for(lambda: any(self.meta_of(m).get('recognizer.refused')
+                                                       for m in self.feed(self.agent_id))))
+        self.assertEqual(self.got, [])
+        answers = [m for m in self.feed(self.agent_id) if self.meta_of(m).get('answer')]
+        self.assertEqual(len(answers), 2)
+        self.assertTrue(all(m.chunks for m in answers))
+        self.assert_no_warnings(self.kernel)

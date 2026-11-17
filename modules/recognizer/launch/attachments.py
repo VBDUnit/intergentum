@@ -103,3 +103,32 @@ def find_by_name(ctx, activity_id, name):
     predicate = MessagePredicate(chunk_name=name)
     found = ctx.kernel_find_message_ascending_atomic(activity_id, predicate, SearchOptions())
     return predicate.matching_chunk(found[1]) if found is not None else None
+
+
+def prepare(ctx, activity_id, value):
+    """Разобрать значение для автозамены: `(видимое имя, путь или None)` на позицию.
+
+    Виртуальные пути всегда остаются ссылками на ленту, даже если чанк отсутствует.
+    """
+    out = []
+    prefixes = tuple(state.SETTINGS.attachments.feed_point_prefixes)
+    for item in _items(value):
+        for line in item.split('\n'):
+            name = line.strip()
+            if not name:
+                continue
+            prefix = next((prefix for prefix in prefixes if name.startswith(prefix)), None)
+            if prefix is not None:
+                name = name[len(prefix):]
+                chunk = find_by_name(ctx, activity_id, name)
+                if chunk is None:
+                    raise AttachmentNotFound(name)
+                out.append((chunk.visible_name, None))
+            elif any(separator in name for separator in PATH_SEPARATORS):
+                out.append((None, name))
+            else:
+                chunk = find_by_name(ctx, activity_id, name)
+                out.append((chunk.visible_name, None) if chunk is not None else (None, name))
+    if not out:
+        raise AttachmentNotFound(_text(value))
+    return tuple(out)

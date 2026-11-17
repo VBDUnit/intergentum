@@ -227,7 +227,7 @@ class SecretStubTest(RecognizerStandCase):
         self.assertEqual(settings().secrets.stub_template, CANON_STUB)
         self.assertNotIn('secrets', _raw_settings(),
                          'ключа в файле поставки нет: копия текста ядра в настройках — это второй источник')
-        for language in ('ru', 'en'):
+        for language in ('en',):
             with open(os.path.join(SOURCE_DIR, 'banks', f'{language}.toml'), 'rb') as handle:
                 self.assertNotIn('secret_stub', tomllib.load(handle)['texts'], 'шаблон заглушки — не в банках')
 

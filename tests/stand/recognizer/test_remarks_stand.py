@@ -190,21 +190,13 @@ class GenderTest(RemarksCase):
                 i += 1
         return results
 
-    def test_subject_and_predicate_agree_in_every_expansion(self):
-        import os
-        import tomllib
-        from tests.stand.recognizer._support import SOURCE_DIR
-        with open(os.path.join(SOURCE_DIR, 'banks', 'ru.toml'), 'rb') as handle:
-            bank = tomllib.load(handle)['texts']
-        wrong = []
-        for key, template in bank.items():
-            for text in self.expansions(template):
-                lower = text.lower()
-                if (lower.startswith('вызов') or lower.startswith('формат')) and any(w in lower for w in self.FEMININE):
-                    wrong.append((key, text))
-                if lower.startswith('запись') and any(w in lower for w in self.MASCULINE):
-                    wrong.append((key, text))
-        self.assertEqual(wrong, [])
+    def test_agent_bank_is_english_only(self):
+        from tests.stand.recognizer._support import package
+        import importlib
+        package()
+        texts = importlib.import_module('modules.recognizer.texts')
+        self.assertEqual(texts.LANGUAGES, ('en',))
+        self.assertEqual(texts.language(), 'en')
 
 
 class SoftBankTest(GenderTest):
@@ -222,7 +214,7 @@ class SoftBankTest(GenderTest):
         import tomllib
         from tests.stand.recognizer._support import SOURCE_DIR
         wrong = []
-        for language in ('ru', 'en'):
+        for language in ('en',):
             with open(os.path.join(SOURCE_DIR, 'banks', f'{language}.toml'), 'rb') as handle:
                 bank = tomllib.load(handle)['texts']
             for key, template in bank.items():

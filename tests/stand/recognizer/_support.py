@@ -153,3 +153,26 @@ class RecognizerStandCase(ToolsAsyncContractCase):
 
 GLOBAL = AREA_GLOBAL
 SEMILOCAL = AREA_SEMILOCAL
+
+
+_PATH_SET = []
+
+
+def paths_module_set():
+    """Стенд автозамены: файлы и пересылка настоящие; рабочая папка временная."""
+    if not _PATH_SET:
+        import atexit
+        folder = tempfile.mkdtemp(prefix='fmaos-recognizer-paths-')
+        atexit.register(shutil.rmtree, folder, True)
+        for name in ('recognizer', 'files', 'forwarding'):
+            shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name),
+                            ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        workspace = os.path.join(folder, 'workspace')
+        os.makedirs(workspace)
+        settings_path = os.path.join(folder, 'files', 'settings.toml')
+        with open(settings_path, encoding='utf-8') as handle:
+            text = handle.read()
+        with open(settings_path, 'w', encoding='utf-8') as handle:
+            handle.write(text.replace('override = ""', f'override = {workspace!r}', 1))
+        _PATH_SET.append((folder, workspace))
+    return _PATH_SET[0]

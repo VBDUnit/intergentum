@@ -78,10 +78,11 @@ def _tools(ctx):
 
 
 def _subscriptions(ctx):
-    from kernel.activities import MESSAGE_ADDED_EVENTS
+    from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS
     from kernel.events import FORM_SYNC
+    from kernel.modules.model import MODULE_UNLOADING
     from kernel.snapshots import SNAPSHOT_LOADED, SNAPSHOT_LOADING
-    from modules.recognizer.handlers import feed, interrupt, restore
+    from modules.recognizer.handlers import feed, interrupt, restore, paths
     subscriptions = [ctx.kernel_subscribe_atomic(event, feed.on_message_added, FORM_SYNC, PRIORITY, emits=EMITS)
                      for event in MESSAGE_ADDED_EVENTS]
     subscriptions.append(ctx.kernel_subscribe_atomic(META_CHANGED, feed.on_message_meta_changed, FORM_SYNC, PRIORITY,
@@ -92,6 +93,13 @@ def _subscriptions(ctx):
     subscriptions.append(ctx.kernel_subscribe_atomic(TOOL_CREATED, interrupt.on_tool_created, FORM_SYNC))
     subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, interrupt.on_snapshot_loading, FORM_SYNC))
     subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, interrupt.on_snapshot_loaded, FORM_SYNC))
+    subscriptions.extend(ctx.kernel_subscribe_atomic(event, paths.on_feed_changed, FORM_SYNC, PRIORITY, emits=EMITS)
+                         for event in MESSAGE_CHANGED_EVENTS if event not in MESSAGE_ADDED_EVENTS and event != META_CHANGED)
+    subscriptions.append(ctx.kernel_subscribe_atomic(TOOL_CREATED, paths.on_tool_created, FORM_SYNC))
+    subscriptions.append(ctx.kernel_subscribe_atomic(BEFORE_ACTIVITY_DELETED, paths.on_activity_deleting, FORM_SYNC))
+    subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, paths.on_snapshot_loading, FORM_SYNC))
+    subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, paths.on_snapshot_loaded, FORM_SYNC, emits=EMITS))
+    subscriptions.append(ctx.kernel_subscribe_atomic(MODULE_UNLOADING, paths.on_module_unloading, FORM_SYNC, emits=EMITS))
     state.SUBSCRIPTIONS = tuple(subscriptions)
 
 

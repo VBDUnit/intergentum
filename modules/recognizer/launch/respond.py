@@ -76,6 +76,7 @@ class _Turn:
         self._accessible = None
         self.message = message
         self.anchor = message.id
+        self.rewritten = False          # автозамена уже убрала исходный текст и секреты
         self.created = None             # активность звена, созданная, но ещё без места под ответ (откат при сбое)
         self.placed = False             # место под ответ звена встало: вызов запущен
 
@@ -86,6 +87,8 @@ class _Turn:
         return self._accessible
 
     def put(self, message):
+        from modules.recognizer.launch import paths
+        paths.tag_answer(self.ctx, self.activity_id, self.message, message)
         self.anchor = self.ctx.kernel_insert_message_after_atomic(self.activity_id, self.anchor, message)
         return self.anchor
 
@@ -109,20 +112,27 @@ class _Link:
         return self.tool is not None and self.tool.wraps_next_call
 
 
-def respond(ctx, activity_id, message, report):
+def respond(ctx, activity_id, message, report, *, secret_values=()):
     from modules.recognizer.launch.pipeline import known
     turn = _Turn(ctx, activity_id, message)
     items = sorted([(call.segment, call.span[0], call) for call in report.calls] +
                    [(attempt.segment, attempt.span[0], attempt) for attempt in report.attempts],
                    key=lambda item: (item[0], item[1]))
     items = [item[2] for item in items]
+    turn.secret_values = {id(item): dict(values) for item, values in zip(
+        (item for item in items if _is_call(item)), secret_values)}
     links = {id(item): _resolve(turn, item, known) for item in items if _is_call(item)}
-    hidden = [link.hidden for link in links.values() if link.hidden is not None]
+    from modules.recognizer.launch import paths
+    hidden = [link.hidden for link in links.values() if link.hidden is not None
+              and not turn.secret_values.get(id(link.call))]
     remarks = {}                                         # замечания и вопросы — в конец ленты, после всех ответов
     try:
+        if paths.expand(turn, items, links):
+            return
         _answer_all(turn, items, links, remarks)
     finally:
-        _hide(turn, hidden, remarks)
+        if not turn.rewritten:
+            _hide(turn, hidden, remarks)
         mark_scanned(message)
     if remarks:
         notes.put(ctx, activity_id, '\n\n'.join(remarks.values()))
@@ -234,6 +244,8 @@ def _decide(turn, call, exact):
     best = decision.best
     tool = ctx.kernel_find_tool_atomic(best.tool, False)[0] if best is not None else None
     arguments = best.arguments if best is not None else ()
+    overrides = getattr(turn, 'secret_values', {}).get(id(call), {})
+    arguments = tuple((name, overrides.get(name, value)) for name, value in arguments)
     hidden = secret_args.collect(call, tool, arguments)
     defects = tuple(call.defects) + tuple(best.defects) if best is not None else tuple(call.defects)
     # Значение секретного аргумента — текст системной заглушки: модель вернула в секрет строку, которую система

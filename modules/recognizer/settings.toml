@@ -330,10 +330,6 @@ named = [
 thinking = [["<think>", "</think>"], ["[THINK]", "[/THINK]"], ["<|channel|>analysis<|message|>", "<|end|>"], ["<|channel>thought", "<channel|>"], ["<|START_THINKING|>", "<|END_THINKING|>"]]
 
 [remarks]
-#@ title = { ru = "Язык замечаний", en = "Remarks language" }
-#@ values = ["auto", "ru", "en"]
-#@ default = "auto"
-language = "auto"
 #@ title = { ru = "Вариантов на шаблон", en = "Variants per template" }
 #@ help = { ru = "Сколько разных формулировок готовится при загрузке: одинаковый текст вырабатывает у модели привычку его не замечать.", en = "How many different wordings are prepared at load: the same text teaches the model to ignore it." }
 #@ default = 95
@@ -386,6 +382,11 @@ deny_lethal_triad = false
 enabled = true
 
 [attachments]
+#@ title = { ru = "Разрешить пути вместо вложений", en = "Allow paths instead of attachments" }
+#@ help = { ru = "Исправлять вызов чтением файлов через обычные права и слоты; незавершённая подготовка не восстанавливается из снимка.", en = "Repair calls using ordinary file reads, rights and slots; pending preparation is interrupted on snapshot restore." }
+#@ default = false
+allow_paths_instead_of_chunks = false
+
 #@ title = { ru = "Ленточные точки в именах вложений", en = "Feed points in attachment names" }
 #@ help = { ru = "Модель видит вложения и как файлы по этим путям; такая запись — имя вложения: префикс отрезается, дальше поиск как по голому имени. Любой другой путь со слешем — файл, а не вложение: отказ с советом прочитать его тулом.", en = "The model also sees attachments as files under these paths; such a record is an attachment name: the prefix is cut off and the search goes on as for a bare name. Any other path with a slash is a file, not an attachment: a refusal advising to read it with a tool." }
 #@ type = "list"

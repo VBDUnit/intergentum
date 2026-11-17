@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Автозамена путей: история, штатные права и слоты, закрытие подготовки при восстановлении."""
+from kernel.entities.message import Message
+from tests.stand.recognizer._support import A, RecognizerStandCase, as_module, TESTER
+
+
+class PathsTest(RecognizerStandCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = True
+        self.agent_id = self.agent()
+        self.got = []
+
+        async def target(**arguments):
+            self.got.append(arguments)
+            return 'done'
+        self.register_tool('show', target, arguments=(A('files', 'chunks'), A('password', optional=True, secret=True)))
+        self.register_tool('read_binary_file')
+        self.right(self.agent_id, 'show')
+        self.right(self.agent_id, 'read_binary_file')
+
+    def calls(self):
+        return [m for m in self.feed(self.agent_id) if self.meta_of(m).get('type') != 'tool']
+
+    def reads(self):
+        return [m for m in self.calls() if self.meta_of(m).get('recognizer.tool') == 'read_binary_file']
+
+    def deliver(self, slot, data=b'file'):
+        with as_module(TESTER):
+            chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(data, extension='bin')
+            self.acts.kernel_replace_message_content_atomic(self.agent_id, slot.id, Message((chunk,)), 'keep_meta')
+        return chunk
+
+    async def test_two_reads_then_target_with_ordinary_slot_and_secret(self):
+        self.say(self.agent_id, 'tool: show\nfiles: ["/a.bin", "/b.bin"]\npassword: very-private')
+        reads = self.reads()
+        self.assertEqual(len(reads), 2)
+        self.assertFalse(self.got)
+        self.assertNotIn('very-private', repr(self.feed(self.agent_id)))
+        first = self.deliver(reads[0])
+        self.assertFalse(self.got)
+        second = self.deliver(reads[1])
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got[0]['files'], (first, second))
+        self.assertEqual(self.got[0]['password'], 'very-private')
+        self.assertEqual(len([m for m in self.calls() if self.meta_of(m).get('recognizer.tool') == 'show']), 1)
+        self.assertNotIn('<pending attachment', '\n'.join(self.text_of(m) for m in self.calls()))
+        self.assert_no_warnings(self.kernel)
+
+    def test_no_read_right_aborts_target(self):
+        other = self.agent()
+        self.right(other, 'show')
+        self.say(other, 'tool: show\nfiles: /a.bin')
+        answers = [m for m in self.feed(other) if self.meta_of(m).get('answer')]
+        self.assertEqual(len(answers), 2)
+        self.assertTrue(all(self.meta_of(m).get('recognizer.refused') for m in answers))
+
+    def test_virtual_missing_names_never_read_files(self):
+        for prefix in ('/mnt/feed/', '/mnt/temp/', '/mnt/results/'):
+            self.say(self.agent_id, f'tool: show\nfiles: {prefix}missing.bin')
+        self.assertEqual(self.reads(), [])
+
+    def test_snapshot_closes_pending_even_when_identifiers_survive(self):
+        self.say(self.agent_id, 'tool: show\nfiles: /a.bin')
+        slot = self.reads()[0]
+        paths = self.code('launch.paths')
+        with as_module('recognizer'):
+            paths.abort_all(self.code('state').CTX, 'paths.restored')
+        self.deliver(slot)
+        self.assertFalse(self.got)
+        self.assertFalse(any(self.meta_of(m).get('recognizer.path_pending') for m in self.calls()))
+        self.assertTrue(any(self.meta_of(m).get('recognizer.refused') for m in self.calls()))
+
+    async def test_adjacent_calls_keep_their_secrets_without_exposing_them_on_insert(self):
+        from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS, added_messages, feed_changes
+        from kernel.events import FORM_SYNC
+        observed, got = [], []
+
+        async def login(**arguments):
+            got.append(arguments['password'])
+            return 'ok'
+        self.register_tool('login', login, arguments=(A('password', secret=True),))
+        self.right(self.agent_id, 'login')
+
+        def inspect(payload):
+            changes = feed_changes(payload) if payload.event in MESSAGE_CHANGED_EVENTS else ()
+            for caller, message in tuple(added_messages(payload)) if payload.event in MESSAGE_ADDED_EVENTS else ():
+                if caller == self.agent_id:
+                    observed.append(''.join(c.text for c in message.chunks_non_atomic() if hasattr(c, 'text')))
+            for caller, change in changes:
+                if caller == self.agent_id and change.message is not None:
+                    observed.append(''.join(c.text for c in change.message.chunks_non_atomic() if hasattr(c, 'text')))
+        with as_module(TESTER):
+            for event in set(MESSAGE_ADDED_EVENTS + MESSAGE_CHANGED_EVENTS):
+                self.kernel.events.kernel_subscribe_atomic(event, inspect, FORM_SYNC, priority=-1)
+        self.say(self.agent_id, 'tool: login\npassword: before-secret\n\ntool: show\nfiles: /a.bin\n\n'
+                               'tool: login\npassword: after-secret')
+        self.assertEqual(len(self.reads()), 1)
+        self.assertNotIn('before-secret', '\n'.join(observed))
+        self.assertNotIn('after-secret', '\n'.join(observed))
+        self.assertTrue(await self.wait_for(lambda: len(got) == 2))
+        self.assertCountEqual(got, ['before-secret', 'after-secret'])
+
+    async def test_real_snapshot_restore_aborts_pending_call(self):
+        from tests.contract.kernel.snapshots._support import _SnapshotsMixin
+        from kernel.snapshots import LoadParams
+        snapshots = _SnapshotsMixin()
+        self.say(self.agent_id, 'tool: show\nfiles: /a.bin\npassword: vanished-secret')
+        frame = snapshots.snapshot_i(self.kernel)
+        self.assertNotIn('vanished-secret', repr(frame.records))
+        await snapshots.load_world(self.kernel, frame, params=LoadParams())
+        self.assertFalse(self.got)
+        self.assertFalse(any(self.meta_of(m).get('recognizer.path_pending') for m in self.calls()))
+        self.assertTrue(any('snapshot restoration' in self.text_of(m) for m in self.calls()))
+        self.assertEqual(self.code('state').PATH_SECRETS.snapshot(), ())
+
+    async def test_unload_closes_pending(self):
+        self.say(self.agent_id, 'tool: show\nfiles: /a.bin')
+        await self.kernel.modules.unload_all_async()
+        self.assertFalse(self.got)
+        self.assertTrue(any('unloaded' in self.text_of(m) for m in self.calls()))
+
+    async def test_restore_guard_uses_present_secret_not_optional_schema(self):
+        from kernel.snapshots.model import ToolRestoringPayload
+        from kernel.tools.texts import SECRET_PLACEHOLDER
+        handler = self.code('handlers.restore')
+        with as_module('recognizer'):
+            absent = handler.on_tool_restoring(ToolRestoringPayload(activity_id=self.agent_id, tool_name='show',
+                                                                    arguments=()))
+            present = handler.on_tool_restoring(ToolRestoringPayload(activity_id=self.agent_id, tool_name='show',
+                arguments=(('password', SECRET_PLACEHOLDER['en']),)))
+        self.assertIsNone(absent)
+        replacements = dict(present.substitutions)
+        self.assertTrue(await replacements['launch_check']())
+        self.assertIn('intentionally not saved', await replacements['body']())
+
+    def test_deleted_read_slot_closes_preparation(self):
+        self.say(self.agent_id, 'tool: show\nfiles: /a.bin')
+        with as_module(TESTER):
+            self.acts.kernel_remove_message_atomic(self.agent_id, self.reads()[0].id)
+        self.assertFalse(any(self.meta_of(m).get('recognizer.path_pending') for m in self.calls()))
+        self.assertTrue(any(self.meta_of(m).get('recognizer.refused') for m in self.calls()))
+
+    async def test_mixed_existing_attachment_and_path_keep_order(self):
+        with as_module(TESTER):
+            existing = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'existing', extension='bin')
+            self.acts.kernel_add_message_atomic(self.agent_id, Message((existing,), author=self.root))
+        self.say(self.agent_id, f'tool: show\nfiles: ["/mnt/temp/{existing.visible_name}", "/a.bin"]')
+        self.assertEqual(len(self.reads()), 1)
+        read = self.deliver(self.reads()[0])
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got[0]['files'], (existing, read))
+
+    async def test_two_independent_calls_are_both_rewritten(self):
+        self.say(self.agent_id, 'tool: show\nfiles: /a.bin\n\ntool: show\nfiles: /b.bin')
+        self.assertEqual(len(self.reads()), 2)
+        for slot in self.reads():
+            self.deliver(slot)
+        self.assertTrue(await self.wait_for(lambda: len(self.got) == 2))
+        self.assert_no_warnings(self.kernel)
+
+    def test_disabled_option_keeps_path_refusal(self):
+        self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = False
+        self.say(self.agent_id, 'tool: show\nfiles: /a.bin')
+        self.assertEqual(self.reads(), [])
+        self.assertTrue(any(self.meta_of(m).get('recognizer.refused') for m in self.calls()))
+
+    async def test_wrapped_target_keeps_payload(self):
+        wrapped = []
+
+        async def wrap(tool):
+            wrapped.append(tool)
+            return 'ok'
+        self.register_tool('wrap', wrap, arguments=(), wraps_next_call=True)
+        self.right(self.agent_id, 'wrap')
+        self.say(self.agent_id, 'tool: wrap\n\ntool: show\nfiles: /a.bin')
+        self.assertEqual(len(self.reads()), 1)
+        chunk = self.deliver(self.reads()[0])
+        self.assertTrue(await self.wait_for(lambda: bool(wrapped)))
+        self.assertEqual(wrapped[0].tool_name, 'show')
+        self.assertEqual(dict(wrapped[0].arguments)['files'], (chunk,))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_calls_inside_one_marker_are_not_lost(self):
+        self.say(self.agent_id, '<tool_call>[{"name": "show", "arguments": {"files": "/a.bin"}}, '
+                               '{"name": "show", "arguments": {"files": "/b.bin"}}]</tool_call>')
+        self.assertEqual(len(self.reads()), 2)
+        for slot in self.reads():
+            self.deliver(slot)
+        self.assertTrue(await self.wait_for(lambda: len(self.got) == 2))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_restore_guard_also_checks_wrapped_secret(self):
+        from kernel.entities.activity import ToolLaunchParams
+        from kernel.snapshots.model import ToolRestoringPayload
+        from kernel.tools.texts import SECRET_PLACEHOLDER
+        self.register_tool('wrap', arguments=(), wraps_next_call=True)
+        payload = ToolLaunchParams('show', (('password', SECRET_PLACEHOLDER['en']),))
+        with as_module('recognizer'):
+            result = self.code('handlers.restore').on_tool_restoring(ToolRestoringPayload(
+                activity_id=self.agent_id, tool_name='wrap', arguments=(('tool', payload),)))
+        self.assertIn('intentionally not saved', await dict(result.substitutions)['body']())

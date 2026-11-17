@@ -25,6 +25,8 @@ DEFAULTS_CHECKED = ConcurrentDict()
 INTERRUPTS = ConcurrentDict()
 #: Влитые из снимка инструментальные активности тулов с ключом прерывания — до разбора по «снимок загружен».
 INTERRUPT_RESTORED = ConcurrentDict()
+PATH_SECRETS = ConcurrentDict()
+PATH_CALLERS = ConcurrentDict()
 SUBSCRIPTIONS = ()
 TOOLS = ()
 PUBLIC = ()
@@ -33,7 +35,9 @@ ASSERTIONS = ()
 
 def reset():
     global CTX, SETTINGS, DETECTOR, SCORER, PLANES, TEXTS, BANKS, FALLBACK, REFILLING, RIGHTS, SUBSCRIPTIONS, TOOLS, \
-        PUBLIC, ASSERTIONS, INTERRUPTS, INTERRUPT_RESTORED, DEFAULTS_CHECKED
+        PUBLIC, ASSERTIONS, INTERRUPTS, INTERRUPT_RESTORED, DEFAULTS_CHECKED, PATH_SECRETS, PATH_CALLERS
+    PATH_SECRETS = ConcurrentDict()
+    PATH_CALLERS = ConcurrentDict()
     CTX = None
     SETTINGS = None
     DETECTOR = None

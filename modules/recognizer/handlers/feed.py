@@ -10,7 +10,8 @@ true→false — оба ведут в один синхронный конвей
 `answer` и `recognizer.scanned`; своя правка меты — не переход флага стрима. Прерывание тула чужим сообщением
 (`launch/interrupt.py`) кладёт сигнал задачей — синхронно событий не рождает. Кольцо через модель (замечание →
 инференс → новое сообщение) затухает смыслом."""
-from kernel.activities import added_messages
+from kernel.activities import MESSAGE_CHANGED_EVENTS, added_messages
+from modules.recognizer.handlers import paths
 from modules.recognizer import state
 from modules.recognizer.launch import interrupt, pipeline
 
@@ -18,6 +19,8 @@ TOKEN_RECEIVING_KEY = 'inference.token_receiving'
 
 
 def on_message_added(payload):
+    if payload.event in MESSAGE_CHANGED_EVENTS:
+        paths.on_feed_changed(payload)
     for activity_id, message in added_messages(payload):
         interrupt.on_added(state.CTX, activity_id, message)
         pipeline.handle(state.CTX, activity_id, message)
@@ -26,6 +29,7 @@ def on_message_added(payload):
 
 def on_message_meta_changed(payload):
     """Только переход флага стрима true→false: сообщение дописано — его время разбора (арх §15)."""
+    paths.on_feed_changed(payload)
     if not any(change.name == TOKEN_RECEIVING_KEY and change.old is True and change.new is not True
                for change in payload.meta_changes):
         return None

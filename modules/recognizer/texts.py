@@ -12,8 +12,7 @@
 заменой. Очередь пуста (первое обращение, шторм вызовов между доливами) — строка, отрендеренная один раз в `init`:
 текст есть всегда.
 
-Язык — глобальная переменная `kernel_language` (как у модуля базовых тулов), настройка `[remarks].language` её
-перекрывает; нет языка в банках — английский. Имя тула в тексте — каким звала модель."""
+Агентный банк всегда английский (решение владельца 16–17.11); язык интерфейса на него не влияет. Имя тула в тексте — каким звала модель."""
 import os
 import tomllib
 
@@ -24,12 +23,10 @@ from modules.recognizer import state
 from sync.collections_concurrent import ConcurrentQueue
 from sync.collections_rw import ReadWriteSet
 
-LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
-AUTO = 'auto'
 BANKS_FOLDER = 'banks'
 BANK_SECTION = 'texts'
-LANGUAGES = ('ru', 'en')
+LANGUAGES = ('en',)
 REFILL_TASK = 'recognizer.texts.refill'
 #: Шаблон заглушки секрета — из настроек `[secrets].stub_template`, дефолт которых — константа ядра
 #: `SECRET_PLACEHOLDER` (арх модуля §13, решение владельца 15.11), не из банков; в очередях — тем же ключом, что
@@ -73,21 +70,17 @@ def load(ctx):
 
 
 def language():
-    configured = state.SETTINGS.remarks.language if state.SETTINGS is not None else AUTO
-    if configured != AUTO:
-        return configured if configured in LANGUAGES else DEFAULT_LANGUAGE
-    found, value = state.CTX.kernel_global_try_get_atomic(LANGUAGE_VARIABLE)
-    return value if found and value in LANGUAGES else DEFAULT_LANGUAGE
+    return DEFAULT_LANGUAGE
 
 
-def text(key, **values):
+def text(key, *, refill=True, **values):
     """Готовая строка шаблона `key` на языке модели с подставленными параметрами."""
     slot = (language(), key)
     queue = state.TEXTS[slot]
     taken, line = queue.try_dequeue()
     if not taken:
         line = state.FALLBACK[slot]
-    if queue.size() < state.SETTINGS.remarks.bank_low_water and state.REFILLING.add(slot):
+    if refill and queue.size() < state.SETTINGS.remarks.bank_low_water and state.REFILLING.add(slot):
         state.CTX.kernel_spawn_task_non_atomic(_refill_async, *slot, name=REFILL_TASK)
     for name, value in values.items():
         line = line.replace('{' + name + '}', str(value))

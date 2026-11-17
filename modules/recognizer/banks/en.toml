@@ -79,3 +79,9 @@
 "catalog.skeleton" = "Tree skeleton for a constraint (replace the angle brackets):"
 "catalog.more" = "…and {count} more: add words to the query."
 "confirm.question" = "{You are calling|You call} {tool} {again|once more} with the same arguments. {If this is on purpose|If you mean it}, {first|before that} {write a separate message with|reply with a message containing} the code {code}, {then|and then} {call the tool again yourself|repeat the call yourself}. {If not|If the repeat is not needed}, {take a different step|move on to the next step}."
+
+"paths.failed" = "Tool {tool} was not started: a required file could not be read. See the read_binary_file response."
+"paths.restored" = "Tool {tool} was not started: pending file preparation was interrupted by snapshot restoration. Issue a new call if needed."
+"paths.unloaded" = "Tool {tool} was not started: pending file preparation was interrupted because the recognizer was unloaded."
+"paths.changed" = "Tool {tool} was not started: its pending call was edited while files were being read."
+"restore.secret" = "Execution interrupted by snapshot restoration: a secret argument used in this call was intentionally not saved."

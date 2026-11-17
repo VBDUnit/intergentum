@@ -65,7 +65,6 @@ class ZoneSettings:
 
 @dataclasses.dataclass
 class RemarkSettings:
-    language: str = 'auto'
     variants: int = 95
     bank_low_water: int = 19
     debt_threshold: float = 1.0
@@ -111,6 +110,7 @@ class GuidCheckSettings:
 class AttachmentSettings:
     """Аргументы-вложения (арх модуля справочный блок §6 п.2): записи имени чанка путём ленточной точки, которые
     распознаватель понимает сам — префикс отрезается, дальше как голое имя."""
+    allow_paths_instead_of_chunks: bool = False
     feed_point_prefixes: list[str] = dataclasses.field(
         default_factory=lambda: ['/mnt/feed/', '/mnt/temp/', '/mnt/results/'])
 

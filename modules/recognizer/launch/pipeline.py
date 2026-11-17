@@ -24,13 +24,15 @@ from modules.recognizer.scoring import names
 
 
 
-def handle(ctx, activity_id, message):
+def handle(ctx, activity_id, message, *, secret_values=()):
     """Одно сообщение ленты активности `activity_id` — от гейтов до ответов."""
     if ctx.kernel_is_snapshot_loading_atomic():
         return
     if isinstance(ctx.kernel_find_activity_atomic(activity_id), RemoteRoomActivity):
         return                                           # зеркало удалённой комнаты: вызов исполнил её распознаватель
     meta = message.meta
+    if meta.find_visible("recognizer.path_pending")[1]:
+        return
     if meta.find_visible(SCANNED_KEY)[0]:
         return
     if meta.find_visible(IMPORT_KEY)[0] or meta.find_visible(ANSWER_KEY)[0]:
@@ -49,7 +51,7 @@ def handle(ctx, activity_id, message):
                                  f'сообщение {message.id.value} больше предела сканирования — не сканировалось')
         return
     try:
-        _respond(ctx, activity_id, message, found)
+        _respond(ctx, activity_id, message, found, secret_values)
     except EventCascadeError:
         raise
     except Exception as error:                           # граница изоляции — одно сообщение (решение владельца 10.11)
@@ -62,7 +64,7 @@ def handle(ctx, activity_id, message):
             notes.put(ctx, activity_id, texts.text('remark.unparsed'))
 
 
-def _respond(ctx, activity_id, message, found):
+def _respond(ctx, activity_id, message, found, secret_values):
     report = state.DETECTOR.detect(found, lambda name: known(ctx, name))
     if not report.calls and not report.attempts:
         _mark_scanned(message)
@@ -71,7 +73,7 @@ def _respond(ctx, activity_id, message, found):
         _mark_scanned(message)                           # чужой автор — не наш собеседник: без замечаний
         return
     from modules.recognizer.launch import respond
-    respond.respond(ctx, activity_id, message, report)
+    respond.respond(ctx, activity_id, message, report, secret_values=secret_values)
 
 
 def _own(ctx, activity_id, message):

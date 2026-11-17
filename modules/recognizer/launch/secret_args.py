@@ -79,7 +79,7 @@ def hide(ctx, activity_id, message, records):
         current = message.chunks_non_atomic()
         new = list(current)
         replaced = []
-        for index, edits in _edits_by_chunk(ctx, records, current, replaced).items():
+        for index, edits in edits_by_chunk(ctx, records, current, replaced).items():
             text = current[index].text
             for start, end, replacement in sorted(edits, reverse=True):
                 text = text[:start] + replacement + text[end:]
@@ -90,7 +90,7 @@ def hide(ctx, activity_id, message, records):
             return tuple(replaced)
 
 
-def _edits_by_chunk(ctx, records, chunks, replaced):
+def edits_by_chunk(ctx, records, chunks, replaced):
     """Правки `(начало, конец, текст)` по номерам чанков. Вызовы одного участка (несколько вызовов под одним маркером)
     решаются вместе: хоть одному нужен эталон — эталоном заменяется участок целиком."""
     by_span = {}
