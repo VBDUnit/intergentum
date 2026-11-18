@@ -15,6 +15,8 @@ from sync.collections_rw import ReadWriteDict
 
 CTX = None
 SETTINGS = None
+#: Каталог, созданный в init и ожидающий стартовых файлов от загруженных модулей.
+WORKSPACE_SEED = None
 #: Платформа машины (`win32` / `linux` / `darwin`) — один раз в `init` актом `sys.platform`: Windows-правила путей.
 PLATFORM = None
 #: Лентовые точки: кортеж `FeedPointSettings` из настроек (арх §13); скоуп `feed_projection` подменяет на вызов.
@@ -90,7 +92,7 @@ def reset():
     global CTX, SETTINGS, PLATFORM, POINTS, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
         TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_RESTORE, \
         VDISK_SALT, VDISK_WATCHES, SUBSCRIPTIONS, REQUEST_HANDLERS, TREE, TREE_ROOTS, TREE_JOBS, TREE_RUNNING, \
-        TREE_WARNED, FEED_STREAMS, FEED_STREAM_NUMBERS
+        TREE_WARNED, FEED_STREAMS, FEED_STREAM_NUMBERS, WORKSPACE_SEED
     CTX = None
     FEED_STREAMS = ReadWriteDict('files.feed_streams')
     FEED_STREAM_NUMBERS = Atomic(0)
@@ -100,6 +102,7 @@ def reset():
     TREE_WARNED = ReadWriteDict('files.tree_warned')
     TREE_RUNNING = Atomic(0)
     SETTINGS = None
+    WORKSPACE_SEED = Atomic(None)
     PLATFORM = None
     POINTS = ()
     VDISKS = ReadWriteDict('files.vdisks')

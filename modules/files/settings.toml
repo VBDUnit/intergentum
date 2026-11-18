@@ -16,13 +16,9 @@ override = ""
 #@ default = "Intergentum"
 default_name = "Intergentum"
 #@ title = { ru = "Стартовые файлы в новой папке", en = "Starter files in a new folder" }
-#@ help = { ru = "Когда модуль сам создаёт папку по умолчанию, он кладёт в неё стартовые файлы на языке системы: описание папки, стихи, маленькую таблицу. В уже существующую папку ничего не кладётся.", en = "When the module creates the default folder itself, it puts starter files in the system language into it: a description of the folder, poems, a small table. Nothing is put into a folder that already exists." }
+#@ help = { ru = "Новая папка по умолчанию получает общие и локализованные файлы из .workspace_seed загруженных модулей. Имена, которые уже заняты, сохраняются.", en = "A new default folder gets shared and localized files from loaded modules' .workspace_seed folders. Existing entries are preserved." }
 #@ default = true
 seed = true
-#@ title = { ru = "Язык стартовых файлов по умолчанию", en = "Default language of starter files" }
-#@ help = { ru = "Если для языка системы стартовых файлов нет, берутся файлы этого языка.", en = "If there are no starter files for the system language, the files of this language are used." }
-#@ default = "en"
-seed_default_language = "en"
 
 [feed_projection]
 #@ title = { ru = "Группа пересылки для /mnt/results", en = "Forward group for /mnt/results" }

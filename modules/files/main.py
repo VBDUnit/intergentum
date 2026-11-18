@@ -101,8 +101,9 @@ def _vdisk_acts(ctx):
 def _subscriptions(ctx):
     """Жизнь приватных дисков: учёт держателей — синхронно под замком ядра, снос томов — задачей после удаления."""
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
+    from kernel.modules import ALL_MODULES_LOADED
     from kernel.snapshots.model import SNAPSHOT_LOADED
-    from modules.files import tree_scan, vdisk_shared, vdisk_snapshots
+    from modules.files import tree_scan, vdisk_shared, vdisk_snapshots, workspace_seed
     from modules.files.handlers import feed_streams
     from modules.files.handlers import vdisk_lifecycle as life
     pairs = [(name, life.on_activity_created, FORM_SYNC) for name in life.CREATED]
@@ -114,6 +115,7 @@ def _subscriptions(ctx):
               (SNAPSHOT_LOADED, vdisk_snapshots.apply_pending, FORM_ASYNC_TASK),
               (SNAPSHOT_LOADED, tree_scan.rescan_all, FORM_ASYNC_TASK),
               (vdisk_shared.BROADCAST_ARRIVED, vdisk_shared.on_wave, FORM_ASYNC_TASK),
+              (ALL_MODULES_LOADED, workspace_seed.on_modules_loaded, FORM_ASYNC_TASK),
               (vdisk_shared.ALL_MODULES_LOADED, vdisk_shared.on_ready, FORM_ASYNC_TASK),
               (vdisk_shared.ALL_MODULES_LOADED, tree_scan.start, FORM_ASYNC_TASK)]
     state.SUBSCRIPTIONS = tuple(ctx.kernel_subscribe_atomic(name, handler, form, 0) for name, handler, form in pairs)
@@ -212,7 +214,10 @@ def _working_dir(ctx):
     from modules.files.public import api
     found, value = ctx.kernel_global_try_get_atomic(api.WORKING_DIR_VARIABLE)
     if not found or not value:
-        ctx.kernel_global_set_atomic(api.WORKING_DIR_VARIABLE, api.default_working_dir())
+        path, created = api.create_default_working_dir()
+        if created and state.SETTINGS.working_dir.seed:
+            state.WORKSPACE_SEED.set(path)
+        ctx.kernel_global_set_atomic(api.WORKING_DIR_VARIABLE, path)
 
 
 def init(ctx):
