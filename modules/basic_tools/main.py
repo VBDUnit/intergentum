@@ -2,9 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Модуль базовых тулов — `basic_tools` (арх `architecture_module_basic_tools.md`; ТЗ 2.6 часть II).
 
-Обычные тулы и один комнатный; три публичные функции; три обработчика запросов (межкомнатная доставка,
+Обычные тулы и один комнатный; публичные функции; три обработчика запросов (межкомнатная доставка,
 рассылка, дальняя правка — слой запросов ядра, своих волн нет); две подписки ожиданий (смерть активности и добавление
-сообщения — индекс В3(б)). `init`: состояние → настройки → публичные функции → тулы → обработчики запросов → подписки
+сообщения — индекс В3(б)). `init`: состояние → настройки → утверждения → публичные функции → тулы → запросы → подписки
 последними. Состояния модуля в кадре снимка нет:
 функции состояния — `None`; пер-туловая тройка — `snapshot.py`.
 """
@@ -29,6 +29,8 @@ def _public_functions(ctx):
                                                'смысл тула для связей: {kind, target_argument} либо None', FUNCTION_ATOMIC)
     ctx.kernel_register_public_function_atomic('basic_tools_read_letter', api.basic_tools_read_letter,
                                                'письмо почтового тула: {from, text, variants} либо None', FUNCTION_ATOMIC)
+    ctx.kernel_register_public_function_atomic('get_active_wait_target', api.get_active_wait_target,
+                                               'фактическая цель действующего ожидания по id исполнения', FUNCTION_ATOMIC)
 
 
 def _assertions(ctx):
@@ -71,8 +73,8 @@ def init(ctx):
     state.reset()
     state.CTX = ctx
     _settings(ctx)
-    _public_functions(ctx)
     _assertions(ctx)
+    _public_functions(ctx)
     _tools(ctx)
     _request_handlers(ctx)
     _subscriptions(ctx)
@@ -81,7 +83,8 @@ def init(ctx):
 
 def unload(ctx):
     """Снятие в обратном порядке: подписки → обработчики запросов → тулы (тела уже сняты ядром перед `unload`; живая
-    комната `tool_room` держит имя — её снимет ядро по журналу) → публичные функции; ждущие просыпаются с обрывом."""
+    комната `tool_room` держит имя — её снимет ядро по журналу) → публичные функции → утверждения.
+    Ждущие просыпаются с обрывом."""
     from kernel.tools import ToolInUseError
     from modules.basic_tools.tools import room, wait
     for subscription in reversed(state.SUBSCRIPTIONS):
@@ -94,11 +97,12 @@ def unload(ctx):
             ctx.kernel_delete_tool_atomic(name)
         except ToolInUseError:
             pass        # порождённая комната ещё жива: имя занято до её конца, остаток снимет ядро по журналу
+    for name in ('get_active_wait_target', 'basic_tools_read_letter', 'get_tool_link_semantics',
+                 'basic_tools_protected_meta_keys'):
+        ctx.kernel_unregister_public_function_atomic(name)
     from modules.basic_tools.assertions import kinship
     for descriptor in reversed(kinship.ASSERTIONS):
         ctx.kernel_delete_assertion_atomic(descriptor['name'])
-    for name in ('basic_tools_read_letter', 'get_tool_link_semantics', 'basic_tools_protected_meta_keys'):
-        ctx.kernel_unregister_public_function_atomic(name)
     state.reset()
     return None
 

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+response_timeout_sec: 180
+max_nudges: 2
+rules:
+  SILENT_FINISH: [[NUDGE finish], [NUDGE finish_again], [ESCALATE]]
+  MALFORMED_CALL: [[NUDGE format], [ESCALATE]]
+  INSTRUCTED_WAIT: [[WAIT], [NUDGE general], [ESCALATE]]
+  WAITING: [[PROBE], [ESCALATE]]
+  WAITING_LEGIT: [[WAIT]]
+  ORPHAN_WAIT: [[NUDGE orphan], [NUDGE general], [ESCALATE]]
+  DEADLOCK_CYCLE: [[ANNOUNCE, ESCALATE], [ANNOUNCE, ESCALATE]]
+  HELD: []
+  PROVIDER_DOWN: [[ESCALATE]]
+  GENERATION_FAILED: [[NUDGE retry], [ESCALATE]]
+  EMPTY_GENERATION: [[NUDGE retry], [ESCALATE]]
+  UNKNOWN_IDLE: [[NUDGE general], [NUDGE general], [ESCALATE]]

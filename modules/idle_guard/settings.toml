@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[module]
+name = "idle_guard"
+
+[scan]
+#@ title = { ru = "Период прохода, с", en = "Scan period, s" }
+#@ default = 10
+period_sec = 10
+#@ title = { ru = "Комнат для сверки за проход", en = "Rooms to reconcile per scan" }
+#@ default = 1
+reconcile_rooms_per_scan = 1
+
+[timeout]
+#@ title = { ru = "Режим порога", en = "Threshold mode" }
+#@ type = "enum"
+#@ values = ["auto", "fixed", "adaptive"]
+#@ default = "auto"
+mode = "auto"
+#@ title = { ru = "Фиксированный порог, с", en = "Fixed threshold, s" }
+#@ default = 600
+fixed_first_sec = 600
+
+[adaptive]
+#@ title = { ru = "Коэффициент нормальной тишины", en = "Normal silence multiplier" }
+#@ default = 3.0
+coefficient = 3.0
+#@ title = { ru = "Размер окна наблюдений", en = "Sample window size" }
+#@ default = 20
+window_pairs = 20
+#@ title = { ru = "Агрегация наблюдений", en = "Sample aggregation" }
+#@ type = "enum"
+#@ values = ["median", "mean"]
+#@ default = "median"
+aggregate = "median"
+#@ title = { ru = "Нижняя граница, с", en = "Lower bound, s" }
+#@ default = 60
+floor_sec = 60
+#@ title = { ru = "Верхняя граница, с", en = "Upper bound, s" }
+#@ default = 10800
+ceiling_sec = 10800
+
+[deadlock]
+#@ title = { ru = "Расследовать циклы", en = "Investigate cycles" }
+#@ default = true
+enabled = true
+#@ title = { ru = "Глубина цепочки", en = "Chain depth" }
+#@ default = 12
+max_graph_depth = 12
+#@ title = { ru = "Срок ответа на вопрос, с", en = "Probe answer timeout, s" }
+#@ default = 180
+answer_timeout_sec = 180
+#@ title = { ru = "Новых расследований за проход", en = "New investigations per scan" }
+#@ default = 3
+max_probes_per_scan = 3
+#@ title = { ru = "Одновременных расследований", en = "Concurrent investigations" }
+#@ default = 3
+max_open_investigations = 3
+#@ title = { ru = "Участников на расследование", en = "Participants per investigation" }
+#@ default = 24
+max_participants = 24
+#@ title = { ru = "Вопросов на расследование", en = "Questions per investigation" }
+#@ default = 48
+max_questions = 48
+#@ title = { ru = "Уточнять неясный ответ через LLM", en = "Parse ambiguous answers with an LLM" }
+#@ default = false
+llm_parse = false
+
+[inference_check]
+#@ title = { ru = "Подтверждений недоступности", en = "Consecutive unavailable checks" }
+#@ default = 30
+stop_after_scans = 30
+
+[policies]
+#@ title = { ru = "Каталог политик", en = "Policy directory" }
+#@ default = "policies"
+dir = "policies"
+#@ title = { ru = "Политика по умолчанию", en = "Default policy" }
+#@ default = "default"
+default = "default"
+
+[banks]
+#@ title = { ru = "Банк текстов", en = "Message templates" }
+#@ default = "banks/texts.toml"
+texts = "banks/texts.toml"
+#@ title = { ru = "Банк признаков", en = "Detection rules" }
+#@ default = "banks/triggers.toml"
+triggers = "banks/triggers.toml"
+
+[log]
+#@ title = { ru = "Трасса калибровки", en = "Calibration trace" }
+#@ default = true
+calibration = true

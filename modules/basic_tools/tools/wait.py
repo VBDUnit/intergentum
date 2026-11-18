@@ -212,6 +212,9 @@ async def resume(me_activity, target_activity_id, timeout_sec, expected_kind, wa
             if waiting is not None and waiting.death is not None:
                 return answer_finished(waiting.target_id, waiting.death)
             return answer
+        if waiting is not None and waiting.target_id != target.id:
+            unregister(waiting)
+            waiting = None
         progress = parse_progress(me_activity)
         if progress is None:
             return await wait_for(me_activity, target, seconds, waiting=waiting)

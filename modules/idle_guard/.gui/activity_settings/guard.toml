@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+#@ title = { ru = "Стражи", en = "Guards" }
+#@ for = ["agent"]
+#@ order = 40
+#@ title = { ru = "Политика простоя", en = "Idle policy" }
+#@ type = "enum"
+#@ default = "default"
+policy = "default"
+
+#@ title = { ru = "Тишина ожидаема", en = "Inactivity is expected" }
+#@ default = false
+inactivity_expected = false

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[finish]
+any = [
+    { assert = "str.starts_with", case_sensitive = false, prefix = "done" },
+    { assert = "str.contains_any_of", case_sensitive = false, fragments = ["task complete", "task is complete", "final result", "задача завершена", "задача выполнена", "итог работы", "任务完成", "任务已完成", "最终结果"] },
+    { assert = "str.starts_with", case_sensitive = false, prefix = "готово" },
+]
+[wait]
+any = [
+    { assert = "str.contains_any_of", case_sensitive = false, fragments = ["waiting for", "waiting on", "wait for a response", "жду", "ожидаю", "ожидаем ответа", "等待", "等候"] },
+]
+[ack]
+any = [
+    { assert = "str.value_in", case_sensitive = false, values = ["yes", "yes.", "ok", "ok.", "да", "да.", "ок", "ок.", "是", "好的"] },
+    { assert = "str.starts_with", case_sensitive = false, prefix = "wait all:" },
+    { assert = "str.starts_with", case_sensitive = false, prefix = "wait any:" },
+    { assert = "str.contains_any_of", case_sensitive = false, fragments = ["yes, i'm working", "да, я работаю", "да, работаю", "正在工作"] },
+]

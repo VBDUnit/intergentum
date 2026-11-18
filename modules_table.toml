@@ -129,9 +129,9 @@ critical = true
 "handlers/deliver.py" = "601f894d10c24176e5e79853cf9e6241"
 "handlers/edit.py" = "eec3d248d86a85a368672b638ba1bd2e"
 "handlers/wait.py" = "5c8ebb8f1fbe537b66b7991df7715366"
-"main.py" = "becd90bbcb0e9ff18911ace8853a60c7"
+"main.py" = "cc4771ceb3c2a2f164783d5d0cebe1fe"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"public/api.py" = "0c9a41bbb0b4b756c04d51337a8cb0b2"
+"public/api.py" = "a42e0f3ce7e9d22c99d86e808c13125b"
 "schema.py" = "b7fe092cdf2a7c080a2ce80efad7aa0e"
 "settings.toml" = "ad3bb750667ea19ed01d6d101b801f11"
 "snapshot.py" = "a607c25202b480ba39b73a0baa2b1445"
@@ -146,7 +146,7 @@ critical = true
 "tools/room.py" = "41d2baeced8f7478378cbe3d92e141d7"
 "tools/settings.py" = "108f69f05a350988713139b5ca7b3311"
 "tools/tree.py" = "8ce632e66f5ea619d66e80332dd7d227"
-"tools/wait.py" = "597d09ce1e0c582108cbb4332d9130ee"
+"tools/wait.py" = "11e5f867fa3032ea0bb7173c2ac7af9b"
 "wildcards.py" = "060404016d892bdd59fad3a06a5e862d"
 
 [bootstrap]
@@ -155,7 +155,7 @@ critical = true
 [bootstrap.files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "handlers/__init__.py" = "8fc542cba4a4122a975ee7b707497925"
-"handlers/lifecycle.py" = "aad933826293ba403eae578126d786d6"
+"handlers/lifecycle.py" = "fb4c7ce1d3fdc3858e39d3e680b40cd9"
 "handlers/projection.py" = "6682f5dda7f7ff605da59988b8c289c5"
 "main.py" = "570ef22520968ebf5cd6d3e3b97939e3"
 "public/__init__.py" = "cb50a48c4426685bd3498f60c3c964b5"
@@ -1451,6 +1451,29 @@ critical = false
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/common.py" = "bf289e9e05029b53fc9e90285ac7b2fc"
 "tools/reminders.py" = "a1668d72da61a13e6b7aa68c329a1cd2"
+
+[idle_guard]
+critical = true
+
+[idle_guard.files]
+".gui/activity_settings/guard.toml" = "a6145f5a3928f6b6a3388a1f3e8f20f3"
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"banks/texts.toml" = "f97a83262461b38758fba72db0c484c6"
+"banks/triggers.toml" = "5b716b6f8afb135c240137e705db8a41"
+"graph.py" = "5bd3cebc54dfe3282580e177e6c5b79f"
+"handlers/feed.py" = "463121ecd01b71610db37fee2276d42a"
+"handlers/lifecycle.py" = "4cc27e7201bc20b28310418f374e2cf3"
+"main.py" = "b77bf5c6cc2d216468e003afa4dc488e"
+"observe.py" = "7ab78bb0a8b391a0fa177c6a602f765b"
+"policies/default.yaml" = "455d909ccd5e6f9717215557a1a744f5"
+"policies/stop.yaml" = "39e2d7fb3fc3c0467232bbc96954d896"
+"policy.py" = "d4fa5e7573d9387d7e657a592deecc19"
+"probe.py" = "9c10f5db0d6f8d12e489d2a29806a31a"
+"public/gui.py" = "296ab87bb31f38b00fb4c0de868cd1e3"
+"scanner.py" = "e14d06bbbd8dcac2de891707f66615dd"
+"schema.py" = "a9e6b8e4fc13f9185c9eda517005dbed"
+"settings.toml" = "2b2525e8581cc045d163b7817b753349"
+"state.py" = "dcd23ee9bae5dbe7b78cd7dcc0a2a50b"
 
 [images]
 critical = false

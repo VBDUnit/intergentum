@@ -1,0 +1,690 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Сканер ведёт реестр, расследования и реакции вне синхронных обработчиков."""
+from collections import Counter, defaultdict, deque
+from dataclasses import dataclass, field
+
+from kernel.activities.errors import ActivityNotFoundError
+from kernel.entities.activity import AgentActivity, RoomActivity, ToolActivity
+from kernel.entities.identifiers import AgentActivityId, RoomId, custom_tail
+from kernel.notifications import SEVERITY_TRACE, SEVERITY_WARNING
+from modules.idle_guard import graph, observe, policy, probe, state
+
+WAIT_TOOLS = frozenset(('wait_activity', 'wait_agent', 'wait_tool'))
+# Память о недавно завершённых адресатах нужна для переспроса. Размер ограничивает расход после длинных сеансов.
+RECENT_DEPARTURES = 256
+
+
+@dataclass
+class Agent:
+    room: object
+    watch: object
+    started: bool = False
+    last_turn: object = None
+    stream: tuple = (None, None)
+    empty: bool = False
+    received_task: bool = False
+    quiet_since: float | None = None
+    sample: float | None = None
+    samples: deque = field(default_factory=deque)
+    prompted: bool = False
+    since_action: object = None
+    diagnosis: str | None = None
+    step: int = 0
+    nudges: int = 0
+    unavailable: object = None
+    unavailable_scans: int = 0
+
+    def progress(self):
+        self.watch.restart()
+        self.quiet_since = None
+        self.empty = False
+        self.since_action = None
+        self.diagnosis = None
+        self.step = self.nudges = 0
+
+
+@dataclass
+class Cycle:
+    evidence: frozenset
+    step: int = 0
+    present: bool = True
+    handled: bool = False
+    notifications: list = field(default_factory=list)
+    deadline: object = None
+
+
+class Tracker:
+    """Индексы задачи сканера. Обработчики передают ей только факты и смену эпохи."""
+
+    def __init__(self, ctx, settings):
+        self.ctx = ctx
+        self.settings = settings
+        self.epoch = state.EPOCH.get()
+        self.agents = {}
+        self.live = {}
+        self.rooms = deque()
+        self.members = defaultdict(set)
+        self.descendant_count = Counter()
+        self.waits = set()
+        self.departed = deque(maxlen=RECENT_DEPARTURES)
+        self.investigations = {}
+        self.questions = {}
+        self.dependencies = {}
+        self.cycles = {}
+        self.new_probes = 0
+        self.probe_cap_reached = False
+
+    def in_epoch(self):
+        return self.epoch == state.EPOCH.get() and not self.ctx.kernel_is_snapshot_loading_atomic()
+
+    def track(self, activity, restored=False):
+        activity_id = activity.id
+        if activity_id in self.live:
+            return
+        ancestors = tuple(card.activity_id for card in activity.lineage
+                          if isinstance(card.activity_id, AgentActivityId))
+        self.live[activity_id] = (activity.room_id, ancestors)
+        self.members[activity.room_id].add(activity_id)
+        self.descendant_count.update(ancestors)
+        if isinstance(activity, RoomActivity):
+            self.rooms.append(activity_id)
+        elif isinstance(activity, AgentActivity):
+            last_turn, received_task = observe.initial_feed(self.ctx, activity_id, restored)
+            self.agents[activity_id] = Agent(
+                activity.room_id, self.ctx.kernel_create_stopwatch_atomic(), last_turn is not None, last_turn,
+                received_task=received_task,
+                samples=deque(maxlen=self.settings.adaptive.window_pairs))
+        elif isinstance(activity, ToolActivity) and activity.tool_owner == 'basic_tools' and activity.tool_name in WAIT_TOOLS:
+            self.waits.add(activity_id)
+        for ancestor in ancestors:
+            if ancestor in self.agents:
+                record = self.agents[ancestor]
+                record.watch.restart()
+                record.quiet_since = record.sample = None
+                self.invalidate(ancestor)
+
+    def forget(self, activity_id):
+        info = self.live.pop(activity_id, None)
+        if info is None:
+            return
+        room, ancestors = info
+        self.members[room].discard(activity_id)
+        if not self.members[room]:
+            self.members.pop(room)
+        self.departed.append((room, activity_id))
+        self.agents.pop(activity_id, None)
+        self.waits.discard(activity_id)
+        if isinstance(activity_id, RoomId):
+            self.rooms = deque(room for room in self.rooms if room != activity_id)
+        self.invalidate(activity_id)
+        for ancestor in ancestors:
+            self.descendant_count[ancestor] -= 1
+            if self.descendant_count[ancestor] <= 0:
+                del self.descendant_count[ancestor]
+                if ancestor in self.agents:
+                    self.agents[ancestor].watch.restart()
+
+    def invalidate(self, activity_id):
+        self.dependencies.pop(activity_id, None)
+        self.questions.pop(activity_id, None)
+
+    def drain(self):
+        while True:
+            found, entry = state.EVENTS.try_dequeue()
+            if not found:
+                break
+            epoch, kind, agent, message, anchor, stamp = entry
+            if kind == 'loading':
+                self.epoch = epoch
+                self.investigations.clear()
+                self.questions.clear()
+                self.dependencies.clear()
+                self.cycles.clear()
+                self.departed.clear()
+                for record in self.agents.values():
+                    record.progress()
+                    record.stream = (None, None)
+                    record.sample = None
+                    record.samples.clear()
+                    record.prompted = False
+                    record.unavailable = None
+                    record.unavailable_scans = 0
+                continue
+            if epoch != self.epoch:
+                continue
+            if kind == 'birth':
+                activity = self.ctx.kernel_find_activity_atomic(agent)
+                if activity is not None:
+                    # При замещении id может совпасть с существовавшим до загрузки.
+                    if message and agent in self.live:
+                        self.forget(agent)
+                    self.track(activity, bool(message))
+            elif kind == 'death':
+                self.forget(agent)
+            elif kind == 'loaded':
+                for record in self.agents.values():
+                    record.watch.restart()
+            elif agent in self.agents:
+                self.signal(kind, agent, message, anchor, stamp)
+
+    def signal(self, kind, agent, message, anchor, stamp):
+        record = self.agents[agent]
+        question = self.questions.get(agent)
+        if kind == 'parsed':
+            if question is not None and question.answer == message and question.parsing:
+                question.parsing = False
+                # Строка, даже пустая, отличает завершившийся разбор от ещё не начатого.
+                question.answer = (message, anchor)
+        elif kind == 'stream':
+            record.stream = message, anchor
+        elif kind in ('turn', 'broken_turn'):
+            previous_turn = record.last_turn
+            record.started = True
+            record.last_turn = message
+            record.empty = False
+            anchor = record.stream[1] if record.stream[0] == message else anchor
+            record.stream = (None, None)
+            if kind == 'turn' and question is not None and anchor == question.question_id:
+                question.answer = message
+            else:
+                self.invalidate(agent)
+                had_prompt = record.prompted
+                if record.sample is not None and kind == 'turn' and not had_prompt:
+                    record.samples.append(record.sample)
+                record.sample = None
+                if had_prompt:
+                    progress = kind == 'turn' and self.new_progress(agent, message, previous_turn)
+                    record.watch.restart()
+                    record.quiet_since = None
+                    if progress:
+                        record.progress()
+                        record.prompted = False
+                else:
+                    record.progress()
+        elif kind == 'foreign':
+            self.invalidate(agent)
+            record.received_task = True
+            if record.quiet_since is not None and record.sample is None and not record.prompted:
+                record.sample = max(0, stamp - record.quiet_since)
+            record.watch.restart()
+            record.quiet_since = None
+        elif kind == 'slot_filled':
+            if question is None:
+                self.dependencies.pop(agent, None)
+                record.watch.restart()
+                record.quiet_since = None
+        elif kind == 'removed':
+            if question is not None and question.question_id == message:
+                self.questions.pop(agent, None)
+            if record.last_turn == message:
+                self.dependencies.pop(agent, None)
+        elif kind == 'empty':
+            record.empty = True
+            record.watch.restart()
+            record.quiet_since = None
+
+    def new_progress(self, agent, message, previous):
+        if self.descendant_count[agent]:
+            return True
+        reply = observe.message_snapshot(self.ctx, agent, message)
+        if reply is None:
+            return False
+        if any(chunk.meta.find_visible('inference.field')[1] == 'tool_calls'
+               for chunk in reply.chunks if hasattr(chunk, 'text')):
+            return True
+        content = observe.text(reply)
+        if not content or state.BANKS.matches('wait', content) or state.BANKS.matches('ack', content):
+            return False
+        old = observe.message_snapshot(self.ctx, agent, previous)
+        return old is None or observe.text(old).casefold() != content.casefold()
+
+    def reconcile(self):
+        ctx = self.ctx
+        main = ctx.kernel_get_main_room_atomic()
+        if main is not None and main not in self.live:
+            room = ctx.kernel_find_activity_atomic(main)
+            if room is not None:
+                self.track(room)
+        seen = set()
+        while self.rooms and len(seen) < self.settings.scan.reconcile_rooms_per_scan:
+            room_id = self.rooms.popleft()
+            if room_id in seen:
+                self.rooms.appendleft(room_id)
+                break
+            if room_id not in self.live:
+                continue
+            self.rooms.append(room_id)
+            seen.add(room_id)
+            try:
+                members = ctx.kernel_get_descendants_atomic(room_id)
+            except ActivityNotFoundError:
+                continue
+            for missing in self.members.get(room_id, set()).difference(members):
+                if ctx.kernel_find_activity_atomic(missing) is None:
+                    self.forget(missing)
+            for member in members:
+                if member not in self.live:
+                    activity = ctx.kernel_find_activity_atomic(member)
+                    if activity is not None:
+                        self.track(activity, restored=True)
+                        if isinstance(activity, AgentActivity):
+                            ctx.kernel_notify_atomic(SEVERITY_WARNING, 'idle_guard.unregistered_agent', member.value)
+
+    def fresh_activity(self, agent, *, wait_slot=False):
+        if not self.in_epoch() or self.ctx.kernel_is_world_paused_atomic():
+            return None
+        activity = self.ctx.kernel_find_activity_atomic(agent)
+        if not observe.active(activity) or observe.generating(activity):
+            return None
+        try:
+            if not wait_slot and self.ctx.kernel_get_descendants_atomic(agent):
+                return None
+            if not wait_slot and observe.slots(self.ctx, agent):
+                return None
+        except ActivityNotFoundError:
+            return None
+        return activity
+
+    def resolve(self, room, word):
+        folded = word.casefold()
+        matches = [identity for identity in self.members.get(room, ())
+                   if identity.value.casefold() == folded
+                   or (custom_tail(identity) or '').casefold() == folded]
+        return matches[0] if len(matches) == 1 else None
+
+    def interests(self, investigation, agent, depth):
+        limits = self.settings.deadlock
+        if (agent not in investigation.seen and depth <= limits.max_graph_depth
+                and len(investigation.seen) < limits.max_participants):
+            investigation.seen.add(agent)
+            investigation.pending.append((agent, depth, False))
+
+    def start_probe(self, activity):
+        limits = self.settings.deadlock
+        if not limits.enabled:
+            return False
+        if activity.id in self.questions or activity.id in self.investigations:
+            return False
+        if self.new_probes >= limits.max_probes_per_scan or len(self.investigations) >= limits.max_open_investigations:
+            self.probe_cap_reached = True
+            return False
+        investigation = probe.Investigation(activity.id, activity.room_id)
+        self.investigations[activity.id] = investigation
+        self.interests(investigation, activity.id, 0)
+        self.new_probes += 1
+        return True
+
+    def queue_probe_replies(self):
+        for agent, question in tuple(self.questions.items()):
+            record = self.agents.get(agent)
+            activity = self.ctx.kernel_find_activity_atomic(agent)
+            if not observe.active(activity) or record is None or self.descendant_count[agent]:
+                self.questions.pop(agent, None)
+                continue
+            if question.answer is not None and not question.parsing:
+                self.reply(agent, activity, question)
+            elif question.deadline.expired:
+                self.questions.pop(agent, None)
+                if record.diagnosis == 'WAITING':
+                    record.since_action = None
+
+    def reply(self, agent, activity, question):
+        investigation = question.investigation
+        answer_id = question.answer[0] if isinstance(question.answer, tuple) else question.answer
+        answer, content = probe.own_reply(self.ctx, agent, answer_id)
+        if answer is None or answer_id != self.agents[agent].last_turn:
+            self.questions.pop(agent, None)
+            return
+        try:
+            self.ctx.kernel_get_message_atomic(agent, question.question_id)
+        except (ActivityNotFoundError, observe.MessageNotFoundError):
+            self.questions.pop(agent, None)
+            return
+        via_llm = isinstance(question.answer, tuple)
+        parsed_text = question.answer[1] if via_llm else content
+        kind, dependency, diagnostic = probe.parse(parsed_text, lambda word: self.resolve(activity.room_id, word))
+        if kind == 'unknown' and content and self.settings.deadlock.llm_parse and not via_llm:
+            question.parsing = True
+            self.ctx.kernel_spawn_task_non_atomic(probe.parse_with_llm, self.ctx, self.epoch, agent, answer.id, content,
+                                                  name='idle_guard.parse_wait')
+            return
+        self.questions.pop(agent, None)
+        if diagnostic and not via_llm:
+            observe.mark_probe_reply(self.ctx, agent, answer)
+        depth = question.depth
+        if kind == 'done':
+            record = self.agents[agent]
+            record.progress()
+            record.prompted = False
+            return
+        if kind == 'external':
+            self.agents[agent].diagnosis = 'WAITING_LEGIT'
+            self.agents[agent].since_action = self.ctx.kernel_create_stopwatch_atomic()
+            return
+        if dependency is not None:
+            targets = tuple(self.ctx.kernel_find_activity_atomic(target) for target in dependency.targets)
+            if all(target is not None and target.room_id == activity.room_id for target in targets):
+                shelf_life = self.ctx.kernel_create_stopwatch_atomic(self.settings.deadlock.answer_timeout_sec)
+                self.dependencies[agent] = (dependency, answer.id, investigation, shelf_life)
+                for target in targets:
+                    if isinstance(target, AgentActivity):
+                        self.interests(investigation, target.id, depth + 1)
+                return
+            if question.clarification and all(
+                (target is not None and target.room_id == activity.room_id)
+                or (target is None and (activity.room_id, target_id) in self.departed)
+                for target, target_id in zip(targets, dependency.targets, strict=True)
+            ) and (dependency.require_all or all(target is None for target in targets)):
+                self.agents[agent].diagnosis = 'ORPHAN_WAIT'
+                self.agents[agent].step = 0
+                self.agents[agent].since_action = None
+                return
+        if not question.clarification:
+            investigation.pending.insert(0, (agent, depth, True))
+
+    def advance_investigations(self):
+        limits = self.settings.deadlock
+        for key, investigation in tuple(self.investigations.items()):
+            if any(question.investigation is investigation for question in self.questions.values()):
+                continue
+            while investigation.pending and investigation.count < limits.max_questions:
+                agent, depth, clarification = investigation.pending.pop(0)
+                activity = self.fresh_activity(agent)
+                if activity is None or activity.room_id != investigation.room or agent in self.questions:
+                    continue
+                section = 'clarify' if clarification else 'probe'
+                question_id = observe.publish(self.ctx, self.epoch, agent, section)
+                if question_id is not None:
+                    deadline = self.ctx.kernel_create_stopwatch_atomic(limits.answer_timeout_sec)
+                    self.questions[agent] = probe.Question(investigation, question_id, deadline, clarification, depth)
+                    self.agents[agent].prompted = True
+                    investigation.count += 1
+                    break
+            else:
+                # Пока итог расследования ещё нужен текущему проходу, рёбра остаются в графе.
+                self.investigations.pop(key, None)
+
+    def graph_inputs(self):
+        dependencies = {}
+        evidence = {}
+        interrupts = {}
+        for agent, (dependency, message, investigation, shelf_life) in tuple(self.dependencies.items()):
+            expired = shelf_life.expired and self.investigations.get(investigation.root) is not investigation
+            if expired or agent not in self.agents or self.agents[agent].last_turn != message:
+                self.dependencies.pop(agent, None)
+                continue
+            activity = self.ctx.kernel_find_activity_atomic(agent)
+            if not observe.active(activity) or observe.generating(activity) or self.descendant_count[agent]:
+                self.dependencies.pop(agent, None)
+                continue
+            targets = [self.ctx.kernel_find_activity_atomic(target) for target in dependency.targets]
+            if any(target is None or target.room_id != activity.room_id for target in targets):
+                self.dependencies.pop(agent, None)
+                continue
+            dependencies[agent] = dependency
+            evidence[agent] = message
+
+        by_agent = defaultdict(dict)
+        for execution in self.waits:
+            activity = self.ctx.kernel_find_activity_atomic(execution)
+            if activity is None or not isinstance(activity.emitter_id, AgentActivityId):
+                continue
+            target = observe.wait_target(self.ctx, execution)
+            destination = self.ctx.kernel_find_activity_atomic(target) if target is not None else None
+            if destination is not None and destination.room_id == activity.room_id:
+                by_agent[activity.emitter_id][execution] = target
+        for agent, outcomes in by_agent.items():
+            activity = self.fresh_activity(agent, wait_slot=True)
+            if activity is None:
+                continue
+            try:
+                slots = observe.slots(self.ctx, agent)
+            except ActivityNotFoundError:
+                continue
+            observed = {execution: slot for slot, execution in slots if execution in outcomes}
+            if not observed:
+                continue
+            dependencies[agent] = graph.Dependency(tuple(observed))
+            evidence[agent] = tuple(observed.values())
+            if len(slots) == 1:
+                interrupts[agent] = slots[0][1]
+            for execution, slot in observed.items():
+                dependencies[execution] = graph.Dependency((outcomes[execution],))
+                evidence[execution] = (slot, outcomes[execution])
+        return dependencies, evidence, interrupts
+
+    def parent(self, activity):
+        for item in reversed(activity.lineage):
+            target = self.ctx.kernel_find_activity_atomic(item.activity_id)
+            if isinstance(target, AgentActivity) and target.room_id == activity.room_id:
+                return target
+        return None
+
+    def escalate(self, activity, diagnosis):
+        parent = self.parent(activity)
+        if parent is not None:
+            result = observe.publish(self.ctx, self.epoch, parent.id, 'escalate',
+                                     diagnosis=diagnosis, agent=activity.id.value)
+            if result is not None:
+                return True
+        self.ctx.kernel_notify_atomic(SEVERITY_WARNING, 'idle_guard.idle_warning', f'{activity.id.value}: {diagnosis}')
+        return False
+
+    async def stop(self, activity, diagnosis, *, cycle=None, generation=None):
+        activity = self.fresh_activity(activity.id, wait_slot=cycle is not None)
+        if activity is None or activity.is_root or not policy.for_activity(activity).allow_stop:
+            return False
+        try:
+            if cycle is not None:
+                dependencies, _, _ = self.graph_inputs()
+                if cycle not in graph.cycles(dependencies):
+                    return False
+            elif self.ctx.kernel_get_feed_generation_atomic(activity.id) != generation:
+                return False
+            await self.ctx.kernel_delete_activity_async(activity.id)
+        except ActivityNotFoundError:
+            return False
+        self.ctx.kernel_notify_atomic(SEVERITY_WARNING, 'idle_guard.stopped', f'{activity.id.value}: {diagnosis}')
+        return True
+
+    async def handle_cycles(self):
+        dependencies, evidence, interrupts = self.graph_inputs()
+        present = set()
+        for group in graph.cycles(dependencies):
+            participants = frozenset(node for node in group if node in self.agents)
+            if not participants:
+                continue
+            present.add(participants)
+            signature = frozenset((node, evidence[node]) for node in group)
+            incident = self.cycles.get(participants)
+            if incident is None:
+                incident = Cycle(signature)
+                self.cycles[participants] = incident
+            elif incident.evidence != signature:
+                incident.evidence = signature
+                incident.step += int(incident.handled)
+                incident.handled = False
+            incident.present = True
+            if incident.handled:
+                continue
+            activities = [self.ctx.kernel_find_activity_atomic(agent) for agent in participants]
+            activities = [item for item in activities if observe.active(item)]
+            if not activities:
+                continue
+            activities.sort(key=lambda item: (item.created, item.id.value), reverse=True)
+            youngest = activities[0]
+            actions = policy.for_activity(youngest).actions('DEADLOCK_CYCLE', incident.step)
+            if 'WOUND_WAIT_STOP' in actions:
+                await self.stop(youngest, 'DEADLOCK_CYCLE', cycle=group)
+            elif 'ANNOUNCE' in actions:
+                names = ', '.join(sorted(agent.value for agent in participants))
+                sent = None
+                for activity in activities:
+                    if activity.id not in interrupts and activity.id not in self.dependencies:
+                        continue
+                    if observe.publish(self.ctx, self.epoch, activity.id, 'cycle', interrupt=interrupts.get(activity.id),
+                                       participants=names) is not None:
+                        sent = activity.id
+                        break
+                if sent is None:
+                    if 'ESCALATE' in actions:
+                        self.escalate(youngest, f'DEADLOCK_CYCLE ({names})')
+                    incident.handled = True
+                    continue
+                incident.notifications = [(item.id, names) for item in activities if item.id != sent]
+                incident.deadline = self.ctx.kernel_create_stopwatch_atomic(self.settings.deadlock.answer_timeout_sec)
+            if 'ESCALATE' in actions:
+                self.escalate(youngest, 'DEADLOCK_CYCLE')
+            incident.handled = True
+            for agent in participants:
+                observed = self.dependencies.pop(agent, None)
+                if observed is not None:
+                    self.investigations.pop(observed[2].root, None)
+                self.questions.pop(agent, None)
+                record = self.agents[agent]
+                record.watch.restart()
+                record.quiet_since = None
+        for key, incident in tuple(self.cycles.items()):
+            if key not in present and incident.present:
+                incident.present = False
+                incident.deadline = self.ctx.kernel_create_stopwatch_atomic(self.settings.deadlock.answer_timeout_sec)
+            if incident.deadline is not None and incident.deadline.expired:
+                incident.notifications.clear()
+                if not incident.present:
+                    self.cycles.pop(key)
+            incident.notifications = [
+                (target, names) for target, names in incident.notifications
+                if target in self.agents and observe.publish(
+                    self.ctx, self.epoch, target, 'cycle', participants=names) is None
+            ]
+
+    def update_provider(self, activity, record):
+        reason = observe.infer_unavailable(self.ctx, activity.id)
+        if reason is None:
+            record.unavailable_scans = 0
+        else:
+            record.unavailable_scans = record.unavailable_scans + 1 if reason == record.unavailable else 1
+        record.unavailable = reason
+
+    async def consider(self, agent, record):
+        activity = self.ctx.kernel_find_activity_atomic(agent)
+        if not observe.active(activity) or observe.generating(activity) or self.descendant_count[agent]:
+            record.watch.restart()
+            record.quiet_since = None
+            record.unavailable = None
+            record.unavailable_scans = 0
+            return
+        if agent in self.questions or agent in self.investigations or agent in self.dependencies:
+            return
+        if record.quiet_since is None:
+            record.quiet_since = self.ctx.kernel_get_coarse_time_atomic().work
+        chosen = policy.for_activity(activity)
+        timeout = policy.threshold(self.settings, chosen, record.samples)
+        stage_timeout = (policy.threshold(self.settings, chosen, record.samples, record.step)
+                         if record.step and chosen.stage_clamps else timeout)
+        failure = activity.meta.find_visible('inference.generation_failed')[1]
+        startup_failure = not record.started and (record.empty or isinstance(failure, dict))
+        if not record.started and record.received_task and not startup_failure:
+            self.update_provider(activity, record)
+            startup_failure = record.unavailable_scans >= self.settings.inference_check.stop_after_scans
+        if not startup_failure and record.watch.elapsed < min(timeout, stage_timeout):
+            return
+        activity = self.fresh_activity(agent)
+        if activity is None:
+            return
+        if record.started and not isinstance(failure, dict) and not record.empty:
+            self.update_provider(activity, record)
+        if record.unavailable is not None and record.unavailable_scans < self.settings.inference_check.stop_after_scans:
+            return
+        if not record.started and not (startup_failure or record.unavailable):
+            return
+        try:
+            generation = self.ctx.kernel_get_feed_generation_atomic(agent)
+        except ActivityNotFoundError:
+            return
+        diagnosis, kind = observe.classify(self.ctx, activity, record, chosen)
+        if record.diagnosis in ('ORPHAN_WAIT', 'WAITING_LEGIT') and diagnosis in ('WAITING', 'UNKNOWN_IDLE'):
+            diagnosis = record.diagnosis
+        if record.diagnosis != diagnosis:
+            record.diagnosis = diagnosis
+            record.step = record.nudges = 0
+            record.since_action = None
+        elif record.step:
+            timeout = stage_timeout
+        if not startup_failure and record.watch.elapsed < timeout:
+            return
+        if record.since_action is not None and record.since_action.elapsed < chosen.response_timeout_sec:
+            return
+        actions = chosen.actions(diagnosis, record.step)
+        if not actions:
+            return
+        if diagnosis == 'GENERATION_FAILED' and kind == 'body' and actions == ('NUDGE retry',):
+            actions = ('ESCALATE',)
+        if 'PROBE' in actions and not self.start_probe(activity):
+            if self.probe_cap_reached:
+                return
+            actions = ('LOG',)
+        outcomes = []
+        for action in actions:
+            if action.startswith('NUDGE ') and record.nudges < chosen.max_nudges:
+                if observe.publish(self.ctx, self.epoch, agent, action.removeprefix('NUDGE '),
+                                   expected_generation=generation) is None:
+                    return
+                record.nudges += 1
+                record.prompted = True
+                outcomes.append('побудка доставлена')
+            elif action == 'ESCALATE':
+                delivered = self.escalate(activity, diagnosis)
+                outcomes.append('доклад доставлен' if delivered else 'доклад в журнале')
+            elif action == 'STOP':
+                stopped = await self.stop(activity, diagnosis, generation=generation)
+                outcomes.append('агент остановлен' if stopped else 'остановка пропущена')
+            elif action == 'LOG':
+                self.ctx.kernel_notify_atomic(SEVERITY_WARNING, 'idle_guard.idle_warning', f'{agent.value}: {diagnosis}')
+                outcomes.append('записано в журнал')
+            elif action == 'PROBE':
+                outcomes.append('расследование начато')
+            elif action == 'WAIT':
+                outcomes.append('оставлен под наблюдением')
+        if self.settings.log.calibration:
+            last = observe.message_snapshot(self.ctx, agent, record.last_turn)
+            usage = observe.meta(last, 'inference.usage') if last is not None else None
+            model = usage.get('model') if isinstance(usage, dict) else None
+            provider = usage.get('provider') if isinstance(usage, dict) else None
+            self.ctx.kernel_notify_atomic(SEVERITY_TRACE, 'idle_guard.calibration',
+                                          f'{agent.value}: {diagnosis}, ступень {record.step + 1}, '
+                                          f'тишина {record.watch.elapsed:.1f} с, порог {timeout:.1f} с '
+                                          f'({self.settings.timeout.mode}), {provider or "?"}/{model or "?"}. '
+                                          f'{", ".join(outcomes) or "достигнут предел побудок"}')
+        record.step += 1
+        record.since_action = self.ctx.kernel_create_stopwatch_atomic()
+
+    async def tick(self):
+        self.drain()
+        if not self.in_epoch() or self.ctx.kernel_is_world_paused_atomic():
+            return
+        self.reconcile()
+        self.queue_probe_replies()
+        if self.settings.deadlock.enabled:
+            await self.handle_cycles()
+        self.new_probes = 0
+        self.probe_cap_reached = False
+        for agent, record in tuple(self.agents.items()):
+            if not self.in_epoch() or self.ctx.kernel_is_world_paused_atomic():
+                return
+            await self.consider(agent, record)
+        self.advance_investigations()
+        if self.probe_cap_reached:
+            self.ctx.kernel_notify_atomic(SEVERITY_WARNING, 'idle_guard.probe_cap_exceeded',
+                                          'часть кандидатов на опрос отложена до следующего прохода')
+
+
+async def run():
+    ctx = state.CTX
+    tracker = Tracker(ctx, state.SETTINGS)
+    timer = ctx.kernel_create_stopwatch_atomic(state.SETTINGS.scan.period_sec)
+    while True:
+        await tracker.tick()
+        timer.restart()
+        await timer.wait_async()

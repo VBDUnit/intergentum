@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[general]
+en = "{Your work has been quiet.|Please check the task.} Take the next concrete step, or use finish_task if the task is complete."
+ru = "{Давно не было рабочих ходов.|Проверь состояние задачи.} Сделай следующий конкретный шаг или вызови finish_task, если задача выполнена."
+zh = "请继续执行下一步。如果任务已完成，请调用 finish_task。"
+
+[finish]
+en = "{Your last reply reads like the result.|It looks as if the task is complete.} If it is complete, call finish_task with the result."
+ru = "{Последний ответ похож на итог.|Похоже, задача выполнена.} Если работа завершена, вызови finish_task с итогом."
+zh = "最后一条回复像是任务结果。如果任务已完成，请调用 finish_task 并附上结果。"
+
+[finish_again]
+en = "If the task is complete, submit the result with finish_task. Otherwise, continue the work."
+ru = "Если задача завершена, передай результат через finish_task. Иначе продолжи работу."
+zh = "如果任务已完成，请使用 finish_task 提交结果；否则请继续工作。"
+
+[format]
+en = 'The previous tool call could not be read. Use the registered tool format and supply the required arguments.'
+ru = 'Предыдущий вызов тула не прочитан. Повтори его в формате зарегистрированного тула с обязательными аргументами.'
+zh = "上一次工具调用格式有误，请按工具的参数说明重新调用。"
+
+[retry]
+en = "{The previous attempt failed.|The previous turn yielded no usable answer.} Try the last step again if it is still needed."
+ru = "{Предыдущая попытка не удалась.|Прошлый ход не дал пригодного ответа.} Повтори последний шаг, если он ещё нужен."
+zh = "上一步没有得到可用结果。如果仍需要，请重试。"
+
+[probe]
+en = "What are you waiting for? Reply on one line: WAIT ALL: id1, id2 (all required), WAIT ANY: id1, id2 (any sufficient), or WAIT EXTERNAL for a person or event. Use exact activity IDs if known. If there is nothing to wait for, continue the task."
+ru = "Кого или чего ты ждёшь? Ответь одной строкой: WAIT ALL: id1, id2 (нужны все), WAIT ANY: id1, id2 (достаточно любого) или WAIT EXTERNAL (человек или событие). Если знаешь, укажи точные ID. Если ожидание кончилось, продолжи задачу."
+zh = "你正在等待什么？请用一行答复：WAIT ALL: id1, id2（全部），WAIT ANY: id1, id2（任意一个），或 WAIT EXTERNAL（等待人或事件）。如果无需等待，请继续工作。"
+
+[clarify]
+en = "I could not identify the activity you meant. Confirm what you are waiting for using WAIT ALL: or WAIT ANY: and the exact activity IDs, or use WAIT EXTERNAL."
+ru = "Я не смог однозначно найти того, кого ты ждёшь. Подтверди цель точным ID в строке WAIT ALL: или WAIT ANY:. Для человека или события напиши WAIT EXTERNAL."
+zh = "无法确定等待对象。请使用 WAIT ALL: 或 WAIT ANY: 并给出准确的活动 ID，或回复 WAIT EXTERNAL。"
+
+[orphan]
+en = "The activity you confirmed is no longer available. Continue with what you have or report what is missing."
+ru = "Активность, которую ты подтвердил, уже отсутствует. Продолжи с тем, что есть, или сообщи, чего не хватает."
+zh = "你确认的活动已结束或不存在。请继续工作，或说明缺少什么。"
+
+[cycle]
+en = "Confirmed circular wait between {participants}. Review what you are waiting for and continue or arrange a way for one participant to finish."
+ru = "Подтверждён цикл ожидания между {participants}. Пересмотри своё ожидание и продолжи работу или договорись, кто сможет завершиться первым."
+zh = "已确认 {participants} 之间有循环等待。请重新评估等待条件，并协调如何让其中一个活动先结束。"
+
+[escalate]
+en = "Idle guard diagnosed {diagnosis} in {agent}. Review the task or coordinate a way forward."
+ru = "Страж простоя обнаружил {diagnosis} у {agent}. Проверь задачу или помоги продолжить работу."
+zh = "空闲检测器在 {agent} 上检测到 {diagnosis}。请检查任务或协助继续工作。"

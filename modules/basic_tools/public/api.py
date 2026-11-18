@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Публичные функции модуля (арх §8): список защищённых ключей монтажа, смысл тула для связей (конвенция 060), разбор
-письма почтового тула (решения архитектора 24.10 и 27.10)."""
+"""Публичные функции модуля: защищённые ключи монтажа, смысл тула для связей, разбор письма и цель ожидания."""
 from kernel.entities.meta import AREA_SEMILOCAL
 from modules.basic_tools import state
 from modules.basic_tools.common import MODULE
@@ -30,6 +29,15 @@ def get_tool_link_semantics(tool_name):
     """Смысл тула для связей: словарь `{kind, target_argument}` либо `None` (рассылки и прочие тулы — не связь)."""
     semantics = SEMANTICS.get(str(tool_name).casefold()) if isinstance(tool_name, str) else None
     return dict(semantics) if semantics is not None else None
+
+
+def get_active_wait_target(execution_id):
+    """Фактическая цель живого ожидания с таким id исполнения либо None."""
+    found, waiting = state.WAITERS.try_get(execution_id)
+    if (not found or waiting.loop is None or waiting.death is not None or waiting.cancel is not None
+            or waiting.interrupted):
+        return None
+    return waiting.target_id
 
 
 def basic_tools_read_letter(message):

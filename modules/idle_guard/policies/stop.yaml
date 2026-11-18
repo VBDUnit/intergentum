@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+extends: default
+allow_stop: true
+rules:
+  SILENT_FINISH: [[NUDGE finish], [NUDGE finish_again], [ESCALATE, STOP]]
+  MALFORMED_CALL: [[NUDGE format], [ESCALATE, STOP]]
+  ORPHAN_WAIT: [[NUDGE orphan], [NUDGE general], [ESCALATE, STOP]]
+  DEADLOCK_CYCLE: [[ANNOUNCE, ESCALATE], [WOUND_WAIT_STOP]]
+  PROVIDER_DOWN: [[ESCALATE, STOP]]
+  GENERATION_FAILED: [[NUDGE retry], [ESCALATE, STOP]]
+  EMPTY_GENERATION: [[NUDGE retry], [ESCALATE, STOP]]
+  UNKNOWN_IDLE: [[NUDGE general], [NUDGE general], [ESCALATE, STOP]]

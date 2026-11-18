@@ -3,11 +3,11 @@
 """Стенд модуля базовых тулов, часть «модуль» (ТЗ 2.6 часть II §5): загрузка, 22 регистрации с флагами и таймаутами
 по §1 (решения архитектора 27.10: `write_secret_setting`; тулы «написать родителю / потомку» сняты, вместо них
 `get_alive_parent_id` и межкомнатный близнец), описания на двух языках, две подписки ожиданий и четыре обработчика
-запросов (волн и подписок на них нет), три публичные функции, выгрузка без автоснятий."""
+запросов (волн и подписок на них нет), публичные функции, выгрузка без автоснятий."""
 from kernel.activities.manager import MESSAGE_ADDED_EVENTS
 from kernel.channels import BROADCAST_ARRIVED
 from kernel.events import FORM_SYNC
-from kernel.modules import STATE_LOADED
+from kernel.modules import FUNCTION_ATOMIC, STATE_LOADED
 from tests.stand.basic_tools._support import BEFORE_DELETE, MODULE, BasicToolsStandCase, as_module
 
 #: Таймауты по таблице ТЗ §1 (вердикт 11: ноль — только у ожидания и комнаты).
@@ -90,10 +90,14 @@ class ModuleLifecycleTest(BasicToolsStandCase):
                 self.kernel.channels.kernel_register_request_handler_atomic(kind, twin)
             self.assertIn('уже зарегистрирован', str(caught.exception))
 
-    async def test_three_public_functions(self):
+    async def test_public_functions(self):
         infos = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)
-        self.assertEqual(sorted(info.name for info in infos), ['basic_tools_protected_meta_keys', 'basic_tools_read_letter',
-                                                              'get_tool_link_semantics'])
+        self.assertEqual({info.name: info.function_class for info in infos}, {
+            'basic_tools_protected_meta_keys': FUNCTION_ATOMIC,
+            'basic_tools_read_letter': FUNCTION_ATOMIC,
+            'get_tool_link_semantics': FUNCTION_ATOMIC,
+            'get_active_wait_target': FUNCTION_ATOMIC,
+        })
         with as_module('tester'):
             keys = self.kernel.modules.kernel_call_module_function_atomic(MODULE, 'basic_tools_protected_meta_keys')
             link = lambda name: self.kernel.modules.kernel_call_module_function_atomic(MODULE, 'get_tool_link_semantics', name)
@@ -106,6 +110,19 @@ class ModuleLifecycleTest(BasicToolsStandCase):
         self.assertIsNone(link('get_alive_parent_id'), 'находит, не пишет — не связь')
         self.assertIsNone(link('send_to_all'))
         self.assertIsNone(link('search_feed'))
+
+    async def test_public_wait_query_reports_only_live_waiting(self):
+        def target_of(execution):
+            with as_module('tester'):
+                return self.kernel.modules.kernel_call_module_function_atomic(MODULE, 'get_active_wait_target', execution)
+
+        target = self.agent()
+        self.assertIsNone(target_of(target))
+        execution = self.start(self.root, 'wait_agent', (('target_activity_id', target.value),))
+        self.assertTrue(await self.wait_for(lambda: target_of(execution) == target))
+        self.delete(target)
+        await self.finished(execution)
+        self.assertIsNone(target_of(execution))
 
     async def test_unload_leaves_no_registrations_behind(self):
         await self.kernel.kernel_shutdown_async(0)

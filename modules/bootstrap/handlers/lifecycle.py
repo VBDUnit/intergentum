@@ -107,6 +107,7 @@ async def _root_from(root):
     from kernel.entities.activity import AgentActivityParams, ToolLaunchParams
     from kernel.entities.chunks import TextChunk
     from kernel.entities.message import Message, ServiceAuthor
+    from kernel.entities.meta import AREA_GLOBAL
     ctx = state.CTX
     start_text = state.LAUNCH.start_message if state.LAUNCH is not None else ''
     start_messages = (Message((TextChunk(start_text),), author=ServiceAuthor.STDIN),) if start_text else ()
@@ -119,7 +120,9 @@ async def _root_from(root):
         role_set = await _role_set(root.role, root.task) if root.role else ()
         # CANON-QUESTION: селектор модели корневого агента (`[root].target_model`) не применяется — доделать вместе с
         # модулем инференса (у него не модели, а провайдеры: модель + подключение). Вердикт по вопросу 3 отчёта 1.14.
-        params = AgentActivityParams((), start_messages=role_set + task + start_messages)
+        # Стоковый консьерж ждёт человека между обращениями, у задач с другими ролями свой жизненный цикл.
+        meta = ((AREA_GLOBAL, 'idle_guard.inactivity_expected', True),) if root.role == 'concierge' else ()
+        params = AgentActivityParams(meta, start_messages=role_set + task + start_messages)
         room_id = ctx.kernel_create_agent_room_atomic(None, params, 'local')
         placed = len(role_set) + len(task) + len(start_messages)
     state.ROOM_ID = room_id
