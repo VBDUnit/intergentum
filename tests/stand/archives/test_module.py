@@ -36,7 +36,7 @@ class ModuleStand(ArchivesStandCase):
         for name in state.ASSERTIONS:
             self.assertTrue(self.kernel.rules.kernel_assertion_exists_atomic(name), name)
         functions = self.kernel.modules.kernel_get_module_public_functions_atomic(MODULE)
-        self.assertEqual({f.name for f in functions}, {'render_archive_view'})
+        self.assertEqual({f.name for f in functions}, {'render_archive_view', 'archives_write_zip_async'})
         for name in state.TOOLS:
             info = self.kernel.tools.kernel_get_tool_info_atomic(name)
             self.assertTrue(info.external, name)

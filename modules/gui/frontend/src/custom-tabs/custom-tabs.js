@@ -158,7 +158,9 @@ export function createCustomTabs(mirror, commands) {
     call(tab, op, args, options = {}) {
       // value итога — ответ модуля как есть (бекенд кладёт его полем value ответа)
       const session = mirror.worldView.state.session;
-      return commands.send(INTENT.CUSTOM_TAB_CALL, { module: tab.module, tab: tab.tab, op: String(op), args: args === undefined ? null : args, language: Lang.current(), world_view_intent: options.intent, world_view_shown: options.shown })
+      return commands.send(INTENT.CUSTOM_TAB_CALL, { module: tab.module, tab: tab.tab, op: String(op),
+        args: args === undefined ? null : args, language: Lang.current(), world_view_intent: options.intent,
+        world_view_shown: options.shown, world_view_live: options.live })
         .then((r) => {
           if (options.intent != null && r.status !== 'done' && r.reason !== 'session_changed') {
             mirror.link.send({ type: 'view_error', session, intent: options.intent, error: r.text || r.reason });

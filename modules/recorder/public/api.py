@@ -6,7 +6,7 @@
 (окно gui покажет его человеку). Операции над записями — по одной (`state.OPERATIONS`)."""
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 
-from modules.recorder import model, pack, playback, reading, recording, seek, state, storage
+from modules.recorder import instant, model, pack, playback, reading, recording, seek, state, storage
 
 #: Потолок страницы списка записей.
 PAGE_LIMIT = 200
@@ -93,6 +93,8 @@ async def recorder_delete_recording(name):
         live = state.RECORDING.get()
         if live is not None and live.index is index:
             raise RuntimeError('запись идёт — сначала остановите её')
+        if instant.uses_recording(index):
+            raise RuntimeError('из записи готовится мгновенный снимок')
         frames = index.count()
         await storage.delete(index)
         playback.forget_recording(index.name)

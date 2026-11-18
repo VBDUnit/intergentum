@@ -373,6 +373,13 @@ class Windows:
             raise Refused('stale_world_view')
         return entry.notice()
 
+    def require_live_view(self, command):
+        """Подтвердить живой мир в сессии окна главной комнаты."""
+        if not self.in_zone():
+            raise Refused('out_of_zone')
+        if self._control(command.session.id).view is not None:
+            raise Refused('stale_world_view')
+
     async def leave(self, args, command):
         """Кнопка возврата к живому миру на плашке."""
         intent = args.get('intent')

@@ -35,6 +35,8 @@ const TX = {
   recordingNow: { ru: 'Идёт запись', en: 'Recording' },
   record: { ru: 'Запись', en: 'Record' },
   recordOn: { ru: 'Запись идёт', en: 'Recording' },
+  instant: { ru: 'Скачать мгновенный снимок', en: 'Download instant snapshot' },
+  instantStale: { ru: 'Кадр сменился. Дождитесь его показа и попробуйте ещё раз.', en: 'The frame changed. Wait for it to display and try again.' },
   recordings: { ru: 'Готовые записи', en: 'Recordings' },
   noRecordings: { ru: 'Записей нет', en: 'No recordings' },
   showing: { ru: 'Сейчас отображается:', en: 'Now showing:' },
@@ -176,6 +178,8 @@ export function mount(host, api) {
   let leaving = false;               // окно вышло из записи по нашему ответу, а модель с watching ещё старая
   let selected = null;               // запись, выбранная щелчком в дереве файлов (не включена)
   let reveal = false;                // прокрутить список к выбранной
+  let instantTask = null;
+  let instantTimer = null;
 
   // --- пояснение (решение архитектора 30.10) ---
   const intro = el('div', 'rt__intro', root);
@@ -203,6 +207,9 @@ export function mount(host, api) {
   const recRow = el('div', 'rt__wide', recBlock);
   const recBtn = lease(Button);
   recBtn.mount(recRow, { label: '', onClick: () => act(model.recording ? 'record_stop' : 'record_start') });
+  const instantBtn = lease(Button);
+  instantBtn.mount(recRow, { label: '', variant: 'ghost', onClick: startInstant });
+  const instantNote = el('div', 'rt__err', recBlock);
 
   // --- готовые записи и просмотр ---
   const listBlock = el('div', 'rt__block', root);
@@ -215,8 +222,8 @@ export function mount(host, api) {
   const sliderBox = el('div', 'rt__grow', navRow);
   const slider = lease(Slider);
   slider.mount(sliderBox, { min: 0, max: 1, step: 1, value: 0,
-    onInput: (v) => { dragging = true; holdGraph(); scrub(Math.round(v)); },
-    onChange: (v) => { dragging = false; stopHolding(); scrub(Math.round(v)); } });
+    onInput: (v) => { dragging = true; paintInstant(); holdGraph(); scrub(Math.round(v)); },
+    onChange: (v) => { dragging = false; paintInstant(); stopHolding(); scrub(Math.round(v)); } });
 
   // Перемотка на ходу (решение архитектора 30.10): каждое движение, давшее другой кадр, сразу уходит модулю — окно
   // показывает кадр, пока ползунок тянут. В полёте не больше одного вызова; пока он идёт, копится только последний кадр.
@@ -304,6 +311,61 @@ export function mount(host, api) {
   async function download(id) {
     const r = await api.download('recording_download', { recording: id });
     note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
+  }
+
+  function instantAvailable() {
+    return !!viewState.session && !dragging && (viewState.phase === 'idle' ||
+      (viewState.phase === 'ready' && viewState.shown?.module === 'recorder'));
+  }
+
+  function paintInstant() {
+    instantBtn.update({ label: tx('instant'), busy: !!instantTask, disabled: !!instantTask || !instantAvailable() });
+  }
+
+  function stopInstant() {
+    clearTimeout(instantTimer);
+    instantTimer = null;
+    instantTask = null;
+  }
+
+  function finishInstant(task, error = '') {
+    if (task !== instantTask) return;
+    stopInstant();
+    instantNote.textContent = error ? tx('failed') + error : '';
+    paintInstant();
+  }
+
+  async function startInstant() {
+    if (instantTask || !instantAvailable()) return;
+    const live = viewState.phase === 'idle';
+    const task = instantTask = {};
+    instantNote.textContent = '';
+    paintInstant();
+    try {
+      const r = await api.call('instant_start', null, live ? { live: true } : { shown: viewState.shown });
+      if (task !== instantTask) return;
+      if (r.status !== 'done') {
+        finishInstant(task, r.reason === 'stale_world_view' ? tx('instantStale') : r.text || r.reason);
+        return;
+      }
+      await pollInstant(task, r.value.ref);
+    } catch (error) { finishInstant(task, error.message); }
+  }
+
+  async function pollInstant(task, ref) {
+    if (task !== instantTask) return;
+    try {
+      const r = await api.call('instant_status', { ref });
+      if (task !== instantTask) return;
+      if (r.status !== 'done' || r.value.phase === 'failed') {
+        finishInstant(task, r.value?.error || r.text || r.reason);
+      } else if (r.value.phase === 'ready') {
+        const download = await api.download('instant_download', { ref });
+        finishInstant(task, download.status === 'done' ? '' : download.text || download.reason);
+      } else {
+        instantTimer = setTimeout(() => pollInstant(task, ref), 500);
+      }
+    } catch (error) { finishInstant(task, error.message); }
   }
 
   // ответ просмотра: { world_view, frame, interface } | { world_view: null }
@@ -520,6 +582,7 @@ export function mount(host, api) {
     paintSystem();
     paintBreakpoints();
     paintRecord();
+    paintInstant();
     paintPlayback();
     paintList();
   }
@@ -536,12 +599,14 @@ export function mount(host, api) {
     if (reconnected) {
       myKey = null;
       note.textContent = '';
+      stopInstant();
+      instantNote.textContent = '';
       loadWindowKey();
       refreshList();
     }
     if (v.phase === 'error') { viewError = true; note.textContent = tx('failed') + (v.error || ''); }
     else if (viewError) { viewError = false; note.textContent = ''; }
-    syncShown(); paintPlayback();
+    syncShown(); paintPlayback(); paintInstant();
   });
   const offState = api.on('state', (ev) => { model = fold(ev); onModel(); });
   const offLang = api.on('lang', () => { rules = new Intl.PluralRules(api.lang); paintForm(); paint(); });
@@ -556,6 +621,7 @@ export function mount(host, api) {
     destroy() {
       offState(); offLang(); offOpen(); offView();
       stopPrev(); stopNext(); stopHolding();
+      stopInstant();
       for (const off of offs) off();
       for (const row of bpRows) { Toggle.release(row.toggle); Button.release(row.del); }
       for (const [c, Cls] of formControls) Cls.release(c);

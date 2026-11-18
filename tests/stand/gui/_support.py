@@ -46,7 +46,7 @@ _SET = {}
 def module_set(with_files=False, with_graphs=False, recorder_http=False):
     """Папка набора: копия модуля gui (с фронтендом стенда) и подставной `net` — одна на процесс тестов; `with_files` —
     отдельный набор ещё и с настоящим модулем файлов (рабочая папка — свой временный каталог `workspace` набора);
-    `with_graphs` — с модулем графов; `recorder_http` — с настоящим `net` и рекордером."""
+    `with_graphs` — с модулем графов; `recorder_http` — с настоящим `net`, рекордером и архивами."""
     key = (with_files, with_graphs, recorder_http)
     if key not in _SET:
         import atexit
@@ -57,7 +57,8 @@ def module_set(with_files=False, with_graphs=False, recorder_http=False):
         shutil.copytree(os.path.join(ROOT, 'modules', NET) if recorder_http else NET_DIR,
                         os.path.join(folder, NET), ignore=ignore)
         if recorder_http:
-            shutil.copytree(os.path.join(ROOT, 'modules', 'recorder'), os.path.join(folder, 'recorder'), ignore=ignore)
+            for name in ('recorder', 'archives'):
+                shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)
         shutil.copytree(PROBE_DIR, os.path.join(folder, PROBE), ignore=ignore)
         for name in REAL + ((FILES,) if with_files else ()) + ((GRAPHS,) if with_graphs else ()):
             shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)

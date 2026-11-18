@@ -16,6 +16,8 @@ RECORDING = None
 INDEXES = None
 #: Учёт окон gui: `(gui, session)` → `playback.Watch`.
 WINDOWS = None
+#: Мгновенные снимки по сессиям окон. Файлы держит задача выдачи.
+INSTANT_JOBS = None
 #: Точки останова — `breakpoints.manager.Breakpoints`.
 BREAKPOINTS = None
 #: Постоянные подписки модуля.
@@ -35,7 +37,7 @@ def alive():
 
 def reset():
     global CTX, SETTINGS, MODEL, OPERATIONS, RECORDING, INDEXES, WINDOWS, BREAKPOINTS, SUBSCRIPTIONS, STOP, LIST_VERSION, \
-        OPENS
+        OPENS, INSTANT_JOBS
     from sync.async_floor import AsyncLock, AsyncManualResetEvent
     from sync.atomic import Atomic
     from sync.collections_rw import ReadWriteDict
@@ -47,6 +49,7 @@ def reset():
     RECORDING = Atomic(None)
     INDEXES = ReadWriteDict('recorder.indexes')
     WINDOWS = ReadWriteDict('recorder.windows')
+    INSTANT_JOBS = ReadWriteDict('recorder.instant-jobs')
     BREAKPOINTS = None
     SUBSCRIPTIONS = ()
     STOP = AsyncManualResetEvent('recorder.stop')

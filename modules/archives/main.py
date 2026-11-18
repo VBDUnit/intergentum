@@ -36,10 +36,11 @@ def _effectors(ctx):
 
 def _public_functions(ctx):
     from kernel.modules.model import FUNCTION_ASYNC
-    from modules.archives.public import viewer
-    for name, function, description in viewer.FUNCTIONS:
+    from modules.archives.public import viewer, zip_stream
+    functions = viewer.FUNCTIONS + ((zip_stream.FUNCTION, zip_stream.archives_write_zip_async, 'Записать ZIP потоком'),)
+    for name, function, description in functions:
         ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
-    state.PUBLIC_FUNCTIONS = tuple(name for name, _, _ in viewer.FUNCTIONS)
+    state.PUBLIC_FUNCTIONS = tuple(name for name, _, _ in functions)
 
 
 def _tools(ctx):

@@ -45,6 +45,7 @@ class Menu:
 @dataclasses.dataclass
 class Pack:
     preset: int = 6
+    compress_instant: bool = True
 
 
 @dataclasses.dataclass

@@ -81,6 +81,11 @@ debug_menu = true
 #@ max = 9
 #@ default = 6
 preset = 6
+#@ title = { ru = "Сжимать мгновенные снимки", en = "Compress instant snapshots" }
+#@ help = { ru = "Готовый снимок скачивается в ZIP. Если отключить сжатие, файлы будут храниться в ZIP без сжатия.", en = "Download the snapshot as a ZIP. Disabling compression stores files in the ZIP as-is." }
+#@ type = "bool"
+#@ default = true
+compress_instant = true
 
 #@ title = { ru = "Отладка сборки", en = "Build debugging" }
 [debug]

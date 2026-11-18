@@ -3,12 +3,16 @@
 """«Вернуться сюда» через настоящий HTTP, когда launch_gui — корень главной комнаты."""
 import asyncio
 import importlib
+import io
+import zipfile
+from pathlib import Path
 
 from kernel.entities.activity import ToolLaunchParams
+from kernel.entities.message import Message
 from kernel.launch_config import LaunchConfiguration
 from kernel.serialization import kernel_deserialize_non_atomic
 from tests._support.module_packages import load_modules
-from tests._support.waiting import within
+from tests._support.waiting import DEADLINE, within
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase, as_module
 from tests.stand.gui._support import CLOCK_PERIOD_MS, GuiStandCase, module_set
 from tests.stand.gui.test_commands_stand import REPLY, command
@@ -21,7 +25,8 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
         await super().asyncSetUp()
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS,
                                                 launch=LaunchConfiguration(settings_dir=self.tmp_dir('settings-')))
-        load_modules(self.kernel, module_set(recorder_http=True), {**GuiStandCase.TABLE, 'recorder': {'critical': True}})
+        table = {**GuiStandCase.TABLE, 'recorder': {'critical': True}, 'archives': {'critical': True}}
+        load_modules(self.kernel, module_set(recorder_http=True), table)
         self.gui = importlib.import_module('modules.gui.state')
         self.recorder = importlib.import_module('modules.recorder.state')
         model = importlib.import_module('modules.recorder.model')
@@ -77,6 +82,116 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
     async def timeline(self, session, op, args=None, **kwargs):
         return (await self.done(session, 'custom_tab_call', module='recorder', tab='timeline', op=op,
                                 args=args, **kwargs))['value']
+
+    async def instant_result(self, session, job):
+        async with asyncio.timeout(DEADLINE):
+            while True:
+                status = await self.timeline(session, 'instant_status', job)
+                if status['phase'] != 'preparing':
+                    return status
+
+    async def download_instant(self, session, job):
+        self.assertEqual(await self.instant_result(session, job), {'phase': 'ready'})
+        url = (await self.done(session, 'custom_tab_download', module='recorder', tab='timeline',
+                               op='instant_download', args=job))['url']
+        client = await self.request(url)
+        try:
+            status, headers, data = await client.response()
+        finally:
+            client.close()
+        self.assertEqual((status, headers['content-type']), (200, 'application/zip'))
+        self.assertTrue(await self.wait_for(lambda: not self.recorder.INSTANT_JOBS.size()))
+        return zipfile.ZipFile(io.BytesIO(data))
+
+    def add_body(self, data):
+        with as_module('tester'):
+            chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(data)
+            self.kernel.activities.kernel_add_message_atomic(self.root, Message((chunk,)))
+
+    async def test_instant_live_while_paused_and_recording(self):
+        _, session = await self.stream()
+        await self.timeline(session, 'record_start')
+        recording = self.recorder.RECORDING.get()
+        with as_module('tester'):
+            self.kernel.globals.kernel_pause_world_atomic()
+        self.recorder.SETTINGS.pack.compress_instant = False
+        binary = b'example' * (1 << 17)
+        self.add_body(binary)
+        job = await self.timeline(session, 'instant_start', world_view_live=True)
+        with await self.download_instant(session, job) as archive:
+            self.assertTrue(all(item.compress_type == zipfile.ZIP_STORED for item in archive.infolist()))
+            frame, = [n for n in archive.namelist() if n.endswith('_I.frame')]
+            body, = [n for n in archive.namelist() if n.endswith('.body')]
+            self.assertEqual(archive.read(body), binary)
+            world = await self.materialize(self.kernel, archive.read(frame),
+                                           bodies={Path(body).stem: archive.read(body)})
+            self.assertIn(self.root, [a.identifier for a in world.activities])
+        self.assertIs(self.recorder.RECORDING.get(), recording)
+        with as_module('tester'):
+            self.assertTrue(self.kernel.globals.kernel_is_world_paused_atomic())
+
+    async def test_instant_history_uses_confirmed_target_and_its_bodies(self):
+        _, session = await self.stream()
+        name = (await self.timeline(session, 'record_start'))['recording']
+        recording = self.recorder.RECORDING.get()
+        self.add_body(b'body before target')
+        self.assertTrue(await self.wait_for(lambda: recording.frames > 1))
+        position = recording.index.count() - 1
+        self.add_body(b'future body')
+        await self.timeline(session, 'record_stop')
+        self.assertGreater(recording.index.count() - 1, position)
+        await self.timeline(session, 'play_open', {'recording': name, 'position': position}, world_view_intent=1)
+        invalid = await self.post(session, 'custom_tab_call', module='recorder', tab='timeline',
+                                  op='instant_start', world_view_live=True)
+        self.assertEqual(invalid[:2], ('refused', 'stale_world_view'))
+        batch = await self.done(session, 'world_view_frames', fresh=True)
+        proof = {'revision': batch['revision'], 'intent': 1}
+        await self.done(session, 'world_view_shown', **proof)
+        job = await self.timeline(session, 'instant_start', world_view_shown=proof)
+        await self.timeline(session, 'play_seek', {'position': 0}, world_view_intent=2)
+        with await self.download_instant(session, job) as archive:
+            self.assertTrue(all(item.compress_type == zipfile.ZIP_DEFLATED for item in archive.infolist()))
+            frames = [n for n in archive.namelist() if n.endswith('.frame')]
+            self.assertEqual([Path(n).name for n in frames], [e.name for e in recording.index.snapshot()[:position + 1]])
+            body, = [n for n in archive.namelist() if n.endswith('.body')]
+            self.assertEqual(archive.read(body), b'body before target')
+            exported = Path(frames[0]).parts[0]
+            archive.extractall(Path(recording.index.path).parent)
+        storage = importlib.import_module('modules.recorder.storage')
+        with as_module('recorder'):
+            await storage.scan()
+        opened = await self.timeline(session, 'play_open', {'recording': exported}, world_view_intent=3)
+        self.assertEqual(opened['frame']['position'], position)
+        batch = await self.done(session, 'world_view_frames', fresh=True)
+        proof = {'revision': batch['revision'], 'intent': 3}
+        await self.done(session, 'world_view_shown', **proof)
+        try:
+            await self.timeline(session, 'play_return_here', world_view_shown=proof)
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        self.assertTrue(await self.wait_for(lambda: self.notifications(self.kernel, code='recorder.seek_performed')))
+        with as_module('tester'):
+            feed = self.kernel.activities.kernel_get_feed_messages_non_atomic(self.root)
+            bodies = [chunk for message in feed for chunk in message.chunks_non_atomic() if hasattr(chunk, 'read_async')]
+            self.assertEqual([await chunk.read_async(0, chunk.size) for chunk in bodies], [b'body before target'])
+
+    async def test_instant_history_refuses_missing_body(self):
+        _, session = await self.stream()
+        name = (await self.timeline(session, 'record_start'))['recording']
+        recording = self.recorder.RECORDING.get()
+        self.add_body(b'wanted body')
+        await self.timeline(session, 'record_stop')
+        body, = Path(recording.index.bodies).glob('*.body')
+        body.unlink()
+        await self.timeline(session, 'play_open', {'recording': name}, world_view_intent=1)
+        batch = await self.done(session, 'world_view_frames', fresh=True)
+        proof = {'revision': batch['revision'], 'intent': 1}
+        await self.done(session, 'world_view_shown', **proof)
+        job = await self.timeline(session, 'instant_start', world_view_shown=proof)
+        failure = await self.instant_result(session, job)
+        self.assertEqual(failure['phase'], 'failed')
+        self.assertIn(f'отсутствует тело {body.stem}', failure['error'])
+        self.assertTrue(await self.wait_for(lambda: not self.recorder.INSTANT_JOBS.size()))
 
     async def test_return_twice_with_live_http_stream(self):
         old, session_id = await self.stream()

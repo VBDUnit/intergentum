@@ -24,13 +24,16 @@ CLUSTER = 64 * 1024
 
 
 class ProcessRoomStandCase(ChannelsAsyncContractCase):
+    def parent_modules(self):
+        from tests.stand.bootstrap._support import shared_parent_set
+        return shared_parent_set(self)
+
     async def parent_kernel(self, **overrides):
         """Родитель процессной (контейнерной) комнаты: конфигурация запуска на общий набор (настоящий bootstrap +
         фикстуры стендов, `tests/stand/bootstrap/_support.py`), модули загружены, главный корень поднят. Ждать корень
         обязательно: bootstrap поднимает его задачей по «все модули загружены», и комната теста без эмиттера,
         созданная раньше, стала бы главной — её смерть закончила бы Run родителя посреди теста."""
-        from tests.stand.bootstrap._support import shared_parent_set
-        modules, settings_dir = shared_parent_set(self)
+        modules, settings_dir = self.parent_modules()
         launch = LaunchConfiguration.parse([f'--modules={modules}', f'--settings_dir={settings_dir}'])
         overrides.setdefault('globals_cluster_bytes', CLUSTER)
         kernel, _ = self.make_channels_kernel(launch=launch, **overrides)

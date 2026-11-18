@@ -124,6 +124,11 @@ class CustomTabIntents:
         action = Action(self._server.calls, opener(self._server, command.session, tab.module))
         try:
             context = self._contracts.context(command)
+            if args.get('world_view_live') is not None:
+                if args['world_view_live'] is not True or args.get('world_view_shown') is not None:
+                    raise Refused('bad_command', 'world_view_live — true без подтверждения кадра записи')
+                self._server.windows.require_live_view(command)
+                context['world_view_live'] = True
             if args.get('world_view_shown') is not None:
                 context['world_view_shown'] = self._server.windows.shown_context(command, args['world_view_shown'], tab.module)
             value = await self._contracts.call(tab.module, CALL, tab.name, op, args.get('args'),

@@ -24,6 +24,7 @@ close() дописывает индекс; без него архив недоп
 
 import struct
 import zlib
+from contextlib import contextmanager
 
 from ..codec.deflate import make_deflator
 from ..exceptions import ArchiveError
@@ -98,6 +99,13 @@ class ZipWriter(WriterBase):
         меньше 4 ГиБ, а куски принесли больше — ArchiveError: 32-битный
         дескриптор такой член не опишет.
         """
+        with self.stream(name, size=size, mtime=mtime, method=method) as write:
+            for chunk in chunks:
+                write(chunk)
+
+    @contextmanager
+    def stream(self, name, size=None, mtime=None, method=None):
+        """Открыть один член ZIP и вернуть функцию записи порции. Следующий член открывают после выхода."""
         self._ensure_open()
         safe = self._safe_name(name)
         self._claim(safe)
@@ -121,12 +129,20 @@ class ZipWriter(WriterBase):
         crc = 0
         uncomp = 0
         comp = 0
-        for chunk in self._chunks(chunks, "zip-stream-chunk"):
-            crc = zlib.crc32(chunk, crc)
-            uncomp += len(chunk)
-            out = deflator.compress(chunk)
-            comp += len(out)
-            self._sink.write(out)
+        def write(chunk):
+            nonlocal crc, uncomp, comp
+            chunk = as_bytes(chunk, "chunk")
+            held = self._charge_chunk(len(chunk), "zip-stream-chunk")
+            try:
+                crc = zlib.crc32(chunk, crc)
+                uncomp += len(chunk)
+                out = deflator.compress(chunk)
+                comp += len(out)
+                self._sink.write(out)
+            finally:
+                self._creature.release(held)
+
+        yield write
         out = deflator.flush()
         comp += len(out)
         self._sink.write(out)
