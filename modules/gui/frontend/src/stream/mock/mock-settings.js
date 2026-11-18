@@ -235,9 +235,9 @@ nav_hint = true
 
 #@ title = { ru = "Множитель расстояния между связанными агентами", en = "Distance multiplier for linked agents" }
 #@ type = "float"
-#@ default = 2.0
+#@ default = 1.2
 #@ apply = "hot"
-link_len_mul = 2.0
+link_len_mul = 1.2
 
 #@ title = { ru = "Размер нод", en = "Node size" }
 #@ help.ru = "С каким размером появляются новые ноды в графе. Уже живые не меняются — их размер у каждой свой."

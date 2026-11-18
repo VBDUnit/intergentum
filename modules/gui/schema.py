@@ -163,7 +163,7 @@ class CanvasSettings:
     #: Подсказка навигации в углу холста графа (масштаб, панорама, перелёт).
     nav_hint: bool = True
     #: Множитель желаемой дистанции для укладки по связям (решение владельца).
-    link_len_mul: float = 2.0
+    link_len_mul: float = 1.2
 
 
 @dataclasses.dataclass

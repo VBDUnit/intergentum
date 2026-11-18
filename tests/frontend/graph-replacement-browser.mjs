@@ -18,7 +18,7 @@ export async function testGraphReplacement(check) {
   engine.attach(host);
   let w = createWorld();
   const A = { cap: 0 }, watchers = new Set(), notices = new Set();
-  const mirror = { A, get byId() { return w.byId; }, look: { link_len_mul: 2 },
+  const mirror = { A, get byId() { return w.byId; }, look: { link_len_mul: 1.2 },
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     listen(type, fn) { if (type === 'notice') notices.add(fn); return () => notices.delete(fn); }, freed() {} };
   const binding = createGraphBinding(engine, mirror), captions = createCaptions(engine, binding, mirror);
@@ -71,14 +71,14 @@ export async function testGraphReplacement(check) {
     const setLength = value => {
       for (const fn of notices) fn({ kind: NOTICE.LOOK, value: { link_len_mul: value } });
     };
-    check(engine.cfg.linkLenMul === 2, 'graph applies retained initial distance');
+    check(engine.cfg.linkLenMul === 1.2, 'graph applies retained initial distance');
     const far = separation();
     setLength(1);
     const near = separation();
     check(engine.cfg.linkLenMul === 1 && near < far, 'live distance setting recalculates positions: ' + near + ' / ' + far);
     setLength(0);
     check(engine.cfg.linkLenMul === 1, 'graph rejects an invalid distance');
-    setLength(2);
+    setLength(1.2);
     check(separation() > near, 'setting reset recalculates positions');
     check(binding.nodeOfActivity('left') === left && binding.nodeOfActivity('right') === right, 'same nodes after changes');
     engine.setLinks([]);

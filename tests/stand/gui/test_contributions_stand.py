@@ -300,8 +300,8 @@ class LiveSettingsTest(ContributionsCase):
     async def test_link_distance_applies_to_open_and_new_windows(self):
         path = ('canvas', 'link_len_mul')
         initial = records(bytes(self.stream.body), NOTICE)[0].fields[3]['look']
-        self.assertEqual(initial['link_len_mul'], 2.0)
-        for saved, expected in ((1.25, 1.25), (None, 2.0)):
+        self.assertEqual(initial['link_len_mul'], 1.2)
+        for saved, expected in ((1.25, 1.25), (None, 1.2)):
             with self.subTest(saved=saved):
                 await self.change({path: saved})
                 self.assertTrue(await self.wait_for(
