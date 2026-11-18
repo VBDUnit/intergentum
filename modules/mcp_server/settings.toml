@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 
+#@ title = { ru = "MCP-сервер", en = "MCP server" }
+#@ help = { ru = "Модуль открывает внешним клиентам доступ к тулам Intergentum по протоколу MCP. Он дополняет модуль «Внешние тулы MCP», который подключает тулы других серверов. Инструментальная активность launch_mcp_server публикует только тулы, которые указаны при запуске и на которые у неё есть права. Когда клиент вызывает такой тул, сервер записывает вызов в свою ленту. Система проверяет права и аргументы по обычным правилам, а сервер возвращает клиенту ответ по MCP.", en = "This module exposes Intergentum tools to external clients over MCP. It complements the External MCP tools module, which connects tools from other servers. The launch_mcp_server tool activity exposes only the tools selected at startup that it has permission to call. When a client calls one of those tools, the server writes the call to its own feed. Intergentum applies its standard permission and argument checks, and the server returns the response to the client over MCP." }
+
 [module]
 name = "mcp_server"
 priority = 0

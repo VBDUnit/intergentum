@@ -1739,7 +1739,7 @@ critical = false
 "main.py" = "7ace0ba2b528c8b2acc8e2f2406cc7f6"
 "protocol.py" = "c0c976827794b5f485aa5fe765ac2765"
 "public/stdio.py" = "6aefd950b742dc49dae689dd5ed0a86a"
-"settings.toml" = "3989374311c3924a4db540bb6d9e4d45"
+"settings.toml" = "8ed7192531f33677fc7aa82f2f53204b"
 "state.py" = "17868a574410c1275b0fd15487c530ff"
 "tools/server.py" = "36ea96fff177c109d3511e91fb47fd20"
 
