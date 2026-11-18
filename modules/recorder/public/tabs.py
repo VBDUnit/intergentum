@@ -94,7 +94,7 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
             if not isinstance(shown, dict) or shown.get('source') != watch.recording or shown.get('position') != {'at': watch.position, 'epoch': watch.epoch}:
                 raise ValueError('play_return_here: выбранный кадр ещё не показан')
             summary = await seek.return_here(watch.recording, watch.position)
-        playback.forget(playback.window_of(context))
+            playback.forget(playback.window_of(context))
         return {'world_view': None, 'seek': summary}
     if op == 'breakpoint_add':
         return {'id': api.recorder_set_breakpoint(args)}

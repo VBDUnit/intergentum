@@ -14,6 +14,7 @@ export async function testRecorderTab(check, sandbox = false) {
   const host = document.createElement('div'); document.body.append(host);
   const events = new Map(), calls = [];
   let state = { phase: 'idle', intent: 0, shown: null }, answer, frame, probeAnswer, loadError;
+  const counts = [1, 2, 5, 11, 21, 44];
   let signal = 0;
   const wait = async (fn) => {
     for (let n = 0; n < 400; n++) {
@@ -41,7 +42,8 @@ export async function testRecorderTab(check, sandbox = false) {
     async call(op, args, options) {
       calls.push({ op, args, options });
       if (op === 'whoami') return { status: 'done', value: { window: 'g/s' } };
-      if (op === 'recordings') return { status: 'done', value: { total: 0, items: [] } };
+      if (op === 'recordings') return { status: 'done', value: { total: counts.length,
+        items: counts.map((frames) => ({ id: 'clip_' + frames, frames })) } };
       if (op === 'play_seek') return new Promise((resolve) => { answer = resolve; });
       return { status: 'done', value: null };
     },
@@ -98,5 +100,8 @@ export function mount(host, api) {
   emit({ phase: 'error', error: 'controlled failure' });
   view = await probe(); check(view.disabled && !view.busy, 'ошибка снимает крутилку, но не разрешает возврат');
   check(view.text.includes('controlled failure'), 'причина ошибки показана во вкладке');
+  for (const text of ['1 кадр', '2 кадра', '5 кадров', '11 кадров', '21 кадр', '44 кадра']) {
+    check(view.text.includes('· ' + text + '⤓'), 'склонение количества кадров: ' + text);
+  }
   mounted.destroy(); host.remove();
 }

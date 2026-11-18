@@ -157,9 +157,12 @@ export function createCustomTabs(mirror, commands) {
     event(tab, event) { return commands.send(INTENT.CUSTOM_TAB_EVENT, { module: tab.module, tab: tab.tab, event, seq: ++eventSeq }); },
     call(tab, op, args, options = {}) {
       // value итога — ответ модуля как есть (бекенд кладёт его полем value ответа)
+      const session = mirror.worldView.state.session;
       return commands.send(INTENT.CUSTOM_TAB_CALL, { module: tab.module, tab: tab.tab, op: String(op), args: args === undefined ? null : args, language: Lang.current(), world_view_intent: options.intent, world_view_shown: options.shown })
         .then((r) => {
-          if (options.intent != null && r.status !== 'done') mirror.link.send({ type: 'view_error', intent: options.intent, error: r.text || r.reason });
+          if (options.intent != null && r.status !== 'done' && r.reason !== 'session_changed') {
+            mirror.link.send({ type: 'view_error', session, intent: options.intent, error: r.text || r.reason });
+          }
           return { ...r, value: r.value && typeof r.value === 'object' && 'value' in r.value ? r.value.value : null };
         });
     },

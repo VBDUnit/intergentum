@@ -72,7 +72,7 @@ class Entry:
 
 
 class Index:
-    """Индекс одной записи. `epoch` сдвигается обрезкой будущего: курсоры окон старого поколения — «записи нет»."""
+    """Индекс одной записи. `epoch` входит в договор курсора с окном GUI."""
 
     def __init__(self, name, path):
         self.name = name
@@ -259,29 +259,13 @@ def recordings():
     return sorted(indexes, key=lambda index: index.name.split('_', 1)[1], reverse=True)
 
 
-# --- удаление и обрезка -------------------------------------------------------------------------------------------
+# --- удаление -----------------------------------------------------------------------------------------------------
 
 async def delete(index):
     index.deleted = True
     state.INDEXES.try_remove(index.name)
     if await run_act(EXISTS_ACT, index.path):
         await run_act(DELETE_DIR_ACT, index.path, True)
-
-
-async def truncate_after(index, position):
-    """Стереть кадры позже позиции; вернуть, сколько стёрто. Индекс — новым списком, поколение — +1."""
-    entries = index.snapshot()
-    keep, drop = entries[:position + 1], entries[position + 1:]
-    fresh = ReadWriteList(f'recorder.index.{index.name}')
-    for entry in keep:
-        fresh.append(entry)
-    index.entries = fresh
-    index.epoch += 1
-    for entry in drop:
-        path = os.path.join(index.path, entry.name)
-        if await run_act(EXISTS_ACT, path):
-            await run_act(DELETE_FILE_ACT, path)
-    return len(drop)
 
 
 # --- чтение -------------------------------------------------------------------------------------------------------

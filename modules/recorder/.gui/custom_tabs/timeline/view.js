@@ -31,7 +31,6 @@ const TX = {
   noBreakpoints: { ru: 'Точек останова нет', en: 'No breakpoints' },
   add: { ru: 'Добавить', en: 'Add' },
   kind: { ru: 'Условие', en: 'Condition' },
-  hits: { ru: 'срабатываний', en: 'hits' },
   notRecording: { ru: 'Запись не идёт', en: 'Not recording' },
   recordingNow: { ru: 'Идёт запись', en: 'Recording' },
   record: { ru: 'Запись', en: 'Record' },
@@ -43,11 +42,10 @@ const TX = {
   replay: { ru: 'запись', en: 'a recording' },
   frame: { ru: 'кадр', en: 'frame' },
   of: { ru: 'из', en: 'of' },
-  dateTime: { ru: 'Дата/время:', en: 'Date/time:' },
+  dateTime: { ru: 'Дата и время:', en: 'Date and time:' },
   returnHere: { ru: 'Вернуться сюда', en: 'Return here' },
   stop: { ru: 'Завершить воспроизведение', en: 'Stop playback' },
-  noInterface: { ru: 'в этом кадре нет интерфейса (кадр раньше открытия окна) — «Вернуться сюда» недоступно', en: 'this frame has no interface (a frame before the window opened) — «Return here» is unavailable' },
-  frames: { ru: 'кадров', en: 'frames' },
+  noInterface: { ru: 'В этом кадре нет GUI-активности. Кнопка «Вернуться сюда» недоступна.', en: 'This frame has no GUI activity. The “Return here” button is unavailable.' },
   remove: { ru: 'Удалить', en: 'Delete' },
   packHelp: { ru: 'Скачать запись одним архивом .tar.xz: нет архива — сначала упакуется рядом с папкой записи (распаковка — tar -xf или 7-Zip)', en: 'Download the recording as one .tar.xz archive: without an archive it is packed next to the recording folder first (unpack with tar -xf or 7-Zip)' },
   failed: { ru: 'Не вышло: ', en: 'Failed: ' },
@@ -68,11 +66,16 @@ const TX = {
   timeHint: { ru: 'время ЧЧ:ММ[:СС]', en: 'time HH:MM[:SS]' },
 };
 
+const COUNTS = {
+  hits: { ru: { one: 'срабатывание', few: 'срабатывания', other: 'срабатываний' }, en: { one: 'hit', other: 'hits' } },
+  frames: { ru: { one: 'кадр', few: 'кадра', other: 'кадров' }, en: { one: 'frame', other: 'frames' } },
+};
+
 const KINDS = ['wrote', 'agent_appeared', 'tool_appeared', 'agent_gone', 'tool_gone', 'act_called', 'time_reached'];
 const KIND_TITLES = {
   wrote: { ru: 'Написал', en: 'Wrote' },
   agent_appeared: { ru: 'Появился агент', en: 'Agent appeared' },
-  tool_appeared: { ru: 'Вызвался тул', en: 'Tool called' },
+  tool_appeared: { ru: 'Вызван тул', en: 'Tool called' },
   agent_gone: { ru: 'Исчез агент', en: 'Agent gone' },
   tool_gone: { ru: 'Исчез тул', en: 'Tool gone' },
   act_called: { ru: 'Вызван акт', en: 'Act called' },
@@ -144,6 +147,11 @@ function splitList(text) {
 export function mount(host, api) {
   const { Button, Slider, Toggle, Select, TextField, TextArea } = api.controls;
   const tx = (k) => api.pick(TX[k]);
+  let rules = new Intl.PluralRules(api.lang);
+  function countText(key, count) {
+    const forms = COUNTS[key][api.lang] || COUNTS[key].en;
+    return `${count} ${forms[rules.select(count)] || forms.other}`;
+  }
   const el = (tag, cls, parent) => api.el(tag, cls, parent);
   el('style', null, host).textContent = STYLE;
   const root = el('div', 'rt', host);
@@ -275,11 +283,13 @@ export function mount(host, api) {
   // --- вызовы ---
   const viewingOps = new Set(['play_open', 'play_seek', 'play_step', 'play_close']);
   async function call(op, args, begun) {
+    const session = viewState.session;
     const intent = viewingOps.has(op) ? await (begun === undefined ? api.worldView.begin() : begun) : undefined;
     if (intent !== undefined) latestIntent = Math.max(latestIntent, intent);
     busy = true;
     try {
       const r = await api.call(op, args, { intent, shown: op === 'play_return_here' ? viewState.shown : undefined });
+      if (r?.reason === 'session_changed' || (session && session !== viewState.session)) return undefined;
       if (intent !== undefined && intent !== latestIntent) return undefined;
       note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
       return r && r.status === 'done' ? r.value : undefined;
@@ -343,7 +353,7 @@ export function mount(host, api) {
       const desc = el('div', 'rt__desc', item);
       desc.textContent = api.pick(bp.describe || {});
       const hits = el('span', 'rt__mut', item);
-      hits.textContent = bp.hits ? `${bp.hits} ${tx('hits')}` : '';
+      hits.textContent = bp.hits ? countText('hits', bp.hits) : '';
       const del = Button.lease();
       del.mount(item, { label: '×', variant: 'ghost', title: tx('remove'), onClick: () => act('breakpoint_remove', { id: bp.id }) });
       bpRows.push({ toggle, del });
@@ -462,7 +472,7 @@ export function mount(host, api) {
       if ((on || sel) && reveal) { reveal = false; item.scrollIntoView({ block: 'nearest' }); }
       item.title = r.id;                           // имя записи — подсказкой: в строке оно не помещается
       const desc = el('div', 'rt__desc', item);
-      desc.textContent = `${r.recording ? '● ' : ''}${recordingLabel(r.id, r.started, api.lang, new Date())} · ${r.frames} ${tx('frames')}`;
+      desc.textContent = `${r.recording ? '● ' : ''}${recordingLabel(r.id, r.started, api.lang, new Date())} · ${countText('frames', r.frames)}`;
       const progress = (model.packing || {})[r.id];
       const packing = typeof progress === 'number';
       if (!packing && r.packed && wantDownload.has(r.id)) { wantDownload.delete(r.id); download(r.id); }
@@ -521,15 +531,23 @@ export function mount(host, api) {
   }
 
   const offView = api.on('world_view', (v) => {
+    const reconnected = viewState.session && v.session && v.session !== viewState.session;
     viewState = v; latestIntent = Math.max(latestIntent, v.intent);
+    if (reconnected) {
+      myKey = null;
+      note.textContent = '';
+      loadWindowKey();
+      refreshList();
+    }
     if (v.phase === 'error') { viewError = true; note.textContent = tx('failed') + (v.error || ''); }
     else if (viewError) { viewError = false; note.textContent = ''; }
     syncShown(); paintPlayback();
   });
   const offState = api.on('state', (ev) => { model = fold(ev); onModel(); });
-  const offLang = api.on('lang', () => { paintForm(); paint(); });
+  const offLang = api.on('lang', () => { rules = new Intl.PluralRules(api.lang); paintForm(); paint(); });
   const offOpen = api.on('open', opened);
-  call('whoami').then((v) => { if (v) { myKey = v.window; paint(); } });
+  function loadWindowKey() { call('whoami').then((v) => { if (v) { myKey = v.window; paint(); } }); }
+  loadWindowKey();
   paintForm();
   onModel();
   opened(api.opened);

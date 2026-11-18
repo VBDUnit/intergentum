@@ -19,6 +19,10 @@ from modules.recorder import model, state, storage
 MODEL_PERIOD = 1.0
 
 
+class FinalizationError(RuntimeError):
+    """Писатель не успел завершить запись до выгрузки модуля."""
+
+
 class Session:
     def __init__(self, index, context):
         self.index = index
@@ -75,16 +79,20 @@ async def start():
     return session
 
 
-async def stop():
-    """Остановить идущую запись (финальный кадр, освобождение контекста); не идёт — `False`."""
+async def stop(*, require_finalized=False):
+    """Остановить запись и освободить контекст. При перемотке ошибка записи прерывает замещение мира."""
     session = state.RECORDING.get()
     if session is None:
         return False
     session.stop.set()
     while not await session.done.try_wait_for(1.0):
         if not state.alive():
+            if require_finalized:
+                raise FinalizationError('писатель ещё работает, модуль выгружается')
             break
     await _finish(session)
+    if require_finalized and session.failed is not None:
+        raise session.failed
     return True
 
 
@@ -100,7 +108,7 @@ async def _finish(session):
         _write_failed(session, error)
     finally:
         ctx.kernel_release_capture_context_atomic(session.context)
-    model.set_values(**{model.RECORDING: None, model.RECORDINGS: recordings_value()})
+        model.set_values(**{model.RECORDING: None, model.RECORDINGS: recordings_value()})
     ctx.kernel_notify_atomic(SEVERITY_INFO, 'recorder.recording_stopped',
                              {'recording': session.index.name, 'frames': session.frames})
 

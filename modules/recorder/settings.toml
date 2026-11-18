@@ -3,7 +3,7 @@
 # Модуль записи, перемотки и отладки (ТЗ `TZ_module_recorder` §12).
 
 #@ title = { ru = "Запись и перемотка", en = "Recording and rewind" }
-#@ help = { ru = "Пишет жизнь системы кадрами на диск, показывает запись в окне, перематывает систему на записанный момент, ставит её на паузу по точкам останова.", en = "Records the life of the system as frames on disk, shows a recording in the window, rewinds the system to a recorded moment, pauses it at breakpoints." }
+#@ help = { ru = "Записывает состояние системы по кадрам, позволяет просматривать записи и возвращаться к выбранному моменту. По точкам останова приостанавливает работу системы.", en = "Records the life of the system as frames on disk, shows a recording in the window, rewinds the system to a recorded moment, pauses it at breakpoints." }
 
 [module]
 name = "recorder"
@@ -16,37 +16,37 @@ name = "recorder"
 #@ default = 10.0
 fps = 10.0
 #@ title = { ru = "Полный кадр каждые N кадров", en = "Full frame every N frames" }
-#@ help = { ru = "Полный кадр — опора перемотки: чем реже, тем меньше места и тем дольше доматывать до нужного момента.", en = "A full frame is the anchor of rewinding: the rarer, the less disk space and the longer it takes to reach a moment." }
+#@ help = { ru = "Чем реже сохраняются полные кадры, тем меньше места занимает запись и тем больше кадров нужно прочитать для перемотки.", en = "A full frame is the anchor of rewinding: the rarer, the less disk space and the longer it takes to reach a moment." }
 #@ type = "int"
 #@ default = 300
 i_every_frames = 300
-#@ title = { ru = "Начинать запись сама", en = "Start recording by itself" }
-#@ help = { ru = "Запись начинается при старте системы, как только известна папка записей, — без кнопки. Для прогонов без человека и окна.", en = "Recording starts when the system starts, as soon as the recordings folder is known — no button needed. For runs with no person and no window." }
+#@ title = { ru = "Автоматически начинать запись при запуске системы", en = "Start recording automatically on system startup" }
+#@ help = { ru = "Запись начинается после обычного запуска системы, когда доступна папка записей. Загрузка снимка запись не запускает.", en = "Recording starts after normal system startup, when the recordings folder is available. Loading a snapshot does not start recording." }
 #@ type = "bool"
 #@ default = false
 autostart = false
 
 #@ title = { ru = "Хранилище", en = "Storage" }
 [storage]
-#@ title = { ru = "Папка записей без модуля файлов", en = "Recordings folder without the files module" }
-#@ help = { ru = "Записи лежат в рабочей папке, в подпапке recordings. Если рабочей папки нет — здесь. Пусто — папка настроек пользователя.", en = "Recordings live in the working folder, subfolder recordings. If there is no working folder — here. Empty — the user settings folder." }
+#@ title = { ru = "Резервная папка записей", en = "Fallback recordings folder" }
+#@ help = { ru = "Используется, если рабочая папка не задана. Если оставить поле пустым, записи будут храниться в recorder/recordings в папке настроек пользователя.", en = "Used when no working folder is configured. If left blank, recordings go to recorder/recordings under the user settings folder." }
 #@ default = ""
 fallback_dir = ""
 
 #@ title = { ru = "Просмотр", en = "Playback" }
 [playback]
-#@ title = { ru = "Предел ответа с кадрами, байт", en = "Frames answer limit, bytes" }
-#@ help = { ru = "Сколько байт кадров отдавать окну за один запрос; остальное окно дотянет следующим.", en = "How many bytes of frames are given to a window per request; the window fetches the rest with the next one." }
+#@ title = { ru = "Максимальный объём кадров в ответе, байт", en = "Maximum frame data per response, bytes" }
+#@ help = { ru = "Предел объёма кадров за один запрос. Если один кадр больше предела, он передаётся целиком.", en = "Maximum frame data per request. If a single frame exceeds the limit, it is sent in full." }
 #@ type = "int"
 #@ default = 4194304
 max_response_bytes = 4194304
-#@ title = { ru = "Предел окна тела, байт", en = "Body window limit, bytes" }
+#@ title = { ru = "Максимальный размер порции бинарных данных, байт", en = "Maximum binary data per response, bytes" }
 #@ help = { ru = "Сколько байт тела бинарного чанка отдавать окну за один запрос.", en = "How many bytes of a binary chunk body are given to a window per request." }
 #@ type = "int"
 #@ default = 4194304
 max_body_window_bytes = 4194304
-#@ title = { ru = "Гасить анимацию графа, пока мотаю", en = "Freeze graph animation while scrubbing" }
-#@ help = { ru = "Пока тянешь ползунок записи, граф в этом окне перестраивается мгновенно, без анимации. Отпустил — через секунду анимация возвращается.", en = "While you drag the recording slider, the graph in this window rebuilds instantly, without animation. Released — the animation returns a second later." }
+#@ title = { ru = "Отключать анимацию графа при перетаскивании ползунка", en = "Disable graph animation while scrubbing" }
+#@ help = { ru = "При перетаскивании ползунка записи граф обновляется без анимации. Анимация возвращается через секунду после последнего движения.", en = "While scrubbing, the graph updates without animation. Animation resumes one second after the last movement." }
 #@ type = "bool"
 #@ default = true
 freeze_graph_while_scrubbing = true
@@ -54,12 +54,12 @@ freeze_graph_while_scrubbing = true
 #@ title = { ru = "Точки останова", en = "Breakpoints" }
 [breakpoints]
 #@ title = { ru = "Акты по умолчанию", en = "Default acts" }
-#@ help = { ru = "Какие акты ловит точка «вызван акт», если список не задан: чтение и запись файлов.", en = "Which acts the «act called» breakpoint catches when no list is given: reading and writing files." }
+#@ help = { ru = "Акты, на которые реагирует точка останова «Вызван акт», если её список актов пуст. Изначально в списке акты чтения и записи файлов.", en = "Which acts the «act called» breakpoint catches when no list is given: reading and writing files." }
 #@ type = "list"
 #@ default = ["fs.file.read", "fs.file.read_async", "fs.file.write", "fs.file.write_async", "fs.file.append", "fs.file.append_async", "fs.binary.read", "fs.binary.read_async", "fs.binary.write", "fs.binary.write_async", "fs.binary.append", "fs.binary.append_async", "fs.binary.patch", "fs.binary.patch_async", "fs.binary.stream_read.begin", "fs.binary.stream_write.begin", "fs.file.session.open", "fs.file.session.open_async"]
 default_acts = ["fs.file.read", "fs.file.read_async", "fs.file.write", "fs.file.write_async", "fs.file.append", "fs.file.append_async", "fs.binary.read", "fs.binary.read_async", "fs.binary.write", "fs.binary.write_async", "fs.binary.append", "fs.binary.append_async", "fs.binary.patch", "fs.binary.patch_async", "fs.binary.stream_read.begin", "fs.binary.stream_write.begin", "fs.file.session.open", "fs.file.session.open_async"]
-#@ title = { ru = "Проверка точек по времени, с", en = "Time breakpoints check, s" }
-#@ help = { ru = "Как часто проверять точки «наступили дата и время».", en = "How often «date and time reached» breakpoints are checked." }
+#@ title = { ru = "Интервал проверки точек останова по времени, с", en = "Time breakpoints check, s" }
+#@ help = { ru = "Как часто проверять точки останова «Наступило время».", en = "How often «date and time reached» breakpoints are checked." }
 #@ type = "float"
 #@ default = 1.0
 time_poll_seconds = 1.0
@@ -67,7 +67,7 @@ time_poll_seconds = 1.0
 #@ title = { ru = "Меню ноды", en = "Node menu" }
 [menu]
 #@ title = { ru = "Подменю «Отладка» на нодах", en = "«Debugging» submenu on nodes" }
-#@ help = { ru = "Точки останова прямо из меню агента и тула: встать, когда нода напишет, исчезнет или вызовет тул.", en = "Breakpoints right from the agent and tool menu: pause when the node writes, is gone or calls a tool." }
+#@ help = { ru = "Позволяет поставить точку останова из меню агента или тула. Система приостановится, когда активность напишет сообщение, исчезнет или вызовет тул.", en = "Breakpoints right from the agent and tool menu: pause when the node writes, is gone or calls a tool." }
 #@ type = "bool"
 #@ default = true
 debug_menu = true
@@ -75,7 +75,7 @@ debug_menu = true
 #@ title = { ru = "Упаковка записи", en = "Packing a recording" }
 [pack]
 #@ title = { ru = "Степень сжатия архива", en = "Archive compression level" }
-#@ help = { ru = "Сжатие .tar.xz: 0 — быстро и крупно, 9 — медленно и мельче всего. 6 — разумная середина.", en = "The .tar.xz compression: 0 — fast and large, 9 — slow and smallest. 6 is a sensible middle." }
+#@ help = { ru = "Для архива .tar.xz уровень 0 даёт самое быстрое сжатие, а уровень 9 — самый компактный архив.", en = "The .tar.xz compression: 0 — fast and large, 9 — slow and smallest. 6 is a sensible middle." }
 #@ type = "int"
 #@ min = 0
 #@ max = 9
@@ -84,13 +84,13 @@ preset = 6
 
 #@ title = { ru = "Отладка сборки", en = "Build debugging" }
 [debug]
-#@ title = { ru = "Дамп утверждений при старте", en = "Dump assertions at start" }
-#@ help = { ru = "После загрузки всех модулей записать в файл перечень всех утверждений движка правил: имя, владелец, параметры, фразы. Нужно, чтобы составлять права на тулы.", en = "After all modules load, write the list of all rules-engine assertions to a file: name, owner, parameters, phrases. Useful for writing tool rights." }
+#@ title = { ru = "Сохранять список утверждений при запуске системы", en = "Dump assertions at start" }
+#@ help = { ru = "После загрузки всех модулей сохраняет в файл имена, владельцев, параметры и фразы утверждений движка правил. Список помогает настраивать права на тулы.", en = "After all modules load, write the list of all rules-engine assertions to a file: name, owner, parameters, phrases. Useful for writing tool rights." }
 #@ type = "bool"
 #@ default = false
 assertions_dump = false
-#@ title = { ru = "Файл дампа утверждений", en = "Assertions dump file" }
-#@ help = { ru = "Относительный путь — от рабочей папки (без неё — от папки настроек пользователя).", en = "A relative path is taken from the working folder (without one — from the user settings folder)." }
+#@ title = { ru = "Файл списка утверждений", en = "Assertions dump file" }
+#@ help = { ru = "Относительный путь отсчитывается от рабочей папки. Если она не задана, путь отсчитывается от папки recorder в настройках пользователя.", en = "A relative path is taken from the working folder (without one — from the user settings folder)." }
 #@ type = "string"
 #@ default = "assertions.md"
 assertions_dump_path = "assertions.md"

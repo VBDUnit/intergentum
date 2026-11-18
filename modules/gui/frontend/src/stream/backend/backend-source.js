@@ -51,6 +51,7 @@ export function createBackendSource(cfg) {
   let position = null;              // последняя применённая позиция кольца
   let ready = false;                // снимок взят: кадры потока можно применять
   let snapshotting = null;          // Promise взятия снимка
+  let snapshotController = null;
   let pending = [];                 // кадры, пришедшие до снимка: { position, frame }
   let held = [];                    // кадры на паузе: { position, frame } | pulse
   let controller = null;            // AbortController текущего потока
@@ -106,13 +107,16 @@ export function createBackendSource(cfg) {
 
   async function takeSnapshot() {
     if (snapshotting) return snapshotting;
-    snapshotting = (async () => {
+    const ctl = snapshotController = new AbortController();
+    const job = (async () => {
       ready = false;
-      const r = await fetch(url('/api/snapshot'), { headers: headers(), cache: 'no-store' });
+      const r = await fetch(url('/api/snapshot'), { headers: headers(), cache: 'no-store', signal: ctl.signal });
+      if (ctl.signal.aborted) return;
       if (r.status === 401) { reject('снимок'); throw new Error('снимок: HTTP 401'); }
       if (!r.ok) throw new Error(`снимок: HTTP ${r.status}`);
       const block = new Uint8Array(await r.arrayBuffer());
       const { values } = await decodeBlock(block);
+      if (ctl.signal.aborted) return;
       if (values.length !== 1) throw new Error(`снимок: в блоке ${values.length} значений`);
       const f = expect(values[0], CMD.SNAPSHOT, 'снимок');
       stats.snapshots++;
@@ -126,12 +130,19 @@ export function createBackendSource(cfg) {
         if (p.pulse !== undefined) onFrame(PULSE.slice(), p.pulse);
         else deliverFrame(p.position, p.frame);
       }
-    })().finally(() => { snapshotting = null; });
+    })().catch((error) => { if (!ctl.signal.aborted) throw error; }).finally(() => {
+      if (snapshotController === ctl) { snapshotting = null; snapshotController = null; }
+    });
+    snapshotting = job;
     return snapshotting;
   }
 
   function snapshotSoon() {
-    takeSnapshot().catch((e) => { if (rejected) return; stats.errors++; stats.lastError = e.message; reconnectSoon(); });
+    takeSnapshot().catch((e) => {
+      if (rejected || !alive) return;
+      stats.errors++; stats.lastError = e.message;
+      controller?.abort();  // текущий поток сам поставит переподключение; второй читатель одновременно не нужен
+    });
   }
 
   async function handleBlock(values) {
@@ -154,6 +165,15 @@ export function createBackendSource(cfg) {
         if (pos !== null && ready && position !== null && pos > position) position = pos;
         if (kind === 'hello') {
           const fresh = value.session !== session;
+          if (fresh) {
+            snapshotController?.abort();
+            snapshotting = null;
+            snapshotController = null;
+            ready = false;
+            position = null;
+            pending = [];
+            held = [];
+          }
           session = value.session;
           hello = value;
           for (const fn of sessionWaiters.splice(0)) fn();
@@ -161,7 +181,7 @@ export function createBackendSource(cfg) {
           if (value.caps) notice('caps', value.caps);
           if (value.look) notice('look', value.look);
           notice('hello', value);
-          if (fresh || !ready) { pending = []; snapshotSoon(); }
+          if (!ready) snapshotSoon();
           return;
         }
         notice(kind, value);
@@ -273,6 +293,7 @@ export function createBackendSource(cfg) {
       clearTimeout(retryTimer); retryTimer = null;
       clearInterval(watchdog); watchdog = null;
       if (controller) controller.abort();
+      snapshotController?.abort();
     },
     pause(on) {
       paused = on;
@@ -301,6 +322,7 @@ export function createBackendSource(cfg) {
     async command(bytes, deadlineMs = COMMAND_DEADLINE_MS) {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), deadlineMs);
+      let sentSession = null;
       try {
         if (!session) {
           await new Promise((resolve, reject) => {
@@ -308,13 +330,19 @@ export function createBackendSource(cfg) {
             ctl.signal.addEventListener('abort', () => reject(new Error('команда: сессии нет')), { once: true });
           });
         }
+        sentSession = session;
         const r = await fetch(url('/api/command'), {
           method: 'POST', body: bytes, cache: 'no-store', signal: ctl.signal,
-          headers: headers(Object.assign({ 'Content-Type': 'application/octet-stream' }, session ? { 'X-Session': session } : {})),
+          headers: headers({ 'Content-Type': 'application/octet-stream', 'X-Session': sentSession }),
         });
         if (!r.ok) throw new Error(`команда: HTTP ${r.status}`);
-        return new Uint8Array(await r.arrayBuffer());
+        const answer = new Uint8Array(await r.arrayBuffer());
+        if (sentSession !== session) throw new Error('Сеанс интерфейса сменился');
+        return answer;
       } catch (e) {
+        if (sentSession !== null && sentSession !== session) {
+          throw Object.assign(new Error('Сеанс интерфейса сменился'), { code: 'session_changed' });
+        }
         if (ctl.signal.aborted) throw new Error(`команда: нет ответа за ${deadlineMs / 1000} с`);
         throw e;
       } finally {

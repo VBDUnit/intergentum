@@ -43,18 +43,21 @@ GRAPHS = 'graphs'
 _SET = {}
 
 
-def module_set(with_files=False, with_graphs=False):
+def module_set(with_files=False, with_graphs=False, recorder_http=False):
     """Папка набора: копия модуля gui (с фронтендом стенда) и подставной `net` — одна на процесс тестов; `with_files` —
     отдельный набор ещё и с настоящим модулем файлов (рабочая папка — свой временный каталог `workspace` набора);
-    `with_graphs` — ещё и с модулем графов (тулы связей)."""
-    key = (with_files, with_graphs)
+    `with_graphs` — с модулем графов; `recorder_http` — с настоящим `net` и рекордером."""
+    key = (with_files, with_graphs, recorder_http)
     if key not in _SET:
         import atexit
         folder = tempfile.mkdtemp(prefix='gui-stand-')
         atexit.register(shutil.rmtree, folder, True)
         ignore = shutil.ignore_patterns('__pycache__', 'tests')
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=ignore)
-        shutil.copytree(NET_DIR, os.path.join(folder, NET), ignore=ignore)
+        shutil.copytree(os.path.join(ROOT, 'modules', NET) if recorder_http else NET_DIR,
+                        os.path.join(folder, NET), ignore=ignore)
+        if recorder_http:
+            shutil.copytree(os.path.join(ROOT, 'modules', 'recorder'), os.path.join(folder, 'recorder'), ignore=ignore)
         shutil.copytree(PROBE_DIR, os.path.join(folder, PROBE), ignore=ignore)
         for name in REAL + ((FILES,) if with_files else ()) + ((GRAPHS,) if with_graphs else ()):
             shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)

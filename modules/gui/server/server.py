@@ -13,6 +13,8 @@
 import asyncio
 
 from kernel.activities.errors import ActivityNotFoundError
+from kernel.acts.errors import TalonError
+from kernel.modules.errors import ModuleContextDeadError
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from sync.async_floor import AsyncManualResetEvent
 from sync.collections_concurrent import ConcurrentDict
@@ -67,7 +69,7 @@ class GuiServer:
         self._listener = None
         self._alive = False
         self._group = None
-        #: Сервер погашен целиком (слушатель закрыт) — по нему ждёт рестарт обвязки на том же порту.
+        #: Результат остановки готов. Состояние слушателя проверяется отдельно.
         self.stopped = AsyncManualResetEvent(name=f'gui-server-stopped:{config.port}')
         #: Запросы, чьё тело ещё приходит порциями: талон сессии → `Request`.
         self._requests = ConcurrentDict(name='gui-requests-with-body')
@@ -138,6 +140,10 @@ class GuiServer:
 
     def is_alive(self):
         return self._alive
+
+    @property
+    def port_released(self):
+        return self.stopped.is_set() and self._listener is None
 
     def in_zone(self, room_id):
         """Комната в зоне этого интерфейса: своя комната GUI-активности или вложенная в неё (цепочка комнат вверх).
@@ -233,6 +239,13 @@ class GuiServer:
     async def _handle(self, request):
         try:
             await self.routes.dispatch(request)
+        except asyncio.CancelledError:
+            # Иначе net при закрытии слушателя ждёт последнюю порцию начатого ответа (например /api/stream).
+            try:
+                await self._transport.close(request.session)
+            except (ConnectionError, TalonError, ModuleContextDeadError):
+                pass  # клиент ушёл, ответ завершён или транспорт убирает ресурсы при выгрузке модулей
+            raise
         except ConnectionError:
             pass            # браузер ушёл — штатно: сессию просто забываем (ответ сессии net 23.10)
         except TimeoutError:
@@ -256,8 +269,8 @@ class GuiServer:
         self.broadcaster.shutdown()
         try:
             if self._listener is not None:
-                listener, self._listener = self._listener, None
-                await self._transport.close(listener)
+                await self._transport.close(self._listener)
+                self._listener = None
                 config = self.config
                 self._ctx.kernel_notify_atomic(SEVERITY_INFO, 'gui.stopped',
                                                {'bind': config.bind, 'port': config.port, 'tls': config.tls})

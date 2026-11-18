@@ -2,6 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля записи: просмотр окнами gui, удаление, «Вернуться сюда» (ТЗ `TZ_module_recorder` §13, п. 5–8, 10)."""
 import os
+from pathlib import Path
+from unittest.mock import patch
 
 from kernel.entities.message import Message
 from kernel.serialization.format import EMPTY_MAGIC
@@ -119,6 +121,10 @@ class PlaybackTest(RecorderStandCase):
 
 
 class DeleteAndSeekTest(RecorderStandCase):
+    def recording_contents(self, name):
+        folder = Path(self.root_dir, name)
+        return {path.relative_to(folder): path.read_bytes() for path in folder.rglob('*') if path.is_file()}
+
     async def test_delete_refuses_running_and_makes_watchers_gone(self):
         recording = await self.record_some(('a',))
         target = (await self.tab('play_open', {'recording': recording}))['world_view']['position']
@@ -133,28 +139,82 @@ class DeleteAndSeekTest(RecorderStandCase):
         listed = await self.tab('recordings')
         self.assertEqual([item['id'] for item in listed['items']], [running])
 
-    async def test_return_here_rewinds_world_and_cuts_the_future(self):
+    async def test_return_here_rewinds_world_and_keeps_the_entire_recording(self):
         bp = await self.call('recorder_set_breakpoint', {'kind': 'agent_gone'})
         recording = await self.record_some(('раз', 'два', 'три'))
         files = self.files(recording)
+        contents = self.recording_contents(recording)
         position = len(files) - 2
         other = (await self.tab('play_open', {'recording': recording, 'position': position}, OTHER))['world_view']
         opened = await self.tab('play_open', {'recording': recording, 'position': position})
         self.say('после записи')
         answer = await self.tab('play_return_here', window=dict(self.window, world_view_shown=opened['world_view']))
         self.assertIsNone(answer['world_view'])
-        self.assertEqual(answer['seek']['dropped'], 1)
+        self.assertEqual(answer['seek']['dropped'], 0)
         self.assertEqual(self.texts(self.kernel, self.root), ['раз', 'два'])
         self.assertTrue(self.paused(), 'мир остаётся на паузе')
-        self.assertEqual(len(self.files(recording)), len(files) - 1, 'будущее стёрто')
-        gone = await self.call('gui_world_view_frames', recording, None, other['position'], OTHER)
-        self.assertEqual(gone, {'gone': True})
+        self.assertEqual(self.recording_contents(recording), contents)
+        self.assertIn('frames', await self.call('gui_world_view_frames', recording, None, other['position'], OTHER))
+        with as_module(MODULE):
+            await self.module('storage').scan()
+        self.assertEqual((await self.tab('play_open', {'recording': recording}))['frame']['count'], len(files))
         self.assertIsNone(self.state.RECORDING.get())
         listed = await self.call('recorder_list_breakpoints')
         self.assertEqual([item['id'] for item in listed], [bp], 'точки перемотку пережили')
         self.assertFalse(listed[0]['hit'], 'снос мира при вливании точку «исчез агент» не будит')
         self.assertTrue(self.notifications(self.kernel, code='recorder.seek_performed'))
         self.resume()
+
+    async def test_return_to_active_or_other_recording_finalizes_current_recording(self):
+        target = await self.record_some(('состояние в записи',))
+        original = self.recording_contents(target)
+        for seek_active in (True, False):
+            with self.subTest(seek_active=seek_active):
+                active = await self.call('recorder_start_recording')
+                session = self.state.RECORDING.get()
+                with as_module('tester'):
+                    self.kernel.globals.kernel_pause_world_atomic()
+                old_files = self.recording_contents(active)
+                self.say('сообщение для финального кадра')
+                await self.call('recorder_seek', active if seek_active else target, 0)
+                self.assertTrue(session.done.is_set())
+                self.assertIsNone(self.state.RECORDING.get())
+                self.assertTrue(self.paused())
+                self.assertEqual(self.recording_contents(target), original)
+                new_files = self.recording_contents(active)
+                self.assertEqual({path: new_files[path] for path in old_files}, old_files)
+                self.assertGreater(len(new_files), len(old_files), 'финальный кадр сохранён')
+                self.resume()
+                self.assertIsNone(self.state.RECORDING.get())
+        self.assertNotEqual(await self.call('recorder_start_recording'), active)
+
+    async def test_corrupt_target_does_not_pause_or_stop_recording(self):
+        target = await self.record_some(('состояние в записи',))
+        Path(self.root_dir, target, self.files(target)[0]).write_bytes(b'invalid frame')
+        await self.call('recorder_start_recording')
+        session = self.state.RECORDING.get()
+        with self.assertRaisesRegex(RuntimeError, 'чтение кадров записи'):
+            await self.call('recorder_seek', target, 0)
+        self.assertIs(self.state.RECORDING.get(), session)
+        self.assertFalse(session.stop.is_set())
+        self.assertFalse(self.paused())
+
+    async def test_failed_finalization_does_not_apply_snapshot(self):
+        target = await self.record_some(('состояние в записи',))
+        with as_module('tester'):
+            self.kernel.globals.kernel_pause_world_atomic()
+        self.say('живой мир перед переходом')
+        await self.call('recorder_start_recording')
+
+        async def fail_write(_session, frame):
+            frame.release()
+            raise OSError('ошибка записи')
+
+        with patch.object(self.module('recording'), 'write', fail_write):
+            with self.assertRaisesRegex(RuntimeError, 'завершение текущей записи'):
+                await self.call('recorder_seek', target, 0)
+        self.assertIn('живой мир перед переходом', self.texts(self.kernel, self.root))
+        self.assertIsNone(self.state.RECORDING.get())
 
     async def test_return_here_refuses_an_unshown_target(self):
         recording = await self.record_some(('раз', 'два'))

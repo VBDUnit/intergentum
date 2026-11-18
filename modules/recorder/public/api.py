@@ -103,7 +103,7 @@ async def recorder_delete_recording(name):
 
 
 async def recorder_seek(name, position):
-    """Перемотать мир на кадр записи («Вернуться сюда» без окна) → сводка; мир остаётся на паузе."""
+    """Перемотать мир на кадр записи. Текущая запись прекращается, файлы сохраняются, мир остаётся на паузе."""
     if type(position) is not int:
         raise ValueError(f'position — целое, получено {position!r}')
     async with state.OPERATIONS.held(state.alive):

@@ -7,10 +7,14 @@
 TLS без пары, битый список пользователей, порт занят) — текстом ответа. Снапшот-контракт — рестарт обвязки тем же
 конфигом из I-состояния тула (`snapshot.py`): тот же автотокен, браузер повторно не открывается, ссылка повторно не
 печатается (лента приехала со снимком)."""
+import asyncio
+
+from kernel.acts.errors import TalonError
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from kernel.notifications import SEVERITY_WARNING
+from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.tools import ToolArgument
+from sync.errors import WaitExhaustedError
 
 from modules.gui import state
 from modules.gui import texts
@@ -21,8 +25,8 @@ from modules.gui.server.server import GuiServer
 NAME = 'launch_gui'
 GROUP = 'gui'
 BROWSER_ACT = 'gui.browser.open'
-#: Сколько квантов ожидания (слой 006) рестарт ждёт, пока прежний сервер на том же порту погаснет.
-RELEASE_QUANTA = 30
+
+
 def _say(text):
     activity = state.CTX.kernel_get_current_activity_atomic()
     activity.feed.add_message_atomic(Message((TextChunk(text),), author=activity.id))
@@ -49,18 +53,20 @@ def _forget(registry, key, server):
     registry.update_or_remove(key, lambda found, value: (found and value is not server, value))
 
 
-async def _port_released(port):
+async def _port_released(ctx, port):
     """Прежний сервер этого процесса на том же порту ещё гаснет (вливание снимка заменило мир: старое тело отменено,
     новое уже стартует) — дождаться, пока он закроет слушатель; иначе порт «занят» самим собой."""
     found, previous = state.PORTS.try_get(port)
     if not found:
-        return
-    quanta = [0]
+        return True
+    await previous.stopped.wait(lambda: ctx.is_alive)
+    return previous.port_released
 
-    def sane():
-        quanta[0] += 1
-        return quanta[0] <= RELEASE_QUANTA
-    await previous.stopped.wait(sane)
+
+async def _restore_failed(ctx, port, phase, reason):
+    ctx.kernel_notify_atomic(SEVERITY_ERROR, 'gui.restore_failed', {'port': port, 'phase': phase, 'reason': reason})
+    # Окончание тела корневого тула завершает комнату. Сохраняем восстановленную комнату до отмены тела.
+    await asyncio.get_running_loop().create_future()
 
 
 async def run(config, *, fresh, wait_port=False):
@@ -72,11 +78,13 @@ async def run(config, *, fresh, wait_port=False):
     activity_id = activity.id
     server = GuiServer(ctx, config, state.SETTINGS, activity_id, activity.room_id)
     try:
-        if wait_port:
-            await _port_released(config.port)
+        if wait_port and not await _port_released(ctx, config.port):
+            await _restore_failed(ctx, config.port, 'release', 'закрытие прежнего слушателя не подтверждено')
         try:
             await server.start()
         except OSError as error:
+            if wait_port:
+                await _restore_failed(ctx, config.port, 'listen', str(error))
             return texts.refusal('port_busy', port=config.port, error=error)
         state.SERVERS.set(activity_id, server)
         state.PORTS.set(config.port, server)
@@ -92,8 +100,13 @@ async def run(config, *, fresh, wait_port=False):
         return None
     finally:
         _forget(state.SERVERS, activity_id, server)
-        await server.stop()
-        _forget(state.PORTS, config.port, server)
+        try:
+            await server.stop()
+        except (OSError, TalonError, WaitExhaustedError) as error:
+            ctx.kernel_notify_atomic(SEVERITY_ERROR, 'gui.stop_failed', {'port': config.port, 'reason': str(error)})
+        finally:
+            if server.port_released:
+                _forget(state.PORTS, config.port, server)
 
 
 def _open_browser(url):

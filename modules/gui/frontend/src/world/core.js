@@ -62,6 +62,8 @@ export function createCore(post) {
   let log = [];                    // события для консоли с прошлой пачки
   let queue = Promise.resolve();   // кадры применяются строго по одному
   let noticeRevision = -1;
+  let noticeSession = null;
+  let awaitingLiveI = false;
   const st = {
     frames: 0, iFrames: 0, pFrames: 0, degenerate: 0, bytes: 0, applyMs: 0, applyMax: 0, lastKind: '', lastNumber: null,
     anomalies: 0, errors: 0, gaps: 0, packs: 0, packBytes: 0, ghostsDissolved: 0, startedAt: performance.now(),
@@ -79,6 +81,8 @@ export function createCore(post) {
 
   function startSource(cfg) {
     if (source) source.stop();
+    noticeSession = null;
+    awaitingLiveI = false;
     leaveView(false);
     freshWorld();
     noticeRevision = -1;
@@ -100,15 +104,26 @@ export function createCore(post) {
   async function onNotice(u8) {
     try {
       const n = u8 instanceof Uint8Array ? await decodeNotice(u8) : u8;
+      const freshSession = n.kind === 'hello' && typeof n.value?.session === 'string' && n.value.session !== noticeSession;
+      if (freshSession) {
+        const replacing = noticeSession !== null;
+        noticeSession = n.value.session;
+        noticeRevision = -1;
+        leaveView(false);
+        if (replacing) {
+          awaitingLiveI = true;
+          clearTimeout(ghostTimer);
+          freshWorld();
+        }
+      }
       // «живой мир» приходит пустым значением (null из 078 канал отдаёт и как {}): мир модуля — только с модулем
       const spec = (v) => (v && typeof v === 'object' && v.module ? v : null);
-      const value = n.kind === 'world_view' ? n.value : n.kind === 'hello' && n.value ? n.value.world_view : undefined;
+      const value = n.kind === 'world_view' ? n.value : n.kind === 'hello' ? n.value?.world_view : undefined;
+      if (value?.revision < noticeRevision) return;
       if (value !== undefined) {
-        if (value && value.revision != null) {
-          if (value.revision < noticeRevision) return;
-          noticeRevision = value.revision;
-        }
-        onView(spec(value));
+        if (value?.revision != null) noticeRevision = value.revision;
+        const selected = spec(value);
+        if (selected || !freshSession) onView(selected);
       }
       post({ type: 'notice', kind: n.kind, value: n.value });
     } catch (e) { note('error', `уведомление не разобрано: ${e.message}`); }
@@ -169,13 +184,13 @@ export function createCore(post) {
   function leaveView(live) {
     clearTimeout(viewTimer);
     if (!view) {
-      post({ type: 'world_view_status', phase: 'idle', intent: viewIntent, scope: viewScope, shown: null, spec: null });
+      post({ type: 'world_view_status', phase: 'idle', intent: viewIntent, scope: viewScope, session: noticeSession, shown: null, spec: null });
       if (live && viewIntent > 0 && source) source.requestI();
       return;
     }
     view.dispose(); view = null; wLive = null; viewLoading = false; viewScope++;
     if (pendingViewPack) { pendingViewPack.resolve(false); pendingViewPack = null; }
-    post({ type: 'world_view_status', phase: 'idle', intent: viewIntent, scope: viewScope, shown: null, spec: null });
+    post({ type: 'world_view_status', phase: 'idle', intent: viewIntent, scope: viewScope, session: noticeSession, shown: null, spec: null });
     if (!live) return;
     freshWorld(); schedulePack();
     if (source) source.requestI();
@@ -205,7 +220,11 @@ export function createCore(post) {
       return;
     }
     if (r.degenerate) st.degenerate++;
-    else if (r.kind === 'I') { st.iFrames++; note('info', `I-кадр №${r.number}: ${u8.length} байт, ${dt.toFixed(1)} мс`); }
+    else if (r.kind === 'I') {
+      awaitingLiveI = false;
+      st.iFrames++;
+      note('info', `I-кадр №${r.number}: ${u8.length} байт, ${dt.toFixed(1)} мс`);
+    }
     else st.pFrames++;
     if (r.kind !== 'I') { st.applyMs += dt; st.applyMax = Math.max(st.applyMax, dt); }
     st.lastKind = r.degenerate ? 'P0' : r.kind;
@@ -251,7 +270,7 @@ export function createCore(post) {
 
   function sendPack() {
     packTimer = null;
-    if (awaitingAck || (view && (viewLoading || view.busy) && !pendingViewPack)) return;
+    if (awaitingAck || ((awaitingLiveI || (view && (viewLoading || view.busy))) && !pendingViewPack)) return;
     packDue = false;
     const pack = buildPack();
     pack.seq = ++packSeq; ackSeq = pack.seq;
@@ -483,12 +502,18 @@ export function createCore(post) {
   async function runCommand(msg) {
     const reply = (status, reason = null, text = null, value = null) => post({ type: 'reply', req: msg.req, status, reason, text, value });
     if (!source || typeof source.command !== 'function') { reply('error', 'no_backend'); return; }
+    const sentSession = noticeSession;
     try {
       const bytes = encodeCommand({ requestId: msg.req, intent: msg.intent, args: msg.args || {} });
       const r = await decodeReply(await source.command(bytes));
+      if (sentSession !== null && sentSession !== noticeSession) { reply('error', 'session_changed'); return; }
       if (r.requestId !== msg.req) { reply('error', 'reply_mismatch', `ответ на ${r.requestId}, ждали ${msg.req}`); return; }
       reply(r.status, r.reason, r.text, r.value);
     } catch (e) {
+      if (e.code === 'session_changed' || (sentSession !== null && sentSession !== noticeSession)) {
+        reply('error', 'session_changed');
+        return;
+      }
       note('error', `команда ${msg.intent}: ${e.message}`);
       reply('error', 'transport', e.message);
     }
@@ -506,7 +531,7 @@ export function createCore(post) {
           if (view) view.invalidate(viewIntent);
           break;
         case 'view_error':
-          if (msg.intent !== viewIntent) break;
+          if (msg.intent !== viewIntent || (msg.session && msg.session !== noticeSession)) break;
           viewLoading = !!view;
           post({ type: 'world_view_status', phase: 'error', intent: viewIntent, error: msg.error });
           if (!view && source) source.requestI();
