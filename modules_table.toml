@@ -2367,7 +2367,7 @@ critical = true
 "texts/ru.toml" = "f33e83b3ef4372bb30bca2881b22e001"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/packages.py" = "6ff6a7b3d12aa2aa0bcabdc4f924c49b"
-"tools/run_python.py" = "1e0d0c59ddb5624ba27ef2c66b2af457"
+"tools/run_python.py" = "d70be79eae662ac436c09d42b6e77759"
 
 [typhon_light]
 critical = true
@@ -2455,7 +2455,7 @@ critical = true
 "texts/en.toml" = "15d51e37d45d67d9fecadd2db74ce302"
 "texts/ru.toml" = "882583742926573ed4849a960c663a6e"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"tools/calculate.py" = "c4204cdc832f57a09d281889d59c7475"
+"tools/calculate.py" = "c2ea874804da8fc0943a4065431b58f0"
 "tools/common.py" = "b4be45bb49693d1810a042598993b684"
 "tools/regex.py" = "3d7b5de55f5f05a7b76510bf51d36c76"
 

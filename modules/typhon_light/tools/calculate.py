@@ -130,7 +130,9 @@ DESCRIPTION_HEAD = {
           '`dir(obj)`, `hasattr(obj, name)`, `try/except/else/finally`, `raise`, `assert`, `del`, the built-in functions, '
           '`math` and `tre` with optional import at module level, `print` and `exit(value)`. '
           'The result is the value of the last expression or exit(value); '
-          'print output is shown in the answer. Input data — the inputs argument: its keys arrive as variables.',
+          'print output is shown in the answer. If you need to process many independent items, '
+          'split them into small batches and pass each batch through `inputs` in a separate `calculate` call. '
+          'Input data — the inputs argument: its keys arrive as variables.',
 }
 DESCRIPTION_MEDIUM = {
     'ru': 'Есть: целые произвольной длины, float, Decimal, строки, байты, списки, словари, множества, кортежи; if/while/'
