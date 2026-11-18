@@ -221,9 +221,12 @@ ov.glow(h, { dir: 'forward'|'back', ms, peak, width, sigmaPer, tail })      // �
 ov.defineAsset(name, { lods: [{ size, src, cols, rows }], frames, fps, loop, curve, hull, pivot, … })
 ov.loadSliced(name, url, { parallax, … })                  // составная линия из нарезки
 h = ov.addLink({ from, to, asset, thickPx | thickWorld, … }) // линия-спрайт
-h = ov.addSprite({ node | at: [x, y], anchor: [u, v], offsetPx, size: [w, h], worldK, asset, clickable, data })
+h = ov.addSprite({ node | at: [x, y], anchor: [u, v], offsetPx, size: [w, h], sizeUnit, worldK, asset, clickable, data })
 h = ov.pulse({ from, to, asset, durMs });  ov.play(h, { fps, loop })
 ```
+Для спрайта с привязкой к ноде `sizeUnit: 'nodeWidth'` задаёт обе стороны `size` в долях её текущей экранной ширины.
+Режим сам учитывает ресайз, зум и вложенность. `worldK` применяется в обычном режиме. `anchor` принимает доли вне
+прямоугольника: например, `[0.5, -0.025]` — над верхним центром, с зазором в 2,5% высоты ноды.
 
 ### 5.3 Маркер — указатель на цель (тип 'marker', `overlay-marker.js`)
 ```js

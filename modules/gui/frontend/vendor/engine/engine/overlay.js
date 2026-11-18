@@ -85,7 +85,7 @@
   R26.CursorTip = CursorTip;
 
   const KIND = { LINK: 1, OBJ: 2 };
-  const F = { ALIVE: 1, CLICK: 2, REMOVE_FADED: 4, ORPHAN: 8, VIS: 16, PULSE: 32, HOVER: 64 };   // HOVER — ловит наведение, не клик
+  const F = { ALIVE: 1, CLICK: 2, REMOVE_FADED: 4, ORPHAN: 8, VIS: 16, PULSE: 32, HOVER: 64, NODE_WIDTH: 128 };   // HOVER — ловит наведение, не клик
   const MAXP = 8;                 // частей у ассета не больше
   const GEN_MUL = 1048576;        // хэндл = слот + поколение·2²⁰ (обычное число, без битовых операций — знак не портится)
   // kMin/kMax (доли продольного растяжения) по умолчанию ВЫКЛ — решение автора 07.10.2026: толщина зависит от масштаба,
@@ -389,6 +389,7 @@
     const an = o.anchor || [0.5, 0.5], off = o.offsetPx || [0, 0], sz = o.size || [32, 32];
     this.ancU[s] = an[0]; this.ancV[s] = an[1]; this.offX[s] = off[0]; this.offY[s] = off[1];
     this.szW[s] = sz[0]; this.szH[s] = sz[1];
+    if (this.bA[s] >= 0 && o.sizeUnit === 'nodeWidth') this.flags[s] |= F.NODE_WIDTH;
     this.worldK[s] = Math.max(0, Math.min(1, num(o.worldK, 0)));
     return this._common(s, o);
   };
@@ -839,11 +840,12 @@
       const r = SG.r;
       if (!this._bodyScreenRect(u, cam, dom, this.bA[s], this.gA[s], r)) return -1;
       x = r[0] + (r[2] - r[0]) * this.ancU[s]; y = r[1] + (r[3] - r[1]) * this.ancV[s];
-      sc = cam.scale * R26.math.getWorldScale(u, this.bA[s]);
+      sc = this.flags[s] & F.NODE_WIDTH ? r[2] - r[0] : cam.scale * R26.math.getWorldScale(u, this.bA[s]);
       SG.nodeOp = this._bodyOp(u, this.bA[s]);
     } else { x = (this.wx[s] - cam.x) * cam.scale; y = (this.wy[s] - cam.y) * cam.scale; }
     x += this.offX[s]; y += this.offY[s];
-    const mul = 1 + (sc - 1) * this.worldK[s], w = this.szW[s] * mul, h = this.szH[s] * mul;
+    const mul = this.flags[s] & F.NODE_WIDTH ? sc : 1 + (sc - 1) * this.worldK[s];
+    const w = this.szW[s] * mul, h = this.szH[s] * mul;
     if (!(w > 0.5) || !(h > 0.5)) return 0;
     const W0 = A.size[0], H0 = A.size[1], mat = this.mat, o = s * MAXP * 6;
     mat[o] = w / W0; mat[o + 1] = 0; mat[o + 2] = 0; mat[o + 3] = h / H0;

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 // Настоящие I/P-кадры → зеркало → binding → штатный движок и декодированные PNG.
 import { createGraphBinding } from '../../modules/gui/frontend/src/views/graph/graph-binding.js';
-import { createLoopEffects, MIN_LOOP_EFFECT_MS } from '../../modules/gui/frontend/src/views/graph/loop-effects.js';
+import { createLoopEffects, LOOP_FADE_MS } from '../../modules/gui/frontend/src/views/graph/loop-effects.js';
 import { createWorld, takeChanges } from '../../modules/gui/frontend/src/world/world.js';
 import { applyFrameBytes } from '../../modules/gui/frontend/src/world/apply.js';
 import { encodeBlock } from '../../modules/gui/frontend/src/stream/codec078/writer.js';
@@ -53,9 +53,7 @@ async function run() {
       B.activity({ id: 'agent', kind: 'agent', room: 'room', emitter: 'room', createdUs: 1 }),
     ], 'I');
     for (let i = 0; i < 180; i++) { binding.flush(); engine.step(1 / 60); }
-    // Оба изменения успели до следующего кадра графа, картинки ещё не загружены.
-    await publish([stage('looping'), B.metaSetRec('activity', 'agent', 'semilocal', 'loop_incidents_count', 'loop_guard', 1)]);
-    await publish([stage('healed')]);
+    await publish([stage('looping')]);
     const deadline = performance.now() + 10000;
     while (sprite() < 0) { if (performance.now() > deadline) throw Error('stars load deadline'); await frame(); tick(); }
     for (let i = 0; i < 10; i++) { await frame(); tick(); }
@@ -67,26 +65,34 @@ async function run() {
     const animationDeadline = performance.now() + 2000;
     while (image.style.backgroundPosition === initialFrame && performance.now() < animationDeadline) { await frame(); tick(); }
     check(image.style.backgroundPosition !== initialFrame, 'raster atlas advances frames');
-    const node = engine.dom.cards.get(body);
-    const swayDeadline = performance.now() + 3000;
-    while (!(node && Math.abs(node._rot) > 0) && performance.now() < swayDeadline) { await frame(); tick(); }
-    check(node && Math.abs(node._rot) > 0, 'real card sways: ' + JSON.stringify({ card: !!node, rot: node?._rot, fx: engine.nodeFx.stats }));
+    check(engine.nodeFx.live.length === 0, 'card has no motion effect');
+    const geometry = (body, slot) => {
+      const rect = [0, 0, 0, 0];
+      check(ov._bodyScreenRect(engine.universe, engine.camera, engine.dom, body, engine.universe.gen[body], rect), 'agent screen rectangle');
+      const [left, top, right, bottom] = ov.aabb.subarray(slot * 4, slot * 4 + 4);
+      check(Math.abs(right - left - (rect[2] - rect[0])) < 0.02, 'stars span current node width');
+      check(Math.abs(bottom - top - (right - left) * 0.5) < 0.02, 'stars retain atlas proportions');
+      check(Math.abs(bottom - rect[1] + (rect[3] - rect[1]) * 0.025) < 0.02, 'relative gap above node');
+    };
     for (const theme of ['dark', 'light']) {
       engine.setTheme(theme); for (let i = 0; i < 4; i++) tick();
       check(image.style.backgroundImage.includes(`dizzy-stars-${theme}.png`), theme + ' raster selected');
-      const rect = [0, 0, 0, 0];
-      check(ov._bodyScreenRect(engine.universe, engine.camera, engine.dom, body, engine.universe.gen[body], rect), 'agent screen rectangle');
-      check(ov.aabb[slot * 4 + 3] <= rect[1] - 5.9, 'entire sprite above head: ' + theme);
+      geometry(body, slot);
     }
     const camera = engine.getCamera(), width = ov.aabb[slot * 4 + 2] - ov.aabb[slot * 4];
     engine.flyToPoint(camera.cx, camera.cy, 0, camera.k * 0.8); tick(); tick();
     check(Math.abs((ov.aabb[slot * 4 + 2] - ov.aabb[slot * 4]) / width - 0.8) < 0.01, 'sprite follows node zoom');
     host.style.width = '800px'; await frame(); tick();
     check(sprite() === slot && ov.isLive(ov._handle(slot)), 'resize retains one sprite');
-    now = MIN_LOOP_EFFECT_MS - 1; tick(); check(sprite() >= 0, 'short incident lasts at least two seconds');
-    now = MIN_LOOP_EFFECT_MS; tick(); check(sprite() < 0, 'short incident ends after two seconds');
-    tick(); // removeNodeEffect(now=true) сбрасывает вид на ближайшем кадре движка.
-    check(engine.nodeFx.live.length === 0, 'sway removed with stars');
+    const beforeResize = ov.aabb[slot * 4 + 2] - ov.aabb[slot * 4];
+    check(engine.setNodeSize(body, 500, 500, { animate: false }), 'resize actual node');
+    tick(); tick(); geometry(body, slot);
+    check(Math.abs(ov.aabb[slot * 4 + 2] - ov.aabb[slot * 4] - beforeResize) > 1, 'sprite width updates with card resize');
+    await publish([stage('healed')]); tick();
+    check(ov.opTo[slot] === 0 && ov.opDur[slot] === 1 && ov.opFrom[slot] > 0 &&
+      ov.opFrom[slot] === ov.op[slot], 'exit starts from current opacity');
+    now = LOOP_FADE_MS - 1; tick(); check(sprite() === slot, 'exit retains same sprite');
+    now = LOOP_FADE_MS; tick(); check(sprite() < 0, 'exit removes sprite');
     await publish([stage('treating')]); tick(); tick(); check(sprite() >= 0, 'treating catches coalesced looping');
     await publish([
       B.activity({ id: 'room', kind: 'room', rootId: 'parent', createdUs: 1 }),
@@ -96,13 +102,10 @@ async function run() {
         meta: B.meta([['semilocal', 'loop_guard.stage', 'loop_guard', toDict({ state: 'looping', incident: 2 })]]) }),
     ], 'I');
     for (let i = 0; i < 180; i++) { binding.flush(); engine.step(1 / 60); effects.sync(now); }
-    const nested = binding.nodeOfActivity('agent'), nestedSlot = sprite(), rect = [0, 0, 0, 0];
-    const scale = R26.math.getWorldScale(engine.universe, nested);
+    const nested = binding.nodeOfActivity('agent'), nestedSlot = sprite();
     check(nestedSlot >= 0 && ov.bA[nestedSlot] === nested, 'active same-id agent survives replacement into nested room');
-    check(ov._bodyScreenRect(engine.universe, engine.camera, engine.dom, nested, engine.universe.gen[nested], rect) &&
-      ov.aabb[nestedSlot * 4 + 3] <= rect[1] - 5.9, 'nested sprite stays above head');
-    check(Math.abs((ov.aabb[nestedSlot * 4 + 2] - ov.aabb[nestedSlot * 4]) - 160 * engine.camera.scale * scale) < 0.01,
-      'nested sprite follows world scale');
+    for (let i = 0; i < 10; i++) { await frame(); tick(); }
+    geometry(nested, nestedSlot);
     await publish([], 'I'); tick(); tick(); check(sprite() < 0, 'world replacement removes stars');
     check(engine.debug.check().length === 0, 'engine invariants');
   } finally { effects.destroy(); binding.destroy(); engine.detach(); host.remove(); }
