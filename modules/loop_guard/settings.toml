@@ -5,6 +5,7 @@
 
 [module]
 name = "loop_guard"
+hash_include = ["banks/cats/*.png", "banks/cats/*.jpg", "banks/cats/*.jpeg", "banks/cats/*.webp", "banks/cats/*.gif"]
 
 [policies]
 #@ title = { ru = "Политика по умолчанию", en = "Default policy" }
