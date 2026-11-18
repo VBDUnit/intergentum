@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
-# Intergentum
+# Intergentum harness
 
-Харнесс для ИИ-агентов: роевая мультимодальная агентная операционная система.
+Харнесс для ИИ-агентов: роевая безопасная агентная операционная система.
 
 ![Скриншот](screen.webp)
 
