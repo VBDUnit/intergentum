@@ -160,7 +160,7 @@ critical = true
 "public/__init__.py" = "cb50a48c4426685bd3498f60c3c964b5"
 "public/api.py" = "dd93b9ab46cf8f91a2c12603a3c849b4"
 "schema.py" = "740f31b5758dcb8181e682f3556f822c"
-"settings.toml" = "61a98ff4a6ecf09caef6ab1e076b4b06"
+"settings.toml" = "913d35c6a5cb8e5e19922ac6411304f6"
 "state.py" = "63ff62d49fde453647655f3583ae033b"
 
 [budget_control]
@@ -1713,6 +1713,35 @@ critical = true
 "treatments/fill.py" = "759bc3b10229176466cc04859e96f555"
 "treatments/sampling.py" = "6e068a142a2a9c6ce0019f095dbdfe8e"
 "treatments/think.py" = "b0d911a3572916e88bf930efbe343efa"
+
+[mcp_server]
+critical = false
+
+[mcp_server.files]
+"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"codec.py" = "adf2eca1927897ba4a802a457755d3fc"
+"config.py" = "9c0cc3ce5760af897360d1c49f0fb523"
+"feed.py" = "b4f1844e0106f8ec91919eacc4238e1e"
+"handlers/events.py" = "685cc88bc91f21590448ab59003e1b24"
+"http.py" = "40e18bb6079136217150c96693da075b"
+"lib/mcpwire/__init__.py" = "a54a134def08f5ddcd23bcf570928d59"
+"lib/mcpwire/content.py" = "51a9e30bee23f9b3338a1650e0e86a01"
+"lib/mcpwire/errors.py" = "151a32b99baf2c419c56d06eb9097706"
+"lib/mcpwire/framing.py" = "586818da21ba15e53251d06c06cbc15f"
+"lib/mcpwire/jsonrpc.py" = "740260b5d428da46302af599805af04e"
+"lib/mcpwire/LIB.toml" = "b06bea423f0a62ba7284a62a9a0e5044"
+"lib/mcpwire/oauth.py" = "fe4cd5f4b977fa4ff2d2795314896758"
+"lib/mcpwire/schema.py" = "2decda33691b258dcc202f7b02e916d3"
+"lib/mcpwire/session.py" = "0a46f24255d5c1703f3410221e47bf79"
+"lib/mcpwire/tools.py" = "2cfd8d91708ff9609934649ffbe4ab74"
+"lib/mcpwire/urls.py" = "5c5f2d9b7410f9eca2ca0d41af47bfd2"
+"lib/mcpwire/versions.py" = "81671f9834f2a7519985834a2f1c13d6"
+"main.py" = "7ace0ba2b528c8b2acc8e2f2406cc7f6"
+"protocol.py" = "c0c976827794b5f485aa5fe765ac2765"
+"public/stdio.py" = "6aefd950b742dc49dae689dd5ed0a86a"
+"settings.toml" = "3989374311c3924a4db540bb6d9e4d45"
+"state.py" = "17868a574410c1275b0fd15487c530ff"
+"tools/server.py" = "36ea96fff177c109d3511e91fb47fd20"
 
 [mcp_tools]
 critical = true

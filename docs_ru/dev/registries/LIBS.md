@@ -27,6 +27,7 @@
 | microimg | images | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
 | httpwire | inference | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | guardkit | loop_guard | 0.1.0 | оригинал — modules/loop_guard/lib/guardkit | in_progress | да |  |
+| mcpwire | mcp_server | 0.1.0 | оригинал — modules/mcp_tools/lib/mcpwire | in_progress | да |  |
 | mcpwire | mcp_tools | 0.1.0 | оригинал — modules/mcp_tools/lib/mcpwire | in_progress | да |  |
 | httpwire | net | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | microbrowsing | net | 1.4.0 | поставка chromewire 2026-11-10 r9 (в системе — microbrowsing) | ready | да |  |

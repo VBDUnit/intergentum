@@ -16,6 +16,9 @@ target_model = ""
 
 [root.args]
 
+#@ key = "root.args"
+#@ title = { ru = "Аргументы корневого тула", en = "Root tool arguments" }
+
 # Ожидание объекта launch_params по каналу при --root_room=channel, секунды (1–3600).
 [channel]
 launch_params_timeout_sec = 30
