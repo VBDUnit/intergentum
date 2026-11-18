@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[[line]]
+ru = "Страж зацикливаний замечает, когда агент снова и снова пишет один и тот же фрагмент"
+en = "The Loop Guard notices when an agent keeps writing the same passage"
+when = [["agent"]]
+
+[[line]]
+ru = "Страж зацикливаний может убрать повторяющийся фрагмент и подсказать агенту, как вернуться к задаче"
+en = "The Loop Guard can remove a repeated passage and prompt the agent to get back to the task"
+when = [["agent"]]
+
+[[line]]
+ru = "Страж зацикливаний может показать котика агенту, который снова застрял на одном и том же тексте"
+en = "The Loop Guard can show a cat picture to an agent stuck repeating the same text again"
+when = [["agent", "media"]]

@@ -5,7 +5,11 @@
 
 [module]
 name = "loop_guard"
-hash_include = ["banks/cats/*.png", "banks/cats/*.jpg", "banks/cats/*.jpeg", "banks/cats/*.webp", "banks/cats/*.gif"]
+hash_include = [
+    "banks/cats/*.png", "banks/cats/*.jpg", "banks/cats/*.jpeg", "banks/cats/*.webp", "banks/cats/*.gif",
+    ".workspace_seed/cats/*.png", ".workspace_seed/cats/*.jpg", ".workspace_seed/cats/*.jpeg",
+    ".workspace_seed/cats/*.webp", ".workspace_seed/cats/*.gif",
+]
 
 [policies]
 #@ title = { ru = "Политика по умолчанию", en = "Default policy" }
@@ -16,6 +20,11 @@ default = "balanced"
 #@ title = { ru = "Только смотреть", en = "Observe only" }
 #@ help = { ru = "Детекторы работают, лечение не применяется: в журнал калибровки пишется, что было бы сделано. Для подбора порогов на своих прогонах.", en = "Detectors work, no treatment is applied: the calibration log says what would have been done. For tuning thresholds on your own runs." }
 observe = false
+
+[cats]
+#@ title = { ru = "Котики из стартовых файлов", en = "Cats from workspace seed" }
+#@ help = { ru = "Дополнять банк пломб картинками из .workspace_seed/cats в пакете модуля.", en = "Add images from .workspace_seed/cats in the module package to the treatment bank." }
+use_workspace_seed = true
 
 [budget]
 #@ title = { ru = "Бюджет на поиск повтора, мкс", en = "Budget per repeat search, µs" }

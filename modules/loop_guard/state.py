@@ -18,6 +18,8 @@ TEXTS = {}
 MARKERS = None
 #: Банк котиков для пломбы-картинки: пары (путь, тип) из `banks/cats/`.
 CATS = ()
+#: Тот же банк с дополнением из `.workspace_seed/cats/`. Оба списка собраны при загрузке.
+CATS_WITH_WORKSPACE_SEED = ()
 #: Политика сжатия «против петель» (`rebuild/anti_loop.yaml`, структура).
 ANTI_LOOP = None
 SUBSCRIPTIONS = ()
@@ -37,12 +39,14 @@ OVERBUDGET = ConcurrentDict('loop-guard-overbudget')
 
 def reset():
     global CTX, SETTINGS, POLICIES, TEXTS, MARKERS, CATS, ANTI_LOOP, SUBSCRIPTIONS, MEMORY, INCIDENTS, EPOCH, OVERBUDGET, SEQUENCE, CURING
+    global CATS_WITH_WORKSPACE_SEED
     CTX = None
     SETTINGS = None
     POLICIES = {}
     TEXTS = {}
     MARKERS = None
     CATS = ()
+    CATS_WITH_WORKSPACE_SEED = ()
     ANTI_LOOP = None
     SUBSCRIPTIONS = ()
     MEMORY = ConcurrentDict('loop-guard-memory')

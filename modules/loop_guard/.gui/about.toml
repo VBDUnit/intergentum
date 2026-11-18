@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Страж зацикливаний", en = "Loop Guard" }
+summary = { ru = "Замечает повторы в ответах и размышлениях агентов, а также одинаковые вызовы инструментов с тем же результатом. Помогает агентам выйти из петли и вернуться к задаче.", en = "Detects repetition in agents’ answers and reasoning, as well as identical tool calls that return the same result. Helps agents break out of loops and get back to the task." }

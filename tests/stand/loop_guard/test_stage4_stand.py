@@ -17,6 +17,7 @@ import struct
 import zlib
 
 from kernel.entities.meta import AREA_GLOBAL
+from tests._support.settings import write_settings_async
 from tests.base import ROOT
 from tests.stand.inference._support import TESTER, as_module
 from tests.stand.loop_guard._support import MODULE, LoopGuardStandCase
@@ -173,6 +174,7 @@ class RebuildWithoutCompressTest(Stage4Case):
 class CatTest(Stage4Case):
     SCRIPT = ([{'content': LOOP * 14}], [{'content': 'Done.'}])
     FILES = {'policies/cat_test.yaml': CAT_POLICY, 'banks/cats/cat.png': tiny_png()}
+    GUARD = {('cats', 'use_workspace_seed'): False}
     SETTINGS_TAIL = '[models.dummy-model]\nmodalities = ["text", "image"]\n'
 
     async def test_a_seeing_model_gets_a_cat(self):
@@ -199,6 +201,43 @@ class BlindModelCatTest(CatTest):
         self.assertGreater(sum(len(chunk.text) for chunk in chunks), 3000, 'длинная пломба')
         fallbacks = self.notifications(self.kernel, 'loop_guard.treatment_fallback')
         self.assertTrue(any('fill_image' in str(n.payload) for n in fallbacks), fallbacks)
+
+
+class WorkspaceSeedCatTest(Stage4Case):
+    FILES = {'.workspace_seed/cats/cat.png': tiny_png()}
+    SETTINGS_TAIL = CatTest.SETTINGS_TAIL
+
+    async def second_balanced_fill(self):
+        agent = self.agent()
+        for count in (1, 2):
+            self.assertTrue(await self.report(agent))
+            ready = await self.wait_for(lambda: len(self.fills(agent)) == count and self.guard_state.CURING.get() == 0,
+                                        10.0)
+            self.assertTrue(ready, self.dump(agent))
+        return self.fills(agent)[1].chunks
+
+    async def test_live_setting_controls_the_packaged_cats(self):
+        self.assertTrue(self.guard_state.SETTINGS.cats.use_workspace_seed)
+        chunks = await self.second_balanced_fill()
+        images = [chunk for chunk in chunks if not hasattr(chunk, 'text')]
+        self.assertEqual([image.type_hint for image in images], ['image/png'])
+
+        await write_settings_async(self.kernel, MODULE, {('cats', 'use_workspace_seed'): False})
+        self.assertFalse(self.guard_state.SETTINGS.cats.use_workspace_seed)
+        chunks = await self.second_balanced_fill()
+        self.assertTrue(all(hasattr(chunk, 'text') for chunk in chunks))
+        self.assertTrue(any('fill_image' in str(note.payload)
+                            for note in self.notifications(self.kernel, 'loop_guard.treatment_fallback')))
+
+
+class CatBankPriorityTest(Stage4Case):
+    FILES = {'banks/cats/cat.png': tiny_png(), '.workspace_seed/cats/CAT.PNG': tiny_png()}
+
+    async def test_same_name_in_workspace_seed_keeps_the_primary_cat(self):
+        primary = self.guard_state.CATS
+        self.assertEqual(len(primary), 1)
+        self.assertEqual([cat for cat in self.guard_state.CATS_WITH_WORKSPACE_SEED
+                          if os.path.basename(cat[0]).casefold() == 'cat.png'], list(primary))
 
 
 class FuzzyTest(Stage4Case):

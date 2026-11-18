@@ -16,6 +16,11 @@ class ModeSettings:
 
 
 @dataclasses.dataclass
+class CatsSettings:
+    use_workspace_seed: bool = True
+
+
+@dataclasses.dataclass
 class BudgetSettings:
     max_us_per_chunk: int = 1992
     expensive_every_chars: int = 512
@@ -42,6 +47,7 @@ class LogSettings:
 class LoopGuardSettings:
     policies: PoliciesSettings = dataclasses.field(default_factory=PoliciesSettings)
     mode: ModeSettings = dataclasses.field(default_factory=ModeSettings)
+    cats: CatsSettings = dataclasses.field(default_factory=CatsSettings)
     budget: BudgetSettings = dataclasses.field(default_factory=BudgetSettings)
     window: WindowSettings = dataclasses.field(default_factory=WindowSettings)
     stages: StagesSettings = dataclasses.field(default_factory=StagesSettings)
