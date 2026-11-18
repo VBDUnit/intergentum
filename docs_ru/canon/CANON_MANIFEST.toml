@@ -22,7 +22,7 @@
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "36e14ba0769b61e711496866cfa4820f"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
-"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "fd979a4029a4414385c91ed77ce4b83a"
+"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "9e81bba850730d94c14d7cf39979dbfd"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "f08ee2267a6d978706e704176684415f"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "2289a06af00f7d6a0d3738069542f7c6"
@@ -54,7 +54,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "10091dac441f5f36e8bab83e34827f95"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "70b0bfbaedb74216edf001e60fcb3a9e"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "1659373c5dc0ce63d60a2a548815482b"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "3e21539dfb3e91c12e0d8a561f5d2494"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "ce47d1d464aefca17cbd1cc561f62cec"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "ae32897bf9c195d34152d4bd033ba666"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "540f24ef115fe9742bde0d8dd69bd9a7"
@@ -68,7 +68,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
 "docs_ru/canon/architecture/modules/architecture_module_local_engines.md" = "5924e87caf41f285c73b2b612b3f0413"
 "docs_ru/canon/architecture/modules/architecture_module_local_models.md" = "cc13315fb51f2613bec35307439c4f05"
-"docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "f2d75bcebafa695a707da193d1ae4f9e"
+"docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "20b868b3340ca56c524ec7b62e19c249"
 "docs_ru/canon/architecture/modules/architecture_module_mail.md" = "163f5d9473d24bbf8cd888243b256cf5"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "6c70c67bb91404aacf3d69c8ca0c70f6"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "503e1ca160f23e60e77c93554a567dd2"
@@ -102,7 +102,7 @@
 "docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "037f0bd725cdbf230e6558d38b371231"
 "docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "8dc6ce57e04c64447e7ddeca2598fdbf"
 "docs_ru/canon/concept/kernel/concept_050_events.md" = "baa9e623c804ef4c9c80cf6d0c3e5e26"
-"docs_ru/canon/concept/kernel/concept_060_modules.md" = "28496cba6a509275789a69ee0907b5e7"
+"docs_ru/canon/concept/kernel/concept_060_modules.md" = "6b20e6f1391252c0521c66fe3eb88ecd"
 "docs_ru/canon/concept/kernel/concept_070_lifecycle.md" = "56e016587f581542a67f98219b932947"
 "docs_ru/canon/concept/kernel/concept_075_stdio_protocol.md" = "86f43cfe7176d6f602a1171f93d8f773"
 "docs_ru/canon/concept/kernel/concept_078_binary_serialization.md" = "06ba69e3d50ac8733d323284f7daaba8"
@@ -122,7 +122,7 @@
 "docs_ru/canon/concept/modules/concept_module_documents.md" = "e2f82ac3342e40ef5487a51471316390"
 "docs_ru/canon/concept/modules/concept_module_download.md" = "1ad837c41d2a409127186c98fc2a1b8c"
 "docs_ru/canon/concept/modules/concept_module_external_db.md" = "5e82949d14833d17888af3cec54113f2"
-"docs_ru/canon/concept/modules/concept_module_files.md" = "635e7963358b904441615729b5d32c98"
+"docs_ru/canon/concept/modules/concept_module_files.md" = "aa737f9f3a133569e5ecab7799a940a5"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "7d9eb52b21c7e3a355ffbf0f306bddf4"
 "docs_ru/canon/concept/modules/concept_module_graphics3d.md" = "0fddb59afc791c2b205c8d62418704fe"
 "docs_ru/canon/concept/modules/concept_module_graphs.md" = "2ef6b1286dea50da9b2c90a6fa55f902"
@@ -1291,4 +1291,9 @@ files = 158
 [[history]]
 date = "2026-11-18"
 verdict = "owner-2026-11-18: GUI canvas link length multiplier and live layout updates"
+files = 158
+
+[[history]]
+date = "2026-11-18"
+verdict = "owner-2026-11-18: module workspace seeds, first creation copying and loop guard cat sources"
 files = 158
