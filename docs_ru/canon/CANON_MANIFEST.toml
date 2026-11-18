@@ -138,7 +138,7 @@
 "docs_ru/canon/concept/modules/concept_module_local_models.md" = "dacb19c3f131fb0e126ac33d489cf16b"
 "docs_ru/canon/concept/modules/concept_module_loop_guard.md" = "5a4dd8efbb9d017d6823aaa2be8fe94c"
 "docs_ru/canon/concept/modules/concept_module_mail.md" = "1952e3bf066d38b7a91ee3c235025619"
-"docs_ru/canon/concept/modules/concept_module_mcp_server.md" = "4469e44f13aabaec17bb4c0435501393"
+"docs_ru/canon/concept/modules/concept_module_mcp_server.md" = "82f64721975411f9b2fc32ec777a9691"
 "docs_ru/canon/concept/modules/concept_module_mcp_tools.md" = "3e4908dc90d34529397b9bcb78ac76cc"
 "docs_ru/canon/concept/modules/concept_module_messengers.md" = "11aeaff6cf374edf76a6af8119da5989"
 "docs_ru/canon/concept/modules/concept_module_net.md" = "71af446525d850e8f18da87340996958"
@@ -1276,4 +1276,9 @@ files = 158
 [[history]]
 date = "2026-11-18"
 verdict = "owner-2026-11-18: document markup attachments, public viewer API, Office PDF and archive binary reports"
+files = 158
+
+[[history]]
+date = "2026-11-18"
+verdict = "owner-2026-11-18: MCP server weak permission constraints stop at nearest strong permission feed inclusive"
 files = 158
