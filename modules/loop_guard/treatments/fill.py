@@ -26,6 +26,7 @@ FROM_KEY = 'inference.from'
 NO_FORWARD_KEY = 'no_forward'
 INCIDENT_KEY = 'loop_guard.incident'
 CATS_FOLDER = os.path.join('banks', 'cats')
+WORKSPACE_SEED_CATS_FOLDER = os.path.join('.workspace_seed', 'cats')
 #: Картинки банка котиков: расширение → тип.
 IMAGE_TYPES = {'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'webp': 'image/webp', 'gif': 'image/gif'}
 PROVIDER_FUNCTION = 'inference_get_provider_for'
@@ -100,7 +101,7 @@ class SuggestPivot(Treatment):
 
 class FillImage(Treatment):
     """Пломба-картинка (`FILL_IMAGE`, П2 канона; бренд-приём архитектора: «лечу съехавшие модели картинкой с
-    котиками»): котик из банка `banks/cats/` с вариативной обёрткой «произошёл сбой — вот не относящаяся к задаче
+    котиками»): котик из банка с вариативной обёрткой «произошёл сбой — вот не относящаяся к задаче
     картинка — вернись к задаче». Одна картинка — около дозы длинной пломбы одним объектом. Модель агента картинок не
     видит (инференс: `accepted_types` у `inference_get_provider_for`) или банк пуст — длинная текстовая пломба.
     Антидубль — котик, уже показанный в инциденте, не берётся снова, пока есть другие."""
@@ -113,7 +114,8 @@ class FillImage(Treatment):
         absent = super().missing(cure)
         if absent:
             return absent
-        if not state.CATS:
+        cats = state.CATS_WITH_WORKSPACE_SEED if state.SETTINGS.cats.use_workspace_seed else state.CATS
+        if not cats:
             return 'картинок в банке котиков'
         ctx = cure.ctx
         functions = {info.name: info.function_class for info in ctx.kernel_get_module_public_functions_atomic(INFERENCE)}
@@ -121,19 +123,17 @@ class FillImage(Treatment):
             return 'сведений о модели у модуля инференса'
         picked = ctx.kernel_call_module_function_non_atomic(INFERENCE, PROVIDER_FUNCTION, cure.agent_id)
         accepted = set(picked.get('accepted_types') or ()) if isinstance(picked, dict) else set()
-        if not any(kind in accepted for _path, kind in state.CATS):
+        cure.cat_choices = tuple(cat for cat in cats if cat[1] in accepted)
+        if not cure.cat_choices:
             return 'зрения у модели агента'
         return ''
 
     async def apply(self, cure, step):
         ctx = cure.ctx
-        picked = ctx.kernel_call_module_function_non_atomic(INFERENCE, PROVIDER_FUNCTION, cure.agent_id)
-        accepted = set(picked.get('accepted_types') or ()) if isinstance(picked, dict) else set()
-        cats = tuple(cat for cat in state.CATS if cat[1] in accepted)
-        used = tuple(int(mark[4:]) for mark in cure.used_before + tuple(cure.used)
-                     if isinstance(mark, str) and mark.startswith('cat:'))
-        index, (path, kind) = guardkit.pick(cats, used, ctx.kernel_random_float_atomic())
-        cure.used.append(f'cat:{index}')
+        used_paths = set(cure.used_before).union(cure.used)
+        used = tuple(index for index, (path, _kind) in enumerate(cure.cat_choices) if f'cat:{path}' in used_paths)
+        _index, (path, kind) = guardkit.pick(cure.cat_choices, used, ctx.kernel_random_float_atomic())
+        cure.used.append(f'cat:{path}')
         image = await ctx.kernel_create_binary_chunk_from_file_async(path, type_hint=kind,
                                                                      extension=path.rsplit('.', 1)[-1].lower())
         _index, intro = texts.choose('cat_intro')
@@ -142,11 +142,22 @@ class FillImage(Treatment):
 
 
 def cats(ctx, folder):
-    """Банк котиков (`banks/cats/`): картинки известных типов → кортеж `(абсолютный путь, тип)` по имени файла."""
-    path = os.path.join(folder, CATS_FOLDER)
-    found = []
-    for entry in ctx.kernel_get_act_atomic(act_names.FS_DIR_LIST_ACT_NAME).run(path).value:
-        kind = IMAGE_TYPES.get(entry.name.rsplit('.', 1)[-1].lower()) if '.' in entry.name else None
-        if kind is not None:
-            found.append((os.path.join(path, entry.name), kind))
-    return tuple(sorted(found))
+    """Основной и дополненный банки. При совпадении имён берём картинку из основного."""
+    list_dir = ctx.kernel_get_act_atomic(act_names.FS_DIR_LIST_ACT_NAME)
+    primary = _cat_files(list_dir, os.path.join(folder, CATS_FOLDER))
+    seed = _cat_files(list_dir, os.path.join(folder, WORKSPACE_SEED_CATS_FOLDER))
+    return tuple(sorted(primary.values())), tuple(sorted((seed | primary).values()))
+
+
+def _cat_files(list_dir, folder):
+    try:
+        entries = list_dir.run(folder).value
+    except FileNotFoundError:
+        return {}                                    # источник картинок может отсутствовать
+    found = {}
+    for entry in sorted(entries, key=lambda item: item.name):
+        _stem, extension = os.path.splitext(entry.name)
+        kind = IMAGE_TYPES.get(extension[1:].lower())
+        if entry.is_file and kind is not None:
+            found.setdefault(entry.name.casefold(), (os.path.join(folder, entry.name), kind))
+    return found

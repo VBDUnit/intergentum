@@ -29,7 +29,7 @@ def _texts_and_policies(ctx):
     from modules.loop_guard.treatments import fill
     state.TEXTS = texts.load(ctx, FOLDER)
     state.MARKERS = markers.load(ctx, FOLDER)
-    state.CATS = fill.cats(ctx, FOLDER)
+    state.CATS, state.CATS_WITH_WORKSPACE_SEED = fill.cats(ctx, FOLDER)
     read = ctx.kernel_get_act_atomic(act_names.FS_FILE_READ_ACT_NAME)
     state.ANTI_LOOP = ctx.kernel_load_yaml_non_atomic(read.run(os.path.join(FOLDER, ANTI_LOOP_FILE)).value
                                                       .decode('utf-8'))

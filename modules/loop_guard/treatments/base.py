@@ -24,6 +24,7 @@ class Cure:
     used: list = dataclasses.field(default_factory=list)
     stopped: bool = False
     armed: bool = False          # сверло ударило на потолке силы политики
+    cat_choices: tuple = ()      # подходящие модели картинки, отобранные перед шагом fill_image
 
 
 class Treatment:
