@@ -44,21 +44,21 @@
 "docs_ru/canon/architecture/modules/appendix_research_model_intelligence_metric.md" = "24536f427568fef98474d15231e2857c"
 "docs_ru/canon/architecture/modules/appendix_research_model_routing_selection.md" = "a09020c452dd5637e47cfe5a449cc50e"
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
-"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "723afccb64d78f0b939058f2a883ca4b"
+"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "46564f0f2ebdab66b5f33c52b8f83288"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "18c5122c228f63db21a55782b2d37fee"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "1eb1fe4c18b002f5fcfec152a0e6e034"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "1b5a707ee1ec0bd3bdd1a45f360d9511"
-"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "66a93c5b7679e13ac200ce9134f96270"
+"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "10091dac441f5f36e8bab83e34827f95"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "70b0bfbaedb74216edf001e60fcb3a9e"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "1659373c5dc0ce63d60a2a548815482b"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "ce47d1d464aefca17cbd1cc561f62cec"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "ae32897bf9c195d34152d4bd033ba666"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "540f24ef115fe9742bde0d8dd69bd9a7"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "f78d9c45a46eed2658261ad099d0a7a5"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "b452a47fc2417d5ecaaf1e4ee9250e07"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "95b53a36db482bd5197e7eebc2f3bcb7"
@@ -119,7 +119,7 @@
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
 "docs_ru/canon/concept/modules/concept_module_compress.md" = "4f4c6e3327da921012a97e522e6cf7af"
 "docs_ru/canon/concept/modules/concept_module_content_conversion.md" = "4e65df3c960e3efaa675dab899d40341"
-"docs_ru/canon/concept/modules/concept_module_documents.md" = "a49b7ebb6b8f70c6344726ea50328531"
+"docs_ru/canon/concept/modules/concept_module_documents.md" = "e2f82ac3342e40ef5487a51471316390"
 "docs_ru/canon/concept/modules/concept_module_download.md" = "1ad837c41d2a409127186c98fc2a1b8c"
 "docs_ru/canon/concept/modules/concept_module_external_db.md" = "5e82949d14833d17888af3cec54113f2"
 "docs_ru/canon/concept/modules/concept_module_files.md" = "635e7963358b904441615729b5d32c98"
@@ -1271,4 +1271,9 @@ files = 158
 [[history]]
 date = "2026-11-18"
 verdict = "owner-2026-11-18: GUI settings_changed notice and deferred settings form refresh"
+files = 158
+
+[[history]]
+date = "2026-11-18"
+verdict = "owner-2026-11-18: document markup attachments, public viewer API, Office PDF and archive binary reports"
 files = 158
