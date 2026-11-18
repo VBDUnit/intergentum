@@ -1660,7 +1660,7 @@ critical = true
 critical = true
 
 [loop_guard.files]
-"[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
+"[rule]" = "76951c06992200705baf881080d0ea1f"
 "__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "banks/cats/README.md" = "db1600224db54e5c28519bf48608646c"
 "banks/markers.toml" = "b3f86b9bff7462c995bfbc4ccb3e7386"
@@ -1702,7 +1702,7 @@ critical = true
 "rebuild/anti_loop.yaml" = "1580869b79a22178ec6e8fbaed934dbc"
 "repeats.py" = "864eb261f4b3845f19d527573a64de8a"
 "schema.py" = "f6b55a73b0a8ca718538d73d82f701da"
-"settings.toml" = "668968c40302a58225d495a38870c607"
+"settings.toml" = "8c951e012d883b7d293b2f191113dcf5"
 "stages.py" = "ee1cfa2dd493083058d1b40dd3084459"
 "state.py" = "fe149f6da1139108e25eb65ae1bcac16"
 "texts.py" = "0a21421bb12ea0becf8d9c9bbd729590"
