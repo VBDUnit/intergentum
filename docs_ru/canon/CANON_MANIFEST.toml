@@ -58,7 +58,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "ce47d1d464aefca17cbd1cc561f62cec"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "ae32897bf9c195d34152d4bd033ba666"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "540f24ef115fe9742bde0d8dd69bd9a7"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "5105a00ce55830f58fa43109b5fda835"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "f78d9c45a46eed2658261ad099d0a7a5"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "95b53a36db482bd5197e7eebc2f3bcb7"
@@ -1266,4 +1266,9 @@ files = 158
 [[history]]
 date = "2026-11-18"
 verdict = "owner-2026-11-18: archive progress, feed-based extraction continuation, step effectors, timeouts and always-on safety"
+files = 158
+
+[[history]]
+date = "2026-11-18"
+verdict = "owner-2026-11-18: GUI settings_changed notice and deferred settings form refresh"
 files = 158
