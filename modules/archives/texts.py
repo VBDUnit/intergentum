@@ -9,6 +9,22 @@ LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
 
 TEXTS = {
+    'extract_progress': {'ru': 'Извлечено файлов: {done} из {total}.',
+                         'en': 'Files extracted: {done} of {total}.'},
+    'extract_resume': {'ru': 'Продолжаю извлечение. Сохранено файлов: {done} из {total}.',
+                       'en': 'Resuming extraction. Files saved: {done} of {total}.'},
+    'disk_progress': {'ru': 'Записано файлов: {done} из {total}. Пропущено: {skipped}.',
+                      'en': 'Files written: {done} of {total}. Skipped: {skipped}.'},
+    'test_progress': {'ru': 'Проверено файлов: {done} из {total}.',
+                      'en': 'Files checked: {done} of {total}.'},
+    'create_prepare': {'ru': 'Подготовлено файлов для упаковки: {done}.',
+                       'en': 'Files prepared for packing: {done}.'},
+    'create_pack': {'ru': 'Упаковываю файлы: {count}.', 'en': 'Packing {count} files.'},
+    'create_write': {'ru': 'Архив собран. Записываю файл.', 'en': 'Archive built. Writing the file.'},
+    'checkpoint_invalid': {'ru': 'Извлечение прервано: сохранённое состояние повреждено или несовместимо.',
+                           'en': 'Extraction interrupted: the saved state is damaged or incompatible.'},
+    'checkpoint_body_missing': {'ru': 'Извлечение прервано: снимок не сохранил нужные данные чанка.',
+                                'en': 'Extraction interrupted: the snapshot is missing required chunk data.'},
     'secret_lost': {'ru': 'Исполнение прервано загрузкой снимка: использованный секретный аргумент намеренно не сохранён.',
                     'en': 'Execution interrupted by snapshot restoration: a secret argument used in this call was intentionally not saved.'},
     'not_archive': {'ru': '{name} — не архив: по содержимому это не zip, tar, 7z, rar, gzip, bzip2, xz, cpio или ar.',

@@ -13,12 +13,14 @@
 контейнер — конвертер; решение владельца 29.10 по TODO арх §18): набор чанков любых типов → архив; по конвертеру на
 формат записи библиотеки. Имя — по формату, не по подсказке: у tar.gz и одиночного gz подсказка одна. Имена и время
 членов — параметрами, пустые папки — параметром `dirs`."""
+from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EXECUTION_POOL_ONLY, UNIVERSAL_BINARY, UNIVERSAL_BINARY_AND_TEXT, Converter, Field
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.archives import formats
-from modules.archives.effectors.common import PASSWORD, UNPACK_DURATION, ArchiveSession, input_refusal
+from modules.archives.effectors.common import PASSWORD, UNPACK_DURATION, ArchiveSession, ArchiveStepsSession, input_refusal
 
+EXTRACT_STEPS = 'converter_archive_extract_steps'
 EXTRACTED_FROM = 'archives.extracted_from'
 #: Формат записи библиотеки → (часть имени конвертера сборки, подсказка выхода, расширение чанка). У `tar.gz` расширение —
 #: `gz`, а `.tar` остаётся в имени (хвосте) архива: расширение чанка — одно слово после последней точки.
@@ -35,21 +37,43 @@ class ExtractSession(ArchiveSession):
     STRUCTURED = False
 
     def run(self, archive, parameters):
-        from kernel.entities.identifiers import ChunkId
         from modules.archives import engine
+
         names = list(parameters['members']) or [m['name'] for m in engine.members(archive)
                                                 if not m['is_dir'] and m['kind'] == 'file']
         identifiers = list(parameters['identifiers'])
-        made = []
-        for index, name in enumerate(names):
-            data = engine.read_member(archive, name)
-            extension = engine.split_name(name)[1] or 'bin'
-            identifier = ChunkId.parse(identifiers[index]) if index < len(identifiers) else None
-            chunk = DetachedBinaryChunk(data, type_hint=formats.MEMBER_HINT, extension=extension,
-                                        identifier=identifier)
-            chunk.meta.set(AREA_SEMILOCAL, EXTRACTED_FROM, {'archive': parameters['source'], 'member': name})
-            made.append(chunk)
-        return made
+        return [_member_chunk(archive, name, parameters['source'], identifiers[index] if index < len(identifiers)
+                              else None) for index, name in enumerate(names)]
+
+
+def _member_chunk(archive, name, source, identifier=None):
+    from kernel.entities.identifiers import ChunkId
+    from modules.archives import engine
+
+    data = engine.read_member(archive, name)
+    extension = engine.split_name(name)[1] or 'bin'
+    chunk = DetachedBinaryChunk(data, type_hint=formats.MEMBER_HINT, extension=extension,
+                                identifier=ChunkId.parse(identifier) if identifier is not None else None)
+    chunk.meta.set(AREA_SEMILOCAL, EXTRACTED_FROM, {'archive': source, 'member': name})
+    return chunk
+
+
+class ExtractStepsSession(ArchiveStepsSession):
+    def steps(self, archive, parameters):
+        from modules.archives import engine
+
+        names = parameters['members']
+        start = parameters['start']
+        if not 0 <= start <= len(names):
+            raise ValueError('start must be within the extraction plan')
+        # На возобновлении пройти ту же работу и восстановить учёт либы. Уже сохранённые тела не перевозим.
+        for position, name in enumerate(names):
+            if position < start:
+                engine.read_member(archive, name)
+                yield TextChunk('', type_hint='text/plain')
+            else:
+                yield _member_chunk(archive, name, parameters['source'])
+
 
 
 class CreateSession(ArchiveSession):
@@ -92,6 +116,11 @@ def effectors(settings, normalize):
                       lossy=False, execution=EXECUTION_POOL_ONLY, cost=100, max_duration=UNPACK_DURATION,
                       parameters=extract)
             for fmt in formats.ALL]
+    made.append(Converter(name=EXTRACT_STEPS, session=ExtractStepsSession, output_stream=True,
+                          output_types=(formats.MEMBER_HINT, 'text/plain'), universality=UNIVERSAL_BINARY, routable=False,
+                          lossy=False, execution=EXECUTION_POOL_ONLY, cost=100, max_duration=UNPACK_DURATION,
+                          parameters=(PASSWORD, Field('members', 'list'), Field('source', 'str'),
+                                      Field('start', 'int', default=0))))
     create = settings.create
     for fmt, part, hint, extension in WRITERS:
         made.append(Converter(name=f'converter_pack_{part}', session=CreateSession, output_types=(hint,),

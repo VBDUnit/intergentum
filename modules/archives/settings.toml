@@ -46,3 +46,11 @@ default_level = 6
 #@ help = { ru = "Архив уходит модели плашкой с именем файла; содержимое агент смотрит тулами.", en = "An archive reaches the model as a stub with its file name; the agent looks inside with tools." }
 #@ default = 40
 stub_tokens = 40
+
+[progress]
+#@ type = "int"
+#@ title = { ru = "Интервал отчётов о ходе работы", en = "Progress report interval" }
+#@ help = { ru = "Минимальный интервал между отчётами со счётчиками, в рабочих секундах.", en = "Minimum interval between counter updates, in working seconds." }
+#@ min = 1
+#@ default = 5
+min_seconds = 5

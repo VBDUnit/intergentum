@@ -10,7 +10,7 @@
 
 `init`: состояние → настройки → утверждения → эффекторы (распознавание и токены → анализаторы → извлечение и сборка)
 → публичные функции → тулы. Подписок нет (арх §4, v26.136: пауза — дверью ядра). Состояния модуля в кадре снимка
-нет; тулы восстанавливаются рестартом, распаковка и сборка на диск — обрывом."""
+нет. Извлечение в ленту продолжается по её записям; прочие тулы — рестарт или обрыв при записи по dest."""
 from modules.archives import schema, state
 
 
@@ -95,11 +95,11 @@ def restore_state(ctx, i_state, p_state_list, load_params):
 
 
 def get_tool_i_state(ctx, capture, tool_activity):
-    return None         # всё для повтора — в ленте: аргументы вызова
+    return None         # состояние извлечения сохраняется вместе с лентой
 
 
 def get_tool_p_state(ctx, capture, tool_activity, prev_i, prev_p_list):
-    return None         # посреди работы состояние не меняется
+    return None         # P-кадр фиксирует новые сообщения ленты
 
 
 def restore_tool_state(ctx, tool_activity, i_state, p_states, load_params):

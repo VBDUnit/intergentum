@@ -99,6 +99,10 @@ def notify(code, **payload):
 async def analyze(chunk, name, parameters):
     """Ответ анализатора модуля; ожидаемый отказ — отказ словами."""
     found = await effector(name).invoke_async(chunk, parameters)
+    return analysis_value(chunk, found)
+
+
+def analysis_value(chunk, found):
     if found.get('error') is not None:
         raise refuse(found.get('error'), chunk, found.get('detail', ''))
     return found['value']

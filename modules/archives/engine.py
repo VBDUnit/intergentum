@@ -161,29 +161,36 @@ def _walk(archive, path, level, depth, password, found):
             _walk(inner, path + entry.name + '!/', level + 1, depth, password, found)
 
 
+INTEGRITY_OUTCOMES = ('ok', 'broken', 'password', 'bad_password', 'unsupported')
+
+
+def integrity_files(archive):
+    return [entry for entry in archive.iter_entries() if not entry.is_dir and entry.kind == al.MemberKind.FILE]
+
+
+def check_member(archive, entry):
+    """Прочитать файл до конца. Контрольную сумму проверяет библиотека при чтении."""
+    try:
+        with archive.open_member(entry.name) as member:
+            for _ in member.chunks(WINDOW):
+                pass
+    except al.PasswordRequired as error:
+        return 'password', (entry.name, str(error))
+    except al.BadPassword as error:
+        return 'bad_password', (entry.name, str(error))
+    except al.UnsupportedFeature as error:
+        return 'unsupported', (entry.name, str(error))
+    except al.CorruptArchive as error:
+        return 'broken', (entry.name, str(error))
+    return 'ok', entry.name
+
+
 def integrity(archive):
-    """Прочитать каждый файл до конца (контрольные суммы сверяет библиотека при чтении): `{ok, broken, password,
-    bad_password, unsupported}` — списки имён; `broken` и прочие — пары `(имя, подробность)`. `password` — пароля нет,
-    `bad_password` — пароль дан, а библиотека его не приняла: это разные ответы агенту (трасса flute 13.11: «нужен пароль»
-    при переданном пароле — агент решил, что пароля не дали, и попросил у человека другой)."""
-    ok, broken, password, bad_password, unsupported = [], [], [], [], []
-    for entry in list(archive.iter_entries()):
-        if entry.is_dir or entry.kind != al.MemberKind.FILE:
-            continue
-        try:
-            with archive.open_member(entry.name) as member:
-                for _ in member.chunks(WINDOW):
-                    pass
-            ok.append(entry.name)
-        except al.PasswordRequired as error:
-            password.append((entry.name, str(error)))
-        except al.BadPassword as error:
-            bad_password.append((entry.name, str(error)))
-        except al.UnsupportedFeature as error:
-            unsupported.append((entry.name, str(error)))
-        except al.CorruptArchive as error:
-            broken.append((entry.name, str(error)))
-    return {'ok': ok, 'broken': broken, 'password': password, 'bad_password': bad_password, 'unsupported': unsupported}
+    report = {outcome: [] for outcome in INTEGRITY_OUTCOMES}
+    for entry in integrity_files(archive):
+        outcome, value = check_member(archive, entry)
+        report[outcome].append(value)
+    return report
 
 
 def read_member(archive, name):

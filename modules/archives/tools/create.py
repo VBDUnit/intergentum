@@ -20,6 +20,7 @@ from modules.archives.effectors.pack import BY_FORMAT
 from modules.archives.tools.common import (Refusal, argument_text, choice, descriptor, destination, effector, exists,
                                            flag, info, is_link, lines, list_dir, read_file, refusing, run_effector,
                                            within, write_file)
+from modules.archives.tools.progress import Progress
 
 SINGLE = ('gz', 'bz2', 'xz')
 
@@ -33,7 +34,8 @@ class _Walk:
     """Обход путей одного вызова: члены, пустые папки, уже упакованные настоящие папки, отложенные ссылки, не
     пройденные ссылки."""
 
-    def __init__(self):
+    def __init__(self, progress):
+        self.progress = progress
         self.items, self.dirs, self.seen, self.links, self.skipped = [], [], set(), [], []
 
 
@@ -42,10 +44,12 @@ async def _gather_path(path, arcname, walk, root):
     папки. `root` — канонический путь из `paths`, который пропустил распознаватель: за него обход не выходит.
     Символьные ссылки внутри папки откладываются (`_follow_links`): сначала обходится настоящее дерево, и настоящая
     папка попадает в архив под своим именем, а не под именем ссылки на неё. Настоящая папка — один раз на вызов."""
+    await state.CTX.kernel_wait_world_resumed_async()
     found = await info(path)
     if not found.is_dir:
         chunk = await read_file(path)
         walk.items.append((arcname, chunk, _mtime(found)))
+        walk.progress.show('create_prepare', done=len(walk.items))
         return
     if path in walk.seen:
         walk.skipped.append(arcname)
@@ -124,7 +128,8 @@ async def archive_create(files=None, paths='', names='', format=None, dest='', o
         raise Refusal(texts.text('names_count', names=len(given), count=total))
     to_disk = (dest or '').strip()
     target = destination(to_disk) if to_disk else None
-    walk = _Walk()
+    progress = Progress()
+    walk = _Walk(progress)
     for index, chunk in enumerate(files or ()):
         walk.items.append((given[index] if given else chunk.visible_name, chunk, None))
     places = [destination(source) for source in sources]       # все пути — до чтения: негодный — отказ сразу
@@ -150,6 +155,7 @@ async def archive_create(files=None, paths='', names='', format=None, dest='', o
     else:
         identifier = new_identifier_with_custom_tail(ChunkId, name).value
     chunks = [chunk for _name, chunk, _mtime_value in items]
+    progress.show('create_pack', stage=True, count=len(items))
     made = await run_effector(chunks[0], effector(f'converter_pack_{part}'), chunks, {
         'names': [name for name, _chunk, _time in items], 'mtimes': [mtime for _n, _c, mtime in items],
         'dirs': dirs, 'identifier': identifier})
@@ -157,6 +163,8 @@ async def archive_create(files=None, paths='', names='', format=None, dest='', o
     if target is None:
         return texts.text('created_feed', format=fmt, count=len(items), size=made.size) + skipped, made
     write_over = flag(overwrite, 'overwrite', state.SETTINGS.extract.default_overwrite)
+    await state.CTX.kernel_wait_world_resumed_async()
+    progress.show('create_write', stage=True)
     try:
         await write_file(made, target, write_over)
     except FileExistsError:

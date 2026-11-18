@@ -7,8 +7,10 @@ import datetime
 
 from kernel.tools import ToolArgument
 from modules.archives import engine, state, texts
-from modules.archives.tools.common import (analyze, archive, argument_text, descriptor, flag, integer, notify,
+from modules.archives.effectors.inspect import INTEGRITY_STEPS
+from modules.archives.tools.common import (analysis_value, archive, argument_text, descriptor, effector, flag, integer, notify,
                                            refusing, size_text, structure, unsafe_members)
+from modules.archives.tools.progress import Progress
 
 ARCHIVE = ToolArgument('archive_path', 'chunks', argument_text('архив вложением (имя файла из ленты)',
                                                                'the archive as an attachment (its file name)'))
@@ -124,8 +126,20 @@ def _names(pairs):
 @refusing
 async def archive_test(archive_path, password=None):
     chunk, _fmt = await archive(archive_path)
-    found = await analyze(chunk, 'analyzer_archive_integrity', {'password': password or ''})
-    count = sum(len(found[key]) for key in ('ok', 'broken', 'password', 'bad_password', 'unsupported'))
+    progress = Progress()
+    found = {outcome: [] for outcome in engine.INTEGRITY_OUTCOMES}
+    count = 0
+    async with effector(INTEGRITY_STEPS).session_async(chunk, {'password': password or ''}) as session:
+        total = analysis_value(chunk, await anext(session))
+        if total:
+            progress.show('test_progress', stage=True, done=0, total=total)
+        async for step in session:
+            outcome, value = analysis_value(chunk, step)
+            found[outcome].append(value)
+            count += 1
+            progress.show('test_progress', done=count, total=total)
+        if count != total:
+            raise RuntimeError('archive integrity session ended before checking every file')
     if count == len(found['ok']):
         return texts.text('test_ok', name=chunk.visible_name, count=count)
     out = [texts.text('test_report', name=chunk.visible_name, ok=len(found['ok']), count=count)]

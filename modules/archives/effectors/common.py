@@ -9,7 +9,7 @@
 Вход всех эффекторов модуля — любой бинарный чанк (`UNIVERSAL_BINARY`): архив узнаётся по байтам, а подсказка у
 вложенного архива, вынутого из другого, — «двоичные данные» (решение владельца 28.10, В2). Так матрёшка вскрывается
 нашими же эффекторами без копии чанка с другой подсказкой. Не архив — честный отказ кодом `not_archive`."""
-from kernel.multimodal import AsyncSingleShotSession, EffectorInputError, Field, Schema
+from kernel.multimodal import END_OF_STREAM, AsyncEffectorSession, AsyncSingleShotSession, EffectorInputError, Field, Schema
 
 #: Пределы времени в худшем случае на типовой машине, секунды (арх 043 «Предел времени»): шапка — доли секунды;
 #: оглавление и распаковка большого архива на чистом Python (RAR LZ ~2 МБ/с, PPMd ~0,1 МБ/с) — минуты.
@@ -60,3 +60,31 @@ class ArchiveSession(AsyncSingleShotSession):
 
     def run(self, archive, parameters):
         raise NotImplementedError(f'{type(self).__name__}: run is not defined')
+
+
+class ArchiveStepsSession(AsyncEffectorSession):
+    """Пошаговая обработка на одной аренде воркера. Итератор владеет открытым архивом."""
+
+    async def setup(self, parameters):
+        if hasattr(self, 'iterator'):
+            self.iterator.close()
+        self.iterator = self.iterate(parameters)
+
+    def iterate(self, parameters):
+        from modules.archives import engine
+        with engine.open_chunk(self.input, parameters.get('password')) as archive:
+            yield from self.steps(archive, parameters)
+
+    async def next(self):
+        from modules.archives import engine
+        try:
+            return engine.guarded(next, self.iterator, END_OF_STREAM)
+        except engine.Refusal as refusal:
+            return self.refused(refusal)
+
+    async def close(self):
+        if hasattr(self, 'iterator'):
+            self.iterator.close()
+
+    def refused(self, refusal):
+        raise input_refusal(refusal) from refusal

@@ -7,7 +7,7 @@
 Ответ — `{'value': …, 'error': код | None, 'detail': …}`; ожидаемый отказ (нужен пароль, битые данные, выгорание) —
 код, не исключение. Параметры: `password`, у обхода — `depth` (`top_only` | `recursive` | `recursive_into_archives`)."""
 from kernel.multimodal import EXECUTION_POOL_ONLY, UNIVERSAL_BINARY, Analyzer, Field
-from modules.archives.effectors.common import ANSWER, LIST_DURATION, PASSWORD, UNPACK_DURATION, ArchiveSession
+from modules.archives.effectors.common import ANSWER, LIST_DURATION, PASSWORD, UNPACK_DURATION, ArchiveSession, ArchiveStepsSession
 
 
 def _depth(parameters):
@@ -76,6 +76,22 @@ class IntegritySession(ArchiveSession):
         return {'value': engine.integrity(archive)}
 
 
+
+INTEGRITY_STEPS = 'analyzer_archive_integrity_steps'
+
+
+class IntegrityStepsSession(ArchiveStepsSession):
+    def steps(self, archive, parameters):
+        from modules.archives import engine
+        files = engine.integrity_files(archive)
+        yield {'value': len(files)}
+        for entry in files:
+            yield {'value': engine.check_member(archive, entry)}
+
+    def refused(self, refusal):
+        return {'value': None, 'error': refusal.code, 'detail': refusal.detail}
+
+
 def effectors(settings):
     pooled = dict(universality=UNIVERSAL_BINARY, output_schema=ANSWER, execution=EXECUTION_POOL_ONLY, cost=100)
     depth = Field('depth', 'str', default='recursive')
@@ -92,4 +108,6 @@ def effectors(settings):
                  max_duration=LIST_DURATION, **pooled),
         Analyzer(name='analyzer_archive_integrity', session=IntegritySession, parameters=(PASSWORD,),
                  max_duration=UNPACK_DURATION, **pooled),
+        Analyzer(name=INTEGRITY_STEPS, session=IntegrityStepsSession, parameters=(PASSWORD,),
+                 output_stream=True, max_duration=UNPACK_DURATION, **pooled),
     ]

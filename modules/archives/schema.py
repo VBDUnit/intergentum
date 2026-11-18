@@ -25,6 +25,15 @@ class CreateSettings:
 
 
 @dataclasses.dataclass
+class ProgressSettings:
+    min_seconds: int = 5
+
+    def __post_init__(self):
+        if self.min_seconds < 1:
+            raise ValueError('archives setting progress.min_seconds must be at least 1')
+
+
+@dataclasses.dataclass
 class TokensSettings:
     # Архив уходит модели плашкой (арх §6): цена в контексте — плашка, не содержимое.
     stub_tokens: int = 40
@@ -35,4 +44,5 @@ class ArchivesSettings:
     list: ListSettings = dataclasses.field(default_factory=ListSettings)
     extract: ExtractSettings = dataclasses.field(default_factory=ExtractSettings)
     create: CreateSettings = dataclasses.field(default_factory=CreateSettings)
+    progress: ProgressSettings = dataclasses.field(default_factory=ProgressSettings)
     tokens: TokensSettings = dataclasses.field(default_factory=TokensSettings)

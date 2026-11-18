@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Восстановление тулов после загрузки снимка (арх §7). Просмотр, проверка, распаковка и сборка в ленту — РЕСТАРТ:
-тело заново с теми же аргументами, мир они не меняют. Распаковка и сборка на диск (`dest` задан) — ОБРЫВ: повтор
-записал бы файлы второй раз; тело обрыва пишет, что работа прервана. Имена протокола носит только `main.py`."""
+"""Восстановление тулов (арх §7). Извлечение в ленту продолжает работу по своим сообщениям состояния.
+Просмотр, проверка и сборка в ленту перезапускаются. Запись по dest прерывается."""
 from kernel.tools import is_secret_placeholder
 from modules.archives import state, texts
 from modules.archives.tools import create, extract, inspect
@@ -29,6 +28,6 @@ def restore_body(tool_activity):
         return abort
     body = _bodies()[tool_activity.tool_name]
 
-    async def restart():
+    async def restored():
         return await body(**arguments)
-    return restart
+    return restored
