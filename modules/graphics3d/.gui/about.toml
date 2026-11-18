@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Трёхмерная графика", en = "3D graphics" }
+summary = { ru = "3D-модели: построение, правка, материалы, освещение и рендеринг.", en = "3D models: modelling, editing, materials, lighting and rendering." }

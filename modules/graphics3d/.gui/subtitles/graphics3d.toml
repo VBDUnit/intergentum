@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[[line]]
+ru = "Агент может строить 3D-детали, делать отверстия и снимать фаски"
+en = "Agents can build 3D parts, make holes and add chamfers"
+
+[[line]]
+ru = "Цвета и подписи на тестовом 3D-рендере помогают агенту выбрать нужную поверхность"
+en = "Colours and labels in test 3D renders help the agent pick the right surface"
+
+[[line]]
+ru = "Агент со зрением получает обзор 3D-модели: шесть сторон и перспектива"
+en = "A vision-enabled agent gets six side views and a perspective view of the 3D model"
+
+[[line]]
+ru = "Плоский эскиз можно превратить в 3D-деталь: вытянуть в объём или повернуть вокруг оси"
+en = "A flat sketch can become a 3D part by adding depth or rotating it around an axis"
+
+[[line]]
+ru = "Одну 3D-форму можно вычесть из другой — например, сделать выемку под соседнюю деталь"
+en = "One 3D shape can be cut out of another, for example to make a recess for a neighbouring part"
+
+[[line]]
+ru = "Материал 3D-модели может изображать металл, матовую поверхность или прозрачное стекло"
+en = "A 3D model's material can represent metal, a matte surface or transparent glass"
+
+[[line]]
+ru = "В 3D-сцене можно расставить источники света и выбрать камеру, как на съёмочной площадке"
+en = "Lights and cameras can be placed in a 3D scene, much like on a film set"
+
+[[line]]
+ru = "Система может измерять 3D-детали и проверять зазоры и пересечения между ними"
+en = "The system can measure 3D parts and check for gaps and intersections between them"
