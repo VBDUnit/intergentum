@@ -5,8 +5,8 @@
    Всё 2D, размер экранный и постоянный (зум камеры не влияет). Цель: тело (нода / узелок / комната — то, что нарисовано),
    мировая точка или вся сцена; точка внутри цели — доли (u, v) её прямоугольника.
 
-   ПОЛОЖЕНИЕ — одно правило без стыка режимов (решение автора):
-     • луч из центра экрана C к точке цели P; точка — где луч входит в кромку цели (скругление — честно, по дуге угла),
+   ПОЛОЖЕНИЕ — одно правило без стыка режимов (решение автора). Экран маркера — открытая часть холста (Д-14):
+     • луч из центра открытой части C к точке цели P; точка — где луч входит в кромку цели (скругление — по дуге угла),
        отступив padding2 экранных px к C;
      • если эта точка за экраном, сжатым на padding, — её обрезает этот экран (пересечение луча с его границей): маркер
        у края по направлению на цель (наименьший поворот, как в Battlefield);
@@ -133,7 +133,7 @@
   const SR = [0, 0, 0, 0];
   function sceneScan(ov, ctx) {
     const u = ctx.u, cam = ctx.cam, dom = ctx.dom, Sc = ov._mkScene || (ov._mkScene = { has: false, allOff: false, r: [0, 0, 0, 0] });
-    const CLSR = R26.Universe.CLS.ROOM, ord = u.get_root_order ? u.get_root_order() : [], vw = cam.vw, vh = cam.vh;
+    const CLSR = R26.Universe.CLS.ROOM, ord = u.get_root_order ? u.get_root_order() : [], V = ov._mkView;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, any = false, onScr = false;
     for (let k = 0; k < ord.length; k++) {
       const r = ord[k];
@@ -141,7 +141,7 @@
       const a0 = (SR[0] - cam.x) * cam.scale, b0 = (SR[1] - cam.y) * cam.scale, a1 = (SR[2] - cam.x) * cam.scale, b1 = (SR[3] - cam.y) * cam.scale;
       any = true;
       if (a0 < x0) x0 = a0; if (b0 < y0) y0 = b0; if (a1 > x1) x1 = a1; if (b1 > y1) y1 = b1;
-      if (a1 >= 0 && b1 >= 0 && a0 <= vw && b0 <= vh) onScr = true;
+      if (a1 >= V.x0 && b1 >= V.y0 && a0 <= V.x1 && b0 <= V.y1) onScr = true;
     }
     Sc.has = any; Sc.allOff = any && !onScr;
     Sc.r[0] = x0; Sc.r[1] = y0; Sc.r[2] = x1; Sc.r[3] = y1;
@@ -153,7 +153,9 @@
   function markerFrame(ov, s, A, ctx, op) {
     if (A.have < A.need) return 0;
     ov._mkWarm(A);
-    const st = ov._mst(s), o = st.o, cam = ctx.cam, vw = cam.vw, vh = cam.vh, Cx = vw / 2, Cy = vh / 2, G = R26.OverlayGeom;
+    const V = ov._mkView, Cx = V.cx, Cy = V.cy;
+    if (!(V.x1 > V.x0 && V.y1 > V.y0)) return 0;
+    const st = ov._mst(s), o = st.o, cam = ctx.cam, G = R26.OverlayGeom;
     st.opI = op; st.opC = op / (ctx.prioM > 0 ? ctx.prioM : 1);   // opC — для порога клика, без притушивания над приоритетной
     let want = 1, rad = Z4;
     if (st.tk === 'body') {
@@ -185,7 +187,7 @@
         if (st.tk === 'body') { const t = G.rayRoundRectEnter(Cx, Cy, dx, dy, R, rad); if (t >= 0 && t <= 1) tb = t; }
         let qd = L * tb - o.padding2; if (qd < 0) qd = 0;
         let qx = Cx + ux * qd, qy = Cy + uy * qd, edge = false;
-        const pd = Math.min(o.padding, vw / 2 - 1, vh / 2 - 1), x0 = pd, y0 = pd, x1 = vw - pd, y1 = vh - pd;
+        const pd = Math.min(o.padding, V.maxPad), x0 = V.x0 + pd, y0 = V.y0 + pd, x1 = V.x1 - pd, y1 = V.y1 - pd;
         if (qx < x0 || qx > x1 || qy < y0 || qy > y1) {
           const te = G.rayRectExit(Cx, Cy, ux, uy, x0, y0, x1, y1);
           qx = Cx + ux * te; qy = Cy + uy * te; edge = true;
@@ -194,8 +196,8 @@
           st.x = qx; st.y = qy; st.edge = edge; st.pd = pd; st.offX = qx - Px; st.offY = qy - Py;
           st.ray = Math.atan2(dy, dx);
           st.a = o.angle + o.aim * st.ray;
-          const ox = Px < 0 ? -Px : (Px > vw ? Px - vw : 0), oy = Py < 0 ? -Py : (Py > vh ? Py - vh : 0);
-          let t = Math.hypot(ox, oy) / (Math.hypot(vw, vh) || 1) / 2; t = t > 1 ? 1 : t; t = t * t * (3 - 2 * t);
+          const ox = Math.max(V.x0 - Px, Px - V.x1, 0), oy = Math.max(V.y0 - Py, Py - V.y1, 0);
+          let t = Math.hypot(ox, oy) / V.diag / 2; t = t > 1 ? 1 : t; t = t * t * (3 - 2 * t);
           st.k = 1 + (o.zoomFar - 1) * t;
           st.has = true;
         }
@@ -224,8 +226,8 @@
     return out;
   }
   const SEP = [], XY = [0, 0];
-  function separate(ov, ctx) {
-    const cam = ctx.cam, vw = cam.vw, vh = cam.vh, gap = num(+ov.cfg.markerGapPx, 6);
+  function separate(ov) {
+    const V = ov._mkView, gap = num(+ov.cfg.markerGapPx, 6);
     const groups = new Map();
     for (const s of ov._mkList) {
       const st = ov._mkA[s]; if (!st.edge || !st.o.separate || st.opT === 0) continue;
@@ -236,7 +238,7 @@
     }
     for (const [pd, g] of groups) {
       if (g.length < 2) continue;
-      const x0 = pd, y0 = pd, x1 = vw - pd, y1 = vh - pd, Lp = 2 * (x1 - x0 + y1 - y0);
+      const x0 = V.x0 + pd, y0 = V.y0 + pd, x1 = V.x1 - pd, y1 = V.y1 - pd, Lp = 2 * (x1 - x0 + y1 - y0);
       SEP.length = 0;
       let need = 0;
       for (const s of g) { const st = ov._mkA[s]; SEP.push({ s, p: perim(st.x, st.y, x0, y0, x1, y1), e: st.ext }); need += st.ext; }
@@ -352,8 +354,14 @@
   }
 
   O.defineType('marker', {
-    prepare: (ov, ctx) => {
+    prepare: (ov) => {
       ov._mkTick = (ov._mkTick | 0) + 1;
+      // Снимок открытой части один на кадр. Камера и цели проецируются в координаты всего холста.
+      const view = ov.e._view(), V = ov._mkView || (ov._mkView = {});
+      V.x0 = view.x; V.y0 = view.y; V.x1 = view.x + view.w; V.y1 = view.y + view.h;
+      V.cx = view.x + view.w / 2; V.cy = view.y + view.h / 2;
+      V.diag = Math.hypot(view.w, view.h) || 1;
+      V.maxPad = Math.max(0, Math.min(view.w, view.h) / 2 - 1);
       // АВТО-МАРКЕР «где всё»
       const C = ov.cfg;
       if (C.overlayAutoMarker !== false) {
@@ -378,7 +386,7 @@
           if (Math.cos(q.ray - st.ray) > 0) { st.opT = 0; break; }
         }
       }
-      separate(ov, ctx);
+      separate(ov);
       for (const s of L) {
         const st = ov._mkA[s]; if (!st.v && st.opT === 0 && st.op <= 0.002) continue;   // уступил, не успев показаться
         const A = ov.assets[ov.asset[s]]; acquire(ov, s, A, ctx.now); ctx.writes += writePose(ov, s, A);

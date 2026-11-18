@@ -741,12 +741,16 @@
     return ok;
   };
   // ── ЗАКРЫТАЯ ЧАСТЬ ХОЛСТА (Д-14, 12.10.2026): хозяин сообщает, сколько px холста закрыто его панелями по краям.
-  // Только для КОМАНД КАМЕРЫ (flyTo, общий план, flyToPoint): центрируют и вписывают в видимую часть. Раскладка,
-  // стабилизация, директор, оверлей (маркеры у края) — по всему холсту, как раньше. Камера при смене не двигается.
+  // Открытая часть нужна командам камеры и маркерам оверлея. Камера и проекция мира при смене не сдвигаются.
   Engine.prototype.setViewInsets = function (o) {
     const V = this._insets || (this._insets = { top: 0, right: 0, bottom: 0, left: 0 });
     o = o || {};
-    for (const k of ['top', 'right', 'bottom', 'left']) { const x = +o[k]; V[k] = x > 0 ? x : 0; }
+    let changed = false;
+    for (const k of ['top', 'right', 'bottom', 'left']) {
+      const x = +o[k], px = Number.isFinite(x) && x > 0 ? x : 0;
+      if (V[k] !== px) { V[k] = px; changed = true; }
+    }
+    if (changed) this.wakeUpDude();
     return this.getViewInsets();
   };
   Engine.prototype.getViewInsets = function () { const V = this._insets; return V ? { top: V.top, right: V.right, bottom: V.bottom, left: V.left } : { top: 0, right: 0, bottom: 0, left: 0 }; };

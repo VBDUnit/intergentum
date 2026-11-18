@@ -140,9 +140,14 @@ export function createGraphView(params, ctx) {
           };
         }
       }
-      // Правая панель закрывает часть графа — команды камеры (перелёт, общий план) вписывают в открытую часть (Д-14)
+      // Открытая часть холста для команд камеры и маркеров (Д-14).
       if (ctx.panel) {
-        const syncInsets = () => engine.setViewInsets({ right: ctx.panel.cover });
+        const syncInsets = () => {
+          const right = ctx.panel.cover;
+          if (right === engine.getViewInsets().right) return;
+          engine.setViewInsets({ right });
+          Clock.wake();
+        };
         syncInsets();
         offBus.push(ctx.panel.watch(syncInsets));
       }
