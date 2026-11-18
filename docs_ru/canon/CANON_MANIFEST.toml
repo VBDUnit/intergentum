@@ -68,7 +68,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
 "docs_ru/canon/architecture/modules/architecture_module_local_engines.md" = "5924e87caf41f285c73b2b612b3f0413"
 "docs_ru/canon/architecture/modules/architecture_module_local_models.md" = "cc13315fb51f2613bec35307439c4f05"
-"docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "af9a9bfd283cc3d5a62e364315c2cc24"
+"docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "f2d75bcebafa695a707da193d1ae4f9e"
 "docs_ru/canon/architecture/modules/architecture_module_mail.md" = "163f5d9473d24bbf8cd888243b256cf5"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "6c70c67bb91404aacf3d69c8ca0c70f6"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "503e1ca160f23e60e77c93554a567dd2"
@@ -110,7 +110,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "16e76c885feac1e8087401ea500f4238"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "7fc8a8e09dc4044009609a9eafa31744"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "d6eaae7d7de23042795d3d916cb677ae"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "5240fcb7f7d29bdbb0ce3ed1053e52d7"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
@@ -136,7 +136,7 @@
 "docs_ru/canon/concept/modules/concept_module_local_db.md" = "68b889f02a3a6668c000218af7e347ca"
 "docs_ru/canon/concept/modules/concept_module_local_engines.md" = "4fc40563252e858bbac92e536c916595"
 "docs_ru/canon/concept/modules/concept_module_local_models.md" = "dacb19c3f131fb0e126ac33d489cf16b"
-"docs_ru/canon/concept/modules/concept_module_loop_guard.md" = "5a4dd8efbb9d017d6823aaa2be8fe94c"
+"docs_ru/canon/concept/modules/concept_module_loop_guard.md" = "d1029822fb597e32b0d7bd44477ec1fc"
 "docs_ru/canon/concept/modules/concept_module_mail.md" = "1952e3bf066d38b7a91ee3c235025619"
 "docs_ru/canon/concept/modules/concept_module_mcp_server.md" = "82f64721975411f9b2fc32ec777a9691"
 "docs_ru/canon/concept/modules/concept_module_mcp_tools.md" = "3e4908dc90d34529397b9bcb78ac76cc"
@@ -1281,4 +1281,9 @@ files = 158
 [[history]]
 date = "2026-11-18"
 verdict = "owner-2026-11-18: MCP server weak permission constraints stop at nearest strong permission feed inclusive"
+files = 158
+
+[[history]]
+date = "2026-11-18"
+verdict = "owner-2026-11-18: align loop_guard concept, architecture and meta registry with implementation"
 files = 158
