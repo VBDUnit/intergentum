@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Инструменты MCP", en = "MCP tools" }
+summary = { ru = "Подключает внешние MCP-серверы, чтобы агенты могли вызывать инструменты, на которые у них есть права.", en = "Connects to external MCP servers so agents can use the tools they have permission to call." }

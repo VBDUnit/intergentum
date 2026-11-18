@@ -1751,6 +1751,8 @@ critical = false
 critical = true
 
 [mcp_tools.files]
+".gui/about.toml" = "fb8a79af81257e4abfb9b470742cac25"
+".gui/subtitles/mcp_tools.toml" = "bfe01f6f965c59d8dd56b5fe847c7b62"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "auth/__init__.py" = "32967854901e1c2d38b4422843f1968f"
 "auth/base.py" = "0166a5202c61bc286f89c35349e98681"

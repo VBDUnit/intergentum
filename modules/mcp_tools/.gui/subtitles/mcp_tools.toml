@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[[line]]
+ru = "MCP-серверы добавляют внешние инструменты, которыми могут пользоваться агенты"
+en = "MCP servers provide external tools that agents can use"
+
+[[line]]
+ru = "Список MCP-серверов можно взять из настроек LM Studio и других клиентов"
+en = "The list of MCP servers can come from LM Studio or other clients"
+
+[[line]]
+ru = "Агент может вызвать инструмент MCP, если у него есть право на вызов"
+en = "An agent can call an MCP tool if it has permission"
