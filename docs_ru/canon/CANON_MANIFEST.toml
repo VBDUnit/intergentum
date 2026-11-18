@@ -5,7 +5,7 @@
 
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_pause_aware_tools.md" = "262b444f5dff9aa9b265fec77204068c"
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "d65dab4def15ad64fa7dda85912cb858"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "f79d2484cf4e35bbbdaadc9bb66163b7"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "1d6c5949dd22f8d7cb86f76cc0ebe6bf"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "3c2255e266bb7a9f0b39a8892e5f317a"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
@@ -44,7 +44,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_model_intelligence_metric.md" = "24536f427568fef98474d15231e2857c"
 "docs_ru/canon/architecture/modules/appendix_research_model_routing_selection.md" = "a09020c452dd5637e47cfe5a449cc50e"
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
-"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "5cbf8918831ba3378ccf9b9ff1354f2d"
+"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "723afccb64d78f0b939058f2a883ca4b"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "18c5122c228f63db21a55782b2d37fee"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "1eb1fe4c18b002f5fcfec152a0e6e034"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "020b9c5281ef7b87f614610036c36895"
@@ -111,7 +111,7 @@
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "16e76c885feac1e8087401ea500f4238"
 "docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "7fc8a8e09dc4044009609a9eafa31744"
-"docs_ru/canon/concept/modules/concept_module_archives.md" = "42afcf5771093a504ac3850548c06db4"
+"docs_ru/canon/concept/modules/concept_module_archives.md" = "5240fcb7f7d29bdbb0ce3ed1053e52d7"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
 "docs_ru/canon/concept/modules/concept_module_bootstrap.md" = "1de4a3e6f2192259153022be04f7daeb"
@@ -1261,4 +1261,9 @@ files = 158
 [[history]]
 date = "2026-11-18"
 verdict = "owner-2026-11-18: attachment normalization, finish_task outputs, image batches; approved session decisions and owner-2026-11-17 path recovery"
+files = 158
+
+[[history]]
+date = "2026-11-18"
+verdict = "owner-2026-11-18: archive progress, feed-based extraction continuation, step effectors, timeouts and always-on safety"
 files = 158
