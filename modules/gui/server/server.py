@@ -51,10 +51,11 @@ REQUEST_ERROR_KIND = 'tool_body_error'
 
 def look_of(settings):
     """Вид окна из настроек модуля (`hello.look` и уведомление `look`, `protocol.md` §6): размер нод при рождении и
-    подсказка навигации холста. Одно место для подключения и для правки настроек на ходу."""
+    настройки холста. Одно место для подключения и для правки настроек на ходу."""
     return {'agent_size': [settings.nodes.agent_w, settings.nodes.agent_h],
             'tool_size': [settings.nodes.tool_w, settings.nodes.tool_h],
-            'nav_hint': settings.canvas.nav_hint}
+            'nav_hint': settings.canvas.nav_hint,
+            'link_len_mul': settings.canvas.link_len_mul}
 
 
 class GuiServer:

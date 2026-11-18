@@ -233,6 +233,12 @@ gui_color = "#4169E1"
 #@ default = true
 nav_hint = true
 
+#@ title = { ru = "Множитель расстояния между связанными агентами", en = "Distance multiplier for linked agents" }
+#@ type = "float"
+#@ default = 2.0
+#@ apply = "hot"
+link_len_mul = 2.0
+
 #@ title = { ru = "Размер нод", en = "Node size" }
 #@ help.ru = "С каким размером появляются новые ноды в графе. Уже живые не меняются — их размер у каждой свой."
 #@ help.en = "The size new nodes appear with in the graph. Live nodes keep their own size."

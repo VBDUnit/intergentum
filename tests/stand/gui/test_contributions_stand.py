@@ -297,6 +297,22 @@ class LiveSettingsTest(ContributionsCase):
     async def change(self, changes):
         await write_settings_async(self.kernel, MODULE, changes)
 
+    async def test_link_distance_applies_to_open_and_new_windows(self):
+        path = ('canvas', 'link_len_mul')
+        initial = records(bytes(self.stream.body), NOTICE)[0].fields[3]['look']
+        self.assertEqual(initial['link_len_mul'], 2.0)
+        for saved, expected in ((1.25, 1.25), (None, 2.0)):
+            with self.subTest(saved=saved):
+                await self.change({path: saved})
+                self.assertTrue(await self.wait_for(
+                    lambda: self.state.SETTINGS.canvas.link_len_mul == expected, 10))
+                await self.broadcaster.tick()
+                self.assertTrue(await self.wait_for(lambda: any(
+                    r.fields[2] == 'look' and r.fields[3]['link_len_mul'] == expected
+                    for r in records(bytes(self.stream.body), NOTICE))))
+                fresh = await self.open_stream()
+                self.assertEqual(records(bytes(fresh.body), NOTICE)[0].fields[3]['look']['link_len_mul'], expected)
+
     async def test_node_size_and_tool_defaults_apply_on_the_fly(self):
         try:
             await self.change({('nodes', 'agent_w'): 400, ('server', 'port'): 9090})

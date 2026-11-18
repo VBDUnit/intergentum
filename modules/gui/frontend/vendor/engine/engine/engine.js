@@ -549,6 +549,12 @@
     on = !!on; if (!!this.cfg.linkLayoutEnabled === on) return false;
     this.cfg.linkLayoutEnabled = on; this.demiurge.aligner.invalidateAll(); this.wakeUpDude(); return true;
   };
+  Engine.prototype.setLinkLengthMultiplier = function (value) {
+    if (!Number.isFinite(value) || value <= 0 || this.cfg.linkLenMul === value) return false;
+    this.cfg.linkLenMul = value;
+    if (this.cfg.linkLayoutEnabled) { this.demiurge.aligner.invalidateAll(); this.wakeUpDude(); }
+    return true;
+  };
   Engine.prototype.setLayoutOrientation = function (o) {
     o = o === 'v' ? 'v' : 'h';
     const CFG = this.cfg;

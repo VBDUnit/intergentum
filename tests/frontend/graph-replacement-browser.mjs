@@ -7,6 +7,7 @@ import { createWorld, takeChanges } from '../../modules/gui/frontend/src/world/w
 import { applyFrameBytes } from '../../modules/gui/frontend/src/world/apply.js';
 import { encodeBlock } from '../../modules/gui/frontend/src/stream/codec078/writer.js';
 import * as B from '../../modules/gui/frontend/src/stream/frame/build.js';
+import { NOTICE } from '../../modules/gui/frontend/src/stream/command/schema.js';
 
 export async function testGraphReplacement(check) {
   const host = document.createElement('div');
@@ -16,9 +17,10 @@ export async function testGraphReplacement(check) {
       assetsBase: '/modules/gui/frontend/vendor/engine/assets/' } });
   engine.attach(host);
   let w = createWorld();
-  const A = { cap: 0 }, watchers = new Set();
-  const mirror = { A, get byId() { return w.byId; },
-    watch(fn) { watchers.add(fn); return () => watchers.delete(fn); }, listen() { return () => {}; }, freed() {} };
+  const A = { cap: 0 }, watchers = new Set(), notices = new Set();
+  const mirror = { A, get byId() { return w.byId; }, look: { link_len_mul: 2 },
+    watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
+    listen(type, fn) { if (type === 'notice') notices.add(fn); return () => notices.delete(fn); }, freed() {} };
   const binding = createGraphBinding(engine, mirror), captions = createCaptions(engine, binding, mirror);
   const u = engine.universe, d = engine.demiurge;
   const header = (n) => B.header({ kind: 'I', number: n, base: null, timeUs: n });
@@ -56,6 +58,31 @@ export async function testGraphReplacement(check) {
     }
   }
   try {
+    await replace([...scene(false), activity('left', 'agent', 'room', 'parent'), activity('right', 'agent', 'room', 'parent')]);
+    engine.setLinks([['left', 'right']]);
+    const left = binding.nodeOfActivity('left'), right = binding.nodeOfActivity('right');
+    const separation = () => {
+      const a = [0, 0], b = [0, 0];
+      engine.step(1 / 60);
+      R26.math.localTargetToWorld(u, left, a);
+      R26.math.localTargetToWorld(u, right, b);
+      return Math.hypot(a[0] - b[0], a[1] - b[1]);
+    };
+    const setLength = value => {
+      for (const fn of notices) fn({ kind: NOTICE.LOOK, value: { link_len_mul: value } });
+    };
+    check(engine.cfg.linkLenMul === 2, 'graph applies retained initial distance');
+    const far = separation();
+    setLength(1);
+    const near = separation();
+    check(engine.cfg.linkLenMul === 1 && near < far, 'live distance setting recalculates positions: ' + near + ' / ' + far);
+    setLength(0);
+    check(engine.cfg.linkLenMul === 1, 'graph rejects an invalid distance');
+    setLength(2);
+    check(separation() > near, 'setting reset recalculates positions');
+    check(binding.nodeOfActivity('left') === left && binding.nodeOfActivity('right') === right, 'same nodes after changes');
+    engine.setLinks([]);
+
     await replace(scene(true, 20));
     check(d.meta[binding.nodeOfActivity('parent')].kind === 'CUSTOM CAPTION', 'initial caption');
     const camera = engine.getCamera();

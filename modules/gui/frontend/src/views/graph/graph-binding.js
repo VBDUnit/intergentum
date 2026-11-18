@@ -44,6 +44,7 @@ import { graphTexts } from './texts.js';
 export const HOLD_ANIMATION_MS = 1000;
 import { KIND, AF } from '../../world/world.js';
 import { NOTICE } from '../../stream/command/schema.js';
+import { Clock } from '../../core/clock.js';
 
 const KIND_TOOL = KIND.TOOL, KIND_ROOM = KIND.ROOM, ALIVE = AF.ALIVE, FADING = AF.FADING;
 
@@ -71,10 +72,15 @@ export function createGraphBinding(engine, mirror, colors = null) {
   let born = 0;
   const size = { agent: NODE_SIZE.agent.slice(), tool: NODE_SIZE.tool.slice() };
   const okSize = (v) => Array.isArray(v) && v.length === 2 && v.every((x) => Number.isFinite(x) && x >= 40 && x <= 4000);
-  const offLook = mirror.listen('notice', ({ kind, value }) => {
-    if (kind !== NOTICE.LOOK || !value) return;
+  function applyLook(value) {
+    if (!value) return;
     if (okSize(value.agent_size)) size.agent = value.agent_size.slice();
     if (okSize(value.tool_size)) size.tool = value.tool_size.slice();
+    if (engine.setLinkLengthMultiplier(value.link_len_mul)) Clock.wake();
+  }
+  applyLook(mirror.look);
+  const offLook = mirror.listen('notice', ({ kind, value }) => {
+    if (kind === NOTICE.LOOK) applyLook(value);
   });
   // Тело опознаём по индексу: в режиме хозяина движок тел сам не освобождает (только dissolve и clearWorld), индекс
   // наш до растворения. «i.gen» движка для этого не годится: поколение тела меняется и при жизни (kill в рождении).

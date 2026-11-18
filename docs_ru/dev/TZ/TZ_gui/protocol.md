@@ -240,7 +240,7 @@
 | `system` | общее | `kernel_language, languages, language_next` | после `change_language`, после смены настроек ядра | Э5 |
 | `settings_changed` | общее | `{target: str}`, где `target` — имя модуля или `kernel` | **[🔧 FIX: решение владельца 18.11.2026, обновление формы настроек]** событие ядра `module_settings_changed_atomic`; передаётся только имя цели, значения и разметку настроек браузер получает отдельной командой `read_settings` | 18.11.2026 |
 | `caps` | общее | изменившиеся ключи: `draw_links, erase_links, cancel_waits, create_agent, send_message, empty_task, note_one, note_two` (полный набор — в `hello`; `send_message` — право на тул отправки, которым действует GUI: им выключаются поле ввода и «написать всем») | права — при подключении окна и по «права изменились» своей GUI, смене `[actions]`; `empty_task` — по рождению и смерти агентов зоны; тактом — никогда (решение 26.10) | Э7 |
-| `look` | общее | `agent_size: [w, h], tool_size: [w, h], nav_hint: bool` (подсказка навигации в углу холста) | подключение (в `hello`), правка `[nodes]` или `[canvas]` | Э4 |
+| `look` | общее | `agent_size: [w, h], tool_size: [w, h], nav_hint: bool, link_len_mul: float` (множитель желаемой дистанции для укладки связанных нод) | подключение (в `hello`), правка `[nodes]` или `[canvas]` | Э4 |
 | `command_result` | личное | `request, status, reason, text, value` | итог команды-тула | Э5 |
 | `menu_state` | личное | `activity, module, items \| tree \| error, text?` | ответ модуля о своих пунктах | Э4 |
 | `palette_items_changed` | общее | `module, palette` | событие модуля-владельца палитры | Э4 |

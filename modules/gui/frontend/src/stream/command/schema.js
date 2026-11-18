@@ -50,8 +50,8 @@ export const NOTICE = Object.freeze({
   MENU_STATE: 'menu_state',
   // личное: ответ модуля о пунктах меню записи дерева файлов { entry, module, items | tree | error } — как menu_state
   FILES_MENU_STATE: 'files_menu_state',
-  // { agent_size: [w, h], tool_size: [w, h], nav_hint } — размер нод агента и тула при рождении (настройка модуля gui [nodes],
-  //   логические единицы); шлётся при подключении и при правке настройки; ключа нет — как было
+  // { agent_size: [w, h], tool_size: [w, h], nav_hint, link_len_mul } — размеры при рождении и настройки холста.
+  // Приходит при подключении и после правки настроек. Отсутствующий ключ не меняет текущее значение.
   LOOK: 'look',
   MENU_GROUPS_CHANGED: 'menu_groups_changed',   // {} — модуль подгрузили / выгрузили: переспросить activity_menu_groups
   // Палитры: {} — набор палитр изменился (переспросить palette_list);

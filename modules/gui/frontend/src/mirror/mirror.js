@@ -16,6 +16,7 @@
 import { Clock } from '../core/clock.js';
 import { createLink } from '../world/link.js';
 import { createFeedState, applyFeedPack } from './feed-state.js';
+import { NOTICE } from '../stream/command/schema.js';
 
 const LOG_KEEP = 500;
 const NOTES_KEEP = 500;
@@ -54,6 +55,7 @@ export function createMirror() {
     A, byId, link,
     stats: null, log: [], notifications: [], packsApplied: 0, world: 0, lastApplyMs: 0, epoch: 0, resets: 0,
     liveCount: 0,
+    look: null,   // последние настройки вида для представлений, смонтированных после уведомления
     // управление источником
     sourceCfg: null,
     start(source) { m.sourceCfg = { ...source }; m.paused = false; link.send({ type: 'start', source }); },
@@ -149,6 +151,7 @@ export function createMirror() {
       bodyReqs.delete(msg.req);
       if (msg.ok) r.resolve(msg.bytes); else r.reject(new Error(msg.error));
     } else {
+      if (msg.type === 'notice' && msg.kind === NOTICE.LOOK) m.look = msg.value;
       const set = listeners.get(msg.type);
       if (set) for (const fn of set) fn(msg);
     }

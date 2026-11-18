@@ -3,6 +3,7 @@
 """Схема настроек модуля gui (арх gui §13) — типы проверяет валидатор ядра (`kernel_get_module_settings_atomic(schema)`),
 диапазоны — `check` модуля: у валидатора ядра диапазонов нет, а таблица §13 их задаёт."""
 import dataclasses
+import math
 
 #: Первое сообщение агенту, созданному без задачи (арх gui §13 `[create_agent].empty_task`): язык — условием по
 #: глобальной `kernel_language`, разнообразие — вариантами. Совпадает с `#@ default` в `settings.toml`.
@@ -161,6 +162,8 @@ class NodesSettings:
 class CanvasSettings:
     #: Подсказка навигации в углу холста графа (масштаб, панорама, перелёт).
     nav_hint: bool = True
+    #: Множитель желаемой дистанции для укладки по связям (решение владельца).
+    link_len_mul: float = 2.0
 
 
 @dataclasses.dataclass
@@ -254,6 +257,9 @@ def check(settings):
         if value < low or (high is not None and value > high):
             bound = f'{low}–{high}' if high is not None else f'не меньше {low}'
             raise ValueError(f'настройка [{section}].{key} = {value}: допустимо {bound}')
+    link_len_mul = settings.canvas.link_len_mul
+    if not math.isfinite(link_len_mul) or link_len_mul <= 0:
+        raise ValueError('настройка [canvas].link_len_mul: требуется положительное конечное число')
     if not settings.content.auto_bytes <= settings.content.manual_bytes <= settings.content.window_bytes:
         raise ValueError('content: auto_bytes <= manual_bytes <= window_bytes')
     if bool(settings.server.tls_cert) != bool(settings.server.tls_key):

@@ -354,7 +354,7 @@ export function createMockSource(opts = {}) {
     const max = Number(settings.value('settings:gui', 'create_agent.empty_max'));
     return !Number.isFinite(max) || zoneAgentCount() <= max;
   }
-  // Размер нод при рождении и подсказка навигации холста: настройки [nodes] и [canvas] модуля gui → уведомление look; при
+  // Размер нод при рождении и настройки холста: [nodes] и [canvas] модуля gui → уведомление look; при
   // подключении (после I-кадра) и после правки settings.toml модуля gui
   function sendLook() {
     const n = (k) => Number(settings.value('settings:gui', 'nodes.' + k));
@@ -362,6 +362,8 @@ export function createMockSource(opts = {}) {
     for (const k of ['agent', 'tool']) { const w = n(k + '_w'), h = n(k + '_h'); if (Number.isFinite(w) && Number.isFinite(h)) v[k + '_size'] = [w, h]; }
     const hint = settings.value('settings:gui', 'canvas.nav_hint');
     if (typeof hint === 'boolean') v.nav_hint = hint;
+    const length = settings.value('settings:gui', 'canvas.link_len_mul');
+    if (Number.isFinite(length) && length > 0) v.link_len_mul = length;
     notices.push({ kind: NOTICE.LOOK, value: v });
   }
   function syncEmptyCap() {

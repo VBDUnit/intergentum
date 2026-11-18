@@ -304,6 +304,14 @@ role = "concierge"
 #@ apply = "hot"
 nav_hint = true
 
+#@ title = { ru = "Множитель расстояния между связанными агентами", en = "Distance multiplier for linked agents" }
+#@ help.ru = "Множитель желаемого расстояния между центрами связанных карточек. 1.0 — базовое расстояние, 2.0 — двойное. Открытые окна пересчитывают укладку сразу после сохранения."
+#@ help.en = "Scales the desired distance between the centers of linked cards. 1.0 is the base distance, 2.0 doubles it. Open windows recalculate the layout as soon as you save."
+#@ type = "float"
+#@ default = 2.0
+#@ apply = "hot"
+link_len_mul = 2.0
+
 #@ title = { ru = "Виды модулей", en = "Module views" }
 #@ advanced = true
 [views]
