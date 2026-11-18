@@ -10,10 +10,10 @@
 
 export function bitBuild(n) { return new Float32Array(n + 1); }
 
-export function bitFill(tree, values) {
+export function bitFill(tree, values, unknown = 0) {
   // Быстрая O(n) сборка: суммируем, распределяем.
   const n = tree.length - 1;
-  for (let i = 1; i <= n; i++) tree[i] = values[i - 1];
+  for (let i = 1; i <= n; i++) tree[i] = values[i - 1] || unknown;
   for (let i = 1; i <= n; i++) {
     const j = i + (i & -i);
     if (j <= n) tree[j] += tree[i];

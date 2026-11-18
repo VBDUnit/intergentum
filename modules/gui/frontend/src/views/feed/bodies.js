@@ -17,11 +17,13 @@ const CACHE_CAP = 96;
 const keyOf = (ref) => (ref.cid ? `id:${ref.cid}` : `${ref.slot}:${ref.sgen}:${ref.index}`);
 
 export function createBodies(mirror) {
+  let worldGeneration = 0;
   const images = new Map();     // ключ → { state: 'loading'|'ready', url, w, h, promise } (порядок — давность)
   mirror.watch(changes => {
     if (!changes.resets && !changes.world) return;
     for (const e of images.values()) { e.scope.close(); if (e.url) URL.revokeObjectURL(e.url); }
     images.clear();
+    worldGeneration++;
   });
 
   function touch(k, e) { images.delete(k); images.set(k, e); }
@@ -39,11 +41,14 @@ export function createBodies(mirror) {
   const bytesOf = (ref) => mirror.fetchBody(ref.slot, ref.sgen, ref.index);
 
   return {
+    get worldGeneration() { return worldGeneration; },
     /* Картинка, если уже готова: { url, w, h } | null. */
     imageNow(ref) {
       const e = images.get(keyOf(ref));
       return e && e.state === 'ready' ? e : null;
     },
+    imageGeometry(ref) { return images.get(keyOf(ref))?.geometry ?? null; },
+    imageDescribed(ref) { return images.get(keyOf(ref))?.described; },
     /* Картинка: → Promise<{ url, w, h }>. Повторный запрос того же тела — тот же промис. */
     image(ref, mime, manual = false) {
       const k = keyOf(ref);
@@ -53,7 +58,7 @@ export function createBodies(mirror) {
       if (manual) scope.promote();
       e = { state: 'loading', url: null, w: 0, h: 0, promise: null, scope, users: 1 };
       const entry = viewers.match(mime);
-      e.promise = (async () => {
+      e.described = (async () => {
         if (!entry) throw Object.assign(new Error('unknown_dimensions'), { code: 'unknown_dimensions' });
         const answer = await viewers.call(entry.viewer, ref.cid, 'gui.preview', {}, null, scope);
         await scope.describe(() => Promise.resolve(answer.payload));
@@ -62,8 +67,10 @@ export function createBodies(mirror) {
         }
         try { scope.reserveMemory(answer.payload.decoded_bytes); }
         catch (error) { if (error.code !== 'too-large') throw error; evict(true); scope.reserveMemory(answer.payload.decoded_bytes); }
-        return new Uint8Array(await viewers.body(ref.cid, scope));
-      })().then((bytes) => {
+        const { width_px: w, height_px: h } = answer.payload;
+        if (Number.isSafeInteger(w) && w > 0 && Number.isSafeInteger(h) && h > 0) e.geometry = { w, h };
+      })();
+      e.promise = e.described.then(() => viewers.body(ref.cid, scope)).then((bytes) => {
         const url = URL.createObjectURL(new Blob([bytes], { type: mime || 'application/octet-stream' }));
         const img = new Image();
         img.src = url;

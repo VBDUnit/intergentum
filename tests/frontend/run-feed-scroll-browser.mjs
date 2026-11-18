@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+// Запуск: node tests/frontend/run-feed-scroll-browser.mjs. Только stdlib Node и Chromium.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { resolve, extname, sep } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const baselineRoot = process.argv.includes('--baseline') ? process.env.FEED_BASELINE_ROOT : null;
+if (process.argv.includes('--baseline') && !baselineRoot) throw Error('Set FEED_BASELINE_ROOT to the baseline checkout');
+const sourceRoot = baselineRoot ? resolve(baselineRoot) + sep : root;
+const server = createServer(async (request, response) => {
+  try {
+    const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    const base = pathname.startsWith('/modules/') ? sourceRoot : root;
+    const path = resolve(base, '.' + pathname);
+    if (!path.startsWith(base)) { response.writeHead(403); response.end(); return; }
+    const body = await readFile(path);
+    response.writeHead(200, { 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' })[extname(path)] || 'application/octet-stream' });
+    response.end(body);
+  } catch { response.writeHead(404); response.end(); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const profile = await mkdtemp(resolve(tmpdir(), 'content-browser-'));
+const chrome = spawn('/usr/bin/chromium', ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
+  '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'],
+{ stdio: ['ignore', 'ignore', 'pipe'] });
+let socket, inputTimer, serial = 0;
+const waiters = new Map(), errors = [];
+function command(method, params = {}, sessionId) {
+  const id = ++serial;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { waiters.delete(id); reject(Error('CDP command deadline: ' + method)); }, 60000);
+    waiters.set(id, { resolve, reject, timer });
+    socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+  });
+}
+try {
+  const url = await new Promise((resolve, reject) => {
+    let partial = '';
+    const timer = setTimeout(() => reject(Error('Chromium startup deadline')), 20000);
+    chrome.on('error', reject);
+    chrome.stderr.on('data', data => {
+      partial = (partial + data).slice(-8192);
+      const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(partial);
+      if (match) { clearTimeout(timer); resolve(match[1]); }
+    });
+  });
+  socket = new WebSocket(url);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  socket.onmessage = event => {
+    const message = JSON.parse(event.data);
+    if (message.id && waiters.has(message.id)) {
+      const pending = waiters.get(message.id); waiters.delete(message.id); clearTimeout(pending.timer);
+      if (message.error) pending.reject(Error(JSON.stringify(message.error))); else pending.resolve(message.result);
+    }
+    if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.text);
+  };
+  const { targetId } = await command('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await command('Target.attachToTarget', { targetId, flatten: true });
+  await command('Runtime.enable', {}, sessionId);
+  await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/tests/frontend/feed-scroll-browser.html` }, sessionId);
+  const evaluate = async expression => {
+    const answer = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+    if (answer.exceptionDetails) throw Error(answer.exceptionDetails.exception.description);
+    return answer.result.value;
+  };
+  const startup = Date.now() + 5000;
+  while (!await evaluate('!!globalThis.feedProbe')) {
+    if (errors.length || Date.now() > startup) throw Error('probe did not load ' + JSON.stringify(errors));
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  const call = (method, ...args) => evaluate(`feedProbe.${method}(...${JSON.stringify(args)})`);
+  const mouse = (type, x, y, held = true) => command('Input.dispatchMouseEvent', {
+    type, x, y, button: type === 'mouseMoved' && !held ? 'none' : 'left', buttons: type === 'mouseReleased' || !held ? 0 : 1,
+    clickCount: 1
+  }, sessionId);
+  const synthetic = await call('modelCases');
+  const drag = [];
+  for (const warm of [false, true]) {
+    const {x, y, ...initial} = await call('startDrag', warm);
+    await mouse('mouseMoved', x, y, false);
+    await mouse('mousePressed', x, y);
+    const steps = [];
+    let previewChange;
+    for (const dy of [1, 2, 4, 8, 16, 32, 33, 45, 65, 85, 105, 125, 145, 165, 185, 135, 95, 55, 15]) {
+      await mouse('mouseMoved', x, y + dy);
+      steps.push({dy, ...await call('read')});
+      if (dy === 32) {
+        await call('resolvePreview');
+        previewChange = await call('read');
+      }
+    }
+    await mouse('mouseReleased', x, y + 15);
+    const released = await call('read');
+    const wheelStart = await call('prepareWheel');
+    await command('Input.dispatchMouseEvent', {type:'mouseWheel', x:wheelStart.x, y:wheelStart.y, deltaY:72, deltaX:0}, sessionId);
+    const wheelEnd = await call('read');
+    drag.push({warm, initial, steps, previewChange, released, wheelStart, wheelEnd});
+  }
+  const baseline = process.argv.includes('--baseline');
+  const structure = baseline ? null : await call('structureCases');
+  const graph = baseline ? null : await call('graphCase');
+  console.log(JSON.stringify({ synthetic, drag, structure, graph, browser_errors: errors }));
+  assert.deepEqual(errors, []);
+  for (const run of drag) {
+    assert(run.steps.every(s => s.pointer?.[4]), 'pointer captured throughout');
+    assert(!run.released.requested, 'drag released');
+    assert.equal(run.wheelEnd.within - run.wheelStart.within, 72, 'wheel still uses pixels');
+  }
+  if (!baseline) {
+    assert.equal(synthetic.after.within, synthetic.before.within, 'same estimated fraction preserves intra-row position');
+    assert(synthetic.tail.winH >= synthetic.tail.vh, 'tail viewport covered under brakes');
+    assert(Math.abs(synthetic.lastBottom - synthetic.tail.vh) <= 1, 'last row finishes above reserved inset');
+    assert(structure.shortFits, 'short feed fits without scrollbar');
+    assert.equal(structure.beforeId, structure.afterId, 'insertion and compression keep the same visible row');
+    assert(Math.abs(structure.beforeY - structure.afterY) < 1, 'insertion and compression keep the same position');
+    const [cold,warm] = drag;
+    assert(cold.steps.every(s => s.thumbH === cold.initial.thumbH), 'virtual window does not resize estimated thumb');
+    const before = warm.steps.find(s=>s.dy===32), after = warm.steps.find(s=>s.dy===33);
+    assert.equal(warm.previewChange.worldY, before.worldY, 'loading below viewport preserves visible rows');
+    assert.equal(warm.previewChange.thumbY, before.thumbY, 'loading below viewport preserves capture point');
+    assert.equal(warm.previewChange.thumbH, before.thumbH, 'loading below viewport preserves thumb height');
+    assert.equal(warm.steps.at(-1).worldY, warm.released.worldY, 'release redraws thumb without scrolling');
+    assert(cold.steps[0].anchor === cold.initial.anchor && cold.steps[0].within > cold.initial.within &&
+      cold.steps[0].within - cold.initial.within < 40, 'first small cold drag keeps reading within the tall row');
+    assert(after.worldY - before.worldY > 0 && after.worldY - before.worldY < 25, 'next pixel of drag does not reapply old motion');
+  }
+} finally {
+  clearInterval(inputTimer);
+  for (const item of waiters.values()) clearTimeout(item.timer);
+  socket?.close(); chrome.kill();
+  await new Promise(resolve => { if (chrome.exitCode != null) resolve(); else chrome.once('exit', resolve); });
+  await new Promise(resolve => server.close(resolve));
+  await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+}

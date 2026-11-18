@@ -23,6 +23,7 @@ import { ChunkRegistry } from '../../../vendor/controls/l4/chunk_host.js';
 import { TextChunk } from '../../../vendor/controls/l4/chunk_text.js';
 import { ImageChunk } from '../../../vendor/controls/l4/chunk_image.js';
 import { IframeHost } from '../../../vendor/controls/l4/iframe_host.js';
+import { Ticker } from '../../../vendor/controls/l1/ticker.js';
 import { IMAGE_TYPE, VIEWER_CARD, CONTENT_TYPE, resolveLibChunk, THINK_OPEN, THINK_CLOSE, FOLD_OPEN, FOLD_CLOSE } from './chunks.js';
 import { watchContent } from '../../viewers/content-visibility.js';
 import { t, format } from '../../core/lang/index.js';
@@ -44,21 +45,94 @@ export function installChunkTypes(bodies) {
     { open: FOLD_OPEN, close: FOLD_CLOSE, title: foldTitle }]);
 }
 
+// Место превью принадлежит GUI и переживает выключение его ресурсов.
+const PREVIEW_HEIGHT_CAP = 512;
+
 function contentComplex(bodies) {
   const image = imageComplex(bodies), viewer = viewerComplex(), card = cardComplex(bodies);
+  const geometry = new Map();       // source × ширина × LOD → {height, representation}
+  const observed = new WeakMap(), pending = new Set();
+  const observer = new ResizeObserver(entries => {
+    for (const entry of entries) observed.get(entry.target)?.(entry);
+  });
+  Ticker.register('write', () => {
+    for (const write of pending) write();
+    pending.clear();
+  });
+
   function make() {
     const node = document.createElement('div');
+    const presentation = document.createElement('div');
+    presentation.style.display = 'flow-root';
+    node.append(presentation);
     let opts = null, child = null, kind = null, demand = null, stop = null, unwatch = null;
     let visible = false, generation = 0, currentChunk = null, blocked = false;
-    function clear() {
-      generation++; demand?.release(); demand = null;
-      if (child) kind.release(child);
-      child = kind = currentChunk = null; node.replaceChildren();
+    let key = null, saved = null;
+
+    function reserve() {
+      // presentation измеряет естественную высоту независимо от резерва.
+      // При смене тела даже более высокая временная карточка не растянет слот.
+      node.style.height = saved ? `${saved.height}px` : '';
+      node.style.overflow = saved ? 'clip' : '';
     }
-    function show(chunk, complex) {
+    function selectGeometry() {
+      const width = opts?.width;
+      const next = opts?.lod === 2 && opts.chunk.source && width > 0
+        ? JSON.stringify([bodies.worldGeneration ?? 0, opts.chunk.source, Math.round(width), opts.lod]) : null;
+      if (next === key) return;
+      key = next;
+      saved = key ? geometry.get(key) || null : null;
+      if (saved) { geometry.delete(key); geometry.set(key, saved); }
+      reserve();
+    }
+    function measure(entry) {
+      if (!key || !visible || (kind !== image && kind !== viewer)) return;
+      // Наличие пропорции у тела ещё не означает, что контрол записал её
+      // в DOM. Черновой замер не должен затереть сохранённый размер.
+      if (kind === image && !child.geometryReady()) return;
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+      if (!(height > 0) || (saved && Math.abs(saved.height - height) < 0.05)) return;
+      saved = { height, representation: currentChunk.viewer || currentChunk.type };
+      geometry.delete(key);
+      geometry.set(key, saved);
+      if (geometry.size > PREVIEW_HEIGHT_CAP) geometry.delete(geometry.keys().next().value);
+      pending.add(reserve);
+      Ticker.request();
+    }
+    function dropChild() {
+      pending.delete(reserve);
+      reserve();
       if (child) kind.release(child);
-      node.replaceChildren(); kind = complex; currentChunk = chunk; child = complex.lease();
-      child.mount(node, { ...opts, chunk });
+      child = kind = currentChunk = null;
+      presentation.replaceChildren();
+    }
+    function clear() {
+      generation++;
+      demand?.release();
+      demand = null;
+      dropChild();
+    }
+    function remeasure() {
+      // Даже две разные пропорции могут дать одну высоту под max-height.
+      // Первый замер после записи аспекта нужен и в этом случае.
+      observer.unobserve(presentation);
+      observer.observe(presentation, { box: 'border-box' });
+    }
+    function childOpts() {
+      return { ...opts, chunk: currentChunk, height: kind === viewer ? saved?.height : undefined,
+        onAspectApplied: kind === image ? remeasure : undefined };
+    }
+    function show(chunk, complex, resolved = false) {
+      dropChild();
+      if (resolved && saved && (chunk.viewer || chunk.type) !== saved.representation) {
+        geometry.delete(key);
+        saved = null;
+        reserve();
+      }
+      kind = complex;
+      currentChunk = chunk;
+      child = complex.lease();
+      child.mount(presentation, childOpts());
     }
     function refresh() {
       clear();
@@ -73,26 +147,53 @@ function contentComplex(bodies) {
       demand.promise.then(result => {
         if (!opts || generation !== mine || !visible) return;
         const resolved = resolveLibChunk(c, result);
-        show(resolved, resolved.type === IMAGE_TYPE ? image : resolved.type === VIEWER_CHUNK ? viewer : card);
+        show(resolved, resolved.type === IMAGE_TYPE ? image : resolved.type === VIEWER_CHUNK ? viewer : card, true);
       }, error => { if (generation === mine) blocked = error.code === 'busy'; });
     }
-    return {
+    const control = {
       mount(host, o) {
-        opts = o; host.append(node);
+        opts = o;
+        selectGeometry();
+        host.append(node);
+        observed.set(presentation, measure);
+        observer.observe(presentation, { box: 'border-box' });
         stop = watchContent(node, () => opts?.lod ?? 2, next => { visible = next; refresh(); });
-        unwatch = moduleViewers()?.watchTypes(event => { if (!event?.capacity || (visible && blocked)) refresh(); });
+        unwatch = moduleViewers()?.watchTypes(event => {
+          if (event?.capacity && !(visible && blocked)) return;
+          selectGeometry();
+          refresh();
+        });
         refresh();
       },
       update(o) {
         const changed = opts?.chunk.source !== o.chunk.source;
         opts = o;
+        selectGeometry();
         if (changed) refresh();
         else if (o.lod !== 2 && visible) { visible = false; refresh(); }
-        else child?.update({ ...o, chunk: currentChunk });
+        else child?.update(childOpts());
       },
-      unmount() { stop?.(); unwatch?.(); stop = unwatch = null; opts = null; clear(); node.remove(); visible = false; },
-      reset() { this.unmount(); },
+      setWidth(width) {
+        if (!opts || opts.width === width) return;
+        opts = { ...opts, width };
+        selectGeometry();
+        // iframe получает изменение своего вьюпорта от IframeHost.
+        // Повторный update сбросил бы запрошенную им высоту на стартовую.
+        if (kind !== viewer) child?.update(childOpts());
+      },
+      setLod(lod) { if (opts && opts.lod !== lod) control.update({ ...opts, lod }); },
+      unmount() {
+        stop?.(); unwatch?.(); stop = unwatch = null;
+        observer.unobserve(presentation);
+        observed.delete(presentation);
+        opts = null; key = saved = null; visible = false;
+        clear();
+        reserve();
+        node.remove();
+      },
+      reset() { control.unmount(); },
     };
+    return control;
   }
   return { type: CONTENT_TYPE, interactive: true, trust: 'iframe', lease: make, release: c => c.unmount() };
 }
@@ -113,9 +214,10 @@ function imageComplex(bodies) {
     const loadButton = document.createElement('button');
     loadButton.textContent = t(feedTexts.loadPreview); loadButton.hidden = true;
     loadButton.addEventListener('click', () => { if (want) bodies.releaseImage(want); want = null; load(true); });
+    const described = ref => ref && (bodies.imageNow(ref) || bodies.imageGeometry?.(ref));
     const view = () => {
-      const ch = opts.chunk, ready = ch && ch.ref ? bodies.imageNow(ch.ref) : null;
-      return { ...opts, chunk: ready ? { ...ch, src: ready.url, w: ready.w, h: ready.h } : { ...ch, src: '' } };
+      const ch = opts.chunk, geometry = described(ch?.ref);
+      return { ...opts, chunk: { ...ch, src: geometry?.url || '', ...(geometry ? { w: geometry.w, h: geometry.h } : {}) } };
     };
     const load = (manual = false) => {
       const ch = opts && opts.chunk;
@@ -124,9 +226,10 @@ function imageComplex(bodies) {
       const ref = ch.ref;
       want = ref;
       loadButton.hidden = true;
-      bodies.image(ref, ch.mime, manual).then(() => {
-        if (inner && want === ref) inner.update(view());   // всё ещё тот же чанк в этом просмотрщике
-      }, () => { if (inner && want === ref) loadButton.hidden = false; });
+      const loaded = bodies.image(ref, ch.mime, manual);
+      const update = () => { if (inner && want === ref) inner.update(view()); };
+      bodies.imageDescribed?.(ref)?.then(update, () => {});
+      loaded.then(update, () => { if (inner && want === ref) loadButton.hidden = false; });
     };
     return {
       mount(host, o) {
@@ -145,6 +248,10 @@ function imageComplex(bodies) {
         opts = o;
         if (inner) inner.update(view());
         load();
+      },
+      geometryReady() {
+        const geometry = described(opts?.chunk.ref);
+        return !!geometry && inner.hasAspect(geometry.w, geometry.h);
       },
       // клик по картинке — смена вида у просмотрщика либы (банк состояний по id чанка)
       toggleView() { return inner && inner.toggleView ? inner.toggleView() : false; },

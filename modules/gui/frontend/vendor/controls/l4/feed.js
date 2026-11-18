@@ -29,9 +29,7 @@
 
 import {Ticker}       from '../l1/ticker.js';
 import {DragSource}   from '../l1/drag_source.js';
-import {Reel, weightOf} from '../l1/reel.js';
-import {IdSpringBank} from '../l1/id_spring_bank.js';
-import {bitPrefix}    from '../l1/bit.js';
+import {Reel} from '../l1/reel.js';
 import {ChunkState}   from '../l1/state_bank.js';
 import {Scrollbar}    from './scrollbar.js';
 import {TextChunk}    from './chunk_text.js';
@@ -56,7 +54,6 @@ const TEXT_OPTS = new Set(['forwardedLabel', 'waitLabel', 'svcLabel', 'svcLabelO
 // Дескриптор служебной группы (_bundleOf) — один на всё.
 const SVC_BUNDLE = Object.freeze({key: 'svc', title: null, service: true});
 
-const SB_SPAN = 1000;          // условные единицы хода тумба
 const RESTORE_TRIES = 12;      // кадров на смысловое восстановление
 
 export class Feed {
@@ -125,10 +122,6 @@ export class Feed {
     this.msgs = [];
     this.rows = [];             // {kind:'msg', i, svc?, grp?} | {kind:'svc', key, from, count, title} | {kind:'editor', i}
                                 // grp: 'mid' | 'last' — житель развёрнутой группы; title: null — служебная (счётчик)
-    // Дескриптор строки для веса (Reel.setCount) — одна функция на жизнь ленты, без
-    // промежуточного массива на каждую дозапись.
-    const SVC_ITEM = {chars: 0, chunks: 0};
-    this._rowItem = (k) => { const r = this.rows[k]; return r.kind === 'svc' ? SVC_ITEM : this.msgs[r.i]; };
     this._idx = new Map();      // id сообщения → индекс в msgs
     this.expanded = new Set();  // ключи развёрнутых групп
     this.editId = null;
@@ -149,6 +142,7 @@ export class Feed {
     this._restore = null;       // смысловое восстановление в процессе
     this._lastW = 0;
     this.displayFraction = 0;
+    this._dragInput = null;
 
     this.reel = new Reel({
       host: this.node,
@@ -372,7 +366,7 @@ export class Feed {
     // склеилась) индексы сдвинулись не на один — окно заново (Л-39).
     const plainIns = this.rows.length === nBefore + 1 && rowNew0 >= 0 && this.rows[rowNew0].kind !== 'svc';
     if (plainIns) { if (rowNew0 < nBefore) this.reel.applyInsert(rowNew0, 1); else this.reel.expectTail(); }
-    this.reel.setCount(this.rows.length, this._rowItem);
+    this.reel.setCount(this.rows.length);
     if (!plainIns) {
       if (this.rows.length === nBefore && rowNew0 >= 0) this.reel.invalidateRow(rowNew0);
       else this.reel.invalidateAll();
@@ -425,7 +419,6 @@ export class Feed {
     if (i == null) return;
     const row = this.rowOfMsg(i);
     if (row < 0 || this.rows[row].kind === 'svc') return;
-    this.reel.setWeight(row, weightOf(this.msgs[i]));
     // Вне окна — высота устарела, замера не будет: забыть. В окне — перемонтаж
     // со старым замером до нового (без кадра оценки, Л-40).
     this.reel.forgetRow(row);
@@ -438,7 +431,6 @@ export class Feed {
     if (i == null) return;
     const row = this.rowOfMsg(i);
     if (row < 0 || this.rows[row].kind !== 'msg') return;
-    this.reel.setWeight(row, weightOf(this.msgs[i]));
     const h = this.reel.mounted.get(row);
     if (h && h.appendTail) {
       h.appendTail(tail);
@@ -513,7 +505,7 @@ export class Feed {
 
   _push() {
     this._reproject();
-    this.reel.setCount(this.rows.length, this._rowItem);
+    this.reel.setCount(this.rows.length);
   }
 
   // Индекс сообщения → строка. Свёрнутое — строка своей плашки.
@@ -680,7 +672,7 @@ export class Feed {
     const screenY = (row >= r.first && row <= r.last) ? r.offsets[row - r.first] - r.winY : null;
     this._reproject();
     if (open) r.applyInsert(row + 1, n); else r.applyRemove(row + 1, n);
-    r.setCount(this.rows.length, this._rowItem);
+    r.setCount(this.rows.length);
     const h = r.mounted.get(row);
     if (h && h.opts) { h.opts.expanded = open; h.update(h.opts); }
     if (screenY != null) r.anchorAt(row, screenY);
@@ -808,17 +800,18 @@ export class Feed {
   captureView() {
     const r = this.reel, vh = r._vh || 0;
     const ids = [];
-    let sum = 0;
+    let sum = 0, anchorY;
     for (let k = 0; k <= r.last - r.first; k++) {
       const top = r.offsets[k] - r.winY, h = r.heights[k] || 0;
       if (top + h <= 0 || top >= vh) continue;
       const id = this.rowIdOf(r.first + k);
       if (id == null) continue;
+      if (!ids.length) anchorY = top;
       ids.push(id);
       sum += top + h / 2;
     }
     return {
-      ids,
+      ids, anchorY,
       mean: ids.length ? +(sum / ids.length).toFixed(1) : 0,
       stick: !!r.stick,
       frac: +r.fraction().toFixed(5),
@@ -845,6 +838,12 @@ export class Feed {
       this._restore = null;
       this.reel.stick = false;
       this.reel.scrollToFraction(s.frac || 0);
+      return;
+    }
+    if (s.ids[0] === ids[0] && Number.isFinite(s.anchorY)) {
+      this.reel.stick = false;
+      this.reel.anchorAt(this.rowOfId(ids[0]), s.anchorY);
+      this._restore = null;
       return;
     }
     // Шаг 1: якорь на первую уцелевшую строку примерно на нужной высоте —
@@ -885,6 +884,8 @@ export class Feed {
   }
 
   onHide() {
+    this._sb.cancelDrag();
+    this._dragInput = null;
     const s = this.captureView();
     this._hidden = true;
     this._restore = null;
@@ -896,6 +897,7 @@ export class Feed {
 
   _setLod(lod) {
     const was = this.lod;
+    if (was === 2 && lod !== 2) this._sb.cancelDrag();
     this.lod = lod;
     this.node.dataset.lod = String(lod);
     // LOD 0 — прямоугольник без жителей. Выше — жители есть, высоты другие.
@@ -927,71 +929,41 @@ export class Feed {
   }
 
   // ── Скроллбар ───────────────────────────────────────────────
-  // Тумб отображает ДОЛЮ по весам. Разрывы доли (переякоривание, вставка
-  // выше якоря) идут в канал ошибки и стекают пружиной: демпфируем ОШИБКУ,
-  // а не движение — иначе тумб отставал бы от контента на флике.
   _buildScrollbar() {
-    this._damp = new IdSpringBank({k: 0.25, eps: 0.0002});
-    this._damp.ensure('e', 0);
-    this._prevAnchor = 0;
-    this._dragging = false;
     const sb = this._sb = Scrollbar.lease();
     sb.mount(this.node, {
-      total: SB_SPAN, viewport: SB_SPAN, value: 0,
       claimPointer: (e) => this.reel.claims('pointer', e),
-      onInput: (v) => {
-        const span = Math.max(1, SB_SPAN - sb.opts.viewport);
-        this._dragging = true;
+      onInput: (y) => {
         this._restore = null;
-        this._damp.setImmediate('e', 0);
-        this.reel.scrollToFraction(v / span);
-        this._prevAnchor = this.reel.anchor;
-        this.displayFraction = this.reel.fraction();
+        this.reel.scrollToPixel(y);
       },
+      onDragDelta: (delta, edge) => {
+        this._restore = null;
+        const input = this._dragInput || (this._dragInput = { delta: 0, edge: 0 });
+        input.delta += delta;
+        input.edge = edge;
+        Ticker.request();
+      },
+      onDragEnd: (cancelled) => { if (cancelled) this._dragInput = null; },
     });
-    this._onWheel = () => { this._dragging = false; this._restore = null; };
+    this._onWheel = () => { sb.cancelDrag(); this._restore = null; };
     this.node.addEventListener('wheel', this._onWheel, {passive: true});
   }
 
   _relax() {
-    if (this._hidden) return;      // скрытая лента не тикает вовсе
+    if (this._hidden) return;
     if (this._restore) this._stepRestore();
     const r = this.reel;
+    const input = this._dragInput;
+    this._dragInput = null;
+    if (input) {
+      if (input.edge === 1) r.scrollToEnd();
+      else r.scrollToPixel(input.edge === -1 ? 0 : r.pxPosition() + input.delta);
+    }
     const glideActive = r.tickGlide();
-    const exact = r.fraction();
-    // В точном режиме разрывов доли нет (пиксели), демпфер не нужен: тумб
-    // идёт ровно в такт колесу. Переход между режимами — смена набора или
-    // первая сборка окна: тумб встаёт на место сразу (иначе на старте он
-    // приезжал бы сверху), остаток ошибки сбрасывается.
-    const ex = r.isExact();
-    if (ex !== this._prevExact) {
-      this._damp.setImmediate('e', 0);
-      this._prevExact = ex;
-    } else if (r.anchor !== this._prevAnchor && !this._dragging && !ex) {
-      this._damp.setImmediate('e', this.displayFraction - exact);
-      this._damp.setTarget('e', 0);
-    }
-    this._prevAnchor = r.anchor;
-    const active = this._damp.tick();
-    let f = exact + this._damp.current('e');
-    if (f < 0) f = 0; else if (f > 1) f = 1;
-    this.displayFraction = f;
-    let vp;
-    if (r.isExact()) {
-      // Точный режим: тумб = видимое / всё, по пикселям. Скроллбар прячется,
-      // только если прокручивать действительно нечего.
-      const tot = r.pxTotal();
-      vp = tot > r._vh + 0.5 ? Math.max(24, SB_SPAN * r._vh / tot) : SB_SPAN;
-    } else {
-      // Оценка по весам. Окно — НЕ видимое (в нём запас сверху и снизу),
-      // но и не весь список (иначе был бы точный режим) — тумб не схлопнется
-      // в «всё видно».
-      const before = r.first > 0 && r.wtotal ? bitPrefix(r.wtree, r.first - 1) : 0;
-      const winW = Math.max(1, (r.last >= 0 ? bitPrefix(r.wtree, r.last) : 0) - before);
-      vp = r.wtotal > 0 ? Math.min(SB_SPAN * 0.95, Math.max(24, SB_SPAN * winW / r.wtotal)) : SB_SPAN;
-    }
-    this._sb.update({total: SB_SPAN, viewport: vp, value: f * Math.max(1, SB_SPAN - vp)});
-    if (active || glideActive) Ticker.request();
+    this.displayFraction = r.fraction();
+    this._sb.update({total: r.pxTotal(), viewport: r.visibleHeight, value: r.pxPosition()});
+    if (glideActive) Ticker.request();
   }
 
   // Диагностика тумба: снимок того, из чего он считается, и вердикт —
@@ -1007,8 +979,8 @@ export class Feed {
       stick: r.stick, pauseStick: !!r.pauseStick, suspended: !!r.suspended, hidden: !!this._hidden,
       gliding: !!r._gliding, align: r._anchorAlign,
       exact: +r.fraction().toFixed(4), display: +this.displayFraction.toFixed(4),
-      dampErr: +this._damp.current('e').toFixed(4), dragging: this._dragging,
-      wtotal: r.wtotal, zeroHeightsInWin: Array.from(r.heights.slice(0, r.last - r.first + 1)).filter(h => !h).length,
+      dragging: this._sb.thumb.hasAttribute('data-drag'),
+      measuredRows: r.hknown, extentPx: r.pxTotal(), zeroHeightsInWin: Array.from(r.heights.slice(0, r.last - r.first + 1)).filter(h => !h).length,
       sb: sb ? {total: sb.total, viewport: +sb.viewport.toFixed(1), value: +sb.value.toFixed(1)} : null,
       trackH, sbStyle: this._sb ? {top: this._sb.node.style.top, bottom: this._sb.node.style.bottom} : null,
     };
@@ -1016,10 +988,10 @@ export class Feed {
     if (s.hidden || s.suspended) v.push('лента спит (hide/LOD 0) — тумб не обновляется');
     if (Math.abs(s.hostVh - hostH) > 1) v.push('кэш высоты хоста устарел: ' + s.hostVh + ' ≠ ' + hostH + ' — хост сменил высоту без ресайза, который видит наблюдатель');
     if (s.last < s.count - 1 && s.winY >= maxY - 0.5) v.push('упор в низ окна, но окно не дошло до последней строки (' + s.last + ' < ' + (s.count - 1) + ')');
+    if (s.winH < s.vh - 0.5 && s.first > 0) v.push('окно короче экрана, хотя выше ещё есть строки');
     if (s.zeroHeightsInWin) v.push(s.zeroHeightsInWin + ' строк окна без замеренной высоты');
-    if (Math.abs(s.dampErr) > 0.01) v.push('ошибка демпфера не стекает: ' + s.dampErr + ' (тикер стоит?)');
-    if (s.last >= s.count - 1 && s.winY >= maxY - 0.5 && s.exact !== 1) v.push('у конца, а доля не 1');
-    if (sb && Math.abs(sb.value / Math.max(1, sb.total - sb.viewport) - s.display) > 0.01) v.push('скроллбару передано не то, что посчитано — его update зовёт кто-то ещё');
+    if (s.last >= s.count - 1 && s.winY >= maxY - 0.5 && r.pxRange() > 0 && s.exact !== 1) v.push('у конца, а доля не 1');
+    if (sb && sb.total > sb.viewport && Math.abs(sb.value / Math.max(1, sb.total - sb.viewport) - s.display) > 0.01) v.push('скроллбару передано не то, что посчитано — его update зовёт кто-то ещё');
     s.verdict = v.length ? v : ['геометрия ленты согласована — смотреть, кто двигает/растягивает тумб снаружи'];
     return s;
   }

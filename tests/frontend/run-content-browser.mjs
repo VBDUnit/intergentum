@@ -15,7 +15,7 @@ const server = createServer(async (request, response) => {
     const path = resolve(root, '.' + pathname);
     if (!path.startsWith(root)) { response.writeHead(403); response.end(); return; }
     const body = await readFile(path);
-    response.writeHead(200, { 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript' })[extname(path)] || 'application/octet-stream' });
+    response.writeHead(200, { 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' })[extname(path)] || 'application/octet-stream' });
     response.end(body);
   } catch { response.writeHead(404); response.end(); }
 });

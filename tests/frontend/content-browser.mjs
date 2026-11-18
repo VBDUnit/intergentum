@@ -13,6 +13,7 @@ import { decodeBlock } from '../../modules/gui/frontend/src/stream/codec078/read
 import { toDict } from '../../modules/gui/frontend/src/stream/command/codec.js';
 
 const results = [];
+let imagePreview = null, imageReleases = 0;
 function check(condition, name) { if (!condition) throw Error(name); results.push(name); }
 const frames = async () => { for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame); };
 async function until(test) {
@@ -29,7 +30,12 @@ async function lifecycle() {
   } }, event => { for (const listener of notices) listener(event); });
   setModuleViewers({ detect: source => demand.acquire(source), remember() {}, match: () => null,
     watchTypes(fn) { notices.add(fn); return () => notices.delete(fn); } });
-  installChunkTypes({ download: async () => {}, imageNow: () => null });
+  installChunkTypes({
+    download: async () => {},
+    imageNow: () => imagePreview,
+    image: async () => imagePreview,
+    releaseImage: () => { imageReleases++; },
+  });
   const clip = document.createElement('div');
   clip.style.cssText = 'position:absolute;left:0;top:40px;width:400px;height:120px;overflow:hidden';
   const host = document.createElement('div'); host.style.height = '100px'; clip.append(host); document.body.append(clip);
@@ -51,6 +57,56 @@ async function lifecycle() {
   check(demand.counts().active === 0 && demand.counts().queued === 0, 'closed fold has no pending work');
   complex.release(ctrl); clip.remove(); check(notices.size === 0, 'unmount removes subscriptions');
   setModuleViewers(null);
+}
+
+async function previewGeometry() {
+  const clip = document.createElement('div');
+  clip.style.cssText = 'position:absolute;left:0;top:40px;width:350px;height:340px;overflow:hidden';
+  const host = document.createElement('div');
+  clip.append(host); document.body.append(clip);
+  const canvas = document.createElement('canvas');
+  canvas.width = 400; canvas.height = 260;
+  imagePreview = { url: canvas.toDataURL(), w: canvas.width, h: canvas.height };
+  let closes = 0;
+  const doc = '<script>viewer.setHeight(265)<\/script>';
+  const entry = { viewer: 'geometry', inline: true };
+  setModuleViewers({
+    remember() {}, match: () => entry, documentNow: () => doc,
+    detect: source => ({ promise: Promise.resolve({ type: source.startsWith('image') ? 'image/png' : 'model/stl' }), release() {} }),
+    watchTypes: () => () => {}, watch: () => () => {},
+    libChunk: o => ({ type: 'fmaos-viewer', id: o.key, viewer: 'geometry', source: o.source }),
+    previewBinding: () => ({ close() { closes++; }, temperature() {}, load() {} }),
+  });
+  const complex = ChunkRegistry.get('fmaos-content');
+  for (const [source, selector] of [['image-reserve', 'img'], ['model-reserve', 'iframe']]) {
+    let ctrl = complex.lease();
+    const o = { width: 350, lod: 2, chunk: { id: source, source, ref: { cid: source }, name: 'fixture' } };
+    ctrl.mount(host, o);
+    const slot = () => host.firstElementChild;
+    await until(() => slot()?.style.height && host.querySelector(selector) &&
+      Math.abs(parseFloat(slot().style.height) - (selector === 'iframe' ? 265 : 227.5)) < 1);
+    const height = slot().getBoundingClientRect().height;
+    const releases = imageReleases + closes;
+    clip.style.left = '20000px'; Ticker.request(); await frames();
+    check(!host.querySelector(selector) && imageReleases + closes === releases + 1, source + ' releases viewer');
+    check(Math.abs(slot().getBoundingClientRect().height - height) < 1, source + ' reserves height while viewer is gone ' + JSON.stringify([height, slot().getBoundingClientRect().height, slot().style.height]));
+    complex.release(ctrl);
+    ctrl = complex.lease(); ctrl.mount(host, o); await frames();
+    check(Math.abs(slot().getBoundingClientRect().height - height) < 1, source + ' restores height after DOM eviction');
+    clip.style.left = '0'; Ticker.request();
+    await until(() => host.querySelector(selector));
+    await frames();
+    check(Math.abs(slot().getBoundingClientRect().height - height) < 1, source + ' keeps slot steady on reentry');
+    clip.style.width = '300px'; ctrl.setWidth(300); Ticker.request();
+    const resizedHeight = selector === 'iframe' ? 265 : 195;
+    await until(() => Math.abs(parseFloat(slot().style.height) - resizedHeight) < 1);
+    check(Math.abs(slot().getBoundingClientRect().height - resizedHeight) < 1, source + ' measures a different width');
+    ctrl.setLod(1); await frames();
+    check(!slot().style.height && !host.querySelector(selector), source + ' compact LOD uses its own geometry');
+    complex.release(ctrl);
+    clip.style.width = '350px';
+  }
+  imagePreview = null; clip.remove(); setModuleViewers(null);
 }
 
 async function independentPanel() {
@@ -159,7 +215,7 @@ async function geometry() {
 
 globalThis.contentTestDone = (async () => {
   try {
-    await lifecycle(); await independentPanel();
+    await lifecycle(); await previewGeometry(); await independentPanel();
     // Производительность micro3d — отдельный заход, не критерий приёмки модуля GUI.
     if (new URLSearchParams(location.search).get('geometry') === '1') await geometry();
     return { ok: true, results };

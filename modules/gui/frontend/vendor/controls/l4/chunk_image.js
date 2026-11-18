@@ -67,6 +67,9 @@ function factory() {
   const ctrl = {
     node, img, opts: null,
     toggleView,
+    // Подтверждение, что пропорция уже записана в фазе write.
+    // Хозяин может принять замер, полученный после этой записи.
+    hasAspect(w, h) { return lastAr === w + ' / ' + h; },
 
     _write() {
       const o = this.opts;
@@ -78,7 +81,11 @@ function factory() {
       // байта картинки — JS для этого не нужен вовсе.
       const ch = o.chunk;
       const ar = (ch && ch.w && ch.h) ? (ch.w + ' / ' + ch.h) : '16 / 9';
-      if (ar !== lastAr) { lastAr = ar; node.style.setProperty('--ar', ar); }
+      if (ar !== lastAr) {
+        lastAr = ar;
+        node.style.setProperty('--ar', ar);
+        o.onAspectApplied?.();
+      }
       // LOD 0 — плашка-силуэт, картинку не грузим вообще.
       const src = lod === 0 ? '' : ((ch && ch.src) || '');
       if (src !== lastSrc) {
