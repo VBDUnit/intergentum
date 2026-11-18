@@ -14,12 +14,17 @@ from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifier_with_custom_tail
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EffectorExecutionError
+from kernel.tools import ToolArgument
 from modules.images import formats, limits, measure, ops, raw, state, texts, work
 from modules.images.lib import microimg
 
 GROUP = 'image'
 GROUP_DRAW = 'image_draw'
 GROUP_RENDER = 'image_render'
+IMAGE_BATCH = ToolArgument('image', 'chunks', {
+    'ru': f'от 1 до {limits.IMAGES_PER_BATCH} изображений; имена вложений по одному на строку',
+    'en': f'1 to {limits.IMAGES_PER_BATCH} images; one attachment name per line',
+})
 #: Таймаут жизни тулов обработки по умолчанию, секунды (оператор переопределяет в `[tool_timeouts]`).
 DEFAULT_TIMEOUT = 300
 #: Общая для семейства тулов инструкция (навык tools §5, `additionalmessages`): асимметрию чтения и записи агент
@@ -109,6 +114,10 @@ def name_result(tool, arguments, result):
     word = RESULT_WORDS.get(tool)
     if word is None:
         return result
+    if tool == 'image_resize' and isinstance(result, tuple):
+        sources = arguments['image']
+        return tuple(_named(chunk, _tail(_source_stem({'image': (source,)}), word, index))
+                     for index, (source, chunk) in enumerate(zip(sources, result, strict=True), 1))
     stem = _source_stem(arguments)
     if not stem and not word:
         word = 'vector'                         # растр вектора без имени источника
@@ -144,6 +153,15 @@ def single(chunks, argument='image'):
     if not chunks or len(chunks) != 1:
         raise Refusal(texts.text('one_image', argument=argument, count=len(chunks or ())))
     return chunks[0]
+
+
+def image_batch(chunks):
+    count = len(chunks)
+    if not 1 <= count <= limits.IMAGES_PER_BATCH:
+        raise Refusal(texts.text('batch_count', count=count, limit=limits.IMAGES_PER_BATCH))
+    if count > 1 and sum(chunk.size for chunk in chunks) > limits.BYTES_IN:
+        raise Refusal(texts.text('batch_size', limit=limits.BYTES_IN))
+    return chunks
 
 
 def kind_of(chunk):

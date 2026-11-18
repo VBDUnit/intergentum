@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Настоящие файлы и пересылка: чтения заполняют слоты, цель получает бинарные чанки."""
+from kernel.entities.chunks import TextChunk
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.message import Message
 from tests._support import world
 from tests._support.module_packages import load_modules
-from tests.stand.recognizer._support import A, RecognizerStandCase, paths_module_set
+from tests.stand.recognizer._support import A, RecognizerStandCase, TESTER, as_module, paths_module_set
 
 
 class PathsFilesTest(RecognizerStandCase):
@@ -37,6 +40,23 @@ class PathsFilesTest(RecognizerStandCase):
                          ['read_binary_file', 'read_binary_file', 'show'])
         self.assertTrue(all(m.chunks for m in answers))
         self.assertTrue(all(not self.meta_of(m).get('compress.disable') for m in answers))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_delimited_list_still_passes_through_count_constraints(self):
+        with as_module(TESTER):
+            chunks = tuple(TextChunk(stem, identifier=new_identifier_with_custom_tail(ChunkId, stem))
+                           for stem in ('one', 'two'))
+            self.acts.kernel_add_message_atomic(self.agent_id, Message(chunks, author=self.root))
+        self.right(self.agent_id, 'show', extra=(
+            'arguments:\n  files:\n    constraint: |\n      assert: chunk.each_asserts\n'
+            '      min: 1\n      max: 1\n      inner:\n        assert: const.true\n'))
+        self.say(self.agent_id, 'tool: show\nfiles: one.txt; two.txt')
+        self.assertTrue(await self.wait_for(lambda: any(
+            'argument «files» failed' in self.text_of(slot) for slot in self.feed(self.agent_id)
+            if self.meta_of(slot).get('answer'))))
+        answers = [m for m in self.feed(self.agent_id) if self.meta_of(m).get('answer')]
+        self.assertEqual([self.meta_of(m)['recognizer.tool'] for m in answers], ['show'])
+        self.assertFalse(self.got)
         self.assert_no_warnings(self.kernel)
 
     async def test_missing_file_does_not_start_target(self):

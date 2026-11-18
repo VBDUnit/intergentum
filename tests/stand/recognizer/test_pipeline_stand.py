@@ -162,6 +162,13 @@ class AttachmentTest(PipelineCase):
         self.assertEqual(len(self.children()), 1)
         self.assertFalse(self.meta_of(self.answers()[0]).get('recognizer.refused'))
 
+    def test_delimited_attachment_scalar_from_the_json_dialect(self):
+        self.right(self.agent_id, 'show')
+        first, second = self.attach('один', 'два')
+        self.say(self.agent_id, call('show', '{"files": "%s, %s"}' % (first, second)))
+        self.assertEqual(len(self.children()), 1)
+        self.assertEqual(self.meta_of(self.answers()[0])['recognizer.args'], f'files={first}\n{second}')
+
     def test_native_array_through_the_call_printer(self):
         """Нативный вызов провайдера: инференс печатает массив текстом (`argument_text`) генератором ядра, распознаватель
         разбирает напечатанное — список вложений доходит целым."""

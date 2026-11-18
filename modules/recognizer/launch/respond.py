@@ -411,6 +411,7 @@ _ATTACHMENT_REFUSALS = {
     attachments.AttachmentNotFound: ('refused.attachment', 'attachment'),
     attachments.AttachmentIsFile: ('refused.attachment_file', 'attachment_file'),
     attachments.AttachmentBadList: ('refused.attachment_list', 'attachment_list'),
+    attachments.AttachmentListNeedsBoundaries: ('refused.attachment_boundaries', 'attachment_list'),
 }
 
 

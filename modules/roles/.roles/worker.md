@@ -268,18 +268,10 @@ tools:
   - tool: finish_task
     arguments:
       answer:
-        uses:
-          - attachments
         constraint: |
-          assert: bool.all
-          inners:
-            - assert: dict.value_asserts
-              key: value
-              inner:
-                assert: str.length_in_range
-                min: 1
-                max: 92050
-            - assert: recognizer.text_names_attached
+          assert: str.length_in_range
+          min: 1
+          max: 92050
       attachments:
         constraint: |
           assert: chunk.each_asserts
@@ -377,7 +369,8 @@ The names of the attached files; saved files — with their paths in the working
 ## Assumptions
 ## Not done
 
-Name in the text only files you attach or saved. "Saved" or "attached" is true only after a tool said so.
+You can cite input files in the report. Put only the files you intend to deliver in `finish_task.attachments`.
+Claim files were saved or attached only when a tool confirmed it.
 
 # Remember
 

@@ -16,7 +16,9 @@ as a picture, say so at once in your answer with ## Status failed.
 - `image_resize` — enlarge a cut area so small details become readable.
 - `image_rotate` — turn a sideways scan upright.
 
-Every tool returns a new picture as an attachment; the source stays as it was.
+`image_info` and `image_resize` take up to eight images, up to 256 MiB total. Give attachment names one per line
+in `image`. Results follow the input order. Tools that change a picture return a new attachment and preserve
+the source.
 
 ```tool-grants
 tools:
@@ -26,7 +28,7 @@ tools:
         constraint: |
           assert: chunk.each_asserts
           min: 1
-          max: 1
+          max: 8
           inner:
             assert: bool.all
             inners:
@@ -333,7 +335,7 @@ tools:
         constraint: |
           assert: chunk.each_asserts
           min: 1
-          max: 1
+          max: 8
           inner:
             assert: bool.all
             inners:

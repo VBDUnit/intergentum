@@ -369,18 +369,18 @@ inners:
     max: {frames}'''
 
 
-def RASTER(side=L.SIDE_IN, frames=L.FRAMES_IN, min_side=1):
-    """КР — ровно одно растровое вложение (тело берёт `single()`)."""
+def RASTER(side=L.SIDE_IN, frames=L.FRAMES_IN, min_side=1, *, maximum=1):
+    """КР — растровые вложения с проверкой размера, сторон и кадров каждого."""
     return f'''assert: chunk.each_asserts
 min: 1
-max: 1
+max: {maximum}
 inner:
   {item(RASTER_ONE(side, frames, min_side), 2)}'''
 
 
 INFO = f'''assert: chunk.each_asserts
 min: 1
-max: 1
+max: {L.IMAGES_PER_BATCH}
 inner:
   assert: bool.all
   inners:
@@ -667,7 +667,8 @@ def geometry(out_side):
         ('image_crop', {'image': RASTER(), 'rect': RECT()}),
         ('image_crop_multi', {'image': RASTER(), 'rects': RECTS()}),
         ('image_rotate', {'image': RASTER(), 'degrees': DEC(-L.DEGREES, L.DEGREES), 'background': COLOR(True)}),
-        ('image_resize', {'image': RASTER(), 'size': SIZE(out_side), 'filter': VALUES('lanczos', 'box')}),
+        ('image_resize', {'image': RASTER(maximum=L.IMAGES_PER_BATCH), 'size': SIZE(out_side),
+                          'filter': VALUES('lanczos', 'box')}),
     )
 
 

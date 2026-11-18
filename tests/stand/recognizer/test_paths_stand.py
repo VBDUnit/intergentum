@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Автозамена путей: история, штатные права и слоты, закрытие подготовки при восстановлении."""
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from tests.stand.recognizer._support import A, RecognizerStandCase, as_module, TESTER
 
@@ -31,6 +32,62 @@ class PathsTest(RecognizerStandCase):
             chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(data, extension='bin')
             self.acts.kernel_replace_message_content_atomic(self.agent_id, slot.id, Message((chunk,)), 'keep_meta')
         return chunk
+
+    def attach(self, stem):
+        with as_module(TESTER):
+            identifier = new_identifier_with_custom_tail(ChunkId, stem)
+            chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'image', extension='jpg',
+                                                                           identifier=identifier)
+            self.acts.kernel_add_message_atomic(self.agent_id, Message((chunk,), author=self.root))
+        return chunk
+
+    async def test_punctuated_lists_use_existing_chunks_in_both_modes(self):
+        left, right = self.attach('photo-a'), self.attach('photo-b')
+        for enabled, value in (
+                (True, 'photo-a.jpg; photo-b.jpg'),
+                (False, 'photo-a.jpg, photo-b.jpg'),
+                (True, '|-\n  photo-a.jpg,\n  photo-b.jpg'),
+                (False, '["photo-a.jpg", "photo-b.jpg"]')):
+            with self.subTest(enabled=enabled, value=value):
+                self.code('state').SETTINGS.attachments.allow_paths_instead_of_chunks = enabled
+                self.got.clear()
+                self.say(self.agent_id, f'tool: show\nfiles: {value}')
+                self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+                self.assertEqual(self.got[0]['files'], (left, right))
+        self.assertEqual(self.reads(), [])
+        self.assert_no_warnings(self.kernel)
+
+    async def test_whole_attachment_name_takes_precedence_and_lists_keep_boundaries(self):
+        self.attach('photo-a')
+        self.attach('photo-b')
+        whole = self.attach('photo-a.jpg, photo-b')
+        other = self.attach('photo-c')
+        self.say(self.agent_id, f'tool: show\nfiles: {whole.visible_name}')
+        self.assertTrue(await self.wait_for(lambda: len(self.got) == 1))
+        self.assertEqual(self.got[0]['files'], (whole,))
+        self.say(self.agent_id, f'tool: show\nfiles: ["{whole.visible_name}", "{other.visible_name}"]')
+        self.assertTrue(await self.wait_for(lambda: len(self.got) == 2))
+        self.assertEqual(self.got[1]['files'], (whole, other))
+        self.assertEqual(self.reads(), [])
+
+    def test_ambiguous_names_require_explicit_boundaries(self):
+        for stem in ('a', 'b', 'c', 'a.jpg, b'):
+            self.attach(stem)
+        self.say(self.agent_id, 'tool: show\nfiles: a.jpg, b.jpg, c.jpg')
+        self.assertIn('cannot be separated reliably', self.text_of(self.calls()[-1]))
+        self.assertEqual(self.reads(), [])
+        self.assertFalse(self.got)
+
+    async def test_visible_list_and_punctuated_file_path_use_ordinary_autoread(self):
+        left, right = self.attach('left'), self.attach('right')
+        self.say(self.agent_id, 'tool: show\nfiles: |-\n  left.jpg; right.jpg\n  /a, b.bin')
+        slots = self.reads()
+        self.assertEqual(len(slots), 1)
+        read_call = next(message for message in self.calls() if self.meta_of(message).get('recognizer.path_read'))
+        self.assertIn('/a, b.bin', self.text_of(read_call))
+        read = self.deliver(slots[0])
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got[0]['files'], (left, right, read))
 
     async def test_two_reads_then_target_with_ordinary_slot_and_secret(self):
         self.say(self.agent_id, 'tool: show\nfiles: ["/a.bin", "/b.bin"]\npassword: very-private')

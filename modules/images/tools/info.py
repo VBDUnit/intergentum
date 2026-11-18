@@ -7,8 +7,8 @@
 from kernel.tools import ToolArgument
 from modules.images import ascii, limits, measure, ops, parse, texts, work
 from modules.images.lib import microimg
-from modules.images.tools.common import (Refusal, bytes_within, descriptor, effector, kind_of, load, refusing, single,
-                                         typed)
+from modules.images.tools.common import (IMAGE_BATCH, Refusal, bytes_within, descriptor, effector, image_batch,
+                                         kind_of, load, refusing, single, typed)
 
 IMAGE = ToolArgument('image', 'chunks', {'ru': 'одно изображение', 'en': 'one image'})
 
@@ -26,9 +26,7 @@ def _facts(frame_meta):
     return dpi, aspect, details
 
 
-@refusing
-async def image_info(image):
-    chunk = single(image)
+async def _info(chunk):
     fmt = kind_of(chunk)
     dpi = aspect = details = ''
     if fmt == 'raw':
@@ -46,6 +44,14 @@ async def image_info(image):
     return texts.text('info', format=name, width=m.width_px, height=m.height_px, mode=m.color_mode,
                       alpha=texts.text('yes' if m.has_alpha else 'no'), frames=m.frame_count, dpi=dpi, aspect=aspect,
                       details=details)
+
+
+@refusing
+async def image_info(image):
+    chunks = image_batch(image)
+    if len(chunks) == 1:
+        return await _info(chunks[0])
+    return '\n'.join([f'{chunk.visible_name}: {await _info(chunk)}' for chunk in chunks])
 
 
 @refusing
@@ -76,12 +82,12 @@ def tools(settings):
     t = settings.tools
     return (
         (descriptor('image_info', {
-            'ru': 'Сведения об изображении без обработки: формат, размер, цветовой режим, прозрачность, число кадров, '
-                  'dpi и соотношение пикселя. Брать, чтобы узнать размеры перед обрезкой или поворотом, или проверить '
+            'ru': 'Сведения об одном или нескольких изображениях: формат, размер, цветовой режим, прозрачность, '
+                  'число кадров, dpi и соотношение пикселя. Брать, чтобы узнать размеры перед обрезкой или поворотом, или проверить '
                   'скан на 300 dpi.',
-            'en': 'Facts about an image without processing it: format, size, colour mode, alpha, frame count, dpi and '
+            'en': 'Facts about one or more images: format, size, colour mode, alpha, frame count, dpi and '
                   'pixel aspect. Use it to learn the size before cropping or rotating, or to check a scan for 300 dpi.'},
-            (IMAGE,)), image_info),
+            (IMAGE_BATCH,)), image_info),
         (descriptor('image_sample_colors', {
             'ru': 'Пипетка: цвета изображения в заданных точках. Точки по умолчанию в долях (0.5,0.5 — центр); '
                   'absolute=true — в пикселях. Возвращает #RRGGBB, у полупрозрачных — #RRGGBBAA.',

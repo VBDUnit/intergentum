@@ -305,5 +305,51 @@ class FinishTaskAttachmentsE2ETest(InferenceStandCase):
         self.assertEqual([chunk.text for chunk in chunks[1:]], ['слайды'], 'вложение доехало следом за текстом')
 
 
+class FinishTaskSourcesE2ETest(InferenceStandCase):
+    """Право из стоковой роли проходит полный путь от вызова до выдачи постановщику."""
+    ANSWER = 'Изучил архив.rar. Презентация готова.'
+
+    async def asyncSetUp(self):
+        attachments = 'attachments: deck.pptx\n' if self._testMethodName.endswith('presentation') else ''
+        self.SCRIPT = (({'content': f'tool: finish_task\nanswer: {self.ANSWER}\n{attachments}'},),)
+        await super().asyncSetUp()
+
+    def load_modules(self):
+        load_modules(self.kernel, _module_set(), TABLE)
+
+    def _forward_stub(self, payload):
+        return None
+
+    async def finish_with_role(self, role):
+        from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+        from kernel.lib import yaml
+
+        text = world.read_text(os.path.join(ROOT, 'modules', 'roles', '.roles', f'{role}.md'))
+        header = yaml.load(text.split('\n---\n', 1)[0].removeprefix('---\n'), schema='strict')
+        grant = next(right for right in header['tools'] if right['tool'] == 'finish_task')
+        right = Message((TextChunk(yaml.dump(grant, schema='strict')),), author=self.root)
+        with as_module('tester'):
+            right.meta.set(AREA_GLOBAL, 'type', 'tool')
+            archive = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                b'archive', extension='rar', identifier=new_identifier_with_custom_tail(ChunkId, 'архив'))
+            deck = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                b'deck', extension='pptx', identifier=new_identifier_with_custom_tail(ChunkId, 'deck'))
+        agent = self.agent(start_messages=(right, Message((archive, deck), author=self.root)))
+        exists = self.acts.kernel_activity_exists_atomic
+        if not await self.wait_for(lambda: not exists(agent), TRACE_SECONDS):
+            self.fail(self.dump(agent))
+        self.assertEqual(len(self.requests), 1)
+        chunks = self.feed(self.root)[-1].chunks
+        self.assertEqual(chunks[0].text, self.ANSWER)
+        self.assert_no_warnings(self.kernel)
+        return tuple([bytes(await chunk.read_all_async()) for chunk in chunks[1:]])
+
+    async def test_worker_cites_archive_and_delivers_only_presentation(self):
+        self.assertEqual(await self.finish_with_role('worker'), (b'deck',))
+
+    async def test_reviewer_cites_source_in_text_only_report(self):
+        self.assertEqual(await self.finish_with_role('reviewer'), ())
+
+
 if __name__ == '__main__':
     unittest.main()

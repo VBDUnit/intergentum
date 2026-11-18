@@ -27,14 +27,14 @@ DESCRIPTOR = dict(
     name=NAME,
     description={
         'ru': ('Завершить свою задачу и вернуть ответ тому, кто её поставил. Зови, когда работа сделана: агент '
-               'исчезает, его ответ уходит постановщику. Аргумент answer — итоговый ответ, обязателен: постановщик '
-               'получит только его. Файлы и прочие результаты работы (документ, картинка, архив) кладутся в '
-               'attachments по их именам вложений; имя файла в тексте ответа файл не доставляет. После вызова ничего '
+               'исчезает, его ответ уходит постановщику. В обязательном answer изложи итог и при необходимости '
+               'укажи исходные или сохранённые файлы. Чтобы отправить файл с итогом, укажи его имя в attachments. '
+               'Постановщик получит текст и только выбранные вложения. После вызова ничего '
                'не пиши — тебя уже нет.'),
         'en': ('Finish your task and return the answer to whoever gave it. Call it when the work is done: the agent '
-               'disappears, its answer goes to the task giver. The answer argument is the final answer and is '
-               'required: the task giver gets only it. Files you made (documents, images, archives) go into '
-               'attachments by their attachment names; a file name written in the answer text delivers nothing. '
+               'disappears, its answer goes to the task giver. Give the report in the required answer argument. '
+               'You can cite source files or files saved on disk. List the files you want to send in attachments '
+               'by their attachment names. The task giver receives the report and the selected attachments. '
                'Write nothing after the call — you are gone.'),
     },
     arguments=(ToolArgument('answer', 'text', {'ru': 'итоговый ответ задачи', 'en': 'the final answer of the task'}),

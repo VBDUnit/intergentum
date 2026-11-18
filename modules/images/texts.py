@@ -13,6 +13,10 @@ TEXTS = {
                   'en': '{name} is not an image (no known format in its content).'},
     'one_image': {'ru': 'нужно ровно одно изображение в аргументе {argument}, получено {count}.',
                   'en': 'exactly one image is expected in {argument}, got {count}.'},
+    'batch_count': {'ru': 'аргумент image принимает от 1 до {limit} изображений, получено {count}.',
+                    'en': 'image takes 1 to {limit} attachments, got {count}.'},
+    'batch_size': {'ru': 'общий размер изображений превышает {limit} байт. Разбейте список на несколько вызовов.',
+                   'en': 'the images exceed {limit} bytes in total. Split the list into smaller calls.'},
     'vector_first': {'ru': '{name} — векторное изображение ({format}): сначала растеризуйте его тулом '
                            'image_render_vector, потом обрабатывайте.',
                      'en': '{name} is a vector image ({format}): rasterize it with image_render_vector first.'},

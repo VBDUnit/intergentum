@@ -648,18 +648,10 @@ tools:
   - tool: finish_task
     arguments:
       answer:
-        uses:
-          - attachments
         constraint: |
-          assert: bool.all
-          inners:
-            - assert: dict.value_asserts
-              key: value
-              inner:
-                assert: str.length_in_range
-                min: 1
-                max: 92050
-            - assert: recognizer.text_names_attached
+          assert: str.length_in_range
+          min: 1
+          max: 92050
       attachments:
         constraint: |
           assert: chunk.each_asserts

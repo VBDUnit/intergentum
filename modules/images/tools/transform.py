@@ -6,7 +6,8 @@
 
 from kernel.tools import ToolArgument
 from modules.images import limits, ops, parse, state, work
-from modules.images.tools.common import descriptor, load, over_limit, refusing, result_side_within, save, single
+from modules.images.tools.common import (IMAGE_BATCH, descriptor, image_batch, load, over_limit, refusing,
+                                         result_side_within, save, single)
 
 IMAGE = ToolArgument('image', 'chunks', {'ru': 'одно изображение', 'en': 'one image'})
 
@@ -21,15 +22,22 @@ async def image_rotate(image, degrees, background=None):
     made = await work.in_thread(ops.rotate, decoded, angle, fill)
     return await save(made, fmt)
 
-@refusing
-async def image_resize(image, size, filter):
-    chunk = single(image)
+async def _resize(chunk, size, filter):
     decoded, fmt = await load(chunk)
     first = decoded.frames[0].meta
     width, height = parse.size(size, first.width, first.height)
     result_side_within(chunk, width, height, max(first.width, first.height))
     made = await work.in_thread(ops.resize, decoded, width, height, filter)
     return await save(made, fmt)
+
+
+@refusing
+async def image_resize(image, size, filter):
+    chunks = image_batch(image)
+    if len(chunks) == 1:
+        return await _resize(chunks[0], size, filter)
+    return tuple([await _resize(chunk, size, filter) for chunk in chunks])
+
 
 @refusing
 async def image_crop(image, rect):
@@ -89,13 +97,15 @@ def tools(settings):
              ToolArgument('background', 'text', {'ru': 'цвет углов', 'en': 'corner colour'}, optional=True))),
          image_rotate),
         (descriptor('image_resize', {
-            'ru': 'Изменить размер изображения. size — формы ImageMagick: 50%, 800x600 (вписать, пропорции '
+            'ru': 'Изменить размер одного или нескольких изображений. Результаты в порядке входа. '
+                  'size — формы ImageMagick: 50%, 800x600 (вписать, пропорции '
                   'сохраняются), 800x600! (ровно), 800x600> (только уменьшать), 800x600< (только увеличивать), '
                   '800x600^ (заполнить), x100, 200x. filter: lanczos (сглаженный) или box (быстрый, без сглаживания).',
-            'en': 'Resize an image. size uses ImageMagick forms: 50%, 800x600 (fit, keeps proportions), 800x600! '
+            'en': 'Resize one or more images. Outputs follow input order. '
+                  'size uses ImageMagick forms: 50%, 800x600 (fit, keeps proportions), 800x600! '
                   '(exact), 800x600> (only shrink), 800x600< (only enlarge), 800x600^ (fill), x100, 200x. filter: '
                   'lanczos (smooth) or box (fast, no smoothing).'},
-            (IMAGE, ToolArgument('size', 'text', {'ru': 'целевой размер', 'en': 'target size'}),
+            (IMAGE_BATCH, ToolArgument('size', 'text', {'ru': 'целевой размер', 'en': 'target size'}),
              ToolArgument('filter', 'text', {'ru': 'lanczos или box', 'en': 'lanczos or box'}, optional=True,
                           default=settings.tools.resize_filter))), image_resize),
         (descriptor('image_crop', {

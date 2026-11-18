@@ -28,6 +28,30 @@ class ToolsStand(ImagesStandCase):
         self.assertEqual(result.type_hint, 'image/png')
         self.assertEqual(await self.size_of(result), (20, 10))
 
+    async def test_info_and_resize_return_results_in_input_order(self):
+        first = self.named('first', self.lib.encode_png(self.frame(40, 20)))
+        second = self.named('second', self.lib.encode_png(self.frame(20, 40)))
+        (info,) = await self.answer('image_info', image=(first, second))
+        rows = info.text.splitlines()
+        self.assertTrue(rows[0].startswith('first.png:'))
+        self.assertIn('40x20', rows[0])
+        self.assertTrue(rows[1].startswith('second.png:'))
+        self.assertIn('20x40', rows[1])
+        results = await self.answer('image_resize', image=(first, second), size='50%')
+        self.assertEqual([result.visible_name for result in results],
+                         ['first_resize_1.png', 'second_resize_2.png'])
+        self.assertEqual([await self.size_of(result) for result in results], [(20, 10), (10, 20)])
+
+    async def test_bad_batch_has_no_partial_results(self):
+        image = self.png()
+        wrong = self.chunk(b'not an image', extension='txt')
+        for tool, args in (('image_info', {}), ('image_resize', {'size': '50%'})):
+            with self.subTest(tool=tool):
+                (answer,) = await self.answer(tool, image=(image, wrong), **args)
+                self.assertIn(wrong.visible_name, answer.text)
+                (answer,) = await self.answer(tool, image=(image,) * 9, **args)
+                self.assertIn('1 to 8', answer.text)
+
     async def test_a_member_out_of_an_archive_opens_by_bytes(self):
         """Вынутое из архива приходит с подсказкой «двоичные данные»: тул ставит подсказку по байтам копией на том же
         блоке (`kernel_copy_chunk_atomic`) — декодер принимает вход по подсказке."""

@@ -16,6 +16,8 @@ description: How to work with pictures here — which formats can be read and wh
   `images-vector`): info and colours, crop, rotate, resize, colour and curves, drawing, text, watermark, caption,
   paste, canvas, charts and diagrams. Pictures are attachments; sizes are capped by the module's limits (a refusal
   names the cap).
+- `image_info` and `image_resize` take up to eight images, up to 256 MiB total. Give attachment names one per
+  line in `image`. Resize uses the same size rule for every image and returns results in input order.
 - `run_python` with `packages: "Pillow"` — a Pillow script for what the tools do not cover
   (`from PIL import Image, ImageDraw`, `with Image.open(path) as img:`); everything is forbidden except what
   `describe_package("Pillow")` lists. Declared `paths` — only inside the working folder.
@@ -30,7 +32,7 @@ tools:
         constraint: |
           assert: chunk.each_asserts
           min: 1
-          max: 1
+          max: 8
           inner:
             assert: bool.all
             inners:
@@ -419,7 +421,7 @@ tools:
         constraint: |
           assert: chunk.each_asserts
           min: 1
-          max: 1
+          max: 8
           inner:
             assert: bool.all
             inners:
