@@ -12,7 +12,7 @@
    - геометрия слота: событие `viewport` интерфейса — ВЕСЬ слот на экране (`rect`, CSS-пиксели внешней страницы, с
      зумом графа), `host` — размер внешнего окна, `visible` — доля видимого, `gesture` — идёт жест. Странице нужна
      ВИДИМАЯ часть в своих CSS-пикселях и экранных пикселей на CSS-пиксель: мост считает пересечение слота с окном;
-   - вид: в ленте (низкий слот) — только модель, крупно (правая панель) — с панелью управления и колесом;
+   - место показа управляет колесом, компоновку панели по размерам выбирает страница;
    - высота слота — по пропорции кадра снимка, один раз, когда известна ширина. */
 (function () {
   var V = window.viewer, M = window.micro3dViewer;
@@ -33,7 +33,8 @@
   if (typeof V.onLang === 'function') V.onLang(function (l) { M.setLanguage(l); });
   if (V.theme) M.setTheme(V.theme);
   if (typeof V.onTheme === 'function') V.onTheme(function (t) { M.setTheme(t); });
-  setLayout('feed');
+  var placement = V.placement === 'feed' || V.placement === 'panel' ? V.placement : null;
+  setLayout(placement || 'feed');
 
   M.onState(function (state) {
     if (timer) clearTimeout(timer);
@@ -55,8 +56,8 @@
       gesture: !!v.gesture
     });
     var slotWidth = r.w / zoom, slotHeight = r.h / zoom;
-    setLayout(slotHeight > FEED_MAX_HEIGHT ? 'panel' : 'feed');
-    if (!heightAsked && slotWidth > 0 && typeof V.setHeight === 'function') {
+    if (!placement) setLayout(slotHeight > FEED_MAX_HEIGHT ? 'panel' : 'feed');
+    if (layout === 'feed' && !heightAsked && slotWidth > 0 && typeof V.setHeight === 'function') {
       heightAsked = true;
       V.setHeight(Math.round(slotWidth * ASPECT));
     }

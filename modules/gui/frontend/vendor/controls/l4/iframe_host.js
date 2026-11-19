@@ -123,7 +123,7 @@ function optionsLiteral(view) {
   return '{' + parts.join(',') + '}';
 }
 
-function runtime(lang, theme, view) {
+function runtime(lang, theme, view, placement) {
   // Код языка проверен Intl (l1/texts.js), но в разметку скрипта он идёт
   // литералом с экранированием '<' и прочего — на случай любой будущей правки.
   const L = jsString(String(lang));
@@ -154,6 +154,7 @@ function runtime(lang, theme, view) {
   'Object.defineProperty(V,"lang",{get:function(){return L;},enumerable:true});' +
   'Object.defineProperty(V,"theme",{get:function(){return TH;},enumerable:true});' +
   'Object.defineProperty(V,"options",{value:O,enumerable:true});' +
+  'Object.defineProperty(V,"placement",{value:' + jsString(placement === 'feed' || placement === 'panel' ? placement : '') + ',enumerable:true});' +
   'window.viewer=V;' +
   '})();<\/script>';
 }
@@ -393,6 +394,10 @@ function factory() {
       }
     },
     _onFrameLoad() {
+      // A viewport posted during navigation may have reached the initial
+      // blank document. Deliver it to the loaded runtime even if unchanged.
+      this._lastSent = '';
+      Ticker.request();
       // Язык — первым: просмотрщик рисует восстановленное уже на нужном языке.
       this._post({type: 'r26:lang', lang: Texts.lang()});
       this._post({type: 'r26:theme', theme: hostTheme()});
@@ -533,7 +538,7 @@ function factory() {
         f.setAttribute('lang', Texts.lang());
         f.onload = () => this._onFrameLoad();
         f.srcdoc = runtime(Texts.lang(), hostTheme(),
-                           (this.opts && this.opts.options) || (this.opts && this.opts.chunk && this.opts.chunk.options)) + ((this.opts && this.opts.srcdoc) ||
+                           this.opts?.options || this.opts?.chunk?.options, this.opts?.placement) + ((this.opts && this.opts.srcdoc) ||
                    (this.opts && this.opts.chunk && this.opts.chunk.srcdoc) || '');
         node.appendChild(f);
         this._iframe = f;

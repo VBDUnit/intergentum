@@ -33,7 +33,24 @@ check(first.map((s) => s.message.id).join() === 'k2,t2', 'пустой холс�
 check(first[1].pieces.length === 3 && first[1].pieces[2].index === 3 && first[1].pieces[2].box[0] === 16, 'куски: номер чанка и рамка');
 const later = plan(run.concat([step('t3', 'tiles', 1)]), metaOf, new Set(['k2', 't2']));
 check(later.length === 1 && later[0].message.id === 't3', 'дальше — только новые сообщения');
-check(typeof mount === 'function', 'mount');
+let note, repaint;
+const display = mount({}, {
+  feed: [feed[1]], meta: metaOf, pick: words => words.ru,
+  on(_event, fn) { repaint = fn; return () => {}; },
+  el(_tag, cls) {
+    const el = {style: {}, getContext: () => null, replaceChildren() {}};
+    if (cls === 'r3__note') note = el;
+    return el;
+  },
+});
+check(note.textContent === '200 × 100 px', 'старые записи показывают только разрешение');
+progress.tile_size_px = 64;
+repaint();
+check(note.textContent === '200 × 100 px · тайл 64 × 64 px', 'у тайлов показан номинальный размер из события');
+progress.unit = 'passes';
+repaint();
+check(note.textContent === '200 × 100 px', 'ход по проходам не показывает размер тайла');
+display.destroy();
 
 console.log(failed ? `\n${failed} FAIL` : '\nвсё ok');
 if (failed) process.exitCode = 1;

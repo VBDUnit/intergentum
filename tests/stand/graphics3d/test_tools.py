@@ -253,6 +253,7 @@ class ToolsStand(_ToolCalls):
         self.assertIn('Rendering:', last.chunks[0].text)
         progress = progress_of(last)
         self.assertEqual((progress['width_px'], progress['height_px']), (320, 240))
+        self.assertTrue(all(progress_of(message)['tile_size_px'] == 64 for message in shown))
         self.assertTrue(all(len(box) == 4 for box in progress['active']), progress)
         png = importlib.import_module('modules.graphics3d.lib.micro3d.image.png')
         organism = importlib.import_module('modules.graphics3d.lib.micro3d.core.limits').Homeostasis
@@ -308,6 +309,7 @@ class ToolsStand(_ToolCalls):
         progress_of = lambda message: {key.name: value for key, value in message.meta}.get('graphics3d.render_progress')
         shown = [progress_of(message) for message in feed if progress_of(message) is not None]
         self.assertEqual(shown[0]['unit'], 'passes', shown)
+        self.assertTrue(all('tile_size_px' not in progress for progress in shown))
         self.assertEqual(feed[-1].chunks[-1].type_hint, 'image/png')
         text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='PROGRESSIVE', views='top')
         self.assertEqual(chunks, ())

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 /* Вид ноды тула render_scene (модуль graphics3d): финальный рендер по ходу работы (решение владельца 13.11). Каждое
    обновление хода — новое сообщение ленты тула: строка хода, картинки и мета graphics3d.render_progress: { fraction,
-   unit, done, total, view, width_px, height_px, active: [[x0,y0,x1,y1],…], layer: 'key' | 'tiles', boxes: [рамка на
+   unit, done, total, view, width_px, height_px, tile_size_px, active: [[x0,y0,x1,y1],…], layer: 'key' | 'tiles', boxes: [рамка на
    каждую картинку], final }. Опорный (key) — кадр целиком; tiles — только тайлы, готовые с прошлого раза, кусками с
    рамками. Вид держит свой холст: опорный рисует целиком, куски — поверх по рамкам; всю стопку заново не перерисовывает.
    При первом показе (или после скрытия ноды) начинает с последнего опорного и накладывает куски после него. Поверх
@@ -17,6 +17,7 @@ const TEXTS = {
   stages: { ru: 'этапы', en: 'stages' },
   view: { ru: 'вид', en: 'view' },
   done: { ru: 'Готово', en: 'Done' },
+  tile: { ru: 'тайл', en: 'tile' },
 };
 
 const STYLE = `
@@ -157,7 +158,10 @@ export function mount(host, api) {
       return;
     }
     const p = entry.progress;
-    note.textContent = '';
+    const resolution = p.width_px > 0 && p.height_px > 0 ? `${p.width_px} × ${p.height_px} px` : '';
+    const tile = p.unit === 'tiles' && p.tile_size_px > 0
+      ? `${tx('tile')} ${p.tile_size_px} × ${p.tile_size_px} px` : '';
+    note.textContent = [resolution, tile].filter(Boolean).join(' · ');
     if (p.width_px && p.height_px) frame.style.aspectRatio = `${p.width_px} / ${p.height_px}`;
     layer.replaceChildren();
     for (const b of boxes(p)) {

@@ -113,7 +113,17 @@ async function independentPanel() {
   const original = window.fetch;
   let notice, world, kind, ready = false, infos = 0, streamMode = false, released = 0;
   let detectionType = 'model/stl', detections = 0;
-  const html = '<!doctype html><body><script>(async()=>{if(viewer.options.stream){const r=await viewer.call("gui.stream.read",{size:8});if(r.payload.bytes.byteLength!==8)throw Error("part bytes");await viewer.call("gui.stream.release",{part:r.payload.part});}else await viewer.call("gui.info",{});parent.postMessage({panelReady:true},"*");})();<\/script>';
+  const html = `<!doctype html><body><script>
+    viewer.on('viewport', ({rect}) => parent.postMessage({panelViewport:rect, placement:viewer.placement}, '*'));
+    (async()=>{
+      if (viewer.options.stream) {
+        const r = await viewer.call('gui.stream.read', {size:8});
+        if (r.payload.bytes.byteLength !== 8) throw Error('part bytes');
+        await viewer.call('gui.stream.release', {part:r.payload.part});
+      } else await viewer.call('gui.info', {});
+      parent.postMessage({panelReady:true}, '*');
+    })();
+    <\/script>`;
   window.fetch = async (url, options) => {
     if (!String(url).endsWith('/call')) return new Response(html);
     const { values } = await decodeBlock(new Uint8Array(options.body));
@@ -125,7 +135,11 @@ async function independentPanel() {
     return new Response(encodeBlock([{ t: T.RECORD, label: 0x10101, fields: [1, fields[1], toDict(payload)] }]),
       { headers: { 'Content-Type': 'application/x-fmaos-record' } });
   };
-  const onMessage = e => { if (e.data?.panelReady) ready = true; };
+  let initialViewport;
+  const onMessage = e => {
+    if (e.data?.panelReady) ready = true;
+    if (e.data?.panelViewport && !initialViewport) initialViewport = e.data;
+  };
   addEventListener('message', onMessage);
   const viewers = createModuleViewers({ backendSource: { origin: location.origin, token: 'fixture' },
     listen(_type, fn) { notice = fn; return () => {}; }, watch(fn) { world = fn; return () => {}; } }, {
@@ -145,8 +159,10 @@ async function independentPanel() {
   const panel = kind.create('outside-frustum');
   panel.el.style.cssText = 'position:absolute;left:420px;top:40px;width:400px;height:300px';
   document.body.append(panel.el);
-  await until(() => ready);
+  await until(() => ready && initialViewport);
   check(infos === 1 && !!panel.el.querySelector('iframe'), 'right panel loads independently of feed LOD and frustum');
+  check(initialViewport.placement === 'panel' && initialViewport.panelViewport.h > 0,
+    'new iframe receives placement and its first viewport without resizing');
   panel.destroy(); await frames();
   const cached = viewers.detect('outside-frustum'); await cached.promise; cached.release();
   check(detections === 1, 'panel and feed share source detection cache');

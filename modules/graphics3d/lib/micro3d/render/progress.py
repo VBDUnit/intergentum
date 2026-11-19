@@ -65,16 +65,17 @@ class RenderProgress:
     прохода (прогрессивный); `fraction` — доля готового (None, если всего не знает никто). У тайлов — координаты
     `(x0, y0, x1, y1)` в пикселях кадра (x1, y1 — не включая): `tiles` — готовые в порядке готовности,
     `new_tiles` — готовые с прошлого вызова, `active` — в работе сейчас (у пула — посланные воркерам,
-    в одном процессе — следующий). `frame()` — промежуточный кадр `RenderResult` по запросу (лениво;
+    в одном процессе — следующий). `tile_size` — номинальная сторона тайла в пикселях до обрезания
+    краем кадра (None для хода без тайлов). `frame()` — промежуточный кадр `RenderResult` по запросу (лениво;
     у тайлов — готовые тайлы на месте, прочие — фон; у прогрессивного — накопленный свод, тот же, что
     `render_progressive(passes=k+1)`; None, где кадра нет); `frame(brackets=True)` — тот же кадр с
     уголками-рамками вокруг тайлов в работе на элементе color (по умолчанию уголков нет). Ход живёт
     только во время вызова наблюдателя: `frame()` после возврата — `MalformedError`."""
-    __slots__ = ("done", "total", "unit", "pass_index", "tiles", "new_tiles", "active", "_make", "_live",
+    __slots__ = ("done", "total", "unit", "pass_index", "tiles", "new_tiles", "active", "tile_size", "_make", "_live",
                  "_frame", "_h")
 
     def __init__(self, done, total, unit, make=None, pass_index=None, tiles=(), new_tiles=(), active=(),
-                 h=None):
+                 h=None, *, tile_size=None):
         self.done = done
         self.total = total
         self.unit = unit
@@ -82,6 +83,7 @@ class RenderProgress:
         self.tiles = tuple(tiles)
         self.new_tiles = tuple(new_tiles)
         self.active = tuple(active)
+        self.tile_size = tile_size
         self._make = make
         self._live = True
         self._frame = None
@@ -165,7 +167,7 @@ class ProgressWatch:
         self.every = check_every(every)
         self.names = tuple(names)
 
-    def bind(self, h, fb, tiles):
+    def bind(self, h, fb, tiles, tile_size):
         """→ `on_tile(rect, active)` для раннера: готовый тайл кадра `fb` (из списка `tiles`) и тайлы
         в работе."""
         total = len(tiles)
@@ -188,7 +190,7 @@ class ProgressWatch:
                 last[0] = n
                 notify(observer, RenderProgress(n, total, "tiles", lambda: tile_frame(h, fb, names, done),
                                                 tiles=order, new_tiles=new,
-                                                active=(tuple(a) for a in active), h=h))
+                                                active=(tuple(a) for a in active), h=h, tile_size=tile_size))
         return on_tile
 
     def step(self, done, total, unit):

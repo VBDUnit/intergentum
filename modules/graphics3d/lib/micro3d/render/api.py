@@ -100,7 +100,7 @@ def _text_observer(on_progress, text):
     """Наблюдатель хода текстового рендера: тот же ход, `frame()` — текст промежуточного кадра."""
     def observe(fraction, p):
         notify(on_progress, RenderProgress(p.done, p.total, p.unit, lambda: text(p.frame()), p.pass_index,
-                                           p.tiles, p.new_tiles, p.active))
+                                           p.tiles, p.new_tiles, p.active, tile_size=p.tile_size))
     return observe
 
 

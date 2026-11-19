@@ -807,7 +807,7 @@ def _mesh_pass(h, job, runner, mesh_pass, width, height, background, tile, want_
         if mesh_pass != "off" or job.overlay is not None:
             tiles = list(_tiles(width, height, tile))
             fb, _ = runner.run(h, _render_tile, job, tiles, fb,
-                               on_tile=progress.bind(h, fb, tiles) if progress is not None else None)
+                               on_tile=progress.bind(h, fb, tiles, tile) if progress is not None else None)
     except BaseException:
         fb.close_shm()
         raise

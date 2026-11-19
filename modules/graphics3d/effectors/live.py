@@ -162,6 +162,8 @@ class LiveRenderSession(AsyncEffectorSession):
                         'done': int(progress.done), 'total': int(progress.total or 0), 'view': place['view'],
                         'views': 0, 'width_px': picture.width, 'height_px': picture.height,
                         'active': _boxes(progress.active), 'final': False}
+                if progress.tile_size is not None:
+                    base['tile_size_px'] = progress.tile_size
                 tiles = layered and progress.unit == 'tiles' and fraction is not None
                 step = int(float(fraction) / KEY_EVERY) if fraction is not None else None
                 if not tiles or step != place['key']:

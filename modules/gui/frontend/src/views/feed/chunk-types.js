@@ -280,7 +280,7 @@ function viewerComplex() {
         clickToLoadBytes: binding?.blocked ? -1 : Infinity,
         previewSizeUnknown: binding?.blocked && !binding.bytes,
         onLoadRequest: () => binding?.load(), onTemperature: temp => binding?.temperature(temp),
-        srcdoc: (v && ch && v.documentNow(ch.viewer)) || '', options: (entry && entry.view) || {},
+        srcdoc: (v && ch && v.documentNow(ch.viewer)) || '', options: (entry && entry.view) || {}, placement: 'feed',
         stateKey: ch && ch.id, title: ch && ch.name, onOpen: () => { if (v && ch) v.open(ch.source); } };
     };
     const ready = (o) => { const v = moduleViewers(), ch = o && o.chunk; return !!(v && ch && v.documentNow(ch.viewer) != null); };

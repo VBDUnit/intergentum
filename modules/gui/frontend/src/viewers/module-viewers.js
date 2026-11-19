@@ -194,7 +194,7 @@ export function createModuleViewers(mirror, commands) {
     let alive = true;
     const opts = () => ({ chunk: { ...libChunk({ key, entry, source, name, size, onChanged }), size: binding.bytes,
       sourceSize: size }, srcdoc: documentNow(entry.viewer) || '',
-      options: entry.view || {}, stateKey: key, title: name || entry.viewer, lod: 2, clickToLoadBytes: Infinity,
+      options: entry.view || {}, placement: 'panel', stateKey: key, title: name || entry.viewer, lod: 2, clickToLoadBytes: Infinity,
       onLoadRequest: binding.load, onTemperature: binding.temperature });
     const start = () => { if (alive) { ctrl.mount(host, opts()); ctrl.heavyPinned = true; } };
     if (documentNow(entry.viewer) != null) start();
