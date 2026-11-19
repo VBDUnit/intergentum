@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "microaudio"
-version = "1.5.1"
+version = "1.5.2"
 source_repo = "https://github.com/VBDUnit/microaudio"
-source_commit = "5997860d702e885f4f78120a982520a83f57c1ac"
+source_commit = "2b6b5e6598d39c2af9972632c159de5e774620b7"
 status = "ready"
 mirrors = []
 binary_paths = []

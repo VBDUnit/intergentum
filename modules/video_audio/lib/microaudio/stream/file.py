@@ -1153,26 +1153,35 @@ class AudioFile:
 
         on_block получает конец готового блока в отсчётах файла.
         """
+        duration = self._fmt.duration()
         blocks = self.iter_window(start_sample, end_sample, max_preroll_samples=max_preroll_samples)
         sound = self._collect(blocks, on_block)
-        duration = self._fmt.duration()
         sound.extra.update(time_origin_ms=start_sample * 1000.0 / self._rate,
                            source_duration_ms=None if duration is None else duration * 1000.0 / self._rate)
         return sound
 
     def _collect(self, blocks, on_block=None):
         outs = None
-        for block in blocks:
-            if outs is None:
-                outs = [bytearray() for _ in range(block.channels)]
-            elif block.channels == 2 and len(outs) == 1:
-                self._h.charge(len(outs[0]), 'decode.channel_expansion')
-                outs.append(bytearray(outs[0]))
-            self._h.charge(sum(len(track.samples) for track in block.tracks), 'decode.output')
-            for out, track in zip(outs, block.tracks):
-                out.extend(track.samples)
-            if on_block is not None:
-                on_block(block.start_sample + block.sample_count)
+        charged = 0
+        try:
+            for block in blocks:
+                if outs is None:
+                    outs = [bytearray() for _ in range(block.channels)]
+                elif block.channels == 2 and len(outs) == 1:
+                    size = len(outs[0])
+                    self._h.charge(size, 'decode.channel_expansion')
+                    charged += size
+                    outs.append(bytearray(outs[0]))
+                size = sum(len(track.samples) for track in block.tracks)
+                self._h.charge(size, 'decode.output')
+                charged += size
+                for out, track in zip(outs, block.tracks):
+                    out.extend(track.samples)
+                if on_block is not None:
+                    on_block(block.start_sample + block.sample_count)
+        except BaseException:
+            self._h.release(charged)
+            raise
         if outs is None:
             outs = [bytearray() for _ in range(self._ch)]
         return Sound(tracks=[Track(data, self._rate, self._fmt.sample_format, role)
