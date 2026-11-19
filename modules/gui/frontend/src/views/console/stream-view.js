@@ -11,7 +11,14 @@ import { Bus } from '../../core/bus.js';
 import { instrumentView, el, kb, ms } from './instrument.js';
 import { GRAPH_STORY, GRAPH_STORY_ON } from '../graph/graph-commands.js';
 
-const SCENARIOS = [['empty', 'пусто'], ['calm', 'спокойно ~100'], ['busy', 'неспокойно ~100'], ['storm', 'буря'], ['chain', 'цепочка ×20'], ['longfeeds', 'длинные ленты'], ['stress30k', '30 тыс.']];
+const TEMPOS = [['calm', 'спокойно'], ['busy', 'неспокойно']];
+const AGENT_COUNTS = [1000, 2000, 5000, 10000];
+const SCENARIOS = [
+  ['empty', 'пусто'],
+  ...TEMPOS.map(([key, label]) => [key, `${label} ~100`]),
+  ...AGENT_COUNTS.flatMap((count) => TEMPOS.map(([key, label]) => [key, `${label} ${count}`, count])),
+  ['storm', 'буря'], ['chain', 'цепочка ×20'], ['longfeeds', 'длинные ленты'], ['stress30k', '30 тыс.'],
+];
 const STREAMING = [['changed', 'склейка (CHANGED)'], ['appended', 'чанки (APPENDED)']];
 
 const ENGINE_DEBUG_KEY = 'r26.engineDebug';   // тот же ключ читает vendor/engine/engine/debug-flag.js
@@ -39,7 +46,8 @@ export const createStreamView = instrumentView({
     // сценарий макета: с бекенда — на макет с настройками по умолчанию; на макете — тот же макет с другим сценарием
     const toMock = (patch) => (mirror.sourceCfg && mirror.sourceCfg.kind === 'mock'
       ? restart(patch) : (mirror.start({ ...mirror.mockSource, ...patch }), api.invalidate()));
-    s.scen = SCENARIOS.map(([key, label]) => [key, add(row1, label, () => toMock({ scenario: key }))]);
+    s.scen = SCENARIOS.map(([key, label, initialAgents = null]) =>
+      [key, initialAgents, add(row1, label, () => toMock({ scenario: key, initialAgents }))]);
     row2.appendChild(el('span', 'inst-label', 'стриминг'));
     s.strm = STREAMING.map(([key, label]) => [key, add(row2, label, () => toMock({ streaming: key }))]);
     row2.appendChild(el('span', 'inst-gap'));
@@ -84,7 +92,9 @@ export const createStreamView = instrumentView({
     const cfg = s.mirror.sourceCfg || {};
     const mock = cfg.kind === 'mock';
     s.backendBtn.update({ variant: mock ? 'ghost' : 'primary' });
-    for (const [k, b] of s.scen) b.update({ variant: mock && k === cfg.scenario ? 'primary' : 'ghost' });
+    for (const [k, count, b] of s.scen) {
+      b.update({ variant: mock && k === cfg.scenario && count === (cfg.initialAgents ?? null) ? 'primary' : 'ghost' });
+    }
     for (const [k, b] of s.strm) b.update({ variant: mock && k === cfg.streaming ? 'primary' : 'ghost' });
     s.pauseBtn.update({ label: s.mirror.paused ? 'пуск' : 'пауза' });
     const story = s.storyNow();
@@ -102,7 +112,8 @@ export const createStreamView = instrumentView({
         + (src.kind === 'backend'
           ? `   источник: бекенд, ${src.connected ? 'на связи' : 'нет связи'}, позиция ${src.position ?? '—'}, снимков ${src.snapshots}`
             + `, пульсов ${src.pulses}, переподключений ${src.reconnects}${src.lastError ? ', последняя ошибка: ' + src.lastError : ''}`
-          : `   источник: макет, ${src.scenario}/${src.streaming}, активностей у «ядра» ${src.activities ?? '—'}`
+          : `   источник: макет, ${src.scenario}/${src.streaming}${src.initialAgents == null ? '' : `, ${src.initialAgents} агентов на старте`}`
+            + `, активностей у «ядра» ${src.activities ?? '—'}`
             + `   язык ядра ${src.language ?? '—'}, после перезапуска ${src.languageNext ?? '—'}`),
       `кадры: ${st.frames} (I ${st.iFrames}, P ${st.pFrames}, пустых ${st.degenerate})   ~${rate('frames').toFixed(1)}/с`
         + `   ${kb(st.bytes)}, ~${kb(Math.round(rate('bytes')))}/с   последний: ${st.lastKind} №${st.lastNumber ?? '—'}`,

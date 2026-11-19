@@ -45,6 +45,7 @@ function rng(seed) {
 
 export function createMockSource(opts = {}) {
   const sc = { ...SCENARIOS[opts.scenario || 'calm'], ...(opts.overrides || {}) };
+  const initialAgents = opts.initialAgents ?? null;
   const rnd = rng(opts.seed ?? 1992);
   const period = opts.periodMs ?? 100;
   const streaming = opts.streaming || sc.streaming || 'changed';   // changed: склейка ядра (0x021D — только добавка); appended: новые чанки
@@ -1160,6 +1161,7 @@ export function createMockSource(opts = {}) {
   }
 
   function tick() {
+    if (!onFrame) return;
     if (!opts.manual) timer = setTimeout(tick, period);
     if (paused) return;
     if (wantI) { wantI = false; emit(frameI(), 'I'); notices.length = 0; links.snapshot(); sendLook(); sendToolViews(); sendCustomTabs(); emptySent = null; emptyDirty = true; syncEmptyCap(); flushNotices(); return; }
@@ -1197,14 +1199,17 @@ export function createMockSource(opts = {}) {
       rooms.push(room);
     }
     const mothers = parents();
-    while (acts.size < sc.initial) {
+    let seededAgents = mothers.length - (gui ? 1 : 0);
+    while (initialAgents === null ? acts.size < sc.initial : seededAgents < initialAgents) {
       // в начальном мире тул занят примерно у трети агентов (остальные свободны: пишут, ждут, отвечают)
       let kind0 = rnd() < 0.65 ? 'agent' : 'tool';
       let parent = pickMother(mothers, kind0);
       if (!parent && kind0 === 'tool') { kind0 = 'agent'; parent = pickMother(mothers, kind0); }   // тулы у всех заняты — субагент
       if (!parent) break;                                         // все упёрлись в границы семьи
       const kind = parent === gui ? 'agent' : kind0;
-      if (kind === 'agent') agentByTool(parent, [textChunk(`Задача: ${words(8)}`)], { seed: true, born: (a) => mothers.push(a) });
+      if (kind === 'agent') agentByTool(parent, [textChunk(`Задача: ${words(8)}`)], {
+        seed: true, born: (a) => { mothers.push(a); seededAgents++; },
+      });
       else makeAct('tool', { emitter: parent.id, room: parent.room, toolName: pick(['read', 'write', 'search']) });
     }
     for (const a of acts.values()) {
@@ -1234,11 +1239,21 @@ export function createMockSource(opts = {}) {
     async start(cb, noticeCb) {
       onFrame = cb;
       onNotice = noticeCb || null;
-      for (let i = 0; i < 4; i++) pngs.push(await makePng(32 + i * 16, 24 + i * 8, i));
+      for (let i = 0; i < 4; i++) {
+        const png = await makePng(32 + i * 16, 24 + i * 8, i);
+        if (onFrame !== cb) return;                       // источник сменился, пока готовили вложения
+        pngs.push(png);
+      }
       seedWorld();
+      if (initialAgents !== null) {
+        // Рождения задаются на весь мир, смерти и начало ответа — на одну активность.
+        const scale = acts.size / Math.max(1, sc.initial);
+        sc.birthsPerTick *= scale;
+        sc.maxActs = Math.ceil(sc.maxActs * scale);
+      }
       tick();
     },
-    stop() { clearTimeout(timer); timer = null; },
+    stop() { clearTimeout(timer); timer = null; onFrame = null; onNotice = null; },
     pump() { tick(); },                         // ручной такт (opts.manual: тесты, перемотка)
     // Для сверки в тестах: мир макета как есть.
     debugWorld: () => acts,
@@ -1276,6 +1291,7 @@ export function createMockSource(opts = {}) {
       return b.slice();
     },
     command,                                    // байты команды 078 → Promise<байты ответа 078>
-    stats: () => ({ ...stats, activities: acts.size, scenario: opts.scenario || 'calm', streaming, language, languageNext: KERNEL.language }),
+    stats: () => ({ ...stats, activities: acts.size, scenario: opts.scenario || 'calm', initialAgents,
+      streaming, language, languageNext: KERNEL.language }),
   };
 }
