@@ -45,8 +45,8 @@ max_attachments = 16
 max_console_chars = 20000
 #@ title = { ru = "Таймаут тула run_python по умолчанию, секунд", en = "Default timeout of the run_python tool, seconds" }
 #@ help = { ru = "Сроки тулов — механика ядра: оператор переопределяет их в [tool_timeouts]. Библиотеке модуль своего предела не даёт.", en = "Tool deadlines are a kernel mechanism: the operator overrides them in [tool_timeouts]. The module gives the library no limit of its own." }
-#@ default = 3600
-tool_timeout_sec = 3600
+#@ default = 600
+tool_timeout_sec = 600
 
 [mounts]
 #@ title = { ru = "Окно чтения крупных файлов, байт", en = "Read window for large files, bytes" }

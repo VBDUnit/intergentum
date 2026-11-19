@@ -12,8 +12,8 @@
 ожидания результата, то есть в контексте этого тела, — затенённый файловый акт знает, чья это лента. Воркеры пула
 принадлежат модулю: тела тулов модуля действуют от его имени, насосы потоков — задачи модуля.
 
-**Сроки — механика ядра** (вердикт архитектора 20.10): таймаут тула (по умолчанию 3600 с, оператор переопределяет в
-`[tool_timeouts]`); библиотеке — `timeout=None`, а её собственные пределы в `init` — метка «без предела» (`host.NO_LIMIT`).
+**Сроки — механика ядра**: таймаут тула берётся из `[limits].tool_timeout_sec`, оператор переопределяет его в
+`[tool_timeouts]`. Библиотеке — `timeout=None`, а её собственные пределы в `init` — метка «без предела» (`host.NO_LIMIT`).
 
 **Остановка защитой и падение исполнителя — одна нейтральная формулировка** (арх II.3.5): агент не должен вывести,
 что за ними разные счётчики. Ошибка скрипта — текстом самой библиотеки (её тексты нейтральны, решение владельца
@@ -63,7 +63,9 @@ DESCRIPTION = {
           'name with defaults and keyword arguments, `dict(name=value)`, `dir(obj)`, `hasattr(obj, name)`, '
           '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math` and `tre` (regular expressions), `import` of what is here, `with`, '
           '`del`, `print` and `exit(value)`{{#if script_files}}, open() and os for files{{/if}}. The value of the last '
-          'expression is returned; `print` output is returned too. If you need to process many files or pages, '
+          'expression is returned; `print` output is returned too. In long scripts, use `print` for brief progress '
+          'updates and important intermediate results. Print at the end of a stage or before a long operation. '
+          'Avoid printing on every iteration of a hot loop. If you need to process many files or pages, '
           'split them into small batches and process each batch in a separate `run_python` call. '
           'Input data — the inputs argument (a YAML mapping): '
           'its keys arrive as variables. Import is allowed in module-level blocks, but not inside def (including '

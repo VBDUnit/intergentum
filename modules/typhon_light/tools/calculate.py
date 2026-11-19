@@ -130,7 +130,9 @@ DESCRIPTION_HEAD = {
           '`dir(obj)`, `hasattr(obj, name)`, `try/except/else/finally`, `raise`, `assert`, `del`, the built-in functions, '
           '`math` and `tre` with optional import at module level, `print` and `exit(value)`. '
           'The result is the value of the last expression or exit(value); '
-          'print output is shown in the answer. If you need to process many independent items, '
+          '`print` output is shown in the answer. In long scripts, use `print` for brief progress updates and '
+          'important intermediate results. Print at the end of a stage or before a long operation. '
+          'Avoid printing on every iteration of a hot loop. If you need to process many independent items, '
           'split them into small batches and pass each batch through `inputs` in a separate `calculate` call. '
           'Input data — the inputs argument: its keys arrive as variables.',
 }

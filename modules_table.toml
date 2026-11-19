@@ -2424,8 +2424,8 @@ critical = true
 "providers.py" = "289bd278321e52a259b20ce6678c6fd9"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "public/api.py" = "297bbf099803e295b6b6ce398fd599a5"
-"schema.py" = "8f449a083616a9b7149ce6f24a2a9ac7"
-"settings.toml" = "baf59add947b117e3e3c52c16decadeb"
+"schema.py" = "63d6dfec829a8ecf99d8f1bdc4b0dcdb"
+"settings.toml" = "83ba4ff0c635ef0d0047fff55f587a39"
 "snapshot.py" = "346fd28e2fc91f759c6920c7ad78694a"
 "state.py" = "f944918981dac301f6b3bae3fc983f61"
 "texts.py" = "c1918483c3bb84520325b2d3103778bf"
@@ -2433,7 +2433,7 @@ critical = true
 "texts/ru.toml" = "f33e83b3ef4372bb30bca2881b22e001"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/packages.py" = "6ff6a7b3d12aa2aa0bcabdc4f924c49b"
-"tools/run_python.py" = "d70be79eae662ac436c09d42b6e77759"
+"tools/run_python.py" = "dc1ed7f9ebcb2c6097e283c0bc68c071"
 
 [typhon_light]
 critical = true
@@ -2521,7 +2521,7 @@ critical = true
 "texts/en.toml" = "15d51e37d45d67d9fecadd2db74ce302"
 "texts/ru.toml" = "882583742926573ed4849a960c663a6e"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"tools/calculate.py" = "c2ea874804da8fc0943a4065431b58f0"
+"tools/calculate.py" = "d91fe36ee984de0175c7a3bb33e7eb85"
 "tools/common.py" = "b4be45bb49693d1810a042598993b684"
 "tools/regex.py" = "3d7b5de55f5f05a7b76510bf51d36c76"
 

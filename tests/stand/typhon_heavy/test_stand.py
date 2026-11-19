@@ -28,7 +28,7 @@ class RegistrationsTest(HeavyStandCase):
         self.assertEqual(tuple(meta['auto_export_mark']), ('process', 'filesystem'))
         self.assertNotIn('only_direct_resolution', meta)
         self.assertTrue(meta['additionalmessages'])
-        self.assertEqual(info.default_timeout, 3600, 'сроки — таймаут тула (механика ядра)')
+        self.assertEqual(info.default_timeout, 600, 'сроки — таймаут тула (механика ядра)')
         lib = importlib.import_module(f'modules.{MODULE}.lib.typhon_heavy')
         self.assertGreater(lib.get_configuration()['task_timeout'], 3e9, 'своего предела у библиотеки фактически нет')
         for name in ('list_packages', 'describe_package'):
