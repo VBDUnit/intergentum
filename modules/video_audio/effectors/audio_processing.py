@@ -16,7 +16,7 @@ import math
 from kernel.multimodal import (EXECUTION_POOL_ONLY, Field, Generator, Processor, Schema,
                                SingleShotSession)
 from modules.video_audio import formats, pcm
-from modules.video_audio.effectors.audio_common import duration_ms, load_raw, map_tracks, raws, segments
+from modules.video_audio.effectors.audio_common import audio_input, duration_ms, load_raw, map_tracks, raws, segments
 from modules.video_audio.effectors.common import PROCESS_DURATION, PYTHON_COST
 from modules.video_audio.lib import microaudio
 
@@ -66,6 +66,7 @@ def fit_plan(meta, parameters):
 
 
 class FitSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         plan = fit_plan(pcm.info(input), parameters)
         if plan is None:
@@ -85,12 +86,13 @@ class FitSession(SingleShotSession):
 # --- тишина ---
 
 def silent_ranges(sound, threshold_db, min_seconds):
-    """Участки тишины (по среднему всех каналов) не короче `min_seconds`: `[(начало_мс, конец_мс), …]`."""
+    """Участки, где каждая дорожка тише порога, не короче `min_seconds`."""
     return [(segment['start_ms'], segment['end_ms']) for segment in segments(sound, threshold_db, min_seconds)
             if segment['silent']]
 
 
 class StripSilenceSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         sound = load_raw(input)
         ranges = silent_ranges(sound, parameters['threshold_db'], parameters['min_seconds'])
@@ -213,6 +215,7 @@ def apply_step(sound, step, others):
 
 
 class ApplySession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         sounds = raws(input)
         sound, others = sounds[0], sounds[1:]
@@ -243,6 +246,7 @@ def conformed(sound, rate, sample_format):
 
 
 class ConcatSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         sounds = raws(input)
         rate, sample_format = common_shape(sounds)
@@ -265,6 +269,7 @@ class ConcatSession(SingleShotSession):
 
 
 class MergeSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         sounds = raws(input)
         rate, sample_format = common_shape(sounds)
@@ -280,6 +285,7 @@ class MergeSession(SingleShotSession):
 # --- генератор ---
 
 class ToneSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         wave, frequency, seconds = input['wave'], float(input['frequency']), float(input['seconds'])
         rate = int(input.get('sample_rate') or 48000)

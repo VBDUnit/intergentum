@@ -17,9 +17,10 @@
 Режим параллельности — `parallel="auto"` либы: сессия сама декодирует пачками кусков между ключевыми кадрами в
 процессах двери; число процессов — `processes` (предел из `[decode].max_processes`)."""
 from fractions import Fraction
+from functools import wraps
 
 from kernel.entities.chunks import TextChunk
-from kernel.multimodal import SingleShotSession
+from kernel.multimodal import EffectorInputError, SingleShotSession
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.video_audio import pcm, rawimage
 from modules.video_audio.effectors.external_environment.video_host import ChunkPath, install
@@ -28,6 +29,21 @@ from modules.video_audio.lib import microaudio, microimg, microvideo
 
 class VideoInputError(ValueError):
     """Ролик нельзя разобрать так, как просят: нет дорожки, кадры не декодируются."""
+
+
+def _video_input(operation):
+    @wraps(operation)
+    def run(*args, **kwargs):
+        try:
+            return operation(*args, **kwargs)
+        except (microvideo.LimitExceededError, microvideo.SerotoninExhaustedError,
+                microvideo.CortisolExhaustedError) as error:
+            raise EffectorInputError('video_audio.audio_budget') from error
+        except (microvideo.ContainerError, microvideo.MalformedError) as error:
+            raise EffectorInputError('video_audio.malformed_video') from error
+        except (microvideo.UnsupportedError, VideoInputError) as error:
+            raise EffectorInputError('video_audio.video_argument') from error
+    return run
 
 
 def _open(chunk, parameters, video=0, audio=None, subtitles=None, audio_mode='decode'):
@@ -74,12 +90,13 @@ def broken(error):
     """Сведения ролика, чей контейнер либа не разобрала: пусто, кадры не читаются, `error` — почему."""
     return {'container': '', 'duration_s': 0.0, 'width_px': 0, 'height_px': 0, 'frame_rate_fps': 0.0,
             'frame_count': 0, 'tracks': [], 'is_decodable': False, 'has_subtitles': False,
-            'error': f'{type(error).__name__}: {error}'}
+            'error': type(error).__name__}
 
 
 class InfoSession(SingleShotSession):
     """Сведения целиком (`measure` = `all`) или одно число / признак (`{value: …}`)."""
 
+    @_video_input
     def process(self, input, parameters):
         what = parameters['measure']
         try:
@@ -153,6 +170,7 @@ class ExtractSession(SingleShotSession):
     `max_images` равномерно по отрезку, как у ключевых кадров; конвенция извлекателей ТЗ §3.6); `track` (номер или
     язык) — только эта звуковая дорожка, без субтитров и кадров."""
 
+    @_video_input
     def process(self, input, parameters):
         start, end = _span(parameters)
         with _open(input, parameters, video=None) as probe:
@@ -162,10 +180,10 @@ class ExtractSession(SingleShotSession):
         if parameters.get('with_images') and parameters.get('max_images', 0) > 0 and not wanted and info.video_tracks:
             try:
                 made.extend(_frames(input, parameters, parameters['max_images'], with_subtitles=False))
-            except VideoInputError as error:
+            except VideoInputError:
                 # Кадры этого ролика не декодируются (не H.264 8 бит 4:2:0) — звук и субтитры всё равно отдаются, а
                 # причина — строкой, чтобы получатель не принял отсутствие кадров за пустое видео.
-                made.append(TextChunk(f'[no frames: {error}]', type_hint='text/plain'))
+                made.append(TextChunk('[no frames could be decoded]', type_hint='text/plain'))
         for number, track in enumerate(info.audio_tracks):
             if wanted and not _is_track(wanted, number, track):
                 continue
@@ -194,6 +212,7 @@ class ExtractSession(SingleShotSession):
 class SubtitlesSession(SingleShotSession):
     """Реплики одной дорожки субтитров (номер или язык) с временами."""
 
+    @_video_input
     def process(self, input, parameters):
         start, end = _span(parameters)
         with _open(input, parameters, video=None) as probe:
@@ -228,6 +247,7 @@ def _bgra(image):
 class KeyframesSession(SingleShotSession):
     """N кадров равномерно по отрезку ролика, перемоткой к ближайшему ключевому кадру."""
 
+    @_video_input
     def process(self, input, parameters):
         with_subtitles = bool(parameters.get('subtitles', False))
         made = _frames(input, parameters, parameters['count'], with_subtitles)

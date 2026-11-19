@@ -16,7 +16,7 @@ import math
 from kernel.entities.chunks import TextChunk
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Converter, Field, Schema, SingleShotSession
 from modules.video_audio import formats, pcm, rawimage
-from modules.video_audio.effectors.audio_common import duration_ms, load_any, load_raw, mono, segments
+from modules.video_audio.effectors.audio_common import audio_input, duration_ms, load_any, load_raw, mono, segments
 from modules.video_audio.effectors.common import PROCESS_DURATION, PYTHON_COST, ChunkSource
 from modules.video_audio.lib import microaudio
 
@@ -48,10 +48,11 @@ def _window(sound, from_ms, to_ms):
 
 def silence_ratio(sound, threshold_db):
     total = duration_ms(sound)
-    return microaudio.total_silence_ms(mono(sound), threshold_db) / total if total > 0 else 1.0
+    return microaudio.total_silence_ms(sound, threshold_db, measure='max_rms') / total if total > 0 else 1.0
 
 
 class NumberSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         what = parameters['measure']
         if what in ('duration_ms', 'sample_count', 'track_count', 'sample_rate'):
@@ -65,6 +66,7 @@ class NumberSession(SingleShotSession):
 
 
 class SilenceSegmentsSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         sound = load_any(input)
         found = segments(sound, parameters['threshold_db'], parameters['min_seconds'])
@@ -74,6 +76,7 @@ class SilenceSegmentsSession(SingleShotSession):
 
 
 class SpectrumSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         track = mono(_window(load_any(input), parameters['from_ms'], parameters['to_ms']))
         pairs = microaudio.spectrum(track, 2048)
@@ -83,6 +86,7 @@ class SpectrumSession(SingleShotSession):
 
 
 class DominantSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         sound = _window(load_any(input), parameters['from_ms'], parameters['to_ms'])
         index = parameters['track']
@@ -91,6 +95,7 @@ class DominantSession(SingleShotSession):
 
 
 class DtmfSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         sound = load_any(input)
         first = sound.tracks[0]
@@ -104,6 +109,7 @@ class InfoSession(SingleShotSession):
     """Сведения целиком для тула `audio_info`: формат и разновидность, частота, каналы, формат отсчёта, длительность,
     битрейт, пик и среднее (дБ), доля тишины."""
 
+    @audio_input
     def process(self, input, parameters):
         found = info(input)
         if formats.is_pcm_hint(input.type_hint):
@@ -124,6 +130,7 @@ class InfoSession(SingleShotSession):
 class TracksSession(SingleShotSession):
     """По дорожке: номер, роль, частота, формат, длительность, пик и среднее (дБ полной шкалы)."""
 
+    @audio_input
     def process(self, input, parameters):
         sound = load_any(input)
         return {'tracks': [{'index': index, 'role': track.channel_role, 'sample_rate': track.sample_rate,
@@ -137,6 +144,7 @@ class TracksSession(SingleShotSession):
 class BandPeakSession(SingleShotSession):
     """Пик частоты по всем дорожкам: биквадратный фильтр с добротностью `q` (дБ полной шкалы)."""
 
+    @audio_input
     def process(self, input, parameters):
         sound = load_any(input)
         return {'value': max(max(FLOOR_DB, microaudio.band_amplitude_db(track, parameters['frequency'],
@@ -151,6 +159,7 @@ def canvas(pixels):
 
 
 class SpectrogramImageSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         sound = load_raw(input)
         width, height = canvas(parameters['canvas_pixels'])
@@ -174,6 +183,7 @@ def text_rows(profile, view_ms, rows):
 
 
 class SpectrogramTextSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         sound = load_raw(input)
         renderer = microaudio.TextSpectrogram()

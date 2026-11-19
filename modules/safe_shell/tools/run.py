@@ -17,6 +17,7 @@ from kernel.tools import ToolArgument
 from modules.safe_shell import shell, state, texts
 from modules.safe_shell.lib.safeshell.host import WorkerDied
 from modules.safe_shell.lib.safeshell.parser import inspect
+from modules.safe_shell.progress import CURRENT, RunProgress
 
 NAME = 'run_shell_command'
 GROUP = 'shell'
@@ -147,7 +148,15 @@ async def run_shell_command(line, commands, paths=None, context=None):
                    else texts.text('paths_rejected', reason=error.reason))
         return _answer([refusal], None, used)
     try:
-        outcome = await shell.run_line(line, _allowed(commands), rules, place)
+        progress = RunProgress(state.CTX, used)
+        token = CURRENT.set(progress)
+        watcher = state.CTX.kernel_spawn_task_non_atomic(progress.watch, name='safe_shell progress')
+        try:
+            outcome = await shell.run_line(line, _allowed(commands), rules, place)
+        finally:
+            progress.closed = True
+            watcher.cancel()
+            CURRENT.reset(token)
     except WorkerDied as error:
         _report_worker_died(used, error)
         return _answer([texts.variant('worker_died')], None, used)

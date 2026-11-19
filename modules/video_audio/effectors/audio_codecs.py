@@ -11,12 +11,12 @@ wav». Декодер отдаёт сырьё в формате отсчёта �
 Конвертеры формата отсчёта — по паре на ребро маршрута (`converter_audio_pcm_<из>_to_pcm_<в>`): у маршрутизируемого
 конвертера у входа один выход, а потери у пары свои (CANON-QUESTION в отчёте: арх §9 называет один конвертер
 `converter_audio_sample_format`)."""
-from kernel.multimodal import (EXECUTION_POOL_ONLY, Converter, Decoder, Encoder, Field,
+from kernel.multimodal import (EXECUTION_POOL_ONLY, Converter, Decoder, EffectorInputError, Encoder, Field,
                                SingleShotSession)
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.video_audio import formats, pcm
-from modules.video_audio.effectors.audio_common import load_raw, map_tracks
-from modules.video_audio.effectors.common import CODEC_DURATION, PROCESS_DURATION, PYTHON_COST, ChunkSource
+from modules.video_audio.effectors.audio_common import audio_input, duration_ms, load_raw, map_tracks
+from modules.video_audio.effectors.common import CODEC_DURATION, PROCESS_DURATION, PYTHON_COST, ChunkSource, head_of
 from modules.video_audio.lib import microaudio
 
 MP3_RATES = (44100, 24000, 22050, 16000)
@@ -25,11 +25,62 @@ _EXACT = {'u8': 8, 's16': 16, 's24': 24, 's32': 32, 'f32': 24, 'f64': 53}
 
 
 class DecodeSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         return pcm.to_chunk(microaudio.decode(ChunkSource(input)))
 
 
+def _window_bounds(parameters, rate, count):
+    start = round(parameters['from_ms'] * rate / 1000.0)
+    requested_end = parameters['to_ms']
+    end = None if requested_end < 0 else round(requested_end * rate / 1000.0)
+    limit_ms = parameters['limit_ms']
+    limit = None if limit_ms < 0 else round(limit_ms * rate / 1000.0)
+    if count is not None:
+        end = count if end is None else min(end, count)
+        if limit is not None and end - start > limit:
+            raise EffectorInputError(f'video_audio.window_long:{(end - start) * 1000.0 / rate}')
+    elif limit is not None:
+        ceiling = start + limit + 1  # достаточно одного лишнего отсчёта
+        end = ceiling if end is None else min(end, ceiling)
+    return start, max(start, end) if end is not None else None
+
+
+class WindowSession(SingleShotSession):
+    """Точное сырьё отрезка для явно вызванной операции, вне автомаршрутов."""
+
+    @audio_input
+    def process(self, input, parameters):
+        source = ChunkSource(input)
+        if formats.is_pcm_hint(input.type_hint):
+            meta = pcm.info(input)
+            rate = meta['sample_rate_hz']
+            count = max(track['samples'] for track in meta['tracks'])
+            start, end = _window_bounds(parameters, rate, count)
+            return pcm.to_chunk(pcm.window(source, meta, start, end))
+
+        # WAV и STREAMINFO FLAC дают длину без PCM. Оценки для остальных
+        # форматов годятся для тарифа, но не для отказа по длине.
+        if input.type_hint in ('audio/wav', 'audio/flac'):
+            try:
+                information = microaudio.probe(head_of(input))
+            except microaudio.MalformedError:
+                information = None
+            if information is not None and information.declared_samples:
+                _window_bounds(parameters, information.sample_rate, information.declared_samples)
+        with microaudio.open_file(source) as audio:
+            info = audio.info
+            start, end = _window_bounds(parameters, info.sample_rate, info.duration_samples)
+            limit = parameters['limit_ms']
+            preroll = round(limit * info.sample_rate / 1000.0) if limit >= 0 else None
+            sound = audio.read_window(start, end, max_preroll_samples=preroll)
+        if limit >= 0 and duration_ms(sound) > limit:
+            raise EffectorInputError('video_audio.window_long:')
+        return pcm.to_chunk(sound)
+
+
 class WavEncodeSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         data = microaudio.encode(load_raw(input), 'wav')
         return DetachedBinaryChunk(data, type_hint='audio/wav', extension='wav')
@@ -48,12 +99,14 @@ def mp3_ready(sound):
 
 
 class Mp3EncodeSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         data = microaudio.encode(mp3_ready(load_raw(input)), 'mp3', {'bitrate': parameters['bitrate']})
         return DetachedBinaryChunk(data, type_hint='audio/mpeg', extension='mp3')
 
 
 class SampleFormatSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         target = parameters['target']
         return pcm.to_chunk(map_tracks(load_raw(input), lambda track: microaudio.convert(track, target)))
@@ -73,6 +126,10 @@ def effectors(settings):
                     output_types=formats.PCM_HINTS, routable=True, lossy=False, **common)
             for fmt in formats.AUDIO]
     made += [
+        Converter(name='converter_audio_window', session=WindowSession,
+                  pairs=tuple((kind, raw) for kind in formats.AUDIO_HINTS for raw in formats.PCM_HINTS),
+                  parameters=(Field('from_ms', 'float', default=0.0), Field('to_ms', 'float', default=-1.0),
+                              Field('limit_ms', 'float', default=-1.0)), lossy=True, **common),
         Encoder(name='encoder_audio_wav', session=WavEncodeSession, input_types=formats.PCM_HINTS,
                 output_types=('audio/wav',), routable=True, lossy=False, lossless_compression=False,
                 lossy_compression=False, **common),

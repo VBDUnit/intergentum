@@ -114,8 +114,8 @@ class MeasureStand(VideoAudioStandCase):
         for arguments, marker in cases:
             text = await self.text('audio_measure', audio=(wav,), **arguments)
             self.assertIn(marker, text, arguments)
-        long_ = self.wav(seconds=11.0, rate=8000)
-        self.assertIn('at most 10 s', await self.text('audio_measure', audio=(long_,)))
+        long_ = self.wav(seconds=21.0, rate=8000)
+        self.assertIn('at most 20 s', await self.text('audio_measure', audio=(long_,)))
         self.assertIn('pure tone', await self.text('audio_measure', audio=(long_,), **{'from': '1', 'to': '2'}))
         self.assertIn('is not audio', await self.text('audio_measure', audio=(self.chunk(b'x' * 100, 'audio/wav'),)))
 
@@ -130,7 +130,24 @@ class MeasureStand(VideoAudioStandCase):
         self.assertIn('Comparison of two sounds', text)
         self.assertIn('exactly two', await self.text('audio_compare', audio=(first, second, first)))
         self.assertIn('align', await self.text('audio_compare', audio=(first, second), align='later'))
-        self.assertIn('only sounds up to 10 s', await self.text('audio_compare', audio=(first, self.wav(seconds=11.0))))
+        self.assertIn('only sounds up to 20 s', await self.text('audio_compare', audio=(first, self.wav(seconds=21.0))))
+
+    async def test_measure_accepts_exactly_twenty_seconds_and_keeps_absolute_time(self):
+        sound = self.wav(seconds=21, rate=8000)
+        text = await self.text('audio_measure', audio=(sound,), what='loudness', **{'from': '1', 'to': '21'})
+        self.assertIn('End of loudness.', text)
+        text = await self.text('audio_measure', audio=(sound,), what='envelope', **{'from': '17', 'to': '17.125'})
+        self.assertIn('17000', text)
+        text = await self.text('audio_spectrogram', audio=(sound,), **{'as': 'text', 'from': '17', 'to': '17.125'})
+        self.assertIn('0:17', text)
+
+    async def test_strip_keeps_audible_antiphase_channels(self):
+        data = wav_bytes(anti_left, anti_right, ms=240)
+        audio = self.chunk(data, 'audio/wav', 'wav')
+        text = await self.text('audio_silence', audio=(audio,), threshold_db='-40', min_seconds='0.1')
+        self.assertNotIn('silence', text.lower())
+        (output,) = await self.answer('audio_strip_silence', audio=(audio,), threshold_db='-40', min_seconds='0.1')
+        self.assertEqual(await output.read_all_async(), data)
 
     async def test_summarize_a_set(self):
         sounds = (self.chunk(wav_bytes(tone), 'audio/wav', 'wav'), self.chunk(wav_bytes(gate, ms=200), 'audio/wav', 'wav'),

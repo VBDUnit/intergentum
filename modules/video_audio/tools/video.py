@@ -8,8 +8,10 @@
 from kernel.tools import ToolArgument
 from modules.video_audio import texts
 from modules.video_audio.tools.common import (GROUP_VIDEO, TIMEOUT_INFO, TIMEOUT_VIDEO, Refusal, clock, deliver,
-                                              descriptor, effector, encode, flag, number, png_or_raw, raw_of, refusing,
+                                              descriptor, effector, encode, flag, invoke, number, png_or_raw, raw_of, refusing,
                                               seconds, text, video_input)
+
+from modules.video_audio.tools.progress import Progress
 
 VIDEO = ToolArgument('video', 'chunks', text('одно вложение видео; либо path', 'one video attachment; or path'),
                      optional=True)
@@ -35,12 +37,12 @@ def _span(span):
 
 
 async def _decodable(chunk):
-    if not (await effector('analyzer_video_is_decodable').invoke_async(chunk))['value']:
+    if not (await invoke('analyzer_video_is_decodable', chunk))['value']:
         raise Refusal(texts.text('not_decodable', name=chunk.visible_name))
 
 
 async def _frame(chunk, at, exact):
-    raw = await effector('converter_video_keyframes').invoke_async(
+    raw = await invoke('converter_video_keyframes',
         chunk, {'count': 1, 'exact': exact, 'from_s': at, 'to_s': at})
     return await png_or_raw(raw)
 
@@ -48,7 +50,7 @@ async def _frame(chunk, at, exact):
 @refusing
 async def video_info(video=None, path=''):
     chunk = await video_input(video, path)
-    found = await effector('analyzer_video_info').invoke_async(chunk)
+    found = await invoke('analyzer_video_info', chunk)
     if found['error']:
         raise Refusal(texts.text('broken', error=found['error']))
     tracks = ', '.join(f'{t["kind"]} {t["codec"]}' + (f' [{t["language"]}]' if t['language'] not in ('', 'und')
@@ -90,8 +92,14 @@ def _video_frames(limit):
     async def video_frames(times, step, video=None, path='', **span):
         chunk = await video_input(video, path)
         await _decodable(chunk)
-        exact = True
-        return [await _frame(chunk, at, exact) for at in _times(times, span, step, limit)]
+        chosen = _times(times, span, step, limit)
+        frames = []
+        progress = Progress()
+        for at in chosen:
+            await progress.ctx.kernel_wait_world_resumed_async()
+            frames.append(await _frame(chunk, at, True))
+            progress.show('progress_items', done=len(frames), total=len(chosen))
+        return frames
     return video_frames
 
 
@@ -99,7 +107,7 @@ def _video_frames(limit):
 async def video_storyboard(count, video=None, path='', dest='', **span):
     chunk = await video_input(video, path)
     await _decodable(chunk)
-    raw = await effector('converter_video_keyframes').invoke_async(
+    raw = await invoke('converter_video_keyframes',
         chunk, _span(span) | {'count': int(number(count, 'count', 1, 64))})
     storyboard = effector('processor_image_storyboard')
     if storyboard is not None:
@@ -110,14 +118,13 @@ async def video_storyboard(count, video=None, path='', dest='', **span):
 @refusing
 async def video_subtitles(track, video=None, path='', **span):
     chunk = await video_input(video, path)
-    made = await effector('converter_video_subtitles').invoke_async(chunk, _span(span) | {'track': track or ''})
+    made = await invoke('converter_video_subtitles', chunk, _span(span) | {'track': track or ''})
     return made.text or texts.text('no_subtitles')
 
 
 async def _track(chunk, track, span):
     """Звуковая дорожка извлекателем — как есть (AAC, MP3, Opus, FLAC, WAV), а где кодек файлом не отдаётся — сырьём."""
-    container = effector(f'converter_video_{_container(chunk)}_extract')
-    made = await container.invoke_async(chunk, _span(span) | {'track': track or ''})
+    made = await invoke(f'converter_video_{_container(chunk)}_extract', chunk, _span(span) | {'track': track or ''})
     sounds = [part for part in made if (part.type_hint or '').startswith('audio/')]
     if not sounds:
         raise Refusal(texts.text('no_audio_track', name=chunk.visible_name, track=track or '0', count=0))
@@ -175,7 +182,7 @@ async def video_extract_audio(track, format, video=None, path='', dest='', **spa
 async def video_audio_text(track, musical, video=None, path='', **span):
     chunk = await video_input(video, path)
     sound = await _audio_track(chunk, track, span)
-    made = await effector('converter_audio_spectrogram_text').invoke_async(sound, {'musical': flag(musical, 'musical')})
+    made = await invoke('converter_audio_spectrogram_text', sound, {'musical': flag(musical, 'musical')})
     return made.text
 
 

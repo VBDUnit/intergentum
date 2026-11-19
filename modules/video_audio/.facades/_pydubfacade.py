@@ -1694,47 +1694,18 @@ def _отрезок_файла(milieu, источник, начало_с, дли
     мост = _мост(milieu)
     ф = _без_чужих_слов(_ma.open_file, источник, block_samples=_БЛОК_ОТРЕЗКА, state=мост)
     try:
-        сведения = ф.info
-        частота = сведения.sample_rate
+        частота = ф.info.sample_rate
+        начало = 0
+        конец = None
         if начало_с:
             milieu.organism.stress_magnitude(int(начало_с), БИТ_МС)
-            _без_чужих_слов(ф.seek, ms=float(начало_с) * 1000.0)
-        нужно = None
+            начало = round(float(начало_с) * частота)
         if длит_с is not None:
             milieu.organism.stress_magnitude(int(длит_с), БИТ_МС)
-            нужно = int(round(float(длит_с) * частота))
-        каналы = None
-        взято = 0
-        роли = list(сведения.channel_roles)
-        while нужно is None or взято < нужно:
-            блок = _без_чужих_слов(ф.read)
-            if блок is None:
-                break
-            if каналы is None:
-                каналы = [bytearray() for _ in range(блок.channels)]
-                роли = list(блок.channel_roles)
-            elif блок.channels != len(каналы):
-                if len(каналы) == 1 and блок.channels == 2:
-                    # HE-AAC v2: стерео открылось не с первого кадра — ранний моно дублируется,
-                    # как это делает decode() библиотеки.
-                    мост.charge(len(каналы[0]))
-                    каналы.append(bytearray(каналы[0]))
-                    роли = list(блок.channel_roles)
-                else:
-                    _отказ("the number of channels changes inside this file")
-            берём = блок.sample_count
-            if нужно is not None and нужно - взято < берём:
-                берём = нужно - взято
-            байт = берём * _ma.bytes_per_sample(блок.sample_format)
-            мост.charge(байт * блок.channels)
-            for к in range(блок.channels):
-                каналы[к] += блок.tracks[к].samples[:байт]
-            взято += берём
-        if каналы is None:
-            каналы = [bytearray() for _ in range(сведения.channels)]
-        дорожки = [_ma.Track(каналы[к], частота, сведения.sample_format, роли[к])
-                   for к in range(len(каналы))]
-        звук = _ma.Sound(дорожки, сведения.format)
+            конец = начало + round(float(длит_с) * частота)
+        вырезка = _без_чужих_слов(ф.read_window, начало, конец)
+        # Вырезка AudioSegment — самостоятельный клип со своей шкалой.
+        звук = _ma.Sound(вырезка.tracks, вырезка.source_format)
     finally:
         ф.close()
     return AudioSegment(milieu, звук, мост.cortisol)

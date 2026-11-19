@@ -20,6 +20,7 @@ import os
 from kernel.acts import names as act_names
 from kernel.acts.errors import ActNotRegisteredError
 from modules.safe_shell.fonts import LINK_READ_ACT_NAME
+from modules.safe_shell.progress import CURRENT
 
 
 #: Вид имени у акта ядра → вид у слоя правил либы (остальные совпадают: `file`, `link`, `other`).
@@ -39,6 +40,11 @@ class FsAccess:
 
     def _run(self, name, *args):
         return self._ctx.kernel_get_act_atomic(name).run(*args).value
+
+    def report_progress(self, command, phase, done, total=None):
+        progress = CURRENT.get()
+        if progress is not None:
+            progress.report(command, phase, done, total)
 
     def _font(self, path):
         """Путь текстом лежит в папке шрифтов ОС — с ним говорит только дверь шрифтов."""

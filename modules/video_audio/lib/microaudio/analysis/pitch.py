@@ -93,7 +93,7 @@ def _pt_assign(frames, partials, floor):
     return lines
 
 
-def _pt_fine(x, sr, frames, step, line, others, hop_ms, amp_floor, h):
+def _pt_fine(x, sr, step, line, others, hop_ms, amp_floor, bounds, h):
     """Точная мгновенная частота линии гетеродином. -> (hz[], db[]) по шагам hop_ms."""
     n = len(x)
     valid = [p[0] for p in line if p is not None]
@@ -139,18 +139,20 @@ def _pt_fine(x, sr, frames, step, line, others, hop_ms, amp_floor, h):
         elif a > lo_c:
             Y[k] = Y[k] * (0.5 + 0.5 * math.cos(math.pi * (a - lo_c) / (hi_c - lo_c)))
     z = ifft(Y, state=h)
-    inst = [0.0] * n
+    inst = [None] * n
     amp = [0.0] * n
     k2 = sr / (2.0 * math.pi)
     prev = z[0]
     for i in range(n):
         v = z[i]
         amp[i] = 2.0 * abs(v)
-        if i:
+        if i and min(amp[i - 1], amp[i]) >= amp_floor:
             d = v * prev.conjugate()
-            inst[i] = fcs[i] + (math.atan2(d.imag, d.real) * k2 if d != 0 else 0.0)
-        else:
-            inst[i] = fcs[i]
+            if d != 0:
+                residual = math.atan2(d.imag, d.real) * k2
+                frequency = fcs[i] + residual
+                if abs(residual) <= hi_c and bounds[0] <= frequency <= bounds[1] and frequency < sr / 2:
+                    inst[i] = frequency
         prev = v
     inst[0] = inst[1] if n > 1 else inst[0]
     hz = []
@@ -161,11 +163,11 @@ def _pt_fine(x, sr, frames, step, line, others, hop_ms, amp_floor, h):
         a = max(0, int(round(t - hs / 2)))
         b = min(n, max(a + 1, int(round(t + hs / 2))))
         am = sum(amp[a:b]) / (b - a)
-        if am < amp_floor:
+        w = sorted(f for f in inst[a:b] if f is not None)
+        if am < amp_floor or not w or len(w) * 2 < b - a:
             hz.append(None)
             db.append(None)
         else:
-            w = sorted(inst[a:b])
             m = len(w)
             hz.append(w[m // 2] if m % 2 else 0.5 * (w[m // 2 - 1] + w[m // 2]))
             db.append(20.0 * math.log10(am))
@@ -222,7 +224,7 @@ def pitch_track(audio, hop_ms=1.0, min_hz=50.0, max_hz=20000.0, partials=1, floo
                 both = [(p, q) for p, q in zip(ln, o) if p is not None and q is not None]
                 if both and len(both) >= 0.3 * sum(1 for p in ln if p is not None):
                     others.append(min(abs(p[0] - q[0]) for p, q in both))
-            r = _pt_fine(x, sr, frames, step, ln, others, hop_ms, amp_floor, h)
+            r = _pt_fine(x, sr, step, ln, others, hop_ms, amp_floor, (min_hz, max_hz), h)
             if r is None:
                 continue
             rep['lines'].append({'id': len(rep['lines']), 'hz': r[0], 'db': r[1]})
@@ -368,20 +370,21 @@ def _pe_events_line(hz, db, hop, t0):
         for p, q in zip(bounds, bounds[1:]):
             pieces.append((p, q))
     for p, q in pieces:
-        pts = [(i, hz[i]) for i in range(p, q) if hz[i] is not None]
-        if len(pts) < 4:
-            continue
-        # края ступенек отбрасываем (1 мс)
-        e = max(1, int(round(1.0 / hop)))
-        core = [v for i, v in pts if p + e <= i < q - e] or [v for _i, v in pts]
-        mod = _pe_mod(core, hop)
-        if mod is not None:
-            ev.append({'t_ms': t0 + p * hop, 'kind': 'mod', 'dur_ms': (q - p) * hop, 'rate_hz': mod[0],
-                       'depth_hz': mod[1], 'center_hz': mod[2]})
-        depth = mod[1] if mod else 0.0
-        # переходы ступенек и первые / последние 3 мс звучания -- не глиссандо
-        ev.extend(_pe_glides(hz, p + (e3 if p in steps or p in starts else 0), q - e3 if q in steps or q in ends
-                             else q, hop, t0, depth))
+        for a, b in _pe_segments(hz[p:q]):
+            a, b = a + p, b + p
+            if b - a < 4:
+                continue
+            # Равномерная по времени сетка обязательна для модуляции. Пропуски
+            # делят линию, хотя соседние плато могут всё ещё образовать ступеньку.
+            edge = max(1, int(round(1.0 / hop)))
+            core = hz[a + edge:b - edge] or hz[a:b]
+            mod = _pe_mod(core, hop)
+            if mod is not None:
+                ev.append({'t_ms': t0 + a * hop, 'kind': 'mod', 'dur_ms': (b - a) * hop, 'rate_hz': mod[0],
+                           'depth_hz': mod[1], 'center_hz': mod[2]})
+            depth = mod[1] if mod else 0.0
+            ev.extend(_pe_glides(hz, a + (e3 if a in steps or a in starts else 0),
+                                 b - (e3 if b in steps or b in ends else 0), hop, t0, depth))
     ev.sort(key=lambda e: (e['t_ms'], e['kind']))
     return ev
 
@@ -416,7 +419,7 @@ def _pe_glides(hz, p, q, hop, t0, depth):
         if j > i:
             f0, f1 = sm[i], sm[j]
             dur = (j - i) * hop
-            if dur > 2.0 and abs(math.log2(f1 / f0)) >= 1.0 / 12.0 and abs(f1 - f0) > 3.0 * 2.0 * depth:
+            if dur > 2.0 and abs(math.log2(f1) - math.log2(f0)) >= 1.0 / 12.0 and abs(f1 - f0) > 3.0 * 2.0 * depth:
                 seg = sm[i:j + 1]
                 out.append({'t_ms': t0 + (p + i) * hop, 'kind': 'glide', 'from_hz': f0, 'to_hz': f1,
                             'dur_ms': dur, 'curve': _pe_curve(seg)})
@@ -443,6 +446,36 @@ def _pe_curve(seg):
     return 'exp' if ex < lin else 'lin'
 
 
+def _check_pitch_report(report, h):
+    rate = report.get('sample_rate')
+    if type(rate) is not int or rate <= 0:
+        raise ArgumentError('pitch_events: invalid sample_rate in pitch_track report')
+    _an_check_num(report.get('hop_ms'), 'hop_ms', 0.1)
+    _an_check_num(report.get('t0_ms'), 't0_ms', 0.0)
+    lines = report.get('lines')
+    if not isinstance(lines, (list, tuple)):
+        raise ArgumentError('pitch_events: expected lines in pitch_track report')
+    h.fear_value(len(lines), 32, 1, 'pitch_events.lines')
+    ids = set()
+    for line in lines:
+        if not isinstance(line, dict):
+            raise ArgumentError('pitch_events: invalid pitch_track line')
+        ident = line.get('id')
+        if type(ident) is not int or ident < 0 or ident in ids:
+            raise ArgumentError('pitch_events: invalid or duplicate line id')
+        ids.add(ident)
+        hz, db = line.get('hz'), line.get('db')
+        if not isinstance(hz, (list, tuple)) or not isinstance(db, (list, tuple)) or len(hz) != len(db):
+            raise ArgumentError('pitch_events: hz and db must have matching lengths')
+        h.stress(len(hz), 'pitch_events.report')
+        for frequency, level in zip(hz, db):
+            if frequency is None and level is None:
+                continue
+            if type(frequency) not in (int, float) or not 0 < frequency < rate / 2:
+                raise ArgumentError('pitch_events: frequency outside (0, sample_rate/2)')
+            _an_check_num(level, 'pitch_track db')
+
+
 @_an_scoped
 def pitch_events(audio_or_track, hop_ms=1.0, min_hz=50.0, max_hz=20000.0, partials=1, floor_db=-50.0,
                  channel=-1, start_ms=None, end_ms=None, limits=DEFAULT, state=None):
@@ -452,6 +485,7 @@ def pitch_events(audio_or_track, hop_ms=1.0, min_hz=50.0, max_hz=20000.0, partia
     if isinstance(audio_or_track, dict) and audio_or_track.get('kind') == 'pitch_track':
         tr = audio_or_track
         h = _an_beast(state, limits, 'pitch_events')
+        _check_pitch_report(tr, h)
     else:
         tr = pitch_track(audio_or_track, hop_ms, min_hz, max_hz, partials, floor_db, channel, start_ms, end_ms,
                          limits, state)

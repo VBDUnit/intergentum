@@ -424,6 +424,15 @@ def _видео(функция, *арг, **кв):
         _отказ("the video data is damaged or cannot be read")
 
 
+def _проба_видео(источник, **параметры):
+    try:
+        return _открыть_без_звука(источник, **параметры)
+    except _mv.ContainerError:
+        if _ma is not None and _ma.sniff(источник) is not None:
+            _отказ("av.open reads video containers; for this audio file use pydub.AudioSegment.from_file(...)")
+        raise
+
+
 # ═════════════════════════ мост к организму microimg ═════════════════════════
 
 if _mi is not None:
@@ -1605,7 +1614,8 @@ class AvModule:
     @typhon_visible(
         "Open a video file: mp4, mkv and ts with H.264, with their sound and subtitles — by "
         "name, or as bytes. Use it in a with block — with av.open('clip.mp4') as "
-        "container: — or call container.close() when done.")
+        "container: — or call container.close() when done. For a standalone audio file "
+        "use pydub.AudioSegment.from_file(...).")
     def open(self, file: object, mode: str = "r", format: str = None,
              options: dict = None) -> "InputContainer":
         self.milieu.organism.stress(1)
@@ -1626,7 +1636,7 @@ class AvModule:
         # Сначала пробное открытие: какие дорожки есть (без звука).
         проба_мост = _МостВидео(self.milieu.organism)
         try:
-            проба = _видео(_открыть_без_звука, источник, options=_ПОСЛЕДОВАТЕЛЬНО,
+            проба = _видео(_проба_видео, источник, options=_ПОСЛЕДОВАТЕЛЬНО,
                            limits=_ПРЕДЕЛЫ, being=проба_мост)
             try:
                 сведения = проба.info

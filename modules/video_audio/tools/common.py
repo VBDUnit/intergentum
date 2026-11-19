@@ -13,9 +13,10 @@
 import functools
 import math
 
-from kernel.multimodal import EffectorExecutionError, EffectorRouteError, SyncAttemptRefusedError
+from kernel.multimodal import EffectorExecutionError, EffectorInputError, EffectorRouteError, SyncAttemptRefusedError
 from modules.video_audio import formats, moment, state, texts
 from modules.video_audio.effectors.common import head_of
+from modules.video_audio.tools.progress import Progress
 
 GROUP_AUDIO = 'audio'
 GROUP_VIDEO = 'video'
@@ -23,7 +24,7 @@ GROUP_VIDEO = 'video'
 TIMEOUT_INFO = 300
 TIMEOUT_AUDIO = 600
 TIMEOUT_VIDEO = 3600
-#: Сводка набора звуков (`audio_summarize`): до 16 звуков по 10 с, анализ каждого — до минуты на чистом Python.
+#: Сводка набора звуков (`audio_summarize`): время декода и замеров всех входов.
 TIMEOUT_SET = 3600
 ADDITIONAL_MESSAGES = (
     'Attachments of the feed messages are available as files at /mnt/feed, /mnt/temp and /mnt/results — they are not '
@@ -35,11 +36,9 @@ ADDITIONAL_MESSAGES = (
 )
 META = (('auto_export_mark', ('filesystem',)), ('auto_import_mark', ('filesystem',)),
         ('additionalmessages', ADDITIONAL_MESSAGES))
-_HEAVY = ('LimitExceededError', 'SerotoninExhaustedError', 'CortisolExhaustedError')
-_BROKEN = ('MalformedError', 'ContainerError', 'UnsupportedError', 'DecodeError', 'PcmError', 'VideoInputError')
-#: Кривые аргументы, которые проверила сама либа (анализ microaudio 1.3.0: «нет перекрытия после выравнивания»,
-#: «полоса выше Найквиста»): текст либы — по-английски, его и отдать.
-_ARGUMENT = ('ArgumentError',)
+_INPUT_ERRORS = {'video_audio.audio_budget': 'too_heavy', 'video_audio.unsupported_audio': 'unsupported_audio',
+                 'video_audio.audio_argument': 'audio_argument', 'video_audio.malformed_audio': 'malformed_audio',
+                 'video_audio.malformed_video': 'malformed_video', 'video_audio.video_argument': 'video_argument'}
 
 
 class Refusal(Exception):
@@ -54,15 +53,10 @@ def refusing(body):
             return await body(**arguments)
         except Refusal as refusal:
             return str(refusal)
-        except EffectorExecutionError as error:
-            message = str(error)
-            if any(marker in message for marker in _HEAVY):
-                return texts.text('too_heavy')
-            if any(marker in message for marker in _BROKEN):
-                return texts.text('broken', error=message.rsplit(': ', 1)[-1])
-            if any(marker in message for marker in _ARGUMENT):
-                return texts.text('bad_argument', error=message.rsplit(': ', 1)[-1])
-            return texts.text('failed', error=message)
+        except EffectorInputError as error:
+            return texts.text(_INPUT_ERRORS.get(error.text, 'failed'))
+        except EffectorExecutionError:
+            return texts.text('failed')
         except ValueError as error:
             return texts.text('bad_argument', error=error)
     return wrapped
@@ -82,6 +76,21 @@ def several(chunks, argument):
 
 def effector(name):
     return state.CTX.kernel_get_effector_atomic(name)
+
+
+async def invoke(name, input=None, parameters=None):
+    operation = effector(name).invoke_async(input, parameters)
+    if name.startswith('decoder_') or name == 'converter_audio_window':
+        phase = 'progress_decode'
+    elif name.startswith('encoder_'):
+        phase = 'progress_encode'
+    elif 'spectrogram' in name or 'spectrum' in name or name == 'analyzer_audio_partials':
+        phase = 'progress_spectrum'
+    elif 'keyframes' in name:
+        phase = 'progress_frames'
+    else:
+        phase = 'progress_process'
+    return await Progress().run(operation, phase)
 
 
 def typed(chunk, fmt):
@@ -120,12 +129,21 @@ async def video_input(chunks, path='', argument='video'):
     return typed(chunk, await video_kind(chunk))
 
 
-async def raw_of(chunk):
+async def raw_of(chunk, fmt=None):
     """Звук → `(сырой чанк, формат входа или 'raw')`."""
-    fmt = await audio_kind(chunk)
+    fmt = fmt or await audio_kind(chunk)
     if fmt == 'raw':
         return chunk, fmt
-    return await effector(f'decoder_audio_{fmt.name}').invoke_async(typed(chunk, fmt)), fmt
+    return await invoke(f'decoder_audio_{fmt.name}', typed(chunk, fmt)), fmt
+
+
+async def audio_window(chunk, parameters, *, limit_ms=-1.0):
+    fmt = await audio_kind(chunk)
+    if limit_ms < 0 and not parameters['from_ms'] and parameters['to_ms'] < 0:
+        return await raw_of(chunk, fmt)
+    if fmt != 'raw':
+        chunk = typed(chunk, fmt)
+    return await invoke('converter_audio_window', chunk, parameters | {'limit_ms': limit_ms}), fmt
 
 
 def output_name(source, wanted=None):
@@ -137,14 +155,14 @@ def output_name(source, wanted=None):
 
 
 async def encode(raw, source, wanted=None, parameters=None):
-    return await effector(f'encoder_audio_{output_name(source, wanted)}').invoke_async(raw, parameters)
+    return await invoke(f'encoder_audio_{output_name(source, wanted)}', raw, parameters)
 
 
 async def apply(chunk, steps, others=()):
     """Звук → шаги `processor_audio_apply` → закодированный звук в формате входа."""
     raw, fmt = await raw_of(chunk)
     inputs = [raw] + [(await raw_of(other))[0] for other in others]
-    made = await effector('processor_audio_apply').invoke_async(inputs if others else raw, {'steps': steps})
+    made = await invoke('processor_audio_apply', inputs if others else raw, {'steps': steps})
     return await encode(made, fmt)
 
 

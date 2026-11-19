@@ -18,6 +18,7 @@ from modules.video_audio import formats
 from modules.video_audio.lib import microaudio
 
 PCM_KEY = 'video_audio.pcm'
+TIMELINE = ('time_origin_ms', 'source_duration_ms')
 
 
 class PcmError(ValueError):
@@ -39,7 +40,8 @@ def describe(sound):
     return {'sample_rate_hz': first.sample_rate, 'sample_format': first.sample_format,
             'tracks': [{'samples': count, 'role': track.channel_role} for count, track in zip(counts, tracks)],
             'duration_ms': max(counts) * 1000.0 / first.sample_rate,
-            'source_format': sound.source_format or ''}
+            'source_format': sound.source_format or '',
+            **{key: sound.extra[key] for key in TIMELINE if key in sound.extra}}
 
 
 def to_chunk(sound):
@@ -89,7 +91,30 @@ def from_values(meta, data, name):
         made.append(microaudio.Track(bytearray(view[offset:offset + size]), rate, sample_format,
                                      channel_role=track.get('role') or 'mono'))
         offset += size
-    return microaudio.Sound(made, source_format=meta.get('source_format') or None)
+    return microaudio.Sound(made, source_format=meta.get('source_format') or None,
+                            extra={key: meta[key] for key in TIMELINE if key in meta})
+
+
+def window(source, meta, start, end):
+    """Дорожки лежат последовательно. Читается только диапазон каждой дорожки."""
+    fmt, rate, tracks = meta['sample_format'], meta['sample_rate_hz'], meta['tracks']
+    width = microaudio.bytes_per_sample(fmt)
+    if raw_bytes(meta) != source.size:
+        raise PcmError('raw audio body does not match its sample counts')
+    made = []
+    offset = 0
+    for track in tracks:
+        count = track['samples']
+        lo = min(count, start)
+        hi = count if end is None else min(count, end)
+        data = source.read(offset + lo * width, (hi - lo) * width)
+        if len(data) != (hi - lo) * width:
+            raise PcmError('raw audio body ended inside a track')
+        made.append(microaudio.Track(bytearray(data), rate, fmt, track.get('role') or 'mono'))
+        offset += count * width
+    return microaudio.Sound(made, source_format=meta.get('source_format') or None,
+                            extra={'time_origin_ms': meta.get('time_origin_ms', 0.0) + start * 1000.0 / rate,
+                                   'source_duration_ms': meta.get('source_duration_ms', meta['duration_ms'])})
 
 
 async def read(chunk):

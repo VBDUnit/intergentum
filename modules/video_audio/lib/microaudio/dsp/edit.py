@@ -568,8 +568,8 @@ def pad(x, before=0, after=0, units='samples', limits: Limits = DEFAULT, state=N
 # ================================================================ анализатор отрезков
 def _window_flags(x, threshold_db, measure, win_ms, h):
     """Окна win_ms: уровень (rms / peak по всем каналам окна) против порога -> (флаги «ниже порога», wn, n)."""
-    if measure not in ('rms', 'peak'):
-        raise UnsupportedError("measure: 'rms' or 'peak'")
+    if measure not in ('rms', 'max_rms', 'peak'):
+        raise UnsupportedError("measure: 'rms', 'max_rms' or 'peak'")
     if isinstance(threshold_db, bool) or not isinstance(threshold_db, (int, float)) or not math.isfinite(threshold_db):
         raise MalformedError('threshold_db: a finite number is expected')
     if isinstance(win_ms, bool) or not isinstance(win_ms, (int, float)) or not math.isfinite(win_ms) or win_ms <= 0:
@@ -603,6 +603,14 @@ def _window_flags(x, threshold_db, measure, win_ms, h):
                         s += arr[i] * arr[i]
                     cnt += max(0, hi - pos)
                 lvl = (s / cnt) ** 0.5 if cnt else 0.0
+            elif measure == 'max_rms':
+                power = 0.0
+                for arr in xs:
+                    hi = min(pos + wn, len(arr))
+                    if hi > pos:
+                        energy = sum(arr[i] * arr[i] for i in range(pos, hi))
+                        power = max(power, energy / (hi - pos))
+                lvl = power ** 0.5
             else:
                 lvl = 0.0
                 for arr in xs:
@@ -632,8 +640,8 @@ def _runs(flags, wn, n):
 def find_segments(x, threshold_db, mode='below', measure='rms', win_ms=20.0, min_len=0, max_len=None, units='ms',
                   limits: Limits = DEFAULT, state=None):
     """Куски тише (mode='below') или не тише (mode='above') порога threshold_db (dBFS), длиной от min_len до
-    max_len (в units). Уровень -- в окнах win_ms: 'rms' (энергия) или 'peak' (пик), для Sound -- по всем
-    каналам. Возвращает только подходящие куски: [{'start': ..., 'end': ...}] в units ('ms' или 'samples')."""
+    max_len (в units). Уровень -- в окнах win_ms: 'rms' по всем отсчётам, 'max_rms' по наиболее громкому
+    каналу или 'peak'. Возвращает только подходящие куски: [{'start': ..., 'end': ...}] в units ('ms' или 'samples')."""
     if mode not in ('below', 'above'):
         raise UnsupportedError("mode: 'below' or 'above'")
     if units not in _UNITS:

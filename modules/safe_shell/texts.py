@@ -21,6 +21,11 @@ DEFAULT_LANGUAGE = 'en'
 VARIANT_KEYS = ('aborted', 'worker_died')
 
 FIXED = {
+    'progress_decode_audio': {'ru': 'декодировано {done} с звука', 'en': 'decoded {done} s of audio'},
+    'progress_encode_audio': {'ru': 'закодировано {done} с звука', 'en': 'encoded {done} s of audio'},
+    'progress_frames': {'ru': 'обработано кадров: {done}', 'en': 'processed frames: {done}'},
+    'progress_process': {'ru': 'идёт обработка', 'en': 'processing'},
+    'progress_total': {'ru': ' из {total}', 'en': ' out of {total}'},
     'exit_code': {'ru': '[код завершения: {code}]', 'en': '[exit code: {code}]'},
     # Заголовок диагностики — отдельным чанком, сама диагностика — чанком `script_output = stderr` следом.
     'diagnostic_header': {'ru': '[диагностика]', 'en': '[stderr]'},

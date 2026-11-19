@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "microvideo"
 version = "1.2.2"
-source_repo = "поставка microvideo 1.2.2 (без audiocodec, на microaudio 1.4.0), 05.11; пометка внешней среды у host_default и mv_async — хозяин"
-source_commit = ""
+source_repo = "https://github.com/VBDUnit/microvideo"
+source_commit = "2590db6221e3fa6c475325e1bf789310fa216fd7"
 status = "checking"
 mirrors = []
 binary_paths = ["h264dec_native/h264dec-x86_64-unknown-linux-gnu.so", "h264dec_native/h264dec-x86_64-pc-windows-gnu.dll"]
