@@ -51,14 +51,14 @@
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "1b5a707ee1ec0bd3bdd1a45f360d9511"
-"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "10091dac441f5f36e8bab83e34827f95"
+"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "fa5d14824b61b2203d3f489c6195fbf3"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "70b0bfbaedb74216edf001e60fcb3a9e"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "3e21539dfb3e91c12e0d8a561f5d2494"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "ce47d1d464aefca17cbd1cc561f62cec"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "ae32897bf9c195d34152d4bd033ba666"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "540f24ef115fe9742bde0d8dd69bd9a7"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "b2e41cfe6dff4ddc2158fd70faab7ec4"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "199ba9c6827e65f6f42ff11b3759c73b"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "5d69a2a691217ab65faae839e953c90c"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "95b53a36db482bd5197e7eebc2f3bcb7"
@@ -1301,4 +1301,9 @@ files = 158
 [[history]]
 date = "2026-11-19"
 verdict = "owner-2026-11-19: instant snapshot archives and kernel lifecycle alignment"
+files = 158
+
+[[history]]
+date = "2026-11-19"
+verdict = "owner-2026-11-19: document viewer preview budgets and restore"
 files = 158
