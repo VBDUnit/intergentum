@@ -5,8 +5,8 @@
    Сверху вниз:
    - «Система работает / приостановлена» (на паузе мигает) и одна кнопка «Приостановить / Продолжить работу»;
    - точки останова: список (сработавшая горит до снятия паузы), вкл/выкл, удалить; форма новой точки;
-   - «Запись не идёт / Идёт запись» (мигает) и кнопка «⭕ Запись» / «🔴 Запись идёт» (решение архитектора 30.10); подписи широких кнопок —
-     слева;
+   - «Запись не идёт / Идёт запись» (мигает), «Скачать мгновенный снимок» и «⭕ Запись» / «🔴 Запись идёт»
+     (решение архитектора 30.10). Подписи широких кнопок — слева;
    - готовые записи; «Сейчас отображается: реальное состояние / запись» (запись — мигает). Выбрал запись — окно
      переходит к показу записи и появляются ◁ ползунок ▷ ×, дата-время кадра и номер, «Вернуться сюда» и «Завершить
      воспроизведение». ◁ ▷: щелчок — кадр, удержание — перемотка с ускорением; ползунок — кадры грузятся на ходу,
@@ -83,6 +83,10 @@ const KIND_TITLES = {
   act_called: { ru: 'Вызван акт', en: 'Act called' },
   time_reached: { ru: 'Наступило время', en: 'Time reached' },
 };
+
+const CAMERA_ICON = 'data:image/svg+xml,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linejoin="round">' +
+  '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13.5" r="3.5"/></svg>');
 
 const STYLE = `
 .rt { box-sizing: border-box; padding: var(--sp-3, 12px); display: flex; flex-direction: column; gap: var(--sp-3, 12px);
@@ -204,11 +208,12 @@ export function mount(host, api) {
   // --- запись ---
   const recBlock = el('div', 'rt__block', root);
   const recHead = el('div', 'rt__head', recBlock);
+  const instantRow = el('div', 'rt__wide', recBlock);
+  const instantBtn = lease(Button);
+  instantBtn.mount(instantRow, { label: '', variant: 'primary', icon: CAMERA_ICON, onClick: startInstant });
   const recRow = el('div', 'rt__wide', recBlock);
   const recBtn = lease(Button);
   recBtn.mount(recRow, { label: '', onClick: () => act(model.recording ? 'record_stop' : 'record_start') });
-  const instantBtn = lease(Button);
-  instantBtn.mount(recRow, { label: '', variant: 'ghost', onClick: startInstant });
   const instantNote = el('div', 'rt__err', recBlock);
 
   // --- готовые записи и просмотр ---

@@ -80,7 +80,7 @@ async def start(context):
         nonce = ctx.kernel_random_bytes_atomic(12)
         ref = REF_PREFIX + nonce.hex()
         name = f'snapshot_{moment:%Y%m%d_%H%M%S}_{int.from_bytes(nonce, "big")}'
-        folder = os.path.join(root, '.instant-snapshots', nonce.hex())
+        folder = os.path.join(root, 'snapshots', nonce.hex())
         job = Job(ref, name, folder, index, entries, state.SETTINGS.pack.compress_instant)
         state.INSTANT_JOBS.set(window, job)
         try:

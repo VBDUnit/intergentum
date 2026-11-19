@@ -26,7 +26,7 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS,
                                                 launch=LaunchConfiguration(settings_dir=self.tmp_dir('settings-')))
         table = {**GuiStandCase.TABLE, 'recorder': {'critical': True}, 'archives': {'critical': True}}
-        load_modules(self.kernel, module_set(recorder_http=True), table)
+        load_modules(self.kernel, module_set(with_files=True, recorder_http=True), table)
         self.gui = importlib.import_module('modules.gui.state')
         self.recorder = importlib.import_module('modules.recorder.state')
         model = importlib.import_module('modules.recorder.model')
@@ -92,6 +92,12 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
 
     async def download_instant(self, session, job):
         self.assertEqual(await self.instant_result(session, job), {'phase': 'ready'})
+        storage = importlib.import_module('modules.recorder.storage')
+        with as_module('recorder'):
+            root, _ = storage.root()
+        staging = Path(root) / 'snapshots'
+        archive, = staging.glob('*/*.zip')
+        self.assertTrue(archive.is_file())
         url = (await self.done(session, 'custom_tab_download', module='recorder', tab='timeline',
                                op='instant_download', args=job))['url']
         client = await self.request(url)
@@ -101,6 +107,7 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
             client.close()
         self.assertEqual((status, headers['content-type']), (200, 'application/zip'))
         self.assertTrue(await self.wait_for(lambda: not self.recorder.INSTANT_JOBS.size()))
+        self.assertEqual(list(staging.iterdir()), [])
         return zipfile.ZipFile(io.BytesIO(data))
 
     def add_body(self, data):

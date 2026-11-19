@@ -81,6 +81,13 @@ export function mount(host, api) {
     frame: { position: 0, count: 4, time: '20261117_120000_000' }, interface: { exists: true } } });
   const button = () => [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Вернуться сюда'));
   const instantaneous = () => [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Скачать мгновенный снимок'));
+  if (!sandbox) {
+    const snap = instantaneous();
+    const record = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === '⭕ Запись');
+    check(snap.getBoundingClientRect().bottom < record.getBoundingClientRect().top, 'снимок выше записи, с отступом');
+    check(snap.dataset.variant === record.dataset.variant && record.dataset.variant === 'primary', 'у кнопок общий цвет темы');
+    check(snap.querySelector('.ctrl-btn__icon').style.maskImage.includes('data:image/svg+xml,'), 'кнопка снимка с иконкой');
+  }
   async function probe() {
     if (!frame) {
       const b = button(), snap = instantaneous();
