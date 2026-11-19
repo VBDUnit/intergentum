@@ -1235,8 +1235,9 @@ A cutter waiting for its cut makes a warning "inside … 100%" — that is expec
 
 ## Look at a detail
 
-The picture of each version shows the whole scene from six sides. When a part is small, thin or hidden (a frame
-corner, a hole, a joint):
+The automatic picture of a scene version shows six orthographic views and one perspective view, with soft ambient
+occlusion on all seven and surface markup with labels by default. For a small, thin or hidden part (a frame corner,
+a hole, a joint), request a closer look:
 - `render_preview(scene="frame (5).m3d", objects="corner_left")` — the views frame that object close up;
 - `views="SIDES_AND_CORNERS"` — 14 views; `views="front, iso_front_right_top"` — just these;
 - `projection="PERSP"` — volume; `ORTHO` (default) — exact sizes and joints;
