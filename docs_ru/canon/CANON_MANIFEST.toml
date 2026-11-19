@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "3e21539dfb3e91c12e0d8a561f5d2494"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "ce47d1d464aefca17cbd1cc561f62cec"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "ae32897bf9c195d34152d4bd033ba666"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "da2260bb68168ed58c0bcd2b980019b2"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "540f24ef115fe9742bde0d8dd69bd9a7"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "199ba9c6827e65f6f42ff11b3759c73b"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
@@ -1311,4 +1311,9 @@ files = 158
 [[history]]
 date = "2026-11-19"
 verdict = "owner-2026-11-19: role packs and skill catalog contract"
+files = 158
+
+[[history]]
+date = "2026-11-19"
+verdict = "owner-2026-11-19: 3D viewer rotation and diagnostic renders"
 files = 158
