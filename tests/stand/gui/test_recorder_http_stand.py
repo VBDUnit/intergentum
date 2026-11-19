@@ -4,6 +4,8 @@
 import asyncio
 import importlib
 import io
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -115,6 +117,27 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
             chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(data)
             self.kernel.activities.kernel_add_message_atomic(self.root, Message((chunk,)))
 
+    def check_snapshot_reader(self, archive, frames, message):
+        target = Path(self.tmp_dir('instant-reader-'))
+        archive.extractall(target)
+        reader = target / 'reader'
+        for name in ('README.md', 'README.en.md', 'stats.py', 'world.py', 'feed.py',
+                     'frames.py', 'labels.py', 'serialization078/reader.py'):
+            self.assertTrue((reader / name).is_file(), name)
+        snapshot = target / Path(frames[0]).parts[0]
+
+        def run_reader(name, *args):
+            result = subprocess.run([sys.executable, '-I', '-X', 'utf8', reader / name, snapshot, *args], cwd=target,
+                                    capture_output=True, encoding='utf-8', timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        self.assertIn(f'frames: {len(frames)} (', run_reader('stats.py'))
+        timeline, feeds = target / 'timeline.txt', target / 'feeds.txt'
+        run_reader('world.py', timeline, feeds)
+        self.assertIn(message, feeds.read_text(encoding='utf-8'))
+        self.assertIn(message, run_reader('feed.py', str(self.root)))
+
     async def test_instant_live_while_paused_and_recording(self):
         _, session = await self.stream()
         await self.timeline(session, 'record_start')
@@ -123,6 +146,7 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
             self.kernel.globals.kernel_pause_world_atomic()
         self.recorder.SETTINGS.pack.compress_instant = False
         binary = b'example' * (1 << 17)
+        self.add(self.kernel, self.root, 'live instant snapshot')
         self.add_body(binary)
         job = await self.timeline(session, 'instant_start', world_view_live=True)
         with await self.download_instant(session, job) as archive:
@@ -130,6 +154,7 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
             frame, = [n for n in archive.namelist() if n.endswith('_I.frame')]
             body, = [n for n in archive.namelist() if n.endswith('.body')]
             self.assertEqual(archive.read(body), binary)
+            self.check_snapshot_reader(archive, [frame], 'live instant snapshot')
             world = await self.materialize(self.kernel, archive.read(frame),
                                            bodies={Path(body).stem: archive.read(body)})
             self.assertIn(self.root, [a.identifier for a in world.activities])
@@ -141,6 +166,7 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
         _, session = await self.stream()
         name = (await self.timeline(session, 'record_start'))['recording']
         recording = self.recorder.RECORDING.get()
+        self.add(self.kernel, self.root, 'historical instant snapshot')
         self.add_body(b'body before target')
         self.assertTrue(await self.wait_for(lambda: recording.frames > 1))
         position = recording.index.count() - 1
@@ -162,8 +188,10 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
             self.assertEqual([Path(n).name for n in frames], [e.name for e in recording.index.snapshot()[:position + 1]])
             body, = [n for n in archive.namelist() if n.endswith('.body')]
             self.assertEqual(archive.read(body), b'body before target')
+            self.check_snapshot_reader(archive, frames, 'historical instant snapshot')
             exported = Path(frames[0]).parts[0]
-            archive.extractall(Path(recording.index.path).parent)
+            archive.extractall(Path(recording.index.path).parent,
+                               members=[name for name in archive.namelist() if name.startswith(exported + '/')])
         storage = importlib.import_module('modules.recorder.storage')
         with as_module('recorder'):
             await storage.scan()

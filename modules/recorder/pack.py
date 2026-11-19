@@ -16,7 +16,7 @@ import lzma
 import os
 import tarfile
 
-from modules.recorder import model, state, storage
+from modules.recorder import model, reader_kit, state, storage
 
 SUFFIX = '.tar.xz'
 TEMP = '.part'
@@ -30,35 +30,6 @@ WRITE_NEXT = 'fs.binary.stream_write.next'
 WRITE_FINISH = 'fs.binary.stream_write.finish'
 #: Порция чтения файла записи (тело бинарного чанка бывает большим).
 READ_PORTION = 4 * 1024 * 1024
-
-
-#: Читалка записи в архиве (решение владельца 03.11): папка `reader/` рядом с папкой записи — скрипты и инструкции
-#: набора `external_environment/trace_kit/` и копия базового слоя сериализации 078 той же сборки (`serialization078/`,
-#: импорты переименованы) — запись читается без системы, версия читалки совпадает с версией формата.
-READER = 'reader'
-KIT_FOLDER = os.path.join(os.path.dirname(__file__), 'external_environment', 'trace_kit')
-KIT_FILES = ('README.md', 'README.en.md', 'frames.py', 'labels.py', 'world.py', 'feed.py', 'stats.py')
-SERIALIZATION_PACKAGE = 'serialization078'
-SERIALIZATION_FILES = ('__init__.py', 'format.py', 'errors.py', 'record.py', 'reader.py', 'writer.py')
-KERNEL_IMPORT = b'kernel.serialization'
-
-
-def _serialization_folder():
-    from kernel import serialization
-    return os.path.dirname(serialization.__file__)
-
-
-async def _reader_members():
-    """Файлы читалки → `[(имя в архиве, байты)]`: набор модуля и копия читалки 078 ядра этой сборки."""
-    out = []
-    for name in KIT_FILES:
-        out.append((f'{READER}/{name}', await storage.run_act(storage.READ_ACT, os.path.join(KIT_FOLDER, name))))
-    folder = _serialization_folder()
-    for name in SERIALIZATION_FILES:
-        data = await storage.run_act(storage.READ_ACT, os.path.join(folder, name))
-        out.append((f'{READER}/{SERIALIZATION_PACKAGE}/{name}',
-                    bytes(data).replace(KERNEL_IMPORT, SERIALIZATION_PACKAGE.encode('ascii'))))
-    return out
 
 
 class PackError(ValueError):
@@ -134,11 +105,12 @@ def publish(name, value):
 
 
 async def _put_reader(writer, mtime):
-    await writer.put(_header(READER, 0, mtime, tarfile.DIRTYPE))
-    await writer.put(_header(f'{READER}/{SERIALIZATION_PACKAGE}', 0, mtime, tarfile.DIRTYPE))
-    for name, data in await _reader_members():
+    await writer.put(_header(reader_kit.READER, 0, mtime, tarfile.DIRTYPE))
+    decoder = f'{reader_kit.READER}/{reader_kit.SERIALIZATION_PACKAGE}'
+    await writer.put(_header(decoder, 0, mtime, tarfile.DIRTYPE))
+    for name, data in await reader_kit.members():
         await writer.put(_header(name, len(data), mtime))
-        await writer.put(bytes(data))
+        await writer.put(data)
         if len(data) % BLOCK:
             await writer.put(b'\0' * (BLOCK - len(data) % BLOCK))
 

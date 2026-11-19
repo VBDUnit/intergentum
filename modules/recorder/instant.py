@@ -10,7 +10,7 @@ from kernel.snapshots import SnapshotError
 from kernel.world_lock import WorldLockError
 from sync.async_floor import AsyncAutoResetEvent, AsyncLock
 
-from modules.recorder import instant_source, playback, state, storage
+from modules.recorder import instant_source, playback, reader_kit, state, storage
 
 ZIP_MODULE = 'archives'
 ZIP_FUNCTION = 'archives_write_zip_async'
@@ -145,22 +145,20 @@ def uses_recording(index):
 
 
 async def _build(job):
-    source_folder = None
+    source_folder = os.path.join(job.folder, 'source')
     if job.index is None:
-        source_folder = os.path.join(job.folder, 'source')
         members = await instant_source.live(source_folder)
     else:
         members = await instant_source.historical(job.index, job.entries)
-        await storage.run_act(storage.CREATE_ACT, job.folder, True)
     if job.closed:
         return
     members = [(path, f'{job.name}/{name}') for path, name in members]
+    members.extend(await reader_kit.stage(source_folder))
     ctx = state.CTX
     if not _zip_available(ctx):
         raise ValueError('модуль архивов недоступен')
     size = await ctx.kernel_call_module_function_async(ZIP_MODULE, ZIP_FUNCTION, members, job.path, job.compress)
-    if source_folder is not None:
-        await storage.run_act(storage.DELETE_DIR_ACT, source_folder, True)
+    await storage.run_act(storage.DELETE_DIR_ACT, source_folder, True)
     job.size = size
 
 

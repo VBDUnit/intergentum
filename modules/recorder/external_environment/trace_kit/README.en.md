@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 
-# How to read a recording (trace) of Intergentum
+# How to read an Intergentum trace or instant snapshot
 
-This archive is a recording of the world of Intergentum, a multimodal swarm agentic operating system: frames of the
-state of its agents, tools, feeds and meta taken by the recording and rewind module (the recorder). Next to the
-recording folder lies `reader/` — everything needed to read it without Intergentum itself: only Python 3.11+.
+The archive contains frames of the state of Intergentum's agents, tools, feeds, and metadata. A full trace comes as
+`.tar.xz`. An instant snapshot comes as `.zip` and contains one full I-frame of the live world or the I/P chain through
+the selected frame of a recording. The `reader/` directory sits next to the frames. It only requires Python 3.11+.
 
 ## What is inside
 
@@ -13,17 +13,18 @@ recording folder lies `reader/` — everything needed to read it without Interge
 <recording>/                 the recording frames
   <YYYYMMDD_HHMMSS_mmm>_<number>_<I|P>.frame
   bodies/                    bodies of binary attachments (pictures, files), if any
-  .folder.toml, recording.svg  service files: how the folder looks in the Intergentum window
+  .folder.toml, recording.svg  how the folder looks in Intergentum (when present)
 reader/
   README.md, README.en.md    this guide (Russian and English)
   stats.py                   summary of the recording
   world.py                   timeline of changes and the feeds of all activities
   feed.py                    one feed in detail
   frames.py, labels.py       frame reading (a library for the scripts above)
-  serialization078/          the reader of the recording format — a copy from the same Intergentum build that wrote it
+  serialization078/          decoder from the Intergentum build that created the archive
 ```
 
-Unpack: `tar -xf <recording>.tar.xz` (Linux, macOS, Windows 10+) or 7-Zip.
+Extract a trace with `tar -xf <recording>.tar.xz` or 7-Zip. Extract a snapshot with your system's ZIP extractor or
+`python3 -m zipfile -e <snapshot>.zip .`. In the commands below, substitute the extracted frame folder for `<recording>`.
 
 ## Quick start
 
@@ -80,4 +81,4 @@ python3 reader/feed.py  <recording> <part of an activity id> [text length] [up t
 - `ValueError: … не заголовок кадра` (not a frame header) — the frame file is damaged or not from this recording.
 - An unknown label is printed as a number (`0x0207`) — the recording is from a newer build than `labels.py`; the format
   reader itself (`serialization078/`) still parses it: the record fields are available as `record.fields`.
-- The reader, the scripts and the recording are from one Intergentum build: use the `reader/` from this same archive.
+- Use the `reader/` from the same archive. It matches the Intergentum build that created the archive.
