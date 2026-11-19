@@ -5,7 +5,7 @@
 
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_pause_aware_tools.md" = "262b444f5dff9aa9b265fec77204068c"
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "f79d2484cf4e35bbbdaadc9bb66163b7"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "4f7ab175f12ccc688d663bc5009f4433"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "1d6c5949dd22f8d7cb86f76cc0ebe6bf"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "3c2255e266bb7a9f0b39a8892e5f317a"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
@@ -85,8 +85,8 @@
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "6f8579467f6ed44e931c0464450bc702"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "077b460502eeed54d8829636a7d4c2b9"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "2805bdd5188be1d9c7e807bdf39569df"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "826a027825bf2a01734be4f178aadb5a"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "88f2340bee7eca185d0cebf5729eda98"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "8db0c95c27b6ea3fcfc916b2760f331f"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "c21efcbe29be561765d8981c4cd20d5c"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "87bc6d599878ec6dbdf3fdf4b08db41f"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "a52ef65e179311ba0a91af00d77fbaa9"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
@@ -1321,4 +1321,9 @@ files = 158
 [[history]]
 date = "2026-11-19"
 verdict = "owner-2026-11-19: audio windows, video compression and SafeShell progress"
+files = 158
+
+[[history]]
+date = "2026-11-19"
+verdict = "owner-2026-11-19: Typhon timeout and progress guidance"
 files = 158
