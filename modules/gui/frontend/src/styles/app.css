@@ -448,6 +448,7 @@ body { background: var(--app-bg); }
 /* песочница либы во вкладке — на всю высоту (в ленте её высоту ведёт сам просмотрщик в пределах --iframe-max-h) */
 .panel-file__viewer > .ctrl-iframe-host { height: 100% !important; border-radius: 0; }
 .panel-file__viewer > .panel-file__note { padding: var(--sp-3); }
+.panel-file__preview-retry { position: absolute; top: var(--sp-2); right: var(--sp-3); }
 .panel-file__note { font-size: var(--sz-sm); color: var(--ink-mut); margin-bottom: var(--sp-2); }
 .panel-file__download { margin-top: var(--sp-2); }
 

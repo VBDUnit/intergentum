@@ -26,16 +26,16 @@ import { T } from '../stream/codec078/format.js';
 import { encodeBlock } from '../stream/codec078/writer.js';
 import { decodeBlock } from '../stream/codec078/reader.js';
 import { toDict, fromDict } from '../stream/command/codec.js';
-import { Lang } from '../core/lang/index.js';
+import { Lang, bindText, unbind } from '../core/lang/index.js';
 import { IframeHost } from '../../vendor/controls/l4/iframe_host.js';
 import { createContentDemand } from './content-demand.js';
 import { createPreviewTransfers } from './preview-transfer.js';
+import { previewTexts } from './texts.js';
 
 const VIEWER_CALL = 0x10100;
 const VIEWER_RESULT = 0x10101;
 const VERSION = 1;
 const STRUCT_TYPE = 'application/x-fmaos-record';
-const CODE_BY_STATUS = { 400: 'bad-request', 403: 'no-session', 404: 'not-found', 409: 'changed', 413: 'too-large', 502: 'failed', 504: 'timeout' };
 // тип чанка либы для источника с просмотрщиком модуля (лента — chunk-types.js; вкладка — mount)
 export const VIEWER_CHUNK = 'fmaos-viewer';
 
@@ -101,10 +101,11 @@ export function createModuleViewers(mirror, commands) {
     }
     const body = encodeBlock([{ t: T.RECORD, label: VIEWER_CALL,
       fields: [VERSION, ++requestSeq, source, op, toDict({ ...(args || {}), language: Lang.current() })] }]);
+    const resultRequest = op !== 'gui.preview' && scope.representation?.mode === 'finite';
     const answer = await scope.fetch(`${b.origin}/api/viewer/${encodeURIComponent(id)}/call`, {
       method: 'POST', body, cache: 'no-store', signal,
       headers: { 'X-Token': b.token, 'X-Session': session || '', 'Content-Type': 'application/octet-stream' },
-    }, part);
+    }, part, resultRequest);
     const r = answer.response;
     const contentType = (r.headers.get('content-type') || '').split(';')[0].trim();
     const data = answer.payload;
@@ -114,7 +115,8 @@ export function createModuleViewers(mirror, commands) {
     if (!rec || rec.t !== T.RECORD || rec.label !== VIEWER_RESULT) throw failure('failed', 'not a VIEWER_RESULT');
     const payload = plainOf(rec.fields[2]);
     if (payload?.error === 'preview_too_large' || payload?.error === 'preview_memory') {
-      scope.onLimit?.(payload.representation_bytes); throw failure('too-large');
+      scope.onLimit?.(payload.representation_bytes, resultRequest && payload.error === 'preview_too_large');
+      throw failure('too-large');
     }
     return { contentType, payload };
   }
@@ -151,8 +153,8 @@ export function createModuleViewers(mirror, commands) {
   const entryOf = (hint) => (hint ? registry[normalizeType(hint)] || null : null);
   const documentNow = (id) => { const rec = documents.get(id); return rec ? rec.text : null; };
 
-  function previewBinding(ctrl, source) {
-    let scope = null, manual = false;
+  function previewBinding(ctrl, source, { onResultLimit, manual = false } = {}) {
+    let scope = null;
     const binding = {
       get scope() { return scope; },
       blocked: false,
@@ -163,20 +165,28 @@ export function createModuleViewers(mirror, commands) {
           scope = previews.scope(source);
           if (manual) scope.promote();
           const created = scope;
-          scope.onLimit = (bytes) => {
+          scope.onLimit = (bytes, resultRequest) => {
             if (scope !== created) return;
+            if (resultRequest && onResultLimit) {
+              if (!manual) onResultLimit();
+              return;
+            }
             if (Number.isSafeInteger(bytes) && bytes >= 0) binding.bytes = bytes;
             ctrl.update({ chunk: { ...ctrl.opts.chunk, size: binding.bytes }, clickToLoadBytes: -1,
               previewSizeUnknown: binding.bytes === 0 });
             binding.blocked = true; ctrl.heavyPinned = false; ctrl.heavyClickOnly = true; ctrl.setTemp('cold');
           };
-          scope.onBusy = () => created.onLimit();
+          if (!onResultLimit) scope.onBusy = () => created.onLimit();
         }
         scope.pause(temp !== 'live');
         if (ctrl.opts?.chunk) ctrl.opts.chunk.previewScope = scope;
       },
       load() { manual = true; if (binding.blocked) scope?.promote(); binding.blocked = false; ctrl.update({ clickToLoadBytes: Infinity }); ctrl.heavyClickOnly = false; },
-      close() { scope?.close(); scope = null; },
+      close() {
+        const closed = scope?.close();
+        scope = null;
+        return closed;
+      },
     };
     return binding;
   }
@@ -189,22 +199,47 @@ export function createModuleViewers(mirror, commands) {
   // Поднять просмотрщик во вкладке (окно файлов, «открыть крупно»): кадр на всю вкладку, грузится сразу (размер
   // не спрашиваем — человек сам открыл). Документ ещё не пришёл — ждём его.
   function mount(host, { entry, source, key, name, size, onChanged, onError }) {
-    const ctrl = IframeHost.lease();
-    const binding = previewBinding(ctrl, source);
     let alive = true;
-    const opts = () => ({ chunk: { ...libChunk({ key, entry, source, name, size, onChanged }), size: binding.bytes,
-      sourceSize: size }, srcdoc: documentNow(entry.viewer) || '',
-      options: entry.view || {}, placement: 'panel', stateKey: key, title: name || entry.viewer, lod: 2, clickToLoadBytes: Infinity,
-      onLoadRequest: binding.load, onTemperature: binding.temperature });
-    const start = () => { if (alive) { ctrl.mount(host, opts()); ctrl.heavyPinned = true; } };
+    let ctrl, binding, retry;
+    function release() {
+      if (retry) { unbind(retry); retry.remove(); retry = null; }
+      const closed = binding?.close();
+      if (ctrl) IframeHost.release(ctrl);
+      ctrl = binding = null;
+      return closed;
+    }
+    function offerRetry() {
+      if (retry) return;
+      retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'panel-file__preview-retry';
+      bindText(retry, previewTexts.loadLarger);
+      retry.addEventListener('click', async () => {
+        await release();
+        start(true);
+      });
+      host.append(retry);
+    }
+    function start(manual = false) {
+      if (!alive) return;
+      ctrl = IframeHost.lease();
+      binding = previewBinding(ctrl, source, { manual, onResultLimit: offerRetry });
+      ctrl.mount(host, {
+        chunk: { ...libChunk({ key, entry, source, name, size, onChanged }), size: binding.bytes, sourceSize: size },
+        srcdoc: documentNow(entry.viewer) || '', options: entry.view || {}, placement: 'panel',
+        stateKey: key, title: name || entry.viewer, lod: 2, clickToLoadBytes: Infinity,
+        onLoadRequest: binding.load, onTemperature: binding.temperature,
+      });
+      ctrl.heavyPinned = true;
+    }
     if (documentNow(entry.viewer) != null) start();
     else {
       prefetch();
       const rec = documents.get(entry.viewer);
       if (!rec) { if (onError) onError(new Error('no backend')); }
-      else rec.promise.then(start, (e) => { if (alive && onError) onError(e); });
+      else rec.promise.then(() => start(), (e) => { if (alive && onError) onError(e); });
     }
-    return { destroy() { alive = false; binding.close(); IframeHost.release(ctrl); } };
+    return { destroy() { alive = false; release(); } };
   }
 
   let opener = null;

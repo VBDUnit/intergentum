@@ -5,12 +5,12 @@ import { installChunkTypes } from '../../modules/gui/frontend/src/views/feed/chu
 import { ChunkRegistry } from '../../modules/gui/frontend/vendor/controls/l4/chunk_host.js';
 import { Ticker } from '../../modules/gui/frontend/vendor/controls/l1/ticker.js';
 import { createContentDemand } from '../../modules/gui/frontend/src/viewers/content-demand.js';
-import { createModuleViewers, setModuleViewers } from '../../modules/gui/frontend/src/viewers/module-viewers.js';
+import { createModuleViewers, normalizeType, setModuleViewers } from '../../modules/gui/frontend/src/viewers/module-viewers.js';
 import { defineViewerKind } from '../../modules/gui/frontend/src/viewers/viewer-kind.js';
 import { T } from '../../modules/gui/frontend/src/stream/codec078/format.js';
 import { encodeBlock } from '../../modules/gui/frontend/src/stream/codec078/writer.js';
 import { decodeBlock } from '../../modules/gui/frontend/src/stream/codec078/reader.js';
-import { toDict } from '../../modules/gui/frontend/src/stream/command/codec.js';
+import { fromDict, toDict } from '../../modules/gui/frontend/src/stream/command/codec.js';
 
 const results = [];
 let imagePreview = null, imageReleases = 0;
@@ -180,6 +180,115 @@ async function independentPanel() {
   window.fetch = original; removeEventListener('message', onMessage); setModuleViewers(null);
 }
 
+async function documentPageLimit() {
+  const original = window.fetch;
+  const folder = '/modules/documents/.gui/viewers/document_viewer/';
+  const [html, css, bridge, view, manifest] = await Promise.all(
+    ['index.html', 'view.css', 'bridge.js', 'view.js', 'viewer.toml'].map(name => original(folder + name).then(r => r.text())));
+  const types = [...manifest.matchAll(/^\s*"([^"]+)",$/gm)].map(match => match[1]);
+  check(types.length === 4, 'document viewer manifest covers PDF and three Office formats');
+  const probe = `
+    addEventListener('message', e => {
+      if (e.data?.probe !== 'page') return;
+      document.querySelector('#bigger').click();
+      document.querySelector('#pages').scrollTop = document.querySelectorAll('.page')[e.data.index].offsetTop;
+    });
+    addEventListener('message', e => {
+      if (e.data?.probe !== 'state') return;
+      parent.postMessage({ documentProbe: true, label: document.querySelector('#where').textContent,
+        zoom: document.querySelector('#zoom').textContent,
+        pages: [...document.querySelectorAll('.page img')].map(img => img.naturalWidth),
+        error: document.querySelector('.page .failed')?.textContent }, '*');
+    });`;
+  const documentHtml = html.replace('</head>', '<style>' + css + '</style></head>')
+    .replace('</body>', '<script>' + bridge + view + probe + '<\/script></body>');
+  let notice, state;
+  let sequence = 0;
+  const leases = new Map(), calls = [];
+  const host = document.createElement('div');
+  host.className = 'panel-file__viewer';
+  host.style.cssText = 'position:relative;width:560px;height:235px';
+  host.innerHTML = '<style>.panel-file__viewer > .ctrl-iframe-host {height:100% !important}</style>';
+  document.body.append(host);
+  const onMessage = event => { if (event.data?.documentProbe && event.source === host.querySelector('iframe')?.contentWindow) state = event.data; };
+  addEventListener('message', onMessage);
+  const viewers = createModuleViewers({ backendSource: { origin: location.origin, token: 'fixture' },
+    listen(_type, fn) { notice = fn; return () => {}; }, watch() { return () => {}; } }, {
+    async send(name, args) {
+      if (name === 'content_preview_end') {
+        await frames();
+        leases.delete(args.token);
+      }
+      if (name !== 'content_preview_begin') return { status: 'done', value: {} };
+      check(!leases.size, 'new document lease starts after the previous lease closes');
+      const token = String(++sequence), limit = args.manual ? 65536 : 1024;
+      leases.set(token, { limit, used: 0, manual: args.manual });
+      return { status: 'done', value: { token, limit } };
+    },
+  });
+  window.fetch = async (url, options) => {
+    if (!String(url).endsWith('/call')) return new Response(documentHtml);
+    const { values } = await decodeBlock(new Uint8Array(options.body));
+    const [, id, source, op, argumentsValue] = values[0].fields;
+    const args = fromDict(argumentsValue);
+    const lease = leases.get(options.headers['X-Preview']);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540"/>';
+    const bytes = op === 'page' ? new TextEncoder().encode(svg + (args.page === 2 ? ' '.repeat(2048) : ''))
+      : encodeBlock([{ t: T.RECORD, label: 0x10101, fields: [1, id, toDict(op === 'info'
+        ? { page_count: 5, format: source }
+        : { version: 1, mode: 'finite', transfer_bytes: null, decoded_bytes: null })] }]);
+    const exceeded = lease.used + bytes.length > lease.limit;
+    calls.push({ op, page: args.page, manual: lease.manual, exceeded });
+    if (exceeded) return new Response('', { status: 413 });
+    lease.used += bytes.length;
+    return new Response(bytes, { headers: { 'Content-Type': op === 'page' ? 'image/svg+xml' : 'application/x-fmaos-record' } });
+  };
+  const entry = { viewer: 'documents.document_viewer', backend: true, view: { prefetch: 1 } };
+  notice({ kind: 'hello', value: { session: 'fixture',
+    viewers: Object.fromEntries(types.map(type => [normalizeType(type), entry])) } });
+  let mounted;
+  try {
+    await until(() => viewers.documentNow(entry.viewer));
+    for (const type of types) {
+      calls.length = 0;
+      state = null;
+      mounted = viewers.mount(host, { entry: viewers.match(type), source: type, key: type, name: type });
+      await until(() => calls.some(call => call.page === 1));
+      const iframe = host.querySelector('iframe');
+      iframe.contentWindow.postMessage({ probe: 'page', index: 1 }, '*');
+      await until(() => host.querySelector('.panel-file__preview-retry'));
+      await until(() => {
+        iframe.contentWindow.postMessage({ probe: 'state' }, '*');
+        return state?.pages.filter(Boolean).length === 2 && !!state?.error;
+      });
+      const previous = state;
+      check(host.querySelector('iframe') === iframe && /limit|лимит/i.test(state.error), type + ' keeps completed pages after 413');
+      check(previous.zoom === '115%', type + ' keeps the current scale after 413');
+      check(calls.filter(call => call.page === 2 && call.exceeded).length === 1, type + ' does not repeat the rejected request');
+      host.querySelector('.panel-file__preview-retry').click();
+      await until(() => calls.some(call => call.manual && call.page === 2));
+      state = null;
+      await until(() => {
+        host.querySelector('iframe').contentWindow.postMessage({ probe: 'state' }, '*');
+        return state?.pages.filter(Boolean).length >= 2;
+      });
+      check(state.label === previous.label && state.zoom === previous.zoom, type + ' restores position and scale');
+      check(calls.filter(call => call.manual && call.op === 'info').length === 1 && leases.size === 1,
+        type + ' replaces the lease and initializes once');
+      mounted.destroy();
+      mounted = null;
+      await until(() => leases.size === 0);
+    }
+    check(leases.size === 0, 'closing the document releases its manual lease');
+  } finally {
+    mounted?.destroy();
+    viewers.destroy();
+    window.fetch = original;
+    removeEventListener('message', onMessage);
+    host.remove();
+  }
+}
+
 function millionModel() {
   const w = 1001, h = 501, positions = new Float32Array(w * h * 3), indices = new Uint32Array(1000000 * 3);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 3; positions[i] = x; positions[i + 1] = y; }
@@ -231,7 +340,7 @@ async function geometry() {
 
 globalThis.contentTestDone = (async () => {
   try {
-    await lifecycle(); await previewGeometry(); await independentPanel();
+    await lifecycle(); await previewGeometry(); await independentPanel(); await documentPageLimit();
     // Производительность micro3d — отдельный заход, не критерий приёмки модуля GUI.
     if (new URLSearchParams(location.search).get('geometry') === '1') await geometry();
     return { ok: true, results };

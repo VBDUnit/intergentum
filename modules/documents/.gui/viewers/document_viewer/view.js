@@ -17,9 +17,11 @@
   const TEXTS = {
     ru: { not_document: "Это не документ.", no_page: "Нет такой страницы.", encrypted: "Документ зашифрован.",
           broken: "Документ повреждён или не поддерживается.", failed: "Не удалось показать документ.",
+          "too-large": "Страница не поместилась в лимит предпросмотра.", busy: "Просмотрщик временно занят.",
           page: "стр. {n} из {count}" },
     en: { not_document: "This is not a document.", no_page: "No such page.", encrypted: "The document is encrypted.",
           broken: "The document is broken or not supported.", failed: "The document could not be shown.",
+          "too-large": "The page exceeds the preview limit.", busy: "The viewer is temporarily busy.",
           page: "page {n} of {count}" },
   };
   const words = () => TEXTS[String(ViewerBridge.lang()).slice(0, 2) === "ru" ? "ru" : "en"];
@@ -28,10 +30,11 @@
   const message = document.getElementById("message");
   const zoomLabel = document.getElementById("zoom");
   const where = document.getElementById("where");
-  let count = 0, zoom = 1, aspect = A4, slots = [], stateTimer = null;
+  let count = 0, zoom = 1, slots = [], started = false, restored = null, saved = null, documentError = null;
 
   function say(code) {
-    message.textContent = words()[code] || words().failed;
+    documentError = code || "failed";
+    message.textContent = words()[documentError] || words().failed;
     message.hidden = false;
   }
 
@@ -71,7 +74,9 @@
       }
       const note = document.createElement("div");
       note.className = "failed";
-      note.textContent = words()[error && error.code] || words().failed;
+      slot.error = error && error.code;
+      slot.note = note;
+      note.textContent = words()[slot.error] || words().failed;
       slot.box.append(note);
     }
   }
@@ -80,15 +85,19 @@
     const top = pagesBox.scrollTop, bottom = top + pagesBox.clientHeight;
     let first = -1;
     slots.forEach((slot, index) => {
+      if (!slot.box.isConnected) return;
       const y = slot.box.offsetTop, h = slot.box.offsetHeight;
       if (y + h >= top && y <= bottom) {
         if (first < 0) first = index;
         for (let k = index; k <= Math.min(slots.length - 1, index + PREFETCH); k += 1) load(slots[k]);
       }
     });
-    if (first >= 0) where.textContent = words().page.replace("{n}", first + 1).replace("{count}", count);
-    clearTimeout(stateTimer);
-    stateTimer = setTimeout(() => ViewerBridge.setState({ zoom, page: Math.max(first, 0) }), 250);
+    if (first < 0) return;
+    where.textContent = words().page.replace("{n}", first + 1).replace("{count}", count);
+    if (saved?.page !== first || saved.zoom !== zoom) {
+      saved = { zoom, page: first };
+      ViewerBridge.setState(saved);
+    }
   }
 
   function setZoom(value) {
@@ -97,7 +106,16 @@
     visible();
   }
 
-  async function start(state) {
+  function applyState() {
+    if (typeof restored?.zoom === "number") zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, restored.zoom));
+    layout();
+    if (slots[restored?.page]?.box.isConnected) pagesBox.scrollTop = slots[restored.page].box.offsetTop;
+    visible();
+  }
+
+  async function start() {
+    if (started) return;
+    started = true;
     try {
       const info = (await ViewerBridge.call("info", {})).payload || {};
       count = Number(info.page_count) || 0;
@@ -105,8 +123,6 @@
       say(error && error.code);
       return;
     }
-    slots = [];
-    pagesBox.textContent = "";
     for (let index = 0; index < count; index += 1) {
       const box = document.createElement("div");
       box.className = "page";
@@ -115,13 +131,10 @@
       number.textContent = String(index + 1);
       box.append(number);
       pagesBox.append(box);
-      slots.push({ index, box, aspect, loading: false });
+      slots.push({ index, box, aspect: A4, loading: false });
     }
-    ViewerBridge.setHeight(Math.round(window.innerWidth * aspect));
-    if (state && typeof state.zoom === "number") zoom = state.zoom;
-    layout();
-    if (state && slots[state.page]) pagesBox.scrollTop = slots[state.page].box.offsetTop;
-    visible();
+    ViewerBridge.setHeight(Math.round(window.innerWidth * A4));
+    applyState();
   }
 
   document.getElementById("smaller").addEventListener("click", () => setZoom(zoom / ZOOM_STEP));
@@ -137,7 +150,16 @@
     if (event.key === "-") setZoom(zoom / ZOOM_STEP);
   });
   window.addEventListener("resize", () => { layout(); visible(); });
-  ViewerBridge.on("restore", (state) => start(state));
-  ViewerBridge.onLang(() => visible());
-  start(null);
+  ViewerBridge.on("restore", (state) => {
+    restored = state;
+    if (slots.length) applyState();
+  });
+  ViewerBridge.on("show", start);
+  ViewerBridge.onLang(() => {
+    if (documentError) say(documentError);
+    for (const slot of slots) {
+      if (slot.note) slot.note.textContent = words()[slot.error] || words().failed;
+    }
+    visible();
+  });
 })();

@@ -92,7 +92,7 @@ class ContentSettings:
     server_active: int = 16
     server_queue: int = 256
     timeout_s: int = 5
-    auto_bytes: int = 4 * 1024 * 1024
+    auto_bytes: int = 16 * 1024 * 1024
     manual_bytes: int = 64 * 1024 * 1024
     transfers: int = 4
     window_bytes: int = 128 * 1024 * 1024

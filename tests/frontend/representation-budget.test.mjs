@@ -31,6 +31,21 @@ test('known representation size rejects before body; source size does not decide
   scope.close(); assert.equal(budget.counts().reserved, 0);
 });
 
+test('a refused lease releases the window reservation while the frame stays open', async () => {
+  let busy = true;
+  const budget = createPreviewTransfers({ async send(name) {
+    if (name !== 'content_preview_begin') return { status: 'done' };
+    return busy ? { status: 'refused', reason: 'busy' } : { status: 'done', value: { token: 'view', limit: 64 } };
+  } });
+  budget.configure({ auto_bytes: 64, window_bytes: 64 });
+  const scope = budget.scope('source');
+  await assert.rejects(scope.open(), { code: 'busy' });
+  assert.equal(budget.counts().reserved, 0);
+  busy = false;
+  assert.equal(await scope.open(), 'view');
+  scope.close();
+});
+
 test('sliding buffer releases old parts and allows traffic beyond the finite cap', async () => {
   const { scope, budget, calls } = fixture();
   const original = globalThis.fetch;

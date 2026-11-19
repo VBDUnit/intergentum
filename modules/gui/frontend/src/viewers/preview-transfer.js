@@ -23,7 +23,7 @@ export async function readPreview(response, scope, signal) {
 }
 
 export function createPreviewTransfers(commands) {
-  const config = { transfers: 4, auto_bytes: 4194304, manual_bytes: 67108864,
+  const config = { transfers: 4, auto_bytes: 16777216, manual_bytes: 67108864,
     window_bytes: 134217728, decoded_bytes: 268435456 };
   const scopes = new Set(), waiting = [];
   let active = 0, reserved = 0, decoded = 0;
@@ -150,6 +150,13 @@ export function createPreviewTransfers(commands) {
           }
           token = r.value.token; self.limit = Math.min(allowance, r.value.limit);
           return token;
+        }).catch(error => {
+          if (mine === generation) {
+            reserved -= allowance;
+            allowance = 0;
+            opening = null;
+          }
+          throw error;
         });
         return opening;
       },
@@ -165,7 +172,7 @@ export function createPreviewTransfers(commands) {
         if (token) commands.send('content_preview_end', { token });
         token = null; reserved += self.used - allowance; allowance = self.used;
       },
-      async fetch(url, options = {}, part = null) {
+      async fetch(url, options = {}, part = null, resultRequest = false) {
         const mine = generation;
         const controller = new AbortController(); controllers.add(controller);
         const abort = () => controller.abort(); options.signal?.addEventListener('abort', abort, { once: true });
@@ -183,7 +190,7 @@ export function createPreviewTransfers(commands) {
           const payload = await readPreview(response, part || self, controller.signal);
           return { response, payload };
         } catch (error) {
-          if (mine === generation && error.code === 'too-large') self.onLimit?.();
+          if (mine === generation && error.code === 'too-large') self.onLimit?.(undefined, resultRequest);
           if (mine === generation && error.code === 'busy') self.onBusy?.();
           throw error;
         } finally {
@@ -195,8 +202,9 @@ export function createPreviewTransfers(commands) {
         if (ended) return; ended = true; generation++;
         for (const id of [...parts.keys()]) self.releasePart(id);
         for (const c of controllers) c.abort(); controllers.clear();
-        if (token) commands.send('content_preview_end', { token });
+        const closed = token ? commands.send('content_preview_end', { token }) : null;
         token = null; reserved -= allowance; allowance = 0; decoded -= memory; memory = 0; scopes.delete(self);
+        return closed;
       },
       promote() {
         self.close(); manual = true; ended = false; opening = null; self.used = 0;

@@ -164,8 +164,8 @@ timeout_s = 5
 #@ help.en = "Total bytes of a prepared representation, including related replies. Independent of source attachment size."
 #@ type = "size"
 #@ unit = "B"
-#@ default = 4194304
-auto_bytes = 4194304
+#@ default = 16777216
+auto_bytes = 16777216
 #@ title = { ru = "Просмотр после нажатия", en = "Preview after confirmation" }
 #@ type = "size"
 #@ unit = "B"
