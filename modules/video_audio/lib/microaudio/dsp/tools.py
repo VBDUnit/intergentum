@@ -3,7 +3,7 @@
 """Инструменты над дорожками: синтез, усиление, смешивание, арифметика, ресемплинг, фильтры и
 эквалайзеры, спектр, Гёрцель и DTMF, анализ тишины, лимитер, ремикс каналов."""
 import math
-from ..core.common import (BIT_SLACK, DEFAULT, Limits, MalformedError, Sound, Track, UnsupportedError, beast, bytes_per_sample, get_format)
+from ..core.common import (ArgumentError, BIT_SLACK, DEFAULT, Limits, MalformedError, Sound, Track, UnsupportedError, beast, bytes_per_sample, get_format)
 from ..core.formats import (_read_to_f64, _write_from_f64)
 from .fft import (hann, rfft)
 from .edit import (_pos, _runs, _window_flags, peak_level_db)
@@ -181,6 +181,14 @@ _BIQUAD_KINDS = ('lowpass', 'highpass', 'bandpass', 'notch', 'peak', 'lowshelf',
 
 def _biquad_coeffs(kind, freq, q, gain_db, fs):
     """RBJ-коэффициенты (b0,b1,b2,a1,a2), нормированные на a0."""
+    if kind not in _BIQUAD_KINDS:
+        raise UnsupportedError('biquad: unknown filter type %r' % (kind,))
+    if isinstance(freq, bool) or not isinstance(freq, (int, float)) or not 0.0 < freq < fs / 2.0:
+        raise MalformedError('biquad: frequency outside (0, fs/2)')
+    if isinstance(q, bool) or not isinstance(q, (int, float)) or not 0.0 < q <= 1000.0:
+        raise MalformedError('biquad: Q outside (0, 1000]')
+    if isinstance(gain_db, bool) or not isinstance(gain_db, (int, float)) or not -48.0 <= gain_db <= 48.0:
+        raise MalformedError('biquad: gain outside [-48, 48] dB')
     w0 = 2.0 * math.pi * freq / fs
     cw = math.cos(w0)
     sw = math.sin(w0)
@@ -263,25 +271,17 @@ def biquad(track: Track, kind: str, freq: float, q: float=0.7071067811865476, ga
     freq Гц в (0, fs/2); q>0; gain_db (peak/shelf). Обработка в f64, выход в формате
     дорожки. Параметры проверяются ДО выделения памяти."""
     _validate(track)
-    if kind not in _BIQUAD_KINDS:
-        raise UnsupportedError('biquad: unknown filter type %r' % (kind,))
     fs = track.sample_rate
-    if not 0.0 < freq < fs / 2.0:
-        raise MalformedError('biquad: frequency outside (0, fs/2)')
-    if q <= 0.0 or q > 1000.0:
-        raise MalformedError('biquad: Q outside (0, 1000]')
-    if gain_db < -48.0 or gain_db > 48.0:
-        raise MalformedError('biquad: gain outside [-48, 48] dB')
+    coeffs = _biquad_coeffs(kind, freq, q, gain_db, fs)
     h = beast(state, limits)
     h.touch('biquad')
     n = track.sample_count
     fmt = track.sample_format
     h.require_shape(1, fs, n, fmt)
-    b0, b1, b2, a1, a2 = _biquad_coeffs(kind, freq, q, gain_db, fs)
     with h.scope():
         x = _read_to_f64(h, track.samples, fmt)
         h.stress(n)
-        _biquad_apply(x, b0, b1, b2, a1, a2)
+        _biquad_apply(x, *coeffs)
         out = _write_from_f64(h, x, fmt)
     return Track(out, fs, fmt, track.channel_role, dict(track.extra))
 
@@ -290,6 +290,10 @@ def spectrum(track: Track, nfft: int=2048, overlap: float=0.5, limits: Limits=DE
     """Спектр дорожки методом Уэлча. Возвращает list[(freq_hz, db)] длиной
     nfft//2+1, dBFS (0 дБ = амплитуда 1.0). Полноразмерный синус читается как 0 дБ
     на своём бине. nfft -- степень 2 (по умолч. 2048 -> ~1025 точек)."""
+    return _spectrum(track, nfft, overlap, limits, state)
+
+
+def _spectrum(track, nfft, overlap, limits, state, *, remove_dc=False):
     _validate(track)
     if isinstance(nfft, bool) or not isinstance(nfft, int) or nfft < 16 or nfft & nfft - 1 != 0:
         raise MalformedError('spectrum: nfft must be a power of two, at least 16')
@@ -311,6 +315,7 @@ def spectrum(track: Track, nfft: int=2048, overlap: float=0.5, limits: Limits=DE
     hop = int(nfft * (1.0 - overlap)) or 1
     with h.scope():
         x = _read_to_f64(h, track.samples, fmt)
+        mean = math.fsum(x) / n if remove_dc and n else 0.0
         power = h.alloc_array('d', half + 1)
         if n < nfft:
             starts = [0]
@@ -318,7 +323,7 @@ def spectrum(track: Track, nfft: int=2048, overlap: float=0.5, limits: Limits=DE
             starts = list(range(0, n - nfft + 1, hop))
         for st in starts:
             h.stress(nfft)
-            seg = [(x[st + i] if st + i < n else 0.0) * w[i] for i in range(nfft)]
+            seg = [(x[st + i] - mean) * w[i] if st + i < n else 0.0 for i in range(nfft)]
             X = rfft(seg, state=h)
             for k in range(half + 1):
                 c = X[k]
@@ -336,16 +341,14 @@ def spectrum(track: Track, nfft: int=2048, overlap: float=0.5, limits: Limits=DE
 
 def dominant_freq(track: Track, nfft: int=4096, limits: Limits=DEFAULT, state=None) -> float:
     """Доминирующая частота (Гц) по спектру: пик + параболическая интерполяция
-    по дБ (суб-бинная точность). DC-бин исключён."""
-    spec = spectrum(track, nfft=nfft, limits=limits, state=state)
-    if len(spec) < 3:
+    по дБ (суб-бинная точность). Постоянная составляющая удаляется до окна.
+    Если переменного сигнала в пределах чувствительности спектра нет, возвращает 0."""
+    spec = _spectrum(track, nfft, 0.5, limits, state, remove_dc=True)
+    best = max(range(1, len(spec)), key=lambda k: spec[k][1])
+    if spec[best][1] <= -240.0:
         return 0.0
-    best = 1
-    bestdb = spec[1][1]
-    for k in range(2, len(spec) - 1):
-        if spec[k][1] > bestdb:
-            bestdb = spec[k][1]
-            best = k
+    if best == len(spec) - 1:
+        return spec[best][0]
     ym1 = spec[best - 1][1]
     y0 = spec[best][1]
     yp1 = spec[best + 1][1]
@@ -369,19 +372,15 @@ def band_amplitude_db(track: Track, freq: float, q: float=1.0, limits: Limits=DE
     Полноразмерный синус на freq читается как 0 дБ. q -- селективность полосы."""
     _validate(track)
     fs = track.sample_rate
-    if not 0.0 < freq < fs / 2.0:
-        raise MalformedError('band_amplitude_db: frequency outside (0, fs/2)')
-    if q <= 0.0 or q > 1000.0:
-        raise MalformedError('band_amplitude_db: Q outside (0, 1000]')
+    coeffs = _biquad_coeffs('bandpass', freq, q, 0.0, fs)
     h = beast(state, limits)
     h.touch('band_amplitude_db')
     n = track.sample_count
     h.require_shape(1, fs, n, track.sample_format)
-    b0, b1, b2, a1, a2 = _biquad_coeffs('bandpass', freq, q, 0.0, fs)
     with h.scope():
         x = _read_to_f64(h, track.samples, track.sample_format)
         h.stress(n)
-        _biquad_apply(x, b0, b1, b2, a1, a2)
+        _biquad_apply(x, *coeffs)
         s = 0.0
         for v in x:
             s += v * v
@@ -390,28 +389,27 @@ def band_amplitude_db(track: Track, freq: float, q: float=1.0, limits: Limits=DE
     return 20.0 * math.log10(amp) if amp > 1e-12 else -240.0
 
 
-def _goertzel_power(x, start, n, freq, fs):
-    """Мощность сигнала x[start:start+n] на частоте freq (алгоритм Гёрцеля)."""
-    w = 2.0 * math.pi * freq / fs
-    coeff = 2.0 * math.cos(w)
-    s0 = 0.0
-    s1 = 0.0
-    s2 = 0.0
+def _goertzel_state(x, start, n, coeff):
+    last = prev = 0.0
     for i in range(start, start + n):
-        s0 = x[i] + coeff * s1 - s2
-        s2 = s1
-        s1 = s0
-    return s1 * s1 + s2 * s2 - coeff * s1 * s2
+        last, prev = x[i] + coeff * last - prev, last
+    return last, prev
+
+
+def _goertzel_power(x, start, n, freq, fs):
+    """Квадрат модуля спектральной проекции на частоте freq."""
+    coeff = 2.0 * math.cos(math.tau * freq / fs)
+    last, prev = _goertzel_state(x, start, n, coeff)
+    power = last * last + prev * prev - coeff * last * prev
+    if not math.isfinite(power):
+        raise MalformedError('spectral projection exceeds the numeric range')
+    return max(0.0, power)  # вычитание возле спектрального нуля может дать округление ниже нуля
 
 
 def goertzel(track: Track, freqs, limits: Limits=DEFAULT, state=None):
-    """Мощность дорожки на каждой из freqs (Гёрцель). Возвращает list[float]
-    (относительная энергия). Дешевле полного спектра для нескольких частот."""
+    """Квадраты модулей ДПФ на freqs в порядке входа, без оконной нормировки."""
     _validate(track)
     fs = track.sample_rate
-    for f in freqs:
-        if not 0.0 < f < fs / 2.0:
-            raise MalformedError('goertzel: frequency outside (0, fs/2)')
     h = beast(state, limits)
     h.touch('goertzel')
     n = track.sample_count
@@ -420,28 +418,48 @@ def goertzel(track: Track, freqs, limits: Limits=DEFAULT, state=None):
         x = _read_to_f64(h, track.samples, track.sample_format)
         out = []
         for f in freqs:
-            h.stress(n)
+            if isinstance(f, bool) or not isinstance(f, (int, float)) or not 0.0 < f < fs / 2.0:
+                raise MalformedError('goertzel: frequency outside (0, fs/2)')
+            h.stress(max(1, n))
+            h.charge(8, 'goertzel.result')
             out.append(_goertzel_power(x, 0, n, f, fs))
     return out
 
+
 _DTMF_LOW = (697.0, 770.0, 852.0, 941.0)
-
 _DTMF_HIGH = (1209.0, 1336.0, 1477.0, 1633.0)
-
 _DTMF_KEYS = (('1', '2', '3', 'A'), ('4', '5', '6', 'B'), ('7', '8', '9', 'C'), ('*', '0', '#', 'D'))
+
+# 25 мс различают ближайшие частоты (73 Гц) и оставляют несколько наблюдений за 40 мс.
+# 30 мс непрерывной поддержки по центрам окон отделяют короткие всплески и оставляют
+# запас на переходные окна у обоих краёв приема. 1,8% включает рабочие ±1,5% с запасом
+# на ошибку фазовой оценки. Это профиль распознавания, не сертификат телефонного приёмника.
+_DTMF_WINDOW_MS = 25.0
+_DTMF_STEP_MS = 5.0
+_DTMF_CONFIRM_MS = 30.0
+_DTMF_TOLERANCE = 0.018
+_DTMF_MIN_MEAN_SQUARE = 1e-11  # RMS −110 dBFS, нижний предел обнаружения
 
 
 def detect_dtmf(track: Track, track2: Track=None, inverted: bool=False, block_ms: float=40.0, limits: Limits=DEFAULT, state=None):
-    """Распознать DTMF-символы. Банк Гёрцеля на 8 частот по блокам block_ms.
-    track2 (опц.): вторая дорожка для точности; inverted -> взаимоинверсные сигналы
-    (дифференциальный приём (a-b)/2 -- подавляет синфазный шум), иначе усреднение.
-    Возвращает list[dict(symbol, start_ms, end_ms)]."""
+    """Распознать 16 символов DTMF; start_ms/end_ms оценены с шагом анализа.
+    block_ms ограничивает длину окна банка. track2 смешивается синфазно либо
+    дифференциально при inverted=True. Возвращает только устойчивые пары."""
     _validate(track)
     fs = track.sample_rate
+    if _DTMF_HIGH[-1] * (1 + _DTMF_TOLERANCE) >= fs / 2:
+        raise ArgumentError('detect_dtmf: sample rate cannot represent the complete DTMF bank')
+    if isinstance(block_ms, bool) or not isinstance(block_ms, (int, float)) or not 0 < block_ms < math.inf:
+        raise ArgumentError('detect_dtmf: block_ms must be a finite positive number')
     h = beast(state, limits)
     h.touch('detect_dtmf')
     n = track.sample_count
     h.require_shape(1, fs, n, track.sample_format)
+    width = max(8, round(min(block_ms, _DTMF_WINDOW_MS) * fs / 1000.0))
+    hop = max(1, min(width // 4, round(_DTMF_STEP_MS * fs / 1000.0)))
+    minimum = round(_DTMF_CONFIRM_MS * fs / 1000.0)
+    freqs = _DTMF_LOW + _DTMF_HIGH
+    events = []
     with h.scope():
         a = _read_to_f64(h, track.samples, track.sample_format)
         if track2 is not None:
@@ -449,65 +467,74 @@ def detect_dtmf(track: Track, track2: Track=None, inverted: bool=False, block_ms
             if track2.sample_rate != fs:
                 raise MalformedError('detect_dtmf: tracks have different sample rates')
             b = _read_to_f64(h, track2.samples, track2.sample_format)
-            m = n if n < track2.sample_count else track2.sample_count
-            x = h.alloc_array('d', m)
-            if inverted:
-                for i in range(m):
-                    x[i] = (a[i] - b[i]) * 0.5
-            else:
-                for i in range(m):
-                    x[i] = (a[i] + b[i]) * 0.5
-            n = m
+            n = min(n, track2.sample_count)
         else:
-            x = a
-        bn = int(block_ms * fs / 1000.0)
-        if bn < 8:
-            bn = 8
-        freqs = _DTMF_LOW + _DTMF_HIGH
-        raw = []
-        pos = 0
-        while pos + bn <= n:
-            h.stress(bn * len(freqs))
-            etot = 0.0
-            for i in range(pos, pos + bn):
-                etot += x[i] * x[i]
-            powers = [_goertzel_power(x, pos, bn, f, fs) for f in freqs]
-            sym = _dtmf_decide(powers, etot)
-            raw.append(sym)
-            pos += bn
-    segs = []
-    i = 0
-    blk_ms = bn * 1000.0 / fs
-    while i < len(raw):
-        if raw[i] is None:
-            i += 1
-            continue
-        j = i
-        while j < len(raw) and raw[j] == raw[i]:
-            j += 1
-        segs.append({'symbol': raw[i], 'start_ms': i * blk_ms, 'end_ms': j * blk_ms})
-        i = j
-    return segs
+            b = None
+        if n < minimum:
+            return events
+        # Дополнение краёв сохраняет ту же шкалу времени и сравнение энергии окна.
+        x = h.alloc_array('d', n + width)
+        half = width // 2
+        h.stress(n)
+        sign = -1.0 if inverted else 1.0
+        for i in range(n):
+            x[i + half] = a[i] if b is None else 0.5 * (a[i] + sign * b[i])
+        symbol = None
+        first = 0
+        for center in range(0, n + hop, hop):
+            candidate = None
+            if center < n:
+                h.stress(width * (1 + len(freqs)))
+                energy = sum(x[i] * x[i] for i in range(center, center + width))
+                if not math.isfinite(energy):
+                    raise MalformedError('DTMF window energy exceeds the numeric range')
+                if energy / width > _DTMF_MIN_MEAN_SQUARE:
+                    powers = [_goertzel_power(x, center, width, f, fs) for f in freqs]
+                    candidate = _dtmf_decide(powers, energy, x, center, width, fs, h)
+            if candidate != symbol:
+                if symbol is not None and center - first >= minimum:
+                    events.append({'symbol': symbol, 'start_ms': max(0, first - hop / 2) * 1000.0 / fs,
+                                   'end_ms': min(n, center - hop / 2) * 1000.0 / fs})
+                symbol, first = candidate, center
+    return events
 
 
-def _dtmf_decide(powers, etot):
-    """8 мощностей Гёрцеля + энергия блока -> символ или None.
-    Критерий: в каждой группе явный победитель, обе тоны несут долю энергии, twist OK."""
-    if etot < 1e-09:
+def _dtmf_frequency(x, start, n, f, fs):
+    """Поправка частоты по фазе двух перекрывающихся проекций."""
+    # Сдвиг не больше 6 мс даёт однозначную поправку в пределах ±83 Гц.
+    shift = max(1, min(n // 4, round(0.006 * fs)))
+    w = math.tau * f / fs
+    co, si = math.cos(w), math.sin(w)
+    a, b = _goertzel_state(x, start, n - shift, 2.0 * co)
+    c, d = _goertzel_state(x, start + shift, n - shift, 2.0 * co)
+    phase = math.atan2(si * d, c - co * d) - math.atan2(si * b, a - co * b) - w * shift
+    return f + math.remainder(phase, math.tau) * fs / (math.tau * shift)
+
+
+def _dtmf_decide(powers, energy, x, start, n, fs, h):
+    low, high = powers[:4], powers[4:]
+    li = max(range(4), key=low.__getitem__)
+    hi = max(range(4), key=high.__getitem__)
+    lp, hp = low[li], high[hi]
+    scale = (2.0 / n) / energy
+    # Предварительный порог мягче, поскольку смещение уменьшает отклик на номинале.
+    if min(lp, hp) * scale < 0.025 or (lp + hp) * scale < 0.20:
         return None
-    low = powers[:4]
-    high = powers[4:]
-    li = max(range(4), key=lambda k: low[k])
-    hi = max(range(4), key=lambda k: high[k])
-    lp = low[li]
-    hp = high[hi]
-    l2 = max((low[k] for k in range(4) if k != li), default=0.0)
-    h2 = max((high[k] for k in range(4) if k != hi), default=0.0)
-    if lp < 4.0 * l2 or hp < 4.0 * h2:
+    refined = []
+    for f in (_DTMF_LOW[li], _DTMF_HIGH[hi]):
+        h.stress(3 * n)
+        actual = _dtmf_frequency(x, start, n, f, fs)
+        if abs(actual - f) > _DTMF_TOLERANCE * f:
+            return None
+        refined.append(_goertzel_power(x, start, n, actual, fs))
+    lp, hp = refined
+    # На прямоугольном окне 2 P / (n E) оценивает долю энергии синусоиды.
+    # Требуем доминирования пары над остатком и каждого тона над своей группой.
+    if min(lp, hp) * scale < 0.08 or (lp + hp) * scale < 0.65:
         return None
-    if lp < 0.01 * etot * etot or hp < 0.01 * etot * etot:
-        pass
-    if lp > 6.3 * hp or hp > 6.3 * lp:
+    if lp < 4.0 * max(low[k] for k in range(4) if k != li) or hp < 4.0 * max(high[k] for k in range(4) if k != hi):
+        return None
+    if max(lp, hp) > 6.3 * min(lp, hp):  # 8 дБ по отношению мощностей
         return None
     return _DTMF_KEYS[li][hi]
 
@@ -677,15 +704,15 @@ def limiter(track: Track, threshold_db: float=0.0, drive: float=0.0, limits: Lim
     return Track(out, track.sample_rate, fmt, track.channel_role, dict(track.extra))
 
 
-def silence_segments(track: Track, threshold_db: float=-40.0, win_ms: float=20.0, min_len_ms: float=0.0, limits: Limits=DEFAULT, state=None):
+def silence_segments(track: Track | Sound, threshold_db: float=-40.0, win_ms: float=20.0, min_len_ms: float=0.0, limits: Limits=DEFAULT, state=None, *, measure='rms'):
     """ЯДРО анализа тишины (переиспользуется: длительность тишины, json, strip, утв.).
     Огибающая по RMS в окнах win_ms; окно тихое если RMS < threshold_db. Возвращает
     list[dict(start_ms, end_ms, silent)] -- сплошное разбиение дорожки. Сегменты короче
-    min_len_ms сливаются с соседями. Окна -- общее ядро с find_segments (dsp.edit)."""
-    _validate(track)
+    min_len_ms сливаются с соседями. 'max_rms' требует тишины в каждом канале Sound.
+    Окна -- общее ядро с find_segments (dsp.edit)."""
     h = beast(state, limits)
     h.touch('silence_segments')
-    flags, wn, n, fs = _window_flags(track, threshold_db, 'rms', win_ms, h)
+    flags, wn, n, fs = _window_flags(track, threshold_db, measure, win_ms, h)
     segs = [{'start_ms': st * 1000.0 / fs, 'end_ms': en * 1000.0 / fs, 'silent': fl}
             for st, en, fl in _runs(flags, wn, n)]
     if min_len_ms > 0.0 and len(segs) > 1:
@@ -699,9 +726,10 @@ def silence_segments(track: Track, threshold_db: float=-40.0, win_ms: float=20.0
     return segs
 
 
-def total_silence_ms(track: Track, threshold_db: float=-40.0, limits: Limits=DEFAULT, state=None) -> float:
+def total_silence_ms(track: Track | Sound, threshold_db: float=-40.0, limits: Limits=DEFAULT, state=None, *, measure='rms') -> float:
     """Суммарная длительность тишины (мс). Переиспользует silence_segments."""
-    return sum((s['end_ms'] - s['start_ms'] for s in silence_segments(track, threshold_db, limits=limits, state=state) if s['silent']))
+    segments = silence_segments(track, threshold_db, limits=limits, state=state, measure=measure)
+    return sum(s['end_ms'] - s['start_ms'] for s in segments if s['silent'])
 
 
 def strip_threshold(track: Track, threshold_db: float, mode: str='below', win_ms: float=20.0, limits: Limits=DEFAULT, state=None) -> Track:
@@ -748,12 +776,6 @@ def equalizer(track: Track, bands, limits: Limits=DEFAULT, state=None) -> Track:
     coeffs = []
     for kind, freq, q, gdb in bands:
         h.grind('equalizer.band')
-        if kind not in _BIQUAD_KINDS:
-            raise UnsupportedError('equalizer: unknown filter type %r' % (kind,))
-        if not 0.0 < freq < fs / 2.0:
-            raise MalformedError('equalizer: frequency outside (0, fs/2)')
-        if q <= 0.0 or q > 1000.0 or gdb < -48.0 or (gdb > 48.0):
-            raise MalformedError('equalizer: Q or gain out of range')
         coeffs.append(_biquad_coeffs(kind, freq, q, gdb, fs))
     h.require_shape(1, fs, n, fmt)
     with h.scope():

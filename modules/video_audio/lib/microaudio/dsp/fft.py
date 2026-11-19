@@ -12,6 +12,10 @@ _TW_CACHE = {}
 
 _BR_CACHE = {}
 
+# Large audio transforms can require millions of boxed complex values and indices.
+# Retain plans for small, repeatedly used analysis windows (up to 65536 samples).
+_CACHE_MAX_LENGTH = 1 << 16
+
 
 def _is_pow2(n):
     return n > 0 and n & n - 1 == 0
@@ -31,7 +35,8 @@ def _twiddles(n, inverse):
         sign = 1.0 if inverse else -1.0
         ang = sign * 2.0 * math.pi / n
         tw = tuple(cmath.rect(1.0, ang * k) for k in range(n >> 1))
-        _TW_CACHE[key] = tw             # кэш: значение достроено и неизменяемо до публикации
+        if n <= _CACHE_MAX_LENGTH:
+            _TW_CACHE[key] = tw         # неизменяемое значение после построения
     return tw
 
 
@@ -48,7 +53,8 @@ def _bitrev(n):
                 x >>= 1
             br[i] = r
         br = tuple(br)
-        _BR_CACHE[n] = br
+        if n <= _CACHE_MAX_LENGTH:
+            _BR_CACHE[n] = br
     return br
 
 

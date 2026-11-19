@@ -6,6 +6,7 @@ import math
 import struct
 import sys as _sys
 from ..core.common import (ArgumentError, DEFAULT, Track, beast)
+from ..core.formats import _finite_pcm
 from ..dsp.fft import (rfft)
 from ..dsp.tools import (gain)
 
@@ -66,9 +67,9 @@ class _VisSource:
             elif self.fmt == 's32':
                 out.append(struct.unpack_from('<i', raw, o)[0] / 2147483648.0)
             elif self.fmt == 'f32':
-                out.append(struct.unpack_from('<f', raw, o)[0])
+                out.append(_finite_pcm(struct.unpack_from('<f', raw, o)[0]))
             elif self.fmt == 'f64':
-                out.append(struct.unpack_from('<d', raw, o)[0])
+                out.append(_finite_pcm(struct.unpack_from('<d', raw, o)[0]))
             elif self.fmt == 'u8':
                 out.append((raw[o] - 128) / 128.0)
             else:
@@ -80,12 +81,20 @@ class _VisSource:
             return 0.0, 0.0
         if self.view is not None:
             seg = self.view[a:b:step]
+            if self.fmt in ('f32', 'f64'):
+                low = high = _finite_pcm(seg[0])
+                for sample in seg[1:]:
+                    sample = _finite_pcm(sample)
+                    low, high = min(low, sample), max(high, sample)
+                return low, high
             return (min(seg) - self.off) * self.scale, (max(seg) - self.off) * self.scale
         v = self._slow(a, b, step)
         return min(v), max(v)
 
     def values(self, a, b):
         if self.view is not None:
+            if self.fmt in ('f32', 'f64'):
+                return [_finite_pcm(x) for x in self.view[a:b]]
             sc = self.scale
             off = self.off
             return [(x - off) * sc for x in self.view[a:b]]

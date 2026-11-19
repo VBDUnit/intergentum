@@ -27,7 +27,7 @@ import array
 import itertools
 import math
 import operator
-from ..core.common import ArgumentError, DEFAULT, Track, beast
+from ..core.common import ArgumentError, DEFAULT, Sound, Track, beast
 from ..dsp.fft import rfft
 from .visualizer import AudioVisualizer, _VisSource, _vis_window
 
@@ -313,7 +313,8 @@ class TextSpectrogram:
             h.fear_value(self.columns, 512, 4, 'vis.text.columns')
         nrows = self._rows(rows, row_ms, n, sr, h)
         nyq = sr / 2.0
-        self._view = (sel, i0 * 1000.0 / sr, i1 * 1000.0 / sr)
+        extra = audio.extra if isinstance(audio, Sound) else {}
+        self._view = (Sound(sel, extra=extra), i0 * 1000.0 / sr, i1 * 1000.0 / sr)
 
         # разрешения: короткое / среднее / длинное
         mid = self.fft_size or (1 << max(6, int(round(math.log2(sr * 0.093)))))
@@ -803,7 +804,12 @@ class TextSpectrogram:
         h.charge(nrows * (ncols * 2 + 96 + 12 * self.peaks), 'vis.text.out')
         h.stress(nrows * (ncols + 16), 'vis.text.format')
         L = []
-        t0 = i0 / sr
+        from ..analysis.common import _an_origin
+        sel_v, v0, v1 = self._view
+        origin = _an_origin(sel_v) / 1000.0
+        t0 = origin + i0 / sr
+        source_ms = sel_v.extra.get('source_duration_ms', total * 1000.0 / sr)
+        total_label = _txt_time(source_ms / 1000.0) if source_ms is not None else 'unknown length'
         dur = (i1 - i0) / sr
         silent = floor_ == float('inf')
         title = self.title if self.title is not None else _TXT_TITLES[self.mode]
@@ -818,13 +824,12 @@ class TextSpectrogram:
             chs = 'mono'
         show_bal = self.balance and ch_e is not None and channel < 0
         show_w = ch_e is not None and channel < 0 and (self.width is None or self.width)
-        sel_v, v0, v1 = self._view
         if self._prof == 'short':
             L.append('# profile: short sound (fine time rows, small FFT window)')
         if self.verbose:
             L.append('# microaudio text %s: each line below the header is one slice of time'
                      % ('spectrogram' if spec else 'chromagram'))
-            L.append('# audio: %s-%s of %s, %d Hz, %s' % (_txt_time(t0), _txt_time(t0 + dur), _txt_time(total / sr), sr, chs))
+            L.append('# audio: %s-%s of %s, %d Hz, %s' % (_txt_time(t0), _txt_time(t0 + dur), total_label, sr, chs))
             L.append('# rows: %d, each %.3f s; the time label is the start of the slice' % (nrows, row_len / sr))
             if spec:
                 L.append("# cells: energy of a frequency band (strongest moment within the slice). "
@@ -845,7 +850,7 @@ class TextSpectrogram:
                          % (10 * step))
         else:
             L.append('# %s-%s (of %s), %s; %d rows of %.3f s, time = start of the row'
-                     % (_txt_time(t0), _txt_time(t0 + dur), _txt_time(total / sr), chs, nrows, row_len / sr))
+                     % (_txt_time(t0), _txt_time(t0 + dur), total_label, chs, nrows, row_len / sr))
             if spec:
                 if silent:
                     L.append('# the view is digital silence')
@@ -905,7 +910,7 @@ class TextSpectrogram:
             else:
                 L.append('# steady pulse of onsets: none')
         tnd = 3 if row_len / sr < 0.01 else 2
-        tw = len(_txt_time((i1) / sr, tnd))
+        tw = len(_txt_time(origin + i1 / sr, tnd))
         # линейка
         if spec:
             gs = group if group and group < ncols else 0
@@ -943,7 +948,7 @@ class TextSpectrogram:
         L.append(line.rstrip())
         meta_rows = []
         for r in range(nrows):
-            ts = (i0 + r * row_len) / sr
+            ts = t0 + r * row_len / sr
             pl = row_pitches[r]
             if spec:
                 digs = [self._digit(d, floor_, step) for d in cells[r]]

@@ -7,7 +7,7 @@
 ```text, концовка. Догадки (guess / verdict) всегда рядом с basis -- на чём основаны.
 """
 import math
-from ..core.common import ArgumentError, DEFAULT, Track, beast
+from ..core.common import ArgumentError, DEFAULT, Sound, Track, beast
 from ..dsp.fft import fft, ifft, next_pow2
 from ..vis.visualizer import _VisSource
 
@@ -69,7 +69,13 @@ def _an_input(audio, start_ms, end_ms, h, op):
     h.charge(n * len(tracks) * 32, op + '.floats')
     chans = [_VisSource(t).values(i0, i1) for t in tracks]
     roles = [t.channel_role for t in tracks]
-    return chans, sr, roles, i0 * 1000.0 / sr
+    return chans, sr, roles, _an_origin(audio) + i0 * 1000.0 / sr
+
+
+def _an_origin(audio):
+    origin = audio.extra.get('time_origin_ms', 0.0) if isinstance(audio, Sound) else 0.0
+    _an_check_num(origin, 'time_origin_ms', 0.0)
+    return origin
 
 
 def _an_ms(ms, sr, total, default):

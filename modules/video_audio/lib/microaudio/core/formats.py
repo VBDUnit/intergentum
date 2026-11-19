@@ -2,8 +2,16 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Форматы отсчётов и преобразование между ними (через f64)."""
 import array
+import math
 import struct
 from .common import (BIT_SLACK, DEFAULT, Homeostasis, Limits, MalformedError, Track, UnsupportedError, beast, bytes_per_sample, get_format)
+
+
+def _finite_pcm(value):
+    if not math.isfinite(value):
+        raise MalformedError('non-finite PCM sample')
+    return value
+
 
 def _read_to_f64(h: Homeostasis, data, fmt: str) -> array.array:
     bps = bytes_per_sample(fmt)
@@ -36,23 +44,23 @@ def _read_to_f64(h: Homeostasis, data, fmt: str) -> array.array:
     elif fmt == 'f32':
         unpack = struct.Struct('<f').unpack_from
         for i in range(n):
-            out[i] = unpack(data, i * 4)[0]
+            out[i] = _finite_pcm(unpack(data, i * 4)[0])
     elif fmt == 'f64':
         unpack = struct.Struct('<d').unpack_from
         for i in range(n):
-            out[i] = unpack(data, i * 8)[0]
+            out[i] = _finite_pcm(unpack(data, i * 8)[0])
     else:
         raise UnsupportedError(fmt)
     return out
 
 
 def _clamp_round(x: float, lo: int, hi: int) -> int:
-    v = int(x + 0.5) if x >= 0 else -int(-x + 0.5)
-    if v < lo:
+    if x <= lo:
         return lo
-    if v > hi:
+    if x >= hi:
         return hi
-    return v
+    x = _finite_pcm(x)
+    return int(x + 0.5) if x >= 0 else -int(-x + 0.5)
 
 
 def _write_from_f64(h: Homeostasis, samples, fmt: str) -> bytearray:
@@ -83,11 +91,14 @@ def _write_from_f64(h: Homeostasis, samples, fmt: str) -> bytearray:
     elif fmt == 'f32':
         pack = struct.Struct('<f').pack_into
         for i in range(n):
-            pack(out, i * 4, samples[i])
+            try:
+                pack(out, i * 4, _finite_pcm(samples[i]))
+            except OverflowError as error:
+                raise MalformedError('PCM sample cannot fit in f32') from error
     elif fmt == 'f64':
         pack = struct.Struct('<d').pack_into
         for i in range(n):
-            pack(out, i * 8, samples[i])
+            pack(out, i * 8, _finite_pcm(samples[i]))
     else:
         raise UnsupportedError(fmt)
     return out

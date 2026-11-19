@@ -2,12 +2,13 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Разбор линий спектра: из чего сделан звук.
 
-Спектр высокого разрешения на весь отрезок (окно Блэкмана-Харриса, дополнение нулями до max(65536,
-8 x длина)), линии -- локальные максимумы с интерполяцией. Измерения -- уровни, время жизни каждой линии,
+Спектр высокого разрешения на весь отрезок (окно Блэкмана-Харриса, дополнение нулями в пределах бюджета),
+линии -- локальные максимумы с интерполяцией. Измерения -- уровни, время жизни каждой линии,
 кратность основному тону, равноотстоящие боковые, пары вокруг подавленной несущей, суб-октава. Вердикт и
 догадки о способе синтеза -- отдельно, с basis: на каких числах основаны.
 """
 import math
+from itertools import islice
 from ..core.common import ArgumentError, DEFAULT
 from ..dsp.fft import fft, ifft, next_pow2, rfft
 from .common import (Report, _an_scoped, _an_beast, _an_check_num, _an_db, _an_hz, _an_input, _an_mix, _an_register_text,
@@ -17,9 +18,15 @@ from .envelope import _env_curve
 _PA_BH = (0.35875, 0.48829, 0.14128, 0.01168)
 
 
+def _pa_fft_length(n):
+    # Above the existing soft FFT budget, reduce zero padding before increasing
+    # the transform size. Keep every input sample and the actual bin width.
+    return max(next_pow2(n), min(next_pow2(max(65536, 8 * n)), 1 << 22))
+
+
 def _pa_spectrum(x, sr, h):
     n = len(x)
-    N = next_pow2(max(65536, 8 * n))
+    N = _pa_fft_length(n)
     h.fear_value(N, 1 << 22, 1 << 12, 'partials.fft')
     h.stress(N * N.bit_length(), 'partials.fft')
     a0, a1, a2, a3 = _PA_BH
@@ -201,17 +208,20 @@ def partials(audio, start_ms=None, end_ms=None, max_lines=24, floor_db=-50.0, ch
                    verdict='silence', basis='no signal')
         return rep
     with h.scope():
-        h.charge(8 * max(65536, 8 * n) * 3, 'partials.work')
+        h.charge(8 * _pa_fft_length(n) * 3, 'partials.work')
         P, df, zp = _pa_spectrum(x, sr, h)
         lines = _pa_lines(P, df, zp, floor_db, max_lines, sr)
         # доля энергии в линиях (тональность) и полоса шума
         half = max(2, int(round(4 * zp)))
-        tot = sum(P[1:])
+        tot = sum(islice(P, 1, None))
         tonal = 0.0
-        for f, _d in lines:
+        right = 1  # DC is outside both numerator and denominator.
+        for f, _d in sorted(lines):
             k = int(round(f / df))
-            tonal += sum(P[max(1, k - half):k + half + 1])
-        tonal_fraction = min(1.0, tonal / tot) if tot > 0 else 0.0
+            left = max(right, k - half)
+            right = min(len(P), k + half + 1)
+            tonal += sum(P[left:right])
+        tonal_fraction = tonal / tot if tot > 0 else 0.0
         acc = 0.0
         lo_f = hi_f = None
         for k in range(1, len(P)):

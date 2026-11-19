@@ -1105,6 +1105,79 @@ class AudioFile:
                 return
             yield b
 
+    def iter_window(self, start_sample=0, end_sample=None, *, max_preroll_samples=None):
+        """Блоки точного полуоткрытого интервала в отсчётах файла.
+
+        Если после seek декодер не установился, начать с нуля. При указанном
+        max_preroll_samples такой проход допустим только в пределах этого бюджета.
+        """
+        if type(start_sample) is not int or start_sample < 0:
+            raise ArgumentError('start_sample must be int >= 0')
+        if end_sample is not None and (type(end_sample) is not int or end_sample < start_sample):
+            raise ArgumentError('end_sample must be an integer at or after start_sample')
+        if max_preroll_samples is not None and (type(max_preroll_samples) is not int or max_preroll_samples < 0):
+            raise ArgumentError('max_preroll_samples must be int >= 0')
+        if start_sample == end_sample:
+            return
+        if self.position != start_sample or start_sample != 0:
+            self.seek(sample=start_sample)
+        rewound = False
+        emitted = False
+        while end_sample is None or self.position < end_sample:
+            block = self.read()
+            if block is None:
+                return
+            lo = max(start_sample, block.start_sample)
+            hi = block.start_sample + block.sample_count
+            if end_sample is not None:
+                hi = min(hi, end_sample)
+            if hi <= lo:
+                continue
+            if not block.settled:
+                if rewound or emitted or (max_preroll_samples is not None and start_sample > max_preroll_samples):
+                    raise UnsupportedError('exact audio window exceeds the decoder preroll budget')
+                self.seek(sample=0)
+                rewound = True
+                continue
+            if lo != block.start_sample or hi != block.start_sample + block.sample_count:
+                width = bytes_per_sample(block.sample_format)
+                for track in block.tracks:
+                    del track.samples[(hi - block.start_sample) * width:]
+                    del track.samples[:(lo - block.start_sample) * width]
+                block.start_sample, block.sample_count = lo, hi - lo
+            emitted = True
+            yield block
+
+    def read_window(self, start_sample=0, end_sample=None, *, max_preroll_samples=None, on_block=None):
+        """Собрать интервал iter_window в Sound с началом шкалы исходного файла.
+
+        on_block получает конец готового блока в отсчётах файла.
+        """
+        blocks = self.iter_window(start_sample, end_sample, max_preroll_samples=max_preroll_samples)
+        sound = self._collect(blocks, on_block)
+        duration = self._fmt.duration()
+        sound.extra.update(time_origin_ms=start_sample * 1000.0 / self._rate,
+                           source_duration_ms=None if duration is None else duration * 1000.0 / self._rate)
+        return sound
+
+    def _collect(self, blocks, on_block=None):
+        outs = None
+        for block in blocks:
+            if outs is None:
+                outs = [bytearray() for _ in range(block.channels)]
+            elif block.channels == 2 and len(outs) == 1:
+                self._h.charge(len(outs[0]), 'decode.channel_expansion')
+                outs.append(bytearray(outs[0]))
+            self._h.charge(sum(len(track.samples) for track in block.tracks), 'decode.output')
+            for out, track in zip(outs, block.tracks):
+                out.extend(track.samples)
+            if on_block is not None:
+                on_block(block.start_sample + block.sample_count)
+        if outs is None:
+            outs = [bytearray() for _ in range(self._ch)]
+        return Sound(tracks=[Track(data, self._rate, self._fmt.sample_format, role)
+                             for data, role in zip(outs, self._roles)], source_format=self._fmt.name)
+
     def seek(self, ms=None, *, sample=None):
         """Перемотка к времени (мс) или к отсчёту; -> позиция в отсчётах (точно та, с которой пойдёт
         следующий блок; за концом файла -- блоков больше не будет)."""
@@ -1202,27 +1275,7 @@ def open_file(source, *, block_samples=_FILE_DEFAULT_BLOCK, limits=DEFAULT, stat
 def _file_decode(source, limits=DEFAULT, state=None):
     """decode() для источника не-байтов: окнами, результат -- Sound (как decode(bytes))."""
     with AudioFile(source, 1 << 16, limits, state) as f:
-        outs = None
-        rate = 0
-        fmt = f._fmt.sample_format
-        roles = []
-        for blk in f:
-            if outs is None or len(outs) != blk.channels:
-                if outs is not None and blk.channels == 2 and len(outs) == 1:
-                    outs.append(bytearray(outs[0]))
-                else:
-                    outs = [bytearray() for _ in range(blk.channels)]
-            rate = blk.sample_rate
-            roles = blk.channel_roles
-            f._h.charge(sum(len(t.samples) for t in blk.tracks), 'decode.output')
-            for c in range(blk.channels):
-                outs[c] += blk.tracks[c].samples
-        if outs is None:
-            outs = [bytearray() for _ in range(f._ch or f._fmt.channels)]
-            rate = f._rate or f._fmt.sample_rate
-            roles = f._roles or f._fmt.roles
-        return Sound(tracks=[Track(outs[c], rate, fmt, roles[c]) for c in range(len(outs))],
-                     source_format=f._fmt.name)
+        return f._collect(f)
 
 
 def _file_probe(source, limits=DEFAULT, state=None):
