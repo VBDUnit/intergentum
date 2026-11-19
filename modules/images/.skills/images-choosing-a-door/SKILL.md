@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: images-choosing-a-door
-description: Three ways to reach the same image library — flat image_* tools, ImageMagick shell commands, and a Pillow script — and when to use which. Use when you have more than one of them and are unsure which to pick.
+description: Chooses between image tools, ImageMagick commands and the documented Pillow facade for an image operation. Use when several of these interfaces are available and you need to select one. Load images-basics for raster tools and typed RAW conversion.
 ---
 
 # Choosing a way to work with images

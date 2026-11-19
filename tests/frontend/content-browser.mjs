@@ -3,6 +3,7 @@
 // Настоящий DOM, Ticker, комплексы ленты, песочница и страница micro3d. Без сторонних библиотек.
 import { installChunkTypes } from '../../modules/gui/frontend/src/views/feed/chunk-types.js';
 import { ChunkRegistry } from '../../modules/gui/frontend/vendor/controls/l4/chunk_host.js';
+import { IframeHost } from '../../modules/gui/frontend/vendor/controls/l4/iframe_host.js';
 import { Ticker } from '../../modules/gui/frontend/vendor/controls/l1/ticker.js';
 import { createContentDemand } from '../../modules/gui/frontend/src/viewers/content-demand.js';
 import { createModuleViewers, normalizeType, setModuleViewers } from '../../modules/gui/frontend/src/viewers/module-viewers.js';
@@ -289,8 +290,8 @@ async function documentPageLimit() {
   }
 }
 
-function millionModel() {
-  const w = 1001, h = 501, positions = new Float32Array(w * h * 3), indices = new Uint32Array(1000000 * 3);
+function gridModel(w, h) {
+  const positions = new Float32Array(w * h * 3), indices = new Uint32Array((w - 1) * (h - 1) * 6);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 3; positions[i] = x; positions[i + 1] = y; }
   let j = 0;
   for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
@@ -301,7 +302,7 @@ function millionModel() {
     meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
     buffers: [{ byteLength: positions.byteLength + indices.byteLength }],
     bufferViews: [{ buffer: 0, byteLength: positions.byteLength }, { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength }],
-    accessors: [{ bufferView: 0, componentType: 5126, count: w * h, type: 'VEC3', min: [0, 0, 0], max: [1000, 500, 0] },
+    accessors: [{ bufferView: 0, componentType: 5126, count: w * h, type: 'VEC3', min: [0, 0, 0], max: [w - 1, h - 1, 0] },
       { bufferView: 1, componentType: 5125, count: indices.length, type: 'SCALAR' }] };
   const json = new TextEncoder().encode(JSON.stringify(document));
   const headSize = (json.length + 3) & ~3, total = 28 + headSize + positions.byteLength + indices.byteLength;
@@ -313,11 +314,57 @@ function millionModel() {
   return bytes.buffer;
 }
 
+async function viewerLoading() {
+  const base = '/modules/graphics3d/.gui/viewers/graphics3d/';
+  const [page, bridge] = await Promise.all(['index.html', 'bridge.js'].map(async file => (await fetch(base + file)).text()));
+  const probe = `<script>
+    addEventListener('message', event => {
+      if (event.data !== 'probeLoading') return;
+      parent.postMessage({probeLoading:true, placement:viewer.placement,
+        loading:!document.querySelector('#loading').hidden, tris:micro3dViewer.info()?.tris}, '*');
+    });
+  <\/script>`;
+  const srcdoc = page.replace('</body>', '<script>' + bridge + '<\/script>' + probe + '</body>');
+  for (const placement of ['feed', 'panel']) {
+    const stage = document.createElement('div');
+    stage.style.cssText = 'position:absolute;left:20px;top:20px;width:400px;height:240px';
+    document.body.append(stage);
+    let glb, last, calls = 0;
+    IframeHost.setCallHandler(({op}) => {
+      if (op !== 'glb') return {contentType:'struct', payload:{}};
+      calls++;
+      return new Promise(resolve => glb = resolve);
+    });
+    const host = IframeHost.lease();
+    const receive = event => {
+      if (event.source === stage.querySelector('iframe')?.contentWindow && event.data?.probeLoading) last = event.data;
+    };
+    addEventListener('message', receive);
+    try {
+      host.mount(stage, {srcdoc, lod:2, placement, chunk:{id:'test-loading'}, height:240});
+      host.heavyPinned = true;
+      await until(() => {
+        stage.querySelector('iframe')?.contentWindow.postMessage('probeLoading', '*');
+        return glb && last?.loading;
+      });
+      check(last.placement === placement && !last.tris, `3D ${placement} shows loading during the GLB request`);
+      glb({contentType:'model/gltf-binary', payload:gridModel(2, 2)});
+      await until(() => {
+        stage.querySelector('iframe')?.contentWindow.postMessage('probeLoading', '*');
+        return last?.tris === 2 && !last.loading;
+      });
+      check(calls === 1, `3D ${placement} finishes loading without refetching its model`);
+    } finally {
+      removeEventListener('message', receive); IframeHost.release(host); stage.remove();
+    }
+  }
+}
+
 async function geometry() {
   const frame = document.createElement('iframe'); frame.style.cssText = 'width:640px;height:400px';
   const loaded = new Promise(resolve => frame.onload = resolve);
   frame.src = '/modules/graphics3d/.gui/viewers/graphics3d/index.html'; document.body.append(frame); await loaded;
-  const buffer = millionModel(), model = frame.contentWindow.micro3dViewer;
+  const buffer = gridModel(1001, 501), model = frame.contentWindow.micro3dViewer;
   document.querySelector('#responsive').focus();
   let events = 0, last = performance.now(), lag = 0;
   const input = () => events++;
@@ -340,7 +387,7 @@ async function geometry() {
 
 globalThis.contentTestDone = (async () => {
   try {
-    await lifecycle(); await previewGeometry(); await independentPanel(); await documentPageLimit();
+    await lifecycle(); await previewGeometry(); await independentPanel(); await documentPageLimit(); await viewerLoading();
     // Производительность micro3d — отдельный заход, не критерий приёмки модуля GUI.
     if (new URLSearchParams(location.search).get('geometry') === '1') await geometry();
     return { ok: true, results };

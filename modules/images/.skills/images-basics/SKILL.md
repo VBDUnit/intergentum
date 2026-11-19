@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: images-basics
-description: How to work with pictures here — which formats can be read and which can be written, the order of operations that keeps quality, and the make-look-fix loop. Use before processing, converting or saving any image. Not for answering what a picture shows (use `images-looking`).
+description: Edits and converts raster images, including RAW attachments with image metadata from render tools. Use to read image dimensions, resize or crop an image, or convert a typed RAW frame to PNG. Use images-looking when the question is about what a picture shows.
 ---
 
 # Working with images
@@ -2047,7 +2047,12 @@ Do not chain ten operations blind and check only the end: when something is off 
 
 ## What can be read and what can be written
 
-- **Read:** png, apng, jpeg, gif, bmp, dib, tga, qoi, pnm, pcx, ico, tiff, xbm, xpm, and vector svg, emf, wmf.
+- **Read:** png, apng, jpeg, gif, bmp, dib, tga, qoi, pnm, pcx, ico, tiff, xbm, xpm, and typed raster RAW
+  attachments. Use `images-vector` to render svg, emf and wmf.
+- A diagnostic render can arrive as a BGRA8 attachment with pixel format and dimensions in its metadata.
+  Pass the attachment name to `image_info` and read its actual dimensions. For PNG at the same size use
+  `image_resize(image="<RAW attachment name>", size="100%", filter="box")`. Use the original attachment so
+  the tool receives its metadata. An arbitrary .raw file needs its own format and dimensions.
 - **Write:** png, apng, jpeg, gif — only these four.
 
 So: a tiff, tga or bmp you received comes back as png after processing. If the user asks to "save as bmp" or "as

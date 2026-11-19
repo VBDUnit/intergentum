@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: documents-reading
-description: Finds facts in documents — pdf, docx, xlsx, pptx, odt and others — by searching and reading only the parts that matter, pulls out tables and pictures, and shows pages as pictures. Use when a task asks what a document says, to quote, compare or extract data from documents. Not for making or changing documents (use `documents-making`).
+description: Finds text and tables in documents and extracts embedded images from office files and PDFs. Use to check a finished document, quote it or inspect its contents. Use documents-making to make edits or assemble a new document.
 ---
 # Reading documents
 
@@ -837,7 +837,9 @@ Copy this checklist and tick items as you go:
   `read_document(file_path="<name>", context="the payment terms")`; table data — `extract_tables`.
 - [ ] 3. Read whole only a small document.
 - [ ] 4. Layout matters (a form, a stamp, a signature) — `render_page(file_path="<name>", page="3")` and look.
-- [ ] 5. Verify, then report.
+- [ ] 5. To check embedded pictures, use `extract_images(file_path="<name>")`. The overview can use
+  placeholders. Decode extracted media with an image tool from `images-basics` when pixel integrity matters.
+- [ ] 6. Verify, then report.
 
 ## Verify
 

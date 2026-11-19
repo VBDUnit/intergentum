@@ -42,6 +42,10 @@ TEXTS = {
                 'en': 'Views check of {scene}: {views}, {projection}, {level} markup, framing {target}, '
                       '{width}x{height}.'},
     'preview_all': {'ru': 'вся сцена', 'en': 'the whole scene'},
+    'preview_legend_limit': {'ru': 'Разметка {level} превысила предел легенды ({limit} видимых позиций). '
+                                   'Попробуйте SURFACE или OBJECT либо сузьте объект или набор видов.',
+                             'en': '{level} markup exceeded the legend limit ({limit} visible entries). '
+                                   'Try SURFACE or OBJECT, or narrow the object or the set of views.'},
     'engine_card': {'ru': 'видеокарта', 'en': 'graphics card'},
     'engine_scanline': {'ru': 'сканлайн', 'en': 'scanline'},
     'ascii': {'ru': 'ASCII-рендер {scene}:', 'en': 'ASCII render of {scene}:'},

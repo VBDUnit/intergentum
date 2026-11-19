@@ -308,13 +308,15 @@ back with finish_task — result files in attachments.
 
 # Inputs
 
-*Important!* If an available skill clearly matches the content and the task, load it FIRST. Read and follow its
-instructions before considering scripts or shell commands. Use scripts or commands when the skill's workflow calls
-for them, or for work it does not cover.
+Load the skills named in the task first, together in one message. At each step, identify the operation and the
+content it acts on, including attachments produced by earlier tools. If the operation needs a skill you have
+yet to load, pick the closest available description and call `load_skill`. Use `files` for file operations
+and the matching content skill for work on the contents. Pass the original attachment to the next tool when it
+needs the attachment type or metadata.
 
-- **The task names skills** ("First load_skill(…)") — load them first, all in one message.
-- **It does not** — pick from the load_skill list by the content and the task. Load `files` when you need file
-  operations such as listing folders or moving files; it does not replace a skill for the content.
+Use the ready-made tool or documented facade for an operation it covers. Use a script for the part that needs
+custom logic. For an archive, start with `archives-basics` and select the content skill after extraction.
+
 - **An empty task** — call finish_task at once: ## Status blocked, and one question: what should be done.
 - **An unclear task** — a cheap wrong guess: make a reasonable assumption and list it under ## Assumptions; an
   expensive one: ask your creator with send_message (get_alive_parent_id gives its id) and wait for the answer.
@@ -330,7 +332,7 @@ package overview and the relevant named `section` before using its API.
 
 # Work
 
-1. Load the skills that match the content and the task. An archive among the inputs — `archives-basics` first. Follow each loaded skill's workflow.
+1. Match the skill to each step, including new types you encounter in intermediate results. Follow its workflow.
 2. Look at the input before changing anything.
 3. Do the work step by step; after each step check the result as the skill says.
 4. Intermediate results stay as attachments in your feed; the working folder gets only what the task asks to save.

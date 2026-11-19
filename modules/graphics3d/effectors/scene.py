@@ -41,6 +41,7 @@ VIEW_PRESETS = {'sides': ('front', 'back', 'left', 'right', 'top', 'bottom'),
 MAX_VIEWS = 14
 #: Метка источника кадра в мете сырья картинок.
 SOURCE_FORMAT = 'viewport'
+LEGEND_LIMIT_EXCEEDED = 'preview legend limit exceeded'
 
 
 def _mode(level):
@@ -59,7 +60,7 @@ def find_camera(scene, name):
     raise EffectorInputError(f'no camera named {name!r} in the scene; cameras: {known}')
 
 
-def manifest_entries(frames):
+def manifest_entries(frames, limit=0):
     """Манифест разметки кадров либы → значением меты (набор 078): короткое имя → имя, деталь, цвет по-английски,
     пиксели, подписан ли на картинке."""
     out = {}
@@ -69,6 +70,8 @@ def manifest_entries(frames):
             if not pixels:
                 continue
             short = str(entry.get('short', ''))
+            if limit and len(out) == limit and short not in out:
+                raise EffectorInputError(LEGEND_LIMIT_EXCEEDED)
             node = entry.get('node')
             label = entry.get('label') or {}
             record = out.setdefault(short, {'name': str(entry.get('name', '')),
@@ -190,9 +193,10 @@ class ViewportSession(Micro3dSession):
     async def run(self, input, parameters, caught):
         scene = scene_of(await body(input), input.type_hint, parameters)
         picture, frames, _ = draw(scene, parameters)
+        manifest = manifest_entries(frames, parameters['manifest_limit'])
         chunk = rawimage.bgra8_chunk(picture.width, picture.height, picture_bgra8(picture),
                                      source_format=SOURCE_FORMAT)
-        chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest_entries(frames))
+        chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest)
         warnings = caught.texts()
         if warnings:
             chunk.meta.set(AREA_SEMILOCAL, WARNINGS_KEY, warnings)
@@ -284,6 +288,7 @@ def effectors(settings):
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
                               Field('focus', 'str', default=''), Field('projection', 'str', default='ORTHO'),
+                              Field('manifest_limit', 'int', default=0),
                               multiplier),
                   routable=False, lossy=True, cost=RENDER_COST, max_duration=CODEC_DURATION),
         Converter(name='converter_model_text', session=TextSession, execution=EXECUTION_POOL_ONLY,

@@ -56,6 +56,7 @@ class ViewportSettings:
 @dataclasses.dataclass
 class ViewsSettings:
     size: int = 256
+    preview_legend_limit: int = 128
     markup_level: str = 'surface'
     node_level_bodies: int = 20
     wireframe: bool = False
@@ -69,6 +70,8 @@ class ViewsSettings:
     label_min_cap: int = 14
 
     def __post_init__(self):
+        if self.preview_legend_limit < 1:
+            raise ValueError('views.preview_legend_limit: at least one entry')
         if not 0 <= self.ao_strength <= 1:
             raise ValueError('views.ao_strength: a finite number in [0, 1]')
         if not 0 < self.ao_radius_ratio <= 1:

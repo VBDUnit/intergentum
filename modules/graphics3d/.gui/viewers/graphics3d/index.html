@@ -50,6 +50,13 @@ html[data-hover-pointer]:hover #bar, body.hot #bar, body.menu #bar,
   pointer-events:none; white-space:nowrap; font:12px/1.35 var(--mono); }
 #msg { position:absolute; inset:0; display:none; align-items:center; justify-content:center; text-align:center; padding:12px;
   color:var(--dim); font:12px/1.4 var(--mono); }
+#loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:8px;
+  background:var(--bg); color:var(--fg); pointer-events:none; }
+#loading[hidden] { display:none; }
+#loading::before { content:''; width:14px; height:14px; border:2px solid var(--border); border-top-color:var(--acc);
+  border-radius:50%; animation:loading .8s linear infinite; }
+@keyframes loading { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #loading::before { animation:none; } }
 #drop { inset:6px; border:1px dashed var(--acc); border-radius:6px; pointer-events:none; }
 #file { display:none; }
 </style>
@@ -62,6 +69,7 @@ html[data-hover-pointer]:hover #bar, body.hot #bar, body.menu #bar,
 <div id="status"></div>
 <div id="tip"></div>
 <div id="msg"></div>
+<div id="loading" role="status" hidden></div>
 <div id="drop"></div>
 <input type="file" id="file" accept=".glb">
 <script>
@@ -74,7 +82,7 @@ html[data-hover-pointer]:hover #bar, body.hot #bar, body.menu #bar,
 var EXT = 'MICRO3D_view';
 var CAP_SIDE = 2048, CAP_PX = 2097152;           // потолок буфера рисования (решение владельца: 2K)
 var CAP_MEMORY = 268435456, reserveMemory = null; // предел подготовки; хост может дополнительно разрешать память
-var loadTicket = 0, cancelPreparation = null;
+var loadTicket = 0, cancelPreparation = null, loading = false, firstFrame = false;
 var SETTLE_MS = 2000, REFINE_MS = 200;
 var EDGE_BOUNDARY = 1, EDGE_FACE = 2, EDGE_DIAGONAL = 4;
 var QUALITY = {
@@ -88,6 +96,8 @@ var TEXT = {
         wirex: 'Каркас (прозрачно)', fxaa: 'FXAA', low: 'Низкое', medium: 'Среднее', high: 'Высокое',
         face: 'Грани', surface: 'Поверхности', node: 'Детали', reset: 'Камера сцены', fit: 'Показать всё',
         viewMenu: 'Вид', modeMenu: 'Режим изображения', menuOptions: 'Настройки просмотра', menuBack: 'Назад',
+        rotation: 'Автовращение', rotationOn: 'Включено', fastTurn: 'Быстро (2 с)', mediumTurn: 'Средне (3 с)', slowTurn: 'Медленно (5 с)',
+        loading: 'Загрузка…',
         open: 'Открыть…', tris: 'треуг.', edgesN: 'рёбер', lights: 'ламп', fps: 'кадр/с',
         nogl: 'Просмотр недоступен: браузер не поддерживает WebGL2.', drop: 'Перетащите .glb или нажмите «Открыть…»',
         bad: 'Файл не читается: ', report: 'приближено: ',
@@ -98,6 +108,8 @@ var TEXT = {
         wirex: 'Wireframe (see-through)', fxaa: 'FXAA', low: 'Low', medium: 'Medium', high: 'High',
         face: 'Faces', surface: 'Surfaces', node: 'Parts', reset: 'Scene camera', fit: 'Fit all',
         viewMenu: 'View', modeMenu: 'Display mode', menuOptions: 'View settings', menuBack: 'Back',
+        rotation: 'Auto-rotate', rotationOn: 'Enabled', fastTurn: 'Fast (2 s)', mediumTurn: 'Medium (3 s)', slowTurn: 'Slow (5 s)',
+        loading: 'Loading…',
         open: 'Open…', tris: 'tris', edgesN: 'edges', lights: 'lights', fps: 'fps',
         nogl: 'Viewer unavailable: this browser has no WebGL2.', drop: 'Drop a .glb or press “Open…”',
         bad: 'Cannot read the file: ', report: 'approximated: ',
@@ -115,13 +127,14 @@ var canvas = $('cv'), host = $('host');
 var MODES = ['wire', 'wirex', 'flat', 'smooth', 'hq', 'markup'];
 function isWire(m) { return m === 'wire' || m === 'wirex'; }
 var S = { v: 1, mode: 'hq', shadows: true, edges: true, diag: false, hard: true, sil: true, labels: true,
-          fxaa: null, quality: 'medium', scale: 1.0, level: 'face', cam: null,
+          fxaa: null, quality: 'medium', scale: 1.0, level: 'surface', cam: null, autoRotate: true, rotationSeconds: 3,
           reflections: true };                     // отражение окружения (ТЗ_ОКРУЖЕНИЕ E0; цепочка в снимке — E5)
 var lang = 'ru', theme = 'dark', layout = 'panel', wheel = !window.viewer, openButton = !window.viewer;
 var listeners = [];
 var model = null, gl = null, R = null;            // модель (данные JS), GL, ресурсы GL
 var pipelines = {}, glEpoch = 0, hardwareSide = 0, hardwareTexture = 0; // ресурсы контекста, не отдельной модели
 var vp = { rect: null, scale: 0, visible: true, gesture: false };
+var shown = true;
 var fixedSize = null;
 // язык: вшитые ru/en и 'custom' — таблица хоста; недостающий ключ — из английской (ТЗ §1.3а, V8)
 TEXT.custom = {};
@@ -777,7 +790,7 @@ async function dataTex(arr, texels, kind, mine, ticket) {
   return tx;
 }
 
-var fallback = { kind: 'image', size: [640, 480], request: null, noGL: false, img: null };
+var fallback = { kind: 'image', size: [640, 480], request: null, noGL: false, img: null, sequence: 0 };
 function requestImageFn() {
   if (fallback.request) return fallback.request;
   if (window.viewer && typeof window.viewer.call === 'function')
@@ -785,21 +798,38 @@ function requestImageFn() {
   return null;
 }
 // без WebGL2: статичная картинка от бэкенда (сканлайн либы, micro3d.view_image) или сообщение
-function showFallback() {
+async function showFallback() {
+  var ticket = loadTicket;
+  var sequence = ++fallback.sequence;
+  function current() { return ticket === loadTicket && sequence === fallback.sequence; }
   var fn = fallback.kind === 'image' ? requestImageFn() : null;
-  if (!fn) { showMsg(t('nogl')); return Promise.resolve(false); }
-  var G = frameGeom(), w = fallback.size[0], h = fallback.size[1];
-  return Promise.resolve(fn({ width: w, height: h, mode: isWire(S.mode) ? 'wire' : S.mode === 'markup' || S.mode === 'flat' ||
-                                                          S.mode === 'smooth' ? S.mode : 'hq', state: getState() }))
-    .then(function (bytes) {
-      if (!bytes) { showMsg(t('nogl')); return false; }
-      var url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
-      var img = fallback.img || document.createElement('img');
-      img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain';
-      if (fallback.img && fallback.img.src) URL.revokeObjectURL(fallback.img.src);
-      img.src = url; if (!fallback.img) host.appendChild(img); fallback.img = img;
-      canvas.style.display = 'none'; closeMenu(); buildBar(); showMsg(''); return true;
-    }, function () { showMsg(t('nogl')); return false; });
+  var url = null;
+  try {
+    if (!fn) throw Error(t('nogl'));
+    var bytes = await fn({ width: fallback.size[0], height: fallback.size[1],
+      mode: isWire(S.mode) ? 'wire' : S.mode, state: getState() });
+    if (!current()) return false;
+    if (!bytes || bytes.error) throw Error(bytes && (bytes.text || bytes.error) || t('nogl'));
+    url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+    var img = document.createElement('img');
+    img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain';
+    img.src = url;
+    await img.decode();
+    if (!current()) return false;
+    removeFallback(); host.appendChild(img); fallback.img = img; url = null;
+    canvas.style.display = 'none'; closeMenu(); buildBar(); showMsg(''); return true;
+  } catch (error) {
+    if (current()) showMsg(error.message || t('nogl'));
+    return false;
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+    if (current()) setLoading(false);
+  }
+}
+function removeFallback() {
+  if (!fallback.img) return;
+  URL.revokeObjectURL(fallback.img.src); fallback.img.remove(); fallback.img = null;
+  canvas.style.display = '';
 }
 function initGL() {
   if (gl) return true;
@@ -812,12 +842,13 @@ function initGL() {
     e.preventDefault(); ++glEpoch; ++loadTicket;
     if (cancelPreparation) cancelPreparation();
     if (model) model.gpuReady = false;
+    setLoading(false); showMsg(t('nogl'));
     closeMenu(); buildBar();
     R = null; pipelines = {};
   }, false);
   canvas.addEventListener('webglcontextrestored', function () {
     R = null; cacheHardware();
-    if (model) uploadModel().then(function () { buildBar(); requestRender(); }, function (e) { showMsg(t('bad') + e.message); });
+    if (model && C) uploadModel().then(function () { showMsg(''); buildBar(); requestRender(); }, function (e) { showMsg(t('bad') + e.message); });
   }, false);
   return true;
 }
@@ -994,10 +1025,10 @@ var C = null;     // {target, yaw, pitch, dist, fov, near, far, ortho, height, s
 function upZ() { return !!(model && model.ext && model.ext.up === 'Z'); }
 function upR(v) { return upZ() ? [v[0], -v[2], v[1]] : v; }        // канон → сцена (Z: y→z, z→−y)
 function upInv(v) { return upZ() ? [v[0], v[2], -v[1]] : v; }      // сцена → канон
-function cameraFromScene() {
+function cameraFromScene(useScene) {
   var ext = model.ext, cams = ext.cameras || [], cd = cams[ext.camera || 0];
   var c = { fov: 0.8, near: 0.01, far: 10000, ortho: false, height: 2, shift: [0, 0], exposure: 1, sceneM: null };
-  if (cd) {
+  if (cd && useScene !== false) {
     c.fov = cd.fov_y || c.fov; c.near = cd.near || c.near; c.far = cd.far || c.far; c.ortho = cd.type === 'orthographic';
     c.height = cd.height || c.height; c.shift = cd.shift || c.shift; c.exposure = cd.exposure || 1;
     c.sceneM = new Float32Array(cd.matrix);
@@ -1036,26 +1067,31 @@ function currentView() {
   return null;
 }
 function setView(key) {
-  if (!model || !C) return;
+  if (!model || !C || (key !== 'scene' && !VIEWS[key])) return;
+  setAutoRotate(false);
   stopInertia();
   if (key === 'scene') { C = cameraFromScene(); stateChanged(); requestRender(); updateViewLabel(); return; }
-  var v = VIEWS[key]; if (!v) return;
+  var v = VIEWS[key];
   C.sceneM = null; C.yaw = v[0]; C.pitch = v[1];
   fitAll();
 }
 function setOrtho(on) {
   if (!model || !C || !!on === !!C.ortho) return;
+  setAutoRotate(false);
   stopInertia(); orbitParamsFromScene();
   var k = 2 * Math.tan(Math.min(C.fov, 2.8) / 2);
   if (on) C.height = Math.max(1e-9, C.dist * k); else C.dist = Math.max(model.radius * 1e-4, C.height / Math.max(k, 1e-6));
   C.ortho = !!on;
   stateChanged(); requestRender(); updateViewLabel();
 }
-function fitAll() {
+function fitCamera() {
   C.sceneM = null; C.target = model.center.slice();
   var f = C.ortho ? 1.0 : Math.sin(Math.min(C.fov, 2.8) / 2);
   C.dist = model.radius / Math.max(f, 1e-3) * 1.08;
   if (C.ortho) C.height = model.radius * 2.2;
+}
+function fitAll() {
+  fitCamera();
   stateChanged(); requestRender(); updateViewLabel();
 }
 
@@ -1088,7 +1124,7 @@ function ensureTarget(force) {
   var G = frameGeom(); placeCanvas(G);
   var want = bufferSize(G);
   var q = QUALITY[S.quality] || QUALITY.medium;
-  var samples = (interacting ? 0 : q.msaa) > 1 ? Math.min(q.msaa, gl.getParameter(gl.MAX_SAMPLES)) : 0;
+  var samples = (moving() ? 0 : q.msaa) > 1 ? Math.min(q.msaa, gl.getParameter(gl.MAX_SAMPLES)) : 0;
   var T = R.target;
   var changed = !T || Math.abs(T.w - want.w) > 1 || Math.abs(T.h - want.h) > 1;
   var now = performance.now();
@@ -1184,10 +1220,45 @@ function updateShadows() {
 // Кадр
 // ─────────────────────────────────────────────────────────────────────────────
 var rafPending = false, interacting = false, idleTimer = 0, lastDraw = 0, fps = 0;
+var rotationTime = null;
+function canDraw() {
+  return model && model.gpuReady && C && gl && R && (!loading || firstFrame) && isVisible();
+}
+function isVisible() {
+  return shown && !document.hidden && vp.visible && (!clipRect || clipRect.width > 0 && clipRect.height > 0);
+}
+function rotating() { return S.autoRotate && !C.sceneM && !drag; }
+function moving() { return interacting || rotating(); }
+function setAutoRotate(on) {
+  if (S.autoRotate === on) return;
+  S.autoRotate = on; rotationTime = null;
+  if (on) {
+    stopInertia();
+    if (C.sceneM || Math.abs(C.pitch) === HALF_PI) {
+      C = cameraFromScene(false); fitCamera();
+    }
+    C.target = model.center.slice();
+    $('tip').style.display = 'none';
+  }
+  stateChanged(); requestRender();
+}
 function requestRender() {
-  if (rafPending || !model || !gl) return;
+  if (rafPending || !canDraw()) return;
   rafPending = true;
-  requestAnimationFrame(function () { rafPending = false; draw(); });
+  requestAnimationFrame(function (time) {
+    rafPending = false;
+    if (!canDraw()) { rotationTime = null; return; }
+    if (rotating()) {
+      if (rotationTime !== null) C.yaw = wrapAngle(C.yaw + (time - rotationTime) * 2 * Math.PI / (1000 * S.rotationSeconds));
+      rotationTime = time;
+    } else rotationTime = null;
+    try { draw(); }
+    catch (error) {
+      if (!firstFrame) throw error;
+      model.gpuReady = false; setLoading(false); buildBar(); showMsg(t('bad') + error.message); return;
+    }
+    if (rotating()) requestRender();
+  });
 }
 function projection(G, T) {
   var aspect = G.W / G.H, P;
@@ -1244,7 +1315,7 @@ function lightTable(L, maps) {
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, MAX_LIGHTS, gl.RGBA, gl.FLOAT, t);
 }
 function draw() {
-  if (!model || !model.gpuReady || !gl || !R || document.hidden || vp.visible === false) return;
+  if (!canDraw()) return;
   var t0 = performance.now();
   var G = ensureTarget(false), T = R.target, q = QUALITY[S.quality] || QUALITY.medium;
   var hq = S.mode === 'hq', useSh = hq && S.shadows;
@@ -1273,7 +1344,7 @@ function draw() {
     var mt = [{ flat: 1, smooth: 2, hq: 3, wire: 2, wirex: 2 }[S.mode],
               { neutral: 0, filmic: 1, reinhard: 2, none: 3 }[(model.ext.display || {}).tonemap] || 0];
     var vals = { mvp: MVP, cam: camv, vdir: vdir, amb: L.amb,
-                 lit: [L.list.length, interacting ? Math.min(8, q.pcss) : q.pcss, maps.length ? 1 : 0, 0] };
+                 lit: [L.list.length, moving() ? Math.min(8, q.pcss) : q.pcss, maps.length ? 1 : 0, 0] };
     var EC = model.envChain;
     vals.envv = [EC && S.reflections ? 1 : 0, EC ? EC.strength : 0, 0, 0];
     for (var gk = 0; gk < 6; gk++) vals['envg' + gk] = EC ? EC.levels[gk] : [1, 1, 0, gk];
@@ -1321,9 +1392,10 @@ function draw() {
   bindTex(R.blit, 'src', T.tex);
   gl.bindVertexArray(R.empty); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
   updateLabels(G, V, P);
-  if (S.mode === 'markup' && layout === 'panel' && !interacting && !motion.run) readIds();
+  if (S.mode === 'markup' && layout === 'panel' && !moving() && !motion.run) readIds();
   var dt = performance.now() - t0; fps = dt > 0 ? 1000 / dt : 0; lastDraw = performance.now();
   status();
+  if (firstFrame) setLoading(false);
 }
 function drawPrim(pr, o) {
   bindTex(pr, 'vtx', o.vtx); bindTex(pr, 'tris', o.tris);
@@ -1423,7 +1495,7 @@ function readIds() {                                                // → Uint3
   return ids;
 }
 function cachedSlot(cx, cy) {                                       // номер грани + 1 из свежего буфера; null — буфера нет
-  if (!idCache.ids || interacting || motion.run || idCache.key !== viewKey()) return null;
+  if (!idCache.ids || moving() || motion.run || idCache.key !== viewKey()) return null;
   var x = Math.floor(cx), y = Math.floor(cy);
   if (x < 0 || y < 0 || x >= idCache.W || y >= idCache.H) return 0;
   return idCache.ids[y * idCache.W + x];
@@ -1496,7 +1568,7 @@ function clearLabels() {
 function updateLabels(G, V, P) {
   var i;
   if (S.mode !== 'markup' || !S.labels || !model.faceTotal) { clearLabels(); return; }
-  if (interacting) { $('labels').style.display = 'none'; labelKey = ''; return; }   // пока жест — подписей нет
+  if (moving()) { $('labels').style.display = 'none'; labelKey = ''; return; }
   var T = R.target, ck = [S.level, T.w, T.h, Array.prototype.join.call(V, ','), Array.prototype.join.call(P, ',')].join('|');
   var lc = $('labels');
   lc.style.left = canvas.style.left; lc.style.top = canvas.style.top; lc.style.width = canvas.style.width; lc.style.height = canvas.style.height;
@@ -1626,24 +1698,29 @@ function orbitParamsFromScene() {
   C.sceneM = null;                                                 // дальше — орбита (без крена)
 }
 host.addEventListener('pointerdown', function (e) {
-  if (!model) return;
+  if (!canDraw()) return;
   host.setPointerCapture(e.pointerId); pointers[e.pointerId] = [e.clientX, e.clientY];
   drag = { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey };
   closeMenu(); stopInertia(); motion.samples = [];
-  orbitParamsFromScene(); beginInteract();
+  rotationTime = null; beginInteract();
 });
 host.addEventListener('pointermove', function (e) {
-  if (!model) return;
+  if (!canDraw()) return;
   if (!drag) { hover(e); return; }
   var ids = Object.keys(pointers);
   var prev = pointers[e.pointerId]; pointers[e.pointerId] = [e.clientX, e.clientY];
   if (ids.length >= 2 && prev) {                                    // два пальца: щипок — зум, сдвиг — панорама
     var a = pointers[ids[0]], b = pointers[ids[1]];
     var d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-    if (drag.pinch) { zoomBy(drag.pinch / Math.max(d, 1)); }
-    drag.pinch = d; requestRender(); stateChanged(); return;
+    if (drag.pinch && d !== drag.pinch) {
+      setAutoRotate(false); orbitParamsFromScene(); zoomBy(drag.pinch / Math.max(d, 1));
+      requestRender(); stateChanged();
+    }
+    drag.pinch = d; return;
   }
   var dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (!dx && !dy) return;
+  setAutoRotate(false); orbitParamsFromScene();
   var G = frameGeom(), C0 = camSnap();
   if (drag.button === 1 || drag.button === 2 || drag.shift) {
     var iv = inv(viewMatrix()), right = [iv[0], iv[1], iv[2]], up = [iv[4], iv[5], iv[6]];
@@ -1722,11 +1799,12 @@ function zoomBy(f) {
   if (C.ortho) C.height = Math.max(1e-6, C.height * f); else C.dist = Math.max(model.radius * 1e-4, C.dist * f);
 }
 host.addEventListener('wheel', function (e) {
-  if (!wheel || !model) return;
-  e.preventDefault(); stopInertia(); orbitParamsFromScene(); beginInteract();
+  if (!wheel || !canDraw() || !e.deltaY) return;
+  e.preventDefault(); setAutoRotate(false); stopInertia(); orbitParamsFromScene(); beginInteract();
   zoomBy(Math.exp(clampMag(e.deltaY, 1000) * 0.0015)); requestRender(); stateChanged(); updateViewLabel(); endInteract();
 }, { passive: false });
-host.addEventListener('dblclick', function () { if (model) { stopInertia(); fitAll(); } });
+function fitView() { if (canDraw()) { setAutoRotate(false); stopInertia(); fitAll(); } }
+host.addEventListener('dblclick', fitView);
 function hover(e) {
   var tip = $('tip');
   if (layout !== 'panel' || S.mode !== 'markup' || !R || !R.target) { tip.style.display = 'none'; return; }
@@ -1751,6 +1829,12 @@ function hover(e) {
 // Панель (только крупный вид), строка состояния, сообщения
 // ─────────────────────────────────────────────────────────────────────────────
 function showMsg(s) { var m = $('msg'); m.textContent = s; m.style.display = s ? 'flex' : 'none'; }
+function paintLoading() { $('loading').hidden = !loading || !isVisible(); }
+function setLoading(on) {
+  loading = on; firstFrame = false;
+  if (on) { showMsg(''); rotationTime = null; }
+  paintLoading();
+}
 // панель — надписи-меню, как у видовых окон Макса (ТЗ §1.3а, V9): [значение] → меню под надписью
 var menuOpen = null;
 function viewLabelText() {
@@ -1791,6 +1875,14 @@ function menuItems(key) {
   } else if (key === 'quality') {
     ['low', 'medium', 'high'].forEach(function (q) {
       it.push({ k: q, text: t(q), radio: true, on: S.quality === q, act: function () { S.quality = q; } }); });
+  } else if (key === 'rotation') {
+    it.push({ k: 'rotationOn', text: t('rotationOn'), on: S.autoRotate, keep: true,
+      act: function () { setAutoRotate(!S.autoRotate); } });
+    it.push('sep');
+    [[2, 'fastTurn'], [3, 'mediumTurn'], [5, 'slowTurn']].forEach(function (entry) {
+      it.push({ k: entry[1], text: t(entry[1]), radio: true, on: S.rotationSeconds === entry[0], keep: true,
+        act: function () { S.rotationSeconds = entry[0]; rotationTime = null; } });
+    });
   }
   return it;
 }
@@ -1800,7 +1892,8 @@ function barItems() {
     {key: 'mode', label: t(S.mode), section: t('modeMenu')},
     {key: 'edges', label: t('edges'), section: t('edges')},
     {key: 'quality', label: t(S.quality), section: t('quality')},
-    {key: 'fit', label: t('fit'), act: function () { stopInertia(); fitAll(); }}
+    {key: 'rotation', label: t('rotation'), section: t('rotation')},
+    {key: 'fit', label: t('fit'), act: fitView}
   ];
   if (openButton) items.push({key: 'open', label: t('open'), act: function () { $('file').click(); }});
   return model && model.gpuReady && C ? items : items.filter(function (x) { return x.key === 'open'; });
@@ -1976,7 +2069,7 @@ if (typeof IntersectionObserver === 'function') {
   // In an iframe this also accounts for clipping by ancestors of the frame.
   var controlsVisibility = new IntersectionObserver(function (entries) {
     clipRect = entries[entries.length - 1].intersectionRect;
-    placeControls();
+    placeControls(); visibilityChanged();
   }, {threshold: [0, 0.25, 0.5, 0.75, 1]});
   controlsVisibility.observe(host);
 }
@@ -2006,13 +2099,18 @@ function setState(s) {
   if (s.xray === true && S.mode === 'wire') S.mode = 'wirex';        // прежнее состояние «каркас + скрытые»
   if (!QUALITY[S.quality]) S.quality = 'medium';
   if (MODES.indexOf(S.mode) < 0) S.mode = 'hq';
+  if (typeof s.autoRotate === 'boolean') S.autoRotate = s.autoRotate;
+  else if (s.cam) S.autoRotate = false;
+  if ([2, 3, 5].indexOf(s.rotationSeconds) >= 0) S.rotationSeconds = s.rotationSeconds;
+  rotationTime = null;
   S.cam = s.cam || null;
   applyCam();
   buildBar(); requestRender();
   if (!gl && fallback.img) showFallback();
 }
 function applyCam() {
-  if (!model || !C || !S.cam || S.cam.scene) return;
+  if (!model || !C || !S.cam) return;
+  if (S.cam.scene) { C = cameraFromScene(); return; }
   var c = S.cam;
   var tt = Array.isArray(c.t) && c.t.length === 3 ? c.t.map(Number) : null;   // только конечные числа
   if (tt && tt.every(isFinite)) { C.sceneM = null; C.target = tt; }
@@ -2036,6 +2134,7 @@ function stateChanged() {
 async function load(buf) {
   var ticket = ++loadTicket;
   if (cancelPreparation) cancelPreparation();
+  setLoading(true); stopInertia();
   try {
     if (buf && buf.buffer instanceof ArrayBuffer && !(buf instanceof ArrayBuffer))
       buf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
@@ -2043,10 +2142,12 @@ async function load(buf) {
     if (ticket !== loadTicket) throw Error('superseded load');
     if (!initGL()) { model = null; return {fallback: await showFallback()}; }
     if (R) disposeModel();
-    model = mdl; showMsg(''); clearLabels(); stopInertia(); idCache = { key: '', W: 0, H: 0, ids: null };
+    model = mdl; C = null; clearLabels(); idCache = { key: '', W: 0, H: 0, ids: null };
     await uploadModel(ticket);
     if (ticket !== loadTicket) throw Error('superseded load');
-    C = cameraFromScene(); applyCam();
+    C = cameraFromScene(!S.autoRotate);
+    if (S.autoRotate) fitCamera();
+    applyCam();
     (model.materials || []).forEach(function (m) {
       var p = m.pbrMetallicRoughness || {};
       [[p.baseColorTexture, true], [p.metallicRoughnessTexture, false], [m.normalTexture, false], [m.emissiveTexture, true]]
@@ -2054,10 +2155,10 @@ async function load(buf) {
     });
     await Promise.all(R.pending);
     if (ticket !== loadTicket) throw Error('superseded load');
-    ensureTarget(true); requestRender(); buildBar();
+    removeFallback(); ensureTarget(true); firstFrame = true; requestRender(); buildBar();
     return { tris: model.tris, edges: model.edges, faces: model.faceTotal };
   } catch (e) {
-    if (ticket === loadTicket) { closeMenu(); buildBar(); showMsg(t('bad') + (e && e.message ? e.message : e)); }
+    if (ticket === loadTicket) { setLoading(false); closeMenu(); buildBar(); showMsg(t('bad') + (e && e.message ? e.message : e)); }
     throw e;
   }
 }
@@ -2177,13 +2278,18 @@ window.addEventListener('message', function (e) {
   var d = e.data; if (d && d.glb instanceof ArrayBuffer) load(d.glb).catch(function () {});
 });
 window.addEventListener('resize', function () { requestRender(); });
-document.addEventListener('visibilitychange', function () { if (!document.hidden) requestRender(); });
+function visibilityChanged() {
+  if (!isVisible()) rotationTime = null;
+  paintLoading(); requestRender();
+}
+document.addEventListener('visibilitychange', visibilityChanged);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Внешний вход (ТЗ_ПРОСМОТРЩИК §1.3а)
 // ─────────────────────────────────────────────────────────────────────────────
 var api = {
   load: load,
+  setLoading: setLoading,
   getState: getState,
   setState: setState,
   onState: function (fn) { if (typeof fn === 'function') listeners.push(fn); },
@@ -2213,7 +2319,7 @@ var api = {
   },
   setLanguage: function (l, table) { if (l === 'custom' && table !== undefined) setTexts(table);
     lang = TEXT[l] ? l : 'ru'; document.documentElement.lang = lang === 'custom' ? '' : lang; buildBar(); status();
-    if (!gl && $('msg').style.display === 'flex') showMsg(t('nogl')); },
+    $('loading').textContent = t('loading'); },
   setTheme: function (th, css) {
     if (th === 'custom' && css !== undefined) $('customTheme').textContent = typeof css === 'string' ? css : '';
     theme = th === 'light' || th === 'custom' ? th : 'dark'; document.documentElement.dataset.theme = theme;
@@ -2229,9 +2335,9 @@ var api = {
     if (v.scale) vp.scale = +v.scale;
     if (v.visible !== undefined) vp.visible = !!v.visible;
     if (v.gesture !== undefined) vp.gesture = !!v.gesture;
-    placeControls(); requestRender();
+    placeControls(); visibilityChanged();
   },
-  fit: function () { if (model) { stopInertia(); fitAll(); } },
+  fit: fitView,
   setView: function (k) { setView(k); },
   setOrtho: function (on) { setOrtho(on); },
   camera: function () {                                            // для гейтов и хоста: базис камеры сейчас
@@ -2243,7 +2349,7 @@ var api = {
   labels: function () { return labelReport; },
   // для гейтов и для хоста: кадр сейчас (RGBA сверху вниз) и выбор грани в пикселе буфера
   renderNow: function () {
-    if (!model || !model.gpuReady) return null;
+    if (!canDraw()) return null;
     interacting = false; draw();
     var T = R.target, px = new Uint8Array(T.w * T.h * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.resolve); gl.readPixels(0, 0, T.w, T.h, gl.RGBA, gl.UNSIGNED_BYTE, px);
@@ -2265,10 +2371,14 @@ if (window.viewer && typeof window.viewer.on === 'function') {
   try {
     window.viewer.on('restore', function (s) { setState(s); });
     window.viewer.on('viewport', function (v) { if (!v.host) api.setViewport(v); });
-    window.viewer.on('hide', function () { closeMenu(); document.body.classList.remove('hot'); });
+    window.viewer.on('show', function () { shown = true; visibilityChanged(); });
+    window.viewer.on('hide', function () {
+      shown = false; visibilityChanged(); closeMenu(); document.body.classList.remove('hot');
+    });
   } catch (e) {}
 }
 buildBar();
+$('loading').textContent = t('loading');
 if (!document.createElement('canvas').getContext('webgl2')) showMsg(t('nogl'));
 else if (!window.viewer) showMsg(t('drop'));
 })();

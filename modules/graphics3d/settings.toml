@@ -92,6 +92,11 @@ views = ["front", "right", "top", "iso"]
 hardware = true
 
 [views]
+#@ title = { ru = "Предел легенды проверки видами", en = "Preview legend limit" }
+#@ help = { ru = "Максимум уникальных видимых позиций разметки в ответе render_preview.", en = "Maximum unique visible markup entries in a render_preview answer." }
+#@ min = 1
+#@ default = 128
+preview_legend_limit = 128
 #@ title = { ru = "Сторона одного вида, пикселей", en = "Side of one view, pixels" }
 #@ help = { ru = "Картинка видов для модели и проверка видами.", en = "The views picture for the model and the views check." }
 #@ default = 256

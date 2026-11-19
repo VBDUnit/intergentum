@@ -99,6 +99,7 @@ class ToolsStand(_ToolCalls):
         found, manifest = whole.meta.find_visible('graphics3d.manifest')
         self.assertEqual({entry['node'] for entry in manifest.values()}, {'plate', 'leg'})
         self.assertIn('SIDES'.lower(), text)
+        self.assertIn('192x168', text)
         text, (close,) = await self.answer('render_preview', scene='desk.m3d', objects='leg', views='front, top',
                                            projection='PERSP', size='64')
         self.assertEqual(close.visible_name.rsplit('.', 1)[0], 'desk_preview')
@@ -108,6 +109,19 @@ class ToolsStand(_ToolCalls):
         self.assertGreater(leg, leg_whole, 'на кадре детали она крупнее, чем на виде всей сцены')
         self.assertIn('leg', text)
         self.assertIn('PERSP', text)
+
+    async def test_preview_legend_limit_counts_each_visible_item_once(self):
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        settings = importlib.import_module('modules.graphics3d.state').SETTINGS.views
+        settings.preview_legend_limit = 2
+        text, (frame,) = await self.answer('render_preview', scene='desk.m3d', size='64')
+        _, manifest = frame.meta.find_visible('graphics3d.manifest')
+        self.assertEqual(len(manifest), 2)
+        settings.preview_legend_limit = 1
+        text, chunks = await self.answer('render_preview', scene='desk.m3d', size='64')
+        self.assertEqual(chunks, ())
+        self.assertIn('legend limit (1 visible entries)', text)
+        self.assertIn('SURFACE or OBJECT', text)
 
     async def test_preview_refuses_unknown_object_and_several(self):
         self.attach('desk', self.m3d.encode_m3d(self.scene()))
@@ -137,6 +151,7 @@ class ToolsStand(_ToolCalls):
                                            hardware='false')
         self.assertIn('scanline', text)
         self.assertIn('default views', text)
+        self.assertIn('128x168', text)
         single = await self.answer('get_viewport_screenshot', scene='desk.m3d', views='top', max_size='128',
                                    hardware='false')
         found, width = frame.meta.find_visible('image.width')

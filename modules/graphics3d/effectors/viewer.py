@@ -58,10 +58,14 @@ class ViewImageSession(Micro3dSession):
         mode = str(parameters['mode'])
         if mode not in IMAGE_MODES:
             raise EffectorInputError(f'mode is one of {", ".join(IMAGE_MODES)}; got {mode!r}')
+        level = str(parameters['markup_level'])
+        if mode == 'markup' and level not in MARKUP_LEVELS:
+            raise EffectorInputError(f'markup_level is one of {", ".join(MARKUP_LEVELS)}; got {level!r}')
         width, height = _size(parameters)
         scene = scene_of(await body(input), input.type_hint, parameters)
         with lib_axes(scene):
-            data = micro3d.view_image(scene, width=width, height=height, mode=mode)
+            data = micro3d.view_image(scene, width=width, height=height, mode=mode,
+                                      markup_level='polygon' if level == 'face' else level)
         return DetachedBinaryChunk(bytes(data), type_hint=PNG_HINT, extension='png')
 
 
@@ -78,6 +82,7 @@ def effectors(settings):
                   routable=False, lossy=True, cost=VIEW_COST, max_duration=CODEC_DURATION),
         Converter(name='converter_model_view_image', session=ViewImageSession, execution=EXECUTION_POOL_ONLY,
                   pairs=tuple((hint, PNG_HINT) for hint in formats.MODEL_HINTS),
-                  parameters=size + (Field('mode', 'str', default='hq'), multiplier),
+                  parameters=size + (Field('mode', 'str', default='hq'),
+                                     Field('markup_level', 'str', default='surface'), multiplier),
                   routable=False, lossy=True, cost=VIEW_COST, max_duration=CODEC_DURATION),
     ]

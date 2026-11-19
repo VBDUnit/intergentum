@@ -65,6 +65,9 @@ async def render_scene_view(chunk_id, op, args, api=None):
                       if value is not None}
         if isinstance(args.get('mode'), str):
             parameters['mode'] = args['mode']
+        saved = args.get('state')
+        if parameters.get('mode') == 'markup' and isinstance(saved, dict) and isinstance(saved.get('level'), str):
+            parameters['markup_level'] = saved['level']
         made = await state.CTX.kernel_get_effector_atomic('converter_model_view_image').invoke_async(chunk, parameters)
         return PNG_HINT, bytes(await made.read_all_async())
     except EffectorInputError as error:

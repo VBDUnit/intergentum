@@ -66,13 +66,12 @@
   // Отказ — словами в поле просмотрщика, не пустотой (плашка п.8: ошибки не молчат; трасса владельца 13.11 — поле
   // было пустым без единого слова). Свой слой поверх страницы: внутренности страницы либы мост не трогает.
   var FAILED = {
-    ru: { not_scene: 'Это не 3D-сцена.', bad_input: 'Сцена не читается: ', call: 'Не удалось получить сцену: ',
-          page: 'Страница не смогла показать сцену: ' },
-    en: { not_scene: 'This is not a 3D scene.', bad_input: 'The scene cannot be read: ', call: 'Could not get the scene: ',
-          page: 'The page could not show the scene: ' }
+    ru: { not_scene: 'Это не 3D-сцена.', bad_input: 'Сцена не читается: ', call: 'Не удалось получить сцену: ' },
+    en: { not_scene: 'This is not a 3D scene.', bad_input: 'The scene cannot be read: ', call: 'Could not get the scene: ' }
   };
 
   function failed(key, detail) {
+    M.setLoading(false);
     var words = FAILED[V.lang] || FAILED.en;
     var box = document.createElement('div');
     box.setAttribute('role', 'alert');
@@ -82,14 +81,16 @@
     document.body.appendChild(box);
   }
 
-  Promise.resolve(V.call('glb')).then(function (answer) {
+  M.setLoading(true);
+  Promise.resolve().then(function () { return V.call('glb'); }).then(function (answer) {
     var data = answer && answer.payload !== undefined ? answer.payload : answer;
     if (data && data.error) {
       if (data.error === 'not_scene') failed('not_scene');
       else failed(data.error === 'bad_input' ? 'bad_input' : 'call', data.text || data.error);
       return;
     }
-    return Promise.resolve(M.load(data)).catch(function (error) { failed('page', error && error.message || error); });
+    // Страница завершает загрузку первым кадром, резервной картинкой или своим сообщением об ошибке.
+    return M.load(data).catch(function () {});
   }, function (error) {                                    // отказ вызова: код окна (not-found, timeout, failed…)
     failed('call', error && (error.code || error.message) || error);
   });

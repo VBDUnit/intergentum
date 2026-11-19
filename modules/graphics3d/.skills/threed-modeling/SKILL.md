@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-modeling
-description: Builds and changes 3D parts and scenes step by step with tools — parts with holes and chamfers, brackets, furniture, props — checking every edit by its report, contacts and a labelled picture; exports to glb, stl, obj and other formats. Use when a task asks to model, draw in 3D, make a part, a mesh or a scene, or convert a 3D file. Not for only describing a scene (use `threed-looking`); curves, modifiers (`threed-detailing`); materials, lights, final renders (`threed-rendering`).
+description: Builds, edits and exports 3D parts and scenes, including holes, chamfers and assemblies. Use for modeling or converting STL, GLB and other supported models. For inspection use threed-looking, for curves and mesh repair use threed-detailing, and for lighting or final images use threed-rendering.
 ---
 # Modeling in 3D
 
@@ -1240,8 +1240,11 @@ occlusion on all seven and surface markup with labels by default. For a small, t
 a hole, a joint), request a closer look:
 - `render_preview(scene="frame (5).m3d", objects="corner_left")` — the views frame that object close up;
 - `views="SIDES_AND_CORNERS"` — 14 views; `views="front, iso_front_right_top"` — just these;
-- `projection="PERSP"` — volume; `ORTHO` (default) — exact sizes and joints;
-- `get_viewport_screenshot(scene=…, level="POLYGON")` — every polygon labelled, when faces look alike.
+- `projection="PERSP"` shows depth. `ORTHO` helps locate features and joints.
+- Use `level="SURFACE"` to identify surfaces and `POLYGON` for a narrow check of individual polygons. If
+  the preview reports too many legend entries, use a coarser level or a smaller object or set of views.
+- `get_viewport_screenshot` and `render_preview` already use the configured viewport acceleration and
+  fall back to scanline. Set `hardware` on the screenshot only to override that setting.
 Nothing in the scene changes. Look before you guess; a wrong guess costs more than a picture.
 
 ## Scripts — a fallback, in small steps
@@ -1261,7 +1264,9 @@ last line loses all its work — booleans in scripts are as slow as in tools.
 
 ## Verify
 
-- Sizes and counts by `get_object_info` / `analyze_model` numbers, in the units asked.
+- Check sizes and counts with `get_object_info` or `analyze_model`. Name the coordinate frame, axis and units.
+  For a local size such as a diameter, check the geometry or parameters at the intended section.
+  Report bounds as bounds when that is the dimension the tool can confirm.
 - Contacts as planned: touching by face where parts meet; no "intersects" or "inside" where they must not.
 - `analyze_model` shows no problems you did not intend (floating, inside out, open, tiny).
 - The exported file reads back with `import_model` with the same objects.

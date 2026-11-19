@@ -64,11 +64,17 @@ def bgra8_chunk(width, height, data, source_format=''):
     return chunk
 
 
-def info(chunk):
+def metadata(chunk):
     """Сведения сырого чанка из меты (`images.raw`) — без чтения тела."""
     found, value = chunk.meta.find_visible(RAW_KEY)
     if not found or not isinstance(value, dict):
         raise RawError(f'raw image chunk {chunk.diagnostic_name} carries no {RAW_KEY} meta')
+    return value
+
+
+def info(chunk):
+    """Формат и размеры кадра с плавающей точкой для кодеков EXR и HDR."""
+    value = metadata(chunk)
     if value.get('pixel_format') not in ('bgra32f', 'gray32f'):
         raise RawError(f'raw image chunk {chunk.diagnostic_name} is {value.get("pixel_format")}, not float')
     return value

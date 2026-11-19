@@ -10,10 +10,11 @@ from kernel.entities.message import Message
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
-from modules.graphics3d import limits, state, texts
+from kernel.multimodal import EffectorInputError
+from modules.graphics3d import limits, rawimage, state, texts
 from modules.graphics3d.effectors.live import PROGRESS_KEY
 from modules.graphics3d.effectors.scene import ENGINES as RENDER_ENGINES
-from modules.graphics3d.effectors.scene import LEVELS, WARNINGS_KEY
+from modules.graphics3d.effectors.scene import LEGEND_LIMIT_EXCEEDED, LEVELS, WARNINGS_KEY
 from modules.graphics3d.effectors.scene import view_names as masks_view_names
 from modules.graphics3d.effectors.views import ASCII_MODES, MANIFEST_KEY
 from modules.graphics3d.lib import micro3d_masks as masks
@@ -116,12 +117,13 @@ async def get_viewport_screenshot(scene, level, max_size, views=None, camera=Non
         chunk, {'level': marking, 'views': views, 'camera': camera, 'width': width, 'height': height,
                 'markup': with_markup, 'hardware': on_card})
     result = named(frame, f'{stem(chunk, scene)}_viewport')
+    image = rawimage.metadata(result)
     found, manifest = result.meta.find_visible(MANIFEST_KEY)
     found_warnings, warnings = result.meta.find_visible(WARNINGS_KEY)
     where = (texts.text('shot_view', view=views) if views else texts.text('shot_camera', camera=camera) if camera
              else texts.text('shot_default'))
     lines = [texts.text('shot' if with_markup else 'shot_plain', scene=visible(chunk) or scene, level=marking,
-                        where=where, width=width, height=height,
+                        where=where, width=image['width_px'], height=image['height_px'],
                         engine=texts.text('engine_card' if on_card else 'engine_scanline'))]
     if with_markup:
         lines += legend(manifest if found else {})
@@ -171,14 +173,22 @@ async def render_preview(scene, views, level, projection, size, objects=None):
     if ',' in target:
         raise Refusal(texts.text('bad_argument', error='objects: one object (group several first)'))
     chunk, fmt = await scene_chunk(scene)
-    frame = await effector('converter_model_render').invoke_async(
-        chunk, {'level': marking, 'views': angles, 'camera': '', 'width': side * columns, 'height': side * rows,
-                'markup': True, 'hardware': bool(state.SETTINGS.viewport.hardware), 'focus': target, 'projection': look})
+    limit = state.SETTINGS.views.preview_legend_limit
+    try:
+        frame = await effector('converter_model_render').invoke_async(
+            chunk, {'level': marking, 'views': angles, 'camera': '', 'width': side * columns, 'height': side * rows,
+                    'markup': True, 'hardware': bool(state.SETTINGS.viewport.hardware), 'focus': target,
+                    'projection': look, 'manifest_limit': limit})
+    except EffectorInputError as error:
+        if error.text != LEGEND_LIMIT_EXCEEDED:
+            raise
+        raise Refusal(texts.text('preview_legend_limit', level=marking, limit=limit)) from None
     result = named(frame, f'{stem(chunk, scene)}_preview')
+    image = rawimage.metadata(result)
     found, manifest = result.meta.find_visible(MANIFEST_KEY)
     found_warnings, warnings = result.meta.find_visible(WARNINGS_KEY)
     lines = [texts.text('preview', scene=visible(chunk) or scene, views=angles, projection=look, level=marking,
-                        target=target or texts.text('preview_all'), width=side * columns, height=side * rows)]
+                        target=target or texts.text('preview_all'), width=image['width_px'], height=image['height_px'])]
     lines += legend(manifest if found else {})
     if found_warnings and warnings:
         lines.append(texts.text('warnings'))

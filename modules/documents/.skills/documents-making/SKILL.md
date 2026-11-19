@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: documents-making
-description: Makes and changes documents — docx, xlsx, pptx, pdf, GOST layouts — with charts, formulas, QR codes and barcodes, joins and splits pdf files, and checks every result by looking at its pages. Use when a task asks to write, fill, convert, edit or assemble a document. Not for only finding facts in documents (use `documents-reading`).
+description: Builds and edits documents and presentations with tables, figures and prepared image attachments. Use to write, fill, edit, convert or assemble a document. Use documents-reading to verify the finished result or extract its embedded pictures.
 ---
 # Making documents
 
@@ -1203,7 +1203,7 @@ deny: []
 
 Copy this checklist and tick items as you go:
 - [ ] 1. Make it: `create_document(…)` (or `edit_document` for a docx or xlsx you were given).
-- [ ] 2. Look: `render_pages_overview(file_path="<the new file>")` — layout, page breaks, tables, pictures.
+- [ ] 2. Look: `render_pages_overview(file_path="<the new file>")` — layout, page breaks and tables.
 - [ ] 3. Something is off — fix with one more call and look again.
 - [ ] 4. Verify, then report.
 
@@ -1258,8 +1258,9 @@ Which `style` each element takes in docx:
 - A property the format cannot express does not stop the document: the file is made, and the tool lists under it
   what did not apply (`[IGNORED] docx <span>: style text-align: …`). Read the list: move that property to where it
   works (here — to the `<p>`) or drop it; do not drop the rest of the design.
-- Pictures inside docx, pptx and xlsx show as grey boxes on `render_pages_overview`; in the file they are in place.
-  To look at a document with pictures, convert it to pdf (`convert_document`, `to="pdf"`) and look at that.
+- The page overview can use grey boxes for embedded images. Check the layout there. To check the actual
+  media in an office file, use `extract_images` from `documents-reading` on the resulting document. Open or
+  process an extracted image with its image tool so the pixels are decoded.
 
 ## Verify
 
@@ -1272,7 +1273,8 @@ Which `style` each element takes in docx:
 - Excel formulas: a cell starting with "=" is written as text unless you pass `formulas="true"`; then only common
   functions (sums, statistics, logic, text, dates, lookups inside the workbook) are accepted.
 - Formulas in TeX: braces around powers and indices longer than one sign; look at the picture.
-- A picture for the document: make it with your picture skill first, then put the attachment in.
+- Prepare pictures with `images-basics` and embed the resulting PNG or other supported image. For a typed
+  RAW frame, pass the original attachment to the image tool so the size and pixel format travel with it.
 
 ## When a call is denied
 

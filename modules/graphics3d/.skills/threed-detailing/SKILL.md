@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-detailing
-description: Adds curves, profiles and modifiers to a 3D scene — splines turned into meshes by extrude, revolve, sweep or loft, bevel and smoothing modifiers, bridging and cleaning meshes, splitting and grouping objects, merging scenes. Use with `threed-modeling` when a part needs a curved profile, a lathe shape, a pipe, rounded edges or mesh repair. Not for basic parts and booleans (use `threed-modeling`) or looks and renders (use `threed-rendering`).
+description: Adds curves and modifiers to 3D models and repairs meshes. Load after threed-modeling to sweep or revolve a profile, bridge faces, clean a mesh or group parts. Use threed-modeling for basic geometry and threed-rendering for materials, lighting and finished images.
 ---
 # Detailing a 3D scene
 
@@ -669,7 +669,8 @@ Copy this checklist and tick items as you go:
   parameters="axis: Z\nsegments: 48", name="vase")`.
 - [ ] 3. Rounded edges: `add_modifier(scene="vase (3).m3d", object_name="vase", type="BEVEL",
   parameters="width: 0.2\nsegments: 3")`; face edits later need `apply_modifiers` first.
-- [ ] 4. Look at the picture of the new version; a small place — `render_preview(…, objects="vase")`.
+- [ ] 4. Inspect the new version with the viewport tools from `threed-modeling`. For a local detail,
+  use `render_preview(…, objects="vase")`. Preview follows the hardware setting and scanline fallback.
 - [ ] 5. Back to `threed-modeling` steps for the rest.
 
 ## Verify

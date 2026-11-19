@@ -96,6 +96,16 @@ class ViewerStand(Graphics3dStandCase):
         self.assertEqual(kind, 'image/png')
         self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
 
+    async def test_fallback_markup_uses_surface_default_and_restores_level(self):
+        chunk = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
+        args = {'width': 96, 'height': 72, 'mode': 'markup'}
+        kind, surfaces = await self.view(chunk, 'png', args)
+        self.assertEqual(kind, 'image/png')
+        self.assertEqual(await self.view(chunk, 'png', {**args, 'state': {'level': 'surface'}}), (kind, surfaces))
+        face_kind, faces = await self.view(chunk, 'png', {**args, 'state': {'level': 'face'}})
+        self.assertEqual(face_kind, kind)
+        self.assertNotEqual(faces, surfaces)
+
     async def test_expected_refusals_are_answers(self):
         scene = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
         self.assertEqual(await self.view(scene, 'rotate'), ('struct', {'error': 'unknown_op'}))

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: images-looking
-description: Answers questions about what a picture shows — reads its text, counts things, finds objects with their boxes — by looking and zooming in instead of guessing. Use when a task asks what is in an image, to read a scan or a screenshot, to count or locate objects. Not for changing pictures (use `images-basics`).
+description: Examines picture contents, reads visible text and locates objects using zoom and crops. Use for questions about a screenshot, scan or photo. Use images-basics to inspect image metadata, edit a picture or convert a typed RAW attachment for a document.
 ---
 # Looking at pictures
 

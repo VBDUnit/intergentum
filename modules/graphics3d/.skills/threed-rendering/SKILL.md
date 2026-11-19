@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-rendering
-description: Makes a 3D scene look right and renders final pictures — node materials, textures, world light, cameras and framing, final renders by scanline, graphics card or path tracing, text renders. Use when a task asks for a beautiful or realistic picture of a 3D scene, materials, lighting or a camera angle. Not for building geometry (use `threed-modeling`) or a quick check picture (use `threed-looking`).
+description: Frames scene cameras, checks lighting and materials with quick GPU renders, and makes final scene images. Use when asked to choose a camera angle, set lighting or render a scene. Load threed-looking for diagnostic views or threed-modeling for changes to geometry.
 ---
 # Rendering a 3D scene
 
@@ -430,9 +430,13 @@ Copy this checklist and tick items as you go:
   nodes=…)` or a simple colour with `set_material` (`threed-modeling`).
 - [ ] 2. Light: `set_world(scene="desk (9).m3d", color="[0.8, 0.85, 1]", strength="1")`.
 - [ ] 3. Camera: `frame_objects(scene="desk (10).m3d", objects="top", margin="1.2")`.
-- [ ] 4. A quick render first: `render_scene(scene="desk (11).m3d", engine="WORKBENCH")`; look and fix.
-- [ ] 5. Final only when asked for quality: `render_scene(scene="desk (11).m3d", engine="CYCLES", samples="4")` —
-  minutes; the progress shows in the tool's own feed.
+- [ ] 4. Check form and framing with `get_viewport_screenshot(scene="desk (11).m3d", max_size="480")`
+  from `threed-looking` or `threed-modeling`. The viewport setting already selects GPU with scanline fallback.
+  Check the scene lights and materials with
+  `render_scene(scene="desk (11).m3d", engine="EEVEE", resolution_x="480", resolution_y="320")`.
+  EEVEE falls back to scanline if the GPU path fails. WORKBENCH uses standard lighting for form checks.
+- [ ] 5. Once camera and light are set, choose the requested final quality. For path tracing use
+  `render_scene(scene="desk (11).m3d", engine="CYCLES", samples="4")`. Follow progress in the tool's own feed.
 
 ## Verify
 
