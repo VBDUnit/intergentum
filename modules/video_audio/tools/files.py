@@ -22,6 +22,16 @@ class FileRefusal(Exception):
     """Файл не прочитан или не записан: текст для агента."""
 
 
+def _file_refusal(path, error):
+    if isinstance(error, FileNotFoundError):
+        key = 'file_missing'
+    elif isinstance(error, PermissionError):
+        key = 'file_denied'
+    else:
+        key = 'file_access_failed'
+    return FileRefusal(texts.text(key, path=path))
+
+
 async def read(path):
     """Файл → бинарный чанк (публичная функция модуля файлов)."""
     ctx = state.CTX
@@ -34,7 +44,7 @@ async def read(path):
     try:
         return await ctx.kernel_call_module_function_async(FILES, READ, path)
     except (OSError, ValueError) as error:          # ответ мира или негодный путь — агенту текстом
-        raise FileRefusal(texts.text('file_failed', path=path, error=error)) from None
+        raise _file_refusal(path, error) from None
 
 
 async def write(chunk, dest):
@@ -49,4 +59,4 @@ async def write(chunk, dest):
     try:
         await ctx.kernel_call_module_function_async(FILES, WRITE, chunk, dest, True)
     except (OSError, ValueError) as error:
-        raise FileRefusal(texts.text('file_failed', path=dest, error=error)) from None
+        raise _file_refusal(dest, error) from None

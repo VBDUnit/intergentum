@@ -236,6 +236,12 @@ class Guarded:
     расходилось между двумя режимами.
     """
 
+    def report_progress(self, command, phase, done, total=None):
+        """Данные прогона вне файлового доступа. Хост без приёмника пропускает отметку."""
+        report = getattr(self._inner, 'report_progress', None)
+        if report is not None:
+            report(command, phase, done, total)
+
     def __init__(
         self,
         inner: Any,

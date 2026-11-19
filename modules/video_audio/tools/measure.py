@@ -11,10 +11,13 @@
 Тело тонкое: вход декодируется один раз (декодер модуля в пуле), меряют анализаторы модуля в пуле
 (`effectors/audio_measure.py`), ответ — их тексты. Пределы длины — `limits.ANALYSIS_SECONDS` (довод там же): право
 роли — первая линия, тело — вторая. Снапшот-контракт — «рестарт», как у всех тулов модуля."""
+from kernel.multimodal import EffectorInputError
 from kernel.tools import ToolArgument
 from modules.video_audio import limits, pcm, texts
-from modules.video_audio.tools.common import (GROUP_AUDIO, TIMEOUT_AUDIO, TIMEOUT_SET, Refusal, descriptor, effector,
-                                              fragment, number, raw_of, refusing, source, sources, text)
+from modules.video_audio.lib import microaudio
+from modules.video_audio.tools.common import (GROUP_AUDIO, TIMEOUT_AUDIO, TIMEOUT_SET, Refusal, audio_window, descriptor,
+                                              fragment, invoke, number, refusing, source, sources, text)
+from modules.video_audio.tools.progress import Progress
 
 #: `what` → анализатор модуля. Сводка — тот же анализатор, что у `audio_summarize`, на одном звуке.
 ANALYZERS = {'summary': 'analyzer_audio_summary', 'loudness': 'analyzer_audio_loudness',
@@ -71,38 +74,34 @@ def band_of(value):
     return low, high
 
 
-def _length_ms(raw):
-    return pcm.info(raw)['duration_ms']
-
-
-def _view(raw, span):
-    """Длина отрезка `from`…`to` в мс; пустой — отказ; длиннее предела анализа — отказ текстом."""
-    total = _length_ms(raw)
-    end = total if span['to_ms'] < 0 else min(span['to_ms'], total)
-    length = end - span['from_ms']
-    if length <= 0:
-        raise Refusal(texts.text('empty_fragment', length=_seconds_text(total)))
-    if length > limits.ANALYSIS_SECONDS * 1000.0:
-        raise Refusal(texts.text('measure_too_long', limit=limits.ANALYSIS_SECONDS, length=_seconds_text(length)))
-    return length
-
-
-def _short(raw, name):
-    length = _length_ms(raw)
-    if length > limits.ANALYSIS_SECONDS * 1000.0:
-        raise Refusal(texts.text('sound_too_long', name=name, length=_seconds_text(length),
-                                 limit=limits.ANALYSIS_SECONDS))
+async def _short_window(chunk, window, *, whole=False):
+    try:
+        raw, _ = await audio_window(chunk, window, limit_ms=limits.ANALYSIS_SECONDS * 1000.0)
+    except EffectorInputError as error:
+        reason, _, length = error.text.partition(':')
+        if reason != 'video_audio.window_long':
+            raise
+        key = 'sound_too_long' if whole else 'measure_too_long'
+        name = chunk.visible_name
+        if length:
+            raise Refusal(texts.text(key, name=name, length=_seconds_text(float(length)),
+                                     limit=limits.ANALYSIS_SECONDS)) from None
+        raise Refusal(texts.text('analysis_limit', limit=limits.ANALYSIS_SECONDS)) from None
+    return raw
 
 
 @refusing
 async def audio_measure(what, channel, band, audio=None, path='', **span):
     wanted = measures(what)
     channel, (low, high) = channel_of(channel), band_of(band)
-    chunk = await source(audio, path, 'audio')
-    raw, _ = await raw_of(chunk)
     window = fragment(span.get('from'), span.get('to'))
-    _view(raw, window)
-    count = len(pcm.info(raw)['tracks'])
+    chunk = await source(audio, path, 'audio')
+    raw = await _short_window(chunk, window)
+    info = pcm.info(raw)
+    if info['duration_ms'] == 0:
+        total = info.get('source_duration_ms')
+        raise Refusal(texts.text('empty_fragment', length=_seconds_text(total) if total is not None else '—'))
+    count = len(info['tracks'])
     if channel >= count:
         raise Refusal(texts.text('no_channel', channel=channel, count=count))
     answers = []
@@ -110,24 +109,25 @@ async def audio_measure(what, channel, band, audio=None, path='', **span):
         if name == 'stereo' and count < 2:
             answers.append(texts.text('mono_no_stereo'))
             continue
-        parameters = dict(window)
+        parameters = {}
         if name in WITH_CHANNEL:
             parameters['channel'] = channel
         if name in WITH_BAND:
             parameters.update(band_low_hz=low, band_high_hz=high)
         if name == 'summary':
             parameters['names'] = [chunk.visible_name]
-        found = await effector(ANALYZERS[name]).invoke_async([raw] if name == 'summary' else raw, parameters)
+        found = await invoke(ANALYZERS[name], [raw] if name == 'summary' else raw, parameters)
         answers.append(found['text'])
     return '\n\n'.join(answers)
 
 
 async def _short_raws(chunks):
     raws = []
+    progress = Progress()
     for chunk in chunks:
-        raw, _ = await raw_of(chunk)
-        _short(raw, chunk.visible_name)
-        raws.append(raw)
+        await progress.ctx.kernel_wait_world_resumed_async()
+        raws.append(await _short_window(chunk, fragment(None, None), whole=True))
+        progress.show('progress_items', done=len(raws), total=len(chunks))
     return raws
 
 
@@ -148,7 +148,7 @@ async def audio_compare(align, audio=None, path='', **span):
     if len(chunks) != 2:
         raise Refusal(texts.text('exactly_two', count=len(chunks)))
     raws = await _short_raws(chunks)
-    found = await effector('analyzer_audio_comparison').invoke_async(raws, window | aligned)
+    found = await invoke('analyzer_audio_comparison', raws, window | aligned)
     return f'a = {chunks[0].visible_name}\nb = {chunks[1].visible_name}\n\n{found["text"]}'
 
 
@@ -157,10 +157,17 @@ async def audio_summarize(audio=None, path=''):
     chunks = await sources(audio, path, 'audio')
     if len(chunks) > limits.SUMMARY_SOUNDS:
         raise Refusal(texts.text('too_many_sounds', count=len(chunks), limit=limits.SUMMARY_SOUNDS))
-    raws = await _short_raws(chunks)
-    found = await effector('analyzer_audio_summary').invoke_async(
-        raws, {'names': [chunk.visible_name for chunk in chunks]})
-    return found['text']
+    report = microaudio.Report(kind='summarize', rows=[], captions=[])
+    progress = Progress()
+    whole = fragment(None, None)
+    for chunk in chunks:
+        await progress.ctx.kernel_wait_world_resumed_async()
+        raw = await _short_window(chunk, whole, whole=True)
+        found = await invoke('analyzer_audio_summary', [raw], {'names': [chunk.visible_name]})
+        report['rows'].extend(found['values']['rows'])
+        report['captions'].extend(found['values']['captions'])
+        progress.show('progress_measured', done=len(report['rows']), total=len(chunks))
+    return report.text()
 
 
 def tools(settings):

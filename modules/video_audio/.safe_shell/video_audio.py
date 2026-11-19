@@ -26,7 +26,7 @@ ffmpeg отвечает тем, чем ответила бы такая сбор
 **Кто что делает.**
 
     рабочий процесс   разбор видео и звука, фильтры, кодирование, весь вывод
-    сторона хозяина   только файлы: прочитать, сведения, список папки, записать
+    сторона хозяина   файлы и короткие сообщения о работе в ленту прогона
 
 ⚠ **Тяжёлые импорты — внутри главных методов**: файл грузят обе стороны.
 
@@ -167,7 +167,14 @@ def _сессия(данные, звук=True):
 # ═════════════════════════ сторона хозяина ═════════════════════════
 
 class _Файлы:
-    """Тонкая сторона хозяина. Только обращение наружу; пути — как написал агент."""
+    """Тонкая сторона хозяина. Доступ к файлам и прогресс текущего прогона."""
+
+    @host("media_progress")
+    async def прогресс(self, access, данные):
+        if isinstance(данные, (tuple, list)) and len(данные) == 3:
+            метод = getattr(access, "report_progress", None)
+            if метод is not None:
+                метод(self._команда, *данные)
 
     @host("read")
     async def читать(self, access, пути):
@@ -283,6 +290,18 @@ class _КонтекстВПотоке:
         self._ctx = ctx
         self._цикл = цикл
         self.channel = _КаналВПотоке(ctx.channel, цикл)
+        self._прогресс = None
+
+    def ход(self, этап, сделано=0, всего=None):
+        # Через границу передаём изменения пакетами. Частоту сообщений ленты
+        # ограничивает рабочий секундомер на системной стороне оболочки.
+        if self._ctx.channel is None:
+            return
+        шаг = 32 if этап == "frames" else 1000
+        раньше = self._прогресс
+        if раньше is None or этап != раньше[0] or сделано < раньше[1] or сделано - раньше[1] >= шаг:
+            self.синхронно("media_progress", (этап, сделано, всего))
+            self._прогресс = этап, сделано
 
     def синхронно(self, метод, данные):
         return asyncio.run_coroutine_threadsafe(
@@ -1022,70 +1041,32 @@ async def _разобрать_вход(ctx, имя):
     return _разобрать(имя, данные), None
 
 
-def _отрезок_окнами(ф, начало=None, конец=None):
-    """(в рабочем потоке) Sound файла на [начало, конец) секунд — тот же, что
-    `_срез(decode(файл), начало, конец)`, но декодируется только отрезок.
+def _отрезок_окнами(ф, начало=None, конец=None, ход=None):
+    """Sound на точном интервале. Предысторию декодера выбирает библиотека."""
+    with _ma().open_file(ф.источник, block_samples=_БЛОК) as файл:
+        частота = файл.info.sample_rate
+        a = 0 if начало is None else max(0, round(начало * частота))
+        b = None if конец is None else max(a, round(конец * частота))
+        полная = файл.info.duration_samples
+        граница = полная if b is None else b if полная is None else min(b, полная)
+        всего = None if граница is None else round(max(0, граница - a) * 1000 / частота)
+        if ход is not None:
+            ход("decode_audio", 0, всего)
 
-    Перемотка — к отсчёту, округлённому как в `_срез`. Если первый блок после неё не
-    `settled` (Opus, AAC с SBR/PS), файл читается с начала с отбросом — выход тогда бит в бит
-    как у непрерывного декода."""
-    ma = _ma()
-    частота = ф.частота_звука
-    n = ф.отсчётов
-    a = 0 if начало is None else min(n, max(0, int(round(начало * частота))))
-    b = None if конец is None else max(a, int(round(конец * частота)))
-    for с_перемоткой in ((True, False) if a else (False,)):
-        файл = ma.open_file(ф.источник, block_samples=_БЛОК)
-        try:
-            позиция = 0
-            if с_перемоткой:
-                позиция = файл.seek(sample=a)
-            каналы = None
-            вид = None
-            роли = None
-            точно = True
-            while b is None or позиция < b:
-                блок = файл.read()
-                if блок is None:
-                    break
-                if каналы is None:
-                    каналы = [bytearray() for _ in range(блок.channels)]
-                    вид = блок.sample_format
-                    роли = list(блок.channel_roles)
-                    точно = блок.settled
-                    if с_перемоткой and not точно:
-                        break
-                elif блок.channels != len(каналы):
-                    if len(каналы) == 1 and блок.channels == 2:
-                        каналы.append(bytearray(каналы[0]))
-                        роли = list(блок.channel_roles)
-                    else:
-                        raise _БитыйВход("channels")
-                bps = ma.bytes_per_sample(блок.sample_format)
-                с = max(a, позиция) - позиция
-                по = блок.sample_count if b is None else min(блок.sample_count, b - позиция)
-                if по > с:
-                    for к in range(блок.channels):
-                        каналы[к] += блок.tracks[к].samples[с * bps:по * bps]
-                позиция += блок.sample_count
-        finally:
-            файл.close()
-        if с_перемоткой and not точно:
-            continue                     # не точно после перемотки — с начала с отбросом
-        if каналы is None:
-            вид = "s16"
-            каналы = [bytearray() for _ in range(ф.каналов_звука)]
-            роли = ["mono"] if ф.каналов_звука == 1 else ["left", "right"][:ф.каналов_звука]
-        return _новый_звук(ma.Track(каналы[к], частота, вид, роли[к] if к < len(роли)
-                                    else "mono") for к in range(len(каналы)))
+        def блок(позиция):
+            сделано = round((позиция - a) * 1000 / частота)
+            итог = всего if всего is None or сделано <= всего else None
+            ход("decode_audio", сделано, итог)
+
+        return файл.read_window(a, b, on_block=блок if ход is not None else None)
 
 
-async def _звук_файла(ф, начало=None, конец=None):
+async def _звук_файла(ф, начало=None, конец=None, ход=None):
     """Sound звукового входа на отрезке: из готового (байты) или окнами."""
     if ф.звук_готовый is not None:
         return _срез(ф.звук_готовый, начало, конец)
     try:
-        return await asyncio.to_thread(_отрезок_окнами, ф, начало, конец)
+        return await asyncio.to_thread(_отрезок_окнами, ф, начало, конец, ход)
     except _ma().UnsupportedError as e:
         raise _НетВозможности(str(e))
     except _ma().AudioError:
@@ -1485,6 +1466,29 @@ class _ПлохойФильтр(Exception):
                  "aformat", "pan", "asetrate", "anull", "amix", "concat", "showspectrumpic",
                  "showwavespic", "asplit", "split", "alimiter", "showspectrumtext"}
 ИСТОЧНИКИ = {"sine", "anullsrc", "color"}
+
+
+_ТОЛЬКО_СЛОЖНЫЕ = frozenset(("showspectrumpic", "showwavespic", "amix", "concat"))
+
+
+def _план_фильтров(текст, разрешены, *, сложный=False):
+    граф = _разобрать_граф(текст or "")
+    после_текста = False
+    for цепочка in граф:
+        if сложный:
+            после_текста = False
+        for ф in цепочка:
+            if ф.имя not in разрешены:
+                raise _Отказ("No such filter: '%s'\nInvalid argument\n" % ф.имя)
+            if после_текста:
+                raise _Отказ("Filter showspectrumtext must be the last one in the chain\n")
+            if ф.имя == "showspectrumtext":
+                try:
+                    _опции_текста_ffmpeg(ф)
+                except _ПлохойТекст as error:
+                    raise _Отказ(str(error) + "\n") from error
+                после_текста = True
+    return граф
 
 
 # ── видео ──
@@ -2311,12 +2315,12 @@ async def _открыть_вход(ctx, вход, журнал):
     return ф
 
 
-async def _подгрузить_звук(файлы, границы):
+async def _подгрузить_звук(файлы, границы, ход):
     """Звуковые входы окнами: декодировать ровно те отрезки, что возьмёт выход."""
     for ф in файлы:
         if ф.вид == "склейка":
             # части склейки берутся целиком (`_звук_входа(часть, None, None)`)
-            await _подгрузить_звук(ф.части, lambda _: (None, None))
+            await _подгрузить_звук(ф.части, lambda _: (None, None), ход)
             continue
         if ф.вид != "звук" or ф.звук_готовый is not None:
             continue
@@ -2324,7 +2328,7 @@ async def _подгрузить_звук(файлы, границы):
         if ключ in ф.отрезки:
             continue
         try:
-            ф.отрезки[ключ] = await _звук_файла(ф, *ключ)
+            ф.отрезки[ключ] = await _звук_файла(ф, *ключ, ход=ход)
         except (_БитыйВход, _НетВозможности):
             raise _Отказ("%s: Invalid data found when processing input\n" % ф.имя)
 
@@ -2490,6 +2494,8 @@ def _флаги_ffmpeg():
     flags=_флаги_ffmpeg(),
 )
 class Ffmpeg(_Файлы):
+    _команда = "ffmpeg"
+
     @main
     async def run(self, ctx, *words, **_):
         # тело — в своём потоке: либы читают файл окнами синхронно (см. _в_потоке)
@@ -2544,38 +2550,32 @@ class Ffmpeg(_Файлы):
         for о, з in глобальные:
             if о in ("-filter_complex", "-lavfi"):
                 граф_текст = з
+        if not выходы:
+            if хвост:
+                журнал.предупреждение("Trailing option(s) found in the command: may be ignored.\n")
+            raise _Отказ("At least one output file must be specified\n")
+        граф = None if граф_текст is None else _план_фильтров(граф_текст, ФИЛЬТРЫ_ВИДЕО | ФИЛЬТРЫ_ЗВУКА,
+                                                              сложный=True)
+        планы = [(
+            _план_фильтров(выход.взять("-vf", "-filter:v", "-filter"), ФИЛЬТРЫ_ВИДЕО),
+            _план_фильтров(выход.взять("-af", "-filter:a"), ФИЛЬТРЫ_ЗВУКА - _ТОЛЬКО_СЛОЖНЫЕ),
+        ) for выход in выходы]
         файлы = []
         for н, вход in enumerate(входы):
             ф = await _открыть_вход(ctx, вход, журнал)
             ф.строка = вход
             файлы.append(ф)
             журнал.инфо(_описание_входа(н, ф))
-        if not выходы:
-            if хвост:
-                журнал.предупреждение("Trailing option(s) found in the command: may be ignored.\n")
-            raise _Отказ("At least one output file must be specified\n")
-        # граф фильтров: один на всю строку
-        граф = None
-        if граф_текст is not None:
-            граф = _разобрать_граф(граф_текст)
-            for цепочка in граф:
-                for ф in цепочка:
-                    if ф.имя not in ФИЛЬТРЫ_ВИДЕО | ФИЛЬТРЫ_ЗВУКА:
-                        raise _Отказ("[AVFilterGraph @ 0x55d0c1e41a80] No such filter: '%s'\n"
-                                     "Error initializing complex filters.\nInvalid argument\n"
-                                     % ф.имя)
-        код = 0
-        for н, выход in enumerate(выходы):
-            код = await self._выход(ctx, н, выход, файлы, граф, перезапись, не_писать, журнал)
+        for н, (выход, план) in enumerate(zip(выходы, планы)):
+            код = await self._выход(ctx, н, выход, файлы, граф, план, перезапись, не_писать, журнал)
             if код:
                 return код
         return 0
 
-    async def _выход(self, ctx, номер, выход, файлы, граф, перезапись, не_писать, журнал):
+    async def _выход(self, ctx, номер, выход, файлы, граф, план, перезапись, не_писать, журнал):
         имя = выход.имя
-        af = выход.взять("-af", "-filter:a") or ""
-        текстовый = "showspectrumtext" in af or (граф is not None and any(
-            ф.имя == "showspectrumtext" for ц in граф for ф in ц))
+        аудиограф = граф if граф is not None else план[1]
+        текстовый = any(ф.имя == "showspectrumtext" for цепочка in аудиограф for ф in цепочка)
         if текстовый and (имя.lower().endswith(".txt") or имя == "-") and \
                 выход.взять("-f") in (None, "data", "spectrumtext"):
             вид, кодек = "text", None
@@ -2627,8 +2627,10 @@ class Ffmpeg(_Файлы):
             return начало, конец
 
         # Звуковые файлы (окнами): отрезок выхода декодируется заранее — дальше код синхронный.
-        await _подгрузить_звук(файлы, границы)
-        потоки = await self._потоки(выход, файлы, граф, хочет_видео, хочет_звук, границы, вид)
+        if хочет_звук or граф is not None:
+            await _подгрузить_звук(файлы, границы, ctx.ход)
+        ctx.ход("process")
+        потоки = await self._потоки(выход, файлы, граф, план, хочет_видео, хочет_звук, границы, вид)
         if not потоки:
             raise _Отказ("Output file #%d does not contain any stream\n" % номер)
         if "t" in потоки and вид != "text":
@@ -2643,7 +2645,7 @@ class Ffmpeg(_Файлы):
         return await self._записать(ctx, номер, выход, вид, кодек, кодер_з, потоки, файлы,
                                     журнал)
 
-    async def _потоки(self, выход, файлы, граф, хочет_видео, хочет_звук, границы, вид):
+    async def _потоки(self, выход, файлы, граф, план, хочет_видео, хочет_звук, границы, вид):
         """Что идёт в выход: {'v': (поток кадров, частота, откуда, фильтр-описание),
         'a': (Sound, откуда)}."""
         итог = {}
@@ -2688,7 +2690,7 @@ class Ffmpeg(_Файлы):
                 поток = self._с_нуля(поток, начало if ф.вид != "картинка" else 0.0)
                 фильтр = выход.взять("-vf", "-filter:v", "-filter")
                 if фильтр:
-                    поток, частота = self._цепочка_видео(поток, частота, фильтр)
+                    поток, частота = self._цепочка_видео(поток, частота, план[0])
                 итог["v"] = (поток, частота, (н, ф), фильтр)
         if хочет_звук:
             найдено = найти("a", вид_карт.get("a"))
@@ -2699,7 +2701,7 @@ class Ffmpeg(_Файлы):
                 if звук is not None:
                     фильтр = выход.взять("-af", "-filter:a")
                     if фильтр:
-                        звук = self._цепочка_звука(звук, фильтр)
+                        звук = self._цепочка_звука(звук, план[1])
                     if isinstance(звук, _Текст):
                         итог["t"] = (звук, (н, ф), фильтр)
                     else:
@@ -2712,44 +2714,24 @@ class Ffmpeg(_Файлы):
             yield _Кадр(max(0.0, к.t - сдвиг), к.w, к.h, к.bgr)
 
     @staticmethod
-    def _цепочка_видео(поток, частота, текст):
-        for цепочка in _разобрать_граф(текст):
+    def _цепочка_видео(поток, частота, граф):
+        for цепочка in граф:
             for ф in цепочка:
-                if ф.имя not in ФИЛЬТРЫ_ВИДЕО:
-                    raise _Отказ("[AVFilterGraph @ 0x55d0c1e41a80] No such filter: '%s'\n"
-                                 "Error reinitializing filters!\nFailed to inject frame into "
-                                 "filter network: Invalid argument\nError while processing the "
-                                 "decoded data for stream #0:0\nConversion failed!\n" % ф.имя)
                 поток, частота = _видеофильтр(поток, ф, частота)
                 if ф.имя == "palettegen":
                     поток = Ffmpeg._палитра(поток)
         return поток, частота
 
     @staticmethod
-    def _цепочка_звука(звук, текст):
-        for цепочка in _разобрать_граф(текст):
+    def _цепочка_звука(звук, граф):
+        for цепочка in граф:
             for ф in цепочка:
-                if isinstance(звук, _Текст):
-                    raise _Отказ("Filter showspectrumtext must be the last one in the chain\n"
-                                 "Error reinitializing filters!\nConversion failed!\n")
                 if ф.имя == "showspectrumtext":
-                    try:
-                        звук = _текст_ffmpeg(звук, ф)
-                    except _ПлохойТекст as e:
-                        raise _Отказ("[Parsed_showspectrumtext_0 @ 0x55d0c1e41a80] %s\nError "
-                                     "reinitializing filters!\nConversion failed!\n" % e)
-                    continue
-                if ф.имя not in ФИЛЬТРЫ_ЗВУКА or ф.имя in ("showspectrumpic", "showwavespic",
-                                                           "amix", "concat"):
-                    raise _Отказ("[AVFilterGraph @ 0x55d0c1e41a80] No such filter: '%s'\n"
-                                 "Error reinitializing filters!\nFailed to inject frame into "
-                                 "filter network: Invalid argument\nError while processing the "
-                                 "decoded data for stream #0:0\nConversion failed!\n" % ф.имя)
+                    return _текст_ffmpeg(звук, ф)
                 try:
                     звук = _звукофильтр(звук, ф)
-                except _ПлохойФильтр:
-                    raise _Отказ("[Parsed_%s_0 @ 0x55d0c1e41a80] Invalid argument\nError "
-                                 "reinitializing filters!\nConversion failed!\n" % ф.имя)
+                except _ПлохойФильтр as error:
+                    raise _Отказ("[Parsed_%s_0] Invalid argument\nConversion failed!\n" % ф.имя) from error
         return звук
 
     @staticmethod
@@ -2949,6 +2931,7 @@ class Ffmpeg(_Файлы):
                     первый = к
                     журнал.инфо(self._описание_выхода(номер, имя, вид, кодек, к, частота))
                 всего += 1
+                ctx.ход("frames", всего)
                 if вид == "gif":
                     гиф.append(к)
                     continue
@@ -3061,6 +3044,7 @@ class Ffmpeg(_Файлы):
 
     async def _записать_звук(self, ctx, номер, выход, вид, кодер_з, потоки, журнал):
         звук, откуда, _ = потоки["a"]
+        ctx.ход("process")
         ac = выход.взять("-ac")
         ar = выход.взять("-ar")
         try:
@@ -3216,7 +3200,7 @@ _ОПЦИИ_ТЕКСТА_FFMPEG = (
 )
 
 
-def _текст_ffmpeg(звук, ф):
+def _опции_текста_ffmpeg(ф):
     """Фильтр showspectrumtext: опции ffmpeg → ручки TextSpectrogram."""
     свойства, ручки = {}, {}
     известные = {о: (с, вид) for о, с, вид, _ in _ОПЦИИ_ТЕКСТА_FFMPEG}
@@ -3242,6 +3226,11 @@ def _текст_ffmpeg(звук, ф):
             ручки["rows"] = int(ф.поз[0])
         except ValueError:
             raise _ПлохойТекст("Unable to parse option value \"%s\" for 'rows'" % ф.поз[0])
+    return свойства, ручки
+
+
+def _текст_ffmpeg(звук, ф):
+    свойства, ручки = _опции_текста_ffmpeg(ф)
     return _Текст(_текст_звука(звук, свойства, **ручки))
 
 
@@ -3601,6 +3590,8 @@ def _подходит_поток(указание, i, д, номер_вида):
                         ("-version", False), ("-h", False), ("-f", True))],
 )
 class Ffprobe(_Файлы):
+    _команда = "ffprobe"
+
     @main
     async def run(self, ctx, *words, **_):
         # тело — в своём потоке: либы читают файл окнами синхронно (см. _в_потоке)
@@ -3683,7 +3674,10 @@ class Ffprobe(_Файлы):
                 прочитано = None
                 if считать and д.вид == "video":
                     if ф.вид == "видео":
-                        прочитано = sum(1 for _ in _кадры_видео(ф.данные))
+                        прочитано = 0
+                        ctx.ход("frames")
+                        for прочитано, _ in enumerate(_кадры_видео(ф.данные), 1):
+                            ctx.ход("frames", прочитано)
                     else:
                         прочитано = 1
                 поля, располож, теги = _поля_дорожки(ф, i, д, прочитано)
@@ -3987,6 +3981,8 @@ async def _открыть_sox(ctx, имя, прога="sox"):
            for б in "DdsrcbpeatBTVq"],
 )
 class Soxi(_Файлы):
+    _команда = "soxi"
+
     @main
     async def run(self, ctx, *files, **флаги):
         # тело — в своём потоке: либы читают файл окнами синхронно (см. _в_потоке)
@@ -4783,7 +4779,7 @@ def _trim_одним_куском(арг, частота, отсчётов):
     return начало, конец
 
 
-def _перекодировать_кусками(ф, кодер, формат, писать):
+def _перекодировать_кусками(ф, кодер, формат, писать, ход):
     """(в рабочем потоке) Файл блоками → кодер → `писать(байты)` пачками по ~1 МиБ."""
     ma = _ma()
     файл = ma.open_file(ф.источник, block_samples=_БЛОК)
@@ -4794,6 +4790,7 @@ def _перекодировать_кусками(ф, кодер, формат, �
             if формат is not None and дорожки[0].sample_format != формат:
                 дорожки = [ma.convert(д, формат) for д in дорожки]
             пачка += кодер.write(дорожки)
+            ход("encode_audio", round((блок.start_sample + блок.sample_count) * 1000 / блок.sample_rate))
             if len(пачка) >= 1 << 20:
                 писать(bytes(пачка))
                 пачка = bytearray()
@@ -4856,7 +4853,8 @@ async def _sox_кусками(ctx, ф, биты_входа, тип_вых, оп_
             raise _НеЗаписалось(беда)
 
     try:
-        await asyncio.to_thread(_перекодировать_кусками, ф, кодер, формат, писать)
+        ctx.ход("encode_audio")
+        await asyncio.to_thread(_перекодировать_кусками, ф, кодер, формат, писать, ctx.ход)
     except _НеЗаписалось as о:
         raise _ОтказSox("sox FAIL formats: can't open output file `%s': %s\n" % (выход, о))
     except ma.AudioError:
@@ -4897,6 +4895,8 @@ async def _sox_кусками(ctx, ф, биты_входа, тип_вых, оп_
                         ("--multi-threaded", False))],
 )
 class Sox(_Файлы):
+    _команда = "sox"
+
     @main
     async def run(self, ctx, *words, **_):
         # тело — в своём потоке: либы читают файл окнами синхронно (см. _в_потоке)
@@ -4988,7 +4988,7 @@ class Sox(_Файлы):
                     начало, конец = границы
                     эффекты = эффекты[1:]
             try:
-                звук = await _звук_файла(о, начало, конец)
+                звук = await _звук_файла(о, начало, конец, ctx.ход)
             except (_БитыйВход, _НетВозможности):
                 raise _ОтказSox("sox FAIL formats: can't open input file `%s': could not open "
                                 "input file\n" % о.имя)
@@ -5029,6 +5029,7 @@ class Sox(_Файлы):
         else:
             звук = звуки[0]
         контекст = {}
+        ctx.ход("process")
         for имя, арг in эффекты:
             звук = _эффект_sox(звук, имя, арг, контекст)
         if "norm" in г:

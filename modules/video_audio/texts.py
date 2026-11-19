@@ -23,7 +23,23 @@ TEXTS = {
                'en': 'the file is broken or not supported ({error}).'},
     'too_heavy': {'ru': 'задача слишком тяжёлая или необычная для обработки: возьмите фрагмент короче и повторите.',
                   'en': 'the task is too heavy or unusual to process: take a shorter fragment and try again.'},
-    'failed': {'ru': 'обработка не удалась: {error}', 'en': 'processing failed: {error}'},
+    'failed': {'ru': 'обработка не удалась; подробности доступны оператору.',
+               'en': 'processing failed; diagnostics are available to the operator.'},
+    'unsupported_audio': {'ru': 'этот формат или режим чтения звука не поддерживается.',
+                          'en': 'this audio format or reading mode is not supported.'},
+    'malformed_audio': {'ru': 'звуковой файл или отсчёты повреждены.', 'en': 'the audio file or samples are damaged.'},
+    'malformed_video': {'ru': 'видеоконтейнер повреждён или недоступен.', 'en': 'the video container is damaged or unavailable.'},
+    'video_argument': {'ru': 'запрошенная дорожка, формат или режим чтения видео недоступны.',
+                       'en': 'the requested track, format or video reading mode is unavailable.'},
+    'audio_argument': {'ru': 'входы или параметры несовместимы с этим замером.',
+                       'en': 'the inputs or parameters are incompatible with this measurement.'},
+    'progress_decode': {'ru': 'Идёт декодирование.', 'en': 'Decoding.'},
+    'progress_encode': {'ru': 'Идёт кодирование.', 'en': 'Encoding.'},
+    'progress_spectrum': {'ru': 'Идёт расчёт спектра.', 'en': 'Calculating the spectrum.'},
+    'progress_frames': {'ru': 'Читаются кадры.', 'en': 'Reading frames.'},
+    'progress_process': {'ru': 'Идёт обработка.', 'en': 'Processing.'},
+    'progress_items': {'ru': 'Подготовлено {done} из {total}.', 'en': 'Prepared {done} of {total}.'},
+    'progress_measured': {'ru': 'Измерено звуков: {done} из {total}.', 'en': 'Measured {done} of {total} sounds.'},
     'not_decodable': {'ru': '{name}: кадры этого видео не читаются (нужен H.264 8 бит 4:2:0); звук и субтитры '
                             'доступны тулами video_extract_audio и video_subtitles.',
                       'en': '{name}: the frames of this video cannot be decoded (H.264 8-bit 4:2:0 is needed); the '
@@ -52,7 +68,9 @@ TEXTS = {
     'no_files_door': {'ru': 'файлы недоступны: модуль файлов не загружен; дайте звук или видео вложением.',
                       'en': 'files are not available: the files module is not loaded; give the audio or video as an '
                             'attachment.'},
-    'file_failed': {'ru': '{path}: {error}', 'en': '{path}: {error}'},
+    'file_missing': {'ru': '{path}: файл не найден.', 'en': '{path}: no such file.'},
+    'file_denied': {'ru': '{path}: доступ запрещён.', 'en': '{path}: access denied.'},
+    'file_access_failed': {'ru': '{path}: файл недоступен.', 'en': '{path}: the file could not be accessed.'},
     'written': {'ru': 'записано: {path} ({size} байт)', 'en': 'written: {path} ({size} bytes)'},
     'copy_extension': {'ru': 'дорожка — {codec}, как есть она пишется в файл .{extension}: возьмите dest с этим '
                              'расширением или format=wav.',
@@ -76,6 +94,8 @@ TEXTS = {
                               'фрагмент audio_keep_fragment.',
                        'en': '{name}: {length} s — only sounds up to {limit} s can be compared or summarized; take a '
                              'fragment with audio_keep_fragment.'},
+    'analysis_limit': {'ru': 'для анализа доступно не больше {limit} с. Выберите более короткий фрагмент.',
+                       'en': 'at most {limit} s can be analyzed. Choose a shorter fragment.'},
     'empty_fragment': {'ru': 'отрезок from…to пуст: звук длится {length} с.',
                        'en': 'the from…to fragment is empty: the sound is {length} s long.'},
     'mono_no_stereo': {'ru': 'stereo: звук моно (один канал) — стерео-картины нет.',
@@ -88,6 +108,8 @@ TEXTS = {
                         'en': '{count} sounds, at most {limit} in one summary.'},
     'spectrum_head': {'ru': 'доминирующая частота: {dominant} Гц; спектр (Гц: дБ):',
                       'en': 'dominant frequency: {dominant} Hz; spectrum (Hz: dB):'},
+    'spectrum_no_dominant': {'ru': 'Доминирующая частота не найдена. Спектр (Гц: дБ).',
+                             'en': 'No dominant frequency found. Spectrum (Hz: dB).'},
 }
 
 

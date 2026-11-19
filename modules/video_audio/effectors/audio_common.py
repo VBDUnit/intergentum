@@ -5,7 +5,9 @@
 Закодированный звук читается окнами (источник над чанком, `ChunkSource`); сырой — телом целиком (обработчики работают
 над сырьём в памяти воркера). Синхронные тела: в воркере пула попытка чтения удаётся всегда, в процессе системы тело
 не в памяти — штатный отказ синхронной попытки."""
-from kernel.multimodal import read_all_or_refuse
+from functools import wraps
+
+from kernel.multimodal import EffectorInputError, read_all_or_refuse
 from modules.video_audio import formats, pcm
 from modules.video_audio.effectors.common import ChunkSource
 from modules.video_audio.lib import microaudio
@@ -13,6 +15,23 @@ from modules.video_audio.lib import microaudio
 
 class AudioInputError(ValueError):
     """Вход эффектора — не тот звук, который он принимает."""
+
+
+def audio_input(operation):
+    """Ошибки входа переводит владелец операции до границы воркера."""
+    @wraps(operation)
+    def run(*args, **kwargs):
+        try:
+            return operation(*args, **kwargs)
+        except microaudio.LimitExceededError as error:
+            raise EffectorInputError('video_audio.audio_budget') from error
+        except microaudio.UnsupportedError as error:
+            raise EffectorInputError('video_audio.unsupported_audio') from error
+        except microaudio.ArgumentError as error:
+            raise EffectorInputError('video_audio.audio_argument') from error
+        except (microaudio.MalformedError, pcm.PcmError, AudioInputError) as error:
+            raise EffectorInputError('video_audio.malformed_audio') from error
+    return run
 
 
 def load_raw(chunk):
@@ -52,11 +71,11 @@ def mono(sound):
 
 
 def segments(sound, threshold_db, min_seconds):
-    """Участки тишины и звука по среднему всех каналов: `[{start_ms, end_ms, silent}, …]` подряд. Тишина короче
+    """Тишина по RMS каждой дорожки: `[{start_ms, end_ms, silent}, …]` подряд. Тишина короче
     `min_seconds` — часть звука (короткий звук, наоборот, не тонет в тишине: у либы `min_len_ms` склеивает любые
     короткие участки с соседями)."""
     merged = []
-    for segment in microaudio.silence_segments(mono(sound), threshold_db, 20.0, 0.0):
+    for segment in microaudio.silence_segments(sound, threshold_db, 20.0, 0.0, measure='max_rms'):
         silent = segment['silent'] and segment['end_ms'] - segment['start_ms'] >= min_seconds * 1000.0
         if merged and merged[-1]['silent'] == silent:
             merged[-1]['end_ms'] = segment['end_ms']

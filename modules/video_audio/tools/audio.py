@@ -7,7 +7,7 @@ from kernel.tools import ToolArgument
 from modules.video_audio import pcm, texts
 from modules.video_audio.limits import BANDS_PER_OCTAVE, PROFILES
 from modules.video_audio.tools.common import (GROUP_AUDIO, TIMEOUT_AUDIO, TIMEOUT_INFO, Refusal, apply, audio_kind,
-                                              clock, deliver, descriptor, effector, encode, flag, fragment,
+                                              clock, deliver, audio_window, descriptor, invoke, encode, flag, fragment,
                                               milliseconds, number, png_or_raw, raw_of, refusing, source, sources,
                                               text, typed)
 
@@ -50,7 +50,7 @@ async def _input(chunks, path):
 async def audio_info(audio=None, path=''):
     chunk = await _input(audio, path)
     fmt = await audio_kind(chunk)
-    found = await effector('analyzer_audio_info').invoke_async(chunk if fmt == 'raw' else typed(chunk, fmt))
+    found = await invoke('analyzer_audio_info', chunk if fmt == 'raw' else typed(chunk, fmt))
     return texts.text('audio_info', format=f'{found["format"]} ({found["subtype"]})' if found['subtype'] else
                       found['format'], duration=clock(found['duration_ms'] / 1000.0), rate=found['sample_rate'],
                       channels=found['track_count'], sample_format=found['sample_format'],
@@ -66,7 +66,7 @@ def _silence_parameters(threshold_db, min_seconds):
 @refusing
 async def audio_silence(threshold_db, min_seconds, audio=None, path=''):
     raw, _ = await raw_of(await _input(audio, path))
-    found = await effector('analyzer_audio_silence_segments').invoke_async(
+    found = await invoke('analyzer_audio_silence_segments',
         raw, _silence_parameters(threshold_db, min_seconds))
     return '\n'.join(texts.text('silence_line', start=clock(s['start_s']), end=clock(s['end_s']),
                                 kind=texts.text('silence' if s['is_silent'] else 'sound'))
@@ -75,9 +75,11 @@ async def audio_silence(threshold_db, min_seconds, audio=None, path=''):
 
 @refusing
 async def audio_spectrum(audio=None, path='', **span):
-    raw, _ = await raw_of(await _input(audio, path))
-    found = await effector('analyzer_audio_spectrum').invoke_async(raw, _fragment(span.get('from'), span.get('to')))
-    lines = [texts.text('spectrum_head', dominant=round(found['dominant_hz'], 1))]
+    fragment = _fragment(span.get('from'), span.get('to'))
+    raw, _ = await audio_window(await _input(audio, path), fragment)
+    found = await invoke('analyzer_audio_spectrum', raw)
+    dominant = found['dominant_hz']
+    lines = [texts.text('spectrum_head', dominant=round(dominant, 1)) if dominant else texts.text('spectrum_no_dominant')]
     lines += [f'{hz:g}: {db:g}' for hz, db in found['pairs']]
     return '\n'.join(lines)
 
@@ -85,7 +87,7 @@ async def audio_spectrum(audio=None, path='', **span):
 @refusing
 async def audio_dtmf(audio=None, path=''):
     raw, _ = await raw_of(await _input(audio, path))
-    found = await effector('analyzer_audio_dtmf').invoke_async(raw)
+    found = await invoke('analyzer_audio_dtmf', raw)
     if not found['tones']:
         return texts.text('no_dtmf')
     return '\n'.join(f'{clock(tone["start_s"])} – {clock(tone["end_s"])}: {tone["symbol"]}' for tone in found['tones'])
@@ -110,12 +112,12 @@ async def audio_spectrogram(musical, profile, bands_per_octave, pitch_events, au
     if kind not in ('png', 'text'):
         raise ValueError(f'as: png or text, got {kind!r}')
     view = _text_view(musical, profile, bands_per_octave, pitch_events)
-    raw, _ = await raw_of(await _input(audio, path))
     fragment = _fragment(span.get('from'), span.get('to'))
+    raw, _ = await audio_window(await _input(audio, path), fragment)
     if kind == 'text':
-        made = await effector('converter_audio_spectrogram_text').invoke_async(raw, fragment | view)
+        made = await invoke('converter_audio_spectrogram_text', raw, view)
         return made.text
-    return await deliver(await png_or_raw(await effector('converter_audio_spectrogram').invoke_async(raw, fragment)), dest)
+    return await deliver(await png_or_raw(await invoke('converter_audio_spectrogram', raw)), dest)
 
 
 # --- правка ---
@@ -123,10 +125,8 @@ async def audio_spectrogram(musical, profile, bands_per_octave, pitch_events, au
 @refusing
 async def audio_keep_fragment(audio=None, path='', dest='', **span):
     fragment = _fragment(span.get('from'), span.get('to'))
-    step = {'op': 'cut', 'from_ms': fragment['from_ms']}
-    if fragment['to_ms'] >= 0:
-        step['to_ms'] = fragment['to_ms']
-    return await deliver(await apply(await _input(audio, path), [step]), dest)
+    raw, fmt = await audio_window(await _input(audio, path), fragment)
+    return await deliver(await encode(raw, fmt), dest)
 
 
 @refusing
@@ -176,7 +176,7 @@ async def audio_filter(kind, frequency, q, audio=None, path='', dest=''):
 async def audio_strip_silence(threshold_db, min_seconds, audio=None, path='', dest=''):
     chunk = await _input(audio, path)
     raw, fmt = await raw_of(chunk)
-    made = await effector('processor_audio_strip_silence').invoke_async(
+    made = await invoke('processor_audio_strip_silence',
         raw, _silence_parameters(threshold_db, min_seconds))
     if pcm.info(made)['duration_ms'] <= 0:
         raise Refusal(texts.text('empty_result'))
@@ -197,7 +197,7 @@ async def audio_convert(format, sample_rate, channels, bitrate, audio=None, path
     if (sample_rate or '').strip():
         steps.append({'op': 'resample', 'sample_rate': int(number(sample_rate, 'sample_rate', 8000, 192000))})
     if steps:
-        raw = await effector('processor_audio_apply').invoke_async(raw, {'steps': steps})
+        raw = await invoke('processor_audio_apply', raw, {'steps': steps})
     target = 'mpeg' if format == 'mp3' else 'wav'
     parameters = {'bitrate': int(number(bitrate, 'bitrate', 32, 320))} if target == 'mpeg' and (bitrate or '').strip() \
         else None
@@ -216,21 +216,21 @@ async def _raws(chunks, path):
 @refusing
 async def audio_concat(gap, audio=None, path='', dest=''):
     raws, fmt = await _raws(audio, path)
-    made = await effector('processor_audio_concat').invoke_async(raws, {'gap_ms': _ms(gap, 'gap', 0.0)})
+    made = await invoke('processor_audio_concat', raws, {'gap_ms': _ms(gap, 'gap', 0.0)})
     return await deliver(await encode(made, fmt), dest)
 
 
 @refusing
 async def audio_merge(audio=None, path='', dest=''):
     raws, fmt = await _raws(audio, path)
-    return await deliver(await encode(await effector('processor_audio_merge').invoke_async(raws), fmt), dest)
+    return await deliver(await encode(await invoke('processor_audio_merge', raws), fmt), dest)
 
 
 @refusing
 async def audio_generate(wave, frequency, seconds, db, dest=''):
     if wave not in WAVES:
         raise ValueError(f'wave: {", ".join(WAVES)}, got {wave!r}')
-    tone = await effector('generator_audio_tone').invoke_async({
+    tone = await invoke('generator_audio_tone', {
         'wave': wave, 'frequency': number(frequency, 'frequency', 1, 24000),
         'seconds': number(seconds, 'seconds', 0.01, 600), 'db': number(db, 'db', -60, 0, default=-6.0),
         'sample_rate': 48000})

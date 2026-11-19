@@ -13,7 +13,7 @@
 моно у стерео; `LimitExceededError` — слишком тяжело) — наружу, тул превращает их в текст отказа."""
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Field, Schema, SingleShotSession
 from modules.video_audio import formats
-from modules.video_audio.effectors.audio_common import load_any
+from modules.video_audio.effectors.audio_common import audio_input, load_any
 from modules.video_audio.effectors.common import PROCESS_DURATION, PYTHON_COST
 from modules.video_audio.lib import microaudio
 
@@ -55,6 +55,7 @@ def _window(sound, parameters):
 
 
 class LoudnessSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         start, end = _span(parameters)
         report = microaudio.loudness(load_any(input), start_ms=start, end_ms=end)
@@ -62,6 +63,7 @@ class LoudnessSession(SingleShotSession):
 
 
 class StereoSession(SingleShotSession):
+    @audio_input
     def process(self, input, parameters):
         start, end = _span(parameters)
         report = microaudio.stereo_stats(load_any(input), start_ms=start, end_ms=end)
@@ -72,6 +74,7 @@ class EnvelopeSession(SingleShotSession):
     """Огибающая текстом (`TextEnvelope`): строка — момент, дБ от пика и столбик, метки атаки, пика, полки, среза,
     хвоста; в шапке — итог `envelope_shape`. Числа — того же `envelope_shape`."""
 
+    @audio_input
     def process(self, input, parameters):
         start, end = _span(parameters)
         renderer = microaudio.TextEnvelope()
@@ -85,6 +88,7 @@ class PitchEventsSession(SingleShotSession):
     """События высоты: ступенька, глиссандо, модуляция (вибрато, FM), появление и пропадание линии. Полоса — где
     искать линии (`min_hz`…`max_hz` либы); нет полосы — умолчания либы."""
 
+    @audio_input
     def process(self, input, parameters):
         start, end = _span(parameters)
         band = _band(parameters)
@@ -97,6 +101,7 @@ class PitchEventsSession(SingleShotSession):
 class PartialsSession(SingleShotSession):
     """Линии спектра со временем жизни, f0, гармоники, неплатность, боковые FM/AM, кольцевая; вердикт «чем сделано»."""
 
+    @audio_input
     def process(self, input, parameters):
         start, end = _span(parameters)
         report = microaudio.partials(load_any(input), start_ms=start, end_ms=end, max_lines=parameters['max_lines'],
@@ -112,17 +117,22 @@ class SummarySession(SingleShotSession):
     """Сводка набора: строка на звук (длина, пики, громкость, яркость, корреляция, огибающая, f0, вердикт,
     предупреждения). Отрезок `from_ms`…`to_ms` — у каждого звука; имена — параметром (видимые имена вложений)."""
 
+    @audio_input
     def process(self, input, parameters):
         sounds = [_window(sound, parameters) for sound in _sounds(input)]
         names = list(parameters['names']) or None
         report = microaudio.summarize(sounds, names=names)
-        return answer(report, report.text())
+        result = answer(report, report.text())
+        result['values']['rows'] = report['rows']
+        result['values']['captions'] = report['captions']
+        return result
 
 
 class ComparisonSession(SingleShotSession):
     """Два звука рядом: меры и разностная сетка. Выравнивание — по первой атаке (`onset`), по началу (`start`) или
     сдвигом `b` на `shift_ms` (`shift`); окно `from_ms`…`to_ms` — от выровненного начала."""
 
+    @audio_input
     def process(self, input, parameters):
         first, second = _sounds(input)
         align = parameters['align']

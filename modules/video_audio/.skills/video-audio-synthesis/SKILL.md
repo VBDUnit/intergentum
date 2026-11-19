@@ -18,7 +18,7 @@ change one knob, and repeat until the numbers say what you meant. A person liste
 - `run_python` with `packages: "Pydub"` — renders the sound: paste the blocks of `references/blocks.md`, then your
   recipe; write WAV to `/mnt/results/`. Scripts are slow: one sound up to about 1 s per call.
 - `audio_measure` — numbers of one sound: `what=summary` first; then `envelope`, `pitch`, `partials`, `stereo`,
-  `loudness` as needed. At most 10 s at a time.
+  `loudness` as needed. At most 20 s at a time.
 - `audio_compare` — your render against the sample, or two variants; aligned by the attack.
 - `audio_summarize` — a table of a whole set: loudness and character side by side.
 - `audio_spectrogram` with `as=text` — a map of what sounds where; on a sound under 0.5 s it switches to 2 ms rows
@@ -276,10 +276,10 @@ tools:
           max: 2
           inner:
             assert: audio.within_limits
-            max_seconds: 10
-            max_bytes: 67108864
-            max_flac_bytes: 67108864
-            max_lossy_bytes: 400000
+            max_seconds: 20
+            max_bytes: 134217728
+            max_flac_bytes: 134217728
+            max_lossy_bytes: 800000
       path:
         constraint: |
           assert: bool.at_least_n
@@ -381,10 +381,10 @@ tools:
           max: 16
           inner:
             assert: audio.within_limits
-            max_seconds: 10
-            max_bytes: 67108864
-            max_flac_bytes: 67108864
-            max_lossy_bytes: 400000
+            max_seconds: 20
+            max_bytes: 134217728
+            max_flac_bytes: 134217728
+            max_lossy_bytes: 800000
       path:
         constraint: |
           assert: bool.at_least_n

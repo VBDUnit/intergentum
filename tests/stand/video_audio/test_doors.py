@@ -70,6 +70,15 @@ class ShellDoorTest(ShellStandCase):
         with open(os.path.join(self.work, 'f.png'), 'rb') as stream:
             self.assertEqual(stream.read(8), b'\x89PNG\r\n\x1a\n')
 
+    async def test_unknown_audio_filter_refuses_before_opening_input(self):
+        text = self.text_of(await self.call(f'ffmpeg -i {self.work}/missing.mp3 -af astats -f null -',
+                                            'ffmpeg', paths=f'{self.work} r'))
+        self.assertIn("No such filter: 'astats'", text)
+        self.assertNotIn('No such file', text)
+        known = self.text_of(await self.call('ffmpeg -filters', 'ffmpeg'))
+        self.assertIn('showspectrumtext', known)
+        self.assertNotIn('astats', known)
+
 
 class FacadeDoorTest(HeavyStandCase):
     async def asyncSetUp(self):
@@ -80,6 +89,15 @@ class FacadeDoorTest(HeavyStandCase):
         self.room_id, self.root = self.room(self.kernel)
         self.module_state = importlib.import_module(f'modules.{heavy_support.MODULE}.state')
         self.work = os.path.realpath(self.tmp_dir())
+
+    async def test_av_points_standalone_audio_to_pydub(self):
+        await self.catalog_ready()
+        golden(self.work, 'lecture.mp3')
+        _, answer = await self.call(script=f'import av\nav.open("{self.work}/lecture.mp3")',
+                                    packages='PyAV', paths=f'{self.work} r')
+        text = self.text_of(answer)
+        self.assertIn('pydub.AudioSegment.from_file', text)
+        self.assertNotIn('video data is damaged', text)
 
     async def test_facades_read_video_and_audio(self):
         """Скрипты так, как их пишет модель (фасады под TyphonHeavy 0.11): `import`, `with`, цикл по кадрам,
