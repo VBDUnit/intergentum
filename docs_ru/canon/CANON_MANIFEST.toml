@@ -81,14 +81,14 @@
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "0ba198626e1efe2f350e366613460830"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "c0f15e27c1b2aaa330f5d45279c1e025"
-"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "c1c09ea7c9ba6c800d4846c3c2d58bcf"
+"docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "b928342fc24d106c466c2af338693965"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "6f8579467f6ed44e931c0464450bc702"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "077b460502eeed54d8829636a7d4c2b9"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "2805bdd5188be1d9c7e807bdf39569df"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "826a027825bf2a01734be4f178aadb5a"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "88f2340bee7eca185d0cebf5729eda98"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "87bc6d599878ec6dbdf3fdf4b08db41f"
-"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "90bdd555be6955d6e6eaf782e7fe0aea"
+"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "a52ef65e179311ba0a91af00d77fbaa9"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
 "docs_ru/canon/concept/kernel/concept_000_overview.md" = "5a1d0f39100bea27faaeabf8ffd5c5b2"
@@ -160,7 +160,7 @@
 "docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "9b0516d8c91281c63b4a4be7403353e8"
 "docs_ru/canon/concept/modules/concept_module_typhon_light.md" = "819f607b367da3d345a592219dcf924e"
 "docs_ru/canon/concept/modules/concept_module_universal_access.md" = "579391ae568a17a8ebf5e0dbe1b7680f"
-"docs_ru/canon/concept/modules/concept_module_video_audio.md" = "495f8c4af6d01b70c54e62df0ceefe51"
+"docs_ru/canon/concept/modules/concept_module_video_audio.md" = "36ca0bc6f15486ebd4fb5a636878c647"
 "docs_ru/canon/concept/modules/concept_modules_external_streams.md" = "93fb0bd1c1ec6dfe469858606692f5e9"
 
 [[history]]
@@ -1316,4 +1316,9 @@ files = 158
 [[history]]
 date = "2026-11-19"
 verdict = "owner-2026-11-19: 3D viewer rotation and diagnostic renders"
+files = 158
+
+[[history]]
+date = "2026-11-19"
+verdict = "owner-2026-11-19: audio windows, video compression and SafeShell progress"
 files = 158
