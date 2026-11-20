@@ -280,10 +280,18 @@ class Router(_Node):
             self.print(state.CTX.kernel_generate_tool_call_text_atomic(SEND, (('target_activity_id', target.value),
                                                                               ('text', text))))
 
-    def finish(self, message, text):
-        """Ответ графа — последним сообщением корня (отметка «разобрано» — до него)."""
-        composition.mark_handled(self.me.id, message.id.value)
-        self.print(text)
+    @staticmethod
+    def result(message, text):
+        """Результат тула состоит из разобранного текста письма и его вложений по ссылке."""
+        chunks = message.chunks
+        for index, chunk in enumerate(chunks):
+            if isinstance(chunk, TextChunk):
+                # Первый текстовый чанк прочитан как текст письма. Разбор убирает строку отправителя и варианты.
+                if chunk.text != text:
+                    body = (text,) if text else ()
+                    chunks = chunks[:index] + body + chunks[index + 1:]
+                break
+        return chunks or (text,)
 
 
 async def _wait(node, predicate):

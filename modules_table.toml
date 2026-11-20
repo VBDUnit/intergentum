@@ -896,8 +896,8 @@ critical = false
 "texts.py" = "7f83b1b35c0f9d2aa1096d90c839209e"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/edges.py" = "4945225862204f79ae305573d4c451fa"
-"tools/graph.py" = "dc539ca4dec26b39f8d31ac8f8da1cb2"
-"tools/node.py" = "470f0878f8dbffa39648d0a097edfdc0"
+"tools/graph.py" = "fa3bf2939aad0dfb751affb1a4fea4a9"
+"tools/node.py" = "39e51342e9897c37cfaf9de290db9fbd"
 
 [gui]
 critical = true

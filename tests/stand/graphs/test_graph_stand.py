@@ -3,6 +3,9 @@
 """Граф целиком (ТЗ graphs §4, §10 п.4–5): `graph_io` в текущей комнате и `static_graph` в своей — узлы-программы на
 поддельном `calculate`, задача идёт от корня по связям, ответ узла корню — ответ графа; без права вызвавшего на узел —
 отказ, ничего не создано; битое описание — отказ."""
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
 from tests.stand.graphs._support import GraphsStandCase
 
 #: Наблюдатель — агент без связей и задачи (молчит): граф обязан содержать агента и не меньше двух узлов (решение
@@ -65,6 +68,44 @@ class GraphTest(GraphsStandCase):
         arrived = await self.wait_for(lambda: any('мир!' in text for text in self.texts(self.kernel, self.root)), 20)
         self.assertTrue(arrived, self.texts(self.kernel, self.root))
 
+    async def test_static_graph_forwards_attachments_from_final_letter(self):
+        graph = ('nodes:\n  - name: helper\n    prompt: "Ты помощник."\n' + WATCHER +
+                 'links:\n  - between: [helper, "{{self}}"]\n    description: итог\n')
+        for text in ('Вердикт: ОК', ''):
+            with self.subTest(text=text):
+                previous = len(self.notifications(self.kernel, code='graphs.created'))
+                launch = await self.tool(self.root, 'static_graph', (('graph', graph),))
+                self.assertIn('room_', launch.text)
+                self.assertTrue(await self.wait_for(
+                    lambda: len(self.notifications(self.kernel, code='graphs.created')) > previous))
+                created = self.notifications(self.kernel, code='graphs.created')[-1].payload
+                root_id, _ = self.code('common').parse_id(created['root'])
+                helper, _ = self.code('common').parse_id(created['nodes']['helper'])
+                room_id = self.acts.kernel_get_activity_atomic(root_id).room_id
+
+                with self.as_tester():
+                    binary = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'illustrated story',
+                                                                                    extension='docx')
+                    attachments = (binary, TextChunk('Примечание к рассказу')) if text else (binary,)
+                    self.acts.kernel_add_message_atomic(helper, Message(attachments, author=helper))
+                    names = '\n'.join(chunk.visible_name for chunk in attachments)
+                    arguments = (('target_activity_id', root_id.value), ('chunks', names))
+                    if text:
+                        arguments += (('text', text), ('variants', 'Принять\nВернуть'))
+                    call = self.kernel.kernel_generate_tool_call_text_atomic('send_message', arguments)
+                    self.acts.kernel_add_message_atomic(helper, Message((TextChunk(call),), author=helper))
+
+                await self.wait_gone(self.kernel, room_id)
+                delivered = [message for message in self.acts.kernel_get_feed_messages_non_atomic(self.root)
+                             if message.meta.try_get(AREA_GLOBAL, 'inference.from') == (True, room_id.value)]
+                self.assertEqual(len(delivered), 1)
+                chunks = delivered[0].chunks_non_atomic()
+                if text:
+                    self.assertIsInstance(chunks[0], TextChunk)
+                    self.assertEqual(chunks[0].text, text)
+                    chunks = chunks[1:]
+                self.assertEqual(chunks, attachments)
+
     async def test_descriptions_have_no_unescaped_keys(self):
         """Трасса `raleigh` 09.11: `{{self}}` двумя скобками в английском описании `static_graph` сборщик описаний
         ролей принимал за ключ подстановки, и агент видел «(not available)». Буквальные скобки — тройные."""
@@ -106,7 +147,6 @@ class GraphTest(GraphsStandCase):
         self.assertFalse(self.notifications(self.kernel, code='graphs.created'))
 
     async def test_agent_node_gets_projection_task_and_idle_mark_and_dies_with_graph(self):
-        from kernel.entities.meta import AREA_GLOBAL
         await self.call_module_async('roles', 'roles_set_tool_grant', self.root, 'create_agent',
                                      {'tool': 'create_agent', 'arguments': {'role': {'constraint': 'assert: const.true'}}},
                                      'add')
