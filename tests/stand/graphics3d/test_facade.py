@@ -7,6 +7,7 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import os
+from pathlib import Path
 import shutil
 import tempfile
 
@@ -57,6 +58,54 @@ class FacadeStand(HeavyStandCase):
         text = self.text_of(answer)
         self.assertNotIn('Error', text.split('\n')[0], text)
         self.assertIn("box", text.lower(), text)
+
+    async def test_checkpoint_load_replaces_scene_and_preserves_its_settings(self):
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        checkpoint = Path(self.work, 'checkpoint.m3d')
+        saved = Path(self.work, 'saved.m3d')
+        source = micro3d.Scene(unit=0.001)
+        container = source.add_empty(name='world')
+        source.add_camera(name='first', parent=container)
+        camera = source.add_camera(name='chosen', parent=container)
+        source.set_active_camera(camera)
+        source.environment = micro3d.Environment(value=(0.1, 0.2, 0.3), strength=0.4)
+        source.check.tol_rel = 0.01
+        source.surfaces.angle = 47
+        removed = source.add_box(name='removed', parent=container)
+        source.names.node_names(removed)
+        box = source.add_box(name='keep', parent=container)
+        face_names = dict(source.names.node_names(box))
+        source.remove_node(removed)
+        checkpoint.write_bytes(micro3d.encode_m3d(source))
+
+        script = f'''import bpy
+old = bpy.data.worlds.new(name="Old world")
+old.color = (0.7, 0.3, 0.1)
+bpy.context.scene.world = old
+try:
+    m3d.restore(b"invalid")
+except ValueError:
+    print(bpy.context.scene.world.name)
+print(m3d.load({str(checkpoint)!r}, replace=True))
+print(bpy.context.scene.camera.name)
+bpy.ops.mesh.primitive_cube_add()
+m3d.save({str(saved)!r})
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('Old world', output, self.text_of(answer))
+        self.assertIn('chosen', output, self.text_of(answer))
+        self.assertTrue(saved.is_file(), self.text_of(answer))
+        result = micro3d.decode_m3d(saved.read_bytes()).scene
+        self.assertEqual(result.unit, source.unit)
+        self.assertEqual(result.environment.mean, source.environment.mean)
+        self.assertEqual(result.active_camera().name, 'chosen')
+        self.assertEqual((result.check.tol_rel, result.surfaces.angle), (0.01, 47))
+        nodes = {node.name: node for node in result.iter_nodes()}
+        self.assertEqual(dict(result.names.node_names(nodes['keep'])), face_names)
+        self.assertEqual(len(result.root.children[0].children), 4, nodes)
 
     async def test_default_countersink_reaches_cad(self):
         await self.catalog_ready()

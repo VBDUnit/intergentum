@@ -524,12 +524,19 @@ def _needs_nodes(v):
     return False
 
 
-def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None):
+def decode_m3d(data, scene=None, name="m3d", limits=None, parent=None, *, scene_factory=None):
     """Байты `.m3d` → `ImportResult`. В новую сцену (по умолчанию) — со всем: окружение, активная
-    камера, шрифты, короткие имена; в данную — узлы под `parent` (имена граней — реестром той сцены)."""
+    камера, шрифты, короткие имена; в данную — узлы под `parent` (имена граней — реестром той сцены).
+    `scene_factory(limits=...)` позволяет хосту создать свою пустую Scene для полной загрузки."""
     data = as_bytes(data, "decode_m3d")
     fresh = scene is None
-    if fresh:
+    if scene_factory is not None:
+        if not fresh or parent is not None or not callable(scene_factory):
+            raise MalformedError("m3d: scene_factory is a callable for a new scene, without scene or parent")
+        scene = scene_factory(limits=limits)
+        if not isinstance(scene, Scene) or scene.root.children:
+            raise MalformedError("m3d: scene_factory must return a new empty Scene")
+    elif fresh:
         scene = Scene(limits)
     with scene._process():
         h = scene.h

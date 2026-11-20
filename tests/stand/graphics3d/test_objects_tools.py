@@ -117,6 +117,40 @@ class ObjectsToolsStand(_ToolCalls):
         text, (scene,) = await self.answer('import_model', filepath='shelf.m3d', scene='desk.m3d', name='copy')
         self.assertIn('merged the other scene as copy', text, text)
 
+    async def test_merge_does_not_rename_or_move_the_destination_container(self):
+        base = self.m3d.Scene(unit=0.001)
+        world = base.add_empty(name='world')
+        base.add_box(name='kept', parent=world, translation=(2, 0, 0))
+        self.attach('base', self.m3d.encode_m3d(base))
+        other = self.m3d.Scene()
+        self.attach('empty', self.m3d.encode_m3d(other))
+        group = other.add_empty(name='world')
+        other.add_box(name='part', parent=group, translation=(3, 0, 0))
+        self.attach('tree', self.m3d.encode_m3d(other))
+        other.add_box(name='separate', translation=(4, 0, 0))
+        self.attach('forest', self.m3d.encode_m3d(other))
+
+        for source in ('empty', 'tree', 'forest'):
+            with self.subTest(source=source):
+                name = 'world' if source == 'tree' else 'imported'
+                text, (result,) = await self.answer('merge_scenes', scene='base.m3d', other=f'{source}.m3d',
+                                                   name=name, location='[7, 0, 0]')
+                decoded = await self.decoded(result)
+                world, = decoded.root.children
+                self.assertEqual((world.name, world.translation.x, decoded.unit), ('world', 0, 0.001))
+                self.assertEqual((world.children[0].name, world.children[0].translation.x), ('kept', 2))
+                if source == 'empty':
+                    self.assertIn('the other scene is empty', text)
+                    self.assertEqual(len(world.children), 1)
+                else:
+                    imported = world.children[1]
+                    self.assertEqual((imported.name, imported.translation.x),
+                                     ('world.001' if source == 'tree' else 'imported', 7))
+                    nodes = {node.name: node for node in decoded.iter_nodes(imported)}
+                    self.assertEqual(nodes['part'].translation.x, 3)
+                    if source == 'forest':
+                        self.assertEqual(nodes['separate'].translation.x, 4)
+
     async def test_curves_into_meshes(self):
         self.two_boxes()
         text, (scene,) = await self.answer('create_curve', scene='desk.m3d', name='frame', closed='true',

@@ -1288,11 +1288,12 @@ class M3dModule:
         return len(данные)
 
     @typhon_visible(
-        "Load a .m3d file saved by m3d.save into the scene (added under the current objects; "
-        "face names are given by this scene).")
-    def load(self, path: str) -> list:
+        "Load a .m3d file. Use replace=True to resume a saved scene with its units, environment, "
+        "camera and face names. The default (replace=False) adds objects to the current scene "
+        "and uses its settings and face-name registry.")
+    def load(self, path: str, replace: bool = False) -> list:
         self.milieu.organism.stress(1)
-        return self.restore(_прочитать_файл(self.milieu, path), replace=False)
+        return self.restore(_прочитать_файл(self.milieu, path), replace=replace)
 
     @typhon_visible(
         "The whole scene as .m3d bytes — keep it to undo later with m3d.restore(bytes).")
@@ -1315,40 +1316,36 @@ class M3dModule:
     def restore(self, data: bytes, replace: bool = True) -> list:
         self.milieu.organism.stress(1)
         мир = self._мир()
+        replace = _флаг(replace, "replace")
         if not isinstance(data, (bytes, bytearray)):
             _не_тот_тип("data is the bytes from m3d.snapshot() or a .m3d file")
 
-        def вернуть():
-            if replace:
-                # Откат — в свежую сцену: только так либа возвращает и короткие имена граней
-                # (в живую сцену она выдала бы новые — проверено).
-                новая = _Сцена(мир.учёт)
-                новая.check.on_render = False
-                _m.decode_m3d(bytes(data), scene=новая)
-                контейнер = None
-                for nd in новая.root.children:
-                    if isinstance(nd.payload, _m.Empty) and nd.name == _маски.CONTAINER_NAME:
-                        контейнер = nd
-                        break
-                if контейнер is None:
-                    # файл без контейнера масок: свой контейнер (таблица — умолчание процесса)
-                    контейнер = _маски.container(новая)
-                    for nd in list(новая.root.children):
-                        if nd is not контейнер:
-                            новая.set_parent(nd, контейнер)
-                # ⚠ decode_m3d в готовую сцену не берёт единицы, окружение и имена граней (это
-                # «импорт в существующую»). Единицы знает сам фасад — кто
-                # открыл сцену; прочее — записка автору micro3d (12.11).
-                if мир.единицы is not None:
-                    _маски.set_units(новая, мир.единицы)
-                мир.сцена = новая
-                мир.контейнер = контейнер
-                # таблица осей — из файла (свойство сцены)
-                мир.оси = _маски.prepare(новая)
-                _маски.activate(мир.оси)
-                мир.объекты.clear()
-                мир.знаки.clear()
-                return [nd.name for nd in контейнер.children]
+        def заменить():
+            новая = _m.decode_m3d(bytes(data),
+                                  scene_factory=lambda limits: _Сцена(мир.учёт, limits=limits)).scene
+            контейнер = _маски.container(новая, create=False)
+            if контейнер is None:
+                корни = tuple(новая.root.children)
+                контейнер = _маски.container(новая)
+                with новая.edit():
+                    for nd in корни:
+                        новая.set_parent(nd, контейнер)
+            оси = _маски.prepare(новая)
+            камера = новая.active_camera()
+            состояние_bpy = _СостояниеBpy()
+            состояние_bpy.стартовая = True
+            состояние_bpy.камера_сцены = камера.id if камера is not None else None
+            мир.сцена = новая
+            мир.контейнер = контейнер
+            мир.оси = оси
+            мир.единицы = "m3d"     # значение scene.unit взято из файла
+            мир.bpy = состояние_bpy
+            мир.объекты.clear()
+            мир.знаки.clear()
+            _маски.activate(оси)
+            return [nd.name for nd in контейнер.children]
+
+        def добавить():
             были = {nd.id for nd in мир.контейнер.children}
             _m.decode_m3d(bytes(data), scene=мир.сцена, parent=мир.контейнер)
             новые = [nd for nd in мир.контейнер.children if nd.id not in были]
@@ -1372,7 +1369,7 @@ class M3dModule:
                 else:
                     итог.append(nd)
             return [nd.name for nd in итог]
-        имена = _делать(self.milieu, вернуть)
+        имена = _делать(self.milieu, заменить if replace else добавить, менять=not replace)
         _после_загрузки(мир)
         return имена
 

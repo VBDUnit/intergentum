@@ -110,10 +110,10 @@ def set_units(scene, mask):
     return scene.unit
 
 
-def unique_name(scene, base, cont=None):
+def unique_name(scene, base, cont=None, *, exclude=None):
     """Имя в духе Blender, свободное под контейнером: Cube, Cube.001, Cube.002…"""
     cont = cont or container(scene, create=False)
-    занятые = {nd.name for nd in scene.iter_nodes(cont)} if cont is not None else set()
+    занятые = {nd.name for nd in scene.iter_nodes(cont) if nd is not exclude} if cont is not None else set()
     base = base or "object"
     if base not in занятые:
         return base

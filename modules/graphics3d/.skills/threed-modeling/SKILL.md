@@ -1262,9 +1262,9 @@ a hole, a joint), follow the batch check with a targeted view:
 
 Use small groups with a version you can return to. Request `describe_package(package="ThreeD")`, then its relevant
 section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
-- Give `run_python` the scene attachment and `packages="ThreeD"`. Load the scene with `m3d.load` when the
+- Give `run_python` the scene attachment and `packages="ThreeD"`. Resume the scene with `m3d.load(path, replace=True)` when the
   chosen facade supports the planned edits on loaded objects. For a scene in your feed, use its absolute path,
-  for example `m3d.load("/mnt/attachments_in_feed_as_files/<your id>/bracket (4).m3d")`. At the end of the batch
+  for example `m3d.load("/mnt/attachments_in_feed_as_files/<your id>/bracket (4).m3d", replace=True)`. At the end of the batch
   print `m3d.report()` and save the scene with `m3d.save(output_dir + "/checkpoint.m3d")`. Do the six-view check
   on that attachment or end the script with
   `m3d.views(n=6, mode="faces", renderer="projection", path=output_dir + "/batch-views.png")`.

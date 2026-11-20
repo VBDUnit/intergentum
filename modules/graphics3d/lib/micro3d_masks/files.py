@@ -90,16 +90,28 @@ def import_file(scene, data, fmt, resources=None, name=None, up=None, container=
     формат = _m.FORMATS[f]
     cont = container if container is not None else _scene.container(scene)
     имя = name or "import"
+    if f == "m3d":
+        # Декодер может вернуть точку присоединения всего импорта. Узлы для позы и имени
+        # берём из добавленных веток, сохраняя иерархию и локальные координаты файла.
+        start = len(cont.children)
+        res = формат.decode(bytes(data), scene=scene, parent=cont)
+        roots = cont.children[start:]
+        if len(roots) > 1:
+            root = scene.group(roots, name=_scene.unique_name(scene, имя, cont), parent=cont)
+        elif roots:
+            root = roots[0]
+            root.name = _scene.unique_name(scene, root.name, cont, exclude=root)
+        else:
+            root = None
+        return root, res.report
     родитель = cont
-    if up == "y" and f != "m3d":
+    if up == "y":
         with scene.edit():
             родитель = scene.add_empty(name=_scene.unique_name(scene, имя + "_import", cont),
                                        parent=cont, rotation=_axes.file_fix())
-    кв = {"scene": scene, "parent": родитель}
+    кв = {"scene": scene, "parent": родитель, "name": имя}
     if формат.multi:
         кв["resources"] = _m.Resolver(resources if resources is not None else {})
-    if f != "m3d":
-        кв["name"] = имя
     res = формат.decode(bytes(data), **кв)
     if res.root is None and родитель is not cont:
         with scene.edit():
