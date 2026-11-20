@@ -46,7 +46,7 @@ def agent(request):
     if not cwd:
         return "MCP SMOKE FAILED: working directory missing"
     if step == 5:
-        return "MCPSTEP 5\ntool: smoke_read_file\npath: " + quoted(cwd + "/one.txt")
+        return "MCPSTEP 5\ntool: smoke_read_file\npath: " + quoted(cwd + "/one.txt") + "\ndryrun: true"
     if step == 6:
         return ("MCPSTEP 6\ntool: smoke_read_files\npaths: [" + quoted(cwd + "/one.txt") + ", "
                 + quoted(cwd + "/two.txt") + "]")
@@ -108,5 +108,6 @@ class McpSkillSmokeTest(SmokeStandCase):
         single, batch = actual[2:]
         self.assertEqual((single[0], Path(single[1]['path']).resolve(), single[2]),
                          ('smoke-read-file', (work / 'one.txt').resolve(), 'accepted'))
+        self.assertIs(single[1].get('dryRun'), True)
         self.assertEqual((batch[0], [Path(p).resolve() for p in batch[1]['paths']], batch[2]),
                          ('smoke-read-files', [(work / name).resolve() for name in ('one.txt', 'two.txt')], 'accepted'))

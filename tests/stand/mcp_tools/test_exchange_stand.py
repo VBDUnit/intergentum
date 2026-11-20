@@ -4,10 +4,13 @@
 набор, потолок, медиатип), структурный ответ по `outputSchema`, корневые папки (`roots/list` из настроек и рабочей
 папки, `list_changed` при правке настроек), «список тулов изменился» — новый аватар появляется, пропавший уходит,
 сироты запросов к модели после снимка сносятся."""
+import asyncio
 import importlib
 import json
 import os
 
+from kernel.entities.activity import ToolLaunchParams
+from tests.contract.kernel.tools_manager._support import TOOL_FINISHED
 from tests.stand.mcp_tools._support import MODULE, McpStandCase, as_module, module_dir, server_entry
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 40
@@ -125,6 +128,63 @@ class ListChangedTest(McpStandCase):
                         'пропавший тул — аватар снят')
         self.assertNotIn('grown', await self.catalog_names())
         self.assert_no_warnings(self.kernel)
+
+
+class ChangedSchemaTest(McpStandCase):
+    def servers(self):
+        return {'ref': server_entry('--change-mixed-schema')}
+
+    async def test_calls_keep_their_schema_when_the_avatar_is_updated(self):
+        direct_entered, root_entered, release = (asyncio.Event() for _ in range(3))
+
+        async def check_direct():
+            direct_entered.set()
+            await release.wait()
+            return True
+
+        async def check_root():
+            root_entered.set()
+            await release.wait()
+            return True
+
+        answers = {}
+
+        def capture(payload):
+            if payload.tool_name == 'mixed':
+                answers[payload.activity_id] = self.texts(self.kernel, payload.activity_id)[-1]
+
+        self.subscribe(self.kernel, TOOL_FINISHED, capture, module='mixed-schema-probe')
+        direct = self.launch(self.kernel, self.root, 'mixed', (('flag', 'true'),), launch_check=check_direct)
+        with as_module('mixed-schema-probe'):
+            room = self.kernel.activities.kernel_create_tool_room_atomic(
+                self.root, ToolLaunchParams('mixed', (('flag', 'false'),), launch_check=check_root))
+        local_root = self.kernel.activities.kernel_find_activity_atomic(room).root_id
+        try:
+            await asyncio.wait_for(asyncio.gather(direct_entered.wait(), root_entered.wait()), 5)
+            await self.call('grow')
+            self.assertTrue(await self.wait_for(
+                lambda: 'switchmode' in {arg.name for arg in self.tool('mixed').arguments}, 5))
+        finally:
+            release.set()
+        await self.wait_gone(self.kernel, direct)
+        await self.wait_gone(self.kernel, local_root)
+        self.assertEqual(answers[direct], '{"flag": true}')
+        self.assertEqual(answers[local_root], '{"flag": false}')
+
+        with as_module('mixed-schema-probe'):
+            skill = await self.kernel.modules.kernel_call_module_function_async(
+                MODULE, 'get_skill_body', 'mcp', ('grants',), self.root)
+            catalog = await self.kernel.modules.kernel_call_module_function_async(
+                MODULE, 'get_settings_catalog', 'mcp_servers')
+        mixed = next(grant for grant in skill['grants']['tools'] if grant['tool'] == 'mixed')
+        self.assertIn('switchmode', mixed['arguments'])
+        self.assertNotIn('flag', mixed['arguments'])
+        row = next(row for row in catalog['ref']['children']['skill_tools']['rows'] if row['title'] == 'mixed')
+        argument = next(arg for arg in row['children']['skill_arguments']['rows']
+                        if arg['title'] == 'switchmode (switchMode)')
+        self.assertEqual(argument['id'], '-'.join(part.encode().hex() for part in ('ref', 'mixed', 'switchMode')))
+        _, texts, _ = await self.call('mixed', switchmode='true')
+        self.assertEqual(texts[-1], '{"switchMode": true}')
 
 
 class OrphansTest(McpStandCase):

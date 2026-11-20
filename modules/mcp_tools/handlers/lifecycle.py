@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Жизненный цикл: «все модули загружены» — система собрана, серверы можно поднимать (в `init` нельзя: подъём —
-асинхронный ввод-вывод и работа в системе, навык `modules` §5 п.12–13). Подъём — задачей модуля: обработчик не
-ждёт серверов."""
+"""Жизненный цикл серверов, регистраций аватаров и вызовов."""
+from kernel.entities.activity import TOOL, ToolActivity, ToolLaunchParams
 from modules.mcp_tools import state
 
 #: Обработчик ничего не порождает сам: задача подъёма регистрирует тулы своими дверями.
@@ -25,3 +24,29 @@ async def start_async():
     if state.SETTINGS.configs.discover:
         await manager.discover_async()
     return None
+
+
+def on_avatar_registered(payload):
+    if payload.owner == 'mcp_tools':
+        state.MANAGER.publish_avatar(payload.tool)
+
+
+def on_tool_created(payload):
+    """Удержать схему, действовавшую при создании обычного вызова или корневого тула."""
+    if payload.restored or not isinstance(payload.params, ToolLaunchParams):
+        return
+    manager = state.MANAGER
+    binding = manager.call_binding(payload.params.tool_name)
+    if binding is None:
+        return
+    avatar, _record = binding
+    activity_id = payload.root_activity_id or payload.activity_id
+    activity = state.CTX.kernel_find_activity_atomic(activity_id)
+    if isinstance(activity, ToolActivity) and activity.tool_owner == avatar.info.owner:
+        manager.call_avatars.set(activity_id, binding)
+
+
+def on_tool_deleted(payload):
+    """Освободить схему, если активность завершилась до входа в тело."""
+    if payload.kind == TOOL:
+        state.MANAGER.call_avatars.try_remove(payload.activity_id)

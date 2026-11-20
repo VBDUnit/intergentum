@@ -12,6 +12,7 @@
 в порядке конфигов — так имя тула достаётся файлу (и серверу) ближе к началу списка, «кто первый встал, того и тапки»,
 не тому, кто быстрее поднялся. Подъём после смерти (вызов аватара мёртвого сервера) синхронизирует аватары сам.
 """
+from contextlib import contextmanager
 import dataclasses
 import os
 
@@ -78,6 +79,9 @@ class McpServerManager:
         self._text = notify_text
         self.records = ReadWriteDict('mcp_tools.servers')
         self.avatars = ReadWriteDict('mcp_tools.avatars')
+        self._pending_avatars = ReadWriteDict('mcp_tools.pending_avatars')
+        # Версия схемы остаётся здесь до входа в тело или удаления активности.
+        self.call_avatars = ReadWriteDict('mcp_tools.call_avatars')
         self.order = ()
         self._reloads = Rerun()
         self.statuses = StatusWriter(self, notify_text)
@@ -123,6 +127,28 @@ class McpServerManager:
 
     def avatar(self, name):
         return self.avatars.try_get(name.casefold())[1] if isinstance(name, str) else None
+
+    @contextmanager
+    def registering_avatar(self, name, plan):
+        """Передать схему MCP синхронному обработчику успешной регистрации или обновления."""
+        key = name.casefold()
+        if not self._pending_avatars.try_add(key, plan):
+            raise RuntimeError(f'регистрация аватара {name!r} уже идёт')
+        try:
+            yield
+        finally:
+            self._pending_avatars.try_remove(key)
+
+    def publish_avatar(self, name):
+        """Опубликовать регистрацию и схему вместе, пока ядро держит свой замок."""
+        found, plan = self._pending_avatars.try_get(name)
+        if found:
+            info = self.ctx.kernel_get_tool_info_atomic(name)
+            self.avatars.set(info.name, building.Avatar(info, plan))
+
+    def call_binding(self, name):
+        avatar = self.avatar(name)
+        return (avatar, self.record(avatar.plan.server)) if avatar is not None else None
 
     # --- подъём ---
 
@@ -290,19 +316,15 @@ class McpServerManager:
         for plan in plans:
             existing = current.pop(plan.mcp_name, None)
             if existing is not None:
-                registration = plan.registration(existing.name, timeout)
-                if registration != existing.registration:
-                    self.ctx.kernel_update_tool_atomic(existing.name, ToolChanges(
-                        description=plan.description, arguments=plan.arguments, meta=plan.meta(existing.name),
-                        group=plan.group, required=plan.required, default_timeout=timeout))
-                self.avatars.set(existing.key, building.Avatar(existing.name, plan, registration))
+                if plan != existing.plan or timeout != existing.info.default_timeout:
+                    with self.registering_avatar(existing.name, plan):
+                        self.ctx.kernel_update_tool_atomic(existing.name, ToolChanges(
+                            description=plan.description, arguments=plan.arguments, meta=plan.meta(existing.name),
+                            group=plan.group, required=plan.required, default_timeout=timeout))
                 continue
-            name = self._register(plan)
-            if name is not None:
-                avatar = building.Avatar(name, plan, plan.registration(name, timeout))
-                self.avatars.set(avatar.key, avatar)
+            self._register(plan, timeout)
         for gone in current.values():
-            self.avatars.try_remove(gone.key)
+            self.avatars.try_remove(gone.name)
             self.ctx.kernel_spawn_task_non_atomic(self._delete_async, gone.name,
                                                   name=f'mcp: снятие аватара {gone.name}')
         installed = {avatar.plan.mcp_name: avatar for avatar in self.avatars.values_snapshot()
@@ -422,7 +444,7 @@ class McpServerManager:
         if drop_avatars:
             for avatar in self.avatars.values_snapshot():
                 if avatar.plan.server == record.config.name:
-                    self.avatars.try_remove(avatar.key)
+                    self.avatars.try_remove(avatar.name)
                     self.ctx.kernel_spawn_task_non_atomic(self._delete_async, avatar.name,
                                                           name=f'mcp: снятие аватара {avatar.name}')
 

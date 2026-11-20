@@ -16,7 +16,7 @@
 """
 import dataclasses
 
-from kernel.tools import CHUNKS, TEXT, ToolArgument
+from kernel.tools import CHUNKS, TEXT, ToolArgument, ToolInfo
 from modules.mcp_tools import texts
 from modules.mcp_tools.avatars.naming import to_system_name
 from modules.mcp_tools.lib.mcpwire import schema as wire_schema
@@ -50,22 +50,17 @@ class AvatarPlan:
         mark = (MARK_PREFIX + name,)
         return self.meta_without_marks + (('auto_export_mark', mark), ('auto_import_mark', mark))
 
-    def registration(self, name, timeout):
-        """Всё, что идёт в регистрацию, кроме тела, — для сравнения при пересинхронизации."""
-        return (self.description, self.arguments, self.meta(name), self.group, self.required, timeout)
-
 
 @dataclasses.dataclass(frozen=True)
 class Avatar:
-    """Зарегистрированный аватар: имя в системе, сведения, по которым зарегистрирован, и их снимок для сравнения."""
+    """Принятая ядром регистрация и схема MCP, по которой она построена."""
 
-    name: str
+    info: ToolInfo
     plan: AvatarPlan
-    registration: tuple
 
     @property
-    def key(self):
-        return self.name.casefold()
+    def name(self):
+        return self.info.name
 
     def property_of(self, argument):
         return dict(self.plan.mapping).get(argument.casefold())

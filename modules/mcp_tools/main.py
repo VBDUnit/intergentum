@@ -18,6 +18,11 @@ META_CHANGED = 'after_kernel_change_message_meta_atomic'
 SETTINGS_CHANGED = 'module_settings_changed_atomic'
 ROOM_CREATED = 'after_kernel_create_agent_room_atomic'
 SNAPSHOT_LOADED = 'snapshot_loaded_atomic'
+TOOL_REGISTERED = 'after_kernel_register_tool_atomic'
+TOOL_UPDATED = 'after_kernel_update_tool_atomic'
+TOOL_ACTIVITY_CREATED = 'after_kernel_create_tool_activity_atomic'
+TOOL_ROOM_CREATED = 'after_kernel_create_tool_room_atomic'
+ACTIVITY_DELETED = 'after_kernel_delete_activity_atomic'
 
 
 def _settings(ctx):
@@ -32,8 +37,8 @@ def _configs(ctx):
     state.MANAGER.configure(loading.read_configs(ctx, state.ADAPTERS, loading.config_files(state.SETTINGS)))
 
 
-def _register_avatar(plan):
-    """Зарегистрировать аватар по сведениям MCP-тула (`AvatarPlan`) каскадом имён (арх §7) → имя или `None`.
+def _register_avatar(plan, timeout):
+    """Зарегистрировать аватар по сведениям MCP-тула (`AvatarPlan`) каскадом имён (арх §7).
     Имя, заданное человеком (своё имя, префикс сервера), — единственное: занято — ошибка конфига. Автоматическое —
     по очереди `имя` → `mcp_имя` → `mcp_имя1` …; любой отказ гейта на очередном имени ведёт к следующему, последний —
     в доклад (имя длиннее потолка ядра так и отказывает на всех)."""
@@ -48,14 +53,14 @@ def _register_avatar(plan):
             reason = f'имя {name!r} занято'
             continue
         try:
-            info = ctx.kernel_register_tool_atomic(name, body.body, plan.description, plan.arguments,
-                                                   group=plan.group, external=True, meta=plan.meta(name),
-                                                   required=plan.required,
-                                                   default_timeout=state.SETTINGS.tools.timeout_sec)
+            with state.MANAGER.registering_avatar(name, plan):
+                ctx.kernel_register_tool_atomic(name, body.body, plan.description, plan.arguments,
+                                                group=plan.group, external=True, meta=plan.meta(name),
+                                                required=plan.required, default_timeout=timeout)
         except ToolRegistrationError as error:
             reason = str(error)
             continue
-        return info.name
+        return None
     if by_person:
         ctx.kernel_notify_atomic(SEVERITY_ERROR, 'mcp_tools.config_error',
                                  f'сервер {plan.server!r}, тул {plan.mcp_name!r}: имя из настроек не регистрируется: '
@@ -78,6 +83,11 @@ def _subscriptions(ctx):
                                     settings.EMITS),
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_modules_loaded, FORM_ASYNC_TASK, 0,
                                     lifecycle.EMITS),
+        ctx.kernel_subscribe_atomic(TOOL_REGISTERED, lifecycle.on_avatar_registered, FORM_SYNC),
+        ctx.kernel_subscribe_atomic(TOOL_UPDATED, lifecycle.on_avatar_registered, FORM_SYNC),
+        ctx.kernel_subscribe_atomic(TOOL_ACTIVITY_CREATED, lifecycle.on_tool_created, FORM_SYNC),
+        ctx.kernel_subscribe_atomic(TOOL_ROOM_CREATED, lifecycle.on_tool_created, FORM_SYNC),
+        ctx.kernel_subscribe_atomic(ACTIVITY_DELETED, lifecycle.on_tool_deleted, FORM_SYNC),
     )
 
 

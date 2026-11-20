@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тело аватара — одно на все MCP-тулы (арх §7 «Тело аватара»): какой тул вызван, тело узнаёт у ядра
-(`kernel_find_current_tool_atomic`), какой MCP-тул какого сервера за ним — у менеджера серверов.
+"""Тело аватара — одно на все MCP-тулы (арх §7 «Тело аватара»), со схемой, выбранной при создании вызова.
 
 Ход вызова: сервер жив? → нет и поднимаемый — подъём и синхронизация аватаров (общая задача для одновременных
 вызовов) → аргументы из текста агента по схеме свойств → проверка по `inputSchema` → `tools/call` с токеном прогресса
@@ -46,13 +45,17 @@ def _failed(code, server, tool, text):
 
 
 async def body(**arguments):
+    activity = state.CTX.kernel_get_current_activity_atomic()
+    _, binding = state.MANAGER.call_avatars.try_remove(activity.id)
+    return await invoke_async(activity.id, activity.tool_name, binding, arguments)
+
+
+async def invoke_async(activity_id, name, binding, arguments):
     ctx = state.CTX
     manager = state.MANAGER
-    name = ctx.kernel_find_current_tool_atomic()
-    avatar = manager.avatar(name)
-    record = manager.record(avatar.plan.server) if avatar is not None else None
-    if record is None:
-        server = avatar.plan.server if avatar is not None else '?'
+    avatar, record = binding if binding is not None else (None, None)
+    server = avatar.plan.server if avatar is not None else '?'
+    if record is None or manager.record(server) is not record or record.config.disabled:
         raise _failed(SERVER_UNAVAILABLE, server, name, texts.text('tool_gone', tool=name, server=server))
     try:
         connection = await manager.ensure_ready_async(record)
@@ -61,7 +64,6 @@ async def body(**arguments):
     params, problem = await _arguments_async(ctx, avatar, arguments)
     if problem is not None:
         return problem
-    activity_id = ctx.kernel_get_current_activity_atomic().id
     token = activity_id.value
     connection.progress.set(token, activity_id)       # уведомления прогресса — только по токенам своих вызовов
     try:

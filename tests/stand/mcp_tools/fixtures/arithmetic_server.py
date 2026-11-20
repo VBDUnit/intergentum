@@ -15,7 +15,8 @@ TOOLS = [{'name': name, 'description': f'Integer arithmetic: {name}', 'inputSche
 PATH_ARGS = {'smoke-read-file': ('path', {'type': 'string'}),
              'smoke-read-files': ('paths', {'$ref': '#/$defs/paths'})}
 PATH_TOOLS = [{'name': name, 'description': f'Accept file paths: {name}',
-               'inputSchema': {'type': 'object', 'properties': {key: schema}, 'required': [key],
+               'inputSchema': {'type': 'object', 'properties': {key: schema, 'dryRun': {'type': 'boolean'}},
+                               'required': [key],
                                '$defs': {'paths': {'type': 'array', 'items': {'type': 'string'}}}}}
               for name, (key, schema) in PATH_ARGS.items()]
 

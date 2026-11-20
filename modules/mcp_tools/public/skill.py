@@ -15,17 +15,21 @@ def _id(*parts):
 
 
 def _registered(ctx, avatar):
-    if avatar is None:
+    if avatar is None or state.MANAGER.avatar(avatar.name) is not avatar:
         return False
     found = ctx.kernel_find_tool_atomic(avatar.name)
-    return found is not None and dict(found[0].meta).get('mcp.config') == avatar.plan.server \
-        and dict(found[0].meta).get('mcp.tool') == avatar.plan.mcp_name
+    if found is None:
+        return False
+    info, _alias = found
+    meta = dict(info.meta)
+    return (info.owner == avatar.info.owner and info.arguments == avatar.info.arguments
+            and meta.get('mcp.config') == avatar.plan.server and meta.get('mcp.tool') == avatar.plan.mcp_name)
 
 
 def _arguments(ctx, settings, avatar):
     rows, rules = [], {}
     valid = True
-    for argument in avatar.plan.arguments:
+    for argument in avatar.info.arguments:
         original = avatar.property_of(argument.name)
         key = _id(avatar.plan.server, avatar.plan.mcp_name, original)
         entry = settings.skill_arguments.get(key)

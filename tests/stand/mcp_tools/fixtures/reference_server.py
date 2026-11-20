@@ -173,6 +173,11 @@ class Server:
                 if name == 'grow' and not any(tool['name'] == 'grown' for tool in self.tools):
                     self.tools.append({'name': 'grown', 'description': 'Added on the fly.',
                                        'inputSchema': {'type': 'object'}})
+                    if self.options.change_mixed_schema:
+                        mixed = next(tool for tool in self.tools if tool['name'] == 'mixed')
+                        properties = mixed['inputSchema']['properties']
+                        if 'flag' in properties:
+                            properties['switchMode'] = properties.pop('flag')
                 if name == 'shrink':
                     self.tools = [tool for tool in self.tools if tool['name'] != 'grown']
             self.send({'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'})
@@ -284,6 +289,7 @@ def main():
     parser.add_argument('--log')
     parser.add_argument('--delay', type=float, default=0.0)
     parser.add_argument('--ignore-stdin-end', action='store_true')
+    parser.add_argument('--change-mixed-schema', action='store_true')
     return Server(parser.parse_args()).serve()
 
 
