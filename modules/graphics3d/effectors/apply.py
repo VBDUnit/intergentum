@@ -262,6 +262,15 @@ def step_create(scene, cont, step):
     return '\n'.join(lines)
 
 
+def step_cad_create_part(scene, cont, step):
+    name = masks.unique_name(scene, str(step.get('name') or 'part'), cont)
+    node = scene.add_body(micro3d.CADBody(), parent=cont, name=name)
+    pose = _pose(step)
+    if pose:
+        masks.blender.set_pose(scene, node, **pose)
+    return f'created {node.name} (empty CAD part)'
+
+
 def step_modify(scene, cont, step):
     node = find_node(scene, cont, step.get('object'))
     lines = []
@@ -753,6 +762,7 @@ MAX_COPIES = 256
 STEPS = {'extrude': step_extrude, 'inset': step_inset, 'bevel': step_bevel, 'bridge': step_bridge,
          'move': step_move, 'boolean': step_boolean, 'delete': step_delete, 'cleanup': step_cleanup,
          'check_settings': step_check_settings, 'create': step_create, 'modify': step_modify,
+         'cad_create_part': step_cad_create_part,
          'duplicate': step_duplicate, 'group': step_group, 'join': step_join, 'separate': step_separate,
          'modifier': step_modifier, 'material': step_material, 'world': step_world, 'camera': step_camera,
          'merge': step_merge, 'curve': step_curve, 'curve_to_mesh': step_curve_to_mesh,

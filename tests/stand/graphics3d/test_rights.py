@@ -4,7 +4,7 @@
 «безобидных аргументов не бывает»; деревья — `tools/rights_trees/skills.py`, `threed_tools`).
 
 Стенд — настоящее ядро с модулем файлов (утверждения `path.*`) и модулем 3D, без подмен:
-- права — ровно на тулы модуля и ровно на их аргументы (ни одного без ограничения, ни одного лишнего);
+- права — ровно на тулы, выпущенные в штатных навыках, и ровно на их аргументы;
 - каждое ограничение загружается строго (как его загрузит распознаватель), `const.true` нет;
 - по каждому виду аргумента не меньше пяти легитимных значений проходят и пяти нелегитимных отвергаются (закрытые
   перечни — весь перечень);
@@ -29,6 +29,8 @@ from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 COPIES = ('graphics3d', 'files')
 DOORS = ('run_python', 'run_shell_command')
 SKILLS = ('threed-modeling', 'threed-detailing', 'threed-rendering', 'threed-looking')
+# CAD-тул проходит отдельную приёмку до выдачи через штатные навыки (ТЗ §5–6).
+CAD_AWAITING_SKILL = {'cad_create_part'}
 _SET = []
 
 
@@ -186,7 +188,7 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
         rights = {right['tool']: right for skill in SKILLS for right in self.rights(skill)
                   if right['tool'] not in DOORS}
         module = set(tools)
-        self.assertEqual(set(rights), module, 'каждый тул модуля — в одном из навыков 3D')
+        self.assertEqual(set(rights), module - CAD_AWAITING_SKILL, 'каждый выпущенный тул — в одном из навыков 3D')
         modeling = {right['tool'] for right in self.rights('threed-modeling')}
         self.assertLessEqual(len(modeling - set(DOORS)), 20, 'ядро тулов моделирования — не больше двадцати (13.11)')
         for name, right in rights.items():
