@@ -18,7 +18,7 @@ TOOL = 'cad_create_part'
 MODULES = ('graphics3d', 'recognizer', 'forwarding')
 
 
-class CadCreatePartStand(RecognizerStandCase):
+class CadToolsStand(RecognizerStandCase):
     def load_modules(self):
         folder = self.tmp_dir('graphics3d-cad-')
         for name in MODULES:
@@ -32,6 +32,7 @@ class CadCreatePartStand(RecognizerStandCase):
         self.m3d = importlib.import_module('modules.graphics3d.lib.micro3d')
         self.masks = importlib.import_module('modules.graphics3d.lib.micro3d_masks')
         self.agent_id = self.agent()
+        self.granted = set()
         scene = self.m3d.Scene()
         self.masks.blender.create_object(scene, 'CUBE', name='part', size=2)
         self.source = self.attach('fixture', self.m3d.encode_m3d(scene))
@@ -43,9 +44,9 @@ class CadCreatePartStand(RecognizerStandCase):
             self.acts.kernel_add_message_atomic(self.agent_id, Message((chunk,), author=self.root))
         return chunk
 
-    async def call(self, **arguments):
+    async def call(self, tool=TOOL, /, **arguments):
         with as_module(TESTER):
-            text = self.kernel.kernel_generate_tool_call_text_atomic(TOOL, tuple(arguments.items()))
+            text = self.kernel.kernel_generate_tool_call_text_atomic(tool, tuple(arguments.items()))
         call_id = self.say(self.agent_id, text)
 
         def filled_slot():
@@ -60,7 +61,7 @@ class CadCreatePartStand(RecognizerStandCase):
         self.assertTrue(await self.wait_for(filled_slot, CHILD_DEADLINE),
                         [self.text_of(message) for message in self.feed(self.agent_id)])
         result = filled_slot()
-        self.assertEqual(self.meta_of(result).get('recognizer.tool'), TOOL)
+        self.assertEqual(self.meta_of(result).get('recognizer.tool'), tool)
         return result
 
     async def decoded(self, chunk):
@@ -123,3 +124,41 @@ class CadCreatePartStand(RecognizerStandCase):
         self.assertIn('scene', self.text_of(answer))
         self.assertIn('failed', self.text_of(answer))
         self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
+
+    async def edit(self, tool, source, **arguments):
+        self.right_if_needed(tool)
+        answer = await self.call(tool, scene=source.visible_name, **arguments)
+        files = {chunk.extension: chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk)}
+        self.assertIn('m3d', files, self.text_of(answer))
+        return files, self.text_of(answer)
+
+    def right_if_needed(self, tool):
+        if tool not in self.granted:
+            self.right(self.agent_id, tool)
+            self.granted.add(tool)
+
+    async def new_cad_part(self):
+        files, _ = await self.edit(TOOL, self.source, name='cad')
+        return files['m3d']
+
+    async def cad_body(self, source):
+        scene = await self.decoded(source)
+        node = next(node for node in self.masks.mask_nodes(scene) if node.name == 'cad')
+        return scene, node, node.payload.body()
+
+    async def test_sketch_svg_and_profiles_round_trip(self):
+        part = await self.new_cad_part()
+        files, text = await self.edit('cad_sketch', part, part='cad', name='open',
+                                      entities='- type: line\n  a: [0, 0]\n  b: [10, 0]')
+        self.assertIn('gaps: 2', text)
+        self.assertTrue(bytes(await files['svg'].read_all_async()).startswith(b'<svg'))
+        files, text = await self.edit('cad_sketch', part, part='cad', name='arc',
+                                      entities='- type: arc\n  center: [0, 0]\n  radius: 3\n  start: 0\n  end: 180'
+                                               '\n- type: polyline\n  points: [[-3, 0], [3, 0]]')
+        self.assertIn('contour 0: area', text)
+        _, _, body = await self.cad_body(files['m3d'])
+        self.assertEqual(len(body.sketches['arc'].entities), 2)
+
+        files, text = await self.edit('cad_sketch', part, part='cad', name='crossed',
+                                      entities='- type: polygon\n  points: [[0, 0], [3, 3], [0, 3], [3, 0]]')
+        self.assertIn('intersections: 1', text)

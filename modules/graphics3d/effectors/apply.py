@@ -23,6 +23,7 @@ from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, EffectorInputError, Field, Processor, Schema
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.graphics3d import formats
+from modules.graphics3d.effectors.cad import CAD_STEPS, sketch_svg_effector
 from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, Micro3dSession, body, find_node,
                                                  limits, multiplier_field)
 from modules.graphics3d.effectors.views import scene_of
@@ -762,7 +763,7 @@ MAX_COPIES = 256
 STEPS = {'extrude': step_extrude, 'inset': step_inset, 'bevel': step_bevel, 'bridge': step_bridge,
          'move': step_move, 'boolean': step_boolean, 'delete': step_delete, 'cleanup': step_cleanup,
          'check_settings': step_check_settings, 'create': step_create, 'modify': step_modify,
-         'cad_create_part': step_cad_create_part,
+         'cad_create_part': step_cad_create_part, **CAD_STEPS,
          'duplicate': step_duplicate, 'group': step_group, 'join': step_join, 'separate': step_separate,
          'modifier': step_modifier, 'material': step_material, 'world': step_world, 'camera': step_camera,
          'merge': step_merge, 'curve': step_curve, 'curve_to_mesh': step_curve_to_mesh,
@@ -888,8 +889,17 @@ class ApplySession(Micro3dSession):
                     with scene.track() as rep:
                         note = action(scene, cont, step)
                         _settle(scene, poses)
+                except EffectorInputError as error:
+                    if op not in CAD_STEPS:
+                        raise
+                    raise EffectorInputError(f'step {number} ({op}): {error.text}') from error
                 except STEP_ERRORS as error:
-                    words = masks.blender.refusal_text(error) or str(error)
+                    if op in CAD_STEPS and not isinstance(error, LimitExceededError):
+                        # Объяснение CAD содержит геометрическую причину и способы сузить запрос.
+                        hint = getattr(error, 'hint', None)
+                        words = f'{error}\n{hint}' if hint else str(error)
+                    else:
+                        words = masks.blender.refusal_text(error) or str(error)
                     raise EffectorInputError(f'step {number} ({op}): {words}') from error
                 reports.append(rep)
                 if note:
@@ -1049,6 +1059,7 @@ class EdgesSession(Micro3dSession):
 def effectors(settings):
     multiplier = multiplier_field(settings.limits.multiplier)
     return [
+        sketch_svg_effector(settings),
         Processor(name='processor_model_apply', session=ApplySession, execution=EXECUTION_POOL_ONLY,
                   types=(formats.M3D.hint,),
                   parameters=(Field('steps', 'list'),
