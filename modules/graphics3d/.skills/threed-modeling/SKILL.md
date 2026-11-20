@@ -1265,7 +1265,8 @@ section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
 - Give `run_python` the scene attachment and `packages="ThreeD"`. Resume the scene with `m3d.load(path, replace=True)` when the
   chosen facade supports the planned edits on loaded objects. For a scene in your feed, use its absolute path,
   for example `m3d.load("/mnt/attachments_in_feed_as_files/<your id>/bracket (4).m3d", replace=True)`. At the end of the batch
-  print `m3d.report()` and save the scene with `m3d.save(output_dir + "/checkpoint.m3d")`. Do the six-view check
+  save the scene with `m3d.save(output_dir + "/checkpoint.m3d")`, then print the bounded summary from
+  `m3d.report()`. For the full journal use `m3d.report(max_bytes=0)` and write it to a file. Do the six-view check
   on that attachment or end the script with
   `m3d.views(n=6, mode="faces", renderer="projection", path=output_dir + "/batch-views.png")`.
   Inspect the returned collage or its ASCII representation before the next run.
@@ -1286,8 +1287,8 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 for i in range(4):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.2 + 0.05 * i, location=(i, 0, 0))
 print("First row complete", len(bpy.data.objects))
-print(m3d.report())
 m3d.save(output_dir + "/row-a.m3d")
+print(m3d.report())
 ```
 
 Call `get_viewport_screenshot(scene="row-a.m3d", views="sides", level="OBJECT", markup="true")`.

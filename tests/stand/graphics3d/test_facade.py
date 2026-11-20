@@ -107,6 +107,81 @@ m3d.save({str(saved)!r})
         self.assertEqual(dict(result.names.node_names(nodes['keep'])), face_names)
         self.assertEqual(len(result.root.children[0].children), 4, nodes)
 
+    async def test_world_uses_ray_coordinates_for_procedural_textures(self):
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        script = f'''import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+material = bpy.data.materials.new("Noise material")
+material.use_nodes = True
+surface = material.node_tree
+coords = surface.nodes.new("ShaderNodeTexCoord")
+noise = surface.nodes.new("ShaderNodeTexNoise")
+surface.links.new(coords.outputs["Generated"], noise.inputs["Vector"])
+surface.links.new(noise.outputs["Color"], surface.nodes.get("Principled BSDF").inputs["Base Color"])
+bpy.context.object.data.materials.append(material)
+world = bpy.data.worlds.new("Sky")
+bpy.context.scene.world = world
+world.use_nodes = True
+tree = world.node_tree
+coords = tree.nodes.new("ShaderNodeTexCoord")
+noise = tree.nodes.new("ShaderNodeTexNoise")
+ramp = tree.nodes.new("ShaderNodeValToRGB")
+tree.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+tree.links.new(ramp.outputs["Color"], tree.nodes.get("Background").inputs["Color"])
+m3d.save({self.work!r} + "/default.m3d")
+mapping = tree.nodes.new("ShaderNodeMapping")
+mapping.inputs["Scale"].default_value = (2.0, 3.0, 4.0)
+tree.links.new(coords.outputs["Generated"], mapping.inputs["Vector"])
+tree.links.new(mapping.outputs["Vector"], noise.inputs["Vector"])
+m3d.save({self.work!r} + "/generated.m3d")
+tree.links.new(coords.outputs["Window"], noise.inputs["Vector"])
+m3d.save({self.work!r} + "/window.m3d")
+tree.links.new(coords.outputs["UV"], noise.inputs["Vector"])
+try:
+    m3d.save({self.work!r} + "/invalid.m3d")
+except ValueError as error:
+    print(str(error))
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn("World texture coordinates 'UV'", output, self.text_of(answer))
+        self.assertFalse(Path(self.work, 'invalid.m3d').exists())
+        for name in ('default', 'generated', 'window'):
+            with self.subTest(name=name):
+                data = Path(self.work, f'{name}.m3d').read_bytes()
+                scene = micro3d.decode_m3d(data).scene
+                cube = next(node for node in scene.iter_nodes() if node.name == 'Cube')
+                self.assertIsInstance(cube.material.base_color.texture.mapping, micro3d.XYZMap)
+                mapping = scene.environment.node.texture.mapping
+                if name == 'window':
+                    self.assertIsInstance(mapping, micro3d.ScreenMap)
+                else:
+                    self.assertIsInstance(mapping, micro3d.DirectionMap)
+                    self.assertEqual(mapping.kind, 'direction')
+                    self.assertEqual(mapping.tiling, (2, 3, 4) if name == 'generated' else (1, 1, 1))
+
+    async def test_report_byte_limit_and_full_log(self):
+        await self.catalog_ready()
+        script = '''import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+bpy.context.object.name = "Опора"
+bpy.ops.mesh.primitive_cube_add(location=(0, 0, 3))
+print(m3d.report(reset=False, max_bytes=240))
+print(len(m3d.report(max_bytes=0)))
+print(m3d.report())
+'''
+        _, answer = await self.call(script=script, packages='ThreeD')
+        output = ''.join(self.script_output(answer, 'stdout')).rstrip()
+        preview, total, drained = output.rsplit('\n', 2)
+        self.assertTrue(preview.startswith('[Earlier report text omitted]'), preview)
+        self.assertLessEqual(len(preview.encode('utf-8')), 240)
+        self.assertGreater(int(total), len(preview))
+        self.assertEqual(drained, 'no changes')
+
     async def test_default_countersink_reaches_cad(self):
         await self.catalog_ready()
         script = '''import cadquery as cq
