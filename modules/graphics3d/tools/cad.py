@@ -3,7 +3,7 @@
 """Параметрическое моделирование через штатный эффектор правок (арх §7.3)."""
 from kernel.tools import ToolArgument
 from modules.graphics3d import state
-from modules.graphics3d.limits import CAD_SPEC_CHARS, MAX_LENGTH
+from modules.graphics3d.limits import CAD_ITEMS, CAD_SPEC_CHARS, MAX_LENGTH
 from modules.graphics3d.tools.common import choice, descriptor, effector, named, refusing, vector
 from modules.graphics3d.tools.mesh import SCENE_HELP, apply_steps
 
@@ -17,6 +17,12 @@ CREATE_PART = {
 SKETCH = {
     'ru': 'Добавить эскиз в CAD-тело на плоскости или плоской грани. Возвращает отчёт контуров, SVG и новую сцену.',
     'en': 'Add a sketch to a CAD part on a plane or planar face. Returns a contour report, SVG and a new scene.',
+}
+EXTRUDE = {
+    'ru': 'Выдавить замкнутые контуры по нормали эскиза. NEW заменяет геометрию детали, ADD добавляет материал, '
+          'CUT вырезает, в том числе насквозь от плоской грани. Булева ветка может отказать на совпадающих гранях.',
+    'en': 'Extrude closed contours along the sketch normal. NEW replaces part geometry, ADD adds material, '
+          'CUT removes it, optionally through the part from a planar face. Booleans can refuse coincident faces.',
 }
 FACE = {
     'ru': 'Тег грани или YAML-словарь: name, normal, at_max/at_min (x/y/z), surface, radius, contains, and, or. '
@@ -104,6 +110,33 @@ async def cad_sketch(scene, part, name, entities, plane=None, face=None, toleran
     return report, version, named(svg, 'sketch')
 
 
+def _contours(value):
+    text = (value or 'all').strip().lower()
+    if text == 'all':
+        return ('all', [])
+    mode, colon, indices = text.partition(':')
+    ids = [item.strip() for item in indices.split(',')]
+    if (not colon or mode not in ('only', 'except') or len(ids) > CAD_ITEMS
+            or any(not item.isascii() or not item.isdecimal() or len(item) > 4 for item in ids)):
+        raise ValueError('contours: expected all, only: 0,2, or except: 1 (zero-based outer contour indices)')
+    return (mode, list(dict.fromkeys(map(int, ids))))
+
+
+@refusing
+async def cad_extrude(scene, part, sketch, depth=None, mode=None, through=None, direction=None, contours=None, name=None):
+    mode = choice(mode or 'NEW', ('NEW', 'ADD', 'CUT'), 'mode')
+    through = choice(through or 'false', ('TRUE', 'FALSE'), 'through') == 'TRUE'
+    direction = choice(direction or '1', ('1', '-1'), 'direction')
+    if through and (mode != 'CUT' or depth is not None or direction != '1'):
+        raise ValueError('through: use CUT with the default direction and omit depth')
+    if depth is None and not through:
+        raise ValueError('depth: required for a non-through extrusion')
+    step = dict(op='cad_extrude', part=_required(part, 'part'), sketch=_required(sketch, 'sketch'),
+                depth=None if depth is None else _length(depth, 'depth'), mode=mode, through=through,
+                direction=int(direction), contours=_contours(contours), name=(name or '').strip() or None)
+    return await apply_steps(scene, [step])
+
+
 def _text(key, ru, en, *, optional=False):
     return ToolArgument(key, 'text', {'ru': ru, 'en': en}, optional=optional)
 
@@ -129,4 +162,14 @@ def tools(settings):
             _text('tolerance', 'допуск стыков в единицах сцены', 'joint tolerance in scene units',
                   optional=True),
         ], group='scene_cad', timeout=CAD_TIMEOUT), cad_sketch),
+        (descriptor('cad_extrude', EXTRUDE, [
+            scene, part, _text('sketch', 'имя эскиза', 'sketch name'), depth, name,
+            _text('mode', 'NEW (по умолчанию), ADD или CUT', 'NEW (default), ADD or CUT', optional=True),
+            _text('through', 'true для сквозного CUT без depth', 'true for a through CUT without depth',
+                  optional=True),
+            _text('direction', '1 (по умолчанию) или -1; CUT с 1 идёт внутрь грани',
+                  '1 (default) or -1; CUT with 1 points into the face', optional=True),
+            _text('contours', 'all, only: 0,2 или except: 1; номера внешних контуров с 0',
+                  'all, only: 0,2 or except: 1; zero-based outer contour indices', optional=True),
+        ], group='scene_cad', timeout=CAD_TIMEOUT), cad_extrude),
     ]

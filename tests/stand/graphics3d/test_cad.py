@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Вызов CAD-тула из ленты с настоящим распознавателем, пересылкой и пулом 3D."""
 import importlib
+import math
 import os
 import shutil
 
@@ -146,12 +147,29 @@ class CadToolsStand(RecognizerStandCase):
         node = next(node for node in self.masks.mask_nodes(scene) if node.name == 'cad')
         return scene, node, node.payload.body()
 
-    async def test_sketch_svg_and_profiles_round_trip(self):
+    async def plate(self):
+        part = await self.new_cad_part()
+        files, _ = await self.edit('cad_sketch', part, part='cad', name='profile',
+                                   entities='- type: rect\n  center: [0, 0]\n  width: 30\n  height: 20')
+        files, _ = await self.edit('cad_extrude', files['m3d'], part='cad', sketch='profile',
+                                   depth='6', name='base')
+        return files['m3d']
+
+    async def test_sketch_svg_and_open_profile_refusal(self):
         part = await self.new_cad_part()
         files, text = await self.edit('cad_sketch', part, part='cad', name='open',
                                       entities='- type: line\n  a: [0, 0]\n  b: [10, 0]')
         self.assertIn('gaps: 2', text)
         self.assertTrue(bytes(await files['svg'].read_all_async()).startswith(b'<svg'))
+        version = files['m3d']
+        self.right_if_needed('cad_extrude')
+        answer = await self.call('cad_extrude', scene=version.visible_name, part='cad', sketch='open', depth='6')
+        self.assertIn('not closed', self.text_of(answer).lower())
+        self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
+        _, _, body = await self.cad_body(version)
+        self.assertTrue(body.is_empty())
+        self.assertIn('open', body.sketches)
+
         files, text = await self.edit('cad_sketch', part, part='cad', name='arc',
                                       entities='- type: arc\n  center: [0, 0]\n  radius: 3\n  start: 0\n  end: 180'
                                                '\n- type: polyline\n  points: [[-3, 0], [3, 0]]')
@@ -162,3 +180,77 @@ class CadToolsStand(RecognizerStandCase):
         files, text = await self.edit('cad_sketch', part, part='cad', name='crossed',
                                       entities='- type: polygon\n  points: [[0, 0], [3, 3], [0, 3], [3, 0]]')
         self.assertIn('intersections: 1', text)
+        answer = await self.call('cad_extrude', scene=files['m3d'].visible_name, part='cad',
+                                 sketch='crossed', depth='6')
+        self.assertIn('crosses itself', self.text_of(answer))
+        self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
+
+    async def test_patterns_replay_and_reverse_extrusion_keeps_holes_and_tags(self):
+        part = await self.new_cad_part()
+        spec = '''- type: rect
+  center: [0, 0]
+  width: 30
+  height: 20
+- type: linear_array
+  count: 2
+  step: [8, 0]
+  entities:
+    - type: circle
+      center: [-4, 0]
+      radius: 2
+- type: polar_array
+  center: [0, 0]
+  count: 2
+  entities:
+    - type: line
+      a: [0, 2]
+      b: [2, 2]
+      construction: true
+- type: mirror
+  axis: y
+  entities:
+    - type: arc
+      a: [1, 1]
+      b: [2, 2]
+      c: [3, 1]
+      construction: true
+- type: slot
+  a: [-2, -5]
+  b: [2, -5]
+  width: 2
+  construction: true'''
+        files, text = await self.edit('cad_sketch', part, part='cad', name='stock', entities=spec)
+        self.assertIn('holes 2', text)
+        self.assertIn('7 construction', text)
+        files, _ = await self.edit('cad_extrude', files['m3d'], part='cad', sketch='stock', depth='6',
+                                   direction='-1', contours='only: 0', name='plate')
+        scene, node, body = await self.cad_body(files['m3d'])
+        self.assertEqual(self.m3d.brep_validate(body.brep), [])
+        self.assertAlmostEqual(scene.measure(node).volume, 3600 - 2 * math.pi * 4 * 6, delta=2)
+        zs = [vertex.point.z for vertex in body.brep.all_vertices()]
+        self.assertAlmostEqual(min(zs), -6)
+        self.assertAlmostEqual(max(zs), 0)
+        self.assertEqual(len(self.m3d.faces(name='plate.end').all(body)), 1)
+
+    async def test_face_sketch_add_cut_and_through_cut(self):
+        plate = await self.plate()
+        for mode, depth, through, expected in (('ADD', '2', 'false', 3650),
+                                               ('CUT', '2', 'false', 3550),
+                                               ('CUT', None, 'true', 3450)):
+            with self.subTest(mode=mode, through=through):
+                files, _ = await self.edit('cad_sketch', plate, part='cad', name='inset', face='name: base.end',
+                                           entities='- type: rect\n  center: [0, 0]\n  width: 5\n  height: 5')
+                args = {'depth': depth} if depth is not None else {}
+                files, _ = await self.edit('cad_extrude', files['m3d'], part='cad', sketch='inset', mode=mode,
+                                           through=through, name='change', **args)
+                scene, node, body = await self.cad_body(files['m3d'])
+                self.assertEqual(self.m3d.brep_validate(body.brep), [])
+                self.assertAlmostEqual(scene.measure(node).volume, expected, places=5)
+        files, _ = await self.edit('cad_sketch', plate, part='cad', name='flush', face='base.end',
+                                   entities='- type: rect\n  center: [0, 0]\n  width: 30\n  height: 20')
+        answer = await self.call('cad_extrude', scene=files['m3d'].visible_name, part='cad',
+                                 sketch='flush', depth='2', mode='ADD')
+        self.assertIn('coincident faces', self.text_of(answer))
+        self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
+        scene, node, _ = await self.cad_body(files['m3d'])
+        self.assertAlmostEqual(scene.measure(node).volume, 3600, places=5)

@@ -7,6 +7,8 @@ from modules.graphics3d import formats
 from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, Micro3dSession, body, find_node,
                                                  limits, multiplier_field)
 from modules.graphics3d.lib import micro3d, micro3d_masks as masks
+from modules.graphics3d.lib.micro3d.cad.contours import build_contours
+from modules.graphics3d.lib.micro3d.cad.features import EXCEPT, ONLY
 from modules.graphics3d.lib.micro3d.cad.sketch2d import mirror
 from modules.graphics3d.lib.micro3d.cad.sketch_diag import sketch_report, sketch_svg
 from modules.graphics3d.limits import CAD_ITEMS, CAD_NESTING, MAX_LENGTH
@@ -248,7 +250,31 @@ def step_cad_sketch(scene, cont, step):
     return _sketch_text(part, sketch, report)
 
 
-CAD_STEPS = {'cad_sketch': step_cad_sketch}
+def _selector(sketch, step, h):
+    selection, indices = step['contours']
+    if selection == 'all':
+        return None
+    count = len(build_contours(sketch, h=h))
+    if any(index >= count for index in indices):
+        raise EffectorInputError(f'contours: the sketch has {count} outer contours')
+    selector = ONLY if selection == 'only' else EXCEPT
+    return selector(*indices)
+
+
+def step_cad_extrude(scene, cont, step):
+    part = _part(scene, cont, step['part'])
+    with scene.edit():
+        h = scene.h
+        sketch = _sketch(part.payload, step['sketch'], h)
+        contour_selector = _selector(sketch, step, h)
+        feature = micro3d.Extrude(depth=step.get('depth'), mode=step['mode'], sketch=sketch.name,
+                                  contours=contour_selector, direction=step['direction'], name=step.get('name'),
+                                  through=step['through'])
+        part.payload.apply_feature(feature, h=h)
+    return f'{part.name}: {feature.mode} extrusion {feature.name or "extrude"!r} from sketch {sketch.name!r}'
+
+
+CAD_STEPS = {'cad_sketch': step_cad_sketch, 'cad_extrude': step_cad_extrude}
 
 
 class SketchSvgSession(Micro3dSession):
