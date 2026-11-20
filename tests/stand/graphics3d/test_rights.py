@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Права тулов 3D в навыках `threed-modeling` / `threed-looking` — настоящие ограничения (решение владельца 02.11:
+"""Права тулов в навыках 3D — настоящие ограничения (решение владельца 02.11:
 «безобидных аргументов не бывает»; деревья — `tools/rights_trees/skills.py`, `threed_tools`).
 
 Стенд — настоящее ядро с модулем файлов (утверждения `path.*`) и модулем 3D, без подмен:
@@ -27,10 +27,8 @@ from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
 COPIES = ('graphics3d', 'files')
-DOORS = ('run_python', 'run_shell_command')
-SKILLS = ('threed-modeling', 'threed-detailing', 'threed-rendering', 'threed-looking')
-# CAD-тул проходит отдельную приёмку до выдачи через штатные навыки (ТЗ §5–6).
-CAD_AWAITING_SKILL = {'cad_create_part', 'cad_sketch', 'cad_extrude', 'cad_hole'}
+DOORS = ('run_python', 'run_shell_command', 'describe_package')
+SKILLS = ('threed-modeling', 'threed-cad', 'threed-detailing', 'threed-rendering', 'threed-looking')
 _SET = []
 
 
@@ -103,6 +101,17 @@ CASES = {
     # пусто — законно: в корень / снять наведение
     'name_or_empty': (NAME_OK + [''], NAME_BAD[1:]),
     'target_or_empty': (NAME_OK[:3] + VECTOR_OK[:2] + [''], NAME_BAD[1:]),
+    'cad_document': (['base.end', 'surface: plane\nat_max: z', 'normal: [0, 0, 1]', '- type: line', 'name: top'],
+                     ['', '\x00', 'x\tz', 'x\x7f', 'x' * 32769]),
+    'cad_length': (['0.0001', '1', '+2.5', '1e-5', '1000000'],
+                   ['', '0', '-0', '-1', '1e9', 'inf', '2 mm']),
+    'cad_points': (['0 0', '-1 1', '0 0\n2 3', '1, -2', '+1e-3 2E2'],
+                   ['', '1', 'u v', '1;2', '1\x002', ' ' * 32769]),
+    'cad_recess': (['8 90', '6 2', '12.5 10', '4e0 1', '4, 1'],
+                   ['', '8', 'D 90', '8\n90', '8\t90', '0' * 65]),
+    'cad_contours': (['all', 'only: 0', 'except: 1', 'only: 0,2', 'EXCEPT: 0, 2',
+                      'only: ' + ', '.join(map(str, range(256)))],
+                     ['', 'only:', 'except: -1', 'only: x', 'everything', 'only: 0:1', 'only: 0,,2']),
 }
 #: Перечни: значения проверяются целиком по коду тула, мимо — отвергается.
 ENUMS = {
@@ -123,6 +132,8 @@ ENUMS = {
     ('render_scene', 'engine'): ('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE'),
     ('render_ascii', 'mode'): ('BRIGHTNESS', 'BLOCK', 'BLOCK5', 'BLOCK3'),
     ('export_model', 'format'): ('m3d', 'glb', 'gltf', 'obj', 'stl', 'ply', '3mf', 'dxf'),
+    ('cad_extrude', 'mode'): ('NEW', 'ADD', 'CUT'),
+    ('cad_extrude', 'direction'): ('1', '-1'),
 }
 KIND = {'scene': 'path', 'filepath': 'path', 'other': 'path', 'image': 'path', 'location': 'vector',
         'rotation': 'vector', 'scale': 'vector', 'offset': 'vector', 'color': 'vector', 'parameters': 'lines',
@@ -139,7 +150,13 @@ SPECIAL = {('extrude_faces', 'amount'): 'signed', ('bevel_edges', 'amount'): 'si
            ('get_scene_info', 'faces'): 'flag', ('delete_object', 'object_name'): 'names',
            ('frame_objects', 'objects'): 'name', ('modify_object', 'parent'): 'name_or_empty',
            ('modify_object', 'target'): 'target_or_empty', ('render_preview', 'objects'): 'name',
-           ('render_preview', 'size'): 'view_side'}
+           ('render_preview', 'size'): 'view_side',
+           ('cad_sketch', 'entities'): 'cad_document', ('cad_sketch', 'face'): 'cad_document',
+           ('cad_sketch', 'tolerance'): 'cad_length', ('cad_extrude', 'depth'): 'cad_length',
+           ('cad_extrude', 'through'): 'flag', ('cad_extrude', 'contours'): 'cad_contours',
+           ('cad_hole', 'face'): 'cad_document', ('cad_hole', 'points'): 'cad_points',
+           ('cad_hole', 'diameter'): 'cad_length', ('cad_hole', 'depth'): 'cad_length',
+           ('cad_hole', 'counterbore'): 'cad_recess', ('cad_hole', 'countersink'): 'cad_recess'}
 
 
 def kind_of(tool, argument):
@@ -167,7 +184,12 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
         await super().asyncTearDown()
 
     def rights(self, skill):
-        return loads(generator().skill_block(skill))[0]['tools']
+        with open(generator().skill_path(skill), encoding='utf-8') as handle:
+            block = generator().FENCE.search(handle.read())
+        self.assertIsNotNone(block, skill)
+        actual = block.group().removeprefix('```tool-grants\n').removesuffix('```\n')
+        self.assertEqual(actual, generator().skill_block(skill), skill)
+        return loads(actual)[0]['tools']
 
     def tree(self, right, argument):
         text = right['arguments'][argument]['constraint'].replace('{{global.working_dir}}', self.workdir)
@@ -188,7 +210,7 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
         rights = {right['tool']: right for skill in SKILLS for right in self.rights(skill)
                   if right['tool'] not in DOORS}
         module = set(tools)
-        self.assertEqual(set(rights), module - CAD_AWAITING_SKILL, 'каждый выпущенный тул — в одном из навыков 3D')
+        self.assertEqual(set(rights), module, 'каждый тул 3D — в одном из навыков 3D')
         modeling = {right['tool'] for right in self.rights('threed-modeling')}
         self.assertLessEqual(len(modeling - set(DOORS)), 20, 'ядро тулов моделирования — не больше двадцати (13.11)')
         for name, right in rights.items():
@@ -198,12 +220,16 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
         looking = {right['tool'] for right in self.rights('threed-looking')}
         self.assertTrue(looking <= module)
         self.assertNotIn('create_object', looking)
+        cad = {name for name, tool in tools.items() if tool.group == 'scene_cad'}
+        self.assertTrue(cad <= {right['tool'] for right in self.rights('threed-cad')})
+        self.assertFalse(cad & (modeling | looking))
 
     async def test_every_tree_loads_strictly_and_defaults_pass(self):
         tools = self.tools()
         for right in (right for skill in SKILLS for right in self.rights(skill)):
             if right['tool'] in DOORS:
                 continue
+            self.assertEqual(set(right['arguments']), {arg.name for arg in tools[right['tool']].arguments})
             for argument in tools[right['tool']].arguments:
                 with self.subTest(tool=right['tool'], argument=argument.name):
                     tree = self.tree(right, argument.name)
@@ -232,3 +258,18 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
                 for value in bad:
                     with self.subTest(tool=tool, argument=argument, value=value, want=False):
                         self.assertFalse(await self.passes(tree, value))
+
+    async def test_describe_package_is_a_separate_three_d_grant(self):
+        rights = [right for right in self.rights('threed-modeling') if right['tool'] == 'describe_package']
+        right, = rights
+        self.assertEqual(set(right['arguments']), {'package', 'section', 'context'})
+        package = self.tree(right, 'package')
+        self.assertTrue(await self.passes(package, 'ThreeD'))
+        for other in ('Pillow', 'ThreeD; Pillow', ''):
+            self.assertFalse(await self.passes(package, other))
+        section = self.tree(right, 'section')
+        self.assertTrue(await self.passes(section, 'cq_edit'))
+        self.assertFalse(await self.passes(section, ''))
+        context = self.tree(right, 'context')
+        self.assertTrue(await self.passes(context, 'Find the CAD section'))
+        self.assertFalse(await self.passes(context, 'x' * 1993))

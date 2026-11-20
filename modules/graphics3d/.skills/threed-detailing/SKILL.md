@@ -663,20 +663,21 @@ deny: []
 ## Workflow
 
 Copy this checklist and tick items as you go:
-- [ ] 1. A profile: `create_curve(scene="vase.m3d", name="profile", points="0 0 0\n3 0 0\n2 0 5\n2.5 0 9",
-  closed="false")`.
+- [ ] 1. From the empty scene `vase.m3d`, create the cross-section of the bottom and walls:
+  `create_curve(scene="vase.m3d", name="profile", closed="false",
+  points="0 0 0\n3 0 0\n2 0 5\n2.5 0 9\n2.1 0 9\n1.6 0 5\n2.5 0 0.5\n0 0 0.5")`.
+  The last four points define the rim and inner wall. Both endpoints lie on the rotation axis.
 - [ ] 2. A body from it: `curve_to_mesh(scene="vase (2).m3d", object_name="profile", operation="REVOLVE",
   parameters="axis: Z\nsegments: 48", name="vase")`.
-- [ ] 3. Rounded edges: `add_modifier(scene="vase (3).m3d", object_name="vase", type="BEVEL",
-  parameters="width: 0.2\nsegments: 3")`; face edits later need `apply_modifiers` first.
-- [ ] 4. Inspect the new version with the viewport tools from `threed-modeling`. For a local detail,
-  use `render_preview(…, objects="vase")`. Preview follows the hardware setting and scanline fallback.
-- [ ] 5. Back to `threed-modeling` steps for the rest.
+- [ ] 3. Check `analyze_model(scene="vase (3).m3d", object_name="vase")` and keep the scene version. Use
+  `render_preview(scene="vase (3).m3d", objects="vase")` to inspect the rim and cavity. Preview follows the
+  hardware setting and scanline fallback.
 
 ## Verify
 
 - The curve lies where you meant: its points in the report, the picture of the version.
-- After `curve_to_mesh` and `apply_modifiers` the body is closed: `analyze_model` shows no OPEN or INSIDE_OUT.
+- Check the body's line in `analyze_model` for a closed mesh and a finite positive volume. Inspect the rim
+  visually to confirm that the intended cavity is present.
 - After `mesh_cleanup` the face count and the look are as expected.
 
 ## Edge cases
