@@ -49,6 +49,8 @@ lift_default = "when_possible"
 #@ template.source = { default = "", readonly = true, title = { ru = "Из файла", en = "From file" } }
 #@ template.lift = { default = "", values = ["", "when_possible", "never"], labels = { "" = { ru = "Как у всех", en = "As for all" }, when_possible = { ru = "Поднимать, если можно", en = "Restart when possible" }, never = { ru = "Не поднимать", en = "Never" } }, title = { ru = "Подъём", en = "Restart" } }
 #@ template.prefix = { default = "", title = { ru = "Префикс тулов", en = "Tool prefix" }, apply = "restart" }
+#@ template.timeout_sec = { type = "string", default = "default", max_len = 9, pattern = "default|[0-9]+", title = { ru = "Таймаут тулов сервера, с", en = "Server tool timeout, s" }, help = { ru = "default — взять настройку модуля. 0 — без срока.", en = "default inherits the module setting. 0 means no timeout." } }
+#@ template.max_output_kib = { type = "string", default = "default", max_len = 9, pattern = "default|[0-9]*[1-9][0-9]*", title = { ru = "Порог текстового вывода, КиБ", en = "Inline output threshold, KiB" }, help = { ru = "default — взять настройку модуля. Больший ответ придёт вложением.", en = "default inherits the module setting. A larger response arrives as an attachment." } }
 #@ template.include_in_skill = { type = "bool", default = true, when = "./enabled == true", title = { ru = "Добавить в навык MCP права на тулы этого сервера", en = "Include this server’s tool permissions in the MCP skill" } }
 #@ catalog = "mcp_servers"
 #@ children = ["skill_tools"]
@@ -60,6 +62,8 @@ lift_default = "when_possible"
 #@ children = ["skill_arguments"]
 #@ collapsed_items = true
 #@ template.included = { type = "bool", default = true, title = { ru = "Включить", en = "On" } }
+#@ template.timeout_sec = { type = "string", default = "default", max_len = 9, pattern = "default|[0-9]+", title = { ru = "Таймаут вызова, с", en = "Call timeout, s" }, help = { ru = "default — взять настройку сервера. 0 — без срока. Явное переопределение ядра имеет приоритет.", en = "default inherits the server setting. 0 means no timeout. An explicit kernel override takes precedence." } }
+#@ template.max_output_kib = { type = "string", default = "default", max_len = 9, pattern = "default|[0-9]*[1-9][0-9]*", title = { ru = "Порог текстового вывода, КиБ", en = "Inline output threshold, KiB" }, help = { ru = "default — взять настройку сервера. Больший ответ придёт вложением.", en = "default inherits the server setting. A larger response arrives as an attachment." } }
 [skill_tools]
 
 #@ type = "entities"
@@ -103,9 +107,15 @@ required_default = true
 #@ default = 20
 optional_over = 20
 #@ title = { ru = "Таймаут вызова, с", en = "Call timeout, s" }
-#@ help = { ru = "Потолок жизни одного вызова тула MCP (класс «сетевые сессии»). 0 — без срока. Отдельный тул — секция [tool_timeouts].", en = "Lifetime cap of one MCP tool call (\"network sessions\" class). 0 — no limit. A single tool — the [tool_timeouts] section." }
-#@ default = 600
-timeout_sec = 600
+#@ help = { ru = "Срок вызова по умолчанию. Сервер и отдельный тул могут задать свой срок. 0 — без срока.", en = "Default call timeout. A server and an individual tool can each override it. 0 means no timeout." }
+#@ default = 60
+#@ min = 0
+timeout_sec = 60
+#@ title = { ru = "Порог текстового вывода, КиБ", en = "Inline output threshold, KiB" }
+#@ help = { ru = "Суммарный объём текста и JSON за вызов. Больший ответ придёт вложением.", en = "Combined size of text and JSON in one call. A larger response arrives as an attachment." }
+#@ default = 16
+#@ min = 1
+max_output_kib = 16
 #@ title = { ru = "Верить аннотациям", en = "Trust annotations" }
 #@ help = { ru = "Тул, который сервер пометил readOnlyHint или idempotentHint, при восстановлении из снимка вызывается заново; иначе — прерывается.", en = "A tool the server marked readOnlyHint or idempotentHint is called again on a snapshot restore; otherwise interrupted." }
 #@ default = true

@@ -33,8 +33,8 @@ def _settings(ctx):
 
 
 def _assertions(ctx):
-    from modules.roles.assertions import names
-    assertions = names.ASSERTIONS
+    from modules.roles.assertions import environment, names
+    assertions = names.ASSERTIONS + environment.ASSERTIONS
     state.ASSERTIONS = tuple(name for name, *_ in assertions)
     for name, body, schema_, description, prose in assertions:
         ctx.kernel_register_assertion_atomic(name, body, schema_, True, description, prose=prose)

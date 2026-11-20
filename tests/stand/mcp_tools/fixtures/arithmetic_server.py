@@ -19,6 +19,8 @@ PATH_TOOLS = [{'name': name, 'description': f'Accept file paths: {name}',
                                'required': [key],
                                '$defs': {'paths': {'type': 'array', 'items': {'type': 'string'}}}}}
               for name, (key, schema) in PATH_ARGS.items()]
+LARGE = {'name': 'smoke-large', 'description': 'Return a large text result.',
+         'inputSchema': {'type': 'object', 'properties': {}}}
 
 
 def response(method, params, log, with_paths):
@@ -26,9 +28,11 @@ def response(method, params, log, with_paths):
         return {'protocolVersion': params['protocolVersion'], 'capabilities': {'tools': {}},
                 'serverInfo': {'name': 'smoke-arithmetic', 'version': '1'}}
     if method == 'tools/list':
-        return {'tools': TOOLS + PATH_TOOLS if with_paths else TOOLS}
+        return {'tools': TOOLS + PATH_TOOLS + [LARGE] if with_paths else TOOLS}
     if method == 'tools/call':
         name, arguments = params['name'], params['arguments']
+        if with_paths and name == 'smoke-large':
+            return {'content': [{'type': 'text', 'text': 'MCP_LARGE_BODY_PROBE\n' * 1024}]}
         if with_paths and name in PATH_ARGS:
             result = 'accepted'
         else:

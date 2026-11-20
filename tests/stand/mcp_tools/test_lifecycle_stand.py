@@ -27,7 +27,7 @@ def _alive(pid):
 
 
 class LifecycleTest(McpStandCase):
-    OVERRIDES = {('stdio', 'kill_grace_sec'): 1}
+    OVERRIDES = {('stdio', 'kill_grace_sec'): 1, ('tools', 'timeout_sec'): 2}
     SETTINGS_TAIL = '\n[tool_timeouts]\nslow = 1\n'
 
     def servers(self):
@@ -67,6 +67,8 @@ class LifecycleTest(McpStandCase):
         self.assertEqual(texts[-1], 'still alive', 'сервер жив после отмены')
 
     async def test_timeout_cancels_the_call(self):
+        self.assertEqual(self.tool('slow').default_timeout, 2)
+        self.assertEqual(self.tool('slow').effective_timeout, 1)
         finished, _, _ = await self.call('slow', seconds='30')
         self.assertEqual((finished.outcome, finished.stop_reason), ('stopped', 'timeout'))
         ok = await self.wait_for(lambda: any(m.get('method') == 'notifications/cancelled' for m in self.received()))

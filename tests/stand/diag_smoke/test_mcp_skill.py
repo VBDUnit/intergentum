@@ -29,6 +29,8 @@ def cwd_of(request):
 def agent(request):
     step = request.count("MCPSTEP ")
     if step == 0:
+        if 'When external MCP tools would help' not in request:
+            return "MCP SMOKE FAILED: worker hint missing"
         return "MCPSTEP 0\ntool: load_skill\nskill_name: mcp"
     if "skill mcp loaded" not in request.lower():
         return "MCP SMOKE FAILED: skill missing"
@@ -57,8 +59,20 @@ def agent(request):
                 + quoted(cwd + "/../outside.txt") + "]")
     if step == 9:
         return "MCPSTEP 9\ntool: smoke_read_file\npath: one.txt"
+    if step == 10:
+        return "MCPSTEP 10\ntool: smoke_large"
+    attachment_label = "is attached as "
+    if step == 11:
+        if attachment_label not in request or ".txt" not in request or "MCP_LARGE_BODY_PROBE" in request:
+            return "MCP SMOKE FAILED: oversized output not stubbed"
+        return "MCPSTEP 11\ntool: load_skill\nskill_name: files"
+    if step == 12:
+        start = request.find(attachment_label) + len(attachment_label)
+        end = request.find(".txt", start)
+        path = "/mnt/feed/" + request[start:end + 4]
+        return "MCPSTEP 12\ntool: read_file\npath: " + quoted(path) + "\nmode: text\nmax_len: 64"
     if ("smoke-add result = 13" in request and "smoke-subtract result = 5" in request
-            and "smoke-read-files result = accepted" in request):
+            and "smoke-read-files result = accepted" in request and "MCP_LARGE_BODY_PROBE" in request):
         return "MCP SMOKE PASSED"
     return "MCP SMOKE FAILED: unexpected calls"
 
@@ -76,6 +90,24 @@ def preference_id(*parts):
 
 
 class McpSkillSmokeTest(SmokeStandCase):
+    async def test_concierge_mentions_mcp_when_module_is_loaded(self):
+        scenario = SCENARIO.replace('mcp_arithmetic', 'mcp_concierge').replace('worker', 'concierge')
+        script = '''def agent(request):
+    if 'A worker can access additional MCP tools' in request:
+        return 'MCP SMOKE PASSED'
+    return 'MCP SMOKE FAILED: concierge hint missing'
+
+def human(conversation):
+    if conversation == '':
+        return 'Acknowledge this task.'
+    if 'MCP SMOKE ' in conversation:
+        return 'CLOSE'
+    return 'WAIT'
+'''
+        folder = self.scenario('mcp_concierge', scenario, script)
+        answer = await self.run_scenario(folder)
+        self.assertIn('**Outcome:** passed', answer)
+
     async def test_worker_uses_automatic_and_explicit_mcp_permissions(self):
         server = Path(__file__).parents[1] / 'mcp_tools' / 'fixtures' / 'arithmetic_server.py'
         config = Path(self.workdir, 'mcp.json')

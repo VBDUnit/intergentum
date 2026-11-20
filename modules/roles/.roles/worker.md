@@ -285,11 +285,20 @@ tools:
     arguments:
       skill_name:
         constraint: |
-          assert: str.value_in
-          values: [files, images-basics, images-animation, images-vector, images-looking,
-                   images-choosing-a-door, archives-basics, archives-safety, video-audio-basics,
-                   video-audio-synthesis, documents-reading, documents-making, threed-modeling,
-                   threed-cad, threed-detailing, threed-rendering, threed-looking, naming, color-and-light, mcp]
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.value_in
+              values: [files, images-basics, images-animation, images-vector, images-looking,
+                       images-choosing-a-door, archives-basics, archives-safety, video-audio-basics,
+                       video-audio-synthesis, documents-reading, documents-making, threed-modeling,
+                       threed-cad, threed-detailing, threed-rendering, threed-looking, naming, color-and-light]
+            - assert: bool.all
+              inners:
+                - assert: str.value_in
+                  values: [mcp]
+                - assert: roles.module_loaded
+                  module: mcp_tools
 ---
 # Role
 
@@ -313,6 +322,13 @@ content it acts on, including attachments produced by earlier tools. If the oper
 yet to load, pick the closest available description and call `load_skill`. Use `files` for file operations
 and the matching content skill for work on the contents. Pass the original attachment to the next tool when it
 needs the attachment type or metadata.
+
+{{#iif
+assert = "roles.module_loaded"
+module = "mcp_tools"
+}}
+When external MCP tools would help, call `load_skill("mcp")` to see which tools are available.
+{{/iif}}
 
 Use the ready-made tool or documented facade for an operation it covers. Use a script for the part that needs
 custom logic. For an archive, start with `archives-basics` and select the content skill after extraction.

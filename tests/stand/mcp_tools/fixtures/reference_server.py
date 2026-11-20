@@ -32,7 +32,8 @@ TOOLS = [
     {'name': 'crash', 'description': 'Kill the server.', 'inputSchema': {'type': 'object'}},
     {'name': 'slow', 'description': 'Sleep until cancelled or the time runs out.',
      'inputSchema': {'type': 'object', 'properties': {'seconds': {'type': 'number'}}, 'required': ['seconds']}},
-    {'name': 'image', 'description': 'Return a tiny image.', 'inputSchema': {'type': 'object'}},
+    {'name': 'image', 'description': 'Return a tiny image.',
+     'inputSchema': {'type': 'object', 'properties': {'mirror': {'type': 'boolean'}}}},
     {'name': 'get-weather', 'description': '',
      'inputSchema': {'type': 'object', 'properties': {'city-name': {'type': 'string'}, 'tool': {'type': 'string'}}}},
     {'name': 'mixed', 'description': 'Structured arguments.',
@@ -136,7 +137,10 @@ class Server:
                 time.sleep(0.02)
             return {'content': [{'type': 'text', 'text': 'slept'}]}
         if name == 'image':
-            return {'content': [{'type': 'text', 'text': 'here'}, {'type': 'image', 'data': PNG, 'mimeType': 'image/png'}]}
+            content = [{'type': 'image', 'data': PNG, 'mimeType': 'image/png'}]
+            if args.get('mirror'):
+                return {'content': content, 'structuredContent': {'content': content}}
+            return {'content': [{'type': 'text', 'text': 'here'}, *content]}
         if name == 'get-weather':
             return {'content': [{'type': 'text', 'text': f'weather in {args.get("city-name")} / {args.get("tool")}'}]}
         if name == 'mixed':

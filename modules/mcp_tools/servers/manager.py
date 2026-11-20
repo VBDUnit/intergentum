@@ -26,6 +26,7 @@ from modules.mcp_tools.configs import variables
 from modules.mcp_tools.feedback import logs
 from modules.mcp_tools.lib import mcpwire
 from modules.mcp_tools.public.events import catalog_changed
+from modules.mcp_tools.schema import tool_limits
 from modules.mcp_tools.servers.connection import ServerConnection
 from modules.mcp_tools.transports import TRANSPORTS
 from modules.mcp_tools.servers.rerun import Rerun
@@ -306,14 +307,15 @@ class McpServerManager:
         """Аватары сервера ← сведения последнего опроса: новые — регистрация (шаг `main.py`), изменённые —
         `kernel_update_tool_atomic` (работающие вызовы доживают со старой регистрацией), пропавшие — асинхронное
         удаление (ждёт живые вызовы)."""
-        plans, refused = building.plans(record, connection, self.settings)
+        settings = self.settings
+        plans, refused = building.plans(record, connection, settings)
         for mcp_name, reason in refused:
             self.ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.tool_skipped',
                                           f'сервер MCP {record.config.name!r}, тул {mcp_name!r}: {reason}')
-        timeout = self.settings.tools.timeout_sec
         current = {avatar.plan.mcp_name: avatar for avatar in self.avatars.values_snapshot()
                    if avatar.plan.server == record.config.name}
         for plan in plans:
+            timeout, _output = tool_limits(settings, plan.server, plan.mcp_name)
             existing = current.pop(plan.mcp_name, None)
             if existing is not None:
                 if plan != existing.plan or timeout != existing.info.default_timeout:

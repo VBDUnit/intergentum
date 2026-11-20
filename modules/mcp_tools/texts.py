@@ -8,6 +8,10 @@ LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
 
 BANK = {
+    'effective_limits': {'ru': 'Таймаут {timeout} с (0 — без срока), порог текстового вывода {output} КиБ.',
+                         'en': 'Timeout {timeout} s (0 means no timeout), inline output threshold {output} KiB.'},
+    'output_attachment': {'ru': 'Полный текст ответа ({size} байт) во вложении {name}. Читайте его порциями.',
+                          'en': 'The full response text ({size} bytes) is attached as {name}. Read it in parts.'},
     'skill_list_unavailable': {'ru': 'Список тулов пока недоступен.', 'en': 'The tool list is currently unavailable.'},
     'skill_bad_schema': {'ru': 'Не удалось разобрать схему аргументов.', 'en': 'The argument schema could not be read.'},
     'skill_not_registered': {'ru': 'Регистрация тула не состоялась. Подробности в оповещениях.',

@@ -312,6 +312,13 @@ A role says who the sub-agent is; a skill gives it the instructions and the tool
 by its description in the create_agent list, and name the skills in the first line of the task:
 "First load_skill("images-basics") and load_skill("files")."
 
+{{#iif
+assert = "roles.module_loaded"
+module = "mcp_tools"
+}}
+A worker can access additional MCP tools through the `mcp` skill when those tools are available in the system.
+{{/iif}}
+
 | task | role | skills to name |
 |---|---|---|
 | edit or make pictures, convert a typed RAW render to PNG | worker | images-basics (+ images-animation, images-vector when needed) |
