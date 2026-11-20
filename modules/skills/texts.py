@@ -25,6 +25,8 @@ TEXTS = {
     'refused_outside': 'Activity {target} is outside your room.',
     'refused_not_agent': '{target} is not an agent: only agents learn skills.',
     'already_loaded': 'Skill {name} is already loaded: its instructions are in your feed and its tools are yours.',
+    'rights_reapplied': 'Processed the current rights declaration of {name} for {target}. Its instructions are already in the feed.',
+    'provider_failed': 'Skill {name} could not be loaded: {reason}',
     'refused_request': 'The other worlds could not be asked: {reason}',
     'refused_far': 'Activity {target} was not taught: {reason}',
     'refused_silent': 'Activity {target} was not found; worlds that did not answer within {seconds} s: {silent}.',
@@ -49,6 +51,7 @@ TEXTS = {
     'author_grants_block': 'the tool-grants block: {reason}',
     'author_ungrantable': 'a skill cannot grant rights on: {tools} (they need a direct right of a role)',
     'author_rights_unchecked': 'the rights were not checked: the system has no role module.',
+    'author_dynamic_rights': 'Rights are determined at load time. The full set of tools cannot be checked statically.',
     'author_include': 'an include is not inserted: {reason}',
     'author_shelve': 'The skill works only after a person copies its folder into the .skills folder of a module; do '
                      'not do it yourself — ask the person.',

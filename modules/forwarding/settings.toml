@@ -5,8 +5,8 @@
 #@ title = { ru = "Переносимые ключи меты", en = "Carried meta keys" }
 #@ help = { ru = "Ключи меты последнего сообщения, которые переезжают в доставленное. Только глобальные ключи: ключ другой области ядро перепишет на владельца-пересылку.", en = "Meta keys of the last message carried into the delivered one. Global keys only: a key of another area would be re-owned by the forwarding module." }
 #@ type = "list"
-#@ default = ["import", "export", "source", "tool_noop"]
-meta_whitelist = ["import", "export", "source", "tool_noop"]
+#@ default = ["import", "export", "source", "tool_noop", "skill_name"]
+meta_whitelist = ["import", "export", "source", "tool_noop", "skill_name"]
 
 [module]
 name = "forwarding"

@@ -20,6 +20,7 @@ import re
 
 FENCE = '---'
 GRANTS_LABEL = 'tool-grants'
+DYNAMIC_GRANTS = '{{skill.grants}}'
 #: Правило имени стандарта Agent Skills (статичный шаблон из кода): сегменты строчных букв и цифр через одиночный дефис.
 _NAME = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 NAME_MAX = 64
@@ -48,6 +49,7 @@ class SkillFile:
     dropped: tuple
     extra: dict
     grants_error: str | None
+    dynamic_grants: bool = False
 
 
 def _split(text):
@@ -149,24 +151,40 @@ def _prose(body):
 def _grants(ctx, body):
     blocks = _blocks(body)
     if not blocks:
-        return (), ()
+        return (), (), False
     if len(blocks) > 1:
         raise GrantsBlockError(f'more than one «{GRANTS_LABEL}» block')
+    if blocks[0].strip() == DYNAMIC_GRANTS:
+        return (), (), True
     try:
         documents = ctx.kernel_parse_strict_yaml_non_atomic(blocks[0])
     except ValueError as error:
         raise GrantsBlockError(f'the «{GRANTS_LABEL}» block is not strict YAML: {error}') from None
     value = documents[0] if len(documents) == 1 else None
+    tools, deny = grant_lists(value)
+    return tools, deny, False
+
+
+def grant_lists(value):
+    """Декларация из YAML или от владельца → списки прав и запретов одной формы."""
     if not isinstance(value, dict) or not set(value) <= {'tools', 'deny'}:
         raise GrantsBlockError(f'the «{GRANTS_LABEL}» block is a mapping with the sections tools: and deny: only')
-    tools = value.get('tools') or []
-    deny = value.get('deny') or []
+    tools = value.get('tools')
+    deny = value.get('deny')
+    tools = [] if tools is None else tools
+    deny = [] if deny is None else deny
     if not isinstance(tools, list) or not all(isinstance(item, dict) and isinstance(item.get('tool'), str)
                                               and item['tool'] for item in tools):
         raise GrantsBlockError('tools: is a list of rights, each with a non-empty «tool»')
     if not isinstance(deny, list) or not all(isinstance(item, str) and item for item in deny):
         raise GrantsBlockError('deny: is a list of tool names')
     return tuple(tools), tuple(deny)
+
+
+def filter_grants(tools, forbidden):
+    banned = {item.casefold() for item in forbidden}
+    dropped = tuple(dict.fromkeys(item['tool'] for item in tools if item['tool'].casefold() in banned))
+    return tuple(item for item in tools if item['tool'].casefold() not in banned), dropped
 
 
 def parse(ctx, text, folder_name, forbidden):
@@ -177,11 +195,9 @@ def parse(ctx, text, folder_name, forbidden):
     description = _description(head.get('description'))
     extra = {key: value for key, value in head.items() if key not in ('name', 'description')}
     try:
-        tools, deny = _grants(ctx, body)
+        tools, deny, dynamic_grants = _grants(ctx, body)
         error = None
     except GrantsBlockError as problem:
-        tools, deny, error = (), (), str(problem)
-    banned = {item.casefold() for item in forbidden}
-    dropped = tuple(dict.fromkeys(item['tool'] for item in tools if item['tool'].casefold() in banned))
-    tools = tuple(item for item in tools if item['tool'].casefold() not in banned)        # запрет только сужает — жив
-    return SkillFile(name, description, _prose(body).lstrip('\n'), tools, deny, dropped, extra, error)
+        tools, deny, dynamic_grants, error = (), (), False, str(problem)
+    tools, dropped = filter_grants(tools, forbidden)
+    return SkillFile(name, description, _prose(body).lstrip('\n'), tools, deny, dropped, extra, error, dynamic_grants)

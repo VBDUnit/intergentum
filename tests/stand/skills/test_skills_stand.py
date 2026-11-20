@@ -9,6 +9,7 @@
 import importlib
 import os
 import shutil
+from types import SimpleNamespace
 
 from kernel.entities.meta import AREA_GLOBAL
 from tests.stand.skills._support import COPIES, MODULE, SHELF, TESTER, SkillsStandCase, as_module, module_set, skill_text
@@ -409,6 +410,114 @@ class SmartIdempotencyTest(SkillsStandCase):
         answer = await self.tool(self.agent(), 'load_skill_for', (('activity_id', self.room_id.value),
                                                                   ('skill', 'writer')))
         self.assertIn('not an agent', answer.text)
+
+
+class DynamicSkillsCase(SkillsStandCase):
+    COPIES = COPIES + ('forwarding',)
+
+    def prepare_shelf(self):
+        self.put_skill('dynamic-writer', skill_text('dynamic-writer', body='@instructions.md\n',
+                                                   grants='{{skill.grants}}'),
+                       files=(('instructions.md', '{{skill.instructions}}\n'),))
+        self.put_skill('dynamic-prose', skill_text('dynamic-prose', body='{{skill.instructions}}\n',
+                                                  grants=WRITE_GRANT))
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.provider = importlib.import_module(f'modules.{SHELF}.main')
+        self.provider.SKILL_VALUES['instructions'] = 'Calibrate {{skill.literal}} before writing.'
+        self.pupil = self.agent()
+
+    def declare(self, prefix):
+        self.provider.SKILL_VALUES['grants'] = {'tools': [
+            {'tool': 'shelf_scope', 'arguments': {'path': {
+                'constraint': f'assert: str.starts_with\nprefix: {prefix}\n'}}}]}
+
+    async def load(self, name='dynamic-writer'):
+        return await self.tool(self.pupil, 'load_skill', (('skill_name', name),))
+
+
+class DynamicSkillTest(DynamicSkillsCase):
+    async def test_reapply_rights_without_reprinting_equal_instruction(self):
+        self.declare('/first')
+        first = await self.load()
+        self.assertIn('Calibrate {{skill.literal}}', first.text)
+        self.assertNotIn('tool-grants', first.text)
+        self.assertEqual(self.provider.SKILL_CALLS, [('dynamic-writer', ('instructions', 'grants'), self.pupil)])
+        self.assertTrue(self.allowed(self.pupil, 'shelf_scope', {'path': '/first/a'}))
+        self.declare('/second')
+        again = await self.load()
+        self.assertIn('Processed the current rights declaration', again.text)
+        self.assertNotIn('Calibrate', again.text)
+        self.assertFalse(again.message.meta.try_get(AREA_GLOBAL, 'tool_noop')[0])
+        self.assertTrue(self.allowed(self.pupil, 'shelf_scope', {'path': '/second/a'}))
+
+        self.provider.SKILL_VALUES['grants'] = {'tools': []}
+        self.provider.SKILL_VALUES['instructions'] = 'Calibrate'
+        changed = await self.load()
+        self.assertTrue(changed.text.rstrip().endswith('Calibrate'), changed.text)
+        self.assertTrue(self.allowed(self.pupil, 'shelf_scope', {'path': '/first/a'}))
+        self.assertTrue(self.allowed(self.pupil, 'shelf_scope', {'path': '/second/a'}))
+
+    async def test_recipient_and_gui_without_generation(self):
+        teacher = self.agent()
+        outcome = await self.tool(teacher, 'load_skill_for',
+                                  (('activity_id', self.pupil.value), ('skill', 'dynamic-prose')))
+        self.assertIn('Taught dynamic-prose', outcome.text)
+        self.assertTrue(self.allowed(self.pupil, 'write_file', {'path': '/reports/a', 'text': 'x'}))
+        self.declare('/first')
+        request = SimpleNamespace(payload={'target': self.pupil.value, 'skill': 'dynamic-writer',
+                                            'author': teacher.value})
+        handler = self.code('handlers.requests').on_teach_request
+        self.assertEqual(await handler(request), {'found': True, 'noop': False})
+        again = await handler(request)
+        self.assertIn('Processed the current rights declaration', again['report'])
+        values = await self.call_module_async(MODULE, 'gui_activity_settings_get', self.pupil, 'skills',
+                                              {'language': 'en'})
+        self.assertEqual({row['name'] for row in values['loaded']['value']}, {'dynamic-prose', 'dynamic-writer'})
+        self.assertEqual(self.provider.SKILL_CALLS, [('dynamic-prose', ('instructions',), self.pupil),
+                                                     ('dynamic-writer', ('instructions', 'grants'), self.pupil),
+                                                     ('dynamic-writer', ('instructions', 'grants'), self.pupil)])
+
+    async def test_invalid_declaration_does_not_apply_earlier_rights(self):
+        self.declare('/first')
+        self.provider.SKILL_VALUES['grants']['tools'].append({'tool': 'shelf_scope', 'arguments': 'malformed'})
+        outcome = await self.load()
+        self.assertIn('could not be loaded', outcome.text)
+        self.assertFalse(self.allowed(self.pupil, 'shelf_scope', {'path': '/first/a'}))
+
+    async def test_missing_provider_key_does_not_apply_grants(self):
+        self.declare('/first')
+        del self.provider.SKILL_VALUES['instructions']
+        outcome = await self.load()
+        self.assertIn('did not return «instructions»', outcome.text)
+        self.assertFalse(self.allowed(self.pupil, 'shelf_scope', {'path': '/first/a'}))
+
+    async def test_generated_grant_keeps_its_live_parameter(self):
+        self.declare('"{{global.working_dir}}/reports"')
+        first = await self.load()
+        self.assertIn('Calibrate', first.text)
+        self.assertTrue(self.allowed(self.pupil, 'shelf_scope', {'path': self.workspace + '/reports/a'}))
+        self.assertFalse(self.allowed(self.pupil, 'shelf_scope', {'path': '/reports/a'}))
+
+    async def test_audit_marks_dynamic_rights_without_resolving(self):
+        path = self.catalog().find('dynamic-writer').folder
+        outcome = await self.tool(self.pupil, 'check_skill', (('path', path),))
+        self.assertIn('Rights are determined at load time', outcome.text)
+        self.assertEqual(self.provider.SKILL_CALLS, [])
+
+
+class DynamicSkillWithoutReapplyTest(DynamicSkillsCase):
+    SETTINGS = '[grant]\nreapply_dynamic = false\n'
+
+    async def test_reapply_setting_off_still_requests_fresh_values(self):
+        self.declare('/first')
+        await self.load()
+        self.declare('/second')
+        again = await self.load()
+        self.assertEqual(again.message.meta.try_get(AREA_GLOBAL, 'tool_noop'), (True, True), again.text)
+        self.assertEqual(len(self.provider.SKILL_CALLS), 2)
+        self.assertFalse(self.allowed(self.pupil, 'shelf_scope', {'path': '/second/a'}))
 
 
 class InterroomTest(SkillsStandCase):

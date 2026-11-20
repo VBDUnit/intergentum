@@ -34,5 +34,9 @@ async def on_teach_request(request):
     entry = (state.CATALOG or catalog.EMPTY).find(payload['skill'])
     if entry is None:
         return {'found': True, 'error': texts.text('no_skill', name=payload['skill'])}
-    already = await load.teach_into(state.CTX, entry, target_id, _identifier(payload, 'author'))
-    return {'found': True, 'noop': already}
+    prepared = await load.teach_into(state.CTX, entry, target_id, _identifier(payload, 'author'))
+    if prepared.error:
+        return {'found': True, 'error': prepared.error}
+    if prepared.report:
+        return {'found': True, 'noop': False, 'report': prepared.report}
+    return {'found': True, 'noop': prepared.noop}

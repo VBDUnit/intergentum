@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Подстановки навыка: владелец готовит данные одним вызовом, прозу собирает рендерер ядра."""
+import dataclasses
+import re
+
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
+from kernel.render import TEMPLATE_ONLY, TextRenderError
+from modules.skills import grants, state
+from modules.skills.shelf import skillfile
+
+PROVIDER = 'get_skill_body'
+PREFIX = 'skill.'
+GRANTS = 'grants'
+REFERENCE = re.compile(r'\{\{\s*(?:#(?:if|iif|each)\s+)?skill\.')
+
+
+class ProviderError(ValueError):
+    """Подстановки навыка не собраны, поэтому права не выдаются."""
+
+
+def _template(ctx, body):
+    if not REFERENCE.search(body):
+        return None, ()
+    template = ctx.kernel_parse_text_template_non_atomic(body, TEMPLATE_ONLY)
+    keys = tuple(name.removeprefix(PREFIX) for name in ctx.kernel_get_template_data_names_non_atomic(template)
+                 if name.startswith(PREFIX))
+    if GRANTS in keys:
+        raise ProviderError('«skill.grants» belongs in the tool-grants block')
+    return template, keys
+
+
+def _declaration(ctx, entry, value):
+    tools, deny = skillfile.grant_lists(value)
+    tools, dropped = skillfile.filter_grants(tools, state.SETTINGS.grant.forbidden)
+    if ctx.kernel_module_exists_atomic(grants.ROLES):
+        functions = ctx.kernel_get_module_public_functions_atomic(grants.ROLES)
+        if any(item.name == grants.CHECK_RIGHTS and item.function_class == FUNCTION_NON_ATOMIC for item in functions):
+            problems = ctx.kernel_call_module_function_non_atomic(grants.ROLES, grants.CHECK_RIGHTS, tools, deny)
+            if problems:
+                raise ProviderError('\n'.join(problems))
+    return dataclasses.replace(entry, file=dataclasses.replace(entry.file, tools=tools, deny=deny, dropped=dropped))
+
+
+async def resolve(ctx, entry, body, target_id):
+    """Совместно получить от владельца фрагменты прозы и декларацию прав для одной загрузки."""
+    try:
+        template, prose_keys = _template(ctx, body)
+    except TextRenderError as error:
+        raise ProviderError(str(error)) from error
+    keys = prose_keys + ((GRANTS,) if entry.file.dynamic_grants else ())
+    if not keys:
+        return entry, body, False
+    if not ctx.kernel_module_exists_atomic(entry.module):
+        raise ProviderError(f'module «{entry.module}» is not loaded')
+    functions = ctx.kernel_get_module_public_functions_atomic(entry.module)
+    if not any(item.name == PROVIDER and item.function_class == FUNCTION_ASYNC for item in functions):
+        raise ProviderError(f'module «{entry.module}» has no async public function «{PROVIDER}»')
+    try:
+        values = await ctx.kernel_call_module_function_async(entry.module, PROVIDER, entry.name, keys, target_id)
+    except Exception as error:
+        raise ProviderError(f'«{entry.module}.{PROVIDER}» failed: {error}') from error
+    if not isinstance(values, dict):
+        raise ProviderError(f'«{entry.module}.{PROVIDER}» must return a mapping')
+    for key in keys:
+        if key not in values:
+            raise ProviderError(f'«{entry.module}.{PROVIDER}» did not return «{key}»')
+    for key in prose_keys:
+        if not isinstance(values[key], str):
+            raise ProviderError(f'«{entry.module}.{PROVIDER}» must return text for «{key}»')
+    try:
+        if entry.file.dynamic_grants:
+            entry = _declaration(ctx, entry, values[GRANTS])
+        if prose_keys:
+            data = {PREFIX + key: values[key] for key in prose_keys}
+            options = dataclasses.replace(TEMPLATE_ONLY, known_values=data)
+            body = await ctx.kernel_render_text_async(template, {}, options)
+    except (skillfile.GrantsBlockError, TextRenderError) as error:
+        raise ProviderError(str(error)) from error
+    return entry, body, True

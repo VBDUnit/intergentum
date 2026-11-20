@@ -18,6 +18,7 @@ class AnnounceSettings:
 @dataclasses.dataclass
 class GrantSettings:
     skill_folder_auto: bool = True
+    reapply_dynamic: bool = True
     folder_tool: str = 'read_file'
     folder_argument: str = 'path'
     forbidden: list[str] = dataclasses.field(default_factory=lambda: [

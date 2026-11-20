@@ -37,6 +37,7 @@ NARROWED = 'skills.narrowed_load_skill'
 NEEDED = {'roles_identify': FUNCTION_ATOMIC, 'roles_get_tool_grants_list': FUNCTION_NON_ATOMIC,
           'roles_set_tool_grant': FUNCTION_ASYNC, 'roles_extend_tool_argument_limit': FUNCTION_ASYNC}
 CHECK_CALL = 'recognizer_check_tool_call'
+CHECK_RIGHTS = 'roles_check_rights'
 
 
 def _functions(ctx, module):

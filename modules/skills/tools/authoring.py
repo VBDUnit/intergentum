@@ -24,7 +24,6 @@ from kernel.tools import ToolArgument
 from modules.skills import grants, state, texts
 from modules.skills.shelf import catalog, skillfile
 
-CHECK_RIGHTS = 'roles_check_rights'
 WORKING_DIR_VARIABLE = 'working_dir'
 DOT_SEGMENTS = frozenset(('.', '..'))
 TIMEOUT = 600
@@ -63,9 +62,9 @@ async def _read(ctx, path):
 
 def _check_rights(ctx, rights, deny):
     """Изъяны прав функцией ролей; ролей нет — `None` (не проверено)."""
-    if grants._functions(ctx, grants.ROLES).get(CHECK_RIGHTS) != FUNCTION_NON_ATOMIC:
+    if grants._functions(ctx, grants.ROLES).get(grants.CHECK_RIGHTS) != FUNCTION_NON_ATOMIC:
         return None
-    return list(ctx.kernel_call_module_function_non_atomic(grants.ROLES, CHECK_RIGHTS, list(rights), list(deny)))
+    return list(ctx.kernel_call_module_function_non_atomic(grants.ROLES, grants.CHECK_RIGHTS, list(rights), list(deny)))
 
 
 def _ungrantable(ctx, names):
@@ -134,11 +133,14 @@ async def check_skill(path):
     ungrantable = _ungrantable(ctx, [right['tool'] for right in parsed.tools])
     if ungrantable:
         problems.append(texts.text('author_ungrantable', tools=', '.join(ungrantable)))
-    checked = _check_rights(ctx, parsed.tools, parsed.deny)
-    if checked is None:
-        advice.append(texts.text('author_rights_unchecked'))
+    if parsed.dynamic_grants:
+        advice.append(texts.text('author_dynamic_rights'))
     else:
-        problems.extend(checked)
+        checked = _check_rights(ctx, parsed.tools, parsed.deny)
+        if checked is None:
+            advice.append(texts.text('author_rights_unchecked'))
+        else:
+            problems.extend(checked)
     try:
         await ctx.kernel_expand_includes_async(parsed.instruction, folder, IncludeOptions(root=folder))
     except IncludeError as error:

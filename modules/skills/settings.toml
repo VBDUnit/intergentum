@@ -18,6 +18,10 @@ defective_mode = "footnote"
 #@ help = { ru = "При загрузке навыка агент получает право читать файлы его папки (скрипты, справочники).", en = "When a skill is loaded, the agent gets the right to read the files of its folder (scripts, references)." }
 #@ default = true
 skill_folder_auto = true
+#@ title = { ru = "Повторно применять права динамических навыков", en = "Reapply rights of dynamic skills" }
+#@ help = { ru = "Применять декларацию при повторной загрузке, даже если методичка совпала и тулы уже доступны. Значение читается при запуске модуля.", en = "Apply the declaration again on reload even when the instructions match and the tools are already available. The module reads this setting at startup." }
+#@ default = true
+reapply_dynamic = true
 #@ title = { ru = "Тул чтения папки навыка", en = "Skill folder read tool" }
 #@ default = "read_file"
 folder_tool = "read_file"

@@ -3,9 +3,8 @@
 """Загрузить навык в активность — одна функция под всеми тулами (`load_skill`, `load_skill_for`,
 `load_skill_for_interroom`) и под дальней веткой межкомнатного (решение владельца 29.10: «do not repeat yourself»).
 
-`prepare(ctx, entry, target_id)` → `(уже_умеет, текст)`: методичка с развёрнутыми включениями; навык у цели уже есть —
-`(True, None)`, иначе права навыка выданы и текст — шапка, строки выдачи и методичка. Куда положить текст, решает тул:
-`load_skill` — ответом себе, остальные — сообщением в ленту цели.
+`prepare(ctx, entry, target_id)` собирает методичку и применяет права. Результат содержит чанки методички, отчёт
+о повторном применении либо причину отказа. Пустой результат означает, что активность уже знает навык.
 
 **Умная идемпотентность** (решение владельца 29.10). Навык у активности есть, только если:
 - **проза** — в ленте цели есть сообщение, содержащее тело методички (после развёртки включений) подстрокой; пробелы
@@ -16,17 +15,30 @@
   проверить: пачку навыка выдаёт Grant-API ролей, и расширение уже имевшегося права метки навыка не несёт — поэтому
   проверяется исход, а не метка. Нет модуля ролей — прав навык не выдаёт, проверять нечего; нет распознавателя — права
   не проверить, решает проза."""
+import dataclasses
 import os
 
 from kernel.entities.chunks import TextChunk
 from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from kernel.notifications import SEVERITY_WARNING
 from kernel.includes import IncludeError, IncludeLimitError, IncludeOptions, IncludeOutsideRootError
-from modules.skills import grants, state, texts
+from modules.skills import grants, providers, state, texts
 from modules.skills.shelf import catalog
 
 INCLUDE_OUTSIDE = 'skills.include_outside'
 IS_ALLOWED = 'recognizer_is_tool_allowed'
+
+
+@dataclasses.dataclass(frozen=True)
+class Prepared:
+    chunks: tuple[str, ...] = ()
+    report: str | None = None
+    error: str | None = None
+    dynamic: bool = False
+
+    @property
+    def noop(self):
+        return not (self.chunks or self.report or self.error)
 
 
 async def instruction(ctx, entry, *, notify=True):
@@ -68,6 +80,16 @@ def has_prose(activity, text):
     return False
 
 
+def _loaded_prose(ctx, entry, target_id):
+    """Готовая динамическая проза лежит отдельным чанком помеченной методички."""
+    for _message_id, message in ctx.kernel_find_messages_atomic(target_id, grants.SKILL_MARKER, entry.name):
+        if message.meta.find_visible('type') == (True, 'tool'):
+            continue
+        chunks = message.chunks_non_atomic()
+        if len(chunks) == 2 and all(isinstance(chunk, TextChunk) for chunk in chunks):
+            yield chunks[1].text
+
+
 def _allowed(ctx, target_id, tool):
     return ctx.kernel_call_module_function_atomic(grants.RECOGNIZER, IS_ALLOWED, target_id, tool).get('allowed')
 
@@ -100,17 +122,29 @@ def has_rights(ctx, entry, target_id):
 
 
 async def prepare(ctx, entry, target_id):
-    """Загрузить навык в активность `target_id` → `(уже_умеет, текст или None)`."""
+    """Подготовить ответ загрузки навыка в активность `target_id`."""
     body, lines = await instruction(ctx, entry)
+    try:
+        entry, body, dynamic = await providers.resolve(ctx, entry, body, target_id)
+    except providers.ProviderError as error:
+        return Prepared(error=texts.text('provider_failed', name=entry.name, reason=error))
     target = ctx.kernel_find_activity_atomic(target_id)
-    if target is not None and has_prose(target, body) and has_rights(ctx, entry, target_id):
-        return True, None
+    printed = target is not None and (body in _loaded_prose(ctx, entry, target_id) if dynamic
+                                      else has_prose(target, body))
+    reapply = dynamic and state.SETTINGS.grant.reapply_dynamic
+    if printed and not reapply and has_rights(ctx, entry, target_id):
+        return Prepared()
     lines += await grants.Granting(ctx, entry, target_id).grant()
-    head = [texts.text('loaded', name=entry.name, folder=entry.folder)] + lines
-    return False, '\n'.join(head) + '\n\n' + body
+    if dynamic and printed:
+        summary = texts.text('rights_reapplied', name=entry.name, target=target_id.value)
+        return Prepared(report='\n'.join([summary] + lines))
+    head = '\n'.join([texts.text('loaded', name=entry.name, folder=entry.folder)] + lines) + '\n\n'
+    return Prepared(chunks=(head, body) if dynamic else (head + body,), dynamic=dynamic)
 
 
 async def knows(ctx, entry, activity):
-    """Навык у активности есть (вкладка «Скиллы»): та же проверка, без выдачи."""
+    """Вкладка «Скиллы»: динамическую методичку узнаём по ленте, без вызова владельца."""
     body, _lines = await instruction(ctx, entry, notify=False)
+    if entry.file.dynamic_grants or providers.REFERENCE.search(body):
+        return next(_loaded_prose(ctx, entry, activity.id), None) is not None
     return has_prose(activity, body) and has_rights(ctx, entry, activity.id)

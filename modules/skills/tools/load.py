@@ -35,8 +35,8 @@ TEACH_KIND = 'skills.teach'
 TIMEOUT = 600
 
 
-def _message(author, text, entry, *, mark_skill=False):
-    message = Message((TextChunk(text),), author=author)
+def _message(author, chunks, entry, *, mark_skill=False):
+    message = Message(tuple(TextChunk(text) for text in chunks), author=author)
     if entry.kind != catalog.KIND_MODULE:
         message.meta.set(AREA_GLOBAL, IMPORT_KEY, IMPORT_MARK)
     if mark_skill:
@@ -59,18 +59,22 @@ async def load_skill(skill_name):
     entry = (state.CATALOG or catalog.EMPTY).find(skill_name)
     if entry is None:
         return texts.text('no_skill', name=skill_name)
-    already, text = await teaching.prepare(ctx, entry, me.emitter_id)
-    if already:
+    prepared = await teaching.prepare(ctx, entry, me.emitter_id)
+    if prepared.error:
+        return prepared.error
+    if prepared.noop:
         return _answer(me, texts.text('already_loaded', name=entry.name), noop=True)
-    return _message(me.id, text, entry)
+    if prepared.report:
+        return _answer(me, prepared.report)
+    return _message(me.id, prepared.chunks, entry, mark_skill=prepared.dynamic)
 
 
 async def teach_into(ctx, entry, target_id, author_id):
-    """Научить агента этого мира: методичка — сообщением в его ленту с метой `skill_name` → уже умел ли."""
-    already, text = await teaching.prepare(ctx, entry, target_id)
-    if not already:
-        ctx.kernel_add_message_atomic(target_id, _message(author_id, text, entry, mark_skill=True))
-    return already
+    """Научить агента этого мира и вернуть исход для ответа вызывающему."""
+    prepared = await teaching.prepare(ctx, entry, target_id)
+    if prepared.chunks:
+        ctx.kernel_add_message_atomic(target_id, _message(author_id, prepared.chunks, entry, mark_skill=True))
+    return prepared
 
 
 def _target(activity_id):
@@ -99,6 +103,8 @@ async def _far(me, entry, target_id):
             return texts.text('refused_far', target=target_id.value, reason=reply['error'])
         if reply.get('noop'):
             return _answer(me, texts.text('already_knows', target=target_id.value, name=entry.name), noop=True)
+        if isinstance(reply.get('report'), str):
+            return _answer(me, reply['report'])
         return _answer(me, texts.text('taught', name=entry.name, target=target_id.value))
     silent = [str(source) for source in outcome.missing] + ([f'+{outcome.pending}'] if outcome.pending else [])
     if silent:
@@ -124,8 +130,13 @@ async def _teach_for(activity_id, skill, *, interroom):
         return texts.text('refused_not_agent', target=activity_id)
     if not interroom and target.room_id != me.room_id:
         return texts.text('refused_outside', target=activity_id)
-    if await teach_into(ctx, entry, target_id, me.id):
+    prepared = await teach_into(ctx, entry, target_id, me.id)
+    if prepared.error:
+        return prepared.error
+    if prepared.noop:
         return _answer(me, texts.text('already_knows', target=activity_id, name=entry.name), noop=True)
+    if prepared.report:
+        return _answer(me, prepared.report)
     return _answer(me, texts.text('taught', name=entry.name, target=activity_id))
 
 

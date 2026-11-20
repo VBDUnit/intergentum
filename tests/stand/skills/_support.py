@@ -18,6 +18,7 @@ from kernel.entities.activity import AgentActivityParams
 from kernel.launch_config import LaunchConfiguration
 from tests._support.frames import as_module
 from tests._support.module_packages import load_modules
+from tests._support.settings import current_settings_path
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, ToolsAsyncContractCase
 from tests.stand.roles._support import _FAKE_INFERENCE, _SHELF_MAIN
@@ -31,6 +32,33 @@ SHELF = 'skill_shelf'
 TESTER = 'tester'
 COPIES = (MODULE, 'roles', 'recognizer', 'files')
 _SETS = {}
+
+_SKILL_PROVIDER = '''
+
+from kernel.modules import FUNCTION_ASYNC
+
+SKILL_CALLS = []
+SKILL_VALUES = {}
+_init_shelf = init
+_unload_shelf = unload
+
+
+async def get_skill_body(name, keys, target):
+    SKILL_CALLS.append((name, keys, target))
+    return {key: SKILL_VALUES[key] for key in keys if key in SKILL_VALUES}
+
+
+def init(ctx):
+    _init_shelf(ctx)
+    SKILL_CALLS.clear()
+    SKILL_VALUES.clear()
+    ctx.kernel_register_public_function_atomic('get_skill_body', get_skill_body, 'Данные навыка', FUNCTION_ASYNC)
+
+
+def unload(ctx):
+    ctx.kernel_unregister_public_function_atomic('get_skill_body')
+    return _unload_shelf(ctx)
+'''
 
 
 def module_set(copies=COPIES):
@@ -53,7 +81,7 @@ def module_set(copies=COPIES):
         shelf = os.path.join(folder, SHELF)
         os.makedirs(os.path.join(shelf, '.skills'))
         with open(os.path.join(shelf, 'main.py'), 'w', encoding='utf-8') as handle:
-            handle.write(_SHELF_MAIN)
+            handle.write(_SHELF_MAIN + _SKILL_PROVIDER)
         os.makedirs(os.path.join(folder, 'inference'))
         with open(os.path.join(folder, 'inference', 'main.py'), 'w', encoding='utf-8') as handle:
             handle.write(_FAKE_INFERENCE)
@@ -76,6 +104,7 @@ def skill_text(name, description=None, *, body='Do the work step by step.\n', gr
 class SkillsStandCase(ToolsAsyncContractCase):
     TABLE = {MODULE: {'critical': True}}
     COPIES = COPIES
+    SETTINGS = ''
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -86,6 +115,11 @@ class SkillsStandCase(ToolsAsyncContractCase):
         os.makedirs(self.shelf)
         self.prepare_shelf()
         self.settings_dir = self.tmp_dir('skills-settings-')
+        if self.SETTINGS:
+            path = current_settings_path(self.settings_dir, MODULE)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write(self.SETTINGS)
         self.kernel = self.make_tools_kernel(launch=LaunchConfiguration(settings_dir=self.settings_dir))
         self.acts = self.kernel.activities
         load_modules(self.kernel, folder, self.TABLE)
