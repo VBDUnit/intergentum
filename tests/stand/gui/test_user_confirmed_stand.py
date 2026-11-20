@@ -3,7 +3,7 @@
 """Стенд модуля gui: утверждение `user_confirmed` (арх gui §11, v26.187; решения владельца 09.11) и ответ `ask_user`
 только из окна.
 
-Проверяемый тул — `set_attention` с функцией-проверкой, которая, как распознаватель, гоняет дерево с
+Проверяемые тулы — `set_attention` и `create_agent_room` с функцией-проверкой, которая, как распознаватель, гоняет дерево с
 `user_confirmed` асинхронно до тела. Вопрос — дочерний `ask_user` проверяемого; отвечает окно командой
 `send_message` (как кнопка вида). Проверяется: «да» → тело запущено; «нет» и непонятный ответ → отказ с причиной
 словами; агент ответить за человека не может; окна нет → отказ сразу; два узла одного вызова — один вопрос; снос
@@ -15,6 +15,7 @@ from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.rules import CheckContext
+from tests.contract.kernel.tools_manager._support import TOOL_FINISHED
 from tests.stand.gui._support import MODULE, as_module
 from tests.stand.gui.test_tool_views_stand import ToolViewsCase
 
@@ -42,15 +43,19 @@ class ConfirmCase(ToolViewsCase):
         self.ask_module.QUANTUM_S, self.confirm_module.QUANTUM_S = self.saved_quanta
         await super().asyncTearDown()
 
-    def checked(self, source=ONE):
-        """`set_attention` от агента с проверкой перед запуском: дерево `source` над значением аргумента."""
+    def launch_check(self, argument, source=ONE):
         tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(source, 'toml')
 
         async def check():
-            verdict = await self.kernel.rules.kernel_check_assertion_tree_async(tree, 'false', CheckContext())
+            verdict = await self.kernel.rules.kernel_check_assertion_tree_async(tree, argument, CheckContext())
             self.verdicts.append(verdict)
             return verdict is True
 
+        return check
+
+    def checked(self, source=ONE):
+        """`set_attention` от агента с проверкой аргумента перед запуском."""
+        check = self.launch_check('false', source)
         with as_module('tester'):
             return self.kernel.activities.kernel_create_tool_activity_atomic(
                 self.agent_id, ToolLaunchParams('set_attention', (('blink', 'false'),), launch_check=check))
@@ -123,6 +128,55 @@ class AnswerTest(ConfirmCase):
         self.assertIs(await self.verdict(), True)
         await self.wait_gone(self.kernel, tool)
         self.assertEqual(self.asks_of(tool), [])
+
+
+class AgentRoomAnswerTest(ConfirmCase):
+    TASK = 'Проверить запуск комнаты'
+
+    async def checked_room(self):
+        check = self.launch_check('worker')
+        with as_module('tester'):
+            room = self.kernel.activities.kernel_create_tool_activity_atomic(
+                self.agent_id, ToolLaunchParams('create_agent_room', (('role', 'worker'), ('task', self.TASK),
+                                                                     ('isolation', 'local')), launch_check=check))
+        root = self.kernel.activities.kernel_get_activity_info_atomic(room).root_activity_id
+        ask = await self.question(room)
+        self.assertIn('create_agent_room', self.ask_meta(ask)['question'])
+        self.assertIn('role = worker', self.ask_meta(ask)['question'])
+        self.assertEqual(self.bodies(self.kernel, root), [], 'пока вопрос открыт, корень пуст')
+        return room, root, ask
+
+    def roles_of(self, activity_id):
+        messages = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(activity_id).messages
+        return {self.meta(message).get('role') for message in messages}
+
+    async def test_yes_configures_the_root_and_delivers_the_task(self):
+        room, root, ask = await self.checked_room()
+        await self.answer(ask, 'Да')
+        self.assertIs(await self.verdict(), True)
+        self.assertTrue(await self.wait_for(lambda: self.TASK in self.bodies(self.kernel, root), 5))
+        self.assertIn('worker', self.roles_of(root))
+        self.assertTrue(self.kernel.activities.kernel_activity_exists_atomic(room))
+
+    async def test_no_refuses_and_closes_the_unconfigured_room(self):
+        room, root, ask = await self.checked_room()
+        finished = []
+
+        def record(payload):
+            if payload.activity_id == room:
+                finished.append((payload.outcome, self.roles_of(room), self.bodies(self.kernel, room)))
+
+        self.subscribe(self.kernel, TOOL_FINISHED, record)
+        await self.answer(ask, 'Нет')
+        verdict = await self.verdict()
+        self.assertTrue('не разрешил' in str(verdict) or 'did not allow' in str(verdict), verdict)
+        await self.wait_gone(self.kernel, room)
+        self.assertFalse(self.kernel.activities.kernel_activity_exists_atomic(root))
+        self.assertEqual(len(finished), 1)
+        outcome, roles, bodies = finished[0]
+        self.assertEqual(outcome, 'error')
+        self.assertNotIn('worker', roles)
+        self.assertNotIn(self.TASK, bodies)
 
 
 class NoOneTest(ConfirmCase):

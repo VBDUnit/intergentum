@@ -32,8 +32,7 @@
 # `gui.user_confirmed` (гейт ядра требует «неймспейс.имя»), после перезагрузки мира — ждать воскрешённый вопрос.
 # Правки §7 и §11 — у владельца.
 from kernel.activities.errors import ActivityNotFoundError
-from kernel.entities.activity import ToolLaunchParams
-from kernel.entities.identifiers import ToolActivityId
+from kernel.entities.activity import ToolActivity, ToolLaunchParams
 from kernel.rules import kit
 from kernel.tools import NotInToolBodyError
 from sync.async_floor import AsyncManualResetEvent
@@ -88,9 +87,10 @@ def _pending(checked_id):
 
 
 def publish(asker_id, outcome):
-    """Итог `ask_user` (`tools/ask_user.py`) — ожиданию его эмиттера, если эмиттер — инструментальная активность (её
-    проверка и спрашивает). Ожидания ещё нет (проверка после вливания снимка не дошла) — заводится здесь."""
-    if isinstance(asker_id, ToolActivityId) and state.CTX.kernel_find_activity_atomic(asker_id) is not None:
+    """Итог `ask_user` — ожиданию живой инструментальной активности-эмиттера, в том числе комнаты.
+    Если проверка после вливания снимка ещё не завела ожидание, заводим его здесь."""
+    asker = state.CTX.kernel_find_activity_atomic(asker_id)
+    if isinstance(asker, ToolActivity):
         state.CONFIRMS.get_or_add(asker_id, Pending).resolve(outcome)
 
 
