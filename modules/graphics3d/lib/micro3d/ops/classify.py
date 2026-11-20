@@ -20,8 +20,8 @@ from ..core.errors import (UnsupportedError, CoreGapError)
 from ..core.limits import _builder_h
 from ..core.linalg import (_vec3c)
 from ..geom.conic import (_CONIC_LINE, _CONIC_POINT)
-from ..geom.curve import (IntersectionCurve, _curve_winding_on_cylinder)
-from ..geom.surface import (CylinderSurface, _same_surface, _surface_key, _surfaces_tangent_at)
+from ..geom.curve import (Circle, IntersectionCurve, Line, _curve_winding_on_cylinder)
+from ..geom.surface import (ConeSurface, CylinderSurface, _same_surface, _surface_key, _surfaces_tangent_at)
 from ..mesh.boolean_quadric import (_point_in_quadric_body)
 from .imprint import (_circle_seam_point)
 
@@ -195,6 +195,112 @@ def _check_seam_conflict(body_a, body_b, tol=1e-6, *, h=None):
                 curves = cu = None
 
 
+def _rimmed_side_bounds(face, tol, h):
+    """Bound a whole cylindrical or conical band with two full rims and one seam."""
+    surface = face.surface
+    if not isinstance(surface, (CylinderSurface, ConeSurface)) or len(face.loops) != 1:
+        return None
+    loop = face.loops[0]
+    if not loop.is_outer or len(loop.coedges) != 4:
+        return None
+    h.stress()
+    rims = []
+    seams = []
+    for index, coedge in enumerate(loop.coedges):
+        edge = coedge.edge
+        if edge is None:
+            return None
+        start, end = (edge.v_start, edge.v_end) if coedge.orientation else (edge.v_end, edge.v_start)
+        if (coedge.start_vertex() is not start
+                or loop.coedges[(index + 1) % 4].start_vertex() is not end):
+            return None
+        if isinstance(edge.curve, Circle):
+            rims.append(edge)
+        elif isinstance(edge.curve, Line):
+            seams.append(coedge)
+        else:
+            return None
+    if len(rims) != 2 or len(seams) != 2 or rims[0] is rims[1]:
+        return None
+    seam_a, seam_b = seams
+    seam = seam_a.edge
+    if (seam_b.edge is not seam or seam_a.orientation == seam_b.orientation
+            or seam.v_start is seam.v_end or seam.v_start is None or seam.v_end is None):
+        return None
+
+    axis = surface.axis
+    axis_sq = axis.dot(axis)
+    if not math.isclose(axis_sq, 1.0, rel_tol=0.0, abs_tol=1e-12):
+        return None
+    pad = max(tol, 1e-4, seam.tol, seam.v_start.tol, seam.v_end.tol,
+              *(edge.tol for edge in rims))
+    # Keep axial projection and coordinate subtraction conservative at large offsets.
+    coordinate_scale = max(abs(value) for point in (
+        surface.origin, seam.curve.origin, rims[0].curve.center, rims[1].curve.center)
+        for value in point)
+    pad += 64 * math.ulp(max(coordinate_scale, abs(seam.t0), abs(seam.t1)))
+    if not math.isfinite(pad):
+        return None
+    if isinstance(surface, CylinderSurface):
+        base_radius, slope = surface.radius, 0.0
+    else:
+        if not math.isfinite(surface.height) or surface.height == 0.0:
+            return None
+        base_radius = surface.radius1
+        slope = (surface.radius2 - base_radius) / surface.height
+
+    axial_bounds = []
+    for edge in rims:
+        circle = edge.curve
+        if (edge.v_start is not edge.v_end
+                or edge.v_start not in (seam.v_start, seam.v_end)
+                or not abs(abs(edge.t1 - edge.t0) - math.tau) <= 1e-12):
+            return None
+        delta = circle.center - surface.origin
+        height = delta.dot(axis) / axis_sq
+        spread = circle.radius * math.hypot(circle.u_dir.dot(axis), circle.v_dir.dot(axis)) / axis_sq
+        radius = base_radius + slope * height
+        if (not radius > 0.0 or not circle.radius > 0.0 or not spread <= pad
+                or not (delta - axis * height).length() <= pad
+                or not abs(radius - circle.radius) <= pad):
+            return None
+        axial_bounds.append((height - spread, height + spread))
+    (lo_a, hi_a), (lo_b, hi_b) = axial_bounds
+    if rims[0].v_start is rims[1].v_start or max(lo_a, lo_b) - min(hi_a, hi_b) <= pad:
+        return None
+
+    # A straight seam has no interior axial extrema. Include its actual trimmed
+    # endpoints along with the two circles when bounding the axial interval.
+    for t in (seam.t0, seam.t1):
+        height = (seam.curve.point(t) - surface.origin).dot(axis) / axis_sq
+        if not math.isfinite(height):
+            return None
+        axial_bounds.append((height, height))
+    lo = min(a for a, _ in axial_bounds) - pad
+    hi = max(b for _, b in axial_bounds) + pad
+    radius_lo, radius_hi = base_radius + slope * lo, base_radius + slope * hi
+    if not (radius_lo > 0.0 and radius_hi > 0.0):
+        return None
+
+    # Axial extrema of the bounded trim lie on its boundary. Over that interval
+    # the side is linear in height at each angle, so its coordinate extrema
+    # lie on the two end cross-sections.
+    u_dir, v_dir = surface.frame()
+    lower, upper = [], []
+    for c_lo, c_hi, u, v in zip(surface.origin + axis * lo, surface.origin + axis * hi,
+                                u_dir, v_dir):
+        radial = math.hypot(u, v)
+        d_lo, d_hi = radius_lo * radial, radius_hi * radial
+        if not all(math.isfinite(x) for x in (c_lo, c_hi, d_lo, d_hi)):
+            return None
+        rounding = 64 * math.ulp(max(abs(c_lo), abs(c_hi), d_lo, d_hi,
+                                     coordinate_scale, abs(lo), abs(hi),
+                                     abs(base_radius), abs(slope * lo), abs(slope * hi)))
+        lower.append(min(c_lo - d_lo, c_hi - d_hi) - pad - rounding)
+        upper.append(max(c_lo + d_lo, c_hi + d_hi) + pad + rounding)
+    return lower, upper
+
+
 def _check_curve_crosses_rim(body_a, body_b, tol=1e-6, *, h=None):
     """ЗАХОД 3 (п.2 + контракт п.5): кривая пересечения, ПЕРЕСЕКАЮЩАЯ ОБОД цилиндра (переходит
     с боковины на крышку), требует разрезки кривой по граням и вершины степени 3 на ободе.
@@ -202,6 +308,12 @@ def _check_curve_crosses_rim(body_a, body_b, tol=1e-6, *, h=None):
     чисто (CSG 0/800), а с z=3.5 идут либо `NotImplementedError` из глубины imprint, либо
     МОЛЧАЛИВОЕ битое тело (free=1). Пока путь не реализован — честный отказ до мутации тел."""
     h = _builder_h(h)
+    with h.scope():
+        h.charge(4096)  # two face boxes and fixed-size analytic scratch space
+        _check_curve_crosses_rim_scoped(body_a, body_b, tol, h)
+
+
+def _check_curve_crosses_rim_scoped(body_a, body_b, tol, h):
     h.stress()
     for own, other in ((body_a, body_b), (body_b, body_a)):
         cyl_faces = [f for f in own.faces()
@@ -225,8 +337,17 @@ def _check_curve_crosses_rim(body_a, body_b, tol=1e-6, *, h=None):
             if not hs:
                 continue
             lo, hi = min(hs), max(hs)
+            bounds = _rimmed_side_bounds(cf, tol, h)
+            if bounds is not None:
+                h.stress_amount(len(oth_faces))
             for of in oth_faces:
                 with h.scope():
+                    if bounds is not None:
+                        other_bounds = _rimmed_side_bounds(of, tol, h)
+                        if other_bounds is not None and any(
+                                hi_a < lo_b or hi_b < lo_a
+                                for lo_a, hi_a, lo_b, hi_b in zip(*bounds, *other_bounds)):
+                            continue
                     try:
                         curves = surf.intersect(of.surface, h=h)
                     except (UnsupportedError, ArithmeticError, ValueError):
