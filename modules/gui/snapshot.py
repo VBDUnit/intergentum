@@ -12,14 +12,15 @@
 другого запуска: окно садится на одну из её GUI-активностей, и та поднимается живым конфигом окна вместо конфига кадра
 (`handlers/reseat.py`).
 
-`ask_user`: вопрос уже в ленте — тело ждёт ответ дальше. `set_attention`: мгновенный и идемпотентный — та же мета
-ещё раз."""
+`ask_user`: вопрос уже в ленте — тело ждёт ответ дальше. `set_attention` и `set_my_function` повторяют запись меты
+по исходным аргументам."""
 from modules.gui import state
 from modules.gui.handlers import reseat
 from modules.gui.server.config import ServerConfig
-from modules.gui.tools import ask_user, launch_gui, set_attention
+from modules.gui.tools import ask_user, launch_gui, set_attention, set_my_function
 
 SECRET_ARGUMENTS = ('users',)
+META_TOOL_BODIES = {set_attention.NAME: set_attention.body, set_my_function.NAME: set_my_function.body}
 
 
 def tool_i_state(ctx, capture, tool_activity):
@@ -38,11 +39,12 @@ def tool_restore_body(ctx, tool_activity, i_state, p_states, load_params):
         async def ask_again():                     # вопрос уже в ленте: тело ждёт ответ дальше, второй раз не спрашивает
             return await ask_user.body(**arguments)
         return ask_again
-    if tool_activity.tool_name == set_attention.NAME:
+    body = META_TOOL_BODIES.get(tool_activity.tool_name)
+    if body is not None:
         arguments = dict(tool_activity.arguments)
 
-        async def mark_again():                    # мгновенный и идемпотентный: та же мета ещё раз
-            return await set_attention.body(**arguments)
+        async def mark_again():
+            return await body(**arguments)
         return mark_again
     if tool_activity.tool_name != launch_gui.NAME:
         raise LookupError(f'модуль gui: тула «{tool_activity.tool_name}» у модуля нет — восстанавливать нечего')

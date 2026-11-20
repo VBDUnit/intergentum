@@ -156,6 +156,7 @@ class NodesSettings:
     agent_h: int = 485
     tool_w: int = 220
     tool_h: int = 293
+    function_max_chars: int = 111
 
 
 @dataclasses.dataclass
@@ -245,6 +246,7 @@ RANGES = (
     ('nodes.agent_h', 1, None),
     ('nodes.tool_w', 1, None),
     ('nodes.tool_h', 1, None),
+    ('nodes.function_max_chars', 1, None),
     ('ask_user.timeout_s', 10, 7 * 24 * 3600),
 )
 

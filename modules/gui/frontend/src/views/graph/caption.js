@@ -8,30 +8,32 @@
    - gui.caption_progress — заполнение шапки, 0…100 (число или строка с числом); вне — прижимаем; не число — нет;
    - gui.caption_progress_color — цвет заливки: «#rgb», «#rrggbb» или «r,g,b» (0…255); нет или кривой — цвет движка
      по умолчанию (от фона ноды).
-   Заливку рисует движок (Д-39: setNodeLook({ progress, progressColor })). У большинства активностей этих ключей нет —
+   Полулокальный ключ gui.function задаёт должность в исходном названии. У большинства активностей этих ключей нет —
    работы нет: смотрим только родившиеся и изменённые. */
 
 import { Lang } from '../../core/lang/index.js';
 import { KIND } from '../../world/world.js';
 
 const OVERRIDE = 'gui.caption_override', CAPTION = 'gui.caption', PROGRESS = 'gui.caption_progress', COLOR = 'gui.caption_progress_color';
+const FUNCTION = 'gui.function';
 const OWNER = 'gui';
 const ORIGINAL = '⟦original⟧';   // та же метка, что у бекенда (handlers/caption.py)
+const DEFAULT_LOOK = { caption: null, progress: null, color: null, functionTitle: null };
 
-// мета активности → { caption, progress, color } (каждое — значение или null)
 function read(meta) {
-  let caption = null, progress = null, color = null, override = false;
-  if (!meta) return { caption, progress, color };
-  for (const e of meta) {
-    const name = String(e[1]).toLowerCase();
-    if (name === CAPTION && e[2] === OWNER && typeof e[3] === 'string') caption = e[3];
-    else if (e[0] !== 'global') continue;
+  if (!meta) return DEFAULT_LOOK;
+  let caption = null, progress = null, color = null, functionTitle = null, override = false;
+  for (const [area, key, owner, value] of meta) {
+    const name = String(key).toLowerCase();
+    if (name === CAPTION && owner === OWNER && typeof value === 'string') caption = value;
+    else if (name === FUNCTION && area === 'semilocal' && owner === OWNER && typeof value === 'string' && value.trim()) functionTitle = value;
+    else if (area !== 'global') continue;
     else if (name === OVERRIDE) override = true;
-    else if (name === PROGRESS) progress = percent(e[3]);
-    else if (name === COLOR) color = colorOf(e[3]);
+    else if (name === PROGRESS) progress = percent(value);
+    else if (name === COLOR) color = colorOf(value);
   }
   // шаблон сняли, а готовый текст ещё не убран бекендом — не показываем устаревший
-  return { caption: override ? caption : null, progress, color };
+  return { caption: override ? caption : null, progress, color, functionTitle };
 }
 
 function percent(v) {
@@ -53,46 +55,61 @@ function colorOf(v) {
 
 export function createCaptions(engine, binding, mirror) {
   const A = mirror.A;
-  const applied = new Map();   // id активности → { body, label, progress, color } — что движку уже отдано (label — подпись шапки, поле kind движка)
+  const applied = new Map();   // id активности → вид, уже переданный движку
   const pending = new Set();   // id активностей с ключами, у которых тела ещё нет
 
-  // исходное название — подпись шапки, какую ставит связка графа (шапку движок рисует из поля kind)
-  const originalOf = (a) => binding.kindOfActivity(A.id[a]) || '';
-
-  function look(a) {
+  function look(a, refreshLabel = false) {
     const id = A.id[a];
     if (!id || A.kind[a] === KIND.ROOM) return;
     const body = binding.nodeOfActivity(id);
     const v = read(A.meta[a]);
     const was = applied.get(id);
-    if (!v.caption && v.progress == null && !was) return;          // ни ключей, ни следа прежних — работы нет
+    const customized = v.caption != null || v.progress != null || v.functionTitle != null;
     pending.delete(id);
-    if (body < 0) { applied.delete(id); if (v.caption || v.progress != null) pending.add(id); return; }   // тела нет — применим, когда родится (sync)
-    const label = v.caption != null ? v.caption.split(ORIGINAL).join(originalOf(a)) : null;
-    const next = { body, label, progress: v.progress, color: v.progress != null ? v.color : null };
+    if (!customized && !was) return;
+    if (body < 0) { applied.delete(id); if (customized) pending.add(id); return; }
+    const original = binding.kindOfActivity(id, v.functionTitle) || '';
+    const label = v.caption != null ? v.caption.split(ORIGINAL).join(original) : original;
+    const birth = binding.birthOfBody(body);
+    const next = { body, birth, label, progress: v.progress, color: v.progress != null ? v.color : null };
+    const newBody = !was || was.body !== body || was.birth !== birth;
     const patch = {};
-    if (!was || was.body !== body || was.label !== label) patch.kind = label != null ? label : originalOf(a);
-    if (!was || was.body !== body || was.progress !== next.progress) patch.progress = next.progress;
-    if (!was || was.body !== body || was.color !== next.color) patch.progressColor = next.color;
+    if (newBody || refreshLabel || was.label !== label) patch.kind = label;
+    if (newBody || was.progress !== next.progress) patch.progress = next.progress;
+    if (newBody || was.color !== next.color) patch.progressColor = next.color;
     if (Object.keys(patch).length) engine.setNodeLook(body, patch);
-    if (label == null && next.progress == null) applied.delete(id); else applied.set(id, next);
+    if (customized) applied.set(id, next); else applied.delete(id);
   }
 
   for (const a of mirror.byId.values()) look(a);
   const offWatch = mirror.watch((ch) => {
-    if (ch.resets || ch.world) { applied.clear(); pending.clear(); for (const a of mirror.byId.values()) look(a); return; }
-    for (const list of [ch.created, ch.attr]) for (const a of list || []) look(a);
+    if (ch.world) applied.clear();
+    for (const { id } of ch.gone || []) { applied.delete(id); pending.delete(id); }
+    if (ch.resets || ch.world) {
+      pending.clear();
+      for (const a of mirror.byId.values()) look(a);
+    } else {
+      for (const list of [ch.created, ch.attr]) for (const a of list || []) look(a);
+    }
     for (const a of ch.died || []) { applied.delete(A.id[a]); pending.delete(A.id[a]); }
   });
   // язык сменился — исходное название другое: перерисовать только свои заголовки
   const offLang = Lang.watch(() => {
-    for (const id of [...applied.keys()]) { const a = mirror.byId.get(id); if (a !== undefined) { const w = applied.get(id); applied.set(id, { ...w, label: undefined }); look(a); } }
+    for (const id of [...applied.keys()]) {
+      const a = mirror.byId.get(id);
+      if (a !== undefined) look(a, true);
+    }
   });
 
   return {
     /* такт графа: тело родилось позже или сменилось — применить заново */
     sync() {
-      for (const [id, w] of [...applied]) if (binding.nodeOfActivity(id) !== w.body) { const a = mirror.byId.get(id); if (a !== undefined) look(a); }
+      for (const [id, w] of applied) {
+        const body = binding.nodeOfActivity(id);
+        if (body === w.body && binding.birthOfBody(body) === w.birth) continue;
+        const a = mirror.byId.get(id);
+        if (a !== undefined) look(a);
+      }
       for (const id of [...pending]) if (binding.nodeOfActivity(id) >= 0) { const a = mirror.byId.get(id); if (a !== undefined) look(a); else pending.delete(id); }
     },
     destroy() { offWatch(); offLang(); applied.clear(); pending.clear(); },

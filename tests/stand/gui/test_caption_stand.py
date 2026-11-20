@@ -4,7 +4,10 @@
 угодно; бекенд gui рендерит шаблон шаблонизатором ядра и кладёт готовый текст полулокальной метой `gui.caption` (метка
 исходного названия вместо `{{original}}`); смена — перерисовка, снятие — текст снят, кривой шаблон — оповещение и
 текста нет; две правки подряд — в мете последний шаблон."""
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+from tests._support.settings import write_settings_async
 from tests.stand.gui._support import MODULE, as_module
 from tests.stand.gui.test_stream_stand import StreamCase
 
@@ -58,3 +61,55 @@ class CaptionTest(StreamCase):
             self.activity.meta.set(AREA_GLOBAL, 'tester.counter', 1)
         await self.wait_for(lambda: False, 0.2)
         self.assertIsNone(self.caption())
+
+    def function_title(self, activity_id):
+        activity = self.kernel.activities.kernel_find_activity_atomic(activity_id)
+        with as_module(MODULE):
+            return activity.meta.try_get(AREA_SEMILOCAL, 'gui.function')[1]
+
+    async def set_function_title(self, caller_id, title):
+        await self.run_tool(self.kernel, caller_id, 'set_my_function', (('text', title),))
+
+    async def test_function_title_updates_the_calling_agent_or_tool(self):
+        activity_id = self.agent_id
+        for caller_id, title in [(activity_id, 'Ж' * 111), (self.activity_id, 'Проверка расчётов')]:
+            await self.set_function_title(caller_id, title)
+            self.assertEqual(self.function_title(caller_id), title)
+        self.assertIsNone(self.function_title(self.root), 'должность пишется эмиттеру, а не предку')
+        await self.set_function_title(activity_id, 'Ж' * 112)
+        await self.set_function_title(activity_id, ' ')
+        self.assertEqual(self.function_title(activity_id), 'Ж' * 111)
+
+    async def test_pending_function_title_call_resumes_after_loading(self):
+        title = 'Редактор после загрузки'
+        self.launch(self.kernel, self.agent_id, 'set_my_function', (('text', title),))
+        frame = self.snapshot_i(self.kernel)
+        self.assertIsNone(self.function_title(self.agent_id), 'снимок снят до старта тела')
+        outcome = await self.load_world(self.kernel, frame)
+        self.assertEqual(outcome.bodies, 2, 'восстановлены интерфейс и незавершённый вызов тула')
+        self.assertTrue(await self.wait_for(lambda: self.function_title(self.agent_id) == title, 5))
+
+    async def test_worker_tool_description_and_validation_use_the_live_limit(self):
+        async def worker_messages():
+            with as_module(MODULE):
+                messages = await self.state.CTX.kernel_call_module_function_async('roles', 'roles_build', 'worker')
+            return '\n'.join(chunk.text for message in messages for chunk in message.chunks_non_atomic())
+
+        source = await worker_messages()
+        self.assertIn('your first tool call is `set_my_function`', source)
+        self.assertIn('The job title must not exceed 111 characters', source)
+        with as_module(MODULE):
+            await self.state.CTX.kernel_call_module_function_async('roles', 'roles_set', self.agent_id, 'worker')
+        title = 'Редактор сказок'
+        call = self.kernel.kernel_generate_tool_call_text_atomic('set_my_function', (('text', title),))
+        with as_module('tester'):
+            self.kernel.activities.kernel_add_message_atomic(self.agent_id, Message((TextChunk(call),), author=self.agent_id))
+        self.assertTrue(await self.wait_for(lambda: self.function_title(self.agent_id) == title, 5),
+                        self.texts(self.kernel, self.agent_id)[-3:])
+
+        await write_settings_async(self.kernel, MODULE, {('nodes', 'function_max_chars'): 4})
+        self.assertTrue(await self.wait_for(lambda: self.state.SETTINGS.nodes.function_max_chars == 4, 5))
+        self.assertIn('The job title must not exceed 4 characters', await worker_messages())
+        await self.set_function_title(self.agent_id, '🛠' * 4)
+        await self.set_function_title(self.agent_id, '🛠' * 5)
+        self.assertEqual(self.function_title(self.agent_id), '🛠' * 4)
