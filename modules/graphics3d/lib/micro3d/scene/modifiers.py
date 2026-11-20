@@ -409,11 +409,19 @@ class ModifiedObject(MeshFacade, SceneObject):
             object.__setattr__(self, "_axes", axes)
             object.__setattr__(self, "_key", None)
 
-    def stack_report(self):
+    def stack_report(self, *, h=None):
         """Отчёт последнего вычисления стека (ТЗ §1.4): список Diag.
         Правило нуля молчания: элемент, не сделавший то, что просили, обязан оставить запись."""
-        _ = self.mesh
+        self._mesh_in(h)
         return list(self._diags)
+
+    def body(self, *, h=None):
+        """CAD body produced by this stack, or None if the output is a mesh."""
+        return self._body_in(h)
+
+    def _body_in(self, h):
+        self._mesh_in(h)
+        return self._cad_body
 
     def add(self, mod):
         """Положить элемент НАВЕРХ стека (как в Максе). Принимает и Modifier (меш-домен),
@@ -537,7 +545,7 @@ class ModifiedObject(MeshFacade, SceneObject):
                 if getattr(self, "strict", False):
                     raise StackError(msg, code=code, hint=hint)
                 continue
-            except Micro3DError:
+            except (Micro3DError, *h.interruption_errors):
                 raise                                  # исключение либы — уже честное, наружу как есть
             except Exception as e:                     # noqa: BLE001 — граница стека (ТЗ_MVP М0)
                 # непредвиденное внутри элемента — ошибка программы: не прячем, но наружу — только
@@ -548,12 +556,6 @@ class ModifiedObject(MeshFacade, SceneObject):
                 raise StackError(msg, code="INTERNAL",
                                  hint="a library error, not an input error: report the text") from e
             diags.append(Diag(mod, "ok", None, ""))
-        object.__setattr__(self, "_diags", diags)
-        if payload.kind == KIND_BODY:
-            try:
-                object.__setattr__(self, "_cad_body", payload.data)
-            except AttributeError:
-                pass                      # у объекта нет слота — не беда, это опционально
         msh = payload.data
         if payload.kind == KIND_BODY:                 # наружу стек отдаёт геометрию
             if hasattr(msh, "face_identities"):        # тело CAD: имена граней из тегов
@@ -566,6 +568,8 @@ class ModifiedObject(MeshFacade, SceneObject):
         # УСТРОЙСТВА хранения (poly=по запросу, mesh=канал), а не диспетч ради типа.
         if self.auto_normals and isinstance(msh, Mesh) and msh.channel("normal") is None:
             msh = compute_normals(h, msh)
+        object.__setattr__(self, "_diags", diags)
+        object.__setattr__(self, "_cad_body", payload.data if payload.kind == KIND_BODY else None)
         object.__setattr__(self, "_mesh", msh)
         object.__setattr__(self, "_key", key)
         return msh

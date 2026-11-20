@@ -85,11 +85,11 @@ class Surface(_abc.ABC):
         u, v = self.project(p3d)
         return (u, v), (u, v)
 
-    def intersect(self, other):
+    def intersect(self, other, *, h=None):
         """Кривая(и) пересечения с другой поверхностью (C-4). Двойной диспетч по паре типов.
         Возвращает список Conic (плоскость∩квадрика = коники). Квадрика∩квадрика → C-4.4."""
         from .ssi import _surface_intersect  # поздний импорт (разрыв цикла)
-        return _surface_intersect(self, other)
+        return _surface_intersect(self, other, h=h)
 
 
 _TWO_PI = 2.0 * math.pi

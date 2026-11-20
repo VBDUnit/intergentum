@@ -100,6 +100,9 @@ class Homeostasis:
       упорство  — сенсибилизация, растущая с номером операции (float, O(1)).
     """
 
+    # A host bridge can declare exceptions raised by its own resource accounting.
+    interruption_errors = ()
+
     __slots__ = ("_sero", "_cortisol_ceiling", "_cortisol_live",
                  "_max_bits", "_ops", "_depth", "_lim", "_totals")
 

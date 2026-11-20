@@ -3,5 +3,5 @@
 name = "micro3d"
 version = "1.0.3"
 source_repo = "https://github.com/VBDUnit/micro3d"
-source_commit = "9206ef2a76d9007010cf02eb2c2cbe2ebdac2489"
+source_commit = "9054a35f3fa81244cc9d10dee4c373c69a398536"
 status = "ready"

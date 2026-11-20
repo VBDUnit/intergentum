@@ -295,13 +295,14 @@ def _slots_of(cls):
     return out
 
 
-def brep_clone(brep, h=None):
+def brep_clone(brep, h=None, *, face_map=None):
     """Глубокая копия B-rep (вершины, рёбра, коребра, петли, грани, оболочки, тела и их кривые и
     поверхности) БЕЗ рекурсии — очередью: тело любой величины (рекурсивный `deepcopy` по цепочкам
     коребро → близнец → грань упирался в предел стека). Ссылки внутри копии — на копии; Vec3 и
-    числа — значения. Нужна снимку булеана (`ops.boolean.brep_boolean`: отказ не портит тела)."""
+    числа — значения. Если передан face_map, он получает id исходных граней → новые грани."""
     hh = _builder_h(h)
     hh.stress()
+    hh.charge(512)
     memo = {}
     todo = []
 
@@ -310,9 +311,13 @@ def brep_clone(brep, h=None):
         got = memo.get(k)
         if got is not None:
             return got[1]
+        hh.charge(512)                           # объект, запись memo и место в очереди
         c = object.__new__(type(o))
         memo[k] = (o, c)                        # оригинал держим: id не переиспользуется до конца
         todo.append(o)
+        if face_map is not None and isinstance(o, BFace):
+            hh.charge(128)
+            face_map[k] = c
         return c
 
     def conv(v):
@@ -320,14 +325,24 @@ def brep_clone(brep, h=None):
         if t.__module__.startswith(_CLONE_MODULES):
             return own(v)
         if t is list:
+            hh.stress_amount(len(v) / 64)
+            hh.charge(64 + len(v) * 16)
             return [conv(x) for x in v]
         if t is tuple:
+            hh.stress_amount(len(v) / 64)
+            hh.charge(64 + len(v) * 16)
             return tuple(conv(x) for x in v)
         if t is dict:
+            hh.stress_amount(len(v) / 64)
+            hh.charge(256 + len(v) * 128)
             return {conv(k): conv(x) for k, x in v.items()}
         if t is set:
+            hh.stress_amount(len(v) / 64)
+            hh.charge(256 + len(v) * 128)
             return {conv(x) for x in v}
         if t is _array.array:
+            hh.stress_amount(len(v) / 64)
+            hh.charge(128 + len(v) * v.itemsize)
             return _array.array(v.typecode, v)
         return v
 
@@ -336,13 +351,13 @@ def brep_clone(brep, h=None):
     while todo:
         o = todo.pop()
         n += 1
-        if not n & 255:
+        if not (n - 1) & 255:
             hh.stress()
+            hh.stress_amount(1)
         c = memo[id(o)][1]
         for s in _slots_of(type(o)):
             if hasattr(o, s):
                 object.__setattr__(c, s, conv(getattr(o, s)))
-    hh.stress_amount(n / 256.0)
     return root
 
 

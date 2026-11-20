@@ -46,8 +46,10 @@ _ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_type", "typh
                "script_file_write", "script_file_name", "ScriptFileToken")
 try:
     from typhon_heavy import facade_kit as _кит
+    from typhon_heavy.errors import TyphonError as _ОшибкаТайфона
 except ImportError:                                            # голый Python
     import facade_kit as _кит
+    _ОшибкаТайфона = None
 (Facade, FacadeRefusal, Group, typhon_type, typhon_visible, typhon_constructor, typhon_getitem,
  typhon_setitem, typhon_delitem, typhon_len, typhon_iter, typhon_next, typhon_contains,
  typhon_operator, typhon_unary, typhon_compare, typhon_repr, typhon_str, typhon_exclude,
@@ -64,6 +66,7 @@ def _усыновить(сам, готовый):
 
 import math
 
+from contextlib import contextmanager
 import warnings
 import weakref
 from typing import Union
@@ -88,6 +91,7 @@ from micro3d.cad import datums as _датумы_либы
 from micro3d.brep import query as _запрос_brep
 from micro3d.render import views as _виды_либы
 from micro3d.core import host as _дверь_либы
+from micro3d.scene.modify import boolean as _булеан_узлов
 from micro3d.image import png as _png_либы
 from micro3d.image import exr as _exr_либы
 from micro3d.image import hdr as _hdr_либы
@@ -241,6 +245,7 @@ class _Мост(_m.Homeostasis):
     __slots__ = ("_учёт", "_живая")
 
     ЗАПАС = 10 ** 15
+    interruption_errors = () if _ОшибкаТайфона is None else (_ОшибкаТайфона,)
 
     def __init__(self, limits):
         object.__setattr__(self, "_учёт", None)
@@ -265,16 +270,13 @@ class _Мост(_m.Homeostasis):
     @_cortisol_live.setter
     def _cortisol_live(self, значение):
         было = self._живая
-        self._живая = значение
         учёт = self._учёт
-        if учёт is None:
-            return
-        if значение > было:
-            рост = значение - было
-            учёт.заряд(рост)
-        elif значение < было:
-            спад = было - значение
-            учёт.отпуск(спад)
+        if учёт is not None:
+            if значение > было:
+                учёт.заряд(значение - было)
+            elif значение < было:
+                учёт.отпуск(было - значение)
+        self._живая = значение
 
 
 class _Сцена(_m.Scene):
@@ -2221,7 +2223,7 @@ def _текст_отказа_стека(d):
                     "and removes nothing. A pocket goes into the material: cutBlind(-depth)")
         raise _СовпадающиеГрани()
     return "%s failed: %s" % (_ИМЯ_ЭЛЕМЕНТА.get(type(d.item).__name__, "operation"),
-                              СТЕК.get(d.code, "the operation could not be done"))
+                              d.message or СТЕК.get(d.code, "the operation could not be done"))
 
 
 def _меры_слитого(milieu, узел):
@@ -2768,23 +2770,27 @@ class Workplane:
             _отказ("this part is a mesh now (after a sphere, torus, text or a boolean of turned "
                    "parts): CAD operations on it are not possible; build the CAD part first "
                    "and add the mesh shapes last")
-        if т.тело is None:
-            т.тело = _m.CADBody()
-        было = len(т.тело.stack)
-        for ф in фичи:
-            т.тело.add(ф)
-        т.тело.invalidate()
-        if т.узел is not None and isinstance(т.узел.payload, _m.MultiObject):
-            т.узел.payload.invalidate()
-        отчёт = list(т.тело.stack_report())
-        плохие = [d for d in отчёт[было:] if d.status not in ("ok", "converted")]
-        if плохие:
-            del т.тело.stack[было:]
-            т.тело.invalidate()
+        прежнее = т.тело
+        тело = прежнее if прежнее is not None else _m.CADBody()
+        было = len(тело.stack)
+        готово = False
+        try:
+            for ф in фичи:
+                тело.add(ф)
+            with self._мир().сцена._process() as h:
+                отчёт = тело.stack_report(h=h)
+            добавленные = тело.stack[было:]
+            for d in отчёт:
+                if d.item in добавленные and d.status not in ("ok", "converted"):
+                    _отказ(_текст_отказа_стека(d))
+            т.тело = тело
+            готово = True
+        finally:
+            if not готово:
+                del тело.stack[было:]
+                тело.invalidate()
             if т.узел is not None and isinstance(т.узел.payload, _m.MultiObject):
                 т.узел.payload.invalidate()
-            d = плохие[0]
-            _отказ(_текст_отказа_стека(d))
 
     def _ядро(self):
         т = self._свежее_тело()
@@ -3806,15 +3812,17 @@ class Workplane:
         return self._отверстия(d, depth, "cbore_hole", counterbore=(cd, cdep))
 
     @typhon_visible(
-        "Countersunk hole: diameter, countersink diameter and angle (degrees, 82 typical), "
+        "Countersunk hole: diameter, countersink diameter and angle (90 degrees), "
         "as CadQuery's cskHole.")
-    def cskHole(self, diameter: float, cskDiameter: float, cskAngle: float = 82,
+    def cskHole(self, diameter: float, cskDiameter: float, cskAngle: float = 90,
                 depth: float = None, clean: bool = True) -> "Workplane":
         self.milieu.organism.stress(1)
         d, cd, a = (_число(diameter, "diameter"), _число(cskDiameter, "cskDiameter"),
                     _число(cskAngle, "cskAngle"))
-        if not (0 < d < cd) or not (0 < a < 180):
-            _отказ("cskDiameter must be larger than diameter, angle from 0 to 180")
+        if not 0 < d < cd:
+            _отказ("cskDiameter must be larger than diameter")
+        if abs(a - 90.0) > 1e-6:
+            _отказ("cskHole supports a 90 degree countersink")
         return self._отверстия(d, depth, "csk_hole", countersink=(cd, a))
 
     # ── кромки ──
@@ -3871,8 +3879,8 @@ class Workplane:
     def _слить_указатель(self, другой, op):
         """Булеан с другим указателем CadQuery. Порядок попыток, чтобы тело оставалось CAD:
         union простого (только выдавливания) операнда — переигрыш его фич в стек режимом
-        «добавить» (стыки встык либа так берёт); иначе фича Boolean; если ядро не взяло
-        (совпадающие грани) — полигональный булеан сцены (тело становится мешем)."""
+        «добавить» (стыки встык либа так берёт); иначе фича Boolean.
+        Полигональный булеан применяется в смешанном режиме и как резерв разности/пересечения."""
         т_оп = другой._свежее_тело()
         if т_оп is None or (т_оп.тело is None and not т_оп.poly):
             _отказ("the other object has no solid yet")
@@ -3883,9 +3891,14 @@ class Workplane:
             return другой
         мир = self._мир()
         if not т_сам.poly and not т_оп.poly and _в_одной_позе(мир, т_сам, т_оп):
+            @contextmanager
             def поглотить(т):
-                if т_оп.узел is not None and т_оп is not т:
-                    мир.сцена.remove_node(т_оп.узел)
+                if т_оп.узел is None or т_оп is т:
+                    yield
+                    return
+                with мир.сцена._process(), мир.сцена._prepare_node_removal(т_оп.узел) as узлы:
+                    yield
+                    мир.сцена._remove_prepared_nodes(узлы)
                     т_оп.узел = None
             if op == "union" and _аддитивно(т_оп.тело):
                 копия = _m.load_object(_m.dump_object(т_оп.тело))
@@ -3895,12 +3908,17 @@ class Workplane:
                     # грань «вывернута», OPEN у проверки). Тогда — откат и следующий путь.
                     до = _открытых_рёбер(мир, т.узел)
                     было = len(т.тело.stack) if т.тело is not None else 0
-                    self._добавить(т, _переименованные(т, копия.stack))
-                    if т.узел is not None and _открытых_рёбер(мир, т.узел) > до:
-                        del т.тело.stack[было:]
-                        т.тело.invalidate()
-                        _отказ("the joined part left an open seam")
-                    поглотить(т)
+                    with поглотить(т):
+                        self._добавить(т, _переименованные(т, копия.stack))
+                        try:
+                            if т.узел is not None and _открытых_рёбер(мир, т.узел) > до:
+                                _отказ("the joined part left an open seam")
+                        except BaseException:
+                            del т.тело.stack[было:]
+                            т.тело.invalidate()
+                            if т.узел is not None and isinstance(т.узел.payload, _m.MultiObject):
+                                т.узел.payload.invalidate()
+                            raise
                 try:
                     return self._изменить(переиграть)
                 except FacadeRefusal:
@@ -3908,48 +3926,37 @@ class Workplane:
             копия = _m.load_object(_m.dump_object(т_оп.тело))
 
             def булеан(т):
-                self._добавить(т, [_m.Boolean(копия, op=op, name=т.имя_фичи(op))])
-                поглотить(т)
+                with поглотить(т):
+                    self._добавить(т, [_m.Boolean(копия, op=op, name=т.имя_фичи(op))])
             try:
                 return self._изменить(булеан)
             except FacadeRefusal:
-                pass
+                if op == "union":
+                    raise
+        elif op == "union" and not т_сам.poly and not т_оп.poly:
+            _отказ("union failed: the CAD bodies are in different poses")
         return self._слить(т_оп, op)
 
     def _слить(self, т_оп, op):
-        """Без CAD-булеана. union — присоединение (как Attach в 3ds Max): геометрия
-        операнда в позе запекается и входит в деталь контейнером, деталь остаётся CAD (тело
-        живёт внутри). difference / intersection — точный полигональный булеан сцены."""
+        """Точный полигональный булеан сцены."""
         мир = self._мир()
-        if op == "union":
-            def присоединить(т):
-                if т.узел is None:
-                    _отказ("there is no solid to join to")
-                if т_оп.узел is None and т_оп.тело is not None:
-                    т_оп.узел = мир.сцена.add_body(_m.load_object(_m.dump_object(т_оп.тело)),
-                                                   parent=мир.контейнер, name=мир.имя("operand"))
-                меш = _меш_в_мире(мир, т_оп.узел, т.узел)
-                мир.сцена.attach_to_multi(т.узел, меш)
-                мир.сцена.remove_node(т_оп.узел)
-                т_оп.узел = None
-                мир.журнал.append('"%s": the other part was joined without merging surfaces '
-                                  '(as Attach in 3ds Max); CAD operations still work on the '
-                                  'CAD part' % т.узел.name)
-            return self._изменить(присоединить)
 
         def работа(т):
-            if т_оп.узел is None:
-                if т_оп.poly:
-                    _отказ("the other part is not in the scene any more")
-                т_оп.узел = мир.сцена.add_body(_m.load_object(_m.dump_object(т_оп.тело)),
-                                               parent=мир.контейнер, name=мир.имя("operand"))
             if т.узел is None:
                 _отказ("there is no solid to combine")
-            if not т.poly:
-                мир.сцена.to_poly(т.узел)
-            if not т_оп.poly:
-                мир.сцена.to_poly(т_оп.узел)
-            мир.сцена.boolean(т.узел, т_оп.узел, op)
+            другой = т_оп.узел
+            временный = другой is None
+            if временный:
+                if т_оп.poly:
+                    _отказ("the other part is not in the scene any more")
+                другой = мир.сцена.add_body(_m.load_object(_m.dump_object(т_оп.тело)),
+                                            parent=мир.контейнер, name=мир.имя("operand"))
+            try:
+                _булеан_узлов(мир.сцена, т.узел, другой, op, as_mesh=True)
+            except BaseException:
+                if временный:
+                    мир.сцена.remove_node(другой)
+                raise
             т_оп.узел = None
             т.poly = True
             т.тело = None
