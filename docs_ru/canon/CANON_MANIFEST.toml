@@ -22,7 +22,7 @@
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "36e14ba0769b61e711496866cfa4820f"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
-"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "9e81bba850730d94c14d7cf39979dbfd"
+"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "ff50346da2d61c42acd403f4c0906dca"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "f08ee2267a6d978706e704176684415f"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "096c4c5ff1b5c177d390c0ce52a8c520"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "2289a06af00f7d6a0d3738069542f7c6"
@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "3e21539dfb3e91c12e0d8a561f5d2494"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "da2260bb68168ed58c0bcd2b980019b2"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "e827d6d7cec10216ab2cee4a0deb52eb"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "540f24ef115fe9742bde0d8dd69bd9a7"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "199ba9c6827e65f6f42ff11b3759c73b"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
@@ -71,7 +71,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "20b868b3340ca56c524ec7b62e19c249"
 "docs_ru/canon/architecture/modules/architecture_module_mail.md" = "163f5d9473d24bbf8cd888243b256cf5"
 "docs_ru/canon/architecture/modules/architecture_module_mcp_server.md" = "6c70c67bb91404aacf3d69c8ca0c70f6"
-"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "503e1ca160f23e60e77c93554a567dd2"
+"docs_ru/canon/architecture/modules/architecture_module_mcp_tools.md" = "1263935f2cc784387e1eb1dcfc7c3304"
 "docs_ru/canon/architecture/modules/architecture_module_messengers.md" = "8a1c8df9760f0a59f231706a3ef7dde9"
 "docs_ru/canon/architecture/modules/architecture_module_net.md" = "46716604df05265630c3e2144c38bec4"
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
@@ -139,7 +139,7 @@
 "docs_ru/canon/concept/modules/concept_module_loop_guard.md" = "d1029822fb597e32b0d7bd44477ec1fc"
 "docs_ru/canon/concept/modules/concept_module_mail.md" = "1952e3bf066d38b7a91ee3c235025619"
 "docs_ru/canon/concept/modules/concept_module_mcp_server.md" = "82f64721975411f9b2fc32ec777a9691"
-"docs_ru/canon/concept/modules/concept_module_mcp_tools.md" = "3e4908dc90d34529397b9bcb78ac76cc"
+"docs_ru/canon/concept/modules/concept_module_mcp_tools.md" = "f02f2b8ff533e094ca862fce40947b3d"
 "docs_ru/canon/concept/modules/concept_module_messengers.md" = "11aeaff6cf374edf76a6af8119da5989"
 "docs_ru/canon/concept/modules/concept_module_net.md" = "71af446525d850e8f18da87340996958"
 "docs_ru/canon/concept/modules/concept_module_peripherals.md" = "dacc668cac69f476c44d6d40a597e09c"
@@ -1331,4 +1331,19 @@ files = 158
 [[history]]
 date = "2026-11-20"
 verdict = "owner-2026-11-20: dynamic skills and forwarded instruction metadata"
+files = 158
+
+[[history]]
+date = "2026-11-20"
+verdict = "owner-2026-11-20: MCP roots, import preview and canonical module names"
+files = 158
+
+[[history]]
+date = "2026-11-20"
+verdict = "owner-2026-11-20: first-stage CAD resource and acceptance contracts"
+files = 158
+
+[[history]]
+date = "2026-11-20"
+verdict = "owner-2026-11-20: CAD tool stages, skill routing and 3D diagnostics"
 files = 158

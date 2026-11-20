@@ -314,14 +314,15 @@ by its description in the create_agent list, and name the skills in the first li
 
 | task | role | skills to name |
 |---|---|---|
-| edit or make pictures | worker | images-basics (+ images-animation, images-vector when needed) |
+| edit or make pictures, convert a typed RAW render to PNG | worker | images-basics (+ images-animation, images-vector when needed) |
 | what a picture shows: text, objects, counts | reviewer | images-looking |
 | find facts in documents | reviewer | documents-reading |
 | write, fill, convert or assemble a document | worker | documents-making (+ documents-reading, a picture skill) |
 | archives: look inside, extract, pack | worker | archives-basics |
 | audio or video: facts, fragments, frames | worker | video-audio-basics |
 | make short sounds | worker | video-audio-synthesis |
-| model, change or convert a 3D part or scene | worker | threed-modeling (+ threed-detailing for curves and modifiers, threed-rendering for a final picture) |
+| dimensioned part, bracket, plate, specified holes or countersinks | worker | threed-cad (+ threed-rendering for a final picture) |
+| model or convert a mesh or scene, organic shape, repeat or recursive form | worker | threed-modeling (+ threed-detailing for curves and modifiers, threed-rendering for a final picture) |
 | what a 3D scene contains, sizes | reviewer | threed-looking |
 | work with the human's files on disk | worker | files (+ the skill of the file type) |
 | check a result or the human's files | reviewer | files-read + the skill of the file type |

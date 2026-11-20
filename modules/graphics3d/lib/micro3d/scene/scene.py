@@ -596,29 +596,46 @@ class Scene:
     @_scene_op
     def remove_node(self, node):
         """Удалить узел и его поддерево. Под серотонином (по числу узлов)."""
+        with self._prepare_node_removal(node) as nodes:
+            return self._remove_prepared_nodes(nodes)
+
+    @_contextlib.contextmanager
+    def _prepare_node_removal(self, node):
+        """Account for the subtree before unlinking anything."""
         if node is self.root:
             raise MalformedError("the root cannot be removed")
         h = self.h
+        reserved = h.charge(128)
+        try:
+            pending = [node]
+            nodes = []
+            while pending:
+                h.stress()
+                current = pending.pop()
+                reserved += h.charge(16 + len(current.children) * 16)
+                pending.extend(current.children)
+                nodes.append(current)
+            yield nodes
+        finally:
+            h.release(reserved)
+
+    def _remove_prepared_nodes(self, nodes):
+        node = nodes[0]
         if node.parent is not None:
             try:
                 node.parent.children.remove(node)
             except ValueError:
                 pass
-        # обойти поддерево, посчитать стоимость, разорвать ссылки, отпустить память
-        stack = [node]
-        removed = 0
+        # The traversal was paid for before editing the scene.
         geom_freed = 0
-        while stack:
-            nd = stack.pop()
-            h.stress()
-            stack.extend(nd.children)
+        for nd in nodes:
             if isinstance(nd.payload, SceneObject):
                 nd.payload.on_removed(self, nd)          # протокол размещения (АРХ_СЦЕНА_API §2)
             if isinstance(nd.payload, _KernelGeometry):
                 geom_freed += _geom_bytes(nd.payload)   # буферы умерли → кортизол вниз
             nd.parent = None
             nd._scene = self
-            removed += 1
+        removed = len(nodes)
         self.node_count -= removed
         freed_total = removed * _NODE_BYTES + geom_freed
         self.h.release(removed * _NODE_BYTES)

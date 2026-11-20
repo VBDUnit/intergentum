@@ -25,6 +25,7 @@ from ..mesh.geometry import Mesh, PolyMesh, mesh_to_poly
 from ..mesh.selection import Selection
 from .entity import is_geometry
 from .factory import boolean_difference, boolean_intersection, boolean_union
+from .modifiers import ModifiedObject
 from .sense import before as _sense_before
 
 _OPS = ("union", "difference", "intersection")
@@ -141,7 +142,7 @@ def _inverse_affine(W):
                  0.0, 0.0, 0.0, 1.0))
 
 
-def boolean(scene, a, b, op="union"):
+def boolean(scene, a, b, op="union", *, as_mesh=False):
     """Булеан узлов в МИРЕ: результат — в узел `a` (в его локальных координатах), узел `b` убран.
     Оба CAD-тела — фича `Boolean` в стек `a`; иначе — точный булеан мешей. → a."""
     with scene._process() as h:
@@ -151,23 +152,34 @@ def boolean(scene, a, b, op="union"):
         if a is b:
             raise MalformedError("boolean: a second node is needed")
         for nd in (a, b):
+            if isinstance(nd.payload, ModifiedObject):
+                nd.payload._mesh_in(h)
             if nd.payload is None or not is_geometry(nd.payload):
                 raise MalformedError("boolean: node %r has no geometry" % nd.name)
         _sense_before(scene, "scene.scene.Scene.boolean", a, b, h, op=op)   # зазор операндов — ДО операции
-        if type(a.payload).__name__ == "CADBody" and type(b.payload).__name__ == "CADBody":
-            if a.world_matrix().m != b.world_matrix().m:
-                raise UnsupportedError("boolean: CAD bodies in different poses", code="BOOLEAN_POSE",
-                                       hint="put the nodes in one pose (a CAD boolean works in body coordinates)")
-            a.payload.add(Boolean(b.payload, op=op, name="%s_%s" % (op, b.name)))
-            a.payload.invalidate()
-        else:
-            fn = {"union": boolean_union, "difference": boolean_difference, "intersection": boolean_intersection}[op]
-            rel = _inverse_affine(a.world_matrix()) @ b.world_matrix()       # b в координатах a
-            gb = b.payload if isinstance(b.payload, (Mesh, PolyMesh)) else b.payload.mesh
-            P = gb.positions
-            h.stress_amount(len(P) / 96.0)
-            moved = _array.array("f", [c for i in range(len(P) // 3)
-                                       for c in rel.transform_point(P[3 * i], P[3 * i + 1], P[3 * i + 2])])
-            a.payload = fn(a.payload, gb.with_positions(moved, h), h)
-    scene.remove_node(b)
+        with scene._prepare_node_removal(b) as removed:
+            if not as_mesh and type(a.payload).__name__ == "CADBody" and type(b.payload).__name__ == "CADBody":
+                if a.world_matrix().m != b.world_matrix().m:
+                    raise UnsupportedError("boolean: CAD bodies in different poses", code="BOOLEAN_POSE",
+                                           hint="put the nodes in one pose (a CAD boolean works in body coordinates)")
+                a.payload.apply_feature(Boolean(b.payload, op=op, name="%s_%s" % (op, b.name)), h=h)
+            else:
+                fn = {"union": boolean_union, "difference": boolean_difference, "intersection": boolean_intersection}[op]
+                rel = _inverse_affine(a.world_matrix()) @ b.world_matrix()       # b в координатах a
+                ga, gb = a.payload, b.payload
+                if as_mesh:
+                    # Facade fallback: convert operands without replacing scene nodes.
+                    if not isinstance(ga, PolyMesh):
+                        ga = mesh_to_poly(h, ga.to_mesh(h))
+                    if not isinstance(gb, PolyMesh):
+                        gb = mesh_to_poly(h, gb.to_mesh(h))
+                elif not isinstance(gb, (Mesh, PolyMesh)):
+                    gb = gb.mesh
+                P = gb.positions
+                h.stress_amount(len(P) / 96.0)
+                h.charge(len(P) * 4)
+                moved = _array.array("f", (c for i in range(len(P) // 3)
+                                           for c in rel.transform_point(P[3 * i], P[3 * i + 1], P[3 * i + 2])))
+                a.payload = fn(ga, gb.with_positions(moved, h), h)
+            scene._remove_prepared_nodes(removed)
     return a

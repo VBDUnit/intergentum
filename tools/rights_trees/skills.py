@@ -26,6 +26,8 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+from modules.graphics3d import limits as L3D  # noqa: E402
+
 CTRL = ('\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\x09\\x0a\\x0b\\x0c\\x0d\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14'
         '\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f\\x7f\\x85\\xa0')
 SCRIPT_CHARS, LINE_CHARS, EXPRESSION_CHARS, INPUTS_CHARS, CONTEXT_CHARS = 60000, 4000, 4000, 20000, 1992
@@ -81,6 +83,10 @@ SKILLS = {
                          'boolean_operation', 'extrude_faces', 'inset_faces', 'bevel_edges', 'move_vertices',
                          'set_material', 'get_viewport_screenshot', 'render_preview', 'analyze_model'},
                         FACADES['graphics3d'], COMMANDS['graphics3d']),
+    'threed-cad': ('graphics3d', 'threed', 'only',
+                   {'cad_create_part', 'cad_sketch', 'cad_extrude', 'cad_hole',
+                    'scene_new', 'get_object_info', 'analyze_model', 'get_viewport_screenshot', 'export_model'},
+                   (), ()),
     'threed-detailing': ('graphics3d', 'threed', 'only',
                          {'create_curve', 'curve_to_mesh', 'add_modifier', 'set_modifier', 'remove_modifier',
                           'apply_modifiers', 'bridge_faces', 'select_edges_by_angle', 'mesh_cleanup',
@@ -223,6 +229,18 @@ def threed_tools():
     vector = all_(length(5, 64), 'assert: str.chars_only_from\nchars: "0123456789.,-+e[] "')
     names = all_(length(1, 4000), no_ctrl(), 'assert: str.contains_none_of_chars\nchars: "/\\\\:*?\\"<>|"')
     lines = lambda n: all_(length(1, n), no_ctrl().replace('\\x0a', ''))
+    cad_yaml = lines(L3D.CAD_SPEC_CHARS)
+    cad_length = all_(signed(0, L3D.MAX_LENGTH), not_(signed(0, 0)))
+    cad_points = all_(length(3, L3D.CAD_SPEC_CHARS),
+                      'assert: str.chars_only_from\nchars: "0123456789.,-+eE \\n"')
+    cad_recess = all_(length(3, 64), 'assert: str.chars_only_from\nchars: "0123456789.,-+eE "')
+    index = 'assert: str.norm.trimmed\ninner:\n' + ind(integer(0, 9999, 4), 2)
+    index_list = 'assert: str.split_each\nseparators: [","]\ninner:\n' + ind(index, 2)
+    contour_part = 'assert: str.split_nth_asserts\nseparators: [":"]\nn: {n}\ninner:\n'
+    contour_indices = all_(length(6, L3D.CAD_SPEC_CHARS),
+                           contour_part.format(n=1) + ind(values(('only', 'except')), 2),
+                           contour_part.format(n=2) + ind(index_list, 2),
+                           not_(contour_part.format(n=3) + ind(length(0, L3D.CAD_SPEC_CHARS), 2)))
     # имена видов — как в коде тула, с учётом регистра (`TOP` тул не знает)
     views = listed(',', ', ', THREED_VIEWS).replace('case_sensitive: false', 'case_sensitive: true')
     params = lines(4000)
@@ -232,6 +250,16 @@ def threed_tools():
         ('scene_new', {'name': name, 'unit': decimal(0.0001, 1000)}),
         ('get_scene_info', {'scene': scene, 'faces': flag()}),
         ('get_object_info', {'scene': scene, 'object_name': name}),
+        ('cad_create_part', {'scene': scene, 'name': name, 'location': vector, 'rotation': vector}),
+        ('cad_sketch', {'scene': scene, 'part': name, 'name': name, 'entities': cad_yaml, 'plane': name,
+                        'face': cad_yaml, 'tolerance': cad_length}),
+        ('cad_extrude', {'scene': scene, 'part': name, 'sketch': name, 'depth': cad_length,
+                         'mode': values(('NEW', 'ADD', 'CUT')), 'through': flag(),
+                         'direction': values(('1', '-1')), 'contours': any_(values(('all',)), contour_indices),
+                         'name': name}),
+        ('cad_hole', {'scene': scene, 'part': name, 'face': cad_yaml, 'points': cad_points,
+                      'diameter': cad_length, 'depth': cad_length, 'counterbore': cad_recess,
+                      'countersink': cad_recess, 'name': name}),
         ('create_object', {'scene': scene, 'type': values(THREED_OBJECT_TYPES), 'name': name, **pose, 'parent': name,
                            'target': target, 'parameters': params}),
         ('modify_object', {'scene': scene, 'object_name': name, **pose, 'parent': any_(length(0, 0), name),

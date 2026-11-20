@@ -11,7 +11,7 @@
 import math
 
 from ..core.constants import KIND_BODY, Payload
-from ..core.errors import CODE_EMPTY_BODY, Diag
+from ..core.errors import CODE_EMPTY_BODY, Diag, UnsupportedError
 from ..mesh.geometry import Mesh
 from .entity import SceneObject
 from .modifiers import ModifiedObject
@@ -76,10 +76,26 @@ class CADBody(ModifiedObject):
     def features(self):
         return list(self.stack)
 
-    def body(self):
-        """`CadBody` после вычисления стека (с построениями, тегами и B-rep)."""
-        _ = self.mesh                                  # прогнать стек
-        return getattr(self, "_cad_body", None)
+    def apply_feature(self, feature, *, h=None):
+        """Evaluate an appended feature and keep it only if the stack accepted it."""
+        start = len(self.stack)
+        committed = False
+        previous = (self._mesh, self._cad_body, self._diags)
+        try:
+            self.add(feature)
+            for diag in reversed(self.stack_report(h=h)):
+                if diag.item is feature:
+                    if diag.status not in ("ok", "converted"):
+                        raise UnsupportedError(diag.message, code=diag.code, hint=diag.hint)
+                    break
+            committed = True
+        finally:
+            if not committed:
+                del self.stack[start:]
+                for field, value in zip(("_mesh", "_cad_body", "_diags"), previous):
+                    object.__setattr__(self, field, value)
+                self.invalidate()
+        return self
 
     def surface_error(self, ang_step=0.2):
         """Прогиб хорды тесселяции — насколько сетка тела может отойти от аналитической поверхности
@@ -116,7 +132,7 @@ class CADBody(ModifiedObject):
         e = ext[0]
         if e.mode != MODE_NEW or e.through or e.depth is None or not float(e.depth):
             return None
-        cb = self.body()
+        cb = self.body(h=h)
         if cb is None or cb.is_empty():
             return None
         sk = cb.sketches.get(e.sketch if e.sketch is not None else sks[0].name)
@@ -136,8 +152,8 @@ class CADBody(ModifiedObject):
         d = abs(float(e.depth))
         return {"volume": area * d, "area": 2.0 * area + perim * d}
 
-    def stack_report(self):
-        rep = super().stack_report()
+    def stack_report(self, *, h=None):
+        rep = super().stack_report(h=h)
         cb = getattr(self, "_cad_body", None)
         if cb is not None and cb.is_empty():
             rep = list(rep) + [Diag(self, "ok", CODE_EMPTY_BODY,

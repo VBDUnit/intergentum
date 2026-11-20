@@ -8,6 +8,8 @@
 
 Слой: только core/geom/brep/ops. `scene` и `render` недоступны.
 """
+from copy import copy
+
 from ..brep.align import brep_normalize, align_edge_curve, _reversed_curve
 from ..core.constants import KIND_BODY, KIND_POLY, KIND_MESH, Payload, StackItem
 from ..core.limits import _builder_h
@@ -30,7 +32,7 @@ from ..geom.curve import Circle, Line
 from ..ops.imprint import _imprint_closed_curve_as_ring, merge_arcs_to_circle
 from .revolve import profile_points, revolve_360, revolve_sector
 from ..brep.euler import mvfs, lmev, lmef, lkef, lkev, brep_split_edge, sweep_face
-from ..brep.topology import BRep
+from ..brep.topology import BRep, brep_clone
 from ..geom.surface import PlaneSurface
 from ..brep.primitives import make_cylinder_brep, make_cone_brep
 from ..brep.convert import polymesh_to_brep
@@ -63,6 +65,7 @@ class Feature(StackItem):
 
     accepts = frozenset((KIND_BODY,))
     produces = None
+    _normalizes_before_commit = False
 
     def __init__(self, name=None):
         self.name = name
@@ -77,6 +80,14 @@ class Feature(StackItem):
     def _body(self, payload):
         """CAD-начинка payload: объект с полями points/axes/planes/sketches."""
         return payload.data
+
+    def _normalize_brep(self, body, h):
+        br = getattr(body, "brep", None)
+        if br is not None:
+            try:
+                brep_normalize(br, h=h)
+            except ValueError as ex:
+                raise MalformedError("%s: %s" % (type(self).__name__, ex)) from ex
 
     def __init_subclass__(cls, **kw):
         # S1 (Fable): ЕДИНСТВЕННАЯ точка нормализации геометрии на выходе любой CAD-операции —
@@ -101,21 +112,14 @@ class Feature(StackItem):
             try:
                 h.stress()        # внутри try: паника на самом полу тоже обязана назвать операцию
                 out = __ap(self, h, payload)
+                if not self._normalizes_before_commit:
+                    self._normalize_brep(payload.data, h)
             except LimitExceededError as ex:
                 # §28 различимая паника: называем ОПЕРАЦИЮ, ТИП гормона сохраняем
                 # (EffortExhausted = выгорел серотонин, MemoryExceeded = пробит кортизол).
                 # Имя фичи — пользовательское, не внутренний опознаватель (Яма 4: id() не светим).
                 кто = type(self).__name__ + ("«%s»" % self.name if getattr(self, "name", None) else "")
                 raise type(ex)("%s: %s" % (кто, ex)) from ex
-            try:
-                body = payload.data
-                br = getattr(body, "brep", None) if body is not None else None
-                if br is not None:
-                    brep_normalize(br, h=h)
-            except ValueError as ex:
-                raise MalformedError("%s: %s" % (type(self).__name__, ex))
-            except AttributeError:
-                pass
             return out
         apply._s1_wrapped = True
         apply.__doc__ = ap.__doc__
@@ -403,7 +407,7 @@ class Extrude(Feature):
             # СКВОЗНОЙ РЕЗ (S3, Fable) — по определению булеан: тело − призма контура.
             # Призма: контур с плоскости эскиза, поднятый на ε над гранью, выдавленный вдоль
             # −нормали на габарит тела + 2ε (ни одна грань призмы не совпадает с гранями тела).
-            return self._through_cut(body, sk, cs, payload)
+            return self._through_cut(body, sk, cs, payload, h)
         if self.depth is None or float(self.depth) == 0.0:
             raise UnsupportedError(
                 "Extrude: no depth given", code="EXTRUDE_ZERO_DEPTH",
@@ -415,9 +419,9 @@ class Extrude(Feature):
         if self.mode == MODE_NEW:
             first = None
             for c in cs:
-                nb, face = build_face(c, sk.plane)
+                nb, face = build_face(c, sk.plane, h=h)
                 extrude_face(nb, face, d, tag_prefix=self.name or "extrude",
-                             tags=body.tags)   # start/end/side_i (§6)
+                             tags=body.tags, h=h)   # start/end/side_i (§6)
                 if first is None:
                     body.brep = nb
                     first = nb
@@ -432,9 +436,9 @@ class Extrude(Feature):
             for c in cs:
                 for h_ in getattr(c, "holes", []) or []:
                     pl_h = WorkPlane("hole_tool", sk.plane.origin - n * (sgn * eps), n, sk.plane.xdir)
-                    brep_t, face_t = build_face(h_, pl_h)
-                    extrude_face(brep_t, face_t, n * (sgn * (L + 2.0 * eps)))
-                    body.brep = brep_boolean(body.brep, brep_t, op="difference")
+                    brep_t, face_t = build_face(h_, pl_h, h=h)
+                    extrude_face(brep_t, face_t, n * (sgn * (L + 2.0 * eps)), h=h)
+                    body.brep = brep_boolean(body.brep, brep_t, op="difference", h=h)
             return payload
 
         if self.mode in (MODE_ADD, MODE_CUT):
@@ -448,7 +452,7 @@ class Extrude(Feature):
             code="EXTRUDE_MODE_UNSUPPORTED",
             hint="NEW, ADD, CUT are available; INTERSECT will come with the boolean branch")
 
-    def _through_cut(self, body, sk, cs, payload):
+    def _through_cut(self, body, sk, cs, payload, h):
         """Тело − призма контура(ов) насквозь вдоль −нормали эскиза."""
         pl = sk.plane
         n = _copy_v(pl.normal); n = n * (1.0 / n.length())
@@ -464,10 +468,10 @@ class Extrude(Feature):
         tool = None
         for c in cs:
             pl_up = WorkPlane("through_tool", pl.origin + n * eps, n, pl.xdir)
-            brep_t, face_t = build_face(c, pl_up)
-            extrude_face(brep_t, face_t, n * (-L))
-            tool = brep_t if tool is None else brep_boolean(tool, brep_t, op="union")
-        body.brep = brep_boolean(body.brep, tool, op="difference")
+            brep_t, face_t = build_face(c, pl_up, h=h)
+            extrude_face(brep_t, face_t, n * (-L), h=h)
+            tool = brep_t if tool is None else brep_boolean(tool, brep_t, op="union", h=h)
+        body.brep = brep_boolean(body.brep, tool, op="difference", h=h)
         return payload
 
     def _fast_host(self, body, sk, cs, d, h):
@@ -496,12 +500,13 @@ class Extrude(Feature):
             return False
         u = d * (1.0 / L)
         pl = WorkPlane("clear_tool", sk.plane.origin + u * eps, sk.plane.normal, sk.plane.xdir)
-        tool, face = build_face(contour, pl)
-        extrude_face(tool, face, u * (L - eps))
-        try:
-            rel = brep_relation(body.brep, tool, h=h)
-        except UnsupportedError:
-            return False
+        with h.scope():
+            tool, face = build_face(contour, pl, h=h)
+            extrude_face(tool, face, u * (L - eps), h=h)
+            try:
+                rel = brep_relation(body.brep, tool, h=h)
+            except UnsupportedError:
+                return False
         if rel["crossing"]:
             return False
         if self.mode == MODE_ADD:
@@ -526,8 +531,8 @@ class Extrude(Feature):
         tag = "%s.%s" % (self.name or "extrude", "boss" if self.mode == MODE_ADD else "pocket")
         for c in cs:
             pl = WorkPlane("extrude_tool", sk.plane.origin - u * eps, n, sk.plane.xdir)
-            tool, face = build_face(c, pl)
-            extrude_face(tool, face, u * (L + eps), tag_prefix=self.name or "extrude", tags=body.tags)
+            tool, face = build_face(c, pl, h=h)
+            extrude_face(tool, face, u * (L + eps), tag_prefix=self.name or "extrude", tags=body.tags, h=h)
             before = set(id(x) for x in body.brep.faces())
             try:
                 body.brep = brep_boolean(body.brep, tool, op=op, h=h)
@@ -737,9 +742,9 @@ class Revolve(Feature):
 EPS_OVERLAP = 0.01          # §5: ε-перекрытие, ТОЛЬКО в булеановых ветках
 
 
-def _tool_cylinder(center, axis, radius, length):
+def _tool_cylinder(center, axis, radius, length, *, h=None):
     """Цилиндр-инструмент: основание в `center`, ось вдоль `axis`, длина `length`."""
-    c = make_cylinder_brep(radius, length)          # ось Z, основание z=0
+    c = make_cylinder_brep(radius, length, h=h)     # ось Z, основание z=0
     _orient_tool(c, axis)
     brep_translate(c, center)
     return c
@@ -843,6 +848,7 @@ class Hole(Feature):
     пробивают тело насквозь, imprint+sweep здесь неприменим.
     """
     persist = ("face", "points", "d", "depth", "through", "countersink", "counterbore", "name")  # m3d: аргументы конструктора (АРХ_IO §2)
+    _normalizes_before_commit = True
 
     def __init__(self, face, points, d, depth=None, through=True,
                  countersink=None, counterbore=None, name=None):
@@ -857,6 +863,13 @@ class Hole(Feature):
 
     def apply(self, h, payload):
         body = self._body(payload)
+        if self.countersink:
+            _, angle = self.countersink
+            if not math.isclose(float(angle), 90.0, abs_tol=1e-6, rel_tol=0):
+                raise UnsupportedError(
+                    "Hole: countersink angle %g° — only 90° for now (equal chamfer)" % float(angle),
+                    code="CHAMFER_EDGE_UNSUPPORTED",
+                    hint="unequal chamfer (d1≠d2) — the next cell of the Chamfer matrix")
         f = body.resolve_face(self.face)
         s = f.surface
         n = getattr(s, "normal", None)
@@ -884,6 +897,8 @@ class Hole(Feature):
         nm = self.name or "hole"
         # точки ВНЕ выбранной грани — честный отказ ДО сверления (ТЗ_MVP М0; S2: болты на верхней
         # грани ступицы роняли сырой ValueError в глубине сшивки булеана)
+        h.stress_amount(len(self.points))
+        h.stress_amount(len(self.points) * sum(len(loop.coedges) for loop in f.loops))
         outside = [(u, v) for (u, v) in self.points if not _point_in_trimmed_face(pl.to_world(u, v), f)]
         if outside:
             c = _face_center(f)
@@ -894,30 +909,46 @@ class Hole(Feature):
                 code="HOLE_POINT_OUTSIDE",
                 hint="points are in face coordinates from its center; pick the face they lie on (faces(name=…) / "
                      "faces(normal=…, contains=…)), or move the points")
+        if not self.points:
+            self._normalize_brep(body, h)
+            return payload
+        with h.scope():
+            h.charge(512)
+            face_map = {}
+            draft = copy(body)
+            draft._brep = brep_clone(body.brep, h, face_map=face_map)
+            draft.tags = {}
+            for old_id, tags in body.tags.items():
+                if old_id in face_map:
+                    h.charge(256 + len(tags) * 64)
+                    draft.tags[id(face_map[old_id])] = set(tags)
+            self._drill(draft, pl, nv, length, r, eps, nm, h)
+            self._normalize_brep(draft, h)
+            body._brep = draft.brep
+            body.tags = draft.tags
+        return payload
+
+    def _drill(self, body, pl, nv, length, r, eps, nm, h):
         for (u, v) in self.points:
+            h.stress()
             top = pl.to_world(u, v)
             start = top + nv * eps                       # ε над гранью
-            tool = _tool_cylinder(start, nv * -1.0, r, length)
+            tool = _tool_cylinder(start, nv * -1.0, r, length, h=h)
             before = set(id(x) for x in body.brep.faces())
-            body.brep = brep_boolean(body.brep, tool, op="difference")
+            body.brep = brep_boolean(body.brep, tool, op="difference", h=h)
             _tag_new_faces(body, before, "%s.wall" % nm)
             if self.counterbore:
                 D, hh = self.counterbore
-                cb = _tool_cylinder(top + nv * eps, nv * -1.0, D / 2.0, float(hh) + eps)
+                cb = _tool_cylinder(top + nv * eps, nv * -1.0, D / 2.0, float(hh) + eps, h=h)
                 before = set(id(x) for x in body.brep.faces())
-                body.brep = brep_boolean(body.brep, cb, op="difference")
+                body.brep = brep_boolean(body.brep, cb, op="difference", h=h)
                 _tag_new_faces(body, before, "%s.cbore" % nm)
             if self.countersink:
                 # ПОТАЙ = ФАСКА КРОМКИ ОТВЕРСТИЯ (S4, Fable; методология II.3): одна операция,
                 # один механизм — без своего конуса с ε. Глубина фаски по грани: (D/2 − r).
                 # Угол ≠ 90° — неравная фаска (d_P = D/2−r по плоскости, d_C = d_P/tan(α/2)
                 # по стенке): пока поддержан только равнобедренный случай α=90°.
-                D, ang = self.countersink
-                if abs(float(ang) - 90.0) > 1e-6:
-                    raise UnsupportedError(
-                        "Hole: countersink angle %g° — only 90° for now (equal chamfer)" % float(ang),
-                        code="CHAMFER_EDGE_UNSUPPORTED",
-                        hint="unequal chamfer (d1≠d2) — the next cell of the Chamfer matrix")
+                D, _ = self.countersink
                 d_cs = D / 2.0 - r
                 rim = None
                 for e_ in body.brep.all_edges():
@@ -929,9 +960,8 @@ class Hole(Feature):
                 if rim is None:
                     raise MalformedError("Hole: hole edge on the face not found for the countersink")
                 before = set(id(x) for x in body.brep.faces())
-                chamfer_closed_edge(body.brep, rim, d_cs)
+                chamfer_closed_edge(body.brep, rim, d_cs, h=h)
                 _tag_new_faces(body, before, "%s.csk" % nm)
-        return payload
 
 
 def _extrude_tol(brep, d):
@@ -1366,25 +1396,23 @@ class Boolean(Feature):
     def apply(self, h, payload):
         body = self._body(payload)
         o = self.other() if callable(self.other) else self.other
-        scene_body = None
+        scene_body = False
         if getattr(o, "brep", None) is None and callable(getattr(o, "body", None)) \
                 and callable(getattr(o, "invalidate", None)):
-            # публичное тело сцены (`micro3d.CADBody`, ТЗ_ДИАГНОСТИКА Д3): свой прогон его стека —
-            # булеан РАЗБИРАЕТ B-rep второго тела, кэш тела сцены портить нельзя
-            scene_body = o
-            o.invalidate()
-            o = o.body()
+            # The boolean consumes the second topology. Keep the scene body's cache intact.
+            scene_body = True
+            o = o._body_in(h) if callable(getattr(o, "_body_in", None)) else o.body()
         br = getattr(o, "brep", o)
         if br is None or not callable(getattr(br, "faces", None)) or not any(True for _ in br.faces()):
             raise UnsupportedError(
                 "Boolean: the second body is empty or not given",
                 code=CODE_BOOLEAN_TARGET_EMPTY,
                 hint="pass a CadBody/BRep with built geometry or a function returning it")
-        try:
-            body.brep = brep_boolean(body.brep, br, op=self.op)
-        finally:
-            if scene_body is not None:
-                scene_body.invalidate()               # разобранный B-rep не остаётся в его кэше
+        if scene_body:
+            with h.scope():
+                body.brep = brep_boolean(body.brep, brep_clone(br, h), op=self.op, h=h)
+        else:
+            body.brep = brep_boolean(body.brep, br, op=self.op, h=h)
         return payload
 
     def sense_tool(self, h):

@@ -27,6 +27,7 @@ from ..core.errors import CoreGapError
 #: Батч маршинга (канон §22): открытая работа, число шагов заранее неизвестно → проверка на
 #: границе батча, а не на каждом шаге (шаг — это Ньютон, горячий цикл).
 _MARCH_BATCH = 256
+_NEWTON_STEPS = 40
 
 
 def _march_branch(surf_f, surf_g, start, step=0.05, max_pts=100000, box=None, h=None):
@@ -46,19 +47,21 @@ def _march_branch(surf_f, surf_g, start, step=0.05, max_pts=100000, box=None, h=
     вопрос корректности («кривая не замкнулась»), не бомба; гормоны от него не зависят.
     """
     h = _builder_h(h)
+    h.stress()
     start = _march_newton_correct(surf_f, surf_g, start)
     if start is None:
         return []
     t0 = _march_tangent(surf_f, surf_g, start)
     if t0 is None:
         return []
+    h.charge(128)
     pts = [start]
     x = start; t_prev = t0
     for _i in range(max_pts):
         if _i % _MARCH_BATCH == 0:
             h.stress()                                 # §1 пол + §2 упорство (номер батча)
             h.stress_amount(_MARCH_BATCH / 64.0)       # §3 величина батча: шаг = Ньютон
-            h.charge(_MARCH_BATCH * 96)                # §16 точки ветви живут (Vec3 ~96 байт)
+            h.charge(min(_MARCH_BATCH, max_pts - _i) * 128)
         t = _march_tangent(surf_f, surf_g, x)
         if t is None:
             break
@@ -91,12 +94,15 @@ def _turning_system(surf_f, surf_g, x, d):
     return f, g, cr.dot(d)
 
 
-def _find_turning_points(surf_f, surf_g, box, grid=6, dirs=None):
+def _find_turning_points(surf_f, surf_g, box, grid=6, dirs=None, *, h=None):
     """
     Найти turning-точки (сиды всех ветвей, C-4.A). Мультистарт-Ньютон 3×3 по сетке в box,
     несколько направлений d (чтобы не потерять петлю ⊥ d). Якобиан численный (центр. разности).
     Возвращает список дедуплицированных 3D-точек на кривой пересечения.
     """
+    h = _builder_h(h)
+    h.stress()
+    h.bits_cost(grid, 8)
     cx, cy, cz, half = box
     if dirs is None:
         dirs = [Vec3(0, 0, 1), Vec3(0, 1, 0), Vec3(1, 0, 0)]
@@ -105,7 +111,7 @@ def _find_turning_points(surf_f, surf_g, box, grid=6, dirs=None):
 
     def newton(x0, d):
         x = x0
-        for _ in range(40):
+        for _ in range(_NEWTON_STEPS):
             f0, g0, h0 = _turning_system(surf_f, surf_g, x, d)
             if abs(f0) < 1e-9 and abs(g0) < 1e-9 and abs(h0) < 1e-7:
                 return x
@@ -135,6 +141,9 @@ def _find_turning_points(surf_f, surf_g, box, grid=6, dirs=None):
 
     for d in dirs:
         for i in range(grid):
+            # One grid slice, with up to 40 Newton iterations per starting point.
+            h.stress()
+            h.stress_amount(grid * grid * _NEWTON_STEPS)
             for j in range(grid):
                 for k in range(grid):
                     sx = cx - half + 2*half*(i+0.5)/grid
@@ -146,7 +155,9 @@ def _find_turning_points(surf_f, surf_g, box, grid=6, dirs=None):
                     if abs(r.x-cx) > half+1e-3 or abs(r.y-cy) > half+1e-3 or abs(r.z-cz) > half+1e-3:
                         continue
                     # дедупликация
+                    h.stress_amount(len(found) / 16)
                     if not any((r - q).length() < 1e-4 for q in found):
+                        h.charge(128)
                         found.append(r)
     return found
 
@@ -156,30 +167,33 @@ def _trace_all_branches(surf_f, surf_g, box, step=0.05, h=None):
     Трассировать ВСЕ ветви кривой пересечения (C-4.A). Сиды = turning-точки; от каждого
     непокрытого сида — маршинг ветви. Возвращает список ветвей (каждая — список 3D-точек).
     """
-    seeds = _find_turning_points(surf_f, surf_g, box)
+    h = _builder_h(h)
+    h.stress()
+    seeds = _find_turning_points(surf_f, surf_g, box, h=h)
     branches = []
-    covered = []
-
-    def is_covered(pt):
-        return any((pt - c).length() < step * 1.5 for c in covered)
+    covered_points = 0
 
     for s in seeds:
-        if is_covered(s):
+        h.stress()
+        h.stress_amount(covered_points / 16)
+        if any((s - c).length() < step * 1.5 for branch in branches for c in branch):
             continue
         br = _march_branch(surf_f, surf_g, s, step=step, box=box, h=h)
         if len(br) >= 3:
             branches.append(br)
-            covered.extend(br)
+            covered_points += len(br)
     return branches
 
 
-def _cylinder_cylinder_intersect(c1, c2, box=None):
+def _cylinder_cylinder_intersect(c1, c2, box=None, *, h=None):
     """
     Цилиндр ∩ цилиндр (C-4.A). Детектор вырождений ДО маршинга (грабли ресёрча — иначе прямые
     не находятся turning-сидингом): параллельные оси → прямые (образующие); соосные → совпадение/
     пусто. Общий случай (скрещённые/пересекающиеся оси) → маршинг всех ветвей. Возвращает список
     Conic (прямые) или «сырые» полилинии (маршинг) как Conic-обёртки через lines.
     """
+    h = _builder_h(h)
+    h.stress()
     w1 = c1.axis; w2 = c2.axis; r1 = c1.radius; r2 = c2.radius
     cross = w1.cross(w2)
     if cross.length() < 1e-9:
@@ -231,7 +245,7 @@ def _cylinder_cylinder_intersect(c1, c2, box=None):
         c = (c1.origin + c2.origin) * 0.5
         half = max(r1, r2) * 3 + (c2.origin - c1.origin).length()
         box = (c.x, c.y, c.z, half)
-    branches = _trace_all_branches(c1, c2, box=box, step=0.05)
+    branches = _trace_all_branches(c1, c2, box=box, step=0.05, h=h)
     out = []
     for br in branches:
         # ПРОЦЕДУРНАЯ кривая пересечения: хранит ОБЕ поверхности → point/tangent релаксируются
@@ -248,13 +262,15 @@ def _cylinder_cylinder_intersect(c1, c2, box=None):
     return out
 
 
-def _surface_intersect(a, b):
+def _surface_intersect(a, b, *, h=None):
     """
     Двойной диспетч (C-4.2): кривая(и) пересечения двух поверхностей по паре типов. Симметризует
     (плоскость∩сфера = сфера∩плоскость). Возвращает список Conic (обычно 1, но плоскость∩сфера
     вне касания = 1 окружность; некоторые пары → 2). Плоскость∩плоскость — прямая.
     Квадрика∩квадрика (не через плоскость) → C-4.4 (квартика).
     """
+    h = _builder_h(h)
+    h.stress()
     ta = type(a).__name__; tb = type(b).__name__
     # нормализуем: плоскость первым, если есть
     if isinstance(b, PlaneSurface) and not isinstance(a, PlaneSurface):
@@ -271,13 +287,13 @@ def _surface_intersect(a, b):
             conic = _plane_quadric_conic(a, b)
             if conic is not None:
                 return [conic]                        # эллипс/окружность (замкнутая коника)
-            return _march_quadric_pair(a, b)          # парабола/гипербола → маршинг
+            return _march_quadric_pair(a, b, h=h)     # парабола/гипербола → маршинг
     # сфера∩сфера = окружность
     if isinstance(a, SphereSurface) and isinstance(b, SphereSurface):
         return [_sphere_sphere_conic(a, b)]
     # цилиндр∩цилиндр (параллельные→прямые, общий→маршинг)
     if isinstance(a, CylinderSurface) and isinstance(b, CylinderSurface):
-        return _cylinder_cylinder_intersect(a, b)
+        return _cylinder_cylinder_intersect(a, b, h=h)
     # КОАКСИАЛЬНЫЕ цилиндр/конус → окружность АНАЛИТИЧЕСКИ (до маршинга): это путь фаски
     # и потая, где инструмент всегда соосен кромке
     _co = _coaxial_pair_circles(a, b)
@@ -285,7 +301,7 @@ def _surface_intersect(a, b):
         return _co
     # ЛЮБАЯ другая пара квадрик (сфера∩цилиндр, конус∩*, ...) → маршинг всех ветвей
     if a.is_quadric() and b.is_quadric():
-        return _march_quadric_pair(a, b)
+        return _march_quadric_pair(a, b, h=h)
     raise CoreGapError(
         "intersection %s ∩ %s — not quadrics" % (ta, tb))
 
@@ -368,15 +384,17 @@ def _coaxial_pair_circles(a, b, tol=1e-9):
     return out
 
 
-def _march_quadric_pair(a, b, box=None):
+def _march_quadric_pair(a, b, box=None, *, h=None):
     """Маршинг всех ветвей пересечения двух квадрик → список Conic-обёрток полилиний (C-4.A).
     Универсальный путь для пар без замкнутой формулы (сфера∩цилиндр, конус∩*, парабола/гипербола)."""
+    h = _builder_h(h)
+    h.stress()
     if box is None:
         c = _surface_center(a) + _surface_center(b)
         c = c * 0.5
         half = _surface_extent(a) + _surface_extent(b) + 2.0
         box = (c.x, c.y, c.z, half)
-    branches = _trace_all_branches(a, b, box=box, step=0.05)
+    branches = _trace_all_branches(a, b, box=box, step=0.05, h=h)
     out = []
     for br in branches:
         # ПРОЦЕДУРНАЯ кривая, а не `Conic(_CONIC_LINE)` с пустыми point/direction: тот костыль
@@ -395,12 +413,14 @@ def _march_quadric_pair(a, b, box=None):
         # imprint («точка входа/выхода не на границе грани»). Точки настоящей кривой обязаны
         # лежать на ОБЕИХ поверхностях.
         bad = False
-        for q in br[:: max(1, len(br) // 8)]:
+        h.stress()
+        for index in range(0, len(br), max(1, len(br) // 8)):
+            q = br[index]
             try:
                 if max(abs(a.implicit(q)), abs(b.implicit(q))) > 1e-4:
                     bad = True
                     break
-            except Exception:
+            except (ArithmeticError, ValueError):
                 bad = True
                 break
         if bad:

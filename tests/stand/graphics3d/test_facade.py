@@ -57,3 +57,48 @@ class FacadeStand(HeavyStandCase):
         text = self.text_of(answer)
         self.assertNotIn('Error', text.split('\n')[0], text)
         self.assertIn("box", text.lower(), text)
+
+    async def test_default_countersink_reaches_cad(self):
+        await self.catalog_ready()
+        script = '''import cadquery as cq
+part = cq.Workplane("XY").box(20, 15, 4)
+part = part.faces(">Z").workplane().cskHole(2, 4)
+print(part.history())
+'''
+        _, answer = await self.call(script=script, packages='ThreeD')
+        text = self.text_of(answer)
+        self.assertIn('csk_hole', text, text)
+        self.assertNotIn('Error while running', text)
+
+    async def test_coincident_union_reports_refusal_and_keeps_both_parts(self):
+        await self.catalog_ready()
+        script = '''import cadquery as cq
+a = cq.Workplane("XY").box(4, 4, 4)
+b = cq.Workplane("XY").box(4, 4, 4)
+before = m3d.text(faces=False)
+try:
+    a.union(b)
+except ValueError as error:
+    print(str(error))
+    print(before == m3d.text(faces=False))
+'''
+        _, answer = await self.call(script=script, packages='ThreeD')
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('coincident', output, self.text_of(answer))
+        self.assertTrue(output.rstrip().endswith('True'), output)
+
+    async def test_cad_intersection_burnout_reaches_typhon(self):
+        await self.catalog_ready()
+        self.module_state.SETTINGS.limits.serotonin = 200_000
+        script = '''import cadquery as cq
+body = cq.Workplane("XY").circle(3).circle(2).extrude(12)
+cutter = cq.Workplane("YZ").center(0, 5).circle(1.5).circle(1).extrude(8, both=True)
+print("before cut")
+body.cut(cutter)
+print("after cut")
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', seconds=20)
+        self.assertIn('before cut', ''.join(self.script_output(answer, 'stdout')))
+        self.assertIs(self.meta_of(answer, 'typhon_heavy.stopped_by_guard'), True, self.text_of(answer))
+        notes = self.notifications(self.kernel, code='typhon_heavy.script_stopped')
+        self.assertTrue(any(note.payload['kind'] == 'burnout' for note in notes), notes)

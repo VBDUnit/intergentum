@@ -35,27 +35,33 @@ from ..core.errors import CoreGapError, GeometryCoreError, MalformedError, Unsup
 
 # --- B-3.1 Фаза 1: INTERSECTION (кривые пересечения граней двух тел) ---
 
-def _brep_face_intersections(faces_a, faces_b):
+def _brep_face_intersections(faces_a, faces_b, *, h=None):
     """
     Найти кривые пересечения граней тела A с гранями тела B (B-3.1). Возвращает список
     (faceA, faceB, curve) где curve — Curve (аналитическая или IntersectionCurve). Только
     трансверсальные пересечения. bbox-фильтр опущен (грани примитивов — немного).
     """
+    h = _builder_h(h)
+    _fear_boolean(h, faces_a, faces_b)
+    h.charge(len(faces_a) * len(faces_b) * 256)
     out = []
     for fa in faces_a:
         for fb in faces_b:
             try:
-                conics = fa.surface.intersect(fb.surface)
-            except Exception:
+                conics = fa.surface.intersect(fb.surface, h=h)
+            except (UnsupportedError, ArithmeticError, ValueError):
                 continue
             for cn in conics:
                 if cn.kind == _CONIC_EMPTY:
                     continue
                 if cn.lines is not None:
                     # маршевая полилиния → IntersectionCurve (процедурная)
-                    curve = IntersectionCurve(fa.surface, fb.surface, polyline=cn.lines,
-                                              closed=(_closed_polyline(cn.lines)))
-                    rec = curve.recognize()
+                    h.stress_amount(len(cn.lines) / 16)
+                    with h.scope():
+                        h.charge(len(cn.lines) * 48)
+                        curve = IntersectionCurve(fa.surface, fb.surface, polyline=cn.lines,
+                                                  closed=_closed_polyline(cn.lines))
+                        rec = curve.recognize()
                     got = rec or curve
                     # ФИЛЬТР ОБЯЗАТЕЛЕН И ЗДЕСЬ. Раньше он стоял только в ветке коник, и
                     # МАРШИРОВАННЫЕ кривые от бесконечных поверхностей проходили насквозь:
@@ -288,13 +294,15 @@ def _seam_of_face(face):
     return None
 
 
-def _auto_rotate_seams(body_a, body_b, pairs, tol=1e-6):
+def _auto_rotate_seams(body_a, body_b, pairs, tol=1e-6, *, h=None):
     """СДВИГ ШВА ПЕРЕД IMPRINT (S5, Fable; план Захода 3 п.1): если замкнутая кривая
     пересечения на боковине пересекает её шов ТРАНСВЕРСАЛЬНО (шов лежит строго внутри углового
     размаха кривой, а кривая не обматывает ось), ring-путь вшил бы её как кольцо, сквозь которое
     проходит ребро внешней петли — I7, «кольцо на шве» (патрубок: 174 разрыва). Топологически
     класс не обрабатываем — поворачиваем шов на угол, свободный от всех кривых этой грани, с
     запасом. Если свободного угла нет — честный отказ."""
+    h = _builder_h(h)
+    h.stress()
     rotated = False
     spans = {}                      # id(face) → (face, brep, [(lo, hi)...] в углах от шва)
     for fa, fb, curve in pairs:
@@ -307,9 +315,10 @@ def _auto_rotate_seams(body_a, body_b, pairs, tol=1e-6):
             sf = getattr(curve, "sample_full", None)
             if not callable(sf):
                 continue
+            h.stress_amount(96)
             try:
                 pts = [q for q in sf(96) if q is not None]
-            except Exception:
+            except (UnsupportedError, ArithmeticError, ValueError):
                 continue
             if len(pts) < 8:
                 continue
@@ -379,7 +388,7 @@ def _auto_rotate_seams(body_a, body_b, pairs, tol=1e-6):
                 "be moved", code="SEAM_CONFLICT",
                 hint="build the hole/boss before other operations on this side")
         rotate_seam(brep, f, angle)
-        brep_normalize(brep)
+        brep_normalize(brep, h=h)
         rotated = True
     return rotated
 
@@ -403,8 +412,6 @@ def _fear_boolean(h, faces_a, faces_b):
     fa = len(faces_a)
     fb = len(faces_b)
     h.stress_amount(fa * fb * 2.5)                     # §3 величина: пары граней
-    # список пар живёт до конца булеана: ~3 ссылки + кривая, грубо 256 байт на пару (§16)
-    h.charge(fa * fb * 256)
 
 
 def brep_boolean(body_a, body_b, op="difference", tol=1e-6, h=None):
@@ -413,15 +420,24 @@ def brep_boolean(body_a, body_b, op="difference", tol=1e-6, h=None):
     (`brep_clone`), при любом исключении содержимое обоих тел возвращается из снимков (письмо канона
     К4). Успех — как прежде: результат — `body_a`, `body_b` разобран."""
     h = _builder_h(h)
-    snap_a = brep_clone(body_a, h)
-    snap_b = brep_clone(body_b, h)
-    try:
-        return _brep_boolean_core(body_a, body_b, op, tol, h)
-    except BaseException:
-        for body, snap in ((body_a, snap_a), (body_b, snap_b)):
-            body.solids = snap.solids
-            body._next_id = snap._next_id
-        raise
+    with h.scope():
+        snap_a = brep_clone(body_a, h)
+        snap_b = brep_clone(body_b, h)
+        try:
+            result = _brep_boolean_core(body_a, body_b, op, tol, h)
+            # I0: a closed shell requires two coedges per edge, including seams.
+            for face in result.faces():
+                h.stress()
+                for loop in face.loops:
+                    h.stress_amount(len(loop.coedges) / 16)
+                    if any(ce.edge is None or len(ce.edge.coedges) != 2 for ce in loop.coedges):
+                        raise CoreGapError("Boolean result has open or non-manifold edges")
+            return result
+        except BaseException:
+            for body, snap in ((body_a, snap_a), (body_b, snap_b)):
+                body.solids = snap.solids
+                body._next_id = snap._next_id
+            raise
 
 
 def _brep_boolean_core(body_a, body_b, op="difference", tol=1e-6, h=None):
@@ -443,18 +459,19 @@ def _brep_boolean_core(body_a, body_b, op="difference", tol=1e-6, h=None):
     ids_a = set(id(f) for f in faces_a)
     # ЗАХОД 3: вырождения детектируются ДО того, как ядро полезло резать — иначе оно молча
     # выдаёт мусорное тело (замер: касание давало «тело χ−R=2», соосные — «χ−R=4»).
-    _check_degenerate_pairs(faces_a, faces_b, tol)
-    _check_seam_conflict(body_a, body_b, tol)
-    _check_curve_crosses_rim(body_a, body_b, tol)
-    pairs = _pairs_for_boolean(faces_a, faces_b)
-    if _auto_rotate_seams(body_a, body_b, pairs, tol):
+    _check_degenerate_pairs(faces_a, faces_b, tol, h=h)
+    _check_seam_conflict(body_a, body_b, tol, h=h)
+    _check_curve_crosses_rim(body_a, body_b, tol, h=h)
+    pairs = _pairs_for_boolean(faces_a, faces_b, h=h)
+    if _auto_rotate_seams(body_a, body_b, pairs, tol, h=h):
         # шов повёрнут → границы граней изменились → кривые и их обрезка ПЕРЕСЧИТЫВАЮТСЯ
         _fear_boolean(h, faces_a, faces_b)             # повторный перебор пар — снова страх
-        pairs = _pairs_for_boolean(faces_a, faces_b)
-    ring_jobs, band_jobs, seg_net_a, seg_net_b, tee_jobs = _crossing_jobs(body_a, body_b, pairs, ids_a, tol)
+        pairs = _pairs_for_boolean(faces_a, faces_b, h=h)
+    ring_jobs, band_jobs, seg_net_a, seg_net_b, tee_jobs = _crossing_jobs(
+        body_a, body_b, pairs, ids_a, tol, h=h)
     if not ring_jobs and not band_jobs and not seg_net_a and not tee_jobs:
         # границы не пересекаются: разнесены ИЛИ вложены — решает вложенность оболочек
-        return _no_crossing_result(body_a, body_b, op, tol)
+        return _no_crossing_result(body_a, body_b, op, tol, h)
     # ФАЗА 2 — IMPRINT (после неё КАЖДОЕ тело — по-прежнему валидный замкнутый солид)
     # ⏸ СДВИГ ШВА в булеане пока НЕ включён: механика работает (детектор находит конфликт,
     # поворот его снимает — проверено отдельно), но встройка в фазу 2 уронила 12 проверок
@@ -472,9 +489,9 @@ def _brep_boolean_core(body_a, body_b, op="difference", tol=1e-6, h=None):
     _imprint_networks(body_a, seg_net_a, tol)
     _imprint_networks(body_b, seg_net_b, tol)
     # ФАЗА 3 — CLASSIFY (обе стороны, ДО удаления чего-либо; ray casting по другому телу)
-    cls_a = [(f, _classify_face_vs_body(f, body_b, tol)) for f in body_a.faces()
+    cls_a = [(f, _classify_face_vs_body(f, body_b, tol, h=h)) for f in body_a.faces()
              if f.surface is not None]
-    cls_b = [(f, _classify_face_vs_body(f, body_a, tol)) for f in body_b.faces()
+    cls_b = [(f, _classify_face_vs_body(f, body_a, tol, h=h)) for f in body_b.faces()
              if f.surface is not None]
     for f, c in cls_a + cls_b:
         if c == _PMC_ON:
@@ -515,22 +532,29 @@ def _brep_boolean_core(body_a, body_b, op="difference", tol=1e-6, h=None):
     _brep_weld_vertices(body_a)
     # S1 (Fable): геометрия рёбер под I8 на выходе операции — направление обхода читается из данных
     try:
-        brep_normalize(body_a)
+        brep_normalize(body_a, h=h)
     except ValueError as ex:
         raise MalformedError("brep_boolean: %s" % ex) from ex
     return body_a
 
 
 
-def _crossing_jobs(body_a, body_b, pairs, ids_a, tol):
+def _crossing_jobs(body_a, body_b, pairs, ids_a, tol, *, h=None):
     """ФАЗА 1 — работы вшивки по кривым пересечения пар граней (кольца, пояса, сети открытых
     сегментов, тройники). Все пусто — границы тел не пересекаются (ветка `_no_crossing_result`)."""
+    h = _builder_h(h)
+    h.stress()
     ring_jobs = []                  # (planar_face, circle, seed)
     band_jobs = {}                  # id(barrel_face) → [body, barrel_face, [circles]]
     seg_net_a = []                  # сеть открытых сегментов тела A: (surface,pm,pa,pb,curve,ta,tb)
     seg_net_b = []
     tee_jobs = []                   # боковина+боковина: (fa, fb, curve) для инкрементальной вшивки
     for fa, fb, curve in pairs:
+        h.stress()
+        for f in (fa, fb):
+            h.stress_amount(sum(len(loop.coedges) for loop in f.loops))
+        if isinstance(curve, IntersectionCurve):
+            h.stress_amount(len(curve.polyline()) / 16)
         if not isinstance(curve, (Line, Circle, Ellipse, IntersectionCurve)):
             if _curve_crosses_trimmed(curve, fa, fb):
                 raise CoreGapError(
@@ -574,13 +598,13 @@ def _crossing_jobs(body_a, body_b, pairs, ids_a, tol):
     return ring_jobs, band_jobs, seg_net_a, seg_net_b, tee_jobs
 
 
-def _shell_inside(shell, other, tol):
+def _shell_inside(shell, other, tol, h):
     """Оболочка внутри другого тела? Границы не пересекаются — решает одна грань; грань «на» (касание
     без пересечения) — следующая; все «на» — честный отказ (касание вне v0)."""
     for f in shell.faces:
         if f.surface is None:
             continue
-        c = _classify_face_vs_body(f, other, tol)
+        c = _classify_face_vs_body(f, other, tol, h=h)
         if c == _PMC_IN:
             return True
         if c == _PMC_OUT:
@@ -592,19 +616,19 @@ def _shells(body):
     return [sh for sol in body.solids for sh in sol.shells]
 
 
-def _relation_of(body_a, body_b, tol):
-    sa = [(sh, _shell_inside(sh, body_b, tol)) for sh in _shells(body_a)]
-    sb = [(sh, _shell_inside(sh, body_a, tol)) for sh in _shells(body_b)]
+def _relation_of(body_a, body_b, tol, h):
+    sa = [(sh, _shell_inside(sh, body_b, tol, h)) for sh in _shells(body_a)]
+    sb = [(sh, _shell_inside(sh, body_a, tol, h)) for sh in _shells(body_b)]
     return sa, sb
 
 
-def _no_crossing_result(body_a, body_b, op, tol):
+def _no_crossing_result(body_a, body_b, op, tol, h):
     """Булеан тел, чьи границы не пересекаются (ТЗ_ВЫДАВЛИВАНИЕ_НА_ТЕЛЕ В1). Раньше ветка считала тела
     разнесёнными: union дописывал первую оболочку B, difference возвращал A, intersection — «пусто»;
     у вложенных тел это молчаливый мусор. Теперь — по вложенности каждой оболочки:
     union — оболочки A не внутри B + оболочки B не внутри A; difference — оболочки A не внутри B,
     оболочка B внутри A — полость (ядро полостей не строит: честный отказ); intersection — вложенные."""
-    sa, sb = _relation_of(body_a, body_b, tol)
+    sa, sb = _relation_of(body_a, body_b, tol, h)
     if op == "union":
         keep = [sh for sh, ins in sa if not ins] + [sh for sh, ins in sb if not ins]
     elif op == "difference":
@@ -628,7 +652,6 @@ def _no_crossing_result(body_a, body_b, op, tol):
     return body_a
 
 
-@armed(size_of=lambda a, b, *x, **k: sum(1 for _ in a.faces()) * sum(1 for _ in b.faces()))
 def brep_relation(body_a, body_b, tol=1e-6, h=None):
     """Отношение двух тел без булеана (на копиях — тела не меняются): `crossing` — границы
     пересекаются; иначе `b_in_a` / `a_in_b` — все оболочки одного внутри другого,
@@ -636,30 +659,35 @@ def brep_relation(body_a, body_b, tol=1e-6, h=None):
     те же честные отказы, что у булеана. Одна функция для булеана и для проверки простора
     Extrude (ТЗ_ВЫДАВЛИВАНИЕ_НА_ТЕЛЕ)."""
     h = _builder_h(h)
-    a = brep_clone(body_a, h)
-    b = brep_clone(body_b, h)
-    faces_a = [f for f in a.faces() if f.surface is not None]
-    faces_b = [f for f in b.faces() if f.surface is not None]
-    _fear_boolean(h, faces_a, faces_b)
-    _check_degenerate_pairs(faces_a, faces_b, tol)
-    # швы и ободы — забота вшивки (фаза 2), не вопроса «пересекаются ли границы»: их проверки здесь не
-    # нужны (поворот шва отказывал бы от фантомных окружностей бесконечной боковины)
-    pairs = _pairs_for_boolean(faces_a, faces_b)
-    jobs = _crossing_jobs(a, b, pairs, set(id(f) for f in faces_a), tol)
-    if any(jobs[k] for k in (0, 1, 2, 4)):
-        return {"crossing": True, "a_in_b": False, "b_in_a": False, "shells_a_in_b": 0, "shells_b_in_a": 0}
-    sa, sb = _relation_of(a, b, tol)
-    na = sum(1 for _, ins in sa if ins)
-    nb = sum(1 for _, ins in sb if ins)
-    return {"crossing": False, "a_in_b": bool(sa) and na == len(sa), "b_in_a": bool(sb) and nb == len(sb),
-            "shells_a_in_b": na, "shells_b_in_a": nb}
+    with h.scope():
+        a = brep_clone(body_a, h)
+        b = brep_clone(body_b, h)
+        faces_a = [f for f in a.faces() if f.surface is not None]
+        faces_b = [f for f in b.faces() if f.surface is not None]
+        _fear_boolean(h, faces_a, faces_b)
+        _check_degenerate_pairs(faces_a, faces_b, tol, h=h)
+        # швы и ободы — забота вшивки (фаза 2), не вопроса «пересекаются ли границы»: их проверки здесь не
+        # нужны (поворот шва отказывал бы от фантомных окружностей бесконечной боковины)
+        pairs = _pairs_for_boolean(faces_a, faces_b, h=h)
+        jobs = _crossing_jobs(a, b, pairs, set(id(f) for f in faces_a), tol, h=h)
+        if any(jobs[k] for k in (0, 1, 2, 4)):
+            return {"crossing": True, "a_in_b": False, "b_in_a": False, "shells_a_in_b": 0, "shells_b_in_a": 0}
+        sa, sb = _relation_of(a, b, tol, h)
+        na = sum(1 for _, ins in sa if ins)
+        nb = sum(1 for _, ins in sb if ins)
+        return {"crossing": False, "a_in_b": bool(sa) and na == len(sa), "b_in_a": bool(sb) and nb == len(sb),
+                "shells_a_in_b": na, "shells_b_in_a": nb}
 
-def _pairs_for_boolean(faces_a, faces_b, tol=1e-9):
+def _pairs_for_boolean(faces_a, faces_b, tol=1e-9, *, h=None):
     """
     Кривые пересечения пар граней для булеана. Обёртка над _brep_face_intersections с
     корректировкой: плоскость ∥ оси цилиндра → ДВЕ ОБРАЗУЮЩИЕ (аналитически; родной SSI этот
     случай не покрывает). Касание (|d−r|≈0) → пропуск здесь, ON-кейсы ловятся классификацией.
     """
+    h = _builder_h(h)
+    _fear_boolean(h, faces_a, faces_b)
+    # The returned face pairs and their curves live until imprinting is complete.
+    h.charge(len(faces_a) * len(faces_b) * 256)
     out = []
     for fa in faces_a:
         for fb in faces_b:
@@ -686,16 +714,19 @@ def _pairs_for_boolean(faces_a, faces_b, tol=1e-9):
                 continue
             # родной SSI
             try:
-                conics = sa.intersect(sb)
-            except Exception:
+                conics = sa.intersect(sb, h=h)
+            except (UnsupportedError, ArithmeticError, ValueError):
                 continue
             for cn in conics:
                 if cn.kind == _CONIC_EMPTY:
                     continue
                 if cn.lines is not None:
-                    curve = IntersectionCurve(sa, sb, polyline=cn.lines,
-                                              closed=(_closed_polyline(cn.lines)))
-                    rec = curve.recognize()
+                    h.stress_amount(len(cn.lines) / 16)
+                    with h.scope():
+                        h.charge(len(cn.lines) * 48)
+                        curve = IntersectionCurve(sa, sb, polyline=cn.lines,
+                                                  closed=(_closed_polyline(cn.lines)))
+                        rec = curve.recognize()
                     out.append((fa, fb, rec or curve))
                 else:
                     c = _conic_to_curve(cn)
@@ -719,7 +750,7 @@ def _curve_touches_faces(curve, fa, fb, tol=1e-4):
         return True                     # не умеем сэмплировать — пропускаем как раньше
     try:
         pts = [p for p in sf(24) if p is not None]
-    except Exception:
+    except (UnsupportedError, ArithmeticError, ValueError):
         return True
     if not pts:
         return True
@@ -730,7 +761,7 @@ def _curve_touches_faces(curve, fa, fb, tol=1e-4):
                 if _point_in_trimmed_face(p, f, tol) or _point_on_face_boundary(f, p, tol):
                     hit = True
                     break
-            except Exception:
+            except (UnsupportedError, ArithmeticError, ValueError):
                 return True
         if not hit:
             return False
