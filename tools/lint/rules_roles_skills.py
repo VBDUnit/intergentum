@@ -272,8 +272,9 @@ def _grants_blocks(text):
         if fence is None:
             opener = next((mark for mark in _FENCES if stripped.startswith(mark)), None)
             if opener is not None:
-                fence = opener
-                current = [] if stripped[len(opener):].strip() == GRANTS_LABEL else None
+                width = len(stripped) - len(stripped.lstrip(opener[0]))
+                fence = opener[0] * width
+                current = [] if stripped[width:].strip() == GRANTS_LABEL else None
             continue
         if stripped.startswith(fence) and not stripped.lstrip(fence[0]):
             if current is not None:
@@ -281,6 +282,8 @@ def _grants_blocks(text):
             fence = current = None
         elif current is not None:
             current.append((number, line))
+    if current is not None:
+        out.append(current)
     return out
 
 
@@ -292,6 +295,27 @@ def _rights_parts(path, text):
         parts.append(header)
     parts.extend(_grants_blocks(text))
     return parts
+
+
+def check_dynamic_skill_rights(root, units):
+    """Статический аудит отмечает динамические декларации, не запуская их поставщика."""
+    out = []
+    for path in rights_files(root):
+        if os.path.basename(path) != 'SKILL.md':
+            continue
+        with open(path, encoding='utf-8') as stream:
+            text = stream.read()
+        rel = os.path.relpath(path, root).replace(os.sep, '/')
+        for block in _grants_blocks(text):
+            content = [(number, line.strip()) for number, line in block if line.strip()]
+            if len(content) == 1 and content[0][1] == '{{skill.grants}}':
+                out.append(Violation(rel, content[0][0], 0, RULE_DYNAMIC_SKILL_RIGHTS,
+                                     'права определяются при загрузке, полный набор статически неизвестен'))
+    return out
+
+
+RULE_DYNAMIC_SKILL_RIGHTS = Rule('dynamic_skill_rights', 'ТЗ на динамические навыки', MODULE_AREAS,
+                                 'права навыка определяются при загрузке', lambda unit: [], level=LEVEL_HINT)
 
 
 def check_duplicates(root, units):
@@ -505,4 +529,4 @@ RULE_FINISH = Rule('role_finish_instruction', SRC_FINISH, MODULE_AREAS,
 RULES = []
 REPO_RULES = [(RULE_RIGHTS, check_rights), (RULE_TWINS, check_twins), (RULE_CONVENTION, check_convention),
               (RULE_DUPLICATE, check_duplicates), (RULE_UNKNOWN, check_unknown_names),
-              (RULE_FINISH, check_finish_instruction)]
+              (RULE_FINISH, check_finish_instruction), (RULE_DYNAMIC_SKILL_RIGHTS, check_dynamic_skill_rights)]
