@@ -7,8 +7,9 @@ any = [
     { assert = "str.starts_with", case_sensitive = false, prefix = "готово" },
 ]
 [wait]
+whole_words = ["жду", "ожидаю"]
 any = [
-    { assert = "str.contains_any_of", case_sensitive = false, fragments = ["waiting for", "waiting on", "wait for a response", "жду", "ожидаю", "ожидаем ответа", "等待", "等候"] },
+    { assert = "str.contains_any_of", case_sensitive = false, fragments = ["waiting for", "waiting on", "wait for a response", "ожидаем ответа", "等待", "等候"] },
 ]
 [ack]
 any = [

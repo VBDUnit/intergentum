@@ -105,6 +105,9 @@ def classify(ctx, activity, record, chosen):
     if meta(message, state.INTERRUPTED):
         return 'EMPTY_GENERATION', None
     content = text(message)
+    lines = filter(None, map(str.strip, content.splitlines()))
+    if next(lines, '').casefold() == '## status' and next(lines, '').casefold() == 'done':
+        return 'SILENT_FINISH', None
     if state.BANKS.matches('wait', content):
         return ('INSTRUCTED_WAIT' if chosen.allow_wait else 'WAITING'), None
     if content and state.BANKS.matches('finish', content):

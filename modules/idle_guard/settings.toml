@@ -18,8 +18,8 @@ reconcile_rooms_per_scan = 1
 #@ default = "auto"
 mode = "auto"
 #@ title = { ru = "Фиксированный порог, с", en = "Fixed threshold, s" }
-#@ default = 600
-fixed_first_sec = 600
+#@ default = 300
+fixed_first_sec = 300
 
 [adaptive]
 #@ title = { ru = "Коэффициент нормальной тишины", en = "Normal silence multiplier" }

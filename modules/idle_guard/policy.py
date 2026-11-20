@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Политика выбирает реакцию по диагнозу и номеру ступени."""
 import os
+import re
 import tomllib
 from dataclasses import dataclass
 from statistics import mean, median
@@ -15,6 +16,7 @@ DIAGNOSES = frozenset(('SILENT_FINISH', 'MALFORMED_CALL', 'INSTRUCTED_WAIT', 'WA
                       'ORPHAN_WAIT', 'DEADLOCK_CYCLE', 'HELD', 'PROVIDER_DOWN', 'GENERATION_FAILED',
                       'EMPTY_GENERATION', 'UNKNOWN_IDLE'))
 ACTIONS = frozenset(('WAIT', 'LOG', 'PROBE', 'ANNOUNCE', 'ESCALATE', 'STOP', 'WOUND_WAIT_STOP'))
+WORD = re.compile(r'\w+')
 
 
 @dataclass(frozen=True)
@@ -37,9 +39,13 @@ class Policy:
 class Banks:
     texts: dict
     triggers: dict
+    whole_words: dict
 
     def matches(self, name, text):
-        return any(tree.check(text) is True for tree in self.triggers[name])
+        if any(tree.check(text) is True for tree in self.triggers[name]):
+            return True
+        words = self.whole_words.get(name)
+        return bool(words) and any(match.group().casefold() in words for match in WORD.finditer(text))
 
     def render(self, ctx, name, **fields):
         found, language = ctx.kernel_global_try_get_atomic('kernel_language')
@@ -104,9 +110,15 @@ def load(ctx, folder, settings):
         if not all(isinstance(translations.get(lang), str) for lang in ('en', 'ru')):
             raise ValueError(f'idle_guard: для {name} нужны тексты en и ru')
     triggers = {}
+    whole_words = {}
     for name, block in tomllib.loads(read(os.path.join(folder, settings.banks.triggers))).items():
         triggers[name] = tuple(ctx.kernel_parse_assertion_tree_non_atomic(node, format='structure', strict=True)
                                for node in block['any'])
+        words = block.get('whole_words', [])
+        if not isinstance(words, list) or any(not isinstance(word, str) or not WORD.fullmatch(word) for word in words):
+            raise ValueError(f'idle_guard: {name}.whole_words должен быть списком отдельных слов')
+        if words:
+            whole_words[name] = frozenset(word.casefold() for word in words)
     path = os.path.join(folder, settings.policies.dir)
     policies = {}
     listing = ctx.kernel_get_act_atomic(act_names.FS_DIR_LIST_ACT_NAME).run(path).value
@@ -131,7 +143,7 @@ def load(ctx, folder, settings):
             ctx.kernel_notify_atomic(SEVERITY_ERROR, 'idle_guard.policy_invalid', f'{name}: {error}')
     if settings.policies.default not in policies:
         raise ValueError(f'idle_guard: политика {settings.policies.default!r} недоступна')
-    return Banks(texts, triggers), policies
+    return Banks(texts, triggers, whole_words), policies
 
 
 def for_activity(activity):
