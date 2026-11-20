@@ -254,3 +254,56 @@ class CadToolsStand(RecognizerStandCase):
         self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
         scene, node, _ = await self.cad_body(files['m3d'])
         self.assertAlmostEqual(scene.measure(node).volume, 3600, places=5)
+
+    async def test_hole_variants_and_invalid_input(self):
+        plate = await self.plate()
+        for options, expected in (({}, 3600 - 24 * math.pi),
+                                  ({'depth': '3'}, 3600 - 12 * math.pi),
+                                  ({'counterbore': '8 2'}, 3600 - 48 * math.pi),
+                                  ({'countersink': '8 90'}, 3600 - (24 + 32 / 3) * math.pi)):
+            with self.subTest(options=options):
+                files, _ = await self.edit('cad_hole', plate, part='cad', face='base.end', points='0 0',
+                                           diameter='4', name='drill', **options)
+                scene, node, body = await self.cad_body(files['m3d'])
+                self.assertEqual(self.m3d.brep_validate(body.brep), [])
+                self.assertAlmostEqual(scene.measure(node).volume, expected, delta=2)
+        for face, points, options, text in (
+                ('absent', '0 0', {}, 'found no face'),
+                ('base.end', '100 0', {}, 'outside'),
+                ('base.end', '0 0', {'countersink': '8 82'}, '90')):
+            with self.subTest(face=face, points=points, options=options):
+                answer = await self.call('cad_hole', scene=plate.visible_name, part='cad', face=face,
+                                         points=points, diameter='4', **options)
+                self.assertIn(text, self.text_of(answer))
+                self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
+        scene, node, body = await self.cad_body(plate)
+        self.assertAlmostEqual(scene.measure(node).volume, 3600)
+
+    async def test_second_hole_failure_returns_no_scene_version(self):
+        plate = await self.plate()
+        self.right_if_needed('cad_hole')
+        answer = await self.call('cad_hole', scene=plate.visible_name, part='cad', face='base.end',
+                                 points='0 0\n14 0', diameter='4', countersink='8 90', name='batch')
+        self.assertIn('hole edge on the face not found for the countersink', self.text_of(answer))
+        self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
+        scene, node, body = await self.cad_body(plate)
+        self.assertEqual(len(node.payload.features()), 2)
+        self.assertEqual(len(self.m3d.faces(name='base.end').all(body)), 1)
+        self.assertAlmostEqual(scene.measure(node).volume, 3600)
+
+    async def test_two_flange_bracket_through_the_cad_tools(self):
+        part = await self.new_cad_part()
+        files, _ = await self.edit('cad_sketch', part, part='cad', name='angle', plane='XZ',
+                                   entities='- type: polygon\n  points: [[0, 0], [80, 0], [80, 3], [3, 3], '
+                                            '[3, 50], [0, 50]]')
+        files, _ = await self.edit('cad_extrude', files['m3d'], part='cad', sketch='angle', depth='15', name='base')
+        scene, node, _ = await self.cad_body(files['m3d'])
+        self.assertAlmostEqual(scene.measure(node).volume, 5715)
+        files, _ = await self.edit('cad_hole', files['m3d'], part='cad', face='base.side_2', name='first',
+                                   points='-26.5 0\n-1.5 0\n23.5 0', diameter='4.2', countersink='8 90')
+        files, _ = await self.edit('cad_hole', files['m3d'], part='cad', face='base.side_5', name='second',
+                                   points='0 13\n0 0\n0 -13', diameter='4.2', countersink='8 90')
+        scene, node, body = await self.cad_body(files['m3d'])
+        self.assertEqual(self.m3d.brep_validate(body.brep), [])
+        self.assertEqual(len(self.m3d.faces(surface='cone').all(body)), 6)
+        self.assertAlmostEqual(scene.measure(node).volume, 5279.63, delta=3)

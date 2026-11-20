@@ -24,6 +24,12 @@ EXTRUDE = {
     'en': 'Extrude closed contours along the sketch normal. NEW replaces part geometry, ADD adds material, '
           'CUT removes it, optionally through the part from a planar face. Booleans can refuse coincident faces.',
 }
+HOLE = {
+    'ru': 'Просверлить группу отверстий на плоской грани. Точки u v от центра грани в её локальной рамке. '
+          'Без depth — насквозь. Можно добавить цековку или потай 90°.',
+    'en': 'Drill a group of holes on a planar face. Points u v are relative to the face center in its local frame. '
+          'Omit depth for through holes. Optional counterbore or 90-degree countersink.',
+}
 FACE = {
     'ru': 'Тег грани или YAML-словарь: name, normal, at_max/at_min (x/y/z), surface, radius, contains, and, or. '
           'Координаты в системе CAD-тела.',
@@ -137,6 +143,36 @@ async def cad_extrude(scene, part, sketch, depth=None, mode=None, through=None, 
     return await apply_steps(scene, [step])
 
 
+@refusing
+async def cad_hole(scene, part, face, points, diameter, depth=None, counterbore=None, countersink=None, name=None):
+    diameter = _length(diameter, 'diameter')
+    depth = None if depth is None else _length(depth, 'depth')
+    if counterbore is not None and countersink is not None:
+        raise ValueError('hole: give either counterbore or countersink')
+    if counterbore is not None:
+        counterbore = _numbers(counterbore, 'counterbore', 2)
+        width, recess = counterbore
+        if width <= diameter or recess <= 0 or (depth is not None and recess >= depth):
+            raise ValueError('counterbore: diameter must exceed the hole diameter; depth must be positive '
+                             'and less than the blind hole depth when given')
+    if countersink is not None:
+        countersink = _numbers(countersink, 'countersink', 2)
+        width, angle = countersink
+        if angle != 90:
+            raise ValueError('countersink: only a 90-degree angle is supported')
+        if width <= diameter or (depth is not None and (width - diameter) / 2 >= depth):
+            raise ValueError('countersink: diameter must exceed the hole diameter and leave room for the blind hole')
+    if len(points) > CAD_SPEC_CHARS:
+        raise ValueError(f'points: expected at most {CAD_SPEC_CHARS} characters')
+    rows = [row for row in points.splitlines() if row.strip()]
+    if not 1 <= len(rows) <= CAD_ITEMS:
+        raise ValueError(f'points: expected 1–{CAD_ITEMS} centers, one u v pair per line')
+    step = dict(op='cad_hole', part=_required(part, 'part'), face=_face(face),
+                points=[_numbers(row, 'points', 2) for row in rows], diameter=diameter, depth=depth,
+                counterbore=counterbore, countersink=countersink, name=(name or '').strip() or None)
+    return await apply_steps(scene, [step])
+
+
 def _text(key, ru, en, *, optional=False):
     return ToolArgument(key, 'text', {'ru': ru, 'en': en}, optional=optional)
 
@@ -172,4 +208,13 @@ def tools(settings):
             _text('contours', 'all, only: 0,2 или except: 1; номера внешних контуров с 0',
                   'all, only: 0,2 or except: 1; zero-based outer contour indices', optional=True),
         ], group='scene_cad', timeout=CAD_TIMEOUT), cad_extrude),
+        (descriptor('cad_hole', HOLE, [
+            scene, part, face, _text('points', 'координаты u v по строке от центра грани',
+                                    'one u v pair per line, relative to the face center'),
+            _text('diameter', 'диаметр отверстия в единицах сцены', 'hole diameter in scene units'), depth, name,
+            _text('counterbore', 'диаметр и глубина цековки через пробел',
+                  'counterbore diameter and depth separated by a space', optional=True),
+            _text('countersink', 'диаметр потая и угол 90 через пробел',
+                  'countersink diameter and angle 90 separated by a space', optional=True),
+        ], group='scene_cad', timeout=CAD_TIMEOUT), cad_hole),
     ]

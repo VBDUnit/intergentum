@@ -274,7 +274,21 @@ def step_cad_extrude(scene, cont, step):
     return f'{part.name}: {feature.mode} extrusion {feature.name or "extrude"!r} from sketch {sketch.name!r}'
 
 
-CAD_STEPS = {'cad_sketch': step_cad_sketch, 'cad_extrude': step_cad_extrude}
+def step_cad_hole(scene, cont, step):
+    part = _part(scene, cont, step['part'])
+    with scene.edit():
+        h = scene.h
+        face = _face(step['face'])
+        points = [_point(point, 'points') for point in _bounded_items(step['points'], 'points')]
+        depth = step.get('depth')
+        feature = micro3d.Hole(face, points, step['diameter'], depth=depth, through=depth is None,
+                                countersink=step.get('countersink'), counterbore=step.get('counterbore'),
+                                name=step.get('name'))
+        part.payload.apply_feature(feature, h=h)
+    return f'{part.name}: drilled {len(points)} {"through" if depth is None else "blind"} holes ({feature.name or "hole"})'
+
+
+CAD_STEPS = {'cad_sketch': step_cad_sketch, 'cad_extrude': step_cad_extrude, 'cad_hole': step_cad_hole}
 
 
 class SketchSvgSession(Micro3dSession):

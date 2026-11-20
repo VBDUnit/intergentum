@@ -30,7 +30,7 @@ COPIES = ('graphics3d', 'files')
 DOORS = ('run_python', 'run_shell_command')
 SKILLS = ('threed-modeling', 'threed-detailing', 'threed-rendering', 'threed-looking')
 # CAD-тул проходит отдельную приёмку до выдачи через штатные навыки (ТЗ §5–6).
-CAD_AWAITING_SKILL = {'cad_create_part', 'cad_sketch', 'cad_extrude'}
+CAD_AWAITING_SKILL = {'cad_create_part', 'cad_sketch', 'cad_extrude', 'cad_hole'}
 _SET = []
 
 
