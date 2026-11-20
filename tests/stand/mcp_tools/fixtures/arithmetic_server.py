@@ -11,17 +11,27 @@ SCHEMA = {'type': 'object', 'properties': {'left': {'type': 'integer'}, 'right':
           'required': ['left', 'right']}
 TOOLS = [{'name': name, 'description': f'Integer arithmetic: {name}', 'inputSchema': SCHEMA}
          for name in OPERATIONS]
+# Эти тулы отмечают полученные пути в журнале без чтения файлов.
+PATH_ARGS = {'smoke-read-file': ('path', {'type': 'string'}),
+             'smoke-read-files': ('paths', {'$ref': '#/$defs/paths'})}
+PATH_TOOLS = [{'name': name, 'description': f'Accept file paths: {name}',
+               'inputSchema': {'type': 'object', 'properties': {key: schema}, 'required': [key],
+                               '$defs': {'paths': {'type': 'array', 'items': {'type': 'string'}}}}}
+              for name, (key, schema) in PATH_ARGS.items()]
 
 
-def response(method, params, log):
+def response(method, params, log, with_paths):
     if method == 'initialize':
         return {'protocolVersion': params['protocolVersion'], 'capabilities': {'tools': {}},
                 'serverInfo': {'name': 'smoke-arithmetic', 'version': '1'}}
     if method == 'tools/list':
-        return {'tools': TOOLS}
+        return {'tools': TOOLS + PATH_TOOLS if with_paths else TOOLS}
     if method == 'tools/call':
         name, arguments = params['name'], params['arguments']
-        result = OPERATIONS[name](arguments['left'], arguments['right'])
+        if with_paths and name in PATH_ARGS:
+            result = 'accepted'
+        else:
+            result = OPERATIONS[name](arguments['left'], arguments['right'])
         with log.open('a', encoding='utf-8') as out:
             out.write(json.dumps([name, arguments, result]) + '\n')
         return {'content': [{'type': 'text', 'text': f'{name} result = {result}'}]}
@@ -30,13 +40,14 @@ def response(method, params, log):
 
 def main():
     log = Path(sys.argv[1])
+    with_paths = '--paths' in sys.argv[2:]
     for line in sys.stdin:
         request = json.loads(line)
         if 'id' not in request:
             continue
         message = {'jsonrpc': '2.0', 'id': request['id']}
         try:
-            message['result'] = response(request['method'], request.get('params', {}), log)
+            message['result'] = response(request['method'], request.get('params', {}), log, with_paths)
         except KeyError:
             message['error'] = {'code': -32601, 'message': 'Unknown method or tool'}
         print(json.dumps(message), flush=True)

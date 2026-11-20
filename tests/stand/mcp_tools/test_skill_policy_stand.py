@@ -9,6 +9,7 @@ from tests.stand.mcp_tools._support import MODULE, McpStandCase, as_module
 FIXTURE = Path(__file__).with_name('fixtures') / 'arithmetic_server.py'
 ARGUMENT_RULES = {'left': {'constraint': 'assert: str.value_in\nvalues: ["9"]'},
                   'right': {'constraint': 'assert: str.value_in\nvalues: ["4"]'}}
+DEFAULT_RULES = {name: {'constraint': 'assert: const.true\n'} for name in ARGUMENT_RULES}
 
 
 def key(*parts):
@@ -53,14 +54,14 @@ class PolicyTest(McpStandCase):
         first = catalog['first']['children']['skill_tools']['rows']
         self.assertEqual([row['title'] for row in first],
                          ['first_smoke_add (smoke-add)', 'first_smoke_subtract (smoke-subtract)'])
-        self.assertTrue(first[0]['children']['skill_arguments']['rows'][0]['status'])
-        self.assertEqual(await self.grants(), {}, 'обязательный аргумент без ограничения')
+        self.assertIsNone(first[0]['children']['skill_arguments']['rows'][0]['status'])
+        names = ('first_smoke_add', 'first_smoke_subtract', 'second_smoke_add', 'second_smoke_subtract')
+        self.assertEqual(await self.grants(), dict.fromkeys(names, DEFAULT_RULES))
 
         constraints = {key(server, tool, arg): spec for server in ('first', 'second')
                        for tool in ('smoke-add', 'smoke-subtract') for arg, spec in ARGUMENT_RULES.items()}
         await self.apply(skill_arguments=constraints)
-        self.assertEqual(await self.grants(), {tool: ARGUMENT_RULES for tool in (
-            'first_smoke_add', 'first_smoke_subtract', 'second_smoke_add', 'second_smoke_subtract')})
+        self.assertEqual(await self.grants(), dict.fromkeys(names, ARGUMENT_RULES))
 
         await self.apply(skill_tools={key('first', 'smoke-add'): {'included': False}},
                          **{'servers.second.include_in_skill': False})
@@ -73,3 +74,11 @@ class PolicyTest(McpStandCase):
         constraints[invalid] = {'constraint': 'assert: ['}
         await self.apply(skill_arguments=constraints)
         self.assertEqual(set(await self.grants()), {'first_smoke_subtract', 'second_smoke_add'})
+
+        constraints[invalid] = {'constraint': ''}
+        await self.apply(skill_arguments=constraints)
+        self.assertNotIn('second_smoke_subtract', await self.grants(), 'сохранённое пустое ограничение действует')
+        constraints[invalid] = {'constraint': 'auto'}
+        await self.apply(skill_arguments=constraints)
+        self.assertEqual((await self.grants())['second_smoke_subtract'],
+                         {**ARGUMENT_RULES, 'left': DEFAULT_RULES['left']})

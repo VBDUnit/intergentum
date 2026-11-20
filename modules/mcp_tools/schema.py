@@ -100,9 +100,12 @@ class SkillToolEntry:
     included: bool = True
 
 
+AUTO_CONSTRAINT = 'auto'
+
+
 @dataclasses.dataclass
 class SkillArgumentEntry:
-    constraint: str = ''
+    constraint: str = AUTO_CONSTRAINT
 
 
 @dataclasses.dataclass

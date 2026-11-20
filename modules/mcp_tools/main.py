@@ -3,14 +3,14 @@
 """Модуль подключения внешних тулов MCP — `mcp_tools` (арх `architecture_module_mcp_tools.md`; ТЗ модуля).
 
 Читает конфиги серверов MCP всех общепринятых форматов, поднимает серверы и регистрирует их тулы как обычные тулы
-системы — аватары. Протокол — либа `mcpwire` (оригинал здесь, `lib/mcpwire/`); транспорт — акты ядра; своих актов,
-утверждений и эффекторов нет. `init`: состояние → настройки → адаптеры конфигов и чтение файлов → менеджер серверов →
-публичные функции поставщиков и подписки. Серверы поднимаются по «все модули загружены»: подъём — асинхронный
-ввод-вывод, в `init` ему не место. Аватары — динамические: их регистрирует шаг `_register_avatar` этого файла,
+системы — аватары. Протокол — либа `mcpwire` (оригинал здесь, `lib/mcpwire/`); транспорт — акты ядра. Утверждение
+`mcp_tools.json_asserts` проверяет переданные аватару JSON-аргументы. Серверы поднимаются по «все модули загружены»:
+подъём — асинхронный ввод-вывод, в `init` ему не место. Аватары динамически регистрирует шаг `_register_avatar`,
 который менеджер серверов зовёт после опроса сервера (регистрация живёт в `main.py` и тогда, когда она по ходу).
 Состояния модуля в кадре снимка нет (арх §4): серверы и сессии — свойства живого процесса.
 """
 from modules.mcp_tools import schema, snapshot, state, texts
+from modules.mcp_tools.assertions import json_value
 from modules.mcp_tools.public import events, skill
 
 ALL_MODULES_LOADED = 'all_modules_loaded_atomic'
@@ -91,6 +91,7 @@ def init(ctx):
     state.CTX = ctx
     _settings(ctx)
     _configs(ctx)
+    ctx.kernel_register_assertion_atomic(**json_value.DESCRIPTOR)
     for name, function, function_class, description in events.FUNCTIONS + skill.FUNCTIONS:
         ctx.kernel_register_public_function_atomic(name, function, description, function_class)
     _subscriptions(ctx)
@@ -128,6 +129,7 @@ def unload(ctx):
                 pass        # живое исполнение держит имя до своего конца — остаток снимет ядро по журналу
             except ToolNotFoundError:
                 pass        # уже снят асинхронным удалением пропавшего MCP-тула
+    ctx.kernel_delete_assertion_atomic(json_value.NAME)
     state.reset()
     return None
 

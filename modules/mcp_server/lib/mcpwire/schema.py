@@ -314,16 +314,19 @@ def _check_object(value, schema, root, path, spath, depth, result):
 
 class ArgumentSpec:
     """Аргумент тула из `inputSchema`: имя, описание, обязательность, схема свойства; `binary` — байты (строка с
-    `contentEncoding: base64` или массив таких — тогда `multiple`), `media_type` — `contentMediaType`, если объявлен."""
+    `contentEncoding: base64` или массив таких — тогда `multiple`), `media_type` — `contentMediaType`, если объявлен.
+    `resolved_schema` — то же свойство после раскрытия верхней ссылки."""
 
-    __slots__ = ('name', 'description', 'required', 'schema', 'binary', 'multiple', 'media_type', 'encoding')
+    __slots__ = ('name', 'description', 'required', 'schema', 'resolved_schema', 'binary', 'multiple', 'media_type',
+                 'encoding')
 
     def __init__(self, name, description, required, schema, binary=False, multiple=False, media_type=None,
-                 encoding=None):
+                 encoding=None, *, resolved_schema=None):
         self.name = name
         self.description = description
         self.required = required
         self.schema = schema
+        self.resolved_schema = schema if resolved_schema is None else resolved_schema
         self.binary = binary
         self.multiple = multiple
         self.media_type = media_type
@@ -370,22 +373,26 @@ def arguments(input_schema):
             multiple = binary is not None
         encoding, media = binary if binary else (None, None)
         out.append(ArgumentSpec(name, description if isinstance(description, str) else '', name in required, schema,
-                                binary is not None, multiple, media, encoding))
+                                binary is not None, multiple, media, encoding, resolved_schema=target))
     return tuple(out)
 
 
-def _allowed_types(schema, root, depth=0):
+def allowed_types(schema, root, depth=0):
     """Какие типы JSON допускает схема (по `type`, веткам `anyOf`/`oneOf`, `enum`, `const`); `None` — любые."""
     if depth > MAX_DEPTH or schema is True or not isinstance(schema, dict):
         return None
     if isinstance(schema.get('$ref'), str):
         try:
-            return _allowed_types(_resolve(root, schema['$ref'], ''), root, depth + 1)
+            return allowed_types(_resolve(root, schema['$ref'], ''), root, depth + 1)
         except SchemaError:
             return None
     kind = schema.get('type')
+    if isinstance(kind, str):
+        return {kind}
+    if isinstance(kind, list) and all(isinstance(option, str) for option in kind):
+        return set(kind)
     if kind is not None:
-        return set(kind if isinstance(kind, list) else [kind])
+        return None
     if 'const' in schema:
         return {type_of(schema['const'])}
     if isinstance(schema.get('enum'), list):
@@ -394,7 +401,7 @@ def _allowed_types(schema, root, depth=0):
         if isinstance(schema.get(key), list):
             out = set()
             for branch in schema[key]:
-                inner = _allowed_types(branch, root, depth + 1)
+                inner = allowed_types(branch, root, depth + 1)
                 if inner is None:
                     return None
                 out |= inner
@@ -408,7 +415,7 @@ def coerce(name, text, schema, *, root=None):
     не разобралось, но строка допустима — остаётся строкой; иначе `ArgumentError` со словами для агента.
     Проверку по схеме (диапазоны, перечни) делает `validate` после — здесь только перевод."""
     root = root if root is not None else schema
-    allowed = _allowed_types(schema, root)
+    allowed = allowed_types(schema, root)
     if allowed is not None and allowed <= {'string'}:
         return text
     try:

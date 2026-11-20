@@ -3,7 +3,8 @@
 """Две проекции принятых настроек и снимков регистрации: каталог формы и декларация навыка."""
 from kernel.modules import FUNCTION_ASYNC
 from kernel.rules.errors import RulesEngineError
-from modules.mcp_tools import state, texts
+from modules.mcp_tools import skill_defaults, state, texts
+from modules.mcp_tools.schema import AUTO_CONSTRAINT
 
 SKILL = 'mcp'
 SOURCE = 'mcp_servers'
@@ -28,7 +29,9 @@ def _arguments(ctx, settings, avatar):
         original = avatar.property_of(argument.name)
         key = _id(avatar.plan.server, avatar.plan.mcp_name, original)
         entry = settings.skill_arguments.get(key)
-        constraint = entry.constraint if entry is not None else ''
+        constraint = entry.constraint if entry is not None else AUTO_CONSTRAINT
+        if constraint.strip() == AUTO_CONSTRAINT:
+            constraint = skill_defaults.constraint_for(avatar, argument.name)
         status = None
         if constraint.strip():
             try:

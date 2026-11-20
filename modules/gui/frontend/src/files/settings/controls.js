@@ -42,10 +42,24 @@ const mkOf = (field) => field.mk || {};
 
 // --- bool ---
 registerType('bool', (host, field, api) => {
-  const all = [];
   const tg = leased('toggle', Toggle, host, { checked: !!field.value, disabled: api.disabled, onToggle: (v) => api.set(v) });
-  all.push(tg);
-  return { update(f) { tg.c.update({ checked: !!f.value, disabled: api.disabled }); }, destroy() { free(all); }, focus() { tg.c.node.focus && tg.c.node.focus(); } };
+  const node = tg.c.node;
+  if (api.switchLabel) {
+    node.setAttribute('role', 'switch');
+    node.setAttribute('aria-label', api.switchLabel);
+    node.setAttribute('aria-checked', String(!!field.value));
+  }
+  return {
+    update(f) {
+      tg.c.update({ checked: !!f.value, disabled: api.disabled });
+      if (api.switchLabel) node.setAttribute('aria-checked', String(!!f.value));
+    },
+    destroy() {
+      if (api.switchLabel) for (const name of ['role', 'aria-label', 'aria-checked']) node.removeAttribute(name);
+      free([tg]);
+    },
+    focus() { node.focus(); },
+  };
 });
 
 // --- числа: поле + слайдер (при min и max; scale = "log" — по логарифму) ---
