@@ -7,6 +7,7 @@ pydub) находятся в служебных подпапках модуля 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
+import json
 import os
 import shutil
 import tempfile
@@ -70,6 +71,40 @@ class ShellDoorTest(ShellStandCase):
         with open(os.path.join(self.work, 'f.png'), 'rb') as stream:
             self.assertEqual(stream.read(8), b'\x89PNG\r\n\x1a\n')
 
+    async def test_ffprobe_reads_gif_timing_and_frame_count(self):
+        from modules.video_audio.lib import microimg
+
+        frames = [microimg.make_frame(3, 2, 'bgr8', bytes([index * 127]) * 18, duration_ms=delay)
+                  for index, delay in enumerate((100, 200))]
+        for count, duration, average, nominal in ((1, '0.100000', '10/1', '10/1'),
+                                                   (2, '0.300000', '20/3', '0/0')):
+            filename = f'{self.work}/{count}.gif'
+            with open(filename, 'wb') as stream:
+                stream.write(microimg.encode_gif(microimg.build_animation(frames[:count])))
+            output = self.text_of(await self.call(
+                f'ffprobe -v error -show_format -show_streams -of json -count_frames "{filename}"',
+                'ffprobe', paths=f'{self.work} r'))
+            self.assertIn('[exit code: 0]', output)
+            result, _ = json.JSONDecoder().raw_decode(output[output.index('{'):])
+            self.assertEqual(result['format']['format_name'], 'gif')
+            self.assertEqual(result['format']['duration'], duration)
+            (video,) = result['streams']
+            self.assertEqual((video['codec_name'], video['width'], video['height']), ('gif', 3, 2))
+            self.assertEqual((video['nb_frames'], video['nb_read_frames']), (str(count), str(count)))
+            self.assertEqual((video['avg_frame_rate'], video['r_frame_rate']), (average, nominal))
+
+    async def test_ffprobe_refuses_malformed_and_oversize_gifs(self):
+        with open(os.path.join(self.work, 'broken.gif'), 'wb') as stream:
+            stream.write(b'GIF89a')
+        with open(os.path.join(self.work, 'oversize.gif'), 'wb') as stream:
+            stream.write(b'GIF89a')
+            stream.truncate(64 * 1024 * 1024 + 1)
+        for name, explanation in (('broken.gif', 'Invalid data found'), ('oversize.gif', 'File too large')):
+            result = self.text_of(await self.call(f'ffprobe -v error "{self.work}/{name}"', 'ffprobe',
+                                                  paths=f'{self.work} r'))
+            self.assertIn(explanation, result)
+            self.assertIn('[exit code: 1]', result)
+
     async def test_unknown_audio_filter_refuses_before_opening_input(self):
         text = self.text_of(await self.call(f'ffmpeg -i {self.work}/missing.mp3 -af astats -f null -',
                                             'ffmpeg', paths=f'{self.work} r'))
@@ -98,6 +133,34 @@ class FacadeDoorTest(HeavyStandCase):
         text = self.text_of(answer)
         self.assertIn('pydub.AudioSegment.from_file', text)
         self.assertNotIn('video data is damaged', text)
+
+    async def test_cv2_mask_arithmetic_preserves_shape_and_rounds_the_sum(self):
+        await self.catalog_ready()
+        from modules.video_audio.lib import microimg
+
+        frame = microimg.make_frame(4, 4, 'gray8', bytes([1, 3, 127, 255]) * 4)
+        with open(os.path.join(self.work, 'mask.png'), 'wb') as stream:
+            stream.write(microimg.encode_png(frame))
+        script = (
+            'import cv2\n'
+            f'gray = cv2.imread("{self.work}/mask.png", cv2.IMREAD_GRAYSCALE)\n'
+            f'colour = cv2.imread("{self.work}/mask.png", cv2.IMREAD_COLOR)\n'
+            'mix = cv2.addWeighted(gray, 0.5, gray, 0.5, 0)\n'
+            'chain = cv2.addWeighted(mix, 0.5, mix, 0.5, 0)\n'
+            'mult = cv2.multiply(chain, chain, scale=1/255)\n'
+            'combined = cv2.add(mult, mix)\n'
+            'bgr = cv2.addWeighted(colour, 0.5, colour, 0.5, 0)\n'
+            'bgr_mult = cv2.multiply(bgr, bgr, scale=1/255)\n'
+            'shifted = cv2.addWeighted(gray, 2, gray, 0.5, -1)\n'
+            'print(mix.shape, chain.shape, mult.shape, bgr_mult.shape)\n'
+            'print(chain[0, 0], chain[0, 1], combined[0, 3], shifted[0, 0], shifted[0, 3])\n'
+            'print(bgr[0, 1])'
+        )
+        _, answer = await self.call(script=script, packages='OpenCV', paths=f'{self.work} r')
+        output = self.text_of(answer)
+        self.assertIn('(4, 4) (4, 4) (4, 4) (4, 4, 3)', output)
+        self.assertIn('1 3 255 2 255', output)
+        self.assertIn('[3, 3, 3]', output)
 
     async def test_facades_read_video_and_audio(self):
         """Скрипты так, как их пишет модель (фасады под TyphonHeavy 0.11): `import`, `with`, цикл по кадрам,

@@ -37,6 +37,7 @@ TEXTS = {
     'progress_encode': {'ru': 'Идёт кодирование.', 'en': 'Encoding.'},
     'progress_spectrum': {'ru': 'Идёт расчёт спектра.', 'en': 'Calculating the spectrum.'},
     'progress_frames': {'ru': 'Читаются кадры.', 'en': 'Reading frames.'},
+    'storyboard_preview': {'ru': 'Кадр {index} · {time}', 'en': 'Frame {index} · {time}'},
     'progress_process': {'ru': 'Идёт обработка.', 'en': 'Processing.'},
     'progress_items': {'ru': 'Подготовлено {done} из {total}.', 'en': 'Prepared {done} of {total}.'},
     'progress_measured': {'ru': 'Измерено звуков: {done} из {total}.', 'en': 'Measured {done} of {total} sounds.'},

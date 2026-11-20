@@ -5,9 +5,11 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import asyncio
 import os
 
-from tests.stand.video_audio._support import VideoAudioStandCase
+from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, as_module
+from tests.stand.video_audio._support import BEFORE_DELETE, MODULE, VideoAudioStandCase
 
 TOOLS = ('audio_info', 'audio_keep_fragment', 'audio_delete_fragment', 'audio_convert', 'audio_concat', 'audio_merge',
          'audio_gain', 'audio_filter', 'audio_strip_silence', 'audio_silence', 'audio_spectrum', 'audio_spectrogram',
@@ -98,6 +100,82 @@ class ToolsStand(VideoAudioStandCase):
         self.assertIn('spectrogram', text.text)
         (refusal,) = await self.answer('video_info', video=(self.wav(),))
         self.assertIn('is not a video', refusal.text)
+
+
+class StoryboardStand(VideoAudioStandCase):
+    OVERRIDES = {'multimodal_pool_max_workers': 1, 'globals_pause_poll_period': 0.05}
+
+    async def test_previews_and_final_use_the_same_selection(self):
+        video = self.golden('video.mkv', 'video/x-matroska')
+        expected = await self.effector('converter_video_keyframes').invoke_async(video, {'count': 12})
+        messages = await self.call('video_storyboard', video=(video,), count='12')
+        (final,) = messages[-1].chunks
+        self.assertEqual(final.type_hint, 'image/bgra8')
+        self.assertEqual(await final.read_all_async(), await expected.read_all_async())
+        for key in ('images.frame_bounds', 'frame_captions'):
+            self.assertEqual(final.meta.find_visible(key), expected.meta.find_visible(key))
+        previews = [msg.chunks for msg in messages[1:-1] if len(msg.chunks) == 2]
+        times = expected.meta.find_visible('frame_captions')[1]
+        self.assertGreater(len(times), 1)
+        self.assertLess(len(times), 12, 'several sampling points select the same key frame')
+        self.assertEqual(len(previews), len(times))
+        from modules.video_audio.tools.common import clock
+
+        for index, ((label, preview), (seconds, _)) in enumerate(zip(previews, times), 1):
+            self.assertEqual(label.text, f'Frame {index} · {clock(seconds)}')
+            self.assertEqual(preview.type_hint, 'image/png')
+            self.assertEqual(bytes(await preview.read_async(0, 8)), b'\x89PNG\r\n\x1a\n')
+
+    async def test_first_preview_arrives_while_running_and_cancel_releases_stream(self):
+        video = self.golden('video.mkv', 'video/x-matroska')
+        launched, previews = [], []
+        feeds = {}
+
+        def pause_after_preview(payload):
+            if launched and payload.activity_id == launched[0] and any(
+                    chunk.type_hint == 'image/png' for chunk in payload.message.chunks_non_atomic()):
+                previews.append(payload.message.id)
+                if len(previews) == 1:
+                    self.kernel.globals.kernel_pause_world_atomic()
+
+        def capture_feed(payload):
+            if launched and payload.activity_id == launched[0]:
+                feeds['final'] = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(launched[0]).messages
+
+        self.subscribe(self.kernel, 'after_kernel_add_message_atomic', pause_after_preview)
+        self.subscribe(self.kernel, BEFORE_DELETE, capture_feed)
+        finished = self.collect(self.kernel, TOOL_FINISHED)
+        activity = self.launch(self.kernel, self.root, 'video_storyboard', (('video', (video,)), ('count', '12')))
+        launched.append(activity)
+        try:
+            self.assertTrue(await self.wait_for(lambda: bool(previews)))
+            self.assertTrue(self.kernel.globals.kernel_is_world_paused_atomic())
+            self.assertTrue(self.kernel.activities.kernel_activity_exists_atomic(activity))
+            await asyncio.sleep(0.15)
+            self.assertEqual(len(previews), 1)
+            self.assertFalse(any(event.activity_id == activity for event in finished))
+            with as_module('tester'):
+                await asyncio.wait_for(self.kernel.activities.kernel_delete_activity_async(activity), 4.0)
+            self.assertEqual(len(previews), 1)
+            self.assertFalse(any(chunk.type_hint == 'image/bgra8' for msg in feeds['final'] for chunk in msg.chunks))
+        finally:
+            self.kernel.globals.kernel_resume_world_atomic()
+        (final,) = await self.answer('video_storyboard', video=(video,), count='1')
+        self.assertEqual(final.type_hint, 'image/bgra8')
+
+
+class StoryboardCollageStand(VideoAudioStandCase):
+    MODULES = (MODULE, 'images')
+    OVERRIDES = {'multimodal_pool_max_workers': 1}
+
+    async def test_final_png_matches_the_existing_collage_pipeline(self):
+        video = self.golden('video.mkv', 'video/x-matroska')
+        raw = await self.effector('converter_video_keyframes').invoke_async(video, {'count': 12})
+        sheet = await self.effector('processor_image_storyboard').invoke_async(raw)
+        expected = await self.effector('encoder_image_png').invoke_async(sheet)
+        (final,) = await self.answer('video_storyboard', video=(video,), count='12')
+        self.assertEqual(final.type_hint, 'image/png')
+        self.assertEqual(await final.read_all_async(), await expected.read_all_async())
 
 
 class FramesLimitSettingStand(VideoAudioStandCase):
