@@ -2187,7 +2187,7 @@ deny: []
 - **Scripts:** PyAV and OpenCV read video, pydub edits audio — the same libraries as the tools. In a package
   everything is forbidden except what its description lists: read it (`describe_package`) before writing code.
   Frames by script: `import av`, `with av.open(path) as container:`, `for frame in container.decode(video=0):`,
-  `frame.to_png("/mnt/results/f.png")`; or `cap = cv2.VideoCapture(path)`, `cap.set(cv2.CAP_PROP_POS_FRAMES, n)`,
+  `frame.to_png(output_dir + "/f.png")`; or `cap = cv2.VideoCapture(path)`, `cap.set(cv2.CAP_PROP_POS_FRAMES, n)`,
   `ok, frame = cap.read()`, `cv2.imwrite(...)`. Sound: `from pydub import AudioSegment`, `seg[:1000]`, `a + b`,
   `seg.export(path, format="wav")`. For a storyboard the `video_storyboard` tool is shorter.
 - Every tool takes its input as an attachment or as a file (path), returns a new attachment or writes a file

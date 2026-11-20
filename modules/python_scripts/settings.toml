@@ -71,15 +71,6 @@ max_console_chars = 20000
 tool_timeout_sec = 1800
 
 [mounts]
-#@ title = { ru = "Папка входов", en = "Inputs folder" }
-#@ default = "/mnt/feed"
-uploads_name = "/mnt/feed"
-#@ title = { ru = "Папка черновиков", en = "Drafts folder" }
-#@ default = "/mnt/temp"
-temp_name = "/mnt/temp"
-#@ title = { ru = "Папка результатов", en = "Results folder" }
-#@ default = "/mnt/results"
-outputs_name = "/mnt/results"
 #@ title = { ru = "Окно чтения крупных файлов через sfs, байт", en = "Read window for large files through sfs, bytes" }
 #@ default = 1048576
 read_window_bytes = 1048576

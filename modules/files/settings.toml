@@ -21,39 +21,10 @@ default_name = "Intergentum"
 seed = true
 
 [feed_projection]
-#@ title = { ru = "Группа пересылки для /mnt/results", en = "Forward group for /mnt/results" }
-#@ help = { ru = "Заголовок, под которым положенное в /mnt/results доедет до вызвавшего.", en = "Heading under which what is put into /mnt/results reaches the caller." }
+#@ title = { ru = "Группа пересылки для файлов ленты", en = "Forward group for feed files" }
+#@ help = { ru = "Заголовок, под которым созданное в корне ленты доедет до вызвавшего.", en = "Heading under which what is created in the feed directory reaches the caller." }
 #@ default = "Результаты"
 default_group = "Результаты"
-
-# Лентовые точки (арх §13 `[feed_projection].points`): какая лента, префикс, доступ, какие чанки видны, что делать
-# при записи. Лямбд нет — только данные, которые переваривают акты.
-[[feed_projection.points]]
-path = "/mnt/feed"
-activity = "emitter"
-access = "ro"
-chunk_types = "binary"
-visible_when = "any"
-visible_key = ""
-on_write = "none"
-
-[[feed_projection.points]]
-path = "/mnt/temp"
-activity = "current"
-access = "rw"
-chunk_types = "binary"
-visible_when = "absent"
-visible_key = "forward_group"
-on_write = "unset"
-
-[[feed_projection.points]]
-path = "/mnt/results"
-activity = "current"
-access = "rw"
-chunk_types = "binary"
-visible_when = "present"
-visible_key = "forward_group"
-on_write = "set_group"
 
 [safety]
 #@ title = { ru = "Запрет записи в папки на точку", en = "Forbid writing into dot folders" }

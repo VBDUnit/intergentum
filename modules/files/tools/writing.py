@@ -39,6 +39,7 @@ async def write_file(path, text=None, content=None, expect=None, encoding=None, 
     value = await _new_content(text, content, mode, encoding)
     located = await pathing.locate_async(path, pathing.NEW)
     target = located.path
+    pathing.check_feed_destination(target, attachment=bool(content))
     async with locked(target):
         found = await textfile.info(target)
         textfile.check_expect(target, found, expect)
@@ -95,6 +96,7 @@ async def create_file(path, text=None, encoding=None, content=None, mode=None):
     value = await _new_content(text, content, mode, encoding)
     located = await pathing.locate_async(path, pathing.NEW)
     target = located.path
+    pathing.check_feed_destination(target, attachment=bool(content))
     async with locked(target):
         if await textfile.link_info(target) is not None:
             raise refuse('exists', path=target)

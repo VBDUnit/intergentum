@@ -18,7 +18,7 @@ import dataclasses
 
 from kernel.acts import names as act_names
 from kernel.settings import KERNEL_DEFAULTS_PATH
-from modules.files import fuzzy, router, state
+from modules.files import feed, fuzzy, router, state
 from modules.files.public import api
 from modules.files.tools.common import refuse
 from sync.threads import run_blocking
@@ -61,6 +61,14 @@ def _settings_files():
     if launch is not None and launch.error_processing_path:
         files.append(launch.error_processing_path.replace('\\', '/'))
     return files
+
+
+def check_feed_destination(path, *, attachment=False):
+    place = router.target_of(path).place
+    if place is None or place.activity is None:
+        return
+    if feed.activity_of(place) != feed.current_activity():
+        raise refuse('feed_attachment_destination' if attachment else 'feed_read_only_destination', path=path)
 
 
 def canonical(text):

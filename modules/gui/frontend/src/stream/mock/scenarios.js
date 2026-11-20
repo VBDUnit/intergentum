@@ -14,10 +14,16 @@ const base = {
 // живут в 50 раз дольше. Ленты (стриминг ответов, вызовы и итоги) — прежние.
 const SLOW = 50;
 
+// Большая сцена растёт небольшими комнатами. Четыре ветви на комнату держат дерево неглубоким,
+// а короткие ленты и локальные связи в первых четырёх комнатах ограничивают работу при открытии.
+const distributedPopulation = Object.freeze({
+  minAgents: 1000, agentsPerRoom: 16, roomsPerBranch: 4, linkedRooms: 4, initialMessages: 1,
+});
+
 export const SCENARIOS = Object.freeze({
   // Спокойно: ~100 активностей, рождения и смерти редки, пара стримящих агентов. Сценарий по умолчанию.
   calm: { ...base, birthsPerTick: base.birthsPerTick / SLOW, toolLifeTicks: base.toolLifeTicks * SLOW,
-    agentDeathRate: base.agentDeathRate / SLOW, roomDeathRate: base.roomDeathRate / SLOW },
+    agentDeathRate: base.agentDeathRate / SLOW, roomDeathRate: base.roomDeathRate / SLOW, distributedPopulation },
   // Пусто: только комната GUI с GUI-активностью. Сами активности не появляются. Человек создал агента («Создать
   // агента» на плашке GUI) — агент работает как настоящий: ходами, тул за тулом,
   // изредка субагенты и комната; кончил — простаивает до сообщения человека. Время — реальное (speed 1). Дерево каждого
@@ -32,7 +38,7 @@ export const SCENARIOS = Object.freeze({
     roomDeathRate: 0, replyStartRate: 0, metaRate: 0, notifyRate: 0, pulseRate: 0, waitRate: 0, attachRate: 0, colorRate: 0,
     chain: { count: 20, everyTicks: 5, holdTicks: 200, pauseTicks: 100 } },
   // Неспокойно: ~100 активностей, но непрерывные рождения и смерти — проверка движка и дерева на постоянной смене.
-  busy: base,
+  busy: { ...base, distributedPopulation },
   // Буря рождений и смертей.
   storm: { ...base, initial: 300, maxActs: 600, birthsPerTick: 6, toolLifeTicks: 8, agentDeathRate: 0.01, roomDeathRate: 0.004,
     replyStartRate: 0.03 },

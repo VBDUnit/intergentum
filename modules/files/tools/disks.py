@@ -24,7 +24,7 @@ MODIFIABLE = ('visible', 'children_visible', 'save_policy', 'in_snapshot')
 
 
 def _owner():
-    current = vdisks.feed._current_activity()
+    current = vdisks.feed.current_activity()
     return vdisks.acting(current)
 
 

@@ -2331,7 +2331,15 @@ var api = {
     buildBar(); status(); },
   setViewport: function (v) {
     v = v || {};
-    if (v.rect) vp.rect = { x: +v.rect.x || 0, y: +v.rect.y || 0, w: +v.rect.w || +v.rect.width || 0, h: +v.rect.h || +v.rect.height || 0 };
+    if (v.rect) {
+      vp.rect = { x: +v.rect.x || 0, y: +v.rect.y || 0, w: +v.rect.w || +v.rect.width || 0, h: +v.rect.h || +v.rect.height || 0 };
+      // A host geometry update can move the clipped edge within the same intersection threshold.
+      // A new observation makes the browser deliver the current ancestor clipping in that case.
+      if (controlsVisibility) {
+        controlsVisibility.unobserve(host);
+        controlsVisibility.observe(host);
+      }
+    }
     if (v.scale) vp.scale = +v.scale;
     if (v.visible !== undefined) vp.visible = !!v.visible;
     if (v.gesture !== undefined) vp.gesture = !!v.gesture;

@@ -5,7 +5,7 @@
 Порядок тела (арх II.8.2): развернуть объявленные пакеты в пути фасадов по каталогу (неизвестное имя — отказ с
 перечнем доступных) → построить правила доступа → собрать параметры запуска → запустить и дождаться → написать ответ.
 Монтировать и удерживать нечего: лентовые точки — затенённые файловые акты модуля работы с файлами (арх II.7.2), они
-видны скрипту через ядро ФС песочницы и наш обработчик канала. Собрать содержимое `/mnt/results` — дело пересылки по
+видны скрипту через ядро ФС песочницы и наш обработчик канала. Переслать опубликованные файлы — дело пересылки по
 метке, не наше.
 
 **Библиотеку тело зовёт напрямую** (не задачей модуля, как TyphonLight): обработчик канала исполняется изнутри
@@ -105,16 +105,10 @@ DESCRIPTION = {
           '{{#or}}Declare used packages in packages, `;`-separated; details via describe_package.{{/lod}}\n'
           '{{else}}No packages are connected yet: a skill may bring them — load the skill your task needs (load_skill), '
           'then check list_packages. Until then scripts can only compute.\n{{/if}}'
-          'Files{{#if script_files}}{{else}} (for package methods that take a path){{/if}}: every path is forbidden '
-          'except /mnt/feed — attachments of the caller\'s feed, read only, yours alone (other agents, including ones '
-          'you spawned, do not see them, and you do not see theirs); /mnt/temp — scratch space for this run only; '
-          '/mnt/results — what you put there returns to the caller; the font folder of the operating system — font '
-          'files (.ttf, .otf, .ttc, .otc), read only; and the paths listed in the paths argument.\n'
-          '{{#lod}}To pass data to another agent, attach a chunk to send_message; a file name means nothing to it. '
-          'Two runs never see each other\'s folders, and the folders vanish when the script ends: to keep something, '
-          'put it in /mnt/results, return it as the value, or write it to a declared path.'
-          '{{#or}}Folders vanish after the run: keep results in /mnt/results, the value, or a declared path.'
-          '{{#or}}{{/lod}}',
+          'Read the calling agent’s attachments at /mnt/attachments_in_feed_as_files/<agent id>/. '
+          'Inside the script, save results as output_dir + "/name.ext" for delivery to the caller. '
+          'Use output_dir + "/temp/name.ext" for editable drafts. System fonts are read-only. '
+          'Declare additional paths in paths.',
     'ru': 'Выполнить скрипт на Python. Запрещено всё, кроме: значений (int, float, Decimal, str, bytes, bool, None, '
           'list, dict, set, tuple), if/elif/else, for, while, включений, f-строк, `def` верхнего уровня с вызовом по '
           'имени с дефолтами и именованными аргументами, `dict(name=value)`, `dir(obj)`, `hasattr(obj, name)`, '
@@ -157,16 +151,10 @@ DESCRIPTION = {
           '{{#or}}Используемые пакеты — в packages через `;`; подробности — describe_package.{{/lod}}\n'
           '{{else}}Пакеты ещё не подключены: их может дать навык — загрузи нужный задаче навык (load_skill), затем '
           'проверь list_packages. До тех пор скрипт может только вычислять.\n{{/if}}'
-          'Файлы{{#if script_files}}{{else}} (для методов пакетов, принимающих путь){{/if}}: запрещены все пути, кроме '
-          '/mnt/feed — вложения ленты вызвавшего, только чтение, только твои (другие агенты, включая порождённых тобой, '
-          'их не видят, и ты не видишь их файлов); /mnt/temp — черновики только на этот запуск; /mnt/results — что '
-          'положишь, вернётся вызвавшему; папки шрифтов операционной системы — файлы шрифтов (.ttf, .otf, .ttc, .otc), '
-          'только чтение; и путей, перечисленных в аргументе paths.\n'
-          '{{#lod}}Чтобы передать данные другому агенту, приложи чанк к send_message; имя файла ему ничего не даст. '
-          'Два запуска не видят папок друг друга, и папки исчезают с концом скрипта: чтобы сохранить, положи в '
-          '/mnt/results, верни значением или запиши по объявленному пути.'
-          '{{#or}}Папки исчезают после запуска: сохраняй в /mnt/results, значением или по объявленному пути.'
-          '{{#or}}{{/lod}}',
+          'Читай вложения вызвавшего агента из /mnt/attachments_in_feed_as_files/<id агента>/. '
+          'В скрипте сохрани результат по пути output_dir + "/имя.ext", чтобы он вернулся вызвавшему. '
+          'Для изменяемых черновиков используй output_dir + "/temp/имя.ext". Системные шрифты доступны на чтение. '
+          'Дополнительные пути перечисляй в paths.',
 }
 
 ADDITIONAL_MESSAGES = (
@@ -176,18 +164,10 @@ ADDITIONAL_MESSAGES = (
     '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math`, `tre`, `import` of what is here (the modules of the '
     'declared packages included), `with`, `del`, `print` and `exit(value)`. Libraries: everything is forbidden except '
     'the declared packages; in a package everything is forbidden except what its description lists.',
-    'Files: every path is forbidden except three folders — /mnt/feed (attachments of the caller\'s feed, read only), '
-    '/mnt/temp (drafts for this run), /mnt/results (what returns to the caller) — and the paths listed in the paths '
-    'argument. The three /mnt folders hold files only, without subfolders: write files straight into them '
-    '(os.makedirs there is refused). The working folder is open only when it is listed in paths, even though '
-    'os.getcwd() prints it.',
-    'The inputs folder is private both ways: files there are yours, other agents do not see them, and you do not see '
-    'theirs — including agents you spawned. To hand data to another agent, attach a chunk to send_message.',
-    'Folders are private to the run: two parallel scripts do not see each other\'s files, and the folders vanish when '
-    'the script ends. To keep something: put it in /mnt/results, return it as the value, or write it to a declared '
-    'path.',
-    'The only difference between /mnt/temp and /mnt/results is whether the file comes back: drafts go to /mnt/temp, '
-    'results to /mnt/results. No guessing: what you put in /mnt/results is what returns.',
+    'The runner sets output_dir to the current run’s attachment directory. Save final files there and drafts '
+    'in its temp subfolder. Use the calling agent’s ID to construct an absolute input path. '
+    'The working folder is open only when allowed by paths.',
+
 )
 
 
@@ -414,7 +394,7 @@ def _answer_segments(script, result):
 def _name_taken(values, declared):
     """Ключ `inputs`, совпавший с именем точки входа объявленного пакета (библиотека такое отвергает: под одним именем
     не бывает и данных, и объекта) → имя, иначе `None`."""
-    taken = {alias for package in declared for alias, _ in package.entries}
+    taken = {'output_dir'} | {alias for package in declared for alias, _ in package.entries}
     return next((name for name in values if name in taken), None)
 
 
@@ -432,8 +412,9 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     if attachments and len(attachments) > limits.max_attachments:
         return _imported([texts.text('refused', reason=texts.text(
             'too_many_attachments', count=len(attachments), limit=limits.max_attachments))])
+    directories = access.feed_directories()
     try:
-        rules, base = access.rules_for(paths)
+        rules, base = access.rules_for(paths, directories)
     except access.PathsError as error:
         reason = (texts.text('bad_paths', line=error.line) if error.line is not None
                   else texts.text(f'paths_builtin_{error.builtin_mode}', path=error.builtin) if error.builtin is not None
@@ -443,6 +424,11 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     # (`Font` у Pillow и у Documents), и без имени пакета это ошибка настройки до старта.
     values = [lib.create(type_name, as_=alias, facade=package.name)
               for package in declared for alias, type_name in package.entries]
+    if len(directories) > 1:
+        if any(
+                alias == 'output_dir' for package in declared for alias, _ in package.entries):
+            return _imported([texts.text('refused', reason=texts.text('inputs_name_taken', name='output_dir'))])
+        values_in = dict(values_in or {}, output_dir=directories[1])
     output = _Output(state.CTX.kernel_get_current_activity_atomic(), limits.max_console_chars)
     try:
         result = await lib.run_async(

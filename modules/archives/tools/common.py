@@ -14,6 +14,8 @@
 папки, только если её цель внутри той же папки из `paths` (`within`; решение владельца 09.11)."""
 import functools
 
+import errno
+
 from kernel.acts import names as act_names
 from kernel.acts.results import LINK_KIND_SYMLINK
 from kernel.modules.model import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
@@ -248,7 +250,12 @@ async def write_file(chunk, path, overwrite):
     found = functions.get(WRITE_BINARY)
     if found is None or found.function_class != FUNCTION_ASYNC:
         raise Refusal(texts.text('no_dest', dest=path, error='the files module has no write_binary_file_pf_async'))
-    await ctx.kernel_call_module_function_async(FILES, WRITE_BINARY, chunk, path, overwrite)
+    try:
+        await ctx.kernel_call_module_function_async(FILES, WRITE_BINARY, chunk, path, overwrite)
+    except OSError as error:
+        if error.errno == errno.EROFS:
+            raise Refusal(texts.text('no_dest', dest=path, error=error.strerror)) from None
+        raise
 
 
 async def create_directory(path):

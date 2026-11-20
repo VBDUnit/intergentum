@@ -1,16 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тул `open_attachment` (арх §7, §7.4): содержимое вложения по его видимой форме (`010` §6 — «имя файла», каким модель
-видит заглушку) в виде, понятном модели агента. Сравнение — строка целиком, побайтно; область — лента агента и его
-родословная в комнате, резолв — ближайший (своя лента → эмиттер → выше); префикс лентовой точки `/mnt/feed/` —
-лента агента точно, `/mnt/temp/` и `/mnt/results/` — лента самого тула (единое правило с распознавателем, `044`).
-Вне области — честная ошибка текстом.
-
-Вид для модели: текстовый чанк — его текст; бинарный — маршрутизатор `043` в `text/plain` от типа по байтам (подсказка
-бывает пустой и лживой: вынутый из архива файл приходит «двоичными данными»; ТЗ 2.2г §1 п.9); пути нет — честный ответ,
-что вложение этой модели не открыть.
-
-Снапшот-контракт — рестарт (чтение и конвертация идемпотентны); таймаут — 3600 с (`APPENDIX_tool_timeouts`)."""
+"""Открыть содержимое вложения по видимому имени или точному абсолютному адресу в ленте."""
 from kernel.entities.predicates import MessagePredicate, SearchOptions
 from kernel.multimodal import EffectorRouteError
 from kernel.tools import ToolArgument
@@ -20,39 +10,31 @@ from modules.inference.conversion import prepare
 NAME = 'open_attachment'
 TIMEOUT = 3600
 TEXT_TYPE = 'text/plain'
-FEED_PREFIX = '/mnt/feed/'
-OWN_PREFIXES = ('/mnt/temp/', '/mnt/results/')
+FEED_PREFIX = '/mnt/attachments_in_feed_as_files/'
 
 DESCRIPTOR = dict(
     name=NAME,
     description={
-        'ru': ('Открыть вложение беседы по его имени (вида report.png): получить содержимое в виде, который ты '
-               'понимаешь.'),
-        'en': 'Open an attachment of the conversation by its name (like report.png): get its content in a form you '
-              'understand.',
+        'ru': ('Открыть вложение по видимому имени или полному пути '
+               '/mnt/attachments_in_feed_as_files/<id>/report.png. Вернуть содержимое в понятном модели виде.'),
+        'en': ('Open an attachment by its displayed name or its full path '
+               '/mnt/attachments_in_feed_as_files/<id>/report.png. Return the content in a form the model can read.'),
     },
-    arguments=(ToolArgument('file_id', 'text', {'ru': 'имя вложения, как оно видно в беседе',
-                                                'en': 'the attachment name as seen in the conversation'}),),
+    arguments=(ToolArgument('file_id', 'text', {'ru': 'видимое имя вложения или полный путь к нему',
+                                                'en': 'displayed attachment name or its full path'}),),
     default_timeout=TIMEOUT,
 )
 
 
 def _find(ctx, tool_activity, file_id):
-    """Чанк вложения восходящим поиском ядра (`kernel_find_message_ascending_atomic`): префикс ленточной точки задаёт
-    ленту точно (только она), без префикса — родословная агента вверх в пределах комнаты; ближайший — свежие сообщения
-    раньше старых, своя лента раньше предков."""
-    name, start, options = file_id, tool_activity.emitter_id, SearchOptions()
-    if file_id.startswith(FEED_PREFIX):
-        name, options = file_id[len(FEED_PREFIX):], SearchOptions(stop_at_start=True)
-    else:
-        for prefix in OWN_PREFIXES:
-            if file_id.startswith(prefix):
-                name, start, options = file_id[len(prefix):], tool_activity.id, SearchOptions(stop_at_start=True)
-                break
-    if not name:
+    if file_id.replace('\\', '/').startswith(FEED_PREFIX):
+        if ctx.kernel_module_exists_atomic('files'):
+            return ctx.kernel_call_module_function_atomic('files', 'feed_attachment', file_id)
         return None
-    predicate = MessagePredicate(chunk_name=name)
-    found = ctx.kernel_find_message_ascending_atomic(start, predicate, options)
+    if not file_id:
+        return None
+    predicate = MessagePredicate(chunk_name=file_id)
+    found = ctx.kernel_find_message_ascending_atomic(tool_activity.emitter_id, predicate, SearchOptions())
     return predicate.matching_chunk(found[1]) if found is not None else None
 
 

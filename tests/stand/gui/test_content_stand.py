@@ -6,13 +6,18 @@
 """
 import importlib
 import asyncio
+import gc
 
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.message import Message
 from kernel.multimodal import Analyzer, Field, Schema, UNIVERSAL_BINARY
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from kernel.serialization.record import Record
+from kernel.snapshots import records as frame_records
 from tests._support.frames import as_module
 from tests.stand.gui.test_viewers_stand import ViewersCase, PROBE
 from tests.stand.gui.test_commands_stand import command, reply_of
+from tests.stand.gui.test_stream_stand import FRAME, records
 
 
 class ContentTest(ViewersCase):
@@ -224,6 +229,93 @@ class ContentTest(ViewersCase):
         answer = await self.intent('content_detect', {'source': 'not-in-window', 'ticket': 'a'})
         self.assertEqual(answer[1:3], ('refused', 'not_found'))
         self.assertEqual(self.probe.READS, [])
+
+    def named_attachment(self, data):
+        with as_module('tester'):
+            return self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+                data, type_hint='application/x-probe-stream',
+                identifier=new_identifier_with_custom_tail(ChunkId, 'repro'))
+
+    def attach(self, chunk):
+        with as_module('tester'):
+            activities = self.kernel.activities
+            message_id = activities.kernel_add_message_atomic(self.agent_id, Message((chunk,)))
+            message = activities.kernel_get_message_atomic(self.agent_id, message_id)
+        return message_id, message.chunks_non_atomic()[0]
+
+    def remove_attachment(self, message_id):
+        with as_module('tester'):
+            self.kernel.activities.kernel_remove_message_atomic(self.agent_id, message_id)
+
+    async def test_shared_body_with_two_names_in_one_delta(self):
+        await self.frames(self.stream)
+        data = b'PRB1' + bytes(10000)
+        original_id, original = self.attach(self.named_attachment(data))
+        alias_id, alias = self.attach(original)
+        self.assertEqual(alias.visible_name, 'repro (2).bin')
+        self.assertNotEqual(original.id, alias.id)
+        self.assertEqual(original.body_token, alias.body_token)
+        _other_room, other_root = self.room(self.kernel)
+        with as_module('tester'):
+            activities = self.kernel.activities
+            hidden = activities.kernel_copy_chunk_atomic(original)
+            activities.kernel_add_message_atomic(other_root, Message((hidden,)))
+        self.assertEqual(hidden.body_token, original.body_token)
+        token = str(original.body_token[1])
+        before = len(records(bytes(self.stream.body), FRAME))
+        await self.broadcaster.tick()
+        frame = (await self.frames(self.stream, before + 1))[before]
+        rows, _end = kernel_deserialize_non_atomic(frame.fields[2])
+        self.assertEqual(frame_records.parse_header(rows[0]).kind, 'P')
+        self.assertEqual(sum(row.label == frame_records.LABEL_BODY for row in rows), 1)
+        original_source, alias_source = original.id.value, alias.id.value
+        detected = await self.intent('content_detect', {'source': alias_source, 'ticket': 'renamed'})
+        self.assertEqual(detected[1], 'done', detected)
+        self.assertEqual(detected[4]['type'], 'text/x-probe')
+        for source in (original_source, alias_source):
+            info = await self.call(f'{PROBE}.stream_view', source, 'gui.info')
+            self.assertEqual(info.status, 200)
+        self.assertIs(self.broadcaster.chunk_by_id(alias_source), alias)
+        self.assertIsNone(self.broadcaster.chunk_by_id(hidden.id.value))
+        self.remove_attachment(original_id)
+        del original
+        await self.broadcaster.tick()
+        gc.collect()
+        self.assertIsNone(self.broadcaster.chunk_by_id(original_source))
+        body = await self.call(f'{PROBE}.stream_view', alias_source, 'gui.body')
+        self.assertEqual((body.status, body.body), (200, data))
+        download = await self.request('GET', f'/api/body/{token}?download=1', self.headers())
+        self.assertEqual((download.status, download.body), (200, data))
+        self.remove_attachment(alias_id)
+        del alias
+        await self.broadcaster.tick()
+        gc.collect()
+        self.assertEqual((await self.request('GET', f'/api/body/{token}', self.headers())).status, 404)
+
+    async def test_shared_body_from_distinct_deltas_and_full_frame(self):
+        data = b'PRB1'
+        original_id, original = self.attach(self.named_attachment(data))
+        await self.seen(original)
+        alias_id, alias = self.attach(original)
+        await self.seen(alias)
+        complete = type(self.broadcaster)(self.server._ctx, self.room_id, self.state.SETTINGS, self.server.is_alive)
+        try:
+            await complete.snapshot()
+            self.assertIs(complete.chunk_by_id(original.id.value), original)
+            self.assertIs(complete.chunk_by_id(alias.id.value), alias)
+        finally:
+            complete.shutdown()
+        token = str(original.body_token[1])
+        self.remove_attachment(alias_id)
+        del alias
+        await self.broadcaster.tick()
+        gc.collect()
+        self.assertEqual((await self.request('GET', f'/api/body/{token}', self.headers())).body, data)
+        self.remove_attachment(original_id)
+        del original
+        await self.broadcaster.tick()
+        gc.collect()
+        self.assertEqual((await self.request('GET', f'/api/body/{token}', self.headers())).status, 404)
 
     async def test_coalesced_recognition_survives_one_consumers_cancellation(self):
         chunk = self.chunk(b'PRB1' + bytes(10000), None)

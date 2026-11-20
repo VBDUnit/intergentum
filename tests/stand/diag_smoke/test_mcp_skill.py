@@ -67,9 +67,15 @@ def agent(request):
             return "MCP SMOKE FAILED: oversized output not stubbed"
         return "MCPSTEP 11\ntool: load_skill\nskill_name: files"
     if step == 12:
+        identity_label = "You are agent "
+        identity = request.find(identity_label)
+        if identity < 0:
+            return "MCP SMOKE FAILED: agent ID missing"
+        identity_start = identity + len(identity_label)
+        agent_id = request[identity_start:request.find(".", identity_start)]
         start = request.find(attachment_label) + len(attachment_label)
         end = request.find(".txt", start)
-        path = "/mnt/feed/" + request[start:end + 4]
+        path = "/mnt/attachments_in_feed_as_files/" + agent_id + "/" + request[start:end + 4]
         return "MCPSTEP 12\ntool: read_file\npath: " + quoted(path) + "\nmode: text\nmax_len: 64"
     if ("smoke-add result = 13" in request and "smoke-subtract result = 5" in request
             and "smoke-read-files result = accepted" in request and "MCP_LARGE_BODY_PROBE" in request):

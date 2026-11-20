@@ -108,7 +108,7 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
         for item in out:
             if item['role'] == ROLE_ASSISTANT:
                 item.setdefault('reasoning', '')
-    system = [render.inline_data_instruction] + system_parts
+    system = [words.text('agent_identity').format(id=agent_id.value), render.inline_data_instruction] + system_parts
     if names_batch:
         system.append(render.tool_names_batch.format(names=', '.join(names_batch)))
     request = {'model': model}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import { Feed } from '../../modules/gui/frontend/vendor/controls/l4/feed.js';
+import { MessageRow } from '../../modules/gui/frontend/vendor/controls/l4/message.js';
 import { ChunkRegistry } from '../../modules/gui/frontend/vendor/controls/l4/chunk_host.js';
 import { Brakes } from '../../modules/gui/frontend/vendor/controls/l1/brakes.js';
 import { Ticker } from '../../modules/gui/frontend/vendor/controls/l1/ticker.js';
@@ -108,6 +109,37 @@ globalThis.feedProbe = {
     feed.destroy(); feed = null;
     const { testFeedFrustum } = await import('./feed-frustum-browser.mjs');
     return testFeedFrustum(host);
+  },
+  waitingBounds() {
+    feed?.destroy(); feed = null;
+    const narrow = document.createElement('div');
+    narrow.className = 'ctrl-feed';
+    narrow.dataset.narrow = '';
+    host.append(narrow);
+    const checks = [];
+    try {
+      for (const side of ['start', 'end']) {
+        const row = MessageRow.lease();
+        try {
+          row.mount(narrow, { side, own: true, caption: '19:44',
+            msg: { id: 'wait', author: 'agent', chunks: [], waitLabel: 'ждёт ответа' } });
+          const ring = narrow.querySelector('.ctrl-spin__ring');
+          ring.style.animation = 'none';
+          for (const lod of [2, 1]) {
+            narrow.dataset.lod = String(lod);
+            row.setLod(lod);
+            for (const width of [336, 120, 90, 64]) {
+              narrow.style.width = width + 'px';
+              const {left, right} = narrow.getBoundingClientRect();
+              const bubble = row.bubble.getBoundingClientRect(), size = ring.getBoundingClientRect();
+              checks.push({ side, lod, width, bubble: [bubble.left - left, right - bubble.right],
+                ring: [size.left - left, right - size.right, size.width] });
+            }
+          }
+        } finally { MessageRow.release(row); }
+      }
+    } finally { narrow.remove(); }
+    return checks;
   },
   async prepareWheel() {
     await teleport(feed.reel,20,'start');

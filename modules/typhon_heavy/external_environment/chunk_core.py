@@ -53,6 +53,13 @@ def _anchor(text):
     return None, text
 
 
+FEED_PREFIX = '/mnt/attachments_in_feed_as_files/'
+
+
+def _publishes(path):
+    return path.startswith(FEED_PREFIX) and '/' not in path[len(FEED_PREFIX):].rpartition('/')[0]
+
+
 class _Open:
     """Открытый файл: путь, буфер (целиком) либо окно (крупный файл на чтение), позиция, признаки записи."""
 
@@ -143,6 +150,8 @@ class ChunkCore:
             state.dirty = True                              # создать файл, даже если в него ничего не напишут
         elif info['kind'] == 'dir':
             raise IsADirectoryError(21, 'Is a directory', path)
+        elif writes and _publishes(path):
+            raise FileExistsError(17, 'File exists', path)
         elif flags & CREATE and flags & EXCLUSIVE:
             raise FileExistsError(17, 'File exists', path)
         elif flags & TRUNCATE:
@@ -167,9 +176,15 @@ class ChunkCore:
     def _push(self, state):
         window, _inline = self._thresholds()
         data = bytes(state.data)
-        self._ask('write', state.path, data[:window])
-        for start in range(window, len(data), window):
-            self._ask('append', state.path, data[start:start + window])
+        if _publishes(state.path):
+            talon = self._ask('publish_begin', state.path)
+            for start in range(0, len(data), window):
+                self._ask('publish_next', talon, data[start:start + window])
+            self._ask('publish_finish', talon)
+        else:
+            self._ask('write', state.path, data[:window])
+            for start in range(window, len(data), window):
+                self._ask('append', state.path, data[start:start + window])
         state.dirty = False
 
     def close(self, handle):
@@ -228,7 +243,7 @@ class ChunkCore:
 
     def flush(self, handle):
         state = self._state(handle)
-        if state.dirty:
+        if state.dirty and not _publishes(state.path):
             self._push(state)
 
     # --- метаданные ---

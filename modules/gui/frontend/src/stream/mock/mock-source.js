@@ -45,11 +45,16 @@ function rng(seed) {
 
 export function createMockSource(opts = {}) {
   const scenario = opts.scenario || 'calm';
-  const sc = { ...SCENARIOS[scenario], ...(opts.overrides || {}) };
+  const overrides = opts.overrides || {};
+  const sc = { ...SCENARIOS[scenario], ...overrides };
   const initialAgents = opts.initialAgents ?? null;
-  const largePopulation = initialAgents >= 1000 && (scenario === 'calm' || scenario === 'busy');
-  const agentsPerRoom = largePopulation ? (sc.agentsPerRoom ?? 16) : 0;
-  const initialMessages = agentsPerRoom > 0 ? (opts.overrides?.initialMessages ?? 1) : sc.initialMessages;
+  const distribution = sc.distributedPopulation;
+  const { agentsPerRoom: roomSize = distribution?.agentsPerRoom } = overrides;
+  const agentsPerRoom = distribution && initialAgents >= distribution.minAgents ? roomSize : 0;
+  if (!Number.isSafeInteger(agentsPerRoom) || agentsPerRoom < 0) {
+    throw new RangeError('agentsPerRoom must be zero or a positive safe integer');
+  }
+  const initialMessages = agentsPerRoom > 0 ? (overrides.initialMessages ?? distribution.initialMessages) : sc.initialMessages;
   const roomPeers = new Map();   // макет большого мира: связи между соседними рабочими комнатами
   const rnd = rng(opts.seed ?? 1992);
   const period = opts.periodMs ?? 100;
@@ -89,7 +94,7 @@ export function createMockSource(opts = {}) {
     push: (r) => pending.push(r), B, notice: (kind, value) => notices.push({ kind, value }),
     language: () => language, soon: (fn) => soon.push(fn), drawLinks: opts.drawLinks, eraseLinks: opts.eraseLinks,
     cancelWaits: opts.cancelWaits, linkTargets: opts.linkTargets, anyShare: opts.anyShare,
-    canTool: (x) => (x.tools || 0) < toolCapOf(x),
+    canTool: (x) => agentsPerRoom > 0 ? canMother(x, 'tool') : (x.tools || 0) < toolCapOf(x),
     slotFor: (...a) => slotFor(...a), say: (...a) => say(...a),
     // сообщение в начало ленты (право на тул — по канону сообщение, обычно в начале ленты)
     insertMessage: (a, chunks, authorKind) => {
@@ -481,7 +486,10 @@ export function createMockSource(opts = {}) {
         kill(a);
       } else if (life) continue;
       else if (a.kind === 'agent' && !a.isRoot && rnd() < sc.agentDeathRate) kill(a);
-      else if (a.kind === 'room' && a.room && rnd() < sc.roomDeathRate) kill(a);
+      else if (a.kind === 'room' && a.room && rnd() < sc.roomDeathRate) {
+        // В большом мире случайный уход гасит одну рабочую комнату. Закрытие ветки остаётся действием оператора.
+        if (agentsPerRoom === 0 || ![...acts.values()].some(child => child.kind === 'room' && child.room === a.id)) kill(a);
+      }
     }
     links.step(sc);                      // кто-то пишет, кто-то ждёт (связи)
     // стриминг ответов
@@ -1211,25 +1219,50 @@ export function createMockSource(opts = {}) {
         if (agentsPerRoom > 0) tool.lifeLeft *= rnd() * initialAgents / Math.max(1, sc.initial);
       }
     }
+    return seededAgents;
+  }
+
+  function seedRoomTree() {
+    const [, operator] = newRoom(null, null, true);
+    const count = Math.ceil(initialAgents / agentsPerRoom);
+    const size = Math.floor(initialAgents / count), extra = initialAgents % count;
+    const families = [[operator]];
+    let seededRooms = 0, previousRoot = null;
+    // Сначала заселяем комнату, затем её агенты открывают небольшую группу дочерних комнат.
+    // Обход по уровням держит дерево неглубоким, а pickMother учитывает уже занятые места в семье.
+    for (let parent = 0; parent < families.length && seededRooms < count; parent++) {
+      const roots = [];
+      while (roots.length < distribution.roomsPerBranch && seededRooms + roots.length < count) {
+        const emitter = pickMother(families[parent], 'room');
+        if (!emitter) break;
+        roots.push(newRoom(emitter.room, emitter.id)[1]);
+      }
+      for (let i = 0; i < roots.length; i++) {
+        const root = roots[i];
+        if (seededRooms >= distribution.linkedRooms) {
+          const peer = roots.length > 1 ? roots[(i + 1) % roots.length] : previousRoot;
+          roomPeers.set(root.room, peer.id);
+        }
+        const family = [root];
+        const goal = size + (seededRooms < extra ? 1 : 0);
+        if (seedPopulation(family, goal) !== goal) throw new Error('Could not seed the requested room population');
+        families.push(family);
+        previousRoot = root;
+        seededRooms++;
+      }
+    }
+    if (seededRooms !== count) throw new Error('Could not place all rooms within family limits');
+
+    // Население растёт вширь. Общий темп ответов и уходов берём из малого сценария.
+    const rateScale = Math.min(1, Math.max(1, sc.initial) / initialAgents);
+    sc.replyStartRate *= rateScale;
+    sc.agentDeathRate *= rateScale;
+    sc.roomDeathRate *= Math.min(1, sc.initialRooms / count);
   }
 
   function seedWorld() {
     if (agentsPerRoom > 0) {
-      // Все рабочие комнаты — соседи под комнатой GUI. Внутри каждой своё дерево рождений.
-      const [outer, operator] = newRoom(null, null, true);
-      const count = Math.ceil(initialAgents / agentsPerRoom);
-      const size = Math.floor(initialAgents / count), extra = initialAgents % count;
-      const roots = Array.from({ length: count }, () => newRoom(outer.id, operator.id)[1]);
-      // Первые четыре комнаты дают связи для раскладки Д-42. Остальные общаются с соседними комнатами.
-      for (let i = 4; i < count; i++) roomPeers.set(roots[i].room, roots[(i + 1) % count].id);
-      // Население растёт вширь. Общий темп ответов и уходов берём из малого сценария.
-      const rateScale = Math.min(1, Math.max(1, sc.initial) / initialAgents);
-      sc.replyStartRate *= rateScale;
-      sc.agentDeathRate *= rateScale;
-      sc.roomDeathRate *= Math.min(1, sc.initialRooms / count);
-      for (let i = 0; i < count; i++) {
-        seedPopulation([roots[i]], size + (i < extra ? 1 : 0));
-      }
+      seedRoomTree();
     } else {
       const rooms = [];
       for (let i = 0; i < sc.initialRooms; i++) {

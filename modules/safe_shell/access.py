@@ -146,6 +146,10 @@ class FsAccess:
     def _copy_file(self, source, destination):
         """Файл — окнами `[limits].copy_window_bytes`: первое окно перезаписывает цель, дальше — дописывание; большой
         файл в память целиком не поднимается."""
+        parent, _, _ = destination.rpartition('/')
+        if parent.startswith('/mnt/attachments_in_feed_as_files/') and parent.count('/') == 3:
+            self.write(destination, self.read(source))
+            return
         offset = 0
         while True:
             piece = bytes(self.read(source, offset, self._window))

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Сценарий интеграции модуля работы с файлами с исполнителями кода: TyphonHeavy (`run_python`), Python-скрипты
 (`run_python_full`) и безопасная оболочка (`run_shell_command`) в одном ядре видят вложения ленты эмиттера по пути
-`/mnt/feed` и пишут результат в `/mnt/results` — без единой строчки про модуль файлов у себя: файловые акты ядра
+из ленты эмиттера и публикуют в своей ленте — без единой строчки про модуль файлов у себя: файловые акты ядра
 затенены, лентовые точки появляются у всех сами.
 
 Исполняется в отдельном процессе (`test_integration.py`): в общем процессе тестов модули стендов этих исполнителей
@@ -25,7 +25,7 @@ from tests._support.frames import as_module
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
-MODULES = ('files', 'typhon_heavy', 'python_scripts', 'safe_shell', 'typhon_light')
+MODULES = ('files', 'typhon_heavy', 'python_scripts', 'safe_shell', 'typhon_light', 'forwarding')
 PROBE_DIR = os.path.join(ROOT, 'tests', 'stand', 'typhon_heavy', 'facades')
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 _SET = []
@@ -67,6 +67,10 @@ class ExecutorsSeeFeedPoints(ToolsAsyncContractCase):
                 b'attached payload', extension='txt', identifier=new_identifier_with_custom_tail(ChunkId, 'report'))
             self.kernel.activities.kernel_add_message_atomic(self.root, Message((chunk,), author=self.root))
 
+    @property
+    def input_feed(self):
+        return f'/mnt/attachments_in_feed_as_files/{self.root.value}'
+
     async def asyncTearDown(self):
         lib = importlib.import_module('modules.typhon_heavy.lib.typhon_heavy')
         await lib.aclose()
@@ -105,11 +109,11 @@ class ExecutorsSeeFeedPoints(ToolsAsyncContractCase):
     async def test_typhon_heavy(self):
         await self.ready('typhon_heavy')
         feed = await self.call('run_python', packages='FileProbe',
-                               script='data = probe.read("/mnt/feed/report.txt")\n'
-                                      'probe.write("/mnt/results/heavy.txt", data.upper())\n'
-                                      'repr(probe.names("/mnt/feed"))')
+                               script=f'data = probe.read("{self.input_feed}/report.txt")\n'
+                                      'probe.write(output_dir + "/heavy.txt", data.upper())\n'
+                                      f'repr(sorted(probe.names("{self.input_feed}")))')
         text = self.text_of(feed)
-        self.assertIn("['report.txt']", text)
+        self.assertIn("['report.txt', 'temp']", text)
         self.assertIn('heavy.txt', self.results(feed), text)
         self.assertEqual(bytes(self.results(feed)['heavy.txt'].try_read(0, 16)), b'ATTACHED PAYLOAD')
         self.assert_no_warnings(self.kernel)
@@ -117,13 +121,30 @@ class ExecutorsSeeFeedPoints(ToolsAsyncContractCase):
     async def test_python_scripts(self):
         await self.ready('python_scripts')
         feed = await self.call('run_python_full',
-                               script='data = sfs.read_bytes("/mnt/feed/report.txt")\n'
-                                      'sfs.write_bytes("/mnt/results/full.txt", data[::-1])\n'
+                               script=f'data = sfs.read_bytes("{self.input_feed}/report.txt")\n'
+                                      'sfs.write_bytes(output_dir + "/full.txt", data[::-1])\n'
                                       'print(data.decode())')
         text = self.text_of(feed)
         self.assertIn('attached payload', text)
         self.assertIn('full.txt', self.results(feed), text)
         self.assert_no_warnings(self.kernel)
+
+    async def test_python_with_publishes_once_despite_an_exception(self):
+        await self.ready('python_scripts')
+        feed = await self.call(
+            'run_python_full',
+            script='with sfs.open(output_dir + "/large.bin", "wb") as result:\n'
+                   '    result.write(b"x" * 1100000)\n'
+                   '    result.flush()\n'
+                   '    result.write(b"tail")\n'
+                   '    raise RuntimeError("after writing")\n')
+        self.assertIn('after writing', self.text_of(feed))
+        results = self.results(feed)
+        self.assertIn('large.bin', results)
+        self.assertEqual(results['large.bin'].size, 1100004)
+        self.assertEqual(bytes(await results['large.bin'].read_async(1100000, 4)), b'tail')
+        recipient = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(self.root).messages
+        self.assertEqual(self.results(recipient)['large.bin'].size, 1100004)
 
     async def test_search_by_regex_through_typhon_light(self):
         workspace = os.path.join(module_set(), 'workspace', 'regex')
@@ -145,8 +166,10 @@ class ExecutorsSeeFeedPoints(ToolsAsyncContractCase):
         self.assert_no_warnings(self.kernel)
 
     async def test_safe_shell(self):
-        feed = await self.call('run_shell_command', line='cat /mnt/feed/report.txt', commands='cat')
+        feed = await self.call('run_shell_command', line=f'cat {self.input_feed}/report.txt; echo result > "$OUTPUT_DIR/shell.txt"',
+                               commands='cat,echo')
         self.assertIn('attached payload', self.text_of(feed))
+        self.assertIn('shell.txt', self.results(feed), self.text_of(feed))
         self.assert_no_warnings(self.kernel)
 
 

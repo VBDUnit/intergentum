@@ -74,7 +74,7 @@ def role_rights():
 
 
 LONG = 'x' * 4400
-P = '/mnt/temp'
+P = '/mnt/attachments_in_feed_as_files/agent_fixture/temp'
 TIME_ACCEPT = ['', '0', '1.5', '12:30', '0:02:03.5', '1:00:00', '0:00.250', '3600', '59:59.999']
 TIME_REJECT = ['-1', 'nan', 'inf', '1e3', '+5', '1:60', '1:2:3:4', '1.5:30', '12:', ':30', '1:30.', '١٢', '1_0',
                ' 5', '5s', '12:30:00:00']
@@ -87,7 +87,7 @@ CASES = {
                ['@wav', '@wav9', '@wav_video', '@wav_text', '@none', '@wav_11min_pair']),
     'video': (['@video', '@mkv', '@ts', '@video_tuple1', '@video'],
               ['@wav', '@text', '@png', '@video_pair', '@none', '@empty_binary']),
-    'path': (['', 'a.wav', '@workdir/a.wav', 'sub/clip.mp4', f'{P}/x.wav', '/mnt/feed/voice.flac', 'файл с пробелом.mp3',
+    'path': (['', 'a.wav', '@workdir/a.wav', 'sub/clip.mp4', f'{P}/x.wav', '/mnt/attachments_in_feed_as_files/agent_fixture/voice.flac', 'файл с пробелом.mp3',
               '@workdir'],
              ['/etc/passwd', ' /etc', '/etc ', 'a\r/etc', '../outside', 'a\n/etc', 'a b', 'x' * 4097,
               '@workdir/../x.wav', '\x00a']),

@@ -83,6 +83,8 @@ class SamplingSettings:
 
 @dataclasses.dataclass
 class RenderSettings:
+    agent_identity: dict[str, str] = dataclasses.field(default_factory=lambda: {
+        'ru': 'Ты агент {id}.', 'en': 'You are agent {id}.'})
     #: По языку системы (`kernel_language`; ТЗ контракта вызова §3.5) — словарь «язык → шаблон».
     tool_result_prefix: dict[str, str] = dataclasses.field(default_factory=lambda: {
         'ru': '[результат тула {tool}{args}]', 'en': '[result of tool {tool}{args}]'})
@@ -99,9 +101,8 @@ class RenderSettings:
     tool_names_batch: str = 'More tools are available: {names}. Full descriptions — the unpacking tool.'
     continuation_instruction: str = ('Your previous answer was cut off. Continue it exactly from where it stopped, '
                                      'without repeating anything. The answer so far:\n\n{answer}')
-    inline_data_instruction: str = ('Names like report.png are inline data of this conversation, not files of a working '
-                                    'folder; pass them as tool arguments. Which tools can open them is said in the tool '
-                                    'descriptions.')
+    inline_data_instruction: str = ('Use displayed attachment names such as report.png in tool arguments that '
+                                    'take attachments. File tools accept the explicit file path.')
     tools_heading: str = 'Available tools:'
     tools_call_format: str = ('To call a tool, write the call by itself in your answer, exactly in this form: the line '
                               '`tool: <name>`, then one line `<argument>: <value>` per argument; a value of several '

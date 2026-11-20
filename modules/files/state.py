@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Состояние модуля работы с файлами — только то, чего в сущностях ядра нет: контекст, настройки, разобранные
-лентовые точки, тома виртуальных дисков и имена своих регистраций для снятия в `unload`.
+тома виртуальных дисков и имена своих регистраций для снятия в `unload`.
 
 Лент и файлов модуль у себя не держит: список лентовой точки — каждый раз сканирование ленты заново (словарей нет —
-иначе «файл в списке есть, а не открывается»). Скоупы «только виртуальные носители» и «своя конфигурация точек» —
-переменные контекста исполнения (переживают `await`, в потоки переезжают обёртками слоя `sync/`)."""
+иначе «файл в списке есть, а не открывается»). Скоуп «только виртуальные носители» —
+переменная контекста исполнения (переживают `await`, в потоки переезжают обёртками слоя `sync/`)."""
 import contextlib
 import contextvars
 
@@ -19,8 +19,6 @@ SETTINGS = None
 WORKSPACE_SEED = None
 #: Платформа машины (`win32` / `linux` / `darwin`) — один раз в `init` актом `sys.platform`: Windows-правила путей.
 PLATFORM = None
-#: Лентовые точки: кортеж `FeedPointSettings` из настроек (арх §13); скоуп `feed_projection` подменяет на вызов.
-POINTS = ()
 #: Виртуальные диски (арх §12 «теневая копия параметров томов»): точка монтирования (casefold) → `vdisks.Volume`.
 #: Источник для маршрутной проверки видимости и снимков; живые тома — в карантине тел актов.
 VDISKS = None
@@ -84,12 +82,8 @@ def virtual_drives_only(disk=True):
     finally:
         VIRTUAL_ONLY.reset(token)
 
-#: Своя конфигурация лентовых точек на вызов (арх §13 `with feed_projection(config)`); `None` — из настроек.
-PROJECTION = contextvars.ContextVar('files_feed_projection', default=None)
-
-
 def reset():
-    global CTX, SETTINGS, PLATFORM, POINTS, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
+    global CTX, SETTINGS, PLATFORM, SHADOWED, ACTS, ASSERTIONS, EFFECTORS, PUBLIC_FUNCTIONS, TOOLS, \
         TOOL_BODIES, TOOL_CONTRACTS, FILE_LOCKS, VDISKS, VDISK_HOLDERS, VDISK_DYING, VDISK_DUMPS, VDISK_RESTORE, \
         VDISK_SALT, VDISK_WATCHES, SUBSCRIPTIONS, REQUEST_HANDLERS, TREE, TREE_ROOTS, TREE_JOBS, TREE_RUNNING, \
         TREE_WARNED, FEED_STREAMS, FEED_STREAM_NUMBERS, WORKSPACE_SEED
@@ -104,7 +98,6 @@ def reset():
     SETTINGS = None
     WORKSPACE_SEED = Atomic(None)
     PLATFORM = None
-    POINTS = ()
     VDISKS = ReadWriteDict('files.vdisks')
     VDISK_HOLDERS = ReadWriteDict('files.vdisk_holders')
     VDISK_DYING = ReadWriteDict('files.vdisk_dying')

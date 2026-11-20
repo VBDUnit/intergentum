@@ -166,8 +166,7 @@ SKILL_AUTHOR = os.path.join(SOURCE_DIR, '.roles', 'skill_author.md')
 END_OF_TURN = ('A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent '
                'you speak only with send_message; plain text is seen by the human only.')
 SENDER = 'A message from another agent starts with "From: <id>"; a message without it is from the human.'
-MOUNTS = ('/mnt/feed — attachments of the feed that called you, read only; /mnt/results — what you put there comes '
-          'back to you as an attachment; /mnt/temp — vanishes together with the tool call.')
+MOUNTS = '/mnt/attachments_in_feed_as_files/<your id>/'
 FINISH = 'When done, call finish_task.'
 #: Ключи отчёта строками «КЛЮЧ:» — сняты: отчёт разделами Markdown.
 OLD_REPORT_KEYS = ('STATUS', 'EVIDENCE', 'ARTIFACTS', 'NOT_DONE', 'OPEN_ISSUES', 'OUTPUT:')

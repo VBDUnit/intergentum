@@ -108,17 +108,7 @@ class GuidCheckSettings:
 
 @dataclasses.dataclass
 class AttachmentSettings:
-    """Аргументы-вложения (арх модуля справочный блок §6 п.2): записи имени чанка путём ленточной точки, которые
-    распознаватель понимает сам — префикс отрезается, дальше как голое имя."""
     allow_paths_instead_of_chunks: bool = True
-    feed_point_prefixes: list[str] = dataclasses.field(
-        default_factory=lambda: ['/mnt/feed/', '/mnt/temp/', '/mnt/results/'])
-
-    def __post_init__(self):
-        for prefix in self.feed_point_prefixes:
-            if not isinstance(prefix, str) or not prefix.startswith('/') or not prefix.endswith('/'):
-                raise ValueError(f'[attachments].feed_point_prefixes: префикс — путь с «/» в начале и в конце, '
-                                 f'получено {prefix!r}')
 
 
 @dataclasses.dataclass

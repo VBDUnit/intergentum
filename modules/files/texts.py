@@ -30,6 +30,14 @@ FIXED = {
                         'отклоняется (на регистронезависимом диске это был бы один файл)',
                   'en': '«{path}»: «{twin}» lies next to «{part}» — the names differ only in case; such a path is '
                         'refused (on a case-insensitive drive it would be one file)'},
+    'feed_attachment_destination': {
+        'ru': '«{path}» — папка вложений вызывающего, доступная для чтения. Переданный чанк уже является вложением. '
+              'Для сохранения копии выбери обычную папку.',
+        'en': '«{path}» is the caller’s read-only attachment directory. The input chunk is already an attachment. '
+              'Choose a regular directory to save a copy.'},
+    'feed_read_only_destination': {
+        'ru': '«{path}» — папка вложений вызывающего, доступная только для чтения. Выбери другой путь для записи.',
+        'en': '«{path}» is the caller’s read-only attachment directory. Choose another destination.'},
     'not_a_file': {'ru': '«{path}» — папка, а не файл', 'en': '«{path}» is a folder, not a file'},
     'not_a_dir': {'ru': '«{path}» — файл, а не папка', 'en': '«{path}» is a file, not a folder'},
     # --- аргументы ---
