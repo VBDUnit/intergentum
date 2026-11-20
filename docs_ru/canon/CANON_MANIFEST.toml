@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "3e21539dfb3e91c12e0d8a561f5d2494"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "da2260bb68168ed58c0bcd2b980019b2"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "fc125ac5861d4a8135a8012554fbe73f"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "540f24ef115fe9742bde0d8dd69bd9a7"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "199ba9c6827e65f6f42ff11b3759c73b"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
@@ -1336,4 +1336,9 @@ files = 158
 [[history]]
 date = "2026-11-20"
 verdict = "owner-2026-11-20: MCP roots, import preview and canonical module names"
+files = 158
+
+[[history]]
+date = "2026-11-20"
+verdict = "owner-2026-11-20: first-stage CAD resource and acceptance contracts"
 files = 158
