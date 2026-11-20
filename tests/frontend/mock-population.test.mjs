@@ -13,8 +13,8 @@ function countAlive(world, kind) {
   return count;
 }
 
-async function checkPopulation(scenario, initialAgents, streaming) {
-  const source = createMockSource({ scenario, initialAgents, streaming, seed: 1992, manual: true });
+async function checkPopulation(scenario, initialAgents, streaming, overrides) {
+  const source = createMockSource({ scenario, initialAgents, streaming, seed: 1992, manual: true, overrides });
   const world = createWorld();
   let frame;
   await source.start((bytes) => { frame = bytes; });
@@ -27,6 +27,36 @@ async function checkPopulation(scenario, initialAgents, streaming) {
     assert(countAlive(world, KIND.ROOM) > 0);
     assert.equal(source.stats().initialAgents, initialAgents);
 
+    if (initialAgents >= 1000 && overrides?.agentsPerRoom !== 0) {
+      const acts = source.debugWorld();
+      const rooms = [...acts.values()].filter(a => a.kind === 'room');
+      const outer = rooms.find(room => room.room === null);
+      const byRoom = new Map();
+      assert(outer && rooms.length > 4);
+      for (const room of rooms) {
+        if (room !== outer) {
+          assert.equal(room.room, outer.id);
+          assert.equal(room.emitter, outer.rootId);
+          byRoom.set(room.id, 0);
+        }
+      }
+      for (const a of acts.values()) {
+        if (a.kind !== 'agent') continue;
+        assert(byRoom.has(a.room));
+        byRoom.set(a.room, byRoom.get(a.room) + 1);
+      }
+      const sizes = [...byRoom.values()];
+      assert(Math.min(...sizes) > 0 && Math.max(...sizes) <= 16);
+      assert(Math.max(...sizes) - Math.min(...sizes) <= 1);
+
+      const rights = [...source.debugLinks().debugRights().entries()].filter(([id]) => acts.get(id)?.kind === 'agent');
+      const linkedRooms = new Set(rights.filter(([, r]) => r.send.size).map(([id]) => acts.get(id).room));
+      assert(linkedRooms.size > 0 && linkedRooms.size <= 4);
+      assert(rights.some(([, r]) => r.cross.size));
+    } else if (overrides?.agentsPerRoom === 0) {
+      assert.equal(countAlive(world, KIND.ROOM), 4);
+    }
+
     for (let tick = 0; tick < 5; tick++) {
       source.pump();
       const delta = await applyFrameBytes(world, frame);
@@ -38,6 +68,9 @@ async function checkPopulation(scenario, initialAgents, streaming) {
     source.stop();
   }
 }
+
+await checkPopulation('calm', 1001, 'changed');
+await checkPopulation('calm', 1000, 'changed', { agentsPerRoom: 0 });
 
 for (const scenario of ['calm', 'busy']) {
   for (const count of [null, 1000, 2000, 5000, 10000]) {

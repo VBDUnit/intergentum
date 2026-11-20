@@ -44,8 +44,13 @@ function rng(seed) {
 }
 
 export function createMockSource(opts = {}) {
-  const sc = { ...SCENARIOS[opts.scenario || 'calm'], ...(opts.overrides || {}) };
+  const scenario = opts.scenario || 'calm';
+  const sc = { ...SCENARIOS[scenario], ...(opts.overrides || {}) };
   const initialAgents = opts.initialAgents ?? null;
+  const largePopulation = initialAgents >= 1000 && (scenario === 'calm' || scenario === 'busy');
+  const agentsPerRoom = largePopulation ? (sc.agentsPerRoom ?? 16) : 0;
+  const initialMessages = agentsPerRoom > 0 ? (opts.overrides?.initialMessages ?? 1) : sc.initialMessages;
+  const roomPeers = new Map();   // макет большого мира: связи между соседними рабочими комнатами
   const rnd = rng(opts.seed ?? 1992);
   const period = opts.periodMs ?? 100;
   const streaming = opts.streaming || sc.streaming || 'changed';   // changed: склейка ядра (0x021D — только добавка); appended: новые чанки
@@ -78,6 +83,7 @@ export function createMockSource(opts = {}) {
   const lrnd = rng((opts.seed ?? 1992) ^ 0x5eed);
   const links = createMockLinks({
     acts, gui: () => gui, rnd: lrnd, pick: (arr) => arr[Math.floor(lrnd() * arr.length)],
+    crossRoomPeer: agentsPerRoom > 0 ? (a) => acts.get(roomPeers.get(a.room)) : null,
     makeAct: (...a) => makeAct(...a), created: (a) => created(a), kill: (a) => kill(a),
     addMessage: (...a) => addMessage(...a), msgRec: (m) => msgRec(m), textChunk: (t) => textChunk(t), words: (n) => words(n),
     push: (r) => pending.push(r), B, notice: (kind, value) => notices.push({ kind, value }),
@@ -1187,20 +1193,9 @@ export function createMockSource(opts = {}) {
 
   // --- начальный мир -------------------------------------------------------------------------------------------
 
-  function seedWorld() {
-    const rooms = [];
-    for (let i = 0; i < sc.initialRooms; i++) {
-      // первая комната — верхняя, её корневая — GUI-активность этой сессии; остальные — вложенные (запущены корневой
-      // активностью внешней): весь начальный мир — в зоне GUI. Прежде вторая и далее комнаты с вероятностью 1/2 были
-      // ВЕРХНИМИ — отдельным миром вне зоны GUI; от смены последовательности случайных чисел на стенде «спокойно» такой
-      // мир стал занимать 2/3 агентов, и их настройки, меню и палитры честно отвечали «вне зоны» (разбор 19.10.2026)
-      const outer = i > 0 ? pick(rooms) : null;
-      const [room] = newRoom(outer ? outer.id : null, outer ? outer.rootId : null, i === 0);
-      rooms.push(room);
-    }
-    const mothers = parents();
-    let seededAgents = mothers.length - (gui ? 1 : 0);
-    while (initialAgents === null ? acts.size < sc.initial : seededAgents < initialAgents) {
+  function seedPopulation(mothers, goal) {
+    let seededAgents = mothers.length - (mothers.includes(gui) ? 1 : 0);
+    while (goal === null ? acts.size < sc.initial : seededAgents < goal) {
       // в начальном мире тул занят примерно у трети агентов (остальные свободны: пишут, ждут, отвечают)
       let kind0 = rnd() < 0.65 ? 'agent' : 'tool';
       let parent = pickMother(mothers, kind0);
@@ -1210,11 +1205,44 @@ export function createMockSource(opts = {}) {
       if (kind === 'agent') agentByTool(parent, [textChunk(`Задача: ${words(8)}`)], {
         seed: true, born: (a) => { mothers.push(a); seededAgents++; },
       });
-      else makeAct('tool', { emitter: parent.id, room: parent.room, toolName: pick(['read', 'write', 'search']) });
+      else {
+        const tool = makeAct('tool', { emitter: parent.id, room: parent.room, toolName: pick(['read', 'write', 'search']) });
+        // У затравленных тулов разный возраст. Их окончания распределены по времени вместе с населением.
+        if (agentsPerRoom > 0) tool.lifeLeft *= rnd() * initialAgents / Math.max(1, sc.initial);
+      }
+    }
+  }
+
+  function seedWorld() {
+    if (agentsPerRoom > 0) {
+      // Все рабочие комнаты — соседи под комнатой GUI. Внутри каждой своё дерево рождений.
+      const [outer, operator] = newRoom(null, null, true);
+      const count = Math.ceil(initialAgents / agentsPerRoom);
+      const size = Math.floor(initialAgents / count), extra = initialAgents % count;
+      const roots = Array.from({ length: count }, () => newRoom(outer.id, operator.id)[1]);
+      // Первые четыре комнаты дают связи для раскладки Д-42. Остальные общаются с соседними комнатами.
+      for (let i = 4; i < count; i++) roomPeers.set(roots[i].room, roots[(i + 1) % count].id);
+      // Население растёт вширь. Общий темп ответов и уходов берём из малого сценария.
+      const rateScale = Math.min(1, Math.max(1, sc.initial) / initialAgents);
+      sc.replyStartRate *= rateScale;
+      sc.agentDeathRate *= rateScale;
+      sc.roomDeathRate *= Math.min(1, sc.initialRooms / count);
+      for (let i = 0; i < count; i++) {
+        seedPopulation([roots[i]], size + (i < extra ? 1 : 0));
+      }
+    } else {
+      const rooms = [];
+      for (let i = 0; i < sc.initialRooms; i++) {
+        // Остальные комнаты вложены под GUI, чтобы их агенты оставались в зоне оператора.
+        const outer = i > 0 ? pick(rooms) : null;
+        const [room] = newRoom(outer ? outer.id : null, outer ? outer.rootId : null, i === 0);
+        rooms.push(room);
+      }
+      seedPopulation(parents(), initialAgents);
     }
     for (const a of acts.values()) {
       if (a.kind === 'room') continue;
-      const n = Math.floor(sc.initialMessages * (0.5 + rnd()));
+      const n = Math.floor(initialMessages * (0.5 + rnd()));
       for (let i = 0; i < n; i++) {
         const chunks = [textChunk(words(5 + Math.floor(rnd() * 30)))];
         if (rnd() < sc.attachRate / 4) chunks.push(attachment());
@@ -1248,7 +1276,7 @@ export function createMockSource(opts = {}) {
       if (initialAgents !== null) {
         // Рождения задаются на весь мир, смерти и начало ответа — на одну активность.
         const scale = acts.size / Math.max(1, sc.initial);
-        sc.birthsPerTick *= scale;
+        if (agentsPerRoom === 0) sc.birthsPerTick *= scale;
         sc.maxActs = Math.ceil(sc.maxActs * scale);
       }
       tick();
@@ -1291,7 +1319,7 @@ export function createMockSource(opts = {}) {
       return b.slice();
     },
     command,                                    // байты команды 078 → Promise<байты ответа 078>
-    stats: () => ({ ...stats, activities: acts.size, scenario: opts.scenario || 'calm', initialAgents,
+    stats: () => ({ ...stats, activities: acts.size, scenario, initialAgents,
       streaming, language, languageNext: KERNEL.language }),
   };
 }
