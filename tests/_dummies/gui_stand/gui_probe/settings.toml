@@ -21,3 +21,17 @@ token = ""
 [peers.one]
 url = "a"
 token = ""
+
+#@ type = "entities"
+#@ catalog = "devices"
+#@ children = ["channels"]
+#@ template.enabled = { type = "bool", default = true }
+[devices]
+[devices.first]
+enabled = true
+
+#@ type = "entities"
+#@ when = "./enabled == true"
+#@ template.rule = { type = "text", default = "" }
+#@ template.enabled = { type = "bool", default = true }
+[channels]

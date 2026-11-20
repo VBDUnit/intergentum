@@ -29,7 +29,7 @@ function tokens(s) {
       if (!best) throw new Error('bad value at ' + i);
       out.push({ val: best.val }); i += best.len; continue;
     }
-    const m = /^[A-Za-z_][A-Za-z0-9_.-]*/.exec(s.slice(i));
+    const m = /^(?:\.\/)?[A-Za-z_][A-Za-z0-9_.-]*/.exec(s.slice(i));
     if (!m) throw new Error('bad token at ' + i);
     const w = m[0];
     if (w === 'and' || w === 'or' || w === 'not' || w === 'in') out.push({ op: w });
@@ -43,7 +43,7 @@ function tokens(s) {
 const get = (data, path) => path.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), data);
 const eq = deepEqual;
 
-export function evalWhen(expr, data) {
+export function evalWhen(expr, data, scope) {
   const ts = tokens(expr);
   let p = 0;
   const peek = () => ts[p];
@@ -54,7 +54,7 @@ export function evalWhen(expr, data) {
     const t = ts[p++];
     if (!t) throw new Error('unexpected end');
     if ('val' in t) return t.val;
-    if (t.key) return get(data, t.key);
+    if (t.key) return t.key.startsWith('./') ? get(scope, t.key.slice(2)) : get(data, t.key);
     throw new Error('unexpected ' + t.op);
   }
   function cmp() {

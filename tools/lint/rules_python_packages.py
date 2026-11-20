@@ -15,7 +15,7 @@ from kernel.lib.strict_yaml import StrictYamlError, loads
 from kernel.rules import CheckContext, RulesEngineError
 from kernel.settings import KernelSettings
 from tools.lint.core import MODULE_AREAS, Rule, Violation
-from tools.lint.rules_roles_skills import _rights_parts, rights_files
+from tools.lint.rules_roles_skills import _rights_parts, dynamic_grants_line, rights_files
 
 SOURCE = ('решение владельца 17.11.2026: docs_ru/dev/TZ/TZ_python_package_docs_17_11.md; '
           'architecture_module_typhon_heavy §7, II.4.6: разрешённым пакетам доступна полная справка')
@@ -68,6 +68,8 @@ def read_sources(root):
         with open(path, encoding='utf-8') as stream:
             text = stream.read()
         for part in _rights_parts(path, text):
+            if os.path.basename(path) == 'SKILL.md' and dynamic_grants_line(part) is not None:
+                continue
             source = '\n'.join(line for _number, line in part)
             # Разбираем даже без буквального имени в тексте: YAML-кавычки допускают escape-последовательности.
             rel = os.path.relpath(path, root).replace(os.sep, '/')

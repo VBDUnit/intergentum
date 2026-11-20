@@ -23,7 +23,7 @@ POSTFIXES = ('_atomic', '_non_atomic', '_async')
 SERIALIZATION = ('__reduce__', '__reduce_ex__', '__getstate__', '__setstate__')
 CALL_DOORS = ('kernel_call_module_function_atomic', 'kernel_call_module_function_non_atomic',
               'kernel_call_module_function_async')
-EVENT_SUBSCRIPTION = ('subscribe_', '_event')
+EVENT_SUBSCRIPTION = ('subscribe_', 'unsubscribe_')
 
 
 def _remote_classes(unit):
@@ -71,7 +71,7 @@ def _is_subscription(call):
     if len(call.args) < 2 or not isinstance(call.args[1], ast.Constant) or not isinstance(call.args[1].value, str):
         return False
     name = call.args[1].value
-    return name.startswith(EVENT_SUBSCRIPTION[0]) and EVENT_SUBSCRIPTION[1] in name
+    return name.startswith(EVENT_SUBSCRIPTION) and '_event' in name
 
 
 def _check_arguments(unit):

@@ -4,7 +4,7 @@
 
 #@ title = { ru = "Внешние тулы MCP", en = "External MCP tools" }
 #@ tabs = [ { id = "servers", ru = "Серверы", en = "Servers" }, { id = "tools", ru = "Тулы", en = "Tools" }, { id = "access", ru = "Вход и секреты", en = "Sign-in and secrets" }, { id = "protection", ru = "Защита", en = "Protection" }, { id = "connection", ru = "Подключение", en = "Connection" } ]
-#@ help = { ru = "Модуль подключает серверы MCP и регистрирует их тулы как обычные тулы системы. Важно: подключить тул — ещё не дать его агентам. Чтобы агент мог вызвать тул сервера, ему нужны права на этот тул (или на всю группу тулов сервера — она называется именем сервера). Права на тулы прописываются в ролях и навыках, модуль MCP прав не выдаёт.", en = "The module connects MCP servers and registers their tools as ordinary system tools. Important: connecting a tool does not yet give it to agents. For an agent to call a server's tool it needs rights to that tool (or to the server's whole tool group — named after the server). Tool rights are written in roles and skills; the MCP module grants no rights." }
+#@ help = { ru = "Модуль подключает серверы MCP и регистрирует их тулы в системе. При загрузке навык MCP выдаёт права на выбранные здесь тулы. Если исключить тул из навыка, агенты, которые уже загрузили навык, сохранят выданное им право до успешной повторной загрузки. При первой и повторной загрузке применяются текущие настройки.", en = "This module connects to MCP servers and registers their tools in the system. Loading the MCP skill grants permissions for the tools selected here. If you exclude a tool from the skill, agents that have already loaded it keep the permission it granted until they successfully reload the skill. The current settings apply on both first load and reload." }
 
 [module]
 name = "mcp_tools"
@@ -49,7 +49,23 @@ lift_default = "when_possible"
 #@ template.source = { default = "", readonly = true, title = { ru = "Из файла", en = "From file" } }
 #@ template.lift = { default = "", values = ["", "when_possible", "never"], labels = { "" = { ru = "Как у всех", en = "As for all" }, when_possible = { ru = "Поднимать, если можно", en = "Restart when possible" }, never = { ru = "Не поднимать", en = "Never" } }, title = { ru = "Подъём", en = "Restart" } }
 #@ template.prefix = { default = "", title = { ru = "Префикс тулов", en = "Tool prefix" }, apply = "restart" }
+#@ template.include_in_skill = { type = "bool", default = true, when = "./enabled == true", title = { ru = "Добавить в навык MCP права на тулы этого сервера", en = "Include this server’s tool permissions in the MCP skill" } }
+#@ catalog = "mcp_servers"
+#@ children = ["skill_tools"]
 [servers]
+
+#@ type = "entities"
+#@ title = { ru = "Тулы сервера", en = "Server tools" }
+#@ when = "./enabled == true"
+#@ children = ["skill_arguments"]
+#@ collapsed_items = true
+#@ template.included = { type = "bool", default = true, in_header = true, title = { ru = "Добавить в навык MCP", en = "Include in the MCP skill" } }
+[skill_tools]
+
+#@ type = "entities"
+#@ title = { ru = "Аргументы", en = "Arguments" }
+#@ template.constraint = { type = "text", default = "", title = { ru = "Ограничение аргумента (YAML)", en = "Argument constraint (YAML)" }, help = { ru = "Пустое поле у необязательного аргумента запрещает его явную передачу по этому праву.", en = "Leaving an optional argument blank withholds permission to pass it explicitly." }, presets = [ { title = { ru = "Путь внутри рабочей папки", en = "Path inside the working directory" }, help = { ru = "Intergentum проверяет путь на своей стороне. Применяйте для сервера, который интерпретирует путь так же.", en = "Intergentum checks the path on its side. Use for a server that resolves the path the same way." }, text = "assert: path.inside\ndir: \"{{global.working_dir}}\"\n" }, { title = { ru = "Одно из значений", en = "One of the values" }, text = "assert: str.value_in\nvalues: []\n" }, { title = { ru = "Длина текста в диапазоне", en = "Text length in range" }, text = "assert: str.length_in_range\nmin: 0\nmax: 0\n" } ] }
+[skill_arguments]
 
 #@ title = { ru = "Конфиги других клиентов", en = "Other clients' configs" }
 #@ help = { ru = "Клиенты MCP, найденные на этой машине (LM Studio, Claude, Cursor, VS Code, …). Модуль заводит запись выключенной; включите — серверы клиента подключатся по ссылке на его файл (файл модуль только читает).", en = "MCP clients found on this machine (LM Studio, Claude, Cursor, VS Code, …). The module adds a disabled entry; enable it — the client's servers connect by a link to its file (the module only reads the file)." }

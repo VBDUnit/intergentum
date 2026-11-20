@@ -157,10 +157,36 @@ registerType('path', (host, field, api) => {
 registerType('text', (host, field, api) => {
   const all = [];
   let cur = field;
+  const presets = (mkOf(field).presets || []).filter((p) => typeof p.text === 'string');
+  const commit = (s) => { if (s !== cur.value || !cur.node) api.set(s); };
   const ta = leased('textarea', TextArea, host, { value: field.value ?? '', minRows: 3, maxRows: 14, disabled: api.disabled,
-    onChange: (s) => { if (s !== cur.value || !cur.node) api.set(s); } });
+    ...(field.sparse || presets.length ? { onInput: commit } : { onChange: commit }) });
   all.push(ta);
-  return { update(f) { cur = f; ta.c.update({ value: f.value ?? '', disabled: api.disabled }); }, destroy() { free(all); } };
+  let select, help;
+  if (presets.length) {
+    select = leased('select', Select, host, { value: null, disabled: api.disabled, placeholder: t(ST.insertPreset),
+      options: presets.map((p, i) => ({ value: i, label: api.label(p.title, '') })),
+      onChange(i) {
+        const preset = presets[i];
+        if (!preset) return;
+        help.textContent = api.label(preset.help, '');
+        help.hidden = !help.textContent;
+        api.set(preset.text, true);
+        select.c.update({ value: null });
+      } });
+    all.push(select);
+    help = box(host, 'sform-preset-help');
+    help.hidden = true;
+  }
+  return {
+    update(f) {
+      cur = f;
+      ta.c.update({ value: f.value ?? '', disabled: api.disabled });
+      if (select) select.c.update({ disabled: api.disabled });
+    },
+    destroy() { free(all); },
+    focus() { ta.c.input.focus(); },
+  };
 });
 
 // --- размер и длительность: умное поле («128 мб», «1,5 ч») ---

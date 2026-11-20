@@ -12,6 +12,7 @@ from modules.skills.shelf import skillfile
 PROVIDER = 'get_skill_body'
 PREFIX = 'skill.'
 GRANTS = 'grants'
+GRANTED_TOOLS = 'granted_tools'
 REFERENCE = re.compile(r'\{\{\s*(?:#(?:if|iif|each)\s+)?skill\.')
 
 
@@ -42,13 +43,26 @@ def _declaration(ctx, entry, value):
     return dataclasses.replace(entry, file=dataclasses.replace(entry.file, tools=tools, deny=deny, dropped=dropped))
 
 
+def _tool_listing(ctx, tools):
+    names = []
+    for spec in tools:
+        found = ctx.kernel_find_tool_atomic(spec['tool'], True)
+        if found is not None and not dict(found[0].meta).get(grants.ONLY_DIRECT):
+            names.append(found[0].name)
+    return '\n'.join(f'- `{name}`' for name in dict.fromkeys(names)) or 'No tools are granted by this load.'
+
+
 async def resolve(ctx, entry, body, target_id):
     """Совместно получить от владельца фрагменты прозы и декларацию прав для одной загрузки."""
     try:
         template, prose_keys = _template(ctx, body)
     except TextRenderError as error:
         raise ProviderError(str(error)) from error
-    keys = prose_keys + ((GRANTS,) if entry.file.dynamic_grants else ())
+    listing = GRANTED_TOOLS in prose_keys
+    if listing and not entry.file.dynamic_grants:
+        raise ProviderError('«skill.granted_tools» requires a dynamic tool-grants block')
+    provider_keys = tuple(key for key in prose_keys if key != GRANTED_TOOLS)
+    keys = provider_keys + ((GRANTS,) if entry.file.dynamic_grants else ())
     if not keys:
         return entry, body, False
     if not ctx.kernel_module_exists_atomic(entry.module):
@@ -65,14 +79,16 @@ async def resolve(ctx, entry, body, target_id):
     for key in keys:
         if key not in values:
             raise ProviderError(f'«{entry.module}.{PROVIDER}» did not return «{key}»')
-    for key in prose_keys:
+    for key in provider_keys:
         if not isinstance(values[key], str):
             raise ProviderError(f'«{entry.module}.{PROVIDER}» must return text for «{key}»')
     try:
         if entry.file.dynamic_grants:
             entry = _declaration(ctx, entry, values[GRANTS])
         if prose_keys:
-            data = {PREFIX + key: values[key] for key in prose_keys}
+            data = {PREFIX + key: values[key] for key in provider_keys}
+            if listing:
+                data[PREFIX + GRANTED_TOOLS] = _tool_listing(ctx, entry.file.tools)
             options = dataclasses.replace(TEMPLATE_ONLY, known_values=data)
             body = await ctx.kernel_render_text_async(template, {}, options)
     except (skillfile.GrantsBlockError, TextRenderError) as error:

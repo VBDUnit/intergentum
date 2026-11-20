@@ -87,6 +87,7 @@ def _subscriptions(ctx):
            'after_kernel_delete_effector_async')),
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, contributions.on_all_modules_loaded, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK),
+        ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, settings.subscribe_catalogs, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, links.on_all_modules_loaded, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, links.on_rebuild, FORM_ASYNC_TASK),
         ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, reseat.on_snapshot_loading, FORM_SYNC),
@@ -117,9 +118,10 @@ def init(ctx):
 def unload(ctx):
     """Снятие в обратном порядке регистрации: подписки → тулы (живые исполнения ядро остановило до `unload`) →
     утверждения → публичные функции → акты."""
-    from modules.gui.handlers import contributions, links
+    from modules.gui.handlers import contributions, links, settings
     links.unsubscribe_grants(ctx)
     contributions.unsubscribe_palettes(ctx)
+    settings.unsubscribe_catalogs(ctx)
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
     for name in reversed(state.TOOLS):

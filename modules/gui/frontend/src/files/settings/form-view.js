@@ -20,7 +20,7 @@ import { INTENT } from '../../link/commands.js';
 import { settingsTexts as ST } from './texts.js';
 import { parse } from './toml-cst.js';
 import { literal } from './edit.js';
-import { buildObjectModel, RESET, setValueWithField, setValueWithAdded, setValueWithout, setValueRenamed, setValueDuplicated } from './object-model.js';
+import { buildObjectModel, ENTITY_EDIT, RESET, setValueWithField, setValueWithAdded, setValueWithout, setValueRenamed, setValueDuplicated } from './object-model.js';
 import { createFormRender, el, fileFieldState } from './form-render.js';
 
 export const settingsFormView = {
@@ -40,11 +40,12 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   const label = (title, fallback) => R.label(title, fallback);
 
   // --- правка: в черновик ---
-  function setField(f, v) {
+  function setField(f, v, step) {
     if (sdoc.readOnly) return;
     if (f.type === 'secret') { sdoc.writeSecret(f.k, v); return; }
-    if (f.set) { sdoc.set(f.set.k, setValueWithField(f.set, f.entity, f.fieldName, v)); return; }
-    sdoc.set(f.k, v);
+    if (f.sparse) { sdoc.setEntity(f, v, step); return; }
+    if (f.set) { sdoc.set(f.set.k, setValueWithField(f.set, f.entity, f.fieldName, v), step); return; }
+    sdoc.set(f.k, v, step);
   }
   function resetField(f) {
     if (f.set) { setField(f, f.def); return; }
@@ -220,6 +221,14 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
     const out = [];
     const answer = sdoc.answer;
     for (const [k, v] of sdoc.draft) {
+      if (v?.[ENTITY_EDIT]) {
+        const field = model?.entityFields?.get(k);
+        const name = field ? label(field.title, field.fieldName) : k;
+        const row = field && label(field.entity.record?.title, field.entity.name);
+        out.push({ key: k, hl: field ? R.fieldKey(field) : null,
+          text: `${row ? row + ' › ' : ''}${name}: ${show(v.before)} → ${show(v.value)}` });
+        continue;
+      }
       const entry = answer.settings.find((e) => e.key === k);
       const set = model && model.ok ? [...model.sets.values()].find((x) => x.k === k) : null;
       if (set) { out.push({ key: k, hl: null, text: t(ST.setChanged, { set: label(set.title, set.path.join('.')) }) }); continue; }
@@ -314,8 +323,8 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
 
   return {
     // вкладка уже была открыта — поиск из другой формы ведёт к полю здесь; черновика нет — перечитать
-    onShow() { takePending(); sdoc.reload(); },
-    onHide() {},
+    onShow() { takePending(); sdoc.setShown(true); },
+    onHide() { sdoc.setShown(false); },
     focus() { root.focus({ preventScroll: true }); },
     get model() { return model; },
     destroy() {

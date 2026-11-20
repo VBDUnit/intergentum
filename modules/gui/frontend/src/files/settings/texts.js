@@ -49,6 +49,8 @@ export const settingsTexts = defineTexts('settingsForm', {
   rename: { en: 'Rename', ru: 'Переименовать' },
   newName: { en: 'Name', ru: 'Имя' },
   empty: { en: 'Nothing here yet', ru: 'Пока пусто' },
+  catalogUnavailable: { en: 'The settings catalog is currently unavailable.', ru: 'Каталог настроек пока недоступен.' },
+  insertPreset: { en: 'Insert template', ru: 'Вставить шаблон' },
   // секрет
   secretSet: { en: 'set', ru: 'задан' },
   secretEmpty: { en: 'not set', ru: 'не задан' },

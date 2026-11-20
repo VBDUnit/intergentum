@@ -8,7 +8,8 @@
   и признак «изменено» у изменённого, класс применения у ядра; у секрета — только «задан / не задан», значения в
   копии нет (ядро).
 - `write_settings` — изменения словарём: YAML «ключ: значение», ключ — как в ответе чтения, `null` — вернуть
-  умолчание; одно неверное изменение — отказ всего вызова, ничего не записано. Секрет значением — отказ с подсказкой
+  умолчание. Для полей набора есть точечные операции с исходным значением. Одно неверное изменение — отказ всего
+  вызова, ничего не записано. Секрет значением — отказ с подсказкой
   (значение легло бы в ленту открытым).
 - `write_secret_setting` — одно секретное поле, значение — секретный аргумент (распознаватель прячет его в ленте до
   запуска), чтения нет (решение архитектора 27.10, вариант (а)).
@@ -18,7 +19,7 @@
 from collections.abc import Mapping
 
 from kernel.config import KernelConfigError
-from kernel.modules import ModuleError, SettingsChangedError, SettingsValueError
+from kernel.modules import FUNCTION_ASYNC, ModuleError, SettingsChangedError, SettingsValueError
 from modules.basic_tools import state
 from modules.basic_tools import texts
 from modules.basic_tools.common import argument, parse_flag, secret_argument
@@ -33,6 +34,7 @@ CONSTRAINT_KEYS = ('type', 'values', 'min', 'max', 'readonly')
 ONLY_DIRECT = (('only_direct_resolution', True),)
 EXTERNAL = True
 QUOTE = '"'
+CATALOG_GETTER = 'get_settings_catalog'
 
 
 def _target(value):
@@ -201,7 +203,26 @@ async def read_settings(target, full=None):
         answer['sections'] = [{'path': _dotted(section.path), 'markup': _plain(section.markup)}
                               for section in settings.sections() if _shown(settings, section.path)]
         answer['header'] = _plain(settings.header)
+        sources = {node.markup['catalog'] for node in settings.nodes() if node.entities
+                   and isinstance(node.markup.get('catalog'), str)}
+        if sources and settings.target is not None:
+            answer['catalogs'] = {source: await _catalog(settings.target, source) for source in sorted(sources)}
     return state.CTX.kernel_dump_yaml_non_atomic(answer)
+
+
+async def _catalog(module, source):
+    ctx = state.CTX
+    if ctx.kernel_module_exists_atomic(module) and any(
+            item.name == CATALOG_GETTER and item.function_class == FUNCTION_ASYNC
+            for item in ctx.kernel_get_module_public_functions_atomic(module)):
+        try:
+            rows = await ctx.kernel_call_module_function_async(module, CATALOG_GETTER, source)
+            if isinstance(rows, Mapping):
+                return {'rows': _plain(rows)}
+        except Exception:
+            # Снимок необязателен. Ошибка поставщика не закрывает окно остальных настроек.
+            return {'unavailable': True}
+    return {'unavailable': True}
 
 
 READ_SETTINGS = dict(
@@ -218,11 +239,16 @@ READ_SETTINGS = dict(
 
 
 def _parse_changes(text):
-    """Текст аргумента → `{путь: значение}` либо текст отказа."""
+    """Словарь прежнего формата или список обычных и точечных операций."""
     try:
         changes = state.CTX.kernel_load_yaml_non_atomic(text or '')
     except ValueError as error:
         return None, texts.refusal('settings_bad_changes', error=error)
+    if isinstance(changes, list) and changes:
+        try:
+            return _parse_operations(changes), None
+        except ValueError as error:
+            return None, texts.refusal('settings_bad_changes', error=error)
     if not isinstance(changes, dict) or not changes:
         return None, texts.refusal('settings_bad_changes', error=type(changes).__name__)
     out = {}
@@ -231,7 +257,53 @@ def _parse_changes(text):
             out[_split(str(key))] = value
         except ValueError as error:
             return None, texts.refusal('settings_bad_changes', error=error)
-    return out, None
+    return (out, {}), None
+
+
+def _parse_operations(operations):
+    ordinary, sparse = {}, {}
+    for op in operations:
+        if not isinstance(op, dict):
+            raise ValueError(texts.text('settings_bad_operation'))
+        if set(op) == {'key', 'value'} and isinstance(op['key'], str):
+            path = _split(op['key'])
+            destination, value = ordinary, op['value']
+        elif set(op) == {'path', 'before', 'value'} and isinstance(op['path'], list) and all(
+                isinstance(part, str) and part for part in op['path']) and len(op['path']) >= 3:
+            path = tuple(op['path'])
+            destination, value = sparse, (op['before'], op['value'])
+        else:
+            raise ValueError(texts.text('settings_bad_operation'))
+        if path in ordinary or path in sparse:
+            raise ValueError(texts.text('settings_bad_operation'))
+        destination[path] = value
+    if any(path[:len(key)] == key for path in sparse for key in ordinary):
+        raise ValueError(texts.text('settings_bad_operation'))
+    return ordinary, sparse
+
+
+def _set_entity_field(settings, path, before, value):
+    root = settings.entity_root(path)
+    template = settings.markup(root).get('template', {}) if root and len(path) == len(root) + 2 else {}
+    spec = template.get(path[-1], {}) if isinstance(template, Mapping) else {}
+    if not isinstance(spec, Mapping) or 'default' not in spec or spec.get('readonly') or settings.is_secret(path):
+        raise SettingsValueError(texts.text('settings_bad_operation'), path)
+    current = settings.get(path, spec['default'])
+    number_types = (int, float)
+    comparable = type(current) is type(before) or (type(current) in number_types and type(before) in number_types)
+    if not comparable or current != before:
+        raise SettingsValueError(texts.text('settings_field_conflict'), path)
+    new = spec['default'] if value is None else value
+    if current == new and type(current) is type(new):
+        return
+    rows = settings.get(root, {})
+    if not isinstance(rows, dict):
+        raise SettingsValueError(texts.text('settings_bad_operation'), path)
+    if path[-2] in rows:
+        settings.set(path, new)
+    else:
+        rows[path[-2]] = {path[-1]: new}
+        settings.set(root, rows)
 
 
 #: Выключатель модуля — `[module].disabled`.
@@ -252,32 +324,30 @@ async def write_settings(target, changes):
     parsed, refusal = _parse_changes(changes)
     if refusal is not None:
         return refusal
-    try:
-        settings = await state.CTX.kernel_read_settings_async(_target(target))
-    except ModuleError as error:
-        return texts.text('refused', reason=str(error))
-    for path, value in parsed.items():
-        key = _dotted(path)
-        if value is not None and settings.is_secret(path):
-            return texts.refusal('settings_secret_value', key=key)
+    ordinary, sparse = parsed
+    target = _target(target)
+    for _ in range(2 if sparse and not ordinary else 1):
         try:
-            if value is None:
-                settings.reset(path)
-            else:
-                settings.set(path, value)
+            settings = await state.CTX.kernel_read_settings_async(target)
+            for path, value in ordinary.items():
+                if value is not None and settings.is_secret(path):
+                    return texts.refusal('settings_secret_value', key=_dotted(path))
+                if value is None:
+                    settings.reset(path)
+                else:
+                    settings.set(path, value)
+            for path, (before, value) in sparse.items():
+                _set_entity_field(settings, path, before, value)
+            if _switches_critical_off(settings, target, ordinary):
+                return texts.refusal('settings_module_critical', key='module.disabled', module=target)
+            return _outcome_text(await state.CTX.kernel_write_settings_async(settings))
+        except SettingsChangedError:
+            continue
         except SettingsValueError as error:
-            return texts.refusal('settings_bad_value', key=key, error=error)
-    if _switches_critical_off(settings, _target(target), parsed):
-        return texts.refusal('settings_module_critical', key='module.disabled', module=_target(target))
-    try:
-        outcome = await state.CTX.kernel_write_settings_async(settings)
-    except SettingsChangedError:
-        return texts.refusal('settings_stale')
-    except SettingsValueError as error:
-        return texts.refusal('settings_bad_value', key=_dotted(error.path or ()), error=error)
-    except (ModuleError, KernelConfigError) as error:
-        return texts.text('refused', reason=str(error))
-    return _outcome_text(outcome)
+            return texts.refusal('settings_bad_value', key=_dotted(error.path or ()), error=error)
+        except (ModuleError, KernelConfigError) as error:
+            return texts.text('refused', reason=str(error))
+    return texts.refusal('settings_stale')
 
 
 WRITE_SETTINGS = dict(
@@ -288,7 +358,8 @@ WRITE_SETTINGS = dict(
                        'value», keys as in a read_settings answer, null returns the default; one wrong — nothing is '
                        'written.'},
     arguments=(argument('target', 'kernel или имя модуля', 'kernel or a module name'),
-               argument('changes', 'изменения: YAML «ключ: значение»', 'the changes: YAML «key: value»')),
+               argument('changes', 'YAML «ключ: значение» или список операций {key, value} / {path, before, value}',
+                        'YAML «key: value» or a list of {key, value} / {path, before, value} operations')),
     required=False, external=EXTERNAL, meta=ONLY_DIRECT, default_timeout=300)
 
 

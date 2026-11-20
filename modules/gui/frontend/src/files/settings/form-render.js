@@ -67,7 +67,7 @@ export function createFormRender({ host, source }) {
   // --- строка поля ---
   function fieldRow(f, hostEl) {
     const k = fieldKey(f);
-    const row = el('div', 'sform-field', hostEl);
+    const row = el('div', f.mk?.in_header ? 'sform-field sform-field--in-header' : 'sform-field', hostEl);
     const head = el('div', 'sform-field__head', row);
     const dot = el('span', 'sform-field__dot', head);
     const name = el('label', 'sform-field__label', head);
@@ -85,7 +85,7 @@ export function createFormRender({ host, source }) {
       label,
       refOptions: (ref) => (source.refOptions ? source.refOptions(ref) : Promise.resolve(null)),
       pickPath: source.pickPath || null,
-      set(v) { source.set(rec.field, v); },
+      set(v, step) { source.set(rec.field, v, step); },
       setVariant(v) { source.setVariant(rec.field, v); },
       setRaw(s) { source.setRaw(rec.field, s); },
       // контрол сам в работе вне своей строки (открыта всплывающая панель)
@@ -178,10 +178,13 @@ export function createFormRender({ host, source }) {
     el('span', 'sform-ents__title', hdr).textContent = label(set.title, set.path.join('.'));
     if (set.help) el('div', 'sform-sec__help', box).textContent = label(set.help, '');
     const list = el('div', 'sform-ents__list', box);
-    if (!set.entities.length) el('div', 'sform-ents__empty', list).textContent = t(ST.empty);
+    if (set.status) {
+      const text = set.status.ref === 'catalogUnavailable' ? t(ST.catalogUnavailable) : label(set.status, '');
+      el('div', 'sform-ents__empty', list).textContent = text;
+    } else if (!set.entities.length) el('div', 'sform-ents__empty', list).textContent = t(ST.empty);
     const itemName = set.item ? label(set.item, '') : '';
     for (const e of set.entities) entityCard(set, e, list);
-    const o = ops();
+    const o = set.managed ? null : ops();
     if (o && o.add) {
       const bar = el('div', 'sform-ents__bar', box);
       const add = Button.lease();
@@ -206,10 +209,12 @@ export function createFormRender({ host, source }) {
     const lk = set.label || (set.aot && e.fields.some((f) => f.key.join('.') === 'name') ? 'name' : null);
     const lf = lk && e.fields.find((f) => f.key.join('.') === lk);
     const title = set.aot ? (lf && lf.value ? String(lf.value) : '#' + (e.index + 1)) : e.name;
-    el('span', 'sform-ent__name', toggle).textContent = title;
+    el('span', 'sform-ent__name', toggle).textContent = label(e.record?.title, title);
     if (!set.aot && lf && lf.value) el('span', 'sform-ent__label', toggle).textContent = String(lf.value);
     const toolsEl = el('div', 'sform-ent__tools', hdr);
-    const o = ops();
+    const fields = e.fields.filter((f) => visible(f));
+    for (const f of fields) if (f.mk?.in_header) fieldRow(f, toolsEl);
+    const o = set.managed ? null : ops();
     if (o) {
       const mk = (lbl, fn) => { const b = Button.lease(); b.mount(toolsEl, { label: t(lbl), variant: 'ghost', onClick: fn }); leasedAll.push({ c: b, Ctor: Button }); };
       // действия — над сущностью из ТЕКУЩЕЙ модели: карточка могла пережить правки значений без пересборки
@@ -223,10 +228,22 @@ export function createFormRender({ host, source }) {
       }));
       if (o.remove) mk(ST.remove, act((cs, ce) => o.remove(cs, ce)));
     }
+    if (e.record?.description) el('div', 'sform-ent__summary', card).textContent = label(e.record.description, '');
+    if (e.record?.note) el('div', 'sform-ent__summary', card).textContent = label(e.record.note, '');
+    if (e.record?.status) el('div', 'sform-ent__summary sform-note--err', card).textContent = label(e.record.status, '');
     const body = el('div', 'sform-ent__body', card);
-    for (const f of e.fields) if (visible(f)) fieldRow(f, body);
-    const sync = () => card.toggleAttribute('data-collapsed', collapsed.has(k));
-    toggle.addEventListener('click', () => { if (collapsed.has(k)) collapsed.delete(k); else collapsed.add(k); sync(); });
+    for (const f of fields) if (!f.mk?.in_header) fieldRow(f, body);
+    for (const child of e.children || []) if (visible(child)) entitiesBox(child, body, 1);
+    if (!collapsed.has(k) && !collapsed.has('open:' + k) && set.mk?.collapsed_items) collapsed.add(k);
+    const sync = () => {
+      card.toggleAttribute('data-collapsed', collapsed.has(k));
+      toggle.setAttribute('aria-expanded', String(!collapsed.has(k)));
+    };
+    toggle.addEventListener('click', () => {
+      if (collapsed.has(k)) { collapsed.delete(k); collapsed.add('open:' + k); }
+      else { collapsed.add(k); collapsed.delete('open:' + k); }
+      sync();
+    });
     sync();
   }
   const freshSet = (set) => (model && model.ok ? model.sets.get(set.path.join('.')) || null : null);
@@ -257,7 +274,11 @@ export function createFormRender({ host, source }) {
 
   // поле видно: when
   function visible(f) {
-    if (f.mk && f.mk.when) { try { if (!evalWhen(String(f.mk.when), model.data)) return false; } catch (e) { /* плохое выражение — показываем */ } }
+    const entity = f.entity || f.parentEntity;
+    if (f.mk?.when) {
+      if (entity?.record?.hidden) return false;
+      try { if (!evalWhen(String(f.mk.when), model.data, entity?.scope)) return false; } catch (e) { /* плохое выражение — показываем */ }
+    }
     return true;
   }
 
@@ -271,7 +292,7 @@ export function createFormRender({ host, source }) {
       } else if (c.kind === 'section') {
         if (c.advanced && !expandedAdv.has(secKey)) { adv.push(c); continue; }
         sectionBox(c, hostEl, depth);
-      } else if (c.kind === 'entities') entitiesBox(c, hostEl, depth);
+      } else if (c.kind === 'entities' && visible(c)) entitiesBox(c, hostEl, depth);
     }
     if (!adv.length) return;
     if (expandedAdv.has(secKey)) {
@@ -289,7 +310,8 @@ export function createFormRender({ host, source }) {
     if (!target && tabs && model && model.ok) {
       for (const tb of tabList(model)) {
         const has = (list) => list.some((c) => (c.kind === 'field' && fieldKey(c) === key) || (c.kind === 'section' && has(c.children))
-          || (c.kind === 'entities' && c.entities.some((e) => entKey(c, e) === key || e.fields.some((f) => fieldKey(f) === key))));
+          || (c.kind === 'entities' && c.entities.some((e) => entKey(c, e) === key ||
+            e.fields.some((f) => fieldKey(f) === key) || has(e.children || []))));
         if (has(tabChildren(model, tb.id))) { tabs.setActive(tb.id); activeTab = tb.id; break; }
       }
       target = rows.get(key) ? rows.get(key).row : cards.get(key);
@@ -386,7 +408,16 @@ export function createFormRender({ host, source }) {
       for (const c of list) {
         if (c.kind === 'field') parts.push('f' + c.path.join('.') + ':' + c.type + (stateOf(c).absent ? '-' : '') + (visible(c) ? '' : 'h'));
         else if (c.kind === 'section') { parts.push('s' + c.path.join('.')); walk(c.children); }
-        else if (c.kind === 'entities') { parts.push('e' + c.path.join('.')); for (const e of c.entities) { parts.push('·' + (e.name ?? e.index) + (c.label ? '=' + valueKey((e.fields.find((f) => f.key.join('.') === c.label) || {}).value) : '')); for (const f of e.fields) parts.push('f' + f.key.join('.') + (f.node ? '' : '-')); } }
+        else if (c.kind === 'entities') {
+          parts.push('e' + c.path.join('.') + (visible(c) ? '' : 'h') + valueKey(c.status));
+          for (const e of c.entities) {
+            const record = e.record;
+            parts.push(valueKey([e.name ?? e.index, record?.title, record?.description, record?.note, record?.status,
+              c.label ? e.fields.find((f) => f.key.join('.') === c.label)?.value : null]));
+            for (const f of e.fields) parts.push('f' + f.key.join('.') + (f.node ? '' : '-') + (visible(f) ? '' : 'h'));
+            walk(e.children || []);
+          }
+        }
       }
     })(m.page.children);
     return parts.join('|') + '|' + m.errors.length + '|' + lang + '|' + !!source.readOnly;

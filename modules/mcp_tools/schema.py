@@ -92,6 +92,17 @@ class ServerEntry:
     status: str = ''
     lift: str = ''
     prefix: str = ''
+    include_in_skill: bool = True
+
+
+@dataclasses.dataclass
+class SkillToolEntry:
+    included: bool = True
+
+
+@dataclasses.dataclass
+class SkillArgumentEntry:
+    constraint: str = ''
 
 
 @dataclasses.dataclass
@@ -168,6 +179,8 @@ class McpToolsSettings:
     servers: dict[str, ServerEntry] = dataclasses.field(default_factory=dict)
     imports: dict[str, ImportEntry] = dataclasses.field(default_factory=dict)
     inputs: dict[str, InputEntry] = dataclasses.field(default_factory=dict)
+    skill_tools: dict[str, SkillToolEntry] = dataclasses.field(default_factory=dict)
+    skill_arguments: dict[str, SkillArgumentEntry] = dataclasses.field(default_factory=dict)
 
 
 #: Судьбы вызова при восстановлении из снимка (арх §7, каскад: ступень 1).

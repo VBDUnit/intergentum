@@ -27,7 +27,7 @@ from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_NON_ATOMIC
 from kernel.notifications import SEVERITY_WARNING
 from modules.roles import install, rolefile, state
-from modules.roles.build import assemble
+from modules.roles.build import assemble, rights
 
 MODULE = 'roles'
 RECOGNIZER = 'recognizer'
@@ -46,6 +46,7 @@ CAS_ATTEMPTS = 9
 DUPLICATE = 'roles.duplicate_tool_right'
 #: Метка пачки навыка (её ставит модуль навыков) — источник права в предупреждении о повторе.
 SKILL_MARKER = 'skill_name'
+SKILL_PACK = 'roles.skill_grant_pack'
 #: Метка «второе право на тул — задуманное сужение» (канон 120, v26.178): такое право в повторы не идёт.
 NARROWING_MARKER = 'grant_intended_narrowing'
 FREE = 'free'
@@ -278,6 +279,32 @@ async def set_tool_grant(activity_id, tool_name, grant_spec, mode, extended=Fals
             warn_duplicates(ctx, target)
             return outcome.result if found is None else found[0]
     raise GrantError(f'право на «{tool_name}»: лента менялась все {CAS_ATTEMPTS} попыток подряд — запись не легла')
+
+
+async def replace_skill_grants(activity_id, skill_name, tools, deny, expected_generation):
+    """Заменить декларацию навыка одной записью при неизменном поколении ленты."""
+    ctx = state.CTX
+    if _caller() != 'skills' or not isinstance(skill_name, str) or not skill_name:
+        raise GrantError('only skills can replace a named skill grant pack')
+    target = _activity_id(activity_id)
+    generation, index = _insert_index(ctx, target)
+    if generation != expected_generation:
+        raise GrantError('the recipient feed changed while preparing the skill; load it again')
+    problems = rights.problems(ctx, tools, deny)
+    if problems:
+        raise GrantError('\n'.join(problems))
+    current = install.current(ctx, target)
+    pairs = {SKILL_PACK: skill_name, SKILL_MARKER: skill_name, ROLE_PATH_KEY: current[1] if current else ''}
+    messages = []
+    for spec in (*tools, *({'tool': tool, 'deny': True} for tool in deny)):
+        content = await _text_async(ctx, spec['tool'], spec, False)
+        messages.append(_message(content, False, pairs, ('skills',)))
+    outcome = ctx.kernel_cas_replace_messages_by_meta_atomic(
+        generation, target, SKILL_PACK, messages, False, meta_value=skill_name, insert_at=index if messages else None)
+    if not outcome.applied:
+        raise GrantError('the recipient feed changed while preparing the skill; load it again')
+    if messages:
+        warn_duplicates(ctx, target)
 
 
 def replace_role_pack(ctx, activity_id, messages):

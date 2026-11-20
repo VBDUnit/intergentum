@@ -25,6 +25,7 @@
    (settings_list), а не модуль файлов, поэтому подписки кадров и уточнения fs_list его не касаются. */
 
 import { INTENT } from '../link/commands.js';
+import { NOTICE } from '../stream/command/schema.js';
 import { createSettingsRoot } from './settings-root.js';
 import { loadValue, saveValue } from '../core/local-store.js';
 
@@ -242,7 +243,15 @@ export function createFilesState(mirror, commands) {
     // Настройки ядра и модулей — копией, не текстом (канон v26.131): тулы настроек лентой GUI-активности. target —
     // имя модуля или kernel (по записи корня «Настройки»)
     readSettings(id) { return commands.send(INTENT.READ_SETTINGS, { target: settingsTarget(id) }); },
-    writeSettings(id, changes) { return commands.send(INTENT.WRITE_SETTINGS, { target: settingsTarget(id), changes }); },
+    writeSettings(id, changes, entityChanges = []) {
+      return commands.send(INTENT.WRITE_SETTINGS, { target: settingsTarget(id), changes,
+        ...(entityChanges.length ? { entity_changes: entityChanges } : {}) });
+    },
+    watchSettings(id, fn) {
+      return mirror.listen('notice', ({ kind, value }) => {
+        if (kind === NOTICE.SETTINGS_CHANGED && value?.target === settingsTarget(id)) fn();
+      });
+    },
     writeSecret(id, field, value) { return commands.send(INTENT.WRITE_SECRET_SETTING, { target: settingsTarget(id), field, value }); },
     // Файлы настроек (корень «Настройки»): все и файл модуля по имени
     settingsFiles() { return extra.entries().filter((e) => !e.dir); },

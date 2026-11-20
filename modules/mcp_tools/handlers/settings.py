@@ -10,6 +10,7 @@ import dataclasses
 
 from kernel.notifications import SEVERITY_WARNING
 from modules.mcp_tools import schema, state
+from modules.mcp_tools.public.events import catalog_changed
 
 MODULE = 'mcp_tools'
 #: Ключи записей входов `${input:…}` в `changed` события (набор сущностей `[inputs]`).
@@ -25,11 +26,12 @@ def _without_bookkeeping(settings):
     как её отсутствие, — в сравнение не входит; так же строка выключенного клиента. Сравнение — с тем, что модуль уже
     принял, а не по ключам события: событие от записи состояния может нести и чужую правку, сделанную в файле в ту же
     минуту, — по ключам она потерялась бы."""
-    servers = {name: dataclasses.replace(entry, status='', source='') for name, entry in settings.servers.items()}
+    servers = {name: dataclasses.replace(entry, status='', source='', include_in_skill=True)
+               for name, entry in settings.servers.items()}
     servers = {name: entry for name, entry in servers.items() if entry != schema.ServerEntry()}
     imports = {name: dataclasses.replace(entry, status='', title='') for name, entry in settings.imports.items()
                if entry.enabled}
-    return dataclasses.replace(settings, servers=servers, imports=imports)
+    return dataclasses.replace(settings, servers=servers, imports=imports, skill_tools={}, skill_arguments={})
 
 
 def _switches(settings):
@@ -53,6 +55,9 @@ async def on_settings_changed(payload):
     if manager is None:
         return None
     manager.settings = settings
+    if previous is not None and (previous.skill_tools != settings.skill_tools or
+                                 previous.skill_arguments != settings.skill_arguments):
+        catalog_changed(ctx)
     if previous is not None and _without_bookkeeping(previous) == _without_bookkeeping(settings):
         # Значение входа `${input:…}` — секрет: в значениях его нет, смену называет только `changed` события.
         if any(key.startswith(INPUTS_PREFIX) for key in payload.changed):

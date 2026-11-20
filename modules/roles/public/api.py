@@ -129,6 +129,8 @@ FUNCTIONS = (
      'Grant-API: снять право на тул с этими метками → было ли; ролевое — отказ (его снимает установка роли).'),
     ('roles_get_tool_grants_list', grants.get_tool_grants_list, FUNCTION_NON_ATOMIC,
      'Grant-API: все права ленты активности по порядку (ToolGrant с метками).'),
+    ('roles_replace_skill_grants', grants.replace_skill_grants, FUNCTION_ASYNC,
+     'Grant-API модуля навыков: атомарно заменить декларацию навыка при указанном поколении ленты.'),
     ('roles_extend_tool_argument_limit', extend.extend, FUNCTION_ASYNC,
      'Grant-API: разрешить активности ещё значение аргумента (или условие — дерево структурой с assert): все её права '
      'на тул расширяются, права предков не трогаются; права нет — создаётся сильное, прочим аргументам ограничения '

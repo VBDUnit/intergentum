@@ -3,16 +3,15 @@
 /* ДОКУМЕНТ ФАЙЛА НАСТРОЕК во вкладке панели — копия настроек и черновик человека (канон v26.131–v26.133).
 
    Текста файла окно не видит: копию настроек отдаёт тул read_settings (full = true), правки уходят тулом
-   write_settings изменениями «ключ → значение» (null — вернуть умолчание). Тул пишет поверх свежих настроек сам, поэтому
-   «файл изменился, пока вы правили» здесь не бывает: изменения человека ложатся на то, что есть сейчас.
+   write_settings поверх свежей копии. Точечная правка поля сущности несёт исходное значение, чтобы обнаружить конфликт.
 
-   - черновик — Map ключ → значение | RESET; набор сущностей — целиком ключом набора;
+   - черновик — Map ключ → значение, RESET или точечная операция каталожной формы;
    - сохранение — только явное (Ctrl+S, кнопка); итог — свежая копия от бекенда; не легло — плашка с ответом тула,
      черновик остаётся;
    - секрет — сразу, отдельным тулом write_secret_setting (значение в черновик не попадает никогда);
    - отмена и повтор — история черновика (Ctrl+Z / Ctrl+Y вне полей ввода — у формы);
    - несохранённое: пометка у вкладки, вкладка закрепляется, закрыть — спросить, уход со страницы — вопрос браузера;
-   - вкладку снова показали, черновика нет — перечитать.
+   - уведомления и повторный показ вкладки ставят перечитывание в очередь после черновика или текущей операции.
 
    createSettingsDoc({ id, first, els: { tools, status, banner, host }, files, panel, writable })
    → { answer, draft, dirty, readOnly, set(k, v), reset(k), revert(k), undo(), redo(), onChange(fn) → снять,
@@ -24,7 +23,7 @@ import { t, T, bindText, Lang } from '../../core/lang/index.js';
 import { filesTexts as FT } from '../../views/files/texts.js';
 import { reasonText } from '../../views/files/files-view.js';
 import { settingsTexts as ST } from './texts.js';
-import { RESET } from './object-model.js';
+import { ENTITY_EDIT, RESET } from './object-model.js';
 import { sameValue } from './model.js';
 
 const FLASH_MS = 1800;
@@ -44,6 +43,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
   let draft = new Map();
   let history = [new Map()], pos = 0, lastKey = null, lastAt = 0;
   let saving = false, alive = true, pinned = false, dirty = false;
+  let reading = false, shown = false, pending = false, revision = 0, writingSecrets = 0;
   const readOnly = !writable;
   const watchers = new Set();
   const roWatchers = new Set();
@@ -107,6 +107,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     }
     syncTools();
     for (const fn of watchers) fn();
+    drain();
   }
   function commit(next, key) {
     const now = Date.now();
@@ -130,11 +131,18 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     if (v === RESET) return !e.changed;
     return sameValue(v, e.value);
   }
-  function set(k, v) {
+  function set(k, v, step) {
     if (readOnly) return;
     const next = new Map(draft);
     if (sameAsSaved(k, v)) next.delete(k); else next.set(k, v);
-    commit(next, k);
+    commit(next, step ? null : k);
+  }
+  function setEntity(field, value, step) {
+    if (readOnly) return;
+    const next = new Map(draft);
+    if (sameValue(field.saved, value) && !saving) next.delete(field.k);
+    else next.set(field.k, { [ENTITY_EDIT]: true, path: field.path, before: field.saved, value });
+    commit(next, step ? null : field.k);
   }
   function revert(k) {
     if (!draft.has(k)) return;
@@ -144,10 +152,11 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
   }
   function undo() { if (pos > 0) { pos--; lastKey = null; draft = new Map(history[pos]); changed(); } }
   function redo() { if (pos < history.length - 1) { pos++; lastKey = null; draft = new Map(history[pos]); changed(); } }
-  function fresh(next) {
+  function fresh(next, rest = new Map()) {
     answer = next;
-    draft = new Map();
-    history = [new Map()]; pos = 0; lastKey = null;
+    draft = rest;
+    history = rest.size ? [new Map(), new Map(rest)] : [new Map()];
+    pos = history.length - 1; lastKey = null;
     changed();
   }
 
@@ -165,22 +174,33 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     }
     saving = true; syncTools();
     const sent = new Map(draft);
-    const changes = [...sent].map(([k, v]) => [k, v === RESET ? null : v]);
+    const changes = [], entityChanges = [];
+    for (const [k, v] of sent) {
+      if (v?.[ENTITY_EDIT]) entityChanges.push({ path: v.path, before: v.before, value: v.value });
+      else changes.push([k, v === RESET ? null : v]);
+    }
     let r;
-    try { r = await files.writeSettings(id, changes); } catch (err) { r = { status: 'error', reason: (err && err.reason) || 'other' }; }
+    try { r = await files.writeSettings(id, changes, entityChanges); } catch (err) { r = { status: 'error', reason: (err && err.reason) || 'other' }; }
     saving = false;
     if (!alive) return false;
     if (r.status === 'done' && r.value && r.value.settings) {
       // пока писали, могли поправить ещё: то, что ушло, сбрасываем, новое остаётся черновиком
-      const rest = new Map([...draft].filter(([k, v]) => !(sent.has(k) && sent.get(k) === v)));
-      fresh(r.value.settings);
-      if (rest.size) commit(rest, null);
+      const rest = new Map();
+      for (const [k, v] of draft) {
+        const written = sent.get(k);
+        if (written === v) continue;
+        if (written?.[ENTITY_EDIT] && v?.[ENTITY_EDIT]) {
+          if (!sameValue(written.value, v.value)) rest.set(k, { ...v, before: written.value });
+        } else rest.set(k, v);
+      }
+      revision++;
+      fresh(r.value.settings, rest);
       clearBanner();
       flash(FT.saved);
       files.refreshSettings();
       return true;
     }
-    if (r.value && r.value.settings) answer = r.value.settings;
+    if (r.value && r.value.settings) { answer = r.value.settings; revision++; }
     if (r.reason === 'not_applied') banner(T(ST.notApplied, { text: r.text || '' }), dismiss);
     else banner(T(FT.saveError, { reason: r.text || reasonText(r.reason || r.status) }), dismiss);
     changed();
@@ -190,29 +210,42 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
   // --- секрет: сразу, своим тулом ---
   async function writeSecret(k, value) {
     if (readOnly) return false;
+    writingSecrets++;
     let r;
     try { r = await files.writeSecret(id, k, value); } catch (err) { r = { status: 'error', reason: (err && err.reason) || 'other' }; }
+    writingSecrets--;
     if (!alive) return false;
     if (r.status === 'done' && r.value && r.value.settings) {
       answer = r.value.settings;
+      revision++;
       changed();
       flash(FT.saved);
       return true;
     }
     banner(T(ST.secretFailed, { text: r.text || reasonText(r.reason || r.status) }), dismiss);
+    syncTools(); drain();
     return false;
   }
 
   // --- перечитать (черновика нет) ---
-  let reading = false;
-  async function reload() {
-    if (reading || dirty || saving) return;
+  function reload() {
+    pending = true;
+    revision++;
+    drain();
+  }
+  async function drain() {
+    if (!alive || !shown || !pending || reading || dirty || saving || writingSecrets) return;
+    pending = false;
     reading = true;
+    const requested = revision;
     const r = await files.readSettings(id).catch(() => null);
     reading = false;
-    if (!alive || dirty || !r || r.status !== 'done' || !r.value) return;
-    if (!sameValue(r.value, answer)) fresh(r.value);
+    if (!alive) return;
+    if (!shown || dirty || saving || writingSecrets) pending = true;
+    else if (requested === revision && r?.status === 'done' && r.value && !sameValue(r.value, answer)) fresh(r.value);
+    drain();
   }
+  const offSettings = files.watchSettings?.(id, reload);
 
   // --- Ctrl+S ---
   const onKey = (e) => {
@@ -230,7 +263,8 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     get draft() { return draft; },
     get dirty() { return dirty; },
     get readOnly() { return readOnly; },
-    set, reset: (k) => set(k, RESET), revert, undo, redo, save, writeSecret, reload, banner, clearBanner,
+    set, setEntity, reset: (k) => set(k, RESET), revert, undo, redo, save, writeSecret, reload, banner, clearBanner,
+    setShown(value) { shown = value; if (shown) reload(); },
     onChange(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     onReadOnly(fn) { roWatchers.add(fn); return () => roWatchers.delete(fn); },
     addCheck(fn) { checks.add(fn); return () => checks.delete(fn); },
@@ -248,6 +282,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
       clearTimeout(flashTimer);
       els.host.removeEventListener('keydown', onKey, true);
       offLang();
+      if (offSettings) offSettings();
       watchers.clear(); roWatchers.clear(); checks.clear();
       for (const b of [...buttons, ...bannerBtns]) { b.unmount(); b.node.remove(); Button.release(b); }
     },

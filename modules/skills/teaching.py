@@ -123,18 +123,25 @@ def has_rights(ctx, entry, target_id):
 
 async def prepare(ctx, entry, target_id):
     """Подготовить ответ загрузки навыка в активность `target_id`."""
+    generation = ctx.kernel_get_feed_generation_atomic(target_id) if entry.file.replace_grants else None
     body, lines = await instruction(ctx, entry)
     try:
         entry, body, dynamic = await providers.resolve(ctx, entry, body, target_id)
     except providers.ProviderError as error:
         return Prepared(error=texts.text('provider_failed', name=entry.name, reason=error))
     target = ctx.kernel_find_activity_atomic(target_id)
-    printed = target is not None and (body in _loaded_prose(ctx, entry, target_id) if dynamic
-                                      else has_prose(target, body))
-    reapply = dynamic and state.SETTINGS.grant.reapply_dynamic
+    earlier_prose = tuple(_loaded_prose(ctx, entry, target_id)) if dynamic and target is not None else ()
+    printed = target is not None and (body in earlier_prose if dynamic else has_prose(target, body))
+    reapply = entry.file.replace_grants or (dynamic and state.SETTINGS.grant.reapply_dynamic)
     if printed and not reapply and has_rights(ctx, entry, target_id):
         return Prepared()
-    lines += await grants.Granting(ctx, entry, target_id).grant()
+    if entry.file.replace_grants:
+        try:
+            lines += await grants.Granting(ctx, entry, target_id).replace(generation, first_load=not earlier_prose)
+        except ValueError as error:
+            return Prepared(error=texts.text('provider_failed', name=entry.name, reason=error))
+    else:
+        lines += await grants.Granting(ctx, entry, target_id).grant()
     if dynamic and printed:
         summary = texts.text('rights_reapplied', name=entry.name, target=target_id.value)
         return Prepared(report='\n'.join([summary] + lines))

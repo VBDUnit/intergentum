@@ -8,7 +8,7 @@ import importlib
 import json
 import os
 
-from tests.stand.mcp_tools._support import McpStandCase, module_dir, server_entry
+from tests.stand.mcp_tools._support import MODULE, McpStandCase, as_module, module_dir, server_entry
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 40
 
@@ -107,14 +107,23 @@ class ResourceLinksOffTest(McpStandCase):
 
 
 class ListChangedTest(McpStandCase):
+    async def catalog_names(self):
+        with as_module('tester'):
+            view = await self.kernel.modules.kernel_call_module_function_async(
+                MODULE, 'get_settings_catalog', 'mcp_servers')
+        return {row['title'] for row in view['ref']['children']['skill_tools']['rows']}
+
     async def test_tools_list_changed_resyncs_avatars(self):
+        self.assertNotIn('grown', await self.catalog_names())
         await self.call('grow')
         await self.wait_tools('grown')
+        self.assertIn('grown', await self.catalog_names())
         _, texts, _ = await self.call('grown')
         self.assertEqual(texts[-1], 'grown works')
         await self.call('shrink')
         self.assertTrue(await self.wait_for(lambda: not self.kernel.tools.kernel_tool_exists_atomic('grown')),
                         'пропавший тул — аватар снят')
+        self.assertNotIn('grown', await self.catalog_names())
         self.assert_no_warnings(self.kernel)
 
 

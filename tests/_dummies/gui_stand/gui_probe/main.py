@@ -10,6 +10,7 @@ from sync.async_floor import AsyncManualResetEvent
 CALLS = []
 #: Подписчики на «набор элементов палитры изменился» (пара функций — атомарная, решение архитектора 23.10).
 LISTENERS = []
+CATALOG_LISTENERS = []
 #: Медленный ответ о состоянии меню: ждёт, пока тест взведёт.
 SLOW = AsyncManualResetEvent(name='gui-probe-slow')
 _NAMES = []
@@ -215,6 +216,20 @@ def fire(palette):
         handler(palette)
 
 
+async def get_settings_catalog(source):
+    if source != 'devices':
+        raise ValueError(source)
+    return {'first': {'children': {'channels': {'rows': [{'id': 'a.b', 'title': 'First channel'}]}}}}
+
+
+def subscribe_settings_catalog_changed_event_atomic(handler):
+    CATALOG_LISTENERS.append(handler)
+
+
+def unsubscribe_settings_catalog_changed_event_atomic(handler):
+    CATALOG_LISTENERS.remove(handler)
+
+
 #: Меню записи дерева (тест): (что, запись, пункт или пункты).
 FILES_MENU = []
 
@@ -247,10 +262,11 @@ FUNCTIONS = (gui_activity_settings_get, gui_activity_setting_get, gui_activity_s
              gui_activity_menu_click, gui_palette_items, gui_palette_targets, gui_palette_drop, gui_probe_viewer_render,
              gui_probe_view_render, gui_custom_tab_call, gui_files_tree_click, gui_files_menu_state, gui_files_menu_click,
              gui_world_view_frames,
-             gui_world_view_body, gui_custom_tab_download)
+             gui_world_view_body, gui_custom_tab_download, get_settings_catalog)
 
 
-ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_items_changed_event_atomic)
+ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_items_changed_event_atomic,
+          subscribe_settings_catalog_changed_event_atomic, unsubscribe_settings_catalog_changed_event_atomic)
 
 
 def init(ctx):
@@ -263,6 +279,7 @@ def init(ctx):
     from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
     CALLS.clear()
     LISTENERS.clear()
+    CATALOG_LISTENERS.clear()
     VIEW_CALLS.clear()
     TAB_CALLS.clear()
     TREE_CLICKS.clear()

@@ -7,15 +7,49 @@ WARNING и всё по-старому. Прошли — модуль их при
 - то, что помечено `apply = "hot"` (вид нод, меню, рубильник оператора, новый агент, хвост ленты, сроки загрузок), живые серверы читают
   из `state.SETTINGS` в момент действия; размер нод и настройки холста — ещё и уведомлением `look` всем окнам;
 - адрес, трансляция, пределы живого сервера — его конфиг на время жизни: новые значения возьмёт следующий запуск."""
+from kernel.modules import FUNCTION_ATOMIC, STATE_LOADED
 from kernel.notifications import SEVERITY_WARNING
 from kernel.tools import ToolChanges
 
 from modules.gui import schema, state
 
 MODULE = 'gui'
+SUBSCRIBE = 'subscribe_settings_catalog_changed_event_atomic'
+UNSUBSCRIBE = 'unsubscribe_settings_catalog_changed_event_atomic'
+
+
+def announce(target):
+    for server in state.SERVERS.values_snapshot():
+        server.broadcaster.queue_notice('settings_changed', {'target': target})
+
+
+def _events(ctx, module):
+    if not ctx.kernel_module_exists_atomic(module):
+        return set()
+    return {item.name for item in ctx.kernel_get_module_public_functions_atomic(module)
+            if item.function_class == FUNCTION_ATOMIC}
+
+
+async def subscribe_catalogs(payload):
+    ctx = state.CTX
+    subscribed = []
+    for info in ctx.kernel_get_modules_atomic(STATE_LOADED):
+        if {SUBSCRIBE, UNSUBSCRIBE} <= _events(ctx, info.name):
+            ctx.kernel_call_module_function_atomic(info.name, 'subscribe_settings_catalog_changed_event_atomic',
+                                                   announce)
+            subscribed.append(info.name)
+    state.SETTINGS_CATALOG_SUBSCRIPTIONS = tuple(subscribed)
+
+
+def unsubscribe_catalogs(ctx):
+    for module in reversed(state.SETTINGS_CATALOG_SUBSCRIPTIONS):
+        if UNSUBSCRIBE in _events(ctx, module):
+            ctx.kernel_call_module_function_atomic(module, 'unsubscribe_settings_catalog_changed_event_atomic',
+                                                   announce)
 
 
 async def on_settings_changed(payload):
+    announce(payload.module)
     if payload.module != MODULE:
         return
     ctx = state.CTX

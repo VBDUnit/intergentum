@@ -297,6 +297,13 @@ def _rights_parts(path, text):
     return parts
 
 
+def dynamic_grants_line(block):
+    content = [(number, line.strip()) for number, line in block if line.strip()]
+    if len(content) == 1 and content[0][1] == '{{skill.grants}}':
+        return content[0][0]
+    return None
+
+
 def check_dynamic_skill_rights(root, units):
     """Статический аудит отмечает динамические декларации, не запуская их поставщика."""
     out = []
@@ -307,9 +314,9 @@ def check_dynamic_skill_rights(root, units):
             text = stream.read()
         rel = os.path.relpath(path, root).replace(os.sep, '/')
         for block in _grants_blocks(text):
-            content = [(number, line.strip()) for number, line in block if line.strip()]
-            if len(content) == 1 and content[0][1] == '{{skill.grants}}':
-                out.append(Violation(rel, content[0][0], 0, RULE_DYNAMIC_SKILL_RIGHTS,
+            line = dynamic_grants_line(block)
+            if line is not None:
+                out.append(Violation(rel, line, 0, RULE_DYNAMIC_SKILL_RIGHTS,
                                      'права определяются при загрузке, полный набор статически неизвестен'))
     return out
 

@@ -24,6 +24,7 @@ from modules.mcp_tools.avatars import building
 from modules.mcp_tools.configs import variables
 from modules.mcp_tools.feedback import logs
 from modules.mcp_tools.lib import mcpwire
+from modules.mcp_tools.public.events import catalog_changed
 from modules.mcp_tools.servers.connection import ServerConnection
 from modules.mcp_tools.transports import TRANSPORTS
 from modules.mcp_tools.servers.rerun import Rerun
@@ -45,16 +46,18 @@ class ServerUnavailableError(ConnectionError):
 
 
 class ServerRecord:
-    __slots__ = ('config', 'file', 'state', 'connection', 'lifting', 'failure', 'resyncs')
+    __slots__ = ('config', 'config_disabled', 'file', 'state', 'connection', 'lifting', 'failure', 'resyncs', 'skill_tools')
 
-    def __init__(self, config, file):
+    def __init__(self, config, file, config_disabled):
         self.config = config
+        self.config_disabled = config_disabled
         self.file = file
         self.state = DOWN
         self.connection = None
         self.lifting = None
         self.failure = None
         self.resyncs = Rerun()
+        self.skill_tools = None
 
     def liftable(self, settings):
         """Поднимать ли сервер после падения или неудачного старта (вопрос В1): политика `[configs].lift.<сервер>`
@@ -107,7 +110,7 @@ class McpServerManager:
                                               f'{file}: сервер {config.name!r} уже описан в файле {earlier.file} — '
                                               f'запись пропущена')
                 continue
-            self.records.set(config.name, ServerRecord(self.effective(config), file))
+            self.records.set(config.name, ServerRecord(self.effective(config), file, config.disabled))
             order.append(config.name)
         self.order = tuple(order)
 
@@ -145,11 +148,13 @@ class McpServerManager:
         except WaitExhaustedError:
             return None                 # модуль выгружается: писать некому
         self.statuses.schedule()
+        catalog_changed(self.ctx)
         return None
 
     def _begin_lift(self, record, *, sync):
         if record.lifting is None:
             record.state = STARTING
+            record.skill_tools = None
             record.lifting = self.ctx.kernel_spawn_task_non_atomic(self._lift_async, record, sync, awaited=True,
                                                                    name=f'mcp: подъём сервера {record.config.name}')
         return record.lifting
@@ -243,6 +248,8 @@ class McpServerManager:
                     self.ctx.kernel_notify_atomic(SEVERITY_WARNING, 'mcp_tools.list_failed',
                                                   f'сервер MCP {record.config.name!r}: пересинхронизация не удалась '
                                                   f'({type(error).__name__})')
+                    record.skill_tools = None
+                    catalog_changed(self.ctx)
                     return None
                 self._sync(record, connection)
                 if record.resyncs.finish(mark):
@@ -298,6 +305,14 @@ class McpServerManager:
             self.avatars.try_remove(gone.key)
             self.ctx.kernel_spawn_task_non_atomic(self._delete_async, gone.name,
                                                   name=f'mcp: снятие аватара {gone.name}')
+        installed = {avatar.plan.mcp_name: avatar for avatar in self.avatars.values_snapshot()
+                     if avatar.plan.server == record.config.name}
+        rejected = {name for name, _reason in refused}
+        rows = tuple((descriptor, installed.get(descriptor.name), descriptor.name in rejected)
+                     for descriptor in connection.tools)
+        if rows != record.skill_tools:
+            record.skill_tools = rows
+            catalog_changed(self.ctx)
 
     async def _delete_async(self, name):
         """Снять аватар пропавшего MCP-тула: асинхронное удаление дожидается живых вызовов. Тула уже нет (снят
@@ -361,7 +376,7 @@ class McpServerManager:
                                               f'{file}: сервер {config.name!r} уже описан в файле '
                                               f'{wanted[config.name][0]} — запись пропущена')
                 continue
-            wanted[config.name] = (file, self.effective(config))
+            wanted[config.name] = (file, config)
             order.append(config.name)
         for name in self.order:
             if name not in wanted:
@@ -371,16 +386,18 @@ class McpServerManager:
                     await self._retire_async(record, drop_avatars=True)
         lifts = []
         for name in order:
-            file, config = wanted[name]
+            file, source = wanted[name]
+            config = self.effective(source)
             record = self.record(name)
             if record is None:
-                record = ServerRecord(config, file)
+                record = ServerRecord(config, file, source.disabled)
                 self.records.set(name, record)
                 if not config.disabled:
                     lifts.append(record)
                 continue
             relaunch = not record.config.same_launch(config) or record.config.disabled != config.disabled
             record.config, record.file = config, file
+            record.config_disabled = source.disabled
             if relaunch:
                 await self._retire_async(record, drop_avatars=config.disabled)
                 if not config.disabled:
@@ -388,6 +405,7 @@ class McpServerManager:
             elif record.connection is not None and record.connection.alive():
                 self.resync(record)
         self.order = tuple(order)
+        catalog_changed(self.ctx)
         handles = [(record, self._begin_lift(record, sync=False)) for record in lifts]
         for record, handle in handles:
             connection, _ = await handle.result_async(self._sane)
@@ -398,6 +416,7 @@ class McpServerManager:
 
     async def _retire_async(self, record, *, drop_avatars):
         connection, record.connection, record.state = record.connection, None, DOWN
+        record.skill_tools = None
         if connection is not None:
             await connection.close_async()
         if drop_avatars:

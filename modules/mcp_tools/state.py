@@ -22,13 +22,14 @@ OAUTH_SHARED = None
 #: Записи своих настроек — по одной (`own_settings.py`): копия, изменения, запись; встречные записи модуля иначе
 #: ловили бы «настройки изменились с момента чтения».
 SETTINGS_WRITES = None
+CATALOG_HANDLERS = None
 
 
 def reset():
     global CTX, SETTINGS, ADAPTERS, MANAGER, SUBSCRIPTIONS, SAMPLING_WAITS, RESTORED_ROOMS, WATCHERS, OAUTH_FLOWS, \
-        OAUTH_SHARED, SETTINGS_WRITES
+        OAUTH_SHARED, SETTINGS_WRITES, CATALOG_HANDLERS
     from sync.async_floor import AsyncLock
-    from sync.collections_rw import ReadWriteDict
+    from sync.collections_rw import ReadWriteDict, ReadWriteList
     CTX = None
     SETTINGS = None
     ADAPTERS = ()
@@ -40,6 +41,7 @@ def reset():
     OAUTH_FLOWS = ReadWriteDict('mcp_tools.oauth_flows')
     OAUTH_SHARED = ReadWriteDict('mcp_tools.oauth_shared')
     SETTINGS_WRITES = AsyncLock('mcp_tools.settings_writes')
+    CATALOG_HANDLERS = ReadWriteList('mcp_tools.catalog_handlers')
 
 
 def alive():

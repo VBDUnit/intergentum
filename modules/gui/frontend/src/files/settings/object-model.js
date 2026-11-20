@@ -19,10 +19,12 @@ import { inferType, sameValue, KERNEL_SECTIONS, KERNEL_MK } from './model.js';
 import { literal } from './edit.js';
 
 export const RESET = Symbol('settings.reset');
+export const ENTITY_EDIT = Symbol('settings.entity_edit');
 const SECRET_SHOWN = '•';          // «задан» для контрола секрета (значение не показывается никогда)
 
 const pathKey = (path) => path.join('\u0000');
 const hasMarkup = (mk) => !!mk && Object.keys(mk).length > 0;
+const childrenOf = (mk) => Array.isArray(mk?.children) ? mk.children : [];
 
 // ключ строкой по пути (часть с точкой — в двойных кавычках), как в ответе тула
 export function dottedKey(path) {
@@ -44,13 +46,15 @@ export function effectiveOf(entry, draft) {
 }
 
 function assign(tree, path, value) {
+  const put = (owner, key, item) => Object.defineProperty(owner, key,
+    { value: item, writable: true, enumerable: true, configurable: true });
   let node = tree;
   for (let i = 0; i < path.length - 1; i++) {
     const p = path[i];
-    if (!node[p] || typeof node[p] !== 'object' || Array.isArray(node[p])) node[p] = {};
+    if (!Object.hasOwn(node, p) || !node[p] || typeof node[p] !== 'object' || Array.isArray(node[p])) put(node, p, {});
     node = node[p];
   }
-  node[path[path.length - 1]] = value;
+  put(node, path[path.length - 1], value);
 }
 
 export function buildObjectModel(answer, draft = new Map()) {
@@ -65,7 +69,10 @@ export function buildObjectModel(answer, draft = new Map()) {
   const sections = new Map([['', root]]);
   const sets = new Map();                  // 'a.b' → набор сущностей
   const fields = new Map();                // 'a.b' → поле вне сущностей
+  const entityFields = new Map();
   const data = {};
+  const entries = new Map(answer.settings.map((e) => [e.key, e]));
+  const nested = new Set(answer.settings.flatMap((e) => childrenOf(e.markup)));
   const sectionMk = new Map((answer.sections || []).map((s) => [pathKey(s.path), s.markup || {}]));
   const setPaths = answer.settings.filter((e) => e.markup && e.markup.type === 'entities').map((e) => e.path);
   const underSet = (path) => setPaths.some((sp) => path.length >= sp.length && sp.every((p, i) => path[i] === p));
@@ -118,14 +125,16 @@ export function buildObjectModel(answer, draft = new Map()) {
   for (const entry of answer.settings) {
     const path = entry.path;
     const mk = { ...(KERNEL_MK[path.join('.')] || {}), ...(entry.markup || {}) };
-    const parent = parentOf(path);
     if (mk.type === 'entities') {
       const eff = effectiveOf(entry, draft);
-      const set = entitySet(entry, mk, eff, parent);
-      assign(data, path, eff.value);
-      sets.set(path.join('.'), set);
+      assign(data, path, clone(eff.value));
+      if (!nested.has(entry.key)) {
+        const catalog = mk.catalog ? answer.catalogs?.[mk.catalog] || { unavailable: true } : null;
+        parentOf(path).children.push(entitySet(entry, mk, eff, catalog));
+      }
       continue;
     }
+    const parent = parentOf(path);
     if (entry.secret) {
       const f = makeField(entry, path, mk, entry.secret_set ? SECRET_SHOWN : '', '', !!entry.secret_set, true, parent, { secretSet: entry.secret_set });
       f.type = 'secret';
@@ -140,17 +149,23 @@ export function buildObjectModel(answer, draft = new Map()) {
     fields.set(path.join('.'), f);
     if (present) assign(data, path, eff.value);
   }
+  for (const edit of draft.values()) if (edit?.[ENTITY_EDIT]) assign(data, edit.path, edit.value);
 
-  function entitySet(entry, mk, eff, parent) {
+  function entitySet(entry, mk, eff, catalog, rows, lineage = []) {
     const value = eff.value;
     const aot = Array.isArray(value) || (value == null && Array.isArray(entry.default));
     const set = { kind: 'entities', path: entry.path, aot, title: mk.title || null, help: mk.help || null, item: mk.item || null, label: mk.label || null,
       template: mk.template || {}, unique: mk.unique || null, def: mk.default, tab: mk.tab ? String(mk.tab) : null, header: null, entities: [],
-      k: entry.key, value, changed: eff.changed, drafted: eff.drafted };
+      k: entry.key, value, changed: eff.changed, drafted: eff.drafted, mk, managed: !!catalog,
+      status: rows?.status || (catalog?.unavailable ? { ref: 'catalogUnavailable' } : null) };
+    sets.set(lineage.length ? JSON.stringify([...lineage, entry.key]) : entry.path.join('.'), set);
     const secrets = entry.secrets || {};
-    const list = aot ? (value || []).map((v, i) => [i, v]) : Object.entries(value || {});
-    list.forEach(([name, fieldsOf], index) => {
-      const e = { name: aot ? null : name, index, header: null, fields: [], set };
+    const list = rows ? (rows.rows || []).map((row) => [row.id, Object.hasOwn(value || {}, row.id) ? value[row.id] : {}, row])
+      : aot ? (value || []).map((v, i) => [i, v]) : Object.entries(value || {}).map(([name, fields]) =>
+        [name, fields, Object.hasOwn(catalog?.rows || {}, name) ? catalog.rows[name] : null]);
+    list.forEach(([name, fieldsOf, record], index) => {
+      const e = { name: aot ? null : name, index, header: null, fields: [], children: [], set,
+        scope: {}, record };
       const own = fieldsOf && typeof fieldsOf === 'object' ? fieldsOf : {};
       const names = [...Object.keys(set.template), ...Object.keys(own).filter((n) => !(n in set.template))];
       for (const fname of names) {
@@ -162,8 +177,15 @@ export function buildObjectModel(answer, draft = new Map()) {
           f = makeField(null, path, tmk, isSet ? SECRET_SHOWN : '', '', !!isSet, true, null, { secretSet: isSet ?? null });
           f.type = 'secret';
         } else {
-          const present = fname in own;
-          f = makeField(null, path, tmk, present ? own[fname] : tmk.default, tmk.default, false, present, null, {});
+          const present = Object.hasOwn(own, fname);
+          const saved = present ? own[fname] : tmk.default;
+          const edit = draft.get(dottedKey(path));
+          const fieldDrafted = !!edit?.[ENTITY_EDIT];
+          const current = fieldDrafted ? edit.value : saved;
+          const sparse = !!catalog && !aot && !tmk.readonly && tmk.default !== undefined;
+          f = makeField(null, path, tmk, current, tmk.default, sparse && !sameValue(current, tmk.default),
+            present || sparse, null, { sparse, saved, drafted: fieldDrafted });
+          e.scope[fname] = current;
         }
         f.key = [fname];
         f.entity = e;
@@ -171,10 +193,20 @@ export function buildObjectModel(answer, draft = new Map()) {
         f.fieldName = fname;
         f.k = dottedKey(path);
         e.fields.push(f);
+        entityFields.set(f.k, f);
+      }
+      for (const key of childrenOf(mk)) {
+        const child = entries.get(key);
+        if (!child || child.markup?.type !== 'entities' || key === entry.key ||
+          lineage.some(([ancestor]) => ancestor === key)) continue;
+        const childRows = record?.children?.[key] || { rows: [] };
+        const next = entitySet(child, child.markup, effectiveOf(child, draft), catalog || {}, childRows,
+          [...lineage, [entry.key, name]]);
+        next.parentEntity = e;
+        e.children.push(next);
       }
       set.entities.push(e);
     });
-    parent.children.push(set);
     return set;
   }
 
@@ -220,7 +252,8 @@ export function buildObjectModel(answer, draft = new Map()) {
 
   page.children = root.children;
   page.root = root;
-  return { ok: true, page, fields, sets, sections, data, errors: [], target: answer.target, changedSinceStart: !!answer.changed_since_start };
+  return { ok: true, page, fields, entityFields, sets, sections, data, errors: [], target: answer.target,
+    changedSinceStart: !!answer.changed_since_start };
 }
 
 // --- наборы сущностей: новое значение набора целиком ---

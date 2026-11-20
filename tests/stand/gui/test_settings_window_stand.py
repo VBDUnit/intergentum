@@ -10,6 +10,7 @@ import tomllib
 from tests._support.settings import current_settings_path
 from tests.stand.gui._support import MODULE, PROBE
 from tests.stand.gui.test_actions_stand import ActionsCase
+from tests.stand.gui.test_stream_stand import NOTICE, records
 
 FPS = 'stream.fps'
 
@@ -80,6 +81,35 @@ class WriteTest(SettingsWindowCase):
         self.assertEqual((status, reason), ('refused', 'bad_changes'))
         status, reason, _, _ = await self.intent('write_settings', target=MODULE, changes=[])
         self.assertEqual((status, reason), ('refused', 'bad_changes'))
+
+
+class CatalogTest(SettingsWindowCase):
+    async def test_catalog_and_point_edits_keep_independent_fields_and_refuse_a_conflict(self):
+        loaded = await self.result_of('read_settings', target=PROBE)
+        catalog = loaded['value']['catalogs']['devices']['rows']
+        self.assertEqual(catalog['first']['children']['channels']['rows'][0]['id'], 'a.b')
+        self.assertEqual(self.entry(loaded['value'], 'channels')['value'], {})
+        path = ['channels', 'a.b']
+
+        async def edit(field, before, value):
+            return await self.result_of('write_settings', target=PROBE, entity_changes=[
+                {'path': [*path, field], 'before': before, 'value': value}])
+
+        result = await edit('rule', '', 'line 1\nline 2')
+        self.assertEqual(result['status'], 'done', result)
+        result = await edit('enabled', True, False)
+        self.assertEqual(result['status'], 'done', result)
+        result = await edit('rule', '', 'conflicting edit')
+        self.assertEqual((result['status'], result['reason']), ('refused', 'not_applied'), result)
+        self.assertEqual(self.current(PROBE)['channels'], {'a.b': {'rule': 'line 1\nline 2', 'enabled': False}})
+
+    async def test_catalog_invalidation_reaches_the_same_settings_notice(self):
+        [handler] = self.probe.CATALOG_LISTENERS
+        handler(PROBE)
+        await self.broadcaster.tick()
+        self.assertTrue(await self.wait_for(lambda: any(
+            item.fields[2] == 'settings_changed' and item.fields[3] == {'target': PROBE}
+            for item in records(bytes(self.stream.body), NOTICE))))
 
 
 class SecretTest(SettingsWindowCase):

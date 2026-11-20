@@ -6,12 +6,14 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import asyncio
 import importlib
 import os
 import shutil
 from types import SimpleNamespace
 
 from kernel.entities.meta import AREA_GLOBAL
+from sync.async_floor import AsyncManualResetEvent
 from tests.stand.skills._support import COPIES, MODULE, SHELF, TESTER, SkillsStandCase, as_module, module_set, skill_text
 
 SCAN_ERROR = 'skills.scan_error'
@@ -518,6 +520,78 @@ class DynamicSkillWithoutReapplyTest(DynamicSkillsCase):
         self.assertEqual(again.message.meta.try_get(AREA_GLOBAL, 'tool_noop'), (True, True), again.text)
         self.assertEqual(len(self.provider.SKILL_CALLS), 2)
         self.assertFalse(self.allowed(self.pupil, 'shelf_scope', {'path': '/second/a'}))
+
+
+class DynamicSkillReplacementTest(DynamicSkillsCase):
+    SETTINGS = '[grant]\nreapply_dynamic = false\n'
+
+    def prepare_shelf(self):
+        self.put_skill('dynamic-writer', skill_text('dynamic-writer', body='{{skill.instructions}}\n',
+                                                   grants='{{skill.grants}}',
+                                                   head='metadata:\n  grant_mode: replace'))
+
+    async def test_reload_replaces_only_recipient_pack_even_when_the_prose_is_the_same(self):
+        self.declare('/before')
+        other = self.agent()
+        await self.grant(self.pupil, {'tool': 'write_file', 'arguments': {
+            'path': {'constraint': 'assert: str.starts_with\nprefix: /other'},
+            'text': {'constraint': 'assert: str.starts_with\nprefix: ""'},
+        }})
+        self.assertIn('Skill dynamic-writer loaded', (await self.load()).text)
+        await self.tool(other, 'load_skill', (('skill_name', 'dynamic-writer'),))
+        self.declare('/after')
+        self.assertTrue(self.allowed(self.pupil, 'shelf_scope', {'path': '/before/a'}))
+        self.assertIn('Processed the current rights declaration', (await self.load()).text)
+        self.assertFalse(self.allowed(self.pupil, 'shelf_scope', {'path': '/before/a'}))
+        self.assertTrue(self.allowed(self.pupil, 'shelf_scope', {'path': '/after/a'}))
+        self.assertTrue(self.allowed(other, 'shelf_scope', {'path': '/before/a'}))
+        self.assertTrue(self.allowed(self.pupil, 'write_file', {'path': '/other/a', 'text': 'x'}))
+
+        self.provider.SKILL_VALUES['grants'] = {'tools': [{'tool': 'shelf_scope', 'arguments': 'invalid'}]}
+        self.assertIn('could not be loaded', (await self.load()).text)
+        self.assertTrue(self.allowed(self.pupil, 'shelf_scope', {'path': '/after/a'}))
+        self.provider.SKILL_VALUES['grants'] = {'tools': []}
+        self.assertIn('Processed the current rights declaration', (await self.load()).text)
+        self.assertFalse(self.allowed(self.pupil, 'shelf_scope', {'path': '/after/a'}))
+        self.assertTrue(self.allowed(self.pupil, 'write_file', {'path': '/other/a', 'text': 'x'}))
+
+    async def test_interroom_receiver_replaces_its_targets_pack(self):
+        self.declare('/before')
+        teacher = self.agent()
+        arguments = (('activity_id', self.pupil.value), ('skill', 'dynamic-writer'))
+        self.assertIn('Taught dynamic-writer', (await self.tool(teacher, 'load_skill_for', arguments)).text)
+        self.assertTrue(self.allowed(self.pupil, 'shelf_scope', {'path': '/before/a'}))
+        self.provider.SKILL_VALUES['grants'] = {'tools': []}
+        request = SimpleNamespace(payload={'target': self.pupil.value, 'skill': 'dynamic-writer',
+                                            'author': teacher.value})
+        reply = await self.code('handlers.requests').on_teach_request(request)
+        self.assertIn('Processed the current rights declaration', reply['report'])
+        self.assertFalse(self.allowed(self.pupil, 'shelf_scope', {'path': '/before/a'}))
+
+    async def test_replacement_cannot_apply_across_a_concurrent_role_change(self):
+        self.declare('/new-role-must-not-get-this')
+        gate = AsyncManualResetEvent()
+
+        async def pause_provider():
+            await gate.wait(lambda: True)
+
+        self.provider.SKILL_WAIT = pause_provider
+        loading = asyncio.create_task(self.load())
+        try:
+            self.assertTrue(await self.wait_for(lambda: bool(self.provider.SKILL_CALLS)))
+            roles = os.path.join(module_set(self.COPIES)[0], SHELF, '.roles')
+            os.makedirs(roles, exist_ok=True)
+            path = os.path.join(roles, 'replacement.md')
+            with open(path, 'w', encoding='utf-8') as stream:
+                stream.write('---\nname: replacement\ntitles: {en: Replacement, ru: Замена}\n'
+                             'description: {en: Test, ru: Тест}\n---\nReplacement role.\n')
+            self.addCleanup(os.remove, path)
+            await self.call_module_async('roles', 'roles_set', self.pupil, path)
+        finally:
+            gate.set()
+            outcome = await loading
+        self.assertIn('the recipient feed changed', outcome.text)
+        self.assertFalse(self.allowed(self.pupil, 'shelf_scope', {'path': '/new-role-must-not-get-this/a'}))
 
 
 class InterroomTest(SkillsStandCase):

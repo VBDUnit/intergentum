@@ -114,6 +114,10 @@ BANK = {
                              'en': 'changes is a YAML mapping «key: value» (the key as in a read_settings answer, null '
                                    'returns the default): {error}'},
     'settings_bad_value': {'ru': '{key}: {error}', 'en': '{key}: {error}'},
+    'settings_bad_operation': {'ru': 'Некорректная операция изменения поля настроек.',
+                               'en': 'Invalid settings field edit.'},
+    'settings_field_conflict': {'ru': 'Поле изменилось после чтения. Сохранённое значение нужно сверить с черновиком.',
+                                'en': 'This field changed since it was read. Check the saved value against your draft.'},
     'settings_secret_value': {'ru': '{key} — секрет: значением настроек не задаётся, оно легло бы в ленту открытым; задай '
                                     'его тулом write_secret_setting',
                               'en': '{key} is a secret: it is not set as a settings value, it would lie in the feed in the '

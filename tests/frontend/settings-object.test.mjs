@@ -3,8 +3,9 @@
 // Модель формы настроек из копии настроек (канон v26.131): копия того же вида, что отдаёт команда read_settings модуля
 // gui (здесь — от макета), черновик поверх, наборы сущностей целиком, секрет — только «задан ли».
 // Запуск: node tests/frontend/settings-object.test.mjs
-import { buildObjectModel, RESET, dottedKey, setValueWithField, setValueWithAdded, setValueWithout, setValueRenamed, setValueDuplicated } from '../../modules/gui/frontend/src/files/settings/object-model.js';
+import { buildObjectModel, ENTITY_EDIT, RESET, dottedKey, setValueWithField, setValueWithAdded, setValueWithout, setValueRenamed, setValueDuplicated } from '../../modules/gui/frontend/src/files/settings/object-model.js';
 import { createMockSettings } from '../../modules/gui/frontend/src/stream/mock/mock-settings.js';
+import { evalWhen } from '../../modules/gui/frontend/src/files/settings/when.js';
 
 let failed = 0;
 const check = (cond, what, extra) => { if (!cond) { failed++; console.log('FAIL', what, extra ?? ''); } else console.log('ok  ', what); };
@@ -65,6 +66,30 @@ const copy = (target) => mock.read({ target }).value;
 
 // 4. Ключ с точкой внутри части
 check(dottedKey(['imports', 'lm.studio', 'enabled']) === 'imports."lm.studio".enabled', 'часть с точкой — в кавычках');
+
+{
+  const entry = (key, value, markup) => ({ key, path: [key], value, markup });
+  const answer = { settings: [
+    entry('devices', { a: { enabled: true }, b: { enabled: false } },
+      { type: 'entities', catalog: 'devices', children: ['channels'], template: { enabled: { default: true } } }),
+    entry('channels', {}, { type: 'entities', when: './enabled == true', template: {
+      rule: { type: 'text', default: '', presets: [{ title: { en: 'Example', ru: 'Пример' }, text: 'a\nb' }] },
+    } }),
+  ], catalogs: { devices: { rows: { a: { children: { channels: { rows: [{ id: 'a.1', title: 'Channel' }] } } } } } } };
+  const path = ['channels', 'a.1', 'rule'];
+  const draft = new Map([[dottedKey(path), { [ENTITY_EDIT]: true, path, before: '', value: 'saved later\n' }],
+    ['devices.a.enabled', { [ENTITY_EDIT]: true, path: ['devices', 'a', 'enabled'], before: true, value: false }]]);
+  const model = buildObjectModel(answer, draft);
+  const [a, b] = model.sets.get('devices').entities;
+  const [channels] = a.children;
+  const field = channels.entities[0].fields[0];
+  check(model.page.children.length === 1 && channels.managed && b.children[0].entities.length === 0,
+    'каталог вложен в нужную карточку и не выводится отдельным свитком');
+  check(!evalWhen(channels.mk.when, model.data, a.scope) && evalWhen('devices.a.enabled == false', model.data)
+    && answer.settings[0].value.a.enabled, 'оба вида условий учитывают черновик, копия остаётся прежней');
+  check(field.value === 'saved later\n' && field.saved === '' && field.mk.presets[0].text === 'a\nb',
+    'точечный черновик и текст шаблона сохраняют переводы строк');
+}
 
 console.log(failed ? `\n${failed} FAIL` : '\nвсё ok');
 process.exitCode = failed ? 1 : 0;

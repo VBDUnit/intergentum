@@ -27,6 +27,7 @@ FUNCTIONS = ()
 SUBSCRIPTIONS = ()
 #: Подписки у модулей с палитрами: пары (модуль, обработчик) — для отписки в `unload`.
 PALETTE_SUBSCRIPTIONS = ()
+SETTINGS_CATALOG_SUBSCRIPTIONS = ()
 #: Словарь автотокенов (`data/token_words.txt`) — данные поставки, читаются один раз.
 TOKEN_WORDS = None
 #: Память связей (`handlers/links.LinkWatch`): текущие ожидания, письма без адресата в аргументах, кеш смысла тулов.
@@ -56,6 +57,7 @@ CONFIRMS = ConcurrentDict(name='gui-confirms')
 
 def reset():
     global CTX, SETTINGS, ACTS, TOOLS, SERVERS, PORTS, TOKEN_WORDS, CONTRIBUTIONS, FUNCTIONS, SUBSCRIPTIONS, PALETTE_SUBSCRIPTIONS
+    global SETTINGS_CATALOG_SUBSCRIPTIONS
     global LINKS, GRANTS_SUBSCRIPTION, VIEWERS, VIEWER_TYPES, SCANNED, ASK_WAITERS, JOURNAL, JOURNAL_SEQ
     global RESEAT_LIVE, SEATS, ASSERTIONS, CONFIRMS
     CTX = None
@@ -70,6 +72,7 @@ def reset():
     FUNCTIONS = ()
     SUBSCRIPTIONS = ()
     PALETTE_SUBSCRIPTIONS = ()
+    SETTINGS_CATALOG_SUBSCRIPTIONS = ()
     LINKS = None
     GRANTS_SUBSCRIPTION = None
     VIEWERS = ConcurrentDict(name='gui-viewers')

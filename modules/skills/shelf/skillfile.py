@@ -50,6 +50,7 @@ class SkillFile:
     extra: dict
     grants_error: str | None
     dynamic_grants: bool = False
+    replace_grants: bool = False
 
 
 def _split(text):
@@ -200,4 +201,9 @@ def parse(ctx, text, folder_name, forbidden):
     except GrantsBlockError as problem:
         tools, deny, dynamic_grants, error = (), (), False, str(problem)
     tools, dropped = filter_grants(tools, forbidden)
-    return SkillFile(name, description, _prose(body).lstrip('\n'), tools, deny, dropped, extra, error, dynamic_grants)
+    metadata = head.get('metadata')
+    replace = isinstance(metadata, dict) and metadata.get('grant_mode') == 'replace'
+    if replace and not dynamic_grants:
+        raise SkillFileError('grant_mode: replace requires a dynamic tool-grants block')
+    return SkillFile(name, description, _prose(body).lstrip('\n'), tools, deny, dropped, extra, error, dynamic_grants,
+                     replace)

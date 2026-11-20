@@ -553,6 +553,10 @@ body { background: var(--app-bg); }
 .sform-ent__label { color: var(--ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sform-ent__tools { display: flex; flex-wrap: wrap; gap: 2px; flex: none; margin-left: auto; }
 .sform-ent__body { padding: 0 var(--sp-2) var(--sp-1); }
+.sform-ent__summary { padding: 0 var(--sp-2) var(--sp-1); overflow-wrap: anywhere; font-size: var(--sz-xs); }
+.sform-field--in-header { display: flex; align-items: center; gap: var(--sp-2); padding: 0; border: 0; }
+.sform-field--in-header .sform-field__label { white-space: normal; }
+.sform-preset-help { flex-basis: 100%; color: var(--ink-dim); font-size: var(--sz-xs); }
 .sform-ent[data-collapsed] .sform-ent__body { display: none; }
 .sform-name { flex: 0 1 200px; }
 /* текст не разбирается */

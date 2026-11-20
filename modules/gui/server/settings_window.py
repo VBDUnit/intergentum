@@ -113,8 +113,11 @@ def window_shape(answer):
         settings.append(item)
     sections = [{'path': list(split_key(str(section['path']))), 'markup': _plain(section.get('markup') or {})}
                 for section in answer.get('sections') or () if isinstance(section, dict) and section.get('path')]
-    return {'target': str(answer.get('target') or ''), 'changed_since_start': bool(answer.get('changed_since_start')),
-            'header': _plain(answer.get('header') or {}), 'sections': sections, 'settings': settings}
+    result = {'target': str(answer.get('target') or ''), 'changed_since_start': bool(answer.get('changed_since_start')),
+              'header': _plain(answer.get('header') or {}), 'sections': sections, 'settings': settings}
+    if isinstance(answer.get('catalogs'), dict):
+        result['catalogs'] = _plain(answer['catalogs'])
+    return result
 
 
 def coerced(shape, key, value):
@@ -149,6 +152,21 @@ def _same(a, b):
     if isinstance(a, list) and isinstance(b, list):
         return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
     return a == b
+
+
+def _entity_value(shape, path, value):
+    """Значение для проверки записи с учётом умолчания поля сущности."""
+    for entry in (shape or {}).get('settings', ()):
+        if entry['path'] != list(path[:-2]):
+            continue
+        spec = (entry.get('markup') or {}).get('template', {}).get(path[-1], {})
+        if 'default' in spec and not spec.get('readonly') and spec.get('type') != 'secret':
+            rows = entry.get('value') or {}
+            if isinstance(rows, dict):
+                row = rows.get(path[-2], {})
+                if isinstance(row, dict):
+                    return _same(row.get(path[-1], spec['default']), spec['default'] if value is None else value)
+    return False
 
 
 def secret_state(shape, key):
@@ -236,8 +254,9 @@ class SettingsWindow:
 
     async def write_settings(self, args, command):
         target = self._target(args)
-        pairs = args.get('changes')
-        if not isinstance(pairs, (list, tuple)) or not pairs:
+        pairs = args.get('changes', ())
+        edits = args.get('entity_changes', ())
+        if not isinstance(pairs, (list, tuple)) or not isinstance(edits, (list, tuple)) or not (pairs or edits):
             raise Refused('bad_changes')
         changes = {}
         for pair in pairs:
@@ -248,14 +267,25 @@ class SettingsWindow:
             except ValueError as error:
                 raise Refused('bad_changes', str(error)) from None
             changes[pair[0]] = coerced(self._last.get(target), pair[0], _plain(pair[1]))
-        text = self._ctx.kernel_dump_yaml_non_atomic(changes)
+        sparse = []
+        for edit in edits:
+            if not isinstance(edit, dict) or set(edit) != {'path', 'before', 'value'}:
+                raise Refused('bad_changes')
+            path = edit['path']
+            if not isinstance(path, (list, tuple)) or len(path) < 3 or not all(
+                    isinstance(part, str) and part for part in path):
+                raise Refused('bad_changes')
+            sparse.append(_plain(edit))
+        operations = [{'key': key, 'value': value} for key, value in changes.items()] + sparse if sparse else changes
+        text = self._ctx.kernel_dump_yaml_non_atomic(operations)
 
         async def job():
             outcome = await self._server.calls.run(WRITE_TOOL, (('target', target), ('changes', text)))
             if outcome.status != DONE:
                 return outcome.status, outcome.reason, outcome.text, None
             shape, _ = await self._read(target)
-            if shape is not None and all(applied(shape, key, value) for key, value in changes.items()):
+            if shape is not None and all(applied(shape, key, value) for key, value in changes.items()) and all(
+                    _entity_value(shape, edit['path'], edit['value']) for edit in sparse):
                 return DONE, None, outcome.text, {'settings': shape}
             return REFUSED, 'not_applied', outcome.text, {'settings': shape}
         return self._accept(command, job)

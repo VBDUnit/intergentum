@@ -39,19 +39,24 @@ from kernel.modules import FUNCTION_ASYNC
 
 SKILL_CALLS = []
 SKILL_VALUES = {}
+SKILL_WAIT = None
 _init_shelf = init
 _unload_shelf = unload
 
 
 async def get_skill_body(name, keys, target):
     SKILL_CALLS.append((name, keys, target))
+    if SKILL_WAIT is not None:
+        await SKILL_WAIT()
     return {key: SKILL_VALUES[key] for key in keys if key in SKILL_VALUES}
 
 
 def init(ctx):
+    global SKILL_WAIT
     _init_shelf(ctx)
     SKILL_CALLS.clear()
     SKILL_VALUES.clear()
+    SKILL_WAIT = None
     ctx.kernel_register_public_function_atomic('get_skill_body', get_skill_body, 'Данные навыка', FUNCTION_ASYNC)
 
 

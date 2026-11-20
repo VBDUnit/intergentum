@@ -38,6 +38,7 @@ NEEDED = {'roles_identify': FUNCTION_ATOMIC, 'roles_get_tool_grants_list': FUNCT
           'roles_set_tool_grant': FUNCTION_ASYNC, 'roles_extend_tool_argument_limit': FUNCTION_ASYNC}
 CHECK_CALL = 'recognizer_check_tool_call'
 CHECK_RIGHTS = 'roles_check_rights'
+REPLACE_GRANTS = 'roles_replace_skill_grants'
 
 
 def _functions(ctx, module):
@@ -135,6 +136,30 @@ class Granting:
             return False
         return True
 
+    def _set_markers(self):
+        role = self.ctx.kernel_call_module_function_atomic(ROLES, 'roles_identify', self.target_id)
+        self.markers = ((SKILL_MARKER, self.entry.name), (ROLE_MARKER, role[1] if role is not None else ''))
+
+    async def replace(self, generation, *, first_load):
+        """Применить полную декларацию. Ошибка прерывает загрузку навыка."""
+        if _functions(self.ctx, ROLES).get(REPLACE_GRANTS) != FUNCTION_ASYNC:
+            raise ValueError(texts.text('no_grant_api'))
+        tools = []
+        for spec in self.entry.file.tools:
+            found = self.ctx.kernel_find_tool_atomic(spec['tool'], True)
+            if found is not None and dict(found[0].meta).get(ONLY_DIRECT):
+                self._refused(spec['tool'], texts.text('reason_direct'))
+            else:
+                tools.append(spec)
+        await self.ctx.kernel_call_module_function_async(ROLES, REPLACE_GRANTS, self.target_id, self.entry.name,
+                                                         tools, self.entry.file.deny, generation)
+        if self.entry.file.dropped:
+            self.lines.append(texts.text('dropped', tools=', '.join(self.entry.file.dropped)))
+        if first_load and state.SETTINGS.grant.skill_folder_auto and _roles_ready(self.ctx):
+            self._set_markers()
+            await self._attempt(state.SETTINGS.grant.folder_tool, self._folder)
+        return self.lines
+
     async def grant(self):
         """Выдать права навыка и право на его папку → строки ответа."""
         ctx = self.ctx
@@ -144,8 +169,7 @@ class Granting:
             if file.tools or file.deny or state.SETTINGS.grant.skill_folder_auto:
                 self.lines.append(texts.text('no_grant_api'))
             return self.lines
-        role = ctx.kernel_call_module_function_atomic(ROLES, 'roles_identify', self.target_id)
-        self.markers = ((SKILL_MARKER, self.entry.name), (ROLE_MARKER, role[1] if role is not None else ''))
+        self._set_markers()
         granted = []
         for spec in file.tools:
             if await self._attempt(spec['tool'], lambda spec=spec: self._right(spec)):

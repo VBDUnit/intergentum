@@ -4,13 +4,14 @@
 
 Читает конфиги серверов MCP всех общепринятых форматов, поднимает серверы и регистрирует их тулы как обычные тулы
 системы — аватары. Протокол — либа `mcpwire` (оригинал здесь, `lib/mcpwire/`); транспорт — акты ядра; своих актов,
-утверждений, эффекторов и публичных функций нет. `init`: состояние → настройки → адаптеры конфигов и чтение файлов →
-менеджер серверов → подписка последней. Серверы поднимаются по «все модули загружены»: подъём — асинхронный
+утверждений и эффекторов нет. `init`: состояние → настройки → адаптеры конфигов и чтение файлов → менеджер серверов →
+публичные функции поставщиков и подписки. Серверы поднимаются по «все модули загружены»: подъём — асинхронный
 ввод-вывод, в `init` ему не место. Аватары — динамические: их регистрирует шаг `_register_avatar` этого файла,
 который менеджер серверов зовёт после опроса сервера (регистрация живёт в `main.py` и тогда, когда она по ходу).
 Состояния модуля в кадре снимка нет (арх §4): серверы и сессии — свойства живого процесса.
 """
 from modules.mcp_tools import schema, snapshot, state, texts
+from modules.mcp_tools.public import events, skill
 
 ALL_MODULES_LOADED = 'all_modules_loaded_atomic'
 META_CHANGED = 'after_kernel_change_message_meta_atomic'
@@ -90,6 +91,8 @@ def init(ctx):
     state.CTX = ctx
     _settings(ctx)
     _configs(ctx)
+    for name, function, function_class, description in events.FUNCTIONS + skill.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, function_class)
     _subscriptions(ctx)
     _watchers(ctx)
     return None
@@ -115,6 +118,8 @@ def unload(ctx):
         watcher.close()
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
+    for name, *_ in reversed(events.FUNCTIONS + skill.FUNCTIONS):
+        ctx.kernel_unregister_public_function_atomic(name)
     if state.MANAGER is not None:
         for avatar in reversed(state.MANAGER.avatars.values_snapshot()):
             try:

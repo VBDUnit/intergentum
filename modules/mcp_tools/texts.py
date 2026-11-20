@@ -8,6 +8,17 @@ LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
 
 BANK = {
+    'skill_list_unavailable': {'ru': 'Список тулов пока недоступен.', 'en': 'The tool list is currently unavailable.'},
+    'skill_bad_schema': {'ru': 'Не удалось разобрать схему аргументов.', 'en': 'The argument schema could not be read.'},
+    'skill_not_registered': {'ru': 'Регистрация тула не состоялась. Подробности в оповещениях.',
+                             'en': 'Tool registration failed. See notifications for details.'},
+    'skill_tool_constraints': {'ru': 'Выдача права приостановлена до исправления ограничений аргументов.',
+                               'en': 'This permission is withheld until the argument constraints are fixed.'},
+    'skill_required': {'ru': 'Обязательный аргумент', 'en': 'Required argument'},
+    'skill_missing_constraint': {'ru': 'Введите ограничение для обязательного аргумента.',
+                                 'en': 'Enter a constraint for this required argument.'},
+    'skill_bad_constraint': {'ru': 'Неверное дерево утверждений — {reason}',
+                             'en': 'Invalid assertion tree — {reason}'},
     'tool_description': {'ru': 'Тул {tool} MCP-сервера {server}.', 'en': 'Tool {tool} of the MCP server {server}.'},
     'argument_description': {'ru': 'Аргумент {argument} тула MCP.', 'en': 'Argument {argument} of the MCP tool.'},
     'server_down': {'ru': 'сервер MCP {server} упал: {reason}', 'en': 'MCP server {server} is down: {reason}'},

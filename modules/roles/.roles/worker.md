@@ -289,7 +289,7 @@ tools:
           values: [files, images-basics, images-animation, images-vector, images-looking,
                    images-choosing-a-door, archives-basics, archives-safety, video-audio-basics,
                    video-audio-synthesis, documents-reading, documents-making, threed-modeling,
-                   threed-detailing, threed-rendering, threed-looking, naming, color-and-light]
+                   threed-detailing, threed-rendering, threed-looking, naming, color-and-light, mcp]
 ---
 # Role
 
