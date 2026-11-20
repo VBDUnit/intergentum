@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля работы с файлами, заход 1 (быстрый слой): загрузка и регистрации, выгрузка без остатка, лентовые
-точки `/mnt/feed`, `/mnt/temp`, `/mnt/results` из тела тула, реальный путь через затенение, гейты, алиасы.
+точки по ID активности из тела тула, реальный путь через затенение, гейты, алиасы.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -68,9 +68,9 @@ class FeedStand(FilesStandCase):
         async def scenario():
             modules = self.kernel.modules
             asynchronous = await modules.kernel_call_module_function_async('files', 'read_binary_file_pf_async',
-                                                                           '/mnt/feed/photo.bin')
+                                                                           self.emitter_feed + '/photo.bin')
             synchronous = modules.kernel_call_module_function_non_atomic('files', 'read_binary_file_pf',
-                                                                         '/mnt/feed/photo.bin')
+                                                                         self.emitter_feed + '/photo.bin')
             return asynchronous, synchronous
 
         value, error, _feed = await self.in_tool(scenario)
@@ -86,19 +86,19 @@ class FeedStand(FilesStandCase):
         self.attach(self.root, 'image', 'png', b'\x89PNG....')
 
         async def scenario():
-            names = sorted(e.name for e in self.act(LIST).run('/mnt/feed').value)
-            data = self.act(READ).run('/mnt/feed/report.txt').value
-            window = self.act(BREAD).run('/mnt/feed/report.txt', 6, 4).value
-            info = self.act(INFO).run('/mnt/feed/report.txt').value
-            exists = (self.act(EXISTS).run('/mnt/feed/report.txt').value,
-                      self.act(EXISTS).run('/mnt/feed/none.txt').value)
-            asynchronous = (await self.act(act_names.async_twin(READ)).run_async('/mnt/feed/image.png')).value
+            names = sorted(e.name for e in self.act(LIST).run(self.emitter_feed).value)
+            data = self.act(READ).run(self.emitter_feed + '/report.txt').value
+            window = self.act(BREAD).run(self.emitter_feed + '/report.txt', 6, 4).value
+            info = self.act(INFO).run(self.emitter_feed + '/report.txt').value
+            exists = (self.act(EXISTS).run(self.emitter_feed + '/report.txt').value,
+                      self.act(EXISTS).run(self.emitter_feed + '/none.txt').value)
+            asynchronous = (await self.act(act_names.async_twin(READ)).run_async(self.emitter_feed + '/image.png')).value
             return names, data, window, info.size, exists, asynchronous
 
         value, error, _feed = await self.in_tool(scenario)
         self.assertIsNone(error, repr(error))
         names, data, window, size, exists, asynchronous = value
-        self.assertEqual(names, ['image.png', 'report.txt'])
+        self.assertEqual(names, ['image.png', 'report.txt', 'temp'])
         self.assertEqual(data, b'hello feed')
         self.assertEqual(window, b'feed')
         self.assertEqual(size, 10)
@@ -110,7 +110,7 @@ class FeedStand(FilesStandCase):
         self.attach(self.root, 'report', 'txt', b'x')
 
         async def scenario():
-            self.act(WRITE).run('/mnt/feed/new.txt', b'y')
+            self.act(WRITE).run(self.emitter_feed + '/new.txt', b'y')
 
         _value, error, _feed = await self.in_tool(scenario)
         self.assertIsInstance(error, OSError)
@@ -118,7 +118,7 @@ class FeedStand(FilesStandCase):
 
     async def test_missing_file_is_not_found(self):
         async def scenario():
-            self.act(READ).run('/mnt/feed/absent.txt')
+            self.act(READ).run(self.emitter_feed + '/absent.txt')
 
         _value, error, _feed = await self.in_tool(scenario)
         self.assertIsInstance(error, FileNotFoundError)
@@ -129,11 +129,11 @@ class FeedStand(FilesStandCase):
         textfile = importlib.import_module(f'modules.{MODULE}.tools.textfile')
 
         async def scenario():
-            self.act(WRITE).run('/mnt/temp/s.txt', b'one')
-            first = textfile.stamp(self.act(INFO).run('/mnt/temp/s.txt').value, '/mnt/temp/s.txt')
-            again = textfile.stamp(self.act(INFO).run('/mnt/temp/s.txt').value, '/mnt/temp/s.txt')
-            self.act(WRITE).run('/mnt/temp/s.txt', b'two')
-            second = textfile.stamp(self.act(INFO).run('/mnt/temp/s.txt').value, '/mnt/temp/s.txt')
+            self.act(WRITE).run(self.draft_dir + '/s.txt', b'one')
+            first = textfile.stamp(self.act(INFO).run(self.draft_dir + '/s.txt').value, self.draft_dir + '/s.txt')
+            again = textfile.stamp(self.act(INFO).run(self.draft_dir + '/s.txt').value, self.draft_dir + '/s.txt')
+            self.act(WRITE).run(self.draft_dir + '/s.txt', b'two')
+            second = textfile.stamp(self.act(INFO).run(self.draft_dir + '/s.txt').value, self.draft_dir + '/s.txt')
             return first, again, second
 
         value, error, _feed = await self.in_tool(scenario)
@@ -143,38 +143,58 @@ class FeedStand(FilesStandCase):
         self.assertNotEqual(first, second)
         self.assertEqual(first.split(':')[1], second.split(':')[1], 'размер тот же — различает отпечаток чанка')
 
-    async def test_temp_and_results(self):
+    async def test_drafts_and_published_files_share_the_feed(self):
+        from kernel.entities.meta import AREA_GLOBAL
+
+        self.attach(self.root, 'received', 'txt', b'from another agent',
+                    meta=((AREA_GLOBAL, 'no_forward', True),))
+
         async def scenario():
-            self.act(WRITE).run('/mnt/temp/draft.txt', b'one')
-            self.act(APPEND).run('/mnt/temp/draft.txt', b'+two')
-            self.act(WRITE).run('/mnt/results/answer.md', b'# done')
-            temp = sorted(e.name for e in self.act(LIST).run('/mnt/temp').value)
-            results = sorted(e.name for e in self.act(LIST).run('/mnt/results').value)
-            draft = self.act(READ).run('/mnt/temp/draft.txt').value
-            self.act(RENAME).run('/mnt/temp/draft.txt', '/mnt/results/final.txt')
-            moved = (sorted(e.name for e in self.act(LIST).run('/mnt/temp').value),
-                     sorted(e.name for e in self.act(LIST).run('/mnt/results').value))
-            self.act(WRITE).run('/mnt/results/final.txt', b'over')
-            again = self.act(READ).run('/mnt/results/final.txt').value
-            self.act(DELETE).run('/mnt/results/answer.md')
-            left = sorted(e.name for e in self.act(LIST).run('/mnt/results').value)
-            return temp, results, draft, moved, again, left
+            own, draft = self.own_feed, self.draft_dir
+            self.act(WRITE).run(draft + '/answer.txt', b'one')
+            self.act(APPEND).run(draft + '/answer.txt', b'+two')
+            self.act(WRITE).run(own + '/answer.txt', b'done')
+            self.act(RENAME).run(draft + '/answer.txt', draft + '/renamed.txt')
+            with self.assertRaises(FileExistsError):
+                self.act(WRITE).run(own + '/answer.txt', b'over')
+            with self.assertRaises(OSError) as deletion:
+                self.act(DELETE).run(own + '/answer.txt')
+            self.assertEqual(deletion.exception.errno, errno.EROFS)
+            read = self.act(READ)
+            self.assertEqual(read.run(self.emitter_feed + '/received.txt').value, b'from another agent')
+            self.assertEqual(read.run(draft + '/renamed.txt').value, b'one+two')
+            self.assertEqual(read.run(own + '/answer.txt').value, b'done')
+            root = own.rsplit('/', 1)[0]
+            return ({entry.name for entry in self.act(LIST).run(root).value}, own.rsplit('/', 1)[1])
 
         value, error, feed = await self.in_tool(scenario)
         self.assertIsNone(error, repr(error))
-        temp, results, draft, moved, again, left = value
-        self.assertEqual(temp, ['draft.txt'])
-        self.assertEqual(results, ['answer.md'])
-        self.assertEqual(draft, b'one+two')
-        self.assertEqual(moved, ([], ['answer.md', 'final.txt']))
-        self.assertEqual(again, b'over')
-        self.assertEqual(left, ['final.txt'])
-        self.assertEqual(self.binary_names(feed), ['final.txt'])
-        groups = [message.meta.find_visible('forward_group') for message in feed
-                  if any(getattr(c, 'visible_name', None) == 'final.txt' for c in message.chunks_non_atomic())]
-        self.assertEqual(len(groups), 1)
-        self.assertIsNotNone(groups[0])
-        self.assert_no_warnings(self.kernel)
+        names, own_id = value
+        self.assertEqual(names, {own_id, self.root.value})
+        drafts = [m for m in feed if m.meta.find_visible('files.draft')[0]]
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(drafts[0].meta.find_visible('files.draft'), (True, 'renamed.txt'))
+        self.assertEqual(drafts[0].meta.find_visible('no_forward'), (True, True))
+        published = [m for m in feed if m.meta.find_visible('forward_group')[0]]
+        self.assertEqual(self.binary_names(published), ['answer.txt'])
+
+    async def test_unrelated_feeds_never_fall_through_to_host_paths(self):
+        sibling = self.agent(self.kernel, self.room_id)
+        _foreign_room, foreign = self.room(self.kernel)
+        self.attach(sibling, 'private', 'bin', b'private sibling')
+        self.attach(foreign, 'private', 'bin', b'private room')
+
+        async def scenario():
+            root = self.own_feed.rsplit('/', 1)[0]
+            for owner in (sibling, foreign):
+                path = f'{root}/{owner.value}/private.bin'
+                self.assertFalse(self.act(EXISTS).run(path).value)
+                with self.assertRaises(FileNotFoundError):
+                    self.act(READ).run(path)
+                self.assertIsNone(self.act('fs.link.read').run(path).value)
+
+        _value, error, _messages = await self.in_tool(scenario)
+        self.assertIsNone(error, repr(error))
 
     async def test_parallel_appends_lose_nothing(self):
         """Дописывание — «прочитал тело → собрал новое → поставил»: потоки пула слоя перекрываются по-настоящему, и
@@ -184,13 +204,13 @@ class FeedStand(FilesStandCase):
 
         def one(index):
             for i in range(rounds):
-                append.run('/mnt/temp/log.txt', f'[{index}.{i}]'.encode())
+                append.run(self.draft_dir + '/log.txt', f'[{index}.{i}]'.encode())
 
         async def scenario():
-            self.act(WRITE).run('/mnt/temp/log.txt', b'')
+            self.act(WRITE).run(self.draft_dir + '/log.txt', b'')
             await asyncio.gather(*(run_blocking(one, index, sanity=deadline_sanity(DEADLINE))
                                    for index in range(appenders)))
-            return self.act(READ).run('/mnt/temp/log.txt').value, [e.name for e in self.act(LIST).run('/mnt/temp').value]
+            return self.act(READ).run(self.draft_dir + '/log.txt').value, [e.name for e in self.act(LIST).run(self.draft_dir).value]
 
         value, error, _feed = await self.in_tool(scenario)
         self.assertIsNone(error, repr(error))
@@ -203,11 +223,11 @@ class FeedStand(FilesStandCase):
         """Файл без расширения: в ленте — чанк с меткой `__missing_extension__`, в точке — имя как записано; имя с меткой
         явно — «Invalid argument»."""
         async def scenario():
-            self.act(WRITE).run('/mnt/temp/Makefile', b'all:')
-            names = [e.name for e in self.act(LIST).run('/mnt/temp').value]
-            body = self.act(READ).run('/mnt/temp/Makefile').value
+            self.act(WRITE).run(self.draft_dir + '/Makefile', b'all:')
+            names = [e.name for e in self.act(LIST).run(self.draft_dir).value]
+            body = self.act(READ).run(self.draft_dir + '/Makefile').value
             try:
-                self.act(WRITE).run('/mnt/temp/x.__missing_extension__', b'?')
+                self.act(WRITE).run(self.draft_dir + '/x.__missing_extension__', b'?')
                 refused = None
             except OSError as error:
                 refused = error.errno
@@ -219,7 +239,7 @@ class FeedStand(FilesStandCase):
         self.assertEqual(names, ['Makefile'])
         self.assertEqual(body, b'all:')
         self.assertEqual(refused, errno.EINVAL)
-        self.assertEqual(self.binary_names(feed), ['Makefile.__missing_extension__'])
+        self.assertTrue(any(m.meta.find_visible('files.draft') == (True, 'Makefile') for m in feed))
 
     async def test_names_behave_like_file_names(self):
         """Имена на точке ведут себя как имена файлов (имена вложений ядра, решение архитектора 22.10): одно имя с
@@ -228,13 +248,13 @@ class FeedStand(FilesStandCase):
 
         async def scenario():
             for name in names:
-                self.act(WRITE).run('/mnt/temp/' + name, name.encode())
-            self.act(DELETE).run('/mnt/temp/report.txt')
-            self.act(WRITE).run('/mnt/temp/report.txt', b'again')
-            self.act(RENAME).run('/mnt/temp/a.tar.gz', '/mnt/temp/b.tar.gz')
-            self.act(RENAME).run('/mnt/temp/b.tar.gz', '/mnt/temp/a.tar.gz')
-            listed = sorted(e.name for e in self.act(LIST).run('/mnt/temp').value)
-            bodies = {name: self.act(READ).run('/mnt/temp/' + name).value for name in names}
+                self.act(WRITE).run(self.draft_dir + '/' + name, name.encode())
+            self.act(DELETE).run(self.draft_dir + '/report.txt')
+            self.act(WRITE).run(self.draft_dir + '/report.txt', b'again')
+            self.act(RENAME).run(self.draft_dir + '/a.tar.gz', self.draft_dir + '/b.tar.gz')
+            self.act(RENAME).run(self.draft_dir + '/b.tar.gz', self.draft_dir + '/a.tar.gz')
+            listed = sorted(e.name for e in self.act(LIST).run(self.draft_dir).value)
+            bodies = {name: self.act(READ).run(self.draft_dir + '/' + name).value for name in names}
             return listed, bodies
 
         value, error, _feed = await self.in_tool(scenario)
@@ -249,18 +269,18 @@ class FeedStand(FilesStandCase):
 
         value, error, _feed = await self.in_tool(scenario)
         self.assertIsNone(error, repr(error))          # настоящей /mnt может не быть — точки видны всё равно
-        self.assertTrue({'feed', 'temp', 'results'} <= set(value), value)
+        self.assertTrue('attachments_in_feed_as_files' in value, value)
 
     async def test_sessions_on_points_are_not_supported(self):
         async def scenario():
-            self.act(SESSION).run('/mnt/temp/x.txt', 'read')
+            self.act(SESSION).run(self.draft_dir + '/x.txt', 'read')
 
         _value, error, _feed = await self.in_tool(scenario)
         self.assertIsInstance(error, OSError)
         self.assertEqual(error.errno, errno.EOPNOTSUPP)
 
     async def test_stream_write_on_a_point_is_an_ordinary_file(self):
-        """Потоковая тройка `fs.binary.stream_write.*` на `/mnt/temp` (концепт 110 «лента как файловая система»: любой
+        """Потоковая тройка `fs.binary.stream_write.*` на в черновиках (концепт 110 «лента как файловая система»: любой
         тул, пишущий потоком): исключительное создание, куски, закрытие → вложение ленты; переименование на место;
         погашенный талон — `EBADF`, а не талон ядра. До правки `begin` отвечал `EOPNOTSUPP`."""
         begin = self.act(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME)
@@ -268,14 +288,14 @@ class FeedStand(FilesStandCase):
         finish = self.act(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME)
 
         async def scenario():
-            talon = (await begin.run_async('/mnt/temp/a.zip.partial', False)).value
-            opened = self.act(READ).run('/mnt/temp/a.zip.partial').value
+            talon = (await begin.run_async(self.draft_dir + '/a.zip.partial', False)).value
+            opened = self.act(EXISTS).run(self.draft_dir + '/a.zip.partial').value
             for piece in (b'PK', b'\x03\x04', b'tail'):
                 await step.run_async(talon, piece)
             await finish.run_async(talon)
-            self.act(RENAME).run('/mnt/temp/a.zip.partial', '/mnt/temp/a.zip')
+            self.act(RENAME).run(self.draft_dir + '/a.zip.partial', self.draft_dir + '/a.zip')
             try:
-                await begin.run_async('/mnt/temp/a.zip', False)
+                await begin.run_async(self.draft_dir + '/a.zip', False)
                 exclusive = None
             except FileExistsError as error:
                 exclusive = error
@@ -284,13 +304,13 @@ class FeedStand(FilesStandCase):
                 late = None
             except OSError as error:
                 late = error
-            listed = sorted(e.name for e in self.act(LIST).run('/mnt/temp').value)
-            return opened, self.act(READ).run('/mnt/temp/a.zip').value, exclusive, late, listed
+            listed = sorted(e.name for e in self.act(LIST).run(self.draft_dir).value)
+            return opened, self.act(READ).run(self.draft_dir + '/a.zip').value, exclusive, late, listed
 
         value, error, _feed = await self.in_tool(scenario)
         self.assertIsNone(error, repr(error))
         opened, body, exclusive, late, listed = value
-        self.assertEqual(opened, b'', 'файл появился при открытии, как у ОС')
+        self.assertFalse(opened, 'файл виден только после завершения потока')
         self.assertEqual(body, b'PK\x03\x04tail')
         self.assertIsInstance(exclusive, FileExistsError)
         self.assertEqual(getattr(late, 'errno', None), errno.EBADF)
@@ -303,7 +323,7 @@ class FeedStand(FilesStandCase):
         step = self.act(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME)
 
         async def scenario():
-            talon = (await begin.run_async('/mnt/temp/left.bin', True)).value
+            talon = (await begin.run_async(self.draft_dir + '/left.bin', True)).value
             await step.run_async(talon, b'x' * 10)
             return len(self.module_state.FEED_STREAMS.snapshot())
 
@@ -315,7 +335,7 @@ class FeedStand(FilesStandCase):
     async def test_no_activity_is_not_found(self):
         with as_module('tester'):
             with self.assertRaises(FileNotFoundError):
-                self.act(READ).run('/mnt/feed/report.txt')
+                self.act(READ).run(self.emitter_feed + '/report.txt')
 
 
 class RealPathStand(FilesStandCase):

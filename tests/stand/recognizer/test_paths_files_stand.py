@@ -27,6 +27,20 @@ class PathsFilesTest(RecognizerStandCase):
         self.right(self.agent_id, 'show')
         self.right(self.agent_id, 'read_binary_file')
 
+    async def test_exact_feed_path_and_regular_file_share_one_call(self):
+        with as_module(TESTER):
+            exact = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                b'from feed', extension='bin', identifier=new_identifier_with_custom_tail(ChunkId, 'one'))
+            self.acts.kernel_add_message_atomic(self.agent_id, Message((exact,), author=self.root))
+        world.write_bytes(self.workspace + '/one.bin', b'from disk')
+        path = f'/mnt/attachments_in_feed_as_files/{self.agent_id.value}/one.bin'
+        self.say(self.agent_id, f'tool: show\nfiles: ["{path}", "{self.workspace}/one.bin"]')
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got, [(b'from feed', b'from disk')])
+        answers = [m for m in self.feed(self.agent_id) if self.meta_of(m).get('answer')]
+        self.assertEqual([self.meta_of(m)['recognizer.tool'] for m in answers], ['read_binary_file', 'show'])
+        self.assert_no_warnings(self.kernel)
+
     async def test_two_real_files_and_target_all_use_slots(self):
         world.write_bytes(self.workspace + '/one.bin', b'one')
         world.write_bytes(self.workspace + '/two.bin', b'two')

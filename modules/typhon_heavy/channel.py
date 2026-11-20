@@ -145,7 +145,20 @@ async def _readlink(path):
     return await fonts.in_thread(_link_target, path)
 
 
-OPERATIONS = {'config': _config, 'stat': _stat, 'lstat': _lstat, 'list': _list, 'read': _read, 'write': _write,
+async def _publish_begin(path):
+    return (await _act(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME).run_async(path, False)).value
+
+
+async def _publish_next(talon, data):
+    await _act(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME).run_async(talon, data)
+
+
+async def _publish_finish(talon):
+    await _act(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME).run_async(talon)
+
+
+OPERATIONS = {'publish_begin': _publish_begin, 'publish_next': _publish_next,
+              'publish_finish': _publish_finish, 'config': _config, 'stat': _stat, 'lstat': _lstat, 'list': _list, 'read': _read, 'write': _write,
               'append': _append, 'mkdir': _mkdir, 'rmdir': _rmdir, 'unlink': _unlink, 'rename': _rename,
               'readlink': _readlink}
 
@@ -188,7 +201,7 @@ def _font_readlink(path):
 FONT_READS = {'stat': _font_info, 'lstat': _font_info, 'list': _font_list, 'read': _font_read,
               'readlink': _font_readlink}
 #: Операции записи и их пути (номера аргументов): путь в папке шрифтов — отказ.
-WRITES = {'write': (0,), 'append': (0,), 'mkdir': (0,), 'rmdir': (0,), 'unlink': (0,), 'rename': (0, 1)}
+WRITES = {'publish_begin': (0,), 'write': (0,), 'append': (0,), 'mkdir': (0,), 'rmdir': (0,), 'unlink': (0,), 'rename': (0, 1)}
 
 
 async def _perform(operation, args):

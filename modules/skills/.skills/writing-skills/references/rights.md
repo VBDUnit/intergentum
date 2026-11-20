@@ -85,3 +85,7 @@ deny:
 ```
 
 The prose next to it says the same: "You get `write_file` only inside the reports folder of the working folder. You cannot delete files or run commands."
+
+When documenting file access, use `/mnt/attachments_in_feed_as_files/<your id>` for attachments in the agent’s feed.
+Give reading and writing tools separate grants. The file acts check the activity ID and room even when a role allows
+virtual paths. Use `output_dir` in Python or `$OUTPUT_DIR` in SafeShell for files returned by that run.

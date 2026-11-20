@@ -50,10 +50,6 @@ class LimitsSettings:
 
 @dataclasses.dataclass
 class MountsSettings:
-    # Имена точек монтирования (арх §13): лентовые папки живут в затенённых файловых актах модуля работы с файлами.
-    uploads_name: str = '/mnt/feed'
-    temp_name: str = '/mnt/temp'
-    outputs_name: str = '/mnt/results'
     # Окно чтения крупного файла через канал и порог «целиком одним обменом», байт: мегабайт — порядок буфера, при
     # котором многогигабайтный файл не съедает память воркера, а мелкий едет одним обменом.
     read_window_bytes: int = 1_048_576

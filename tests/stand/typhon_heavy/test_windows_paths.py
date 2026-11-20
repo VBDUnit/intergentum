@@ -69,7 +69,7 @@ class WindowsRulesTest(unittest.TestCase):
         self.host = _WindowsHost({'C:/Windows/Fonts/Arial.ttf': b'font', 'C:/Users/u/Work/a.txt': b'work',
                                   'C:/Users/u/Secret/s.txt': b'secret', 'D:/Users/u/Work/a.txt': b'other'})
         core = core_module.build_core(base='C:/Users/u/Work', channel=self.host)
-        ruled = layer.RuledCore(core, [('/mnt/feed', 'ro'), ('C:/Windows/Fonts', 'ro'), ('C:/Users/u/Work', 'rw')],
+        ruled = layer.RuledCore(core, [('/mnt/attachments_in_feed_as_files/agent_fixture', 'ro'), ('C:/Windows/Fonts', 'ro'), ('C:/Users/u/Work', 'rw')],
                                 fold=True)
         self.sfs = milieu.Milieu(core=ruled).sfs
 

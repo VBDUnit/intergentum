@@ -1,14 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Аргументы-вложения (ТЗ 2.3 §2.10, вердикт Р11, арх модуля справочный блок §6 п.2, арх 044 v26.53-dp/dq): значение —
-видимые имена чанков, по одному на строку, либо список строк (колея разобрала список; массив нативного вызова провайдера
-доходит текстом `["a", "b"]` — кавычки `"` в имени чанка невозможны, `005`). Свободный текст с `,` или `;`
-разбирается на имена только после точного поиска и при однозначном разрешении частей. Префикс ленточной точки из
-`[attachments].feed_point_prefixes` отрезается; иная строка со слешем — путь файловой системы, а не вложение: отказ
-с советом прочитать файл тулом (путей распознаватель не разбирает). Поиск — лента и родословная в пределах комнаты,
-ближайший (свежие сообщения раньше старых, своя лента раньше предков); имя сравнивается целиком. Любая строка не
-разрешилась — вызов не стартует (набор атомарен). Синхронно, под замком: ядро принимает такой аргумент только чанками,
-поэтому подстановка — до создания активности."""
+"""Разрешение аргументов-вложений перед созданием активности тула.
+
+Видимое имя ищется по родословной в пределах комнаты. Абсолютный путь к ленте проверяет модуль файлов.
+Остальные пути обрабатывает штатная подстановка read_binary_file.
+"""
 import functools
 import re
 
@@ -18,6 +14,7 @@ from modules.recognizer.detector import loose_json
 from modules.recognizer.detector.model import FAIL_BUDGET, FAIL_NESTING, ParseFailure, StepBudget
 
 PATH_SEPARATORS = ('/', '\\')
+FEED_DIRECTORY = '/mnt/attachments_in_feed_as_files'
 PENDING_PREFIX = '<SYSTEM-EDITED HISTORY: ATTACHMENT PENDING #'
 # Дополнительные поиски для неявного списка под замком. Явные списки этого бюджета не расходуют.
 _DELIMITED_LOOKUPS = 64
@@ -159,19 +156,21 @@ def _delimited(name, lookup, budget):
     return matches
 
 
+def _feed_path(name):
+    path = name.replace('\\', '/')
+    return path == FEED_DIRECTORY or path.startswith(FEED_DIRECTORY + '/')
+
+
 def _references(ctx, activity_id, value):
     items, scalar = _items(value)
-    prefixes = tuple(state.SETTINGS.attachments.feed_point_prefixes)
-
-    def prefix_of(name):
-        return next((prefix for prefix in prefixes if name.startswith(prefix)), '')
 
     @functools.cache
     def lookup(name):
-        prefix = prefix_of(name)
-        if prefix or not _is_path(name):
-            return find_by_name(ctx, activity_id, name[len(prefix):])
-        return None
+        if _feed_path(name):
+            if ctx.kernel_module_exists_atomic('files'):
+                return ctx.kernel_call_module_function_atomic('files', 'feed_attachment', name, activity_id)
+            return None
+        return find_by_name(ctx, activity_id, name) if not _is_path(name) else None
 
     names = [line.strip() for item in items for line in item.split('\n') if line.strip()]
     refs = [(name, lookup(name)) for name in names]
@@ -191,9 +190,8 @@ def _references(ctx, activity_id, value):
         except ParseFailure:
             raise AttachmentListNeedsBoundaries(value) from None
     for name, chunk in refs:
-        prefix = prefix_of(name)
-        if prefix and chunk is None:
-            raise AttachmentNotFound(name[len(prefix):])
+        if _feed_path(name) and chunk is None:
+            raise AttachmentNotFound(name)
     if not refs:
         raise AttachmentNotFound(_text(value))
     return refs
@@ -204,5 +202,5 @@ def prepare(ctx, activity_id, value):
 
     Виртуальные пути всегда остаются ссылками на ленту, даже если чанк отсутствует.
     """
-    return tuple((chunk.visible_name, None) if chunk is not None else (None, name)
+    return tuple((name if _feed_path(name) else chunk.visible_name, None) if chunk is not None else (None, name)
                  for name, chunk in _references(ctx, activity_id, value))

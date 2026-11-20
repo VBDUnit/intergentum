@@ -123,13 +123,13 @@ class RefuseTest(PipelineCase):
 
 
 class AttachmentTest(PipelineCase):
-    def test_attachment_by_name_and_by_feed_point(self):
+    def test_attachment_by_displayed_name(self):
         self.right(self.agent_id, 'show')
         message = Message((TextChunk('содержимое', extension='txt'),), author=self.root)
         with as_module(TESTER):
             self.acts.kernel_add_message_atomic(self.agent_id, message)
         name = message.chunks_non_atomic()[0].visible_name
-        self.say(self.agent_id, call('show', '{"files": "/mnt/feed/%s"}' % name))
+        self.say(self.agent_id, call('show', '{"files": "%s"}' % name))
         self.assertEqual(len(self.children()), 1)
         self.assertEqual(self.meta_of(self.answers()[0])['recognizer.args'], f'files={name}')
 

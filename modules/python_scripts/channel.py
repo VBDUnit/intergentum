@@ -142,13 +142,26 @@ async def _readlink(path):
     return await run_blocking(_link_target, path, sanity=state.alive)
 
 
-OPERATIONS = {'stat': _stat, 'lstat': _lstat, 'list': _list, 'read': _read, 'write': _write,
+async def _publish_begin(path):
+    return (await _act(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME).run_async(path, False)).value
+
+
+async def _publish_next(talon, data):
+    await _act(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME).run_async(talon, data)
+
+
+async def _publish_finish(talon):
+    await _act(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME).run_async(talon)
+
+
+OPERATIONS = {'publish_begin': _publish_begin, 'publish_next': _publish_next,
+              'publish_finish': _publish_finish, 'stat': _stat, 'lstat': _lstat, 'list': _list, 'read': _read, 'write': _write,
               'append': _append, 'mkdir': _mkdir, 'rmdir': _rmdir, 'unlink': _unlink, 'rename': _rename,
               'readlink': _readlink}
 
 
 #: Арность и типы аргументов операций: проверяются до акта (запрос пришёл из недоверенного процесса).
-SIGNATURES = {'stat': (str,), 'lstat': (str,), 'list': (str,), 'read': (str, int, (int, type(None))),
+SIGNATURES = {'publish_begin': (str,), 'publish_next': (str, bytes), 'publish_finish': (str,), 'stat': (str,), 'lstat': (str,), 'list': (str,), 'read': (str, int, (int, type(None))),
               'write': (str, bytes), 'append': (str, bytes), 'mkdir': (str,), 'rmdir': (str,), 'unlink': (str,),
               'rename': (str, str), 'readlink': (str,)}
 

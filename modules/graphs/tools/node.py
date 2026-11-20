@@ -462,8 +462,8 @@ INPUT = argument('input', 'stdin (по умолчанию) — письмо на
                           'аргументами после постоянных, по одному на строку',
                  'stdin (default) — the letter goes to the program input; args — the letter lines are appended as '
                  'arguments after the constant ones, one per line', optional=True, default='stdin')
-NOT_FEED_RU = ' Вложения ленты (/mnt/feed, /mnt/temp, /mnt/results) этому процессу не видны.'
-NOT_FEED_EN = ' Message attachments (/mnt/feed, /mnt/temp, /mnt/results) are not visible to this process.'
+NOT_FEED_RU = ' Вложения ленты (/mnt/attachments_in_feed_as_files) этому процессу не видны.'
+NOT_FEED_EN = ' Message attachments (/mnt/attachments_in_feed_as_files) are not visible to this process.'
 NODE_SHELL_FULL = dict(
     name='command_node_shell_full',
     description=_description('Узел графа с командой настоящей системной оболочки: полный доступ к машине; письмо — на '

@@ -29,7 +29,7 @@ vertices`).
   `analyze_model` (measures, contacts, problems).
 - Python scripts `run_python(packages="ThreeD", …)` for procedural work and the `blender` shell command for
   documented CLI operations (below).
-- Paths only inside the working folder or `/mnt/…`. Curves, modifiers, mesh cleanup → load `threed-detailing`;
+- Paths only inside the working folder or the allowed feed directories. Curves, modifiers, mesh cleanup → load `threed-detailing`;
   material nodes, textures, world, cameras, final render → load `threed-rendering`.
 
 ```tool-grants
@@ -1263,9 +1263,11 @@ a hole, a joint), follow the batch check with a targeted view:
 Use small groups with a version you can return to. Request `describe_package(package="ThreeD")`, then its relevant
 section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
 - Give `run_python` the scene attachment and `packages="ThreeD"`. Load the scene with `m3d.load` when the
-  chosen facade supports the planned edits on loaded objects. At the end of the batch print `m3d.report()` and
-  save the scene with `m3d.save("/mnt/results/checkpoint.m3d")`. Do the six-view check on that attachment
-  or end the script with `m3d.views(n=6, mode="faces", renderer="projection", path="/mnt/results/batch-views.png")`.
+  chosen facade supports the planned edits on loaded objects. For a scene in your feed, use its absolute path,
+  for example `m3d.load("/mnt/attachments_in_feed_as_files/<your id>/bracket (4).m3d")`. At the end of the batch
+  print `m3d.report()` and save the scene with `m3d.save(output_dir + "/checkpoint.m3d")`. Do the six-view check
+  on that attachment or end the script with
+  `m3d.views(n=6, mode="faces", renderer="projection", path=output_dir + "/batch-views.png")`.
   Inspect the returned collage or its ASCII representation before the next run.
 - If a shell command produces or updates a supported scene file, run the same six-view check on that file before
   the next command group.
@@ -1285,12 +1287,13 @@ for i in range(4):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.2 + 0.05 * i, location=(i, 0, 0))
 print("First row complete", len(bpy.data.objects))
 print(m3d.report())
-m3d.save("/mnt/results/row-a.m3d")
+m3d.save(output_dir + "/row-a.m3d")
 ```
 
 Call `get_viewport_screenshot(scene="row-a.m3d", views="sides", level="OBJECT", markup="true")`.
 Confirm the four spheres form a row in the top view and check their sizes separately. In a fresh run, start
-empty, load the checked attachment from `/mnt/feed/row-a.m3d`, and build the next row before saving to a new name.
+empty, load the checked attachment from `/mnt/attachments_in_feed_as_files/<your id>/row-a.m3d`, and build
+the next row before saving to a new name.
 
 ## Verify
 

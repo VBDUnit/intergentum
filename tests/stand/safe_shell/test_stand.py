@@ -31,7 +31,7 @@ class RegistrationsTest(ShellStandCase):
         self.assertEqual(meta['auto_export_mark'], ('external_code', 'filesystem'))
         self.assertEqual(meta['auto_import_mark'], ('external_code', 'filesystem'))
         self.assertEqual([a.name for a in tool.arguments], ['line', 'commands', 'paths', 'context'])
-        self.assertIn('/mnt/results', tool.description['en'].split('{{#lod}}')[-1])
+        self.assertIn('$OUTPUT_DIR', tool.description['en'].split('{{#lod}}')[-1])
         assertions = {a.name: a for a in self.kernel.rules.kernel_get_assertions_atomic() if a.owner == MODULE}
         self.assertEqual(set(assertions), ASSERTIONS)
         self.assertTrue(all(a.sync_allowed for a in assertions.values()))
@@ -233,13 +233,7 @@ class RunTest(ShellStandCase):
     async def test_bad_paths_argument_is_a_refusal(self):
         self.assertIn('mode r, w or rw', self.text_of(await self.call('echo x', 'echo', paths='/tmp sideways')))
 
-    async def test_feed_points_in_paths_and_repeats_are_refused_in_plain_words(self):
-        """Трасса sandal 09.11: `paths: /mnt/temp w` — агенту ушёл русский текст библиотеки о «двух правилах на один
-        путь». Точка открыта всегда и не переопределяется: отказ своим текстом — что с ней и что делать."""
-        text = self.text_of(await self.call('echo x', 'echo', paths='/mnt/temp w'))
-        self.assertIn('/mnt/temp is always open for reading and writing: do not list it in paths', text)
-        text = self.text_of(await self.call('echo x', 'echo', paths='/mnt/feed r'))
-        self.assertIn('/mnt/feed is always open, read only: do not list it in paths', text)
+    async def test_repeated_paths_are_refused_in_plain_words(self):
         text = self.text_of(await self.call('echo x', 'echo', paths=f'{self.work} r\n{self.work} rw'))
         self.assertIn(f'path {self.work} is listed twice', text)
         for line in (text,):

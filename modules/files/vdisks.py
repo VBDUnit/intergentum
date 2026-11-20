@@ -137,7 +137,7 @@ def acting(activity):
 
 def caller():
     """Действующее лицо вызова (вершина контекста действия с активностью, поднятая до агента) или `None`."""
-    return acting(feed._current_activity())
+    return acting(feed.current_activity())
 
 
 def visible_to(volume, activity):

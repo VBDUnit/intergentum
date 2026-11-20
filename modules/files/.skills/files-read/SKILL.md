@@ -19,10 +19,9 @@ You get eyes for the human's files: look, read, search. You change nothing on di
   characters per call), `mode: attachment` returns the original file. `read_binary_file` always returns an attachment.
 - `search_files` — by name or by content (text, word, glob, regex); up to 1000 results. A file as `path` — the
   lines of that file (like grep).
-- Paths: inside the working folder (a relative path starts there: `report.md`, `docs/a.txt`), or on virtual
-  media — the attachment points `/mnt/feed` (attachments of the feed that called you, read only), `/mnt/temp`
-  (vanishes together with the tool call), `/mnt/results` (what you put there comes back to you as an attachment),
-  and virtual disks.
+- Relative paths start in the working folder. Read your feed attachments as virtual files in
+  `/mnt/attachments_in_feed_as_files/<your id>`. Substitute your agent ID and use the displayed filename.
+  Virtual disks also have their own paths.
 
 You do NOT get writing, copying or deleting. A result goes back as attachments of your final answer.
 

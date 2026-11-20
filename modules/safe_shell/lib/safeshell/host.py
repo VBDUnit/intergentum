@@ -740,7 +740,7 @@ def _род_отказа(err: OSError) -> str:
     return "os"
 
 
-def _собрать_доступ(rules, base, unrestricted, fold, стиль, обязательны=True):
+def _собрать_доступ(rules, base, unrestricted, fold, стиль, обязательны=True, *, allow_closed_base=False):
     """Проверить правила и базу при СТАРТЕ, а не при первом обращении.
 
     Старт - это создание хоста (правила по умолчанию) и начало прогона
@@ -780,7 +780,7 @@ def _собрать_доступ(rules, base, unrestricted, fold, стиль, о
     собранные = build_rules(rules, fold=fold, style=стиль)
     место = _база(base)
     режим = собранные.набор.resolve(место)
-    if режим in ("hide_and_deny", "deny"):
+    if not allow_closed_base and режим in ("hide_and_deny", "deny"):
         raise GuardSetupError(
             f"база {место!r} вне перечня ({режим}): агент окажется снаружи и "
             "не найдёт дороги внутрь - дороги к своему месту он не видит"
@@ -973,7 +973,7 @@ class Host:
             links=self.links, link_exceptions=self.link_exceptions,
         )
 
-    def _доступ_прогона(self, rules, base) -> tuple[Any, str | None]:
+    def _доступ_прогона(self, rules, base, *, allow_closed_base=False) -> tuple[Any, str | None]:
         """Правила и база для одного прогона - проверены ДО отправки задачи.
 
         Свои у прогона - его; нет своих - хоста по умолчанию; нет и у хоста, и
@@ -986,7 +986,7 @@ class Host:
         if rules is not None:
             return _собрать_доступ(
                 rules, base if base is not None else self.base, False, self.fold,
-                self.style,
+                self.style, allow_closed_base=allow_closed_base,
             )
         if base is not None:
             raise GuardSetupError(
@@ -1198,6 +1198,7 @@ class Host:
         *,
         rules: list[tuple[str, str]] | None = None,
         base: str | None = None,
+        allow_closed_base: bool = False,
     ) -> RunOutcome:
         """Исполнить строку.
 
@@ -1217,7 +1218,7 @@ class Host:
             )
         # ⚠ ДО взятия процесса: неверные правила не должны ни занять процесс,
         # ни уйти в него.
-        доступ = self._доступ_прогона(rules, base)
+        доступ = self._доступ_прогона(rules, base, allow_closed_base=allow_closed_base)
         # ⚠ Контекст ВЫЗЫВАЮЩЕГО - «кто действует». Всё, что хозяин сделает от
         # имени этого прогона (обращения команд, их завершение), пойдёт в нём,
         # а не в контексте чтения канала (письмо сессии модулей, 13.11).

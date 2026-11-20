@@ -89,7 +89,7 @@ class FilesStand(ToolsAsyncContractCase):
         self.assertIn('flac', done.text, done.text)
 
     async def test_path_on_a_feed_point(self):
-        """`/mnt/feed` — вложения ленты того, кто позвал тул: та же дверь модуля файлов."""
+        """путь по ID — вложения ленты того, кто позвал тул: та же дверь модуля файлов."""
         agent = self.agent()
         with open(os.path.join(GOLDEN, 'voice.flac'), 'rb') as stream:
             data = stream.read()
@@ -97,7 +97,7 @@ class FilesStand(ToolsAsyncContractCase):
             chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
                 data, extension='flac', identifier=new_identifier_with_custom_tail(ChunkId, 'voice'))
             self.kernel.activities.kernel_add_message_atomic(agent, Message((chunk,), author=agent))
-        done = await self.tool(agent, 'audio_info', (('path', '/mnt/feed/voice.flac'),))
+        done = await self.tool(agent, 'audio_info', (('path', f'/mnt/attachments_in_feed_as_files/{agent.value}/voice.flac'),))
         self.assertIn('flac', done.text, done.text)
 
     async def test_missing_path_is_a_refusal_with_the_path(self):

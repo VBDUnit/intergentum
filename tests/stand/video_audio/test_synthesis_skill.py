@@ -52,7 +52,7 @@ class SynthesisRecipesTest(HeavyStandCase):
         head = blocks()
         for name, code in found:
             with self.subTest(recipe=name):
-                script = head + '\n' + code.replace('/mnt/results/', self.work + '/')
+                script = head + '\n' + f'output_dir = {self.work!r}\n' + code
                 _, answer = await self.call(script=script, packages='Pydub', paths=f'{self.work} rw', seconds=600)
                 text = self.text_of(answer)
                 self.assertIn('check:', text, text)

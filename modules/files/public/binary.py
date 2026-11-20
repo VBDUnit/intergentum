@@ -35,6 +35,10 @@ async def _async(name, *args):
     return (await state.CTX.kernel_get_act_atomic(act_names.async_twin(name)).run_async(*args)).value
 
 
+async def _stream(name, *args):
+    return (await state.CTX.kernel_get_act_atomic(name).run_async(*args)).value
+
+
 def _check_size(path, size):
     limit = state.SETTINGS.binary.max_size
     if size > limit:
@@ -122,11 +126,7 @@ async def read_binary_file_pf_async(path):
 def _feed_chunk(where, path):
     """Бинарный чанк ленточной точки под путём → `(чанк, расширение, id)` либо `None` (текстовый — читается
     байтами)."""
-    found = feed.find_in_feed(feed.activity_of(where.place), where.place.name, where.place.path)
-    if found is None:
-        raise FileNotFoundError(errno.ENOENT, 'No such file or directory', path)
-    if not isinstance(found.chunk, BinaryChunk):
-        return None
+    found = feed.require(where.place)
     identifier, extension = _named(path)
     return found.chunk, extension, identifier
 
@@ -293,6 +293,17 @@ async def write_stream(target, read, size, *, overwrite=True, append=False):
     (без `overwrite` — исключающим созданием: файл есть — `FileExistsError`) либо дописыванием при `append`, дальше —
     дописыванием: гигабайты не поднимаются в память. → записано байт."""
     window = state.SETTINGS.feed_io.window_bytes
+    if _on_feed(target) and not append:
+        talon = await _stream(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME, target, overwrite)
+        offset = 0
+        while offset < size:
+            piece = bytes(await read(offset, min(window, size - offset)))
+            if not piece:
+                break
+            await _stream(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME, talon, piece)
+            offset += len(piece)
+        await _stream(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME, talon)
+        return offset
     offset = 0
     while True:
         piece = bytes(await read(offset, min(window, size - offset))) if offset < size else b''

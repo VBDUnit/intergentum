@@ -43,17 +43,14 @@ FORMAT_YAML = 'yaml'
 FORMATS = (FORMAT_TEXT, FORMAT_YAML)
 
 VIRTUAL_NOTE = {
-    'ru': ' Двойник только для виртуальных носителей: вложения ленты (/mnt/feed, /mnt/temp, /mnt/results) и '
-          'виртуальные диски; настоящие диски ему недоступны.',
-    'en': ' Twin for virtual media only: feed attachments (/mnt/feed, /mnt/temp, /mnt/results) and virtual drives; '
-          'real disks are not available to it.',
+    'ru': ' Работает с вложениями лент и виртуальными дисками.',
+    'en': ' Works with feed attachments and virtual drives.',
 }
 FEED_NOTE = {
-    'ru': ' Вложения сообщений ленты доступны как файлы: /mnt/feed — то, что дал вызвавший (только чтение), /mnt/temp '
-          '— твои черновики, /mnt/results — что положишь, вернётся вызвавшему. Относительный путь — от рабочей папки.',
-    'en': ' Feed message attachments are available as files: /mnt/feed — what the caller gave (read only), /mnt/temp — '
-          'your drafts, /mnt/results — what you put there goes back to the caller. A relative path is taken from the '
-          'working folder.',
+    'ru': ' Вложения твоей ленты можно читать как файлы в /mnt/attachments_in_feed_as_files/<твой id>/. '
+          'Относительный путь отсчитывается от рабочей папки.',
+    'en': ' Read your feed attachments as files in /mnt/attachments_in_feed_as_files/<your id>/. '
+          'Relative paths start in the working folder.',
 }
 
 

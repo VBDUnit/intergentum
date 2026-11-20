@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Лентовые точки `/mnt/feed`, `/mnt/temp`, `/mnt/results` в командах — у каждого прогона свои (трасса flute 13.11).
+"""Лентовые точки по ID активности в командах — у каждого прогона свои (трасса flute 13.11).
 
 Ленты показывают файлами затенённые акты модуля работы с файлами, а чья лента за точкой, акт узнаёт по контексту
 действия вызывающего. SafeShell 0.7.0 обслуживает обращения команд к файлам из задачи чтения канала процесса оболочки,
@@ -38,6 +38,13 @@ def module_set():
         for name in (MODULE, FILES):
             shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name),
                             ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        workspace = os.path.join(folder, 'workspace')
+        os.makedirs(workspace)
+        settings = os.path.join(folder, FILES, 'settings.toml')
+        with open(settings, encoding='utf-8') as handle:
+            defaults = handle.read()
+        with open(settings, 'w', encoding='utf-8') as handle:
+            handle.write(defaults.replace('override = ""', f'override = {workspace!r}', 1))
         _SET.append(folder)
     return _SET[0]
 
@@ -75,15 +82,15 @@ class FeedPointsTest(ShellStandCase):
     async def test_every_run_sees_its_feed(self):
         self.attach(self.root, 'note', 'txt', b'hello\n')
         for attempt in range(3):
-            text = await self.call_as(self.root, 'cat /mnt/feed/note.txt', 'cat')
+            text = await self.call_as(self.root, f'cat /mnt/attachments_in_feed_as_files/{self.root.value}/note.txt', 'cat')
             self.assertIn('hello', text, f'прогон {attempt + 1}: {text}')
 
     async def test_agents_do_not_see_each_others_feeds(self):
         other = self.agent(self.kernel, self.room_id)
         self.attach(self.root, 'mine', 'txt', b'root file\n')
         self.attach(other, 'theirs', 'txt', b'other file\n')
-        first = await self.call_as(self.root, 'ls /mnt/feed', 'ls')
-        second = await self.call_as(other, 'ls /mnt/feed', 'ls')
+        first = await self.call_as(self.root, f'ls /mnt/attachments_in_feed_as_files/{self.root.value}', 'ls')
+        second = await self.call_as(other, f'ls /mnt/attachments_in_feed_as_files/{other.value}', 'ls')
         self.assertIn('mine.txt', first, first)
         self.assertNotIn('theirs.txt', first, first)
         self.assertIn('theirs.txt', second, second)
@@ -97,5 +104,5 @@ class FeedPointsTest(ShellStandCase):
         chunk = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(self.root).messages[-1].chunks[0]
         cooled = await chunk.request_cool_async()
         self.assertTrue(cooled.changed, cooled)
-        text = await self.call_as(self.root, 'cat /mnt/feed/cold.txt', 'cat')
+        text = await self.call_as(self.root, f'cat /mnt/attachments_in_feed_as_files/{self.root.value}/cold.txt', 'cat')
         self.assertIn('cold body', text, text)

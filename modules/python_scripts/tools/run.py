@@ -11,7 +11,7 @@
 отдать задание → **читать рамки по мере поступления**: вывод — в ленту тула сообщениями с меткой `import` (stdout как
 есть, stderr с пометкой), запрос `sfs` — исполнить файловыми актами и ответить, итог — конец → дождаться выхода →
 ответ. Монтировать и удерживать нечего: лентовые папки — затенённые файловые акты модуля работы с файлами, они видны
-скрипту через `sfs` и наш обработчик (арх II.6, «Виртуализация лент — не наша»); собрать `/mnt/results` — дело
+скрипту через `sfs` и наш обработчик (арх II.6, «Виртуализация лент — не наша»); переслать опубликованные вложения — дело
 пересылки по метке, не наше.
 
 **Сроки — механика ядра** (арх §8б): таймаут тула снимает тело `CancelledError` в точке `await`; в `finally` процесс
@@ -61,14 +61,10 @@ DESCRIPTION = {
     'en': 'Run a Python script in a separate process on {{os}}. Isolation: {{isolation}}. The whole language and any '
           'installed library are allowed. The value of the last expression is returned; stdout and stderr are '
           'returned too, marked apart. Whenever run_python can do the job, use run_python instead.\n'
-          'The script gets an object `sfs` (safe file system): attachments of the caller\'s feed in /mnt/feed (read '
-          'only, private to you), drafts in /mnt/temp, results in /mnt/results (they return to the caller), plus real '
-          'paths listed in the paths argument. Ordinary Python means (open, os, sockets, subprocess) work too, but go '
-          'around accounting and around the declared paths.\n'
-          '{{#lod}}`sfs` is the preferred door because everything through it is accounted and attachments are reachable '
-          'only through it; plain open() cannot see /mnt/feed. Example: data = sfs.read_bytes("/mnt/feed/report.csv"); '
-          'sfs.write_bytes("/mnt/results/out.png", png).'
-          '{{#or}}`sfs` is the preferred door; ordinary means bypass it and cannot see /mnt/feed.{{/lod}}\n'
+          'Use sfs for attachments. Read the calling agent’s files under /mnt/attachments_in_feed_as_files/<agent id>/. '
+          'Save final files with sfs.write_bytes(output_dir + "/out.png", png). They are sent to the caller. '
+          'Put editable drafts under output_dir + "/temp/". Ordinary open() accesses the operating system directly.'
+          '\n'
           '{{#if package_count}}Packages ({{package_count}}), the same as in run_python under the same names — declare '
           'them in packages separated by `;`; their entry points appear as ready objects in the script and as a '
           'module named after the package; in a package everything is forbidden except what its description '
@@ -81,14 +77,10 @@ DESCRIPTION = {
     'ru': 'Выполнить скрипт на Python в отдельном процессе на {{os}}. Изоляция: {{isolation}}. Разрешён весь язык '
           'и любые установленные библиотеки. Возвращается значение последнего выражения, а также stdout и stderr '
           'с различимой пометкой. Если задачу решает run_python — используй run_python.\n'
-          'Скрипт получает объект `sfs` (safe file system): вложения ленты вызвавшего в /mnt/feed (только чтение, '
-          'приватны), черновики в /mnt/temp, результаты в /mnt/results (вернутся вызвавшему), плюс реальные пути из '
-          'аргумента paths. Обычные средства Python (open, os, сокеты, subprocess) тоже работают, но идут мимо учёта и '
-          'мимо объявленных путей.\n'
-          '{{#lod}}`sfs` предпочтителен, потому что всё через него идёт под учётом, а вложения доступны только через '
-          'него: обычный open() не видит /mnt/feed. Пример: data = sfs.read_bytes("/mnt/feed/report.csv"); '
-          'sfs.write_bytes("/mnt/results/out.png", png).'
-          '{{#or}}`sfs` — предпочтительная дверь; обычные средства идут мимо неё и не видят /mnt/feed.{{/lod}}\n'
+          'Используй sfs для вложений. Читай файлы вызвавшего агента из /mnt/attachments_in_feed_as_files/<id агента>/. '
+          'Сохраняй результат через sfs.write_bytes(output_dir + "/out.png", png). Он вернётся вызвавшему. '
+          'Для изменяемых черновиков используй output_dir + "/temp/". Обычный open() обращается к ОС напрямую.'
+          '\n'
           '{{#if package_count}}Пакеты ({{package_count}}) — те же, что в run_python, под теми же именами; объяви их в '
           'packages через `;` — их точки входа появятся в скрипте готовыми объектами и модулем с именем пакета; в '
           'пакете запрещено всё, кроме перечисленного в его описании:\n{{package_list}}\n{{/if}}'
@@ -103,11 +95,8 @@ ADDITIONAL_MESSAGES = (
     'Instead of a file system the script sees the object `sfs`: attachments of the feed, declared paths and virtual '
     'drives, all through the system\'s accounting. Ordinary Python means also work, but they go around accounting '
     'and around the declared limits.',
-    'The inputs folder is private both ways: files there are yours, other agents do not see them, and you do not see '
-    'theirs. To hand data to another agent, attach a chunk to a message rather than name a file.',
-    'The results folder is what returns to the caller: drafts go to /mnt/temp, finished results to /mnt/results. An '
-    'attachment changes address on the way: put into /mnt/results it is in your own feed; once forwarded to the '
-    'caller, the next tool sees it in /mnt/feed.',
+    'The runner sets output_dir to the current run’s attachment directory. Save final files there and drafts '
+    'in its temp subfolder. Read inputs from the calling agent’s attachment directory by absolute path.',
     'Packages come under the usual names of their libraries; in a package everything is forbidden except what its '
     'description lists.',
 )
@@ -225,7 +214,7 @@ def _plain(value):
 def _name_taken(values, declared):
     """Ключ `inputs`, совпавший с готовым именем скрипта (`sfs`, точка входа объявленного пакета) → имя, иначе `None`:
     молча заслонить объект данными — скрипт написал бы `sfs`, а получил строку."""
-    taken = {SFS_NAME} | {name for package in declared for name in package.entries}
+    taken = {SFS_NAME, 'output_dir'} | {name for package in declared for name in package.entries}
     return next((name for name in values if name in taken), None)
 
 
@@ -420,8 +409,9 @@ async def run_python_full(script, packages=None, attachments=None, paths=None, f
         return _refused(texts.text('inputs_name_taken', name=taken))
     if attachments and len(attachments) > limits.max_attachments:
         return _refused(texts.text('too_many_attachments', count=len(attachments), limit=limits.max_attachments))
+    directories = access.feed_directories()
     try:
-        rules, base = access.rules_for(paths)
+        rules, base = access.rules_for(paths, directories)
     except access.PathsError as error:
         return _refused(texts.text('bad_paths', line=error.line) if error.line is not None
                         else texts.text('paths_rejected', reason=error.reason))
@@ -429,6 +419,11 @@ async def run_python_full(script, packages=None, attachments=None, paths=None, f
         script, refusal = await _script_from_file(script.strip(), file_hash)
         if refusal is not None:
             return _refused(refusal)
+    if len(directories) > 1:
+        if any(
+                name == 'output_dir' for package in declared for name in package.entries):
+            return _refused(texts.text('inputs_name_taken', name='output_dir'))
+        values = dict(values or {}, output_dir=directories[1])
     runtime = state.RUNTIME
     activity = state.CTX.kernel_get_current_activity_atomic()
     run = _Run(activity)

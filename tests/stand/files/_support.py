@@ -85,6 +85,19 @@ class FilesStandCase(ToolsAsyncContractCase):
         SCENARIO.clear()
         OUTCOME.clear()
 
+    @property
+    def emitter_feed(self):
+        return f'/mnt/attachments_in_feed_as_files/{self.root.value}'
+
+    @property
+    def own_feed(self):
+        activity = self.kernel.tools.kernel_get_current_activity_atomic()
+        return f'/mnt/attachments_in_feed_as_files/{activity.id.value}'
+
+    @property
+    def draft_dir(self):
+        return self.own_feed + '/temp'
+
     def act(self, name):
         return self.kernel.acts.kernel_get_act_atomic(name)
 

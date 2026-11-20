@@ -263,7 +263,7 @@ IF_UNCLEAR: assume and record it; if impossible — ask your creator (get_alive_
 - **Обязательные строки мира** (решение владельца 03.11; модель сама их не выведет):
   - во всех ролях — конец хода: «A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent you speak only with send_message; plain text is seen by the human only.» (у роли, у которой по §4 есть только межкомнатный близнец, — его имя: `send_message_interroom`); у субагентов ещё «When done, call finish_task.»;
   - во всех ролях — подпись: «A message from another agent starts with "From: <id>"; a message without it is from the human.» (подпись ставит инференс, а не почтовые тулы);
-  - в ролях с файловыми тулами — лентовые точки: «/mnt/feed — attachments of the feed that called you, read only; /mnt/results — what you put there comes back to you as an attachment; /mnt/temp — vanishes together with the tool call.»
+  - В ролях с файловыми тулами объяснять: «Вложения из твоей ленты доступны в `/mnt/attachments_in_feed_as_files/<твой id>`».
 
 ## 9. Малые локальные и облачные модели
 
