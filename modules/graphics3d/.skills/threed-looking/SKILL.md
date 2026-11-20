@@ -367,11 +367,11 @@ deny: []
 Copy this checklist and tick items as you go:
 - [ ] 1. `get_scene_info(scene="<name>.m3d")` — what is there and how big.
 - [ ] 2. `analyze_model(scene="<name>.m3d")` — measures, contacts, problems.
-- [ ] 3. For a visual question, use `get_viewport_screenshot(scene="<name>.m3d")` with the views that answer it.
+- [ ] 3. For a visual question, use `get_viewport_screenshot(scene="<name>.m3d", views="sides", markup="true")`.
   Use `SURFACE` to identify surfaces, `OBJECT` for parts and joints or `MATERIAL` for materials. Hardware is
   selected by the viewport setting and falls back to scanline when the GPU path fails. On text input, use
-  the reports first and read ASCII views for the rough silhouette. Request another view for a specific
-  feature you still need to locate.
+  `render_ascii(scene="<name>.m3d", views="sides", cols="40", rows="14")` for separate ASCII views and use
+  the reports for names and measurements. Request a targeted view for any feature you still need to locate.
 - [ ] 4. Verify, then report.
 
 ## Verify

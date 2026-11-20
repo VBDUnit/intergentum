@@ -8,6 +8,7 @@ description: Adds curves and modifiers to 3D models and repairs meshes. Load aft
 
 Curves, modifiers and mesh repair on top of `threed-modeling`: load that skill first; its workflow, version names
 and checks hold here. Every edit answers with a report, contacts and a new version — pass its newest name in `scene`.
+After each batch, inspect the saved version with labelled views before continuing.
 
 ## Tools you get and their limits
 
@@ -669,9 +670,9 @@ Copy this checklist and tick items as you go:
   The last four points define the rim and inner wall. Both endpoints lie on the rotation axis.
 - [ ] 2. A body from it: `curve_to_mesh(scene="vase (2).m3d", object_name="profile", operation="REVOLVE",
   parameters="axis: Z\nsegments: 48", name="vase")`.
-- [ ] 3. Check `analyze_model(scene="vase (3).m3d", object_name="vase")` and keep the scene version. Use
-  `render_preview(scene="vase (3).m3d", objects="vase")` to inspect the rim and cavity. Preview follows the
-  hardware setting and scanline fallback.
+- [ ] 3. Check `analyze_model(scene="vase (3).m3d", object_name="vase")` and inspect the rim and cavity with
+  `render_preview(scene="vase (3).m3d", objects="vase", views="SIDES", level="SURFACE")`. In text input,
+  inspect the ASCII preview and read the legend. Record what the top view shows before keeping the version.
 
 ## Verify
 
