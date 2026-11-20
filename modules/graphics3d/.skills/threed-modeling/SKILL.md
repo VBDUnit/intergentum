@@ -6,9 +6,8 @@ description: Builds, edits and converts 3D meshes and scenes, including STL and 
 ---
 # Modeling in 3D
 
-You build a scene by small edits with tools. Every edit answers with a **report** (faces born, gone, changed — each
-under a short name and colour), **contacts** of the changed objects (who touches whom, how far) and a **new version**
-of the scene with a picture of it. Numbers decide whether a step is right; the picture tells you which name you mean.
+Build a scene in small batches. Edits return a **report**, **contacts** and a **new scene version**. After each batch,
+inspect the saved version with a labelled multi-view render. Record what you saw before editing again or exporting.
 
 A scene is a `.m3d` attachment. Every edit attaches a new version; in your feed it gets the next free name:
 `desk.m3d`, then `desk (2).m3d`, `desk (3).m3d`… **Always pass the newest name** in `scene`. Axes are Blender's:
@@ -1220,13 +1219,15 @@ Copy this checklist and tick items as you go:
 - [ ] 1. **Specification.** Units, Z up, overall sizes, each part and where it stands, what touches what — written
   as checks: "plate 80×25×2 mm; 3 holes Ø5 on its axis; holes go through".
 - [ ] 2. **Start**: `scene_new(name="bracket", unit="0.001")`.
-- [ ] 3. **One edit**: `create_object(scene="bracket.m3d", type="CUBE", name="plate", location="[40, 12.5, 1]",
+- [ ] 3. **One batch**: make a small group of related edits. For example, start the base with
+  `create_object(scene="bracket.m3d", type="CUBE", name="plate", location="[40, 12.5, 1]",
   scale="[80, 25, 2]")`.
 - [ ] 4. **Read the answer**: new face names, contacts ("touches … by face", "intersects … depth"), warnings.
-- [ ] 5. **Look** at the picture of the new version; something unclear — `render_preview(scene="bracket (2).m3d",
-  objects="plate")`.
-- [ ] 6. Keep the latest checked scene attachment. Apply the next small edit or group to that version.
-  Repeat 3–6 until the checks of step 1 hold.
+- [ ] 5. **Look** at the saved batch from six sides:
+  `get_viewport_screenshot(scene="bracket (2).m3d", views="sides", level="SURFACE", markup="true")`.
+  Read the labelled views and legend. If your input is text, inspect the ASCII render and use the text legend
+  and geometry report for names. Write one observation naming the view and the object or surface you checked.
+- [ ] 6. Keep the checked attachment. Repeat 3–5 on that version until the checks of step 1 hold.
 - [ ] 7. `analyze_model(scene="bracket (9).m3d")` — no problems left; export:
   `export_model(scene="bracket (9).m3d", format="stl")`.
 
@@ -1245,9 +1246,8 @@ A cutter waiting for its cut makes a warning "inside … 100%" — that is expec
 
 ## Look at a detail
 
-The automatic picture of a scene version shows six orthographic views and one perspective view, with soft ambient
-occlusion on all seven and surface markup with labels by default. For a small, thin or hidden part (a frame corner,
-a hole, a joint), request a closer look:
+The automatic first look gives a quick orientation. For a small, thin or hidden feature (a frame corner,
+a hole, a joint), follow the batch check with a targeted view:
 - `render_preview(scene="frame (5).m3d", objects="corner_left")` — the views frame that object close up;
 - `views="SIDES_AND_CORNERS"` — 14 views; `views="front, iso_front_right_top"` — just these;
 - `projection="PERSP"` shows depth. `ORTHO` helps locate features and joints.
@@ -1255,23 +1255,25 @@ a hole, a joint), request a closer look:
   the preview reports too many legend entries, use a coarser level or a smaller object or set of views.
 - `get_viewport_screenshot` and `render_preview` already use the configured viewport acceleration and
   fall back to scanline. Set `hardware` on the screenshot only to override that setting.
-Nothing in the scene changes. Look before you guess; a wrong guess costs more than a picture.
+- In text input the scene also has ASCII views with headings such as `[top]`. If a feature is hard to read
+  in the ASCII collage, request its view on its own (`views="top"`) and match it to the written report.
 
 ## Procedural scripts
 
 Use small groups with a version you can return to. Request `describe_package(package="ThreeD")`, then its relevant
 section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
 - Give `run_python` the scene attachment and `packages="ThreeD"`. Load the scene with `m3d.load` when the
-  chosen facade supports the planned edits on loaded objects. Print a progress line after each completed
-  group and save a checked checkpoint with `m3d.save("/mnt/results/checkpoint.m3d")`. Read the report and
-  inspect that attachment before the next group.
-- For an operation with the `blender` shell command, use the documented command and keep and inspect a scene
-  version between command groups as you would for tools and scripts.
+  chosen facade supports the planned edits on loaded objects. At the end of the batch print `m3d.report()` and
+  save the scene with `m3d.save("/mnt/results/checkpoint.m3d")`. Do the six-view check on that attachment
+  or end the script with `m3d.views(n=6, mode="faces", renderer="projection", path="/mnt/results/batch-views.png")`.
+  Inspect the returned collage or its ASCII representation before the next run.
+- If a shell command produces or updates a supported scene file, run the same six-view check on that file before
+  the next command group.
 - cadquery here: booleans on `Workplane` (`a.union(b)`, `a.cut(b)`), not on `Shape`; no `cq.Solid`, no `loft`;
   a `Workplane` is not iterable — use `.vals()`; do not end the script with a bare object.
 - bpy here: build meshes with `bpy.ops.mesh.primitive_*_add`, not `from_pydata` with repeated vertices (booleans fail
   on them); `modifier_apply` applies the whole stack.
-- The `blender` command has no Python inside: `run_shell_command(line="blender --version", commands="blender")`.
+- The bundled `blender` command provides `--help` and `--version`. Use the ThreeD facade for Blender-style editing.
 
 For a repeated form with variable radii, start an empty scene and build one row:
 
@@ -1282,11 +1284,13 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 for i in range(4):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.2 + 0.05 * i, location=(i, 0, 0))
 print("First row complete", len(bpy.data.objects))
+print(m3d.report())
 m3d.save("/mnt/results/row-a.m3d")
 ```
 
-Check the four spheres, their positions and sizes. In a fresh run, start empty, load the checked attachment
-from `/mnt/feed/row-a.m3d`, and build the next row before saving to a new name.
+Call `get_viewport_screenshot(scene="row-a.m3d", views="sides", level="OBJECT", markup="true")`.
+Confirm the four spheres form a row in the top view and check their sizes separately. In a fresh run, start
+empty, load the checked attachment from `/mnt/feed/row-a.m3d`, and build the next row before saving to a new name.
 
 ## Verify
 

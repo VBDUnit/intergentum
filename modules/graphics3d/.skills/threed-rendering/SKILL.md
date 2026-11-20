@@ -430,9 +430,10 @@ Copy this checklist and tick items as you go:
   nodes=…)` or a simple colour with `set_material` (`threed-modeling`).
 - [ ] 2. Light: `set_world(scene="desk (9).m3d", color="[0.8, 0.85, 1]", strength="1")`.
 - [ ] 3. Camera: `frame_objects(scene="desk (10).m3d", objects="top", margin="1.2")`.
-- [ ] 4. Check form and framing with `get_viewport_screenshot(scene="desk (11).m3d", max_size="480")`
-  from `threed-looking` or `threed-modeling`. The viewport setting already selects GPU with scanline fallback.
-  Check the scene lights and materials with
+- [ ] 4. Check form with `get_viewport_screenshot(scene="desk (11).m3d", views="sides", markup="true")`
+  from `threed-looking`, `threed-modeling` or `threed-cad`. The viewport setting selects GPU with scanline fallback.
+  For a direct text view use `render_ascii(scene="desk (11).m3d", views="sides", cols="40", rows="14")`.
+  Check camera framing, lights and materials with
   `render_scene(scene="desk (11).m3d", engine="EEVEE", resolution_x="480", resolution_y="320")`.
   EEVEE falls back to scanline if the GPU path fails. WORKBENCH uses standard lighting for form checks.
 - [ ] 5. Once camera and light are set, choose the requested final quality. For path tracing use
