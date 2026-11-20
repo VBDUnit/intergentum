@@ -46,13 +46,14 @@ PICTURE_COLUMNS, PICTURE_ROWS = 4, 2
 VIEWS_COST = 400
 
 
-def scene_of(data, hint, parameters):
+def scene_of(data, hint, parameters, *, scene_limits=None):
     """Байты чанка сцены → сцена либы: `.m3d` — без потерь, прочие форматы — под контейнер масок (`import_file`, оси
     файла — как у декодеров модуля)."""
+    ceiling = limits(parameters) if scene_limits is None else scene_limits
     fmt = formats.BY_HINT.get(hint)
     if fmt is None or fmt is formats.M3D:
-        return decode_m3d(data, limits=limits(parameters)).scene
-    scene = micro3d.Scene(limits=limits(parameters))
+        return decode_m3d(data, limits=ceiling).scene
+    scene = micro3d.Scene(limits=ceiling)
     masks.import_file(scene, data, fmt.lib, container=masks.container(scene))
     return scene
 

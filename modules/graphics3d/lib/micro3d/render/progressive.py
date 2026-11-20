@@ -58,7 +58,7 @@ def render_progressive(scene, camera_node=None, width=400, height=300, renderer=
     names = list(dict.fromkeys(elements))
     w = max(1, int(width)); ht = max(1, int(height))
     if passes is not None:
-        s = kw.get("samples", 1) or 1
+        s = kw.get("samples", getattr(renderer, "default_samples", 1)) or 1
         with scene._process(log_px=w * ht) as h:
             h.bits_cost(passes, 16)                        # число проходов — вход вызывающего (§14)
             h.stress()

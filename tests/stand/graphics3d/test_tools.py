@@ -7,6 +7,7 @@
 """
 import importlib
 import os
+import struct
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
@@ -144,8 +145,7 @@ class ToolsStand(_ToolCalls):
         self.assertEqual(frame.type_hint, 'image/bgra8')
 
     async def test_screenshot_collage_plain_quality_and_the_engine(self):
-        """Решения владельца 12.11: коллаж нескольких ракурсов (по умолчанию 4 вида), разметка вкл/выкл, видеокарта
-        или сканлайн; видеокарты на стенде нет — либа сама переходит на сканлайн и говорит это предупреждением."""
+        """Коллаж нескольких ракурсов, включение разметки и фактический путь рендера."""
         self.attach('desk', self.m3d.encode_m3d(self.scene()))
         text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='128',
                                            hardware='false')
@@ -161,7 +161,11 @@ class ToolsStand(_ToolCalls):
         text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='128',
                                            views='sides', markup='false', hardware='true')
         self.assertIn('normal quality', text)
-        self.assertIn('graphics card', text)
+        found, engines = frame.meta.find_visible('graphics3d.render_engines')
+        self.assertTrue(found and engines)
+        expected = {'native': 'graphics card', 'native_software': 'software GPU driver', 'projection': 'scanline'}
+        for engine in engines:
+            self.assertIn(expected[engine], text.splitlines()[0])
         self.assertNotIn('In the picture', text, 'без разметки — без легенды граней')
         self.assertEqual(frame.type_hint, 'image/bgra8')
 
@@ -238,7 +242,7 @@ class ToolsStand(_ToolCalls):
         with scene.edit():
             scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
         self.attach('desk', self.m3d.encode_m3d(scene))
-        for engine in ('WORKBENCH', 'RAYCAST', 'CYCLES'):
+        for engine in ('WORKBENCH', 'RAYCAST', 'CYCLES', 'RAYTRACE'):
             with self.subTest(engine=engine):
                 text, (frame,) = await self.answer('render_scene', scene='desk.m3d', engine=engine.lower(),
                                                    resolution_x='64', resolution_y='48', camera='front_cam')
@@ -247,6 +251,10 @@ class ToolsStand(_ToolCalls):
                 found, info = frame.meta.find_visible('graphics3d.render_progress')
                 self.assertEqual((info['width_px'], info['height_px'], info['final']), (64, 48, True))
                 self.assertIn(engine, text)
+                if engine in ('CYCLES', 'RAYTRACE'):
+                    self.assertIn('Samples per pixel side: 1.', text)
+                else:
+                    self.assertNotIn('samples per pixel side', text.lower())
                 self.assertFalse(frame.meta.find_visible('graphics3d.manifest')[1], 'финал — без разметки')
 
     async def test_render_scene_shows_its_progress_in_its_feed(self):
@@ -326,6 +334,7 @@ class ToolsStand(_ToolCalls):
         self.assertEqual(shown[0]['unit'], 'passes', shown)
         self.assertTrue(all('tile_size_px' not in progress for progress in shown))
         self.assertEqual(feed[-1].chunks[-1].type_hint, 'image/png')
+        self.assertIn('Passes with one path per pixel: 3.', feed[-1].chunks[0].text)
         text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='PROGRESSIVE', views='top')
         self.assertEqual(chunks, ())
         self.assertIn('one camera frame', text)
@@ -354,6 +363,10 @@ class ToolsStand(_ToolCalls):
         text, (frame,) = await self.answer('render_scene', scene='desk.m3d', views='top, iso', resolution_x='128',
                                            resolution_y='64')
         self.assertIn('top, iso', text)
+        png = await frame.read_all_async()
+        width, height = struct.unpack_from('>II', png, 16)
+        self.assertNotEqual((width, height), (128, 64), 'сетка с подписями меняет размер')
+        self.assertIn(f'{width}x{height}', text)
         cases = (({'engine': 'blender_internal'}, 'engine'), ({'resolution_x': '9'}, 'resolution_x'),
                  ({'samples': '100'}, 'samples'), ({'views': 'top', 'camera': 'c'}, 'not both'))
         for arguments, expected in cases:

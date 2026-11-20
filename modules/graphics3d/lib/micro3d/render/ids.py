@@ -165,14 +165,16 @@ class RenderResult(dict):
     """Результат `Renderer.render(elements=…)`: {имя: ElementBuffer} + `manifest` (если в кадре
     есть идентичность граней) и `materials` (если есть элемент `material`) — картинка и её
     текстовое описание из одного источника. `passes` — число проходов прогрессивного кадра
-    (АРХ_РЕНДЕРЕРЫ §4.1; у обычного — None)."""
-    __slots__ = ("manifest", "materials", "passes", "ascii", "post")
+    (АРХ_РЕНДЕРЕРЫ §4.1; у обычного — None). `render_engine` — путь построения отдельного кадра:
+    имя рендерера, включая `projection` при переходе на сканлайн и `native_software` для программного GPU-драйвера."""
+    __slots__ = ("manifest", "materials", "passes", "ascii", "post", "render_engine")
 
     def __init__(self, *a, **kw):
         dict.__init__(self, *a, **kw)
         self.manifest = None
         self.materials = None
         self.passes = None
+        self.render_engine = None
         self.ascii = None                              # текст звена `Ascii` графа (АРХ_ПОСТПРОЦЕСС §3.2)
         self.post = []                                 # отчёты звеньев графа по порядку (АРХ_ПОСТПРОЦЕСС §2.6)
 
