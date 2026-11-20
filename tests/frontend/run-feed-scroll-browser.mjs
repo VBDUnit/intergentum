@@ -105,7 +105,8 @@ try {
   const baseline = process.argv.includes('--baseline');
   const structure = baseline ? null : await call('structureCases');
   const graph = baseline ? null : await call('graphCase');
-  console.log(JSON.stringify({ synthetic, drag, structure, graph, browser_errors: errors }));
+  const waiting = await call('waitingBounds');
+  console.log(JSON.stringify({ synthetic, drag, structure, graph, waiting, browser_errors: errors }));
   assert.deepEqual(errors, []);
   for (const run of drag) {
     assert(run.steps.every(s => s.pointer?.[4]), 'pointer captured throughout');
@@ -113,6 +114,10 @@ try {
     assert.equal(run.wheelEnd.within - run.wheelStart.within, 72, 'wheel still uses pixels');
   }
   if (!baseline) {
+    for (const {side, lod, width, bubble, ring} of waiting) {
+      assert(bubble[0] >= 0 && bubble[1] >= 0, `waiting bubble fits, ${side} at LOD ${lod}, width ${width}`);
+      assert(ring[0] >= 0 && ring[1] >= 0 && ring[2] > 0, `waiting ring fits, ${side} at LOD ${lod}, width ${width}`);
+    }
     assert.equal(synthetic.after.within, synthetic.before.within, 'same estimated fraction preserves intra-row position');
     assert(synthetic.tail.winH >= synthetic.tail.vh, 'tail viewport covered under brakes');
     assert(Math.abs(synthetic.lastBottom - synthetic.tail.vh) <= 1, 'last row finishes above reserved inset');
