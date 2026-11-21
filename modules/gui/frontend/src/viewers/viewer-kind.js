@@ -22,20 +22,39 @@ export function defineViewerKind(panel) {
       const box = document.createElement('div');
       box.className = 'panel-file__viewer';
       body.append(box); el.append(body);
-      const viewers = moduleViewers(), info = viewers && viewers.known(id);
-      const fail = (reason) => { const p = document.createElement('div'); p.className = 'panel-file__note'; bindText(p, T(FT.viewerFailed, { reason })); box.replaceChildren(p); };
-      let handle = null, alive = true;
-      const demand = viewers?.detect(id);
-      if (!demand) fail('no viewer');
-      else demand.promise.then(result => {
-        if (!alive) return;
-        const hint = result.ambiguous ? null : result.type || info?.hint;
-        const entry = viewers.match(hint);
-        if (!entry) { fail('no viewer'); return; }
-        handle = viewers.mount(box, { entry, source: id, key: `chunk:${id}`, name: info?.name || id,
-          size: result.size, onError: err => fail(String(err?.message || err)) });
-      }, err => { if (alive) fail(err.code || 'failed'); });
-      return { el, onShow() {}, onHide() {}, destroy() { alive = false; demand?.release(); handle?.destroy(); el.remove(); } };
+      let demand = null, handle = null;
+      function note(text) {
+        const p = document.createElement('div');
+        p.className = 'panel-file__note';
+        bindText(p, text);
+        box.replaceChildren(p);
+      }
+      const fail = reason => note(T(FT.viewerFailed, { reason }));
+      function show() {
+        if (demand) return;
+        const viewers = moduleViewers(), info = viewers?.known(id);
+        const request = viewers?.detect(id);
+        if (!request) { fail('no viewer'); return; }
+        demand = request;
+        note(FT.loading);
+        request.promise.then(result => {
+          if (demand !== request) return;
+          const hint = result.ambiguous ? null : result.type || info?.hint;
+          const entry = viewers.match(hint);
+          if (!entry) { fail('no viewer'); return; }
+          box.replaceChildren();
+          handle = viewers.mount(box, { entry, source: id, key: `chunk:${id}`, name: info?.name || id,
+            size: result.size, onError: err => fail(String(err?.message || err)) });
+        }, err => { if (demand === request) fail(err.code || 'failed'); });
+      }
+      function hide() {
+        demand?.release();
+        demand = null;
+        handle?.destroy();
+        handle = null;
+        box.replaceChildren();
+      }
+      return { el, onShow: show, onHide: hide, destroy() { hide(); el.remove(); } };
     },
   });
   const viewers = moduleViewers();

@@ -107,10 +107,10 @@ test('malformed or oversized decoded estimate cannot become an unlimited buffer'
 test('description baseline cannot lower already reserved decoded resources', async () => {
   const { scope, budget } = fixture();
   scope.reserveMemory(200);
-  scope.ensureMemory(100);
+  await scope.waitForMemory(100, null, true);
   assert.equal(budget.counts().decoded, 200);
   scope.reserveMemory(50);
-  scope.ensureMemory(100);
+  await scope.waitForMemory(100, null, true);
   assert.equal(budget.counts().decoded, 100);
   scope.close();
 });

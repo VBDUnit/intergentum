@@ -208,8 +208,14 @@ class Broadcaster:
         self._pending.enqueue((kind, value))
 
     def _drain_pending(self):
+        capacity = False
         for kind, value in self._pending.drain():
-            self._publish(channel.notice(self._position + 1, kind, value))
+            if kind == 'content_capacity':
+                capacity = True
+            else:
+                self._publish(channel.notice(self._position + 1, kind, value))
+        if capacity:
+            self._publish(channel.notice(self._position + 1, 'content_capacity', None))
 
     async def publish_notice(self, kind, value):
         """Общее уведомление — через кольцо, всем."""

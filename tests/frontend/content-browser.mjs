@@ -8,6 +8,7 @@ import { Ticker } from '../../modules/gui/frontend/vendor/controls/l1/ticker.js'
 import { createContentDemand } from '../../modules/gui/frontend/src/viewers/content-demand.js';
 import { createModuleViewers, normalizeType, setModuleViewers } from '../../modules/gui/frontend/src/viewers/module-viewers.js';
 import { defineViewerKind } from '../../modules/gui/frontend/src/viewers/viewer-kind.js';
+import { moduleView } from '../../modules/gui/frontend/src/files/views/module-view.js';
 import { T } from '../../modules/gui/frontend/src/stream/codec078/format.js';
 import { encodeBlock } from '../../modules/gui/frontend/src/stream/codec078/writer.js';
 import { decodeBlock } from '../../modules/gui/frontend/src/stream/codec078/reader.js';
@@ -114,6 +115,7 @@ async function independentPanel() {
   const original = window.fetch;
   let notice, world, kind, ready = false, infos = 0, streamMode = false, released = 0;
   let detectionType = 'model/stl', detections = 0;
+  let detectBusy = false, previewBusy = false;
   const html = `<!doctype html><body><script>
     viewer.on('viewport', ({rect}) => parent.postMessage({panelViewport:rect, placement:viewer.placement}, '*'));
     (async()=>{
@@ -129,7 +131,10 @@ async function independentPanel() {
     if (!String(url).endsWith('/call')) return new Response(html);
     const { values } = await decodeBlock(new Uint8Array(options.body));
     const fields = values[0].fields, op = fields[3];
-    if (op === 'gui.info') infos++;
+    if (op === 'gui.info') {
+      infos++;
+      if (previewBusy) return new Response('busy', { status: 429 });
+    }
     if (op === 'segment') return new Response(new Uint8Array(8));
     const payload = op === 'gui.preview' ? { version: 1, mode: 'finite', transfer_bytes: null, decoded_bytes: null } : { size: 100, type: 'model/stl' };
     if (op === 'gui.preview' && streamMode) Object.assign(payload, { mode: 'stream', operation: 'segment', part_bytes: 8, buffer_bytes: 16, bytes_per_s: 1024 });
@@ -146,7 +151,10 @@ async function independentPanel() {
     listen(_type, fn) { notice = fn; return () => {}; }, watch(fn) { world = fn; return () => {}; } }, {
     async send(name, args) {
       if (name === 'content_preview_part_end') released++;
-      if (name === 'content_detect') detections++;
+      if (name === 'content_detect') {
+        detections++;
+        if (detectBusy) return { status: 'refused', reason: 'busy' };
+      }
       return { status: 'done', value: name === 'content_detect' ? { revision: 0, type: detectionType, size: 100 } :
         name === 'content_preview_part_begin' ? { part: 'p1', limit: args.bytes } : { token: 'preview', limit: 4194304 } };
     },
@@ -160,6 +168,7 @@ async function independentPanel() {
   const panel = kind.create('outside-frustum');
   panel.el.style.cssText = 'position:absolute;left:420px;top:40px;width:400px;height:300px';
   document.body.append(panel.el);
+  panel.onShow();
   await until(() => ready && initialViewport);
   check(infos === 1 && !!panel.el.querySelector('iframe'), 'right panel loads independently of feed LOD and frustum');
   check(initialViewport.placement === 'panel' && initialViewport.panelViewport.h > 0,
@@ -171,12 +180,54 @@ async function independentPanel() {
   const replaced = viewers.detect('outside-frustum');
   check((await replaced.promise).type === 'model/obj' && detections === 2, 'world reset with the same source ID clears stale decisions');
   replaced.release(); detectionType = 'model/stl'; world({ world: true });
+  ready = false; detectBusy = previewBusy = true;
+  const delayed = kind.create('delayed');
+  delayed.el.style.cssText = 'position:absolute;left:420px;top:40px;width:400px;height:300px';
+  document.body.append(delayed.el);
+  delayed.onShow();
+  await until(() => detections === 3);
+  await frames();
+  check(detections === 3 && !delayed.el.querySelector('iframe'), 'busy recognition waits for a server release');
+  detectBusy = false; notice({ kind: 'content_capacity' });
+  await until(() => infos === 2);
+  const iframe = delayed.el.querySelector('iframe');
+  await frames();
+  check(iframe && !ready && infos === 2, 'busy preview waits without restarting the viewer');
+  previewBusy = false; notice({ kind: 'content_capacity' });
+  await until(() => ready);
+  check(infos === 3 && delayed.el.querySelector('iframe') === iframe, 'server release resumes the same preview');
+  delayed.onHide(); await frames();
+  previewBusy = true; delayed.onShow();
+  await until(() => infos === 4);
+  delayed.onHide();
+  previewBusy = false; notice({ kind: 'content_capacity' });
+  await frames();
+  check(infos === 4 && !delayed.el.querySelector('iframe') && viewers.previewCounts().reserved === 0,
+    'hiding the panel cancels waiting preview and releases its lease');
+  delayed.destroy();
   ready = false; streamMode = true; entry.view = { stream: true };
   const streamPanel = kind.create('outside-frustum');
   streamPanel.el.style.cssText = 'position:absolute;left:420px;top:40px;width:400px;height:300px';
-  document.body.append(streamPanel.el); await until(() => ready);
+  document.body.append(streamPanel.el); streamPanel.onShow(); await until(() => ready);
   check(released === 1, 'sandbox streams a transferred part and explicitly releases it through GUI');
-  streamPanel.destroy(); viewers.destroy(); await frames();
+  streamPanel.destroy();
+  const fileHost = document.createElement('div');
+  document.body.append(fileHost);
+  let finishOpen, closedSource;
+  const fileView = moduleView.create({ host: fileHost, file: { id: 1, name: 'file.stl' }, commands: {
+    send(name, args) {
+      if (name === 'view_file_open') return new Promise(resolve => { finishOpen = resolve; });
+      if (name === 'view_file_close') closedSource = args.source;
+      return Promise.resolve({ status: 'done' });
+    },
+  } });
+  check(!finishOpen, 'a hidden file view does not open its source');
+  fileView.onShow(); fileView.onHide();
+  finishOpen({ status: 'done', value: { source: 'late-file', viewer: entry, size: 100 } });
+  await frames();
+  check(closedSource === 'late-file' && !fileHost.querySelector('iframe'), 'a file reply received after hiding returns the source');
+  fileView.destroy(); fileHost.remove();
+  viewers.destroy(); await frames();
   check(viewers.previewCounts().reserved === 0 && viewers.previewCounts().decoded === 0, 'panel close releases budgets');
   window.fetch = original; removeEventListener('message', onMessage); setModuleViewers(null);
 }

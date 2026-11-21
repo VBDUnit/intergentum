@@ -24,7 +24,7 @@ export const moduleView = {
     const box = document.createElement('div');
     box.className = 'panel-file__viewer';
     host.append(box);
-    let alive = true, handle = null, source = null, opening = 0;
+    let shown = false, handle = null, source = null, opening = 0;
     const fail = (reason) => {
       const p = document.createElement('div'); p.className = 'panel-file__note';
       bindText(p, T(FT.viewerFailed, { reason }));
@@ -38,19 +38,25 @@ export const moduleView = {
       const my = ++opening;
       release();
       const r = await commands.send(INTENT.VIEW_FILE_OPEN, { id: file.id });
-      if (!alive || my !== opening) { if (r.status === 'done' && r.value) commands.send(INTENT.VIEW_FILE_CLOSE, { source: r.value.source }); return; }
+      if (!shown || my !== opening) { if (r.status === 'done' && r.value) commands.send(INTENT.VIEW_FILE_CLOSE, { source: r.value.source }); return; }
       if (r.status !== 'done' || !r.value) { fail(reasonText(r.reason || 'other')); return; }
       source = r.value.source;
       const entry = r.value.viewer || (viewers && viewers.match(r.value.type));
       if (!viewers || !entry) { fail(reasonText('other')); return; }
       box.replaceChildren();
       handle = viewers.mount(box, { entry, source, key: `file:${file.id}`, name: file.name, size: r.value.size,
-        onError: (err) => fail(String(err && err.message || err)), onChanged: () => { if (alive) open(); } });
+        onError: (err) => fail(String(err && err.message || err)), onChanged: () => { if (shown) open(); } });
     }
-    open();
+    function hide() {
+      shown = false;
+      opening++;
+      release();
+      box.replaceChildren();
+    }
     return {
-      onShow() {}, onHide() {},
-      destroy() { alive = false; opening++; release(); box.remove(); },
+      onShow() { if (!shown) { shown = true; open(); } },
+      onHide: hide,
+      destroy() { hide(); box.remove(); },
     };
   },
 };

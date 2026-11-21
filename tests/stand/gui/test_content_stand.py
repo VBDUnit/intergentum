@@ -17,7 +17,7 @@ from kernel.snapshots import records as frame_records
 from tests._support.frames import as_module
 from tests.stand.gui.test_viewers_stand import ViewersCase, PROBE
 from tests.stand.gui.test_commands_stand import command, reply_of
-from tests.stand.gui.test_stream_stand import FRAME, records
+from tests.stand.gui.test_stream_stand import FRAME, NOTICE, records
 
 
 class ContentTest(ViewersCase):
@@ -158,6 +158,43 @@ class ContentTest(ViewersCase):
             self.probe.RELEASE.set()
             if task:
                 await asyncio.gather(task, return_exceptions=True)
+
+    async def test_releasing_queued_work_and_preview_leases_notifies_waiting_windows(self):
+        first = self.chunk(b'PRB1' + bytes(5000), None)
+        second = self.chunk(b'PRB1' + bytes([1]) * 5000, None)
+        await self.seen(first)
+        await self.seen(second)
+        work = self.server.content_detection.work
+        work.limits.window_active = 1
+        self.probe.ENTERED.clear()
+        self.probe.RELEASE.clear()
+        self.probe.BLOCK = True
+        tasks = []
+
+        def notices():
+            return sum(record.fields[2] == 'content_capacity' for record in records(bytes(self.stream.body), NOTICE))
+
+        try:
+            tasks.append(asyncio.create_task(self.intent('content_detect', {'source': first.id.value, 'ticket': 'active'})))
+            self.assertTrue(await self.wait_for(self.probe.ENTERED.is_set))
+            tasks.append(asyncio.create_task(self.intent('content_detect', {'source': second.id.value, 'ticket': 'queued'})))
+            self.assertTrue(await self.wait_for(lambda: work.jobs.size() == 2 and work.active == 1))
+            before = notices()
+            await self.intent('content_cancel', {'ticket': 'queued'})
+            self.assertEqual((await tasks[1])[1:3], ('refused', 'cancelled'))
+            await self.broadcaster.tick()
+            self.assertTrue(await self.wait_for(lambda: notices() > before))
+            self.assertEqual(work.active, 1)
+
+            lease = (await self.intent('content_preview_begin', {'source': first.id.value}))[4]['token']
+            before = notices()
+            await self.intent('content_preview_end', {'token': lease})
+            await self.broadcaster.tick()
+            self.assertTrue(await self.wait_for(lambda: notices() > before))
+        finally:
+            self.probe.BLOCK = False
+            self.probe.RELEASE.set()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def test_multiple_windows_share_work_and_keep_another_window_progressing(self):
         work = self.server.content_detection.work

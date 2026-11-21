@@ -26,6 +26,7 @@ export const feedTexts = defineTexts('feed', {
   // карточка вложения с просмотрщиком модуля (chunk-types.js): открыть во вкладке справа / скачать
   viewerOpen: { en: 'Open', ru: 'Открыть' },
   viewerDownload: { en: 'Download', ru: 'Скачать' },
+  viewerPreparing: { en: 'Preparing preview…', ru: 'Подготовка просмотра…' },
   // не отправлено: {reason} — одна из причин ниже
   notSent: { en: 'Not sent: {reason}.', ru: 'Не отправлено: {reason}.' },
   // цикл отправки (строка над полем ввода, composer-box.js)

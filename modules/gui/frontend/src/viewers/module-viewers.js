@@ -31,6 +31,7 @@ import { IframeHost } from '../../vendor/controls/l4/iframe_host.js';
 import { createContentDemand } from './content-demand.js';
 import { createPreviewTransfers } from './preview-transfer.js';
 import { previewTexts } from './texts.js';
+import { createCapacity } from './capacity.js';
 
 const VIEWER_CALL = 0x10100;
 const VIEWER_RESULT = 0x10101;
@@ -53,9 +54,10 @@ export function createModuleViewers(mirror, commands) {
   const known = new Map();          // id чанка ядра → { hint, name, size } — для вкладки «открыть крупно»
   const watchers = new Set();
   const typeWatchers = new Set();
-  const notify = (event) => { for (const fn of typeWatchers) fn(event); };
-  const detection = createContentDemand(commands, notify);
-  const previews = createPreviewTransfers(commands);
+  const notify = () => { for (const fn of typeWatchers) fn(); };
+  const serverCapacity = createCapacity();
+  const detection = createContentDemand(commands, notify, {}, serverCapacity);
+  const previews = createPreviewTransfers(commands, serverCapacity);
 
   function prefetch() {
     const b = mirror.backendSource;
@@ -79,10 +81,17 @@ export function createModuleViewers(mirror, commands) {
     notify();
   };
   const off = mirror.listen('notice', ({ kind, value }) => {
-    if (kind === 'hello' && value) { session = value.session || session; previews.reset(); previews.configure(value.content); detection.invalidate(value.content?.revision || 0); detection.configure(value.content); set(value.viewers); }
+    if (kind === 'hello' && value) {
+      session = value.session || session;
+      previews.reset();
+      previews.configure(value.content);
+      detection.configure(value.content);
+      detection.invalidate(value.content?.revision || 0);
+      set(value.viewers);
+    }
     else if (kind === 'viewers' && value) set(value);
     else if (kind === 'content_revision') detection.invalidate(value);
-    else if (kind === 'content_capacity') notify({ capacity: true });
+    else if (kind === 'content_capacity') serverCapacity.release();
   });
   const resetDetection = mirror.watch(changes => {
     if (changes.resets || changes.world) { known.clear(); previews.reset(); detection.invalidate(); }
@@ -95,8 +104,8 @@ export function createModuleViewers(mirror, commands) {
     if (op !== 'gui.preview') {
       const desc = await scope.describe(async () => (await call(id, source, 'gui.preview', {}, signal, scope)).payload);
       if (desc.decoded_bytes != null && op !== 'preview_info' && op !== 'gui.info') {
-        try { scope.ensureMemory(desc.decoded_bytes); }
-        catch (error) { scope.onLimit?.(); throw error; }
+        try { await scope.waitForMemory(desc.decoded_bytes, signal, true); }
+        catch (error) { if (error.code === 'too-large') scope.onLimit?.(); throw error; }
       }
     }
     const body = encodeBlock([{ t: T.RECORD, label: VIEWER_CALL,
@@ -139,8 +148,8 @@ export function createModuleViewers(mirror, commands) {
         } catch (error) { scope.releasePart(part.token); throw error; }
       }
       if (op === 'gui.memory') {
-        try { chunk.previewScope.reserveMemory(args.bytes); }
-        catch (error) { chunk.previewScope.onLimit?.(); throw error; }
+        try { await chunk.previewScope.waitForMemory(args.bytes, signal); }
+        catch (error) { if (error.code === 'too-large') chunk.previewScope.onLimit?.(); throw error; }
         return { contentType: STRUCT_TYPE, payload: { ok: true } };
       }
       return await call(chunk.viewer, chunk.source, op, args, signal, chunk.previewScope);
@@ -176,7 +185,6 @@ export function createModuleViewers(mirror, commands) {
               previewSizeUnknown: binding.bytes === 0 });
             binding.blocked = true; ctrl.heavyPinned = false; ctrl.heavyClickOnly = true; ctrl.setTemp('cold');
           };
-          if (!onResultLimit) scope.onBusy = () => created.onLimit();
         }
         scope.pause(temp !== 'live');
         if (ctrl.opts?.chunk) ctrl.opts.chunk.previewScope = scope;
@@ -246,11 +254,13 @@ export function createModuleViewers(mirror, commands) {
   return {
     // реестр: подсказка типа → запись просмотрщика или null
     match: entryOf,
-    detect: (source) => detection.acquire(source),
+    detect: detection.acquire,
     detectionCounts: detection.counts,
     previewScope: previews.scope,
     previewBinding,
     previewCounts: previews.counts,
+    setPreviewEviction: previews.setEviction,
+    get waitingForPreviewBudget() { return previews.waitingForBudget; },
     call,
     async body(source, scope, signal) {
       const b = mirror.backendSource;

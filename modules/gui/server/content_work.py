@@ -157,6 +157,7 @@ class ContentWork:
                 demand.ready.set()
             if not job.started and not job.demands.size():
                 self.jobs.try_remove(job.key)
+                self.server.broadcaster.queue_notice('content_capacity', None)
             self._pump()
 
     def _leave(self, session):

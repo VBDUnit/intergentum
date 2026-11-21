@@ -10,6 +10,7 @@
    ref — где тело: {slot, sgen, index} (сообщение по слоту и поколению, номер чанка) — из chunks.js. */
 
 import { moduleViewers } from '../../viewers/module-viewers.js';
+import { contentError } from '../../viewers/capacity.js';
 
 const CACHE_CAP = 96;
 
@@ -37,6 +38,7 @@ export function createBodies(mirror) {
       images.delete(k);
     }
   }
+  moduleViewers()?.setPreviewEviction?.(() => evict(true));
 
   const bytesOf = (ref) => mirror.fetchBody(ref.slot, ref.sgen, ref.index);
 
@@ -65,8 +67,7 @@ export function createBodies(mirror) {
         if (answer.payload?.error || !Number.isSafeInteger(answer.payload?.decoded_bytes)) {
           throw Object.assign(new Error('unknown_dimensions'), { code: 'unknown_dimensions' });
         }
-        try { scope.reserveMemory(answer.payload.decoded_bytes); }
-        catch (error) { if (error.code !== 'too-large') throw error; evict(true); scope.reserveMemory(answer.payload.decoded_bytes); }
+        await scope.waitForMemory(answer.payload.decoded_bytes);
         const { width_px: w, height_px: h } = answer.payload;
         if (Number.isSafeInteger(w) && w > 0 && Number.isSafeInteger(h) && h > 0) e.geometry = { w, h };
       })();
@@ -75,6 +76,7 @@ export function createBodies(mirror) {
         const img = new Image();
         img.src = url;
         return img.decode().then(() => {
+          if (images.get(k) !== e) { URL.revokeObjectURL(url); throw contentError('cancelled'); }
           Object.assign(e, { state: 'ready', url, w: img.naturalWidth, h: img.naturalHeight });
           scope.complete();
           return e;
@@ -89,6 +91,7 @@ export function createBodies(mirror) {
       if (!e) return;
       e.users = Math.max(0, e.users - 1);
       if (!e.users && e.state === 'loading') { e.scope.close(); images.delete(k); }
+      else if (!e.users && moduleViewers()?.waitingForPreviewBudget) evict(true);
     },
     /* Отдать тело файлом (плашка «Скачать»). */
     async download(ref, name, mime) {

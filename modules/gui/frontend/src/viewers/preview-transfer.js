@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 // Байты представления, а не исходника. Общий предел окна и счётчик до накопления всего ответа.
-export const previewError = code => Object.assign(new Error(code), { code });
+import { contentError as previewError, createCapacity, retryWhenAvailable } from './capacity.js';
+
+export { previewError };
 
 export async function readPreview(response, scope, signal) {
   const reader = response.body?.getReader();
@@ -11,6 +13,7 @@ export async function readPreview(response, scope, signal) {
     for (;;) {
       if (signal?.aborted) throw previewError('cancelled');
       const { value, done } = await reader.read();
+      if (signal?.aborted) throw previewError('cancelled');
       if (done) break;
       if (value.byteLength > scope.limit - scope.used) throw previewError('too-large');
       scope.used += value.byteLength; length += value.byteLength; parts.push(value);
@@ -22,36 +25,47 @@ export async function readPreview(response, scope, signal) {
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
-export function createPreviewTransfers(commands) {
+export function createPreviewTransfers(commands, serverCapacity = createCapacity()) {
   const config = { transfers: 4, auto_bytes: 16777216, manual_bytes: 67108864,
     window_bytes: 134217728, decoded_bytes: 268435456 };
   const scopes = new Set(), waiting = [];
+  const transferCapacity = createCapacity(), byteCapacity = createCapacity(), memoryCapacity = createCapacity();
+  let evictUnused = null;
   let active = 0, reserved = 0, decoded = 0;
   function pump() {
     while (active < config.transfers && waiting.length) {
       const job = waiting.shift();
-      if (job.signal.aborted) { job.reject(previewError('cancelled')); continue; }
-      active++; job.resolve(() => { active--; pump(); });
+      job.signal.removeEventListener('abort', job.abort);
+      active++;
+      job.resolve(() => { active--; pump(); transferCapacity.release(); });
     }
   }
   function slot(signal) {
     if (signal.aborted) return Promise.reject(previewError('cancelled'));
-    if (waiting.length >= 64) return Promise.reject(previewError('busy'));
+    if (waiting.length >= 64) return Promise.reject(previewError('busy', transferCapacity));
     return new Promise((resolve, reject) => {
-      const job = { signal, resolve, reject }; waiting.push(job);
-      signal.addEventListener('abort', () => {
-        const index = waiting.indexOf(job);
-        if (index >= 0) { waiting.splice(index, 1); reject(previewError('cancelled')); }
-      }, { once: true });
+      const job = { signal, resolve, abort() {
+        waiting.splice(waiting.indexOf(job), 1);
+        reject(previewError('cancelled'));
+        transferCapacity.release();
+      } };
+      waiting.push(job);
+      signal.addEventListener('abort', job.abort, { once: true });
       pump();
     });
   }
+  function releaseBytes(bytes) {
+    if (bytes <= 0) return;
+    reserved -= bytes;
+    byteCapacity.release();
+  }
   function scope(source) {
     let opening = null, token = null, allowance = 0, memory = 0, manual = false, ended = false, generation = 0;
-    const controllers = new Set();
+    let lifetime = new AbortController();
     const parts = new Map();
     let partBytes = 0, describing = null, paused = false;
-    const self = { source, used: 0, limit: 0, onLimit: null, onBusy: null, representation: null,
+    const signalFor = signal => signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal;
+    const self = { source, used: 0, limit: 0, onLimit: null, representation: null,
       describe(loader) {
         const mine = generation;
         if (!describing) describing = loader().then(value => {
@@ -91,7 +105,7 @@ export function createPreviewTransfers(commands) {
         signal?.addEventListener('abort', abort, { once: true });
         const deadline = performance.now() + (config.timeout_s || 5) * 1000;
         try {
-          lease = await self.open();
+          lease = await retryWhenAvailable([byteCapacity, serverCapacity], signalFor(part.controller.signal), self.open);
           for (let attempt = 0; attempt < 8; attempt++) {
             if (mine !== generation || part.controller.signal.aborted || paused) throw previewError('cancelled');
             const r = await commands.send('content_preview_part_begin', { token: lease, bytes: size });
@@ -125,6 +139,7 @@ export function createPreviewTransfers(commands) {
         if (part.token && token) commands.send('content_preview_part_end', { token, part: part.token });
       },
       pause(value) {
+        if (value === paused) return;
         paused = value;
         if (value && self.representation?.mode === 'stream') {
           generation++;
@@ -134,86 +149,100 @@ export function createPreviewTransfers(commands) {
       partCount: () => ({ count: parts.size, bytes: partBytes }),
       async open() {
         if (ended) throw previewError('cancelled');
+        if (token) return token;
         if (opening) return opening;
-        const mine = generation;
+        const signal = lifetime.signal;
         const requested = manual ? config.manual_bytes : config.auto_bytes;
-        if (reserved + requested > config.window_bytes) throw previewError('busy');
-        allowance = requested;
-        reserved += allowance;
-        opening = commands.send('content_preview_begin', { source, manual }).then(r => {
-          if (r.status !== 'done') throw previewError(r.reason || 'failed');
-          if (typeof r.value?.token !== 'string' || !Number.isSafeInteger(r.value.limit) || r.value.limit <= 0) {
-            throw previewError('failed');
+        if (requested > config.window_bytes) throw previewError('too-large');
+        if (reserved + requested > config.window_bytes) evictUnused?.();
+        if (reserved + requested > config.window_bytes) throw previewError('busy', byteCapacity);
+        reserved += requested;
+        let granted = false;
+        const pending = commands.send('content_preview_begin', { source, manual }).then(r => {
+          if (r.status !== 'done') throw previewError(r.reason || 'failed', r.reason === 'busy' ? serverCapacity : undefined);
+          const lease = r.value?.token;
+          if (typeof lease !== 'string') throw previewError('failed');
+          if (signal.aborted || !Number.isSafeInteger(r.value.limit) || r.value.limit <= 0) {
+            commands.send('content_preview_end', { token: lease });
+            throw signal.aborted ? signal.reason : previewError('failed');
           }
-          if (mine !== generation || ended) {
-            commands.send('content_preview_end', { token: r.value.token }); throw previewError('cancelled');
-          }
-          token = r.value.token; self.limit = Math.min(allowance, r.value.limit);
-          return token;
-        }).catch(error => {
-          if (mine === generation) {
-            reserved -= allowance;
-            allowance = 0;
-            opening = null;
-          }
-          throw error;
+          granted = true;
+          allowance = requested;
+          token = lease;
+          self.limit = Math.min(allowance, r.value.limit);
+          return lease;
+        }).finally(() => {
+          if (opening === pending) opening = null;
+          if (!granted) releaseBytes(requested);
         });
-        return opening;
+        return opening = pending;
       },
       reserveMemory(bytes) {
-        if (!Number.isSafeInteger(bytes) || bytes < 0 || decoded + bytes - memory > config.decoded_bytes) throw previewError('too-large');
+        if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > config.decoded_bytes) throw previewError('too-large');
+        if (decoded + bytes - memory > config.decoded_bytes) evictUnused?.();
+        if (decoded + bytes - memory > config.decoded_bytes) throw previewError('busy', memoryCapacity);
+        const freed = bytes < memory;
         decoded += bytes - memory; memory = bytes;
+        if (freed) memoryCapacity.release();
       },
-      ensureMemory(bytes) {
-        if (!Number.isSafeInteger(bytes) || bytes < 0) throw previewError('too-large');
-        if (bytes > memory) self.reserveMemory(bytes);
+      waitForMemory(bytes, signal, growOnly = false) {
+        return retryWhenAvailable([memoryCapacity], signalFor(signal), () => {
+          if (!growOnly || bytes > memory) self.reserveMemory(bytes);
+        });
       },
       complete() {
         if (token) commands.send('content_preview_end', { token });
-        token = null; reserved += self.used - allowance; allowance = self.used;
+        token = null; releaseBytes(allowance - self.used); allowance = self.used;
       },
       async fetch(url, options = {}, part = null, resultRequest = false) {
         const mine = generation;
-        const controller = new AbortController(); controllers.add(controller);
-        const abort = () => controller.abort(); options.signal?.addEventListener('abort', abort, { once: true });
-        part?.controller.signal.addEventListener('abort', abort, { once: true });
-        if (options.signal?.aborted) abort();
-        if (part?.controller.signal.aborted) abort();
-        let release;
+        const signal = part ? AbortSignal.any([signalFor(options.signal), part.controller.signal]) : signalFor(options.signal);
         try {
-          const lease = await self.open();
-          release = await slot(controller.signal);
-          const response = await fetch(url, { ...options, signal: controller.signal,
-            headers: { ...options.headers, 'X-Preview': lease, ...(part ? { 'X-Preview-Part': part.token } : {}) } });
-          if (!response.ok) throw previewError(({400:'bad-request',403:'no-session',404:'not-found',409:'changed',
-            413:'too-large',429:'busy',504:'timeout'})[response.status] || 'failed');
-          const payload = await readPreview(response, part || self, controller.signal);
-          return { response, payload };
+          return await retryWhenAvailable([byteCapacity, transferCapacity, serverCapacity], signal, async () => {
+            const lease = await self.open();
+            const release = await slot(signal);
+            try {
+              signal.throwIfAborted();
+              const response = await fetch(url, { ...options, signal,
+                headers: { ...options.headers, 'X-Preview': lease, ...(part ? { 'X-Preview-Part': part.token } : {}) } });
+              if (!response.ok) {
+                await response.body?.cancel().catch(() => {});
+                signal.throwIfAborted();
+                if (response.status === 429) throw previewError('busy', serverCapacity);
+                throw previewError(({400:'bad-request',403:'no-session',404:'not-found',409:'changed',
+                  413:'too-large',504:'timeout'})[response.status] || 'failed');
+              }
+              const payload = await readPreview(response, part || self, signal);
+              signal.throwIfAborted();
+              return { response, payload };
+            } finally { release(); }
+          });
         } catch (error) {
           if (mine === generation && error.code === 'too-large') self.onLimit?.(undefined, resultRequest);
-          if (mine === generation && error.code === 'busy') self.onBusy?.();
           throw error;
-        } finally {
-          release?.(); controllers.delete(controller); options.signal?.removeEventListener('abort', abort);
-          part?.controller.signal.removeEventListener('abort', abort);
         }
       },
       close() {
         if (ended) return; ended = true; generation++;
+        lifetime.abort(previewError('cancelled'));
         for (const id of [...parts.keys()]) self.releasePart(id);
-        for (const c of controllers) c.abort(); controllers.clear();
         const closed = token ? commands.send('content_preview_end', { token }) : null;
-        token = null; reserved -= allowance; allowance = 0; decoded -= memory; memory = 0; scopes.delete(self);
+        token = null; releaseBytes(allowance); allowance = 0;
+        if (memory) { decoded -= memory; memory = 0; memoryCapacity.release(); }
+        scopes.delete(self);
         return closed;
       },
       promote() {
         self.close(); manual = true; ended = false; opening = null; self.used = 0;
+        lifetime = new AbortController();
         describing = null; self.representation = null; paused = false; scopes.add(self);
       },
     };
     scopes.add(self); return self;
   }
   return { scope, configure(value) { Object.assign(config, value); },
+    setEviction(fn) { evictUnused = fn; },
+    get waitingForBudget() { return byteCapacity.waiting || memoryCapacity.waiting; },
     reset() { for (const item of [...scopes]) item.close(); },
     counts: () => ({ active, queued: waiting.length, reserved, decoded }) };
 }

@@ -141,6 +141,7 @@ class PreviewBudget:
                 view.closed = True
                 view.parts.clear()
                 self.views.try_remove(token)
+                self.server.broadcaster.queue_notice('content_capacity', None)
         return {}
 
     def view(self, request, source=None):

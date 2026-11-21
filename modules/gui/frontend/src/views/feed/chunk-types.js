@@ -66,7 +66,7 @@ function contentComplex(bodies) {
     presentation.style.display = 'flow-root';
     node.append(presentation);
     let opts = null, child = null, kind = null, demand = null, stop = null, unwatch = null;
-    let visible = false, generation = 0, currentChunk = null, blocked = false;
+    let visible = false, generation = 0, currentChunk = null;
     let key = null, saved = null;
 
     function reserve() {
@@ -110,6 +110,7 @@ function contentComplex(bodies) {
       generation++;
       demand?.release();
       demand = null;
+      node.removeAttribute('aria-busy');
       dropChild();
     }
     function remeasure() {
@@ -136,19 +137,25 @@ function contentComplex(bodies) {
     }
     function refresh() {
       clear();
-      blocked = false;
       if (!opts) return;
       const c = opts.chunk, v = moduleViewers();
       v?.remember(c.source, { hint: c.mime, name: c.name, size: c.size });
       show({ ...c, cid: c.source }, card);
       if (!visible || !v) return;
       const mine = generation;
+      node.setAttribute('aria-busy', 'true');
+      child.setPending(true);
       demand = v.detect(c.source);
       demand.promise.then(result => {
         if (!opts || generation !== mine || !visible) return;
+        node.removeAttribute('aria-busy');
         const resolved = resolveLibChunk(c, result);
         show(resolved, resolved.type === IMAGE_TYPE ? image : resolved.type === VIEWER_CHUNK ? viewer : card, true);
-      }, error => { if (generation === mine) blocked = error.code === 'busy'; });
+      }, () => {
+        if (generation !== mine) return;
+        node.removeAttribute('aria-busy');
+        child.setPending(false);
+      });
     }
     const control = {
       mount(host, o) {
@@ -158,8 +165,7 @@ function contentComplex(bodies) {
         observed.set(presentation, measure);
         observer.observe(presentation, { box: 'border-box' });
         stop = watchContent(node, () => opts?.lod ?? 2, next => { visible = next; refresh(); });
-        unwatch = moduleViewers()?.watchTypes(event => {
-          if (event?.capacity && !(visible && blocked)) return;
+        unwatch = moduleViewers()?.watchTypes(() => {
           selectGeometry();
           refresh();
         });
@@ -314,7 +320,7 @@ function cardComplex(bodies) {
     const open = document.createElement('button'); open.type = 'button'; open.className = 'ctrl-btn fv-card__open';
     const down = document.createElement('button'); down.type = 'button'; down.className = 'ctrl-btn fv-card__down';
     row.append(open, down); node.append(name, meta, row);
-    let ch = null;
+    let ch = null, pending = false;
     open.addEventListener('click', (e) => { e.stopPropagation(); const v = moduleViewers(); if (v && ch) v.open(ch.cid); });
     down.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -322,14 +328,16 @@ function cardComplex(bodies) {
     });
     const paint = () => {
       name.textContent = ch ? ch.name : '';
-      meta.textContent = ch ? [ch.mime, ch.size != null ? format.bytes(ch.size) : null].filter(Boolean).join(' · ') : '';
+      meta.textContent = ch ? [ch.mime, ch.size != null ? format.bytes(ch.size) : null,
+        pending ? t(feedTexts.viewerPreparing) : null].filter(Boolean).join(' · ') : '';
       open.textContent = t(feedTexts.viewerOpen); down.textContent = t(feedTexts.viewerDownload);
     };
     return {
       node,
       mount(host, o) { ch = o && o.chunk; paint(); host.appendChild(node); },
       update(o) { ch = o && o.chunk; paint(); },
-      unmount() { node.remove(); ch = null; },
+      setPending(value) { pending = value; paint(); },
+      unmount() { node.remove(); ch = null; pending = false; },
       reset() { this.unmount(); },
     };
   }
