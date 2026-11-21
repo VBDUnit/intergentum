@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-cad
-description: Builds dimensioned parts in .m3d from sketches, extrusions and grouped holes, with SVG sketch reports and STL export. Use for plates, brackets, slots, bores and 90-degree countersinks with specified sizes. For organic meshes, repeated scripts or general scene work use threed-modeling.
+description: Builds editable parametric CAD parts in .m3d from sketches, extrusions and grouped holes, with SVG sketch reports and optional mesh export. Use for plates, brackets, slots, bores and 90-degree countersinks with specified sizes. For organic meshes, repeated scripts or general scene work use threed-modeling.
 ---
 # Dimensioned 3D parts
 
@@ -669,9 +669,9 @@ deny: []
   moving to another group or another face.
 - [ ] 7. `analyze_model(scene="plate (5).m3d", object_name="plate")`. Use
   `get_object_info(scene="plate (5).m3d", object_name="plate")` for face details.
-- [ ] 8. Export the checked part with
+- [ ] 8. Keep and deliver the checked `.m3d` as the editable CAD source. It contains the sketches, features and
+  their parameters. For a slicer or an explicit STL request, add a copy with
   `export_model(scene="plate (5).m3d", object_name="plate", format="stl")`.
-  Deliver the parametric `.m3d` as well when the user needs to edit the part later.
 
 ## Verify
 
@@ -693,6 +693,8 @@ deny: []
 
 ## Edge cases
 
+- If the user requires STEP or IGES, explain that the available editable CAD file is `.m3d`. Offer a mesh
+  copy if it serves the intended use.
 - A sketch with gaps or self-intersections can be saved and inspected. Read the reported gap positions
   or intersections, then add a corrected sketch with a new name and extrude that sketch.
 - A face query must resolve to one face. Use a feature tag or narrow the query using the returned candidates.
@@ -707,5 +709,5 @@ the appropriate grant before a new attempt.
 
 ## Report back
 
-Attach the final `.m3d` and the requested exports. Give checked dimensions, their units and frame, the closed
-state, and any requested dimension that remains unverified.
+Attach the checked `.m3d` as the primary model and label any requested mesh exports as copies. Give checked
+dimensions, their units and frame, the closed state, and any requested dimension that remains unverified.

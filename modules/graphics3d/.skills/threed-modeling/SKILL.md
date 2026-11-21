@@ -1203,7 +1203,7 @@ deny: []
 Choose a method from the requirements before making geometry.
 
 - **Dimensioned part** with specified holes, slots or countersinks. Load `threed-cad` and start from a sketch and
-  the part's dimensions.
+  the part's dimensions. Keep the checked `.m3d` as the editable CAD source and follow that skill for exports.
 - **Organic or visual form.** Start with a mesh primitive. Refine it with named faces or use `threed-detailing`
   for curves, sweeps and mesh modifiers. The vase workflow there is a starting point for a revolved shape.
 - **Repeated or recursive form.** Use `duplicate_object` for a regular row. For a rule with variable
@@ -1228,8 +1228,9 @@ Copy this checklist and tick items as you go:
   Read the labelled views and legend. If your input is text, inspect the ASCII render and use the text legend
   and geometry report for names. Write one observation naming the view and the object or surface you checked.
 - [ ] 6. Keep the checked attachment. Repeat 3–5 on that version until the checks of step 1 hold.
-- [ ] 7. `analyze_model(scene="bracket (9).m3d")` — no problems left; export:
-  `export_model(scene="bracket (9).m3d", format="stl")`.
+- [ ] 7. Check `analyze_model(scene="bracket (9).m3d")` and keep the checked `.m3d` as the editable scene.
+  Choose an export for the destination. Use `export_model(scene="bracket (9).m3d", format="stl")` for a slicer
+  or an explicit STL request. Use GLB when the recipient needs a mesh with its materials in one file.
 
 ## Holes and cuts in meshes
 
@@ -1313,7 +1314,8 @@ the next row before saving to a new name.
 - Use `threed-cad` to add a feature to a CAD body. For a mesh with modifiers, load `threed-detailing` and check
   whether baking them with `apply_modifiers` is appropriate before editing faces.
 - The same edit twice with the same result — change the approach; never rebuild the whole scene to fix one part.
-- A format the exporter lacks (STEP, FBX, USD, blend) — say so and offer glb, obj or stl.
+- For a requested format the exporter lacks (STEP, FBX, USD, blend), explain the limitation and offer a format
+  that fits the destination. Preserve the editable `.m3d` when the model needs further work.
 
 ## When a call is denied
 
