@@ -58,7 +58,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "9cc63d458ddb3570b496b11fa33deffc"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "199ba9c6827e65f6f42ff11b3759c73b"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "408c7ea55bc13336d25f2e58b00ff444"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "e008c304d7d04dd86f5ba6ca22570280"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "95b53a36db482bd5197e7eebc2f3bcb7"
@@ -1381,4 +1381,9 @@ files = 158
 [[history]]
 date = "2026-11-21"
 verdict = "owner-2026-11-21: batched historical recipient checks and position continuation (661fddcd)"
+files = 158
+
+[[history]]
+date = "2026-11-21"
+verdict = "owner-2026-11-21: live attachment preview demand and capacity"
 files = 158
