@@ -49,7 +49,7 @@ _Z3 = (0.0, 0.0, 0.0)
 _LR, _LG, _LB = REC709                                 # вес вклада в элементе `shadow` — яркость
 
 
-def bake_lights(scene, nodes, env, h):
+def bake_lights(scene, nodes, env, h, *, default_lighting=True):
     """
     Свет сцены → (записи пакета, уникальные имена, средняя неявного неба RGB) — АРХ_СВЕТ_КАМЕРЫ
     §2.1. Лампы запекают себя сами (`Light.bake`). Нет ни одной ВКЛЮЧЁННОЙ лампы (небо не
@@ -65,7 +65,7 @@ def bake_lights(scene, nodes, env, h):
     lamps = [n for n in scene.lights() if n.payload.enabled]
     recs = []
     out_names = []
-    if not any(counts_as_light(n.payload) for n in lamps):
+    if default_lighting and not any(counts_as_light(n.payload) for n in lamps):
         recs, out_names = _default_lights(names, scene.axes)
     sky = False
     for n in lamps:

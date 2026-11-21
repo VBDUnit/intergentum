@@ -86,9 +86,9 @@ var loadTicket = 0, cancelPreparation = null, loading = false, firstFrame = fals
 var SETTLE_MS = 2000, REFINE_MS = 200;
 var EDGE_BOUNDARY = 1, EDGE_FACE = 2, EDGE_DIAGONAL = 4;
 var QUALITY = {
-  low:    { scale: 0.75, msaa: 0, shadow: 1024, pcss: 8,  shadows: 1, fxaa: true },
-  medium: { scale: 1.0,  msaa: 4, shadow: 2048, pcss: 16, shadows: 2, fxaa: false },
-  high:   { scale: 1.0,  msaa: 4, shadow: 2048, pcss: 32, shadows: 4, fxaa: true }
+  low:    { scale: 0.75, msaa: 0, shadow: 1024, pcss: 8,  shadows: 1, ao: 8,  fxaa: true },
+  medium: { scale: 1.0,  msaa: 4, shadow: 2048, pcss: 16, shadows: 2, ao: 12, fxaa: false },
+  high:   { scale: 1.0,  msaa: 4, shadow: 2048, pcss: 32, shadows: 4, ao: 16, fxaa: true }
 };
 var TEXT = {
   ru: { wire: 'Каркас', flat: 'Плоский', smooth: 'Гладкий', hq: 'Качество', markup: 'Разметка',
@@ -285,11 +285,15 @@ function envChain(c, g) {
 function buildModel(buf) {
   var g = parseGLB(buf), doc = g.doc;
   var ext = (doc.extensions || {})[EXT] || {};
+  var nodes = doc.nodes || [];
+  var hasLights = (ext.lights || []).length || nodes.some(function (nd) {
+    return nd.extensions && nd.extensions.KHR_lights_punctual;
+  });
   var mdl = { ext: ext, meshes: [], materials: doc.materials || [], images: doc.images || [],
               textures: doc.textures || [], samplers: doc.samplers || [], faceTotal: 0, tris: 0, edges: 0,
-              lines: [], g: g };
+              lines: [], g: g, viewerLight: !hasLights && ext.viewerLight !== false };
   var strings = ext.strings || [];
-  (doc.nodes || []).forEach(function (nd, ni) {
+  nodes.forEach(function (nd, ni) {
     if (nd.mesh == null) return;
     var ms = (doc.meshes || [])[nd.mesh];
     if (!ms) fail('mesh');
@@ -688,8 +692,8 @@ var SHADERS = {
   ]
  },
  "blit": {
-  "vs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    vec4 tx;\n    uvec4 fx;\n};\nuniform highp sampler2D src;\nout float2 vuv;\n#define VERTEX_ID uint(gl_VertexID)\n#define INSTANCE_ID uint(gl_InstanceID)\nfloat flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\nvoid main() {\n    float4 POSITION = float4(0.0, 0.0, 0.0, 1.0);\n    {\n\nuint2 c = uint2((VERTEX_ID << 1u) & 2u, VERTEX_ID & 2u);\nvuv = float2(c);\nPOSITION = float4(vuv * 2.0 - float2(1.0, 1.0), 0.0, 1.0);\n\n    }\n    gl_Position = POSITION;\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n",
-  "fs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    vec4 tx;\n    uvec4 fx;\n};\nuniform highp sampler2D src;\nin float2 vuv;\nlayout(location = 0) out float4 COLOR0;\n#define FRAG_COORD gl_FragCoord\n#define FRONT_FACING gl_FrontFacing\nfloat flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\nvoid main() {\n    COLOR0 = float4(0.0);\n    {\n\nfloat4 c = SAMPLE_LOD(src, smp, vuv, 0.0);\nCOLOR0 = c;\nif (fx.x != 0u) {\n    float2 t = tx.xy;\n    float3 nw = SAMPLE_LOD(src, smp, vuv + t * float2(-1.0, -1.0), 0.0).xyz;\n    float3 ne = SAMPLE_LOD(src, smp, vuv + t * float2(1.0, -1.0), 0.0).xyz;\n    float3 sw = SAMPLE_LOD(src, smp, vuv + t * float2(-1.0, 1.0), 0.0).xyz;\n    float3 se = SAMPLE_LOD(src, smp, vuv + t * float2(1.0, 1.0), 0.0).xyz;\n    float lnw = flum(nw);\n    float lne = flum(ne);\n    float lsw = flum(sw);\n    float lse = flum(se);\n    float lm = flum(c.xyz);\n    float mn = min(lm, min(min(lnw, lne), min(lsw, lse)));\n    float mx = max(lm, max(max(lnw, lne), max(lsw, lse)));\n    if (mx - mn >= max(0.0312, mx * 0.125)) {\n        float2 dir = float2(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));\n        float rd = max((lnw + lne + lsw + lse) * 0.25 * 0.125, 1.0 / 128.0);\n        float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + rd);\n        dir = clamp(dir * rcp, float2(-8.0, -8.0), float2(8.0, 8.0)) * t;\n        float4 a = 0.5 * (SAMPLE_LOD(src, smp, vuv + dir * (1.0 / 3.0 - 0.5), 0.0) + SAMPLE_LOD(src, smp, vuv + dir * (2.0 / 3.0 - 0.5), 0.0));\n        float4 b = a * 0.5 + 0.25 * (SAMPLE_LOD(src, smp, vuv - dir * 0.5, 0.0) + SAMPLE_LOD(src, smp, vuv + dir * 0.5, 0.0));\n        float lb = flum(b.xyz);\n        COLOR0 = (lb < mn || lb > mx) ? a : b;\n    }\n}\n\n    }\n}\n",
+  "vs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    vec4 tx;\n    uvec4 fx;\n    vec4 ao;\n    mat4 iproj;\n};\nuniform highp sampler2D src;\nuniform highp sampler2D depth;\nout float2 vuv;\n#define VERTEX_ID uint(gl_VertexID)\n#define INSTANCE_ID uint(gl_InstanceID)\n\nfloat flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\nfloat depth_at(float2 uv) { return SAMPLE_LOD(depth, smp, uv, 0.0).x; }\nfloat3 view_pos(float2 uv, float z) {\n    float4 p = mul(iproj, float4(uv * 2.0 - float2(1.0, 1.0), z, 1.0));\n    return p.xyz / p.w;\n}\n// Use the neighbor on the center pixel's side of a depth discontinuity.\nfloat3 tangent(float2 uv, float z, float2 step, float3 p) {\n    float za = depth_at(uv - step);\n    float zb = depth_at(uv + step);\n    if (abs(za - z) < abs(zb - z)) { return p - view_pos(uv - step, za); }\n    return view_pos(uv + step, zb) - p;\n}\nfloat occlusion(float2 uv, int samples) {\n    float z = depth_at(uv);\n    if (z >= 1.0) { return 1.0; }\n    float3 p = view_pos(uv, z);\n    float3 n = normalize(cross(tangent(uv, z, float2(tx.x, 0.0), p),\n                               tangent(uv, z, float2(0.0, tx.y), p)));\n    float depth_scale = ao.y > 0.5 ? 1.0 : max(-p.z, 1e-9);\n    float2 r = min(ao.x * ao.zw / depth_scale, 48.0 * tx.xy);\n    float sum = 0.0;\n    for (int i = 0; i < 16; i++) {\n        if (i >= samples) { break; }\n        float a = float(i) * 2.39996323;\n        float2 q = uv + r * sqrt((float(i) + 0.5) / float(samples)) * float2(cos(a), sin(a));\n        if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0) { continue; }\n        q = (floor(q / tx.xy) + 0.5) * tx.xy;\n        float dz = depth_at(q);\n        if (dz >= 1.0) { continue; }\n        float3 d = (view_pos(q, dz) - p) / ao.x;\n        float len = length(d);\n        if (len <= 1e-4 || len >= 1.0) { continue; }\n        sum += max(0.0, dot(n, d) / len - 0.12) * (1.0 - len);\n    }\n    return 1.0 - min(0.5, 2.5 * sum / float(samples));\n}\n\nvoid main() {\n    float4 POSITION = float4(0.0, 0.0, 0.0, 1.0);\n    {\n\nuint2 c = uint2((VERTEX_ID << 1u) & 2u, VERTEX_ID & 2u);\nvuv = float2(c);\nPOSITION = float4(vuv * 2.0 - float2(1.0, 1.0), 0.0, 1.0);\n\n    }\n    gl_Position = POSITION;\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n",
+  "fs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    vec4 tx;\n    uvec4 fx;\n    vec4 ao;\n    mat4 iproj;\n};\nuniform highp sampler2D src;\nuniform highp sampler2D depth;\nin float2 vuv;\nlayout(location = 0) out float4 COLOR0;\n#define FRAG_COORD gl_FragCoord\n#define FRONT_FACING gl_FrontFacing\n\nfloat flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\nfloat depth_at(float2 uv) { return SAMPLE_LOD(depth, smp, uv, 0.0).x; }\nfloat3 view_pos(float2 uv, float z) {\n    float4 p = mul(iproj, float4(uv * 2.0 - float2(1.0, 1.0), z, 1.0));\n    return p.xyz / p.w;\n}\n// Use the neighbor on the center pixel's side of a depth discontinuity.\nfloat3 tangent(float2 uv, float z, float2 step, float3 p) {\n    float za = depth_at(uv - step);\n    float zb = depth_at(uv + step);\n    if (abs(za - z) < abs(zb - z)) { return p - view_pos(uv - step, za); }\n    return view_pos(uv + step, zb) - p;\n}\nfloat occlusion(float2 uv, int samples) {\n    float z = depth_at(uv);\n    if (z >= 1.0) { return 1.0; }\n    float3 p = view_pos(uv, z);\n    float3 n = normalize(cross(tangent(uv, z, float2(tx.x, 0.0), p),\n                               tangent(uv, z, float2(0.0, tx.y), p)));\n    float depth_scale = ao.y > 0.5 ? 1.0 : max(-p.z, 1e-9);\n    float2 r = min(ao.x * ao.zw / depth_scale, 48.0 * tx.xy);\n    float sum = 0.0;\n    for (int i = 0; i < 16; i++) {\n        if (i >= samples) { break; }\n        float a = float(i) * 2.39996323;\n        float2 q = uv + r * sqrt((float(i) + 0.5) / float(samples)) * float2(cos(a), sin(a));\n        if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0) { continue; }\n        q = (floor(q / tx.xy) + 0.5) * tx.xy;\n        float dz = depth_at(q);\n        if (dz >= 1.0) { continue; }\n        float3 d = (view_pos(q, dz) - p) / ao.x;\n        float len = length(d);\n        if (len <= 1e-4 || len >= 1.0) { continue; }\n        sum += max(0.0, dot(n, d) / len - 0.12) * (1.0 - len);\n    }\n    return 1.0 - min(0.5, 2.5 * sum / float(samples));\n}\n\nvoid main() {\n    COLOR0 = float4(0.0);\n    {\n\nfloat4 c = SAMPLE_LOD(src, smp, vuv, 0.0);\nCOLOR0 = c;\nif (fx.x != 0u) {\n    float2 t = tx.xy;\n    float3 nw = SAMPLE_LOD(src, smp, vuv + t * float2(-1.0, -1.0), 0.0).xyz;\n    float3 ne = SAMPLE_LOD(src, smp, vuv + t * float2(1.0, -1.0), 0.0).xyz;\n    float3 sw = SAMPLE_LOD(src, smp, vuv + t * float2(-1.0, 1.0), 0.0).xyz;\n    float3 se = SAMPLE_LOD(src, smp, vuv + t * float2(1.0, 1.0), 0.0).xyz;\n    float lnw = flum(nw);\n    float lne = flum(ne);\n    float lsw = flum(sw);\n    float lse = flum(se);\n    float lm = flum(c.xyz);\n    float mn = min(lm, min(min(lnw, lne), min(lsw, lse)));\n    float mx = max(lm, max(max(lnw, lne), max(lsw, lse)));\n    if (mx - mn >= max(0.0312, mx * 0.125)) {\n        float2 dir = float2(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));\n        float rd = max((lnw + lne + lsw + lse) * 0.25 * 0.125, 1.0 / 128.0);\n        float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + rd);\n        dir = clamp(dir * rcp, float2(-8.0, -8.0), float2(8.0, 8.0)) * t;\n        float4 a = 0.5 * (SAMPLE_LOD(src, smp, vuv + dir * (1.0 / 3.0 - 0.5), 0.0) + SAMPLE_LOD(src, smp, vuv + dir * (2.0 / 3.0 - 0.5), 0.0));\n        float4 b = a * 0.5 + 0.25 * (SAMPLE_LOD(src, smp, vuv - dir * 0.5, 0.0) + SAMPLE_LOD(src, smp, vuv + dir * 0.5, 0.0));\n        float lb = flum(b.xyz);\n        COLOR0 = (lb < mn || lb > mx) ? a : b;\n    }\n}\nif (fx.y != 0u) {\n    COLOR0 = float4(COLOR0.xyz * occlusion(vuv, int(fx.y)), COLOR0.w);\n}\n\n    }\n}\n",
   "consts": [
    [
     "tx",
@@ -700,11 +704,22 @@ var SHADERS = {
     "fx",
     "uint4",
     16
+   ],
+   [
+    "ao",
+    "float4",
+    32
+   ],
+   [
+    "iproj",
+    "float4x4",
+    48
    ]
   ],
-  "size": 32,
+  "size": 112,
   "tex": [
-   "src"
+   "src",
+   "depth"
   ]
  }
 };
@@ -869,6 +884,11 @@ function makeTarget(w, h, samples) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   T.resolve = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, T.resolve);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, T.tex, 0);
+  T.depthTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, T.depthTex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, T.depthTex, 0);
   T.fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb);
   T.color = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, T.color);
   if (samples > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
@@ -883,7 +903,7 @@ function makeTarget(w, h, samples) {
 }
 function freeTarget(T) {
   if (!T) return;
-  gl.deleteTexture(T.tex); gl.deleteFramebuffer(T.fb); gl.deleteFramebuffer(T.resolve);
+  gl.deleteTexture(T.tex); gl.deleteTexture(T.depthTex); gl.deleteFramebuffer(T.fb); gl.deleteFramebuffer(T.resolve);
   gl.deleteRenderbuffer(T.color); gl.deleteRenderbuffer(T.depth);
   if (T.pick) { gl.deleteFramebuffer(T.pick.fb); gl.deleteTexture(T.pick.tex); gl.deleteRenderbuffer(T.pick.depth); }
 }
@@ -1151,14 +1171,22 @@ function ensureTarget(force) {
 // Свет и тени
 // ─────────────────────────────────────────────────────────────────────────────
 var LT = { directional: 0, point: 1, spot: 2, area: 3 };
-function sceneLights() {
+function sceneLights(iv) {
   var out = [], amb = (model.ext.ambient || [0, 0, 0]).slice();
   (model.ext.lights || []).forEach(function (l) {
     if (l.kind === 'sky') { amb[0] += l.color[0]; amb[1] += l.color[1]; amb[2] += l.color[2]; return; }
     if (LT[l.kind] === undefined || out.length >= MAX_LIGHTS) return;
     out.push(l);
   });
-  return { list: out, amb: amb };
+  var headlight = null;
+  if (model.viewerLight && S.mode === 'hq') {
+    // Направление к лампе в базисе камеры: справа и сверху от взгляда.
+    headlight = norm([iv[0] * 0.40 + iv[4] * 0.65 + iv[8],
+                      iv[1] * 0.40 + iv[5] * 0.65 + iv[9],
+                      iv[2] * 0.40 + iv[6] * 0.65 + iv[10]]);
+    out.push({ kind: 'directional', direction: headlight, color: [3, 3, 3], shadows: true, spread: 0.008 });
+  }
+  return { list: out, amb: amb, headlight: headlight };
 }
 function shadowCasters(list, q) {
   var picked = [];
@@ -1182,19 +1210,27 @@ function lightMatrix(l) {
   return { M: mul(perspective(fov, 1, near, far), V2), persp: true, near: near, far: far, a: ls, b: Math.tan(fov / 2) };
 }
 // карты теней — один атлас 2×2 (DEPTH_COMPONENT32F), окно карты k: ((k & 1)·S, (k >> 1)·S)
-function updateShadows() {
-  var q = QUALITY[S.quality] || QUALITY.medium, L = sceneLights(), cast = shadowCasters(L.list, q);
-  var key = [S.quality, cast.join(','), q.shadow].join('|');
-  if (key === R.shadowKey) return;
-  if (R.shadow) { gl.deleteTexture(R.shadow.tex); gl.deleteFramebuffer(R.shadow.fb); }
-  var size = q.shadow, cap = limits();
-  while (size > 64 && 2 * size > cap) size >>= 1;
+function makeShadowAtlas(size) {
   var tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT32F, 2 * size, 2 * size, 0, gl.DEPTH_COMPONENT, gl.FLOAT, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   var fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
+  return { tex: tex, fb: fb, res: size, maps: [] };
+}
+function updateShadows(L, q) {
+  var cast = shadowCasters(L.list, q);
+  if (!cast.length) return [];
+  var size = L.headlight && moving() ? Math.min(q.shadow, 512) : q.shadow, cap = limits();
+  while (size > 64 && 2 * size > cap) size >>= 1;
+  var key = [size, cast.join(','), (L.headlight || []).join(',')].join('|');
+  if (key === R.shadowKey) return R.shadow.maps;
+  if (!R.shadow || R.shadow.res !== size) {
+    if (R.shadow) { gl.deleteTexture(R.shadow.tex); gl.deleteFramebuffer(R.shadow.fb); }
+    R.shadow = makeShadowAtlas(size);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, R.shadow.fb);
   gl.viewport(0, 0, 2 * size, 2 * size); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.colorMask(false, false, false, false);
   gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3.0);
@@ -1212,8 +1248,9 @@ function updateShadows() {
   });
   gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
-  R.shadow = { tex: tex, fb: fb, res: size, maps: maps };
+  R.shadow.maps = maps;
   R.shadowKey = key;
+  return maps;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1319,9 +1356,9 @@ function draw() {
   var t0 = performance.now();
   var G = ensureTarget(false), T = R.target, q = QUALITY[S.quality] || QUALITY.medium;
   var hq = S.mode === 'hq', useSh = hq && S.shadows;
-  if (useSh) updateShadows();
   var V = viewMatrix(), P = projection(G, T), iv = inv(V), cam = [iv[12], iv[13], iv[14]];
   var vdir = norm([-iv[8], -iv[9], -iv[10]]), MVP = mul(zfix(P), V);
+  var L = sceneLights(iv), maps = useSh ? updateShadows(L, q) : [];
   gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb); gl.viewport(0, 0, T.w, T.h);
   var bg = (model.ext.background || {}).color || [0, 0, 0, 0];
   gl.clearColor(bg[0] * bg[3], bg[1] * bg[3], bg[2] * bg[3], bg[3]); gl.clearDepth(1);
@@ -1339,7 +1376,7 @@ function draw() {
       ms.gl.forEach(function (o) { if (o.mode === 4) drawPrim(pm, o); });
     });
   } else if (showSurf || S.mode === 'wire') {                       // каркас (Hidden Line): глубина поверхностей прячет задние рёбра
-    var pr = R.shade, L = sceneLights(), maps = useSh && R.shadow ? R.shadow.maps : [];
+    var pr = R.shade;
     lightTable(L, maps);
     var mt = [{ flat: 1, smooth: 2, hq: 3, wire: 2, wirex: 2 }[S.mode],
               { neutral: 0, filmic: 1, reinhard: 2, none: 3 }[(model.ext.display || {}).tonemap] || 0];
@@ -1380,16 +1417,21 @@ function draw() {
     gl.colorMask(true, true, true, true);
   }
   // рёбра: каркас — сами по себе; в прочих режимах — по переключателю
+  if (hq) gl.depthMask(false);    // для AO глубина должна содержать только поверхности
   if (isWire(S.mode) || S.edges) drawEdges(V, P, camv, vdir, T);
   drawLines(V, P, camv, vdir, T);
+  if (hq) gl.depthMask(true);
   // сведение MSAA и вывод на холст
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.resolve);
-  gl.blitFramebuffer(0, 0, T.w, T.h, 0, 0, T.w, T.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  var mask = gl.COLOR_BUFFER_BIT | (hq ? gl.DEPTH_BUFFER_BIT : 0);
+  gl.blitFramebuffer(0, 0, T.w, T.h, 0, 0, T.w, T.h, mask, gl.NEAREST);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
   gl.disable(gl.DEPTH_TEST);
   var fx = S.fxaa != null ? S.fxaa : q.fxaa;
-  use(R.blit, { tx: [1 / T.w, 1 / T.h], fx: [fx && S.mode !== 'markup' ? 1 : 0] });
+  use(R.blit, { tx: [1 / T.w, 1 / T.h], fx: [fx && S.mode !== 'markup' ? 1 : 0, hq ? (moving() ? 8 : q.ao) : 0],
+                ao: [model.radius * 0.10, C.ortho ? 1 : 0, P[0] * 0.5, P[5] * 0.5], iproj: inv(P) });
   bindTex(R.blit, 'src', T.tex);
+  bindTex(R.blit, 'depth', T.depthTex);
   gl.bindVertexArray(R.empty); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
   updateLabels(G, V, P);
   if (S.mode === 'markup' && layout === 'panel' && !moving() && !motion.run) readIds();

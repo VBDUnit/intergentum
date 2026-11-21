@@ -33,6 +33,8 @@ from ..render.display import check_tonemap, resolve_exposure
 from ..render.elements import face_value
 from ..render.ids import MarkupContext
 from ..render.modes import face_markup
+from ..render.post import Display
+from ..render.post_light import ApplyAO, SSAO
 from ..render.prepare import attach_color_salts, build_render_package
 from ..render.api import render_projection
 from ..scene.cameras import OrthographicCamera, PerspectiveCamera
@@ -216,7 +218,7 @@ def encode_view(scene, camera_node=None, width=1280, height=720, tonemap="neutra
         aspect = w / float(ht)
         env, bg = _resolve_env_bg(scene, None, None)
         cam_node = resolve_camera(scene, camera_node, aspect)
-        pkg = build_render_package(scene, cam_node, aspect, env, None, h)
+        pkg = build_render_package(scene, cam_node, aspect, env, None, h, default_lighting=False)
         attach_color_salts(pkg, scene)
         ctx = MarkupContext(pkg, scene)
         geo = [nd for nd in scene.iter_nodes() if is_geometry(nd.payload)]
@@ -360,7 +362,8 @@ def encode_view(scene, camera_node=None, width=1280, height=720, tonemap="neutra
         bb = pkg.bbox
         doc.setdefault("extensions", {})[EXTENSION] = {
             "version": VERSION, "up": scene.up, "unit": scene.unit, "strings": strings.items,
-            "nodes": nodes_json, "lights": lights, "ambient": list(pkg.env), "environment": envd,
+            "nodes": nodes_json, "lights": lights, "viewerLight": not scene.lights(),
+            "ambient": list(pkg.env), "environment": envd,
             "background": bgd, "cameras": cams, "camera": active,
             "display": {"tonemap": tonemap, "aspect": aspect},
             "bbox": [list(bb[:3]), list(bb[3:])] if bb and bb[0] <= bb[3] else None,
@@ -395,6 +398,12 @@ def view_image(scene, width=640, height=480, camera_node=None, mode="hq", markup
     kw = dict(_IMAGE_MODES[mode] or {})
     if mode == "markup":
         kw["mode"] = face_markup(level=markup_level)
+    elif mode == "hq":
+        bounds = scene.world_aabb()
+        radius = math.dist(*bounds) * 0.05 if bounds is not None else 0.0
+        if radius > 0:
+            kw["post"] = [SSAO(radius=radius, radius_px=min(48, max(1, min(w, ht) // 24)), samples=8),
+                          ApplyAO(ao="ssao"), Display("beauty.surface", output="color")]
     # готовый кадр режима (канал color: у разметки — цвета граней с подписями), как у render_projection
     buf = render_projection(scene, camera_node, w, ht, workers=workers, pool=pool, **kw)
     with scene._process(log_px=w * ht):

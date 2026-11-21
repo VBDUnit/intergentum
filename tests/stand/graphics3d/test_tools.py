@@ -5,6 +5,7 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import asyncio
 import importlib
 import os
 import struct
@@ -13,6 +14,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from tests._support.frames import as_module
+from tests._support.waiting import within
 from tests.stand.graphics3d._support import Graphics3dStandCase
 
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
@@ -377,15 +379,39 @@ class ToolsStand(_ToolCalls):
         self.assert_no_warnings(self.kernel)
 
     async def test_tools_are_registered_as_canon_says(self):
-        for name, group in (('scene_new', 'scene_objects'), ('get_viewport_screenshot', 'scene_view')):
+        tools = (('scene_new', 'scene_objects', 120), ('get_viewport_screenshot', 'scene_view', 660),
+                 ('render_preview', 'scene_view', 660), ('render_ascii', 'scene_render', 660),
+                 ('render_scene', 'scene_render', 3600))
+        for name, group, timeout in tools:
             info = self.kernel.tools.kernel_get_tool_info_atomic(name)
             self.assertTrue(info.external)
             self.assertFalse(info.required)
             self.assertEqual(info.group, group)
-            self.assertEqual(info.default_timeout, 120)
+            self.assertEqual(info.default_timeout, timeout)
             meta = dict(info.meta)
             self.assertEqual(tuple(meta['auto_export_mark']), ('filesystem',))
             self.assertEqual(tuple(meta['auto_import_mark']), ('filesystem',))
+
+
+class RenderQueueTimeoutStand(Graphics3dStandCase):
+    OVERRIDES = {'multimodal_pool_task_timeout': 0.4}
+
+    async def test_final_frame_waits_in_the_real_render_queue(self):
+        locks = importlib.import_module('modules.graphics3d.effectors.external_environment.render_lock')
+        chunk = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
+        params = {'width': 64, 'height': 48, 'engine': 'CYCLES', 'workers': 2, 'progress': False}
+        effector = self.effector('converter_model_render_live')
+        async with effector.session_async(chunk, params) as session:
+            with locks.render_lock():
+                waiting = asyncio.create_task(anext(session))
+                await asyncio.sleep(0.8)
+                queued = not waiting.done()
+            frame = await within(waiting)
+            self.assertTrue(queued, 'the pool default must not cancel a render in the queue')
+            with self.assertRaises(StopAsyncIteration):
+                await anext(session)
+        _, progress = frame.meta.find_visible('graphics3d.render_progress')
+        self.assertTrue(progress['final'])
 
 
 class FilesStand(_ToolCalls):

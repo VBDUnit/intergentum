@@ -268,7 +268,7 @@ def union_boxes(boxes):
     return tuple(b)
 
 
-def build_render_package(scene, camera_node, aspect, ambient, overrides, h, runner=None):
+def build_render_package(scene, camera_node, aspect, ambient, overrides, h, runner=None, *, default_lighting=True):
     """Сцена → пакет рендера. Слой назначения, компиляция материалов, перенос в мир.
     Главный: по узлам — рендер-меш, номера материалов, смещения (O(узлов)); перенос в мир — фаза П1
     раннера (АРХ §21.4 п.3), плоскости пакета — раннера (в параллели — в общей памяти).
@@ -338,7 +338,7 @@ def build_render_package(scene, camera_node, aspect, ambient, overrides, h, runn
     pkg.count = total
     # свет — после обхода: номера узлов пакета уже известны (связи include/exclude, АРХ_СВЕТ_КАМЕРЫ
     # §2.1); средняя неявного неба — RGB (АРХ §22.6), ноль при явном SkyLight
-    pkg.lights, pkg.light_names, pkg.env = bake_lights(scene, geo_nodes, ambient, h)
+    pkg.lights, pkg.light_names, pkg.env = bake_lights(scene, geo_nodes, ambient, h, default_lighting=default_lighting)
     # флаги теней узлов — номерами пакета (АРХ_СВЕТ_КАМЕРЫ §3.1)
     pkg.no_cast = frozenset(i for i, nd in enumerate(geo_nodes) if not nd.cast_shadows) or None
     pkg.no_receive = frozenset(i for i, nd in enumerate(geo_nodes) if not nd.receive_shadows) or None

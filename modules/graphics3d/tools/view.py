@@ -233,6 +233,8 @@ WIDTH_HELP = {'ru': 'ширина кадра, пикселей', 'en': 'frame wi
 HEIGHT_HELP = {'ru': 'высота кадра, пикселей', 'en': 'frame height, pixels'}
 #: Таймаут финала по умолчанию, секунды: час — как предел времени эффектора рендера по ходу (решение владельца 12.11).
 RENDER_TIMEOUT = 3600
+#: Полный срок диагностического тула включает подготовку и доставку результата после задачи воркера.
+PREVIEW_TIMEOUT = 660
 
 
 def _whole(text, default, argument, low, high):
@@ -372,7 +374,7 @@ def tools(settings):
                                   default='true' if settings.viewport.hardware else 'false'),
                      ToolArgument('max_size', 'text', SIZE_HELP, optional=True,
                                   default=str(settings.viewport.max_size))],
-                    group=GROUP_VIEW), get_viewport_screenshot),
+                    group=GROUP_VIEW, timeout=PREVIEW_TIMEOUT), get_viewport_screenshot),
         (descriptor('render_preview', PREVIEW_DESCRIPTION,
                     [ToolArgument('scene', 'text', SCENE_HELP),
                      ToolArgument('objects', 'text', OBJECTS_HELP, optional=True),
@@ -380,7 +382,7 @@ def tools(settings):
                      ToolArgument('level', 'text', LEVEL_HELP, optional=True, default='OBJECT'),
                      ToolArgument('projection', 'text', PROJECTION_HELP, optional=True, default='ORTHO'),
                      ToolArgument('size', 'text', VIEW_SIDE_HELP, optional=True, default=str(settings.views.size))],
-                    group=GROUP_VIEW), render_preview),
+                    group=GROUP_VIEW, timeout=PREVIEW_TIMEOUT), render_preview),
         (descriptor('render_scene', RENDER_DESCRIPTION,
                     [ToolArgument('scene', 'text', SCENE_HELP),
                      ToolArgument('engine', 'text', ENGINE_HELP, optional=True, default=settings.render.engine),
@@ -401,5 +403,5 @@ def tools(settings):
                      ToolArgument('invert', 'text', INVERT_HELP, optional=True, default='false'),
                      ToolArgument('views', 'text', VIEWS_HELP, optional=True),
                      ToolArgument('camera', 'text', CAMERA_HELP, optional=True)],
-                    group=GROUP_RENDER), render_ascii),
+                    group=GROUP_RENDER, timeout=PREVIEW_TIMEOUT), render_ascii),
     ]

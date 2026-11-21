@@ -85,6 +85,21 @@ class ViewerStand(Graphics3dStandCase):
         names = {node.name for node in self.m3d.decode_gltf(data).scene.iter_nodes()}
         self.assertTrue({'plate', 'leg'} <= names, names)
 
+    async def test_only_a_scene_without_its_own_lamps_gets_viewer_lighting(self):
+        for light, expected in ((None, []), (self.m3d.SkyLight(), ['sky']),
+                                (self.m3d.DirectionalLight(enabled=False), [])):
+            with self.subTest(light=light):
+                scene = self.scene()
+                if light is not None:
+                    scene.add_light(light=light, name='author_light')
+                chunk = self.chunk(self.m3d.encode_m3d(scene), 'model/x-m3d', 'm3d')
+                kind, data = await self.view(chunk, 'glb')
+                self.assertEqual(kind, 'model/gltf-binary')
+                size = struct.unpack_from('<I', data, 12)[0]
+                viewer = json.loads(data[20:20 + size])['extensions']['MICRO3D_view']
+                self.assertIs(viewer['viewerLight'], light is None)
+                self.assertEqual([item['kind'] for item in viewer['lights']], expected)
+
     async def test_snapshot_of_a_foreign_format_with_a_lying_hint(self):
         chunk = self.chunk(self.encoded('stl'), 'application/octet-stream', 'stl')
         kind, data = await self.view(chunk, 'glb')
@@ -92,9 +107,11 @@ class ViewerStand(Graphics3dStandCase):
 
     async def test_fallback_picture_without_webgl(self):
         chunk = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
-        kind, data = await self.view(chunk, 'png', {'width': 64, 'height': 48, 'mode': 'flat'})
-        self.assertEqual(kind, 'image/png')
-        self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+        for mode in ('flat', 'hq'):
+            with self.subTest(mode=mode):
+                kind, data = await self.view(chunk, 'png', {'width': 64, 'height': 48, 'mode': mode})
+                self.assertEqual(kind, 'image/png')
+                self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
 
     async def test_fallback_markup_uses_surface_default_and_restores_level(self):
         chunk = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')

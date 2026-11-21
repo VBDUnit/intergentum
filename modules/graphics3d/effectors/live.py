@@ -36,6 +36,8 @@ KEY_EVERY = 0.25
 #: Предел времени финала, секунды: трассировка путей на чистом Python — минуты–десятки минут (арх §7.6; решение
 #: владельца 12.11 — час, свой у живого рендера; у тестового рендера предел прежний).
 LIVE_DURATION = 3600.0
+#: Сколько можно ждать одного кадра, в том числе первого кадра после очереди на рендер.
+LIVE_TASK_TIMEOUT = 1200.0
 #: Квант ожидания кадра, секунды: между квантами — проверка, жив ли сеанс.
 WAIT_QUANTUM = 0.25
 
@@ -220,5 +222,6 @@ def effectors(settings):
                               Field('workers', 'int', default=int(state.RENDER_PROCESSES)),
                               Field('progress_every', 'float', default=float(settings.render.progress_every)),
                               multiplier_field(settings.limits.multiplier)),
-                  routable=False, lossy=True, cost=RENDER_COST, max_duration=LIVE_DURATION),
+                  routable=False, lossy=True, cost=RENDER_COST, max_duration=LIVE_DURATION,
+                  worker_task_timeout=LIVE_TASK_TIMEOUT),
     ]
