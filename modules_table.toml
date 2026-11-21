@@ -170,7 +170,7 @@ critical = false
 [budget_control.files]
 ".gui/activity_settings/budget.toml" = "f4d82a121a2aacb7919e8cd63383b1f9"
 ".gui/activity_settings/budget_pressure.toml" = "a136b4e6b130a2d4fe5fda3b4b1daa2a"
-".gui/custom_tabs/statistics/tab.toml" = "a39f579f8c7d516e209605c570c313a3"
+".gui/custom_tabs/statistics/tab.toml" = "568d4a0dfbc062e12e4c216d675dc6c1"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "accounting.py" = "e5907692eb4284c99d26f8bd3b2b5ed3"
