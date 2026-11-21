@@ -169,7 +169,8 @@ critical = false
 
 [budget_control.files]
 ".gui/activity_settings/budget.toml" = "f4d82a121a2aacb7919e8cd63383b1f9"
-".gui/activity_settings/budget_pressure.toml" = "9603f86d763a41299dc0a6d7f6d7eff8"
+".gui/activity_settings/budget_pressure.toml" = "a136b4e6b130a2d4fe5fda3b4b1daa2a"
+".gui/custom_tabs/statistics/tab.toml" = "a39f579f8c7d516e209605c570c313a3"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "accounting.py" = "e5907692eb4284c99d26f8bd3b2b5ed3"
@@ -183,8 +184,9 @@ critical = false
 "pressure.py" = "111aac70306edeb5e6f3a16be1deb5e1"
 "public/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "public/api.py" = "ffce76ac8e13740203637520c1bc2fe8"
-"public/gui.py" = "712a3d7187e2178fc6a985e6c50f325e"
+"public/gui.py" = "0f7a71557e683879d9a0b57049f08f85"
 "public/long.py" = "49b35bd296f6b14bf4800380cf37f40e"
+"public/usage.py" = "79e7be3fb32be78d6adad61e980821aa"
 "schema.py" = "c3033aeab91898caaadcfba5d54e2ab8"
 "settings.toml" = "13199e176e0f98282a7b99467d7b2411"
 "state.py" = "9ce9d063a7a74c4361ec3a63f0e8e766"

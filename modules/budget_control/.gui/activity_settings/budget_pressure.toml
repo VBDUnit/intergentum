@@ -11,3 +11,9 @@
 #@ label = "article"
 #@ readonly = true
 pressure = []
+
+#@ type = "text"
+#@ title = { ru = "Личный расход", en = "Personal usage" }
+#@ help = { ru = "Накопленные счётчики этого агента по провайдерам и общий итог по складываемым величинам.", en = "This agent's accumulated counters by provider and totals for additive quantities." }
+#@ readonly = true
+personal_usage = ""
