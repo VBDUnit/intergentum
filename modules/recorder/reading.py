@@ -19,6 +19,7 @@ from kernel.serialization.format import EMPTY_MAGIC
 from kernel.serialization.record import Record
 from kernel.serialization.structural import kinds
 from kernel.snapshots import records as fr
+from kernel.snapshots.materialize import child_lines_of, read_frame_chain
 
 from modules.recorder import storage
 
@@ -127,14 +128,22 @@ def _visible(identifier, extension):
     return f'{tail if tail is not None else text}.{extension}'
 
 
-class _Message:
-    __slots__ = ('id', 'author', 'texts', 'attachments', 'meta')
+#: Мета, которую требует чтение прав и потоков данных.
+_POSITION_META = frozenset(('type', 'extended_tool', 'import', 'export'))
 
-    def __init__(self, record, keys):
+
+class _Message:
+    __slots__ = ('id', 'author', 'texts', 'attachments', 'meta', 'facts_meta', 'activity_author', 'generation')
+
+    def __init__(self, record, keys, *, for_position=False):
         fields = record.fields
         self.id = _text(fields[1])
         self.author = _text(fields[3])
         self.meta = _meta(fields[6], keys)
+        self.facts_meta = {(area, name, owner): value for area, name, owner, value in fr.meta_pairs(fields[6])
+                           if name in _POSITION_META} if for_position else None
+        self.activity_author = self.author if fields[2] == kinds.AUTHOR_ACTIVITY else None
+        self.generation = fields[5]
         self.texts, self.attachments = [], []
         self.add(fields[7], keys)
 
@@ -145,24 +154,37 @@ class _Message:
             if chunk.label == kinds.LABEL_TEXT_CHUNK:
                 self.texts.append(str(chunk.fields[4]))
             else:
-                self.attachments.append(_visible(chunk.fields[1], chunk.fields[3]))
+                self.texts.append(None)
+                if self.facts_meta is None:
+                    self.attachments.append(_visible(chunk.fields[1], chunk.fields[3]))
+
+    def text(self):
+        return ''.join(text for text in self.texts if text is not None)
+
+    def facts(self):
+        meta = tuple((*key, value) for key, value in self.facts_meta.items())
+        return self.id, self.activity_author, meta, self.generation, self.text()
 
     def value(self):
-        return {'id': self.id, 'author': self.author, 'text': ''.join(self.texts),
+        return {'id': self.id, 'author': self.author, 'text': self.text(),
                 'attachments': list(self.attachments), 'meta': dict(self.meta)}
 
 
 class _Activity:
-    __slots__ = ('id', 'kind', 'emitter', 'room', 'tool', 'role', 'feed', 'alive')
+    __slots__ = ('id', 'kind', 'emitter', 'room', 'tool', 'role', 'feed', 'alive', 'root', 'has_feed', 'lineage')
 
-    def __init__(self, record, keys):
+    def __init__(self, record, keys, *, for_position=False):
         f = record.fields
         self.id, self.kind, self.emitter, self.room, self.tool = _text(f[1]), f[2], _text(f[3]), _text(f[4]), f[5]
         role = _meta(f[12], ('role',))
         self.role = next(iter(role.values()), None)
+        self.root = _text(f[14])
+        self.lineage = tuple(tuple(card.fields[1:4]) for card in f[10]) if for_position else ()
+        self.has_feed = isinstance(f[13], Record)
         self.feed = []
-        if isinstance(f[13], Record):
-            self.feed = [_Message(message, keys) for message in fr.feed_messages(f[13]) if isinstance(message, Record)]
+        if self.has_feed:
+            self.feed = [_Message(message, keys, for_position=for_position) for message in fr.feed_messages(f[13])
+                         if isinstance(message, Record)]
         self.alive = True
 
     def value(self):
@@ -170,25 +192,49 @@ class _Activity:
                 'tool': self.tool, 'alive': self.alive}
 
 
+    def facts(self):
+        return dict(kind=self.kind, room=self.room, root=self.root, lineage=self.lineage, alive=self.alive,
+                    feed=tuple(message.facts() for message in self.feed) if self.has_feed else None)
+
+
 class _World:
     """Мир на кадре: активности (живые и умершие в пройденных P), глобальные."""
 
-    def __init__(self, keys):
+    def __init__(self, keys, *, for_position=False):
+        self.for_position = for_position
+        self.catalog = None
+        self.removed = set()
         self.keys = tuple(keys or ())
         self.activities = {}
         self.globals = {}
 
     def load_i(self, records):
         self.activities = {}
+        self.globals = {}
         for record in records:
             if record.label == fr.LABEL_ACTIVITY:
-                activity = _Activity(record, self.keys)
+                activity = _Activity(record, self.keys, for_position=self.for_position)
                 self.activities[activity.id] = activity
             elif record.label == fr.LABEL_GLOBAL_VAR:
-                self.globals[str(record.fields[1])] = _plain(record.fields[2])
+                self._global(record.fields[1], record.fields[2])
+            elif self.for_position:
+                self._catalog(record)
+
+    def _global(self, name, value):
+        self.globals[str(name)] = value if self.for_position else _plain(value)
+
+    def _catalog(self, record):
+        if record.label == fr.LABEL_MODULE_STATE and record.fields[1] == 'recognizer':
+            self.catalog = record.fields[3]
+
+    def _feed_owner(self, activity_id):
+        activity = self.activities.get(_text(activity_id))
+        if self.for_position and activity is not None and not activity.has_feed:
+            return self.activities.get(activity.root)
+        return activity
 
     def _message(self, activity_id, message_id):
-        activity = self.activities.get(_text(activity_id))
+        activity = self._feed_owner(activity_id)
         if activity is None:
             return None, None
         for index, message in enumerate(activity.feed):
@@ -199,17 +245,21 @@ class _World:
     def apply(self, record):
         label, f = record.label, record.fields
         if label == fr.LABEL_ACTIVITY_CREATED:
-            activity = _Activity(f[1], self.keys)
+            activity = _Activity(f[1], self.keys, for_position=self.for_position)
             self.activities[activity.id] = activity
+            self.removed.discard(activity.id)
         elif label == fr.LABEL_ACTIVITY_REMOVED:
             activity = self.activities.get(_text(f[1]))
             if activity is not None:
                 activity.alive = False
+            elif self.for_position:
+                self.removed.add(_text(f[1]))
         elif label in (fr.LABEL_MESSAGE_ADDED, fr.LABEL_MESSAGE_CHANGED, fr.LABEL_MESSAGE_INSERTED):
-            activity = self.activities.get(_text(f[1]))
+            activity = self._feed_owner(f[1])
             if activity is None:
                 return
-            message = _Message(f[3] if label == fr.LABEL_MESSAGE_INSERTED else f[2], self.keys)
+            message = _Message(f[3] if label == fr.LABEL_MESSAGE_INSERTED else f[2], self.keys,
+                               for_position=self.for_position)
             if label == fr.LABEL_MESSAGE_ADDED:
                 activity.feed.append(message)
             elif label == fr.LABEL_MESSAGE_INSERTED:
@@ -232,33 +282,45 @@ class _World:
             activity, index = self._message(f[1], f[2])
             if index is not None:
                 message = activity.feed[index]
-                if message.texts:
-                    message.texts[-1] += str(f[5])
+                position = f[3]
+                if position < len(message.texts) and message.texts[position] is not None:
+                    message.texts[position] += str(f[5])
+                elif self.for_position:
+                    raise TraceReadError('text continuation has no matching chunk in the position')
                 else:
                     message.texts.append(str(f[5]))
                 message.add(f[7], self.keys)
         elif label in (fr.LABEL_META_SET, fr.LABEL_META_DELETED):
             self._meta(label, f)
         elif label == fr.LABEL_GLOBAL_SET:
-            self.globals[str(f[1])] = _plain(f[2])
+            self._global(f[1], f[2])
         elif label == fr.LABEL_GLOBAL_DELETED:
             self.globals.pop(str(f[1]), None)
+        elif self.for_position:
+            self._catalog(record)
 
     def _meta(self, label, f):
-        carrier_kind, carrier_id, _area, name, owner = f[1:6]
+        carrier_kind, carrier_id, area, name, owner = f[1:6]
         full = f'{owner}.{name}' if owner else name
         targets = []
         if carrier_kind == 'activity' and name == 'role':
             activity = self.activities.get(_text(carrier_id))
             if activity is not None:
                 activity.role = _plain(f[6]) if label == fr.LABEL_META_SET else None
-        if carrier_kind == 'message' and (name in self.keys or full in self.keys):
+        if carrier_kind == 'message' and (name in self.keys or full in self.keys or
+                                          (self.for_position and name in _POSITION_META)):
             for activity in self.activities.values():
                 for message in activity.feed:
                     if message.id == _text(carrier_id):
                         targets.append(message)
         for message in targets:
-            if label == fr.LABEL_META_SET:
+            if self.for_position:
+                key = (area, name, owner)
+                if label == fr.LABEL_META_SET:
+                    message.facts_meta[key] = f[6]
+                else:
+                    message.facts_meta.pop(key, None)
+            elif label == fr.LABEL_META_SET:
                 message.meta[full] = _plain(f[6])
             else:
                 message.meta.pop(full, None)
@@ -272,21 +334,68 @@ class _World:
         return out
 
 
-async def frame(path, frame_index, feeds=True, meta_keys=()):
+async def _position_entries(path, frame_index):
     entries, _ = await entries_of(path)
     if not isinstance(frame_index, int) or not 0 <= frame_index < len(entries):
         raise TraceReadError(f'frame_index: from 0 to {len(entries) - 1}, got {frame_index!r}')
     start = next((position for position in range(frame_index, -1, -1) if entries[position].kind == 'I'), None)
     if start is None:
         raise TraceReadError(f'no full frame at or before {frame_index}')
+    return start, entries[start:frame_index + 1]
+
+
+async def frame(path, frame_index, feeds=True, meta_keys=()):
+    start, entries = await _position_entries(path, frame_index)
     world = _World(meta_keys)
-    world.load_i(await _records(path, entries[start]))
-    for entry in entries[start + 1:frame_index + 1]:
+    world.load_i(await _records(path, entries[0]))
+    for entry in entries[1:]:
         for record in await _records(path, entry):
             world.apply(record)
     value = world.value(bool(feeds))
-    value.update({'frame_index': frame_index, 'base_index': start, 'time': entries[frame_index].time})
+    value.update({'frame_index': frame_index, 'base_index': start, 'time': entries[-1].time})
     return value
+
+
+async def prepare_position(path, frame_index, room_path=()):
+    """Позиция одного мира. room_path адресует линии дочерних миров оболочками, от родителя к ребёнку."""
+    _, entries = await _position_entries(path, frame_index)
+    frames = []
+    for entry in storage.chain(entries):
+        if entry is None:
+            frames.append(EMPTY_MAGIC)
+        else:
+            frames.append(bytes(await storage.run_act(storage.READ_ACT, os.path.join(path, entry.name))))
+    parsed = read_frame_chain(frames)
+    header, world = _fold_position(parsed)
+    for room in room_path:
+        shell = world.activities.get(room)
+        child = child_lines_of(records for _, records in parsed).get(room)
+        if shell is None or not shell.alive or child is None:
+            raise TraceReadError(f'no recorded world for room {room!r} at this position')
+        i_frame, p_frames = child
+        parsed = read_frame_chain((i_frame, *p_frames))
+        header, world = _fold_position(parsed)
+    return dict(world=(*header.world, header.pid), context=header.context_id, epoch=header.epoch, frame=header.number,
+                time=header.time, selection=header.selection, module_hashes=dict(header.module_hashes),
+                recognizer=world.catalog, globals=world.globals, removed=tuple(sorted(world.removed)),
+                activities={identifier: activity.facts() for identifier, activity in world.activities.items()})
+
+
+def _fold_position(parsed):
+    base, records = parsed[0]
+    world = _World((), for_position=True)
+    world.load_i(records)
+    header = base
+    for next_header, records in parsed[1:]:
+        if next_header is None:
+            continue
+        if (next_header.world, next_header.pid, next_header.context_id, next_header.epoch, next_header.selection) != (
+                base.world, base.pid, base.context_id, base.epoch, base.selection):
+            raise TraceReadError('recording position crosses a world or coverage boundary')
+        header = next_header
+        for record in records:
+            world.apply(record)
+    return header, world
 
 
 def _record_value(record):

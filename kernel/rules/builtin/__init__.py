@@ -7,3 +7,13 @@ from kernel.rules.builtin import activity, any_bool_assertion, dict_list, msg_ch
 
 SPECS = (any_bool_assertion.SPECS + str_.SPECS + str_norm.SPECS + msg_chunk.SPECS + num_dt_bytes.SPECS +
          dict_list.SPECS + activity.SPECS)
+
+
+
+def history_safe(spec):
+    """Встроенные правила над готовыми значениями, временем и родословной позиции."""
+    if spec.body_async is not None or spec.awaits:
+        return False
+    return spec.name.split('.', 1)[0] in (
+        'any', 'bool', 'str', 'num', 'int', 'float', 'dt', 'bytes', 'dict', 'list', 'activity',
+    )

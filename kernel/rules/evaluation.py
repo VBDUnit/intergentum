@@ -16,7 +16,7 @@
 import types
 
 from kernel.language import RUSSIAN
-from kernel.rules.errors import AssertionUnavailableError, AsyncAssertionInSyncCheckError
+from kernel.rules.errors import AssertionUnavailableError, AsyncAssertionInSyncCheckError, HistoricalFactsUnavailable
 
 
 class _NotReady:
@@ -73,6 +73,8 @@ class CheckLevel:
     def multimodal(self):
         """Менеджер мультимодального контента — эффекторы, цепочки, функции токенов (ТЗ 1.11г §1 п.29); его нет в
         ядре — `AssertionUnavailableError`."""
+        if self.context.world is not None:
+            raise HistoricalFactsUnavailable('мультимодальные службы недоступны при исторической проверке')
         provider = getattr(self.env, 'multimodal', None)
         manager = provider() if provider is not None else None
         if manager is None:
@@ -84,12 +86,29 @@ class CheckLevel:
     def activities(self):
         """Менеджер активностей — родословная для утверждений `activity.*` (решение архитектора 27.10); нет —
         `AssertionUnavailableError`."""
+        if self.context.world is not None:
+            raise HistoricalFactsUnavailable('живой менеджер активностей недоступен при исторической проверке')
         provider = getattr(self.env, 'activities', None)
         manager = provider() if provider is not None else None
         if manager is None:
             raise AssertionUnavailableError('менеджера активностей нет в этом окружении — утверждение о родословной '
                                             'проверить нечем')
         return manager
+
+    def find_activity(self, activity_id):
+        world = self.context.world
+        return self.activities.kernel_find_activity_atomic(activity_id) if world is None else world.find_activity(activity_id)
+
+    def find_ancestor(self, card):
+        world = self.context.world
+        if world is not None:
+            return world.find_ancestor(card)
+        return self.activities.kernel_find_activity_atomic(card.activity_id)
+
+    @property
+    def full_render(self):
+        world = self.context.world
+        return self.env.full_render if world is None else world.full_render
 
     @property
     def caller(self):
@@ -101,6 +120,8 @@ class CheckLevel:
 
     @property
     def now(self):
+        if self.context.now is None and self.context.world is not None:
+            raise HistoricalFactsUnavailable('в позиции отсутствует время')
         return self.context.now
 
     @property
@@ -170,6 +191,8 @@ _FRESH = object()
 
 def _render_fetch(level, node, text):
     """Просьба данных «отрендерь текст параметра»: попытка синхронно (`None` — «не готово») и асинхронный рендер."""
+    if level.context.world is not None:
+        raise HistoricalFactsUnavailable('полный рендер параметров недоступен при исторической проверке')
     env = level.env
     what = f'рендер параметра {text!r} узла «{node.assertion.name}»'
     if env.render is None or env.render_async is None:
@@ -192,6 +215,9 @@ def _core(root, value, level):
             node, item, node_level = pending
             pending = None
             try:
+                world = node_level.context.world
+                if world is not None:
+                    world.check_assertion(node.assertion)
                 rendered = None
                 texts = node.render_texts(node_level)
                 if texts:
@@ -253,6 +279,8 @@ def run_sync(root, value, level):
         request = core.send(None)
         while True:
             try:
+                if level.context.world is not None:
+                    raise HistoricalFactsUnavailable('внешние данные недоступны при исторической проверке')
                 if isinstance(request, AsyncLeaf):
                     answer = request.assertion.answer_sync(request.value, request.params, request.level)
                 else:
@@ -282,6 +310,8 @@ async def run_async(root, value, level):
             failure = None
             answer = None
             try:
+                if level.context.world is not None:
+                    raise HistoricalFactsUnavailable('внешние данные недоступны при исторической проверке')
                 if isinstance(request, AsyncLeaf):
                     answer = await request.assertion.answer_async(request.value, request.params, request.level)
                 else:

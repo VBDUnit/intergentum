@@ -40,7 +40,7 @@ def _caller(ctx):
     return caller
 
 
-def _ancestors(activities, activity, across_rooms):
+def _ancestors(find, activity, across_rooms):
     """Id предков активности (её самой — нет)."""
     out = set()
     room_id = activity.room_id
@@ -50,9 +50,9 @@ def _ancestors(activities, activity, across_rooms):
     if room_id is not None:
         out.add(room_id)
         if across_rooms:
-            room = activities.kernel_find_activity_atomic(room_id)
+            room = find(room_id)
             if room is not None:
-                out |= _ancestors(activities, room, True)
+                out |= _ancestors(find, room, True)
     return out
 
 
@@ -70,11 +70,10 @@ def activity_is_ancestor_of_caller(argument, ctx, across_rooms):
     candidate = _activity_id(argument)
     if candidate is None:
         return _NOT_AN_ID
-    activities = ctx.activities
-    me = activities.kernel_find_activity_atomic(caller)
+    me = ctx.find_activity(caller)
     if me is None:
         return _absent(ctx, caller)
-    return candidate in _ancestors(activities, me, across_rooms)
+    return candidate in _ancestors(ctx.find_activity, me, across_rooms)
 
 
 @leaf('activity.is_descendant_of_caller', (ACROSS_ROOMS,), 'активность — потомок вызывающего',
@@ -84,11 +83,10 @@ def activity_is_descendant_of_caller(argument, ctx, across_rooms):
     candidate = _activity_id(argument)
     if candidate is None:
         return _NOT_AN_ID
-    activities = ctx.activities
-    target = activities.kernel_find_activity_atomic(candidate)
+    target = ctx.find_activity(candidate)
     if target is None:
         return _absent(ctx, candidate)
-    return caller in _ancestors(activities, target, across_rooms)
+    return caller in _ancestors(ctx.find_activity, target, across_rooms)
 
 
 SPECS = (activity_is_ancestor_of_caller, activity_is_descendant_of_caller)

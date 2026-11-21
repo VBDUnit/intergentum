@@ -9,7 +9,7 @@
 по (id сообщения, поколение): сообщение неизменно, пока не сменилось поколение."""
 import dataclasses
 
-from kernel.rules.errors import AssertionTreeError
+from kernel.rules.errors import AssertionTreeError, AssertionTreeLoadError
 from modules.recognizer import state
 
 #: Табу смертельной триады (концепт «Запрет смертельной триады»): в праве перечислены соблюдённые, остальные нарушены.
@@ -24,6 +24,10 @@ SPECIAL_VARIABLES = frozenset((IMPORTS, EXPORTS, GLOBAL_VARS))
 
 class RightParseError(ValueError):
     """Право не разобрано: текст вне строгого YAML, не та форма или дерево ограничения не загрузилось."""
+
+    def __init__(self, text, *, issues=()):
+        super().__init__(text)
+        self.issues = issues
 
 
 @dataclasses.dataclass(frozen=True)
@@ -53,9 +57,19 @@ class NotParsed(LookupError):
     """Права нет в кеше, а разбирать нельзя (под замком: строгий YAML и деревья — неатомарные двери)."""
 
 
-def parse(ctx, message_id, generation, text, *, cached_only=False):
+def parse(ctx, message_id, generation, text, *, cached_only=False, cache=None):
     """Разобранное право из кеша или разбором; ошибка разбора — `RightParseError` (тоже в кеш: текст тот же).
     `cached_only` — только из кеша, нет — `NotParsed`."""
+    if cache is not None:
+        if text not in cache:
+            try:
+                cache[text] = _parse(ctx, text)
+            except RightParseError as error:
+                cache[text] = error
+        value = cache[text]
+        if isinstance(value, RightParseError):
+            raise value
+        return value
     key = (message_id.value, generation)
     found, value = state.RIGHTS.try_get(key)
     if not found and cached_only:
@@ -106,6 +120,9 @@ def _rule(ctx, name, spec):
             raise RightParseError(f'аргумент «{name}»: «constraint» — дерево строгим YAML блок-литералом «|»')
         try:
             tree = ctx.kernel_parse_assertion_tree_non_atomic(constraint, 'yaml', name=f'{name}', strict=True)
+        except AssertionTreeLoadError as error:
+            raise RightParseError(f'аргумент «{name}»: дерево ограничения не загрузилось: {error}',
+                                  issues=error.issues) from None
         except (AssertionTreeError, ValueError) as error:
             raise RightParseError(f'аргумент «{name}»: дерево ограничения не загрузилось: {error}') from None
     return ArgumentRule(tree, tuple(item.casefold() for item in uses), _text(spec.get('description')), constraint)

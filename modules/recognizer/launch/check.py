@@ -25,7 +25,7 @@ from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.predicates import COND_EXISTS, MessagePredicate, SearchOptions
 from kernel.rules import CheckContext
 from kernel.notifications import SEVERITY_WARNING
-from kernel.rules.errors import AssertionCheckError
+from kernel.rules.errors import AssertionCheckError, HistoricalFactsUnavailable
 from modules.recognizer import state, texts
 from modules.recognizer.launch.common import EXPORT_KEY, FORWARD_GROUP_KEY, IMPORT_KEY
 from modules.recognizer.rights import body as bodies
@@ -209,17 +209,7 @@ def jobs(ctx, activity_id, link, variables, *, cached_only=False, known=()):
     """Проверки звена по порядку — `(аргумент, право, правило, корень, число правил на аргумент)`; правила, которые
     отказывают без дерева (право не разобрано, триада, аргумент без ограничения, неизвестная переменная), — `_Refusal`.
     `known` — значения других аргументов, которые не проверяются, но доступны ограничениям по `uses`."""
-    parsed = []
-    for right in link.rights:
-        try:
-            parsed.append((right, bodies.parse(ctx, right.message_id, right.generation, right.text,
-                                               cached_only=cached_only)))
-        except bodies.NotParsed:
-            raise NotCached() from None
-        except bodies.RightParseError as error:
-            raise _Refusal(texts.text('check.broken_right', tool=link.tool, where=_where(right), detail=str(error)))
-    if state.SETTINGS.triad.deny_lethal_triad and any(body.lethal for _, body in parsed):
-        raise _Refusal(texts.text('check.triad', tool=link.tool))
+    parsed = _parse_rights(ctx, link, cached_only=cached_only)
     given = {name.casefold(): value for name, value in tuple(known) + link.defaults + link.arguments}
     _warn_failing_defaults(ctx, link, parsed)
     for name, value in link.arguments:
@@ -233,6 +223,30 @@ def jobs(ctx, activity_id, link, variables, *, cached_only=False, known=()):
         rules = _rules(parsed, name)
         for right, rule in rules:
             yield name, right, rule, root_of(ctx, activity_id, link, rule, name, value, given, variables), len(rules)
+
+
+def _parse_rights(ctx, link, *, cached_only=False, world=None):
+    cache = None if world is None else {}
+    parsed = []
+    for right in link.rights:
+        try:
+            parsed.append((right, bodies.parse(ctx, right.message_id, right.generation, right.text,
+                                               cached_only=cached_only, cache=cache)))
+        except bodies.NotParsed:
+            raise NotCached() from None
+        except bodies.RightParseError as error:
+            missing = next((issue for issue in error.issues if issue.stage == 'name'), None) if world is not None else None
+            if missing is not None:
+                raise HistoricalFactsUnavailable(missing.message) from error
+            if world is not None:
+                for issue in error.issues:
+                    if issue.stage == 'parameters' and issue.name is not None:
+                        world.check_version(issue.name)
+            raise _Refusal(texts.text('check.broken_right', tool=link.tool, where=_where(right), detail=str(error)))
+    triad = state.SETTINGS.triad.deny_lethal_triad if world is None else world.deny_lethal_triad
+    if triad and any(body.lethal for _, body in parsed):
+        raise _Refusal(texts.text('check.triad', tool=link.tool))
+    return parsed
 
 
 def _rules(parsed, name):
@@ -259,39 +273,65 @@ def _warn_failing_defaults(ctx, link, parsed):
                                           'message': right.message_id.value})
 
 
-def targets(ctx, activity_id, tool, refs, argument, candidates, known):
-    """К каким кандидатам (id активностей) можно применить тул через аргумент `argument` (публичная функция
-    `recognizer_tool_targets`, арх модуля §8): каждый id прогоняется ограничениями всех прав снимка на этот аргумент;
-    `known` — пары уже известных других аргументов; `tool` — сведения ядра о туле. Дерево с асинхронными узлами —
-    кандидат подходит (проверит вызов); ошибка проверки или отказ без дерева — не подходит. Подсказка интерфейсу, не
-    защита.
+def targets(ctx, activity_id, tool, refs, argument, candidates, known, *, world=None):
+    """Проверить аргумент по всем применимым правам. Асинхронные деревья пропускаются."""
+    if not candidates:
+        return []
+    now = _now_coarse(ctx) if world is None else world.now
+    link = CheckLink(tool.name, (), refs)
+    try:
+        parsed = _parse_rights(ctx, link, world=world)
+    except _Refusal:
+        return []
+    if world is None:
+        _warn_failing_defaults(ctx, link, parsed)
+        context = CheckContext(now=now, caller=_caller_id(activity_id))
+    else:
+        context = CheckContext(now=now, caller=_caller_id(activity_id), world=world, reason_depth=0, language='en')
+    rules = tuple(rule for _, rule in _rules(parsed, argument))
+    if not rules:
+        return _by_default(tool, argument, candidates)
 
-    Нет ограничения — нельзя ничего (решение архитектора 21.10; концепт «Этап 2»): переданный аргумент без ограничения
-    невалиден при любом значении. Значит, у обязательного — никто; у необязательного — только то, что тело получит,
-    если аргумент не указывать: его умолчание из `ToolInfo` (нет умолчания — никто)."""
-    context = CheckContext(now=_now_coarse(ctx), caller=_caller_id(activity_id))
     variables = {}
+    given = {name.casefold(): value for name, value in known}
     out = []
+    unresolved = None
     for candidate in candidates:
         value = candidate.value if isinstance(candidate, Identifier) else candidate
-        link = CheckLink(tool.name, ((argument, value),), refs)
+        given[argument.casefold()] = value
         try:
-            suitable = True
-            for _name, _right, rule, root, _count in jobs(ctx, activity_id, link, variables, known=known):
-                if rule.tree.has_async_nodes:
-                    continue
-                if rule.tree.check(root, context) is not True:
-                    suitable = False
-                    break
-        except _Refusal as refusal:
-            if refusal.kind == NO_CONSTRAINT:
-                return _by_default(tool, argument, candidates)
-            suitable = False
-        except AssertionCheckError:
-            suitable = False
-        if suitable:
-            out.append(candidate)
+            suitable = _target_suitable(ctx, activity_id, link, rules, context, argument, value, given, variables)
+        except HistoricalFactsUnavailable as error:
+            if unresolved is None:
+                unresolved = error
+        else:
+            if suitable:
+                out.append(candidate)
+    if unresolved is not None:
+        raise unresolved
     return out
+
+
+def _target_suitable(ctx, activity_id, link, rules, context, argument, value, given, variables):
+    unavailable = None
+    for rule in rules:
+        try:
+            if context.world is not None and rule.tree.has_async_nodes:
+                for node in rule.tree.iter_nodes():
+                    context.world.check_definition(node.assertion)
+                continue
+            # Живая проверка собирает uses до пропуска асинхронного дерева.
+            root = root_of(ctx, activity_id, link, rule, argument, value, given, variables, world=context.world)
+            if not rule.tree.has_async_nodes and rule.tree.check(root, context) is not True:
+                return False
+        except HistoricalFactsUnavailable as error:
+            if unavailable is None:
+                unavailable = error
+        except (_Refusal, AssertionCheckError):
+            return False
+    if unavailable is not None:
+        raise unavailable
+    return True
 
 
 def _by_default(tool, argument, candidates):
@@ -329,7 +369,7 @@ def _secret_names(ctx, tool_name):
     return {argument.name.casefold() for argument in found[0].arguments if argument.secret} if found else set()
 
 
-def root_of(ctx, activity_id, link, rule, name, value, given, variables):
+def root_of(ctx, activity_id, link, rule, name, value, given, variables, *, world=None):
     """Корень проверки: значение аргумента; при заявленных доп-переменных — словарь `{value, имя: значение}`."""
     if not rule.uses:
         return _value(value)
@@ -337,23 +377,24 @@ def root_of(ctx, activity_id, link, rule, name, value, given, variables):
     for used in rule.uses:
         if used in (bodies.IMPORTS, bodies.EXPORTS):
             if used not in variables:
-                variables[bodies.IMPORTS], variables[bodies.EXPORTS] = _flows(ctx, activity_id)
+                variables[bodies.IMPORTS], variables[bodies.EXPORTS] = _flows(ctx, activity_id, world=world)
             root[used] = variables[used]
         elif used == bodies.GLOBAL_VARS:
             if used not in variables:
-                variables[used] = dict(ctx.kernel_global_get_pairs_atomic())
+                pairs = ctx.kernel_global_get_pairs_atomic() if world is None else world.global_pairs()
+                variables[used] = dict(pairs)
             root[used] = variables[used]
         elif used in given:
             root[used] = _value(given[used])
-        elif used not in _argument_names(ctx, link.tool):
+        elif used not in _argument_names(ctx, link.tool, world=world):
             raise _Refusal(texts.text('check.variable', tool=link.tool, argument=name, variable=used))
         # аргумент тула не передан и умолчания нет: тело его не получит — в корне ключа нет (ТЗ finish_task §1а)
     return root
 
 
-def _argument_names(ctx, tool_name):
+def _argument_names(ctx, tool_name, *, world=None):
     """Имена аргументов тула по регистрации (в нижнем регистре); тула нет — пусто."""
-    found = ctx.kernel_find_tool_atomic(tool_name, False)
+    found = ctx.kernel_find_tool_atomic(tool_name, False) if world is None else world.find_tool(tool_name)
     return {argument.name.casefold() for argument in found[0].arguments} if found is not None else set()
 
 
@@ -364,19 +405,21 @@ def _value(value):
     return value
 
 
-def _flows(ctx, activity_id):
+def _flows(ctx, activity_id, *, world=None):
     """Счётчики `import` / `export` по ленте и родословной (без значений — канон анти-утечки); `import=activity` —
     ещё и по ветке автора сообщения; каждая активность обходится один раз."""
+    find = ctx.kernel_find_activity_atomic if world is None else world.find_activity
+    collect = ctx.kernel_collect_messages_ascending_atomic if world is None else world.collect_messages
     imports, exports = {}, {}
     seen = set()
     pending = [activity_id]
     while pending:
         start = pending.pop()
-        if start.value in seen or ctx.kernel_find_activity_atomic(start) is None:
+        if start.value in seen or find(start) is None:
             continue
         seen.add(start.value)
         for key, counts in ((IMPORT_KEY, imports), (EXPORT_KEY, exports)):
-            found = ctx.kernel_collect_messages_ascending_atomic(
+            found = collect(
                 start, MessagePredicate(meta_key=key, meta_condition=COND_EXISTS), LINEAGE)
             for owner, message in found:
                 seen.add(owner.value)

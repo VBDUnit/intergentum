@@ -12,6 +12,7 @@
 `constraint` (не пропустило ограничение аргумента), `not_checked` (проверить здесь нельзя)."""
 from kernel.entities.message import MessageNotInFeedError
 from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+from kernel.rules.errors import HistoricalFactsUnavailable
 from modules.recognizer import state, texts
 from modules.recognizer.detector.model import Segment
 from modules.recognizer.launch import check, pipeline
@@ -24,13 +25,15 @@ CONSTRAINT = 'constraint'
 NOT_CHECKED = 'not_checked'
 
 
-def _verdict(ctx, activity_id, tool_name):
+def _verdict(ctx, activity_id, tool_name, *, world=None):
     """Тул по имени или алиасу и решение машины прав по нему → `(сведения тула, решение)`; тула нет — `(None, None)`."""
-    aliases = state.SETTINGS.detector.allow_aliases
-    found = ctx.kernel_find_tool_atomic(tool_name, aliases)
+    aliases = state.SETTINGS.detector.allow_aliases if world is None else world.allow_aliases
+    find = ctx.kernel_find_tool_atomic if world is None else world.find_tool
+    found = find(tool_name, aliases)
     if found is None:
         return None, None
-    return found[0], machine.decide(ctx, found[0], machine.snapshot(ctx, activity_id), aliases)
+    rights = machine.snapshot(ctx, activity_id, world=world)
+    return found[0], machine.decide(ctx, found[0], rights, aliases, world=world)
 
 
 def _refusal_text(reason, tool_name):
@@ -95,17 +98,28 @@ def recognizer_get_tool_grants_chain(activity_id, tool_name, max_results=None):
             for right in ordered[:max(0, state.SETTINGS.rights.max_grants if max_results is None else max_results)]]
 
 
-def recognizer_tool_targets(activity_id, tool_name, argument_name, candidates, known_args=None):
-    """К каким кандидатам (id активностей) активность может применить тул через аргумент `argument_name` → список.
-    Права нет — пустой список; ограничения на аргумент нет — никто (у необязательного — только его умолчание);
-    кандидатов даёт зовущий. Подсказка интерфейсу, не защита."""
+def recognizer_tool_targets(activity_id, tool_name, argument_name, candidates, known_args=None, *, world=None):
+    """Список адресатов в живом мире либо результат проверки по подготовленной позиции."""
     ctx = state.CTX
-    tool, verdict = _verdict(ctx, activity_id, tool_name)
+    if world is None:
+        return _tool_targets(ctx, activity_id, tool_name, argument_name, candidates, known_args)
+    from modules.recognizer.rights.history import HistoricalWorld
+
+    try:
+        historical = HistoricalWorld(ctx, world)
+        targets = _tool_targets(ctx, activity_id, tool_name, argument_name, candidates, known_args, world=historical)
+    except HistoricalFactsUnavailable as error:
+        return {'status': 'not_computable', 'reason': str(error)}
+    return {'status': 'ok', 'targets': targets}
+
+
+def _tool_targets(ctx, activity_id, tool_name, argument_name, candidates, known_args, *, world=None):
+    tool, verdict = _verdict(ctx, activity_id, tool_name, world=world)
     if tool is None or not verdict.allowed:
         return []
     known = tuple((name, value) for name, value in dict(known_args or {}).items() if name != argument_name)
     return check.targets(ctx, activity_id, tool, check.refs_of(verdict.rights), argument_name, tuple(candidates),
-                         known)
+                         known, world=world)
 
 
 #: Регистрации: (имя, делегат, класс, описание) — `main.py` раскладывает их в `kernel_register_public_function_atomic`.
@@ -183,7 +197,6 @@ FUNCTIONS = (
      'Где в тексте начинается первый вызов тула (законченный или оборванный) — позиция или None. Ничего не '
      'исполняет.'),
     ('recognizer_tool_targets', recognizer_tool_targets, FUNCTION_NON_ATOMIC,
-     'К каким активностям из кандидатов активность может применить тул через аргумент — список; права или '
-     'ограничения на аргумент нет — пустой (у необязательного без ограничения — только его умолчание). Подсказка '
-     'интерфейсу, не защита.'),
+     'Подсказка по ограничениям адресата. В живом мире возвращает список. С подготовленной позицией world — '
+     'словарь со статусом ok и адресатами либо not_computable и причиной.'),
 )

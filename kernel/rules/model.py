@@ -75,6 +75,7 @@ class CheckContext:
     #: Чей вызов проверяется — id активности (решение архитектора 27.10): утверждения `activity.*` («мой предок /
     #: потомок»); кладёт проверяющий (распознаватель — вызвавшую активность).
     caller: object = None
+    world: object = None                  # источник исторических фактов на один прогон
 
     def __post_init__(self):
         if not isinstance(self.reason_depth, int) or isinstance(self.reason_depth, bool):
@@ -117,7 +118,7 @@ class Assertion:
     """Зарегистрированный тип утверждения. Неизменяем; живёт в реестре; узлы дерева ссылаются на него."""
 
     kind = SYNC_KIND
-    __slots__ = ('name', 'owner', 'schema', 'sync_allowed', 'description', 'proses', '_missing_language', '_sealed')
+    __slots__ = ('name', 'owner', 'schema', 'sync_allowed', 'description', 'proses', '_missing_language', '_sealed', 'history_safe')
 
     def __init__(self, name, owner, schema, sync_allowed, description, prose, missing_language=None):
         setter = object.__setattr__
@@ -129,6 +130,7 @@ class Assertion:
         setter(self, 'proses', types.MappingProxyType(dict(prose)))      # язык → вызываемое params → фраза
         setter(self, '_missing_language', missing_language)             # (имя, язык) → оповещение, раз на пару
         setter(self, '_sealed', True)
+        setter(self, 'history_safe', False)
 
     def __setattr__(self, name, value):
         raise AttributeError(f'тип утверждения «{self.name}» неизменяем')
@@ -344,7 +346,8 @@ class NodeView:
 
 def _read_global(level, name):
     try:
-        return level.env.read_global(name)
+        world = level.context.world
+        return level.env.read_global(name) if world is None else world.read_global(name)
     except AssertionGlobalError:
         raise
     except LookupError as error:
@@ -390,7 +393,7 @@ class AssertionNode:
     def render_texts(self, level):
         """Тексты параметров для рендерера ядра при полном рендере (`rules_full_render_parameters`): плейсхолдер
         ВНУТРИ текста. Их рендер — просьба данных прогона: попытка в синхронной проверке, асинхронно — в асинхронной."""
-        if not self._live or not level.env.full_render:
+        if not self._live or not level.full_render:
             return ()
         return tuple(text for name in self._live if isinstance(self.params[name], LiveTemplate)
                      for text in self.params[name].embedded_texts)
@@ -409,7 +412,7 @@ class AssertionNode:
                 out[name] = self._reference(value, level)
                 continue
             render = None
-            if env.full_render and value.has_embedded:
+            if level.full_render and value.has_embedded:
                 if rendered is None or any(text not in rendered for text in value.embedded_texts):
                     raise AssertionUnavailableError(
                         f'дерево «{level.tree_name}», узел «{self.assertion.name}», параметр «{name}»: полный рендер '

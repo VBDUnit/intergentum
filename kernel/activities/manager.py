@@ -33,6 +33,7 @@ import weakref
 from kernel import system_acts
 from kernel.action_context import (FRAME_TOOL_BODY, KERNEL_IDENTITY, action_context_snapshot, current_identity,
                                    identity_of)
+from kernel.activities.search import search_ascending, trajectory
 from kernel.activities.errors import (ActivityNotFoundError, ActivityParamsError, ChunkNotFoundError, FeedRangeError,
                                       IsolationNotSupportedError, MessageNotFoundError, MetaModeError,
                                       RootActivityError)
@@ -1799,42 +1800,16 @@ class KernelActivityManager(KernelSubsystem):
         return tuple((message.id, message) for _, message in found)
 
     def _trajectory(self, start, options):
-        """Своя лента → ленты ЖИВЫХ предков по родословной в пределах комнаты; мёртвые пропускаются."""
-        if not options.skip_start:
-            yield start
-        if options.stop_at_start:
-            return
-        cards = tuple(reversed(start.lineage))
-        if options.stop_at_emitter:
-            cards = cards[:1]
-        for card in cards:
-            if card.room_id != start.room_id:
-                return
-            found, ancestor = self._registry.try_get(card.activity_id)
-            if found:
-                yield ancestor
+        return trajectory(start, options, lambda card: self._registry.try_get(card.activity_id)[1])
 
     def _ascend(self, start_activity_id, predicate, options, first_only):
-        predicate = check_predicate(predicate)
+        check_predicate(predicate)
         if not isinstance(options, SearchOptions):
             raise TypeError(f'опции поиска — SearchOptions, получено {type(options).__name__}')
-        start = self._activity(start_activity_id)
-        seen = 0
-        out = []
-        for activity in self._trajectory(start, options):
-            messages = activity._feed.messages()
-            if options.backwards:
-                messages = messages[::-1]
-            for message in messages:
-                if options.limit is not None and seen >= options.limit:
-                    return out
-                seen += 1
-                if predicate.matches(message):
-                    item = (activity.id, self._message_snapshot(message, False) if options.snapshot else message)
-                    if first_only:
-                        return [item]
-                    out.append(item)
-        return out
+        return search_ascending(
+            self._trajectory(self._activity(start_activity_id), options), predicate, options,
+            messages=lambda activity: activity._feed.messages(),
+            snapshot=lambda message: self._message_snapshot(message, False), first_only=first_only)
 
     @atomic_operation('activities.find_in_lineage')
     def kernel_find_in_lineage_atomic(self, activity_id, meta_key, meta_value=None, first_only=False):

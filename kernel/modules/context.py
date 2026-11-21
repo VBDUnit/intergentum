@@ -1302,6 +1302,10 @@ class ModuleContext:
         return result
 
     @atomic_door
+    def kernel_get_rules_history_settings_atomic(self):
+        return self._invoke(self._kernel.rules.kernel_get_rules_history_settings_atomic)
+
+    @atomic_door
     def kernel_get_assertions_atomic(self):
         return self._invoke(self._kernel.rules.kernel_get_assertions_atomic)
 
@@ -1311,8 +1315,8 @@ class ModuleContext:
 
     @atomic_door
     @_registration
-    def kernel_register_assertion_atomic(self, name, body, schema, sync_allowed, description, *, prose=None, can_run_sync=None, body_async=None, awaits=False, disable_code_protection_because_author_guarantees_safety=False):
-        result = self._invoke(self._kernel.rules.kernel_register_assertion_atomic, name, body, schema, sync_allowed, description, prose=prose, can_run_sync=can_run_sync, body_async=body_async, awaits=awaits, disable_code_protection_because_author_guarantees_safety=disable_code_protection_because_author_guarantees_safety)
+    def kernel_register_assertion_atomic(self, name, body, schema, sync_allowed, description, *, prose=None, can_run_sync=None, body_async=None, awaits=False, disable_code_protection_because_author_guarantees_safety=False, history_safe=False):
+        result = self._invoke(self._kernel.rules.kernel_register_assertion_atomic, name, body, schema, sync_allowed, description, prose=prose, can_run_sync=can_run_sync, body_async=body_async, awaits=awaits, disable_code_protection_because_author_guarantees_safety=disable_code_protection_because_author_guarantees_safety, history_safe=history_safe)
         self._journal_add(JOURNAL_ASSERTION, name)
         return result
 

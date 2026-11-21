@@ -95,7 +95,7 @@ class KernelRulesEngine(KernelSubsystem):
             self.kernel_register_assertion_atomic(
                 spec.name, spec.body, spec.schema, spec.sync_allowed, spec.description, prose=spec.prose,
                 can_run_sync=spec.can_run_sync, body_async=spec.body_async,
-                awaits=spec.awaits)
+                awaits=spec.awaits, history_safe=builtin.history_safe(spec))
 
     def _shutdown(self):
         self._registry.clear()
@@ -123,7 +123,7 @@ class KernelRulesEngine(KernelSubsystem):
                                 AssertionRaisedError, 'text', proses('всегда ошибка: «{text}»',
                                                                      'always an error: «{text}»'))
         for assertion in (self._not, self._true, self._false, self._stub, always):
-            self._register(assertion)
+            self._register(assertion, history_safe=True)
 
     # --- служебное ---
 
@@ -140,12 +140,13 @@ class KernelRulesEngine(KernelSubsystem):
             raise LookupError(name)
         return value
 
-    def _register(self, assertion):
+    def _register(self, assertion, *, history_safe=False):
         """Единственная внутренняя точка регистрации — и для встроенных, и для модульных."""
         key = assertion.name
         taken = self._registry.get(key)
         if taken is not None:
             raise AssertionRegistrationError(f'имя утверждения «{key}» занято (владелец «{taken.owner}»)')
+        object.__setattr__(assertion, 'history_safe', history_safe)
         self._registry_event(BEFORE_REGISTER, key, assertion.owner, 'регистрация')
         if not self._registry.try_add(key, assertion):
             raise AssertionRegistrationError(f'имя утверждения «{key}» занято')
@@ -165,7 +166,8 @@ class KernelRulesEngine(KernelSubsystem):
     @atomic_operation('rules.register')
     def kernel_register_assertion_atomic(self, name, body, schema, sync_allowed, description, *, prose=None,
                                          can_run_sync=None, body_async=None, awaits=False,
-                                         disable_code_protection_because_author_guarantees_safety=False):
+                                         disable_code_protection_because_author_guarantees_safety=False,
+                                         history_safe=False):
         """Зарегистрировать утверждение от имени вызывающего (идентичность из контекста); гейты — записка §7.
 
         Флаг `disable_code_protection_because_author_guarantees_safety` снимает защиту «в теле нет регулярок и
@@ -190,6 +192,8 @@ class KernelRulesEngine(KernelSubsystem):
                                              f'листьев; составному асинхронные данные даёт kit.fetch при awaits=True')
         if awaits and not composite:
             raise AssertionRegistrationError(f'утверждение «{key}»: awaits=True — только у составного (генератор)')
+        if not isinstance(history_safe, bool) or (history_safe and (asynchronous or awaits)):
+            raise AssertionRegistrationError(f'утверждение «{key}»: history_safe — только для синхронных утверждений')
         owner = current_identity()
         missing = self._missing_prose_language
         if waived:
@@ -206,7 +210,7 @@ class KernelRulesEngine(KernelSubsystem):
                                        body_async, missing)
         else:
             assertion = FunctionAssertion(key, owner, schema, sync_allowed, description, prose, body, missing)
-        return self._register(assertion)
+        return self._register(assertion, history_safe=history_safe)
 
     @atomic_operation('rules.delete')
     def kernel_delete_assertion_atomic(self, name):
@@ -242,6 +246,11 @@ class KernelRulesEngine(KernelSubsystem):
     def kernel_get_assertions_atomic(self):
         """Кортеж зарегистрированных типов (неизменяемые объекты)."""
         return tuple(self._registry.values())
+
+    @atomic_operation('rules.get_history_settings')
+    def kernel_get_rules_history_settings_atomic(self):
+        """Параметры движка, относящиеся к вычислению дерева по снимку."""
+        return self._kernel.code_hash, self._env.full_render
 
     # --- деревья ---
 

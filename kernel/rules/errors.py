@@ -69,5 +69,9 @@ class AssertionReferenceError(AssertionCheckError):
     годится параметру."""
 
 
+class HistoricalFactsUnavailable(AssertionCheckError):
+    """Исторический источник не устанавливает факт или не поддерживает операцию."""
+
+
 class AssertionUnavailableError(AssertionCheckError):
     """Нужная утверждению функция ядра ещё не существует (функция токенов — менеджер мультимодальности)."""

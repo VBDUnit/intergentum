@@ -153,6 +153,11 @@ async def recorder_get_frame(directory_path, frame_index, feeds=True, meta_keys=
     return await reading.frame(directory_path, frame_index, feeds, tuple(meta_keys or ()))
 
 
+async def recorder_prepare_position(directory_path, frame_index, *, room_path=()):
+    """Подготовить факты выбранной позиции для проверок. Пустой room_path выбирает главный мир записи."""
+    return await reading.prepare_position(directory_path, frame_index, room_path)
+
+
 async def recorder_get_records(directory_path, kinds=(), start=0, count=200):
     """Записи между кадрами записи по пути её папки по порядку, куском `[start, start + count)`: оповещения, рождения
     и смерти активностей, сообщения, мета, глобальные (`kinds` — каких; пусто — всех). → `{total, records}`."""
@@ -180,6 +185,8 @@ def registrations():
         ('recorder_get_trace_info', recorder_get_trace_info, 'сведения о записи по пути её папки', FUNCTION_ASYNC),
         ('recorder_get_frame', recorder_get_frame, 'мир на кадре записи по пути её папки (мир системы не трогается)',
          FUNCTION_ASYNC),
+        ('recorder_prepare_position', recorder_prepare_position,
+         'подготовить факты мира на позиции для исторических проверок', FUNCTION_ASYNC),
         ('recorder_get_records', recorder_get_records,
          'записи между кадрами записи по пути её папки (оповещения, активности, сообщения, мета) кусками',
          FUNCTION_ASYNC),

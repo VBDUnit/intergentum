@@ -534,7 +534,7 @@ def _tail_entry(record):
 
 # --- линии детей (ТЗ 1.15 §1 п.35; записка §9.4) ----------------------------------------------------------------------
 
-def _child_lines(frames):
+def child_lines_of(frames):
     """Записи «вложенный кадр» всех кадров по порядку → `{id комнаты: (байты последнего I ребёнка, (байты P после
     него, …))}`; комната, у которой в диапазоне нет ни одного I, линии не имеет (её P без базы бесполезны)."""
     lines = {}
@@ -550,6 +550,14 @@ def _child_lines(frames):
     return {room: (i_frame, tuple(p_frames)) for room, (i_frame, p_frames) in lines.items()}
 
 
+def read_frame_chain(frames):
+    """Разобрать и проверить цепочку I/P без привязки к живому миру."""
+    parsed = tuple(_parse_frame(data, 'I-кадр' if index == 0 else f'кадр P №{index}')
+                   for index, data in enumerate(frames))
+    _check_chain(parsed)
+    return parsed
+
+
 # --- вход -------------------------------------------------------------------------------------------------------------
 
 async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, params=None):
@@ -561,13 +569,12 @@ async def materialize_async(kernel, notify, i_frame, p_frames=(), bodies=None, p
         raise TypeError(f'коллекция тел — словарь «знак → байты | путь», получено {type(bodies).__name__}')
     frames = [_frame_bytes(i_frame, 'I-кадр')] + [_frame_bytes(frame, f'кадр P №{index}')
                                                   for index, frame in enumerate(p_frames, 1)]
-    parsed = [_parse_frame(data, 'I-кадр' if index == 0 else f'кадр P №{index}') for index, data in enumerate(frames)]
-    _check_chain(parsed)
+    parsed = read_frame_chain(frames)
     # Карта переименования при занятом id — всегда, в любом режиме (ТЗ 1.15ж, пакет 6.9; вердикт 7.4; арх 090): дверь,
     # в которую пойдёт мир (вливание, комната из снимка), фазе 1 неизвестна; тождественный id не переименовывается.
     renames = _rename_map(kernel, notify, parsed)
     mapping = {old: fresh.value for old, fresh in renames.items()}
-    child_lines = _child_lines(_renamed(tuple(values for _header, values in parsed), mapping))
+    child_lines = child_lines_of(_renamed(tuple(values for _header, values in parsed), mapping))
     policy = params.missing_body if params.missing_body is not None else kernel.settings.snapshot_missing_body
     missing = []
     activities, globals_, module_states, tool_states, timeout_ticks, tail = [], [], {}, {}, {}, []
