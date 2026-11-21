@@ -134,7 +134,8 @@
 | `render_scene` | **3600** | предел финального рендера, включая трассировку. Каждый шаг эффектора в пуле ядра имеет отдельный предел (архитектура Graphics3D §7.6). |
 | `boolean_operation` | **600** | точный булеан на дробях квадратичен — минуты на сложных операндах |
 | `cad_create_part` / `cad_workplane` / `cad_sketch` / `cad_extrude` / `cad_revolve` / `cad_hole` / `cad_chamfer` / `cad_boolean` / `cad_history` | **600** | каждая загрузка версии пересобирает CAD-историю тела целиком, со всеми булевыми |
-| прочие тулы модуля (`scene_new`, `get_scene_info`, `get_object_info`, `create_object`, `modify_object`, `delete_object`, `duplicate_object`, `group_objects`, `join_objects`, `separate_object`, `create_curve`, `curve_to_mesh`, полигоны, модификаторы, `mesh_cleanup`, материалы, текстуры, `set_world`, камеры, `get_viewport_screenshot`, `render_preview`, `analyze_model`, `scene_check_settings`, `render_ascii`, `import_model`, `export_model`) | **120** | загрузка версии + одна операция (или кадр проекцией) + запись версии |
+| `get_viewport_screenshot`, `render_preview`, `render_ascii` | **660** | тестовый кадр, коллаж проверки или текстовые виды (§§7.5–7.6 и 9 архитектуры Graphics3D) |
+| прочие тулы модуля (`scene_new`, `get_scene_info`, `get_object_info`, `create_object`, `modify_object`, `delete_object`, `duplicate_object`, `group_objects`, `join_objects`, `separate_object`, `create_curve`, `curve_to_mesh`, полигоны, модификаторы, `mesh_cleanup`, материалы, текстуры, `set_world`, камеры, `analyze_model`, `scene_check_settings`, `import_model`, `export_model`) | **120** | загрузка версии + одна операция (или кадр проекцией) + запись версии |
 
 ## gui
 | тул | дефолт, с | обоснование |

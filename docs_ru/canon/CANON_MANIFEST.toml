@@ -5,7 +5,7 @@
 
 [files]
 "docs_ru/canon/architecture/kernel/APPENDIX_pause_aware_tools.md" = "262b444f5dff9aa9b265fec77204068c"
-"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "d3d5b8df13e643dbe854b68b80cac42f"
+"docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "573b643e3e487774aac7d2b6844d05da"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "1d6c5949dd22f8d7cb86f76cc0ebe6bf"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "3c2255e266bb7a9f0b39a8892e5f317a"
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
@@ -18,9 +18,9 @@
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "0693d152795fbe43b760c7820caf2a0b"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "b177e058a49f6c599ad4eddac0260829"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "9811127e1427611cf7b2fe3a28a59142"
-"docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "02c95c8c72dd6e68463b7e3833728b04"
+"docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "74f169751ed661421cf5466f022a6376"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "36e14ba0769b61e711496866cfa4820f"
-"docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "26f62753266c53415ff4acfb681f831f"
+"docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "2e76bb1f30daa07af81b955189f334af"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "ff50346da2d61c42acd403f4c0906dca"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "f08ee2267a6d978706e704176684415f"
@@ -56,13 +56,13 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "3e21539dfb3e91c12e0d8a561f5d2494"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "9cc63d458ddb3570b496b11fa33deffc"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "72c040d819b0710c70cc383f8e9c9937"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "76ab59aea8b1250827566c181f697e6b"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "86f27e882a2669ae5b8a697dfdaba451"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "e008c304d7d04dd86f5ba6ca22570280"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "95b53a36db482bd5197e7eebc2f3bcb7"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "0234e28cfa17ed637a1fd2cb8ad1e466"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "2df9aa7ad16471a5a5204f118777b247"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "2a367bcb7e9777766ad5a2ab687fee7c"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
@@ -1391,4 +1391,9 @@ files = 158
 [[history]]
 date = "2026-11-21"
 verdict = "owner-2026-11-21: spectrogram axes and archived attachment contract"
+files = 158
+
+[[history]]
+date = "2026-11-21"
+verdict = "owner-2026-11-21: ThreeD render contracts and message editor modes"
 files = 158
