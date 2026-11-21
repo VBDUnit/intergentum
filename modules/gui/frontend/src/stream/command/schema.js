@@ -187,6 +187,7 @@ export const INTENT = Object.freeze({
   //   отказы: no_function · failed (text) · out_of_zone · floor_off · no_tab · activity_gone
   ACTIVITY_TABS: 'activity_tabs',
   ACTIVITY_SETTINGS_GET: 'activity_settings_get',
+  ACTIVITY_SETTING_GET: 'activity_setting_get',
   ACTIVITY_SETTINGS_SET: 'activity_settings_set',
   // Пункты меню активности от модулей. Группы — из .gui/activity_menu/<группа>.toml модулей.
   //   activity_menu_groups {} → value: { groups: [{ module, group, order, items }] }

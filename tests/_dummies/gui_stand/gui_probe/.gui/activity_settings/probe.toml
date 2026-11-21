@@ -5,4 +5,6 @@
 #@ order = 50
 
 #@ title = { ru = "Уровень", en = "Level" }
+#@ viewer = "chart"
+#@ refresh_ms = 250
 level = 1

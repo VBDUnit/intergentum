@@ -6,6 +6,7 @@
 import { defineTexts, t } from '../../core/lang/index.js';
 
 export const settingsTexts = defineTexts('settingsForm', {
+  sectionSwitchTitle: { en: 'On', ru: 'Включить' },
   viewForm: { en: 'Interface', ru: 'Интерфейс' },
   // секции ядра (навык modules §7) — разметку к ним знает GUI
   'k.module': { en: 'Module in the system', ru: 'Модуль в системе' },

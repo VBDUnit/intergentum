@@ -62,6 +62,15 @@ addEventListener('message',async(e)=>{if(e.source!==P)return;const d=e.data||{};
   if(d.type==='sb:init'){S=d.fields;for(const n of Object.keys(S))mirror(n,S[n]);
     try{const mods=await Promise.all(CONTROLS.map(([,f])=>import(BASE+'vendor/controls/l4/'+f+'.js')));
       CONTROLS.forEach(([n],i)=>{api.controls[n]=mods[i][n];});
+      if(RPC.includes('viewerDocument')){
+        const {createEmbeddedViewers}=await import(BASE+'src/viewers/embedded-viewer.js');
+        const viewers=createEmbeddedViewers(root,{load:api.viewerDocument,lang:()=>api.lang,
+          onLang:(f)=>api.on('lang',f),onRegistry:(f)=>api.on('viewer_registry',f)});
+        viewers.setVisible(!!api.shown);
+        api.on('shown',(value)=>viewers.setVisible(value));
+        api.viewers=viewers.api;
+        delete api.viewerDocument;
+      }
       const m=await import(URL.createObjectURL(new Blob([SRC],{type:'text/javascript'})));
       if(typeof m.mount!=='function')throw new Error('view.js: mount(host, api)?');
       m.mount(root,api);}catch(x){P.postMessage({type:'sb:error',message:String(x&&x.message||x)},'*');}

@@ -58,6 +58,33 @@ class RegistryTest(ViewersCase):
         self.assertIn('публичная функция', str(old.payload), 'отказ называет, как теперь надо')
         self.assertTrue(self.notifications(self.kernel, code='gui.viewer_registered'))
 
+    async def test_embedded_viewer_is_available_by_id_without_a_chunk_type(self):
+        viewers = importlib.import_module('modules.gui.public.viewers')
+        viewer_id = f'{PROBE}.chart'
+        self.assertTrue(viewers.viewer_by_id(viewer_id).embedded)
+        self.assertNotIn(viewer_id, {entry['viewer'] for entry in viewers.registry_value().values()})
+        good = await self.request('GET', f'/api/viewer/{viewer_id}/embedded', {'X-Token': self.token})
+        self.assertEqual(good.status, 200)
+        self.assertIn(b"viewer.on('data', draw)", bytes(good.body))
+        bad = await self.request('GET', f'/api/viewer/{PROBE}.probe_view/embedded', {'X-Token': self.token})
+        self.assertEqual(bad.status, 404)
+        restored = viewers.Viewer.from_value(viewers.viewer_by_id(viewer_id).as_value())
+        self.assertTrue(restored.embedded)
+        old = restored.as_value()
+        del old['embedded']
+        self.assertFalse(viewers.Viewer.from_value(old).embedded)
+
+    async def test_unbinding_the_last_chunk_type_keeps_a_declared_embedded_viewer(self):
+        viewers = importlib.import_module('modules.gui.public.viewers')
+        type_hint = 'application/x-probe-chart'
+        with as_module(PROBE):
+            self.kernel.modules.kernel_call_module_function_atomic(
+                'gui', 'gui_register_chunk_viewer', type_hint, '.gui/viewers/chart')
+            self.assertTrue(viewers.viewer_for_type(type_hint).embedded)
+            self.kernel.modules.kernel_call_module_function_atomic('gui', 'gui_unregister_chunk_viewer', type_hint)
+        self.assertIsNone(viewers.viewer_for_type(type_hint))
+        self.assertTrue(viewers.viewer_by_id(f'{PROBE}.chart').embedded)
+
     async def test_public_function_registers_and_foreign_type_is_refused(self):
         with as_module(PROBE):
             self.kernel.modules.kernel_call_module_function_atomic(

@@ -12,10 +12,11 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const server = createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
-    const path = resolve(root, '.' + pathname);
+    const path = resolve(root, pathname.startsWith('/static/')
+      ? 'modules/gui/frontend/' + pathname.slice('/static/'.length) : '.' + pathname);
     if (!path.startsWith(root)) { response.writeHead(403); response.end(); return; }
     const body = await readFile(path);
-    response.writeHead(200, { 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' })[extname(path)] || 'application/octet-stream' });
+    response.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' })[extname(path)] || 'application/octet-stream' });
     response.end(body);
   } catch { response.writeHead(404); response.end(); }
 });
@@ -59,7 +60,8 @@ try {
   const { sessionId } = await command('Target.attachToTarget', { targetId, flatten: true });
   await command('Runtime.enable', {}, sessionId);
   const geometry = process.argv.includes('--geometry') ? '?geometry=1' : '';
-  const page = process.argv.includes('--settings-folds') ? 'settings-folds-browser.html'
+  const page = process.argv.includes('--embedded-viewers') ? 'embedded-viewers-browser.html'
+    : process.argv.includes('--settings-folds') ? 'settings-folds-browser.html'
     : process.argv.includes('--loops') ? 'loop-effects-browser.html' : 'content-browser.html';
   await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/tests/frontend/${page}${geometry}` }, sessionId);
   inputTimer = setInterval(() => { command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }, sessionId).catch(() => {}); }, 20);

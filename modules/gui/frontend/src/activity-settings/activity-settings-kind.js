@@ -52,7 +52,7 @@ export function defineActivitySettingsKind(panel, { mirror, commands, colors, ca
       const note = el('div', 'asettings__note', root);
       note.hidden = true;
       const body = el('div', 'asettings__body', root);
-      let tabs = null, list = [], alive = true;
+      let tabs = null, list = [], alive = true, panelShown = false;
       // подобранный цвет у своей вкладки модуля gui (в мете цвета нет — оператор не выбирал)
       const fill = (entry, key) => (entry.module === 'gui' && key === 'color' && colors ? colors.auto(id) : null);
       const pages = new Map();            // 'модуль/вкладка' → { tab (module-tab), host }
@@ -90,12 +90,18 @@ export function defineActivitySettingsKind(panel, { mirror, commands, colors, ca
         if (zone) note.textContent = t(AT['r.' + zone]);
       }
 
+      function syncVisible() {
+        for (const [key, { tab }] of pages) tab.setVisible(panelShown && !document.hidden && key === tabs?.active);
+      }
+      document.addEventListener('visibilitychange', syncVisible);
+
       function mountPage(x, host) {
         const k = keyOf(x);
         const tab = createModuleTab({ host, commands, activity: id, entry: x, fill,
           onState: (s) => { states.set(k, s); paintTabStates(); },
           onQuiet: (on) => Bus.set('settingsQuiet', on ? { kind: 'activity', id } : null, 'panel') });
         pages.set(k, { tab, host });
+        syncVisible();
         tab.load();
       }
 
@@ -114,9 +120,11 @@ export function defineActivitySettingsKind(panel, { mirror, commands, colors, ca
         tabs.mount(body, {
           tabs: tabDescs(),
           active: keyOf(list[0]),
+          onSelect: syncVisible,
           renderPanel: (k, host) => { const x = list.find((y) => keyOf(y) === k); if (x) mountPage(x, host); },
           releasePanel: (k) => { const p = pages.get(k); if (p) { p.tab.destroy(); pages.delete(k); } },
         });
+        syncVisible();
         // остальные вкладки — спросить сразу: видно, какие выключены
         probe(false);
       }
@@ -138,16 +146,18 @@ export function defineActivitySettingsKind(panel, { mirror, commands, colors, ca
       const offs = [
         Lang.watch(() => { paintHead(); paintTabStates(); }),
         catalog.watch(() => build()),
+        mirror.worldView?.watch(() => { for (const { tab } of pages.values()) tab.invalidate(); }),
         colors ? colors.watch((ids) => { if (!ids || ids.includes(id)) { paintHead(); panel.retone(ACTIVITY_SETTINGS, id); } }) : () => {},
         mirror.watch((ch) => { for (const g of ch.gone) if (g.id === id) { note.hidden = false; note.textContent = t(AT.ended); } }),
       ];
       return {
         el: root,
-        onShow() { paintHead(); if (list.length) probe(true); },
-        onHide() {},
+        onShow() { panelShown = true; paintHead(); if (list.length) probe(true); syncVisible(); },
+        onHide() { panelShown = false; syncVisible(); },
         destroy() {
           alive = false;
-          for (const off of offs) off();
+          document.removeEventListener('visibilitychange', syncVisible);
+          for (const off of offs) off?.();
           for (const p of pages.values()) p.tab.destroy();
           pages.clear();
           if (tabs) Tabs.release(tabs);

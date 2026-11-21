@@ -54,7 +54,9 @@ import {Ticker} from '../l1/ticker.js';
 import {Heavy, HeavyCaps} from '../l1/heavy.js';
 import {Lifecycle} from '../l1/lifecycle.js';
 import {Texts} from '../l1/texts.js';
-import { jsString, showValue, valueKey } from '../l1/value.js';
+import { showValue, valueKey } from '../l1/value.js';
+
+import { viewerRuntime } from './viewer_runtime.js';
 
 const HIDE_WAIT_MS = 150;
 
@@ -96,67 +98,6 @@ let callHandler = null;
 function hostTheme() {
   const t = typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme');
   return t === 'light' ? 'light' : 'dark';
-}
-
-// Настройки просмотрщика из манифеста (раздел [options.view]): только простые значения —
-// числа, строки, логические и списки из них. В разметку скрипта — литералом, своим
-// построителем (не eval и не разбор текста внутри кадра); остальное отбрасывается.
-function simpleLiteral(v) {
-  if (typeof v === 'string') return jsString(v);
-  if (typeof v === 'boolean') return v ? 'true' : 'false';
-  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : null;
-  return null;
-}
-function optionsLiteral(view) {
-  const parts = [];
-  if (view && typeof view === 'object' && !Array.isArray(view)) {
-    for (const key of Object.keys(view)) {
-      const v = view[key];
-      let lit;
-      if (Array.isArray(v)) {
-        const items = v.map(simpleLiteral);
-        lit = items.every(x => x !== null) ? '[' + items.join(',') + ']' : null;
-      } else lit = simpleLiteral(v);
-      if (lit !== null) parts.push(jsString(key) + ':' + lit);
-    }
-  }
-  return '{' + parts.join(',') + '}';
-}
-
-function runtime(lang, theme, view, placement) {
-  // Код языка проверен Intl (l1/texts.js), но в разметку скрипта он идёт
-  // литералом с экранированием '<' и прочего — на случай любой будущей правки.
-  const L = jsString(String(lang));
-  const TH = jsString(theme === 'light' ? 'light' : 'dark');
-  return '<script>(function(){' +
-  'var P=parent,seq=0,wait={},hs={},L=' + L + ',TH=' + TH + ',O=' + optionsLiteral(view) + ';' +
-  'for(var k in O)if(Array.isArray(O[k]))Object.freeze(O[k]);Object.freeze(O);' +
-  'function on(t,f){(hs[t]||(hs[t]=[])).push(f);}' +
-  'function fire(t,a){var l=hs[t];if(l)for(var i=0;i<l.length;i++){try{l[i](a);}catch(e){console.error(e);}}}' +
-  'addEventListener("message",function(e){if(e.source!==P)return;var d=e.data;if(!d||typeof d.type!=="string")return;' +
-  'if(d.type==="r26:reply"){var w=wait[d.id];if(!w)return;delete wait[d.id];' +
-  'if(d.ok)w.res({contentType:d.contentType,payload:d.payload});' +
-  'else{var er=new Error(d.error||d.code||"error");er.code=d.code||"failed";w.rej(er);}return;}' +
-  'if(d.type==="r26:lang"){if(typeof d.lang==="string"&&d.lang!==L){L=d.lang;fire("lang",L);}return;}' +
-  'if(d.type==="r26:theme"){if((d.theme==="light"||d.theme==="dark")&&d.theme!==TH){TH=d.theme;fire("theme",TH);}return;}' +
-  'var t=d.type.slice(4);' +
-  'fire(t,t==="restore"?d.state:t==="lod"?d.lod:d);});' +
-  'var V={' +
-  'call:function(op,args){return new Promise(function(res,rej){var id=++seq;wait[id]={res:res,rej:rej};' +
-  'P.postMessage({type:"r26:call",id:id,op:op,args:args||{}},"*");});},' +
-  'setState:function(s){P.postMessage({type:"r26:state",state:s},"*");},' +
-  'emit:function(v){P.postMessage({type:"r26:value",value:v},"*");},' +
-  'open:function(){P.postMessage({type:"r26:open"},"*");},' +
-  'setHeight:function(h){P.postMessage({type:"r26:height",h:h},"*");},' +
-  'onLang:function(f){on("lang",f);},' +
-  'onTheme:function(f){on("theme",f);},' +
-  'on:on};' +
-  'Object.defineProperty(V,"lang",{get:function(){return L;},enumerable:true});' +
-  'Object.defineProperty(V,"theme",{get:function(){return TH;},enumerable:true});' +
-  'Object.defineProperty(V,"options",{value:O,enumerable:true});' +
-  'Object.defineProperty(V,"placement",{value:' + jsString(placement === 'feed' || placement === 'panel' ? placement : '') + ',enumerable:true});' +
-  'window.viewer=V;' +
-  '})();<\/script>';
 }
 
 // Смена языка: подписи постера, title и lang кадра, сообщение внутрь.
@@ -537,7 +478,7 @@ function factory() {
         f.setAttribute('title', (this.opts && this.opts.title) || Texts.t('iframe.app'));
         f.setAttribute('lang', Texts.lang());
         f.onload = () => this._onFrameLoad();
-        f.srcdoc = runtime(Texts.lang(), hostTheme(),
+        f.srcdoc = viewerRuntime(Texts.lang(), hostTheme(),
                            this.opts?.options || this.opts?.chunk?.options, this.opts?.placement) + ((this.opts && this.opts.srcdoc) ||
                    (this.opts && this.opts.chunk && this.opts.chunk.srcdoc) || '');
         node.appendChild(f);

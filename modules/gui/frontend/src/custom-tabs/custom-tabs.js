@@ -72,6 +72,8 @@ import { NOTICE } from '../stream/command/schema.js';
 import { iconButton } from '../app/icon-button.js';
 import { moduleIconOf, iconSrc, releaseIconSrc } from '../app/module-icon.js';
 import { createSandboxView, nativeModule, BASE_STYLES } from '../core/sandbox-view.js';
+import { createEmbeddedViewers } from '../viewers/embedded-viewer.js';
+import { moduleViewers } from '../viewers/module-viewers.js';
 import { customTabTexts as TT } from './texts.js';
 import { activitySettingsTexts as AST } from '../activity-settings/texts.js';
 
@@ -207,7 +209,7 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
     root.append(gear);
   }
 
-  let mounted = null, sandbox = null, generation = 0, alive = true, tab = null;
+  let mounted = null, sandbox = null, embedded = null, generation = 0, alive = true, tab = null;
   const listeners = { state: new Set(), lang: new Set(), theme: new Set(), open: new Set(), world_view: new Set() };
   const fire = (ev, v) => { for (const fn of listeners[ev]) { try { fn(v); } catch (e) { console.error('[вкладка модуля]', e); } } };
   let frames = null;                  // { i, p } своего модуля
@@ -235,6 +237,7 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
     get opened() { return tabs.openedData(id); },
     setState(v) { tabs.saveState(id, v); },
     pick: pickText,
+    get viewers() { return embedded?.api; },
     controls: CONTROLS,
     el(tag, cls, parent) { const e = document.createElement(tag); if (cls) e.className = cls; if (parent) parent.append(e); return e; },
   };
@@ -261,6 +264,13 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
   const themeObs = new MutationObserver(() => { fire('theme', theme()); if (sandbox) sandbox.set('theme', theme()); });
   themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
+  const loadViewer = (name) => {
+    const registry = moduleViewers();
+    if (!registry || !tab) return Promise.reject(new Error('no viewer registry'));
+    return registry.embeddedDocument(tab.module, name);
+  };
+  const offViewerRegistry = moduleViewers()?.watchRegistry(() => sandbox?.set('viewer_registry', null));
+
   function failed(err) {
     console.error(`[вкладка модуля ${id}]`, err);
     unmount();
@@ -273,9 +283,14 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
     generation++;
     if (mounted) { try { if (mounted.destroy) mounted.destroy(); } catch (e) { console.error('[вкладка модуля]', e); } mounted = null; }
     if (sandbox) { sandbox.destroy(); sandbox = null; }
+    embedded?.destroy();
+    embedded = null;
     host.replaceChildren();
     for (const s of Object.values(listeners)) s.clear();
   }
+  let shownByPanel = false, sent = null;
+  const isShown = () => shownByPanel && !document.hidden;
+
   async function mount() {
     unmount();
     tab = tabs.byId(id);
@@ -287,14 +302,17 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
         const mod = await nativeModule('custom_tab:' + id, () => tabs.source(tab));
         if (my !== generation || !alive) return;
         if (typeof mod.mount !== 'function') throw new Error('view.js: mount(host, api)?');
+        embedded = createEmbeddedViewers(host, { load: loadViewer, lang: () => api.lang,
+          onLang: (fn) => api.on('lang', fn), onRegistry: (fn) => moduleViewers()?.watchRegistry(fn) });
+        embedded.setVisible(isShown());
         mounted = mod.mount(host, api) || {};
         return;
       }
       const src = await tabs.source(tab);
       if (my !== generation || !alive) return;
       sandbox = createSandboxView({ host, src, title: id, controls: SANDBOX_CONTROLS, styles: SANDBOX_STYLES,
-        fields: { worldViewState: mirror.worldView.state, tab: api.tab, module: frames ? { i: frames.i, p: frames.p.slice() } : null, lang: Lang.current(), theme: theme(), lod: 2, state: api.state, opened: api.opened },
-        events: ['state', 'lang', 'theme', 'open', 'world_view'], rpc: { 'worldView.begin': () => Promise.resolve(api.worldView.begin()), call: (op, args, options) => api.call(op, args, options).catch(asResult), download: (op, args) => api.download(op, args).catch(asResult), 'activity.show': (id) => { api.activity.show(id); return Promise.resolve(null); }, 'activity.openSettings': (id) => { api.activity.openSettings(id); return Promise.resolve(null); }, 'graph.holdAnimation': () => { api.graph.holdAnimation(); return Promise.resolve(null); } },
+        fields: { shown: isShown(), worldViewState: mirror.worldView.state, tab: api.tab, module: frames ? { i: frames.i, p: frames.p.slice() } : null, lang: Lang.current(), theme: theme(), lod: 2, state: api.state, opened: api.opened },
+        events: ['state', 'lang', 'theme', 'open', 'world_view', 'shown', 'viewer_registry'], rpc: { viewerDocument: loadViewer, 'worldView.begin': () => Promise.resolve(api.worldView.begin()), call: (op, args, options) => api.call(op, args, options).catch(asResult), download: (op, args) => api.download(op, args).catch(asResult), 'activity.show': (id) => { api.activity.show(id); return Promise.resolve(null); }, 'activity.openSettings': (id) => { api.activity.openSettings(id); return Promise.resolve(null); }, 'graph.holdAnimation': () => { api.graph.holdAnimation(); return Promise.resolve(null); } },
         onState: (v) => api.setState(v), onError: (e) => failed(e) });
     } catch (err) { if (my === generation) failed(err); }
   }
@@ -306,9 +324,11 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
   // свёрнут). Одно и то же подряд не шлётся.
   const first = tabs.byId(id);
   if (first) tabs.event(first, 'opened');
-  let shownByPanel = false, sent = null;
   const syncShown = () => {
-    const now = shownByPanel && !document.hidden ? 'shown' : 'hidden';
+    const shown = isShown();
+    embedded?.setVisible(shown);
+    sandbox?.set('shown', shown);
+    const now = shown ? 'shown' : 'hidden';
     const tb = tabs.byId(id);
     if (now === sent || !tb) return;
     sent = now;
@@ -327,7 +347,7 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
       if (tb) tabs.event(tb, 'closed');
       unmount();
       if (offFrames) offFrames();
-      offTabs(); offLang(); offOpen(); offView(); themeObs.disconnect();
+      offTabs(); offLang(); offOpen(); offView(); offViewerRegistry?.(); themeObs.disconnect();
       root.remove();
     },
   };

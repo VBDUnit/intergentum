@@ -207,7 +207,9 @@ class ViewerRoutes:
         viewer, tail = self._route(request)
         if viewer is None:
             return await self._text(request, 404, 'no such viewer')
-        if not tail:
+        if tail == 'embedded' and not viewer.embedded:
+            return await self._text(request, 404, 'viewer does not support embedding')
+        if not tail or tail == 'embedded':
             try:
                 document = await self._document(viewer)
             except (OSError, UnicodeDecodeError) as error:

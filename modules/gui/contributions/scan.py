@@ -20,6 +20,7 @@ from kernel.modules import FUNCTION_ASYNC, STATE_LOADED
 from kernel.notifications import SEVERITY_WARNING
 
 from modules.gui import texts
+from modules.gui.lib.markup import blocks, scan
 
 GUI_DIR = '.gui'
 LIST_ACT = 'fs.dir.list_async'
@@ -51,6 +52,8 @@ class Tab:
     tools: tuple
     order: int
     template: str
+    fields: frozenset
+    readonly: frozenset
 
 
 @dataclasses.dataclass(frozen=True)
@@ -240,10 +243,15 @@ def _masks(value):
 def parse_tab(module, tab, text):
     header = header_of(text)
     _toml(text)                                            # тело — валидный TOML (шаблон уходит фронтенду текстом)
+    markup = scan(text)
+    field_blocks = tuple(block for block in blocks(markup) if block.kind in ('key', 'spare'))
+    fields = {'.'.join(map(str, target.path)) for target in markup.targets.values() if target.kind == 'key'}
+    fields.update('.'.join(block.path) for block in field_blocks if block.kind == 'spare' and block.data.get('type') != 'entities')
+    readonly = frozenset('.'.join(map(str, block.path)) for block in field_blocks if block.data.get('readonly') is True)
     if 'title' not in header:
         raise InvalidContribution('в шапке нет title')
     return Tab(module, tab, text_bank(header['title'], 'title'), _kinds(header.get('for')), _masks(header.get('tools')),
-               _order(header.get('order')), text)
+               _order(header.get('order')), text, frozenset(fields), readonly)
 
 
 def _items(items, ids, what, kinds=FOR_KINDS):
@@ -501,8 +509,11 @@ class Scanner:
     async def _viewer(self, module, name, path):
         from modules.gui.public.viewers import Viewer, options_of
         manifest = _toml(await self._read_text(os.path.join(path, 'viewer.toml')))
-        types = manifest.get('types')
-        if not isinstance(types, list) or not types or not all(isinstance(item, str) and item for item in types):
+        embedded = manifest.get('embedded', False)
+        types = manifest.get('types', [])
+        if not isinstance(embedded, bool):
+            raise InvalidContribution('embedded — логическое значение')
+        if not isinstance(types, list) or (not types and not embedded) or not all(isinstance(item, str) and item for item in types):
             raise InvalidContribution('types — непустой список подсказок типа')
         if not await self._exists(os.path.join(path, 'index.html')):
             raise InvalidContribution('нет index.html')
@@ -530,7 +541,7 @@ class Scanner:
                 info.name == describe and info.function_class == FUNCTION_ASYNC
                 for info in self._ctx.kernel_get_module_public_functions_atomic(module))):
             raise InvalidContribution('describe — имя асинхронной публичной функции модуля')
-        return types, Viewer(module, name, path, options, backend, lists['scripts'], lists['styles'], describe)
+        return types, Viewer(module, name, path, options, backend, lists['scripts'], lists['styles'], describe, embedded)
 
     async def _tool_views(self, module, folder):
         """Виды нод тулов модуля: подпапка на вид с `view.toml` и `view.js`. Маски `tools` — только тулы этого же

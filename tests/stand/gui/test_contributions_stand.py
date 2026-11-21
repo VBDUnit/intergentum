@@ -112,6 +112,27 @@ class SettingsTabTest(ContributionsCase):
                                 changes={'level': 5}, reset=[])
         self.assertEqual(value['result'], {'level': None})
 
+    async def test_read_one_setting_checks_zone_and_template_before_calling_its_owner(self):
+        args = dict(activity=self.agent_id.value, module=PROBE, tab='probe', key='level', language='ru')
+        result = await self.done('activity_setting_get', **args)
+        self.assertEqual(result, {'setting': {'value': 3, 'viewer_data': {'n': 11}}})
+        call = self.probe.CALLS[-1]
+        self.assertEqual(call[:4], ('get_one', self.agent_id, 'probe', 'level'))
+        self.assertEqual(call[4]['session'], self.session)
+        other_room, _ = self.room(self.kernel)
+        with as_module('tester'):
+            stranger = self.kernel.activities.kernel_create_agent_activity_atomic(other_room, AgentActivityParams())
+        for edit, reason in (({'key': 'unknown'}, 'no_field'), ({'tab': 'unknown'}, 'no_tab'),
+                             ({'activity': stranger.value}, 'out_of_zone')):
+            with self.subTest(edit=edit):
+                self.assertEqual((await self.intent('activity_setting_get', **(args | edit)))[:2], ('refused', reason))
+        self.assertEqual(self.probe.CALLS[-1], call)
+
+    async def test_template_readonly_refuses_both_changes_and_reset(self):
+        args = dict(activity=self.activity_id.value, module=MODULE, tab='info')
+        result = await self.done('activity_settings_set', changes={'running': 17}, reset=['caller'], **args)
+        self.assertTrue(all(result['result'][key] for key in ('running', 'caller')))
+
     async def test_zone_tab_and_floor_refusals(self):
         other_room, other_root = self.room(self.kernel)
         with as_module('tester'):

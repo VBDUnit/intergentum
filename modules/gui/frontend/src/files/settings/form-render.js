@@ -55,6 +55,9 @@ export function createFormRender({ host, source }) {
   const leasedAll = [];                   // кнопки, поля и вкладки страницы
   let tabs = null, activeTab = null;
   let lang = Lang.current();
+  const localized = [];
+  const relabel = (paint) => { paint(); if (source.inPlaceLanguage) localized.push(paint); };
+  const setLabel = (node, get) => relabel(() => { node.textContent = get(); });
   const stateOf = (f) => (source.state ? source.state(f) : fileFieldState(f));
 
   const label = (title, fallback) => {
@@ -69,7 +72,7 @@ export function createFormRender({ host, source }) {
     if (field?.type !== 'bool' || field.mk?.advanced || !visible(field)) return null;
     const raw = field.mk?.title;
     const title = raw === '' || raw?.[lang] === '' ? '' : label(field.title, field.key.join('.'));
-    return title === '' || title === 'On' || title === 'Включить' ? field : null;
+    return title === '' || title === t(ST.sectionSwitchTitle, null, 'en') || title === t(ST.sectionSwitchTitle, null, 'ru') ? field : null;
   }
 
   function switchName(field, groupTitle) {
@@ -113,7 +116,24 @@ export function createFormRender({ host, source }) {
       invalid.delete(k); paintErr(rec);
       source.reset(rec.field);
     });
-    rec.ctrl = makeControl(ctlBox, f, api);
+    const plain = () => {
+      const text = el('output', '', ctlBox);
+      return {
+        update(field) { text.textContent = typeof field.value === 'string' ? field.value : literal(field.value, field.type); },
+        destroy() { text.remove(); },
+      };
+    };
+    rec.syncControl = (field, update = true) => {
+      const readonly = !!source.plainReadonly && stateOf(field).readonly && !source.readOnly;
+      if (!rec.ctrl || readonly !== rec.plain) {
+        rec.ctrl?.destroy();
+        rec.plain = readonly;
+        rec.ctrl = readonly ? plain() : makeControl(ctlBox, field, api);
+        if (readonly) rec.ctrl.update(field);
+      } else if (update) rec.ctrl.update(field);
+    };
+    rec.syncControl(f);
+    rec.extra = source.decorate?.(f, row);
     if (source.engage) watchEngage(rec);
     rows.set(k, rec);
     paintRow(rec);
@@ -170,14 +190,14 @@ export function createFormRender({ host, source }) {
     sec.dataset.depth = String(depth);
     if (s.kernel) sec.dataset.kernel = '';
     const first = headerSwitch(s.children);
-    const title = label(s.title, s.path.join('.'));
+    const title = () => label(s.title, s.path.join('.'));
     const header = first ? el('div', 'sform-sec__bar', sec) : sec;
     const hdr = el('button', 'sform-sec__head', header);
     hdr.type = 'button';
     el('span', 'sform-sec__chev', hdr).textContent = '▸';
-    el('span', 'sform-sec__title', hdr).textContent = title;
-    if (first) fieldRow(first, header, { inHeader: true, switchLabel: switchName(first, title) });
-    if (s.help) el('div', 'sform-sec__help', sec).textContent = label(s.help, '');
+    setLabel(el('span', 'sform-sec__title', hdr), title);
+    if (first) fieldRow(first, header, { inHeader: true, switchLabel: switchName(first, title()) });
+    if (s.help) setLabel(el('div', 'sform-sec__help', sec), () => label(s.help, ''));
     const body = el('div', 'sform-sec__body', sec);
     if (!collapsed.has(k) && !collapsed.has('open:' + k) && s.collapsed) collapsed.add(k);   // свёрнут по разметке — один раз
     const sync = () => {
@@ -326,7 +346,9 @@ export function createFormRender({ host, source }) {
       return;
     }
     const more = Button.lease();
-    more.mount(hostEl, { label: `${t(ST.more)} (${adv.length})`, variant: 'ghost', onClick: () => { expandedAdv.add(secKey); render(); } });
+    const moreLabel = () => `${t(ST.more)} (${adv.length})`;
+    more.mount(hostEl, { label: moreLabel(), variant: 'ghost', onClick: () => { expandedAdv.add(secKey); render(); } });
+    if (source.inPlaceLanguage) localized.push(() => more.update({ label: moreLabel() }));
     leasedAll.push({ c: more, Ctor: Button });
   }
 
@@ -370,7 +392,8 @@ export function createFormRender({ host, source }) {
 
   // --- страница ---
   function clear() {
-    for (const r of rows.values()) { if (r.disengage) r.disengage(); r.ctrl.destroy(); }
+    localized.length = 0;
+    for (const r of rows.values()) { if (r.disengage) r.disengage(); r.extra?.destroy(); r.ctrl.destroy(); }
     rows.clear(); cards.clear();
     for (const x of leasedAll.splice(0)) x.Ctor.release(x.c);
     if (tabs) { Tabs.release(tabs); tabs = null; }
@@ -391,8 +414,8 @@ export function createFormRender({ host, source }) {
     const page = model.page;
     const head = el('div', 'sform-head', root);
     if (source.head) source.head(head, (c) => leasedAll.push(c));
-    if (page.help) el('div', 'sform-head__help', head).textContent = label(page.help, '');
-    for (const e of model.errors) el('div', 'sform-note sform-note--err', head).textContent = t(ST.markupError, { line: e.line, message: tomlMessage(e) });
+    if (page.help) setLabel(el('div', 'sform-head__help', head), () => label(page.help, ''));
+    for (const e of model.errors) setLabel(el('div', 'sform-note sform-note--err', head), () => t(ST.markupError, { line: e.line, message: tomlMessage(e) }));
     if (!head.childNodes.length) head.remove();
 
     const tops = page.children;
@@ -450,23 +473,37 @@ export function createFormRender({ host, source }) {
         }
       }
     })(m.page.children);
-    return parts.join('|') + '|' + m.errors.length + '|' + lang + '|' + !!source.readOnly;
+    return parts.join('|') + '|' + m.errors.length + '|' + (source.inPlaceLanguage ? '' : lang) + '|' + !!source.readOnly;
+  }
+  function updateField(f) {
+    if (!f) return;
+    const r = rows.get(fieldKey(f));
+    if (!r) return;
+    r.field = f;
+    r.syncControl(f, !source.preserveControl?.(f, r.row));
+    paintRow(r);
+    r.extra?.update(f);
   }
   function setModel(m, force) {
     model = m;
     const s = signature(m);
     if (force || s !== sig) { sig = s; render(); return; }
     // та же структура: новые значения — в те же контролы
-    const each = (f) => { const r = rows.get(fieldKey(f)); if (!r) return; r.field = f; r.ctrl.update(f); paintRow(r); };
-    for (const f of m.fields.values()) each(f);
-    for (const set of m.sets.values()) for (const e of set.entities) for (const f of e.fields) each(f);
+    for (const f of m.fields.values()) updateField(f);
+    for (const set of m.sets.values()) for (const e of set.entities) for (const f of e.fields) updateField(f);
   }
-  const offLang = Lang.watch(() => { lang = Lang.current(); if (model) setModel(model, true); });
+  const offLang = Lang.watch(() => {
+    lang = Lang.current();
+    if (!model) return;
+    setModel(model, !source.inPlaceLanguage);
+    for (const paint of localized) paint();
+    if (tabs && source.inPlaceLanguage) tabs.update({ tabs: tabList(model).map(x => ({ id: x.id, label: label(x.title, x.id) })) });
+  });
 
   return {
     root, invalid, label, fieldKey, entKey, tabList, tabChildren,
     get model() { return model; },
-    setModel, focusField, highlight,
+    setModel, updateField, focusField, highlight,
     rerender() { if (model) setModel(model, true); },
     paintInvalid(key) { const r = rows.get(key); if (r) paintErr(r); },
     destroy() { offLang(); clear(); root.remove(); },

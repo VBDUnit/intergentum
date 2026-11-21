@@ -20,6 +20,10 @@ export const activitySettingsTexts = defineTexts('activitySettings', {
   resetOwnTo: { en: 'Common: {value}', ru: 'Общее: {value}' },
   missing: { en: 'The module did not report this setting', ru: 'Модуль не сообщил эту настройку' },
   ended: { en: 'The activity has finished — its settings are gone.', ru: 'Активность завершилась — настроек у неё больше нет.' },
+  badRefresh: { en: 'refresh_ms must be a positive integer.', ru: 'refresh_ms должен быть положительным целым.' },
+  badViewer: { en: 'The viewer name is missing.', ru: 'Не указано имя просмотрщика.' },
+  noFieldReader: { en: 'This module does not provide periodic reading for the field.', ru: 'Модуль не поддерживает периодическое чтение поля.' },
+  fieldReadFailed: { en: 'Could not read the field. {reason}', ru: 'Не удалось прочитать поле. {reason}' },
   // причины отказа
   'r.no_function': { en: 'The module {module} has no settings functions — this tab does not work.', ru: 'У модуля {module} нет функций настроек — вкладка не работает.' },
   'r.failed': { en: 'The module {module} failed: {text}', ru: 'Модуль {module} упал: {text}' },

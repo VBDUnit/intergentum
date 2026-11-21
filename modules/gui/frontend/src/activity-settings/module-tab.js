@@ -22,6 +22,8 @@ import { t, Lang } from '../core/lang/index.js';
 import { modelWithValues } from './values.js';
 import { createFormRender, el } from '../files/settings/form-render.js';
 import { activitySettingsTexts as AT } from './texts.js';
+import { createFieldRefresh } from './field-refresh.js';
+import { valueKey } from '../../vendor/controls/l1/value.js';
 
 export function createModuleTab({ host, commands, activity, entry, fill = null, onState = null, onQuiet = null }) {
   const box = el('div', 'asettings-tab', host);
@@ -29,18 +31,39 @@ export function createModuleTab({ host, commands, activity, entry, fill = null, 
   banner.hidden = true;
   let settings = {}, state = 'loading', alive = true, seq = 0;
   const queued = { changes: new Map(), reset: new Set() };
-  let inflight = false;
+  let inflight = false, loading = false;
+  const editing = 'input, textarea, select, [contenteditable=true]';
 
   const quiet = new Set();             // ключи полей «в работе» с node_highlight = false
   const say = (s) => { state = s; if (onState) onState(s); };
   const keyOf = (f) => f.path.join('.');
 
+  const refresh = createFieldRefresh({ host: box, commands, activity, entry,
+    enabled: () => state === 'ok' && !inflight && !loading,
+    setting: key => settings[key],
+    apply(key, value) {
+      const previous = settings[key];
+      if (value) settings = { ...settings, [key]: value };
+      else delete settings[key];
+      if (valueKey(previous?.value) === valueKey(value?.value) && valueKey(previous?.options) === valueKey(value?.options)) {
+        R.updateField(R.model?.fields.get(key));
+      } else paintSettings();
+    },
+    lost: refuse,
+  });
   const source = {
+    plainReadonly: true,
+    inPlaceLanguage: true,
+    decorate: refresh.decorate,
+    preserveControl: (f, row) => {
+      const editor = document.activeElement;
+      return editor?.matches(editing) && row.contains(editor) && !source.state(f).readonly;
+    },
     get readOnly() { return state !== 'ok'; },
     set(f, v) { push(keyOf(f), v); },
     setVariant(f, v) { push(keyOf(f), v); },
     setRaw() {},
-    reset(f) { const k = keyOf(f); queued.changes.delete(k); queued.reset.add(k); flush(); },
+    reset(f) { const k = keyOf(f); queued.changes.delete(k); queued.reset.add(k); void flush(); },
     entities: null,
     // разметка поля node_highlight = false: пока поле в работе, ноду активности не подсвечивать
     engage(f, on) {
@@ -56,14 +79,21 @@ export function createModuleTab({ host, commands, activity, entry, fill = null, 
       const s = settings[keyOf(f)];
       if (!s) return { changed: false, absent: false, canReset: false, readonly: true, note: t(AT.missing) };
       const own = s.source === 'own';
+      const readonly = f.mk?.readonly === true || s.readonly === true;
       return {
-        changed: own, absent: false, readonly: !!s.readonly, note: s.note || null,
-        canReset: own && !s.readonly, resetValue: s.base === null ? undefined : s.base,
+        changed: own, absent: false, readonly, note: s.note || null,
+        canReset: own && !readonly, resetValue: s.base === null ? undefined : s.base,
         changedTitle: AT.own, resetLabel: AT.resetOwn, resetToLabel: AT.resetOwnTo,
       };
     },
   };
   const R = createFormRender({ host: box, source });
+
+  box.addEventListener('focusout', () => queueMicrotask(() => { if (alive && state === 'ok') R.setModel(R.model); }));
+
+  function paintSettings(force = false) {
+    R.setModel(modelWithValues(String(entry.template || ''), settings, fill ? (k, s) => fill(entry, k, s) : null), force);
+  }
 
   function push(key, v) {
     queued.reset.delete(key);
@@ -73,6 +103,9 @@ export function createModuleTab({ host, commands, activity, entry, fill = null, 
   async function flush() {
     if (inflight || !alive || (!queued.changes.size && !queued.reset.size)) return;
     inflight = true;
+    seq++;
+    loading = false;
+    refresh.invalidate();
     const changes = Object.fromEntries(queued.changes), reset = [...queued.reset];
     queued.changes.clear(); queued.reset.clear();
     const r = await commands.send(INTENT.ACTIVITY_SETTINGS_SET, { activity, module: entry.module, tab: entry.tab, changes, reset, language: Lang.current() });
@@ -92,19 +125,25 @@ export function createModuleTab({ host, commands, activity, entry, fill = null, 
   // завершилась) пишет одной строкой вид панели — здесь не повторяем
   const WHOLE = new Set(['out_of_zone', 'floor_off', 'activity_gone']);
   function refuse(r) {
+    settings = {};
     const reason = r.reason || r.status;
     const ref = AT['r.' + reason] || AT['r.other'];
     banner.textContent = t(ref, { module: entry.module, text: r.text || '', reason });
     banner.hidden = WHOLE.has(reason);
     box.toggleAttribute('data-off', true);
     say({ reason, text: r.text || null });
-    R.rerender();
+    refresh.invalidate();
+    R.setModel(entry.model, true);
   }
 
   async function load() {
+    if (inflight) return;
     const my = ++seq;
+    loading = true;
+    refresh.invalidate();
     const r = await commands.send(INTENT.ACTIVITY_SETTINGS_GET, { activity, module: entry.module, tab: entry.tab, language: Lang.current() });
     if (!alive || my !== seq) return;
+    loading = false;
     if (r.status !== 'done' || !r.value) {
       settings = {};
       if (!R.model) R.setModel(entry.model, true);
@@ -116,7 +155,8 @@ export function createModuleTab({ host, commands, activity, entry, fill = null, 
     box.toggleAttribute('data-off', false);
     const wasOk = state === 'ok';
     say('ok');
-    R.setModel(modelWithValues(String(entry.template || ''), settings, fill ? (k, s) => fill(entry, k, s) : null), !wasOk);
+    paintSettings(!wasOk);
+    refresh.sync();
   }
   const offLang = Lang.watch(() => { if (alive) load(); });
 
@@ -125,7 +165,9 @@ export function createModuleTab({ host, commands, activity, entry, fill = null, 
 
   return {
     load,
+    setVisible: refresh.setVisible,
+    invalidate: refresh.invalidate,
     get state() { return state; },
-    destroy() { alive = false; offLang(); R.destroy(); box.remove(); },
+    destroy() { alive = false; offLang(); R.destroy(); refresh.destroy(); box.remove(); },
   };
 }

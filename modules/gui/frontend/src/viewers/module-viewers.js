@@ -51,6 +51,8 @@ export function createModuleViewers(mirror, commands) {
   let registry = {};
   let session = null;
   const documents = new Map();      // id просмотрщика → { text | null, promise }
+  const embeddedDocuments = new Map();
+  const registryWatchers = new Set();
   const known = new Map();          // id чанка ядра → { hint, name, size } — для вкладки «открыть крупно»
   const watchers = new Set();
   const typeWatchers = new Set();
@@ -59,6 +61,31 @@ export function createModuleViewers(mirror, commands) {
   const detection = createContentDemand(commands, notify, {}, serverCapacity);
   const previews = createPreviewTransfers(commands, serverCapacity);
 
+  function fetchDocument(id, embedded = false) {
+    const b = mirror.backendSource;
+    if (!b) return Promise.reject(failure('no-backend'));
+    const suffix = embedded ? '/embedded' : '';
+    return fetch(`${b.origin}/api/viewer/${encodeURIComponent(id)}${suffix}`, {
+      headers: { 'X-Token': b.token }, cache: 'no-store',
+    }).then(r => {
+      if (!r.ok) throw failure('viewer-document', `${id} (HTTP ${r.status})`);
+      return r.text();
+    });
+  }
+
+  function embeddedDocument(module, name) {
+    if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(name)) {
+      return Promise.reject(failure('viewer-name', String(name)));
+    }
+    const id = `${module}.${name}`;
+    if (!embeddedDocuments.has(id)) {
+      const request = fetchDocument(id, true);
+      embeddedDocuments.set(id, request);
+      request.catch(() => { if (embeddedDocuments.get(id) === request) embeddedDocuments.delete(id); });
+    }
+    return embeddedDocuments.get(id);
+  }
+
   function prefetch() {
     const b = mirror.backendSource;
     if (!b) return;
@@ -66,8 +93,7 @@ export function createModuleViewers(mirror, commands) {
       const id = entry && entry.viewer;
       if (!id || documents.has(id)) continue;
       const rec = { text: null, promise: null };
-      rec.promise = fetch(`${b.origin}/api/viewer/${encodeURIComponent(id)}`, { headers: { 'X-Token': b.token }, cache: 'no-store' })
-        .then((r) => { if (!r.ok) throw new Error(`viewer ${id}: ${r.status}`); return r.text(); })
+      rec.promise = fetchDocument(id)
         .then((text) => { rec.text = text; for (const fn of watchers) fn(); return text; });
       rec.promise.catch((e) => { documents.delete(id); console.warn('[просмотрщики]', e && e.message); });
       documents.set(id, rec);
@@ -76,7 +102,9 @@ export function createModuleViewers(mirror, commands) {
   const set = (value) => {
     registry = value && typeof value === 'object' ? value : {};
     documents.clear();
+    embeddedDocuments.clear();
     prefetch();
+    for (const fn of registryWatchers) fn();
     for (const fn of watchers) fn();
     notify();
   };
@@ -295,6 +323,8 @@ export function createModuleViewers(mirror, commands) {
     setOpener(fn) { opener = typeof fn === 'function' ? fn : null; },
     open(cid) { if (opener && cid) opener(cid); },
     documentNow,
+    embeddedDocument,
+    watchRegistry(fn) { registryWatchers.add(fn); return () => registryWatchers.delete(fn); },
     libChunk,
     mount,
     // id чанка ядра → сведения для вкладки «открыть крупно» (лента запоминает, вкладка читает)
@@ -302,7 +332,7 @@ export function createModuleViewers(mirror, commands) {
     known(cid) { return known.get(cid) || null; },
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     watchTypes(fn) { typeWatchers.add(fn); return () => typeWatchers.delete(fn); },
-    destroy() { off(); stopView?.(); resetDetection(); previews.reset(); detection.invalidate(); watchers.clear(); typeWatchers.clear(); IframeHost.setCallHandler(null); },
+    destroy() { off(); stopView?.(); resetDetection(); previews.reset(); detection.invalidate(); watchers.clear(); typeWatchers.clear(); registryWatchers.clear(); embeddedDocuments.clear(); IframeHost.setCallHandler(null); },
   };
 }
 

@@ -47,7 +47,8 @@ async def gui_activity_settings_get(activity_id, tab, context):
 
 
 async def gui_activity_setting_get(activity_id, tab, key, context):
-    return {'value': 3}
+    CALLS.append(('get_one', activity_id, tab, key, dict(context)))
+    return {'value': 3, 'viewer_data': {'n': 11}}
 
 
 async def gui_activity_settings_set(activity_id, tab, changes, reset, context):
@@ -271,11 +272,6 @@ ATOMIC = (subscribe_palette_items_changed_event_atomic, unsubscribe_palette_item
 
 def init(ctx):
     from modules.gui_probe.content import gui_probe_content_describe, gui_probe_content_render
-    from kernel.modules import FUNCTION_ASYNC
-    ctx.kernel_register_public_function_atomic('gui_probe_content_describe', gui_probe_content_describe,
-                                               'bounded representation description probe', FUNCTION_ASYNC)
-    ctx.kernel_register_public_function_atomic('gui_probe_content_render', gui_probe_content_render,
-                                               'bounded stream probe', FUNCTION_ASYNC)
     from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC
     CALLS.clear()
     LISTENERS.clear()
@@ -295,7 +291,7 @@ def init(ctx):
     _CTX[0] = ctx
     SLOW.clear()
     _NAMES.clear()
-    for function in FUNCTIONS:
+    for function in (*FUNCTIONS, gui_probe_content_describe, gui_probe_content_render):
         ctx.kernel_register_public_function_atomic(function.__name__, function, 'пробник', FUNCTION_ASYNC)
         _NAMES.append(function.__name__)
     for function in ATOMIC:

@@ -54,6 +54,7 @@ class Viewer:
     styles: tuple = ()
     #: Необязательная публичная async-функция сведений о представлении (без тяжёлой подготовки).
     describe: str | None = None
+    embedded: bool = False
 
     @property
     def id(self):
@@ -67,12 +68,12 @@ class Viewer:
         """Запись для снимка — значение замкнутого набора 078."""
         return {'module': self.module, 'name': self.name, 'folder': self.folder, 'options': dict(self.options),
                 'backend': self.backend, 'scripts': list(self.scripts),
-                'styles': list(self.styles), 'describe': self.describe}
+                'styles': list(self.styles), 'describe': self.describe, 'embedded': self.embedded}
 
     @classmethod
     def from_value(cls, value):
         return cls(value['module'], value['name'], value['folder'], tuple(sorted(value['options'].items())),
-                   value['backend'], tuple(value['scripts']), tuple(value['styles']), value.get('describe'))
+                   value['backend'], tuple(value['scripts']), tuple(value['styles']), value.get('describe'), value.get('embedded', False))
 
 
 def options_of(options):
@@ -178,6 +179,9 @@ def register(ctx, owner, content_types, viewer):
         found, taken = state.VIEWER_TYPES.try_get(content_type)
         if found and taken.split('.', 1)[0] != owner:
             raise ViewerTypeTakenError(f'тип «{content_type}» уже обслуживает просмотрщик «{taken}»')
+    previous = viewer_by_id(viewer.id)
+    if previous is not None and previous.embedded and not viewer.embedded:
+        viewer = dataclasses.replace(viewer, embedded=True)
     state.VIEWERS.set(viewer.id, viewer)
     for content_type in normalized:
         state.VIEWER_TYPES.set(content_type, viewer.id)
@@ -238,7 +242,7 @@ def gui_unregister_chunk_viewer(content_type):
     if viewer_id.split('.', 1)[0] != owner:
         raise ViewerNotOwnedError(f'тип «{normalized}» зарегистрировал другой модуль')
     state.VIEWER_TYPES.try_remove(normalized)
-    if viewer_id not in {value for _, value in state.VIEWER_TYPES.snapshot()}:
+    if not viewer_by_id(viewer_id).embedded and viewer_id not in {value for _, value in state.VIEWER_TYPES.snapshot()}:
         state.VIEWERS.try_remove(viewer_id)
     _announce()
     return None

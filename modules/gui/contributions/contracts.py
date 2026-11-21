@@ -22,6 +22,7 @@ from modules.gui.server.commands import FUNCTION, Refused
 
 ACTIVITY_KINDS = (AgentActivityId, ToolActivityId, RoomId)
 SETTINGS_GET = 'gui_activity_settings_get'
+SETTING_GET = 'gui_activity_setting_get'
 SETTINGS_SET = 'gui_activity_settings_set'
 MENU_STATE = 'gui_activity_menu_state'
 MENU_CLICK = 'gui_activity_menu_click'
@@ -48,7 +49,7 @@ class Contracts:
 
     def register(self, commands):
         for name, handler in (('activity_tabs', self.activity_tabs), ('activity_settings_get', self.settings_get),
-                              ('activity_settings_set', self.settings_set),
+                              ('activity_setting_get', self.setting_get), ('activity_settings_set', self.settings_set),
                               ('activity_menu_groups', self.menu_groups), ('activity_menu_state', self.menu_state),
                               ('activity_menu_click', self.menu_click), ('palette_list', self.palette_list),
                               ('palette_items', self.palette_items), ('palette_targets', self.palette_targets),
@@ -137,14 +138,32 @@ class Contracts:
         value = await self.call(tab.module, SETTINGS_GET, activity_id, tab.tab, self.context(command))
         return {'settings': value}
 
+    async def setting_get(self, args, command):
+        activity_id = self.activity(args.get('activity'))
+        tab = self._tab(args)
+        key = args.get('key')
+        if not isinstance(key, str) or key not in tab.fields:
+            raise Refused('no_field')
+        value = await self.call(tab.module, SETTING_GET, activity_id, tab.tab, key, self.context(command))
+        return {'setting': value}
+
     async def settings_set(self, args, command):
         activity_id = self.activity(args.get('activity'))
         tab = self._tab(args)
         if not state.SETTINGS.operator.allow_meta_edit:
             raise Refused('floor_off')
         changes = args.get('changes') or {}
-        reset = list(args.get('reset') or [])
-        value = await self.call(tab.module, SETTINGS_SET, activity_id, tab.tab, changes, reset, self.context(command))
+        reset = args.get('reset') or []
+        if not isinstance(changes, dict) or not isinstance(reset, list) or not all(isinstance(key, str) for key in reset):
+            raise Refused('bad_command')
+        readonly = tab.readonly.intersection((*changes, *reset))
+        changes = {key: value for key, value in changes.items() if key not in readonly}
+        reset = [key for key in reset if key not in readonly]
+        value = await self.call(tab.module, SETTINGS_SET, activity_id, tab.tab, changes, reset,
+                                self.context(command)) if changes or reset or not readonly else {}
+        if readonly:
+            reason = localized({'en': 'The field is read-only', 'ru': 'Поле доступно только для чтения'}, command.language)
+            value = {**value, **dict.fromkeys(readonly, reason)}
         return {'result': value}
 
     # --- меню ---
