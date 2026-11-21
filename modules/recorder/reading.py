@@ -19,7 +19,8 @@ from kernel.serialization.format import EMPTY_MAGIC
 from kernel.serialization.record import Record
 from kernel.serialization.structural import kinds
 from kernel.snapshots import records as fr
-from kernel.snapshots.materialize import child_lines_of, read_frame_chain
+from kernel.snapshots.materialize import _parse_frame, child_lines_of, read_frame_chain
+from kernel.snapshots.model import FRAME_P
 
 from modules.recorder import storage
 
@@ -165,13 +166,22 @@ class _Message:
         meta = tuple((*key, value) for key, value in self.facts_meta.items())
         return self.id, self.activity_author, meta, self.generation, self.text()
 
+    @classmethod
+    def from_facts(cls, facts, parts):
+        message = cls.__new__(cls)
+        message.id, message.activity_author, meta, message.generation, _ = facts
+        message.author = message.activity_author
+        message.facts_meta = {(area, name, owner): value for area, name, owner, value in meta}
+        message.texts, message.attachments, message.meta = list(parts), [], {}
+        return message
+
     def value(self):
         return {'id': self.id, 'author': self.author, 'text': self.text(),
                 'attachments': list(self.attachments), 'meta': dict(self.meta)}
 
 
 class _Activity:
-    __slots__ = ('id', 'kind', 'emitter', 'room', 'tool', 'role', 'feed', 'alive', 'root', 'has_feed', 'lineage')
+    __slots__ = ('id', 'kind', 'emitter', 'room', 'tool', 'role', 'feed', 'alive', 'root', 'has_feed', 'lineage', 'isolation')
 
     def __init__(self, record, keys, *, for_position=False):
         f = record.fields
@@ -179,6 +189,7 @@ class _Activity:
         role = _meta(f[12], ('role',))
         self.role = next(iter(role.values()), None)
         self.root = _text(f[14])
+        self.isolation = f[15]
         self.lineage = tuple(tuple(card.fields[1:4]) for card in f[10]) if for_position else ()
         self.has_feed = isinstance(f[13], Record)
         self.feed = []
@@ -194,24 +205,41 @@ class _Activity:
 
     def facts(self):
         return dict(kind=self.kind, room=self.room, root=self.root, lineage=self.lineage, alive=self.alive,
-                    feed=tuple(message.facts() for message in self.feed) if self.has_feed else None)
+                    isolation=self.isolation,
+                    feed=tuple(message.facts() for message in self.feed) if self.has_feed else None,
+                    parts=tuple(tuple(message.texts) for message in self.feed))
+
+    @classmethod
+    def from_facts(cls, identifier, facts):
+        activity = cls.__new__(cls)
+        activity.id, activity.kind, activity.room, activity.root = identifier, facts['kind'], facts['room'], facts['root']
+        activity.lineage, activity.alive = facts['lineage'], facts['alive']
+        activity.isolation = facts['isolation']
+        activity.emitter = activity.tool = activity.role = None
+        feed = facts['feed']
+        activity.has_feed = feed is not None
+        activity.feed = [_Message.from_facts(message, parts) for message, parts in zip(feed or (), facts['parts'])]
+        return activity
 
 
 class _World:
     """Мир на кадре: активности (живые и умершие в пройденных P), глобальные."""
 
-    def __init__(self, keys, *, for_position=False):
+    def __init__(self, keys, *, for_position=False, previous=None):
         self.for_position = for_position
-        self.catalog = None
-        self.removed = set()
+        self.catalog = previous['recognizer'] if previous is not None else None
+        self.removed = set(previous['removed']) if previous is not None else set()
         self.keys = tuple(keys or ())
         self.activities = {}
-        self.globals = {}
+        self.globals = dict(previous['globals']) if previous is not None else {}
+        self.previous = previous['activities'] if previous is not None else {}
 
     def load_i(self, records):
         self.activities = {}
         self.globals = {}
         for record in records:
+            if not isinstance(record, Record):
+                continue
             if record.label == fr.LABEL_ACTIVITY:
                 activity = _Activity(record, self.keys, for_position=self.for_position)
                 self.activities[activity.id] = activity
@@ -227,10 +255,20 @@ class _World:
         if record.label == fr.LABEL_MODULE_STATE and record.fields[1] == 'recognizer':
             self.catalog = record.fields[3]
 
+    def _edit_activity(self, identifier):
+        activity = self.activities.get(identifier)
+        if activity is None and identifier in self.previous:
+            activity = _Activity.from_facts(identifier, self.previous[identifier])
+            self.activities[identifier] = activity
+        return activity
+
+    def position_activities(self):
+        return {**self.previous, **{identifier: activity.facts() for identifier, activity in self.activities.items()}}
+
     def _feed_owner(self, activity_id):
-        activity = self.activities.get(_text(activity_id))
+        activity = self._edit_activity(_text(activity_id))
         if self.for_position and activity is not None and not activity.has_feed:
-            return self.activities.get(activity.root)
+            return self._edit_activity(activity.root)
         return activity
 
     def _message(self, activity_id, message_id):
@@ -249,7 +287,7 @@ class _World:
             self.activities[activity.id] = activity
             self.removed.discard(activity.id)
         elif label == fr.LABEL_ACTIVITY_REMOVED:
-            activity = self.activities.get(_text(f[1]))
+            activity = self._edit_activity(_text(f[1]))
             if activity is not None:
                 activity.alive = False
             elif self.for_position:
@@ -309,9 +347,14 @@ class _World:
                 activity.role = _plain(f[6]) if label == fr.LABEL_META_SET else None
         if carrier_kind == 'message' and (name in self.keys or full in self.keys or
                                           (self.for_position and name in _POSITION_META)):
+            identifier = _text(carrier_id)
+            # Переносим в рабочую копию только ленту, которую меняет P.
+            for owner_id, facts in self.previous.items():
+                if owner_id not in self.activities and any(message[0] == identifier for message in facts['feed'] or ()):
+                    self._edit_activity(owner_id)
             for activity in self.activities.values():
                 for message in activity.feed:
-                    if message.id == _text(carrier_id):
+                    if message.id == identifier:
                         targets.append(message)
         for message in targets:
             if self.for_position:
@@ -366,36 +409,59 @@ async def prepare_position(path, frame_index, room_path=()):
         else:
             frames.append(bytes(await storage.run_act(storage.READ_ACT, os.path.join(path, entry.name))))
     parsed = read_frame_chain(frames)
-    header, world = _fold_position(parsed)
+    position = _fold_position(parsed)
     for room in room_path:
-        shell = world.activities.get(room)
+        shell = position['activities'].get(room)
         child = child_lines_of(records for _, records in parsed).get(room)
-        if shell is None or not shell.alive or child is None:
+        if shell is None or not shell['alive'] or child is None:
             raise TraceReadError(f'no recorded world for room {room!r} at this position')
         i_frame, p_frames = child
         parsed = read_frame_chain((i_frame, *p_frames))
-        header, world = _fold_position(parsed)
-    return dict(world=(*header.world, header.pid), context=header.context_id, epoch=header.epoch, frame=header.number,
-                time=header.time, selection=header.selection, module_hashes=dict(header.module_hashes),
-                recognizer=world.catalog, globals=world.globals, removed=tuple(sorted(world.removed)),
-                activities={identifier: activity.facts() for identifier, activity in world.activities.items()})
+        position = _fold_position(parsed)
+    return position
 
 
-def _fold_position(parsed):
-    base, records = parsed[0]
-    world = _World((), for_position=True)
-    world.load_i(records)
-    header = base
-    for next_header, records in parsed[1:]:
-        if next_header is None:
+def prepare_position_frames(frames, previous=None):
+    """Собрать позицию из I/P либо продолжить её новыми P. Предыдущая позиция остаётся доступной для чтения."""
+    if previous is None:
+        return _fold_position(read_frame_chain(frames))
+    parsed = (_parse_frame(data, 'continuation frame') for data in frames)
+    return _fold_position(parsed, previous)
+
+
+def _position_header(header):
+    return dict(world=(*header.world, header.pid), context=header.context_id, epoch=header.epoch,
+                frame=header.number, time=header.time, selection=header.selection,
+                module_hashes=dict(header.module_hashes))
+
+
+def _fold_position(parsed, previous=None):
+    world = _World((), for_position=True, previous=previous)
+    tail = iter(parsed)
+    if previous is None:
+        base, records = next(tail)
+        world.load_i(records)
+        position = _position_header(base)
+        number = base.number
+    else:
+        position = previous
+        number = previous['chain_frame']
+    for header, records in tail:
+        if header is None:
+            number += 1
             continue
-        if (next_header.world, next_header.pid, next_header.context_id, next_header.epoch, next_header.selection) != (
-                base.world, base.pid, base.context_id, base.epoch, base.selection):
+        if header.kind != FRAME_P or header.base != number:
+            raise TraceReadError(f'P frame {header.number} does not continue frame {number}')
+        if (header.world + (header.pid,), header.context_id, header.epoch, header.selection) != (
+                position['world'], position['context'], position['epoch'], position['selection']):
             raise TraceReadError('recording position crosses a world or coverage boundary')
-        header = next_header
+        number = header.number
+        position = _position_header(header)
         for record in records:
-            world.apply(record)
-    return header, world
+            if isinstance(record, Record):
+                world.apply(record)
+    return dict(position, chain_frame=number, recognizer=world.catalog, globals=world.globals,
+                removed=tuple(sorted(world.removed)), activities=world.position_activities())
 
 
 def _record_value(record):

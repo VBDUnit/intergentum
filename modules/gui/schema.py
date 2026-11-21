@@ -156,7 +156,7 @@ class NodesSettings:
     agent_h: int = 485
     tool_w: int = 220
     tool_h: int = 293
-    function_max_chars: int = 111
+    function_max_chars: int = 55
 
 
 @dataclasses.dataclass

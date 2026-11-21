@@ -59,6 +59,25 @@ class AddressHistoryTest(RecorderStandCase):
     async def new_frame(self, session, previous):
         self.assertTrue(await self.wait_for(lambda: session.frames > previous, 5))
 
+    async def test_memory_reader_continues_without_changing_the_previous_position(self):
+        name = await self.call('recorder_start_recording')
+        session = self.state.RECORDING.get()
+        frames = session.frames
+        self.agent(self.root)
+        await self.new_frame(session, frames)
+        await self.call('recorder_stop_recording')
+        last = len(self.files(name)) - 1
+        target = {'at': last, 'epoch': session.index.epoch}
+        initial = await self.call('gui_world_view_frames', name, None, dict(target, at=0), self.window)
+        suffix = await self.call('gui_world_view_frames', name, initial['cursor'], target, self.window)
+        reader = 'recorder_prepare_position_frames'
+        before = await self.call(reader, initial['frames'])
+        after = await self.call(reader, suffix['frames'], before)
+        self.assertEqual(after, await self.position(name, last))
+        self.assertEqual(before, await self.position(name, 0))
+        self.assertGreater(len(after['activities']), len(before['activities']))
+        self.assertIsNone(await self.call(reader, suffix['frames'], after), 'повторный P продолжает другой кадр')
+
     async def test_nearest_child_changes_without_editing_the_right(self):
         child = self.agent(self.root)
         grandchild = self.agent(child)

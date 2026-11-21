@@ -11,7 +11,7 @@
 Причина отказа — слово машины прав (`denied`, `no_right`, `only_direct`, `no_strong`) либо `unknown` (тула нет),
 `constraint` (не пропустило ограничение аргумента), `not_checked` (проверить здесь нельзя)."""
 from kernel.entities.message import MessageNotInFeedError
-from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC, RemoteControl
 from kernel.rules.errors import HistoricalFactsUnavailable
 from modules.recognizer import state, texts
 from modules.recognizer.detector.model import Segment
@@ -107,7 +107,32 @@ def recognizer_tool_targets(activity_id, tool_name, argument_name, candidates, k
 
     try:
         historical = HistoricalWorld(ctx, world)
-        targets = _tool_targets(ctx, activity_id, tool_name, argument_name, candidates, known_args, world=historical)
+    except HistoricalFactsUnavailable as error:
+        return {'status': 'not_computable', 'reason': str(error)}
+    return _historical_targets(ctx, historical, activity_id, tool_name, argument_name, candidates, known_args)
+
+
+def recognizer_historical_tool_targets(queries, candidates, *, world, progress: RemoteControl = None):
+    """Ответы в порядке запросов `(активность, тул, аргумент)` для одной позиции. Пульт может прервать расчёт."""
+    from modules.recognizer.rights.history import HistoricalWorld
+
+    ctx = state.CTX
+    try:
+        historical = HistoricalWorld(ctx, world)
+    except HistoricalFactsUnavailable as error:
+        unavailable = {'status': 'not_computable', 'reason': str(error)}
+        return [unavailable.copy() for _ in queries]
+    answers = []
+    for activity_id, tool, argument in queries:
+        if progress is not None:
+            progress.check_non_atomic()
+        answers.append(_historical_targets(ctx, historical, activity_id, tool, argument, candidates, None))
+    return answers
+
+
+def _historical_targets(ctx, historical, activity_id, tool, argument, candidates, known_args):
+    try:
+        targets = _tool_targets(ctx, activity_id, tool, argument, candidates, known_args, world=historical)
     except HistoricalFactsUnavailable as error:
         return {'status': 'not_computable', 'reason': str(error)}
     return {'status': 'ok', 'targets': targets}
@@ -199,4 +224,6 @@ FUNCTIONS = (
     ('recognizer_tool_targets', recognizer_tool_targets, FUNCTION_NON_ATOMIC,
      'Подсказка по ограничениям адресата. В живом мире возвращает список. С подготовленной позицией world — '
      'словарь со статусом ok и адресатами либо not_computable и причиной.'),
+    ('recognizer_historical_tool_targets', recognizer_historical_tool_targets, FUNCTION_NON_ATOMIC,
+     'Пакет подсказок по ограничениям адресата в одной записанной позиции. Возвращает результаты в порядке запросов.'),
 )

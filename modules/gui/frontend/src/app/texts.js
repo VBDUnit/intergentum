@@ -58,6 +58,8 @@ export const worldViewTexts = defineTexts('worldView', {
   banner: { en: 'The window shows the world of module {module}', ru: 'Окно показывает мир модуля {module}' },
   back: { en: 'To the live world', ru: 'К живому миру' },
   backHint: { en: 'Return the window to the current state of the system', ru: 'Вернуть окно к текущему состоянию системы' },
+  linksPartial: { en: 'Some links are unavailable', ru: 'Часть связей недоступна' },
+  linksUnavailable: { en: 'Links unavailable', ru: 'Связи недоступны' },
   blocked: { en: 'the window shows a module world — the live world cannot be changed from it', ru: 'окно показывает мир модуля — менять живой мир из него нельзя' },
 });
 

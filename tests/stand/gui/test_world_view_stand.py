@@ -6,15 +6,26 @@
 кадры и тела gui тянет у модуля (`gui_world_view_frames`, `gui_world_view_body`); вернуть окно — ответ `gone`. Кадры
 пробника — настоящие кадры мира, снятые своим контекстом захвата."""
 import importlib
+import tomllib
+from pathlib import Path
 
+from kernel.entities.activity import AgentActivityParams
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.snapshots.settings import CaptureSettings
+from tests.base import ROOT
 from tests.stand.gui._support import PROBE, as_module
 from tests.stand.gui.test_actions_stand import ActionsCase
 from tests.stand.gui.test_stream_stand import NOTICE, records
 
 
 class WorldViewCase(ActionsCase):
+    WITH_POSITION_READER = True
+
     async def asyncSetUp(self):
+        with (Path(ROOT) / 'modules_table.toml').open('rb') as table:
+            self.TABLE = {**self.TABLE, 'recorder': {'critical': True}, 'basic_tools': tomllib.load(table)['basic_tools']}
         await super().asyncSetUp()
         self.windows = self.server.windows
         # GUI стенда — корень вложенной комнаты (под корнем стенда), не главной: зона первой версии не вся. Правило
@@ -27,15 +38,16 @@ class WorldViewCase(ActionsCase):
     def calls(self, op):
         return [item for item in self.probe.TAB_CALLS if item[1] == op]
 
-    def frames_of(self, count):
+    def frames_of(self, count, *, change=None, module_state=True):
         """Кадры пробника: I и `count - 1` P настоящих кадров мира (между кадрами в мире что-то меняется)."""
         with as_module('tester'):
-            context = self.kernel.snapshots.kernel_create_capture_context_atomic(CaptureSettings(bodies='skip'))
+            context = self.kernel.snapshots.kernel_create_capture_context_atomic(
+                CaptureSettings(bodies='skip', module_state=module_state))
         frames = []
         try:
             for index in range(count):
                 if index:
-                    self.agent()                                  # мир изменился — P не пустой
+                    (change or self.agent)()                       # мир изменился — P не пустой
                 frame = context.capture_frame() if index == 0 else context.try_capture_p_frame()
                 frames.append(bytes(frame.bytes))
                 frame.release()
@@ -144,7 +156,7 @@ class OrderTest(WorldViewCase):
         return self.windows._control(self.session).view
 
     async def test_message_targets_use_the_confirmed_view_of_the_requesting_window(self):
-        self.probe.SOURCES['r1'] = self.frames_of(2)
+        self.probe.SOURCES['r1'] = self.frames_of(2, module_state=False)
         live_session = self.hello_of(await self.open_stream())['session']
         await self.watch('r1', 0)
         entry = self.entry()
@@ -164,6 +176,63 @@ class OrderTest(WorldViewCase):
         self.assertIn(self.agent_id.value, (await self.done('message_targets', **args))['rights'])
         self.assertEqual((await self.intent('message_targets', world_view_shown=proof, **args))[:2],
                          ('refused', 'stale_world_view'))
+
+    async def test_message_targets_follow_recorded_rights_across_windows_and_seeks(self):
+        sender = self.agent_id
+        peer = self.agent()
+        def grant(tool, recipient):
+            text = (f'tool: {tool}\narguments:\n  target_activity_id:\n    constraint: |\n'
+                    f'      assert: str.starts_with\n      prefix: "{recipient.value}"\n')
+            message = Message((TextChunk(text),), author=self.activity_id)
+            message.meta.set(AREA_GLOBAL, 'type', 'tool')
+            self.kernel.activities.kernel_add_message_atomic(sender, message)
+            return message.id
+
+        with as_module('tester'):
+            room = self.kernel.activities.kernel_create_agent_room_atomic(sender, AgentActivityParams())
+            cross = self.kernel.activities.kernel_get_activity_info_atomic(room).root_activity_id
+            grant('send_message_interroom', cross)
+            right = grant('send_message', peer)
+
+        def revoke():
+            with as_module('tester'):
+                self.kernel.activities.kernel_remove_message_atomic(sender, right)
+
+        self.probe.SOURCES['r1'] = self.frames_of(2, change=revoke)
+        with as_module('tester'):
+            self.kernel.activities.kernel_delete_room_long_atomic(room)
+        first_session = self.session
+        second_session = self.hello_of(await self.open_stream())['session']
+        live_session = self.hello_of(await self.open_stream())['session']
+        args = {'activities': [sender.value]}
+
+        async def show(position, *, fresh=False):
+            await self.watch('r1', position)
+            entry = self.entry()
+            await self.done('world_view_frames', fresh=fresh, revision=entry.revision)
+            proof = {'revision': entry.revision, 'intent': entry.intent}
+            await self.done('world_view_shown', **proof)
+            return proof
+
+        async def targets(proof):
+            value = await self.done('message_targets', world_view_shown=proof, **args)
+            rights = value['rights'][sender.value]
+            self.assertEqual(rights['cross'], [cross.value], 'включён адресат из комнаты, оставшейся только в записи')
+            return rights['targets']
+
+        first = await show(0, fresh=True)
+        self.assertIn(peer.value, await targets(first))
+        self.session = second_session
+        second = await show(1, fresh=True)
+        self.assertNotIn(peer.value, await targets(second))
+        self.session = live_session
+        live = await self.done('message_targets', **args)
+        self.assertNotIn(peer.value, live['rights'][sender.value]['targets'])
+        self.assertEqual(live['rights'][sender.value]['cross'], [])
+        self.session = first_session
+        self.assertIn(peer.value, await targets(first))
+        self.assertNotIn(peer.value, await targets(await show(1)))
+        self.assertIn(peer.value, await targets(await show(0)))
 
     async def test_shown_requires_complete_current_revision(self):
         self.probe.SOURCES['r1'] = self.frames_of(3)

@@ -46,29 +46,35 @@ export function createWorldView(mirror, commands) {
 }
 
 /* Плашка «окно показывает мир модуля» в полосе barKey (слева). Регистрировать до сборки раскладки. */
-export function contributeWorldViewBanner(barKey, view) {
+export function contributeWorldViewBanner(barKey, view, links) {
   Registry.contribute('bar:' + barKey + ':start', { id: 'world-view.banner', order: 1, render(host) {
     const box = document.createElement('span');
     box.className = 'world-view-banner';
     box.hidden = true;
     const text = document.createElement('span');
     text.className = 'world-view-banner__text';
+    const status = document.createElement('span');
+    status.setAttribute('role', 'status');
     const back = document.createElement('button');
     back.type = 'button';
     back.className = 'world-view-banner__back';
     back.addEventListener('click', () => { back.disabled = true; view.leave().finally(() => { back.disabled = false; }); });
-    box.append(text, back);
+    box.append(text, status, back);
     host.appendChild(box);
     const paint = () => {
       const s = view.active;
       box.hidden = !s;
       if (!s) return;
       text.textContent = pick(s.banner) || t(TT.banner, { module: s.module });
+      const key = links.archiveStatus;
+      status.hidden = !key;
+      status.textContent = key === 'partial' ? t(TT.linksPartial) : key === 'unavailable' ? t(TT.linksUnavailable) : '';
       back.textContent = pick(s.button) || t(TT.back);
       back.title = t(TT.backHint);
     };
     paint();
     view.watch(paint);
+    links.watch((what) => { if (what === 'archive_status') paint(); });
     Lang.watch(paint);
   } });
 }

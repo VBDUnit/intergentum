@@ -5,6 +5,8 @@
 Вкладка (`tabs.py`) зовёт те же функции. Отказ по вине вызвавшего — `ValueError`/`RuntimeError` с понятным текстом
 (окно gui покажет его человеку). Операции над записями — по одной (`state.OPERATIONS`)."""
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
+from kernel.serialization.errors import SerializationError
+from kernel.snapshots.model import SnapshotLoadError
 
 from modules.recorder import instant, model, pack, playback, reading, recording, seek, state, storage
 
@@ -158,6 +160,16 @@ async def recorder_prepare_position(directory_path, frame_index, *, room_path=()
     return await reading.prepare_position(directory_path, frame_index, room_path)
 
 
+def recorder_prepare_position_frames(frames, previous=None):
+    """Факты из I/P в памяти или продолжение `previous` новыми P. Прежняя позиция не изменяется."""
+    if not frames:
+        return previous
+    try:
+        return reading.prepare_position_frames(frames, previous)
+    except (reading.TraceReadError, SnapshotLoadError, SerializationError):
+        return None
+
+
 async def recorder_get_records(directory_path, kinds=(), start=0, count=200):
     """Записи между кадрами записи по пути её папки по порядку, куском `[start, start + count)`: оповещения, рождения
     и смерти активностей, сообщения, мета, глобальные (`kinds` — каких; пусто — всех). → `{total, records}`."""
@@ -187,6 +199,8 @@ def registrations():
          FUNCTION_ASYNC),
         ('recorder_prepare_position', recorder_prepare_position,
          'подготовить факты мира на позиции для исторических проверок', FUNCTION_ASYNC),
+        ('recorder_prepare_position_frames', recorder_prepare_position_frames,
+         'подготовить факты мира из I/P в памяти или применить новые P к прежней позиции', FUNCTION_NON_ATOMIC),
         ('recorder_get_records', recorder_get_records,
          'записи между кадрами записи по пути её папки (оповещения, активности, сообщения, мета) кусками',
          FUNCTION_ASYNC),

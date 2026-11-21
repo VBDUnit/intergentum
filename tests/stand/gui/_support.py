@@ -43,11 +43,11 @@ GRAPHS = 'graphs'
 _SET = {}
 
 
-def module_set(with_files=False, with_graphs=False, recorder_http=False):
+def module_set(with_files=False, with_graphs=False, recorder_http=False, with_position_reader=False):
     """Папка набора: копия модуля gui (с фронтендом стенда) и подставной `net` — одна на процесс тестов; `with_files` —
     отдельный набор ещё и с настоящим модулем файлов (рабочая папка — свой временный каталог `workspace` набора);
     `with_graphs` — с модулем графов; `recorder_http` — с настоящим `net`, рекордером и архивами."""
-    key = (with_files, with_graphs, recorder_http)
+    key = (with_files, with_graphs, recorder_http, with_position_reader)
     if key not in _SET:
         import atexit
         folder = tempfile.mkdtemp(prefix='gui-stand-')
@@ -56,9 +56,11 @@ def module_set(with_files=False, with_graphs=False, recorder_http=False):
         shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=ignore)
         shutil.copytree(os.path.join(ROOT, 'modules', NET) if recorder_http else NET_DIR,
                         os.path.join(folder, NET), ignore=ignore)
+        recording_modules = ('recorder',) if recorder_http or with_position_reader else ()
         if recorder_http:
-            for name in ('recorder', 'archives'):
-                shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)
+            recording_modules += ('archives',)
+        for name in recording_modules:
+            shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)
         shutil.copytree(PROBE_DIR, os.path.join(folder, PROBE), ignore=ignore)
         for name in REAL + ((FILES,) if with_files else ()) + ((GRAPHS,) if with_graphs else ()):
             shutil.copytree(os.path.join(ROOT, 'modules', name), os.path.join(folder, name), ignore=ignore)
@@ -105,6 +107,7 @@ class GuiStandCase(SnapshotsAsyncContractCase):
     WITH_FILES = False
     #: Набор с модулем графов (тулы связей окна).
     WITH_GRAPHS = False
+    WITH_POSITION_READER = False
     #: Что отвечает «системный браузер» на `webbrowser.open`.
     BROWSER_OPENS = True
 
@@ -117,7 +120,8 @@ class GuiStandCase(SnapshotsAsyncContractCase):
         self.settings_dir = self.tmp_dir('settings-')
         self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS,
                                                 launch=LaunchConfiguration(settings_dir=self.settings_dir))
-        self.report = load_modules(self.kernel, module_set(self.WITH_FILES, self.WITH_GRAPHS), self.TABLE)
+        folder = module_set(self.WITH_FILES, self.WITH_GRAPHS, with_position_reader=self.WITH_POSITION_READER)
+        self.report = load_modules(self.kernel, folder, self.TABLE)
         self.wire = importlib.import_module('modules.net.wire')
         self.state = importlib.import_module('modules.gui.state')
         self.room_id, self.root = self.room(self.kernel)

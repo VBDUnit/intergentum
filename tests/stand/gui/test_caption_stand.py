@@ -72,13 +72,13 @@ class CaptionTest(StreamCase):
 
     async def test_function_title_updates_the_calling_agent_or_tool(self):
         activity_id = self.agent_id
-        for caller_id, title in [(activity_id, 'Ж' * 111), (self.activity_id, 'Проверка расчётов')]:
+        for caller_id, title in [(activity_id, 'Ж' * 55), (self.activity_id, 'Проверка расчётов')]:
             await self.set_function_title(caller_id, title)
             self.assertEqual(self.function_title(caller_id), title)
         self.assertIsNone(self.function_title(self.root), 'должность пишется эмиттеру, а не предку')
-        await self.set_function_title(activity_id, 'Ж' * 112)
+        await self.set_function_title(activity_id, 'Ж' * 56)
         await self.set_function_title(activity_id, ' ')
-        self.assertEqual(self.function_title(activity_id), 'Ж' * 111)
+        self.assertEqual(self.function_title(activity_id), 'Ж' * 55)
 
     async def test_pending_function_title_call_resumes_after_loading(self):
         title = 'Редактор после загрузки'
@@ -97,7 +97,7 @@ class CaptionTest(StreamCase):
 
         source = await worker_messages()
         self.assertIn('your first tool call is `set_my_function`', source)
-        self.assertIn('The job title must not exceed 111 characters', source)
+        self.assertIn('The job title must not exceed 55 characters', source)
         with as_module(MODULE):
             await self.state.CTX.kernel_call_module_function_async('roles', 'roles_set', self.agent_id, 'worker')
         title = 'Редактор сказок'

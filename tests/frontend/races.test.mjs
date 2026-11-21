@@ -82,19 +82,22 @@ function fakeCommands() {
   m.show('ready', first);
   check(c.asked.length === 2 && c.asked[1].args.world_view_shown.revision === first.revision,
     'на подтверждённую позицию один архивный запрос, опрос готовности его не повторяет');
+  check(!('activities' in c.asked[1].args), 'набор архивных активностей определяет сервер по позиции');
   m.show('published', second);
   m.show('ready', second);
-  c.answer(2, { rights: { ag_b: { targets: ['ag_a'] } } });
+  c.answer(2, { rights: { ag_b: { targets: ['ag_a'] } }, incomplete: true });
   c.answer(1, { rights: { ag_a: { targets: ['ag_b'] } } });
   await sleep(0);
   check(links.canWrite('ag_b', 'ag_a', true) && !links.canWrite('ag_a', 'ag_b', true),
     'связи пришли с новой позиции даже без смены набора нод');
+  check(links.archiveStatus === 'partial', 'неполнота относится только к новой позиции');
   m.notice(NOTICE.GRANTS_CHANGED, { activity: 'ag_a' });
   m.notice(NOTICE.WAITS, { list: [{ tool: 'wait_x', from: 'ag_a', target: 'ag_b' }] });
   m.notice(NOTICE.PULSE, { from: 'ag_a', to: 'ag_b' });
   await sleep(150);
   check(c.asked.length === 3 && links.waits.size === 0 && !pulses.length, 'живые события изолированы в архиве');
   m.show('idle');
+  check(links.archiveStatus === null, 'при возврате пометка о неполноте снята');
   m.change({ created: [0] });
   await sleep(150);
   check(c.asked.length === 3, 'возврат ждёт живого мира перед запросом прав');

@@ -37,7 +37,7 @@ export function createLinksState(mirror, commands) {
   const watchers = new Set(), pulses = new Set();
   const want = new Set();          // id — спросить в следующей пачке
   let timer = 0;
-  let shown = null, queried = false, awaitingLive = false;
+  let shown = null, queried = false, awaitingLive = false, archiveStatus = null;
 
   const emit = (what) => { for (const fn of watchers) fn(what); };
   const archived = () => shown !== null || awaitingLive;
@@ -64,12 +64,15 @@ export function createLinksState(mirror, commands) {
     if (!all.length) return;
     const no = ++batchNo;
     for (const id of all) asked.set(id, no);
-    const args = proof ? { activities: all, world_view_shown: proof } : { activities: all };
+    const args = proof ? { world_view_shown: proof } : { activities: all };
     const r = await commands.send(INTENT.MESSAGE_TARGETS, args);
     const ids = all.filter((id) => asked.get(id) === no);
     if (!ids.length) return;
     for (const id of ids) asked.delete(id);
     const got = (r.value && r.value.rights) || {};
+    if (proof && r.reason !== 'stale_world_view') {
+      setArchiveStatus(r.status === 'done' ? (r.value?.incomplete ? 'partial' : null) : 'unavailable');
+    }
     if (r.status === 'done') {
       for (const id of ids) {
         const v = got[id];
@@ -80,12 +83,19 @@ export function createLinksState(mirror, commands) {
     }
   }
 
+  function setArchiveStatus(status) {
+    if (status === archiveStatus) return;
+    archiveStatus = status;
+    emit('archive_status');
+  }
+
   function resetRights() {
     clearTimeout(timer); timer = 0;
     want.clear();
     asked.clear();
     rights.clear();
     queried = false;
+    setArchiveStatus(null);
     emit('rights');
   }
 
@@ -154,6 +164,7 @@ export function createLinksState(mirror, commands) {
   return {
     caps, rights,
     get archived() { return archived(); },
+    get archiveStatus() { return archiveStatus; },
     get waits() { return archived() ? noWaits : liveWaits; },
     // может ли x писать y: true / false / null — ответа ещё нет (права x не спрошены)
     canWrite(x, y, sameRoom) {
