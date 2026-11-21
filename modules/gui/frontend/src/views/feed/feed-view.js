@@ -129,6 +129,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
       if (v && cid && v.match(chunk.mime)) v.open(cid);
     },
     // Правка сообщения (решение владельца 12.11): ✎ при наведении у сообщения с editable (chunks.js) — есть edit
+    editorRich: models.editorRich,
     onEditCommit: edit ? (id, chunks) => commitEdit(id, chunks) : undefined,
     // Удаление (Л-43): ⌫ при наведении, «Удалить? Да / Нет» на месте; после «Да» сообщение приглушено, пока бекенд не
     // ответит: удалено — уйдёт из модели само, отказ — вернуть вид и причину своей строкой

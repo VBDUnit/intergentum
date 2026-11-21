@@ -599,7 +599,7 @@ export class Feed {
     if (r.kind === 'editor') {
       const h = EditorRow.lease();
       h.mount(parent, {
-        msg: it, own, side, tone,
+        msg: it, own, side, tone, rich: o.editorRich?.() !== false,
         draft: this.drafts.get(it.id) || null,
         onDraft: (id, chunks) => { this.drafts.set(id, chunks); },
         onCommit: (id, chunks) => this._finishEdit(id, chunks),

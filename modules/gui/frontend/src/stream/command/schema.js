@@ -59,6 +59,7 @@ export const NOTICE = Object.freeze({
   PALETTES_CHANGED: 'palettes_changed',
   PALETTE_ITEMS_CHANGED: 'palette_items_changed',
   SETTINGS_CHANGED: 'settings_changed',
+  MESSAGE_EDITOR_RICH: 'message_editor_rich',
   // Вкладки модулей (.gui/custom_tabs/<имя>/): { tabs: [{ id, module, tab, title, help, icon, icon_type, order, color,
   //   native }] } — реестр целиком (первый раз — в hello, поле custom_tabs); title, help — банками языков
   CUSTOM_TABS: 'custom_tabs',

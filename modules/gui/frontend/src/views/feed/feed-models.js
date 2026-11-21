@@ -98,6 +98,7 @@ export function createFeedModels(mirror, commands = null, colors = null) {
   }
 
   return {
+    editorRich: () => mirror.messageEditorRich,
     bodies, uploads, who, phaseOf, failureOf, watchActivity,
     /* Печать на экране: fn(id активности, символов ответа, символов размышления) — каждый такт допечатки. → снять. */
     onTyping(fn) { typing.add(fn); return () => typing.delete(fn); },

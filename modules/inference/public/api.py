@@ -25,6 +25,11 @@ REASON_DISABLED = 'disable'
 SAME_CHUNKS = ContentComparison(identity=True)
 
 
+def inference_message_editor_rich():
+    """Включено ли визуальное редактирование отправленных сообщений."""
+    return state.SETTINGS.use_wysiwyg
+
+
 def agent_activity(activity_id):
     """Агентная активность по id либо ошибка (не агент или её нет)."""
     activity = state.CTX.kernel_find_activity_atomic(activity_id)
@@ -253,6 +258,7 @@ def inference_flat_chunks(message, self_agent_id):
 
 #: (имя, делегат, описание, класс) — регистрирует `main.py`.
 FUNCTIONS = (
+    ('inference_message_editor_rich', inference_message_editor_rich, 'режим редактирования сообщений', 'atomic'),
     ('inference_get_provider_for', inference_get_provider_for,
      'провайдер и модель, которые инференс выберет агенту сейчас (селекция без побочек), со слитой карточкой модели; '
      'не выбирается — provider=None и причина', 'non_atomic'),

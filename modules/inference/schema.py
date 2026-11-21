@@ -170,6 +170,7 @@ class MultimodalSettings:
 
 @dataclasses.dataclass
 class InferenceSettings:
+    use_wysiwyg: bool = True
     default_provider: str = 'lmstudio'
     providers: dict[str, ProviderSettings] = dataclasses.field(default_factory=dict)
     models: dict[str, ModelSettings] = dataclasses.field(default_factory=dict)

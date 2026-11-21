@@ -63,6 +63,8 @@ try {
   const { targetId } = await command('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await command('Target.attachToTarget', { targetId, flatten: true });
   await command('Runtime.enable', {}, sessionId);
+  await command('Browser.grantPermissions', { origin: `http://127.0.0.1:${server.address().port}`,
+    permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
   await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/tests/frontend/feed-scroll-browser.html` }, sessionId);
   const evaluate = async expression => {
     const answer = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
@@ -106,7 +108,15 @@ try {
   const structure = baseline ? null : await call('structureCases');
   const graph = baseline ? null : await call('graphCase');
   const waiting = await call('waitingBounds');
-  console.log(JSON.stringify({ synthetic, drag, structure, graph, waiting, browser_errors: errors }));
+  const editor = baseline ? null : await call('editorClipboard');
+  const plain = baseline ? null : await call('editorPlain');
+  if (editor) {
+    assert(editor.formatting && editor.cut && editor.pasted);
+    assert.equal(editor.copied, 'bold');
+    assert(['cut', 'copy', 'paste'].every(item => editor.items.includes(item)));
+    assert(plain.literal && plain.roundtrip && !plain.menu.includes('bold') && plain.menu.includes('paste'));
+  }
+  console.log(JSON.stringify({ synthetic, drag, structure, graph, waiting, editor, plain, browser_errors: errors }));
   assert.deepEqual(errors, []);
   for (const run of drag) {
     assert(run.steps.every(s => s.pointer?.[4]), 'pointer captured throughout');

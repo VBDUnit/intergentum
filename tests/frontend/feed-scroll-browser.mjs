@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import { Feed } from '../../modules/gui/frontend/vendor/controls/l4/feed.js';
-import { MessageRow } from '../../modules/gui/frontend/vendor/controls/l4/message.js';
+import { EditorRow, MessageRow } from '../../modules/gui/frontend/vendor/controls/l4/message.js';
 import { ChunkRegistry } from '../../modules/gui/frontend/vendor/controls/l4/chunk_host.js';
 import { Brakes } from '../../modules/gui/frontend/vendor/controls/l1/brakes.js';
 import { Ticker } from '../../modules/gui/frontend/vendor/controls/l1/ticker.js';
@@ -140,6 +140,36 @@ globalThis.feedProbe = {
       }
     } finally { narrow.remove(); }
     return checks;
+  },
+  async editorClipboard() {
+    const msg = { id: 'edited', chunks: [{type: 'text', text: '**bold** and *italic*'}] };
+    const row = EditorRow.lease();
+    try {
+      row.mount(host, { msg, rich: true });
+      const rich = row.composer;
+      const formatting = rich.body.querySelector('b')?.textContent === 'bold' &&
+        rich.body.querySelector('i')?.textContent === 'italic';
+      rich.setSelection(0, 4);
+      const items = rich._menuItems().filter(item => !item.disabled).map(item => item.id);
+      await rich._menuPick('copy');
+      const copied = await navigator.clipboard.readText();
+      await rich._menuPick('cut');
+      const cut = !rich.body.textContent.includes('bold');
+      await navigator.clipboard.writeText('pasted');
+      await rich._menuPick('paste');
+      const pasted = rich.body.textContent.includes('pasted');
+      return { formatting, items, copied, cut, pasted };
+    } finally { EditorRow.release(row); }
+  },
+  editorPlain() {
+    const row = EditorRow.lease();
+    const text = '**bold** and *italic*';
+    try {
+      row.mount(host, { msg: { id: 'plain', chunks: [{type: 'text', text}] }, rich: false });
+      const c = row.composer;
+      return { literal: c.body.textContent === text && !c.body.querySelector('b, i'),
+        roundtrip: c.getChunks()[0].text === text, menu: c._menuItems().map(item => item.id) };
+    } finally { EditorRow.release(row); }
   },
   async prepareWheel() {
     await teleport(feed.reel,20,'start');

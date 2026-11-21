@@ -9,6 +9,12 @@
 #@ default = "lmstudio"
 default_provider = "lmstudio"
 
+#@ title = { ru = "Использовать WYSWYG", en = "Use WYSIWYG" }
+#@ help = { ru = "Показывать оформление при редактировании сообщений.", en = "Show formatting when editing messages." }
+#@ default = true
+#@ apply = "hot"
+use_wysiwyg = true
+
 [module]
 name = "inference"
 priority = 199

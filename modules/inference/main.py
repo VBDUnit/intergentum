@@ -75,7 +75,7 @@ def _subscriptions(ctx):
     from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS
     from kernel.events import FORM_SYNC
     from kernel.globals import WORLD_RESUMED
-    from modules.inference.handlers import feed, lifecycle
+    from modules.inference.handlers import feed, lifecycle, settings
     # Решение — синхронно, работа — задачей (кадр задачи рвёт стек): прямых рёбер к событиям у обработчиков нет.
     subscriptions = [ctx.kernel_subscribe_atomic(BEFORE_ACTIVITY_DELETED, lifecycle.on_activity_deleting, FORM_SYNC, 0)]
     for event in MESSAGE_ADDED_EVENTS:
@@ -91,6 +91,8 @@ def _subscriptions(ctx):
     subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, lifecycle.on_snapshot_loading, FORM_SYNC, 0))
     subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, lifecycle.on_snapshot_loaded, FORM_SYNC, 0))
     subscriptions.append(ctx.kernel_subscribe_atomic(WORLD_RESUMED, lifecycle.on_world_resumed, FORM_SYNC, 0))
+    from kernel.modules import MODULE_SETTINGS_CHANGED
+    subscriptions.append(ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_editor_settings_changed, FORM_SYNC, 0))
     state.SUBSCRIPTIONS = tuple(subscriptions)
 
 

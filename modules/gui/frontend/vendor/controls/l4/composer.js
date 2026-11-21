@@ -165,6 +165,11 @@ function factory() {
   let sel = {start: 0, length: 0};
   let composing = false;
   let menuIds = null;
+  let editRevision = 0;
+  const clipboardStatus = document.createElement('span');
+  clipboardStatus.setAttribute('role', 'status');
+  clipboardStatus.hidden = true;
+  node.append(clipboardStatus);
   let dragDepth = 0;              // dragleave врёт на дочерних узлах — считаем
   let dragAtom = null;            // свой атом в полёте: перенос делаем сами
 
@@ -568,7 +573,7 @@ function factory() {
         // Разбираем разметку всегда, КРОМЕ явно сырого чанка: markdown —
         // инвариант, raw — исключение. У сырого вставляем буквально — тогда
         // оформление в DOM появляется только по действию пользователя.
-        html += ch.raw ? rawToHtml(ch.text) : textToHtml(ch.text);
+        html += opts?.rich === false || ch.raw ? rawToHtml(ch.text) : textToHtml(ch.text);
       } else {
         html += atomHtml(ch, stamped);
       }
@@ -644,6 +649,8 @@ function factory() {
       this.update(o);
 
       const onInput = () => {
+        editRevision++;
+        clipboardStatus.hidden = true;
         if (composing) return;
         normalizeForeign();
         syncAllSpins();
@@ -664,7 +671,7 @@ function factory() {
         // Файлы решает СНАРУЖИ: превращение в чанк — не наша забота.
         if (dt.files && dt.files.length && opts && opts.onFiles) { opts.onFiles(dt.files); return; }
         const html = dt.getData('text/html');
-        if (html) exec('insertHTML', sanitize(html));
+        if (html && opts?.rich !== false) exec('insertHTML', sanitize(html));
         else exec('insertText', dt.getData('text/plain'));
       };
       const onBeforeInput = (e) => {
@@ -844,6 +851,7 @@ function factory() {
     update(o) {
       opts = this.opts = Object.assign({}, opts || {}, o || {});
       ph.textContent = opts.placeholder || '';
+      body.contentEditable = opts.rich === false ? 'plaintext-only' : 'true';
       if (opts.menu) menuIds = opts.menu;
       // Место справа под чужую кнопку (px): поле держит полосу само, щелчок
       // в ней мимо кнопки — как в теле (см. mousedown выше).
@@ -961,6 +969,7 @@ function factory() {
       return {bold: q('bold'), italic: q('italic'), mono, list: q('insertUnorderedList')};
     },
     applyFormat(name, on) {
+      if (opts?.rich === false) return;
       if (name === 'bold')   { exec('bold');   return; }
       if (name === 'italic') { exec('italic'); return; }
       if (name === 'list')   { exec('insertUnorderedList'); return; }
@@ -985,20 +994,64 @@ function factory() {
     setMenu(ids) { menuIds = ids && ids.length ? ids : null; },
     _menuItems() {
       const f = this.queryFormat();
-      const all = [
+      const selection = this.getSelection();
+      const clipboard = ['cut', 'copy', 'paste'].map(id => ({
+        id, label: Texts.t('composer.' + id), shortcut: (MAC ? '⌘' : 'Ctrl+') + {cut: 'X', copy: 'C', paste: 'V'}[id],
+        disabled: id !== 'paste' && !selection.length,
+      }));
+      const history = [
+        {id: 'undo', label: Texts.t('composer.undo'), shortcut: SC.undo},
+        {id: 'redo', label: Texts.t('composer.redo'), shortcut: SC.redo},
+      ];
+      const formatting = opts?.rich === false ? [] : [
         {id: 'bold',      label: Texts.t('composer.bold'),      shortcut: SC.bold, checked: f.bold},
         {id: 'italic',    label: Texts.t('composer.italic'),    shortcut: SC.italic, checked: f.italic},
         {id: 'mono',      label: Texts.t('composer.mono'),      checked: f.mono},
         {id: 'list',      label: Texts.t('composer.list'),      checked: f.list},
         {id: 'codeblock', label: Texts.t('composer.codeblock')},
-        {id: '-1', kind: 'divider'},
-        {id: 'undo',      label: Texts.t('composer.undo'),      shortcut: SC.undo},
-        {id: 'redo',      label: Texts.t('composer.redo'),      shortcut: SC.redo},
       ];
-      if (!menuIds) return all;
-      return all.filter((it) => it.kind === 'divider' || menuIds.indexOf(it.id) >= 0);
+      const groups = [clipboard, formatting, history]
+        .map(group => menuIds ? group.filter(it => menuIds.includes(it.id)) : group);
+      return groups.filter(group => group.length)
+        .flatMap((group, i) => i ? [{id: 'divider:' + i, kind: 'divider'}, ...group] : group);
+    },
+    async _clipboard(id) {
+      restore();
+      const selection = this.getSelection(), revision = editRevision;
+      const current = () => opts && revision === editRevision;
+      const apply = (command, value) => {
+        if (!current()) return;
+        this.setSelection(selection.start, selection.length);
+        exec(command, value);
+      };
+      try {
+        if (id !== 'paste' && document.execCommand(id)) return;
+        if (id === 'paste') {
+          const clipboard = navigator.clipboard;
+          if (opts?.rich !== false && clipboard?.read) {
+            let items;
+            try { items = await clipboard.read(); } catch (_) { /* обычный текст может иметь отдельное разрешение */ }
+            const html = items?.find(item => item.types.includes('text/html'));
+            if (html) {
+              const text = await (await html.getType('text/html')).text();
+              apply('insertHTML', sanitize(text));
+              return;
+            }
+          }
+          apply('insertText', await clipboard.readText());
+        } else {
+          await navigator.clipboard.writeText(selText());
+          if (id === 'cut') apply('delete');
+        }
+      } catch (_) {
+        if (current()) {
+          clipboardStatus.textContent = Texts.t('composer.clipboardUnavailable');
+          clipboardStatus.hidden = false;
+        }
+      }
     },
     _menuPick(id) {
+      if (id === 'copy' || id === 'cut' || id === 'paste') return this._clipboard(id);
       if (id === 'undo') return this.undo();
       if (id === 'redo') return this.redo();
       const f = this.queryFormat();
@@ -1016,6 +1069,8 @@ function factory() {
 
     unmount() {
       live.delete(this);
+      editRevision++;
+      clipboardStatus.hidden = true;
       const h = this._h;
       if (h) {
         body.removeEventListener('input', h.onInput);

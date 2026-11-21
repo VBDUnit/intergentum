@@ -558,6 +558,7 @@ function editorFactory() {
       paintActs();
       comp = Composer.lease();
       comp.mount(body, {
+        rich: opts?.rich !== false,
         dnd: true,
         placeholder: '',
         // Черновик уезжает НАРУЖУ на каждое изменение — именно поэтому

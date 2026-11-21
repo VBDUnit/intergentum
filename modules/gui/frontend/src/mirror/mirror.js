@@ -55,6 +55,7 @@ export function createMirror() {
     A, byId, link,
     stats: null, log: [], notifications: [], packsApplied: 0, world: 0, lastApplyMs: 0, epoch: 0, resets: 0,
     liveCount: 0,
+    messageEditorRich: true,
     look: null,   // последние настройки вида для представлений, смонтированных после уведомления
     // управление источником
     sourceCfg: null,
@@ -151,6 +152,8 @@ export function createMirror() {
       bodyReqs.delete(msg.req);
       if (msg.ok) r.resolve(msg.bytes); else r.reject(new Error(msg.error));
     } else {
+      if (msg.type === 'notice' && msg.kind === 'hello') m.messageEditorRich = msg.value?.message_editor_rich !== false;
+      if (msg.type === 'notice' && msg.kind === NOTICE.MESSAGE_EDITOR_RICH) m.messageEditorRich = msg.value !== false;
       if (msg.type === 'notice' && msg.kind === NOTICE.LOOK) m.look = msg.value;
       const set = listeners.get(msg.type);
       if (set) for (const fn of set) fn(msg);
