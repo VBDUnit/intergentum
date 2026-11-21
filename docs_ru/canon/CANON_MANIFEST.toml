@@ -28,7 +28,7 @@
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "2289a06af00f7d6a0d3738069542f7c6"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9be444a08a45bee222a15a1dbbb34610"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
-"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "733621cf3e5ca38009e9e9ab22f78709"
+"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "f8d1a49d0e81078540f91531b1dee9a2"
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "0ccb498f49b194178134ee790b86e64b"
 "docs_ru/canon/architecture/modules/appendix_budget_guard_research_tokens.md" = "9e6401ff13c9613262dd040ffd9c2aa5"
 "docs_ru/canon/architecture/modules/appendix_draft_agent_model_selection_methodology.md" = "0b3a82e78ed7e7cc85dfd5fdd0c4b91c"
@@ -58,7 +58,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "9cc63d458ddb3570b496b11fa33deffc"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "408c7ea55bc13336d25f2e58b00ff444"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "76ab59aea8b1250827566c181f697e6b"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "e008c304d7d04dd86f5ba6ca22570280"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "95b53a36db482bd5197e7eebc2f3bcb7"
@@ -88,7 +88,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "8db0c95c27b6ea3fcfc916b2760f331f"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "c21efcbe29be561765d8981c4cd20d5c"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "87bc6d599878ec6dbdf3fdf4b08db41f"
-"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "a52ef65e179311ba0a91af00d77fbaa9"
+"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "9db301283a8a27c06bd58f86e48ed73c"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
 "docs_ru/canon/concept/kernel/concept_000_overview.md" = "5a1d0f39100bea27faaeabf8ffd5c5b2"
@@ -1386,4 +1386,9 @@ files = 158
 [[history]]
 date = "2026-11-21"
 verdict = "owner-2026-11-21: live attachment preview demand and capacity"
+files = 158
+
+[[history]]
+date = "2026-11-21"
+verdict = "owner-2026-11-21: spectrogram axes and archived attachment contract"
 files = 158
