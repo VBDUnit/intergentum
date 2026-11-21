@@ -107,17 +107,20 @@ def _text_view(musical, profile, bands_per_octave, pitch_events):
 
 
 @refusing
-async def audio_spectrogram(musical, profile, bands_per_octave, pitch_events, audio=None, path='', dest='', **span):
+async def audio_spectrogram(musical, profile, bands_per_octave, pitch_events, audio=None, path='', dest='', axes='true',
+                            **span):
     kind = span.get('as') or 'png'
     if kind not in ('png', 'text'):
         raise ValueError(f'as: png or text, got {kind!r}')
     view = _text_view(musical, profile, bands_per_octave, pitch_events)
+    draw_axes = flag(axes, 'axes', default=True)
     fragment = _fragment(span.get('from'), span.get('to'))
     raw, _ = await audio_window(await _input(audio, path), fragment)
     if kind == 'text':
         made = await invoke('converter_audio_spectrogram_text', raw, view)
         return made.text
-    return await deliver(await png_or_raw(await invoke('converter_audio_spectrogram', raw)), dest)
+    image = await invoke('converter_audio_spectrogram', raw, {'axes': draw_axes})
+    return await deliver(await png_or_raw(image), dest)
 
 
 # --- правка ---
@@ -313,6 +316,8 @@ def tools(settings):
            'than 0.5 s gets the short profile by itself: 2 ms rows, onsets in ms. For the numbers of a short sound '
            '(loudness, envelope, pitch, stereo) use audio_measure.',
            (AUDIO, _optional('as', 'png или text', 'png or text', 'png')) + span +
+           (_optional('axes', 'только PNG: шкалы времени, частоты и dBFS (умолчание true)',
+                      'PNG only: time, frequency and dBFS scales (default true)', 'true'),) +
            (_optional('musical', 'true — ноты и темп', 'true: notes and tempo', 'false'),
             _optional('profile', 'только текст: auto (умолчание: короткий профиль сам на звуке короче 0,5 с), music '
                                  'или short (строки по 2 мс, малое окно, атаки в мс)',

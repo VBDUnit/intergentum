@@ -18,6 +18,7 @@ from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Converter, Field, S
 from modules.video_audio import formats, pcm, rawimage
 from modules.video_audio.effectors.audio_common import audio_input, duration_ms, load_any, load_raw, mono, segments
 from modules.video_audio.effectors.common import PROCESS_DURATION, PYTHON_COST, ChunkSource
+from modules.video_audio.effectors import spectrogram_axes
 from modules.video_audio.lib import microaudio
 
 NUMBERS = ('duration_ms', 'sample_count', 'track_count', 'sample_rate', 'peak_db', 'mean_db', 'silence_ratio')
@@ -162,10 +163,19 @@ class SpectrogramImageSession(SingleShotSession):
     @audio_input
     def process(self, input, parameters):
         sound = load_raw(input)
-        width, height = canvas(parameters['canvas_pixels'])
+        pixels = parameters['canvas_pixels']
+        width, height = canvas(pixels)
         start = parameters['from_ms'] if parameters['from_ms'] > 0 else None
         end = parameters['to_ms'] if parameters['to_ms'] >= 0 else None
-        (w, h, _, data), _ = microaudio.SpectreVisualizer('bgra8').render(sound, (width, height), start, end)
+        visualizer = microaudio.SpectreVisualizer('bgra8')
+        if parameters['axes']:
+            layout = spectrogram_axes.layout(width, height, pixels, sound.track_count)
+            if layout.plot_size[1] < sound.track_count * 2:
+                visualizer.channel_padding = 0
+            plot, metadata = visualizer.render(sound, layout.plot_size, start, end)
+            w, h, data = spectrogram_axes.draw(layout, plot, metadata, (sound.extra or {}).get('time_origin_ms', 0))
+        else:
+            (w, h, _, data), _ = visualizer.render(sound, (width, height), start, end)
         return rawimage.to_chunk(w, h, [bytes(data)], source_format='spectrogram')
 
 
@@ -247,7 +257,8 @@ def effectors(settings):
                 lossy=True)
     made += [
         Converter(name='converter_audio_spectrogram', session=SpectrogramImageSession, pairs=raw_pairs,
-                  parameters=(Field('canvas_pixels', 'int', default=spectrogram.canvas_pixels),) + _fragment(),
+                  parameters=(Field('canvas_pixels', 'int', default=spectrogram.canvas_pixels),
+                              Field('axes', 'bool', default=False)) + _fragment(),
                   **pool),
         Converter(name='converter_audio_spectrogram_text', session=SpectrogramTextSession, pairs=text_pairs,
                   parameters=(Field('rows', 'int', default=spectrogram.text_rows),

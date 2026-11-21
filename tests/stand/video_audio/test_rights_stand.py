@@ -175,6 +175,7 @@ KIND = {('finish_task', 'attachments'): 'chunks', ('audio_concat', 'audio'): 'au
         ('audio_delete_fragment', 'length'): 'audio_time_opt', ('video_frame', 'at'): 'video_time',
         ('audio_gain', 'db'): 'gain_db', ('audio_generate', 'db'): 'tone_db', ('audio_generate', 'frequency'): 'tone_hz',
         ('audio_generate', 'seconds'): 'tone_seconds', ('audio_spectrogram', 'musical'): 'flag',
+        ('audio_spectrogram', 'axes'): 'flag',
         ('video_audio_text', 'musical'): 'flag', ('video_frame', 'exact'): 'flag', ('get_alive_parent_id', 'agents'): 'flag',
         ('get_alive_parent_id', 'tools'): 'flag', ('audio_concat', 'gap'): 'gap', ('finish_task', 'answer'): 'answer',
         ('audio_spectrogram', 'pitch_events'): 'flag', ('audio_measure', 'channel'): 'measure_channel',

@@ -303,6 +303,7 @@ RIGHTS = (
                        'min_seconds': decimal(*L.SILENCE_SECONDS)}),
     ('audio_spectrum', {**audio_input(), **span(AUDIO_TIME)}),
     ('audio_spectrogram', {**audio_input(), 'as': values(('png', 'text')), **span(AUDIO_TIME), 'musical': FLAG,
+                           'axes': FLAG,
                            'profile': values(L.PROFILES), 'bands_per_octave': or_empty(integer(*L.BANDS_PER_OCTAVE)),
                            'pitch_events': FLAG, 'dest': dest(PNG_OUT)}),
     ('audio_generate', {'wave': values(('sine', 'square', 'triangle', 'sawtooth')), 'frequency': decimal(*L.TONE_HZ),

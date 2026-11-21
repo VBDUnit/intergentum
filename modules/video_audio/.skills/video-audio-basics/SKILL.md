@@ -968,6 +968,11 @@ tools:
           assert: str.value_in
           values: ["true", "false"]
           case_sensitive: false
+      axes:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
       profile:
         constraint: |
           assert: str.value_in
@@ -2171,7 +2176,8 @@ deny: []
 
 1. **Facts.** audio_info: format, length, channels, loudness, the share of silence.
 2. **Spectrogram.** audio_spectrogram — a picture, or as=text if you cannot hear: what sounds where, speech or music,
-   where it is quiet. audio_silence lists the quiet stretches with times. A short sound (up to 20 s) by numbers —
+   where it is quiet. PNG shows time, frequencies for every channel, and a dBFS color scale. Use axes=false for
+   the plain picture. audio_silence lists the quiet stretches with times. A short sound (up to 20 s) by numbers —
    audio_measure; two sounds side by side — audio_compare; a set — audio_summarize.
 3. **Fragment.** audio_keep_fragment keeps a piece; audio_delete_fragment removes a piece and joins the rest.
    audio_gain, audio_filter, audio_strip_silence fix it; audio_convert turns it into WAV or MP3.

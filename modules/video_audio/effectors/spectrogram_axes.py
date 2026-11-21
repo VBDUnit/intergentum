@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Поля и шкалы PNG-спектрограммы по геометрии и палитре microaudio."""
+from dataclasses import dataclass
+
+from modules.video_audio.lib import microimg
+
+BACKGROUND = bytes((30, 24, 20, 255))
+INK = (245, 245, 245, 255)
+TICK = bytes((144, 132, 122, 255))
+
+
+@dataclass(frozen=True)
+class Layout:
+    width: int
+    height: int
+    font: int
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+    @property
+    def plot_size(self):
+        return self.width - self.left - self.right, self.height - self.top - self.bottom
+
+
+def layout(width, height, pixels, channels):
+    """Уместить поля и по возможности дать каждой полосе место для нескольких подписей."""
+    pixels = max(65536, pixels)
+    font = max(12, min(28, round(width / 59)))
+    vertical_padding = 6 * font
+    height = max(height, channels + vertical_padding,
+                 min(pixels // 256, channels * (font * 7 // 4) + vertical_padding))
+    width = min(width, pixels // height)
+    font = max(12, min(font, round(width / 32)))
+    return Layout(width, height, font, 5 * font, 2 * font, 6 * font, 4 * font)
+
+
+def _seconds(milliseconds):
+    return f'{milliseconds / 1000:.6f}'.rstrip('0').rstrip('.')
+
+
+def _frequency(hz):
+    return f'{hz / 1000:g} kHz' if hz >= 1000 else f'{hz:g} Hz'
+
+
+def _scale_rows(canvas, layout, axis, top, bottom):
+    """Разместить деления в пределах одной полосы, отсекая тесные по высоте подписи."""
+    height = bottom - top + 1
+    font = min(layout.font, max(1, height * 3 // 4))
+    inset = font // 2
+    candidates = [(top, axis['freq_top']), (bottom, axis['freq_bottom'])]
+    candidates.extend((layout.top + tick['y'], tick['freq']) for tick in axis['ticks'])
+    used = []
+    for y, hz in candidates:
+        center = max(top + inset, min(bottom - inset, y))
+        if any(abs(center - other) < font * 5 / 4 for other in used):
+            continue
+        used.append(center)
+        offset = (y * layout.width + layout.left - 6) * 4
+        canvas[offset:offset + 24] = TICK * 6
+        microimg.draw_text(canvas, layout.width, layout.height, layout.left - 10, center, INK,
+                           _frequency(hz), font, h_align='right', v_align='middle', fmt='bgra8')
+
+
+def _time_axis(canvas, layout, axis, origin_ms):
+    plot_width, plot_height = layout.plot_size
+    ticks = [(0, axis['start_ms']), (plot_width - 1, axis['end_ms'])]
+    ticks.extend((tick['x'], tick['ms']) for tick in axis['ticks'])
+    y = layout.top + plot_height
+    used = []
+    for pos, ms in ticks:
+        label = _seconds(origin_ms + ms)
+        half = (microimg.measure_text(label, layout.font).advance_w + layout.font) / 2
+        x = round(max(half, min(layout.width - half, layout.left + pos)))
+        if any(abs(x - other) < half + other_half for other, other_half in used):
+            continue
+        used.append((x, half))
+        for row in range(y, y + 6):
+            offset = (row * layout.width + layout.left + pos) * 4
+            canvas[offset:offset + 4] = TICK
+        microimg.draw_text(canvas, layout.width, layout.height, x, y + 8, INK, label, layout.font,
+                           h_align='center', fmt='bgra8')
+    microimg.draw_text(canvas, layout.width, layout.height, layout.left + plot_width // 2,
+                       y + layout.font * 2, INK, 'Time (s)', layout.font, h_align='center', fmt='bgra8')
+
+
+def _legend(canvas, layout, legend):
+    plot_width, plot_height = layout.plot_size
+    x = layout.left + plot_width + layout.font
+    bar_width = max(8, layout.font)
+    stops = list(zip(legend['palette'], legend['palette'][1:]))
+    for row in range(plot_height):
+        fraction = 1 - row / max(1, plot_height - 1)
+        low, high = next((pair for pair in stops if fraction <= pair[1][0]), stops[-1])
+        t = (fraction - low[0]) / (high[0] - low[0])
+        color = bytes(int(255 * (a + (b - a) * t) + 0.5) for a, b in zip(low[1:], high[1:]))
+        offset = ((layout.top + row) * layout.width + x) * 4
+        canvas[offset:offset + bar_width * 4] = color * bar_width
+    divisions = max(1, min(6, plot_height // (2 * layout.font)))
+    for index in range(divisions + 1):
+        fraction = index / divisions
+        level = legend['db_ceiling'] - legend['db_range'] * fraction
+        y = layout.top + round((plot_height - 1) * fraction)
+        microimg.draw_text(canvas, layout.width, layout.height, x + bar_width + 8, y, INK,
+                           f'{level:g}', layout.font, v_align='middle', fmt='bgra8')
+    microimg.draw_text(canvas, layout.width, layout.height, x, layout.top // 2,
+                       INK, 'dBFS', layout.font, v_align='middle', fmt='bgra8')
+
+
+def draw(layout, plot, metadata, origin_ms):
+    """Сохранить поле спектра и отрисовать каждую шкалу на своём поле."""
+    width, height, _, pixels = plot
+    canvas = bytearray(BACKGROUND * (layout.width * layout.height))
+    microimg.blit(canvas, layout.width, layout.height, pixels, width, height, layout.left, layout.top, 4)
+    for band in metadata['bands']:
+        _scale_rows(canvas, layout, band['axis'], layout.top + band['y_top'], layout.top + band['y_bottom'])
+        y = layout.top + band['y_bottom']
+        offset = (y * layout.width + layout.left - 8) * 4
+        canvas[offset:offset + 32] = TICK * 8
+    _time_axis(canvas, layout, metadata['time'], origin_ms)
+    _legend(canvas, layout, metadata['bands'][0]['axis']['color_legend'])
+    return layout.width, layout.height, canvas

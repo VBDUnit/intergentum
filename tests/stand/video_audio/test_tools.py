@@ -102,6 +102,50 @@ class ToolsStand(VideoAudioStandCase):
         self.assertIn('is not a video', refusal.text)
 
 
+class SpectrogramAxesStand(VideoAudioStandCase):
+    async def test_png_defaults_to_axes_and_false_preserves_the_converter_output(self):
+        wav = self.wav(seconds=0.04)
+        raw = await self.effector('decoder_audio_wav').invoke_async(wav)
+        (labelled,) = await self.answer('audio_spectrogram', audio=(wav,))
+        (plain,) = await self.answer('audio_spectrogram', audio=(wav,), axes='false')
+        baseline = await self.effector('converter_audio_spectrogram').invoke_async(raw)
+        self.assertEqual(await plain.read_all_async(), await baseline.read_all_async())
+        self.assertNotEqual(await labelled.read_all_async(), await plain.read_all_async())
+
+    async def test_each_channel_has_frequency_labels_and_window_gets_source_time(self):
+        from modules.video_audio.effectors import spectrogram_axes
+        from modules.video_audio.effectors.audio_analysis import canvas
+
+        pixels = 65536
+        render = self.effector('converter_audio_spectrogram')
+        width, height = canvas(pixels)
+        for channels in (2, 5, 10):
+            sound = self.sound(seconds=0.04, channels=channels, freq=110)
+            sound.extra['time_origin_ms'] = 5000
+            raw = self.pcm.to_chunk(sound)
+            image = await render.invoke_async(raw, {'canvas_pixels': pixels, 'axes': True})
+            shape = spectrogram_axes.layout(width, height, pixels, channels)
+            self.assertLessEqual(shape.width * shape.height, pixels)
+            data = bytes(await image.read_all_async())
+            plot_height = shape.plot_size[1]
+            band_height = (plot_height - channels + 1) // channels
+            for channel in range(channels):
+                top = shape.top + channel * (band_height + 1)
+                bottom = shape.top + plot_height if channel == channels - 1 else top + band_height
+                row_bytes = shape.width * 4
+                self.assertTrue(any(bytes(spectrogram_axes.INK) in data[row * row_bytes:
+                                                                       row * row_bytes + (shape.left - 10) * 4]
+                                    for row in range(top, bottom)), f'{channels} channels, missing label {channel}')
+            if channels == 2:
+                sound.extra['time_origin_ms'] = 0
+                beginning = await render.invoke_async(self.pcm.to_chunk(sound),
+                                                       {'canvas_pixels': pixels, 'axes': True})
+                data_at_zero = bytes(await beginning.read_all_async())
+                footer = (shape.top + plot_height) * shape.width * 4
+                self.assertEqual(data[:footer], data_at_zero[:footer])
+                self.assertNotEqual(data[footer:], data_at_zero[footer:])
+
+
 class StoryboardStand(VideoAudioStandCase):
     OVERRIDES = {'multimodal_pool_max_workers': 1, 'globals_pause_poll_period': 0.05}
 
