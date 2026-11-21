@@ -149,6 +149,23 @@ class ConverterTest(EffectorsCase):
         self.assertEqual(positions, sorted(positions), 'чанки в запросе — по порядку входа')
         self.assertEqual(len(self.requests), 1, 'одна генерация: все сообщения легли разом')
 
+    async def test_guarded_converter_trims_the_oversized_single_input(self):
+        text = 'START ' + ('word ' * 170000) + ' END'
+        result = await self.invoke(CONVERTER, [TextChunk(text)], fit_context_window=True)
+        request = self.text_of_request()
+        self.assertEqual(result.text, 'the short version')
+        self.assertIn('START', request)
+        self.assertIn(' END', request)
+        self.assertIn('text omitted to fit context', request)
+        self.assertLess(len(request), len(text))
+
+    async def test_guarded_converter_does_not_send_overflowing_batch(self):
+        chunks = [TextChunk('word ' * 85000) for _ in range(2)]
+        with self.assertRaises(EffectorExecutionError):
+            await self.invoke(CONVERTER, chunks, fit_context_window=True)
+        self.assertEqual(self.requests, [])
+        self.assert_rooms_gone()
+
     async def test_empty_prompt_is_refused_without_a_room(self):
         with self.assertRaises(EffectorExecutionError):
             await self.invoke(CONVERTER, [TextChunk('x')], system_prompt='  ')

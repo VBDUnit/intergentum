@@ -9,19 +9,16 @@
 Окно — публичной функцией модуля сжатия `compress_get_context_window` (окно модели агента либо условное окно настроек
 сжатия; одно место на порог и шапку ноды — решение архитектора 29.10), заново только при смене поколения ленты:
 регулировки модели живут в ленте. Заполнение пишется в шапку ноды окна (`caption`)."""
-from kernel.activities.errors import ActivityNotFoundError, MessageNotFoundError
+from kernel.activities.errors import ActivityNotFoundError
 from kernel.entities.activity import AgentActivity
 from kernel.entities.meta import AREA_GLOBAL
-from kernel.modules import FUNCTION_NON_ATOMIC
 from modules.autocompress import caption, state, trigger
 
-COMPRESS = 'compress'
-CONTEXT_WINDOW = 'compress_get_context_window'
 SERVICE_ROOM_KEY = 'service_room'
 
 
 class Record:
-    """Кеш одного агента. `messages` — id сообщения → (поколение, токены); `held` — порог превышен, но гистерезис
+    """Кеш одного агента. `messages` — id сообщения → (поколение, токены, есть неизмеримые чанки); `held` — порог превышен, но гистерезис
     держит (тик по неизменной ленте перепроверяет только его); `compressed_generation` и `cooldown` — след последнего
     сжатия (пишет задача сжатия до того, как снимет агента из «в работе»; кулдаун 0 — `None`)."""
 
@@ -53,36 +50,12 @@ def _service(ctx, agent_id):
     return found and marked is True
 
 
-def _window(ctx, agent_id):
-    """`(окно, известно_ли)` по процедуре 060; модуля сжатия нет — `(None, False)`: только абсолютный порог."""
-    if not ctx.kernel_module_exists_atomic(COMPRESS) or not any(
-            info.name == CONTEXT_WINDOW and info.function_class == FUNCTION_NON_ATOMIC
-            for info in ctx.kernel_get_module_public_functions_atomic(COMPRESS)):
-        return None, False
-    window, known = ctx.kernel_call_module_function_non_atomic(COMPRESS, CONTEXT_WINDOW, agent_id)
-    return window, known
-
-
 def _recount(ctx, agent_id, record, generation):
     """Уровень 2: пересчёт токенов только у новых и изменившихся сообщений."""
-    fresh = {}
-    total = 0
-    for message_id, message_generation in ctx.kernel_get_feed_generations_atomic(agent_id):
-        known = record.messages.get(message_id)
-        if known is not None and known[0] == message_generation:
-            tokens = known[1]
-        else:
-            try:
-                message = ctx.kernel_get_message_atomic(agent_id, message_id)
-            except MessageNotFoundError:
-                continue                    # удалили между чтением пар и сообщения — его поколение уже другое
-            tokens = ctx.kernel_get_message_tokens_non_atomic(message)[0]
-        fresh[message_id] = (message_generation, tokens)
-        total += tokens
-    record.messages = fresh
-    record.total = total
+    record.messages = trigger.counted_messages(ctx, agent_id, record.messages)
+    record.total = sum(tokens for _, tokens, _ in record.messages.values())
     record.feed_generation = generation
-    record.window, record.known = _window(ctx, agent_id)
+    record.window, record.known = trigger.context_window(ctx, agent_id)
 
 
 def over_threshold(record):

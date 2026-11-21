@@ -13,7 +13,9 @@ class Monitor:
 class Thresholds:
     threshold_percent: int = 80
     threshold_tokens_abs: int = 0
-    keep_last_n: int = 20
+    keep_last_percent_of_tokens: float = 10.0
+    keep_last_min_count_tokens: int = 2048
+    keep_last_n: int = 0
     cooldown_seconds: int = 60
 
 
@@ -44,7 +46,9 @@ def check(settings):
     thresholds = settings.thresholds
     if not 1 <= thresholds.threshold_percent <= 100:
         raise ValueError(f'[thresholds].threshold_percent — 1…100, получено {thresholds.threshold_percent}')
-    for name in ('threshold_tokens_abs', 'keep_last_n', 'cooldown_seconds'):
+    if not 0 <= thresholds.keep_last_percent_of_tokens <= 100:
+        raise ValueError('[thresholds].keep_last_percent_of_tokens — 0…100')
+    for name in ('threshold_tokens_abs', 'keep_last_min_count_tokens', 'keep_last_n', 'cooldown_seconds'):
         if getattr(thresholds, name) < 0:
             raise ValueError(f'[thresholds].{name} — не меньше 0, получено {getattr(thresholds, name)}')
     if settings.waiting.wait_timeout < 0:

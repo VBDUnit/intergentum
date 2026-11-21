@@ -53,7 +53,7 @@ class Grow(SingleShotSession):
 
 #: Параметры тестовой «LLM» — как у настоящего `converter_any_llm` (арх inference_effectors §9).
 LLM_PARAMETERS = (Field('system_prompt', 'str', default=''), Field('model_selector', default=None),
-                  Field('target_activity_id', 'str', default=''))
+                  Field('target_activity_id', 'str', default=''), Field('fit_context_window', 'bool', default=False))
 
 
 def llm():

@@ -25,6 +25,13 @@ ADJUST = 'inference_adjust'
 PROVIDER_FOR = 'inference_get_provider_for'
 CAN_SERVE = 'inference_can_serve'
 SAME_AS_TARGET = 'same_as_target'
+FIT_CONTEXT_WINDOW = 'inference.fit_context_window'
+MAX_TOKENS = 'max_tokens_per_answer'
+OUTPUT_RESERVE = 2048
+PROMPT_MARGIN = 512
+MESSAGE_MARGIN = 8
+TRIM_TEXT = 'processor_text_trim'
+OMITTED = '\n[... text omitted to fit context ...]\n'
 #: Мета комнаты (реестр 120, арх §15).
 SERVICE_ROOM_KEY = 'service_room'
 EFFECTOR_SERVICE_KEY = 'effector_service'
@@ -114,6 +121,32 @@ def _chunks_of(input):
     return chunks
 
 
+async def _fit_chunks_async(ctx, chunks, system_prompt, window, output_limit):
+    """Оценка входа с запасом. Одиночный переполняющий текст урезаем штатным эффектором."""
+    budget = window - output_limit - PROMPT_MARGIN - MESSAGE_MARGIN * len(chunks)
+    budget -= ctx.kernel_get_chunk_tokens_non_atomic(TextChunk(system_prompt), upper_bound=True)
+    sizes = [ctx.kernel_get_chunk_tokens_non_atomic(chunk, upper_bound=True) for chunk in chunks]
+    if budget <= 0 or any(size < 0 for size in sizes):
+        raise failure('вход не поддаётся оценке или промпт не оставил места в окне модели')
+    total = sum(sizes)
+    if total <= budget:
+        return chunks
+    index = max(range(len(sizes)), key=sizes.__getitem__)
+    original = chunks[index]
+    size = sizes[index]
+    remaining = budget - (total - size)
+    if size <= budget or remaining <= 0 or not isinstance(original, TextChunk):
+        raise failure(f'вход не помещается в окно модели: {total} токенов при бюджете {budget}')
+    trim = ctx.kernel_get_effector_atomic(TRIM_TEXT)
+    chars = min(len(original.text) - 1, len(original.text) * remaining // size)
+    while chars > len(OMITTED):
+        trimmed = await trim.invoke_async(original, {'max_chars': chars, 'mode': 'middle', 'placeholder': OMITTED})
+        if ctx.kernel_get_chunk_tokens_non_atomic(trimmed, upper_bound=True) <= remaining:
+            return [*chunks[:index], trimmed, *chunks[index + 1:]]
+        chars //= 2
+    raise failure('сокращённый текст не помещается в окно модели')
+
+
 def _messages(ctx, room_id, system_prompt, chunks):
     """Промпт (`type=system`) и сообщения с копиями чанков входа по `[messages].chunks_per_message` — автор комната:
     на собственные реплики агент не отвечает. Копия чанка — дверью ядра: тот же блок, байты не копируются; исходный
@@ -176,7 +209,7 @@ class Call:
             await ctx.kernel_delete_activity_async(self.room_id, cancel=True)
         return False
 
-    async def ask_async(self, input, system_prompt, model_selector, target_activity_id):
+    async def ask_async(self, input, system_prompt, model_selector, target_activity_id, *, fit_context_window=False):
         """Комната, промпт и чанки, ожидание первого ответа → текст ответа (`None` — ответ пуст)."""
         ctx = self.ctx
         if not isinstance(system_prompt, str) or not system_prompt.strip():
@@ -200,6 +233,26 @@ class Call:
         ok, reason = ctx.kernel_call_module_function_non_atomic(INFERENCE, CAN_SERVE, self.agent_id)
         if not ok:
             raise failure(f'инференс не может ответить: {reason}')
+        if fit_context_window:
+            _function(ctx, PROVIDER_FOR, FUNCTION_NON_ATOMIC)
+            picked = ctx.kernel_call_module_function_non_atomic(INFERENCE, PROVIDER_FOR, self.agent_id)
+            window = picked.get('context_window')
+            if not window:
+                raise failure('не удалось определить окно модели')
+            requested = (changes or {}).get(MAX_TOKENS)
+            if isinstance(requested, str):
+                try:
+                    requested = int(requested)
+                except ValueError:
+                    requested = None
+            output_limit = min(OUTPUT_RESERVE, picked.get('max_output') or OUTPUT_RESERVE,
+                               max(1, window // 8))
+            if isinstance(requested, int) and not isinstance(requested, bool) and requested > 0:
+                output_limit = min(output_limit, requested)
+            chunks = await _fit_chunks_async(ctx, chunks, system_prompt, window, output_limit)
+            ctx.kernel_call_module_function_atomic(INFERENCE, ADJUST, self.agent_id, {MAX_TOKENS: output_limit})
+            agent = ctx.kernel_get_activity_atomic(self.agent_id)
+            agent.meta.set(AREA_GLOBAL, FIT_CONTEXT_WINDOW, True)
         messages = _messages(ctx, self.room_id, system_prompt, chunks)
         ctx.kernel_add_multi_messages_atomic(tuple((self.agent_id, message) for message in messages))
         self.waiter.after = messages[-1].id

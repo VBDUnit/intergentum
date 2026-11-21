@@ -13,15 +13,16 @@
 
 М-5: сообщение рождается с `inference.token_receiving = true`; перещёлкивание в `false` — вместе с паспортом
 `inference.usage` одной операцией меты, последним изменением. Ключи — полулокальные инференса (вердикт И5)."""
-from kernel.activities import KEEP_META, MessageNotFoundError
+from kernel.activities import KEEP_META, ActivityNotFoundError, MessageNotFoundError
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_WARNING
 from modules.inference.build import view
 from modules.inference.providers.families.base import call_arguments
 
 TOKEN_RECEIVING_KEY = 'inference.token_receiving'
+COMPRESS_DISABLE_KEY = 'compress.disable'
 INTERRUPTED_KEY = view.INTERRUPTED_KEY
 # Полулокальный (вердикт 2 к отчёту 2.2): М-5 требует паспорт и перещёлкивание ОДНОЙ операцией меты, а одна операция
 # пишет одну область.
@@ -38,6 +39,7 @@ class AnswerWriter:
         self.message_id = None
         self.received = False                   # пришла ли хоть одна порция в сообщение
         self.writes = 0                         # сколько порций записал этот писатель (продолжение — с нуля)
+        self._protection = None
         self._field = None                      # поле хвостового чанка
 
     def open(self):
@@ -51,6 +53,7 @@ class AnswerWriter:
         """`continuation` (арх §17а): ответ уже есть — полуответ; порции дописываются в него. Он снова «принимает»
         и больше не оборван (М-5 перещёлкнет `finish`, новый обрыв пометит снова)."""
         message = self._ctx.kernel_get_message_atomic(self._agent, message_id)
+        self._protect(message)
         message.meta.set(AREA_SEMILOCAL, TOKEN_RECEIVING_KEY, True)
         message.meta.try_delete(AREA_SEMILOCAL, INTERRUPTED_KEY)
         chunks = message.chunks_non_atomic()
@@ -85,6 +88,8 @@ class AnswerWriter:
         pairs = [(TOKEN_RECEIVING_KEY, False), (USAGE_KEY, usage or {})]
         if interrupted:
             pairs.append((INTERRUPTED_KEY, True))
+        # Обе операции идут в одном шаге задачи: сжатие не замораживает ленту между ними.
+        self.release()
         message.meta.set_many(AREA_SEMILOCAL, pairs)
 
     def discard(self):
@@ -93,10 +98,25 @@ class AnswerWriter:
         if message_id is None or self.received or not self._alive() \
                 or not self._ctx.kernel_activity_exists_atomic(self._agent):
             return
+        self.release()
         try:
             self._ctx.kernel_remove_message_atomic(self._agent, message_id)
         except MessageNotFoundError:
-            pass                                    # сообщение уже убрали (сжатие, правка) — удалять нечего
+            pass                                    # сообщение уже убрали — удалять нечего
+
+    def _protect(self, message):
+        scope = message.meta.scope(AREA_GLOBAL, COMPRESS_DISABLE_KEY)
+        scope.__enter__()
+        self._protection = scope
+
+    def release(self):
+        """Снять собственный скоуп, в том числе при отмене или смене мира."""
+        scope, self._protection = self._protection, None
+        if scope is not None:
+            try:
+                scope.__exit__(None, None, None)
+            except (ActivityNotFoundError, MessageNotFoundError):
+                pass  # носитель защиты удалён вместе со своей метой
 
     def _chunk(self, field, text, extra=()):
         chunk = TextChunk(text)
@@ -108,6 +128,7 @@ class AnswerWriter:
     def _message(self, chunks):
         message = Message(chunks, author=self._agent)
         message.meta.set(AREA_SEMILOCAL, TOKEN_RECEIVING_KEY, True)
+        self._protect(message)
         return message
 
     def _put(self, chunk, *, concatenate=False):

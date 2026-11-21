@@ -31,7 +31,8 @@ class ConverterSession(AsyncSingleShotSession):
     async def process(self, input, parameters):
         async with room.Call(state.CTX, CONVERTER) as call:
             text = await call.ask_async(input, parameters['system_prompt'], parameters['model_selector'],
-                                        parameters['target_activity_id'])
+                                        parameters['target_activity_id'],
+                                        fit_context_window=parameters['fit_context_window'])
         if not text or not text.strip():
             raise room.failure('модель ответила пусто')
         return TextChunk(text, type_hint=TEXT_PLAIN)
@@ -64,12 +65,14 @@ class JudgeSession(AsyncSingleShotSession):
 def effectors(settings):
     """Свежие паспорта на каждый `init` (паспорт регистрируется один раз); предел времени — из настроек (арх §9)."""
     answer = settings.limits.answer_timeout_sec
-    common = dict(universality=UNIVERSAL_BINARY_AND_TEXT, parameters=PARAMETERS, routable=False,
+    common = dict(universality=UNIVERSAL_BINARY_AND_TEXT, routable=False,
                   execution=EXECUTION_IN_PROCESS_ONLY)
     return (
         Converter(name=CONVERTER, session=ConverterSession, output_types=(TEXT_PLAIN,), max_duration=answer + SPARE_SEC,
+                  parameters=(*PARAMETERS, Field('fit_context_window', 'bool', default=False,
+                                                 description='проверять вход и сокращать переполняющий текст')),
                   prose='отдаёт чанки модели с системным промптом и возвращает её ответ текстом', **common),
-        Analyzer(name=ANALYZER, session=JudgeSession, output_schema=VALUE_SCHEMA,
+        Analyzer(name=ANALYZER, session=JudgeSession, output_schema=VALUE_SCHEMA, parameters=PARAMETERS,
                  max_duration=answer * (1 + settings.analyzer.max_reasks) + SPARE_SEC,
                  prose='отдаёт чанки модели с системным промптом и выбивает из её ответа одно число', **common),
     )

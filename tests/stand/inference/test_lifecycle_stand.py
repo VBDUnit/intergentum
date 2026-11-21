@@ -4,6 +4,7 @@
 стрима и политика ретрая после него; пауза мира — гейт молчит, порции копятся, вставка ждёт снятия, потолок очереди,
 сторож паузу не считает; снимок посреди генерации — прошлая жизнь в новую ленту не пишет, сторож доводит влитый стрим,
 переоценка ставит генерацию; выгрузка посреди потока — М-5, без ошибок."""
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from tests.stand.inference._support import InferenceStandCase, MODULE, TESTER, as_module
 
@@ -75,12 +76,16 @@ class PauseStreamTest(LifecycleStandCase):
         self.add(agent, 'hi')
         await self.wait_for(lambda: self.answers(agent))
         self.pause()
-        frozen = self.text_of(self.answers(agent)[0])
+        answer = self.answers(agent)[0]
+        live = self.acts.kernel_get_message_atomic(agent, answer.id)
+        self.assertTrue(live.meta.is_in_scope(AREA_GLOBAL, 'compress.disable'))
+        frozen = self.text_of(answer)
         await self.quiet(0.6)
         self.assertEqual(self.text_of(self.answers(agent)[0]), frozen, 'пауза: мир не меняется')
         self.resume()
         await self.settle(agent)
         self.assertEqual(self.text_of(self.answers(agent)[0]), 'one two three four five six seven eight')
+        self.assertFalse(live.meta.is_in_scope(AREA_GLOBAL, 'compress.disable'))
         self.assertEqual(self.errors(), [])
 
 

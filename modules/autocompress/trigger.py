@@ -2,16 +2,20 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Триггер сжатия (арх справочный блок §5): задача на агента — ожидание его работающих тулов (прямых детей, ровно
 одно поколение; комнаты — по `wait_rooms`) до `wait_timeout`, затем `compress_feed` модуля сжатия по процедуре 060
-диапазоном «от начала до сообщения перед последними `keep_last_n`». Жмём и по истечении ожидания — безопасно по
+диапазоном от начала до сообщения перед сохранённым хвостом. Жмём и по истечении ожидания — безопасно по
 построению: незаполненные слоты защищены `compress.disable`, ответы тулов лягут после диапазона. Провал — WARNING
 `autocompress.compress_failed`; гистерезис ставится на любом исходе, ошибки модуля сжатия — тоже (не молотим)."""
+from kernel.activities import ActivityNotFoundError, FeedRangeError, MessageNotFoundError
 from kernel.entities.activity import RoomActivity, ToolActivity
-from kernel.modules import FUNCTION_ASYNC
+from kernel.entities.meta import AREA_GLOBAL
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
 from kernel.notifications import SEVERITY_WARNING
 from modules.autocompress import state
 
 COMPRESS = 'compress'
 COMPRESS_FEED = 'compress_feed'
+CONTEXT_WINDOW = 'compress_get_context_window'
+DISABLE_KEY = 'compress.disable'
 CANCELLED = 'cancelled'
 
 
@@ -47,11 +51,50 @@ async def _wait_tools_async(ctx, agent_id):
     return alive() and not state.STOP.is_set()
 
 
-def _range_end(ctx, agent_id):
-    """Последнее сообщение диапазона — перед хвостом `keep_last_n`; сжимать нечего — `None`."""
-    ids = [message_id for message_id, _ in ctx.kernel_get_feed_generations_atomic(agent_id)]
-    end = len(ids) - state.SETTINGS.thresholds.keep_last_n
-    return ids[end - 1] if end > 0 else None
+def context_window(ctx, agent_id):
+    """`(окно, известно_ли)` по процедуре 060; модуля сжатия нет — `(None, False)`: только абсолютный порог."""
+    if not ctx.kernel_module_exists_atomic(COMPRESS) or not any(
+            info.name == CONTEXT_WINDOW and info.function_class == FUNCTION_NON_ATOMIC
+            for info in ctx.kernel_get_module_public_functions_atomic(COMPRESS)):
+        return None, False
+    window, known = ctx.kernel_call_module_function_non_atomic(COMPRESS, CONTEXT_WINDOW, agent_id)
+    return window, known
+
+
+def counted_messages(ctx, agent_id, previous):
+    """Упорядоченные оценки ленты, с переиспользованием только совпавших поколений."""
+    fresh = {}
+    for message_id, generation in ctx.kernel_get_feed_generations_atomic(agent_id):
+        cached = previous.get(message_id)
+        if cached is not None and cached[0] == generation:
+            fresh[message_id] = cached
+            continue
+        try:
+            message = ctx.kernel_get_message_atomic(agent_id, message_id)
+        except MessageNotFoundError:
+            continue
+        tokens, uncounted = ctx.kernel_get_message_tokens_non_atomic(message)
+        fresh[message_id] = (generation, tokens, bool(uncounted))
+    return fresh
+
+
+def _range_end(messages, window, thresholds):
+    """Число сообщений перед более длинным из токенного и численного хвостов."""
+    budget = max(int((window or 0) * thresholds.keep_last_percent_of_tokens / 100),
+                 thresholds.keep_last_min_count_tokens)
+    token_tail = 0
+    if budget:
+        for _, tokens, uncounted in reversed(messages.values()):
+            if uncounted or tokens > budget:
+                break
+            budget -= tokens
+            token_tail += 1
+    return max(0, len(messages) - max(token_tail, thresholds.keep_last_n))
+
+
+def _protected(ctx, agent_id, ids):
+    messages = ctx.kernel_get_feed_messages_non_atomic(agent_id)
+    return {message.id for message in messages if message.id in ids and message.meta.is_in_scope(AREA_GLOBAL, DISABLE_KEY)}
 
 
 def compress_callable(ctx):
@@ -62,25 +105,45 @@ def compress_callable(ctx):
 
 async def compress_async(key, agent_id, record):
     ctx = state.CTX
+    generation = None
+    protected = set()
     try:
-        if not await _wait_tools_async(ctx, agent_id):
+        if not await _wait_tools_async(ctx, agent_id) or not compress_callable(ctx):
             return None
-        end = _range_end(ctx, agent_id)
-        if end is None or not compress_callable(ctx):
+        observed = ctx.kernel_get_feed_generation_atomic(agent_id)
+        messages = counted_messages(ctx, agent_id, record.messages)
+        window, _ = context_window(ctx, agent_id)
+        end = _range_end(messages, window, state.SETTINGS.thresholds)
+        ids = list(messages)[:end]
+        if ids:
+            protected = _protected(ctx, agent_id, set(ids))
+        if ctx.kernel_get_feed_generation_atomic(agent_id) != observed:
             return None
-        before = record.total
-        report = await ctx.kernel_call_module_function_async(COMPRESS, COMPRESS_FEED, agent_id, None, end,
-                                                             state.SETTINGS.compress.policy_name or None)
+        generation = observed
+        if not ids:
+            return None
+        before = sum(tokens for _, tokens, _ in messages.values())
+        try:
+            report = await ctx.kernel_call_module_function_async(COMPRESS, COMPRESS_FEED, agent_id, None, ids[-1],
+                                                                 state.SETTINGS.compress.policy_name or None)
+        except FeedRangeError:
+            # Пока сжатие открывало политику, граница исчезла. Следующий тик выберет новый диапазон.
+            generation = None
+            return None
         if not report['success'] and report['outcome'] != CANCELLED:
             ctx.kernel_notify_atomic(SEVERITY_WARNING, 'autocompress.compress_failed', {
                 'text': f'сжатие ленты {agent_id.value} не достигло целей ({report["outcome"]}: {report["reason"]}); '
                         f'следующее — не раньше, чем лента изменится и пройдёт пауза между сжатиями',
                 'activity': agent_id.value, 'outcome': report['outcome'], 'tokens_before': before})
         return None
+    except ActivityNotFoundError:
+        return None
     finally:
         try:
-            if ctx.is_alive and ctx.kernel_find_activity_atomic(agent_id) is not None:
-                record.compressed_generation = ctx.kernel_get_feed_generation_atomic(agent_id)
+            if generation is not None and ctx.is_alive and ctx.kernel_find_activity_atomic(agent_id) is not None:
+                latest = ctx.kernel_get_feed_generation_atomic(agent_id)
+                released = protected and _protected(ctx, agent_id, protected) != protected
+                record.compressed_generation = generation if released else latest
                 cooldown = state.SETTINGS.thresholds.cooldown_seconds
                 record.cooldown = ctx.kernel_create_stopwatch_atomic(cooldown) if cooldown else None
         finally:

@@ -86,7 +86,9 @@ phases:
 STOCK = {
     'tick_seconds = 5.0': 'tick_seconds = 0.5',
     'threshold_tokens_abs = 0': 'threshold_tokens_abs = 1000',
-    'keep_last_n = 20': 'keep_last_n = 3',
+    'keep_last_n = 0': 'keep_last_n = 3',
+    'keep_last_percent_of_tokens = 10.0': 'keep_last_percent_of_tokens = 0.0',
+    'keep_last_min_count_tokens = 2048': 'keep_last_min_count_tokens = 0',
     'cooldown_seconds = 60': 'cooldown_seconds = 0',
     'wait_timeout = 30': 'wait_timeout = 1',
     'policy_name = ""': 'policy_name = "stand_cut"',
@@ -223,6 +225,78 @@ class ThresholdTest(AutocompressCase):
 #: Окно дамми-модели — записью оператора (инференс с 03.11 окно без карточки не выдумывает: «неизвестно» — `None`, и
 #: автосжатие берёт условное окно 128000; решение владельца, трасса porridge). Записью окно известно — 8192.
 KNOWN_WINDOW = '\n[models."dummy-model"]\ncontext_window = 8192\n'
+
+
+class TokenTailTest(AutocompressCase):
+    SETTINGS = {key: key for key in ('keep_last_n = 0', 'keep_last_percent_of_tokens = 10.0',
+                                    'keep_last_min_count_tokens = 2048')}
+    SETTINGS_TAIL = '\n[models."dummy-model"]\ncontext_window = 128000\n'
+
+    async def test_recent_small_messages_stay_and_oversized_newest_is_compressed(self):
+        agent = self.quiet_agent()
+        older = self.add(agent, 'old ' * 16000)
+        short = [self.add(agent, text) for text in ('stage A done', 'check B next', 'keep the original tolerances')]
+        self.assertTrue(await self.wait_for(lambda: any(self.cut(agent)), SECONDS), self.dump(agent))
+        messages = self.feed(agent)
+        self.assertEqual([message.id for message in messages[1:]], short)
+        self.assertEqual(messages[0].id, older)
+        self.assertEqual(self.cut(agent), [True, False, False, False])
+
+        newest = self.add(agent, 'new ' * 16000)
+        self.assertTrue(await self.wait_for(lambda: self.cut(agent)[-1], SECONDS), self.dump(agent))
+        self.assertEqual(self.feed(agent)[-1].id, newest)
+
+    def test_tail_uses_budget_floor_and_stops_at_uncounted_chunk(self):
+        trigger = self.code('trigger')
+        thresholds = self.code('state').SETTINGS.thresholds
+        values = {'older': (0, 1, False), 'uncounted': (0, 0, True), 'newest': (0, 2048, False)}
+        self.assertEqual(trigger._range_end(values, 8192, thresholds), 2)
+        values['uncounted'] = (0, 0, False)
+        self.assertEqual(trigger._range_end(values, 8192, thresholds), 1)
+        self.assertEqual(trigger._range_end(values, 128000, thresholds), 0)
+
+
+class ImageTailTest(AutocompressCase):
+    SETTINGS_TAIL = TokenTailTest.SETTINGS_TAIL
+    SETTINGS = {**TokenTailTest.SETTINGS, 'policy_name = ""': 'policy_name = ""',
+                'threshold_tokens_abs = 0': 'threshold_tokens_abs = 50000'}
+
+    def load_modules(self):
+        target = os.path.join(self.folder, 'images')
+        if not os.path.isdir(target):
+            world.copy_tree(os.path.join(ROOT, 'modules', 'images'), target,
+                            ignore=world.ignore_patterns('__pycache__', 'tests'))
+        path = os.path.join(target, 'settings.toml')
+        with open(path, encoding='utf-8') as stream:
+            settings = stream.read()
+        with open(path, 'w', encoding='utf-8') as stream:
+            # Небольшие PNG для стенда с такой же ценой в контексте, как у крупных изображений.
+            stream.write(settings.replace('pixels_per_token = 750', 'pixels_per_token = 2'))
+        load_modules(self.kernel, self.folder, {**TABLE, 'images': {'critical': True}})
+
+    async def test_twenty_images_are_budgeted_and_older_images_shrink(self):
+        agent = self.quiet_agent()
+        image = importlib.import_module('modules.images.lib.microimg')
+        ids = []
+        original = []
+        for shade in range(20):
+            frame = image.make_frame(80, 65, 'bgra8', bytes((shade, 80, 160, 255)) * 5200)
+            chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                image.encode_png(frame), type_hint='image/png', extension='png')
+            ids.append(self.add(agent, chunks=(chunk,)))
+            original.append(chunk.id)
+
+        def tokens():
+            chunks = (chunk for message in self.feed(agent) for chunk in message.chunks)
+            return self.kernel.multimodal.kernel_get_chunks_tokens_non_atomic(chunks)[0]
+
+        self.assertEqual(tokens(), 52000)
+        compressed = await self.wait_for(lambda: tokens() < 52000, SECONDS)
+        self.assertTrue(compressed, [(notice.code, notice.payload) for notice in self.kernel.notifications.ring_snapshot()])
+        messages = self.feed(agent)
+        self.assertEqual([message.id for message in messages[-4:]], ids[-4:])
+        self.assertEqual([message.chunks[0].id for message in messages[-4:]], original[-4:])
+        self.assertLessEqual(tokens(), 23200)   # цель 12 800 для диапазона плюс четыре исходные картинки
 
 
 class PercentThresholdTest(AutocompressCase):

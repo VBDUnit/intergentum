@@ -17,11 +17,13 @@
 import asyncio
 import dataclasses
 
+from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_DEBUG, SEVERITY_ERROR, SEVERITY_WARNING
 from modules.inference import state
 from modules.inference.agents import regulations, self_info
 from modules.inference.build import request as request_builder
-from modules.inference.build import sampling
+from modules.inference.build import sampling, view
 from modules.inference.conversion import prepare
 from modules.inference.metrics import bank
 from modules.inference.pipeline import gate, phase, reasoning_tags, retry, slots, sources, stop
@@ -33,6 +35,8 @@ from modules.inference.public import events
 MODE_COMPLETED = 'completed'
 MODE_ABORT = 'abort'
 FINISH_LENGTH = 'length'
+FIT_CONTEXT_WINDOW = 'inference.fit_context_window'
+REASON_CONTEXT_WINDOW = 'context_window'
 #: Причины обрыва в событии `after_receive_interrupted` (арх §8а): сеть, сторож, отмена, смерть движка.
 REASON_NETWORK = 'network'
 REASON_WATCHDOG = 'watchdog'
@@ -206,6 +210,18 @@ def _exhausted(ctx, agent_id, provider, kind, attempts):
                                  f'(агент {agent_id.value})')
 
 
+def _fits_context(ctx, request, messages, info, limit):
+    """Перепроверка на фактической модели, в том числе на следующем провайдере при ретрае."""
+    if info is None or limit is None or (info.max_output and limit > info.max_output):
+        return False
+    tokens = ctx.kernel_get_chunk_tokens_non_atomic(TextChunk(request.get('system') or ''), upper_bound=True)
+    visible = [message for message in request_builder.in_range(messages)
+               if view.meta(message).get(view.TYPE_KEY) != request_builder.TYPE_SYSTEM]
+    count, uncounted = ctx.kernel_get_chunks_tokens_non_atomic(
+        (chunk for message in visible for chunk in message.chunks), upper_bound=True)
+    return not uncounted and tokens + count + 512 + 8 * len(request['messages']) + limit <= info.context_window
+
+
 async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, control):
     """Одна попытка генерации: `None` — дело сделано или делать нечего; иначе `(вид сбоя, ошибка, id полуответа,
     якорь)`. `failed_at` — якорь прошлой провалившейся серии: лента не сдвинулась — делать нечего."""
@@ -252,6 +268,14 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
         request['max_tokens'] = limit
     stamp = provider.stamp(model)
     common = {'activity_id': agent_id, 'provider': provider.name, 'model': model}
+    activity = ctx.kernel_find_activity_atomic(agent_id)
+    if activity is None:
+        return None
+    found, guarded = activity.meta.try_get(AREA_GLOBAL, FIT_CONTEXT_WINDOW)
+    if found and guarded is True and not _fits_context(ctx, request, messages, info, limit):
+        events.publish(ctx, events.AFTER_RECEIVE_INTERRUPTED, {**common, 'message_id': None, 'usage': {},
+                                                              'reason': REASON_CONTEXT_WINDOW})
+        return None
     speed = bank.SpeedSeries(state.SETTINGS.metrics.speed_samples, bank.now(ctx), state.EPOCH.get(),
                              provider.streaming)
     send = _sent(ctx, agent_id, stamp, request, messages, anchor, common, speed)
@@ -285,18 +309,18 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
     state.STREAMS.set(agent_id, record)
     meter = bank.Meter(ctx, provider.name, model, bank.now(ctx), speed)
     writer = AnswerWriter(ctx, agent_id, stamp, anchor, alive=lambda: state.EPOCH.get() == epoch)
-    if request.get('continuation'):
-        writer.resume(anchor)                            # continuation: порции — в полуответ
-    else:
-        writer.open()                                    # ответ рождается при отправке (на паузе — после снятия)
-    record.message_id = writer.message_id
-    events.publish(ctx, events.AFTER_SEND, {**send, 'sent_at': meter.started})
     context_tokens = sum(send['tokens'][part] for part in ('tools', 'system', 'messages'))
     meter.sent_input = context_tokens
     stream = _Stream(ctx, agent_id, record, writer, meter, common)
     mode = MODE_ABORT
     closed = False
     try:
+        if request.get('continuation'):
+            writer.resume(anchor)                        # continuation: порции — в полуответ
+        else:
+            writer.open()                                # ответ рождается при отправке (на паузе — после снятия)
+        record.message_id = writer.message_id
+        events.publish(ctx, events.AFTER_SEND, {**send, 'sent_at': meter.started})
         while True:
             control.check()
             portion = await source.next(talon)
@@ -369,6 +393,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
         raise
     finally:
         speed.close()
+        writer.release()
         control.closing()
         state.STREAMS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value is record
                                        else (found, value))

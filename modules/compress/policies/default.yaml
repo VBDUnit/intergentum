@@ -48,6 +48,7 @@ phases:
             overflow_assertion: { assert: num.greater_than, value: 20 }
         per_chunk_caption_template: "{[the text above is an extract made by context compression]|[extract of a longer text, made by context compression]|[compressed extract; the full text was removed from context]}"
         parameters:
+          fit_context_window: true
           system_prompt: |
             You are a text compressor inside an AI agent system. An agent will read your extract instead of the
             original text, which will be removed from its context. Anything you omit is lost; anything you invent
@@ -93,6 +94,7 @@ phases:
             overflow_assertion: { assert: num.greater_than, value: 24000 }
         result_caption_template: "{[digest of earlier messages, made by context compression]|[earlier part of the conversation, condensed by context compression]|[context digest: older messages were condensed]}"
         parameters:
+          fit_context_window: true
           system_prompt: |
             You are a context-compaction component inside a multi-agent system. You are not the agent and you are
             not talking to anyone. Your only job is to turn the given text into a DIGEST. The agent will read the
