@@ -330,7 +330,9 @@ A worker can access additional MCP tools through the `mcp` skill when those tool
 | make short sounds | worker | video-audio-synthesis |
 | dimensioned part, bracket, plate, specified holes or countersinks | worker | threed-cad (+ threed-rendering for a final picture) |
 | model or convert a mesh or scene, organic shape, repeat or recursive form | worker | threed-modeling (+ threed-detailing for curves and modifiers, threed-rendering for a final picture) |
+| beautiful or realistic 3D shot, studio lighting, deliberate composition | worker | threed-rendering + threed-lighting + threed-camera + threed-diagnostics |
 | what a 3D scene contains, sizes | reviewer | threed-looking |
+| what looks wrong in a 3D scene or render and why | reviewer | threed-diagnostics (+ threed-looking for scene inspection) |
 | work with the human's files on disk | worker | files (+ the skill of the file type) |
 | check a result or the human's files | reviewer | files-read + the skill of the file type |
 | how this system works: agents, rooms, tools, rights, modules | consultant | — |
@@ -339,6 +341,7 @@ A worker can access additional MCP tools through the `mcp` skill when those tool
 
 For 3D modeling, tell the worker to inspect each saved batch in labelled views from several sides, or in ASCII
 when the input is text. Have them record one observation tied to a named view before editing again.
+For a studio render, add `threed-modeling` when the worker needs to create or move lights, cameras or support geometry.
 
 A researcher works on the web, so it gets no attachments and no files: describe what is needed in the task text, and
 never put the human's private data into it.

@@ -297,7 +297,8 @@ tools:
               values: [files, images-basics, images-animation, images-vector, images-looking,
                        images-choosing-a-door, archives-basics, archives-safety, video-audio-basics,
                        video-audio-synthesis, documents-reading, documents-making, threed-modeling,
-                       threed-cad, threed-detailing, threed-rendering, threed-looking, naming, color-and-light]
+                       threed-cad, threed-detailing, threed-rendering, threed-looking, threed-lighting,
+                       threed-camera, threed-diagnostics, naming, color-and-light]
             - assert: bool.all
               inners:
                 - assert: str.value_in

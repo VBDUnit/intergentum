@@ -182,7 +182,7 @@ tools:
         constraint: |
           assert: str.value_in
           values: [files-read, images-basics, images-animation, images-vector, images-looking,
-                   images-choosing-a-door, archives-safety, documents-reading, threed-looking]
+                   images-choosing-a-door, archives-safety, documents-reading, threed-looking, threed-diagnostics]
 ---
 # Role
 

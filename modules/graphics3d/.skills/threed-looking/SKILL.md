@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-looking
-description: Inspects and measures 3D models using geometry reports and labelled diagnostic views. Use when asked to describe, check or measure a model, identify surfaces or find contacts. For changes and format export use threed-modeling.
+description: Inspects and measures 3D models using geometry reports and labelled diagnostic views. Use to describe or measure a model, identify surfaces or find contacts. Use threed-diagnostics to investigate visual flaws in a scene or render and threed-modeling for edits and export.
 ---
 # Looking at a 3D scene
 
