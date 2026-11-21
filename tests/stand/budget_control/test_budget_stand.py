@@ -166,6 +166,67 @@ class ArticlesTest(BudgetStandCase):
         self.assertEqual(self.spent(inner_room)['providers']['cloudy']['tokens'], 0, 'насквозь')
 
 
+class StatisticsTest(BudgetStandCase):
+    async def call(self, function, *args):
+        with as_module('tester'):
+            return await self.kernel.modules.kernel_call_module_function_async('budget_control', function, *args)
+
+    async def overall(self, gui_id, args=None):
+        return await self.call('gui_custom_tab_call', 'statistics', 'get_summary', args,
+                               {'gui': gui_id.value, 'language': 'en'})
+
+    async def personal(self, agent_id):
+        return await self.call('gui_activity_settings_get', agent_id, 'budget_pressure', {'language': 'en'})
+
+    async def test_process_and_agent_usage_use_their_own_counters(self):
+        inner_room, inner_agent = self.room(self.kernel, emitter=self.agent_id)
+        root_gui = self.tool(self.kernel, self.agent_id)
+        inner_gui = self.tool(self.kernel, inner_agent)
+        self.assertEqual(await self.overall(root_gui), {'status': 'ok', 'enabled': True, 'rows': []})
+        self.assertEqual(await self.overall(inner_gui), {'status': 'unavailable'})
+        with self.assertRaisesRegex(ValueError, 'without arguments'):
+            await self.overall(root_gui, {'activity': inner_agent.value})
+
+        await self.generation()
+        await self.generation(provider='homebox', agent=inner_agent, output=500, interrupted=True)
+        outer_settings = await self.personal(self.agent_id)
+        inner_settings = await self.personal(inner_agent)
+        self.assertEqual(outer_settings['pressure']['value'], [])
+        self.assertEqual(inner_settings['pressure']['value'], [])
+        self.assertTrue(outer_settings['personal_usage']['readonly'])
+        self.assertIn('cloudy · Output tokens: 200', outer_settings['personal_usage']['value'].splitlines())
+        self.assertIn('homebox · Output tokens: 500', inner_settings['personal_usage']['value'].splitlines())
+
+        overall = await self.overall(root_gui)
+        values = {(row['provider'], row['metric']): row['value'] for row in overall['rows']}
+        self.assertEqual(values[(None, 'generations')], 2)
+        self.assertEqual(values[(None, 'interruptions')], 1)
+        self.assertEqual(values[(None, 'time_wall')], 3)
+        self.assertEqual(values[('cloudy', 'tokens_out')], 200)
+        self.assertEqual(values[('homebox', 'tokens_out')], 500)
+        self.assertNotIn((None, 'tokens_out'), values)
+        self.assertNotIn(('homebox', 'usd'), values)
+        self.assertNotIn(('cloudy', 'interruptions'), values)
+
+        self.set_budget(self.room_id, 'homebox.tokens_out', 1000)
+        pressure = (await self.personal(self.agent_id))['pressure']['value']
+        self.assertEqual([(row['holder'], row['spent']) for row in pressure], [(self.room_id.value, 500)])
+        self.assertTrue(self.reset(self.room_id, 'homebox.tokens_out'))
+        after_reset = (await self.overall(root_gui))['rows']
+        reset_row = next(row for row in after_reset if (row['provider'], row['metric']) == ('homebox', 'tokens_out'))
+        self.assertEqual(reset_row['value'], 0)
+        self.assertTrue(reset_row['reset_at'])
+        self.assertEqual(next(row['value'] for row in after_reset if row['metric'] == 'generations'), 2)
+
+        with as_module('tester'):
+            self.acts.kernel_delete_room_long_atomic(inner_room)
+        self.state.SETTINGS.metrics.enabled = False
+        self.assertEqual(await self.overall(root_gui), {'status': 'ok', 'enabled': False, 'rows': after_reset})
+        personal = (await self.personal(self.agent_id))['personal_usage']['value'].splitlines()
+        self.assertIn('Usage tracking is disabled', personal)
+        self.assertIn('cloudy · Output tokens: 200', personal)
+
+
 class PressureTest(BudgetStandCase):
     def say(self, author=None, text='hello'):
         with as_module('tester'):

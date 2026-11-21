@@ -5,14 +5,17 @@
 безнадёжность). Бессмысленная статья (деньги без производной, голая на нескладываемой единице, представление) —
 текст ошибки в ответе записи, ключи не тронуты."""
 from kernel.entities.activity import AgentActivity, RoomActivity
-from kernel.entities.identifiers import Identifier
+from kernel.entities.identifiers import Identifier, IdentifierError
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from modules.budget_control import accounting, articles, state
+from modules.budget_control.public import usage
 
 ROOM_TAB = 'budget'
 AGENT_TAB = 'budget_pressure'
 BUDGETS = 'budgets'
 PRESSURE = 'pressure'
+PERSONAL_USAGE = 'personal_usage'
+STATISTICS_TAB = 'statistics'
 
 
 def _activity(activity_id):
@@ -46,6 +49,25 @@ def _pressure(agent):
     return out
 
 
+def _personal_usage(agent, language):
+    summary = usage.summary(agent.id, language)
+    ru = language == 'ru'
+    total = 'Итого по провайдерам' if ru else 'All providers'
+    reset = 'Последний сброс' if ru else 'Last reset'
+    lines = []
+    if not summary['enabled']:
+        lines.append('Учёт отключён' if ru else 'Usage tracking is disabled')
+    if not summary['rows']:
+        lines.append('Расход пока не учтён' if ru else 'No usage recorded yet')
+    for row in summary['rows']:
+        scope = row['provider'] if row['provider'] is not None else total
+        line = f"{scope} · {row['label']}: {row['display']}"
+        if row['reset_at']:
+            line += f" · {reset}: {row['reset_at']}"
+        lines.append(line)
+    return '\n'.join(lines)
+
+
 async def gui_activity_settings_get(activity_id, tab, context):
     activity = _activity(activity_id)
     if tab == ROOM_TAB:
@@ -54,8 +76,9 @@ async def gui_activity_settings_get(activity_id, tab, context):
         return {BUDGETS: {'value': _rows(activity)}}
     if tab == AGENT_TAB:
         if not isinstance(activity, AgentActivity):
-            return {PRESSURE: {'value': [], 'readonly': True}}
-        return {PRESSURE: {'value': _pressure(activity), 'readonly': True}}
+            return {PRESSURE: {'value': [], 'readonly': True}, PERSONAL_USAGE: {'value': '', 'readonly': True}}
+        return {PRESSURE: {'value': _pressure(activity), 'readonly': True},
+                PERSONAL_USAGE: {'value': _personal_usage(activity, context.get('language')), 'readonly': True}}
     return {}
 
 
@@ -101,7 +124,7 @@ async def gui_activity_settings_set(activity_id, tab, changes, reset, context):
     activity = _activity(activity_id)
     out = {}
     if tab != ROOM_TAB or not isinstance(activity, RoomActivity):
-        return {key: 'read only' for key in dict(changes or {})}
+        return dict.fromkeys((*dict(changes or {}), *(reset or ())), 'read only')
     for key, value in dict(changes or {}).items():
         out[key] = _write(activity, list(value or ())) if key == BUDGETS else 'read only'
     for key in reset or ():
@@ -110,8 +133,29 @@ async def gui_activity_settings_set(activity_id, tab, changes, reset, context):
     return out
 
 
+async def gui_custom_tab_call(tab, op, args, context, *, action=None):
+    if tab != STATISTICS_TAB:
+        raise ValueError(f'unknown budget control tab: {tab!r}')
+    if isinstance(op, str) and op.startswith('gui.'):
+        return None
+    if op != 'get_summary' or args is not None:
+        raise ValueError('the statistics tab accepts only get_summary without arguments')
+
+    ctx = state.CTX
+    root = ctx.kernel_get_main_room_atomic()
+    try:
+        gui = _activity(context.get('gui'))
+    except IdentifierError:
+        gui = None
+    # A GUI window covers its own room and descendants. Only a window at the root covers the whole process.
+    if root is None or gui is None or gui.room_id != root:
+        return {'status': 'unavailable'}
+    return {'status': 'ok', **usage.summary(root, context.get('language'))}
+
+
 FUNCTIONS = (
     ('gui_activity_settings_get', gui_activity_settings_get, 'вкладки «Бюджеты» комнаты и агента: значения'),
     ('gui_activity_setting_get', gui_activity_setting_get, 'вкладки «Бюджеты»: одно значение'),
     ('gui_activity_settings_set', gui_activity_settings_set, 'вкладка «Бюджеты» комнаты: записать статьи'),
+    ('gui_custom_tab_call', gui_custom_tab_call, 'вкладка «Общая статистика»: счёт корневой комнаты'),
 )
