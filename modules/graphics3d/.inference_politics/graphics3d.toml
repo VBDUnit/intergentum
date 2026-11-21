@@ -14,7 +14,15 @@
 
 [meta]
 name = "graphics3d"
-description = "3D scenes reach a seeing model as six orthographic views and one perspective with soft AO and surface markup, a blind one as ASCII views; EXR and HDR as raw pixels"
+description = "Original 3D attachments get marked views with soft AO or ASCII views. Scene revisions from editing tools are shown by name; EXR and HDR become raw pixels"
+
+# Версия после правки: в запросе имя файла и текст ответа тула. Явный кадр — самостоятельный чанк картинки.
+[[conversion]]
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["model/x-m3d"] } },
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "chunk.meta_asserts", inner = { assert = "dict.has_key", key = "*graphics3d/graphics3d.scene_revision" } } },
+] }
+action = "stub"
 
 # Зрячая модель, 3D-сцена: картинка видов.
 [[conversion]]

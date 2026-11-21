@@ -381,6 +381,41 @@ m3d.save({str(saved)!r})
         self.assertEqual(gap.kind, 'separate')
         self.assertAlmostEqual(gap.distance, 1)
 
+    async def test_area_light_power_survives_millimetre_scene_round_trip(self):
+        import math
+
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        first = Path(self.work, 'area-first.m3d')
+        saved = Path(self.work, 'area-saved.m3d')
+        script = f'''import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.context.scene.unit_settings.scale_length = 0.001
+lamp = bpy.data.lights.new("Softbox", type="AREA")
+lamp.shape = "RECTANGLE"
+lamp.energy = 6
+lamp.size = 40
+lamp.size_y = 25
+obj = bpy.data.objects.new("Softbox", lamp)
+bpy.context.collection.objects.link(obj)
+m3d.save({str(first)!r})
+m3d.load({str(first)!r}, replace=True)
+lamp = bpy.data.objects["Softbox"].data
+print("POWER", lamp.energy)
+lamp.color = (0.8, 0.9, 1)
+m3d.save({str(saved)!r})
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('POWER', output, self.text_of(answer))
+        self.assertAlmostEqual(float(output.split('POWER', 1)[1].split()[0]), 6.0)
+        self.assertTrue(saved.is_file(), self.text_of(answer))
+        scene = micro3d.decode_m3d(saved.read_bytes()).scene
+        lamp = scene.lights()[0].payload
+        self.assertAlmostEqual(lamp.luminance(scene.unit), 6 / (math.pi * 0.04 * 0.025))
+        self.assertEqual(lamp.color, (0.8, 0.9, 1.0))
+
     async def test_report_byte_limit_and_full_log(self):
         await self.catalog_ready()
         script = '''import bpy

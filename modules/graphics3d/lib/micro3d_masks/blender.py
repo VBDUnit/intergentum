@@ -150,12 +150,14 @@ def candela_to_watts(cd):
 
 
 def area_watts_to_nits(watts, area):
-    """Площадной свет Blender (ватты на всю площадь A, м²) → яркость micro3d (нит)."""
-    return float(watts) / (math.pi * max(float(area), 1e-9))
+    """Площадь источника в м²."""
+    if not area > 0:
+        _не_то("area light size must be positive")
+    return float(watts) / (math.pi * area)
 
 
 def area_nits_to_watts(nits, area):
-    return float(nits) * math.pi * max(float(area), 1e-9)
+    return float(nits) * math.pi * float(area)
 
 
 def lens_to_fov(lens, sensor=36.0):
@@ -249,7 +251,7 @@ class LightData:
     def as_dict(self):
         return {k: getattr(self, k) for k in self.FIELDS}
 
-    def to_lib(self):
+    def to_lib(self, unit=1.0):
         """Лампа micro3d."""
         цвет = tuple(self.color[:3])
         тени = bool(self.use_shadow)
@@ -265,19 +267,20 @@ class LightData:
         if self.type == "SUN":
             return _m.DirectionalLight(intensity=self.energy, color=цвет,
                                        angular_diameter=self.angle, shadows=тени)
+        # Размеры источника заданы в единицах сцены, а формула мощности требует площадь в м².
         if self.shape in ("DISK", "ELLIPSE"):
             r = self.size / 2.0
             return _m.AreaLight(shape="disk", radius=r,
-                                intensity=area_watts_to_nits(self.energy, math.pi * r * r),
+                                intensity=area_watts_to_nits(self.energy, math.pi * (r * unit) ** 2),
                                 color=цвет, shadows=тени)
         w = self.size
         h = self.size_y if self.shape == "RECTANGLE" else self.size
         return _m.AreaLight(shape="rect", width=w, height=h,
-                            intensity=area_watts_to_nits(self.energy, w * h), color=цвет,
-                            shadows=тени)
+                            intensity=area_watts_to_nits(self.energy, (w * unit) * (h * unit)),
+                            color=цвет, shadows=тени)
 
     @classmethod
-    def from_lib(cls, light):
+    def from_lib(cls, light, unit=1.0):
         """Настройки Blender по лампе micro3d (обратный перевод; `shadow_soft_size` либа не
         хранит — остаётся умолчанием)."""
         цвет = tuple(float(c) for c in light.color)[:3]
@@ -304,12 +307,12 @@ class LightData:
                 r = float(light.radius)
                 д.shape = "DISK"
                 д.size = 2.0 * r
-                д.energy = area_nits_to_watts(light.intensity, math.pi * r * r)
             else:
                 w, h = float(light.width), float(light.height)
                 д.size, д.size_y = w, h
                 д.shape = "SQUARE" if abs(w - h) < 1e-12 else "RECTANGLE"
-                д.energy = area_nits_to_watts(light.intensity, w * h)
+            # Фиксированная яркость старых M3D переводится в эквивалентную мощность для масштаба сцены.
+            д.energy = area_nits_to_watts(light.luminance(unit), light.local_area() * unit * unit)
             return д
         _нет("this light kind has no Blender equivalent")
 
@@ -800,7 +803,7 @@ def create_object(scene, type, name=None, location=None, rotation=None, scale=No
         имя = _scene.unique_name(scene, основа if name is None else _строка(name, "name"), cont)
         with scene.edit():
             if тип == "LIGHT":
-                узел = scene.add_light(данные.to_lib(), parent=родитель, name=имя)
+                узел = scene.add_light(данные.to_lib(scene.unit), parent=родитель, name=имя)
             elif тип == "CAMERA":
                 узел = scene.add_camera(данные.to_lib(аспект), parent=родитель, name=имя)
                 if scene.active_camera() is None:
@@ -859,7 +862,7 @@ def object_info(scene, node):
                 "material": material_settings(node.material) if node.material is not None
                 else None}
         if тип == "LIGHT":
-            итог["light"] = LightData.from_lib(node.payload).as_dict()
+            итог["light"] = LightData.from_lib(node.payload, scene.unit).as_dict()
         if тип == "CAMERA":
             итог["camera"] = CameraData.from_lib(node.payload).as_dict()
         итог["modifiers"] = modifiers(node)
@@ -916,9 +919,9 @@ def set_light(scene, node, **settings):
     type меняет вид лампы). → LightData."""
     if not isinstance(node.payload, _m.Light):
         _не_то('"%s" is not a light' % node.name)
-    данные = LightData.from_lib(node.payload).set(**settings)
+    данные = LightData.from_lib(node.payload, scene.unit).set(**settings)
     with scene.edit():
-        node.payload = данные.to_lib()
+        node.payload = данные.to_lib(scene.unit)
         scene.set_transform(node)
     return данные
 

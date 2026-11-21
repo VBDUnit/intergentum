@@ -597,6 +597,7 @@ class FilesStand(_ToolCalls):
         text, (scene,) = await self.answer('import_model', filepath='part.stl', scene='desk.m3d', name='leg',
                                            location='[3, 0, 0]')
         self.assertTrue(scene.visible_name.startswith('desk'), scene.visible_name)
+        self.assertEqual(scene.meta.find_visible('graphics3d.scene_revision'), (True, True))
         decoded = await self.decoded(scene)
         names = {node.name for node in self.masks().mask_nodes(decoded)}
         self.assertIn('slab', names)

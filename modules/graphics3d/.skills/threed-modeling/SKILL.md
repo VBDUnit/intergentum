@@ -1248,8 +1248,9 @@ A cutter waiting for its cut makes a warning "inside … 100%" — that is expec
 
 ## Look at a detail
 
-The automatic first look gives a quick orientation. For a small, thin or hidden feature (a frame corner,
-a hole, a joint), follow the batch check with a targeted view:
+Use the automatic first look to orient yourself on the original attachment. After an edit, use the
+version name and report to continue the batch, then request a view of the saved version. For a small,
+thin or hidden feature (a frame corner, a hole, a joint), use a targeted view for that check:
 - `render_preview(scene="frame (5).m3d", objects="corner_left")` — the views frame that object close up;
 - `views="SIDES_AND_CORNERS"` — 14 views; `views="front, iso_front_right_top"` — just these;
 - `projection="PERSP"` shows depth. `ORTHO` helps locate features and joints.

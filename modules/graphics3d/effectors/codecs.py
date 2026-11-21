@@ -25,7 +25,7 @@ from kernel.multimodal import EXECUTION_POOL_ONLY, Decoder, Encoder, Field
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.graphics3d import formats, rawimage
-from modules.graphics3d.effectors.common import CODEC_COST, CODEC_DURATION, Micro3dSession, body, limits
+from modules.graphics3d.effectors.common import CODEC_COST, CODEC_DURATION, SCENE_REVISION_KEY, Micro3dSession, body, limits
 from modules.graphics3d.effectors.common import find_node, multiplier_field
 from modules.graphics3d.lib import micro3d
 from modules.graphics3d.lib import micro3d_masks as masks
@@ -77,6 +77,8 @@ class DecodeSession(Micro3dSession):
         if root is not None and (parameters.get('location') or parameters.get('rotation')):
             place(scene, root, parameters.get('location'), parameters.get('rotation'))
         chunk = m3d_chunk(scene, report, caught, 'read', str(getattr(input, 'visible_name', '') or fmt.title))
+        if into:
+            chunk.meta.set(AREA_SEMILOCAL, SCENE_REVISION_KEY, True)
         if root is not None:
             chunk.meta.set(AREA_SEMILOCAL, ROOT_KEY, str(root.name))
         return chunk

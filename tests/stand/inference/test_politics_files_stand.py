@@ -19,7 +19,9 @@ import os
 import shutil
 import tempfile
 import tomllib
+from types import SimpleNamespace
 
+from kernel.entities.chunks import TextChunk
 from tests.base import ROOT
 from tests._support.module_packages import load_modules
 from tests._support.waiting import within
@@ -94,6 +96,32 @@ class PoliticsFilesTest(InferenceStandCase):
                 self.assertEqual(found, [], f'политика инференса модуля «{module}» не принимается инференсом — '
                                             f'чинит сессия модуля (формат: навык content-modules):\n' +
                                             '\n'.join(found))
+
+    async def test_scene_revisions_keep_the_name_and_explicit_frame(self):
+        prepare = importlib.import_module(f'modules.{MODULE}.conversion.prepare')
+        ctx = importlib.import_module(f'modules.{MODULE}.state').CTX
+        m3d = importlib.import_module('modules.graphics3d.lib.micro3d')
+        masks = importlib.import_module('modules.graphics3d.lib.micro3d_masks')
+        scene = m3d.Scene()
+        scene.add_box(name='body', parent=masks.container(scene))
+        original = self.acts.kernel_create_binary_chunk_from_bytes_atomic(m3d.encode_m3d(scene), type_hint='model/x-m3d',
+                                                                          extension='m3d')
+        effectors = self.kernel.multimodal
+        apply = effectors.kernel_get_effector_atomic('processor_model_apply')
+        revision = await apply.invoke_async(original, {'steps': [{'op': 'create', 'type': 'EMPTY', 'name': 'anchor'}]})
+        render = effectors.kernel_get_effector_atomic('converter_model_render')
+        preview = await render.invoke_async(revision, {'views': 'front', 'width': 64, 'height': 64, 'hardware': False})
+        report = TextChunk('Created anchor')
+        messages = (SimpleNamespace(chunks=(original,)), SimpleNamespace(chunks=(report, revision)),
+                    SimpleNamespace(chunks=(preview,)))
+        provider = SimpleNamespace(name='test', family='OPENAI_CHAT')
+        with _support.as_module(MODULE):
+            forms = await prepare.prepare_async(ctx, messages, provider,
+                                                SimpleNamespace(name='seeing', modalities=('text', 'image'), limits={}), 0)
+        self.assertEqual(forms[str(original.id)].media_type, 'image/png')
+        self.assertEqual(forms[str(preview.id)].media_type, 'image/png')
+        result = forms[str(revision.id)]
+        self.assertEqual((result.kind, result.text), (prepare.FORM_STUB, revision.visible_name))
 
     async def test_a_broken_file_is_caught(self):
         """Проверка видит то, что должна: псевдосинтаксис строкой, неизвестное утверждение, лишний файл."""

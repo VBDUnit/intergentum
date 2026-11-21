@@ -6074,7 +6074,7 @@ def _данные_объекта(milieu, узел):
         д = с.лампы.get(имя)
         if д is None:
             # лампа не из этого скрипта (тул модуля, файл): данные Blender — из лампы либы
-            д = _ДанныеЛампы.из_либы(_уникальное(с.лампы, узел.name), узел.payload)
+            д = _ДанныеЛампы.из_либы(_уникальное(с.лампы, узел.name), узел.payload, мир.сцена.unit)
             д.узлы.append(узел.id)
             с.лампы[д.name] = д
             с.знаки_ламп = getattr(с, "знаки_ламп", {})
@@ -7185,14 +7185,11 @@ class _ДанныеЛампы(_блендер.LightData):
         self.узлы = []
 
     @classmethod
-    def из_либы(cls, имя, лампа):
+    def из_либы(cls, имя, лампа, единица):
         д = cls(имя)
-        for k, v in _блендер.LightData.from_lib(лампа).as_dict().items():
+        for k, v in _блендер.LightData.from_lib(лампа, единица).as_dict().items():
             setattr(д, k, v)
         return д
-
-    def лампа(self):
-        return self.to_lib()
 
 
 def _новый_объект_лампы(мир, имя, данные, родитель=None):
@@ -7211,7 +7208,7 @@ def _обновить_лампу(мир, данные):
     for nid in list(данные.узлы):
         for nd in мир.узлы():
             if nd.id == nid:
-                nd.payload = данные.лампа()
+                nd.payload = данные.to_lib(мир.сцена.unit)
                 мир.сцена.set_transform(nd)
 
 

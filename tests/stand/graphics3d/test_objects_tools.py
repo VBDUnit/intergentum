@@ -6,6 +6,9 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import importlib
+import math
+
 from tests.stand.graphics3d.test_mesh_tools import MeshToolsStand
 from tests.stand.graphics3d.test_tools import _ToolCalls
 
@@ -46,6 +49,30 @@ class ObjectsToolsStand(_ToolCalls):
         self.assertIn('added camera', text, text)
         self.assertIn('frames the whole scene', text, text)
         self.assertIsNotNone((await self.decoded(scene)).active_camera())
+
+    async def test_area_light_uses_physical_size_and_preserves_saved_brightness(self):
+        masks = importlib.import_module('modules.graphics3d.lib.micro3d_masks')
+        for unit in (1.0, 0.001):
+            with self.subTest(unit=unit):
+                scene = self.m3d.Scene(unit=unit)
+                width, height = 0.04 / unit, 0.025 / unit
+                scene.add_light(self.m3d.AreaLight(width=width, height=height, intensity=0.125),
+                                name='legacy', parent=masks.container(scene))
+                name = f'lights-{unit:g}'
+                self.attach(name, self.m3d.encode_m3d(scene))
+                parameters = f'light_type: AREA\nenergy: 6\nshape: RECTANGLE\nsize: {width}\nsize_y: {height}'
+                text, results = await self.answer('create_object', scene=f'{name}.m3d', type='LIGHT',
+                                                  name='softbox', parameters=parameters)
+                self.assertEqual(len(results), 1, text)
+                result, = results
+                self.attach(name, bytes(await result.read_all_async()))
+                _, (result,) = await self.answer('modify_object', scene=f'{name} (2).m3d', object_name='legacy',
+                                                 parameters='color: [0.8, 0.9, 1]')
+                decoded = await self.decoded(result)
+                lamps = {node.name: node.payload for node in decoded.lights()}
+                self.assertAlmostEqual(lamps['softbox'].luminance(unit), 6 / (math.pi * 0.04 * 0.025))
+                self.assertAlmostEqual(lamps['legacy'].luminance(unit), 0.125)
+                self.assertEqual(lamps['legacy'].color, (0.8, 0.9, 1.0))
 
     async def test_copies_groups_join_and_separate(self):
         self.two_boxes()

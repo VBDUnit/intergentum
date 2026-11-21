@@ -24,7 +24,7 @@ from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, EffectorInputError,
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.graphics3d import formats
 from modules.graphics3d.effectors.cad import CAD_STEPS, sketch_svg_effector
-from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, Micro3dSession, body, find_node,
+from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, SCENE_REVISION_KEY, Micro3dSession, body, find_node,
                                                  limits, multiplier_field)
 from modules.graphics3d.effectors.views import scene_of
 from modules.graphics3d.lib import micro3d
@@ -913,6 +913,7 @@ class ApplySession(Micro3dSession):
         chunk = DetachedBinaryChunk(encode_m3d(scene), type_hint=formats.M3D.hint,
                                     extension=formats.M3D.extensions[0])
         chunk.meta.set(AREA_SEMILOCAL, REPORT_KEY, {'text': text, 'warnings': caught.texts()})
+        chunk.meta.set(AREA_SEMILOCAL, SCENE_REVISION_KEY, True)
         return chunk
 
     @staticmethod
