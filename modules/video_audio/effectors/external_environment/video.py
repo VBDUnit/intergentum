@@ -20,9 +20,10 @@ from fractions import Fraction
 from functools import wraps
 
 from kernel.entities.chunks import TextChunk
-from kernel.multimodal import EffectorInputError, SingleShotSession
+from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.multimodal import END_OF_STREAM, EffectorInputError, EffectorSession, SingleShotSession
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
-from modules.video_audio import pcm, rawimage
+from modules.video_audio import pcm, rawimage, storyboard
 from modules.video_audio.effectors.external_environment.video_host import ChunkPath, install
 from modules.video_audio.lib import microaudio, microimg, microvideo
 
@@ -258,36 +259,9 @@ def _frames(input, parameters, count, with_subtitles):
     """`[картинка кадров]` (+ текст субтитров всего ролика при `with_subtitles`): `count` кадров равномерно по отрезку
     `from_s`…`to_s`, перемоткой к ближайшему ключевому (`exact` — к точному); кадры другого размера отбрасываются."""
     with _open(input, parameters, subtitles=0) as session:
-        if session.video_status is not None:
-            raise VideoInputError(f'the frames cannot be decoded: {session.video_status}')
-        duration = _seconds(session.info.duration)
-        start, end = _span(parameters)
-        start = start or 0.0
-        end = min(end, duration) if end is not None else duration
-        count = max(1, int(count))
-        picked, seen = [], set()
-        for index in range(count):
-            at = start + (end - start) * (index + 0.5) / count
-            session.seek(at, exact=parameters.get('exact', False))
-            frame = session.read()
-            if frame is None or frame.video is None:
-                continue
-            pts = _seconds(frame.video.pts)
-            if pts in seen:
-                continue
-            seen.add(pts)
-            picked.append((pts, frame.video.width, frame.video.height, _bgra(frame.video),
-                           _caption(session, at)))
-    if not picked:
-        raise VideoInputError('no frame could be read from the video')
-    width, height = picked[0][1], picked[0][2]
-    frames = [entry[3] for entry in picked if entry[1] == width and entry[2] == height]
-    times = [entry[0] for entry in picked if entry[1] == width and entry[2] == height]
-    durations = [max(1, int(round(((times[i + 1] if i + 1 < len(times) else end) - times[i]) * 1000)))
-                 for i in range(len(times))]
-    captions = [[entry[0], entry[4]] for entry in picked if entry[1] == width and entry[2] == height]
-    made = rawimage.to_chunk(width, height, frames, durations if len(frames) > 1 else None,
-                             source_format='video', captions=captions)
+        start, end = _frame_range(session, parameters)
+        picked = list(_selected_frames(session, parameters, count, start, end))
+    made = _frame_strip(picked, end)
     if not with_subtitles:
         return [made]
     # Кадры + субтитры всего ролика отдельным текстом (сжатие ленты: видео → картинка и текст, дальше — чужие
@@ -295,3 +269,85 @@ def _frames(input, parameters, count, with_subtitles):
     with _open(input, parameters, video=None, subtitles=0) as subtitles:
         text = cues_text(subtitles.subtitles.cues(None, None)) if subtitles.subtitles is not None else ''
     return [made, TextChunk(text, type_hint='text/plain')] if text else [made]
+
+
+def _frame_range(session, parameters):
+    if session.video_status is not None:
+        raise VideoInputError(f'the frames cannot be decoded: {session.video_status}')
+    duration = _seconds(session.info.duration)
+    start, end = _span(parameters)
+    return start or 0.0, min(end, duration) if end is not None else duration
+
+
+def _selected_frames(session, parameters, count, start, end):
+    count = max(1, int(count))
+    seen, size = set(), None
+    for index in range(count):
+        at = start + (end - start) * (index + 0.5) / count
+        session.seek(at, exact=parameters.get('exact', False))
+        frame = session.read()
+        if frame is None or frame.video is None:
+            continue
+        image = frame.video
+        pts = _seconds(image.pts)
+        if pts in seen:
+            continue
+        seen.add(pts)
+        dimensions = (image.width, image.height)
+        if size is None:
+            size = dimensions
+        if dimensions == size:
+            yield pts, size, _bgra(image), _caption(session, at)
+
+
+def _frame_strip(picked, end):
+    if not picked:
+        raise VideoInputError('no frame could be read from the video')
+    width, height = picked[0][1]
+    times = [entry[0] for entry in picked]
+    durations = [max(1, round((following - at) * 1000)) for at, following in zip(times, times[1:] + [end])]
+    captions = [[at, caption] for at, _, _, caption in picked]
+    return rawimage.to_chunk(width, height, [entry[2] for entry in picked],
+                             durations if len(picked) > 1 else None, source_format='video', captions=captions)
+
+
+def _preview(at, size, pixels):
+    width, height = size
+    frame = microimg.make_frame(width, height, 'bgra8', pixels)
+    side = max(width, height)
+    if side > storyboard.PREVIEW_SIDE:
+        frame = microimg.resize(frame, max(1, round(width * storyboard.PREVIEW_SIDE / side)),
+                                max(1, round(height * storyboard.PREVIEW_SIDE / side)))
+    preview = DetachedBinaryChunk(microimg.encode_png(frame), type_hint='image/png', extension='png')
+    preview.meta.set(AREA_SEMILOCAL, storyboard.TIME_KEY, at)
+    return preview
+
+
+def _storyboard_frames(input, parameters):
+    picked = []
+    with _open(input, parameters, subtitles=0) as session:
+        start, end = _frame_range(session, parameters)
+        for frame in _selected_frames(session, parameters, parameters['count'], start, end):
+            picked.append(frame)
+            yield _preview(*frame[:3])
+    yield _frame_strip(picked, end)
+
+
+class StoryboardSession(EffectorSession):
+    """Превью отобранных кадров по одному, затем многокадровое сырьё для итогового коллажа."""
+
+    def open(self, input):
+        self.input = input
+        self.stream = None
+
+    def setup(self, parameters):
+        self.close()
+        self.stream = _storyboard_frames(self.input, parameters)
+
+    @_video_input
+    def next(self):
+        return next(self.stream, END_OF_STREAM)
+
+    def close(self):
+        if self.stream is not None:
+            self.stream.close()

@@ -15,7 +15,7 @@
 Параметры `native` и `processes` у всех: ядро Rust по `[native].enabled`, предел процессов декода — вычисленный в
 `init` из `[decode].max_processes` и числа ядер машины."""
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Converter, ExternalClass, Field, Schema
-from modules.video_audio import formats
+from modules.video_audio import formats, storyboard
 from modules.video_audio.effectors.common import HEAD_DURATION, PYTHON_COST, VIDEO_DURATION
 
 CONTAINERS = ('mp4', 'quicktime', 'x_matroska', 'webm', 'mp2t')
@@ -82,6 +82,11 @@ def effectors(settings, processes):
                                      Field('exact', 'bool', default=False),
                                      Field('subtitles', 'bool', default=True)) + _span(),
                   routable=False, lossy=True, **pool),
+        Converter(name=storyboard.EFFECTOR,
+                  session=ExternalClass('modules.video_audio.effectors.external_environment.video', 'StoryboardSession'),
+                  pairs=tuple((hint, out) for hint in hints for out in ('image/png', 'image/bgra8')),
+                  parameters=base + (Field('count', 'int', default=settings.keyframes.count),) + _span(),
+                  output_stream=True, routable=False, lossy=True, **pool),
         Converter(name='converter_video_subtitles',
                   session=ExternalClass('modules.video_audio.effectors.external_environment.video', 'SubtitlesSession'),
                   pairs={hint: 'text/plain' for hint in hints},

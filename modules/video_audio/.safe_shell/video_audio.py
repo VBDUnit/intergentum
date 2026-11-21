@@ -1016,7 +1016,7 @@ def _сведения_окнами(имя, источник):
     return итог
 
 
-async def _разобрать_вход(ctx, имя):
+async def _разобрать_вход(ctx, имя, *, сведения_gif=False):
     """Вход по имени → (_Файл, беда); беда — текст ошибки ОС.
 
     Звук и видео — окнами: в рабочий процесс файл целиком не попадает, какого бы размера ни
@@ -1038,6 +1038,8 @@ async def _разобрать_вход(ctx, имя):
     данные, беда = await _прочесть(ctx, имя)
     if беда:
         return None, беда
+    if сведения_gif and _вид_картинки(данные)[0] == "gif":
+        return _разобрать_gif(имя, данные), None
     return _разобрать(имя, данные), None
 
 
@@ -1099,6 +1101,31 @@ def _вид_картинки(данные):
     if данные[:4] == b"RIFF" and данные[8:12] == b"WEBP":
         return "webp", "webp_pipe"
     return None, None
+
+
+def _разобрать_gif(имя, данные):
+    """Сведения GIF по структуре контейнера. Пиксели и LZW не декодируются."""
+    from fractions import Fraction
+
+    mi = _mi()
+    try:
+        сведения = mi.probe(данные)
+    except mi.ImageError as ошибка:
+        raise _БитыйВход("gif") from ошибка
+    файл = _Файл(имя, "картинка")
+    файл.контейнер = "gif"
+    файл.длинное = _ДЛИННЫЕ_КОДЕКИ["gif"]
+    файл.размер = len(данные)
+    задержки = {кадр.duration_ms for кадр in сведения.frame_metas}
+    длительность = сведения.total_duration_ms
+    fps = None
+    if длительность > 0:
+        файл.длительность = длительность / 1000
+        fps = Fraction(сведения.frame_count * 1000, длительность)
+    файл.дорожки.append(_Дорожка("video", "gif", ширина=сведения.width, высота=сведения.height, sar=1,
+                                  кадров=сведения.frame_count, пиксели="bgra", шкала=100,
+                                  fps=fps, частота_кадров=fps if len(задержки) == 1 else None))
+    return файл
 
 
 def _разобрать(имя, данные):
@@ -1990,12 +2017,12 @@ def _описание_входа(номер, ф, имя_для_вывода=None
         строки.append("  Metadata:")
         for к, з in ф.метаданные:
             строки.append("    %-16s: %s" % (к, з))
-    длит = "N/A" if ф.длительность is None or ф.вид in ("картинка", "синтез") \
+    длит = "N/A" if ф.длительность is None or ф.вид == "синтез" \
         else _чч_мм_сс(ф.длительность)
     бит = "%d kb/s" % (ф.битрейт // 1000) if ф.битрейт else "N/A"
     if ф.вид == "звук" and ф.контейнер == "wav":
         строки.append("  Duration: %s, bitrate: %s" % (длит, бит))
-    elif ф.вид == "картинка":
+    elif ф.вид == "картинка" and ф.длительность is None:
         строки.append("  Duration: N/A, bitrate: N/A")
     else:
         строки.append("  Duration: %s, start: %.6f, bitrate: %s" % (длит, ф.начало, бит))
@@ -3352,14 +3379,16 @@ def _поля_дорожки(ф, i, д, кадров_прочитано=None):
     поля += [("codec_type", д.вид), ("codec_tag_string", тег_с), ("codec_tag", тег)]
     длит = ф.длительность
     if д.вид == "video":
+        gif = д.кодек == "gif"
         sar, dar = _сжатие_дробью(д.ширина, д.высота, д.sar)
         шкала = int(д.шкала or 25)
+        частота = д.частота_кадров if gif else д.fps
         поля += [("width", д.ширина), ("height", д.высота), ("coded_width", д.ширина),
                  ("coded_height", д.высота), ("closed_captions", 0), ("film_grain", 0),
                  ("has_b_frames", 0 if д.профиль in ("Baseline", "Constrained Baseline") or
                   д.кодек != "h264" else 2),
                  ("sample_aspect_ratio", sar), ("display_aspect_ratio", dar),
-                 ("pix_fmt", д.пиксели if д.кодек == "h264" else "rgb24"),
+                 ("pix_fmt", д.пиксели if gif or д.кодек == "h264" else "rgb24"),
                  ("level", д.уровень if д.уровень is not None else -99),
                  ("color_range", "unknown"), ("color_space", "unknown"),
                  ("color_transfer", "unknown"), ("color_primaries", "unknown"),
@@ -3370,7 +3399,7 @@ def _поля_дорожки(ф, i, д, кадров_прочитано=None):
             поля += [("is_avc", "true" if ф.контейнер != "mpegts" else "false"),
                      ("nal_length_size", "4" if ф.контейнер != "mpegts" else "0")]
         поля += [("id", "0x%x" % д.id if д.id else "N/A"),
-                 ("r_frame_rate", дл(д.fps) if д.fps else "25/1"),
+                 ("r_frame_rate", дл(частота) if частота else ("0/0" if gif else "25/1")),
                  ("avg_frame_rate", дл(д.fps) if д.fps else "0/0"),
                  ("time_base", "1/%d" % шкала), ("start_pts", 0), ("start_time", "0.000000"),
                  ("duration_ts", int(round(длит * шкала)) if длит else "N/A"),
@@ -3378,7 +3407,7 @@ def _поля_дорожки(ф, i, д, кадров_прочитано=None):
                  ("bit_rate", str(д.битрейт) if д.битрейт else "N/A"), ("max_bit_rate", "N/A"),
                  ("bits_per_raw_sample", "8"),
                  ("nb_frames", str(д.пакетов or д.кадров) if (д.пакетов or д.кадров) and
-                  ф.контейнер.startswith("mov") else "N/A"),
+                  (gif or ф.контейнер.startswith("mov")) else "N/A"),
                  ("nb_read_frames", str(кадров_прочитано) if кадров_прочитано is not None else "N/A"),
                  ("nb_read_packets", "N/A")]
         if д.конфиг:
@@ -3574,7 +3603,8 @@ def _подходит_поток(указание, i, д, номер_вида):
 @command(
     "ffprobe",
     description="Show what is inside a media file: duration, streams, codecs, resolution, "
-                "frame rate, sample rate; -show_entries and -of choose fields and format. "
+                "frame rate, sample rate; -show_entries and -of choose fields and format. GIF timing "
+                "and frame count are read from its structure without decoding pixels. "
                 "Reads only what it needs, so files of any size are fine; a picture is loaded "
                 "whole, up to the shell's whole-file limit (64 MiB by default).",
     result_codes=(0, 1),
@@ -3653,7 +3683,7 @@ class Ffprobe(_Файлы):
                           "full help or, even better, run 'man ffprobe'.\n")
             return 1
         try:
-            ф, беда = await _разобрать_вход(ctx, имя)
+            ф, беда = await _разобрать_вход(ctx, имя, сведения_gif=True)
         except (_БитыйВход, _НетВозможности):
             журнал.ошибка("%s: Invalid data found when processing input\n" % имя)
             return 1
@@ -3673,7 +3703,9 @@ class Ffprobe(_Файлы):
                     continue
                 прочитано = None
                 if считать and д.вид == "video":
-                    if ф.вид == "видео":
+                    if д.кодек == "gif":
+                        прочитано = д.кадров
+                    elif ф.вид == "видео":
                         прочитано = 0
                         ctx.ход("frames")
                         for прочитано, _ in enumerate(_кадры_видео(ф.данные), 1):

@@ -5,8 +5,10 @@
 
 Кадры — эффектором ключевых кадров модуля (сырьё `image/bgra8`), дальше png маршрутом ядра; раскадровка — эффектором
 раскадровки модуля картинок по имени (реплики субтитров в подписях — мета `frame_captions`); нет его — кадры сырьём."""
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
 from kernel.tools import ToolArgument
-from modules.video_audio import texts
+from modules.video_audio import storyboard, texts
 from modules.video_audio.tools.common import (GROUP_VIDEO, TIMEOUT_INFO, TIMEOUT_VIDEO, Refusal, clock, deliver,
                                               descriptor, effector, encode, flag, invoke, number, png_or_raw, raw_of, refusing,
                                               seconds, text, video_input)
@@ -107,12 +109,31 @@ def _video_frames(limit):
 async def video_storyboard(count, video=None, path='', dest='', **span):
     chunk = await video_input(video, path)
     await _decodable(chunk)
-    raw = await invoke('converter_video_keyframes',
-        chunk, _span(span) | {'count': int(number(count, 'count', 1, 64))})
-    storyboard = effector('processor_image_storyboard')
-    if storyboard is not None:
-        raw = await storyboard.invoke_async(raw)
+    parameters = _span(span) | {'count': int(number(count, 'count', 1, 64))}
+    progress = Progress()
+    raw = await progress.run(_read_storyboard(chunk, parameters, progress), 'progress_frames')
+    collage = effector('processor_image_storyboard')
+    if collage is not None:
+        raw = await collage.invoke_async(raw)
     return await deliver(await png_or_raw(raw), dest)
+
+
+async def _read_storyboard(chunk, parameters, progress):
+    frame_number = 0
+    async with effector(storyboard.EFFECTOR).session_async(chunk, parameters) as stream:
+        async for frame in stream:
+            await progress.ctx.kernel_wait_world_resumed_async()
+            if frame.type_hint == 'image/bgra8':
+                return frame
+            if progress.activity is not None:
+                frame_number += 1
+                found, at = frame.meta.find_visible(storyboard.TIME_KEY)
+                if not found:
+                    raise RuntimeError('a storyboard preview has no timestamp')
+                label = TextChunk(texts.text('storyboard_preview', index=frame_number, time=clock(at)))
+                progress.activity.feed.add_message_atomic(Message((label, frame), author=progress.activity.id))
+                progress.clock.restart()
+    raise RuntimeError('the storyboard stream ended without the frame strip')
 
 
 @refusing
@@ -220,11 +241,12 @@ def tools(settings):
            (VIDEO, _optional('times', 'времена через запятую', 'times separated by commas')) + span +
            (_optional('step', 'шаг, секунды (не меньше 0.1)', 'step, seconds (0.1 or more)'),)),
          _video_frames(settings.frames.max_per_call)),
-        (d('video_storyboard', 'Раскадровка фрагмента: count кадров равномерно — одной картинкой с подписями (время и '
-                               'реплика субтитров, если есть). Начинать знакомство с роликом отсюда.',
-           'A storyboard of a fragment: count frames evenly — one picture with captions (time and the subtitle line, '
-           'if any). Start getting to know a clip here.',
-           (VIDEO,) + span + (_optional('count', 'кадров (1–64)', 'frames (1–64)', str(settings.keyframes.count)),)),
+        (d('video_storyboard', 'Раскадровка фрагмента: count точек отбора равномерно. Превью уникальных кадров '
+                               'появляются в ленте тула по мере чтения. Итог — одна картинка с временами и субтитрами.',
+           'A fragment storyboard with count evenly spaced sampling points. Previews of unique frames appear in '
+           'the tool feed as they are read. The result is one picture with timestamps and subtitles.',
+           (VIDEO,) + span + (_optional('count', 'точек отбора (1–64)', 'sampling points (1–64)',
+                                        str(settings.keyframes.count)),)),
          video_storyboard),
         (d('video_subtitles', 'Субтитры фрагмента с временами, текстом; дорожка — номер или язык.',
            'Subtitles of a fragment with times, as text; the track is a number or a language.',

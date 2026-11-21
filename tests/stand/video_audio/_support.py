@@ -21,30 +21,33 @@ __all__ = ('VideoAudioStandCase', 'MODULE', 'GOLDEN')
 
 MODULE = 'video_audio'
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
-SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
+MODULES_DIR = os.path.join(ROOT, 'modules')
 GOLDEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'golden')
-_SET = []
+_SETS = {}
 
 
-def module_set():
-    """Папка набора с копией модуля — одна на процесс тестов."""
-    if not _SET:
+def module_set(names=(MODULE,)):
+    """Папка с копиями набора модулей — одна на набор в процессе тестов."""
+    if names not in _SETS:
         import atexit
         folder = tempfile.mkdtemp(prefix='fmaos-video-audio-')
         atexit.register(shutil.rmtree, folder, True)
-        shutil.copytree(SOURCE_DIR, os.path.join(folder, MODULE), ignore=shutil.ignore_patterns('__pycache__', 'tests'))
-        _SET.append(folder)
-    return _SET[0]
+        for name in names:
+            shutil.copytree(os.path.join(MODULES_DIR, name), os.path.join(folder, name),
+                            ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        _SETS[names] = folder
+    return _SETS[names]
 
 
 class VideoAudioStandCase(ToolsAsyncContractCase):
     OVERRIDES = {}
+    MODULES = (MODULE,)
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.kernel = self.make_tools_kernel(**self.OVERRIDES)
         self.addAsyncCleanup(self._shutdown_pool)
-        load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
+        load_modules(self.kernel, module_set(self.MODULES), {name: {'critical': True} for name in self.MODULES})
         self.room_id, self.root = self.room(self.kernel)
         self.audio = importlib.import_module(f'modules.{MODULE}.lib.microaudio')
         self.pcm = importlib.import_module(f'modules.{MODULE}.pcm')

@@ -45,6 +45,8 @@ cv2.CAP_PROP_FPS)` — у четырёх. Регламент §1-бис: мод�
 **Стыки с другими фасадами — только байты:** `frame.tobytes()`, `cv2.imencode(...)`.
 """
 
+from math import isfinite
+
 _ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_release", "typhon_type",
                "typhon_visible", "typhon_constructor", "typhon_getitem", "typhon_setitem",
                "typhon_len", "typhon_repr", "typhon_str")
@@ -1896,7 +1898,7 @@ class Cv2Module:
         if abs(float(_число(scale, "scale")) - 1.0 / 255) > 1e-6:
             _отказ("only scale=1/255 is allowed here: cv2.multiply(a, b, scale=1/255)")
         кадр = _картинка(self.milieu, _mi.multiply, src1._кадр(), src2._кадр())
-        return ndarray(self.milieu, bytearray(кадр.data), src1._ш, src1._в, 3, 1)
+        return self._в_мат(кадр)
 
     @typhon_visible(
         ("imageops::Blend two images: alpha * a + beta * b + gamma, saturating at 255. "
@@ -1908,15 +1910,23 @@ class Cv2Module:
         self._пара(src1, src2)
         src1._восемь("addWeighted")
         а, б, г = (float(_число(з, "weight")) for з in (alpha, beta, gamma))
+        if not all(isfinite(вес) for вес in (а, б, г)):
+            _отказ("weights and gamma must be finite")
         if а < 0 or б < 0:
             _отказ("alpha and beta must not be negative here")
-        # Сдвиг на половину в обоих шагах: convolve отбрасывает дробь, а нужно округление.
-        первое = _картинка(self.milieu, _mi.convolve, src1._кадр(), [0, 0, 0, 0, а, 0, 0, 0, 0],
-                           scale=1, offset=г + 0.5)
-        второе = _картинка(self.milieu, _mi.convolve, src2._кадр(), [0, 0, 0, 0, б, 0, 0, 0, 0],
-                           scale=1, offset=0.5)
-        кадр = _картинка(self.milieu, _mi.add, первое, второе)
-        return ndarray(self.milieu, bytearray(кадр.data), src1._ш, src1._в, 3, 1)
+        # Насыщение и округление применяются к целой сумме, иначе промежуточные слагаемые теряют точность.
+        левые, правые = src1._живой(), src2._живой()
+        размер = len(левые)
+        организм = self.milieu.organism
+        организм.stress(размер)
+        организм.charge(размер)
+        try:
+            данные = bytearray(размер)
+            for индекс, (л, п) in enumerate(zip(левые, правые, strict=True)):
+                данные[индекс] = round(min(255.0, max(0.0, а * л + б * п + г)))
+        finally:
+            организм.release(размер)
+        return ndarray(self.milieu, данные, src1._ш, src1._в, src1._к, src1._б)
 
     def _суммы(self, src):
         кадр = self._исходный(src)
