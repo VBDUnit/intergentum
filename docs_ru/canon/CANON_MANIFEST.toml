@@ -28,7 +28,7 @@
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "2289a06af00f7d6a0d3738069542f7c6"
 "docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9be444a08a45bee222a15a1dbbb34610"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
-"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "2dbac33c5e124c1dcf5542f68875eeff"
+"docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "733621cf3e5ca38009e9e9ab22f78709"
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "0ccb498f49b194178134ee790b86e64b"
 "docs_ru/canon/architecture/modules/appendix_budget_guard_research_tokens.md" = "9e6401ff13c9613262dd040ffd9c2aa5"
 "docs_ru/canon/architecture/modules/appendix_draft_agent_model_selection_methodology.md" = "0b3a82e78ed7e7cc85dfd5fdd0c4b91c"
@@ -77,8 +77,8 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "f1a0d1af9bf07fe01d9b24584dca98d8"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "5ea7e4835ba1a3de414e3c1de7071219"
-"docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "a019abe3190a20987ab5819fba5f1932"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "b09f93fc62778f51ab7e32178968ce1a"
+"docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "bbbf483c65c3fdad3be822e12b3f8b40"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "13653d5dd211f78d0e9d1a0be48bb0af"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "b928342fc24d106c466c2af338693965"
@@ -1376,4 +1376,9 @@ files = 158
 [[history]]
 date = "2026-11-21"
 verdict = "owner-2026-11-21: historical tool recipient checks (ee1a49c)"
+files = 158
+
+[[history]]
+date = "2026-11-21"
+verdict = "owner-2026-11-21: batched historical recipient checks and position continuation (661fddcd)"
 files = 158
