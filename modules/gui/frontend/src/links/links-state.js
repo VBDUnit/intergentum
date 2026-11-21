@@ -18,7 +18,7 @@
    задачи можно }; rights: Map id → { any,
    targets: Set, crossAny, cross: Set, except: Set — «кому угодно, кроме» }; waits: Map id тула → { from, target };
    canWrite(x, y, sameRoom) → true | false | null (не знаем); watch(fn(what)) — 'caps' | 'rights' | 'waits';
-   onPulse(fn({ from, to, tool })). */
+   onPulse(fn({ from, to, tool })). Архивные запросы относятся к подтверждённой позиции окна. */
 
 import { INTENT } from '../link/commands.js';
 import { NOTICE } from '../stream/command/schema.js';
@@ -33,12 +33,14 @@ export function createLinksState(mirror, commands) {
   // шаблон текста описания: { язык: текст } на всех обязательных языках (schema.js, NOTICE.CAPS)
   const byLang = (v) => (v && typeof v === 'object' ? v : {});
   const rights = new Map();
-  const waits = new Map();
+  const liveWaits = new Map(), noWaits = new Map();
   const watchers = new Set(), pulses = new Set();
   const want = new Set();          // id — спросить в следующей пачке
   let timer = 0;
+  let shown = null, queried = false, awaitingLive = false, archiveStatus = null;
 
   const emit = (what) => { for (const fn of watchers) fn(what); };
+  const archived = () => shown !== null || awaitingLive;
   const isAgent = (slot) => A.present[slot] && A.kind[slot] === KIND.AGENT;
   const ANCESTRY_MAX = 64;         // цепочка эмиттеров длиннее — не бывает; предел — от кольца в модели
   function askWithAncestors(slot) {
@@ -55,13 +57,22 @@ export function createLinksState(mirror, commands) {
   async function flush() {
     timer = 0;
     const all = [...want]; want.clear();
+    if (!archived()) await fetchTargets(all);
+  }
+
+  async function fetchTargets(all, proof = null) {
     if (!all.length) return;
     const no = ++batchNo;
     for (const id of all) asked.set(id, no);
-    const r = await commands.send(INTENT.MESSAGE_TARGETS, { activities: all });
+    const args = proof ? { world_view_shown: proof } : { activities: all };
+    const r = await commands.send(INTENT.MESSAGE_TARGETS, args);
     const ids = all.filter((id) => asked.get(id) === no);
+    if (!ids.length) return;
     for (const id of ids) asked.delete(id);
     const got = (r.value && r.value.rights) || {};
+    if (proof && r.reason !== 'stale_world_view') {
+      setArchiveStatus(r.status === 'done' ? (r.value?.incomplete ? 'partial' : null) : 'unavailable');
+    }
     if (r.status === 'done') {
       for (const id of ids) {
         const v = got[id];
@@ -72,11 +83,54 @@ export function createLinksState(mirror, commands) {
     }
   }
 
+  function setArchiveStatus(status) {
+    if (status === archiveStatus) return;
+    archiveStatus = status;
+    emit('archive_status');
+  }
+
+  function resetRights() {
+    clearTimeout(timer); timer = 0;
+    want.clear();
+    asked.clear();
+    rights.clear();
+    queried = false;
+    setArchiveStatus(null);
+    emit('rights');
+  }
+
+  const offView = mirror.worldView.watch((state) => {
+    if (state.phase === 'idle' && shown) {
+      shown = null;
+      awaitingLive = true;   // до I-кадра возврата в зеркале ещё архивные активности
+      resetRights();
+      return;
+    }
+    if ((state.phase !== 'published' && state.phase !== 'ready') || !state.shown) return;
+    const { revision, intent } = state.shown;
+    if (!shown || shown.revision !== revision || shown.intent !== intent) {
+      shown = { revision, intent };
+      awaitingLive = false;
+      resetRights();
+      emit('view');
+    }
+    if (state.phase === 'ready' && !queried) {
+      queried = true;
+      const all = [...mirror.byId.values()].filter((a) => isAgent(a) && mirror.alive(a)).map((a) => A.id[a]);
+      fetchTargets(all, shown);
+    }
+  });
+
   const offWatch = mirror.watch((ch) => {
     // Новый мир: права — переспросить (created ниже принесёт всех агентов). Ожидания НЕ стираются: их источник —
     // уведомления, не кадры; сервер шлёт полный список при подключении окна, и он приходит раньше первого кадра —
     // стёртый новым миром, он пропал бы до следующей смены ожиданий. Линии рисуются только между живыми нодами.
-    if (ch.world) { rights.clear(); emit('rights'); emit('waits'); }
+    if (ch.world) {
+      if (awaitingLive) { awaitingLive = false; emit('view'); }
+      resetRights();
+      emit('waits');
+    }
+    if (archived()) return;
     for (const a of ch.created) if (isAgent(a)) askWithAncestors(a);
     let gone = false;
     for (const g of ch.gone) if (rights.delete(g.id)) gone = true;
@@ -96,19 +150,22 @@ export function createLinksState(mirror, commands) {
       if (has('create_agent')) caps.createAgent = value.create_agent !== false;
       if (has('send_message')) caps.sendMessage = value.send_message !== false;
       emit('caps');
-    } else if (kind === NOTICE.GRANTS_CHANGED) ask(value.activity);
+    } else if (kind === NOTICE.GRANTS_CHANGED) { if (!archived()) ask(value.activity); }
     else if (kind === NOTICE.WAITS) {
-      waits.clear();
-      for (const w of value.list || []) waits.set(w.tool, { from: w.from, target: w.target });
-      emit('waits');
+      liveWaits.clear();
+      for (const w of value.list || []) liveWaits.set(w.tool, { from: w.from, target: w.target });
+      if (!archived()) emit('waits');
     } else if (kind === NOTICE.WAIT) {
-      if (value.on) waits.set(value.tool, { from: value.from, target: value.target }); else waits.delete(value.tool);
-      emit('waits');
-    } else if (kind === NOTICE.PULSE) for (const fn of pulses) fn(value);
+      if (value.on) liveWaits.set(value.tool, { from: value.from, target: value.target }); else liveWaits.delete(value.tool);
+      if (!archived()) emit('waits');
+    } else if (kind === NOTICE.PULSE && !archived()) for (const fn of pulses) fn(value);
   });
 
   return {
-    caps, rights, waits,
+    caps, rights,
+    get archived() { return archived(); },
+    get archiveStatus() { return archiveStatus; },
+    get waits() { return archived() ? noWaits : liveWaits; },
     // может ли x писать y: true / false / null — ответа ещё нет (права x не спрошены)
     canWrite(x, y, sameRoom) {
       const r = rights.get(x);
@@ -118,6 +175,6 @@ export function createLinksState(mirror, commands) {
     },
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     onPulse(fn) { pulses.add(fn); return () => pulses.delete(fn); },
-    destroy() { offWatch(); offNotice(); clearTimeout(timer); },
+    destroy() { offWatch(); offNotice(); offView(); clearTimeout(timer); asked.clear(); },
   };
 }

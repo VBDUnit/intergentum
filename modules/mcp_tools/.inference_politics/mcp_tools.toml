@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+
+[meta]
+name = "mcp_tools"
+description = "Oversized MCP responses reach the model as attachment names"
+
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "chunk", inner = { assert = "chunk.meta_asserts", inner = { assert = "dict.has_key", key = "*mcp_tools/mcp_tools.output_attachment" } } }
+action = "stub"

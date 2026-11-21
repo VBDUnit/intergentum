@@ -27,7 +27,8 @@ class ConfigsSettings:
 class ToolsSettings:
     required_default: bool = True
     optional_over: int = 20
-    timeout_sec: int = 600
+    timeout_sec: int = 60
+    max_output_kib: int = 16
     required: dict[str, dict[str, bool]] = dataclasses.field(default_factory=dict)
     rename: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
     trust_annotations: bool = True
@@ -93,16 +94,23 @@ class ServerEntry:
     lift: str = ''
     prefix: str = ''
     include_in_skill: bool = True
+    timeout_sec: str = 'default'
+    max_output_kib: str = 'default'
 
 
 @dataclasses.dataclass
 class SkillToolEntry:
     included: bool = True
+    timeout_sec: str = 'default'
+    max_output_kib: str = 'default'
+
+
+AUTO_CONSTRAINT = 'auto'
 
 
 @dataclasses.dataclass
 class SkillArgumentEntry:
-    constraint: str = ''
+    constraint: str = AUTO_CONSTRAINT
 
 
 @dataclasses.dataclass
@@ -195,11 +203,50 @@ LIMIT_NAMES = ('max_notifications', 'max_notifications_per_min', 'max_llm_reques
                'max_llm_answer_len')
 
 
+def settings_key(*parts):
+    """Устойчивый ключ записи по исходным именам MCP."""
+    return '-'.join(part.encode('utf-8').hex() for part in parts)
+
+
+def _inherit(value, default):
+    return default if value == 'default' else int(value)
+
+
+def server_limits(settings, server):
+    entry = settings.servers.get(server)
+    timeout, output = settings.tools.timeout_sec, settings.tools.max_output_kib
+    if entry is not None:
+        timeout = _inherit(entry.timeout_sec, timeout)
+        output = _inherit(entry.max_output_kib, output)
+    return timeout, output
+
+
+def tool_limits(settings, server, tool):
+    timeout, output = server_limits(settings, server)
+    entry = settings.skill_tools.get(settings_key(server, tool))
+    if entry is not None:
+        timeout = _inherit(entry.timeout_sec, timeout)
+        output = _inherit(entry.max_output_kib, output)
+    return timeout, output
+
+
+def _check_limit_overrides(section, entries):
+    for name, entry in entries.items():
+        for field, minimum in (('timeout_sec', 0), ('max_output_kib', 1)):
+            value = getattr(entry, field)
+            if value == 'default':
+                continue
+            if not (len(value) <= 9 and value.isascii() and value.isdecimal() and int(value) >= minimum):
+                raise ValueError(f'настройка mcp_tools {section}.{name}.{field} — default или целое ≥ {minimum}, '
+                                 f'получено {value!r}')
+
+
 def check(settings):
     """Физика чисел: потолки ≥ 1, сроки ≥ 0, версии протокола — известные либе; иначе — ошибка загрузки с именем
     ключа."""
     from modules.mcp_tools.lib.mcpwire import versions
     for name, value in (('protocol.request_timeout_sec', settings.protocol.request_timeout_sec),
+                        ('tools.max_output_kib', settings.tools.max_output_kib),
                         ('protocol.max_frame_mb', settings.protocol.max_frame_mb),
                         ('protocol.max_pending', settings.protocol.max_pending),
                         ('tools.optional_over', settings.tools.optional_over),
@@ -240,4 +287,6 @@ def check(settings):
         raise ValueError(f'настройка mcp_tools logging.level — одно из {LOG_LEVELS}, получено {settings.logging.level!r}')
     if not settings.configs.files:
         raise ValueError('настройка mcp_tools configs.files пуста: нужен хотя бы один файл конфигов')
+    _check_limit_overrides('servers', settings.servers)
+    _check_limit_overrides('skill_tools', settings.skill_tools)
     return settings

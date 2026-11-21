@@ -5,7 +5,6 @@
 # сведения, склейка двух картинок). Последней репликой «модель» сама сверяет ответы.
 
 MARKS = ["grad.png PNG 640x360"]
-OPEN = "/mnt/temp is always open for reading and writing: do not list it in paths"
 LINES = [
     ["convert", "convert -version 2>&1; echo \"EXIT:$?\""],
     ["convert", "convert -list format"],
@@ -26,13 +25,15 @@ def cwd_of(request):
     return rest[:rest.find(">")]
 
 def shell(step, paths, commands, line):
-    return ("SMOKESTEP " + str(step) + "\ntool: run_shell_command\ncommands: \"" + commands + "\"\npaths: \"" + paths +
-            "\"\nline: '" + line + "'\n")
+    paths_line = ("paths: \"" + paths + "\"\n") if paths else ""
+    return ("SMOKESTEP " + str(step) + "\ntool: run_shell_command\ncommands: \"" + commands + "\"\n" +
+            paths_line + "line: '" + line + "'\n")
+
 
 def report(request):
     missing = [mark for mark in MARKS if mark not in request]
     return ("SMOKE DONE: missing=" + " | ".join(missing) + " exits=" + str(request.count("[exit code: 0]")) +
-            " crashes=" + str(request.count("crashed") + request.count("упал")) + " open=" + str(request.count(OPEN)))
+            " crashes=" + str(request.count("crashed") + request.count("упал")))
 
 def agent(request):
     step = request.count("SMOKESTEP ")
@@ -45,10 +46,10 @@ def agent(request):
         item = LINES[step - 2]
         return shell(step, cwd + " rw", item[0], item[1])
     if step == 2 + len(LINES):
-        return shell(step, "/mnt/temp w", "convert", "convert -size 640x360 xc:white /mnt/temp/white.png")
+        return shell(step, "", "convert", "convert -size 640x360 xc:white \"$OUTPUT_DIR/temp/white.png\"")
     if step == 3 + len(LINES):
-        return ("SMOKESTEP " + str(step) + "\ntool: run_python\npackages: Pillow\npaths: /mnt/temp rw\nscript: |\n" +
-                "  from PIL import Image\n  Image.new(\"RGB\", (8, 8)).save(\"/mnt/temp/x.png\")\n")
+        return ("SMOKESTEP " + str(step) + "\ntool: run_python\npackages: Pillow\nscript: |\n" +
+                "  from PIL import Image\n  Image.new(\"RGB\", (8, 8)).save(output_dir + \"/x.png\")\n")
     return report(request)
 
 def human(conversation):

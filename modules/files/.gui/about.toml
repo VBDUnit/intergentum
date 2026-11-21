@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 title = { ru = "Файлы", en = "Files" }
-summary = { ru = "Файловые тулы агентов: читать, искать, править и записывать файлы. Вложения ленты видны как файлы в /mnt/feed, /mnt/temp и /mnt/results — любому тулу и скрипту.", en = "Agents' file tools: read, search, edit and write files. Feed attachments look like files in /mnt/feed, /mnt/temp and /mnt/results — to any tool and script." }
+summary = { ru = "Файловые тулы агентов: читать, искать, править и записывать файлы. Вложения ленты видны как файлы в /mnt/attachments_in_feed_as_files/<id> с учётом доступа к ленте.", en = "Agents' file tools: read, search, edit and write files. Feed attachments look like files under /mnt/attachments_in_feed_as_files/<id>, subject to feed access." }

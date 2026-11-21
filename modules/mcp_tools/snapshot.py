@@ -76,7 +76,8 @@ def tool_restore_body(ctx, tool_activity, i_state, p_states, load_params):
             return None
         meta = _meta_of(ctx, tool_name)
         if fate(meta, state.SETTINGS) == RESTART:
-            return await body.body(**arguments)
+            binding = state.MANAGER.call_binding(tool_name)
+            return await body.invoke_async(activity_id, tool_name, binding, arguments)
         server = (meta or {}).get('mcp.config') or '?'
         raise RestoredBodyError(texts.text('aborted_by_restore', tool=(meta or {}).get('mcp.tool') or tool_name,
                                            server=server))

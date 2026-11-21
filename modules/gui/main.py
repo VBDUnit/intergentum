@@ -38,15 +38,15 @@ def _acts(ctx):
 
 
 def _public_functions(ctx):
-    from kernel.modules import FUNCTION_ASYNC
-    from modules.gui.public import own
-    from kernel.modules import FUNCTION_ATOMIC
-    from modules.gui.public import viewers
+    from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+    from modules.gui.public import descriptions, own, viewers
     for name, function, description in own.FUNCTIONS:
         ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ASYNC)
     for name, function, description in viewers.FUNCTIONS:
         ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_ATOMIC)
-    state.FUNCTIONS = tuple(name for name, *_ in own.FUNCTIONS + viewers.FUNCTIONS)
+    for name, function, description in descriptions.FUNCTIONS:
+        ctx.kernel_register_public_function_atomic(name, function, description, FUNCTION_NON_ATOMIC)
+    state.FUNCTIONS = tuple(name for name, *_ in own.FUNCTIONS + viewers.FUNCTIONS + descriptions.FUNCTIONS)
 
 
 def _assertions(ctx):
@@ -58,8 +58,8 @@ def _assertions(ctx):
 
 
 def _tools(ctx):
-    from modules.gui.tools import ask_user, launch_gui, set_attention
-    tools = launch_gui.TOOLS + ask_user.TOOLS + set_attention.TOOLS
+    from modules.gui.tools import ask_user, launch_gui, set_attention, set_my_function
+    tools = launch_gui.TOOLS + ask_user.TOOLS + set_attention.TOOLS + set_my_function.TOOLS
     for name, descriptor, body in tools:
         ctx.kernel_register_tool_atomic(body=body, **descriptor(state.SETTINGS))
     state.TOOLS = tuple(name for name, *_ in tools)

@@ -3,12 +3,9 @@
 """Прогон строки: правила доступа к файлам, хост библиотеки, исход (арх §0.6, §7; решение архитектора 20.10 по
 доступу к файлам).
 
-**Правила доступа** — как у TyphonHeavy (одна механика вместо двух): лентовые точки ставит модуль сам — `/mnt/feed`
-только чтение, `/mnt/temp` и `/mnt/results` чтение и запись; реальные пути агент объявляет аргументом `paths` строками
-«путь режим» (`r` / `w` / `rw` → режимы библиотеки `ro` / `wo` / `rw`), роль ограничивает этот аргумент обычным
-утверждением. Всё, о чём перечень молчит, для команд не существует. Относительный путь достраивается от рабочей папки
-(глобальная `working_dir` модуля файлов). Стартовое место прогона — рабочая папка, если перечень её открывает, иначе
-`/mnt/temp`. Папку системных шрифтов ОС «только чтение» модуль ставит сам (решение владельца 03.11, `fonts`): команды,
+Встроенные правила открывают каталог вложений и собственную папку данного запуска. Относительные пути
+в аргументе paths разрешаются от рабочей папки. Стартовое место определяется правилами данного запуска.
+Папку системных шрифтов ОС «только чтение» модуль ставит сам (решение владельца 03.11, `fonts`): команды,
 рисующие текст, видят шрифты ОС; фильтр двери шрифтов — в доступе к файлам (`access.FsAccess`). Объявил агент ровно
 этот путь сам — правило модуля не ставится, фильтр двери действует всё равно.
 
@@ -25,8 +22,6 @@ from modules.safe_shell.lib.safeshell.guarded import GuardSetupError, build_rule
 from modules.safe_shell.lib.safeshell.host import Host
 from modules.safe_shell.lib.safeshell.lexer import Limits
 
-FEED, TEMP, RESULTS = '/mnt/feed', '/mnt/temp', '/mnt/results'
-VIRTUAL_RULES = ((FEED, 'ro'), (TEMP, 'rw'), (RESULTS, 'rw'))
 #: Режим папки системных шрифтов ОС — только чтение (решение владельца 03.11).
 FONTS_MODE = 'ro'
 #: Режимы аргумента `paths` (как у TyphonHeavy) → режимы библиотеки.
@@ -82,7 +77,7 @@ def font_rule(declared):
 def check_declared(declared, builtin):
     """Объявленные пути против ленточных точек и друг друга: точку агент не объявляет (она открыта всегда, имя
     общесистемное и не переопределяется), путь — один раз. Отказ своим текстом, до сборки набора: иначе агенту ушёл
-    бы текст библиотеки о «двух правилах на один путь» (трасса sandal 09.11, `paths: /mnt/temp w`)."""
+    бы текст библиотеки о «двух правилах на один путь» (трасса sandal 09.11, `paths: проекция w`)."""
     seen = set()
     for path, _mode in declared:
         if path in builtin:
@@ -92,7 +87,14 @@ def check_declared(declared, builtin):
         seen.add(path)
 
 
-def rules_for(paths_text):
+def feed_directories():
+    ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic('files'):
+        return ()
+    return ctx.kernel_call_module_function_atomic('files', 'feed_directories')
+
+
+def rules_for(paths_text, directories=None):
     """Перечень правил и стартовое место прогона по аргументу `paths` → `(правила, место)`; иначе `PathsError`."""
     base_dir = working_dir()
     declared = []
@@ -114,15 +116,24 @@ def rules_for(paths_text):
         if normalized is None:
             raise PathsError(line=line)     # не сводится к пути: «/» на его месте открыл бы всю файловую систему
         declared.append((normalized, MODES[mode]))
-    check_declared(declared, dict(VIRTUAL_RULES))
-    rules = list(VIRTUAL_RULES) + font_rule(declared) + declared
+    if directories is None:
+        directories = feed_directories()
+    mounts = []
+    if len(directories) > 1:
+        root, output_dir, *_ = directories
+        mounts = [(root, 'ro'), (output_dir, 'rw')]
+        for path, mode in declared:
+            if path == root or path.startswith(root + '/'):
+                raise PathsError(builtin=path, builtin_mode='ro' if mode == 'ro' else 'rw')
+    check_declared(declared, dict(mounts))
+    rules = mounts + font_rule(declared) + declared
     try:
         built = build_rules(rules, style=path_style())
     except GuardSetupError as error:
         raise PathsError(reason=str(error)) from None
     place = normalize(base_dir, '/', path_style()) if base_dir else None
     if place is None or built.набор.resolve(place) in CLOSED:
-        place = TEMP
+        place = directories[1] + '/temp' if mounts else '/'
     return rules, place
 
 
@@ -169,11 +180,13 @@ def open_host():
     return host
 
 
-async def run_line(line, allowed, rules, place):
+async def run_line(line, allowed, rules, place, output_dir=None):
     """Исполнить строку на хосте модуля с правилами этого прогона → `RunOutcome` библиотеки; смерть процесса —
     `WorkerDied` вызывающему."""
     host = state.HOST
     try:
-        return await host.run(line, allowed, location=place, rules=rules, base=place)
+        variables = {'OUTPUT_DIR': output_dir} if output_dir else None
+        return await host.run(line, allowed, variables=variables, location=place, rules=rules, base=place,
+                              allow_closed_base=output_dir is None)
     finally:
         report_faults(host)

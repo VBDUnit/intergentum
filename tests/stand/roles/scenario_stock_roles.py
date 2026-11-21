@@ -81,7 +81,27 @@ class ConciergeRoleTest(RolesStandCase):
         self.allow_loud('roles.unknown_tool_in_role')
         with open(CONCIERGE, encoding='utf-8') as stream:
             self.put_role('concierge.md', stream.read(), folder=self.own_shelf)
-        self.assertTrue(await self.call_async('roles_build', 'concierge'))
+        messages = await self.call_async('roles_build', 'concierge')
+        self.assertTrue(messages)
+        prose = '\n'.join(chunk.text for msg in messages for chunk in msg.chunks_non_atomic())
+        self.assertNotIn('A worker can access additional MCP tools', prose)
+
+    async def test_worker_requires_mcp_module_for_mcp_skill(self):
+        self.allow_loud('roles.unknown_tool_in_role', 'roles.role_file_invalid')
+        worker = os.path.join(SOURCE_DIR, '.roles', 'worker.md')
+        with open(worker, encoding='utf-8') as stream:
+            source = stream.read()
+        self.put_role('worker.md', source, folder=self.own_shelf)
+        ctx = self.code('state').CTX
+        worker = self.code('rolefile').parse(ctx, source)
+        grant = next(right for right in worker.tools if right['tool'] == 'load_skill')
+        tree = ctx.kernel_parse_assertion_tree_non_atomic(grant['arguments']['skill_name']['constraint'],
+                                                          'yaml', strict=True)
+        self.assertIs(await ctx.kernel_check_assertion_tree_async(tree, 'files'), True)
+        self.assertIsNot(await ctx.kernel_check_assertion_tree_async(tree, 'mcp'), True)
+        messages = await self.call_async('roles_build', 'worker')
+        prose = '\n'.join(chunk.text for msg in messages for chunk in msg.chunks_non_atomic())
+        self.assertNotIn('When external MCP tools would help', prose)
 
 
 CONSULTANT = os.path.join(SOURCE_DIR, '.roles', 'consultant.md')
@@ -146,8 +166,7 @@ SKILL_AUTHOR = os.path.join(SOURCE_DIR, '.roles', 'skill_author.md')
 END_OF_TURN = ('A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent '
                'you speak only with send_message; plain text is seen by the human only.')
 SENDER = 'A message from another agent starts with "From: <id>"; a message without it is from the human.'
-MOUNTS = ('/mnt/feed — attachments of the feed that called you, read only; /mnt/results — what you put there comes '
-          'back to you as an attachment; /mnt/temp — vanishes together with the tool call.')
+MOUNTS = '/mnt/attachments_in_feed_as_files/<your id>/'
 FINISH = 'When done, call finish_task.'
 #: Ключи отчёта строками «КЛЮЧ:» — сняты: отчёт разделами Markdown.
 OLD_REPORT_KEYS = ('STATUS', 'EVIDENCE', 'ARTIFACTS', 'NOT_DONE', 'OPEN_ISSUES', 'OUTPUT:')

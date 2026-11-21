@@ -8,12 +8,16 @@ LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
 
 BANK = {
+    'effective_limits': {'ru': 'Таймаут {timeout} с (0 — без срока), порог текстового вывода {output} КиБ.',
+                         'en': 'Timeout {timeout} s (0 means no timeout), inline output threshold {output} KiB.'},
+    'output_attachment': {'ru': 'Полный текст ответа ({size} байт) во вложении {name}. Читайте его порциями.',
+                          'en': 'The full response text ({size} bytes) is attached as {name}. Read it in parts.'},
     'skill_list_unavailable': {'ru': 'Список тулов пока недоступен.', 'en': 'The tool list is currently unavailable.'},
     'skill_bad_schema': {'ru': 'Не удалось разобрать схему аргументов.', 'en': 'The argument schema could not be read.'},
     'skill_not_registered': {'ru': 'Регистрация тула не состоялась. Подробности в оповещениях.',
                              'en': 'Tool registration failed. See notifications for details.'},
-    'skill_tool_constraints': {'ru': 'Выдача права приостановлена до исправления ограничений аргументов.',
-                               'en': 'This permission is withheld until the argument constraints are fixed.'},
+    'skill_tool_constraints': {'ru': 'Право на этот тул не выдаётся. Подробности указаны рядом с аргументами.',
+                               'en': 'Permission to use this tool is withheld. See the argument details.'},
     'skill_required': {'ru': 'Обязательный аргумент', 'en': 'Required argument'},
     'skill_missing_constraint': {'ru': 'Введите ограничение для обязательного аргумента.',
                                  'en': 'Enter a constraint for this required argument.'},

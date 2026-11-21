@@ -13,7 +13,7 @@
 регистрирует этот модуль, а не ядро. Синхронные: родословная — в памяти, поиск — атомарными чтениями."""
 from kernel.entities.activity import AGENT, ROOM, TOOL
 from kernel.rules import AssertionContextError, kit
-from modules.basic_tools.common import find, is_agent, nearest_ancestor, parse_id
+from modules.basic_tools.common import is_agent, nearest_ancestor, parse_id
 
 PARENT_AGENT = 'activity.is_parent_agent_of_caller'
 PARENT_TOOL = 'activity.is_parent_tool_of_caller'
@@ -42,7 +42,7 @@ def _target(argument, ctx):
 
 
 def _alive(activity_id, ctx):
-    activity = find(activity_id)
+    activity = ctx.find_activity(activity_id)
     if activity is None:
         return None, kit.fail(ctx, f'активности {activity_id.value} нет в этом мире',
                               f'activity {activity_id.value} is not in this world')
@@ -72,7 +72,8 @@ def _nearest_parent(argument, ctx, agents, ru, en):
     me, why = _alive(_caller(ctx), ctx)
     if why is not None:
         return why
-    nearest = nearest_ancestor(me.lineage, agents=agents, tools=not agents, room_id=me.room_id)
+    nearest = nearest_ancestor(me.lineage, agents=agents, tools=not agents, room_id=me.room_id,
+                               lookup=ctx.find_ancestor)
     return True if nearest is not None and nearest.id == target else kit.fail(ctx, ru, en)
 
 
@@ -104,11 +105,13 @@ def _child(argument, ctx, nearest, ru, en):
     target, why = _alive(target_id, ctx)
     if why is not None:
         return why
-    if find(caller) is None:
-        return _alive(caller, ctx)[1]
+    _sender, why = _alive(caller, ctx)
+    if why is not None:
+        return why
     if target.lineage and target.id != caller and is_agent(target):
         if nearest:
-            parent = nearest_ancestor(target.lineage, agents=True, tools=False, room_id=target.room_id)
+            parent = nearest_ancestor(target.lineage, agents=True, tools=False, room_id=target.room_id,
+                                      lookup=ctx.find_ancestor)
             if parent is not None and parent.id == caller:
                 return True
         elif _in_lineage(target, caller, (AGENT,)):
@@ -128,7 +131,7 @@ def is_nearest_child_agent_of_caller(argument, ctx=None):
 
 
 def _descriptor(name, body, ru, en):
-    return dict(name=name, body=body, schema=(), sync_allowed=True, description=ru,
+    return dict(name=name, body=body, schema=(), sync_allowed=True, description=ru, history_safe=True,
                 prose={'ru': lambda params, text=ru: text, 'en': lambda params, text=en: text})
 
 

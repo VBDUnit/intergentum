@@ -3,7 +3,7 @@
 """Модуль работы с файлами — `files` (арх `architecture_module_files.md`), заходы 1–2.
 
 Затеняет всё семейство файловых актов ядра (`fs.*`, `fs.binary.*`, синхронные и `_async`) обёрнутыми актами:
-обёртка-маршрутизатор (`router.py`) ведёт лентовые точки `/mnt/feed`, `/mnt/temp`, `/mnt/results` над лентами
+обёртка-маршрутизатор (`router.py`) ведёт лентовые точки `/mnt/attachments_in_feed_as_files/<id>` над лентами
 (`feed.py`), виртуальные диски — FAT32-телом, реальные пути — телу (`acts/shadow.py`), а оно —
 оригиналу ядра целиком. Любой тул любого модуля, скрипт TyphonHeavy или Python, команда оболочки получают вложения
 лент как файлы бесплатно. Плюс рабочая папка `{{global.working_dir}}`, известные папки ОС, канонизация путей.
@@ -34,8 +34,9 @@ def _acts(ctx):
     names = []
     for name, body, categories, description in known_dir.ACTS + links.ACTS:
         argument = ActArgument('kind', kind='str') if name == known_dir.NAME else ActArgument('path', kind='path')
-        ctx.kernel_register_act_atomic(name, body, categories, (argument,), SYNC, description, kind=KIND_BARE,
-                                       visibility=PUBLIC)
+        wrapper = router.read_link_wrapper if name == links.NAME else None
+        ctx.kernel_register_act_atomic(name, body, categories, (argument,), SYNC, description,
+                                       kind=KIND_WRAPPED if wrapper else KIND_BARE, visibility=PUBLIC, wrapper=wrapper)
         names.append(name)
     for name, body, mode, prototype in (
             (listing.NAME, listing.names, SYNC, act_names.FS_DIR_LIST_ACT_NAME),
@@ -173,6 +174,10 @@ def _public_functions(ctx):
         ('is_virtual_path', api.is_virtual_path, 'Путь на виртуальном носителе (лентовые точки, тома в ОЗУ)? Та же '
          'логика, что утверждение path.on_virtual: относительный — от рабочей папки, путь канонизуется; → bool.',
          FUNCTION_NON_ATOMIC),
+        ('feed_directories', api.feed_directories, 'Доступные папки вложений: корень, своя лента и лента эмиттера.',
+         FUNCTION_ATOMIC),
+        ('feed_attachment', api.feed_attachment, 'Существующий бинарный чанк по абсолютному пути к вложению.',
+         FUNCTION_ATOMIC),
         ('get_known_dir', api.get_known_dir, 'Путь известной папки ОС по виду (documents, user_home, temp, videos, '
          'pictures, music, downloads, desktop); нет у ОС — папка в «Документах».', FUNCTION_NON_ATOMIC),
         ('set_working_directory_pf', api.set_working_directory_pf, 'Сменить рабочую папку {{global.working_dir}} '
@@ -224,7 +229,6 @@ def init(ctx):
     state.reset()
     state.CTX = ctx
     state.SETTINGS = ctx.kernel_get_module_settings_atomic(schema.FilesSettings)
-    state.POINTS = tuple(state.SETTINGS.feed_projection.points)
     state.PLATFORM = _platform(ctx)
     _acts(ctx)
     _shadows(ctx)

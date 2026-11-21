@@ -41,19 +41,17 @@ DESCRIPTION = {
           'commands перечисли команды, которые понадобятся.\n'
           'Доступные команды ({{command_count}}):\n{{commands}}\n'
           '{{#lod}} Правила синтаксиса: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
-          'Файлы: /mnt/feed — вложения ленты вызвавшего, только чтение; /mnt/temp — своя рабочая папка, пропадёт '
-          'вместе с прогоном; /mnt/results — что положишь, вернётся вызвавшему; папка шрифтов операционной системы — '
-          'файлы шрифтов (.ttf, .otf, .ttc, .otc), только чтение. Пути пиши прямой чертой (C:/data/x.txt) или в кавычках: '
-          'обратная черта без кавычек экранирует следующий знак, как в любой оболочке.',
+          'Читай вложения вызвавшего агента из /mnt/attachments_in_feed_as_files/<id агента>/. '
+          'Готовые файлы сохраняй в "$OUTPUT_DIR/имя", черновики — в "$OUTPUT_DIR/temp/имя". '
+          'Файлы шрифтов ОС доступны на чтение. Пути пиши прямой чертой (C:/data/x.txt) или в кавычках.',
     'en': 'Run a line in a command shell. Everything is forbidden except the commands listed below, and in each command '
           'everything is forbidden except what its description says. Returns the output, the diagnostics and the exit '
           'code. List the commands you will need in the commands argument.\n'
           'Available commands ({{command_count}}):\n{{commands}}\n'
           '{{#lod}} Syntax rules: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
-          'Files: /mnt/feed — attachments of the caller\'s feed, read only; /mnt/temp — your own working folder, gone '
-          'with the run; /mnt/results — what you put there returns to the caller; the font folder of the operating '
-          'system — font files (.ttf, .otf, .ttc, .otc), read only. Write paths with forward slashes (C:/data/x.txt) or in '
-          'quotes: an unquoted backslash escapes the next character, as in any shell.',
+          'Read the calling agent’s attachments under /mnt/attachments_in_feed_as_files/<agent id>/. '
+          'Save final files to "$OUTPUT_DIR/name" and editable drafts to "$OUTPUT_DIR/temp/name". '
+          'OS font files are read-only. Use forward slashes for paths (C:/data/x.txt) or quote them.',
 }
 
 
@@ -139,8 +137,9 @@ def _report_worker_died(used, error):
 
 async def run_shell_command(line, commands, paths=None, context=None):
     used = inspect(line, state.HOST.limits).command_names
+    directories = shell.feed_directories()
     try:
-        rules, place = shell.rules_for(paths)
+        rules, place = shell.rules_for(paths, directories)
     except shell.PathsError as error:
         refusal = (texts.text('bad_paths', line=error.line) if error.line is not None
                    else texts.text(f'paths_builtin_{error.builtin_mode}', path=error.builtin) if error.builtin is not None
@@ -152,7 +151,8 @@ async def run_shell_command(line, commands, paths=None, context=None):
         token = CURRENT.set(progress)
         watcher = state.CTX.kernel_spawn_task_non_atomic(progress.watch, name='safe_shell progress')
         try:
-            outcome = await shell.run_line(line, _allowed(commands), rules, place)
+            outcome = await shell.run_line(line, _allowed(commands), rules, place,
+                                           output_dir=directories[1] if len(directories) > 1 else None)
         finally:
             progress.closed = True
             watcher.cancel()

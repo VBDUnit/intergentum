@@ -47,9 +47,9 @@ class AssertionsTest(ToolsCase):
         self.assertFalse(self.tree({'assert': 'path.exists'}).is_sync_allowed)
 
     async def test_virtual_and_real(self):
-        self.assertIs(await self.check({'assert': 'path.on_virtual'}, '/mnt/temp/x.txt'), True)
+        self.assertIs(await self.check({'assert': 'path.on_virtual'}, '/mnt/attachments_in_feed_as_files/agent_fixture/temp/x.txt'), True)
         self.assertIs(await self.check({'assert': 'path.on_real'}, self.rel('x.txt')), True)
-        self.assertIsNot(await self.check({'assert': 'path.on_real'}, '/mnt/feed/x.txt'), True)
+        self.assertIsNot(await self.check({'assert': 'path.on_real'}, '/mnt/attachments_in_feed_as_files/agent_fixture/x.txt'), True)
 
     async def test_a_relative_path_is_judged_from_the_working_folder_like_the_tool(self):
         """Право судит фактический путь (арх §11): тул разрешает относительный путь от рабочей папки, значит и

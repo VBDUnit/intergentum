@@ -3,7 +3,7 @@
 """Нагрузка лентовых точек модуля работы с файлами — только под `--slow`: тысячи вложений в ленте эмиттера (перечень
 и чтение по имени — сканированием ленты заново на каждый вызов, словарей нет), холодное большое тело (синхронное
 чтение честно отвечает «Resource temporarily unavailable», асинхронное и окнами — читает), шестнадцать потоков на
-одном файле (дописывания не теряются), параллельные тулы, каждый в своей `/mnt/temp` (чужое не видно, своё не
+одном файле (дописывания не теряются), параллельные тулы, каждый в своей папке черновиков (чужое не видно, своё не
 теряется).
 
 Пороги — с пятикратным запасом над замером 22.10 на машине разработки (перечень 2000 вложений — около 0,05 с)."""
@@ -22,7 +22,7 @@ from tests.contract.sync._support import deadline_sanity
 from tests.stand.files._support import FilesStandCase
 
 ATTACHMENTS = 2000
-#: Потолок перечня `/mnt/feed` с `ATTACHMENTS` вложениями и чтения каждого по имени, с.
+#: Потолок перечня вложений эмиттера с `ATTACHMENTS` вложениями и чтения каждого по имени, с.
 LIST_CEILING = 1.0
 READ_ALL_CEILING = 60.0
 BIG = 64 * 1024 * 1024
@@ -42,11 +42,12 @@ class FeedLoadTest(FilesStandCase):
 
         async def scenario():
             started = world.perf_counter()
-            names = [entry.name for entry in self.act(act_names.FS_DIR_LIST_ACT_NAME).run('/mnt/feed').value]
+            names = [entry.name for entry in self.act(act_names.FS_DIR_LIST_ACT_NAME).run(self.emitter_feed).value
+                     if not entry.is_dir]
             listed = world.perf_counter() - started
             started = world.perf_counter()
             for i in range(0, ATTACHMENTS, 7):
-                data = self.act(act_names.FS_FILE_READ_ACT_NAME).run(f'/mnt/feed/file{i:05d}.txt').value
+                data = self.act(act_names.FS_FILE_READ_ACT_NAME).run(f'{self.emitter_feed}/file{i:05d}.txt').value
                 assert data == f'body {i}'.encode(), (i, data)
             return len(names), listed, world.perf_counter() - started
 
@@ -71,17 +72,17 @@ class FeedLoadTest(FilesStandCase):
         async def scenario():
             sync_error = None
             try:
-                self.act(act_names.FS_FILE_READ_ACT_NAME).run('/mnt/feed/big.bin')
+                self.act(act_names.FS_FILE_READ_ACT_NAME).run(self.emitter_feed + '/big.bin')
             except OSError as error:
                 sync_error = error.errno
             read_async = act_names.async_twin(act_names.FS_BINARY_READ_ACT_NAME)
             total = 0
             for offset in range(0, BIG, WINDOW * 8):
-                window = (await self.act(read_async).run_async('/mnt/feed/big.bin', offset, WINDOW)).value
+                window = (await self.act(read_async).run_async(self.emitter_feed + '/big.bin', offset, WINDOW)).value
                 assert window == pattern[offset:offset + WINDOW], offset
                 total += len(window)
             whole = (await self.act(act_names.async_twin(act_names.FS_FILE_READ_ACT_NAME)).run_async(
-                '/mnt/feed/big.bin')).value
+                self.emitter_feed + '/big.bin')).value
             return sync_error, total, len(whole)
 
         value, error, _feed = await self.in_tool(scenario, seconds=110)
@@ -99,12 +100,12 @@ class FeedLoadTest(FilesStandCase):
 
         def one(index):
             for i in range(rounds):
-                append.run('/mnt/temp/log.txt', f'[{index}.{i}]'.encode())
+                append.run(self.draft_dir + '/log.txt', f'[{index}.{i}]'.encode())
 
         async def scenario():
-            self.act(act_names.FS_FILE_WRITE_ACT_NAME).run('/mnt/temp/log.txt', b'')
+            self.act(act_names.FS_FILE_WRITE_ACT_NAME).run(self.draft_dir + '/log.txt', b'')
             await asyncio.gather(*(run_blocking(one, index, sanity=deadline_sanity(100)) for index in range(appenders)))
-            return self.act(act_names.FS_FILE_READ_ACT_NAME).run('/mnt/temp/log.txt').value
+            return self.act(act_names.FS_FILE_READ_ACT_NAME).run(self.draft_dir + '/log.txt').value
 
         value, error, _feed = await self.in_tool(scenario, seconds=110)
         self.assertIsNone(error, repr(error))
@@ -121,10 +122,10 @@ class FeedLoadTest(FilesStandCase):
             read = self.act(act_names.async_twin(act_names.FS_FILE_READ_ACT_NAME))
             listing = self.act(act_names.async_twin(act_names.FS_DIR_LIST_ACT_NAME))
             for i in range(FILES_PER_TOOL):
-                await write.run_async(f'/mnt/temp/t{index}_{i}.txt', f'{index}:{i}'.encode())
+                await write.run_async(f'{self.draft_dir}/t{index}_{i}.txt', f'{index}:{i}'.encode())
                 await asyncio.sleep(0)
-            back = [(await read.run_async(f'/mnt/temp/t{index}_{i}.txt')).value for i in range(FILES_PER_TOOL)]
-            names = sorted(entry.name for entry in (await listing.run_async('/mnt/temp')).value)
+            back = [(await read.run_async(f'{self.draft_dir}/t{index}_{i}.txt')).value for i in range(FILES_PER_TOOL)]
+            names = sorted(entry.name for entry in (await listing.run_async(self.draft_dir)).value)
             outcomes[index] = (back, names)
             return None
 

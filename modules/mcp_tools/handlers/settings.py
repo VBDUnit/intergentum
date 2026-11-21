@@ -31,7 +31,9 @@ def _without_bookkeeping(settings):
     servers = {name: entry for name, entry in servers.items() if entry != schema.ServerEntry()}
     imports = {name: dataclasses.replace(entry, status='', title='') for name, entry in settings.imports.items()
                if entry.enabled}
-    return dataclasses.replace(settings, servers=servers, imports=imports, skill_tools={}, skill_arguments={})
+    tools = {key: dataclasses.replace(entry, included=True) for key, entry in settings.skill_tools.items()}
+    tools = {key: entry for key, entry in tools.items() if entry != schema.SkillToolEntry()}
+    return dataclasses.replace(settings, servers=servers, imports=imports, skill_tools=tools, skill_arguments={})
 
 
 def _switches(settings):
@@ -55,10 +57,9 @@ async def on_settings_changed(payload):
     if manager is None:
         return None
     manager.settings = settings
-    if previous is not None and (previous.skill_tools != settings.skill_tools or
-                                 previous.skill_arguments != settings.skill_arguments):
-        catalog_changed(ctx)
     if previous is not None and _without_bookkeeping(previous) == _without_bookkeeping(settings):
+        if previous.skill_tools != settings.skill_tools or previous.skill_arguments != settings.skill_arguments:
+            catalog_changed(ctx)
         # Значение входа `${input:…}` — секрет: в значениях его нет, смену называет только `changed` события.
         if any(key.startswith(INPUTS_PREFIX) for key in payload.changed):
             manager.retry_inputs()
@@ -78,4 +79,5 @@ async def on_settings_changed(payload):
             manager.resync(record)
     if previous is None or previous.roots.paths != settings.roots.paths:
         await manager.roots_changed_async()
+    catalog_changed(ctx)
     return None

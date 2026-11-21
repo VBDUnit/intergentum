@@ -4,8 +4,8 @@
 
 Первая половина эмерджентного вызова тула: нашёл вызов в тексте → под тем же замком поставил ответ (слот или
 заполненный отказ) → права → инструментальная активность. `init`: состояние → настройки → детектор и алгоритм
-оценки → утверждения → публичные функции → тулы каталога → подписки последними; `unload` — обратно. Состояния в
-кадре снимка нет: функции состояния — `None`; тулы каталога — контракт РЕСТАРТ."""
+оценки → утверждения → публичные функции → тулы каталога → подписки последними; `unload` — обратно.
+В снимке сохраняются сведения для исторического подбора адресатов. Тулы каталога — контракт РЕСТАРТ."""
 from modules.recognizer import schema, state
 
 #: Приоритет обработчиков ленты (ТЗ §2.3, вердикт Р7): первым из синхронных — напечатанный вызов приходит в ленту с
@@ -135,11 +135,17 @@ def unload(ctx):
 
 
 def get_i_state(ctx, capture, tool_activities):
-    return None
+    from modules.recognizer.rights import history
+
+    return history.capture(ctx)
 
 
 def get_p_state(ctx, capture, tool_activities, prev_i, prev_p_list):
-    return None
+    from modules.recognizer.rights import history
+
+    current = history.capture(ctx)
+    previous = prev_p_list[-1] if prev_p_list else prev_i
+    return None if current == previous else current
 
 
 def restore_state(ctx, i_state, p_state_list, load_params):

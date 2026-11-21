@@ -1131,6 +1131,10 @@ class FastNativeAcceleratedRenderer(Renderer):
         return raster_support(name)
 
     def _render_frame(self, scene, camera_node, width, height, want_normal=False, **kw):
+        fb, _ = self._render_frame_and_engine(scene, camera_node, width, height, want_normal=want_normal, **kw)
+        return fb
+
+    def _render_frame_and_engine(self, scene, camera_node, width, height, want_normal=False, **kw):
         """Маршрут кадра — как у растров (АРХ_СВЕТ_КАМЕРЫ §4.1, `render/cube.py`): нелинейная камера — кубом из 6
         проходов на устройстве, глубина резкости — накоплением проходов по линзе; иначе — один проход. Устройство —
         одно на все проходы; что не нарисовано на нём — весь кадр сканлайном с `GpuFallbackWarning`."""
@@ -1141,7 +1145,7 @@ class FastNativeAcceleratedRenderer(Renderer):
         h.stress()
         h.stress_amount(width * height / 256.0)
         if self._fallback_reason is not None:
-            return self._scanline(scene, camera_node, width, height, want_normal, kw)
+            return self._scanline(scene, camera_node, width, height, want_normal, kw), ProjectionRenderer.name
         dev, why, suspicion = None, None, None
         notes = set()
 
@@ -1172,7 +1176,7 @@ class FastNativeAcceleratedRenderer(Renderer):
         # Device and temporary native buffers are released before reserving software resources.
         if why is not None:
             self._failure(why)
-            return self._scanline(scene, camera_node, width, height, want_normal, kw)
+            return self._scanline(scene, camera_node, width, height, want_normal, kw), ProjectionRenderer.name
         if suspicion is not None:
             fb = self._scanline(scene, camera_node, width, height, want_normal, kw)
             try:
@@ -1184,11 +1188,11 @@ class FastNativeAcceleratedRenderer(Renderer):
                 raise
             # Legitimately uniform/dark/empty: software agrees, no false device-failure warning.
             # Reuse the single software confirmation instead of rendering a third time.
-            return fb
+            return fb, ProjectionRenderer.name
         if notes:
             _warnings.warn(GpuApproxWarning("FastNativeAccelerated: approximated — " + "; ".join(sorted(notes))),
                            stacklevel=3)
-        return fb
+        return fb, "native_software" if dev.software else self.name
 
     def _failure(self, why):
         if self._batch_depth:

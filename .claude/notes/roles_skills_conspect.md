@@ -102,8 +102,7 @@ n вызовов в одном сообщении → n сообщений-от�
 - Ожидание ответа — обычная пауза: инференс не будит агента его же сообщениями.
 
 ### 2.8 Лента как файлы (110 §13, §7.2)
-`/mnt/feed` — вложения эмиттера (ro); `/mnt/temp` — свои, умирают с вызовом; `/mnt/results` — своё, уйдёт вызвавшему
-через `forward_group`. Строка мира для ролей с файловыми тулами — обязательна (навык `roles` §8).
+`/mnt/attachments_in_feed_as_files/<id>` — вложения указанной ленты. Прямой эмиттер доступен на чтение, собственная лента принимает готовые файлы и имеет подкаталог `temp/` для черновиков. Готовые файлы доставляет пересылка через `forward_group`. Строка мира для ролей с файловыми тулами — обязательна (навык `roles` §8).
 
 ### 2.9 Сжатие
 Ролевые сообщения и права — `compress.disable=1`, `no_forward`. Слот защищён счётчиком `compress.disable`.
@@ -239,7 +238,7 @@ n вызовов в одном сообщении → n сообщений-от�
 - «A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent you speak only
   with send_message; plain text is seen by the human only.» (+ у субагентов «When done, call finish_task.»)
 - «A message from another agent starts with "From: <id>"; a message without it is from the human.»
-- В ролях с файловыми тулами — строка про `/mnt/feed`, `/mnt/results`, `/mnt/temp`.
+- В ролях с файловыми тулами — строка про `/mnt/attachments_in_feed_as_files/<твой id>`.
 
 **Финальный ответ** — `finish_task(answer)` разделами Markdown: `## Status` (done/partial/blocked/failed),
 `## Result` (≤~300 слов), `## Evidence`, `## Artifacts`, `## Assumptions`, `## Not done`. Не строки `STATUS:`

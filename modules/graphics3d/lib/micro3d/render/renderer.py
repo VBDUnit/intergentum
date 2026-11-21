@@ -40,6 +40,7 @@ class Renderer:
       * `channels=[...]` — прежний G-buffer (color → Framebuffer, depth, normal, mask) — сахар.
     """
     name = "base"
+    default_samples = 1
     #: затеняет ли рендерер поверхности (физика кадра — гейт Э5 для каждого затеняющего)
     shades = False
     #: отражают ли поверхности окружение (ТЗ_ОКРУЖЕНИЕ E0; класс — умолчание для наследников без __init__)
@@ -139,12 +140,14 @@ class Renderer:
                 kw["progress"] = ProgressWatch(on_progress, every, names)
             kw.setdefault("reflect_environment", self.reflect_environment)
             with scene._process(log_px=w * ht), surfacing():
-                fb = self._render_frame(scene, camera_node, w, ht, elements=tuple(names), **kw)
+                fb, render_engine = self._render_frame_and_engine(scene, camera_node, w, ht,
+                                                                 elements=tuple(names), **kw)
                 # запрошенные элементы + выходы цепочки постпроцессоров (их объявления без источника)
                 out = [n for n in names] + [n for n, e in fb.elements.items()
                                             if e.source is None and n not in names]
                 w, ht = fb.width, fb.height                  # ступень графа меняет сетку (АРХ_ПОСТПРОЦЕСС §1.1)
                 res = RenderResult((n, ElementBuffer(fb.elements[n], w, ht, fb.planes)) for n in out)
+                res.render_engine = render_engine
                 vers = getattr(fb.chain, "kept", None) or {} if fb.chain is not None else {}
                 tx = getattr(fb.chain, "texts", None) if fb.chain is not None else None
                 if tx:
@@ -190,6 +193,9 @@ class Renderer:
                         raise UnsupportedError("renderer %r does not give a normal channel" % self.name)
                     out["normal"] = nrm
             return out
+
+    def _render_frame_and_engine(self, scene, camera_node, width, height, **kw):
+        return self._render_frame(scene, camera_node, width, height, **kw), self.name
 
     def _render_frame(self, scene, camera_node, width, height, want_normal=False, **kw):
         raise AbstractMethodError()
@@ -245,6 +251,7 @@ class PathtraceRenderer(RasterRenderer):
     кадра — у `render()` (`samples` — сэмплов на ось пикселя, по умолчанию 4: 16 путей на пиксель).
     Элементы непрямого света и пропускания — даёт."""
     name = "pathtrace"
+    default_samples = 4
     shades = True
     native_nonlinear = True
     native_dof = True
@@ -258,7 +265,7 @@ class PathtraceRenderer(RasterRenderer):
         return raster_support(name, path=True)
 
     def _impl(self, scene, cam_node, width, height, **kw):
-        kw.setdefault("samples", 4)
+        kw.setdefault("samples", self.default_samples)
         return _render_pathtrace_impl(scene, cam_node, width, height, max_depth=self.max_depth,
                                       rr_depth=self.rr_depth, clamp=self.clamp, strategy=self.strategy, **kw)
 
@@ -269,6 +276,7 @@ class RaytraceRenderer(PathtraceRenderer):
     растровый прямой свет с тенями. Без шума (кроме выборок площадных ламп растра). `samples` по
     умолчанию 1. Непрямого диффуза не даёт."""
     name = "raytrace"
+    default_samples = 1
 
     def __init__(self, max_depth=8, reflect_environment=True):
         Renderer.__init__(self, reflect_environment)
@@ -281,6 +289,6 @@ class RaytraceRenderer(PathtraceRenderer):
         return raster_support(name, path=True)
 
     def _impl(self, scene, cam_node, width, height, **kw):
-        kw.setdefault("samples", 1)
+        kw.setdefault("samples", self.default_samples)
         return _render_pathtrace_impl(scene, cam_node, width, height, max_depth=self.max_depth,
                                       policy="whitted", **kw)

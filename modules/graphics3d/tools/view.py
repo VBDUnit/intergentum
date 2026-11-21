@@ -14,7 +14,8 @@ from kernel.multimodal import EffectorInputError
 from modules.graphics3d import limits, rawimage, state, texts
 from modules.graphics3d.effectors.live import PROGRESS_KEY
 from modules.graphics3d.effectors.scene import ENGINES as RENDER_ENGINES
-from modules.graphics3d.effectors.scene import LEGEND_LIMIT_EXCEEDED, LEVELS, WARNINGS_KEY
+from modules.graphics3d.effectors.scene import (LEGEND_LIMIT_EXCEEDED, LEVELS, RENDER_ENGINES_KEY, SAMPLED_ENGINES,
+                                               WARNINGS_KEY)
 from modules.graphics3d.effectors.scene import view_names as masks_view_names
 from modules.graphics3d.effectors.views import ASCII_MODES, MANIFEST_KEY
 from modules.graphics3d.lib import micro3d_masks as masks
@@ -28,15 +29,15 @@ DESCRIPTION = {
           'картинкой и берите имя с картинки в следующее действие. Без разметки (markup=false) — нормальное качество: '
           'материалы, лампы и мир сцены. Несколько ракурсов — один коллаж с подписями видов: без ракурсов — '
           'front, right, top, iso; свои — через запятую; sides — 6 сторон, sides_and_corners — 14 видов. camera — кадр '
-          'камерой сцены. hardware — на видеокарте (быстро; нет видеокарты — сам переходит на сканлайн). Отвечает '
+          'камерой сцены. hardware включает GPU-рендерер с резервом на сканлайне. Отвечает '
           'картинкой и списком: короткое имя — объект, цвет, пиксели. Финальный кадр — render_scene.',
     'en': 'A test render of the scene — a look after an edit. With markup (the default) faces, surfaces, parts or '
           'materials are coloured and labelled with the same short names and colours as in tool reports: check the '
           'report against the picture and take a name from the picture into the next action. Without markup '
           '(markup=false) — normal quality: the scene materials, lamps and world. Several angles make one collage with '
           'view labels: with no angles — front, right, top, iso; your own — through commas; sides — 6 sides, '
-          'sides_and_corners — 14 views. camera — a frame by a scene camera. hardware — on the graphics card (fast; '
-          'with no card it falls back to scanline by itself). Answers with the picture and a list: short name — '
+          'sides_and_corners — 14 views. camera — a frame by a scene camera. hardware enables the GPU renderer with '
+          'scanline fallback. Answers with the picture and a list: short name — '
           'object, colour, pixels. A final frame — render_scene.',
 }
 SCENE_HELP = {'ru': 'какая сцена: имя вложения (как имя файла) или путь к файлу',
@@ -51,9 +52,20 @@ VIEWS_HELP = {'ru': 'ракурсы через запятую, как в Blender
                     'iso_<front|back>_<left|right>_<top|bottom>; or sides (6), sides_and_corners (14)'}
 MARKUP_HELP = {'ru': 'true — разметка с подписями (по умолчанию); false — нормальное качество',
                'en': 'true — markup with labels (the default); false — normal quality'}
-HARDWARE_HELP = {'ru': 'true — на видеокарте; false — сканлайн', 'en': 'true — on the graphics card; false — scanline'}
+HARDWARE_HELP = {'ru': 'true — GPU-рендерер с резервом на сканлайне, false — сканлайн',
+                 'en': 'true — GPU renderer with scanline fallback, false — scanline'}
 CAMERA_HELP = {'ru': 'снять камерой сцены с этим именем', 'en': 'shoot with the scene camera of this name'}
 SIZE_HELP = {'ru': 'наибольшая сторона картинки, пикселей', 'en': 'the largest side of the picture, pixels'}
+
+RENDER_PATH_TEXTS = {
+    'native': 'engine_card',
+    'native_software': 'engine_software_gpu',
+    'projection': 'engine_scanline',
+}
+
+
+def render_paths(engines):
+    return ', '.join(texts.text(RENDER_PATH_TEXTS[name]) for name in engines)
 
 
 def _size(text):
@@ -120,11 +132,12 @@ async def get_viewport_screenshot(scene, level, max_size, views=None, camera=Non
     image = rawimage.metadata(result)
     found, manifest = result.meta.find_visible(MANIFEST_KEY)
     found_warnings, warnings = result.meta.find_visible(WARNINGS_KEY)
+    _, engines = result.meta.find_visible(RENDER_ENGINES_KEY)
     where = (texts.text('shot_view', view=views) if views else texts.text('shot_camera', camera=camera) if camera
              else texts.text('shot_default'))
     lines = [texts.text('shot' if with_markup else 'shot_plain', scene=visible(chunk) or scene, level=marking,
                         where=where, width=image['width_px'], height=image['height_px'],
-                        engine=texts.text('engine_card' if on_card else 'engine_scanline'))]
+                        engine=render_paths(engines))]
     if with_markup:
         lines += legend(manifest if found else {})
     if found_warnings and warnings:
@@ -198,15 +211,15 @@ async def render_preview(scene, views, level, projection, size, objects=None):
 
 RENDER_DESCRIPTION = {
     'ru': 'Финальный рендер сцены — когда нужен итог или пользователь просит качество. engine (имена Blender): '
-          'WORKBENCH — сканлайн стандартным светом (секунды); EEVEE — видеокарта (быстро; без видеокарты — сканлайн); '
+          'WORKBENCH — сканлайн стандартным светом (секунды). EEVEE — GPU-рендерер с резервом на сканлайне. '
           'CYCLES — трассировка путей: реальный свет, тени, стекло — минуты, samples — сэмплов на сторону пикселя; '
           'RAYCAST, RAYTRACE — между ними; PROGRESSIVE — трассировка путей проходами (samples — число проходов), только '
           'кадр камерой. Свет, материалы и мир — сцены. Ракурс — камера сцены (по умолчанию — '
           'активная) или виды коллажом, как у get_viewport_screenshot. Для взгляда по ходу работы берите '
           'get_viewport_screenshot — он быстрее.',
     'en': 'A final render of the scene — when a result is needed or the user asks for quality. engine (Blender '
-          'names): WORKBENCH — scanline with the default light (seconds); EEVEE — the graphics card (fast; with no '
-          'card — scanline); CYCLES — path tracing: real light, shadows, glass — minutes, samples — samples per pixel '
+          'names): WORKBENCH — scanline with the default light (seconds). EEVEE — GPU renderer with scanline '
+          'fallback. CYCLES — path tracing: real light, shadows, glass — minutes, samples — samples per pixel '
           'side; RAYCAST, RAYTRACE — in between; PROGRESSIVE — path tracing in passes (samples is the number of passes), '
           'a camera frame only. Light, materials and world come from the scene. The angle is a scene '
           'camera (the active one by default) or views as a collage, as in get_viewport_screenshot. For a look while '
@@ -214,12 +227,14 @@ RENDER_DESCRIPTION = {
 }
 ENGINE_HELP = {'ru': 'WORKBENCH, EEVEE, CYCLES, RAYCAST, RAYTRACE или PROGRESSIVE',
                'en': 'WORKBENCH, EEVEE, CYCLES, RAYCAST, RAYTRACE or PROGRESSIVE'}
-SAMPLES_HELP = {'ru': 'сэмплов на сторону пикселя (CYCLES, RAYTRACE); проходов (PROGRESSIVE)',
-                'en': 'samples per pixel side (CYCLES, RAYTRACE); passes (PROGRESSIVE)'}
+SAMPLES_HELP = {'ru': 'сэмплов на сторону пикселя (CYCLES, RAYTRACE); проходов по одному пути на пиксель (PROGRESSIVE)',
+                'en': 'samples per pixel side (CYCLES, RAYTRACE); passes with one path per pixel (PROGRESSIVE)'}
 WIDTH_HELP = {'ru': 'ширина кадра, пикселей', 'en': 'frame width, pixels'}
 HEIGHT_HELP = {'ru': 'высота кадра, пикселей', 'en': 'frame height, pixels'}
 #: Таймаут финала по умолчанию, секунды: час — как предел времени эффектора рендера по ходу (решение владельца 12.11).
 RENDER_TIMEOUT = 3600
+#: Полный срок диагностического тула включает подготовку и доставку результата после задачи воркера.
+PREVIEW_TIMEOUT = 660
 
 
 def _whole(text, default, argument, low, high):
@@ -255,11 +270,19 @@ async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None,
                                       'progress_every': float(settings.render.progress_every)})
     result = named(frame, f'{stem(chunk, scene)}_render')
     found_warnings, warnings = result.meta.find_visible(WARNINGS_KEY)
+    _, progress = result.meta.find_visible(PROGRESS_KEY)
+    _, engines = result.meta.find_visible(RENDER_ENGINES_KEY)
     where = (texts.text('shot_view', view=views) if views else texts.text('shot_camera', camera=camera) if camera
-             else texts.text('shot_active'))
-    lines = [texts.text('rendered', scene=visible(chunk) or scene, engine=engine_name, where=where,
-                        width=width, height=height,
-                        samples=count)]
+             else texts.text('shot_auto'))
+    engine = engine_name
+    if engine_name == 'EEVEE':
+        engine = texts.text('engine_with_paths', engine=engine, paths=render_paths(engines))
+    lines = [texts.text('rendered', scene=visible(chunk) or scene, engine=engine, where=where,
+                        width=progress['width_px'], height=progress['height_px'])]
+    if engine_name in SAMPLED_ENGINES:
+        lines.append(texts.text('rendered_samples', count=count))
+    elif engine_name == 'PROGRESSIVE':
+        lines.append(texts.text('rendered_passes', count=count))
     if found_warnings and warnings:
         lines.append(texts.text('warnings'))
         lines += [f'  {line}' for line in warnings]
@@ -351,7 +374,7 @@ def tools(settings):
                                   default='true' if settings.viewport.hardware else 'false'),
                      ToolArgument('max_size', 'text', SIZE_HELP, optional=True,
                                   default=str(settings.viewport.max_size))],
-                    group=GROUP_VIEW), get_viewport_screenshot),
+                    group=GROUP_VIEW, timeout=PREVIEW_TIMEOUT), get_viewport_screenshot),
         (descriptor('render_preview', PREVIEW_DESCRIPTION,
                     [ToolArgument('scene', 'text', SCENE_HELP),
                      ToolArgument('objects', 'text', OBJECTS_HELP, optional=True),
@@ -359,7 +382,7 @@ def tools(settings):
                      ToolArgument('level', 'text', LEVEL_HELP, optional=True, default='OBJECT'),
                      ToolArgument('projection', 'text', PROJECTION_HELP, optional=True, default='ORTHO'),
                      ToolArgument('size', 'text', VIEW_SIDE_HELP, optional=True, default=str(settings.views.size))],
-                    group=GROUP_VIEW), render_preview),
+                    group=GROUP_VIEW, timeout=PREVIEW_TIMEOUT), render_preview),
         (descriptor('render_scene', RENDER_DESCRIPTION,
                     [ToolArgument('scene', 'text', SCENE_HELP),
                      ToolArgument('engine', 'text', ENGINE_HELP, optional=True, default=settings.render.engine),
@@ -380,5 +403,5 @@ def tools(settings):
                      ToolArgument('invert', 'text', INVERT_HELP, optional=True, default='false'),
                      ToolArgument('views', 'text', VIEWS_HELP, optional=True),
                      ToolArgument('camera', 'text', CAMERA_HELP, optional=True)],
-                    group=GROUP_RENDER), render_ascii),
+                    group=GROUP_RENDER, timeout=PREVIEW_TIMEOUT), render_ascii),
     ]

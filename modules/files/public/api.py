@@ -10,7 +10,8 @@ import unicodedata
 
 from kernel.acts import names as act_names
 from kernel.notifications import SEVERITY_WARNING
-from modules.files import router, state, texts, vdisks
+from kernel.entities.predicates import KIND_NON_EMPTY, MessagePredicate, SearchOptions
+from modules.files import feed, router, state, texts, vdisks
 from modules.files.acts import known_dir as known_dir_act
 from modules.files.acts import links as links_act
 
@@ -160,7 +161,7 @@ def canonize_path(base, path):
 
 
 def is_virtual_path(path):
-    """Путь ведёт на виртуальный носитель — лентовую точку (`/mnt/feed`, `/mnt/temp`, …) или видимый вызывающему том
+    """Путь ведёт на виртуальный носитель — лентовую точку (`/mnt/attachments_in_feed_as_files/<id>`) или видимый вызывающему том
     в ОЗУ — по той же логике, что утверждение `path.on_virtual`: `{{global.*}}` раскрыт, относительный — от рабочей
     папки, путь канонизуется (`canonize_path`), решает `Target.virtual` маршрутизатора. Исключения канонизации
     пролетают. Прав не проверяет."""
@@ -168,6 +169,28 @@ def is_virtual_path(path):
         raise PathInvalid('path must be a non-empty string')
     rendered, _clean = router.normalize(path)
     return router.target_of(canonize_path(working_dir(), rendered)).virtual
+
+
+def feed_directories():
+    visible = feed.visible_activities(feed.current_activity())
+    return (feed.ROOT, *(f'{feed.ROOT}/{activity.value}' for activity in visible))
+
+
+def feed_attachment(path, caller=None):
+    """Проверить точный адрес вложения по ленте обрабатываемого вызова."""
+    try:
+        clean = state.CTX.kernel_sanitize_path_atomic(path.replace('\\', '/')).replace('\\', '/')
+    except ValueError:
+        return None
+    place = feed.place_of(clean, path)
+    current = caller if caller is not None else feed.current_activity()
+    if place is None or place.name is None or place.activity not in feed.visible_activities(current):
+        return None
+    matches = state.CTX.kernel_collect_messages_ascending_atomic(
+        place.activity, MessagePredicate(kind=KIND_NON_EMPTY), SearchOptions(stop_at_start=True))
+    messages = (message for _, message in matches)
+    found = feed.find(place, place.activity, messages)
+    return found.chunk if found is not None else None
 
 
 # --- известные папки и рабочая папка ---

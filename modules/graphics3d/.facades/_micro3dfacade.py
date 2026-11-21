@@ -114,6 +114,10 @@ from micro3d_masks import blender as _блендер
 # Вид по умолчанию для своих картинок и разметки.
 РАЗМЕР_ВИДА = 256
 
+# Отчёт помещается в один кадр печати Typhon (64 КиБ) и оставляет место в ответе
+# run_python (20 000 символов по умолчанию) для прогресса и имён файлов.
+БАЙТ_СВОДКИ = 16 * 1024
+
 
 # ═════════════════════════ отказы ═════════════════════════
 
@@ -962,6 +966,28 @@ def _fxaa(кадр):
 
 # ═════════════════════════ вход m3d ═════════════════════════
 
+def _сводка_журнала(записи, предел):
+    """Последние записи отчёта в пределах UTF-8, без сборки полного журнала."""
+    if предел == 0:
+        return "\n\n".join(записи)
+    куски = []
+    осталось = предел
+    for запись in reversed(записи):
+        хвост = запись[-предел:].encode("utf-8", "replace")
+        цена = len(хвост) + (2 if куски else 0)
+        if len(запись) > предел or цена > осталось:
+            метка = b"[Earlier report text omitted]\n"
+            ширина = предел - len(метка)
+            if ширина <= 0:
+                return метка[:предел].decode("ascii")
+            куски.append(хвост)
+            текст = b"\n\n".join(reversed(куски))[-ширина:]
+            return (метка + текст).decode("utf-8", "ignore")
+        куски.append(хвост)
+        осталось -= цена
+    return b"\n\n".join(reversed(куски)).decode("utf-8")
+
+
 @typhon_type
 class M3dModule:
     """Родной цикл агента micro3d: отчёт, проверка, разметка, виды, текст сцены."""
@@ -971,7 +997,7 @@ class M3dModule:
     TYPHON_DESCRIPTION = (
         "m3d — the agent loop for 3D work, beside cadquery, bpy and trimesh (no import "
         "needed). Build with any of them, then: "
-        "m3d.report() — what every action did to faces (born, gone, changed, with names and "
+        "m3d.report() — a summary of recent changes to faces (born, gone, changed, with names and "
         "colours), materials, lights and stack; m3d.check() — mechanical problems (floating, "
         "intersecting, inside out, open, off frame, tiny); m3d.views() — one picture from 9 "
         "sides where every face is a colour with its name written on it, for your vision; "
@@ -992,12 +1018,16 @@ class M3dModule:
         "What changed since the last report, as text: objects and faces born (+), gone (−), "
         "changed (~), split (÷), with the face name, colour, surface kind, feature tags and "
         "neighbours; materials assigned; warnings of the modifier stack; check findings. "
-        "reset=False keeps the log for the next call.")
-    def report(self, reset: bool = True) -> str:
+        "By default shows the latest report text in at most 16 KiB of UTF-8. "
+        "Set max_bytes=0 for the full log. reset=False keeps the log for the next call.")
+    def report(self, reset: bool = True, max_bytes: int = БАЙТ_СВОДКИ) -> str:
         self.milieu.organism.stress(1)
         мир = self._мир()
         _флаг(reset, "reset")
-        текст = "\n\n".join(мир.журнал) if мир.журнал else "no changes"
+        предел = _целое(max_bytes, "max_bytes")
+        if предел < 0:
+            _отказ("max_bytes must be non-negative (0 for the full log)")
+        текст = _сводка_журнала(мир.журнал or ("no changes",), предел)
         if reset:
             мир.журнал = []
         return текст
@@ -1288,11 +1318,12 @@ class M3dModule:
         return len(данные)
 
     @typhon_visible(
-        "Load a .m3d file saved by m3d.save into the scene (added under the current objects; "
-        "face names are given by this scene).")
-    def load(self, path: str) -> list:
+        "Load a .m3d file. Use replace=True to resume a saved scene with its units, environment, "
+        "camera and face names. The default (replace=False) adds objects to the current scene "
+        "and uses its settings and face-name registry.")
+    def load(self, path: str, replace: bool = False) -> list:
         self.milieu.organism.stress(1)
-        return self.restore(_прочитать_файл(self.milieu, path), replace=False)
+        return self.restore(_прочитать_файл(self.milieu, path), replace=replace)
 
     @typhon_visible(
         "The whole scene as .m3d bytes — keep it to undo later with m3d.restore(bytes).")
@@ -1315,40 +1346,36 @@ class M3dModule:
     def restore(self, data: bytes, replace: bool = True) -> list:
         self.milieu.organism.stress(1)
         мир = self._мир()
+        replace = _флаг(replace, "replace")
         if not isinstance(data, (bytes, bytearray)):
             _не_тот_тип("data is the bytes from m3d.snapshot() or a .m3d file")
 
-        def вернуть():
-            if replace:
-                # Откат — в свежую сцену: только так либа возвращает и короткие имена граней
-                # (в живую сцену она выдала бы новые — проверено).
-                новая = _Сцена(мир.учёт)
-                новая.check.on_render = False
-                _m.decode_m3d(bytes(data), scene=новая)
-                контейнер = None
-                for nd in новая.root.children:
-                    if isinstance(nd.payload, _m.Empty) and nd.name == _маски.CONTAINER_NAME:
-                        контейнер = nd
-                        break
-                if контейнер is None:
-                    # файл без контейнера масок: свой контейнер (таблица — умолчание процесса)
-                    контейнер = _маски.container(новая)
-                    for nd in list(новая.root.children):
-                        if nd is not контейнер:
-                            новая.set_parent(nd, контейнер)
-                # ⚠ decode_m3d в готовую сцену не берёт единицы, окружение и имена граней (это
-                # «импорт в существующую»). Единицы знает сам фасад — кто
-                # открыл сцену; прочее — записка автору micro3d (12.11).
-                if мир.единицы is not None:
-                    _маски.set_units(новая, мир.единицы)
-                мир.сцена = новая
-                мир.контейнер = контейнер
-                # таблица осей — из файла (свойство сцены)
-                мир.оси = _маски.prepare(новая)
-                _маски.activate(мир.оси)
-                мир.объекты.clear()
-                мир.знаки.clear()
-                return [nd.name for nd in контейнер.children]
+        def заменить():
+            новая = _m.decode_m3d(bytes(data),
+                                  scene_factory=lambda limits: _Сцена(мир.учёт, limits=limits)).scene
+            контейнер = _маски.container(новая, create=False)
+            if контейнер is None:
+                корни = tuple(новая.root.children)
+                контейнер = _маски.container(новая)
+                with новая.edit():
+                    for nd in корни:
+                        новая.set_parent(nd, контейнер)
+            оси = _маски.prepare(новая)
+            камера = новая.active_camera()
+            состояние_bpy = _СостояниеBpy()
+            состояние_bpy.стартовая = True
+            состояние_bpy.камера_сцены = камера.id if камера is not None else None
+            мир.сцена = новая
+            мир.контейнер = контейнер
+            мир.оси = оси
+            мир.единицы = "m3d"     # значение scene.unit взято из файла
+            мир.bpy = состояние_bpy
+            мир.объекты.clear()
+            мир.знаки.clear()
+            _маски.activate(оси)
+            return [nd.name for nd in контейнер.children]
+
+        def добавить():
             были = {nd.id for nd in мир.контейнер.children}
             _m.decode_m3d(bytes(data), scene=мир.сцена, parent=мир.контейнер)
             новые = [nd for nd in мир.контейнер.children if nd.id not in были]
@@ -1372,7 +1399,7 @@ class M3dModule:
                 else:
                     итог.append(nd)
             return [nd.name for nd in итог]
-        имена = _делать(self.milieu, вернуть)
+        имена = _делать(self.milieu, заменить if replace else добавить, менять=not replace)
         _после_загрузки(мир)
         return имена
 
@@ -7934,9 +7961,7 @@ def _выход_ноды(дерево, выход, milieu, ожидание):
         к = у.свойства["image"]
         if к is None:
             return (1.0, 0.0, 1.0)              # как Blender без картинки — пурпур
-        отобр = _проекция(дерево, у, milieu)
-        if т == "ShaderNodeTexEnvironment":
-            отобр = _m.DirectionMap("latlong")
+        отобр = _m.DirectionMap("latlong") if т == "ShaderNodeTexEnvironment" else _проекция(дерево, у)
         return _m.ImageTexture(к.картинка(milieu), wrap="clamp" if у.свойства["extension"] in
                                ("EXTEND", "CLIP") else "repeat",
                                filter="nearest" if у.свойства["interpolation"] == "Closest"
@@ -7947,15 +7972,15 @@ def _выход_ноды(дерево, выход, milieu, ожидание):
         a = _лин_цвет(_значение(дерево, у.входы["Color1"], milieu))
         b = _лин_цвет(_значение(дерево, у.входы["Color2"], milieu))
         return _m.Checker(color_a=a, color_b=b, scale=float(у.входы["Scale"].значение),
-                          mapping=_проекция(дерево, у, milieu))
+                          mapping=_проекция(дерево, у))
     if т == "ShaderNodeTexNoise":
         return _m.Noise(scale=float(у.входы["Scale"].значение),
                         octaves=max(1, int(float(у.входы["Detail"].значение)) + 1),
-                        mapping=_проекция(дерево, у, milieu))
+                        mapping=_проекция(дерево, у))
     if т == "ShaderNodeTexGradient":
         return _m.Gradient(kind="radial" if у.свойства["gradient_type"] in
                            ("RADIAL", "SPHERICAL") else "linear",
-                           mapping=_проекция(дерево, у, milieu))
+                           mapping=_проекция(дерево, у))
     if т == "ShaderNodeValToRGB":
         ист = дерево.источник(у.входы["Fac"])
         стопы = у.свойства["ramp"]
@@ -7992,33 +8017,43 @@ def _параметры_текстуры(т):
     return {}
 
 
-def _проекция(дерево, у, milieu):
+def _проекция(дерево, у):
     """Вход Vector текстуры: Texture Coordinate / Mapping → проекция micro3d."""
     вход = у.входы.get("Vector")
     ист = дерево.источник(вход) if вход is not None else None
-    tiling = offset = rotation = None
+    м = None
     if ист is not None and ист.узел.тип == "ShaderNodeMapping":
         м = ист.узел
-        s = м.входы["Scale"].значение
-        l = м.входы["Location"].значение
-        r = м.входы["Rotation"].значение
-        tiling = (float(s[0]), float(s[1]))
-        offset = (float(l[0]), float(l[1]))
-        rotation = float(r[2]) if r else None
         ист = дерево.источник(м.входы["Vector"])
+    вид = ист.имя if ист is not None else None
+    картинка = у.тип == "ShaderNodeTexImage"
+    мир = дерево.вид == "world"
+    if мир and вид not in (None, "Generated", "Normal", "Window"):
+        _отказ("World texture coordinates %r are not available here. Use Generated, Normal or Window." % вид)
+    направление = мир and вид != "Window"
+    объём = направление and not картинка
     кв = {}
-    if tiling is not None:
-        кв["tiling"] = tiling
-        кв["offset"] = offset
-        if rotation:
-            кв["rotation"] = math.degrees(rotation)
-    if у.тип == "ShaderNodeTexImage" and у.свойства.get("projection") == "BOX":
+    if м is not None:
+        n = 3 if объём else 2
+        кв["tiling"] = tuple(float(x) for x in м.входы["Scale"].значение[:n])
+        кв["offset"] = tuple(float(x) for x in м.входы["Location"].значение[:n])
+        r = м.входы["Rotation"].значение
+        if объём:
+            кв["rotation"] = _кватернион_из_эйлера(r)
+        elif r and r[2]:
+            кв["rotation"] = math.degrees(float(r[2]))
+    if мир:
+        if картинка and у.свойства.get("projection") == "BOX":
+            _отказ("World image textures use a directional or screen projection (set projection to FLAT)")
+        if направление:
+            return _m.DirectionMap("direction" if объём else "latlong", **кв)
+        return _m.ScreenMap(**кв)
+    if картинка and у.свойства.get("projection") == "BOX":
         return _m.BoxMap(**кв)
     if ист is None:
-        if у.тип == "ShaderNodeTexImage":
+        if картинка:
             return _m.UVMap("uv", **кв)
         return _m.XYZMap("object", **кв)
-    вид = ист.имя
     if вид == "UV":
         return _m.UVMap("uv", **кв)
     if вид == "Window":
@@ -8865,10 +8900,14 @@ def _освежить_мир(milieu):
     if w.по_умолчанию and not w.use_nodes and tuple(w.color[:3]) == \
             tuple(_блендер.BLENDER_WORLD_COLOR):
         return                    # мир не задан — лайтбокс (как у тула clear_world)
-    прозрачный = с.рендер.get("film_transparent", False)
-    Б = _блендер
+    _делать(milieu, _применить_мир, мир.сцена, w, not с.рендер.get("film_transparent", False), milieu,
+            менять=False)
+
+
+def _применить_мир(сцена, w, видимый, milieu):
+    поставить = _блендер.set_world
     if not w.use_nodes or w.дерево is None:
-        Б.set_world(мир.сцена, color=tuple(w.color[:3]), strength=1.0, visible=not прозрачный)
+        поставить(сцена, color=tuple(w.color[:3]), strength=1.0, visible=видимый)
         return
     д = w.дерево
     выход = None
@@ -8877,16 +8916,16 @@ def _освежить_мир(milieu):
             выход = у
     ист = д.источник(выход.входы["Surface"]) if выход is not None else None
     if ист is None or ист.узел.тип != "ShaderNodeBackground":
-        Б.set_world(мир.сцена, color=(0.0, 0.0, 0.0), visible=not прозрачный)
+        поставить(сцена, color=(0.0, 0.0, 0.0), visible=видимый)
         return
     фон = ист.узел
     цвет = _значение(д, фон.входы["Color"], milieu)
     сила = float(фон.входы["Strength"].значение)
     # мир Blender → окружение — общей либой масок (тот же код у тула set_world)
     if isinstance(цвет, _m.Texture):
-        Б.set_world(мир.сцена, texture=цвет, strength=сила, visible=not прозрачный)
+        поставить(сцена, texture=цвет, strength=сила, visible=видимый)
     else:
-        Б.set_world(мир.сцена, color=_лин_цвет(цвет), strength=сила, visible=not прозрачный)
+        поставить(сцена, color=_лин_цвет(цвет), strength=сила, visible=видимый)
 
 
 @typhon_type
@@ -8903,7 +8942,8 @@ class World:
     TYPHON_DESCRIPTION = (
         "The world (background light): color (writable), use_nodes, node_tree with "
         "'Background' (Color, Strength) — link an Environment Texture with an HDR image for "
-        "image-based light.")
+        "image-based light. Procedural textures use the view direction by default or with "
+        "Generated coordinates. Window coordinates follow the screen.")
 
     def __init__(self, milieu):
         self.milieu = milieu

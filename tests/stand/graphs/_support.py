@@ -16,6 +16,8 @@ from kernel.entities.activity import AgentActivityParams
 from kernel.launch_config import LaunchConfiguration
 from tests._support.frames import as_module
 from tests._support.module_packages import load_modules
+from tests._support.settings import current_settings_path
+from tests._support.world import write_text
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, ToolsAsyncContractCase
 from tests.stand.roles._support import _FAKE_INFERENCE
@@ -47,11 +49,16 @@ def module_set():
 
 class GraphsStandCase(ToolsAsyncContractCase):
     TABLE = {MODULE: {'critical': True}}
+    GRAPHS_SETTINGS = ''
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
         folder = module_set()
         self.settings_dir = self.tmp_dir('graphs-settings-')
+        if self.GRAPHS_SETTINGS:
+            path = current_settings_path(self.settings_dir, MODULE)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            write_text(path, self.GRAPHS_SETTINGS)
         self.kernel = self.make_tools_kernel(launch=LaunchConfiguration(settings_dir=self.settings_dir))
         self.acts = self.kernel.activities
         load_modules(self.kernel, folder, self.TABLE)

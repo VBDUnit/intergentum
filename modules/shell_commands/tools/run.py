@@ -68,7 +68,7 @@ def _description(env):
     choices_en = (f' Available shells: {", ".join(env.names())} — choose with the shell argument.' if multi else '')
     ru = (f'Выполнить команду настоящей системной оболочки (ОС: {env.system}; по умолчанию {env.default}) в отдельном '
           f'процессе и вернуть вывод, диагностику и код завершения. Команда исполняется с правами агентной системы — '
-          f'это самый прямой доступ к машине.{wsl_ru} Вложения ленты (/mnt/feed, /mnt/temp, /mnt/results) этому '
+          f'это самый прямой доступ к машине.{wsl_ru} Вложения ленты (/mnt/attachments_in_feed_as_files) этому '
           f'процессу НЕ видны — чтобы отдать вложение команде, сначала запиши его файлом (write_binary_file) и передай '
           f'путь.\n{{{{#lod}}}}{choices_ru} Рабочий каталог — аргумент working_directory (по умолчанию рабочая папка). '
           f'Текст аргумента stdin уходит команде на вход, затем вход закрывается; без него вход закрыт сразу. '
@@ -76,7 +76,7 @@ def _description(env):
           f'{{{{#or}}}}{choices_ru}{{{{#or}}}}{{{{/lod}}}}')
     en = (f'Run a command of a real system shell (OS: {env.system}; default {env.default}) in a separate process and '
           f'return the output, the diagnostics and the exit code. The command runs with the agent system\'s rights — '
-          f'the most direct access to the machine.{wsl_en} Message attachments (/mnt/feed, /mnt/temp, /mnt/results) are '
+          f'the most direct access to the machine.{wsl_en} Message attachments (/mnt/attachments_in_feed_as_files) are '
           f'NOT visible to this process — to give an attachment to a command, first write it to a file '
           f'(write_binary_file) and pass the path.\n{{{{#lod}}}}{choices_en} The working directory is the '
           f'working_directory argument (the working folder by default). The text of the stdin argument goes to the '

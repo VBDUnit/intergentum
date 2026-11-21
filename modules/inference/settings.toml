@@ -178,6 +178,10 @@ economy = ["Write as fully as you see fit.", "Please write shorter.", "Please wr
 self_info = "You are the model {model}, provider {provider} (dialect {dialect}).{parameters}"
 
 [render]
+#@ title = { ru = "Идентичность агента", en = "Agent identity" }
+#@ default = { ru = "Ты агент {id}.", en = "You are agent {id}." }
+agent_identity = { ru = "Ты агент {id}.", en = "You are agent {id}." }
+
 #@ title = { ru = "Префикс текстового результата тула", en = "Text tool result prefix" }
 #@ help = { ru = "{tool} — имя тула, {args} — « (аргументы)» либо пусто. По языку системы (kernel_language).", en = "{tool} — tool name, {args} — ' (arguments)' or empty. By the system language (kernel_language)." }
 tool_result_prefix = { ru = "[результат тула {tool}{args}]", en = "[result of tool {tool}{args}]" }
@@ -207,8 +211,8 @@ tool_names_batch = "More tools are available: {names}. Full descriptions — the
 #@ default = "Your previous answer was cut off. Continue it exactly from where it stopped, without repeating anything. The answer so far:\n\n{answer}"
 continuation_instruction = "Your previous answer was cut off. Continue it exactly from where it stopped, without repeating anything. The answer so far:\n\n{answer}"
 #@ title = { ru = "Инструкция «инлайн-данные»", en = "“Inline data” instruction" }
-#@ default = "Names like report.png are inline data of this conversation, not files of a working folder; pass them as tool arguments. Which tools can open them is said in the tool descriptions."
-inline_data_instruction = "Names like report.png are inline data of this conversation, not files of a working folder; pass them as tool arguments. Which tools can open them is said in the tool descriptions."
+#@ default = "Use displayed attachment names such as report.png in tool arguments that take attachments. File tools accept the explicit file path."
+inline_data_instruction = "Use displayed attachment names such as report.png in tool arguments that take attachments. File tools accept the explicit file path."
 #@ title = { ru = "Блок тулов в system", en = "Tools block in system" }
 #@ default = "Available tools:"
 tools_heading = "Available tools:"

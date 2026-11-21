@@ -11,9 +11,7 @@
 файловую систему). Относительный путь достраивается от рабочей папки (глобальная `working_dir` модуля файлов), без неё
 — отказ. Канонизация — текстовая (`kernel_sanitize_path_atomic`): зрячая канонизация со ссылками — у модуля файлов.
 
-Правила точек монтирования `/mnt/feed` (только чтение), `/mnt/temp` и `/mnt/results` (чтение и запись) ставит модуль
-сам — и только при загруженном модуле работы с файлами: лентовые точки живут в его затенённых файловых актах, без него
-работы с чанками нет (арх §3, честная деградация), и правило на `/mnt/feed` открыло бы одноимённую папку диска.
+Встроенные правила ленты выдаются на конкретную активность через модуль files.
 
 Два правила на один путь отвергаются здесь — отказ приходит агенту сразу; прочую согласованность (недостижимые
 правила) проверяет слой правил библиотеки в воркере. Пустой набор законен: файловой системы у скрипта нет вовсе."""
@@ -46,14 +44,11 @@ def working_dir():
     return value if found and isinstance(value, str) and state.CTX.kernel_is_absolute_path_atomic(value) else None
 
 
-def mounts_available():
-    return state.CTX.kernel_module_exists_atomic(FILES_MODULE)
-
-
-def mount_rules():
-    """Правила точек монтирования из настроек: входы — только чтение, черновики и результаты — чтение и запись."""
-    mounts = state.SETTINGS.mounts
-    return ((mounts.uploads_name, 'ro'), (mounts.temp_name, 'rw'), (mounts.outputs_name, 'rw'))
+def feed_directories():
+    ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic(FILES_MODULE):
+        return ()
+    return ctx.kernel_call_module_function_atomic(FILES_MODULE, 'feed_directories')
 
 
 def _declared(paths_text, base_dir):
@@ -104,16 +99,24 @@ def link_exceptions():
     return found
 
 
-def rules_for(paths_text):
-    """Набор правил и база относительных путей скрипта → `(правила | None, база)`; иначе `PathsError`. `None` —
-    правил нет: ядро ФС скрипту не подключается."""
+def rules_for(paths_text, directories=None):
+    """Правила файловой системы и база относительных путей скрипта."""
+    if directories is None:
+        directories = feed_directories()
     base_dir = working_dir()
-    rules = (list(mount_rules()) if mounts_available() else []) + _declared(paths_text, base_dir)
-    if not rules:
-        return None, base_dir or ROOT
+    declared = _declared(paths_text, base_dir)
+    mounts = []
+    if len(directories) > 1:
+        root, output_dir, *_ = directories
+        mounts = [(root, 'ro'), (output_dir, 'rw')]
+        for path, _mode in declared:
+            if path == root or path.startswith(root + '/'):
+                raise PathsError(reason=path)
+    rules = mounts + declared
     seen = set()
     for path, _mode in rules:
         if path in seen:
             raise PathsError(reason=path)
         seen.add(path)
-    return [list(rule) for rule in rules], base_dir or (state.SETTINGS.mounts.temp_name if mounts_available() else ROOT)
+    base = base_dir or (directories[1] + '/temp' if mounts else ROOT)
+    return ([list(rule) for rule in rules] or None), base

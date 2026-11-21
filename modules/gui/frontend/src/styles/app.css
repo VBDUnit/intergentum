@@ -479,10 +479,13 @@ body { background: var(--app-bg); }
 .sform-sec .sform-sec { margin: var(--sp-2) 0 0; }
 .sform-sec__head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: var(--sp-1); width: 100%;
   padding: var(--sp-2); cursor: pointer; font-weight: 600; }
+.sform-sec__bar { display: flex; align-items: center; padding-inline-end: var(--sp-2); }
+.sform-sec__bar > .sform-sec__head { flex: 1; min-width: 0; }
+.sform-sec__bar .sform-sec__title { min-width: 0; overflow-wrap: anywhere; }
 .sform-sec__head:focus-visible { outline: 1px solid var(--ink-dim); }
 .sform-sec__chev { display: inline-block; width: 1em; color: var(--ink-dim); transform: rotate(90deg); }
-.sform-sec[data-collapsed] > .sform-sec__head .sform-sec__chev,
-.sform-ent[data-collapsed] .sform-sec__chev { transform: none; }
+.sform-sec[data-collapsed] > :is(.sform-sec__head, .sform-sec__bar) .sform-sec__chev,
+.sform-ent[data-collapsed] > .sform-ent__head .sform-sec__chev { transform: none; }
 .sform-sec > .sform-sec__help { padding: 0 var(--sp-2); margin: -4px 0 var(--sp-1); }
 .sform-sec__body { padding: 0 var(--sp-2) var(--sp-2); }
 .sform-sec[data-collapsed] > .sform-sec__body, .sform-sec[data-collapsed] > .sform-sec__help { display: none; }
@@ -549,11 +552,13 @@ body { background: var(--app-bg); }
 .sform-ent { border: 1px solid var(--line); border-radius: var(--radius-sm, 6px); }
 .sform-ent__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); padding: 4px var(--sp-2); }
 .sform-ent__toggle { all: unset; display: flex; align-items: center; gap: 6px; flex: 1 1 140px; min-width: 0; cursor: pointer; }
+.sform-ent__head--switch > .sform-ent__toggle { flex-basis: 0; }
+.sform-ent__head--switch .sform-ent__name { min-width: 0; overflow-wrap: anywhere; }
 .sform-ent__name { font-family: var(--font-mono); font-weight: 600; }
 .sform-ent__label { color: var(--ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sform-ent__tools { display: flex; flex-wrap: wrap; gap: 2px; flex: none; margin-left: auto; }
 .sform-ent__body { padding: 0 var(--sp-2) var(--sp-1); }
-.sform-ent__summary { padding: 0 var(--sp-2) var(--sp-1); overflow-wrap: anywhere; font-size: var(--sz-xs); }
+.sform-ent__summary { padding-bottom: var(--sp-1); overflow-wrap: anywhere; font-size: var(--sz-xs); }
 .sform-field--in-header { display: flex; align-items: center; gap: var(--sp-2); padding: 0; border: 0; }
 .sform-field--in-header .sform-field__label { white-space: normal; }
 .sform-preset-help { flex-basis: 100%; color: var(--ink-dim); font-size: var(--sz-xs); }

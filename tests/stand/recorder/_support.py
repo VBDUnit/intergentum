@@ -54,12 +54,15 @@ class RecorderStandCase(ToolsAsyncContractCase):
         self.work = self.tmp_dir()
         with as_module('files'):
             self.kernel.globals.kernel_global_set_atomic('working_dir', self.work)
-        self.report = load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
+        self.report = self.load_recording_modules()
         self.room_id, self.root = self.room(self.kernel)
         self.state = self.module('state')
         self.window = {'gui': 'gui_test', 'session': 'window-1', 'language': 'ru'}
         model = self.module('model')
         self.assertTrue(await self.wait_for(lambda: model.get(model.STORAGE) is not None, 5), 'скан записей не прошёл')
+
+    def load_recording_modules(self):
+        return load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
 
     async def asyncTearDown(self):
         """Штатное завершение — с `unload` модуля: после него ни одной регистрации, снятой ядром за модуль."""

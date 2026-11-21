@@ -113,16 +113,17 @@ class Effector:
 
     __slots__ = ('_name', '_session', '_async_session', '_input_types', '_output_types', '_parameters', '_execution', '_input_stream',
                  '_output_stream', '_routable', '_lossy', '_cost', '_universality', '_max_duration', '_prose', '_manager', '_owner',
-                 '_state', '_deleters', '_alive')
+                 '_state', '_deleters', '_alive', '_worker_task_timeout')
 
     def __init__(self, *, name, session, async_session=None, input_types=(), output_types=(), parameters=(),
                  execution=EXECUTION_IN_PROCESS_ONLY, input_stream=False, output_stream=False, routable=False, lossy=None,
-                 cost=100, universality=NOT_UNIVERSAL, max_duration=None, prose=None):
+                 cost=100, universality=NOT_UNIVERSAL, max_duration=None, worker_task_timeout=None, prose=None):
         """`session` — класс сеанса (синхронный, асинхронный или `ExternalClass`); `async_session` — второй,
         асинхронный комплект тела у эффектора с синхронным `session` (вердикт 1.11г: синхронная попытка идёт
         синхронным телом, асинхронный запуск — асинхронным, без него — синхронным). `max_duration` — верхний
         адекватный предел работы в худшем случае, секунды; обязателен — без него регистрация отказывает (арх 043
-        «Предел времени»; из пределов звеньев складывается дедлайн цепочки)."""
+        «Предел времени»; из пределов звеньев складывается дедлайн цепочки). `worker_task_timeout` —
+        секунды на отдельную задачу воркера; `None` — настройка пула."""
         if self.KIND is None:
             raise TypeError('Effector — абстрактный паспорт: регистрируется конкретный вид (Decoder, Encoder, …)')
         self._name = name.casefold() if isinstance(name, str) else name
@@ -139,6 +140,7 @@ class Effector:
         self._cost = cost
         self._universality = universality
         self._max_duration = max_duration
+        self._worker_task_timeout = worker_task_timeout
         self._prose = prose
         self._manager = None
         self._owner = None
@@ -220,6 +222,10 @@ class Effector:
     @property
     def max_duration(self):
         return self._max_duration
+
+    @property
+    def worker_task_timeout(self):
+        return self._worker_task_timeout
 
     @property
     def prose(self):

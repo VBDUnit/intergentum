@@ -84,5 +84,6 @@ def effectors(settings):
                   pairs=tuple((hint, PNG_HINT) for hint in formats.MODEL_HINTS),
                   parameters=size + (Field('mode', 'str', default='hq'),
                                      Field('markup_level', 'str', default='surface'), multiplier),
-                  routable=False, lossy=True, cost=VIEW_COST, max_duration=CODEC_DURATION),
+                  routable=False, lossy=True, cost=VIEW_COST, max_duration=CODEC_DURATION,
+                  worker_task_timeout=CODEC_DURATION),
     ]

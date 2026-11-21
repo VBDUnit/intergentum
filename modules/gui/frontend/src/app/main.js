@@ -115,7 +115,8 @@ sayByeOnClose(mirror);
 contributeLinkBanner('main', mirror);
 // окно показывает мир модуля вместо живого: плашка с надписью и кнопкой модуля, действия над миром — отказ
 const worldView = createWorldView(mirror, commands);
-contributeWorldViewBanner('main', worldView);
+const links = createLinksState(mirror, commands);    // связи: кто кому может писать, ожидания, импульсы
+contributeWorldViewBanner('main', worldView, links);
 startRoleTitles(mirror, commands);
 const worldPause = createWorldPause(mirror, commands, worldView);
 contributeWorldPauseBanner('main', worldPause);
@@ -123,7 +124,6 @@ contributeWorldPauseBanner('main', worldPause);
 mirror.toolViews = createToolViews(mirror);
 // просмотрщики модулей (.gui/viewers): реестр из hello — окно файлов открывает ими документы, картинки, архивы
 setModuleViewers(createModuleViewers(mirror, commands));
-const links = createLinksState(mirror, commands);    // связи: кто кому может писать, ожидания, импульсы
 const reach = createMessageReach(mirror, commands);  // кому может писать GUI — «Написать всем»
 const colors = createActivityColors(mirror);          // цвета активностей: мета gui.color или подобранный (activity-color.js)
 const feeds = createFeedModels(mirror, commands, colors);     // ленты активностей: одна модель на активность для всех мест показа

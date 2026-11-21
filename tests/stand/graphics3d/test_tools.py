@@ -5,13 +5,16 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import asyncio
 import importlib
 import os
+import struct
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from tests._support.frames import as_module
+from tests._support.waiting import within
 from tests.stand.graphics3d._support import Graphics3dStandCase
 
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
@@ -144,8 +147,7 @@ class ToolsStand(_ToolCalls):
         self.assertEqual(frame.type_hint, 'image/bgra8')
 
     async def test_screenshot_collage_plain_quality_and_the_engine(self):
-        """Решения владельца 12.11: коллаж нескольких ракурсов (по умолчанию 4 вида), разметка вкл/выкл, видеокарта
-        или сканлайн; видеокарты на стенде нет — либа сама переходит на сканлайн и говорит это предупреждением."""
+        """Коллаж нескольких ракурсов, включение разметки и фактический путь рендера."""
         self.attach('desk', self.m3d.encode_m3d(self.scene()))
         text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='128',
                                            hardware='false')
@@ -161,7 +163,11 @@ class ToolsStand(_ToolCalls):
         text, (frame,) = await self.answer('get_viewport_screenshot', scene='desk.m3d', max_size='128',
                                            views='sides', markup='false', hardware='true')
         self.assertIn('normal quality', text)
-        self.assertIn('graphics card', text)
+        found, engines = frame.meta.find_visible('graphics3d.render_engines')
+        self.assertTrue(found and engines)
+        expected = {'native': 'graphics card', 'native_software': 'software GPU driver', 'projection': 'scanline'}
+        for engine in engines:
+            self.assertIn(expected[engine], text.splitlines()[0])
         self.assertNotIn('In the picture', text, 'без разметки — без легенды граней')
         self.assertEqual(frame.type_hint, 'image/bgra8')
 
@@ -238,7 +244,7 @@ class ToolsStand(_ToolCalls):
         with scene.edit():
             scene.add_camera(name='front_cam', translation=(0, 0.5, 6))
         self.attach('desk', self.m3d.encode_m3d(scene))
-        for engine in ('WORKBENCH', 'RAYCAST', 'CYCLES'):
+        for engine in ('WORKBENCH', 'RAYCAST', 'CYCLES', 'RAYTRACE'):
             with self.subTest(engine=engine):
                 text, (frame,) = await self.answer('render_scene', scene='desk.m3d', engine=engine.lower(),
                                                    resolution_x='64', resolution_y='48', camera='front_cam')
@@ -247,6 +253,10 @@ class ToolsStand(_ToolCalls):
                 found, info = frame.meta.find_visible('graphics3d.render_progress')
                 self.assertEqual((info['width_px'], info['height_px'], info['final']), (64, 48, True))
                 self.assertIn(engine, text)
+                if engine in ('CYCLES', 'RAYTRACE'):
+                    self.assertIn('Samples per pixel side: 1.', text)
+                else:
+                    self.assertNotIn('samples per pixel side', text.lower())
                 self.assertFalse(frame.meta.find_visible('graphics3d.manifest')[1], 'финал — без разметки')
 
     async def test_render_scene_shows_its_progress_in_its_feed(self):
@@ -326,6 +336,7 @@ class ToolsStand(_ToolCalls):
         self.assertEqual(shown[0]['unit'], 'passes', shown)
         self.assertTrue(all('tile_size_px' not in progress for progress in shown))
         self.assertEqual(feed[-1].chunks[-1].type_hint, 'image/png')
+        self.assertIn('Passes with one path per pixel: 3.', feed[-1].chunks[0].text)
         text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='PROGRESSIVE', views='top')
         self.assertEqual(chunks, ())
         self.assertIn('one camera frame', text)
@@ -354,6 +365,10 @@ class ToolsStand(_ToolCalls):
         text, (frame,) = await self.answer('render_scene', scene='desk.m3d', views='top, iso', resolution_x='128',
                                            resolution_y='64')
         self.assertIn('top, iso', text)
+        png = await frame.read_all_async()
+        width, height = struct.unpack_from('>II', png, 16)
+        self.assertNotEqual((width, height), (128, 64), 'сетка с подписями меняет размер')
+        self.assertIn(f'{width}x{height}', text)
         cases = (({'engine': 'blender_internal'}, 'engine'), ({'resolution_x': '9'}, 'resolution_x'),
                  ({'samples': '100'}, 'samples'), ({'views': 'top', 'camera': 'c'}, 'not both'))
         for arguments, expected in cases:
@@ -364,15 +379,39 @@ class ToolsStand(_ToolCalls):
         self.assert_no_warnings(self.kernel)
 
     async def test_tools_are_registered_as_canon_says(self):
-        for name, group in (('scene_new', 'scene_objects'), ('get_viewport_screenshot', 'scene_view')):
+        tools = (('scene_new', 'scene_objects', 120), ('get_viewport_screenshot', 'scene_view', 660),
+                 ('render_preview', 'scene_view', 660), ('render_ascii', 'scene_render', 660),
+                 ('render_scene', 'scene_render', 3600))
+        for name, group, timeout in tools:
             info = self.kernel.tools.kernel_get_tool_info_atomic(name)
             self.assertTrue(info.external)
             self.assertFalse(info.required)
             self.assertEqual(info.group, group)
-            self.assertEqual(info.default_timeout, 120)
+            self.assertEqual(info.default_timeout, timeout)
             meta = dict(info.meta)
             self.assertEqual(tuple(meta['auto_export_mark']), ('filesystem',))
             self.assertEqual(tuple(meta['auto_import_mark']), ('filesystem',))
+
+
+class RenderQueueTimeoutStand(Graphics3dStandCase):
+    OVERRIDES = {'multimodal_pool_task_timeout': 0.4}
+
+    async def test_final_frame_waits_in_the_real_render_queue(self):
+        locks = importlib.import_module('modules.graphics3d.effectors.external_environment.render_lock')
+        chunk = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
+        params = {'width': 64, 'height': 48, 'engine': 'CYCLES', 'workers': 2, 'progress': False}
+        effector = self.effector('converter_model_render_live')
+        async with effector.session_async(chunk, params) as session:
+            with locks.render_lock():
+                waiting = asyncio.create_task(anext(session))
+                await asyncio.sleep(0.8)
+                queued = not waiting.done()
+            frame = await within(waiting)
+            self.assertTrue(queued, 'the pool default must not cancel a render in the queue')
+            with self.assertRaises(StopAsyncIteration):
+                await anext(session)
+        _, progress = frame.meta.find_visible('graphics3d.render_progress')
+        self.assertTrue(progress['final'])
 
 
 class FilesStand(_ToolCalls):

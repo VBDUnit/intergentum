@@ -146,8 +146,7 @@ class PathsTest(RecognizerStandCase):
         self.assert_no_warnings(self.kernel)
 
     def test_virtual_missing_names_never_read_files(self):
-        for prefix in ('/mnt/feed/', '/mnt/temp/', '/mnt/results/'):
-            self.say(self.agent_id, f'tool: show\nfiles: {prefix}missing.bin')
+        self.say(self.agent_id, f'tool: show\nfiles: /mnt/attachments_in_feed_as_files/{self.agent_id.value}/missing.bin')
         self.assertEqual(self.reads(), [])
 
     def test_snapshot_closes_pending_even_when_identifiers_survive(self):
@@ -235,7 +234,7 @@ class PathsTest(RecognizerStandCase):
         with as_module(TESTER):
             existing = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'existing', extension='bin')
             self.acts.kernel_add_message_atomic(self.agent_id, Message((existing,), author=self.root))
-        self.say(self.agent_id, f'tool: show\nfiles: ["/mnt/temp/{existing.visible_name}", "/a.bin"]')
+        self.say(self.agent_id, f'tool: show\nfiles: ["{existing.visible_name}", "/a.bin"]')
         self.assertEqual(len(self.reads()), 1)
         read = self.deliver(self.reads()[0])
         self.assertTrue(await self.wait_for(lambda: bool(self.got)))

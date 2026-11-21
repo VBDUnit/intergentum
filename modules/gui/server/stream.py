@@ -19,8 +19,12 @@
 import collections
 import weakref
 
+from kernel.activities.errors import ActivityNotFoundError, MessageNotFoundError
+from kernel.entities.chunks import BinaryChunk
+from kernel.entities.identifiers import AgentActivityId, Identifier, IdentifierError, MessageId, RoomId, ToolActivityId
 from kernel.notifications import SEVERITY_INFO
 from kernel.snapshots import FRAME_I, CaptureSettings
+from kernel.snapshots import records as frame_records
 from sync.async_floor import AsyncLock, AsyncManualResetEvent, AsyncQueue
 from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
 
@@ -39,6 +43,26 @@ DROP_REPLACED = 'replaced'
 
 #: Сколько последних итогов команд-тулов сессия помнит, чтобы повторить их переподключённому окну.
 RESULTS_KEEP = 64
+
+
+def _frame_message_chunks(records):
+    """Адреса лент и бинарные ссылки берём из записей, которые действительно едут браузеру."""
+    for record in records:
+        label = record.label
+        if label in (frame_records.LABEL_ACTIVITY, frame_records.LABEL_ACTIVITY_CREATED):
+            activity = frame_records.activity_of(record) if label == frame_records.LABEL_ACTIVITY_CREATED else record
+            feed = frame_records.activity_feed(activity)
+            if feed is not None:
+                for message in frame_records.feed_messages(feed):
+                    yield activity.fields[1], message.fields[1], frame_records.message_chunks(message)
+        elif label in (frame_records.LABEL_MESSAGE_ADDED, frame_records.LABEL_MESSAGE_INSERTED,
+                       frame_records.LABEL_MESSAGE_CHANGED):
+            message = frame_records.message_of(record)
+            yield record.fields[1], message.fields[1], frame_records.message_chunks(message)
+        elif label == frame_records.LABEL_MESSAGE_APPENDED:
+            yield record.fields[1], record.fields[2], frame_records.appended_chunks(record)
+        elif label == frame_records.LABEL_MESSAGE_TEXT_EXTENDED:
+            yield record.fields[1], record.fields[2], frame_records.extended_chunks(record)
 
 
 class Session:
@@ -74,9 +98,9 @@ class Broadcaster:
         self.sessions = ConcurrentDict(name='gui-sessions')
         #: Подключённые потоки: очередь исходящих → сессия.
         self._streams = ConcurrentDict(name='gui-streams')
-        #: Знак тела → слабая ссылка на чанк (тела по знаку из своих кадров, ТЗ §8.5).
+        #: Знак тела → словарь слабых ссылок по ID чанка. Два имени могут ссылаться на одни байты.
         self.bodies = ConcurrentDict(name='gui-bodies')
-        #: Id чанка → та же слабая ссылка: бекенд-часть просмотрщика просят по id чанка из своих кадров.
+        #: ID чанка → его собственная слабая ссылка, чтобы просмотрщик прочитал мету именно этого вложения.
         self.chunk_ids = ConcurrentDict(name='gui-chunk-ids')
         #: Общие уведомления из синхронного мира (обработчики событий модулей): уходят в кольцо ближайшим тактом.
         self._pending = ConcurrentQueue(name='gui-pending-notices')
@@ -99,23 +123,80 @@ class Broadcaster:
         for outbox in self._streams.keys_snapshot():
             outbox.enqueue(block)
 
+    def _message_chunks(self, activity_id, message_id):
+        try:
+            activity = Identifier.parse(activity_id, expected=(AgentActivityId, ToolActivityId, RoomId))
+            message = Identifier.parse(message_id, expected=(MessageId,))
+            return self._ctx.kernel_get_message_atomic(activity, message).chunks_non_atomic()
+        except (ActivityNotFoundError, MessageNotFoundError, IdentifierError):
+            return ()
+
+    def _index_frame_attachments(self, frame):
+        deferred = {body.token: body.chunk for body in frame.bodies}
+        tokens = {record.fields[1]: record.fields[2] for record in frame.records
+                  if record.label == frame_records.LABEL_BODY and record.fields[2] in deferred}
+        by_token = {}
+        by_id = {}
+
+        def remember(token, chunk):
+            key = chunk.id.value
+            ref = weakref.ref(chunk)
+            by_id[key] = ref
+            by_token.setdefault(token, {})[key] = ref
+
+        for activity_id, message_id, chunks in _frame_message_chunks(frame.records):
+            aliases = {}
+            for record in chunks:
+                if record.label != frame_records.LABEL_BINARY_CHUNK_BODY_REF:
+                    continue
+                key, number = record.fields[1], record.fields[5]
+                if key in by_id or number not in tokens:
+                    continue
+                token = tokens[number]
+                chunk = deferred[token]
+                if chunk.id.value == key:
+                    remember(token, chunk)
+                else:
+                    aliases[key] = token
+            if aliases:
+                for chunk in self._message_chunks(activity_id, message_id):
+                    if isinstance(chunk, BinaryChunk) and chunk.identifier_generated:
+                        token = str(chunk.body_token[1])
+                        if aliases.get(chunk.id.value) == token:
+                            remember(token, chunk)
+
+        for token, refs in by_token.items():
+            _, previous = self.bodies.try_get(token)
+            if previous:
+                refs.update((key, ref) for key, ref in previous.items() if key not in refs and ref() is not None)
+        self.bodies.set_many(by_token.items())
+        self.chunk_ids.set_many(by_id.items())
+
     def _remember_bodies(self, frame):
-        for body in frame.bodies:
-            reference = weakref.ref(body.chunk)
-            self.bodies.set(body.token, reference)
-            self.chunk_ids.set(body.chunk.id.value, reference)
-        for table in (self.bodies, self.chunk_ids):
-            if table.size() > BODIES_SWEEP:
-                for key, ref in table.snapshot():
-                    if ref() is None:
-                        table.try_remove(key)
+        """Обновление под замком захвата, до публикации кадра. Запросы только читают индексы."""
+        if frame.bodies:
+            self._index_frame_attachments(frame)
+        sweep_chunks = self.chunk_ids.size() > BODIES_SWEEP
+        if sweep_chunks or self.bodies.size() > BODIES_SWEEP:
+            for token, refs in self.bodies.snapshot():
+                live = {key: ref for key, ref in refs.items() if ref() is not None}
+                if not live:
+                    self.bodies.try_remove(token)
+                elif len(live) != len(refs):
+                    self.bodies.set(token, live)
+        if sweep_chunks:
+            for key, ref in self.chunk_ids.snapshot():
+                if ref() is None:
+                    self.chunk_ids.try_remove(key)
 
     def chunk_of(self, token):
-        found, ref = self.bodies.try_get(token)
-        chunk = ref() if found else None
-        if found and chunk is None:
-            self.bodies.try_remove(token)
-        return chunk
+        found, refs = self.bodies.try_get(token)
+        if found:
+            for ref in refs.values():
+                chunk = ref()
+                if chunk is not None:
+                    return chunk
+        return None
 
     def chunk_by_id(self, chunk_id):
         """Бинарный чанк из своих кадров по id или `None` (умер или в кадрах этого интерфейса не бывал)."""

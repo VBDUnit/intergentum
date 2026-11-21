@@ -92,3 +92,20 @@ class TextOverviewInference(OverviewInference):
         self.assertTrue(any('converter_model_ascii_views' in str(n.payload) for n in routes))
         self.assertFalse(any('converter_model_views;' in str(n.payload) for n in routes))
         self.assert_no_warnings(self.kernel, allowed=('multimodal.lossy_route',))
+
+    async def test_labelled_viewport_reaches_text_model_as_ascii(self):
+        viewport = self.kernel.multimodal.kernel_get_effector_atomic('converter_model_render')
+        frame = await within(viewport.invoke_async(
+            self.model(), {'views': 'sides', 'level': 'SURFACE', 'width': 480, 'height': 480,
+                           'markup': True, 'hardware': False}), seconds=60)
+        found, manifest = frame.meta.find_visible('graphics3d.manifest')
+        self.assertTrue(found and manifest)
+        agent = self.agent()
+        self.add(agent, chunks=(TextChunk('Inspect this viewport'), frame))
+        await self.settle(agent, seconds=120)
+        content = self.request()['messages'][-1]['content']
+        self.assertIsInstance(content, str)
+        self.assertIn('ASCII art', content)
+        routes = self.notifications(self.kernel, code='multimodal.lossy_route')
+        self.assertTrue(any('converter_image_to_ascii' in str(n.payload) for n in routes))
+        self.assert_no_warnings(self.kernel, allowed=('multimodal.lossy_route',))

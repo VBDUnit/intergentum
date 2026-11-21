@@ -464,7 +464,8 @@ class WorkerLease:
         if self.expired:
             raise RemoteLeaseExpiredError(f'аренда воркера «{self.worker.name}» {self._expired_why}')
 
-    async def _call(self, method, *args, **kwargs):
+    async def _call(self, method, *args, timeout=None, **kwargs):
+        timeout = _check_seconds('timeout', timeout) if timeout is not None else self._pool._task_timeout
         self._refuse_expired()
         if self._closed:
             raise RemoteWorkerStoppedError(f'аренда воркера «{self.worker.name}» закрыта')
@@ -472,7 +473,6 @@ class WorkerLease:
         try:
             left = self.check_deadline()
             self._refuse_expired()
-            timeout = self._pool._task_timeout
             by_deadline = left is not None and (timeout is None or left < timeout)
             if by_deadline:
                 timeout = left
@@ -494,11 +494,12 @@ class WorkerLease:
         finally:
             self._lock.release()
 
-    async def run_async(self, fn, args=(), kwargs=None):
-        return await self._call(self.worker.run_async, fn, args, kwargs)
+    async def run_async(self, fn, args=(), kwargs=None, *, timeout=None):
+        """Вызвать функцию с таймаутом задачи; дедлайн аренды остаётся верхней границей."""
+        return await self._call(self.worker.run_async, fn, args, kwargs, timeout=timeout)
 
-    async def create_async(self, fn, args=(), kwargs=None):
-        return await self._call(self.worker.create_async, fn, args, kwargs)
+    async def create_async(self, fn, args=(), kwargs=None, *, timeout=None):
+        return await self._call(self.worker.create_async, fn, args, kwargs, timeout=timeout)
 
     async def call_async(self, ref, name, args=(), kwargs=None):
         return await self._call(self.worker.call_async, ref, name, args, kwargs)

@@ -255,7 +255,9 @@ class EffectorChain:
         execution = self._manager.execution
         for link in self._links:
             # Место звена вопреки желанию — одно INFO за исполнение цепочки здесь, звенья дальше молчат (MM-08).
-            fusible = execution.place_of(link, preferred) == EXECUTION_POOL_ONLY and fuse
+            # Звено со своим таймаутом получает отдельный вызов на общей аренде цепочки.
+            fusible = (execution.place_of(link, preferred) == EXECUTION_POOL_ONLY and fuse
+                       and link.worker_task_timeout is None)
             if fusible:
                 run.append(link)
                 continue

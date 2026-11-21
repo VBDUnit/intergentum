@@ -2,14 +2,19 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Тулы и публичные функции инференса на стенде (арх инференса §7, §8, §7.4, §7.5): пять тулов в реестре с группами и
 таймаутами, ответы диагностических тулов, `open_attachment` по видимой форме чанка (своя лента, родословная, префикс
-`/mnt/feed`), прерывание генерации снаружи без ретрая, сведения о бюджете провайдера, запечатление уровня экономии."""
+полный адрес ленты), прерывание генерации снаружи без ретрая, сведения о бюджете провайдера, запечатление уровня экономии."""
 import asyncio
+from pathlib import Path
+import shutil
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.message import Message
 from kernel.entities.activity import AgentActivityParams
+from tests._support.module_packages import load_modules
+from tests.base import ROOT
 from tests.stand.inference._support import InferenceStandCase, MODULE, RECOGNIZER, TESTER, as_activity, as_module
+from tests.stand.inference._support import module_set
 
 TOOLS = ('finish_task', 'open_attachment', 'get_inference_info', 'get_context_length', 'count_tokens',
          'get_generation_stats')
@@ -117,6 +122,43 @@ class DiagnosticToolsTest(ToolsStandCase):
 
 
 class OpenAttachmentTest(ToolsStandCase):
+    def load_modules(self):
+        folder = Path(self.tmp_dir('attachment-modules-'))
+        shutil.copytree(Path(module_set()) / MODULE, folder / MODULE)
+        shutil.copytree(Path(ROOT) / 'modules' / 'files', folder / 'files',
+                        ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        settings = folder / 'files' / 'settings.toml'
+        defaults = settings.read_text(encoding='utf-8')
+        settings.write_text(defaults.replace('override = ""', f'override = {self.tmp_dir()!r}', 1), encoding='utf-8')
+        load_modules(self.kernel, str(folder), {name: {'critical': True} for name in (MODULE, 'files')})
+
+    async def test_absolute_address_reads_the_requested_binary_chunk(self):
+        from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+        from kernel.multimodal import AsyncSingleShotSession, Converter
+
+        class AsText(AsyncSingleShotSession):
+            async def process(self, input, parameters):
+                return TextChunk(bytes(await input.read_all_async()).decode())
+
+        agent = self.agent()
+        other = self.agent()
+        with as_module(TESTER):
+            self.kernel.multimodal.kernel_register_effector_atomic(Converter(
+                name='converter_test_attachment_to_text', session=AsText, pairs={'application/x-test': 'text/plain'},
+                execution='in_process_only', routable=True, lossy=False, cost=1, max_duration=5))
+            for owner, data in ((agent, b'own attachment'), (other, b'other attachment')):
+                chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                    data, type_hint='application/x-test', extension='bin',
+                    identifier=new_identifier_with_custom_tail(ChunkId, 'note'))
+                self.acts.kernel_add_message_atomic(owner, Message((chunk,), author=self.root))
+        await self.settle(agent)
+        await self.settle(other)
+        path = '/mnt/attachments_in_feed_as_files'
+        self.assertEqual(await self.run_tool(agent, 'open_attachment', (('file_id', f'{path}/{agent.value}/note.bin'),)),
+                         'own attachment')
+        self.assertIn('not found', await self.run_tool(
+            agent, 'open_attachment', (('file_id', f'{path}/{other.value}/note.bin'),)))
+
     def attach(self, activity_id, text, *, author=None):
         chunk = TextChunk(text)
         message = Message((chunk,), author=author)
@@ -130,13 +172,6 @@ class OpenAttachmentTest(ToolsStandCase):
         await self.settle(agent)
         text = await self.run_tool(agent, 'open_attachment', (('file_id', name),))
         self.assertEqual(text, 'the content of the attachment')
-
-    async def test_the_feed_prefix_is_legal(self):
-        agent = self.agent()
-        name = self.attach(agent, 'prefixed')
-        await self.settle(agent)
-        text = await self.run_tool(agent, 'open_attachment', (('file_id', f'/mnt/feed/{name}'),))
-        self.assertEqual(text, 'prefixed')
 
     async def test_the_nearest_by_lineage_is_found_upwards(self):
         name = self.attach(self.root, 'from the emitter')

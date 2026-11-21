@@ -585,9 +585,8 @@ deny: []
 
 ## Scripts and commands: where files can go
 
-- `/mnt/feed`, `/mnt/temp` and `/mnt/results` hold files only, without subfolders: `os.makedirs("/mnt/temp/out")` is
-  refused. Write members straight into `/mnt/temp` or `/mnt/results` by their base names, or use archive_extract
-  without dest.
+- Read feed attachments from `/mnt/attachments_in_feed_as_files/<your id>/`. The root and its `temp/` contain flat files.
+  Use a permitted working directory for archive trees, or return members as attachments.
 - The working folder is open to `run_python` and `run_shell_command` only when you list it in `paths` (its full path
   or a subfolder, with a mode). Without it `os.listdir(".")` and relative names fail even though `os.getcwd()` prints
   the folder.

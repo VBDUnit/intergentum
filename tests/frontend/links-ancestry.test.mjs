@@ -15,7 +15,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const A = { present: [1, 1, 1, 1], kind: [KIND.TOOL, KIND.AGENT, KIND.TOOL, KIND.AGENT], id: ['gui', 'conc', 'make', 'kid'],
   emitter: [-1, 0, 1, 2] };
 const watchers = new Set();
-const mirror = { A, watch(fn) { watchers.add(fn); return () => watchers.delete(fn); }, listen() { return () => {}; } };
+const mirror = { A, worldView: { watch() { return () => {}; } },
+  watch(fn) { watchers.add(fn); return () => watchers.delete(fn); }, listen() { return () => {}; } };
 const asked = [];
 const commands = { async send(intent, args) {
   if (intent !== INTENT.MESSAGE_TARGETS) return { status: 'refused' };

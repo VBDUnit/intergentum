@@ -97,6 +97,8 @@ class RenderSettings:
     resolution_x: int = 640
     resolution_y: int = 480
     samples: int = 1
+    # Множитель запаса работы буферного процесса финальной трассировки.
+    work_budget_multiplier: float = 2.0
     # Предел процессов рендера на машину (знаки — как у `[decode].max_processes` видео): 0 — все ядра; отрицательное —
     # ядра минус столько, не меньше 1; положительное — столько, но не больше ядер.
     max_processes: int = -1
@@ -105,6 +107,10 @@ class RenderSettings:
     # Как часто отдавать промежуточный кадр: доля кадра (0 < f ≤ 1) — по тайлам у обычных рендереров, по проходам у
     # прогрессивного (`progress_every` либы).
     progress_every: float = 0.05
+
+    def __post_init__(self):
+        if not 0 <= self.work_budget_multiplier <= 1000:
+            raise ValueError('render.work_budget_multiplier: number from 0 to 1000')
 
 
 @dataclasses.dataclass

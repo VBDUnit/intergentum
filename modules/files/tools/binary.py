@@ -64,6 +64,7 @@ async def write_binary_file(path, content, expect=None):
     """Тело чанка в файл целиком; ответ — квитанция текстом: путь и байты (пустой ответ модель не видит)."""
     chunk = _one_chunk(content)
     target = (await pathing.locate_async(path, pathing.NEW)).path
+    pathing.check_feed_destination(target, attachment=True)
     async with locked(target):
         found = await textfile.info(target)
         textfile.check_expect(target, found, expect)
@@ -76,6 +77,7 @@ async def write_binary_file(path, content, expect=None):
 async def create_binary_file(path, content):
     chunk = _one_chunk(content)
     target = (await pathing.locate_async(path, pathing.NEW)).path
+    pathing.check_feed_destination(target, attachment=True)
     async with locked(target):
         if await textfile.link_info(target) is not None:
             raise refuse('exists', path=target)

@@ -16,13 +16,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Зеркало: два агента в слотах 0 и 1; watch / listen — ручные.
 function fakeMirror() {
   const A = { present: [1, 1], kind: [KIND.AGENT, KIND.AGENT], id: ['ag_a', 'ag_b'], flags: [1, 1], emitter: [-1, -1] };
-  const watchers = new Set(), listeners = new Set();
+  const watchers = new Set(), listeners = new Set(), viewWatchers = new Set();
   return {
     A, byId: new Map([['ag_a', 0], ['ag_b', 1]]), alive: (a) => (A.flags[a] & 1) === 1,
+    worldView: { watch(fn) { viewWatchers.add(fn); return () => viewWatchers.delete(fn); } },
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     listen(kind, fn) { if (kind === 'notice') listeners.add(fn); return () => listeners.delete(fn); },
     change(ch) { for (const fn of [...watchers]) fn({ world: false, created: [], gone: [], died: [], ...ch }); },
     notice(kind, value) { for (const fn of [...listeners]) fn({ kind, value }); },
+    show(phase, shown = null) { for (const fn of [...viewWatchers]) fn({ phase, shown }); },
   };
 }
 // Команды: каждый вопрос ждёт, пока тест не ответит на него сам (по номеру, в любом порядке).
@@ -60,6 +62,49 @@ function fakeCommands() {
   await sleep(0);
   const r = links.rights.get('ag_a');
   check(r && r.any === false && r.targets.has('ag_b'), 'права — из последнего вопроса, не из последнего ответа', JSON.stringify(r && { any: r.any }));
+  links.destroy();
+}
+
+// Архив: живой ответ и уведомления не попадают в архивную модель. Новый P меняет позицию даже без рождения агента.
+{
+  const m = fakeMirror(), c = fakeCommands();
+  const links = createLinksState(m, c);
+  const pulses = [];
+  links.onPulse((value) => pulses.push(value));
+  m.change({ world: true, created: [0, 1] });
+  await sleep(150);
+  const first = { revision: 2, intent: 1 }, second = { revision: 3, intent: 2 };
+  m.show('published', first);
+  c.answer(0, { rights: { ag_a: { targets: ['ag_b'] } } });
+  await sleep(0);
+  check(c.asked.length === 1 && links.rights.size === 0, 'старый живой ответ отброшен, кадр пока не подтверждён');
+  m.show('ready', first);
+  m.show('ready', first);
+  check(c.asked.length === 2 && c.asked[1].args.world_view_shown.revision === first.revision,
+    'на подтверждённую позицию один архивный запрос, опрос готовности его не повторяет');
+  check(!('activities' in c.asked[1].args), 'набор архивных активностей определяет сервер по позиции');
+  m.show('published', second);
+  m.show('ready', second);
+  c.answer(2, { rights: { ag_b: { targets: ['ag_a'] } }, incomplete: true });
+  c.answer(1, { rights: { ag_a: { targets: ['ag_b'] } } });
+  await sleep(0);
+  check(links.canWrite('ag_b', 'ag_a', true) && !links.canWrite('ag_a', 'ag_b', true),
+    'связи пришли с новой позиции даже без смены набора нод');
+  check(links.archiveStatus === 'partial', 'неполнота относится только к новой позиции');
+  m.notice(NOTICE.GRANTS_CHANGED, { activity: 'ag_a' });
+  m.notice(NOTICE.WAITS, { list: [{ tool: 'wait_x', from: 'ag_a', target: 'ag_b' }] });
+  m.notice(NOTICE.PULSE, { from: 'ag_a', to: 'ag_b' });
+  await sleep(150);
+  check(c.asked.length === 3 && links.waits.size === 0 && !pulses.length, 'живые события изолированы в архиве');
+  m.show('idle');
+  check(links.archiveStatus === null, 'при возврате пометка о неполноте снята');
+  m.change({ created: [0] });
+  await sleep(150);
+  check(c.asked.length === 3, 'возврат ждёт живого мира перед запросом прав');
+  m.change({ world: true, created: [0, 1] });
+  await sleep(150);
+  check(c.asked.length === 4 && !c.asked[3].args.world_view_shown && links.waits.has('wait_x'),
+    'после возврата запрошены живые права и показаны накопленные ожидания');
   links.destroy();
 }
 

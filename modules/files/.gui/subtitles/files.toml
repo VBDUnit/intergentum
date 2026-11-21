@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 [[line]]
-ru = "Вложения сообщений агент видит как обычные файлы — по адресу /mnt/feed"
-en = "The agent sees message attachments as ordinary files — at /mnt/feed"
+ru = "Вложения сообщений агент видит как обычные файлы — по адресу /mnt/attachments_in_feed_as_files/<id>"
+en = "The agent sees message attachments as ordinary files — at /mnt/attachments_in_feed_as_files/<id>"
 
 [[line]]
-ru = "Что агент положит в /mnt/results, вернётся тому, кто его позвал"
-en = "What the agent puts in /mnt/results goes back to whoever called it"
+ru = "Опубликованный файл вернётся вызвавшему"
+en = "Published files go back to the caller"
 
 [[line]]
 ru = "Промахнулся с именем файла — тул попадёт в похожий и скажет, куда попал"

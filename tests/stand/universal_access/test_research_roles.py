@@ -78,7 +78,7 @@ CASES = {
                                                                 'i' * 40000]),
     'path': (['@workdir/research/t/a.md', '@workdir/research/plan.md', '@workdir/research/t/sub/x.json',
               '@workdir/research/t/report/part-01.md', '@workdir/research/t/_synonyms.json'],
-             ['@workdir/x.md', '/etc/passwd', '/mnt/feed/a.md', '@workdir/research/../x.md', ' @workdir/research/a.md',
+             ['@workdir/x.md', '/etc/passwd', '/mnt/attachments_in_feed_as_files/agent_fixture/a.md', '@workdir/research/../x.md', ' @workdir/research/a.md',
               '@workdir/researchx/a.md']),
     'files': (['true', 'false', 'TRUE'], ['yes', '', '1', 'on', 'falsey']),
     'folders': (['true', 'false', 'FALSE'], ['yes', '', '1', 'on', 'falsey']),

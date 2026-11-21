@@ -6,7 +6,7 @@ Contents: 1. Roles and character · 2. Against the artificial · 3. Recipes (cli
 typing stream, signal, bird, sparkle, whoosh).
 
 Every recipe goes under the blocks of `references/blocks.md` in one run_python script (packages "Pydub"). It renders,
-measures itself with the same library as audio_measure and writes the WAV to /mnt/results. The `check:` line is what
+measures itself with the same library as audio_measure and writes the WAV under `output_dir`. The `check:` line is what
 to compare with the expected numbers; when they differ, change one knob and render again.
 
 ## 1. Roles and character
@@ -61,7 +61,7 @@ t = osc(line([[0.0, 1300.0]], n, 'step'), 'sine', 0.0, 0.5)
 x = [a + 0.6 * b for a, b in zip(x, t)]
 x = fade_edges(scale(mul(x, env_db([[0.0, -90.0], [0.6, 0.0], [14.0, -60.0]], n)), 0.6), 0.6)
 seg = AudioSegment.from_file(wav16([x]))
-seg.export('/mnt/results/click.wav', format='wav')
+seg.export(output_dir + '/click.wav', format='wav')
 e = seg.envelope_shape()
 print('check:', e['guess'], round(e['attack_ms'], 1), round(seg.loudness()['true_peak_dbtp'], 1))
 ```
@@ -75,7 +75,7 @@ f = line([[0.0, 1600.0]], n, 'step')
 x = [a + 0.1 * b for a, b in zip(osc(f, 'sine', 0.0, 0.5), osc(scale(f, 3.0), 'sine', 0.0, 0.5))]
 x = fade_edges(scale(mul(x, env_db([[0.0, -90.0], [2.0, 0.0], [30.0, -50.0]], n)), 0.4), 0.6)
 seg = AudioSegment.from_file(wav16([x]))
-seg.export('/mnt/results/hover.wav', format='wav')
+seg.export(output_dir + '/hover.wav', format='wav')
 p = seg.partials()
 print('check:', p['verdict'], round(p['f0_hz'] or 0), seg.envelope_shape()['guess'])
 ```
@@ -92,7 +92,7 @@ right = biquad(mul(osc(scale(f, 1.003), 'triangle', 0.25, 0.5), env), 'lp', 3000
 left = fade_edges(scale(reverb(left, 0.6, 0.4, 0.0), 0.35), 0.6)
 right = fade_edges(scale(reverb(right, 0.6, 0.4, 0.7), 0.35), 0.6)
 seg = AudioSegment.from_file(wav16([left, right]))
-seg.export('/mnt/results/notify.wav', format='wav')
+seg.export(output_dir + '/notify.wav', format='wav')
 st = seg.stereo_stats()
 print('check:', [e['kind'] for e in seg.pitch_events()['events']], round(st['total']['corr'], 2), st['warnings'])
 ```
@@ -106,7 +106,7 @@ f = line([[0.0, 659.3], [90.0, 659.3], [120.0, 880.0]], n, 'exp')
 x = mul(osc(f, 'triangle', 0.25, 0.5), env_db([[0.0, -90.0], [6.0, 0.0], [110.0, -4.0], [260.0, -60.0]], n))
 x = fade_edges(scale(biquad(x, 'lp', 4000.0, 0.707), 0.5), 0.6)
 seg = AudioSegment.from_file(wav16([x]))
-seg.export('/mnt/results/success.wav', format='wav')
+seg.export(output_dir + '/success.wav', format='wav')
 print('check:', [[e['kind'], round(e.get('from_hz', 0)), round(e.get('to_hz', 0))] for e in seg.pitch_events()['events']])
 ```
 
@@ -119,7 +119,7 @@ x = biquad(osc(line([[0.0, 330.0]], n, 'step'), 'square', 0.0, 0.5), 'lp', 2500.
 g = [1.0 if (i * 1000.0 / SR) % 55.0 < 40.0 else 0.0 for i in range(n)]
 x = fade_edges(scale(mul(x, smooth(g, 0.6)), 0.35), 0.6)
 seg = AudioSegment.from_file(wav16([x]))
-seg.export('/mnt/results/error.wav', format='wav')
+seg.export(output_dir + '/error.wav', format='wav')
 e = seg.envelope_shape()
 print('check:', e['guess'], round(e['gate_rate_hz'] or 0, 1))
 ```
@@ -137,12 +137,12 @@ for k in range(4):
     x = [a + 0.08 * b for a, b in zip(x, biquad(noise(n, 11 + k), 'bp', 2500.0 + 300.0 * k, 1.0))]
     x = fade_edges(scale(mul(x, env_db([[0.0, -90.0], [1.0, 0.0], [22.0, -45.0]], n)), 0.3), 0.6)
     ticks.append(x)
-    AudioSegment.from_file(wav16([x])).export('/mnt/results/tick_' + str(k + 1) + '.wav', format='wav')
+    AudioSegment.from_file(wav16([x])).export(output_dir + '/tick_' + str(k + 1) + '.wav', format='wav')
 scene = [0.0] * n_of(1400)
 for i in range(12):
     scene = put(scene, ticks[i % 4], 110.0 * i, 1.0)
 seg = AudioSegment.from_file(wav16([scene]))
-seg.export('/mnt/results/typing_scene.wav', format='wav')
+seg.export(output_dir + '/typing_scene.wav', format='wav')
 rows = utils.summarize([AudioSegment.from_file(wav16([t])) for t in ticks])['rows']
 print('check:', [round(r['whole_lufs'], 1) for r in rows], seg.envelope_shape()['guess'])
 ```
@@ -157,7 +157,7 @@ g = [0.0 if (i * 1000.0 / SR) % 80.0 > 78.0 else 1.0 for i in range(n)]
 x = mul(osc(f, 'sine', 0.0, 0.5), smooth(g, 0.4))
 x = fade_edges(scale(mul(x, env_db([[0.0, -90.0], [1.5, 0.0], [235.0, -6.0], [240.0, -60.0]], n)), 0.45), 0.6)
 seg = AudioSegment.from_file(wav16([x]))
-seg.export('/mnt/results/signal.wav', format='wav')
+seg.export(output_dir + '/signal.wav', format='wav')
 print('check:', [[e['kind'], round(e.get('from_hz', 0)), round(e.get('to_hz', 0))] for e in seg.pitch_events()['events']])
 ```
 
@@ -173,7 +173,7 @@ x = [a + 0.08 * b for a, b in zip(osc(f, 'sine', 0.0, 0.5), osc(scale(f, 2.0), '
 x = biquad(mul(x, env), 'lp', 6000.0, 0.707)
 x = pad(scale(x, 0.4), 150.0)
 seg = AudioSegment.from_file(wav16([fade_edges(reverb(x, 0.55, 0.3, 0.0), 0.6), fade_edges(reverb(x, 0.55, 0.3, 0.9), 0.6)]))
-seg.export('/mnt/results/bird.wav', format='wav')
+seg.export(output_dir + '/bird.wav', format='wav')
 print('check:', [e['kind'] for e in seg.pitch_events()['events']], round(seg.stereo_stats()['total']['corr'], 2))
 ```
 
@@ -185,7 +185,7 @@ n = n_of(150)
 x = ring(osc(line([[0.0, 1480.0]], n, 'step'), 'triangle', 0.25, 0.5), 9100.0)
 x = fade_edges(scale(mul(x, env_db([[0.0, -90.0], [1.0, 0.0], [150.0, -60.0]], n)), 0.4), 0.6)
 seg = AudioSegment.from_file(wav16([x]))
-seg.export('/mnt/results/sparkle.wav', format='wav')
+seg.export(output_dir + '/sparkle.wav', format='wav')
 print('check:', seg.partials()['verdict'])
 ```
 
@@ -199,6 +199,6 @@ x = mul(x, env_db([[0.0, -60.0], [260.0, 0.0], [400.0, -60.0]], n))
 left = fade_edges(scale(mul(x, line([[0.0, 1.0], [400.0, 0.4]], n, 'lin')), 0.5), 0.6)
 right = fade_edges(scale(mul(x, line([[0.0, 0.4], [400.0, 1.0]], n, 'lin')), 0.5), 0.6)
 seg = AudioSegment.from_file(wav16([left, right]))
-seg.export('/mnt/results/whoosh.wav', format='wav')
+seg.export(output_dir + '/whoosh.wav', format='wav')
 print('check:', seg.envelope_shape()['guess'], round(seg.stereo_stats()['total']['corr'], 2))
 ```

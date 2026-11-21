@@ -59,9 +59,10 @@ class Verdict:
         return self.reason == ALLOWED
 
 
-def snapshot(ctx, activity_id):
+def snapshot(ctx, activity_id, *, world=None):
     """Когерентные снимки всех сообщений-прав по родословной (своя лента первой, ближние раньше)."""
-    found = ctx.kernel_collect_messages_ascending_atomic(
+    collect = ctx.kernel_collect_messages_ascending_atomic if world is None else world.collect_messages
+    found = collect(
         activity_id, MessagePredicate(meta_key=TYPE_KEY, meta_condition=COND_EQUALS, meta_value=TYPE_TOOL),
         SearchOptions(backwards=True, snapshot=True))
     out = []
@@ -94,9 +95,10 @@ def parse_header(text):
     return (tool, deny) if tool else None
 
 
-def decide(ctx, tool, rights, aliases):
+def decide(ctx, tool, rights, aliases, *, world=None):
     """Решение по туле `tool` (сведения ядра) над снимком `rights`."""
-    mine = tuple(right for right in rights if _names(ctx, right.tool, aliases) == tool.name)
+    find = ctx.kernel_find_tool_atomic if world is None else world.find_tool
+    mine = tuple(right for right in rights if _names(find, right.tool, aliases) == tool.name)
     blocked = tuple(right for right in rights if right.deny and right.tool == ALL_TOOLS)
     if blocked or any(right.deny for right in mine):
         return Verdict(DENIED, mine + blocked)
@@ -128,7 +130,7 @@ def accessible(ctx, rights, aliases):
     """Тулы, доступные по снимку (кандидаты нечёткого сопоставления, каталог): сведения ядра по имени."""
     out = {}
     for right in rights:
-        name = _names(ctx, right.tool, aliases)
+        name = _names(ctx.kernel_find_tool_atomic, right.tool, aliases)
         if name is None or name in out:
             continue
         found = ctx.kernel_find_tool_atomic(name, False)
@@ -137,8 +139,8 @@ def accessible(ctx, rights, aliases):
     return tuple(out[name] for name in sorted(out))
 
 
-def _names(ctx, written, aliases):
-    found = ctx.kernel_find_tool_atomic(written, aliases)
+def _names(find, written, aliases):
+    found = find(written, aliases)
     return found[0].name if found is not None else None
 
 

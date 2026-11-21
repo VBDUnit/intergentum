@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Тело аватара — одно на все MCP-тулы (арх §7 «Тело аватара»): какой тул вызван, тело узнаёт у ядра
-(`kernel_find_current_tool_atomic`), какой MCP-тул какого сервера за ним — у менеджера серверов.
+"""Тело аватара — одно на все MCP-тулы (арх §7 «Тело аватара»), со схемой, выбранной при создании вызова.
 
 Ход вызова: сервер жив? → нет и поднимаемый — подъём и синхронизация аватаров (общая задача для одновременных
 вызовов) → аргументы из текста агента по схеме свойств → проверка по `inputSchema` → `tools/call` с токеном прогресса
@@ -25,6 +24,7 @@ from kernel.tools import ToolFailedError
 from modules.mcp_tools import state, texts
 from modules.mcp_tools.lib import mcpwire
 from modules.mcp_tools.lib.mcpwire import content as wire_content, jsonrpc, schema as wire_schema, tools as wire_tools
+from modules.mcp_tools.schema import tool_limits
 from modules.mcp_tools.servers.connection import ServerDownError
 from modules.mcp_tools.servers.manager import ServerUnavailableError
 
@@ -38,6 +38,7 @@ SERVER_UNAVAILABLE = 'mcp_tools.server_unavailable'
 BAD_ANSWER = 'mcp_tools.bad_answer'
 #: Мета текстового чанка ссылки на ресурс, который не вытянут (арх §6).
 RESOURCE_URI_META = 'mcp.resource_uri'
+OUTPUT_ATTACHMENT_META = 'mcp_tools.output_attachment'
 
 
 def _failed(code, server, tool, text):
@@ -46,14 +47,19 @@ def _failed(code, server, tool, text):
 
 
 async def body(**arguments):
+    activity = state.CTX.kernel_get_current_activity_atomic()
+    _, binding = state.MANAGER.call_avatars.try_remove(activity.id)
+    return await invoke_async(activity.id, activity.tool_name, binding, arguments)
+
+
+async def invoke_async(activity_id, name, binding, arguments):
     ctx = state.CTX
     manager = state.MANAGER
-    name = ctx.kernel_find_current_tool_atomic()
-    avatar = manager.avatar(name)
-    record = manager.record(avatar.plan.server) if avatar is not None else None
-    if record is None:
-        server = avatar.plan.server if avatar is not None else '?'
+    avatar, record = binding if binding is not None else (None, None)
+    server = avatar.plan.server if avatar is not None else '?'
+    if record is None or manager.record(server) is not record or record.config.disabled:
         raise _failed(SERVER_UNAVAILABLE, server, name, texts.text('tool_gone', tool=name, server=server))
+    _, output_kib = tool_limits(manager.settings, server, avatar.plan.mcp_name)
     try:
         connection = await manager.ensure_ready_async(record)
     except ServerUnavailableError as error:
@@ -61,14 +67,13 @@ async def body(**arguments):
     params, problem = await _arguments_async(ctx, avatar, arguments)
     if problem is not None:
         return problem
-    activity_id = ctx.kernel_get_current_activity_atomic().id
     token = activity_id.value
     connection.progress.set(token, activity_id)       # уведомления прогресса — только по токенам своих вызовов
     try:
         result = await connection.request_async(
             wire_tools.TOOLS_CALL, wire_tools.call_params(avatar.plan.mcp_name, params, progress_token=token))
     except mcpwire.RemoteError as error:
-        return texts.text('remote_error', code=error.code, message=error.message)
+        return _bounded_answer(ctx, [texts.text('remote_error', code=error.code, message=error.message)], output_kib)
     except (ServerDownError, OSError) as error:
         details = connection.details
         reason = str(error) + ('\n' + texts.text('stderr', tail=details) if details else '')
@@ -81,8 +86,9 @@ async def body(**arguments):
     except mcpwire.McpWireError as error:
         raise _failed(BAD_ANSWER, record.config.name, name, texts.text(
             'server_down', server=record.config.name, reason=f'ответ tools/call не по протоколу: {error}')) from None
+    mirrored_content = call.structured == {'content': result.get('content', [])}
     await _resolve_links_async(connection, call)
-    return _answer(ctx, avatar, record.config.name, call)
+    return _answer(ctx, avatar, record.config.name, call, output_kib, mirrored_content)
 
 
 async def _chunk_bytes(chunk, limit):
@@ -181,7 +187,7 @@ def _block(ctx, server, block):
     return texts.text('unknown_block', kind=kind, raw=raw[:RAW_EXCERPT])
 
 
-def _structured(ctx, avatar, server, call, items):
+def _structured(ctx, avatar, server, call, items, mirrored_content):
     """Структурный ответ (`structuredContent`, Р7): проверка по `outputSchema` тула; несоответствие — WARNING и
     пометка агенту (ответ не теряется); блоков текста нет — структура текстом JSON."""
     schema = avatar.plan.descriptor.output_schema
@@ -195,7 +201,7 @@ def _structured(ctx, avatar, server, call, items):
                                      f'сервер MCP {server!r}, тул {avatar.plan.mcp_name!r}: структура ответа не по '
                                      f'outputSchema ({len(issues)} несоответствий)')
             items.append(texts.text('structured_invalid', issues='; '.join(issues[:5])))
-    if not any(isinstance(item, str) for item in items):
+    if not mirrored_content and not any(isinstance(item, str) for item in items):
         items.insert(0, jsonrpc.encode_json(call.structured).decode('utf-8'))
 
 
@@ -227,14 +233,31 @@ async def _read_link_async(connection, settings, link):
         return (link,)                  # ссылка остаётся ссылкой: агенту хватит адреса
 
 
-def _answer(ctx, avatar, server, call):
+def _answer(ctx, avatar, server, call, output_kib, mirrored_content):
     items = [_block(ctx, server, block) for block in call.content]
     if call.structured is not None:
-        _structured(ctx, avatar, server, call, items)
+        _structured(ctx, avatar, server, call, items, mirrored_content)
     if not items:
         items.append(texts.text('empty_result'))
     if call.is_error:
         items.insert(0, texts.text('tool_error'))
-    if all(isinstance(item, str) for item in items):
-        return '\n'.join(items)
-    return tuple(items)
+    return _bounded_answer(ctx, items, output_kib)
+
+
+def _bounded_answer(ctx, items, output_kib):
+    """Весь текст сверх порога идёт в одном вложении; исходные бинарные чанки остаются рядом."""
+    lines, attachments = [], []
+    for item in items:
+        if isinstance(item, str):
+            lines.append(item)
+        elif isinstance(item, TextChunk):
+            lines.append(item.text)
+        else:
+            attachments.append(item)
+    text = '\n'.join(lines)
+    data = text.encode('utf-8')
+    if len(data) <= output_kib * 1024:
+        return text if all(isinstance(item, str) for item in items) else tuple(items)
+    chunk = ctx.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint='text/plain', extension='txt')
+    chunk.meta.set(AREA_SEMILOCAL, OUTPUT_ATTACHMENT_META, True)
+    return (texts.text('output_attachment', size=len(data), name=chunk.visible_name), chunk, *attachments)

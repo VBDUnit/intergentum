@@ -90,10 +90,11 @@ class CadSkillStand(SkillsStandCase):
         self.assertAlmostEqual(measure.volume, 3600 - 2 * (24 + 32 / 3) * math.pi, delta=2)
 
         preview = await self.call_from_feed(worker, 'get_viewport_screenshot', scene=scene.visible_name,
-                                            views='top', max_size='320')
+                                            views='sides', level='SURFACE', markup='true', max_size='320')
         frame, = [chunk for chunk in preview.chunks if isinstance(chunk, BinaryChunk)]
         self.assertEqual(frame.type_hint, 'image/bgra8')
         self.assertTrue(frame.meta.find_visible('images.raw')[0])
+        self.assertTrue(frame.meta.find_visible('graphics3d.manifest')[1])
 
         exported = await self.call_from_feed(worker, 'export_model', scene=scene.visible_name,
                                              object_name='plate', format='stl')

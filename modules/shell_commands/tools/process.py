@@ -25,7 +25,7 @@ def _description():
           'а не строка оболочки: конвейеры, перенаправления, переменные и маски здесь не работают. Аргументы — '
           'по одному на строку: строка целиком — один аргумент как есть, пробелы и кавычки внутри — его часть, '
           'ничего не экранируется и не раскрывается. Программа исполняется с правами агентной системы. Вложения ленты '
-          '(/mnt/feed, /mnt/temp, /mnt/results) этому процессу НЕ видны — чтобы отдать вложение программе, сначала '
+          '(/mnt/attachments_in_feed_as_files) этому процессу НЕ видны — чтобы отдать вложение программе, сначала '
           'запиши его файлом (write_binary_file) и передай путь.\n{{#lod}} Рабочий каталог — аргумент '
           'working_directory (по умолчанию рабочая папка). Текст аргумента stdin уходит программе на вход, затем вход '
           'закрывается; без него вход закрыт сразу.{{#or}}{{#or}}{{/lod}}')
@@ -34,7 +34,7 @@ def _description():
           'launches by itself), not a shell line: pipelines, redirections, variables and wildcards do not work here. '
           'Arguments go one per line: a whole line is one argument as is, spaces and quotes inside are part of it, '
           'nothing is escaped or expanded. The program runs with the agent system\'s rights. Message attachments '
-          '(/mnt/feed, /mnt/temp, /mnt/results) are NOT visible to this process — to give an attachment to the '
+          '(/mnt/attachments_in_feed_as_files) are NOT visible to this process — to give an attachment to the '
           'program, first write it to a file (write_binary_file) and pass the path.\n{{#lod}} The working directory '
           'is the working_directory argument (the working folder by default). The text of the stdin argument goes to '
           'the program\'s input, then the input is closed; without it the input is closed at once.'

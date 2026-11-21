@@ -71,7 +71,7 @@ class AuthorshipTest(_FeedBuilder):
         content = request['messages'][0]['content']
         self.assertIn('look at', content)
         self.assertIn(binary.visible_name, content, 'бинарный чанк — заглушкой в видимой форме (010 §6)')
-        self.assertTrue(request['system'], 'системная инструкция «инлайн-данные» — в начале system')
+        self.assertIn(f"You are agent {agent.value}.", request['system'])
 
 
 class ToolsDeclarationTest(_FeedBuilder):

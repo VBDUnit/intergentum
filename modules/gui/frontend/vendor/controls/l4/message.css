@@ -78,7 +78,8 @@
   position: relative;
   box-sizing: border-box;
   max-width: var(--msg-max-w);
-  min-width: var(--msg-min-w);
+  /* На узкой ленте минимум не должен выталкивать прижатый справа пузырь за левый край строки. */
+  min-width: min(var(--msg-min-w), 100%);
   padding: var(--msg-pad);
   /* Фиксированный line-height в целых px — высота = строк × line-height. */
   line-height: var(--feed-line-h);

@@ -189,7 +189,7 @@ def path_form():
     return [node('path.is_plain_text', max_length=L.PATH_LENGTH)]
 
 
-#: Путь входного файла: рабочая папка или виртуальный носитель (точки лент `/mnt/feed`, `/mnt/temp`, `/mnt/results`).
+#: Путь входного файла: рабочая папка или виртуальный носитель, в том числе `/mnt/attachments_in_feed_as_files/<id>`.
 #: Расширение не судится: файл из архива бывает `.bin`, тело распознаёт звук и видео по байтам и честно отказывает.
 PATH = or_empty(all_(*path_form(), WHERE))
 

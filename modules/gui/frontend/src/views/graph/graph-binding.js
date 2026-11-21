@@ -152,7 +152,7 @@ export function createGraphBinding(engine, mirror, colors = null) {
       // подпись — данные (activity-look.js): у тула заголовка нет, вид = имя тула; у агента — короткое имя
       // (первое слово id)
       label: A.kind[a] === KIND_TOOL && !gui ? '' : look.title,
-      kind: kindOf(a, look),
+      kind: kindOf(a, null, look),
       activityId: A.id[a],
       // цвет ноды — цвет активности (activity-color.js); у GUI — свой золотой движка
       tone: !gui && colors ? colors.tone(A.id[a]) || undefined : undefined,
@@ -356,10 +356,13 @@ export function createGraphBinding(engine, mirror, colors = null) {
     instant = false;
   }
 
-  // Заголовок ноды: у агента — «Агент 1b» на языке интерфейса (слово — интерфейс, имя из id — данные); у тула — имя
-  // тула, у GUI — своё (activity-look.js). Язык сменился — заголовки агентов на лету.
-  function kindOf(a, look = activityLook(A, a)) {
-    return A.kind[a] === KIND.AGENT ? t(graphTexts.agentKind, { id: shortId(A.id[a]) }) : look.kind;
+  // Базовый заголовок ноды. Должность приходит из сборщика заголовков (caption.js).
+  function kindOf(a, functionTitle, look = activityLook(A, a)) {
+    if (A.kind[a] === KIND.AGENT) {
+      const id = shortId(A.id[a]);
+      return functionTitle ? `${functionTitle} ${id}` : t(graphTexts.agentKind, { id });
+    }
+    return functionTitle ? `${functionTitle} · ${A.toolName[a] || look.kind}` : look.kind;
   }
   const offLang = Lang.watch(() => {
     for (let a = 0; a < nodeOf.length; a++) if (A.kind[a] === KIND.AGENT) { const i = node(a); if (i >= 0) engine.setNodeLook(i, { kind: kindOf(a) }); }
@@ -383,11 +386,15 @@ export function createGraphBinding(engine, mirror, colors = null) {
     hasPending: () => !queued && hasPending(),
     // id активности → индекс тела движка (или −1); бусина — тоже тело активности
     nodeOfActivity(id) { return engine.bodyOfActivity(id); },
+    // Одно и то же место в движке может занять новое тело после перерождения.
+    birthOfBody(i) { return bornOf[i]; },
     /* Активность тела (или null): своё тело — по записи рождения. */
     activityOfNode(i) { const id = actOf[i]; return ours(i, id) ? id : null; },
-    /* Подпись шапки ноды активности, какой её ставит связка («Агент b», у тула — его вид); нет такой — null.
-       Исходное название для заголовка по мете (caption.js). */
-    kindOfActivity(id) { const a = mirror.byId.get(id); return a !== undefined ? kindOf(a) : null; },
+    /* Исходное название для заголовка по мете (caption.js). */
+    kindOfActivity(id, functionTitle) {
+      const a = mirror.byId.get(id);
+      return a !== undefined ? kindOf(a, functionTitle) : null;
+    },
     destroy() { off(); offLook(); offLang(); if (offColors) offColors(); engine.onNodeFreed = null; },
   };
 }

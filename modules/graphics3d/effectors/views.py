@@ -46,13 +46,14 @@ PICTURE_COLUMNS, PICTURE_ROWS = 4, 2
 VIEWS_COST = 400
 
 
-def scene_of(data, hint, parameters):
+def scene_of(data, hint, parameters, *, scene_limits=None):
     """Байты чанка сцены → сцена либы: `.m3d` — без потерь, прочие форматы — под контейнер масок (`import_file`, оси
     файла — как у декодеров модуля)."""
+    ceiling = limits(parameters) if scene_limits is None else scene_limits
     fmt = formats.BY_HINT.get(hint)
     if fmt is None or fmt is formats.M3D:
-        return decode_m3d(data, limits=limits(parameters)).scene
-    scene = micro3d.Scene(limits=limits(parameters))
+        return decode_m3d(data, limits=ceiling).scene
+    scene = micro3d.Scene(limits=ceiling)
     masks.import_file(scene, data, fmt.lib, container=masks.container(scene))
     return scene
 
@@ -227,13 +228,15 @@ def effectors(settings):
                               Field('ao_radius_px', 'int', default=views.ao_radius_px),
                               Field('ao_samples', 'int', default=views.ao_samples),
                               Field('label_min_cap', 'int', default=views.label_min_cap), multiplier),
-                  routable=True, lossy=True, cost=picture_cost(settings), max_duration=CODEC_DURATION),
+                  routable=True, lossy=True, cost=picture_cost(settings), max_duration=CODEC_DURATION,
+                  worker_task_timeout=CODEC_DURATION),
         Converter(name='converter_model_ascii_views', session=AsciiViewsSession, execution=EXECUTION_POOL_ONLY,
                   pairs=tuple((hint, 'text/plain') for hint in formats.MODEL_HINTS),
                   parameters=(Field('views', 'list', default=list(ascii_views.views)),
                               Field('cols', 'int', default=ascii_views.cols),
                               Field('rows', 'int', default=ascii_views.rows), multiplier),
-                  routable=True, lossy=True, cost=VIEWS_COST, max_duration=CODEC_DURATION),
+                  routable=True, lossy=True, cost=VIEWS_COST, max_duration=CODEC_DURATION,
+                  worker_task_timeout=CODEC_DURATION),
         Converter(name='converter_model_ascii', session=AsciiSession, execution=EXECUTION_POOL_ONLY,
                   pairs=tuple((hint, 'text/plain') for hint in formats.MODEL_HINTS),
                   parameters=(Field('views', 'str', default=''), Field('camera', 'str', default=''),
@@ -242,5 +245,6 @@ def effectors(settings):
                               Field('rows', 'int', default=ascii_views.rows),
                               Field('mode', 'str', default='BRIGHTNESS'), Field('ramp', 'str', default=''),
                               Field('invert', 'bool', default=False), multiplier),
-                  routable=False, lossy=True, cost=VIEWS_COST, max_duration=CODEC_DURATION),
+                  routable=False, lossy=True, cost=VIEWS_COST, max_duration=CODEC_DURATION,
+                  worker_task_timeout=CODEC_DURATION),
     ]

@@ -95,6 +95,35 @@ export async function testGraphReplacement(check) {
     await replace(scene(false));
     check(d.meta[binding.nodeOfActivity('parent')].progress == null, 'stale progress');
     check(d.meta[binding.nodeOfActivity('parent')].kind !== 'CUSTOM CAPTION', 'stale caption');
+
+    const agentId = 'agent_valley_test';
+    const toolId = 'tool_python_test';
+    await replace([B.activity({ id: 'room', kind: 'room', rootId: agentId, createdUs: 1 }),
+      activity(agentId, 'agent', 'room', 'room'),
+      B.activity({ id: toolId, kind: 'tool', room: 'room', emitter: agentId, toolName: 'run_python', createdUs: 1 })]);
+    const kind = (id) => d.meta[binding.nodeOfActivity(id)].kind;
+    const defaultAgent = kind(agentId);
+    const setMeta = (id, meta, resets = false) => {
+      const slot = w.byId.get(id);
+      A.meta[slot] = meta;
+      for (const fn of watchers) fn({ resets, created: [], attr: [slot], died: [], gone: [] });
+      binding.flush(); captions.sync(); engine.step(1 / 60);
+    };
+    const title = (value) => ['semilocal', 'gui.function', 'gui', value];
+    setMeta(agentId, [title('Редактор сказок'), ['global', 'gui.caption_override', null, '{{original}} 25k/(~128k?)'],
+      ['semilocal', 'gui.caption', 'gui', '⟦original⟧ 25k/(~128k?)']]);
+    check(kind(agentId) === 'Редактор сказок valley 25k/(~128k?)', 'job title composes with the token caption');
+    setMeta(toolId, [['global', 'gui.function', 'other', 'Чужая должность']]);
+    check(kind(toolId) === 'run_python', 'only GUI semilocal title is accepted');
+    setMeta(toolId, [title('Проверка расчётов')]);
+    check(kind(toolId) === 'Проверка расчётов · run_python', 'existing tool without a caption gets its job title');
+    setMeta(toolId, [title('Проверка размеров')]);
+    check(kind(toolId) === 'Проверка размеров · run_python', 'existing tool updates its job title');
+    setMeta(toolId, [], true);
+    check(kind(toolId) === 'run_python', 'a full frame in the same world can remove the title');
+    setMeta(agentId, []);
+    check(kind(agentId) === defaultAgent, 'removing title and caption restores the default');
+
     // Функциональная проверка ёмкости, без аппаратно-зависимых порогов времени.
     for (const count of [1000, 10000]) {
       await replace(scene(false, count));

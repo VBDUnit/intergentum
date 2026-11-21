@@ -18,7 +18,8 @@ from kernel.multimodal import END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorS
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.graphics3d import formats, state
 from modules.graphics3d.effectors.common import Warnings, body, input_refusal, limits, multiplier_field, prepare
-from modules.graphics3d.effectors.scene import MANIFEST_KEY, RENDER_COST, WARNINGS_KEY, draw, manifest_entries
+from modules.graphics3d.effectors.scene import (MANIFEST_KEY, RENDER_COST, SAMPLED_ENGINES, WARNINGS_KEY, draw,
+                                               manifest_entries, set_render_engines)
 from modules.graphics3d.effectors.views import scene_of
 from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, LimitExceededError, MalformedError,
                                                         UnsupportedError)
@@ -35,6 +36,8 @@ KEY_EVERY = 0.25
 #: Предел времени финала, секунды: трассировка путей на чистом Python — минуты–десятки минут (арх §7.6; решение
 #: владельца 12.11 — час, свой у живого рендера; у тестового рендера предел прежний).
 LIVE_DURATION = 3600.0
+#: Сколько можно ждать одного кадра, в том числе первого кадра после очереди на рендер.
+LIVE_TASK_TIMEOUT = 1200.0
 #: Квант ожидания кадра, секунды: между квантами — проверка, жив ли сеанс.
 WAIT_QUANTUM = 0.25
 
@@ -126,16 +129,26 @@ class LiveRenderSession(AsyncEffectorSession):
 
     def _render(self, data, hint, parameters):
         prepare()
+        ceiling = limits(parameters)
+        render_limits = ceiling
+        engine = str(parameters.get('engine') or '').upper()
+        if engine in SAMPLED_ENGINES or engine == 'PROGRESSIVE':
+            # CANON-QUESTION: отдельный множитель лог-резерва работы финальной трассировки (арх §7.6, §9, §13).
+            factor = parameters['work_budget_multiplier']
+            render_limits = limits(parameters)
+            render_limits.buf_reserve_floor *= factor
+            render_limits.buf_reserve_coeff *= factor
         with Warnings() as caught:
-            scene = scene_of(data, hint, parameters)
-            observer = (self._observer(limits(parameters), _single_frame(scene, parameters))
+            scene = scene_of(data, hint, parameters, scene_limits=render_limits)
+            observer = (self._observer(ceiling, _single_frame(scene, parameters))
                         if parameters.get('progress', True) else None)
             picture, frames, _ = draw(scene, parameters, observer, stopped=self._stop.get, guard=self.GUARD)
-            chunk = DetachedBinaryChunk(png_of(picture, limits(parameters)), type_hint='image/png', extension='png')
+            chunk = DetachedBinaryChunk(png_of(picture, ceiling), type_hint='image/png', extension='png')
             chunk.meta.set(AREA_SEMILOCAL, PROGRESS_KEY,
                            {'fraction': 1.0, 'unit': '', 'done': 0, 'total': 0, 'view': 0, 'views': 0,
                             'width_px': picture.width, 'height_px': picture.height, 'active': [], 'final': True})
             chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest_entries(frames))
+            set_render_engines(chunk, frames)
             warnings = caught.texts()
             if warnings:
                 chunk.meta.set(AREA_SEMILOCAL, WARNINGS_KEY, warnings)
@@ -204,9 +217,11 @@ def effectors(settings):
                               Field('hardware', 'bool', default=False),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
+                              Field('work_budget_multiplier', 'float', default=settings.render.work_budget_multiplier),
                               Field('progress', 'bool', default=bool(settings.render.show_progress)),
                               Field('workers', 'int', default=int(state.RENDER_PROCESSES)),
                               Field('progress_every', 'float', default=float(settings.render.progress_every)),
                               multiplier_field(settings.limits.multiplier)),
-                  routable=False, lossy=True, cost=RENDER_COST, max_duration=LIVE_DURATION),
+                  routable=False, lossy=True, cost=RENDER_COST, max_duration=LIVE_DURATION,
+                  worker_task_timeout=LIVE_TASK_TIMEOUT),
     ]

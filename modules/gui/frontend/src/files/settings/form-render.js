@@ -3,7 +3,7 @@
 /* РЕНДЕРЕР ФОРМЫ НАСТРОЕК — модель (model.js) → свитки, вкладки, поля, наборы сущностей.
 
    Рендерер не знает, откуда модель и куда идут правки. Это решает ИСТОЧНИК:
-   - файл настроек модуля (form-view.js): модель — из текста файла, правка — правка текста;
+   - файл настроек модуля (form-view.js): модель — из копии настроек, правка — в черновик;
    - настройки активности (activity-settings.js): модель — из шаблона вкладки и ответа модуля, правка — функция модуля.
 
    createFormRender({ host, source }) → { root, setModel(m, force?), highlight(key), focusField(key), fieldKey, entKey,
@@ -64,13 +64,26 @@ export function createFormRender({ host, source }) {
   const fieldKey = (f) => (f.entity ? f.entity.set.path.join('.') + '#' + (f.entity.set.aot ? f.entity.index : f.entity.name) + '.' + f.key.join('.') : f.path.join('.'));
   const entKey = (set, e) => 'ent:' + set.path.join('.') + '#' + (set.aot ? e.index : e.name);
 
+  function headerSwitch(children) {
+    const field = children.find((item) => item.kind === 'field');
+    if (field?.type !== 'bool' || field.mk?.advanced || !visible(field)) return null;
+    const raw = field.mk?.title;
+    const title = raw === '' || raw?.[lang] === '' ? '' : label(field.title, field.key.join('.'));
+    return title === '' || title === 'On' || title === 'Включить' ? field : null;
+  }
+
+  function switchName(field, groupTitle) {
+    return [label(field.title, ''), groupTitle].filter(Boolean).join(' · ') || field.key.join('.');
+  }
+
   // --- строка поля ---
-  function fieldRow(f, hostEl) {
+  function fieldRow(f, hostEl, { inHeader = false, switchLabel = '' } = {}) {
     const k = fieldKey(f);
-    const row = el('div', f.mk?.in_header ? 'sform-field sform-field--in-header' : 'sform-field', hostEl);
+    const row = el('div', inHeader ? 'sform-field sform-field--in-header' : 'sform-field', hostEl);
     const head = el('div', 'sform-field__head', row);
     const dot = el('span', 'sform-field__dot', head);
     const name = el('label', 'sform-field__label', head);
+    name.hidden = !!switchLabel;
     const reset = el('button', 'sform-field__reset', head);
     reset.type = 'button';
     reset.textContent = '↺';
@@ -83,6 +96,7 @@ export function createFormRender({ host, source }) {
       get disabled() { return source.readOnly || stateOf(rec.field).readonly; },
       get lang() { return lang; },
       label,
+      switchLabel,
       refOptions: (ref) => (source.refOptions ? source.refOptions(ref) : Promise.resolve(null)),
       pickPath: source.pickPath || null,
       set(v, step) { source.set(rec.field, v, step); },
@@ -155,17 +169,24 @@ export function createFormRender({ host, source }) {
     const sec = el('section', 'sform-sec', hostEl);
     sec.dataset.depth = String(depth);
     if (s.kernel) sec.dataset.kernel = '';
-    const hdr = el('button', 'sform-sec__head', sec);
+    const first = headerSwitch(s.children);
+    const title = label(s.title, s.path.join('.'));
+    const header = first ? el('div', 'sform-sec__bar', sec) : sec;
+    const hdr = el('button', 'sform-sec__head', header);
     hdr.type = 'button';
     el('span', 'sform-sec__chev', hdr).textContent = '▸';
-    el('span', 'sform-sec__title', hdr).textContent = label(s.title, s.path.join('.'));
+    el('span', 'sform-sec__title', hdr).textContent = title;
+    if (first) fieldRow(first, header, { inHeader: true, switchLabel: switchName(first, title) });
     if (s.help) el('div', 'sform-sec__help', sec).textContent = label(s.help, '');
     const body = el('div', 'sform-sec__body', sec);
     if (!collapsed.has(k) && !collapsed.has('open:' + k) && s.collapsed) collapsed.add(k);   // свёрнут по разметке — один раз
-    const sync = () => sec.toggleAttribute('data-collapsed', collapsed.has(k));
+    const sync = () => {
+      sec.toggleAttribute('data-collapsed', collapsed.has(k));
+      hdr.setAttribute('aria-expanded', String(!collapsed.has(k)));
+    };
     hdr.addEventListener('click', () => { if (collapsed.has(k)) { collapsed.delete(k); collapsed.add('open:' + k); } else { collapsed.add(k); collapsed.delete('open:' + k); } sync(); });
     sync();
-    renderChildren(s.children, body, depth + 1, k);
+    renderChildren(s.children, body, depth + 1, k, first);
     return sec;
   }
 
@@ -201,19 +222,23 @@ export function createFormRender({ host, source }) {
     const k = entKey(set, e);
     const card = el('div', 'sform-ent', hostEl);
     cards.set(k, card);
-    const hdr = el('div', 'sform-ent__head', card);
+    const first = headerSwitch(e.fields);
+    const hdr = el('div', first ? 'sform-ent__head sform-ent__head--switch' : 'sform-ent__head', card);
     const toggle = el('button', 'sform-ent__toggle', hdr);
     toggle.type = 'button';
     el('span', 'sform-sec__chev', toggle).textContent = '▸';
     // подпись сущности: поле label разметки; у массива таблиц без него — поле name, если есть
     const lk = set.label || (set.aot && e.fields.some((f) => f.key.join('.') === 'name') ? 'name' : null);
     const lf = lk && e.fields.find((f) => f.key.join('.') === lk);
-    const title = set.aot ? (lf && lf.value ? String(lf.value) : '#' + (e.index + 1)) : e.name;
-    el('span', 'sform-ent__name', toggle).textContent = label(e.record?.title, title);
+    const fallback = set.aot ? (lf && lf.value ? String(lf.value) : '#' + (e.index + 1)) : e.name;
+    const title = label(e.record?.title, fallback);
+    el('span', 'sform-ent__name', toggle).textContent = title;
     if (!set.aot && lf && lf.value) el('span', 'sform-ent__label', toggle).textContent = String(lf.value);
     const toolsEl = el('div', 'sform-ent__tools', hdr);
     const fields = e.fields.filter((f) => visible(f));
-    for (const f of fields) if (f.mk?.in_header) fieldRow(f, toolsEl);
+    const inHeader = (f) => f === first || f.mk?.in_header;
+    for (const f of fields) if (inHeader(f)) fieldRow(f, toolsEl,
+      { inHeader: true, switchLabel: f === first ? switchName(f, title) : '' });
     const o = set.managed ? null : ops();
     if (o) {
       const mk = (lbl, fn) => { const b = Button.lease(); b.mount(toolsEl, { label: t(lbl), variant: 'ghost', onClick: fn }); leasedAll.push({ c: b, Ctor: Button }); };
@@ -228,11 +253,11 @@ export function createFormRender({ host, source }) {
       }));
       if (o.remove) mk(ST.remove, act((cs, ce) => o.remove(cs, ce)));
     }
-    if (e.record?.description) el('div', 'sform-ent__summary', card).textContent = label(e.record.description, '');
-    if (e.record?.note) el('div', 'sform-ent__summary', card).textContent = label(e.record.note, '');
-    if (e.record?.status) el('div', 'sform-ent__summary sform-note--err', card).textContent = label(e.record.status, '');
     const body = el('div', 'sform-ent__body', card);
-    for (const f of fields) if (!f.mk?.in_header) fieldRow(f, body);
+    if (e.record?.description) el('div', 'sform-ent__summary', body).textContent = label(e.record.description, '');
+    if (e.record?.note) el('div', 'sform-ent__summary', body).textContent = label(e.record.note, '');
+    if (e.record?.status) el('div', 'sform-ent__summary sform-note--err', body).textContent = label(e.record.status, '');
+    for (const f of fields) if (!inHeader(f)) fieldRow(f, body);
     for (const child of e.children || []) if (visible(child)) entitiesBox(child, body, 1);
     if (!collapsed.has(k) && !collapsed.has('open:' + k) && set.mk?.collapsed_items) collapsed.add(k);
     const sync = () => {
@@ -282,9 +307,10 @@ export function createFormRender({ host, source }) {
     return true;
   }
 
-  function renderChildren(children, hostEl, depth, secKey) {
+  function renderChildren(children, hostEl, depth, secKey, alreadyShown = null) {
     const adv = [];
     for (const c of children) {
+      if (c === alreadyShown) continue;
       if (c.kind === 'field') {
         if (!visible(c)) continue;
         if (c.mk && c.mk.advanced) { adv.push(c); continue; }
@@ -404,15 +430,19 @@ export function createFormRender({ host, source }) {
   function signature(m) {
     if (!m || !m.ok) return 'err:' + (m && m.error ? m.error.line + m.error.code : '');
     const parts = [];
+    const headerKey = (children) => {
+      const field = headerSwitch(children);
+      return field ? fieldKey(field) : '';
+    };
     (function walk(list) {
       for (const c of list) {
         if (c.kind === 'field') parts.push('f' + c.path.join('.') + ':' + c.type + (stateOf(c).absent ? '-' : '') + (visible(c) ? '' : 'h'));
-        else if (c.kind === 'section') { parts.push('s' + c.path.join('.')); walk(c.children); }
+        else if (c.kind === 'section') { parts.push(valueKey(['section', c.path, headerKey(c.children)])); walk(c.children); }
         else if (c.kind === 'entities') {
           parts.push('e' + c.path.join('.') + (visible(c) ? '' : 'h') + valueKey(c.status));
           for (const e of c.entities) {
             const record = e.record;
-            parts.push(valueKey([e.name ?? e.index, record?.title, record?.description, record?.note, record?.status,
+            parts.push(valueKey([e.name ?? e.index, record?.title, record?.description, record?.note, record?.status, headerKey(e.fields),
               c.label ? e.fields.find((f) => f.key.join('.') === c.label)?.value : null]));
             for (const f of e.fields) parts.push('f' + f.key.join('.') + (f.node ? '' : '-') + (visible(f) ? '' : 'h'));
             walk(e.children || []);

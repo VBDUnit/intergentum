@@ -16,7 +16,7 @@ change one knob, and repeat until the numbers say what you meant. A person liste
   package, request its overview, then the relevant named `section` for full API details.
 
 - `run_python` with `packages: "Pydub"` — renders the sound: paste the blocks of `references/blocks.md`, then your
-  recipe; write WAV to `/mnt/results/`. Scripts are slow: one sound up to about 1 s per call.
+  recipe; write WAV files under `output_dir`. Scripts are slow: one sound up to about 1 s per call.
 - `audio_measure` — numbers of one sound: `what=summary` first; then `envelope`, `pitch`, `partials`, `stereo`,
   `loudness` as needed. At most 20 s at a time.
 - `audio_compare` — your render against the sample, or two variants; aligned by the attack.
@@ -550,7 +550,7 @@ Copy this checklist and tick items as you go:
 - [ ] 3. **Hypothesis "what is it made of".** Write it in one line with numbers, for example: "a 6 kHz tone, FM
   250 Hz ±100 Hz, gate 45 ms, channels differ in modulation". Not "looks like".
 - [ ] 4. **Recipe.** Take the closest recipe from `references/recipes.md`, paste it under the blocks, change the
-  numbers to your hypothesis. Render 2–4 variants in one script (`/mnt/results/a.wav`, `b.wav`, …).
+  numbers to your hypothesis. Render 2–4 variants in one script (`output_dir + "/a.wav"`, `output_dir + "/b.wav"`, …).
 - [ ] 5. **Scene for frequent sounds.** If the sound repeats (typing, ticks, tokens), also render a scene of a dozen
   repeats at the real rate (the `typing` recipe shows how) and judge the scene, not the single sound.
 - [ ] 6. **Verify** (below). Change one knob per round.

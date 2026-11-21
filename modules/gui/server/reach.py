@@ -17,7 +17,11 @@
 
 Распознавателя или функции нет — никому и ничего (кнопки выключены), без заплаток."""
 from kernel.activities.errors import ActivityNotFoundError
-from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+from kernel.entities.activity import AGENT, ISOLATION_CONTAINER, ISOLATION_PROCESS
+from kernel.entities.identifiers import Identifier, IdentifierError
+from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC, remote_control
+from kernel.modules.errors import ModuleNotLoadedError, ModuleUnloadingError, PublicFunctionNotFoundError
+from sync.threads import run_blocking
 
 from modules.gui import state, texts
 from modules.gui.handlers import links
@@ -27,12 +31,24 @@ from modules.gui.server.commands import FUNCTION, Refused
 RECOGNIZER = 'recognizer'
 IS_ALLOWED = 'recognizer_is_tool_allowed'
 TARGETS = 'recognizer_tool_targets'
+HISTORICAL_TARGETS = 'recognizer_historical_tool_targets'
 #: Возможность → тул, право на который её даёт.
 #: Связи — тулы парами (письмо сессии графов 02.11): обычный (своя комната) и `_interroom` (между комнатами); кнопка есть,
 #: если есть право хотя бы на один из пары. Кого с кем можно соединить — по ограничениям права (`link_targets`).
 TOOL_CAPS = (('cancel_waits', ('cancel_wait',)), ('draw_links', ('graph_add_edge', 'graph_add_edge_interroom')),
              ('erase_links', ('graph_remove_edge', 'graph_remove_edge_interroom')))
 CREATE_AGENT = 'create_agent'
+
+
+@remote_control
+class PositionProgress:
+    """Проверка актуальности позиции между запросами одного пакета распознавателя."""
+
+    def __init__(self, check):
+        self._check = check
+
+    def check_non_atomic(self):
+        self._check()
 
 
 def call_sync(ctx, module, name, *args):
@@ -69,13 +85,13 @@ class Reach:
     # --- адресаты ---
 
     def _message_tools(self):
-        """Тулы смысла `message` с адресатом в аргументе: (имя, аргумент-адресат)."""
+        """Тулы смысла `message` с адресатом в аргументе: (имя, аргумент-адресат, модуль)."""
         watch = links.watch()
         out = []
         for info in self._ctx.kernel_get_tools_atomic():
             meaning = watch.semantics(info.name, info.owner)
             if meaning is not None and meaning['kind'] == links.MESSAGE and meaning['target_argument']:
-                out.append((info.name, meaning['target_argument']))
+                out.append((info.name, meaning['target_argument'], info.owner))
         return out
 
     def _candidates(self):
@@ -84,7 +100,7 @@ class Reach:
     def _reach_of(self, activity_id, tools, candidates):
         """К кому активность может писать → `{targets: [...], cross: [...]}` (своя комната / другие комнаты зоны)."""
         allowed = set()
-        for tool, argument in tools:
+        for tool, argument, _owner in tools:
             answer = self.recognizer(TARGETS, activity_id, tool, argument, candidates)
             if isinstance(answer, (list, tuple)):
                 allowed.update(str(item.value if hasattr(item, 'value') else item) for item in answer)
@@ -99,7 +115,87 @@ class Reach:
             (same if room == own_room else cross).append(value)
         return {'targets': same, 'cross': cross}
 
+    def _recorded_rights(self, world, activities, current):
+        """Проверить адресатов и комнаты по одному записанному миру, вне цикла событий GUI."""
+        ctx = self._ctx
+        if not ctx.kernel_module_exists_atomic(RECOGNIZER) or not any(
+                info.name == HISTORICAL_TARGETS and info.function_class == FUNCTION_NON_ATOMIC
+                for info in ctx.kernel_get_module_public_functions_atomic(RECOGNIZER)):
+            raise Refused('unavailable')
+        catalog = world.get('recognizer')
+        if not isinstance(catalog, dict) or not isinstance(catalog.get('tools'), dict):
+            raise Refused('unavailable')
+        recorded_hashes = world['module_hashes']
+        current_hashes = ctx.kernel_get_module_hashes_atomic()
+        residents = {identifier: record for identifier, record in world['activities'].items() if record['alive']}
+        incomplete = world['selection'] is not None or any(
+            record['isolation'] in (ISOLATION_PROCESS, ISOLATION_CONTAINER) for record in residents.values())
+        tools = []
+        for name, argument, owner in self._message_tools():
+            if name not in catalog['tools']:
+                continue
+            if recorded_hashes.get(owner) is None or recorded_hashes[owner] != current_hashes.get(owner):
+                incomplete = True
+                continue
+            tools.append((name, argument))
+        candidates = tuple(residents)
+        senders = {}
+        for value in residents if activities is None else activities:
+            if not isinstance(value, str) or value in senders:
+                continue
+            sender = residents.get(value)
+            if sender is None or sender['kind'] != AGENT:
+                continue
+            try:
+                senders[value] = Identifier.parse(value)
+            except IdentifierError:
+                continue
+        allowed_by_id = {value: set() for value in senders}
+        queries = tuple((activity_id, tool, argument) for activity_id in senders.values() for tool, argument in tools)
+        if queries:
+            current()
+            try:
+                answers = ctx.kernel_call_module_function_non_atomic(
+                    RECOGNIZER, HISTORICAL_TARGETS, queries, candidates, world=world, progress=PositionProgress(current))
+            except (ModuleNotLoadedError, ModuleUnloadingError, PublicFunctionNotFoundError):
+                raise Refused('unavailable') from None
+            current()
+            for (sender, _, _), result in zip(queries, answers):
+                if result['status'] != 'ok':
+                    incomplete = True
+                    continue
+                allowed_by_id[sender.value].update(str(getattr(item, 'value', item)) for item in result['targets'])
+        rights = {}
+        for value, allowed in allowed_by_id.items():
+            allowed.discard(value)
+            same, cross = [], []
+            room = residents[value]['room']
+            for target in sorted(allowed & residents.keys()):
+                (same if residents[target]['room'] == room else cross).append(target)
+            rights[value] = {'targets': same, 'cross': cross}
+        return {'rights': rights, 'incomplete': incomplete}
+
     async def message_targets(self, args, command):
+        windows = self._server.windows
+        if 'world_view_shown' in args:
+            proof = args['world_view_shown']
+            entry = windows.shown_view(command, proof)
+            if entry.history is None:
+                raise Refused('unavailable')
+            activities = args.get('activities')
+            if activities is not None and not isinstance(activities, (list, tuple)):
+                raise Refused('bad_command')
+
+            def current():
+                if windows.shown_view(command, proof).history is not entry.history:
+                    raise Refused('stale_world_view')
+
+            result = await run_blocking(self._recorded_rights, entry.history, activities, current,
+                                        sanity=self._server.is_alive)
+            current()
+            return result
+        if windows.has_view(command.session.id):
+            raise Refused('stale_world_view')
         tools, candidates = self._message_tools(), self._candidates()
         rights = {}
         for value in args.get('activities') or ():

@@ -312,6 +312,13 @@ A role says who the sub-agent is; a skill gives it the instructions and the tool
 by its description in the create_agent list, and name the skills in the first line of the task:
 "First load_skill("images-basics") and load_skill("files")."
 
+{{#iif
+assert = "roles.module_loaded"
+module = "mcp_tools"
+}}
+A worker can access additional MCP tools through the `mcp` skill when those tools are available in the system.
+{{/iif}}
+
 | task | role | skills to name |
 |---|---|---|
 | edit or make pictures, convert a typed RAW render to PNG | worker | images-basics (+ images-animation, images-vector when needed) |
@@ -329,6 +336,9 @@ by its description in the create_agent list, and name the skills in the first li
 | how this system works: agents, rooms, tools, rights, modules | consultant | — |
 | run a Python script, a command line, compute with code | worker | the skill of the work (its scripts get that skill's libraries) |
 | facts from the web | universal_access.research.tiny | — |
+
+For 3D modeling, tell the worker to inspect each saved batch in labelled views from several sides, or in ASCII
+when the input is text. Have them record one observation tied to a named view before editing again.
 
 A researcher works on the web, so it gets no attachments and no files: describe what is needed in the task text, and
 never put the human's private data into it.

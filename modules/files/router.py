@@ -175,6 +175,8 @@ def target_of(path):
         place = feed.place_of(clean, path)
         if place is not None:
             return Target(rendered, clean, place)
+    if isinstance(rendered, str) and feed.is_projection_path(rendered.replace('\\', '/')):
+        return Target(rendered, clean, feed.Place(rendered, invalid=True))
     hit = vdisks.locate(rendered if clean is None else clean)
     if hit is not None:
         return Target(rendered, clean, volume=hit[0], inner=hit[1])
@@ -184,6 +186,13 @@ def target_of(path):
 
 
 # --- гейты реального пути ---
+
+def read_link_wrapper(path, *, call_body, raise_external_touched):
+    target = target_of(path)
+    if target.place is not None:
+        return None
+    return call_body(target.path)
+
 
 def _dot_folder(clean, folder=False):
     parts = clean.rstrip('/').split('/')
@@ -262,15 +271,15 @@ def feed_sync(operation, targets, args, raise_external_touched):
     if done:
         return value
     if operation == RENAME:
-        return _rename_sync(targets)
+        return feed.rename(*(target.place for target in targets))
     place = targets[0].place
     if operation == APPEND:
+        activity = feed.writable(place)
         data = check_data(_arg(args, 1, b''))
         for _attempt in range(feed.retries()):
-            found = feed.find_in_feed(feed.activity_of(place), place.name, place.path) if place.name else None
+            found = feed.find(place, activity)
             if found is None:
                 return feed.write(place, data, True)
-            feed.writable(place)
             feed.check_edit_size(found, place.path, len(data))
             if feed.replace_body(place, found, feed.read_sync(found, place.path) + data):
                 return len(data)
@@ -309,15 +318,15 @@ async def feed_async(operation, targets, args, raise_external_touched):
     if done:
         return value
     if operation == RENAME:
-        return await _rename_async(targets)
+        return feed.rename(*(target.place for target in targets))
     place = targets[0].place
     if operation == APPEND:
+        activity = feed.writable(place)
         data = check_data(_arg(args, 1, b''))
         for _attempt in range(feed.retries()):
-            found = feed.find_in_feed(feed.activity_of(place), place.name, place.path) if place.name else None
+            found = feed.find(place, activity)
             if found is None:
                 return feed.write(place, data, True)
-            feed.writable(place)
             feed.check_edit_size(found, place.path, len(data))
             if feed.replace_body(place, found, await feed.read_async(found, place.path) + data):
                 return len(data)
@@ -393,34 +402,6 @@ def _byte_value(args, path):
 
 def _filled(window, value):
     return window.count(value) == len(window)
-
-
-def _rename_prepare(targets):
-    source, target = targets[0].place, targets[1].place
-    found = feed.check_rename(source, target)
-    if feed.name_matches(found.chunk, target.name):
-        return source, target, found, True
-    return source, target, found, False                  # тело не читается: потолок правки не нужен
-
-
-def _rename_sync(targets):
-    for _attempt in range(feed.retries()):
-        source, target, found, same = _rename_prepare(targets)
-        if same:
-            return feed.rename_meta_only(source, target, found)
-        if feed.rename_copy(source, target, found):
-            return None
-    raise os_errors.again(targets[0].place.path)
-
-
-async def _rename_async(targets):
-    for _attempt in range(feed.retries()):
-        source, target, found, same = _rename_prepare(targets)
-        if same:
-            return feed.rename_meta_only(source, target, found)
-        if feed.rename_copy(source, target, found):
-            return None
-    raise os_errors.again(targets[0].place.path)
 
 
 # --- обёртки ---

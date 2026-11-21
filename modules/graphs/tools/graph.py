@@ -6,10 +6,11 @@
 Описание — YAML (разбор — `description.parse`, общий с утверждениями `graphs.*`): `nodes` (агенты: `role` и/или
 `prompt`, `additional_roles`, `task`; узлы-программы: `node` — имя тула узла и его аргументы) и `links`
 (`between: [a, b]`, `direction`, `description`). `{{self}}` — сам корень. Тело `graph_io`: разбор целиком → агенты
-(роль — сборкой ролей, метка ожидаемого молчания) и узлы (дверью ядра, ребёнком корня) — у всех id с хвостом-именем
-узла (`id_tail`) → связи (общая `edges.connect`) → задачи агентам. От вызвавшего — только право на сам тул графа
-(решение владельца 03.11: корень — доверенный код, права узлам печатает сам) → маршрутизатор: письмо снаружи — по исходящим связям корня, письмо узла корню — ответ графа (корень
-завершается, узлы сносятся). Ошибка после начала создания — компенсация: созданное сносится.
+(роль — сборкой ролей, метка ожидаемого молчания по настройке) и узлы (дверью ядра, ребёнком корня) — у всех id с
+хвостом-именем узла (`id_tail`) → связи (общая `edges.connect`) → задачи агентам. От вызвавшего — только право на сам тул графа
+(решение владельца 03.11: корень — доверенный код, права узлам печатает сам) → маршрутизатор. Письмо снаружи идёт по
+исходящим связям корня. Текст и вложения итогового письма узла становятся результатом тула после сноса узлов.
+Ошибка после начала создания запускает компенсацию с удалением созданных узлов.
 
 `static_graph` — **фоновый сам по себе** (решения владельца 09.11, трасса `raleigh`: формат «`run_in_background` и
 вызов за ним в одном сообщении» модели с нативными вызовами не даётся): комната дверью ядра
@@ -55,7 +56,8 @@ async def _agent(me_activity, item):
             common.ROLES, ROLES_BUILD, item['role'], None, list(item.get('additional_roles') or [])))
     if item.get('prompt'):
         messages += (Message((TextChunk(str(item['prompt'])),), author=me_activity.id),)
-    params = AgentActivityParams(((AREA_GLOBAL, IDLE_KEY, True),), start_messages=messages, id_tail=item['name'])
+    meta = ((AREA_GLOBAL, IDLE_KEY, True),) if state.SETTINGS.allow_indefinite_agent_wait else ()
+    params = AgentActivityParams(meta, start_messages=messages, id_tail=item['name'])
     return ctx.kernel_create_agent_activity_atomic(me_activity.room_id, params)
 
 
@@ -140,14 +142,12 @@ async def graph_io(graph, task=None):
             message, letter = await router.next_letter()
             sender = common.parse_id(letter['from'])[0] if letter.get('from') else None
             if sender in created.values():
-                # Сначала снос узлов: пересылка кладёт их последние сообщения в ленту корня (слотов под узлами нет —
-                # корень рождает их дверью ядра), и ответ графа должен лечь после них, последним.
-                await _dismantle(created)
-                router.finish(message, letter['text'])
-                return None
+                # При восстановлении до записи результата корень снова прочитает итоговое письмо.
+                return router.result(message, letter['text'])
             router.forward_outside(letter['text'], _targets_of_root(me_activity, created), message.id)
     finally:
         state.forget_node(me_activity.id)
+        # Обвязка запишет результат после сообщений, которые пересылка принесёт при завершении узлов.
         await _dismantle(created)
 
 

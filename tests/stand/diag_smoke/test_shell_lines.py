@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Сквозной смоук «строки команд картинок, которые агент пишет по памяти» (трасса sandal 09.11: исполнитель строки
 падал на каждой): пример `modules/diag_smoke/examples/shell_lines` на настоящей копии системы. Проверяет, что строки
-исполняются или получают внятный отказ, градиент, полотно, сведения и склейка работают, а объявленная агентом
-ленточная точка (`paths: /mnt/temp w`) получает отказ своими словами — и у run_shell_command, и у run_python.
+исполняются или получают внятный отказ, градиент, полотно, сведения и склейка работают. Раннеры получают
+каталог публикации текущего запуска.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -32,11 +32,8 @@ class ShellLinesTest(SmokeStandCase):
         if keep:
             shutil.copytree(run, os.path.join(keep, os.path.basename(run)))
         where = f'{answer}\n--- conversation: {os.path.join(run, "conversation.md")}'
-        # Сверку ведёт сама сценарная «модель»: удачных строк шесть (`convert -list format`, градиент, полотно,
-        # `identify -help`, сведения, склейка; `montage -help` печатает справку и выходит с 1, как ImageMagick 6;
-        # строка с `echo` — отказ: команды нет в списке); ни одного падения исполнителя; отказ о ленточной точке —
-        # у обоих тулов.
-        self.assertIn('SMOKE DONE: missing= exits=6 crashes=0 open=2', answer, where)
+        # Сценарий проверяет рабочую папку, черновик SafeShell и публикацию из Python.
+        self.assertIn('SMOKE DONE: missing= exits=7 crashes=0', answer, where)
         work = os.path.join(run, 'workdir')
         for name in ('grad.png', 'white.png', 'pair.png'):
             with open(os.path.join(work, name), 'rb') as stream:

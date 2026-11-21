@@ -169,9 +169,16 @@ resolution_x = 640
 #@ title = { ru = "Высота кадра, пикселей", en = "Frame height, pixels" }
 #@ default = 480
 resolution_y = 480
-#@ title = { ru = "Сэмплов на сторону пикселя", en = "Samples per pixel side" }
+#@ title = { ru = "Выборки финальной трассировки", en = "Final tracing samples" }
+#@ help = { ru = "Сэмплов на сторону пикселя для CYCLES и RAYTRACE, проходов по одному пути на пиксель для PROGRESSIVE.", en = "Samples per pixel side for CYCLES and RAYTRACE, or passes with one path per pixel for PROGRESSIVE." }
 #@ default = 1
 samples = 1
+#@ title = { ru = "Множитель запаса работы финальной трассировки", en = "Final ray and path tracing work budget multiplier" }
+#@ help = { ru = "Множитель для CYCLES, RAYTRACE и PROGRESSIVE. Потолок памяти и предел времени рендера прежние.", en = "Multiplier for CYCLES, RAYTRACE and PROGRESSIVE. The render memory and time limits stay the same." }
+#@ min = 0.0
+#@ max = 1000.0
+#@ default = 2.0
+work_budget_multiplier = 2.0
 #@ title = { ru = "Процессов рендера на машину", en = "Render processes per machine" }
 #@ help = { ru = "0 — все ядра; отрицательное — ядра минус столько, не меньше одного; положительное — столько, но не больше ядер. Одновременно идёт один многопроцессный рендер на машину. Меняется после перезапуска.", en = "0 — all cores; negative — cores minus that many, at least one; positive — that many, at most the cores. One multi-process render runs on the machine at a time. Takes effect after a restart." }
 #@ default = -1

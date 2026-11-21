@@ -7,18 +7,6 @@
 Заход 3: виртуальные диски (`[vdisks]`). Настройки файловых событий — следующим заходом."""
 import dataclasses
 
-#: Какой ленте принадлежит точка (арх §13): вызывающая активность, её эмиттер.
-POINT_ACTIVITIES = ('current', 'emitter')
-#: Доступ к точке: только чтение, чтение и запись.
-POINT_ACCESS = ('ro', 'rw')
-#: Какие чанки точки видны файлами (по умолчанию бинарные: текст сообщения — тоже чанк, иначе гора `.txt`).
-POINT_CHUNK_TYPES = ('binary', 'text', 'all')
-#: Отбор сообщений точки по мете: любые / ключа нет / ключ есть.
-POINT_VISIBLE_WHEN = ('any', 'absent', 'present')
-#: Что делать с метой сообщения при записи в точку: ничего / снять ключ / поставить группу пересылки.
-POINT_ON_WRITE = ('none', 'unset', 'set_group')
-
-
 @dataclasses.dataclass
 class WorkingDirSettings:
     override: str = ''
@@ -31,44 +19,12 @@ class WorkingDirSettings:
 
 
 @dataclasses.dataclass
-class FeedPointSettings:
-    path: str = ''
-    activity: str = 'current'
-    access: str = 'rw'
-    chunk_types: str = 'binary'
-    visible_when: str = 'any'
-    visible_key: str = ''
-    on_write: str = 'none'
-
-    def __post_init__(self):
-        if not self.path.startswith('/') or self.path.endswith('/') or len(self.path) < 2:
-            raise ValueError(f'feed point path must be absolute without a trailing slash, got {self.path!r}')
-        for field, allowed in (('activity', POINT_ACTIVITIES), ('access', POINT_ACCESS),
-                               ('chunk_types', POINT_CHUNK_TYPES), ('visible_when', POINT_VISIBLE_WHEN),
-                               ('on_write', POINT_ON_WRITE)):
-            if getattr(self, field) not in allowed:
-                raise ValueError(f'feed point {self.path}: {field} must be one of {allowed}, got {getattr(self, field)!r}')
-        if self.visible_when != 'any' and not self.visible_key:
-            raise ValueError(f'feed point {self.path}: visible_when={self.visible_when!r} needs visible_key')
-        if self.on_write != 'none' and self.access != 'rw':
-            raise ValueError(f'feed point {self.path}: on_write needs access rw')
-
-
-@dataclasses.dataclass
 class FeedProjectionSettings:
     default_group: str = 'Результаты'
-    points: list[FeedPointSettings] = dataclasses.field(default_factory=list)
 
     def __post_init__(self):
         if not self.default_group:
             raise ValueError('[feed_projection].default_group must not be empty')
-        paths = [point.path for point in self.points]
-        if len(set(paths)) != len(paths):
-            raise ValueError(f'[feed_projection].points: duplicate paths {paths}')
-        for point in self.points:
-            for other in paths:
-                if other != point.path and other.startswith(point.path + '/'):
-                    raise ValueError(f'[feed_projection].points: {other} is inside {point.path}')
 
 
 @dataclasses.dataclass

@@ -360,13 +360,54 @@ if (vis) {
 COLOR0 = col;
 """)
 
-# ── вывод на холст: FXAA по яркости ─────────────────────────────────────────
+# ── вывод на холст: FXAA и SSAO по глубине ───────────────────────────────────
 BLIT = Shader(
     "raster", name="viewer_blit",
     constants=[("tx", "float4"),           # 1/ширина, 1/высота
-               ("fx", "uint4")],           # FXAA вкл
-    textures=[("src", "float", "smp")], samplers=["smp"], varyings=[("vuv", "float2", "smooth")],
-    outputs=["float4"], functions="float flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }",
+               ("fx", "uint4"),            # FXAA, выборки AO (0 — выкл)
+               ("ao", "float4"),           # радиус в мире, орто, масштаб проекции в UV
+               ("iproj", "float4x4")],
+    textures=[("src", "float", "smp"), ("depth", "float", "smp")],
+    samplers=["smp"], varyings=[("vuv", "float2", "smooth")],
+    outputs=["float4"], functions="""
+float flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
+float depth_at(float2 uv) { return SAMPLE_LOD(depth, smp, uv, 0.0).x; }
+float3 view_pos(float2 uv, float z) {
+    float4 p = mul(iproj, float4(uv * 2.0 - float2(1.0, 1.0), z, 1.0));
+    return p.xyz / p.w;
+}
+// Use the neighbor on the center pixel's side of a depth discontinuity.
+float3 tangent(float2 uv, float z, float2 step, float3 p) {
+    float za = depth_at(uv - step);
+    float zb = depth_at(uv + step);
+    if (abs(za - z) < abs(zb - z)) { return p - view_pos(uv - step, za); }
+    return view_pos(uv + step, zb) - p;
+}
+float occlusion(float2 uv, int samples) {
+    float z = depth_at(uv);
+    if (z >= 1.0) { return 1.0; }
+    float3 p = view_pos(uv, z);
+    float3 n = normalize(cross(tangent(uv, z, float2(tx.x, 0.0), p),
+                               tangent(uv, z, float2(0.0, tx.y), p)));
+    float depth_scale = ao.y > 0.5 ? 1.0 : max(-p.z, 1e-9);
+    float2 r = min(ao.x * ao.zw / depth_scale, 48.0 * tx.xy);
+    float sum = 0.0;
+    for (int i = 0; i < 16; i++) {
+        if (i >= samples) { break; }
+        float a = float(i) * 2.39996323;
+        float2 q = uv + r * sqrt((float(i) + 0.5) / float(samples)) * float2(cos(a), sin(a));
+        if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0) { continue; }
+        q = (floor(q / tx.xy) + 0.5) * tx.xy;
+        float dz = depth_at(q);
+        if (dz >= 1.0) { continue; }
+        float3 d = (view_pos(q, dz) - p) / ao.x;
+        float len = length(d);
+        if (len <= 1e-4 || len >= 1.0) { continue; }
+        sum += max(0.0, dot(n, d) / len - 0.12) * (1.0 - len);
+    }
+    return 1.0 - min(0.5, 2.5 * sum / float(samples));
+}
+""",
     vs="""
 uint2 c = uint2((VERTEX_ID << 1u) & 2u, VERTEX_ID & 2u);
 vuv = float2(c);
@@ -397,6 +438,9 @@ if (fx.x != 0u) {
         float lb = flum(b.xyz);
         COLOR0 = (lb < mn || lb > mx) ? a : b;
     }
+}
+if (fx.y != 0u) {
+    COLOR0 = float4(COLOR0.xyz * occlusion(vuv, int(fx.y)), COLOR0.w);
 }
 """)
 

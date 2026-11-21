@@ -122,6 +122,7 @@ def view_names(text, default):
 #: Движки финала словами Blender → рендерер либы (то же соответствие, что у маски `bpy` фасада: WORKBENCH —
 #: сканлайн стандартным светом, EEVEE — видеокарта, CYCLES — трассировка путей) и сверх Blender — RAYCAST, RAYTRACE.
 ENGINES = ('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE')
+SAMPLED_ENGINES = ('CYCLES', 'RAYTRACE')
 #: Проекция видов коллажа (арх §7.5 `render_preview`).
 PROJECTIONS = ('ORTHO', 'PERSP')
 
@@ -143,7 +144,7 @@ def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None):
     mode = _mode(level) if markup else micro3d.RenderMode('shaded')
     light = {'lighting': 'default'} if markup or engine_name == 'WORKBENCH' else {}
     samples = int(parameters['samples'])
-    if samples > 1 and engine_name in ('CYCLES', 'RAYTRACE'):
+    if engine_name in SAMPLED_ENGINES:
         light['samples'] = samples
     if engine_name == 'PROGRESSIVE' and views:
         raise EffectorInputError('PROGRESSIVE renders one camera frame: give a camera or none (the active camera), '
@@ -159,9 +160,9 @@ def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None):
     with lib_axes(scene), (guard(stopped) if workers > 1 else contextlib.nullcontext()):
         node = find_camera(scene, camera) if camera else (None if views else scene.active_camera())
         if engine_name == 'PROGRESSIVE':
-            # проходы трассировки путей, свод — среднее; `samples` — число проходов (арх §7.6), ход — по проходам
+            # Проходы трассировки с одним путём на пиксель, свод — среднее. Ход — по проходам (арх §7.6).
             frame = micro3d.render_progressive(scene, node, width, height, renderer=engine, passes=max(1, samples),
-                                               mode=mode, **light)
+                                               samples=1, mode=mode, **light)
             return frame[mode.main], (frame,), 1
         if node is not None:
             frame = engine.render(scene, node, width, height, mode=mode, **light)
@@ -187,6 +188,16 @@ def picture_bgra8(picture):
     return picture.to_bgra8() if hasattr(picture, 'to_bgra8') else bgra_of(picture)
 
 
+#: CANON-QUESTION: перечень рендереров, построивших виды кадра (включая сканлайн при переходе с GPU).
+RENDER_ENGINES_KEY = 'graphics3d.render_engines'
+
+
+def set_render_engines(chunk, frames):
+    engines = list(dict.fromkeys(frame.render_engine for frame in frames if frame.render_engine))
+    if engines:
+        chunk.meta.set(AREA_SEMILOCAL, RENDER_ENGINES_KEY, engines)
+
+
 class ViewportSession(Micro3dSession):
     """Сцена → тестовый рендер (`image/bgra8`): кадр камерой или коллаж видов; манифест разметки — в мете."""
 
@@ -197,6 +208,7 @@ class ViewportSession(Micro3dSession):
         chunk = rawimage.bgra8_chunk(picture.width, picture.height, picture_bgra8(picture),
                                      source_format=SOURCE_FORMAT)
         chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest)
+        set_render_engines(chunk, frames)
         warnings = caught.texts()
         if warnings:
             chunk.meta.set(AREA_SEMILOCAL, WARNINGS_KEY, warnings)
@@ -290,7 +302,8 @@ def effectors(settings):
                               Field('focus', 'str', default=''), Field('projection', 'str', default='ORTHO'),
                               Field('manifest_limit', 'int', default=0),
                               multiplier),
-                  routable=False, lossy=True, cost=RENDER_COST, max_duration=CODEC_DURATION),
+                  routable=False, lossy=True, cost=RENDER_COST, max_duration=CODEC_DURATION,
+                  worker_task_timeout=CODEC_DURATION),
         Converter(name='converter_model_text', session=TextSession, execution=EXECUTION_POOL_ONLY,
                   pairs=tuple((hint, 'text/plain') for hint in formats.MODEL_HINTS),
                   parameters=(Field('faces', 'bool', default=bool(settings.info.faces)),

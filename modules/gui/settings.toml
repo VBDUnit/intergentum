@@ -355,6 +355,11 @@ tool_w = 220
 #@ default = 293
 #@ apply = "hot"
 tool_h = 293
+#@ title = { ru = "Должность в заголовке: предел символов", en = "Job title in node header: character limit" }
+#@ help = { ru = "Максимальная длина текста для тула set_my_function.", en = "Maximum text length accepted by set_my_function." }
+#@ default = 55
+#@ apply = "hot"
+function_max_chars = 55
 
 #@ title = { ru = "Оператор", en = "Operator" }
 [operator]

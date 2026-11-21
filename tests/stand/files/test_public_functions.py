@@ -28,6 +28,7 @@ DECLARED = {
 BINARY = ('read_binary_file_pf', 'write_binary_file_pf', 'append_binary_file_pf', 'edit_binary_file_pf',
           'search_binary_file_pf', 'calculate_file_hash_pf', 'get_file_encoding_pf', 'check_binary_filled_pf',
           'detect_binary_content_type_pf')
+DECLARED.update({'feed_directories': FUNCTION_ATOMIC, 'feed_attachment': FUNCTION_ATOMIC})
 DECLARED.update({name: FUNCTION_NON_ATOMIC for name in BINARY})
 DECLARED.update({name + '_async': FUNCTION_ASYNC for name in BINARY})
 #: Папка (ТЗ `TZ_files_one_door.md` §3.5): дверь для модулей, которым нужна пустая папка (распаковка архива).
@@ -71,7 +72,7 @@ class PublicFunctionsStand(FilesStandCase):
         rules = self.kernel.rules
         with as_module('tester'):
             tree = rules.kernel_parse_assertion_tree_non_atomic('assert: path.on_virtual\n', 'yaml', strict=True)
-        for path, virtual in (('/mnt/temp/x.txt', True), ('/mnt/feed', True), ('/etc/hosts', False),
+        for path, virtual in (('/mnt/attachments_in_feed_as_files/agent_fixture/temp/x.txt', True), ('/mnt/attachments_in_feed_as_files/agent_fixture', True), ('/etc/hosts', False),
                               ('notes.txt', False), (os.path.realpath(self.tmp_dir()) + '/a.txt', False)):
             with self.subTest(path=path):
                 self.assertIs(self.call('is_virtual_path', path), virtual)

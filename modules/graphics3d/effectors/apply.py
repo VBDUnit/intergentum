@@ -480,23 +480,19 @@ def step_merge(scene, cont, step):
     data = step.get('data')
     if not isinstance(data, (bytes, bytearray)) or not data:
         raise EffectorInputError('data: the bytes of the .m3d scene to merge')
+    pose = _pose(step)
+    name = str(step.get('name') or '')
     taken = {node.name for node in scene.iter_nodes(cont)}
-    root, report = masks.import_file(scene, bytes(data), 'm3d', name=str(step.get('name') or '') or None,
-                                     container=cont)
-    if root is not None:
-        # имена влитых объектов, занятые здесь, — как у Blender при Append: «box» → «box.001»
-        with scene.edit():
-            for node in scene.iter_nodes(root):
-                if node is not root and node.name in taken:
-                    node.name = masks.unique_name(scene, node.name, cont)
-                taken.add(node.name)
+    root, _ = masks.import_file(scene, bytes(data), 'm3d', name=name, container=cont)
     if root is None:
         return 'merged: the other scene is empty'
-    if step.get('name'):
-        # корень `.m3d` приходит под своим именем (контейнер другой сцены): имя узла — то, что просили
-        with scene.edit():
-            root.name = masks.unique_name(scene, str(step['name']), cont)
-    pose = _pose(step)
+    # Имена влитых объектов, занятые здесь, — как у Blender при Append: «box» → «box.001».
+    with scene.edit():
+        for node in scene.iter_nodes(root):
+            requested = name if node is root and name else node.name
+            if requested != node.name or requested in taken:
+                node.name = masks.unique_name(scene, requested, cont, exclude=node)
+            taken.add(node.name)
     if pose:
         masks.blender.set_pose(scene, root, **pose)
     return f'merged the other scene as {root.name}'

@@ -17,6 +17,7 @@ class Limits:
 @dataclasses.dataclass
 class GraphsSettings:
     limits: Limits = dataclasses.field(default_factory=Limits)
+    allow_indefinite_agent_wait: bool = False
 
 
 def check(settings):

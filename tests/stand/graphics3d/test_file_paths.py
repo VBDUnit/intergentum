@@ -54,7 +54,7 @@ class FilePathsTest(_ToolCalls):
 
     async def test_feed_path_reads_the_attached_scene(self):
         self.attach('washer', self.encoded('stl'), hint='model/stl', extension='stl')
-        text, chunks = await self.answer('get_scene_info', scene='/mnt/feed/washer.stl', faces='false')
+        text, chunks = await self.answer('get_scene_info', scene=f'/mnt/attachments_in_feed_as_files/{self.root.value}/washer.stl', faces='false')
         self.assertIn('triangles', text)
         self.assertEqual(chunks, ())
 

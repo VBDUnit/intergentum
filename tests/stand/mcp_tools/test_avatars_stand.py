@@ -17,7 +17,7 @@ class AvatarsTest(McpStandCase):
         self.assertEqual(info.group, 'reference', 'группа — имя сервера из рукопожатия')
         self.assertTrue(info.external)
         self.assertTrue(info.required, 'по умолчанию обязательны')
-        self.assertEqual(info.default_timeout, 600)
+        self.assertEqual(info.default_timeout, 60)
         self.assertEqual(info.describe('en'), 'Echo the text back.')
         meta = dict(info.meta)
         self.assertIs(meta['mcp'], True)
@@ -60,6 +60,19 @@ class AvatarsTest(McpStandCase):
         self.assertIn('progressToken', call['params']['_meta'])
         self.assert_no_warnings(self.kernel)
 
+    async def test_large_utf8_output_is_preserved_as_an_attachment(self):
+        boundary = 'я' * (8 * 1024)
+        _, texts, messages = await self.call('echo', text=boundary)
+        self.assertEqual(texts[-1], boundary)
+        payload = boundary + '!'
+        _, texts, messages = await self.call('echo', text=payload)
+        caption, chunk = messages[-1].chunks
+        self.assertEqual(chunk.extension, 'txt')
+        self.assertIn(chunk.visible_name, caption.text)
+        self.assertIn('16385', caption.text)
+        self.assertEqual(await chunk.read_all_async(), payload.encode('utf-8'))
+        self.assertNotIn(payload, texts[-1])
+
     async def test_bad_arguments_are_answered_by_text(self):
         finished, texts, _ = await self.call('add', a='два', b='1')
         self.assertEqual(finished.outcome, 'result', 'отказ по вине вызова — текстом, не ошибкой')
@@ -78,6 +91,13 @@ class AvatarsTest(McpStandCase):
         chunks = messages[-1].chunks
         self.assertEqual(chunks[0].text, 'here')
         self.assertEqual(chunks[1].type_hint, 'image_png', 'mimeType — подсказкой типа нормальной формы ядра')
+
+    async def test_mirrored_image_only_appears_as_a_binary_chunk(self):
+        finished, _, messages = await self.call('image', mirror='true')
+        self.assertEqual(finished.outcome, 'result')
+        [chunk] = messages[-1].chunks
+        self.assertEqual(chunk.type_hint, 'image_png')
+        self.assertEqual((await chunk.read_all_async())[:4], b'\x89PNG')
 
     async def test_unknown_block_is_kept_as_text_with_a_warning(self):
         _, texts, _ = await self.call('weird')

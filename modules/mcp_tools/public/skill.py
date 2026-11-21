@@ -3,32 +3,37 @@
 """Две проекции принятых настроек и снимков регистрации: каталог формы и декларация навыка."""
 from kernel.modules import FUNCTION_ASYNC
 from kernel.rules.errors import RulesEngineError
-from modules.mcp_tools import state, texts
+from modules.mcp_tools import skill_defaults, state, texts
+from modules.mcp_tools.schema import AUTO_CONSTRAINT, server_limits, settings_key, tool_limits
 
 SKILL = 'mcp'
 SOURCE = 'mcp_servers'
 
 
-def _id(*parts):
-    return '-'.join(part.encode('utf-8').hex() for part in parts)
-
-
-def _registered(ctx, avatar):
-    if avatar is None:
-        return False
+def _registered_info(ctx, avatar):
+    if avatar is None or state.MANAGER.avatar(avatar.name) is not avatar:
+        return None
     found = ctx.kernel_find_tool_atomic(avatar.name)
-    return found is not None and dict(found[0].meta).get('mcp.config') == avatar.plan.server \
-        and dict(found[0].meta).get('mcp.tool') == avatar.plan.mcp_name
+    if found is None:
+        return None
+    info, _alias = found
+    meta = dict(info.meta)
+    if (info.owner == avatar.info.owner and info.arguments == avatar.info.arguments
+            and meta.get('mcp.config') == avatar.plan.server and meta.get('mcp.tool') == avatar.plan.mcp_name):
+        return info
+    return None
 
 
 def _arguments(ctx, settings, avatar):
     rows, rules = [], {}
     valid = True
-    for argument in avatar.plan.arguments:
+    for argument in avatar.info.arguments:
         original = avatar.property_of(argument.name)
-        key = _id(avatar.plan.server, avatar.plan.mcp_name, original)
+        key = settings_key(avatar.plan.server, avatar.plan.mcp_name, original)
         entry = settings.skill_arguments.get(key)
-        constraint = entry.constraint if entry is not None else ''
+        constraint = entry.constraint if entry is not None else AUTO_CONSTRAINT
+        if constraint.strip() == AUTO_CONSTRAINT:
+            constraint = skill_defaults.constraint_for(avatar, argument.name)
         status = None
         if constraint.strip():
             try:
@@ -61,12 +66,13 @@ def _snapshot():
 
 
 def _tool(ctx, settings, server, descriptor, avatar, bad_schema):
-    key = _id(server, descriptor.name)
+    key = settings_key(server, descriptor.name)
     preference = settings.skill_tools.get(key)
     included = preference is None or preference.included
     title = descriptor.name
     args, rules, status = [], None, None
-    if _registered(ctx, avatar):
+    info = _registered_info(ctx, avatar)
+    if info is not None:
         if avatar.name != title:
             title = f'{avatar.name} ({title})'
         args, rules = _arguments(ctx, settings, avatar)
@@ -77,6 +83,9 @@ def _tool(ctx, settings, server, descriptor, avatar, bad_schema):
     description = descriptor.description or texts.both('tool_description', tool=descriptor.name, server=server)
     row = dict(id=key, title=title, description=description, status=status,
                children={'skill_arguments': {'rows': args}})
+    if info is not None:
+        _, output = tool_limits(settings, server, descriptor.name)
+        row['note'] = texts.both('effective_limits', timeout=info.effective_timeout, output=output)
     return row, dict(tool=avatar.name, arguments=rules) if included and rules is not None else None
 
 
@@ -88,7 +97,9 @@ async def get_settings_catalog(source):
     for settings, server, disabled_in_config, _include, records in _snapshot():
         rows = [_tool(ctx, settings, server, *record)[0] for record in records or ()]
         status = texts.both('skill_list_unavailable') if records is None else None
-        servers[server] = dict(hidden=disabled_in_config, children={'skill_tools': dict(rows=rows, status=status)})
+        timeout, output = server_limits(settings, server)
+        servers[server] = dict(hidden=disabled_in_config, note=texts.both('effective_limits', timeout=timeout, output=output),
+                               children={'skill_tools': dict(rows=rows, status=status)})
     return servers
 
 

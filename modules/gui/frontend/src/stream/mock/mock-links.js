@@ -128,9 +128,11 @@ export function createMockLinks(ctx) {
     // «кому угодно» на стенде — только у GUI (владелец, 13.10.2026); агентам — только в тестах (anyShare)
     if (ctx.rnd() < (ctx.anyShare || 0)) r.any = true;
     const e = ctx.acts.get(a.fam || a.emitter);
+    const cross = ctx.crossRoomPeer?.(a);
     if (isAgent(e)) {
-      if (ctx.rnd() < DENSITY) grant(a, e);
-      if (ctx.rnd() < 0.6 * DENSITY) { grant(e, a); changed(e.id); }
+      const peer = cross || e;
+      if (ctx.rnd() < DENSITY) grant(a, peer);
+      if (ctx.rnd() < 0.6 * DENSITY) { grant(peer, a); changed(peer.id); }
     }
     const room = ctx.acts.get(a.room);
     if (room && room.rootId === a.id) {
@@ -138,8 +140,12 @@ export function createMockLinks(ctx) {
       if (isAgent(re) && ctx.rnd() < DENSITY) { grant(a, re); if (ctx.rnd() < 0.5) { grant(re, a); changed(re.id); } }
     }
     if (ctx.rnd() < 0.25 * DENSITY) {
-      const peers = [...ctx.acts.values()].filter((x) => isAgent(x) && x !== a && x !== e && x.room === a.room);
-      if (peers.length) { const p = ctx.pick(peers); grant(p, a); changed(p.id); }
+      let p = cross;
+      if (!p) {
+        const peers = [...ctx.acts.values()].filter((x) => isAgent(x) && x !== a && x !== e && x.room === a.room);
+        if (peers.length) p = ctx.pick(peers);
+      }
+      if (p) { grant(p, a); changed(p.id); }
     }
   }
 

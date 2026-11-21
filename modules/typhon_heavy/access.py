@@ -8,9 +8,7 @@
 файловую систему). Относительный путь достраивается от рабочей папки (глобальная `working_dir` модуля файлов), без неё
 — отказ. Канонизация — текстовая (`kernel_sanitize_path_atomic`): зрячая канонизация со ссылками — у модуля файлов.
 
-Правила точек монтирования `/mnt/feed` (только чтение), `/mnt/temp` и `/mnt/results` (чтение и запись) ставит модуль
-сам — и только при загруженном модуле работы с файлами: лентовые точки живут в его затенённых файловых актах, без него
-работы с чанками нет (арх §3, честная деградация), и правило на `/mnt/feed` открыло бы одноимённую папку диска.
+Встроенные правила ленты выдаются на конкретную активность через модуль files.
 
 Правило папки системных шрифтов ОС (только чтение) модуль ставит сам, рядом с лентовыми точками (решение владельца
 03.11, `fonts`): скрипты, рисующие текст, видят шрифты ОС; фильтр двери шрифтов (файл шрифта, без подкаталогов на
@@ -23,8 +21,6 @@ from modules.typhon_heavy import state
 from modules.typhon_heavy.schema import SYSTEM_FONTS
 
 FILES_MODULE = 'files'
-FEED, TEMP, RESULTS = '/mnt/feed', '/mnt/temp', '/mnt/results'
-MOUNT_RULES = ((FEED, 'ro'), (TEMP, 'rw'), (RESULTS, 'rw'))
 #: Режим папки системных шрифтов ОС — только чтение (решение владельца 03.11).
 FONTS_MODE = 'ro'
 #: Режимы аргумента `paths` → режимы слоя правил.
@@ -51,8 +47,11 @@ def working_dir():
     return value if found and isinstance(value, str) and state.CTX.kernel_is_absolute_path_atomic(value) else None
 
 
-def mounts_available():
-    return state.CTX.kernel_module_exists_atomic(FILES_MODULE)
+def feed_directories():
+    ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic(FILES_MODULE):
+        return ()
+    return ctx.kernel_call_module_function_atomic(FILES_MODULE, 'feed_directories')
 
 
 def _declared(paths_text, base_dir):
@@ -106,25 +105,24 @@ def link_exceptions():
     return found
 
 
-def rules_for(paths_text):
-    """Набор правил и база относительных путей скрипта → `(правила | None, база)`; иначе `PathsError`. `None` —
-    правил нет: ядро ФС скрипту не подключается."""
+def rules_for(paths_text, directories=None):
+    """Правила файловой системы и база относительных путей скрипта."""
+    if directories is None:
+        directories = feed_directories()
     base_dir = working_dir()
     declared = _declared(paths_text, base_dir)
-    mounts = mounts_available()
-    if mounts:
-        builtin = dict(MOUNT_RULES)
+    mounts = []
+    if len(directories) > 1:
+        root, output_dir, *_ = directories
+        mounts = [(root, 'ro'), (output_dir, 'rw')]
         for path, _mode in declared:
-            if path in builtin:
-                # Точка открыта всегда, её имя общесистемное и не переопределяется (арх §7, `additionalmessages` п. 2):
-                # агенту — «не перечисляй её», а не «путь указан дважды» (он указал его один раз).
-                raise PathsError(builtin=path, builtin_mode=builtin[path])
-    rules = (list(MOUNT_RULES) if mounts else []) + font_rule(declared) + declared
-    if not rules:
-        return None, base_dir or ROOT
+            if path == root or path.startswith(root + '/'):
+                raise PathsError(reason=path)
+    rules = mounts + font_rule(declared) + declared
     seen = set()
     for path, _mode in rules:
         if path in seen:
             raise PathsError(reason=path)
         seen.add(path)
-    return [list(rule) for rule in rules], base_dir or (TEMP if mounts_available() else ROOT)
+    base = base_dir or (directories[1] + '/temp' if mounts else ROOT)
+    return ([list(rule) for rule in rules] or None), base

@@ -280,10 +280,18 @@ class Router(_Node):
             self.print(state.CTX.kernel_generate_tool_call_text_atomic(SEND, (('target_activity_id', target.value),
                                                                               ('text', text))))
 
-    def finish(self, message, text):
-        """Ответ графа — последним сообщением корня (отметка «разобрано» — до него)."""
-        composition.mark_handled(self.me.id, message.id.value)
-        self.print(text)
+    @staticmethod
+    def result(message, text):
+        """Результат тула состоит из разобранного текста письма и его вложений по ссылке."""
+        chunks = message.chunks
+        for index, chunk in enumerate(chunks):
+            if isinstance(chunk, TextChunk):
+                # Первый текстовый чанк прочитан как текст письма. Разбор убирает строку отправителя и варианты.
+                if chunk.text != text:
+                    body = (text,) if text else ()
+                    chunks = chunks[:index] + body + chunks[index + 1:]
+                break
+        return chunks or (text,)
 
 
 async def _wait(node, predicate):
@@ -462,8 +470,8 @@ INPUT = argument('input', 'stdin (по умолчанию) — письмо на
                           'аргументами после постоянных, по одному на строку',
                  'stdin (default) — the letter goes to the program input; args — the letter lines are appended as '
                  'arguments after the constant ones, one per line', optional=True, default='stdin')
-NOT_FEED_RU = ' Вложения ленты (/mnt/feed, /mnt/temp, /mnt/results) этому процессу не видны.'
-NOT_FEED_EN = ' Message attachments (/mnt/feed, /mnt/temp, /mnt/results) are not visible to this process.'
+NOT_FEED_RU = ' Вложения ленты (/mnt/attachments_in_feed_as_files) этому процессу не видны.'
+NOT_FEED_EN = ' Message attachments (/mnt/attachments_in_feed_as_files) are not visible to this process.'
 NODE_SHELL_FULL = dict(
     name='command_node_shell_full',
     description=_description('Узел графа с командой настоящей системной оболочки: полный доступ к машине; письмо — на '

@@ -13,7 +13,7 @@ class Scan:
 @dataclass(frozen=True)
 class Timeout:
     mode: str = 'auto'
-    fixed_first_sec: int = 600
+    fixed_first_sec: int = 300
 
 
 @dataclass(frozen=True)
