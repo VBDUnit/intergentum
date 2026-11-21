@@ -321,7 +321,8 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
             control.check()
             portion = await source.next(talon)
             record.stopwatch.restart()
-            meter.portion(portion['events'], bank.now(ctx))
+            at = bank.now(ctx)
+            meter.portion(portion['events'], at)
             if state.EPOCH.get() != epoch or not ctx.kernel_activity_exists_atomic(agent_id):
                 return None                              # мир сменился или агента нет: писать некуда
             if ctx.kernel_is_world_paused_atomic():
@@ -336,7 +337,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
                 continue
             stream.pour(portion['events'])
             if writer.received:
-                speed.publish(writer.message_id)
+                speed.publish(writer.message_id, at)
             if limit is not None and meter.output >= limit and not portion['done']:
                 meter.finish = FINISH_LENGTH                 # лимит ответа: «достаточно» провайдеру, не обрыв
                 break

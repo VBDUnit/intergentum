@@ -140,6 +140,7 @@ class InferenceStandCase(SnapshotsAsyncContractCase):
     SCRIPT = ([{'content': 'ok'}],)
     #: Язык системы ядра стенда (`kernel_language`); по умолчанию — как у каркаса тулов (en).
     KERNEL_LANGUAGE = 'en'
+    KERNEL_CLOCK_PERIOD_MS = CLOCK_PERIOD_MS
     EXTRA = None
     SETTINGS_TAIL = ''
     #: Замены значений стоковых секций `{('секция', 'ключ'): значение}`; строки секции `[providers.dummy]`.
@@ -169,7 +170,7 @@ class InferenceStandCase(SnapshotsAsyncContractCase):
             os.makedirs(os.path.dirname(current))
             with open(current, 'w', encoding='utf-8') as stream:
                 stream.write(self.CURRENT)
-        self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=CLOCK_PERIOD_MS,
+        self.kernel = self.make_snapshot_kernel(kernel_clock_period_ms=self.KERNEL_CLOCK_PERIOD_MS,
                                                 launch=LaunchConfiguration(settings_dir=self.settings_dir),
                                                 kernel_language=self.KERNEL_LANGUAGE)
         self.acts = self.kernel.activities

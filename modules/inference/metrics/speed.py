@@ -4,7 +4,6 @@
 from collections import deque
 import statistics
 
-from kernel.clock import ClockWaitAbandonedError
 from kernel.entities.meta import AREA_LOCAL, AREA_SEMILOCAL
 from modules.inference import state
 from modules.inference.pipeline.phase import PHASE_KEY, SENDING
@@ -49,7 +48,7 @@ class SpeedSampler:
         self._tokens = 0
         self._offset = None
         self._batch = deque(maxlen=self._capacity)
-        self._task = None
+        self._published_at = None
 
     def portion(self, tokens, at):
         if not self._streaming or not tokens:
@@ -65,29 +64,17 @@ class SpeedSampler:
         self._previous = at
         self._tokens = 0
 
-    def publish(self, message_id):
-        """Сгруппировать запись с будущими порциями, даже если провайдер после этой порции замолчит."""
-        if self._batch and message_id is not None and self._task is None and self._alive():
-            timer = self._ctx.kernel_create_stopwatch_atomic(self._flush_sec)
-            self._task = self._ctx.kernel_spawn_task_non_atomic(
-                self._publish_async, message_id, timer, name=f'inference.speed_history {self._activity.id.value}')
+    def publish(self, message_id, at):
+        """Первая точка сразу, далее пачки по времени прихода порций от провайдера."""
+        if self._published_at is None or at - self._published_at >= self._flush_sec:
+            if self._flush(message_id):
+                self._published_at = at
 
     def _alive(self):
         return (self._activity is not None and state.CTX is self._ctx and self._ctx.is_alive
                 and state.EPOCH.get() == self._epoch)
 
-    async def _publish_async(self, message_id, timer):
-        try:
-            await timer.wait_async(sanity=self._alive)
-            self._flush(message_id)
-        except ClockWaitAbandonedError:
-            pass
-        finally:
-            self._task = None
-
     def close(self, message_id):
-        if self._task is not None:
-            self._task.cancel()
         self._flush(message_id)
 
     def _flush(self, message_id):
@@ -95,7 +82,7 @@ class SpeedSampler:
         if (not self._batch or message_id is None or not self._alive() or ctx.kernel_is_world_paused_atomic()
                 or ctx.kernel_is_snapshot_loading_atomic()
                 or ctx.kernel_find_activity_atomic(self._activity.id) is not self._activity):
-            return
+            return False
         meta = self._activity.meta
         ring = meta.try_get(AREA_LOCAL, HISTORY_KEY)[1] or ((), 0)
         slots, cursor = ring
@@ -105,6 +92,7 @@ class SpeedSampler:
         ring = _append(ring, self._capacity, self._batch, self._offset, message_id.value, first)
         meta.set(AREA_LOCAL, HISTORY_KEY, ring)
         self._batch.clear()
+        return True
 
 
 def snapshot(activity, *, limit, capacity):

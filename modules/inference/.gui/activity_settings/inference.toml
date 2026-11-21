@@ -10,7 +10,7 @@
 #@ title = { ru = "Скорость генерации", en = "Generation speed" }
 #@ viewer = "generation_speed"
 #@ readonly = true
-#@ refresh_ms = 250
+#@ refresh_ms = 100
 generation_speed = ""
 
 #@ title = { ru = "Модель", en = "Model" }

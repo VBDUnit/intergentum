@@ -283,7 +283,7 @@ speed_samples = 1024
 #@ min = 1
 speed_window_samples = 128
 #@ title = { ru = "Интервал записи замеров, с", en = "Sample write interval, s" }
-#@ help = { ru = "Как долго собирать порции в пачку перед записью в мету агента. При финале пачка записывается сразу.", en = "How long to batch samples before writing them to the agent's metadata. The last batch is written immediately at the end." }
+#@ help = { ru = "Минимальный интервал между записями истории при получении порций. Первая точка и остаток в конце записываются сразу.", en = "Minimum interval between history writes as batches arrive. The first sample and the remainder at the end are written immediately." }
 #@ default = 0.25
 speed_flush_sec = 0.25
 #@ title = { ru = "Уровень экономии облачных по умолчанию", en = "Default economy level, cloud" }

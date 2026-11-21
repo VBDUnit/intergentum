@@ -267,6 +267,7 @@ class StopMenuTest(GuiStandCase):
 
 
 class GenerationSpeedTest(GuiStandCase):
+    KERNEL_CLOCK_PERIOD_MS = 1000  # шаг грубых часов в поставке
     SCRIPT = ([{'content': 'one'}, {'content': 'two'}, {'stall': 0.6}, {'content': 'three'}],
               [{'stall': 0.8}, {'content': 'four'}, {'content': 'five'}, {'content': 'six'}])
     EXTRA = {'portion_delay_sec': 0.08}
