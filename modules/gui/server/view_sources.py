@@ -19,9 +19,13 @@
 откажет ошибкой блока (`BlockError`): труба отвечает 409 `changed`, окно открывает файл заново (новый знак — и кеш
 ответов не отдаст старых страниц)."""
 from sync.atomic import Atomic
+from sync.async_floor import AsyncLock
 from sync.collections_concurrent import ConcurrentDict
 
 from kernel.entities.chunks import BinaryChunk
+from kernel.entities.identifiers import ChunkId
+from kernel.serialization.errors import SerializationError
+from kernel.snapshots.model import SnapshotError
 
 from modules.gui import state
 from modules.gui.public import viewers as registry
@@ -30,6 +34,9 @@ from modules.gui.server.calls import DONE, REFUSED
 from modules.gui.server.commands import FUNCTION, TOOL, Refused
 
 PREFIX = 'file_'
+ARCHIVE_PREFIX = 'archive:'
+#: Число выданных чанков позиции, на которые GUI держит собственную ссылку.
+ARCHIVE_CHUNKS = 128
 READ_BINARY_TOOL = 'read_binary_file'
 FILE_KINDS = ('f', 'l')
 
@@ -44,6 +51,13 @@ class Opened:
         self.seq = seq
 
 
+class ArchivePosition:
+    def __init__(self):
+        self.lock = AsyncLock(name='gui-archive-attachment-position')
+        self.reader = None
+        self.chunks = {}
+
+
 class ViewSources:
     def __init__(self, ctx, server, tool_intents):
         self._ctx = ctx
@@ -52,6 +66,7 @@ class ViewSources:
         #: знак → `Opened`.
         self._files = ConcurrentDict(name='gui-view-files')
         self._seq = Atomic(0)
+        self._archive = ConcurrentDict(name='gui-archive-attachment-positions')
 
     def register(self, commands):
         commands.add('view_file_open', TOOL, self.open_file)
@@ -66,7 +81,83 @@ class ViewSources:
         if source.startswith(PREFIX):
             found, opened = self._files.try_get(source)
             return opened.chunk if found and opened.session_id == session_id else None
+        if self._server.windows.has_view(session_id):
+            return None
         return self._server.broadcaster.chunk_by_id(source)
+
+    def _archive_view(self, key):
+        session, revision, intent, _ = key
+        return self._server.windows.attachment_view(session, revision, intent)
+
+    async def chunk_async(self, source, session):
+        if not isinstance(source, str) or not source.startswith(ARCHIVE_PREFIX):
+            return self.chunk(source, session)
+        try:
+            revision, intent, value = source[len(ARCHIVE_PREFIX):].split(':', 2)
+            identifier = ChunkId(value)
+            revision, intent = int(revision), int(intent)
+        except ValueError:
+            return None
+        windows = self._server.windows
+        view = windows.attachment_view(session, revision, intent)
+        if view is None:
+            return None
+        key = session, revision, intent, id(view.archive_frames)
+        position = self._archive.get_or_add(key, ArchivePosition)
+        async with position.lock.held(self._server.is_alive):
+            if not self._current_archive(key):
+                return None
+            if identifier in position.chunks:
+                chunk = position.chunks.pop(identifier)
+                position.chunks[identifier] = chunk
+                return chunk
+
+            async def read_body(world, token, offset, size):
+                # Показанное зеркало пока разворачивает только линию корневого мира.
+                if world:
+                    return None
+                return await windows.attachment_window(session, view, token, offset, size)
+
+            try:
+                if position.reader is None:
+                    first, *tail = view.archive_frames
+                    position.reader = await self._ctx.kernel_open_snapshot_read_async(first, tail, read_body=read_body)
+                result = (await position.reader.get_chunks_async((identifier,), world=()))[identifier]
+            except (SnapshotError, SerializationError):
+                return None
+            if not self._current_archive(key):
+                return None
+            chunk = result.chunk
+            if not isinstance(chunk, BinaryChunk):
+                return None
+            position.chunks[identifier] = chunk
+            if len(position.chunks) > ARCHIVE_CHUNKS:
+                del position.chunks[next(iter(position.chunks))]
+            return chunk
+
+    def _current_archive(self, key):
+        view = self._archive_view(key)
+        return view is not None and id(view.archive_frames) == key[3]
+
+    def current(self, source, session, chunk):
+        if source.startswith(ARCHIVE_PREFIX):
+            revision, intent, value = source[len(ARCHIVE_PREFIX):].split(':', 2)
+            revision, intent = int(revision), int(intent)
+            view = self._server.windows.attachment_view(session, revision, intent)
+            if view is None:
+                return False
+            key = session, revision, intent, id(view.archive_frames)
+            position = self._archive.try_get(key)[1]
+            cached = position.chunks.get(ChunkId(value)) if position is not None else None
+            return cached is chunk
+        return self.chunk(source, session) is chunk
+
+    async def _close_archive(self, position):
+        async with position.lock.held(self._server.is_alive):
+            if position.reader is not None:
+                await position.reader.close_async()
+                position.reader = None
+            position.chunks.clear()
 
     # --- двери файла ---
 
@@ -115,6 +206,11 @@ class ViewSources:
 
     def sweep(self):
         """Такт трансляции: знаки ушедших сессий — отпустить."""
+        for key in self._archive.keys_snapshot():
+            if not self._current_archive(key):
+                found, position = self._archive.try_remove(key)
+                if found:
+                    self._server.spawn(self._close_archive(position), 'gui-close-archive-reader')
         if self._files.size() == 0:
             return
         sessions = self._server.broadcaster.sessions

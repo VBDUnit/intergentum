@@ -42,6 +42,7 @@ from modules.gui.server.static import mime_of
 from modules.gui.server.content_work import ContentWork, WorkBusy, WorkGone
 from modules.gui.server.commands import Refused
 from modules.gui.server.preview_budget import PART_HEADER
+from modules.gui.server.view_sources import ARCHIVE_PREFIX
 from modules.gui.server.representation import description
 
 PREFIX = '/api/viewer/'
@@ -273,7 +274,7 @@ class ViewerRoutes:
             return await self._standard(request, viewer, request_id, chunk_id, op, args)
         if not viewer.has_backend:
             return await self._text(request, 404, 'viewer has no backend')
-        chunk = self._chunk(request, chunk_id)
+        chunk = await self._chunk(request, chunk_id)
         if chunk is None:
             return await self._text(request, 404, 'chunk not available')
         allowance = preview.parts.try_get(part)[1].limit if part else preview.limit
@@ -303,6 +304,8 @@ class ViewerRoutes:
             self._cache.put(key, content_type, data)
         else:
             content_type, data = cached
+        if chunk_id.startswith(ARCHIVE_PREFIX) and not self._current_chunk(request, chunk_id, chunk):
+            return await self._text(request, 404, 'archive position changed')
         await self._answer(request, 200, data, dict(ANSWER_HEADERS, **{'content-type': content_type}))
 
     # --- общие операции gui (решение архитектора 27.10) ---
@@ -334,7 +337,7 @@ class ViewerRoutes:
                 return await self._text(request, 404, 'no such asset')
             return await self._answer(request, 200, bytes(data),
                                       dict(ANSWER_HEADERS, **{'content-type': mime_of(path)}))
-        chunk = self._chunk(request, chunk_id)
+        chunk = await self._chunk(request, chunk_id)
         if chunk is None:
             return await self._text(request, 404, 'chunk not available')
         if op == STANDARD_INFO:
@@ -345,6 +348,8 @@ class ViewerRoutes:
                 return await self._text(request, 429, 'recognition busy')
             except TimeoutError:
                 return await self._text(request, 504, 'recognition timed out')
+            if chunk_id.startswith(ARCHIVE_PREFIX) and not self._current_chunk(request, chunk_id, chunk):
+                return await self._text(request, 404, 'archive position changed')
             content_type, data = self._shape(request_id, ('struct', {'size': chunk.size,
                 'type': detected.content_type or chunk.type_hint}))
             return await self._answer(request, 200, data, dict(ANSWER_HEADERS, **{'content-type': content_type}))
@@ -366,9 +371,12 @@ class ViewerRoutes:
                                       dict(ANSWER_HEADERS, **{'content-type': body_content_type(chunk.type_hint)}))
         return await self._text(request, 404, f'unknown standard op {op}')
 
-    def _chunk(self, request, source):
+    async def _chunk(self, request, source):
         """Источник запроса → чанк (`view_sources.py`): чанк из кадров окна или файл, открытый этой сессией."""
-        return self._server.view_sources.chunk(source, request.headers.get(HEADER_SESSION, ''))
+        return await self._server.view_sources.chunk_async(source, request.headers.get(HEADER_SESSION, ''))
+
+    def _current_chunk(self, request, source, chunk):
+        return self._server.view_sources.current(source, request.headers.get(HEADER_SESSION, ''), chunk)
 
     @staticmethod
     def _shape(request_id, result):
@@ -387,7 +395,7 @@ class ViewerRoutes:
                                        {'viewer': viewer.id, 'op': op, 'reason': reason})
 
     async def _description(self, request, viewer, request_id, source, args):
-        chunk = self._chunk(request, source)
+        chunk = await self._chunk(request, source)
         view = self._server.preview_budget.view(request, source)
         if chunk is None or view is None:
             return await self._text(request, 404, 'preview not available')
@@ -414,6 +422,8 @@ class ViewerRoutes:
                 return await self._text(request, 409, 'changed')
             self._failed(viewer, 'gui.preview', type(error).__name__)
             return await self._text(request, 502, 'invalid representation description')
+        if source.startswith(ARCHIVE_PREFIX) and not self._current_chunk(request, source, chunk):
+            return await self._text(request, 404, 'archive position changed')
         return await self._answer(request, 200, data, dict(ANSWER_HEADERS, **{'content-type': content_type}))
 
     async def _render(self, viewer, chunk, chunk_id, op, args, preview_limit=None, session='', ticket='viewer', function=None):
@@ -426,7 +436,8 @@ class ViewerRoutes:
         detected = await self._server.content_detection.resolve(chunk, session, ticket)
         kwargs = {'api': ViewerApi(chunk, preview_limit, self._server.preview_budget.settings.decoded_bytes,
                                   detected.content_type)} if 'api' in info.signature else {}
-        return await ctx.kernel_call_module_function_async(viewer.module, function, chunk_id, op, args, **kwargs)
+        identifier = chunk.id.value if chunk_id.startswith(ARCHIVE_PREFIX) else chunk_id
+        return await ctx.kernel_call_module_function_async(viewer.module, function, identifier, op, args, **kwargs)
 
 
 def _changed(error):

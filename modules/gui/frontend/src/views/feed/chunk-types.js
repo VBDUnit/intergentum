@@ -138,10 +138,12 @@ function contentComplex(bodies) {
     function refresh() {
       clear();
       if (!opts) return;
-      const c = opts.chunk, v = moduleViewers();
+      const original = opts.chunk, v = moduleViewers();
+      const source = v?.sourceFor ? v.sourceFor(original.source) : original.source;
+      const c = source ? { ...original, source, ref: { ...original.ref, cid: source } } : original;
       v?.remember(c.source, { hint: c.mime, name: c.name, size: c.size });
-      show({ ...c, cid: c.source }, card);
-      if (!visible || !v) return;
+      show({ ...c, cid: source }, card);
+      if (!visible || !v || !source) return;
       const mine = generation;
       node.setAttribute('aria-busy', 'true');
       child.setPending(true);

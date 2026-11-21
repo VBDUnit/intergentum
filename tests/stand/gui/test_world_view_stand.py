@@ -5,6 +5,7 @@
 Все вызовы — от gui к модулю: подменить — ключ `world_view` в ответе вкладки (надпись плашки и кнопку задаёт модуль);
 кадры и тела gui тянет у модуля (`gui_world_view_frames`, `gui_world_view_body`); вернуть окно — ответ `gone`. Кадры
 пробника — настоящие кадры мира, снятые своим контекстом захвата."""
+import gc
 import importlib
 import tomllib
 from pathlib import Path
@@ -13,7 +14,10 @@ from kernel.entities.activity import AgentActivityParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
+from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
+from kernel.serialization.record import Record
 from kernel.snapshots.settings import CaptureSettings
+from tests.stand.gui.test_viewers_stand import VIEWER_CALL
 from tests.base import ROOT
 from tests.stand.gui._support import PROBE, as_module
 from tests.stand.gui.test_actions_stand import ActionsCase
@@ -233,6 +237,57 @@ class OrderTest(WorldViewCase):
         self.assertIn(peer.value, await targets(first))
         self.assertNotIn(peer.value, await targets(await show(1)))
         self.assertIn(peer.value, await targets(await show(0)))
+
+    async def test_archive_attachment_uses_the_confirmed_window_and_recorded_body(self):
+        data = b'PRB1' + bytes(range(256)) * 400
+        with as_module('tester'):
+            chunk = self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint='text/x-probe')
+        message_id = self.say(self.agent_id, 'recorded attachment', chunk)
+        with as_module('tester'):
+            message = self.kernel.activities.kernel_get_message_atomic(self.agent_id, message_id)
+            payload = message.chunks_non_atomic()[-1]
+        with as_module('tester'):
+            payload.meta.set(AREA_GLOBAL, 'archive-marker', 7)
+        chunk_id = payload.id.value
+        token = str(payload.body_token[1])
+        self.probe.SOURCES['attachment'] = self.frames_of(1)
+        self.probe.BODIES[token] = data
+        with as_module('tester'):
+            self.kernel.activities.kernel_remove_message_atomic(self.agent_id, message_id)
+        del message, chunk, payload
+        gc.collect()
+        await self.watch('attachment', 0)
+        entry = self.entry()
+        source = f'archive:{entry.revision}:{entry.intent}:{chunk_id}'
+        await self.done('world_view_frames', fresh=True)
+        self.assertEqual((await self.intent('content_detect', source=source, ticket='early'))[:2],
+                         ('refused', 'not_found'))
+        proof = {'revision': entry.revision, 'intent': entry.intent}
+        await self.done('world_view_shown', **proof)
+        detected = await self.done('content_detect', source=source, ticket='recorded')
+        self.assertEqual(detected['size'], len(data))
+        lease = await self.done('content_preview_begin', source=source)
+        headers = {'X-Token': self.token, 'X-Session': self.session, 'X-Preview': lease['token']}
+        call = Record(VIEWER_CALL, (1, 7, source, 'gui.body', {}))
+        response = await self.request('POST', f'/api/viewer/{PROBE}.probe_view/call', headers,
+                                      kernel_serialize_non_atomic((call,)))
+        self.assertEqual((response.status, response.body), (200, data))
+        for op, expected in (('chunk', {'same': True, 'size': len(data)}), ('meta', {'meta': {'archive-marker': 7}})):
+            call = Record(VIEWER_CALL, (1, 7, source, op, {}))
+            response = await self.request('POST', f'/api/viewer/{PROBE}.fn_view/call', headers,
+                                          kernel_serialize_non_atomic((call,)))
+            self.assertEqual(response.status, 200)
+            self.assertEqual(kernel_deserialize_non_atomic(response.body)[0][0].fields[2], expected)
+        path = f"/api/world_view/body/{token}?revision={proof['revision']}&intent={proof['intent']}"
+        download = await self.request('GET', path, headers)
+        self.assertEqual((download.status, download.body), (200, data))
+        first_session = self.session
+        self.session = self.hello_of(await self.open_stream())['session']
+        self.assertEqual((await self.intent('content_detect', source=source, ticket='other'))[:2],
+                         ('refused', 'not_found'))
+        self.session = first_session
+        await self.done('world_view_leave')
+        self.assertEqual((await self.intent('content_preview_begin', source=source))[:2], ('refused', 'not_found'))
 
     async def test_shown_requires_complete_current_revision(self):
         self.probe.SOURCES['r1'] = self.frames_of(3)

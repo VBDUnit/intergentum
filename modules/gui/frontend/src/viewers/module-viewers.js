@@ -97,6 +97,28 @@ export function createModuleViewers(mirror, commands) {
     if (changes.resets || changes.world) { known.clear(); previews.reset(); detection.invalidate(); }
   });
 
+  let displayed = null;
+  const stopView = mirror.worldView?.watch(state => {
+    if (state.phase === 'published') {
+      displayed = '';
+      previews.reset();
+      detection.invalidate();
+      return;
+    }
+    if (state.phase !== 'ready' && state.phase !== 'idle') return;
+    const key = state.phase === 'ready' && state.shown ? `${state.shown.revision}:${state.shown.intent}` : null;
+    if (displayed === key) return;
+    displayed = key;
+    detection.invalidate();
+  });
+  const sourceFor = id => {
+    const state = mirror.worldView?.state;
+    if (!state || state.phase === 'idle') return id;
+    if (state.phase !== 'ready' || !state.shown) return null;
+    const { revision, intent } = state.shown;
+    return `archive:${revision}:${intent}:${id}`;
+  };
+
   let requestSeq = 0;
   async function call(id, source, op, args, signal, scope, part = null) {
     const b = mirror.backendSource;
@@ -255,6 +277,7 @@ export function createModuleViewers(mirror, commands) {
     // реестр: подсказка типа → запись просмотрщика или null
     match: entryOf,
     detect: detection.acquire,
+    sourceFor,
     detectionCounts: detection.counts,
     previewScope: previews.scope,
     previewBinding,
@@ -279,7 +302,7 @@ export function createModuleViewers(mirror, commands) {
     known(cid) { return known.get(cid) || null; },
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     watchTypes(fn) { typeWatchers.add(fn); return () => typeWatchers.delete(fn); },
-    destroy() { off(); resetDetection(); previews.reset(); detection.invalidate(); watchers.clear(); typeWatchers.clear(); IframeHost.setCallHandler(null); },
+    destroy() { off(); stopView?.(); resetDetection(); previews.reset(); detection.invalidate(); watchers.clear(); typeWatchers.clear(); IframeHost.setCallHandler(null); },
   };
 }
 

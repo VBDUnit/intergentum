@@ -73,6 +73,7 @@ class WorldView:
     complete: bool = False
     shown: bool = False
     history: dict | None = None
+    archive_frames: tuple = ()
 
     def notice(self):
         return {'module': self.module, 'source': self.source, 'position': self.position, 'banner': self.banner,
@@ -297,7 +298,7 @@ class Windows:
             same = was is not None and was.module == module and was.source == source
             entry = WorldView(module, tab, source, spec.get('position'), spec.get('banner'), spec.get('button'),
                               was.cursor if same else None, revision=ticket, intent=intent,
-                              history=was.history if same else None)
+                              history=was.history if same else None, archive_frames=was.archive_frames if same else ())
             return dataclasses.replace(c, applied=ticket, view=entry)
         previous = self._update(session.id, change)
         if previous.applied >= ticket or (intent and previous.intent != intent):
@@ -365,11 +366,16 @@ class Windows:
         history = None if reset or args.get('fresh') else entry.history
         if frames and (reset or history is not None):
             history = await run_blocking(self._prepare_position, frames, history, sanity=self._server.is_alive)
+        chain = () if args.get('fresh') else entry.archive_frames
+        if reset:
+            chain = tuple(frames)
+        elif chain and frames:
+            chain += tuple(frames)
         # Курсор — выданные байты, а не подтверждение публикации. Продвигаем только захваченную запись: ответ от
         # старой цели или прошлого открытия того же source не может изменить новый просмотр. Клиент, отбросивший
         # уже выданную порцию, обязан запросить fresh; ready подтверждается отдельной командой shown.
         previous = self._update(command.session.id, lambda c: dataclasses.replace(c,
-            view=dataclasses.replace(entry, cursor=value.get('cursor'), complete=not more, history=history,
+            view=dataclasses.replace(entry, cursor=value.get('cursor'), complete=not more, history=history, archive_frames=chain,
                                      shown=entry.shown and not (reset or frames or more)))
             if c.view is entry and c.intent == entry.intent else c)
         if previous.view is not entry or previous.intent != entry.intent:
@@ -429,6 +435,36 @@ class Windows:
             self._end(command.session, entry, 'user', self._contracts.context(command), control.intent)
         return {}
 
+    def attachment_view(self, session, revision, intent):
+        control = self._control(session)
+        view = control.view
+        if (view is not None and view.shown and view.complete and view.archive_frames
+                and view.revision == revision and control.intent == view.intent == intent):
+            return view
+        return None
+
+    async def attachment_window(self, session, view, token, offset, size):
+        """Чтение окна тела у источника подтверждённой позиции."""
+        def current():
+            found = self.attachment_view(session, view.revision, view.intent)
+            return found is not None and found.archive_frames is view.archive_frames
+
+        context = self._context(session)
+        data = bytearray()
+        try:
+            while current():
+                length = min(size - len(data), WINDOW)
+                part = await self._contracts.call(view.module, BODY, view.source, token,
+                                                  offset + len(data), length, context)
+                if not current() or not isinstance(part, (bytes, bytearray, memoryview)) or len(part) > length or (length and not part):
+                    return None
+                data.extend(part)
+                if len(data) == size:
+                    return bytes(data)
+        except Refused:
+            return None
+        return None
+
     async def body(self, request, user, body):
         """Тело чанка подменённого мира по знаку — у модуля-владельца, окнами чтения."""
         token = request.path[len(BODY_PREFIX):]
@@ -436,6 +472,15 @@ class Windows:
         entry = self._control(session.id).view if found else None
         if entry is None or not token:
             return await self._missing(request)
+        proof = 'revision' in request.query or 'intent' in request.query
+        if proof:
+            try:
+                revision, intent = int(request.query['revision']), int(request.query['intent'])
+            except (ValueError, KeyError):
+                return await self._missing(request)
+            entry = self.attachment_view(session.id, revision, intent)
+            if entry is None:
+                return await self._missing(request)
         context = self._context(session.id)
         hint = request.query.get('hint')
         headers = {'content-type': BINARY if request.query.get('download') == '1' else body_content_type(hint),
@@ -445,13 +490,19 @@ class Windows:
         while True:
             try:
                 data = await self._contracts.call(entry.module, BODY, entry.source, token, offset, WINDOW, context)
+                if proof:
+                    current = self.attachment_view(session.id, revision, intent)
+                    if current is None or current.archive_frames is not entry.archive_frames:
+                        if offset:
+                            return await self._server.transport_close(request.session)
+                        return await self._missing(request)
             except Refused:
                 data = None
             if data is None and offset == 0:
                 return await self._missing(request)
             data = bytes(data or b'')
             offset += len(data)
-            last = len(data) < WINDOW
+            last = not data if proof else len(data) < WINDOW
             request.started = True
             await self._server.transport_send(request.session, status, headers if status else None, data, not last)
             if last:

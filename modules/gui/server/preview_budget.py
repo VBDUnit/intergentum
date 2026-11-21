@@ -102,7 +102,7 @@ class PreviewBudget:
 
     async def begin(self, args, command):
         source, session = args.get('source'), command.session.id
-        if self.server.view_sources.chunk(source, session) is None:
+        if await self.server.view_sources.chunk_async(source, session) is None:
             raise Refused('not_found')
         return await self.open(source, session, args.get('manual') is True)
 

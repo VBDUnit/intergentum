@@ -131,7 +131,7 @@ export function createCore(post) {
 
   // --- мир модуля в окне ------------------------------------------------------------------------------------------
 
-  let view = null, wLive = null;
+  let view = null, wLive = null, viewProof = null;
   let viewReq = 1 << 30, viewIntent = 0, viewScope = 0, packSeq = 0, ackSeq = 0;
   let pendingViewPack = null, viewLoading = false;
 
@@ -167,6 +167,7 @@ export function createCore(post) {
           if (value.phase === 'gone') leaveView(true);
           if (value.phase === 'error') note('error', value.error);
           if (value.phase === 'ready') {
+            viewProof = value.spec;
             if (packDue) schedulePack();
             clearTimeout(viewTimer);
             const current = view;
@@ -188,7 +189,7 @@ export function createCore(post) {
       if (live && viewIntent > 0 && source) source.requestI();
       return;
     }
-    view.dispose(); view = null; wLive = null; viewLoading = false; viewScope++;
+    view.dispose(); view = null; wLive = null; viewProof = null; viewLoading = false; viewScope++;
     if (pendingViewPack) { pendingViewPack.resolve(false); pendingViewPack = null; }
     post({ type: 'world_view_status', phase: 'idle', intent: viewIntent, scope: viewScope, session: noticeSession, shown: null, spec: null });
     if (!live) return;
@@ -486,7 +487,7 @@ export function createCore(post) {
     B.state[b] = BODY.FETCHING;
     try {
       const bytes = view && source.fetchViewBody
-        ? await source.fetchViewBody(B.token[b], C.hint[c]) : await source.fetchBody(B.token[b], runOf(w.frame));
+        ? await source.fetchViewBody(B.token[b], C.hint[c], viewProof) : await source.fetchBody(B.token[b], runOf(w.frame));
       if (B.used[b] && B.sgen[b] === bsgen) { B.state[b] = BODY.HERE; B.data[b] = bytes; }
       if (requestWorld !== worldSeq || (view && viewLoading)) throw new Error('представление изменилось');
       const copy = bytes.slice();

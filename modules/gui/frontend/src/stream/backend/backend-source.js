@@ -310,8 +310,10 @@ export function createBackendSource(cfg) {
       return new Uint8Array(await r.arrayBuffer());
     },
     // тело чанка мира модуля, который окно сейчас показывает (подмена мира, server/windows.py): по знаку, с сессией окна
-    async fetchViewBody(sign, hint) {
-      const q = hint ? `?hint=${encodeURIComponent(hint)}` : '';
+    async fetchViewBody(sign, hint, proof) {
+      const params = new URLSearchParams(hint ? { hint } : {});
+      if (proof) { params.set('revision', proof.revision); params.set('intent', proof.intent); }
+      const q = params.size ? '?' + params : '';
       const r = await fetch(url('/api/world_view/body/' + encodeURIComponent(sign) + q), { headers: headers(session ? { 'X-Session': session } : {}) });
       if (!r.ok) throw new Error(`тело мира модуля: HTTP ${r.status}`);
       return new Uint8Array(await r.arrayBuffer());

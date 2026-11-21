@@ -35,7 +35,7 @@ class ContentDetection:
         source, ticket = args.get('source'), args.get('ticket')
         if not isinstance(ticket, str) or not 0 < len(ticket) <= 128:
             raise Refused('bad_command', 'ticket')
-        chunk = self.server.view_sources.chunk(source, command.session.id)
+        chunk = await self.server.view_sources.chunk_async(source, command.session.id)
         if chunk is None:
             raise Refused('not_found')
         revision = self.revision
@@ -50,7 +50,7 @@ class ContentDetection:
             raise Refused('timeout') from None
         except BlockError:
             raise Refused('changed') from None
-        if revision != self.revision or self.server.view_sources.chunk(source, command.session.id) is not chunk:
+        if revision != self.revision or not self.server.view_sources.current(source, command.session.id, chunk):
             raise Refused('changed')
         return {'type': result.content_type, 'ambiguous': result.ambiguous, 'revision': revision,
                 'source': source, 'hint': chunk.type_hint, 'size': chunk.size}

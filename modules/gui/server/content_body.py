@@ -15,7 +15,7 @@ class ContentBody:
     async def get(self, request, user, body):
         source = percent_decode(request.path[len(PREFIX):])
         session = request.headers.get('x-session', '')
-        chunk = self.server.view_sources.chunk(source, session)
+        chunk = await self.server.view_sources.chunk_async(source, session)
         view = self.server.preview_budget.view(request, source)
         if not self.server.broadcaster.sessions.contains(session) or chunk is None or view is None:
             return await self.server.routes.respond(request, 404)
@@ -28,7 +28,7 @@ class ContentBody:
         try:
             while offset < chunk.size:
                 data = bytes(await chunk.read_async(offset, min(WINDOW, chunk.size - offset)))
-                if not data:
+                if not data or not self.server.view_sources.current(source, session, chunk):
                     await self.server.transport_close(request.session)
                     return
                 offset += len(data)
