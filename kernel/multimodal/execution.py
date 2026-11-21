@@ -258,12 +258,14 @@ class EffectorExecution:
                 params = self.check_parameters(effector, parameters)
                 if self.place_of(effector, preferred, quiet) == EXECUTION_POOL_ONLY:
                     task = (self.session_path(effector), value, params)
+                    timeout = effector.worker_task_timeout
                     with self.body_errors(effector):
                         try:
                             if lease is not None:
-                                has, result = await lease.run_async(invoke_session, task)
+                                has, result = await lease.run_async(invoke_session, task, timeout=timeout)
                             else:
-                                has, result = await manager.pool.run_async(invoke_session, task, key=effector.name)
+                                has, result = await manager.pool.run_async(invoke_session, task, timeout=timeout,
+                                                                           key=effector.name)
                         except RemoteWorkerError as error:
                             raise self._pool_error(effector, error) from error
                 else:
@@ -403,7 +405,8 @@ class AsyncSessionHandle(_HandleBase):
                 except SyncAttemptRefusedError as error:
                     raise self._execution._refused_async(self._effector, error) from error
             try:
-                return await self._lease.run_async(function, (self._ref, *args))
+                return await self._lease.run_async(function, (self._ref, *args),
+                                                   timeout=self._effector.worker_task_timeout)
             except RemoteWorkerError as error:
                 raise self._execution._pool_error(self._effector, error) from error
 
@@ -426,7 +429,8 @@ class AsyncSessionHandle(_HandleBase):
                     self._scope = scope                       # только после входа: иначе выход из неё — из ничего
                 if self._in_pool:
                     try:
-                        self._ref = await self._lease.create_async(execution.session_path(effector))
+                        self._ref = await self._lease.create_async(execution.session_path(effector),
+                                                                  timeout=effector.worker_task_timeout)
                     except RemoteWorkerError as error:
                         raise execution._pool_error(effector, error) from error
                 else:

@@ -105,6 +105,10 @@ def _check_duration(name, effector):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < math.inf:
         _refuse(name, f'предел времени max_duration — обязательное конечное число секунд > 0 (худший случай работы '
                       f'эффектора; из пределов звеньев складывается дедлайн цепочки), получено {value!r}')
+    timeout = effector.worker_task_timeout
+    if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                                or not 0 < timeout < math.inf):
+        _refuse(name, f'worker_task_timeout — конечное число секунд > 0 или None, получено {timeout!r}')
 
 
 def _check_execution(name, effector):
