@@ -6,7 +6,7 @@
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
-from tests.stand.graphs._support import GraphsStandCase
+from tests.stand.graphs._support import TESTER, GraphsStandCase, as_module
 
 #: Наблюдатель — агент без связей и задачи (молчит): граф обязан содержать агента и не меньше двух узлов (решение
 #: владельца 10.11); работу здесь делают узлы-программы на поддельном `calculate`.
@@ -21,6 +21,8 @@ nodes:
     direction: both
     description: задача и ответ
 '''
+AGENT_GRAPH = ('nodes:\n  - name: helper\n    prompt: "Ты помощник."\n' + WATCHER +
+               'links:\n  - between: [helper, "{{self}}"]\n    description: итог\n')
 
 
 class GraphTest(GraphsStandCase):
@@ -69,21 +71,23 @@ class GraphTest(GraphsStandCase):
         self.assertTrue(arrived, self.texts(self.kernel, self.root))
 
     async def test_static_graph_forwards_attachments_from_final_letter(self):
-        graph = ('nodes:\n  - name: helper\n    prompt: "Ты помощник."\n' + WATCHER +
-                 'links:\n  - between: [helper, "{{self}}"]\n    description: итог\n')
         for text in ('Вердикт: ОК', ''):
             with self.subTest(text=text):
                 previous = len(self.notifications(self.kernel, code='graphs.created'))
-                launch = await self.tool(self.root, 'static_graph', (('graph', graph),))
+                launch = await self.tool(self.root, 'static_graph', (('graph', AGENT_GRAPH),))
                 self.assertIn('room_', launch.text)
                 self.assertTrue(await self.wait_for(
                     lambda: len(self.notifications(self.kernel, code='graphs.created')) > previous))
                 created = self.notifications(self.kernel, code='graphs.created')[-1].payload
+                for value in created['nodes'].values():
+                    agent_id, _ = self.code('common').parse_id(value)
+                    agent = self.acts.kernel_get_activity_atomic(agent_id)
+                    self.assertFalse(agent.meta.has(AREA_GLOBAL, 'idle_guard.inactivity_expected'))
                 root_id, _ = self.code('common').parse_id(created['root'])
                 helper, _ = self.code('common').parse_id(created['nodes']['helper'])
                 room_id = self.acts.kernel_get_activity_atomic(root_id).room_id
 
-                with self.as_tester():
+                with as_module(TESTER):
                     binary = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'illustrated story',
                                                                                     extension='docx')
                     attachments = (binary, TextChunk('Примечание к рассказу')) if text else (binary,)
@@ -146,7 +150,7 @@ class GraphTest(GraphsStandCase):
         self.assertIn('«a»', outcome.text)
         self.assertFalse(self.notifications(self.kernel, code='graphs.created'))
 
-    async def test_agent_node_gets_projection_task_and_idle_mark_and_dies_with_graph(self):
+    async def test_agent_node_gets_projection_and_task_and_dies_with_graph(self):
         await self.call_module_async('roles', 'roles_set_tool_grant', self.root, 'create_agent',
                                      {'tool': 'create_agent', 'arguments': {'role': {'constraint': 'assert: const.true'}}},
                                      'add')
@@ -158,15 +162,34 @@ class GraphTest(GraphsStandCase):
         helper = self.code('tools.graph').common.parse_id(
             self.notifications(self.kernel, code='graphs.created')[0].payload['nodes']['helper'])[0]
         agent = self.acts.kernel_find_activity_atomic(helper)
-        self.assertIs(agent.meta.get(AREA_GLOBAL, 'idle_guard.inactivity_expected'), True)
+        self.assertFalse(agent.meta.has(AREA_GLOBAL, 'idle_guard.inactivity_expected'))
         self.assertIn(root.value, self.channels(helper))
         self.assertTrue(any('Собери факты.' in text for text in self.texts(self.kernel, helper)))
         self.assertTrue(self.can_write(helper, root))
-        with self.as_tester():
+        with as_module(TESTER):
             await self.acts.kernel_delete_activity_async(root)
         ok = await self.wait_for(lambda: not self.acts.kernel_activity_exists_atomic(helper), 10)
         self.assertTrue(ok, 'узел-агент пережил граф')
 
-    def as_tester(self):
-        from tests.stand.graphs._support import TESTER, as_module
-        return as_module(TESTER)
+
+class IndefiniteWaitTest(GraphsStandCase):
+    GRAPHS_SETTINGS = 'allow_indefinite_agent_wait = true\n'
+
+    async def test_static_graph_marks_each_agent_for_indefinite_wait(self):
+        launch = await self.tool(self.root, 'static_graph', (('graph', AGENT_GRAPH),))
+        self.assertIn('room_', launch.text)
+        self.assertTrue(await self.wait_for(lambda: bool(self.notifications(self.kernel, code='graphs.created'))))
+        created = self.notifications(self.kernel, code='graphs.created')[0].payload
+        self.assertEqual(set(created['nodes']), {'helper', 'watcher'})
+        for value in created['nodes'].values():
+            agent_id, _ = self.code('common').parse_id(value)
+            agent = self.acts.kernel_get_activity_atomic(agent_id)
+            self.assertIs(agent.meta.get(AREA_GLOBAL, 'idle_guard.inactivity_expected'), True)
+        root_id, _ = self.code('common').parse_id(created['root'])
+        room_id = self.acts.kernel_get_activity_atomic(root_id).room_id
+        helper, _ = self.code('common').parse_id(created['nodes']['helper'])
+        with as_module(TESTER):
+            call = self.kernel.kernel_generate_tool_call_text_atomic(
+                'send_message', (('target_activity_id', root_id.value), ('text', 'Готово.')))
+            self.acts.kernel_add_message_atomic(helper, Message((TextChunk(call),), author=helper))
+        await self.wait_gone(self.kernel, room_id)

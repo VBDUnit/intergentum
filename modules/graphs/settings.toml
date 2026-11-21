@@ -5,6 +5,13 @@
 #@ title = { ru = "Статичные графы", en = "Static graphs" }
 #@ help = { ru = "Связи между агентами и узлами-программами: кто кому может писать. Графа как сущности нет — только права на отправку сообщений.", en = "Links between agents and program nodes: who may write to whom. There is no graph entity — only rights to send messages." }
 
+#@ title = { ru = "Разрешить бесконечное ожидание агентов (не рекомендуется)", en = "Allow agents to wait indefinitely (not recommended)" }
+#@ help.ru = "Модуль idle_guard следит за простаивающими агентами и будит их при необходимости. Если включить эту настройку, все новые агенты статических графов получат метку idle_guard.inactivity_expected. Страж исключит их из надзора и не будет будить, поэтому они могут зависнуть навсегда."
+#@ help.en = "The idle_guard module monitors idle agents and wakes them when needed. If enabled, all new agents in static graphs receive the idle_guard.inactivity_expected tag. The guard will skip these agents and will not wake them, so they may get stuck indefinitely."
+#@ type = "bool"
+#@ default = false
+allow_indefinite_agent_wait = false
+
 [module]
 name = "graphs"
 requires_modules = ["roles"]
