@@ -7,7 +7,7 @@
 import os
 import tomllib
 
-from kernel.entities.meta import AREA_GLOBAL
+from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL
 from tests.stand.inference._support import InferenceStandCase, MODULE, TESTER, as_module, module_set
 
 TAB = 'inference'
@@ -267,26 +267,56 @@ class StopMenuTest(GuiStandCase):
 
 
 class GenerationSpeedTest(GuiStandCase):
-    SCRIPT = ([{'content': 'one'}, {'content': 'two'}, {'stall': 0.6}, {'content': 'three'}],)
+    SCRIPT = ([{'content': 'one'}, {'content': 'two'}, {'stall': 0.6}, {'content': 'three'}],
+              [{'stall': 0.8}, {'content': 'four'}, {'content': 'five'}, {'content': 'six'}])
     EXTRA = {'portion_delay_sec': 0.08}
 
-    async def test_a_live_setting_serves_one_snapshot_and_keeps_the_last_curve(self):
-        from modules.inference.metrics import bank
+    async def test_speed_history_survives_tool_and_world_restore(self):
+        from modules.inference.metrics.speed import HISTORY_KEY
+        release_tool = []
+
+        async def waiting(**kwargs):
+            await self.wait_for(lambda: release_tool, 5.0)
+            return 'tool result'
+
+        def has_history():
+            with as_module(MODULE):
+                return self.acts.kernel_get_activity_atomic(agent).meta.has(AREA_LOCAL, HISTORY_KEY)
+
+        self.register_tool('waiting', waiting)
         path = 'metrics.generation_speed'
         agent = self.agent()
         idle = await self.get_one(agent, path, RU)
         self.assertTrue(idle['readonly'])
         self.assertEqual(idle['viewer_data']['points'], [])
         self.add(agent, 'answer')
-        self.assertTrue(await self.wait_for(lambda: bank.speed_of(agent)['points'], 4.0))
+        self.assertTrue(await self.wait_for(has_history, 4.0))
         live = await self.get_one(agent, path, RU)
         self.assertEqual(live['viewer_data']['status'], 'receiving')
         self.assertEqual(live['viewer_data']['limit'], 128)
         self.assertIn('Токенов/с', live['value'])
         await self.settle(agent)
-        self.assertTrue(await self.wait_for(lambda: bank.speed_of(agent)['status'] == 'finished', 4.0))
         finished = await self.get_one(agent, path, EN)
         self.assertIn('Tokens/s', finished['value'])
-        self.assertEqual(len(finished['viewer_data']['points']), 2)
+        first = finished['viewer_data']['points']
+        self.assertEqual(len(first), 2)
+
+        tool = self.launch(agent, 'waiting')
+        self.put_slot(agent, tool, tool='waiting')
+        self.add(agent, 'continue after the tool')
+        self.assertEqual((await self.get_one(agent, path))['viewer_data']['points'], first)
+        release_tool.append(True)
+        self.assertTrue(await self.wait_for(lambda: len(self.requests) == 2))
+        self.assertEqual((await self.get_one(agent, path))['viewer_data']['points'], first)
+        await self.settle(agent, answers=2)
+        second = (await self.get_one(agent, path))['viewer_data']
+        self.assertEqual(second['points'][:2], first)
+        self.assertEqual(len(second['points']), 4)
+        self.assertEqual(second['boundaries'], [2])
+
+        frame = self.snapshot_i(self.kernel)
+        await self.load_world(self.kernel, frame)
+        restored = (await self.get_one(agent, path))['viewer_data']
+        self.assertEqual(restored, second)
         self.assertIsNotNone((await self.set(agent, {path: 'x'}))[path])
         self.assertIsNotNone((await self.set(agent, reset=(path,)))[path])

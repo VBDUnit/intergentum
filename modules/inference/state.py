@@ -28,13 +28,14 @@ class StreamRecord:
     """Открытый поток агента: талон, секундомер молчания, пережил ли паузу мира, сообщение ответа. Пишет задача
     генерации (одна на агента), читает сторож — поля простые, замена значений атомарна по построению языка."""
 
-    __slots__ = ('talon', 'stopwatch', 'saw_pause', 'message_id')
+    __slots__ = ('talon', 'stopwatch', 'saw_pause', 'message_id', 'streaming')
 
-    def __init__(self, talon, stopwatch):
+    def __init__(self, talon, stopwatch, streaming):
         self.talon = talon
         self.stopwatch = stopwatch
         self.saw_pause = False
         self.message_id = None
+        self.streaming = streaming
 
 
 CTX = None

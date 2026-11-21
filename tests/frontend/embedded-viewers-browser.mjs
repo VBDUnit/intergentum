@@ -127,7 +127,20 @@ async function generationSpeed() {
     const plotEnds = new WeakMap();
     const originalMove = Path2D.prototype.moveTo;
     const originalCurve = Path2D.prototype.bezierCurveTo;
-    let curves = 0, bounded = true;
+    const drawing = CanvasRenderingContext2D.prototype;
+    const originalTransform = drawing.setTransform;
+    const originalDash = drawing.setLineDash;
+    let curves = 0, bounded = true, dividers = 0;
+    drawing.setTransform = function(...values) {
+      curves = 0;
+      bounded = true;
+      dividers = 0;
+      return originalTransform.apply(this, values);
+    };
+    drawing.setLineDash = function(pattern) {
+      if (pattern.join() === '4,4') dividers++;
+      return originalDash.call(this, pattern);
+    };
     Path2D.prototype.moveTo = function(x, y) {
       plotEnds.set(this, y);
       return originalMove.call(this, x, y);
@@ -144,7 +157,8 @@ async function generationSpeed() {
   const probe = `
     function inspect() {
       parent.postMessage({ speedTest: true, latest: document.querySelector('#current').textContent,
-        label: document.querySelector('#current-label').textContent, curves, bounded,
+        label: document.querySelector('#current-label').textContent, curves, bounded, dividers,
+        boundary: document.querySelector('#message-boundary').textContent,
         windowLabel: document.querySelector('#sample-window').textContent,
         accent: getComputedStyle(document.querySelector('#panel')).getPropertyValue('--accent').trim() }, '*');
     }
@@ -159,28 +173,44 @@ async function generationSpeed() {
     },
     watchRegistry: () => () => {},
   });
-  const data = { status: 'receiving', limit: 128, points: [[1, 12.5], [2, 30], [6, 19.5]],
+  const data = { status: 'receiving', limit: 128, points: [[1, 12.5], [2, 30], [4, 22], [6, 19.5]],
+    breaks: [2], boundaries: [2],
     stats: { current: 19.5, average: 20.7, minimum: 12.5, maximum: 30, median: 19.5 } };
   const setting = { value: 'Text fallback', readonly: true, viewer_data: data };
   const host = add();
+  host.style.width = '600px';
   document.documentElement.dataset.theme = 'dark';
   Lang.choose('en');
   const tab = createModuleTab({ host, activity: 'agent_speed',
     entry: { module: 'inference', tab: 'inference', template, model: buildModel(template) },
     commands: { async send(name) {
       return { status: 'done', value: name === 'activity_settings_get'
-        ? { settings: { 'metrics.generation_speed': setting } } : { setting } };
+        ? { settings: { 'metrics.generation_speed': setting, 'model.provider': { value: 'lmstudio' } } } : { setting } };
     } } });
   tab.setVisible(true);
   await tab.load();
   await until(() => speedFrames.some(f => f.label === 'Latest' && f.latest === '19.5' && f.accent === '#ffd600'));
-  check(speedFrames.some(f => f.curves >= 2 && f.bounded && f.windowLabel === 'Recent samples · 3 / 128'),
-    'inference chart draws bounded cubic segments over the visible sample window');
+  check(speedFrames.some(f => f.curves === 2 && f.bounded && f.dividers === 1 && f.boundary === 'New message' &&
+    f.windowLabel === 'Recent samples · 4 / 128'),
+    'inference chart draws bounded curves with a divider instead of joining separate messages');
   const frame = host.querySelector('iframe[title="generation_speed"]');
+  const row = frame.closest('.sform-field');
+  const bounds = () => ({ chart: frame.getBoundingClientRect(), row: row.getBoundingClientRect(),
+    text: row.querySelector('output').getBoundingClientRect() });
+  const providerLabel = host.querySelector('.sform-field__label[title="model.provider"]');
+  const providerControl = providerLabel.closest('.sform-field').querySelector('.sform-field__ctl');
+  check(providerControl.getBoundingClientRect().left > providerLabel.getBoundingClientRect().right,
+    'ordinary settings still use two columns in a wide panel');
+  for (const width of [600, 320]) {
+    host.style.width = width + 'px';
+    const rect = bounds();
+    check(rect.chart.width >= rect.row.width - 1 && rect.text.top >= rect.chart.bottom - 1,
+      `read-only chart fills its ${width}px row and keeps its fallback text below`);
+  }
   document.documentElement.dataset.theme = 'light';
   Lang.choose('ru');
   await until(() => speedFrames.some(f => f.label === 'Последняя' && f.latest === '19,5' && f.accent === '#c79300' &&
-    f.windowLabel === 'Последние замеры · 3 / 128'));
+    f.boundary === 'Новое сообщение' && f.windowLabel === 'Последние замеры · 4 / 128'));
   check(frame === host.querySelector('iframe[title="generation_speed"]') && host.textContent.includes('Text fallback'),
     'inference chart uses the same iframe in both themes and locales and keeps the textual value');
   tab.destroy();

@@ -4,18 +4,18 @@
   const labels = {
     ru: { unit: 'токенов/с', seconds: 'с', chart: 'Скорость генерации по времени',
       estimate: 'Оценка по текстовым порциям, которые получил инференс',
-      idle: 'Пока нет замеров', receiving: 'Идёт генерация', finished: 'Последняя попытка',
+      idle: 'Пока нет замеров', receiving: 'Идёт генерация', finished: 'История агента',
       non_streaming: 'Ответ целиком', waiting: 'Ожидаем следующую текстовую порцию',
       too_few: 'Получено недостаточно порций для замера', current: 'Последняя',
       average: 'Средняя', minimum: 'Минимум', maximum: 'Максимум', median: 'Медиана',
-      samples: 'Последние замеры' },
+      samples: 'Последние замеры', boundary: 'Новое сообщение' },
     en: { unit: 'tokens/s', seconds: 's', chart: 'Generation speed over time',
       estimate: 'Estimated from the text batches received by inference',
-      idle: 'No samples yet', receiving: 'Generating', finished: 'Last attempt',
+      idle: 'No samples yet', receiving: 'Generating', finished: 'Agent history',
       non_streaming: 'Single response', waiting: 'Waiting for the next text batch',
       too_few: 'Too few batches to measure speed', current: 'Latest',
       average: 'Mean', minimum: 'Minimum', maximum: 'Maximum', median: 'Median',
-      samples: 'Recent samples' },
+      samples: 'Recent samples', boundary: 'New message' },
   };
   const keys = ['current', 'average', 'minimum', 'maximum', 'median'];
   const byId = id => document.getElementById(id);
@@ -52,6 +52,7 @@
     const format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
     const state = update?.status || 'idle';
     const points = update?.points || [];
+    const boundaries = update?.boundaries || [];
     const stats = update?.stats;
     const sampleWindow = byId('sample-window');
     const limit = update?.limit;
@@ -59,12 +60,15 @@
     if (!sampleWindow.hidden) {
       sampleWindow.textContent = text.samples + ' · ' + format.format(points.length) + ' / ' + format.format(limit);
     }
+    const legend = byId('message-boundary');
+    legend.hidden = !boundaries.length;
+    legend.textContent = text.boundary;
     const status = byId('status');
     byId('unit').textContent = text.unit;
     byId('unit').title = update?.accuracy === 'estimated' ? text.estimate : '';
     if (status.textContent !== text[state]) status.textContent = text[state];
     status.toggleAttribute('data-live', state === 'receiving');
-    canvas.setAttribute('aria-label', text.chart);
+    canvas.setAttribute('aria-label', boundaries.length ? text.chart + ' · ' + text.boundary : text.chart);
     const empty = byId('empty');
     empty.hidden = points.length > 0 || state === 'idle' || state === 'non_streaming';
     empty.textContent = state === 'receiving' ? text.waiting : text.too_few;
@@ -83,9 +87,9 @@
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     const css = getComputedStyle(panel);
     const color = name => css.getPropertyValue('--' + name).trim();
-    const maximum = stats?.maximum || 1;
-    const magnitude = 10 ** Math.floor(Math.log10(maximum / 4));
-    const step = ([1, 2, 5, 10].find(n => n * magnitude >= maximum / 4) || 10) * magnitude;
+    const range = points.reduce((maximum, [, rate]) => Math.max(maximum, rate), 0) || 1;
+    const magnitude = 10 ** Math.floor(Math.log10(range / 4));
+    const step = ([1, 2, 5, 10].find(n => n * magnitude >= range / 4) || 10) * magnitude;
     const top = 8;
     const bottom = height - 23;
     const right = width - 10;
@@ -118,21 +122,43 @@
       ctx.fillText(format.format(at) + ' ' + text.seconds, x(at), height - 5);
     }
 
-    const trace = smoothTrace(points, x, y);
-    const area = new Path2D(trace);
-    area.lineTo(x(end), bottom);
-    area.lineTo(x(points[0][0]), bottom);
-    area.closePath();
+    ctx.strokeStyle = color('muted');
+    ctx.setLineDash([4, 4]);
+    for (const index of boundaries) {
+      const mark = x((points[index - 1][0] + points[index][0]) / 2);
+      ctx.beginPath();
+      ctx.moveTo(mark, top);
+      ctx.lineTo(mark, bottom);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
     const gradient = ctx.createLinearGradient(0, top, 0, bottom);
     gradient.addColorStop(0, color('area'));
     gradient.addColorStop(1, 'transparent');
-    ctx.fillStyle = gradient;
-    ctx.fill(area);
-
     ctx.strokeStyle = color('accent');
     ctx.lineJoin = 'round';
     ctx.lineWidth = 2;
-    ctx.stroke(trace);
+    let from = 0;
+    for (const to of [...(update?.breaks || []), points.length]) {
+      const segment = points.slice(from, to);
+      from = to;
+      if (segment.length === 1) {
+        const [[at, rate]] = segment;
+        ctx.beginPath();
+        ctx.fillStyle = color('accent');
+        ctx.arc(x(at), y(rate), 2, 0, 2 * Math.PI);
+        ctx.fill();
+        continue;
+      }
+      const trace = smoothTrace(segment, x, y);
+      const area = new Path2D(trace);
+      area.lineTo(x(segment.at(-1)[0]), bottom);
+      area.lineTo(x(segment[0][0]), bottom);
+      area.closePath();
+      ctx.fillStyle = gradient;
+      ctx.fill(area);
+      ctx.stroke(trace);
+    }
     const highlighted = points[selected] || points.at(-1);
     const [at, rate] = highlighted;
     if (points[selected]) {

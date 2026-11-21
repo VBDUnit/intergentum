@@ -131,6 +131,7 @@ class MetricsSettings:
     averager_count: int = 128
     speed_samples: int = 1024
     speed_window_samples: int = 128
+    speed_flush_sec: float = 0.25
     economy_default_cloud: int = 1
     economy_default_local: int = 0
 
@@ -139,6 +140,8 @@ class MetricsSettings:
             raise ValueError('[metrics].speed_samples: нужен размер кольца не меньше 1')
         if self.speed_window_samples < 1:
             raise ValueError('[metrics].speed_window_samples: размер видимого окна должен быть не меньше 1')
+        if not 0 < self.speed_flush_sec < float('inf'):
+            raise ValueError('[metrics].speed_flush_sec: интервал записи должен быть положительным и конечным')
 
 
 @dataclasses.dataclass

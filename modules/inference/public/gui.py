@@ -19,7 +19,7 @@ from kernel.notifications import SEVERITY_INFO
 from modules.inference import state
 from modules.inference.agents import regulations
 from modules.inference.build import sampling
-from modules.inference.metrics import bank
+from modules.inference.metrics import speed
 from modules.inference.pipeline import stop
 from modules.inference.public import adjust, api
 from modules.inference.providers import selection
@@ -195,15 +195,15 @@ async def gui_activity_setting_get(activity_id, tab, key, context):
     if key not in state.GUI_TEMPLATE:
         raise ValueError(f'настройки «{key}» на вкладке «{TAB}» нет')
     if key == SPEED_PATH:
-        api.agent_activity(activity_id)
         return _speed_setting(activity_id, context)
     regs, messages, provider, quirks, info = _context_of(activity_id)
     return _setting(key, state.GUI_TEMPLATE[key], regs, messages, provider, quirks, info, context)
 
 
 def _speed_setting(activity_id, context):
-    limit = state.SETTINGS.metrics.speed_window_samples
-    snapshot = bank.speed_of(activity_id, limit=limit)
+    settings = state.SETTINGS.metrics
+    limit = settings.speed_window_samples
+    snapshot = speed.snapshot(api.agent_activity(activity_id), limit=limit, capacity=settings.speed_samples)
     stats = snapshot['stats']
     if stats is None:
         text = _text('speed.' + snapshot['status'], context)

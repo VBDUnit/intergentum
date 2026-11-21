@@ -42,4 +42,8 @@ dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 76p
 dt { color: var(--muted); }
 dd { margin: 2px 0 0; font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
 dl > div:first-child dd { color: var(--accent-text); }
-#sample-window { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px;
+  margin-top: 8px; color: var(--muted); font-size: 11px; }
+footer:has(> [hidden] + [hidden]) { display: none; }
+#message-boundary::before { content: ''; display: inline-block; height: 0.8em;
+  margin-inline-end: 5px; border-inline-start: 1px dashed currentColor; }

@@ -68,37 +68,32 @@ class AveragerTest(MetricsStandCase):
         self.assertIsNone(ring.get_avg())
 
 
-class SpeedSeriesTest(MetricsStandCase):
-    async def test_view_drops_the_oldest_point_without_changing_the_ring(self):
-        from modules.inference.metrics.speed import SpeedSeries
-        series = SpeedSeries(1024, 0.0, 0, True)
-        series.portion(1, 0.0)
-        series.portion(100, 1.0)
-        for at in range(2, 130):
-            series.portion(4, float(at))
+class SpeedHistoryTest(MetricsStandCase):
+    async def test_visible_window_excludes_old_points_but_full_statistics_keep_them(self):
+        from modules.inference.metrics.speed import _append, _chronological, _summarize
+        ring = _append(((), 0), 1024, [(1.0, 1.0, 100)], 0.0, 'first', True)
+        ring = _append(ring, 1024, [(float(n), 1.0, 4) for n in range(1, 129)], 1.0, 'second', True)
+        samples = _chronological(ring)
+        data = _summarize(samples, 128)
+        self.assertEqual(data['points'], [(float(at), 4.0) for at in range(2, 130)])
+        self.assertEqual(data['stats'], {'current': 4.0, 'average': 612 / 129, 'minimum': 4.0,
+                                         'maximum': 100.0, 'median': 4.0})
+        self.assertEqual(data['boundaries'], [], 'стык за пределами окна не отмечается')
 
-        visible = series.snapshot(limit=128)
-        self.assertEqual(visible['points'], [(float(at), 4.0) for at in range(2, 130)])
-        self.assertEqual(visible['stats'], dict.fromkeys(('current', 'average', 'minimum', 'maximum', 'median'), 4.0))
-        self.assertEqual(len(series.snapshot()['points']), 129)
-        self.assertEqual(series.snapshot()['stats']['maximum'], 100.0)
-
-    async def test_wrap_keeps_real_intervals_and_uses_time_weighted_mean(self):
-        from modules.inference.metrics.speed import SpeedSeries
-        series = SpeedSeries(2, 10.0, 0, True)
-        series.portion(100, 11.0)                          # первая порция задаёт начало
-        series.portion(99, 12.0)                           # вытеснится
-        series.portion(2, 12.0)                            # общий тик с предыдущей порцией
-        series.portion(4, 14.0)
-        series.portion(0, 17.0)                            # служебная порция не меняет интервал
-        series.portion(4, 18.0)
-        series.close()
-        snapshot = series.snapshot()
-        self.assertEqual(snapshot['status'], 'finished')
-        self.assertEqual(snapshot['points'], [(4.0, 3.0), (8.0, 1.0)])
-        self.assertEqual(snapshot['stats'], {'current': 1.0, 'average': 10 / 6, 'minimum': 1.0,
-                                             'maximum': 3.0, 'median': 2.0})
-        self.assertEqual(series.snapshot(limit=1)['points'], [(8.0, 1.0)])
+    async def test_wrap_resize_and_retry_boundaries(self):
+        from modules.inference.metrics.speed import _append, _chronological, _summarize
+        ring = _append(((), 0), 3, [(1.0, 1.0, 99), (3.0, 2.0, 6)], 0.0, 'first', True)
+        ring = _append(ring, 3, [(4.0, 4.0, 4)], 3.0, 'first', True)
+        ring = _append(ring, 3, [(1.0, 1.0, 4)], 7.0, 'second', True)
+        data = _summarize(_chronological(ring), 3)
+        self.assertEqual(data['points'], [(3.0, 3.0), (7.0, 1.0), (8.0, 4.0)])
+        self.assertEqual(data['breaks'], [1, 2])
+        self.assertEqual(data['boundaries'], [2], 'продолжение того же сообщения не даёт новой отметки')
+        self.assertEqual(data['stats']['average'], 14 / 7)
+        ring = _append(ring, 4, [(2.0, 1.0, 2), (3.0, 1.0, 2)], 7.0, 'second', False)
+        self.assertEqual([s[0] for s in _chronological(ring)], [7.0, 8.0, 9.0, 10.0])
+        ring = _append(ring, 2, [(4.0, 1.0, 2)], 7.0, 'second', False)
+        self.assertEqual([s[0] for s in _chronological(ring)], [10.0, 11.0])
 
 
 class PublicEventsTest(MetricsStandCase):

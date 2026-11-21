@@ -84,11 +84,16 @@ export function createFieldRefresh({ host, commands, activity, entry, enabled, s
     if (!Object.hasOwn(markup, 'viewer') && !Object.hasOwn(markup, 'refresh_ms')) return;
     const key = f.path.join('.');
     const interval = Number.isSafeInteger(markup.refresh_ms) && markup.refresh_ms > 0 ? markup.refresh_ms : null;
-    const slot = document.createElement('div');
+    const slot = markup.viewer ? document.createElement('div') : null;
+    if (slot) {
+      slot.className = 'sform-field__viewer';
+      row.classList.add('sform-field--viewer');
+      row.append(slot);
+    }
     const note = document.createElement('div');
     note.className = 'sform-field__note';
     note.setAttribute('role', 'status');
-    row.append(slot, note);
+    row.append(note);
     const field = { key, row, interval, wait: 0, visible: false, epoch: 0, timer: null, viewer: null };
     field.paintError = () => {
       const reason = field.error?.reason;
@@ -116,6 +121,7 @@ export function createFieldRefresh({ host, commands, activity, entry, enabled, s
         field.viewer = null;
         field.data = undefined;
       }
+      if (slot) slot.hidden = !field.viewer;
       field.paintError();
       sync(field);
     }

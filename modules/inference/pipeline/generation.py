@@ -26,6 +26,7 @@ from modules.inference.build import request as request_builder
 from modules.inference.build import sampling, view
 from modules.inference.conversion import prepare
 from modules.inference.metrics import bank
+from modules.inference.metrics.speed import SpeedSampler
 from modules.inference.pipeline import gate, phase, reasoning_tags, retry, slots, sources, stop
 from modules.inference.pipeline.answer import AnswerWriter
 from modules.inference.providers import manager, selection
@@ -71,7 +72,7 @@ async def run(ctx, agent_id, token):
             except stop.GenerationStopped:
                 break                                    # явная остановка — без перепроверки
             finally:
-                if state.EPOCH.get() == epoch:
+                if state.EPOCH.get() == epoch and ctx.is_alive:
                     phase.clear(ctx, agent_id)          # генерации нет — ключа фазы нет
             if not _release(agent_id):
                 break
@@ -236,6 +237,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
     if info is not None and info.tools_placement == PLACEMENT_FIELD \
             and state.NATIVE_TOOLS_REFUSED.try_get((provider.name, model))[0]:
         info = dataclasses.replace(info, tools_placement=PLACEMENT_TEXT)    # сервер поле `tools` отверг (§5)
+    epoch = state.EPOCH.get()
     phase.set_phase(ctx, agent_id, phase.PREPARING)
     if state.SETTINGS.agents.tell_self:
         self_info.tell(ctx, agent_id, regs, provider, model)
@@ -276,9 +278,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
         events.publish(ctx, events.AFTER_RECEIVE_INTERRUPTED, {**common, 'message_id': None, 'usage': {},
                                                               'reason': REASON_CONTEXT_WINDOW})
         return None
-    speed = bank.SpeedSeries(state.SETTINGS.metrics.speed_samples, bank.now(ctx), state.EPOCH.get(),
-                             provider.streaming)
-    send = _sent(ctx, agent_id, stamp, request, messages, anchor, common, speed)
+    send = _sent(ctx, agent_id, stamp, request, messages, anchor, common)
     if send is None:
         return None
     events.publish(ctx, events.BEFORE_SEND, send)
@@ -290,23 +290,19 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
                'headers': dict(provider.extra.get('headers') or {}), 'transport': state.SETTINGS.transport.options()}
     source = sources.source_of(ctx, family, agent_id)
     phase.set_phase(ctx, agent_id, phase.SENDING)
-    try:
-        body = family.serialize(request, quirks)
-        talon, failure = await _open(ctx, agent_id, provider, model, source, body, options, control)
-    except BaseException:
-        speed.close()
-        raise
+    body = family.serialize(request, quirks)
+    talon, failure = await _open(ctx, agent_id, provider, model, source, body, options, control)
     if failure is not None:
-        speed.close()
         kind = retry.classify(failure, quirks)
         if kind == retry.KIND_REJECTED and request.get('tools') and _tools_refused(ctx, provider, model, failure):
             return KIND_TOOLS_REFUSED, failure, None, anchor
         return kind, failure, None, anchor
     phase.set_phase(ctx, agent_id, phase.PREFILL)
-    epoch = state.EPOCH.get()
-    record = state.StreamRecord(talon, ctx.kernel_create_stopwatch_atomic(state.SETTINGS.generation.watchdog_timeout_sec))
+    record = state.StreamRecord(talon, ctx.kernel_create_stopwatch_atomic(generation.watchdog_timeout_sec),
+                                provider.streaming)
     control.reading(record)
     state.STREAMS.set(agent_id, record)
+    speed = SpeedSampler(ctx, activity, epoch, provider.streaming, state.SETTINGS.metrics)
     meter = bank.Meter(ctx, provider.name, model, bank.now(ctx), speed)
     writer = AnswerWriter(ctx, agent_id, stamp, anchor, alive=lambda: state.EPOCH.get() == epoch)
     context_tokens = sum(send['tokens'][part] for part in ('tools', 'system', 'messages'))
@@ -339,6 +335,8 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
                     break
                 continue
             stream.pour(portion['events'])
+            if writer.received:
+                speed.publish(writer.message_id)
             if limit is not None and meter.output >= limit and not portion['done']:
                 meter.finish = FINISH_LENGTH                 # лимит ответа: «достаточно» провайдеру, не обрыв
                 break
@@ -380,9 +378,9 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
         return kind, error, writer.message_id, anchor
     except (asyncio.CancelledError, stop.GenerationStopped):
         hit = control.take_watchdog(record)
-        if state.CTX is not ctx:
-            raise                                        # модуль выгружен: писать нечем и некуда
-        if hit and state.EPOCH.get() == epoch:
+        if state.CTX is not ctx or not ctx.is_alive or state.EPOCH.get() != epoch:
+            raise                                        # модуль выгружен или мир сменился
+        if hit:
             # Отменил сторож (§6.4): обрыв — обычный сбой потока, дальше политика ретрая этой же задачи; отмену
             # снимаем — её просили мы, и только чтобы прервать ожидание порции.
             asyncio.current_task().uncancel()
@@ -392,13 +390,15 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
         _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_CANCELLED)
         raise
     finally:
-        speed.close()
-        writer.release()
-        control.closing()
-        state.STREAMS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value is record
-                                       else (found, value))
-        if not closed and state.CTX is ctx:               # модуль выгружен — актов его уже нет
-            await _finish(source, talon, mode, control)
+        try:
+            speed.close(writer.message_id if writer.received else None)
+        finally:
+            writer.release()
+            control.closing()
+            state.STREAMS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value is record
+                                           else (found, value))
+            if not closed and state.CTX is ctx and ctx.is_alive:           # модуль выгружен — актов его уже нет
+                await _finish(source, talon, mode, control)
 
 
 async def _open(ctx, agent_id, provider, model, source, body, options, control):
@@ -546,15 +546,15 @@ def _unreported(ctx, meter, passport):
                                  f'прислано — вход считается оценкой по сборке запроса (счётчик токенов ядра)')
 
 
-def _sent(ctx, agent_id, stamp, request, messages, anchor, common, speed):
+def _sent(ctx, agent_id, stamp, request, messages, anchor, common):
     """Момент (а) — отправка: ссылки и счётчики сборки, новизна против прошлой отправки, запись в банк. Агента уже нет —
     `None` (банк, заведённый после удаления агента, снимается тут же: обработчик удаления его уже не увидит)."""
-    at = speed.started
+    at = bank.now(ctx)
     refs, counts = bank.sent_refs(ctx, request, messages, anchor)
     found, previous = state.BANKS.try_get(agent_id)
     novelty = bank.novelty(previous.last_send if found else None, refs, at)
     state.BANKS.update_or_remove(agent_id, lambda found, old: (True, bank.with_send(old if found else None, stamp,
-                                                                                    refs, counts, speed)))
+                                                                                    refs, counts, at)))
     if not ctx.kernel_activity_exists_atomic(agent_id):
         state.BANKS.try_remove(agent_id)
         return None

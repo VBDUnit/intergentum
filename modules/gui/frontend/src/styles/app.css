@@ -522,6 +522,11 @@ body { background: var(--app-bg); }
   .sform-field { grid-template-columns: 1fr; }
   .sform-field__help, .sform-field__err, .sform-field__note { grid-column: 1; }
 }
+/* Просмотрщик занимает всю строку. У поля только для чтения значение идёт под просмотрщиком. */
+.sform-field__viewer { grid-column: 1 / -1; min-width: 0; }
+.sform-field--viewer[data-readonly] { grid-template-columns: minmax(0, 1fr); }
+.sform-field--viewer[data-readonly] > .sform-field__viewer { grid-row: 2; }
+.sform-field--viewer[data-readonly] > :is(.sform-field__help, .sform-field__err, .sform-field__note) { grid-column: 1; }
 /* Настройки активности (src/activity-settings/): шапка — активность, внутри — вкладки модулей */
 .asettings { display: flex; flex-direction: column; background: var(--app-bg); }
 .asettings__head { display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-3) var(--sp-3) var(--sp-1); }

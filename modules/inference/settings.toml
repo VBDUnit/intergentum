@@ -273,15 +273,19 @@ card_files = []
 #@ default = 128
 averager_count = 128
 #@ title = { ru = "Хранимые замеры скорости", en = "Stored speed samples" }
-#@ help = { ru = "Сколько последних замеров хранится для одной попытки генерации.", en = "How many recent samples the module keeps for one generation attempt." }
+#@ help = { ru = "Сколько последних замеров хранится в мете каждого агента и учитывается в сводке.", en = "How many recent samples are kept in each agent's metadata and included in the summary." }
 #@ default = 1024
 #@ min = 1
 speed_samples = 1024
 #@ title = { ru = "Видимое окно графика", en = "Visible chart window" }
-#@ help = { ru = "Сколько последних замеров показывать на графике и учитывать в сводке.", en = "How many recent samples to show in the chart and include in the summary." }
+#@ help = { ru = "Сколько последних замеров показывать на графике.", en = "How many recent samples to show in the chart." }
 #@ default = 128
 #@ min = 1
 speed_window_samples = 128
+#@ title = { ru = "Интервал записи замеров, с", en = "Sample write interval, s" }
+#@ help = { ru = "Как долго собирать порции в пачку перед записью в мету агента. При финале пачка записывается сразу.", en = "How long to batch samples before writing them to the agent's metadata. The last batch is written immediately at the end." }
+#@ default = 0.25
+speed_flush_sec = 0.25
 #@ title = { ru = "Уровень экономии облачных по умолчанию", en = "Default economy level, cloud" }
 #@ default = 1
 economy_default_cloud = 1

@@ -6,7 +6,7 @@
 
 Всё — оперативная память: в снимок не входит, чистится по удалению агента. Банк неизменяем и меняется заменой целиком
 под замком словаря банков (`state.BANKS.update_or_remove`): читатель снимка (публичная функция, GUI) не видит банк
-посреди записи. Ряд скорости текущей попытки (`SpeedSeries`) защищает свою запись и снятие копии собственным замком.
+посреди записи. История порционной скорости живёт в мете агента (`metrics/speed.py`).
 Замер одной генерации (`Meter`) живёт в её задаче — обрыв не теряет порционный счёт.
 
 Каждая позиция паспорта — `{'value', 'accuracy'}`, точность `exact` / `derived` / `estimated` / `absent`
@@ -20,7 +20,6 @@ from kernel.entities.chunks import TextChunk
 from modules.inference import state
 from modules.inference.build import view
 from modules.inference.metrics.averager import Averager
-from modules.inference.metrics.speed import SpeedSeries
 
 EXACT = 'exact'
 DERIVED = 'derived'
@@ -126,7 +125,6 @@ class Bank:
     passport: dict | None = None
     slices: tuple = ()              # пары (штамп, SliceStats)
     active: str | None = None
-    speed_series: SpeedSeries | None = None
 
     def summary(self):
         last = None
@@ -137,19 +135,10 @@ class Bank:
                 'passport': self.passport, 'slices': {stamp: stats.summary() for stamp, stats in self.slices}}
 
 
-def with_send(bank, stamp, refs, counts, series):
+def with_send(bank, stamp, refs, counts, at):
     base = bank or Bank()
-    return dataclasses.replace(base, last_send={'stamp': stamp, 'at': series.started, 'refs': refs}, last_build=counts,
-                               active=stamp, speed_series=series)
-
-
-def speed_of(activity_id, *, limit=None):
-    found, entry = state.BANKS.try_get(activity_id)
-    series = entry.speed_series if found else None
-    if series is None or series.epoch != state.EPOCH.get():
-        return {'status': 'idle', 'points': [], 'stats': None, 'accuracy': ABSENT}
-    snapshot = series.snapshot(limit=limit)
-    return {**snapshot, 'accuracy': ESTIMATED if snapshot['points'] else ABSENT}
+    return dataclasses.replace(base, last_send={'stamp': stamp, 'at': at, 'refs': refs}, last_build=counts,
+                               active=stamp)
 
 
 def with_generation(bank, stamp, passport, context_tokens, *, interrupted, length_hit, ring_size):
