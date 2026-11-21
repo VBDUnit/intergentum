@@ -123,7 +123,6 @@
     }
 
     ctx.strokeStyle = color('muted');
-    ctx.setLineDash([4, 4]);
     for (const index of boundaries) {
       const mark = x((points[index - 1][0] + points[index][0]) / 2);
       ctx.beginPath();
@@ -131,7 +130,6 @@
       ctx.lineTo(mark, bottom);
       ctx.stroke();
     }
-    ctx.setLineDash([]);
     const gradient = ctx.createLinearGradient(0, top, 0, bottom);
     gradient.addColorStop(0, color('area'));
     gradient.addColorStop(1, 'transparent');

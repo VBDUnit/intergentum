@@ -129,17 +129,22 @@ async function generationSpeed() {
     const originalCurve = Path2D.prototype.bezierCurveTo;
     const drawing = CanvasRenderingContext2D.prototype;
     const originalTransform = drawing.setTransform;
-    const originalDash = drawing.setLineDash;
-    let curves = 0, bounded = true, dividers = 0;
+    const originalStart = drawing.moveTo;
+    const originalLine = drawing.lineTo;
+    let curves = 0, bounded = true, dividers = [], lineStart;
     drawing.setTransform = function(...values) {
       curves = 0;
       bounded = true;
-      dividers = 0;
+      dividers = [];
       return originalTransform.apply(this, values);
     };
-    drawing.setLineDash = function(pattern) {
-      if (pattern.join() === '4,4') dividers++;
-      return originalDash.call(this, pattern);
+    drawing.moveTo = function(x, y) {
+      lineStart = x;
+      return originalStart.call(this, x, y);
+    };
+    drawing.lineTo = function(x, y) {
+      if (x === lineStart) dividers.push(this.getLineDash().length);
+      return originalLine.call(this, x, y);
     };
     Path2D.prototype.moveTo = function(x, y) {
       plotEnds.set(this, y);
@@ -173,7 +178,7 @@ async function generationSpeed() {
     },
     watchRegistry: () => () => {},
   });
-  const data = { status: 'receiving', limit: 128, points: [[1, 12.5], [2, 30], [4, 22], [6, 19.5]],
+  const data = { status: 'receiving', limit: 64, points: [[1, 12.5], [2, 30], [4, 22], [6, 19.5]],
     breaks: [2], boundaries: [2],
     stats: { current: 19.5, average: 20.7, minimum: 12.5, maximum: 30, median: 19.5 } };
   const setting = { value: 'Text fallback', readonly: true, viewer_data: data };
@@ -190,9 +195,9 @@ async function generationSpeed() {
   tab.setVisible(true);
   await tab.load();
   await until(() => speedFrames.some(f => f.label === 'Latest' && f.latest === '19.5' && f.accent === '#ffd600'));
-  check(speedFrames.some(f => f.curves === 2 && f.bounded && f.dividers === 1 && f.boundary === 'New message' &&
-    f.windowLabel === 'Recent samples · 4 / 128'),
-    'inference chart draws bounded curves with a divider instead of joining separate messages');
+  check(speedFrames.some(f => f.curves === 2 && f.bounded && f.dividers.length === 1 && f.dividers[0] === 0 &&
+    f.boundary === 'New message' && f.windowLabel === 'Recent samples · 4 / 64'),
+    'inference chart draws bounded curves and a solid divider between separate messages');
   const frame = host.querySelector('iframe[title="generation_speed"]');
   const row = frame.closest('.sform-field');
   const bounds = () => ({ chart: frame.getBoundingClientRect(), row: row.getBoundingClientRect(),
@@ -210,7 +215,7 @@ async function generationSpeed() {
   document.documentElement.dataset.theme = 'light';
   Lang.choose('ru');
   await until(() => speedFrames.some(f => f.label === 'Последняя' && f.latest === '19,5' && f.accent === '#c79300' &&
-    f.boundary === 'Новое сообщение' && f.windowLabel === 'Последние замеры · 4 / 128'));
+    f.boundary === 'Новое сообщение' && f.windowLabel === 'Последние замеры · 4 / 64'));
   check(frame === host.querySelector('iframe[title="generation_speed"]') && host.textContent.includes('Text fallback'),
     'inference chart uses the same iframe in both themes and locales and keeps the textual value');
   tab.destroy();

@@ -46,4 +46,4 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4p
   margin-top: 8px; color: var(--muted); font-size: 11px; }
 footer:has(> [hidden] + [hidden]) { display: none; }
 #message-boundary::before { content: ''; display: inline-block; height: 0.8em;
-  margin-inline-end: 5px; border-inline-start: 1px dashed currentColor; }
+  margin-inline-end: 5px; border-inline-start: 1px solid currentColor; }

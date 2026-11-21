@@ -294,7 +294,7 @@ class GenerationSpeedTest(GuiStandCase):
         self.assertTrue(await self.wait_for(has_history, 4.0))
         live = await self.get_one(agent, path, RU)
         self.assertEqual(live['viewer_data']['status'], 'receiving')
-        self.assertEqual(live['viewer_data']['limit'], 128)
+        self.assertEqual(live['viewer_data']['limit'], 64)
         self.assertIn('Токенов/с', live['value'])
         await self.settle(agent)
         finished = await self.get_one(agent, path, EN)

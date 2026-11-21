@@ -130,7 +130,7 @@ class KnowledgeSettings:
 class MetricsSettings:
     averager_count: int = 128
     speed_samples: int = 1024
-    speed_window_samples: int = 128
+    speed_window_samples: int = 64
     speed_flush_sec: float = 0.25
     economy_default_cloud: int = 1
     economy_default_local: int = 0

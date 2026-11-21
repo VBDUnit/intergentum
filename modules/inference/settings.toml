@@ -279,9 +279,9 @@ averager_count = 128
 speed_samples = 1024
 #@ title = { ru = "Видимое окно графика", en = "Visible chart window" }
 #@ help = { ru = "Сколько последних замеров показывать на графике.", en = "How many recent samples to show in the chart." }
-#@ default = 128
+#@ default = 64
 #@ min = 1
-speed_window_samples = 128
+speed_window_samples = 64
 #@ title = { ru = "Интервал записи замеров, с", en = "Sample write interval, s" }
 #@ help = { ru = "Минимальный интервал между записями истории при получении порций. Первая точка и остаток в конце записываются сразу.", en = "Minimum interval between history writes as batches arrive. The first sample and the remainder at the end are written immediately." }
 #@ default = 0.25

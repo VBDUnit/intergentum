@@ -74,8 +74,8 @@ class SpeedHistoryTest(MetricsStandCase):
         ring = _append(((), 0), 1024, [(1.0, 1.0, 100)], 0.0, 'first', True)
         ring = _append(ring, 1024, [(float(n), 1.0, 4) for n in range(1, 129)], 1.0, 'second', True)
         samples = _chronological(ring)
-        data = _summarize(samples, 128)
-        self.assertEqual(data['points'], [(float(at), 4.0) for at in range(2, 130)])
+        data = _summarize(samples, 64)
+        self.assertEqual(data['points'], [(float(at), 4.0) for at in range(66, 130)])
         self.assertEqual(data['stats'], {'current': 4.0, 'average': 612 / 129, 'minimum': 4.0,
                                          'maximum': 100.0, 'median': 4.0})
         self.assertEqual(data['boundaries'], [], 'стык за пределами окна не отмечается')
