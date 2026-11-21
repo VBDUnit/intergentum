@@ -2238,14 +2238,14 @@ critical = true
 "public/api.py" = "019bee3a78da0f60ea760f91253d14be"
 "schema.py" = "058bf017e5d3a281e1b6d9447e87d8eb"
 "settings.toml" = "04b49f3ea7c5a8fce53c1b32abdbc3a0"
-"shell.py" = "b9b955789d5a47709bfc05ce3c32e22c"
+"shell.py" = "0bd7ad4a38a0cb5d0c1252695aeb42c6"
 "snapshot.py" = "1c55e53cc01747b309c4b06c31a9c2cc"
 "state.py" = "596f758d448ddf3edca3fabc6dcbc09f"
-"texts.py" = "367f8b15247ba8fd178f1a1a60f4cee9"
+"texts.py" = "dbc46bf5508015b87a244003bfbd44a9"
 "texts/en.toml" = "988d279c7cec01371d3fd607e9c3d5aa"
 "texts/ru.toml" = "edf76a41214c76ae3cf1845159941037"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
-"tools/run.py" = "427d278232ac07efc4c02be40736559a"
+"tools/run.py" = "11656101adc988d2843fcde2eb3b50f3"
 
 [search]
 critical = false
@@ -2345,7 +2345,7 @@ critical = true
 
 [typhon_heavy.files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
-"access.py" = "060fbd9013d9b746f282ffb3000bd75a"
+"access.py" = "0ef3f4a79931f7173c138f0714e9caac"
 "catalog.py" = "6a6b6453320f56141e480a7e00a987d7"
 "channel.py" = "534c2e61f9ca855f1487a2e3a37f3841"
 "external_environment/chunk_core.py" = "e06650bf62bec130c8ed59e05f196903"
@@ -2444,12 +2444,12 @@ critical = true
 "settings.toml" = "889d8121dbb6fb1a15f029455b5c76d7"
 "snapshot.py" = "346fd28e2fc91f759c6920c7ad78694a"
 "state.py" = "f944918981dac301f6b3bae3fc983f61"
-"texts.py" = "c1918483c3bb84520325b2d3103778bf"
+"texts.py" = "0d4bd139b59b32d15c1e755d63cb0bef"
 "texts/en.toml" = "fd3f03d23ce957cfd3ec28762a29e710"
 "texts/ru.toml" = "f33e83b3ef4372bb30bca2881b22e001"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/packages.py" = "6ff6a7b3d12aa2aa0bcabdc4f924c49b"
-"tools/run_python.py" = "8f0942bcfa04dff5977b5223ded7c963"
+"tools/run_python.py" = "f7733cdd00256c9627554421a05df1d8"
 
 [typhon_light]
 critical = true

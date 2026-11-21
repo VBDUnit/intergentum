@@ -15,9 +15,11 @@
 Windows и macOS, ссылки — после разыменования) стоит в обработчике канала. Объявил агент ровно этот путь сам — правило
 модуля не ставится (двух правил на путь не будет), фильтр двери действует всё равно.
 
-Два правила на один путь отвергаются здесь — отказ приходит агенту сразу; прочую согласованность (недостижимые
-правила) проверяет слой правил библиотеки в воркере. Пустой набор законен: файловой системы у скрипта нет вовсе."""
+Повторные объявления одного пути с тем же режимом сворачиваются до передачи воркеру. Разные режимы для одного
+пути отвергаются здесь; недостижимые правила проверяет библиотека. Пустой набор законен."""
+from kernel.acts import names as act_names
 from modules.typhon_heavy import state
+from modules.typhon_heavy.host import WINDOWS
 from modules.typhon_heavy.schema import SYSTEM_FONTS
 
 FILES_MODULE = 'files'
@@ -31,15 +33,13 @@ ROOT = '/'
 
 
 class PathsError(ValueError):
-    """Аргумент `paths` не разобран или набор не собрался; `line` — строка агента, `reason` — причина; `builtin` —
-    ленточная точка (`/mnt/…`), которую агент перечислил сам, а она открыта всегда, со своим доступом `builtin_mode`."""
+    """Ошибочная строка `paths`, объявление пути вложения или конфликт режимов доступа."""
 
-    def __init__(self, line=None, reason=None, builtin=None, builtin_mode=None):
-        super().__init__(line or reason or builtin)
+    def __init__(self, *, line=None, feed_path=None, conflict_path=None):
+        super().__init__(line or feed_path or conflict_path)
         self.line = line
-        self.reason = reason
-        self.builtin = builtin
-        self.builtin_mode = builtin_mode
+        self.feed_path = feed_path
+        self.conflict_path = conflict_path
 
 
 def working_dir():
@@ -117,12 +117,16 @@ def rules_for(paths_text, directories=None):
         mounts = [(root, 'ro'), (output_dir, 'rw')]
         for path, _mode in declared:
             if path == root or path.startswith(root + '/'):
-                raise PathsError(reason=path)
-    rules = mounts + font_rule(declared) + declared
-    seen = set()
-    for path, _mode in rules:
-        if path in seen:
-            raise PathsError(reason=path)
-        seen.add(path)
+                raise PathsError(feed_path=path)
+    # Сравнение как в наборе правил воркера, где на Windows регистр не различается.
+    fold = (len(declared) > 1 and
+            state.CTX.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value.system == WINDOWS)
+    unique = {}
+    for path, mode in declared:
+        key = path.lower() if fold else path
+        previous = unique.setdefault(key, (path, mode))
+        if previous[1] != mode:
+            raise PathsError(conflict_path=path)
+    rules = mounts + font_rule(declared) + list(unique.values())
     base = base_dir or (directories[1] + '/temp' if mounts else ROOT)
     return ([list(rule) for rule in rules] or None), base

@@ -142,8 +142,8 @@ async def run_shell_command(line, commands, paths=None, context=None):
         rules, place = shell.rules_for(paths, directories)
     except shell.PathsError as error:
         refusal = (texts.text('bad_paths', line=error.line) if error.line is not None
-                   else texts.text(f'paths_builtin_{error.builtin_mode}', path=error.builtin) if error.builtin is not None
-                   else texts.text('paths_twice', path=error.twice) if error.twice is not None
+                   else texts.text('paths_feed', path=error.feed_path) if error.feed_path is not None
+                   else texts.text('paths_conflict', path=error.conflict_path) if error.conflict_path is not None
                    else texts.text('paths_rejected', reason=error.reason))
         return _answer([refusal], None, used)
     try:

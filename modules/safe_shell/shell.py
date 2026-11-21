@@ -35,17 +35,14 @@ KILL_WAIT = 20.0
 
 
 class PathsError(ValueError):
-    """Аргумент `paths` не разобран или перечень не собрался; `line` — строка агента, `reason` — причина; `builtin` —
-    ленточная точка (`/mnt/…`), которую агент перечислил сам, а она открыта всегда, со своим доступом `builtin_mode`;
-    `twice` — путь, перечисленный дважды."""
+    """Ошибочная строка `paths`, объявление пути вложения, конфликт режимов или отказ библиотеки."""
 
-    def __init__(self, line=None, reason=None, builtin=None, builtin_mode=None, twice=None):
-        super().__init__(line or reason or builtin or twice)
+    def __init__(self, *, line=None, reason=None, feed_path=None, conflict_path=None):
+        super().__init__(line or reason or feed_path or conflict_path)
         self.line = line
         self.reason = reason
-        self.builtin = builtin
-        self.builtin_mode = builtin_mode
-        self.twice = twice
+        self.feed_path = feed_path
+        self.conflict_path = conflict_path
 
 
 def working_dir():
@@ -74,19 +71,6 @@ def font_rule(declared):
     return [(root, FONTS_MODE)]
 
 
-def check_declared(declared, builtin):
-    """Объявленные пути против ленточных точек и друг друга: точку агент не объявляет (она открыта всегда, имя
-    общесистемное и не переопределяется), путь — один раз. Отказ своим текстом, до сборки набора: иначе агенту ушёл
-    бы текст библиотеки о «двух правилах на один путь» (трасса sandal 09.11, `paths: проекция w`)."""
-    seen = set()
-    for path, _mode in declared:
-        if path in builtin:
-            raise PathsError(builtin=path, builtin_mode=builtin[path])
-        if path in seen:
-            raise PathsError(twice=path)
-        seen.add(path)
-
-
 def feed_directories():
     ctx = state.CTX
     if not ctx.kernel_module_exists_atomic('files'):
@@ -97,6 +81,7 @@ def feed_directories():
 def rules_for(paths_text, directories=None):
     """Перечень правил и стартовое место прогона по аргументу `paths` → `(правила, место)`; иначе `PathsError`."""
     base_dir = working_dir()
+    style = path_style()
     declared = []
     for raw in (paths_text or '').splitlines():
         line = raw.strip()
@@ -112,7 +97,7 @@ def rules_for(paths_text, directories=None):
             if base_dir is None:
                 raise PathsError(line=line)
             path = base_dir.rstrip('/') + '/' + path
-        normalized = normalize(path, '/', path_style())
+        normalized = normalize(path, '/', style)
         if normalized is None:
             raise PathsError(line=line)     # не сводится к пути: «/» на его месте открыл бы всю файловую систему
         declared.append((normalized, MODES[mode]))
@@ -122,16 +107,22 @@ def rules_for(paths_text, directories=None):
     if len(directories) > 1:
         root, output_dir, *_ = directories
         mounts = [(root, 'ro'), (output_dir, 'rw')]
-        for path, mode in declared:
+        for path, _mode in declared:
             if path == root or path.startswith(root + '/'):
-                raise PathsError(builtin=path, builtin_mode='ro' if mode == 'ro' else 'rw')
-    check_declared(declared, dict(mounts))
-    rules = mounts + font_rule(declared) + declared
+                raise PathsError(feed_path=path)
+    # Сравнение как в наборе правил библиотеки, где на Windows регистр не различается.
+    unique = {}
+    for path, mode in declared:
+        key = path.lower() if style.windows else path
+        previous = unique.setdefault(key, (path, mode))
+        if previous[1] != mode:
+            raise PathsError(conflict_path=path)
+    rules = mounts + font_rule(declared) + list(unique.values())
     try:
-        built = build_rules(rules, style=path_style())
+        built = build_rules(rules, style=style)
     except GuardSetupError as error:
         raise PathsError(reason=str(error)) from None
-    place = normalize(base_dir, '/', path_style()) if base_dir else None
+    place = normalize(base_dir, '/', style) if base_dir else None
     if place is None or built.набор.resolve(place) in CLOSED:
         place = directories[1] + '/temp' if mounts else '/'
     return rules, place

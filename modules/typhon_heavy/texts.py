@@ -37,11 +37,12 @@ FIXED = {
     'bad_paths': {'ru': 'аргумент paths — строки «путь режим»: путь без «.» и «..», режим r, w или rw; ошибка в «{line}»',
                   'en': 'argument paths is lines «path mode»: a path without «.» and «..», mode r, w or rw; '
                         'error in «{line}»'},
-    'paths_builtin_ro': {'ru': 'путь {path} скрипту открыт всегда, только для чтения: в paths его не перечисляй',
-                         'en': '{path} is always open, read only: do not list it in paths'},
-    'paths_builtin_rw': {'ru': 'путь {path} скрипту открыт всегда, для чтения и записи: в paths его не перечисляй',
-                         'en': '{path} is always open for reading and writing: do not list it in paths'},
-    'paths_rejected': {'ru': 'перечень путей не принят: путь {reason} указан дважды', 'en': 'the path list was not accepted: path {reason} is listed twice'},
+    'paths_feed': {'ru': 'путь {path} относится к папкам вложений. Убери его из paths. Доступ к вложениям зависит '
+                         'от ленты. Если файл в другой ленте, попроси переслать его как вложение',
+                   'en': '{path} is an attachment path. Remove it from paths. Attachment access depends on the feed. '
+                         'If the file is in another feed, ask for it as an attachment'},
+    'paths_conflict': {'ru': 'для пути {path} указаны разные режимы доступа. Оставь один режим',
+                       'en': 'path {path} has conflicting access modes. Specify one mode'},
     'too_many_attachments': {'ru': 'вложений больше, чем можно за один запуск: {count} из {limit}',
                              'en': 'more attachments than one run allows: {count} of {limit}'},
     'refused': {'ru': 'Скрипт не запущен: {reason}.', 'en': 'The script was not run: {reason}.'},

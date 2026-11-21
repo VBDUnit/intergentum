@@ -233,11 +233,17 @@ class RunTest(ShellStandCase):
     async def test_bad_paths_argument_is_a_refusal(self):
         self.assertIn('mode r, w or rw', self.text_of(await self.call('echo x', 'echo', paths='/tmp sideways')))
 
-    async def test_repeated_paths_are_refused_in_plain_words(self):
+    async def test_conflicting_modes_are_refused_in_plain_words(self):
         text = self.text_of(await self.call('echo x', 'echo', paths=f'{self.work} r\n{self.work} rw'))
-        self.assertIn(f'path {self.work} is listed twice', text)
-        for line in (text,):
-            self.assertNotIn('правил', line)
+        self.assertIn(f'path {self.work} has conflicting access modes', text)
+        self.assertNotIn('[exit code: 0]', text)
+
+    async def test_repeated_path_with_the_same_mode_can_be_read(self):
+        self.put('example.txt', b'repeated access rule\n')
+        root = self.work.replace('\\', '/')
+        paths = '\n'.join((f'{root} r', f'{root}/ r', f'{root} r', f'{root} r'))
+        answer = await self.call(f'cat "{root}/example.txt"', 'cat', paths=paths)
+        self.assertEqual(self.script_output(answer, 'stdout'), ['repeated access rule\n'])
 
     async def test_dot_segments_in_paths_are_refused(self):
         """`/tmp/.. rw` прошёл бы ограничение роли «начинается с /tmp» и открыл бы весь диск."""
@@ -279,9 +285,10 @@ class WindowsPathsTest(ShellStandCase):
         with as_module('tester'):
             self.kernel.globals.kernel_global_set_atomic('working_dir', 'C:\\Users\\user\\Documents\\Intergentum')
         rules, place = shell.rules_for('C:\\Users\\user\\Documents\\Intergentum rw\nC:/Data/audio_input.mp3 r\n'
-                                       'notes r')
+                                       'c:/data/AUDIO_INPUT.MP3 r\nnotes r')
         self.assertIn(('C:/Users/user/Documents/Intergentum', 'rw'), rules)
         self.assertIn(('C:/Data/audio_input.mp3', 'ro'), rules)
+        self.assertEqual(sum(path.lower() == 'c:/data/audio_input.mp3' for path, _mode in rules), 1)
         self.assertIn(('C:/Users/user/Documents/Intergentum/notes', 'ro'), rules)
         self.assertEqual(place, 'C:/Users/user/Documents/Intergentum', 'стартовое место — рабочая папка')
         self.assertFalse([path for path, _mode in rules if '\\' in path or path.startswith('/C:')], rules)

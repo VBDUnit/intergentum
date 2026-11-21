@@ -308,7 +308,14 @@ class ArgumentsTest(HeavyStandCase):
         _, answer = await self.call(script='1', paths='/tmp/.. rw')
         self.assertIn('not run', self.text_of(answer))
         _, answer = await self.call(script='1', paths=f'{self.work} rw\n{self.work} r')
-        self.assertIn('not accepted', self.text_of(answer))
+        self.assertIn('has conflicting access modes', self.text_of(answer))
+
+    async def test_repeated_path_with_the_same_mode_can_be_read(self):
+        self.put('example.txt', b'repeated access rule')
+        root = self.work.replace('\\', '/')
+        paths = '\n'.join((f'{root} r', f'{root}/ r', f'{root} r', f'{root} r'))
+        _, answer = await self.call(script=f'open("{root}/example.txt").read()', paths=paths)
+        self.assertEqual(self.script_output(answer, 'value'), ['repeated access rule'])
 
 
 

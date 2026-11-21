@@ -120,6 +120,11 @@ class HardLinksTest(LinksCase):
 class SymbolicLinksTest(LinksCase):
     WITH_FILES = True
 
+    async def test_feed_path_in_paths_is_refused_as_a_feed_path(self):
+        path = f'/mnt/attachments_in_feed_as_files/{self.root.value}'
+        _, answer = await self.call(script='1', paths=f'{path} rw')
+        self.assertIn(f'{path} is an attachment path. Remove it from paths.', self.text_of(answer))
+
     async def test_symbolic_link_with_an_allowed_target_reads(self):
         text = await self.read_text(f'{self.excepted}/inside.txt', f'{self.excepted} r')
         self.assertIn('got:two names', text, text)
