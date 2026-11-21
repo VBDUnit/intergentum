@@ -57,7 +57,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "3e21539dfb3e91c12e0d8a561f5d2494"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "e307d3914e84e18b861a89f490cf70ad"
-"docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "540f24ef115fe9742bde0d8dd69bd9a7"
+"docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "199ba9c6827e65f6f42ff11b3759c73b"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "e008c304d7d04dd86f5ba6ca22570280"
@@ -110,7 +110,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "9b9cd3d86c303030973b4b50a2636d01"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "ec79b419d0360234a2183e094b78f03c"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "58a3faf5ab1bcf1bb2aa9e49cd104710"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "5240fcb7f7d29bdbb0ce3ed1053e52d7"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
@@ -125,7 +125,7 @@
 "docs_ru/canon/concept/modules/concept_module_files.md" = "aa737f9f3a133569e5ecab7799a940a5"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "7d9eb52b21c7e3a355ffbf0f306bddf4"
 "docs_ru/canon/concept/modules/concept_module_graphics3d.md" = "0fddb59afc791c2b205c8d62418704fe"
-"docs_ru/canon/concept/modules/concept_module_graphs.md" = "2ef6b1286dea50da9b2c90a6fa55f902"
+"docs_ru/canon/concept/modules/concept_module_graphs.md" = "cfc28090ed936c2f89eba06ac2c69f77"
 "docs_ru/canon/concept/modules/concept_module_gui.md" = "b046df33a164cd776be011895a84802d"
 "docs_ru/canon/concept/modules/concept_module_hints.md" = "f57d91028b842d6312ee04edeefda7b7"
 "docs_ru/canon/concept/modules/concept_module_idle_guard.md" = "ca53a1b559c4fd0494aa5bce4eff5c32"
@@ -1361,4 +1361,9 @@ files = 158
 [[history]]
 date = "2026-11-21"
 verdict = "owner-2026-11-21: registered 3D scene import and merge"
+files = 158
+
+[[history]]
+date = "2026-11-21"
+verdict = "owner-2026-11-21: optional indefinite waiting for static graph agents"
 files = 158
