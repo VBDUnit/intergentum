@@ -271,7 +271,15 @@ id ближайшего живого предка вызвавшего. Обяз
 
 ## 11. Утверждения для движка правил
 
-Не регистрирует.
+Модуль регистрирует синхронные утверждения `activity.is_parent_agent_of_caller`,
+`activity.is_parent_tool_of_caller`, `activity.is_nearest_parent_agent_of_caller`,
+`activity.is_nearest_parent_tool_of_caller`, `activity.is_child_agent_of_caller` и
+`activity.is_nearest_child_agent_of_caller` с `history_safe=true`. Их родословная и состояние
+активностей читаются из источника `CheckContext` (`042` §5).
+
+Утверждения о ближайшем родителе используют тот же поиск ближайшего живого предка подходящего вида
+и в пределах комнаты, что и `get_alive_parent_id` (§7). Для ближайшего подагента поиск идёт
+по родословной кандидата, а найденный живой агент-предок сравнивается с вызывающим.
 
 ## 12. Затенения
 
