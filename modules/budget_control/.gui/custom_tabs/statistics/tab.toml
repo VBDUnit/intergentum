@@ -2,4 +2,5 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 title = { ru = "Общая статистика", en = "Overall statistics" }
 help = { ru = "Накопленный расход агентов текущего процесса", en = "Accumulated agent usage in this process" }
+icon = "icon.svg"
 order = 2

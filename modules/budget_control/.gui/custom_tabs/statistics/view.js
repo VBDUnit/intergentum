@@ -16,6 +16,8 @@ const TEXT = {
   reset: { ru: 'Последний сброс', en: 'Last reset' },
 };
 
+const REFRESH_MS = 1000;
+
 export function mount(host, api) {
   const { Button } = api.controls;
   const pick = (key) => api.pick(TEXT[key]);
@@ -32,7 +34,7 @@ export function mount(host, api) {
   const bar = api.el('div', 'budget-statistics__bar', root);
   const title = api.el('h2', '', bar);
   const refresh = Button.lease();
-  refresh.mount(bar, { label: pick('refresh'), onClick: load });
+  refresh.mount(bar, { label: pick('refresh'), onClick: () => load(true) });
   const status = api.el('p', 'budget-statistics__status', root);
   status.setAttribute('role', 'status');
   const table = api.el('table', 'budget-statistics__table', root);
@@ -40,19 +42,26 @@ export function mount(host, api) {
   let result = null;
   let error = null;
   let pending = false;
+  let loading = false;
   let destroyed = false;
+  let visible = false;
+  let timer = null;
+  let renderedRows = null;
 
   function paint() {
     title.textContent = pick('live');
-    refresh.update({ label: pick('refresh'), disabled: pending });
+    refresh.update({ label: pick('refresh'), disabled: loading });
     const notes = [];
-    if (pending) notes.push(pick('loading'));
+    if (loading) notes.push(pick('loading'));
     if (error !== null) notes.push([pick('failure'), error].filter(Boolean).join(' '));
     if (result?.status === 'unavailable') notes.push(pick('unavailable'));
     if (result?.enabled === false) notes.push(pick('disabled'));
     if (result?.rows?.length === 0) notes.push(pick('empty'));
     status.textContent = notes.join(' ');
     status.hidden = notes.length === 0;
+    const rowsKey = JSON.stringify([api.lang, result?.rows ?? []]);
+    if (rowsKey === renderedRows) return;
+    renderedRows = rowsKey;
     table.replaceChildren();
     table.hidden = !result?.rows?.length;
     if (table.hidden) return;
@@ -71,16 +80,26 @@ export function mount(host, api) {
     }
   }
 
-  async function load() {
+  function stopTimer() {
+    clearTimeout(timer);
+    timer = null;
+  }
+
+  async function load(manual = false) {
     if (pending || destroyed) return;
+    stopTimer();
     const language = api.lang;
     pending = true;
-    error = null;
-    paint();
+    loading = manual || (!result && error === null);
+    if (loading) {
+      error = null;
+      paint();
+    }
     try {
       const response = await api.call('get_summary', null);
       if (response.status === 'done' && response.value) {
         result = response.value;
+        error = null;
       } else {
         error = response.text || response.reason || '';
       }
@@ -88,25 +107,43 @@ export function mount(host, api) {
       error = failure instanceof Error ? failure.message : String(failure);
     } finally {
       pending = false;
+      loading = false;
       if (!destroyed) paint();
     }
-    if (visible && language !== api.lang) load();
+    if (!visible || destroyed) return;
+    if (language !== api.lang) load();
+    else timer = setTimeout(load, REFRESH_MS);
   }
 
-  // In both host modes a hidden panel has no intersection. The tab API has no visibility event for view.js.
-  let intersects = false;
-  let visible = false;
-  function visibilityChanged() {
-    const next = intersects && !document.hidden;
-    if (next && !visible) load();
-    visible = next;
+  function setVisible(shown) {
+    if (destroyed || visible === shown) return;
+    visible = shown;
+    if (visible) load();
+    else stopTimer();
   }
-  const observer = new IntersectionObserver(([entry]) => {
-    intersects = entry.isIntersecting;
-    visibilityChanged();
-  });
-  observer.observe(root);
-  document.addEventListener('visibilitychange', visibilityChanged);
+
+  function watchVisibility() {
+    if (typeof api.shown === 'boolean') {
+      const offShown = api.on('shown', setVisible);
+      setVisible(api.shown);
+      return offShown;
+    }
+
+    // Trusted tabs run directly in the page, where the sandbox's shown event is unavailable.
+    let intersects = false;
+    const update = () => setVisible(intersects && !document.hidden);
+    const observer = new IntersectionObserver(([entry]) => {
+      intersects = entry.isIntersecting;
+      update();
+    });
+    observer.observe(root);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', update);
+    };
+  }
+  const offVisibility = watchVisibility();
   const offLang = api.on('lang', () => {
     paint();
     if (visible) load();
@@ -116,8 +153,8 @@ export function mount(host, api) {
   return {
     destroy() {
       destroyed = true;
-      observer.disconnect();
-      document.removeEventListener('visibilitychange', visibilityChanged);
+      stopTimer();
+      offVisibility();
       offLang();
       Button.release(refresh);
       root.remove();
