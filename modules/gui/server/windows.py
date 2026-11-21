@@ -364,14 +364,24 @@ class Windows:
             raise Refused('stale_world_view')
         return {}
 
-    def shown_context(self, command, proof, module):
+    def shown_view(self, command, proof):
+        """Проверенная опубликованная позиция окна для запросов к показанному миру."""
         control = self._control(command.session.id)
         entry = control.view
-        if (entry is None or not isinstance(proof, dict) or entry.module != module or not entry.shown or not entry.complete
+        if (entry is None or not isinstance(proof, dict) or not entry.shown or not entry.complete
                 or control.intent != entry.intent
                 or proof.get('revision') != entry.revision or proof.get('intent') != entry.intent):
             raise Refused('stale_world_view')
+        return entry
+
+    def shown_context(self, command, proof, module):
+        entry = self.shown_view(command, proof)
+        if entry.module != module:
+            raise Refused('stale_world_view')
         return entry.notice()
+
+    def has_view(self, session_id):
+        return self._control(session_id).view is not None
 
     def require_live_view(self, command):
         """Подтвердить живой мир в сессии окна главной комнаты."""

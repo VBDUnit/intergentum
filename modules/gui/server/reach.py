@@ -100,6 +100,12 @@ class Reach:
         return {'targets': same, 'cross': cross}
 
     async def message_targets(self, args, command):
+        windows = self._server.windows
+        if 'world_view_shown' in args:
+            windows.shown_view(command, args['world_view_shown'])
+            raise Refused('unavailable')
+        if windows.has_view(command.session.id):
+            raise Refused('stale_world_view')
         tools, candidates = self._message_tools(), self._candidates()
         rights = {}
         for value in args.get('activities') or ():

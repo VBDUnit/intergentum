@@ -217,7 +217,10 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
   const retip = () => { for (const [k, c] of lines) if (ov.isLive(c.h)) ov.set(c.h, { tooltip: tipOf(k, c.from, c.to, c.arrow) }); wake(); };
   const offs = [
     DragLayer.addTarget({ start() { muted = true; retip(); }, end() { muted = false; retip(); } }),
-    links.watch(() => { dirty = true; }),
+    links.watch((what) => {
+      if (what === 'view') pending.clear();
+      dirty = true;
+    }),
     links.onPulse(pulse),
     mirror.watch(() => { dirty = true; }),
     Lang.watch(retip),
@@ -235,6 +238,7 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
     // нарисовано человеком: x → y (и y → x, если both) → метка рисования; снять — clearPending(x, y, метка). Снимает
     // только своё: ответ на прежнее рисование той же пары, пришедший позже нового, новую линию не тронет.
     setPending(x, y, both) {
+      if (links.archived) return null;
       const k = pairKey(x, y), a = x < y ? x : y;
       const p = pending.get(k) || { a, b: a === x ? y : x, ab: false, ba: false, stamp: 0 };
       if (x === p.a || both) p.ab = true;

@@ -143,6 +143,28 @@ class OrderTest(WorldViewCase):
     def entry(self):
         return self.windows._control(self.session).view
 
+    async def test_message_targets_use_the_confirmed_view_of_the_requesting_window(self):
+        self.probe.SOURCES['r1'] = self.frames_of(2)
+        live_session = self.hello_of(await self.open_stream())['session']
+        await self.watch('r1', 0)
+        entry = self.entry()
+        proof = {'revision': entry.revision, 'intent': entry.intent}
+        args = {'activities': [self.agent_id.value]}
+        self.assertEqual((await self.intent('message_targets', **args))[:2], ('refused', 'stale_world_view'))
+        self.assertEqual((await self.intent('message_targets', world_view_shown=proof, **args))[:2],
+                         ('refused', 'stale_world_view'))
+        await self.done('world_view_frames', fresh=True, revision=entry.revision)
+        await self.done('world_view_shown', **proof)
+        self.assertEqual((await self.intent('message_targets', world_view_shown=proof, **args))[:2],
+                         ('refused', 'unavailable'))
+        await self.watch('r1', 1)
+        self.assertEqual((await self.intent('message_targets', world_view_shown=proof, **args))[:2],
+                         ('refused', 'stale_world_view'))
+        self.session = live_session
+        self.assertIn(self.agent_id.value, (await self.done('message_targets', **args))['rights'])
+        self.assertEqual((await self.intent('message_targets', world_view_shown=proof, **args))[:2],
+                         ('refused', 'stale_world_view'))
+
     async def test_shown_requires_complete_current_revision(self):
         self.probe.SOURCES['r1'] = self.frames_of(3)
         await self.done('custom_tab_call', module=PROBE, tab='counter', op='watch',
