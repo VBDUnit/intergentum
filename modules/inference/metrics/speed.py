@@ -42,9 +42,10 @@ class SpeedSeries:
         with self._lock.held(self._sanity):
             self._receiving = False
 
-    def snapshot(self):
+    def snapshot(self, *, limit=None):
         with self._lock.held(self._sanity):
-            start = self._next - self._size
+            count = self._size if limit is None else min(self._size, limit)
+            start = self._next - count
             samples = (self._ring[start:] + self._ring[:self._next] if start < 0
                        else self._ring[start:self._next])
             status = 'non_streaming' if not self._streaming else 'receiving' if self._receiving else 'finished'

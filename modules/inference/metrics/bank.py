@@ -143,12 +143,12 @@ def with_send(bank, stamp, refs, counts, series):
                                active=stamp, speed_series=series)
 
 
-def speed_of(activity_id):
+def speed_of(activity_id, *, limit=None):
     found, entry = state.BANKS.try_get(activity_id)
     series = entry.speed_series if found else None
     if series is None or series.epoch != state.EPOCH.get():
         return {'status': 'idle', 'points': [], 'stats': None, 'accuracy': ABSENT}
-    snapshot = series.snapshot()
+    snapshot = series.snapshot(limit=limit)
     return {**snapshot, 'accuracy': ESTIMATED if snapshot['points'] else ABSENT}
 
 

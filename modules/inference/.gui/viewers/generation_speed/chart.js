@@ -7,13 +7,15 @@
       idle: 'Пока нет замеров', receiving: 'Идёт генерация', finished: 'Последняя попытка',
       non_streaming: 'Ответ целиком', waiting: 'Ожидаем следующую текстовую порцию',
       too_few: 'Получено недостаточно порций для замера', current: 'Последняя',
-      average: 'Средняя', minimum: 'Минимум', maximum: 'Максимум', median: 'Медиана' },
+      average: 'Средняя', minimum: 'Минимум', maximum: 'Максимум', median: 'Медиана',
+      samples: 'Последние замеры' },
     en: { unit: 'tokens/s', seconds: 's', chart: 'Generation speed over time',
       estimate: 'Estimated from the text batches received by inference',
       idle: 'No samples yet', receiving: 'Generating', finished: 'Last attempt',
       non_streaming: 'Single response', waiting: 'Waiting for the next text batch',
       too_few: 'Too few batches to measure speed', current: 'Latest',
-      average: 'Mean', minimum: 'Minimum', maximum: 'Maximum', median: 'Median' },
+      average: 'Mean', minimum: 'Minimum', maximum: 'Maximum', median: 'Median',
+      samples: 'Recent samples' },
   };
   const keys = ['current', 'average', 'minimum', 'maximum', 'median'];
   const byId = id => document.getElementById(id);
@@ -25,6 +27,25 @@
   let selected = -1;
   let plot = null;
 
+  function smoothTrace(points, x, y) {
+    const path = new Path2D();
+    path.moveTo(x(points[0][0]), y(points[0][1]));
+    const secants = points.slice(1).map(([at, rate], i) => (rate - points[i][1]) / (at - points[i][0]));
+    // Ограниченные касательные сохраняют монотонность между реальными точками.
+    const tangent = (left, right) => Math.sign(left) === Math.sign(right)
+      ? Math.sign(left) * Math.min(Math.abs(left), Math.abs(right)) : 0;
+    for (const [i, slope] of secants.entries()) {
+      const [from, first] = points[i];
+      const [to, last] = points[i + 1];
+      const third = (to - from) / 3;
+      const incoming = tangent(secants[i - 1] ?? slope, slope);
+      const outgoing = tangent(slope, secants[i + 1] ?? slope);
+      path.bezierCurveTo(x(from + third), y(first + third * incoming),
+        x(to - third), y(last - third * outgoing), x(to), y(last));
+    }
+    return path;
+  }
+
   function draw() {
     const locale = labels[viewer.lang] ? viewer.lang : 'en';
     const text = labels[locale];
@@ -32,6 +53,12 @@
     const state = update?.status || 'idle';
     const points = update?.points || [];
     const stats = update?.stats;
+    const sampleWindow = byId('sample-window');
+    const limit = update?.limit;
+    sampleWindow.hidden = !points.length || !limit;
+    if (!sampleWindow.hidden) {
+      sampleWindow.textContent = text.samples + ' · ' + format.format(points.length) + ' / ' + format.format(limit);
+    }
     const status = byId('status');
     byId('unit').textContent = text.unit;
     byId('unit').title = update?.accuracy === 'estimated' ? text.estimate : '';
@@ -91,26 +118,21 @@
       ctx.fillText(format.format(at) + ' ' + text.seconds, x(at), height - 5);
     }
 
-    const trace = () => {
-      ctx.beginPath();
-      ctx.moveTo(x(points[0][0]), y(points[0][1]));
-      for (const [at, rate] of points.slice(1)) ctx.lineTo(x(at), y(rate));
-    };
-    trace();
-    ctx.lineTo(x(end), bottom);
-    ctx.lineTo(x(points[0][0]), bottom);
-    ctx.closePath();
+    const trace = smoothTrace(points, x, y);
+    const area = new Path2D(trace);
+    area.lineTo(x(end), bottom);
+    area.lineTo(x(points[0][0]), bottom);
+    area.closePath();
     const gradient = ctx.createLinearGradient(0, top, 0, bottom);
     gradient.addColorStop(0, color('area'));
     gradient.addColorStop(1, 'transparent');
     ctx.fillStyle = gradient;
-    ctx.fill();
+    ctx.fill(area);
 
-    trace();
     ctx.strokeStyle = color('accent');
     ctx.lineJoin = 'round';
     ctx.lineWidth = 2;
-    ctx.stroke();
+    ctx.stroke(trace);
     const highlighted = points[selected] || points.at(-1);
     const [at, rate] = highlighted;
     if (points[selected]) {

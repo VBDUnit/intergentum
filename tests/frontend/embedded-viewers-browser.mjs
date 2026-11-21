@@ -123,16 +123,35 @@ async function generationSpeed() {
     path + 'activity_settings/inference.toml', root + 'index.html', root + 'chart.css', root + 'chart.js',
   ].map(async name => (await fetch(name)).text()));
   // Read actual viewer text and palette from inside the frame without granting it the host origin.
+  const inspectCurves = `
+    const plotEnds = new WeakMap();
+    const originalMove = Path2D.prototype.moveTo;
+    const originalCurve = Path2D.prototype.bezierCurveTo;
+    let curves = 0, bounded = true;
+    Path2D.prototype.moveTo = function(x, y) {
+      plotEnds.set(this, y);
+      return originalMove.call(this, x, y);
+    };
+    Path2D.prototype.bezierCurveTo = function(x1, y1, x2, y2, x, y) {
+      const low = Math.min(plotEnds.get(this), y) - 1e-7;
+      const high = Math.max(plotEnds.get(this), y) + 1e-7;
+      bounded &&= [y1, y2].every(coordinate => coordinate >= low && coordinate <= high);
+      plotEnds.set(this, y);
+      curves++;
+      return originalCurve.call(this, x1, y1, x2, y2, x, y);
+    };
+  `;
   const probe = `
     function inspect() {
       parent.postMessage({ speedTest: true, latest: document.querySelector('#current').textContent,
-        label: document.querySelector('#current-label').textContent,
+        label: document.querySelector('#current-label').textContent, curves, bounded,
+        windowLabel: document.querySelector('#sample-window').textContent,
         accent: getComputedStyle(document.querySelector('#panel')).getPropertyValue('--accent').trim() }, '*');
     }
     viewer.on('data', inspect); viewer.onTheme(inspect); viewer.onLang(inspect);
   `;
   const doc = html.replace('</head>', '<style>' + css + '</style></head>')
-    .replace('</body>', '<script>' + code + probe + '</script></body>');
+    .replace('</body>', '<script>' + inspectCurves + code + probe + '</script></body>');
   setModuleViewers({
     async embeddedDocument(module, name) {
       if (module !== 'inference' || name !== 'generation_speed') throw new Error('wrong speed viewer');
@@ -140,7 +159,7 @@ async function generationSpeed() {
     },
     watchRegistry: () => () => {},
   });
-  const data = { status: 'receiving', points: [[1, 12.5], [2, 30], [3, 19.5]],
+  const data = { status: 'receiving', limit: 128, points: [[1, 12.5], [2, 30], [6, 19.5]],
     stats: { current: 19.5, average: 20.7, minimum: 12.5, maximum: 30, median: 19.5 } };
   const setting = { value: 'Text fallback', readonly: true, viewer_data: data };
   const host = add();
@@ -155,10 +174,13 @@ async function generationSpeed() {
   tab.setVisible(true);
   await tab.load();
   await until(() => speedFrames.some(f => f.label === 'Latest' && f.latest === '19.5' && f.accent === '#ffd600'));
+  check(speedFrames.some(f => f.curves >= 2 && f.bounded && f.windowLabel === 'Recent samples · 3 / 128'),
+    'inference chart draws bounded cubic segments over the visible sample window');
   const frame = host.querySelector('iframe[title="generation_speed"]');
   document.documentElement.dataset.theme = 'light';
   Lang.choose('ru');
-  await until(() => speedFrames.some(f => f.label === 'Последняя' && f.latest === '19,5' && f.accent === '#c79300'));
+  await until(() => speedFrames.some(f => f.label === 'Последняя' && f.latest === '19,5' && f.accent === '#c79300' &&
+    f.windowLabel === 'Последние замеры · 3 / 128'));
   check(frame === host.querySelector('iframe[title="generation_speed"]') && host.textContent.includes('Text fallback'),
     'inference chart uses the same iframe in both themes and locales and keeps the textual value');
   tab.destroy();

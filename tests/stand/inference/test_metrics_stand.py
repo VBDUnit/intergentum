@@ -69,6 +69,20 @@ class AveragerTest(MetricsStandCase):
 
 
 class SpeedSeriesTest(MetricsStandCase):
+    async def test_view_drops_the_oldest_point_without_changing_the_ring(self):
+        from modules.inference.metrics.speed import SpeedSeries
+        series = SpeedSeries(1024, 0.0, 0, True)
+        series.portion(1, 0.0)
+        series.portion(100, 1.0)
+        for at in range(2, 130):
+            series.portion(4, float(at))
+
+        visible = series.snapshot(limit=128)
+        self.assertEqual(visible['points'], [(float(at), 4.0) for at in range(2, 130)])
+        self.assertEqual(visible['stats'], dict.fromkeys(('current', 'average', 'minimum', 'maximum', 'median'), 4.0))
+        self.assertEqual(len(series.snapshot()['points']), 129)
+        self.assertEqual(series.snapshot()['stats']['maximum'], 100.0)
+
     async def test_wrap_keeps_real_intervals_and_uses_time_weighted_mean(self):
         from modules.inference.metrics.speed import SpeedSeries
         series = SpeedSeries(2, 10.0, 0, True)
@@ -84,6 +98,7 @@ class SpeedSeriesTest(MetricsStandCase):
         self.assertEqual(snapshot['points'], [(4.0, 3.0), (8.0, 1.0)])
         self.assertEqual(snapshot['stats'], {'current': 1.0, 'average': 10 / 6, 'minimum': 1.0,
                                              'maximum': 3.0, 'median': 2.0})
+        self.assertEqual(series.snapshot(limit=1)['points'], [(8.0, 1.0)])
 
 
 class PublicEventsTest(MetricsStandCase):

@@ -202,7 +202,8 @@ async def gui_activity_setting_get(activity_id, tab, key, context):
 
 
 def _speed_setting(activity_id, context):
-    snapshot = bank.speed_of(activity_id)
+    limit = state.SETTINGS.metrics.speed_window_samples
+    snapshot = bank.speed_of(activity_id, limit=limit)
     stats = snapshot['stats']
     if stats is None:
         text = _text('speed.' + snapshot['status'], context)
@@ -211,7 +212,7 @@ def _speed_setting(activity_id, context):
         if (context or {}).get('language') == 'ru':
             numbers = {key: value.replace('.', ',') for key, value in numbers.items()}
         text = _text('speed.summary', context, **numbers)
-    return {'value': text, 'readonly': True, 'viewer_data': snapshot}
+    return {'value': text, 'readonly': True, 'viewer_data': {**snapshot, 'limit': limit}}
 
 
 async def gui_activity_settings_set(activity_id, tab, changes, reset, context):
