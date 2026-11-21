@@ -4,6 +4,15 @@
 #@ for = ["agent"]
 #@ order = 20
 
+#@ title = { ru = "Диагностика", en = "Diagnostics" }
+[metrics]
+
+#@ title = { ru = "Скорость генерации", en = "Generation speed" }
+#@ viewer = "generation_speed"
+#@ readonly = true
+#@ refresh_ms = 250
+generation_speed = ""
+
 #@ title = { ru = "Модель", en = "Model" }
 [model]
 

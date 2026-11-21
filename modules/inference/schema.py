@@ -129,8 +129,13 @@ class KnowledgeSettings:
 @dataclasses.dataclass
 class MetricsSettings:
     averager_count: int = 128
+    speed_samples: int = 1024
     economy_default_cloud: int = 1
     economy_default_local: int = 0
+
+    def __post_init__(self):
+        if self.speed_samples < 1:
+            raise ValueError('[metrics].speed_samples: нужен размер кольца не меньше 1')
 
 
 @dataclasses.dataclass

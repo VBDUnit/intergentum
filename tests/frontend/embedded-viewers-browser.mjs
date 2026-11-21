@@ -23,6 +23,8 @@ window.addEventListener('message', event => {
   if (event.data?.exampleChart) outputs.push({ ...event.data, source: event.source });
 });
 const saw = (v, more = () => true) => outputs.some(x => x.value === v && more(x));
+const speedFrames = [];
+window.addEventListener('message', event => { if (event.data?.speedTest) speedFrames.push(event.data); });
 
 async function settings() {
   const template = '#@ viewer = "chart"\n#@ refresh_ms = 70\nlevel = "initial"\n\n' +
@@ -114,6 +116,55 @@ function custom(native) {
   return { tab, marker, update(data) { opened = data; for (const cb of callbacks) cb(module + '.' + descriptor.tab, data); } };
 }
 
+async function generationSpeed() {
+  const path = '../../modules/inference/.gui/';
+  const root = path + 'viewers/generation_speed/';
+  const [template, html, css, code] = await Promise.all([
+    path + 'activity_settings/inference.toml', root + 'index.html', root + 'chart.css', root + 'chart.js',
+  ].map(async name => (await fetch(name)).text()));
+  // Read actual viewer text and palette from inside the frame without granting it the host origin.
+  const probe = `
+    function inspect() {
+      parent.postMessage({ speedTest: true, latest: document.querySelector('#current').textContent,
+        label: document.querySelector('#current-label').textContent,
+        accent: getComputedStyle(document.querySelector('#panel')).getPropertyValue('--accent').trim() }, '*');
+    }
+    viewer.on('data', inspect); viewer.onTheme(inspect); viewer.onLang(inspect);
+  `;
+  const doc = html.replace('</head>', '<style>' + css + '</style></head>')
+    .replace('</body>', '<script>' + code + probe + '</script></body>');
+  setModuleViewers({
+    async embeddedDocument(module, name) {
+      if (module !== 'inference' || name !== 'generation_speed') throw new Error('wrong speed viewer');
+      return doc;
+    },
+    watchRegistry: () => () => {},
+  });
+  const data = { status: 'receiving', points: [[1, 12.5], [2, 30], [3, 19.5]],
+    stats: { current: 19.5, average: 20.7, minimum: 12.5, maximum: 30, median: 19.5 } };
+  const setting = { value: 'Text fallback', readonly: true, viewer_data: data };
+  const host = add();
+  document.documentElement.dataset.theme = 'dark';
+  Lang.choose('en');
+  const tab = createModuleTab({ host, activity: 'agent_speed',
+    entry: { module: 'inference', tab: 'inference', template, model: buildModel(template) },
+    commands: { async send(name) {
+      return { status: 'done', value: name === 'activity_settings_get'
+        ? { settings: { 'metrics.generation_speed': setting } } : { setting } };
+    } } });
+  tab.setVisible(true);
+  await tab.load();
+  await until(() => speedFrames.some(f => f.label === 'Latest' && f.latest === '19.5' && f.accent === '#ffd600'));
+  const frame = host.querySelector('iframe[title="generation_speed"]');
+  document.documentElement.dataset.theme = 'light';
+  Lang.choose('ru');
+  await until(() => speedFrames.some(f => f.label === 'Последняя' && f.latest === '19,5' && f.accent === '#c79300'));
+  check(frame === host.querySelector('iframe[title="generation_speed"]') && host.textContent.includes('Text fallback'),
+    'inference chart uses the same iframe in both themes and locales and keeps the textual value');
+  tab.destroy();
+  host.remove();
+}
+
 try {
   if (!Lang.has('ru')) Lang.define('ru', 'Russian');
   if (!Lang.has('en')) Lang.define('en', 'English');
@@ -144,6 +195,7 @@ try {
   await until(() => saw(45));
   b.tab.destroy();
   check(!a.tab.el.isConnected && !b.tab.el.isConnected, 'closing one tab leaves the other live and then releases both');
+  await generationSpeed();
   globalThis.contentTestDone = { ok: true, results };
 } catch (error) {
   globalThis.contentTestDone = { ok: false, results, error: error.stack };

@@ -264,3 +264,28 @@ class StopMenuTest(GuiStandCase):
         agent = self.agent()
         text = await self.click(agent)
         self.assertIn('не генерирует', text)
+
+
+class GenerationSpeedTest(GuiStandCase):
+    SCRIPT = ([{'content': 'one'}, {'content': 'two'}, {'stall': 0.6}, {'content': 'three'}],)
+    EXTRA = {'portion_delay_sec': 0.08}
+
+    async def test_a_live_setting_serves_one_snapshot_and_keeps_the_last_curve(self):
+        from modules.inference.metrics import bank
+        path = 'metrics.generation_speed'
+        agent = self.agent()
+        idle = await self.get_one(agent, path, RU)
+        self.assertTrue(idle['readonly'])
+        self.assertEqual(idle['viewer_data']['points'], [])
+        self.add(agent, 'answer')
+        self.assertTrue(await self.wait_for(lambda: bank.speed_of(agent)['points'], 4.0))
+        live = await self.get_one(agent, path, RU)
+        self.assertEqual(live['viewer_data']['status'], 'receiving')
+        self.assertIn('Токенов/с', live['value'])
+        await self.settle(agent)
+        self.assertTrue(await self.wait_for(lambda: bank.speed_of(agent)['status'] == 'finished', 4.0))
+        finished = await self.get_one(agent, path, EN)
+        self.assertIn('Tokens/s', finished['value'])
+        self.assertEqual(len(finished['viewer_data']['points']), 2)
+        self.assertIsNotNone((await self.set(agent, {path: 'x'}))[path])
+        self.assertIsNotNone((await self.set(agent, reset=(path,)))[path])

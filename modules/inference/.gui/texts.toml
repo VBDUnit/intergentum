@@ -70,3 +70,23 @@ en = "The agent is not generating now — there is nothing to stop."
 ["inference.menu.unknown"]
 ru = "У инференса нет пункта меню «{item}»."
 en = "Inference has no menu item “{item}”."
+
+["inference.speed.idle"]
+ru = "Пока нет замеров скорости."
+en = "No speed samples yet."
+
+["inference.speed.receiving"]
+ru = "Ожидаем следующую текстовую порцию."
+en = "Waiting for the next text batch."
+
+["inference.speed.finished"]
+ru = "За попытку получено недостаточно порций для замера."
+en = "Too few batches arrived during this attempt to measure speed."
+
+["inference.speed.non_streaming"]
+ru = "Провайдер возвращает ответ целиком."
+en = "The provider returns the answer in one piece."
+
+["inference.speed.summary"]
+ru = "Токенов/с · последняя {current} · средняя {average} · мин. {minimum} · макс. {maximum} · медиана {median}"
+en = "Tokens/s · latest {current} · mean {average} · min {minimum} · max {maximum} · median {median}"

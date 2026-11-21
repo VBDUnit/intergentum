@@ -6,7 +6,8 @@
 
 Всё — оперативная память: в снимок не входит, чистится по удалению агента. Банк неизменяем и меняется заменой целиком
 под замком словаря банков (`state.BANKS.update_or_remove`): читатель снимка (публичная функция, GUI) не видит банк
-посреди записи. Замер одной генерации (`Meter`) живёт в её задаче — обрыв не теряет порционный счёт.
+посреди записи. Ряд скорости текущей попытки (`SpeedSeries`) защищает свою запись и снятие копии собственным замком.
+Замер одной генерации (`Meter`) живёт в её задаче — обрыв не теряет порционный счёт.
 
 Каждая позиция паспорта — `{'value', 'accuracy'}`, точность `exact` / `derived` / `estimated` / `absent`
 (absent ≠ 0: «провайдер не сказал» — не ноль). Время — монотонные часы актом: TTFT и скорость меряют провайдера, а он
@@ -19,6 +20,7 @@ from kernel.entities.chunks import TextChunk
 from modules.inference import state
 from modules.inference.build import view
 from modules.inference.metrics.averager import Averager
+from modules.inference.metrics.speed import SpeedSeries
 
 EXACT = 'exact'
 DERIVED = 'derived'
@@ -124,6 +126,7 @@ class Bank:
     passport: dict | None = None
     slices: tuple = ()              # пары (штамп, SliceStats)
     active: str | None = None
+    speed_series: SpeedSeries | None = None
 
     def summary(self):
         last = None
@@ -134,10 +137,19 @@ class Bank:
                 'passport': self.passport, 'slices': {stamp: stats.summary() for stamp, stats in self.slices}}
 
 
-def with_send(bank, stamp, refs, counts, at):
+def with_send(bank, stamp, refs, counts, series):
     base = bank or Bank()
-    return dataclasses.replace(base, last_send={'stamp': stamp, 'at': at, 'refs': refs}, last_build=counts,
-                               active=stamp)
+    return dataclasses.replace(base, last_send={'stamp': stamp, 'at': series.started, 'refs': refs}, last_build=counts,
+                               active=stamp, speed_series=series)
+
+
+def speed_of(activity_id):
+    found, entry = state.BANKS.try_get(activity_id)
+    series = entry.speed_series if found else None
+    if series is None or series.epoch != state.EPOCH.get():
+        return {'status': 'idle', 'points': [], 'stats': None, 'accuracy': ABSENT}
+    snapshot = series.snapshot()
+    return {**snapshot, 'accuracy': ESTIMATED if snapshot['points'] else ABSENT}
 
 
 def with_generation(bank, stamp, passport, context_tokens, *, interrupted, length_hit, ring_size):
@@ -164,11 +176,12 @@ def with_generation(bank, stamp, passport, context_tokens, *, interrupted, lengt
 class Meter:
     """Замер одной генерации — принадлежит её задаче (один писатель, без замков)."""
 
-    def __init__(self, ctx, provider, model, started):
+    def __init__(self, ctx, provider, model, started, series):
         self._ctx = ctx
         self.provider = provider
         self.model = model
         self.started = started
+        self.series = series
         self.first = None
         self.last = None
         self.output = 0                 # порционные инкременты: обрыв не теряет счёт
@@ -180,12 +193,14 @@ class Meter:
         if self.first is None:
             self.first = at
         self.last = at
+        previous_output = self.output
         for event in events:
             if event.get('kind') == 'text':
                 self.output += text_tokens(self._ctx, event.get('text', ''))
             elif event.get('kind') == 'finish':
                 self.finish = event.get('reason')
                 self.reported = dict(event.get('usage') or {})
+        self.series.portion(self.output - previous_output, at)
 
     @property
     def ttft_ms(self):

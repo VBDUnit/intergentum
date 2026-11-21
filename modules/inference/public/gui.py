@@ -19,6 +19,7 @@ from kernel.notifications import SEVERITY_INFO
 from modules.inference import state
 from modules.inference.agents import regulations
 from modules.inference.build import sampling
+from modules.inference.metrics import bank
 from modules.inference.pipeline import stop
 from modules.inference.public import adjust, api
 from modules.inference.providers import selection
@@ -30,12 +31,13 @@ TARGET_PATH = 'model.target_model'
 ECONOMY_PATH = 'model.economy_level'
 LIMIT_PATH = 'limits.max_tokens_per_answer'
 DRIFT_PATH = 'sampling.drift'
+SPEED_PATH = 'metrics.generation_speed'
 MODE_PATH = 'bias.mode'
 BIAS_PATH = 'bias.logit_bias'
 SAMPLING_PREFIX = 'sampling.'
 DRY_PREFIX = 'sampling.dry.'
 MODES = (regulations.MODES[0], regulations.MODES[1])
-READ_ONLY = (DRIFT_PATH,)
+READ_ONLY = (DRIFT_PATH, SPEED_PATH)
 TEMPLATE_FILE = os.path.join('.gui', 'activity_settings', 'inference.toml')
 TEXTS_FILE = os.path.join('.gui', 'texts.toml')
 #: Таблица шаблона, которая — значение одного поля (`type = "raw"`), а не свиток.
@@ -183,7 +185,8 @@ def _context_of(activity_id):
 async def gui_activity_settings_get(activity_id, tab, context):
     _tab(tab)
     regs, messages, provider, quirks, info = _context_of(activity_id)
-    return {path: _setting(path, default, regs, messages, provider, quirks, info, context)
+    return {path: _speed_setting(activity_id, context) if path == SPEED_PATH else
+            _setting(path, default, regs, messages, provider, quirks, info, context)
             for path, default in state.GUI_TEMPLATE.items()}
 
 
@@ -191,8 +194,24 @@ async def gui_activity_setting_get(activity_id, tab, key, context):
     _tab(tab)
     if key not in state.GUI_TEMPLATE:
         raise ValueError(f'настройки «{key}» на вкладке «{TAB}» нет')
+    if key == SPEED_PATH:
+        api.agent_activity(activity_id)
+        return _speed_setting(activity_id, context)
     regs, messages, provider, quirks, info = _context_of(activity_id)
     return _setting(key, state.GUI_TEMPLATE[key], regs, messages, provider, quirks, info, context)
+
+
+def _speed_setting(activity_id, context):
+    snapshot = bank.speed_of(activity_id)
+    stats = snapshot['stats']
+    if stats is None:
+        text = _text('speed.' + snapshot['status'], context)
+    else:
+        numbers = {key: f'{value:.1f}' for key, value in stats.items()}
+        if (context or {}).get('language') == 'ru':
+            numbers = {key: value.replace('.', ',') for key, value in numbers.items()}
+        text = _text('speed.summary', context, **numbers)
+    return {'value': text, 'readonly': True, 'viewer_data': snapshot}
 
 
 async def gui_activity_settings_set(activity_id, tab, changes, reset, context):

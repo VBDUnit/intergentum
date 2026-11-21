@@ -272,6 +272,11 @@ card_files = []
 #@ help = { ru = "Сколько последних замеров помнит каждая метрика (медиана, среднее).", en = "How many last samples each metric keeps (median, average)." }
 #@ default = 128
 averager_count = 128
+#@ title = { ru = "Замеры скорости на графике", en = "Samples in the speed chart" }
+#@ help = { ru = "Сколько последних порций хранит график одной попытки генерации.", en = "How many recent samples the chart keeps for one generation attempt." }
+#@ default = 1024
+#@ min = 1
+speed_samples = 1024
 #@ title = { ru = "Уровень экономии облачных по умолчанию", en = "Default economy level, cloud" }
 #@ default = 1
 economy_default_cloud = 1

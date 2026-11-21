@@ -252,7 +252,9 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
         request['max_tokens'] = limit
     stamp = provider.stamp(model)
     common = {'activity_id': agent_id, 'provider': provider.name, 'model': model}
-    send = _sent(ctx, agent_id, stamp, request, messages, anchor, common)
+    speed = bank.SpeedSeries(state.SETTINGS.metrics.speed_samples, bank.now(ctx), state.EPOCH.get(),
+                             provider.streaming)
+    send = _sent(ctx, agent_id, stamp, request, messages, anchor, common, speed)
     if send is None:
         return None
     events.publish(ctx, events.BEFORE_SEND, send)
@@ -264,9 +266,14 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
                'headers': dict(provider.extra.get('headers') or {}), 'transport': state.SETTINGS.transport.options()}
     source = sources.source_of(ctx, family, agent_id)
     phase.set_phase(ctx, agent_id, phase.SENDING)
-    body = family.serialize(request, quirks)
-    talon, failure = await _open(ctx, agent_id, provider, model, source, body, options, control)
+    try:
+        body = family.serialize(request, quirks)
+        talon, failure = await _open(ctx, agent_id, provider, model, source, body, options, control)
+    except BaseException:
+        speed.close()
+        raise
     if failure is not None:
+        speed.close()
         kind = retry.classify(failure, quirks)
         if kind == retry.KIND_REJECTED and request.get('tools') and _tools_refused(ctx, provider, model, failure):
             return KIND_TOOLS_REFUSED, failure, None, anchor
@@ -276,7 +283,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
     record = state.StreamRecord(talon, ctx.kernel_create_stopwatch_atomic(state.SETTINGS.generation.watchdog_timeout_sec))
     control.reading(record)
     state.STREAMS.set(agent_id, record)
-    meter = bank.Meter(ctx, provider.name, model, bank.now(ctx))
+    meter = bank.Meter(ctx, provider.name, model, bank.now(ctx), speed)
     writer = AnswerWriter(ctx, agent_id, stamp, anchor, alive=lambda: state.EPOCH.get() == epoch)
     if request.get('continuation'):
         writer.resume(anchor)                            # continuation: порции — в полуответ
@@ -361,6 +368,7 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
         _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, REASON_CANCELLED)
         raise
     finally:
+        speed.close()
         control.closing()
         state.STREAMS.update_or_remove(agent_id, lambda found, value: (False, None) if found and value is record
                                        else (found, value))
@@ -513,15 +521,15 @@ def _unreported(ctx, meter, passport):
                                  f'прислано — вход считается оценкой по сборке запроса (счётчик токенов ядра)')
 
 
-def _sent(ctx, agent_id, stamp, request, messages, anchor, common):
+def _sent(ctx, agent_id, stamp, request, messages, anchor, common, speed):
     """Момент (а) — отправка: ссылки и счётчики сборки, новизна против прошлой отправки, запись в банк. Агента уже нет —
     `None` (банк, заведённый после удаления агента, снимается тут же: обработчик удаления его уже не увидит)."""
-    at = bank.now(ctx)
+    at = speed.started
     refs, counts = bank.sent_refs(ctx, request, messages, anchor)
     found, previous = state.BANKS.try_get(agent_id)
     novelty = bank.novelty(previous.last_send if found else None, refs, at)
     state.BANKS.update_or_remove(agent_id, lambda found, old: (True, bank.with_send(old if found else None, stamp,
-                                                                                    refs, counts, at)))
+                                                                                    refs, counts, speed)))
     if not ctx.kernel_activity_exists_atomic(agent_id):
         state.BANKS.try_remove(agent_id)
         return None

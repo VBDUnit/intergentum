@@ -68,6 +68,24 @@ class AveragerTest(MetricsStandCase):
         self.assertIsNone(ring.get_avg())
 
 
+class SpeedSeriesTest(MetricsStandCase):
+    async def test_wrap_keeps_real_intervals_and_uses_time_weighted_mean(self):
+        from modules.inference.metrics.speed import SpeedSeries
+        series = SpeedSeries(2, 10.0, 0, True)
+        series.portion(100, 11.0)                          # первая порция задаёт начало
+        series.portion(99, 12.0)                           # вытеснится
+        series.portion(2, 12.0)                            # общий тик с предыдущей порцией
+        series.portion(4, 14.0)
+        series.portion(0, 17.0)                            # служебная порция не меняет интервал
+        series.portion(4, 18.0)
+        series.close()
+        snapshot = series.snapshot()
+        self.assertEqual(snapshot['status'], 'finished')
+        self.assertEqual(snapshot['points'], [(4.0, 3.0), (8.0, 1.0)])
+        self.assertEqual(snapshot['stats'], {'current': 1.0, 'average': 10 / 6, 'minimum': 1.0,
+                                             'maximum': 3.0, 'median': 2.0})
+
+
 class PublicEventsTest(MetricsStandCase):
     SCRIPT = ([{'content': 'ok'}, {'usage': {'input': 19, 'output': 5}}],)
 

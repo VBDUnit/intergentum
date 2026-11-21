@@ -1,0 +1,26 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Generation speed</title>
+</head>
+<body>
+  <main id="panel">
+    <header><span id="unit"></span><span id="status" role="status"></span></header>
+    <div id="plot">
+      <canvas id="chart" tabindex="0" role="img"></canvas>
+      <span id="empty"></span>
+      <output id="point" hidden></output>
+    </div>
+    <dl id="statistics">
+      <div><dt id="current-label"></dt><dd id="current"></dd></div>
+      <div><dt id="average-label"></dt><dd id="average"></dd></div>
+      <div><dt id="minimum-label"></dt><dd id="minimum"></dd></div>
+      <div><dt id="maximum-label"></dt><dd id="maximum"></dd></div>
+      <div><dt id="median-label"></dt><dd id="median"></dd></div>
+    </dl>
+  </main>
+</body>
+</html>
