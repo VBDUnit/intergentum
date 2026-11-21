@@ -100,11 +100,15 @@ class TaskHandle:
 
     async def result_async(self, sanity, quantum=None):
         """Из корутины: то же асинхронным этажом (поток цикла не блокируется)."""
-        validate_sanity(sanity)
-        await self._async_done.wait(sanity, quantum)
+        await self.join_async(sanity, quantum)
         if self._error is not None:
             raise self._error
         return self._result
+
+    async def join_async(self, sanity, quantum=None):
+        """Дождаться завершения задачи из корутины, оставив разбор её исхода вызывающему result_async."""
+        validate_sanity(sanity)
+        await self._async_done.wait(sanity, quantum)
 
     async def result_within_async(self, seconds, clock, quantum=None, *, alive=None):
         """Из корутины: дождаться не дольше `seconds` по часам `clock` (и пока `alive()`, если дан) —

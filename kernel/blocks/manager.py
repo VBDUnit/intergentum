@@ -278,7 +278,7 @@ class KernelBlockManager(KernelSubsystem):
 
     def _react_corrupted(self, block):
         """Реакция на взведённый флаг при чтении (арх 010 §5); под `KernelLock`."""
-        if self._reaction == REACTION_RAISE:
+        if self._reaction == REACTION_RAISE or (block._file is not None and block._file.strict):
             raise BlockCorruptedError(block._key, block._corruption_reason)
         self._warn_limited(block)
 
@@ -501,7 +501,36 @@ class KernelBlockManager(KernelSubsystem):
         elif found:
             self._reading.set(path, count - 1)
 
-    async def _create_link_async(self, path, fingerprint):
+    async def open_file_version_async(self, path, size, *, recorded_path=None, recorded_stamp=None, hashes=None,
+                                      hash_chunk_size=None, head=None):
+        """Ссылка на определённую версию файла с готовой таблицей CRC при её наличии. Читается только шапка."""
+        try:
+            path = self._normalize_path(path)
+        except ValueError as error:
+            raise BlockSourceError(str(error)) from error
+        if self._is_swap_path(path):
+            raise BlockSourceError(f'{path}: своп-файл ядра источником блока быть не может')
+        stamp = self._fingerprint(path)
+        if stamp is None:
+            raise FileNotFoundError(f'файл не найден: {path}')
+        if stamp[0] != size:
+            raise BlockFingerprintError(f'{path}: размер файла {stamp[0]} вместо {size}')
+        if (recorded_stamp is not None and recorded_path is not None and os.path.isabs(recorded_path)
+                and self._normalize_path(recorded_path) == path):
+            if tuple(recorded_stamp) != stamp:
+                raise BlockFingerprintError(f'{path}: {self._describe_mismatch(tuple(recorded_stamp), stamp)}')
+        if hashes is None:
+            if size and self._settings.block_hash_check and size <= self._settings.block_hash_max_size:
+                raise BlockSourceError(f'{path}: нет записанных хешей для обязательной проверки тела')
+        elif (not isinstance(hashes, tuple) or type(hash_chunk_size) is not int
+              or not 0 < hash_chunk_size <= self._settings.block_max_read_bytes
+              or len(hashes) != (size + hash_chunk_size - 1) // hash_chunk_size):
+            raise BlockSourceError(f'{path}: таблица записанных хешей не подходит для чтения тела')
+        return await self._create_link_async(path, stamp, strict=True, hashes=hashes,
+                                             hash_chunk_size=hash_chunk_size, expected_head=head)
+
+    async def _create_link_async(self, path, fingerprint, *, strict=False, hashes=None, hash_chunk_size=None,
+                                 expected_head=None):
         size = fingerprint[0]
         if (self._settings.block_watch_exhausted_reaction == REACTION_RAISE and not self._watched.contains(path)
                 and not self._watch_room(FILE_LINK)):
@@ -511,16 +540,22 @@ class KernelBlockManager(KernelSubsystem):
         talon = self._act(act_names.BLOCK_LINK_ACT_NAME).run(path, self._settings.block_link_shared_lock).value
         try:
             header_len = min(size, self._header_size)
-            pieces = []
-            await self._read_range_async(path, 0, header_len, header_len, pieces.append)
-            header = b''.join(pieces)
-            if len(header) != header_len:
-                raise BlockReadError(f'{path}: шапка прочитана не полностью ({len(header)} из {header_len})')
-            hashes = None
-            if self._settings.block_hash_check and size <= self._settings.block_hash_max_size:
-                table = []
-                await self._read_range_async(path, 0, size, self._chunk, lambda piece: table.append(policy.crc_of(piece)))
-                hashes = tuple(table)
+            if strict:
+                header = await self._read_file_version_async(path, fingerprint, hashes, hash_chunk_size, 0, header_len)
+                if expected_head is not None:
+                    length = min(len(expected_head), len(header))
+                    if header[:length] != expected_head[:length]:
+                        raise BlockFingerprintError(f'{path}: шапка файла отличается от записанной')
+            else:
+                pieces = []
+                await self._read_range_async(path, 0, header_len, header_len, pieces.append)
+                header = b''.join(pieces)
+                if len(header) != header_len:
+                    raise BlockReadError(f'{path}: шапка прочитана не полностью ({len(header)} из {header_len})')
+                if self._settings.block_hash_check and size <= self._settings.block_hash_max_size:
+                    table = []
+                    await self._read_range_async(path, 0, size, self._chunk, lambda piece: table.append(policy.crc_of(piece)))
+                    hashes = tuple(table)
             after = self._fingerprint(path)
             if after != fingerprint:
                 raise BlockSourceError(f'{path}: файл изменился во время создания блока-ссылки '
@@ -529,7 +564,7 @@ class KernelBlockManager(KernelSubsystem):
             if talon is not None:
                 self._act(act_names.BLOCK_UNLINK_ACT_NAME).run(talon)
             raise
-        backing = FileBacking(FILE_LINK, path, fingerprint, hashes, talon)
+        backing = FileBacking(FILE_LINK, path, fingerprint, hashes, talon, hash_chunk_size, strict)
         block = self.kernel_register_link_block_atomic(size, header, backing)
         self._watch_add(path, FILE_LINK)
         return block
@@ -822,13 +857,13 @@ class KernelBlockManager(KernelSubsystem):
         закреплён за внутренним скоупом чтения по тому же хранилищу, что видела попытка. Нагрев между попыткой и
         закреплением невозможен по построению: смена температуры — атомарная операция под тем же замком."""
         storage = block._storage.get()
-        view = self._try_read(block, offset, size, storage)
+        view = self._try_read(block, offset, size, storage, verify_file=True)
         if view is not None:
             return view, None, None
         hold_id, backing = self._pin(block, storage)
         return None, hold_id, backing
 
-    def _try_read(self, block, offset, size, storage):
+    def _try_read(self, block, offset, size, storage, *, verify_file=False):
         """Под `KernelLock`, по данному хранилищу: проверки, попытка из ОЗУ, статистика, флаг «ошибочный» дважды."""
         self._check_block(block)
         self._check_range(block, offset, size)
@@ -838,6 +873,8 @@ class KernelBlockManager(KernelSubsystem):
         if block._corrupted:
             self._react_corrupted(block)
             warned = True
+        if verify_file and block._file is not None and block._file.strict:
+            return None                        # даже шапка асинхронно читается с проверкой версии файла
         if type(storage) is FullBody:
             result = memoryview(storage.data)[offset:offset + size]
         elif offset + size <= block._header_len:
@@ -881,6 +918,15 @@ class KernelBlockManager(KernelSubsystem):
                 self.kernel_release_block_file_atomic(hold_id)
 
     async def _read_from_file_async(self, block, backing, offset, size):
+        if backing.strict:
+            try:
+                data = await self._read_file_version_async(backing.path, backing.fingerprint, backing.hashes,
+                                                          backing.hash_chunk_size, offset, size)
+            except (BlockReadError, BlockFingerprintError, FileNotFoundError) as error:
+                self.kernel_mark_block_corrupted_atomic(block, str(error))
+                raise
+            self.kernel_account_cold_read_atomic(block)
+            return memoryview(data)
         path = backing.path
         before = self._fingerprint(path)
         if before is None:
@@ -896,26 +942,17 @@ class KernelBlockManager(KernelSubsystem):
         else:
             start, length, first = offset, size, 0
         pieces = []
-        total = 0
-        index = first
-        talon = (await self._act(act_names.BLOCK_READ_BEGIN_ACT_NAME).run_async(path, start, length, self._chunk)).value
-        try:
-            while True:
-                piece = (await self._act(act_names.BLOCK_READ_NEXT_ACT_NAME).run_async(talon)).value
-                if piece is None:
-                    break
-                if hashes is not None:
-                    self._hash_checks.increment()
-                    if index >= len(hashes) or policy.crc_of(piece) != hashes[index]:
-                        self.kernel_mark_block_corrupted_atomic(block, f'хеш куска {index} не совпал')
-                        self.kernel_account_cold_read_atomic(block)
-                    index += 1
-                pieces.append(piece)
-                total += len(piece)
-        finally:
-            finish = self._cleanup_act(act_names.BLOCK_READ_FINISH_ACT_NAME)
-            if finish is not None:
-                finish.run(talon)
+
+        def receive(piece):
+            if hashes is not None:
+                index = first + len(pieces)
+                self._hash_checks.increment()
+                if index >= len(hashes) or policy.crc_of(piece) != hashes[index]:
+                    self.kernel_mark_block_corrupted_atomic(block, f'хеш куска {index} не совпал')
+                    self.kernel_account_cold_read_atomic(block)
+            pieces.append(piece)
+
+        total = await self._read_range_async(path, start, length, self._chunk, receive)
         after = self._fingerprint(path)
         if after != before:
             self.kernel_mark_block_corrupted_atomic(block, self._describe_mismatch(before, after))
@@ -928,6 +965,34 @@ class KernelBlockManager(KernelSubsystem):
         data = pieces[0] if len(pieces) == 1 else b''.join(pieces)
         skip = offset - start
         return memoryview(data)[skip:skip + size]
+
+    async def _read_file_version_async(self, path, fingerprint, hashes, hash_chunk_size, offset, size):
+        if self._fingerprint(path) != fingerprint:
+            raise BlockFingerprintError(f'{path}: версия файла изменилась')
+        if size == 0:
+            return b''
+        window = self._chunk
+        start, length, first = offset, size, 0
+        if hashes is not None:
+            window = hash_chunk_size
+            start, length, first = policy.chunk_span(offset, size, window, fingerprint[0])
+        pieces = []
+
+        def receive(piece):
+            if hashes is not None:
+                index = first + len(pieces)
+                self._hash_checks.increment()
+                if index >= len(hashes) or policy.crc_of(piece) != hashes[index]:
+                    raise BlockReadError(f'{path}: хеш части файла {index} не совпал')
+            pieces.append(piece)
+
+        total = await self._read_range_async(path, start, length, window, receive)
+        if total != length:
+            raise BlockReadError(f'{path}: прочитано {total} из {length} байт файла')
+        if self._fingerprint(path) != fingerprint:
+            raise BlockFingerprintError(f'{path}: версия файла изменилась во время чтения')
+        skip = offset - start
+        return b''.join(pieces)[skip:skip + size]
 
     def _remote_window(self):
         """Окно чтения у другого мира: не больше настройки `request_body_window_bytes` (ТЗ 1.15е §2.12)."""
@@ -1147,7 +1212,7 @@ class KernelBlockManager(KernelSubsystem):
                 return BodyLocation(PLACEMENT_REMOTE, size, None, None, None, None)
             raise BlockStateError(f'блок {block._key} холодный без файла: тела нет ни в памяти, ни в файле')
         placement = PLACEMENT_OWN_FILE if backing.kind == FILE_SWAP else PLACEMENT_FOREIGN_FILE
-        hash_chunk = self._chunk if backing.hashes is not None else None
+        hash_chunk = (backing.hash_chunk_size or self._chunk) if backing.hashes is not None else None
         return BodyLocation(placement, size, backing.path, backing.fingerprint, backing.hashes, hash_chunk)
 
     @atomic_operation('blocks.detach_file')

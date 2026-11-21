@@ -6,6 +6,7 @@
 оболочка «заказана», ребёнок воскрешён из своей линии вложенных кадров сквозного контекста; горячая загрузка живому
 ребёнку — его мир замещён, процесс не остановлен, корневая — из снимка."""
 from kernel.entities.activity import SHELL_ORDERED, ToolLaunchParams
+from kernel.modules import ModuleContext
 from kernel.snapshots import LoadParams, SnapshotApplyRefusedError
 from tests.contract.kernel.snapshots._support import _SnapshotsMixin
 from tests.stand.bootstrap._support import CHILD_DEADLINE, BootstrapStandCase
@@ -69,6 +70,8 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('boot_echo'), 'process')
         await self.wait_shell_attached(kernel, room_id)
         await self._echoes(kernel, room_id, logs[room_id], 'до снимка')
+        expected = next(chunk for message in kernel.activities.kernel_get_feed_messages_non_atomic(room_id)
+                        for chunk in message.chunks_non_atomic() if chunk.text == 'эхо: до снимка')
         context = self.context(kernel, notifications=False, through=True)
         i_frame = context.capture_frame()
         self.assertTrue(await wait_until_async(lambda: kernel.snapshots.journal_state().entries >= 1, CHILD_DEADLINE),
@@ -82,6 +85,12 @@ class NestingStandTest(_SnapshotsMixin, BootstrapStandCase):
         with as_module('tester'):
             kernel.activities.kernel_delete_room_long_atomic(room_id)
         self.assertTrue(await wait_until_async(lambda: kernel.rooms.exit_code_of(room_id) is not None, CHILD_DEADLINE))
+        module = ModuleContext(kernel, kernel.modules, 'tester')
+        async with await module.kernel_open_snapshot_read_async(i_frame, (p_frame,)) as snapshot:
+            result = (await snapshot.get_chunks_async((expected.id,), world=(room_id,)))[expected.id]
+            self.assertEqual(result.status, 'found', result)
+            self.assertEqual((result.chunk.id, result.chunk.text), (expected.id, expected.text))
+            self.assertEqual(snapshot.incomplete_worlds, frozenset())
         with as_module('tester'):
             outcome = kernel.snapshots.kernel_set_snapshot_long_atomic(materialized)
         self.assertEqual(outcome.activities, 3, 'оболочка ребёнка и главный корень родителя (комната и её корневая)')

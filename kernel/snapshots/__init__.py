@@ -11,6 +11,7 @@ from kernel.snapshots.journal import JournalState
 from kernel.snapshots.manager import KernelSnapshotManager
 from kernel.snapshots.load import LoadOutcome
 from kernel.snapshots.materialize import MaterializedWorld
+from kernel.snapshots.read import SnapshotChunkResult, SnapshotRead
 from kernel.snapshots.model import (CaptureInfo, BODIES_EMBED, BODIES_HOT_ONLY, BODIES_LIMIT, BODIES_POLICIES, BODIES_SKIP,
                                     CAPTURE_CONTEXT_CREATING, COHERENCE_AFTER_TIMEOUT, COHERENCE_FROZEN,
                                     CONTAINER_BODIES_INLINE, CONTAINER_BODIES_MOUNT,
@@ -40,7 +41,7 @@ from kernel.snapshots.storage import (SnapshotFrame, SnapshotFrameI, SnapshotFra
 
 __all__ = ['CaptureInfo', 'KernelSnapshotManager', 'CaptureContext', 'CaptureSettings', 'MUTABLE_SETTINGS', 'Frame', 'DeferredBody',
            'Facts', 'FactsState', 'JournalState', 'records', 'SnapshotFrame', 'SnapshotFrameI', 'SnapshotFrameP',
-           'SnapshotReader', 'SnapshotWriter', 'SnapshotStorageError',
+           'SnapshotReader', 'SnapshotWriter', 'SnapshotStorageError', 'SnapshotRead', 'SnapshotChunkResult',
            'FRAME_I', 'FRAME_P', 'FRAME_KINDS', 'BODIES_EMBED', 'BODIES_SKIP', 'BODIES_LIMIT', 'BODIES_HOT_ONLY',
            'BODIES_POLICIES', 'PROCESSES_NONE', 'PROCESSES_CHILD_WORLDS', 'PROCESSES_CHILD_PROCESSES', 'PROCESSES_ALL',
            'PROCESSES_MODES', 'FACT_MEMORY', 'FACT_CPU_COUNT', 'FACT_NAMES', 'DEFERRED_POLICY', 'DEFERRED_KNOWN',

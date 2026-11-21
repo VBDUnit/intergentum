@@ -132,7 +132,8 @@ CONTEXT_SHAPED_DOORS = frozenset(('kernel_notify_atomic', 'kernel_get_module_set
                                   'kernel_list_protected_settings_non_atomic', 'kernel_get_protected_setting_async',
                                   'kernel_set_protected_setting_async', 'kernel_delete_protected_setting_async',
                                   'kernel_list_protected_settings_async', 'kernel_reset_protected_settings_async',
-                                  'kernel_get_settings_secret_non_atomic', 'kernel_get_settings_secret_async'))
+                                  'kernel_get_settings_secret_non_atomic', 'kernel_get_settings_secret_async',
+                                  'kernel_open_snapshot_read_async'))
 
 
 def _registration(method):
@@ -377,6 +378,11 @@ class ModuleContext:
     @async_door
     async def kernel_read_snapshot_async(self, frame_path, bodies_dir):
         return await self._invoke_async(self._kernel.snapshots.kernel_read_snapshot_async, frame_path, bodies_dir)
+
+    @async_door
+    async def kernel_open_snapshot_read_async(self, i_frame, p_frames=(), bodies=None, *, read_body=None):
+        return await self._invoke_async(self._kernel.snapshots.kernel_open_snapshot_read_async, i_frame, p_frames,
+                                        bodies, owner=self, read_body=read_body)
 
     @async_door
     async def kernel_materialize_snapshot_async(self, i_frame, p_frames=(), bodies=None, params=None):

@@ -657,6 +657,14 @@ class KernelActivityManager(KernelSubsystem):
         block = await self._blocks.kernel_create_block_from_file_async(path, want_cold=want_cold, fingerprint=fingerprint)
         return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
 
+    async def create_binary_chunk_from_file_version_async(self, path, size, *, type_hint, extension, identifier,
+                                                          recorded_path, recorded_stamp, hashes, hash_chunk_size, head):
+        """Чанк со ссылкой на заданную версию файла, без копирования всего тела."""
+        block = await self._blocks.open_file_version_async(path, size, recorded_path=recorded_path,
+                                                          recorded_stamp=recorded_stamp, hashes=hashes,
+                                                          hash_chunk_size=hash_chunk_size, head=head)
+        return BinaryChunk(block, self._blocks, type_hint=type_hint, extension=extension, identifier=identifier)
+
     async def kernel_create_binary_chunk_from_held_file_async(self, path, fingerprint, *, type_hint=None, extension='bin',
                                                               identifier=None):
         """Бинарный чанк из собственного файла ДРУГОГО ядра под его удержанием (тело по ссылке между процессами одной

@@ -74,8 +74,9 @@ class FixedStorage:
 
 
 #: Файл под блоком: вид, нормализованный путь, отпечаток `(размер, mtime_ns)`, таблица crc32 кусков или `None`,
-#: талон лока файла-ссылки в карантине или `None`.
-FileBacking = collections.namedtuple('FileBacking', 'kind path fingerprint hashes talon')
+#: талон лока, размер куска записанных хешей (по умолчанию местный) и обязательный отказ при смене версии файла.
+FileBacking = collections.namedtuple('FileBacking', 'kind path fingerprint hashes talon hash_chunk_size strict',
+                                     defaults=(None, False))
 
 #: Расположение тела чанка — ответ наружу в чанковых словах (заход 1.11а; `design_structural_serialization.md`
 #: §3.3): тело в памяти / в собственном файле системы / в чужом файле / у другого мира (ТЗ 1.15е §2.8: тело живёт

@@ -48,6 +48,7 @@ from kernel.snapshots.model import (ACTION_CAPTURE, CAPTURE_CONTEXT_CREATING, CO
                                     ChunkNotFoundError, FrameCollectedPayload, FramePayload, FrameReleasedPayload,
                                     FrameSubstitutionError, MaterializedConsumedError, SnapshotApplyRefusedError,
                                     SnapshotApplyTimeoutError, WindowTooLargeError)
+from kernel.snapshots.read import open_snapshot_read_async
 from kernel.snapshots.settings import CaptureSettings, LoadParams
 from kernel.snapshots.storage import SnapshotReader, SnapshotWriter
 from kernel.snapshots.transport import APPLY_SNAPSHOT_REPLY, ApplySnapshot, CaptureCommand, ChildFrame
@@ -650,6 +651,10 @@ class KernelSnapshotManager(KernelSubsystem):
             context_id=context.id, owner=context.owner, kind=frame.kind, number=frame.number, size=len(frame.bytes)))
 
     # --- загрузка (1.15в; записка §8) ---
+
+    async def kernel_open_snapshot_read_async(self, i_frame, p_frames=(), bodies=None, *, owner=None, read_body=None):
+        """Открыть выборочное чтение лент из цепочки снимка (без вливания в мир)."""
+        return await open_snapshot_read_async(self._kernel, i_frame, p_frames, bodies, owner, read_body=read_body)
 
     async def kernel_materialize_snapshot_async(self, i_frame, p_frames=(), bodies=None, params=None):
         """Фаза 1: кадры (объекты с байтами либо байты) и коллекция тел «знак → байты | путь» → `MaterializedWorld`;
