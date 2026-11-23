@@ -360,35 +360,67 @@ if (vis) {
 COLOR0 = col;
 """)
 
+# ── глубина поверхностей для SSAO ──────────────────────────────────────────
+# В R32UI ноль означает фон. 24 бита логарифма расстояния дают относительную
+# точность по всему диапазону камеры, включая близкое приближение.
+_AO_DEPTH_MAX = "16777214.0"
+
+AO_DEPTH = Shader(
+    "raster", name="viewer_ao_depth",
+    constants=[("mview", "float4x4"), ("mvp", "float4x4"),
+               ("zrange", "float4"), ("cutout", "float4")],
+    textures=_DATA_TEX + [("tbase", "float", "smp")], samplers=["smp"],
+    varyings=[("view_z", "float", "smooth"), ("uv", "float2", "smooth")],
+    outputs=["uint4"], functions=_DATA_FUNCS, vs=_PULL + """
+float4 pos = float4(vp.xyz, 1.0);
+view_z = -mul(mview, pos).z;
+uv = FETCH(vtx, dxy(vi * 4u + 2u), 0).xy;
+POSITION = mul(mvp, pos);
+""", fs="""
+float alpha = SAMPLE(tbase, smp, uv).w;
+if (cutout.x > 0.5 && cutout.y * (cutout.z > 0.5 ? alpha : 1.0) < cutout.w) { DISCARD(); }
+float value = clamp((log2(max(view_z, zrange.z)) - zrange.x) * zrange.y, 0.0, 1.0);
+COLOR0 = uint4(1u + uint(value * """ + _AO_DEPTH_MAX + """), 0u, 0u, 1u);
+""")
+
 # ── вывод на холст: FXAA и SSAO по глубине ───────────────────────────────────
 BLIT = Shader(
     "raster", name="viewer_blit",
     constants=[("tx", "float4"),           # 1/ширина, 1/высота
                ("fx", "uint4"),            # FXAA, выборки AO (0 — выкл)
                ("ao", "float4"),           # радиус в мире, орто, масштаб проекции в UV
-               ("iproj", "float4x4")],
-    textures=[("src", "float", "smp"), ("depth", "float", "smp")],
+               ("iproj", "float4x4"), ("zrange", "float4")],
+    textures=[("src", "float", "smp"), ("depth", "uint", None)],
     samplers=["smp"], varyings=[("vuv", "float2", "smooth")],
     outputs=["float4"], functions="""
 float flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
-float depth_at(float2 uv) { return SAMPLE_LOD(depth, smp, uv, 0.0).x; }
+float depth_at(float2 uv) {
+    if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) { return 0.0; }
+    uint code = FETCH(depth, uint2(floor(uv / tx.xy)), 0).x;
+    if (code == 0u) { return 0.0; }
+    return exp2(zrange.x + float(code - 1u) * (zrange.y / """ + _AO_DEPTH_MAX + """));
+}
 float3 view_pos(float2 uv, float z) {
-    float4 p = mul(iproj, float4(uv * 2.0 - float2(1.0, 1.0), z, 1.0));
-    return p.xyz / p.w;
+    float4 p = mul(iproj, float4(uv * 2.0 - float2(1.0, 1.0), 0.0, 1.0));
+    return float3(p.xy * (ao.y > 0.5 ? 1.0 / p.w : z / -p.z), -z);
 }
 // Use the neighbor on the center pixel's side of a depth discontinuity.
 float3 tangent(float2 uv, float z, float2 step, float3 p) {
     float za = depth_at(uv - step);
     float zb = depth_at(uv + step);
-    if (abs(za - z) < abs(zb - z)) { return p - view_pos(uv - step, za); }
-    return view_pos(uv + step, zb) - p;
+    if (za > 0.0 && (zb <= 0.0 || abs(za - z) < abs(zb - z))) { return p - view_pos(uv - step, za); }
+    if (zb > 0.0) { return view_pos(uv + step, zb) - p; }
+    return float3(0.0, 0.0, 0.0);
 }
 float occlusion(float2 uv, int samples) {
     float z = depth_at(uv);
-    if (z >= 1.0) { return 1.0; }
+    if (z <= 0.0) { return 1.0; }
     float3 p = view_pos(uv, z);
-    float3 n = normalize(cross(tangent(uv, z, float2(tx.x, 0.0), p),
-                               tangent(uv, z, float2(0.0, tx.y), p)));
+    float3 n = cross(tangent(uv, z, float2(tx.x, 0.0), p) / ao.x,
+                     tangent(uv, z, float2(0.0, tx.y), p) / ao.x);
+    float normal_length = length(n);
+    if (normal_length <= 1e-14) { return 1.0; }
+    n = n / normal_length;
     float depth_scale = ao.y > 0.5 ? 1.0 : max(-p.z, 1e-9);
     float2 r = min(ao.x * ao.zw / depth_scale, 48.0 * tx.xy);
     float sum = 0.0;
@@ -399,7 +431,7 @@ float occlusion(float2 uv, int samples) {
         if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0) { continue; }
         q = (floor(q / tx.xy) + 0.5) * tx.xy;
         float dz = depth_at(q);
-        if (dz >= 1.0) { continue; }
+        if (dz <= 0.0) { continue; }
         float3 d = (view_pos(q, dz) - p) / ao.x;
         float len = length(d);
         if (len <= 1e-4 || len >= 1.0) { continue; }
@@ -445,4 +477,5 @@ if (fx.y != 0u) {
 """)
 
 #: все шейдеры страницы: имя в странице → описание
-SHADERS = {"shade": SHADE, "markup": MARKUP, "pick": PICK, "depth": DEPTH, "edge": EDGE, "blit": BLIT}
+SHADERS = {"shade": SHADE, "markup": MARKUP, "pick": PICK, "depth": DEPTH, "edge": EDGE,
+           "ao_depth": AO_DEPTH, "blit": BLIT}

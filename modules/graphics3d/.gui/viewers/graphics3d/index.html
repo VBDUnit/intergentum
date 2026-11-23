@@ -694,9 +694,41 @@ var SHADERS = {
    "edges"
   ]
  },
+ "ao_depth": {
+  "vs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mview;\n    mat4 mvp;\n    vec4 zrange;\n    vec4 cutout;\n};\nuniform highp sampler2D vtx;\nuniform highp usampler2D tris;\nuniform highp sampler2D tbase;\nout float view_z;\nout float2 uv;\n#define VERTEX_ID uint(gl_VertexID)\n#define INSTANCE_ID uint(gl_InstanceID)\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nvoid main() {\n    float4 POSITION = float4(0.0, 0.0, 0.0, 1.0);\n    {\n\nuint tri = VERTEX_ID / 3u;\nuint corner = VERTEX_ID - tri * 3u;\nuint4 tq = FETCH(tris, dxy(tri), 0);\nuint vi = tq.x;\nif (corner == 1u) { vi = tq.y; }\nif (corner == 2u) { vi = tq.z; }\nfloat4 vp = FETCH(vtx, dxy(vi * 4u), 0);\n\nfloat4 pos = float4(vp.xyz, 1.0);\nview_z = -mul(mview, pos).z;\nuv = FETCH(vtx, dxy(vi * 4u + 2u), 0).xy;\nPOSITION = mul(mvp, pos);\n\n    }\n    gl_Position = POSITION;\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n",
+  "fs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    mat4 mview;\n    mat4 mvp;\n    vec4 zrange;\n    vec4 cutout;\n};\nuniform highp sampler2D vtx;\nuniform highp usampler2D tris;\nuniform highp sampler2D tbase;\nin float view_z;\nin float2 uv;\nlayout(location = 0) out uint4 COLOR0;\n#define FRAG_COORD gl_FragCoord\n#define FRONT_FACING gl_FrontFacing\n\nuint2 dxy(uint i) { return uint2(i % 2048u, i / 2048u); }\nfloat3 to_srgb(float3 c) {\n    c = saturate(c);\n    float3 lo = c * 12.92;\n    float3 hi = 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - float3(0.055, 0.055, 0.055);\n    return float3(c.x <= 0.0031308 ? lo.x : hi.x, c.y <= 0.0031308 ? lo.y : hi.y, c.z <= 0.0031308 ? lo.z : hi.z);\n}\nfloat3 srgb_dec(float3 c) {\n    float3 lo = c / 12.92;\n    float3 hi = pow((c + float3(0.055, 0.055, 0.055)) / 1.055, float3(2.4, 2.4, 2.4));\n    return float3(c.x <= 0.04045 ? lo.x : hi.x, c.y <= 0.04045 ? lo.y : hi.y, c.z <= 0.04045 ? lo.z : hi.z);\n}\n\nvoid main() {\n    COLOR0 = uint4(0u);\n    {\n\nfloat alpha = SAMPLE(tbase, smp, uv).w;\nif (cutout.x > 0.5 && cutout.y * (cutout.z > 0.5 ? alpha : 1.0) < cutout.w) { DISCARD(); }\nfloat value = clamp((log2(max(view_z, zrange.z)) - zrange.x) * zrange.y, 0.0, 1.0);\nCOLOR0 = uint4(1u + uint(value * 16777214.0), 0u, 0u, 1u);\n\n    }\n}\n",
+  "consts": [
+   [
+    "mview",
+    "float4x4",
+    0
+   ],
+   [
+    "mvp",
+    "float4x4",
+    64
+   ],
+   [
+    "zrange",
+    "float4",
+    128
+   ],
+   [
+    "cutout",
+    "float4",
+    144
+   ]
+  ],
+  "size": 160,
+  "tex": [
+   "vtx",
+   "tris",
+   "tbase"
+  ]
+ },
  "blit": {
-  "vs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    vec4 tx;\n    uvec4 fx;\n    vec4 ao;\n    mat4 iproj;\n};\nuniform highp sampler2D src;\nuniform highp sampler2D depth;\nout float2 vuv;\n#define VERTEX_ID uint(gl_VertexID)\n#define INSTANCE_ID uint(gl_InstanceID)\n\nfloat flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\nfloat depth_at(float2 uv) { return SAMPLE_LOD(depth, smp, uv, 0.0).x; }\nfloat3 view_pos(float2 uv, float z) {\n    float4 p = mul(iproj, float4(uv * 2.0 - float2(1.0, 1.0), z, 1.0));\n    return p.xyz / p.w;\n}\n// Use the neighbor on the center pixel's side of a depth discontinuity.\nfloat3 tangent(float2 uv, float z, float2 step, float3 p) {\n    float za = depth_at(uv - step);\n    float zb = depth_at(uv + step);\n    if (abs(za - z) < abs(zb - z)) { return p - view_pos(uv - step, za); }\n    return view_pos(uv + step, zb) - p;\n}\nfloat occlusion(float2 uv, int samples) {\n    float z = depth_at(uv);\n    if (z >= 1.0) { return 1.0; }\n    float3 p = view_pos(uv, z);\n    float3 n = normalize(cross(tangent(uv, z, float2(tx.x, 0.0), p),\n                               tangent(uv, z, float2(0.0, tx.y), p)));\n    float depth_scale = ao.y > 0.5 ? 1.0 : max(-p.z, 1e-9);\n    float2 r = min(ao.x * ao.zw / depth_scale, 48.0 * tx.xy);\n    float sum = 0.0;\n    for (int i = 0; i < 16; i++) {\n        if (i >= samples) { break; }\n        float a = float(i) * 2.39996323;\n        float2 q = uv + r * sqrt((float(i) + 0.5) / float(samples)) * float2(cos(a), sin(a));\n        if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0) { continue; }\n        q = (floor(q / tx.xy) + 0.5) * tx.xy;\n        float dz = depth_at(q);\n        if (dz >= 1.0) { continue; }\n        float3 d = (view_pos(q, dz) - p) / ao.x;\n        float len = length(d);\n        if (len <= 1e-4 || len >= 1.0) { continue; }\n        sum += max(0.0, dot(n, d) / len - 0.12) * (1.0 - len);\n    }\n    return 1.0 - min(0.5, 2.5 * sum / float(samples));\n}\n\nvoid main() {\n    float4 POSITION = float4(0.0, 0.0, 0.0, 1.0);\n    {\n\nuint2 c = uint2((VERTEX_ID << 1u) & 2u, VERTEX_ID & 2u);\nvuv = float2(c);\nPOSITION = float4(vuv * 2.0 - float2(1.0, 1.0), 0.0, 1.0);\n\n    }\n    gl_Position = POSITION;\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n",
-  "fs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    vec4 tx;\n    uvec4 fx;\n    vec4 ao;\n    mat4 iproj;\n};\nuniform highp sampler2D src;\nuniform highp sampler2D depth;\nin float2 vuv;\nlayout(location = 0) out float4 COLOR0;\n#define FRAG_COORD gl_FragCoord\n#define FRONT_FACING gl_FrontFacing\n\nfloat flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\nfloat depth_at(float2 uv) { return SAMPLE_LOD(depth, smp, uv, 0.0).x; }\nfloat3 view_pos(float2 uv, float z) {\n    float4 p = mul(iproj, float4(uv * 2.0 - float2(1.0, 1.0), z, 1.0));\n    return p.xyz / p.w;\n}\n// Use the neighbor on the center pixel's side of a depth discontinuity.\nfloat3 tangent(float2 uv, float z, float2 step, float3 p) {\n    float za = depth_at(uv - step);\n    float zb = depth_at(uv + step);\n    if (abs(za - z) < abs(zb - z)) { return p - view_pos(uv - step, za); }\n    return view_pos(uv + step, zb) - p;\n}\nfloat occlusion(float2 uv, int samples) {\n    float z = depth_at(uv);\n    if (z >= 1.0) { return 1.0; }\n    float3 p = view_pos(uv, z);\n    float3 n = normalize(cross(tangent(uv, z, float2(tx.x, 0.0), p),\n                               tangent(uv, z, float2(0.0, tx.y), p)));\n    float depth_scale = ao.y > 0.5 ? 1.0 : max(-p.z, 1e-9);\n    float2 r = min(ao.x * ao.zw / depth_scale, 48.0 * tx.xy);\n    float sum = 0.0;\n    for (int i = 0; i < 16; i++) {\n        if (i >= samples) { break; }\n        float a = float(i) * 2.39996323;\n        float2 q = uv + r * sqrt((float(i) + 0.5) / float(samples)) * float2(cos(a), sin(a));\n        if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0) { continue; }\n        q = (floor(q / tx.xy) + 0.5) * tx.xy;\n        float dz = depth_at(q);\n        if (dz >= 1.0) { continue; }\n        float3 d = (view_pos(q, dz) - p) / ao.x;\n        float len = length(d);\n        if (len <= 1e-4 || len >= 1.0) { continue; }\n        sum += max(0.0, dot(n, d) / len - 0.12) * (1.0 - len);\n    }\n    return 1.0 - min(0.5, 2.5 * sum / float(samples));\n}\n\nvoid main() {\n    COLOR0 = float4(0.0);\n    {\n\nfloat4 c = SAMPLE_LOD(src, smp, vuv, 0.0);\nCOLOR0 = c;\nif (fx.x != 0u) {\n    float2 t = tx.xy;\n    float3 nw = SAMPLE_LOD(src, smp, vuv + t * float2(-1.0, -1.0), 0.0).xyz;\n    float3 ne = SAMPLE_LOD(src, smp, vuv + t * float2(1.0, -1.0), 0.0).xyz;\n    float3 sw = SAMPLE_LOD(src, smp, vuv + t * float2(-1.0, 1.0), 0.0).xyz;\n    float3 se = SAMPLE_LOD(src, smp, vuv + t * float2(1.0, 1.0), 0.0).xyz;\n    float lnw = flum(nw);\n    float lne = flum(ne);\n    float lsw = flum(sw);\n    float lse = flum(se);\n    float lm = flum(c.xyz);\n    float mn = min(lm, min(min(lnw, lne), min(lsw, lse)));\n    float mx = max(lm, max(max(lnw, lne), max(lsw, lse)));\n    if (mx - mn >= max(0.0312, mx * 0.125)) {\n        float2 dir = float2(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));\n        float rd = max((lnw + lne + lsw + lse) * 0.25 * 0.125, 1.0 / 128.0);\n        float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + rd);\n        dir = clamp(dir * rcp, float2(-8.0, -8.0), float2(8.0, 8.0)) * t;\n        float4 a = 0.5 * (SAMPLE_LOD(src, smp, vuv + dir * (1.0 / 3.0 - 0.5), 0.0) + SAMPLE_LOD(src, smp, vuv + dir * (2.0 / 3.0 - 0.5), 0.0));\n        float4 b = a * 0.5 + 0.25 * (SAMPLE_LOD(src, smp, vuv - dir * 0.5, 0.0) + SAMPLE_LOD(src, smp, vuv + dir * 0.5, 0.0));\n        float lb = flum(b.xyz);\n        COLOR0 = (lb < mn || lb > mx) ? a : b;\n    }\n}\nif (fx.y != 0u) {\n    COLOR0 = float4(COLOR0.xyz * occlusion(vuv, int(fx.y)), COLOR0.w);\n}\n\n    }\n}\n",
+  "vs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    vec4 tx;\n    uvec4 fx;\n    vec4 ao;\n    mat4 iproj;\n    vec4 zrange;\n};\nuniform highp sampler2D src;\nuniform highp usampler2D depth;\nout float2 vuv;\n#define VERTEX_ID uint(gl_VertexID)\n#define INSTANCE_ID uint(gl_InstanceID)\n\nfloat flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\nfloat depth_at(float2 uv) {\n    if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) { return 0.0; }\n    uint code = FETCH(depth, uint2(floor(uv / tx.xy)), 0).x;\n    if (code == 0u) { return 0.0; }\n    return exp2(zrange.x + float(code - 1u) * (zrange.y / 16777214.0));\n}\nfloat3 view_pos(float2 uv, float z) {\n    float4 p = mul(iproj, float4(uv * 2.0 - float2(1.0, 1.0), 0.0, 1.0));\n    return float3(p.xy * (ao.y > 0.5 ? 1.0 / p.w : z / -p.z), -z);\n}\n// Use the neighbor on the center pixel's side of a depth discontinuity.\nfloat3 tangent(float2 uv, float z, float2 step, float3 p) {\n    float za = depth_at(uv - step);\n    float zb = depth_at(uv + step);\n    if (za > 0.0 && (zb <= 0.0 || abs(za - z) < abs(zb - z))) { return p - view_pos(uv - step, za); }\n    if (zb > 0.0) { return view_pos(uv + step, zb) - p; }\n    return float3(0.0, 0.0, 0.0);\n}\nfloat occlusion(float2 uv, int samples) {\n    float z = depth_at(uv);\n    if (z <= 0.0) { return 1.0; }\n    float3 p = view_pos(uv, z);\n    float3 n = cross(tangent(uv, z, float2(tx.x, 0.0), p) / ao.x,\n                     tangent(uv, z, float2(0.0, tx.y), p) / ao.x);\n    float normal_length = length(n);\n    if (normal_length <= 1e-14) { return 1.0; }\n    n = n / normal_length;\n    float depth_scale = ao.y > 0.5 ? 1.0 : max(-p.z, 1e-9);\n    float2 r = min(ao.x * ao.zw / depth_scale, 48.0 * tx.xy);\n    float sum = 0.0;\n    for (int i = 0; i < 16; i++) {\n        if (i >= samples) { break; }\n        float a = float(i) * 2.39996323;\n        float2 q = uv + r * sqrt((float(i) + 0.5) / float(samples)) * float2(cos(a), sin(a));\n        if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0) { continue; }\n        q = (floor(q / tx.xy) + 0.5) * tx.xy;\n        float dz = depth_at(q);\n        if (dz <= 0.0) { continue; }\n        float3 d = (view_pos(q, dz) - p) / ao.x;\n        float len = length(d);\n        if (len <= 1e-4 || len >= 1.0) { continue; }\n        sum += max(0.0, dot(n, d) / len - 0.12) * (1.0 - len);\n    }\n    return 1.0 - min(0.5, 2.5 * sum / float(samples));\n}\n\nvoid main() {\n    float4 POSITION = float4(0.0, 0.0, 0.0, 1.0);\n    {\n\nuint2 c = uint2((VERTEX_ID << 1u) & 2u, VERTEX_ID & 2u);\nvuv = float2(c);\nPOSITION = float4(vuv * 2.0 - float2(1.0, 1.0), 0.0, 1.0);\n\n    }\n    gl_Position = POSITION;\n    gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;\n}\n",
+  "fs": "#version 300 es\nprecision highp float;\nprecision highp int;\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define uint2 uvec2\n#define uint3 uvec3\n#define uint4 uvec4\n#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n#define float4x4 mat4\n#define saturate(x) clamp((x), 0.0, 1.0)\n#define mul(m, v) ((m) * (v))\n#define rsqrt inversesqrt\n#define atan2(y, x) atan((y), (x))\n#define SAMPLE(t, s, uv) texture(t, (uv))\n#define SAMPLE_LOD(t, s, uv, l) textureLod(t, (uv), float(l))\n#define FETCH(t, xy, l) texelFetch(t, ivec2(xy), int(l))\n#define DISCARD() discard\n#define DDX(v) dFdx(v)\n#define DDY(v) dFdy(v)\nlayout(std140) uniform C0 {\n    vec4 tx;\n    uvec4 fx;\n    vec4 ao;\n    mat4 iproj;\n    vec4 zrange;\n};\nuniform highp sampler2D src;\nuniform highp usampler2D depth;\nin float2 vuv;\nlayout(location = 0) out float4 COLOR0;\n#define FRAG_COORD gl_FragCoord\n#define FRONT_FACING gl_FrontFacing\n\nfloat flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\nfloat depth_at(float2 uv) {\n    if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) { return 0.0; }\n    uint code = FETCH(depth, uint2(floor(uv / tx.xy)), 0).x;\n    if (code == 0u) { return 0.0; }\n    return exp2(zrange.x + float(code - 1u) * (zrange.y / 16777214.0));\n}\nfloat3 view_pos(float2 uv, float z) {\n    float4 p = mul(iproj, float4(uv * 2.0 - float2(1.0, 1.0), 0.0, 1.0));\n    return float3(p.xy * (ao.y > 0.5 ? 1.0 / p.w : z / -p.z), -z);\n}\n// Use the neighbor on the center pixel's side of a depth discontinuity.\nfloat3 tangent(float2 uv, float z, float2 step, float3 p) {\n    float za = depth_at(uv - step);\n    float zb = depth_at(uv + step);\n    if (za > 0.0 && (zb <= 0.0 || abs(za - z) < abs(zb - z))) { return p - view_pos(uv - step, za); }\n    if (zb > 0.0) { return view_pos(uv + step, zb) - p; }\n    return float3(0.0, 0.0, 0.0);\n}\nfloat occlusion(float2 uv, int samples) {\n    float z = depth_at(uv);\n    if (z <= 0.0) { return 1.0; }\n    float3 p = view_pos(uv, z);\n    float3 n = cross(tangent(uv, z, float2(tx.x, 0.0), p) / ao.x,\n                     tangent(uv, z, float2(0.0, tx.y), p) / ao.x);\n    float normal_length = length(n);\n    if (normal_length <= 1e-14) { return 1.0; }\n    n = n / normal_length;\n    float depth_scale = ao.y > 0.5 ? 1.0 : max(-p.z, 1e-9);\n    float2 r = min(ao.x * ao.zw / depth_scale, 48.0 * tx.xy);\n    float sum = 0.0;\n    for (int i = 0; i < 16; i++) {\n        if (i >= samples) { break; }\n        float a = float(i) * 2.39996323;\n        float2 q = uv + r * sqrt((float(i) + 0.5) / float(samples)) * float2(cos(a), sin(a));\n        if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0) { continue; }\n        q = (floor(q / tx.xy) + 0.5) * tx.xy;\n        float dz = depth_at(q);\n        if (dz <= 0.0) { continue; }\n        float3 d = (view_pos(q, dz) - p) / ao.x;\n        float len = length(d);\n        if (len <= 1e-4 || len >= 1.0) { continue; }\n        sum += max(0.0, dot(n, d) / len - 0.12) * (1.0 - len);\n    }\n    return 1.0 - min(0.5, 2.5 * sum / float(samples));\n}\n\nvoid main() {\n    COLOR0 = float4(0.0);\n    {\n\nfloat4 c = SAMPLE_LOD(src, smp, vuv, 0.0);\nCOLOR0 = c;\nif (fx.x != 0u) {\n    float2 t = tx.xy;\n    float3 nw = SAMPLE_LOD(src, smp, vuv + t * float2(-1.0, -1.0), 0.0).xyz;\n    float3 ne = SAMPLE_LOD(src, smp, vuv + t * float2(1.0, -1.0), 0.0).xyz;\n    float3 sw = SAMPLE_LOD(src, smp, vuv + t * float2(-1.0, 1.0), 0.0).xyz;\n    float3 se = SAMPLE_LOD(src, smp, vuv + t * float2(1.0, 1.0), 0.0).xyz;\n    float lnw = flum(nw);\n    float lne = flum(ne);\n    float lsw = flum(sw);\n    float lse = flum(se);\n    float lm = flum(c.xyz);\n    float mn = min(lm, min(min(lnw, lne), min(lsw, lse)));\n    float mx = max(lm, max(max(lnw, lne), max(lsw, lse)));\n    if (mx - mn >= max(0.0312, mx * 0.125)) {\n        float2 dir = float2(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));\n        float rd = max((lnw + lne + lsw + lse) * 0.25 * 0.125, 1.0 / 128.0);\n        float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + rd);\n        dir = clamp(dir * rcp, float2(-8.0, -8.0), float2(8.0, 8.0)) * t;\n        float4 a = 0.5 * (SAMPLE_LOD(src, smp, vuv + dir * (1.0 / 3.0 - 0.5), 0.0) + SAMPLE_LOD(src, smp, vuv + dir * (2.0 / 3.0 - 0.5), 0.0));\n        float4 b = a * 0.5 + 0.25 * (SAMPLE_LOD(src, smp, vuv - dir * 0.5, 0.0) + SAMPLE_LOD(src, smp, vuv + dir * 0.5, 0.0));\n        float lb = flum(b.xyz);\n        COLOR0 = (lb < mn || lb > mx) ? a : b;\n    }\n}\nif (fx.y != 0u) {\n    COLOR0 = float4(COLOR0.xyz * occlusion(vuv, int(fx.y)), COLOR0.w);\n}\n\n    }\n}\n",
   "consts": [
    [
     "tx",
@@ -717,9 +749,14 @@ var SHADERS = {
     "iproj",
     "float4x4",
     48
+   ],
+   [
+    "zrange",
+    "float4",
+    112
    ]
   ],
-  "size": 112,
+  "size": 128,
   "tex": [
    "src",
    "depth"
@@ -887,11 +924,10 @@ function makeTarget(w, h, samples) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   T.resolve = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, T.resolve);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, T.tex, 0);
-  T.depthTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, T.depthTex);
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h);
+  T.aoTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, T.aoTex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32UI, w, h);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, T.depthTex, 0);
   T.fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb);
   T.color = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, T.color);
   if (samples > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
@@ -906,8 +942,9 @@ function makeTarget(w, h, samples) {
 }
 function freeTarget(T) {
   if (!T) return;
-  gl.deleteTexture(T.tex); gl.deleteTexture(T.depthTex); gl.deleteFramebuffer(T.fb); gl.deleteFramebuffer(T.resolve);
+  gl.deleteTexture(T.tex); gl.deleteTexture(T.aoTex); gl.deleteFramebuffer(T.fb); gl.deleteFramebuffer(T.resolve);
   gl.deleteRenderbuffer(T.color); gl.deleteRenderbuffer(T.depth);
+  if (T.ao) { gl.deleteFramebuffer(T.ao.fb); gl.deleteRenderbuffer(T.ao.depth); }
   if (T.pick) { gl.deleteFramebuffer(T.pick.fb); gl.deleteTexture(T.pick.tex); gl.deleteRenderbuffer(T.pick.depth); }
 }
 
@@ -921,7 +958,7 @@ async function uploadModel(ticket) {
   mine.gpuReady = false;
   async function pauseUpload() { await new Promise(function (done) { setTimeout(done, 0); }); if (model !== mine || ticket !== loadTicket) throw Error("superseded upload"); }
   var made = { target: null, shadow: null, shadowKey: '', tex: {}, white: null, pending: [] };
-  for (var name of ['shade', 'markup', 'pick', 'depth', 'edge', 'blit']) {
+  for (var name of ['shade', 'markup', 'pick', 'depth', 'edge', 'ao_depth', 'blit']) {
     if (!pipelines[name]) pipelines[name] = program(name);
     made[name] = await pipelines[name];
     await pauseUpload();
@@ -1320,12 +1357,19 @@ function projection(G, T) {
   }
   return P;
 }
+function baseColorTexture(pbr) {
+  return pbr.baseColorTexture ? R.texOf(pbr.baseColorTexture.index, true) : null;
+}
+function alphaCutoff(m) { return m.alphaCutoff != null ? m.alphaCutoff : 0.5; }
 // постоянные и текстуры материала (glTF) → блок главного шейдера; режим альфы: 0, 1 MASK, 2 BLEND
 function material(pr, mi, hasTan, mt) {
   var m = model.materials[mi] || {}, pbr = m.pbrMetallicRoughness || {}, ext = m.extensions || {};
   var es = (ext.KHR_materials_emissive_strength || {}).emissiveStrength || 1, ef = m.emissiveFactor || [0, 0, 0];
   var am = m.alphaMode === 'MASK' ? 1 : (m.alphaMode === 'BLEND' ? 2 : 0), fl = hasTan ? 16 : 0;
-  var slots = [['tbase', pbr.baseColorTexture, true, 1], ['tmr', pbr.metallicRoughnessTexture, false, 2],
+  var baseTex = baseColorTexture(pbr);
+  if (baseTex) fl |= 1;
+  bindTex(pr, 'tbase', baseTex);
+  var slots = [['tmr', pbr.metallicRoughnessTexture, false, 2],
                ['tnrm', m.normalTexture, false, 4], ['temis', m.emissiveTexture, true, 8]];
   slots.forEach(function (s) {
     var tx = s[1] ? R.texOf(s[1].index, s[2]) : null;
@@ -1334,7 +1378,7 @@ function material(pr, mi, hasTan, mt) {
   });
   use(pr, { base: pbr.baseColorFactor || [0.8, 0.8, 0.8, 1],
             emis: [ef[0] * es, ef[1] * es, ef[2] * es, pbr.roughnessFactor != null ? pbr.roughnessFactor : 1],
-            disp: [C.exposure || 1, m.alphaCutoff != null ? m.alphaCutoff : 0.5,
+            disp: [C.exposure || 1, alphaCutoff(m),
                    m.normalTexture && m.normalTexture.scale != null ? m.normalTexture.scale : 1,
                    pbr.metallicFactor != null ? pbr.metallicFactor : 1],
             mode: [mt[0], mt[1], am, fl] });
@@ -1354,11 +1398,46 @@ function lightTable(L, maps) {
   gl.bindTexture(gl.TEXTURE_2D, R.lights);
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, MAX_LIGHTS, gl.RGBA, gl.FLOAT, t);
 }
+// SSAO читает расстояние вдоль оси камеры. Отдельный проход без MSAA сохраняет
+// одну глубину на пиксель, в том числе у силуэтов и вырезов альфа-масок.
+var AO_BACKGROUND = new Uint32Array(4);
+function drawAODepth(T, V, P, logNear, logSpan) {
+  if (!T.ao) {
+    T.ao = { fb: gl.createFramebuffer(), depth: gl.createRenderbuffer() };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.ao.fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, T.aoTex, 0);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, T.ao.depth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, T.w, T.h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, T.ao.depth);
+  } else gl.bindFramebuffer(gl.FRAMEBUFFER, T.ao.fb);
+  gl.clearBufferuiv(gl.COLOR, 0, AO_BACKGROUND);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.bindVertexArray(R.empty);
+  var pr = R.ao_depth;
+  use(pr, { zrange: [logNear, 1 / logSpan, C.near] });
+  var clip = zfix(P);
+  model.meshes.forEach(function (ms) {
+    var view = mul(V, ms.matrix);
+    use(pr, { mview: view, mvp: mul(clip, view) });
+    ms.gl.forEach(function (o) {
+      if (o.mode !== 4) return;
+      var m = model.materials[o.src.material] || {};
+      if (m.alphaMode === 'BLEND') return;
+      var masked = m.alphaMode === 'MASK', pbr = m.pbrMetallicRoughness || {};
+      var tex = masked ? baseColorTexture(pbr) : null;
+      bindTex(pr, 'tbase', tex);
+      use(pr, { cutout: [masked ? 1 : 0, (pbr.baseColorFactor || [0, 0, 0, 1])[3],
+                         tex ? 1 : 0, alphaCutoff(m)] });
+      drawPrim(pr, o);
+    });
+  });
+}
 function draw() {
   if (!canDraw()) return;
   var t0 = performance.now();
   var G = ensureTarget(false), T = R.target, q = QUALITY[S.quality] || QUALITY.medium;
   var hq = S.mode === 'hq', useSh = hq && S.shadows;
+  var aoSamples = hq && model.radius > 0 && q.ao ? (moving() ? Math.min(8, q.ao) : q.ao) : 0;
   var V = viewMatrix(), P = projection(G, T), iv = inv(V), cam = [iv[12], iv[13], iv[14]];
   var vdir = norm([-iv[8], -iv[9], -iv[10]]), MVP = mul(zfix(P), V);
   var L = sceneLights(iv), maps = useSh ? updateShadows(L, q) : [];
@@ -1420,21 +1499,27 @@ function draw() {
     gl.colorMask(true, true, true, true);
   }
   // рёбра: каркас — сами по себе; в прочих режимах — по переключателю
-  if (hq) gl.depthMask(false);    // для AO глубина должна содержать только поверхности
+  if (hq) gl.depthMask(false);    // накладки проверяют глубину поверхностей
   if (isWire(S.mode) || S.edges) drawEdges(V, P, camv, vdir, T);
   drawLines(V, P, camv, vdir, T);
   if (hq) gl.depthMask(true);
+  var logNear = 0, logSpan = 1;
+  if (aoSamples) {
+    logNear = Math.log2(C.near);
+    logSpan = Math.max(1e-6, Math.log2(C.far) - logNear);
+    drawAODepth(T, V, P, logNear, logSpan);
+  }
   // сведение MSAA и вывод на холст
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.resolve);
-  var mask = gl.COLOR_BUFFER_BIT | (hq ? gl.DEPTH_BUFFER_BIT : 0);
-  gl.blitFramebuffer(0, 0, T.w, T.h, 0, 0, T.w, T.h, mask, gl.NEAREST);
+  gl.blitFramebuffer(0, 0, T.w, T.h, 0, 0, T.w, T.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
   gl.disable(gl.DEPTH_TEST);
   var fx = S.fxaa != null ? S.fxaa : q.fxaa;
-  use(R.blit, { tx: [1 / T.w, 1 / T.h], fx: [fx && S.mode !== 'markup' ? 1 : 0, hq ? (moving() ? 8 : q.ao) : 0],
-                ao: [model.radius * 0.10, C.ortho ? 1 : 0, P[0] * 0.5, P[5] * 0.5], iproj: inv(P) });
+  use(R.blit, { tx: [1 / T.w, 1 / T.h], fx: [fx && S.mode !== 'markup' ? 1 : 0, aoSamples],
+                ao: [model.radius * 0.10, C.ortho ? 1 : 0, P[0] * 0.5, P[5] * 0.5], iproj: inv(P),
+                zrange: [logNear, logSpan] });
   bindTex(R.blit, 'src', T.tex);
-  bindTex(R.blit, 'depth', T.depthTex);
+  bindTex(R.blit, 'depth', T.aoTex);
   gl.bindVertexArray(R.empty); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
   updateLabels(G, V, P);
   if (S.mode === 'markup' && layout === 'panel' && !moving() && !motion.run) readIds();
