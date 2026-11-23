@@ -27,6 +27,7 @@ def _providers(ctx):
     from modules.inference.providers.manager import ProviderManager
     state.DIALECTS = knowledge.load_dialects(ctx, FOLDER)
     state.SAMPLING = knowledge.load_sampling(ctx, FOLDER)
+    knowledge.check_sampling('[sampling] (локальные умолчания)', state.SETTINGS.sampling.local_defaults, state.SAMPLING)
     state.CARDS = knowledge.load_cards(ctx, FOLDER, state.SETTINGS, state.SAMPLING)
     from modules.inference.conversion import levels
     state.POLICY_GLOBAL, state.POLICY_PROVIDERS = levels.load_operator(ctx, state.SETTINGS)

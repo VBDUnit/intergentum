@@ -35,7 +35,7 @@ priority = 199
 #@ template.advertise = { default = true, advanced = true }
 #@ template.streaming = { default = true, advanced = true }
 #@ template.economy = { type = "int", advanced = true }
-#@ template.sampling = { type = "raw", default = {}, advanced = true, title = { ru = "Сэмплинг", en = "Sampling" } }
+#@ template.sampling = { type = "raw", default = {}, advanced = true, title = { ru = "Сэмплинг", en = "Sampling" }, help = { ru = "Общие параметры всех агентов этого провайдера. Например, { temperature = 0.8, top_k = 30 }. Вступают после перезапуска.", en = "Shared parameters for all agents using this provider. For example, { temperature = 0.8, top_k = 30 }. Takes effect after restart." } }
 #@ template.extra = { type = "raw", default = {}, advanced = true }
 #@ template.multimodal = { type = "raw", default = {}, advanced = true }
 [providers]
@@ -248,7 +248,21 @@ history = "drop"
 #@ default = ["think"]
 tags = ["think"]
 
+#@ title = { ru = "Сэмплинг", en = "Sampling" }
 [sampling]
+#@ title = { ru = "Температура по умолчанию для локальных провайдеров", en = "Default temperature for local providers" }
+#@ help = { ru = "Общая база для локальных провайдеров. Явное значение агента, провайдера или модели имеет приоритет. Вступает после перезапуска.", en = "Shared default for local providers. An explicit agent, provider, or model value takes precedence. Takes effect after restart." }
+#@ type = "float"
+#@ min = 0.0
+#@ max = 2.0
+#@ default = 1.0
+local_temperature = 1.0
+#@ title = { ru = "top_k по умолчанию для локальных провайдеров", en = "Default top_k for local providers" }
+#@ help = { ru = "Общая база для локальных провайдеров с поддержкой top_k. Явное значение агента, провайдера или модели имеет приоритет. Вступает после перезапуска.", en = "Shared default for local providers that support top_k. An explicit agent, provider, or model value takes precedence. Takes effect after restart." }
+#@ min = 0
+#@ max = 1000
+#@ default = 20
+local_top_k = 20
 #@ title = { ru = "Затухание дельт сэмплинга", en = "Sampling delta decay" }
 #@ help = { ru = "Множитель дельт агента после каждой его генерации.", en = "Multiplier of agent deltas after each of its generations." }
 #@ min = 0.0

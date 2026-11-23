@@ -77,8 +77,14 @@ class TransportSettings:
 
 @dataclasses.dataclass
 class SamplingSettings:
+    local_temperature: float = 1.0
+    local_top_k: int = 20
     delta_decay: float = 0.8
     delta_snap: float = 0.05
+
+    @property
+    def local_defaults(self):
+        return {'temperature': self.local_temperature, 'top_k': self.local_top_k}
 
 
 @dataclasses.dataclass

@@ -11,6 +11,7 @@
 
 [dummy]
 tools_placement = "field"
+supports_top_k = true
 models_sources = ["openai"]               # дамми отвечает списком `extra.models`: сведения о моделях — как у поставщика
 mid_system = "native"
 merge_consecutive = false
@@ -47,6 +48,7 @@ call_id_length = 24
 max_tokens_field = "max_tokens"
 reasoning_style = "none"
 tool_choice_mode = "auto"
+supports_top_k = true
 template_error_is_client = true
 stream_error_in_body = true
 # Ошибка в теле потока окончательна (повтор не поможет — плох запрос), только если тело содержит один из
@@ -79,6 +81,7 @@ stream_error_in_body = true
 body_error_final_signs = ["exceeds the available context size", "context size", "jinja", "template"]
 models_sources = ["openai"]
 continuation_style = "continue_final_message"
+supports_top_k = true
 stream_usage_optin = true                 # `stream_options.include_usage` llama-server принимает (ТЗ «Порядок 04.11» §4)
 
 [openrouter]
@@ -209,6 +212,7 @@ keep_special_tokens = true
 stream_usage_optin = true
 template_error_is_client = true
 continuation_style = "continue_final_message"
+supports_top_k = true
 
 [groq]
 # Groq: любое неизвестное поле — 400 (белый список); температура 0 — отказ (→ 1e-8); usage — в `x_groq` последнего

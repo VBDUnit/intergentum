@@ -67,7 +67,7 @@ def inference_reset(activity_id, names, mode):
 
 def inference_get_effective(activity_id):
     """Действующие параметры агента со слоями: параметр → (значение, источник) — `agent` / `ancestor` / `provider` /
-    `model` / `card` / `none`; надбавка — с затуханием."""
+    `model` / `local_default` / `card` / `none`; надбавка — с затуханием."""
     api.agent_activity(activity_id)
     ctx = state.CTX
     regs = regulations.of(ctx, activity_id)

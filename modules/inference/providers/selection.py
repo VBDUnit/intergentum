@@ -161,7 +161,8 @@ def info_of(provider, model):
     quirks = state.DIALECTS.get(provider.dialect)
     if quirks is None:
         return None
-    return knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS, live_facts(provider, model))
+    return knowledge.model_info(state.SETTINGS, quirks, model, state.CARDS, live_facts(provider, model),
+                                placement=provider.placement)
 
 
 def _card(provider, name):

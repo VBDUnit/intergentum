@@ -45,6 +45,7 @@ class DialectQuirks:
     auth_header: str = ''               # заголовок ключа вместо `Authorization: Bearer` (Azure — `api-key`)
     usage_container: str = ''           # объект чанка, где лежит usage вместо верхнего уровня (Groq — `x_groq`)
     field_whitelist: tuple = ()           # пусто — диалект берёт любые поля сэмплинга (Groq: неизвестное поле → 400)
+    supports_top_k: bool = False          # подтверждённая поддержка top_k у диалекта без белого списка
     models_sources: tuple = ()            # источники списка моделей по порядку (`families/catalogs.py`); пусто — openai
     #: Способ доделать оборванный ответ, если запись оператора о модели не назвала свой (арх §17а); `none` — не умеет.
     continuation_style: str = 'none'
@@ -113,6 +114,7 @@ PRICE_RATES = ('input', 'output', 'cached_read', 'cache_write')
 PRICE_REQUIRED = ('input', 'output', 'currency', 'date')
 SOURCE_MODEL = 'model'
 SOURCE_CARD = 'card'
+SOURCE_LOCAL_DEFAULT = 'local_default'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -219,13 +221,20 @@ def card_of(cards, model):
     return None
 
 
-def model_info(settings, quirks, model, cards=(), live=None):
+def model_info(settings, quirks, model, cards=(), live=None, *, placement=''):
     """Слитая карточка: оверрайд оператора поверх живого опроса (`live` — `ModelFacts` или `None`), карточной базы и
-    умолчаний диалекта. Живой слой молчит, где поставщик не сказал: окно `0`, модальности пусто."""
+    умолчаний диалекта. Общие настройки локального сэмплинга выше рекомендаций карточки и ниже оверрайда оператора.
+    Живой слой молчит, где поставщик не сказал: окно `0`, модальности пусто."""
     override = settings.models.get(model)
     card = card_of(cards, model) if model else None
     sampling = dict(card.sampling) if card else {}
     sources = dict.fromkeys(sampling, SOURCE_CARD)
+    if placement == 'local':
+        supported = quirks.field_whitelist or (('temperature', 'top_k') if quirks.supports_top_k else ('temperature',))
+        for name, value in settings.sampling.local_defaults.items():
+            if name in supported:
+                sampling[name] = value
+                sources[name] = SOURCE_LOCAL_DEFAULT
     if override:
         sampling.update(override.sampling)
         sources.update(dict.fromkeys(override.sampling, SOURCE_MODEL))

@@ -3,8 +3,8 @@
 """Карточная база моделей: рекомендованная выборка производителя (арх инференса §4.1, §7.1а, §8, §13; ТЗ 2.2в §2).
 
 Слои базы параметра выборки: регулировка агента → `[providers.*].sampling` → запись оператора `[models.<имя>]` →
-карточка (пользовательские файлы `[knowledge].card_files`, затем встроенная `data/models.toml`; первая подошедшая) →
-не передаётся. Надбавка — поверх действующего значения, кламп — результата."""
+общая настройка локальных провайдеров → карточка (первая подошедшая) → не передаётся. Надбавка — поверх действующего
+значения, кламп — результата."""
 import os
 import tempfile
 import tomllib
@@ -53,39 +53,70 @@ class CardsStandCase(InferenceStandCase):
 
 class CardOnlyTest(CardsStandCase):
     MODEL = 'StandCard-Base-7B'                         # регистр имени не важен
+    CURRENT = '''
+default_provider = "cloud_test"
 
-    async def test_the_card_gives_sampling_when_nobody_else_does(self):
-        request = await self.generate(self.agent())
+[providers.cloud_test]
+family = "DUMMY"
+dialect = "dummy"
+placement = "cloud"
+default_model = "StandCard-Base-7B"
+token = "stand-token"
+extra = { mode = "script" }
+'''
+
+    async def test_the_cloud_provider_still_uses_its_model_card(self):
+        request = await self.generate(self.agent(adjust={'provider': 'cloud_test'}))
         self.assertEqual(request['sampling'], {'temperature': 0.55, 'top_k': 23})
 
     async def test_sources_are_card_and_none(self):
-        effective = self.effective(self.agent())
+        effective = self.effective(self.agent(adjust={'provider': 'cloud_test'}))
         self.assertEqual(effective['sampling.temperature'], (0.55, 'card'))
         self.assertEqual(effective['sampling.top_p'], (None, 'none'), 'нет в карточке — не передаётся')
 
 
 class NoCardTest(CardsStandCase):
-    async def test_an_unknown_model_sends_no_sampling(self):
+    SETTINGS_TAIL = '''
+[providers.generic_test]
+family = "DUMMY"
+dialect = "generic"
+placement = "local"
+default_model = "generic-model"
+extra = { mode = "script" }
+'''
+
+    async def test_an_unknown_local_model_gets_the_shared_defaults(self):
         request = await self.generate(self.agent())
-        self.assertNotIn('temperature', request.get('sampling') or {})
+        self.assertEqual(request['sampling'], {'temperature': 1.0, 'top_k': 20})
+
+    async def test_top_k_is_not_sent_automatically_to_an_unconfirmed_dialect(self):
+        request = await self.generate(self.agent(adjust={'provider': 'generic_test'}))
+        self.assertEqual(request['sampling'], {'temperature': 1.0})
+
+    async def test_gui_shows_the_local_default_as_the_base(self):
+        with as_module('gui'):
+            top_k = await self.kernel.modules.kernel_call_module_function_async(
+                MODULE, 'gui_activity_setting_get', self.agent(), 'inference', 'sampling.top_k', {'language': 'ru'})
+        self.assertEqual((top_k['value'], top_k['source'], top_k['base']), (20, 'base', 20))
 
 
 class LayersTest(CardsStandCase):
     MODEL = 'standcard-coder-7b'
     PROVIDER = 'sampling = { temperature = 0.7 }'
-    SETTINGS_TAIL = '[models."standcard-coder-7b"]\nsampling = { temperature = 0.4, top_p = 0.5 }\n'
+    SETTINGS_TAIL = '[models."standcard-coder-7b"]\nsampling = { temperature = 0.4, top_p = 0.5, top_k = 32 }\n'
 
     async def test_provider_beats_model_beats_card(self):
         request = await self.generate(self.agent())
         self.assertEqual(request['sampling']['temperature'], 0.7, 'провайдер — явный выбор оператора')
         self.assertEqual(request['sampling']['top_p'], 0.5, 'запись оператора про модель бьёт карточку')
         self.assertEqual(request['sampling']['min_p'], 0.05, 'карточка')
-        self.assertNotIn('top_k', request['sampling'], 'первая подошедшая карточка — частная, без top_k')
+        self.assertEqual(request['sampling']['top_k'], 32, 'запись оператора про модель бьёт общую настройку')
 
     async def test_a_regulation_beats_all_and_a_delta_rides_on_the_card(self):
-        agent = self.agent(adjust={'sampling.top_p': 0.9, 'sampling.min_p_delta': 0.1})
+        agent = self.agent(adjust={'sampling.top_p': 0.9, 'sampling.top_k': 12, 'sampling.min_p_delta': 0.1})
         request = await self.generate(agent)
         self.assertEqual(request['sampling']['top_p'], 0.9)
+        self.assertEqual(request['sampling']['top_k'], 12)
         self.assertAlmostEqual(request['sampling']['min_p'], 0.15, msg='надбавка поверх значения карточки')
 
     async def test_sources_of_every_layer(self):
@@ -93,7 +124,7 @@ class LayersTest(CardsStandCase):
         self.assertEqual(effective['sampling.temperature'], (0.7, 'provider'))
         self.assertEqual(effective['sampling.top_p'], (0.5, 'model'))
         self.assertEqual(effective['sampling.min_p'], (0.05, 'card'))
-        self.assertEqual(effective['sampling.top_k'], (None, 'none'))
+        self.assertEqual(effective['sampling.top_k'], (32, 'model'))
 
     async def test_gui_shows_the_card_as_the_base(self):
         agent = self.agent()
@@ -112,7 +143,7 @@ class UserFileTest(CardsStandCase):
 
     async def test_a_user_file_stands_before_the_builtin_base(self):
         request = await self.generate(self.agent())
-        self.assertEqual(request['sampling'], {'min_p': 0.09})
+        self.assertEqual(request['sampling'], {'temperature': 1.0, 'top_k': 20, 'min_p': 0.09})
 
 
 class BrokenCardTest(CardsStandCase):
@@ -164,7 +195,8 @@ class BuiltinBaseTest(CardsStandCase):
 class BuiltinMatchTest(CardsStandCase):
     MODEL = 'Qwen/Qwen3-Coder-30B-A3B-Instruct'      # так модель называют поставщики (LM Studio, OpenRouter)
 
-    async def test_a_vendor_name_finds_its_builtin_card(self):
+    async def test_local_defaults_override_two_parameters_of_the_builtin_card(self):
         effective = self.effective(self.agent())
         self.assertEqual(effective['sampling.repetition_penalty'], (1.05, 'card'), 'частная карточка Qwen3-Coder')
-        self.assertEqual(effective['sampling.temperature'], (0.7, 'card'))
+        self.assertEqual(effective['sampling.temperature'], (1.0, 'local_default'))
+        self.assertEqual(effective['sampling.top_k'], (20, 'local_default'))
