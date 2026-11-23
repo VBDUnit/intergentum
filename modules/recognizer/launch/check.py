@@ -14,6 +14,7 @@
 поколение сменилось или права нет — честный отказ «права изменились после вызова»."""
 import dataclasses
 import datetime
+from collections import Counter
 
 from kernel.activities.errors import MessageNotFoundError
 from kernel.acts.names import LOCAL_TIME_ACT_NAME
@@ -21,7 +22,7 @@ from kernel.entities.activity import PAYLOAD_ARGUMENT, ToolLaunchParams
 from kernel.entities.chunks import Chunk, TextChunk
 from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId
 from kernel.entities.message import Message
-from kernel.entities.meta import AREA_GLOBAL
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.entities.predicates import COND_EXISTS, MessagePredicate, SearchOptions
 from kernel.rules import CheckContext
 from kernel.notifications import SEVERITY_WARNING
@@ -411,6 +412,7 @@ def _flows(ctx, activity_id, *, world=None):
     find = ctx.kernel_find_activity_atomic if world is None else world.find_activity
     collect = ctx.kernel_collect_messages_ascending_atomic if world is None else world.collect_messages
     imports, exports = {}, {}
+    import_sources = {}
     seen = set()
     pending = [activity_id]
     while pending:
@@ -423,10 +425,25 @@ def _flows(ctx, activity_id, *, world=None):
                 start, MessagePredicate(meta_key=key, meta_condition=COND_EXISTS), LINEAGE)
             for owner, message in found:
                 seen.add(owner.value)
-                for item in _items(_meta(message).get(key)):
-                    counts[item] = counts.get(item, 0) + 1
-                    if key == IMPORT_KEY and item == IMPORT_FROM_ACTIVITY and isinstance(message.author, Identifier):
-                        pending.append(message.author)
+                items = _items(_meta(message).get(key))
+                if key == EXPORT_KEY:
+                    for item in items:
+                        counts[item] = counts.get(item, 0) + 1
+                    continue
+                origin = next((value for meta_key, value in message.meta
+                               if meta_key.area == AREA_SEMILOCAL and meta_key.owner == 'compress'
+                               and meta_key.name == 'compress.old_chunks.info' and isinstance(value, dict)
+                               and isinstance(value.get('source'), str)), {})
+                source = (owner, origin.get('source', message.id.value))
+                previous = import_sources.setdefault(source, {})
+                for item, number in Counter(items).items():
+                    delta = number - previous.get(item, 0)
+                    if delta > 0:
+                        counts[item] = counts.get(item, 0) + delta
+                        previous[item] = number
+                if IMPORT_FROM_ACTIVITY in items and isinstance(message.author, Identifier) \
+                        and origin.get('author_is_activity', True):
+                    pending.append(message.author)
     return imports, exports
 
 

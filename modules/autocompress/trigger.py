@@ -7,7 +7,7 @@
 `autocompress.compress_failed`; гистерезис ставится на любом исходе, ошибки модуля сжатия — тоже (не молотим)."""
 from kernel.activities import ActivityNotFoundError, FeedRangeError, MessageNotFoundError
 from kernel.entities.activity import RoomActivity, ToolActivity
-from kernel.entities.meta import AREA_GLOBAL
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
 from kernel.notifications import SEVERITY_WARNING
 from modules.autocompress import state
@@ -72,6 +72,9 @@ def counted_messages(ctx, agent_id, previous):
         try:
             message = ctx.kernel_get_message_atomic(agent_id, message_id)
         except MessageNotFoundError:
+            continue
+        if any(key.area == AREA_SEMILOCAL and key.owner == COMPRESS and key.name == 'compress.old_chunks'
+               and value is True for key, value in message.meta.pairs()):
             continue
         tokens, uncounted = ctx.kernel_get_message_tokens_non_atomic(message)
         fresh[message_id] = (generation, tokens, bool(uncounted))

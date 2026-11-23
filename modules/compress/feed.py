@@ -24,10 +24,11 @@ import asyncio
 from kernel.activities import ACTIVITY_DELETED_EVENT, FeedRangeError
 from kernel.events import FORM_SYNC
 from kernel.globals import WORLD_RESUMED
+from kernel.entities.chunks import BinaryChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.message import Message
 from kernel.notifications import SEVERITY_WARNING
-from modules.compress import catalog, jobs, report as reports, runner, state
+from modules.compress import catalog, jobs, originals, report as reports, runner, state
 from sync.async_floor import AsyncManualResetEvent
 
 ANCHOR_LOST = 'compress.anchor_lost'
@@ -122,16 +123,27 @@ def _fits(ctx, activity_id, frozen, excluded):
     return generation, True
 
 
-def _commit(ctx, activity_id, frozen, excluded, entries):
+def _commit(ctx, activity_id, frozen, excluded, entries, *, preserve_binary_originals):
     """Вливание циклом «прочитал → сверил → CAS»: `True` — влито; `False` — кусок изменился (решает вызывающий)."""
     layout = _layout(entries)
+    changed = len(layout) != len(frozen) or any(entry.changed or entry.is_new for entry in entries)
+    preserve = preserve_binary_originals and changed and any(
+        isinstance(chunk, BinaryChunk)
+        for message in frozen if message.id not in excluded
+        for chunk in message.chunks)
     for _ in range(CAS_ATTEMPTS):
         generation, fits = _fits(ctx, activity_id, frozen, excluded)
         if not fits:
             return False
+        planned = layout
+        if preserve:
+            snapshot = ctx.kernel_get_feed_snapshot_non_atomic(activity_id, light=True)
+            if snapshot.generation != generation:
+                continue
+            planned = originals.preserve(ctx, frozen, excluded, layout, snapshot)
         try:
             outcome = ctx.kernel_cas_replace_feed_range_atomic(generation, activity_id, frozen[0].id, frozen[-1].id,
-                                                               layout)
+                                                               planned)
         except FeedRangeError:
             return False
         if outcome:
@@ -240,7 +252,8 @@ async def _compress_async(ctx, activity_id, from_message_id, to_message_id, reso
             if operation.dead:
                 report.outcome, report.reason = CANCELLED, 'цель сжатия удалена'
                 return report.as_value()
-            if _commit(ctx, activity_id, frozen, excluded, result.entries):
+            if _commit(ctx, activity_id, frozen, excluded, result.entries,
+                       preserve_binary_originals=resolved.preserve_binary_originals):
                 return report.as_value()
             again = state.SETTINGS.transaction.on_lost_anchor == RETRY_ONCE and not retried
             ctx.kernel_notify_atomic(SEVERITY_WARNING, ANCHOR_LOST, {

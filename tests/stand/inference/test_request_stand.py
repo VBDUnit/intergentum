@@ -111,6 +111,23 @@ class PairsTest(_FeedBuilder):
                                        'tool_calls': [{'id': 'c1', 'name': 'read_file', 'arguments': {'path': '/a'}}]})
         self.assertEqual(messages[2], {'role': 'tool', 'tool_call_id': 'c1', 'content': 'file body'})
 
+    async def test_originals_are_transparent_to_native_pairs(self):
+        author = await self._tool_author()
+        agent = self.quiet_agent()
+        self.add(agent, 'read it')
+        self.assistant(agent, self.native('c1'))
+        archive = Message((TextChunk('original payload'),))
+        with as_module('compress'):
+            archive.meta.set(AREA_SEMILOCAL, 'compress.old_chunks', True)
+            archive.meta.set(AREA_GLOBAL, 'inference.hidden', True)
+            self.acts.kernel_add_message_atomic(agent, archive)
+        self.put_slot(agent, author, tool='read_file', call_id='c1', chunks=(TextChunk('compressed body'),))
+        request = await self.wake(agent, 'thanks')
+        self.assertEqual(request['messages'][2],
+                         {'role': 'tool', 'tool_call_id': 'c1', 'content': 'compressed body'})
+        self.assertNotIn('original payload', repr(request))
+        self.assertEqual(request['system'].count('Original attachments preserved'), 1)
+
     async def test_a_refused_native_call_carries_the_error_flag(self):
         agent = self.quiet_agent()
         self.add(agent, 'read it')

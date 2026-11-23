@@ -13,6 +13,7 @@ meta:
   description: Text only; LLM extracts and digests first, algorithmic cuts as the last resort
 
 extensible: true
+preserve_binary_originals: true
 
 on_missing:
   assertion: assume_false

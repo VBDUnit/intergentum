@@ -43,7 +43,7 @@ def _wakes(message, activity_id):
     """Новое сообщение будит агента — реплика собеседника (вердикт Р26): автор по затенению — не сам агент, не чужой
     недописанный стрим, не регулировка и не справка. Одно правило для добавления в конец и для вставки под сообщение
     (ответ распознавателя на вызов — заполненный отказ, вопрос — встаёт под вызовом дверью «вставить после»)."""
-    if view.is_own(message, activity_id):
+    if view.is_own(message, activity_id) or view.is_originals(message.meta.pairs()):
         return False                                     # автор — сам агент (с учётом затенения автора)
     found, receiving = message.meta.find_visible(TOKEN_RECEIVING_KEY)
     if found and receiving is True:

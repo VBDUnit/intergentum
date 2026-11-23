@@ -59,6 +59,10 @@ export function answerToolOf(m) {
 }
 // группа ленты по мете сообщения → [код, имя] | null: пачка навыка (skill_name) или роли (role модуля ролей)
 function messageGroup(m) {
+  if (metaValue(m, 'compress.old_chunks', 'compress') === true) {
+    const info = metaValue(m, 'compress.old_chunks.info', 'compress');
+    return ['originals', info?.batch || messageKey(m)];
+  }
   const skill = metaValue(m, 'skill_name');
   if (typeof skill === 'string' && skill) return ['skill', skill];
   const role = metaValue(m, 'role', 'roles');

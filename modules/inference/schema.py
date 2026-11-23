@@ -109,6 +109,10 @@ class RenderSettings:
                                      'without repeating anything. The answer so far:\n\n{answer}')
     inline_data_instruction: str = ('Use displayed attachment names such as report.png in tool arguments that '
                                     'take attachments. File tools accept the explicit file path.')
+    preserved_attachments: dict[str, str] = dataclasses.field(default_factory=lambda: {
+        'ru': 'Сохранённые при сжатии оригиналы вложений доступны по прежним именам и путям.',
+        'en': 'Original attachments preserved during context compression are available under their previous names and paths.',
+    })
     tools_heading: str = 'Available tools:'
     tools_call_format: str = ('To call a tool, write the call by itself in your answer, exactly in this form: the line '
                               '`tool: <name>`, then one line `<argument>: <value>` per argument; a value of several '

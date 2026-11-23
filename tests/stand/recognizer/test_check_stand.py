@@ -8,7 +8,7 @@ import asyncio
 
 from kernel.activities import added_messages
 from kernel.entities.activity import ToolLaunchParams
-from kernel.entities.meta import AREA_GLOBAL
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.events import FORM_SYNC
 from kernel.tools import ToolArgument
 from tests._support.waiting import wait_until_async
@@ -134,6 +134,21 @@ class VariablesTest(CheckCase):
         self.say(self.agent_id, call('read_file', '{"path": "a.txt"}'))
         await self.finished()
         self.assertEqual(self.started, [], 'в родословной был импорт из сети — ограничение не пропустило')
+
+    async def test_archive_and_source_account_for_one_import(self):
+        source = self.say(self.agent_id, 'visible result', meta=((AREA_GLOBAL, 'import', ['url', 'url']),))
+        for text in ('original', 'previous original'):
+            self.say(self.agent_id, text, meta=(
+                (AREA_GLOBAL, 'import', ['url']),
+            ))
+            message = self.acts.kernel_get_feed_messages_non_atomic(self.agent_id)[-1]
+            with as_module('compress'):
+                message.meta.set(AREA_SEMILOCAL, 'compress.old_chunks.info', {'source': source.value})
+        check = self.code('launch.check')
+        ctx = self.code('state').CTX
+        self.assertEqual(check._flows(ctx, self.agent_id)[0], {'url': 2})
+        self.acts.kernel_remove_message_atomic(self.agent_id, source)
+        self.assertEqual(check._flows(ctx, self.agent_id)[0], {'url': 1})
 
     async def test_unknown_variable_refuses(self):
         self.grant(self.agent_id, 'read_file', argument('path', 'uses:\n      - nothing\n    ' + STARTS.format(

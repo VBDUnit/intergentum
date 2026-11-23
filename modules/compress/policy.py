@@ -162,6 +162,7 @@ class CompressionPolicy:
     meta: dict = dataclasses.field(default_factory=dict)
     #: Эффективный состав: вживлённые дополнения (пусто у политики, исполняемой как написана).
     composition: tuple = ()
+    preserve_binary_originals: bool = True
 
     @property
     def name(self):
@@ -420,7 +421,7 @@ def _targets(table):
 def parse_policy(value):
     """Словарь файла политики → `CompressionPolicy`; кривизна структуры — `PolicyError` с путём до поля."""
     table = _table(value, '')
-    _known(table, '', ('meta', 'extensible', 'on_missing', 'targets', 'phases'))
+    _known(table, '', ('meta', 'extensible', 'on_missing', 'targets', 'phases', 'preserve_binary_originals'))
     phases = _list(_required(table, 'phases', ''), 'phases')
     if not phases:
         raise PolicyError('phases', 'у политики должна быть хотя бы одна фаза')
@@ -429,12 +430,14 @@ def parse_policy(value):
         targets=_targets(table),
         on_missing=(POLICY_MISSING_DEFAULT if table.get('on_missing') is None
                     else parse_missing(table['on_missing'], 'on_missing', complete=True)),
-        extensible=_flag(table.get('extensible', False), 'extensible'), meta=_dict_field(table, 'meta', ''))
+        extensible=_flag(table.get('extensible', False), 'extensible'), meta=_dict_field(table, 'meta', ''),
+        preserve_binary_originals=_flag(table.get('preserve_binary_originals', True), 'preserve_binary_originals'))
 
 
 #: Этажи политики, которых у дополнения нет по формату (арх справки §3а): дополнение вкладывает тактику, но не
 #: перекраивает фазы и терпение политики.
-_POLICY_ONLY = ('phases', 'on_missing', 'max_iterations', 'max_useless_iterations', 'extensible')
+_POLICY_ONLY = ('phases', 'on_missing', 'max_iterations', 'max_useless_iterations', 'extensible',
+                'preserve_binary_originals')
 
 
 def parse_addition(value):

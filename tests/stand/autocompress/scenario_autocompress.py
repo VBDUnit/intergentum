@@ -287,8 +287,8 @@ class ImageTailTest(AutocompressCase):
             original.append(chunk.id)
 
         def tokens():
-            chunks = (chunk for message in self.feed(agent) for chunk in message.chunks)
-            return self.kernel.multimodal.kernel_get_chunks_tokens_non_atomic(chunks)[0]
+            counted = self.code('trigger').counted_messages(self.code('state').CTX, agent, {})
+            return sum(tokens for _, tokens, _ in counted.values())
 
         self.assertEqual(tokens(), 52000)
         compressed = await self.wait_for(lambda: tokens() < 52000, SECONDS)
@@ -296,6 +296,9 @@ class ImageTailTest(AutocompressCase):
         messages = self.feed(agent)
         self.assertEqual([message.id for message in messages[-4:]], ids[-4:])
         self.assertEqual([message.chunks[0].id for message in messages[-4:]], original[-4:])
+        self.assertEqual([chunk.id for message in messages for key, value in message.meta
+                          if key.owner == 'compress' and key.name == 'compress.old_chunks' and value is True
+                          for chunk in message.chunks], original[:-4])
         self.assertLessEqual(tokens(), 23200)   # цель 12 800 для диапазона плюс четыре исходные картинки
 
 

@@ -50,6 +50,9 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
     consumed = set()
     anchor = None
     last = None
+    conversation = tuple(message for message in messages if not view.is_originals(message.meta))
+    has_originals = len(conversation) != len(messages)
+    messages = conversation
     for index, message in enumerate(messages):
         values = view.meta(message)
         if view.is_slot(message, values):
@@ -109,6 +112,8 @@ def build(ctx, messages, agent_id, provider, model, quirks, info, settings, *, c
             if item['role'] == ROLE_ASSISTANT:
                 item.setdefault('reasoning', '')
     system = [words.text('agent_identity').format(id=agent_id.value), render.inline_data_instruction] + system_parts
+    if has_originals:
+        system.append(words.text('preserved_attachments'))
     if names_batch:
         system.append(render.tool_names_batch.format(names=', '.join(names_batch)))
     request = {'model': model}
@@ -128,6 +133,8 @@ def in_range(messages):
     """Сообщения диапазона сборки, которые увидит модель: до первого незаполненного слота, без скрытых."""
     out = []
     for message in messages:
+        if view.is_originals(message.meta):
+            continue
         values = view.meta(message)
         if view.is_slot(message, values):
             break

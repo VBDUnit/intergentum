@@ -57,9 +57,15 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
   // Вызов тула и его ответы (chunks.js): под сообщением-вызовом стоят слоты распознавателя — имена их тулов нужны
   // сообщению для спойлера «вызов: …». Слот пришёл или ушёл — сообщение над ним пересобирается.
   const isSlot = (lm) => lm.meta.answerTool != null;
+  const isOriginals = (lm) => lm.meta.group?.[0] === 'originals';
   function callsAt(i) {
     const out = [];
-    for (let j = i + 1; j < list.length && isSlot(list[j]); j++) out.push(list[j].meta.answerTool);
+    for (let j = i + 1; j < list.length; j++) {
+      const row = list[j];
+      if (isOriginals(row)) continue;
+      if (!isSlot(row)) break;
+      out.push(row.meta.answerTool);
+    }
     return out.length ? out : null;
   }
   const sameCalls = (a, b) => (a || []).join('\n') === (b || []).join('\n') && !a === !b;
@@ -68,7 +74,7 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
     const changed = [];
     for (let i = 0; i < list.length; i++) {
       const lm = list[i];
-      if (isSlot(lm)) continue;
+      if (isSlot(lm) || isOriginals(lm)) continue;
       const calls = callsAt(i);
       if (sameCalls(calls, lm.meta.calls)) continue;
       const m = state.msgs.get(lm.meta.slot);
@@ -107,15 +113,24 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
     for (let i = 0; i < out.length; i++) {
       const row = out[i];
       if (!row.meta.callOf) continue;
-      let j = i + 1;
-      while (j < out.length && isSlot(out[j])) j++;
-      const slots = out.slice(i + 1, j);
+      let end = i + 1;
+      for (let j = end; j < out.length; j++) {
+        if (isOriginals(out[j])) continue;
+        if (!isSlot(out[j])) break;
+        end = j + 1;
+      }
+      const block = out.slice(i + 1, end);
+      const slots = block.filter(isSlot);
       const names = slots.map((s) => s.meta.answerTool).filter(Boolean).join(', ');
       const pending = slots.length === 0 || slots.some((s) => s.chunks.length === 0);
       const group = ['call', names, row.meta.callOf, pending];
       row.meta.group = group;
       for (const s of slots) s.meta.group = group;
-      i = j - 1;
+      if (slots.length !== block.length) {
+        const originals = block.filter(isOriginals);
+        out.splice(i + 1, block.length, ...slots, ...originals);
+      }
+      i = end - 1;
     }
     return out;
   }

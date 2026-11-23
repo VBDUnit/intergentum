@@ -254,6 +254,14 @@ check(a.ops.includes('changed') && obj8.chars === 'начало второй т�
   check(view() === model3.list.map((r) => r.id).join(' '), 'место показа после удаления — то же', view());
   fm3.full([said, slot3]);
   check(model3.list.length === 3 && view() === model3.list.map((r) => r.id).join(' '), 'перемотка (лента целиком) — проекция заново', view());
+  const originals = [3, 4].map((index) => ({ ...fm3.msg(index, ''), meta: meta(
+    ['semilocal', 'compress.old_chunks', 'compress', true],
+    ['semilocal', 'compress.old_chunks.info', 'compress', { batch: 'archive-message' }]) }));
+  fm3.full([said, ...originals, slot3]);
+  check(model3.list[2].meta.group[0] === 'call' && model3.list[2].meta.group[3] === false,
+    'архив между вызовом и ответом не разрывает пару');
+  check(model3.list.slice(3).length === 2 && model3.list.slice(3).every((row) =>
+    JSON.stringify(row.meta.group) === '["originals","archive-message"]'), 'оригиналы после блока одной группой');
 }
 
 // 10. Пустая дельта — без операций

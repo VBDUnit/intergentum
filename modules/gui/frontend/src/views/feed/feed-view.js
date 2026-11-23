@@ -46,7 +46,7 @@ import { isServiceMessage } from './chunks.js';
 import { editParts } from './message-edit.js';
 
 // группа ленты (Л-39) по lm.meta.group = [код, имя]: ключ — «код|имя», заголовок — на языке окна при отрисовке
-const GROUP_TEXT = { role: feedTexts.groupRole, skill: feedTexts.groupSkill };
+const GROUP_TEXT = { role: feedTexts.groupRole, skill: feedTexts.groupSkill, originals: feedTexts.groupOriginals };
 function feedGroup(lm) {
   const g = lm && lm.meta && lm.meta.group;
   if (g && g[0] === 'call') {

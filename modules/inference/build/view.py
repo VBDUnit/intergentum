@@ -9,6 +9,7 @@
 `{'type': 'text', 'text'}` и нативные вложения `{'type': <семейство типа — image, audio…>, 'media_type', 'data',
 'name'}`; соседние тексты склеиваются переводом строки."""
 
+from kernel.entities.meta import AREA_SEMILOCAL
 from modules.inference.conversion.prepare import FORM_DROP, FORM_NATIVE
 
 ANSWER_KEY = 'answer'
@@ -34,6 +35,11 @@ USAGE_KEY = 'inference.usage'
 FIELD_CONTENT = 'content'
 FIELD_THINKING = 'thinking'
 FIELD_TOOL_CALLS = 'tool_calls'
+
+
+def is_originals(pairs):
+    return any(key.area == AREA_SEMILOCAL and key.owner == 'compress' and key.name == 'compress.old_chunks'
+               and value is True for key, value in pairs)
 
 
 def meta(message):

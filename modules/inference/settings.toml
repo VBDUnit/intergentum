@@ -227,6 +227,8 @@ continuation_instruction = "Your previous answer was cut off. Continue it exactl
 #@ title = { ru = "Инструкция «инлайн-данные»", en = "“Inline data” instruction" }
 #@ default = "Use displayed attachment names such as report.png in tool arguments that take attachments. File tools accept the explicit file path."
 inline_data_instruction = "Use displayed attachment names such as report.png in tool arguments that take attachments. File tools accept the explicit file path."
+#@ title = { ru = "Подсказка о сохранённых вложениях", en = "Preserved attachments note" }
+preserved_attachments = { ru = "Сохранённые при сжатии оригиналы вложений доступны по прежним именам и путям.", en = "Original attachments preserved during context compression are available under their previous names and paths." }
 #@ title = { ru = "Блок тулов в system", en = "Tools block in system" }
 #@ default = "Available tools:"
 tools_heading = "Available tools:"
