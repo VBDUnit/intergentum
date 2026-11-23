@@ -169,6 +169,7 @@ class Meter:
         self._ctx = ctx
         self.provider = provider
         self.model = model
+        self.reported_model = None
         self.started = started
         self.series = series
         self.first = None
@@ -187,6 +188,9 @@ class Meter:
             if event.get('kind') == 'text':
                 self.output += text_tokens(self._ctx, event.get('text', ''))
             elif event.get('kind') == 'finish':
+                reported = event.get('reported_model')
+                if isinstance(reported, str) and reported:
+                    self.reported_model = reported
                 self.finish = event.get('reason')
                 self.reported = dict(event.get('usage') or {})
         self.series.portion(self.output - previous_output, at)
@@ -220,7 +224,8 @@ class Meter:
         else:
             rows['speed_tps'] = {'value': None, 'accuracy': ABSENT}
         rows['reconcile'] = {'output_increments': self.output, 'output_exact': self.reported.get('output')}
-        return {'provider': self.provider, 'model': self.model, 'finish': self.finish, **rows}
+        return {'provider': self.provider, 'model': self.model, 'reported_model': self.reported_model,
+                'finish': self.finish, **rows}
 
 
 def is_cooling(ctx, provider):

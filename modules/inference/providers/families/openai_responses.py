@@ -129,6 +129,7 @@ class StreamParser:
 
     def __init__(self, wire):
         self._data = []
+        self.reported_model = None
         self._finish = None
         self._usage = None
         self.done = False
@@ -168,6 +169,9 @@ class StreamParser:
         kind = event.get('type')
         if kind in ('response.failed', 'error'):
             raise _failure(event)
+        response = event.get('response')
+        if isinstance(response, dict) and response.get('model'):
+            self.reported_model = response['model']
         if kind in TEXT_EVENTS and isinstance(event.get('delta'), str) and event['delta']:
             return [{'kind': 'text', 'field': TEXT_EVENTS[kind], 'text': event['delta']}]
         if kind == 'response.output_item.done':
@@ -207,7 +211,7 @@ def parse_whole(text):
     reason = 'completed' if response.get('status') == 'completed' else (
         (response.get('incomplete_details') or {}).get('reason') or response.get('status') or 'completed')
     usage = usage_rows(response['usage']) if isinstance(response.get('usage'), dict) else None
-    return events + [{'kind': 'finish', 'reason': reason, 'usage': usage}]
+    return events + [{'kind': 'finish', 'reported_model': response.get('model'), 'reason': reason, 'usage': usage}]
 
 
 class OpenAIResponsesFamily(family.Family):

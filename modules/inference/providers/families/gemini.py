@@ -172,6 +172,7 @@ class StreamParser:
     def __init__(self, wire):
         self._data = []
         self._reader = _Reader()
+        self.reported_model = None
         self._finish = None
         self._usage = None
         self.done = False
@@ -206,6 +207,7 @@ class StreamParser:
             raise ConnectionResetError(f'поток провайдера: битое событие ({data[:92]!r})') from None
         if not isinstance(response, dict):
             raise ConnectionResetError('поток провайдера: событие — не объект')
+        self.reported_model = response.get('modelVersion') or self.reported_model
         events, finish = self._reader.events(response)
         if isinstance(response.get('usageMetadata'), dict):
             self._usage = usage_rows(response['usageMetadata'])
@@ -223,7 +225,8 @@ def parse_whole(text):
         raise ConnectionResetError('ответ провайдера — не объект')
     events, finish = _Reader().events(response)
     usage = usage_rows(response['usageMetadata']) if isinstance(response.get('usageMetadata'), dict) else None
-    return events + [{'kind': 'finish', 'reason': finish or 'STOP', 'usage': usage}]
+    return events + [{'kind': 'finish', 'reported_model': response.get('modelVersion'),
+                      'reason': finish or 'STOP', 'usage': usage}]
 
 
 class GeminiFamily(family.Family):

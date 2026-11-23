@@ -144,6 +144,7 @@ class StreamParser:
         self._flags = dict(flags or {})
         self._data = []
         self._calls = {}                # индекс → [id, имя, аргументы-текст]
+        self.reported_model = None
         self._finish = None
         self._usage = None
         self.done = False
@@ -188,6 +189,7 @@ class StreamParser:
             raise ConnectionResetError('поток провайдера: событие — не объект')
         if 'error' in chunk:
             raise StreamBodyError(_dumps(chunk['error']))
+        self.reported_model = chunk.get('model') or self.reported_model
         container = chunk.get(self._flags.get('usage_container')) if self._flags.get('usage_container') else chunk
         usage = container.get('usage') if isinstance(container, dict) else None
         if isinstance(usage, dict):
@@ -260,7 +262,8 @@ def parse_whole(text):
         function = call.get('function') or {}
         events.append(call_event(call.get('id', ''), function.get('name', ''), function.get('arguments') or ''))
     usage = usage_rows(body['usage']) if isinstance(body.get('usage'), dict) else None
-    events.append({'kind': 'finish', 'reason': choice.get('finish_reason') or 'stop', 'usage': usage})
+    events.append({'kind': 'finish', 'reported_model': body.get('model'),
+                   'reason': choice.get('finish_reason') or 'stop', 'usage': usage})
     return events
 
 

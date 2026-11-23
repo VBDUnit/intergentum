@@ -46,6 +46,8 @@ class DialectQuirks:
     usage_container: str = ''           # объект чанка, где лежит usage вместо верхнего уровня (Groq — `x_groq`)
     field_whitelist: tuple = ()           # пусто — диалект берёт любые поля сэмплинга (Groq: неизвестное поле → 400)
     supports_top_k: bool = False          # подтверждённая поддержка top_k у диалекта без белого списка
+    active_model_only: bool = False       # авторежим по подтверждённой загрузке
+    running_source: str = ''             # отдельный опрос загруженных моделей, если он нужен
     models_sources: tuple = ()            # источники списка моделей по порядку (`families/catalogs.py`); пусто — openai
     #: Способ доделать оборванный ответ, если запись оператора о модели не назвала свой (арх §17а); `none` — не умеет.
     continuation_style: str = 'none'
@@ -58,7 +60,7 @@ class ModelInfo:
     max_output: int
     tools_placement: str
     continuation_style: str
-    #: Рекомендованная выборка: параметр → значение (запись оператора поверх карточки), параметр → `model` | `card`.
+    #: Выборка модели: параметр → значение, параметр → источник `model` | `local_default` | `card`.
     sampling: dict = dataclasses.field(default_factory=dict)
     sampling_sources: dict = dataclasses.field(default_factory=dict)
     #: Адрес карточки производителя, давшей выборку; пусто — карточка не подошла.
@@ -69,6 +71,8 @@ class ModelInfo:
     prices: dict = dataclasses.field(default_factory=dict)      # с ключом `source`: адрес карточки или `model`
     #: Окно сказали оператор или поставщик; `False` — `context_window` лишь консервативное умолчание (решение 03.11).
     context_window_known: bool = False
+    modalities_known: bool = False
+    base_name: str = ''
 
 
 def load_dialects(ctx, folder):
@@ -84,6 +88,7 @@ def load_dialects(ctx, folder):
             raise ValueError(f'{DIALECTS_FILE}: диалект «{name}» — неизвестные поля {sorted(unknown)}')
         out[name] = DialectQuirks(name=name, **{key: tuple(value) if isinstance(value, list) else value
                                                 for key, value in values.items()})
+        catalogs.running_source_of(out[name].running_source)
         catalogs.sources_of(out[name].models_sources)    # неизвестный источник — ошибка загрузки
     return out
 
@@ -225,8 +230,9 @@ def model_info(settings, quirks, model, cards=(), live=None, *, placement=''):
     """Слитая карточка: оверрайд оператора поверх живого опроса (`live` — `ModelFacts` или `None`), карточной базы и
     умолчаний диалекта. Общие настройки локального сэмплинга выше рекомендаций карточки и ниже оверрайда оператора.
     Живой слой молчит, где поставщик не сказал: окно `0`, модальности пусто."""
-    override = settings.models.get(model)
-    card = card_of(cards, model) if model else None
+    base_name = live.base_name if live is not None else ''
+    override = settings.models.get(model) or settings.models.get(base_name)
+    card = card_of(cards, base_name or model) if model else None
     sampling = dict(card.sampling) if card else {}
     sources = dict.fromkeys(sampling, SOURCE_CARD)
     if placement == 'local':
@@ -252,7 +258,8 @@ def model_info(settings, quirks, model, cards=(), live=None, *, placement=''):
                      sampling=sampling, sampling_sources=sources, card_source=card.source if card else '',
                      modalities=modalities,
                      limits=dict(override.limits) if override else {},
-                     prices=_prices(override, card), context_window_known=known)
+                     prices=_prices(override, card), context_window_known=known, base_name=base_name,
+                     modalities_known=bool((override and override.modalities) or (live and live.modalities)))
 
 
 def _prices(override, card):

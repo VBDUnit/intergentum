@@ -21,7 +21,8 @@ RECHECK = 'recheck'
 #: Список моделей поставщика (`DISCOVERED`, вердикт 9 к отчёту 2.2): имена, момент опроса (монотонные секунды —
 #: срок внешней среды), был ли опрос перезапросом по промаху селектора (такой — раз за срок), сведения о моделях —
 #: имя → `ModelFacts` (живой слой карточки, ТЗ 2.2д §2).
-ModelList = collections.namedtuple('ModelList', ('names', 'at', 'on_miss', 'facts'))
+ModelList = collections.namedtuple('ModelList', ('names', 'at', 'on_miss', 'facts', 'complete', 'loaded_known'),
+                                   defaults=(True, False))
 
 
 class StreamRecord:

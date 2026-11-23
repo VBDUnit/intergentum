@@ -154,6 +154,7 @@ class StreamParser:
     def __init__(self, wire):
         self._data = []
         self._blocks = {}               # индекс → [тип, id, имя, аргументы-текст]
+        self.reported_model = None
         self._finish = None
         self._usage = {}
         self.done = False
@@ -194,6 +195,7 @@ class StreamParser:
         if kind == 'error':
             raise StreamBodyError(_dumps(event.get('error')))
         if kind == 'message_start':
+            self.reported_model = (event.get('message') or {}).get('model') or self.reported_model
             usage = (event.get('message') or {}).get('usage')
             if isinstance(usage, dict):
                 self._usage = usage_rows(usage, self._usage)
@@ -255,7 +257,8 @@ def parse_whole(text):
             events.append(call_event(block.get('id', ''), block.get('name', ''),
                                      _dumps(block.get('input') or {})))
     usage = usage_rows(body['usage']) if isinstance(body.get('usage'), dict) else None
-    events.append({'kind': 'finish', 'reason': body.get('stop_reason') or 'end_turn', 'usage': usage})
+    events.append({'kind': 'finish', 'reported_model': body.get('model'),
+                   'reason': body.get('stop_reason') or 'end_turn', 'usage': usage})
     return events
 
 

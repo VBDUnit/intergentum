@@ -12,6 +12,7 @@
 закрытие будит поток, который ждёт чтения). Приватный `inference.transport.release` закрывает пул при выгрузке."""
 import asyncio
 import collections
+import dataclasses
 import random
 import time
 
@@ -136,13 +137,21 @@ def _http_portion(stream):
         else:
             piece = opened.read_line(stream['numbers']['max_body'])   # пустая строка — граница события SSE
         if piece is None:
-            return {'events': events + parser.close(), 'done': True}
+            return _parsed_portion(parser, events + parser.close(), True)
         fresh = parser.feed(piece)
         events.extend(fresh)
         counted += sum(1 for event in fresh if event['kind'] != 'finish')
         if parser.done:
-            return {'events': events + parser.close(), 'done': True}
-    return {'events': events, 'done': False}
+            return _parsed_portion(parser, events + parser.close(), True)
+    return _parsed_portion(parser, events, False)
+
+
+def _parsed_portion(parser, events, done):
+    portion = {'events': events, 'done': done}
+    reported = getattr(parser, 'reported_model', None)
+    if isinstance(reported, str) and reported:
+        portion['reported_model'] = reported
+    return portion
 
 
 async def next_portion(talon, *, quarantine):
@@ -197,39 +206,91 @@ async def transport_release(*, quarantine):
 
 
 async def models_list(family, dialect, base_url, options, token, *, quarantine):
-    """Сведения о моделях поставщика (`catalogs.ModelFacts` значениями акта; арх §4.1 слой 2). Сетевое семейство —
-    источники `options['sources']` по порядку (поле диалекта `models_sources`): первый ответивший даёт список, не
-    ответил или ответ не того вида — следующий; последний не ответил — его ошибка. Дамми — `extra.models`."""
+    """Опрос каталога. Подробный результат несёт признаки полноты и подтверждённой загрузки."""
     family = _family(family, 'inference.models.list')
     if family.driver in (DRIVER_LOCAL, DRIVER_INTERNAL):
         extra = options.get('extra') or {}
         if extra.get('models_refused'):
             raise ConnectionRefusedError('dummy: опрос моделей — соединение отказано')
-        return [facts.as_value() for facts in family.models(extra)]
+        return _catalogue(options, family.models(extra))
+
     wire = dict(options.get('wire') or {})
     try:
         sources = catalogs.sources_of(options.get('sources'))
+        running = catalogs.running_source_of(options.get('running_source'))
     except ValueError as error:
         raise ActRefusedValueError(f'inference.models.list: {error}') from None
-    for index, source in enumerate(sources):
+
+    async def read(source):
+        url = source.url(base_url)
+        headers = family.catalog_headers(token, wire, url=url, now=time.time())
+        text, response_headers = await _catalogue_response(url, headers, options, quarantine)
+        return source.read(text, response_headers)
+
+    snapshot = None
+    error = None
+    for source in sources:
         try:
-            url = source.url(base_url)
-            headers = family.catalog_headers(token, wire, url=url, now=time.time())   # подпись — на адрес источника
-            facts = source.parse(await _get_text(url, headers, options, quarantine))
-        except (ProviderHTTPError, ValueError):
-            if index + 1 == len(sources):
+            facts, complete = await read(source)
+        except (OSError, ValueError) as failed:
+            if running is None and isinstance(failed, OSError) and not isinstance(failed, ProviderHTTPError):
                 raise
-            continue                                    # старый поставщик без этого адреса — следующий источник
-        return [item.as_value() for item in facts]
-    return []
+            error = failed
+            continue
+        loaded_known = source.reports_loaded and complete and all(item.loaded is not None for item in facts)
+        if snapshot is None or loaded_known:
+            snapshot = facts, complete, loaded_known
+        if loaded_known or not source.reports_loaded:
+            break
+    if snapshot is None and running is None:
+        if isinstance(error, ValueError):
+            raise OSError('поставщик вернул неверный формат списка моделей') from error
+        raise error
+    facts, complete, loaded_known = snapshot or ([], False, False)
+    if running is not None:
+        try:
+            active, loaded_known = await read(running)
+        except (OSError, ValueError) as failed:
+            if snapshot is None:
+                raise OSError('поставщик не вернул каталог или список запущенных моделей') from failed
+            loaded_known = False                       # каталог годится, состояние загрузки неизвестно
+        else:
+            by_name = {}
+            known_names = {item.name for item in active}
+            for item in active:
+                detail = await _running_model_details(running, item, family, base_url, wire, token, options, quarantine)
+                if detail is not None:
+                    by_name[detail.name] = detail
+            facts = [by_name.pop(item.name, dataclasses.replace(item, loaded=False)) for item in facts
+                     if item.name not in known_names or item.name in by_name]
+            facts.extend(by_name.values())
+    return _catalogue(options, facts, complete=complete, loaded_known=loaded_known)
 
 
-async def _get_text(url, headers, options, quarantine):
+async def _running_model_details(source, model, family, base_url, wire, token, options, quarantine):
+    url, body = source.detail_request(base_url, model)
+    headers = family.catalog_headers(token, wire, url=url, now=time.time())
+    headers['Content-Type'] = 'application/json'
+    try:
+        text, _ = await _catalogue_response(url, headers, options, quarantine, body=body)
+        return source.details(model, text)
+    except (OSError, ValueError):
+        return model                                # загрузка подтверждена, возможности неизвестны
+
+
+def _catalogue(options, facts, *, complete=True, loaded_known=False):
+    listed = [item.as_value() for item in facts]
+    if options.get('catalogue'):
+        return {'models': listed, 'complete': complete, 'loaded_known': loaded_known}
+    return listed
+
+
+async def _catalogue_response(url, headers, options, quarantine, *, body=None):
     numbers = _numbers(options, 'inference.models.list')
     connect, read = numbers['connect'], numbers['read']
     pool = transport.pool_of(quarantine)
-    opened = await run_blocking_acquire(transport.open_response, 'GET', url, headers, b'', connect, read,
-                                        _proxy(options), pool,
+    opened = await run_blocking_acquire(transport.open_response, 'GET' if body is None else 'POST', url,
+                                        headers, body or b'', connect, read, _proxy(options), pool,
                                         release=transport.close_quietly, sanity=_step_sanity(connect + read, numbers),
                                         release_sanity=_step_sanity(connect + read, numbers))
     try:
@@ -242,4 +303,4 @@ async def _get_text(url, headers, options, quarantine):
         opened.close()
         raise
     opened.release(pool)                              # дочитан — соединение в пул модуля
-    return body.decode('utf-8', errors='replace')
+    return body.decode('utf-8', errors='replace'), opened.headers

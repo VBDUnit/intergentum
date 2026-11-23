@@ -56,6 +56,7 @@ stream_error_in_body = true
 # (решение владельца 10.11, трасса `stable`). Признаки — без учёта регистра; пополняются по трассам.
 body_error_final_signs = ["context the overflows", "context length", "jinja", "template"]
 keep_special_tokens = false
+active_model_only = true
 models_sources = ["lmstudio_v1", "lmstudio_v0", "openai"]
 stream_usage_optin = true                 # `stream_options.include_usage` сервер принимает (ТЗ «Порядок 04.11» §4)
 
@@ -79,7 +80,8 @@ stream_error_in_body = true
 # признаков; иначе — сбой движка (`terminated`, `fetch failed`, выгрузка модели), повтор как у обрыва сети
 # (решение владельца 10.11, трасса `stable`). Признаки — без учёта регистра; пополняются по трассам.
 body_error_final_signs = ["exceeds the available context size", "context size", "jinja", "template"]
-models_sources = ["openai"]
+active_model_only = true
+models_sources = ["llamacpp_router", "llamacpp_single", "openai"]
 continuation_style = "continue_final_message"
 supports_top_k = true
 stream_usage_optin = true                 # `stream_options.include_usage` llama-server принимает (ТЗ «Порядок 04.11» §4)
@@ -181,6 +183,8 @@ call_id_length = 0
 max_tokens_field = "max_tokens"
 reasoning_style = "ollama_think"
 field_whitelist = ["temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty", "repetition_penalty"]
+active_model_only = true
+running_source = "ollama_running"
 models_sources = ["ollama_tags"]
 
 # --- OpenAI-совместимые облачные и локальные поставщики (ТЗ семейств Э7; ресерч 01 §2.1, арх §4.2) ---
@@ -309,6 +313,8 @@ max_tokens_field = "max_tokens"
 reasoning_style = "none"
 
 [ollama_openai]
+active_model_only = true
+running_source = "ollama_running"
 # Ollama через OpenAI-слой (`http://<хост>:11434/v1`); родной API — диалект `ollama` семейства OLLAMA_NATIVE.
 tools_placement = "field"
 mid_system = "native"

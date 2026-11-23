@@ -19,7 +19,7 @@ import dataclasses
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_GLOBAL
-from kernel.notifications import SEVERITY_DEBUG, SEVERITY_ERROR, SEVERITY_WARNING
+from kernel.notifications import SEVERITY_DEBUG, SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from modules.inference import state
 from modules.inference.agents import regulations, self_info
 from modules.inference.build import request as request_builder
@@ -110,11 +110,9 @@ async def _generate(ctx, agent_id, failed_at, control):
     again = selection.lists_to_ask_again(ctx, regs, fresh, now)
     if again:
         await selection.discover(ctx, again, now, on_miss=True)
-    candidates, reason = selection.chain(ctx, regs)
+    candidates, reason = selection.chain(ctx, regs, defer_active=True)
     if not candidates:
-        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.provider_unavailable',
-                                 f'инференс не настроен: {reason}; запустите LM Studio или выберите провайдера '
-                                 f'(агент {agent_id.value})')
+        _provider_unavailable(ctx, agent_id, reason)
         return None
     generation = state.SETTINGS.generation
     position = 0
@@ -126,12 +124,24 @@ async def _generate(ctx, agent_id, failed_at, control):
         if slot is slots.GONE:
             return None
         try:
-            failure = await _attempt(ctx, agent_id, regs, provider, model, attempt,
-                                     failed_at if attempt == 0 else None, control)
+            reason = None
+            if isinstance(model, selection.ActiveChoice):
+                phase.set_phase(ctx, agent_id, phase.PREPARING)
+                model, reason = await selection.active_model(ctx, provider, model)
+            control.check()
+            if reason is None:
+                failure = await _attempt(ctx, agent_id, regs, provider, model, attempt,
+                                         failed_at if attempt == 0 else None, control)
         finally:
             if slot is not None:
                 slot.release()                           # место — на попытку: пауза перед повтором его не держит
         control.check()
+        if reason is not None:
+            if position + 1 < len(candidates) and (attempt == 0 or generation.retry_policy == POLICY_CHAIN):
+                position += 1
+                continue
+            _provider_unavailable(ctx, agent_id, reason)
+            return None
         if failure is None:
             return None
         kind, error, message_id, anchor = failure
@@ -161,6 +171,11 @@ async def _generate(ctx, agent_id, failed_at, control):
         attempt += 1
         if not gate.wants_generation(ctx, agent_id):
             return None
+
+
+def _provider_unavailable(ctx, agent_id, reason):
+    ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.provider_unavailable',
+                             f'инференс не настроен: {reason} (агент {agent_id.value})')
 
 
 def _backoff(ctx, base, attempt):
@@ -322,6 +337,8 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
             portion = await source.next(talon)
             record.stopwatch.restart()
             at = bank.now(ctx)
+            if 'reported_model' in portion:
+                meter.reported_model = portion['reported_model']
             meter.portion(portion['events'], at)
             if state.EPOCH.get() != epoch or not ctx.kernel_activity_exists_atomic(agent_id):
                 return None                              # мир сменился или агента нет: писать некуда
@@ -439,7 +456,12 @@ async def _forms_async(ctx, messages, regs, provider, info):
     found, economy = regs.try_get(regulations.ECONOMY)
     if not found:
         economy = regulations.provider_economy(provider)
-    return await prepare.prepare_async(ctx, messages, provider, info, economy)
+    forms = await prepare.prepare_async(ctx, messages, provider, info, economy)
+    if not info.modalities_known and any(form.note for form in forms.values()):
+        ctx.kernel_notify_atomic(SEVERITY_INFO, 'inference.model_modalities_unknown',
+                                 f'«{provider.name}/{info.name}»: модальности модели неизвестны, '
+                                 'вложения подготовлены по консервативной политике')
+    return forms
 
 
 async def _build_async(ctx, agent_id, regs, provider, model, quirks, info, failed_at):

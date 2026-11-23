@@ -52,10 +52,13 @@ class OpenAIStandCase(InferenceStandCase):
         self.stub = HttpStub()
         self.addCleanup(self.stub.close)
         # LM Studio даёт сведения о моделях — его спрашивают и при заданной модели (ТЗ 2.2д §2)
-        self.stub.on('/api/v1/models', Reply(200, [fixture('models_v1.json')], content_type='application/json'))
+        self.stub.on('/api/v1/models', self.catalogue_reply())
         self.SETTINGS_TAIL = lab_section(self.base_url(), **self.LAB) + self.MORE
         self.CURRENT = self.current_text()
         await super().asyncSetUp()
+
+    def catalogue_reply(self):
+        return Reply(200, [fixture('models_v1.json')], content_type='application/json')
 
     def current_text(self):
         """Текущий файл настроек модуля до загрузки (что вписал человек) — по умолчанию нет."""
@@ -317,6 +320,9 @@ class CutStreamTest(OpenAIStandCase):
 
 class DefaultModelTest(OpenAIStandCase):
     LAB = {'model': ''}
+
+    def catalogue_reply(self):
+        return Reply(404)
 
     async def asyncSetUp(self):
         await super().asyncSetUp()

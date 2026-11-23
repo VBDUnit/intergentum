@@ -15,7 +15,7 @@
 (`[render].converted_note`, ТЗ 2.2д §3): модель знает, что видит не оригинал. Инференс типов не знает — подпись общая,
 по двум типам; у заглушки и выброса подписи нет.
 
-Кеш форм — по ключу «id чанка, состав модулей, провайдер, модель, уровень экономии» (чанки неизменяемы): хранит
+Кеш форм учитывает чанк, состав модулей, провайдера, модель с модальностями и уровень экономии: хранит
 итоговый чанк, байты нативного вложения читаются при каждой сборке (менеджер блоков вправе охладить тело). В снимок не
 входит."""
 import dataclasses
@@ -258,7 +258,7 @@ async def prepare_async(ctx, messages, provider, info, economy):
             key = str(chunk.id)
             if key in out:
                 continue
-            cache_key = (key, modules, provider.name, info.name, economy)
+            cache_key = (key, modules, provider.name, info.name, info.base_name, info.modalities, economy)
             found, entry = state.POLITICS_FORMS.try_get(cache_key)
             if found:
                 form, final = entry

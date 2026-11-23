@@ -147,6 +147,7 @@ class StreamParser:
 
     def __init__(self, wire):
         self._reader = _Reader()
+        self.reported_model = None
         self._finish = None
         self._usage = None
         self.done = False
@@ -157,6 +158,7 @@ class StreamParser:
         if self.done or not line:
             return []
         chunk = _object(line)
+        self.reported_model = chunk.get('model') or self.reported_model
         events = self._reader.events(chunk)
         if chunk.get('done') is True:
             self.done = True
@@ -176,7 +178,8 @@ class StreamParser:
 def parse_whole(text):
     chunk = _object(text.strip())
     events = _Reader().events(chunk)
-    return events + [{'kind': 'finish', 'reason': chunk.get('done_reason') or 'stop', 'usage': usage_rows(chunk)}]
+    return events + [{'kind': 'finish', 'reported_model': chunk.get('model'),
+                      'reason': chunk.get('done_reason') or 'stop', 'usage': usage_rows(chunk)}]
 
 
 class OllamaFamily(family.Family):
