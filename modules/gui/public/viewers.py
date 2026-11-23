@@ -18,6 +18,7 @@ Id просмотрщика — `<модуль>.<имя папки>`: имя п�
 import dataclasses
 import os
 
+from sync.atomic import Atomic
 from sync.collections_concurrent import ConcurrentDict
 
 from modules.gui import state
@@ -30,6 +31,7 @@ VIEW_MAX_KEYS = 64
 VIEW_MAX_KEY = 64
 VIEW_MAX_LIST = 256
 VIEW_MAX_TEXT = 1024
+_document_revision = Atomic(0)
 
 
 class ViewerTypeTakenError(ValueError):
@@ -55,6 +57,7 @@ class Viewer:
     #: Необязательная публичная async-функция сведений о представлении (без тяжёлой подготовки).
     describe: str | None = None
     embedded: bool = False
+    revision: int = dataclasses.field(default=0, compare=False)
 
     @property
     def id(self):
@@ -130,8 +133,20 @@ def reset():
 
 
 def _announce():
+    value = {'types': registry_value(), 'documents': document_versions()}
     for server in state.SERVERS.values_snapshot():
-        server.broadcaster.queue_notice('viewers', registry_value())
+        server.broadcaster.queue_notice('viewers', value)
+
+
+def document_versions():
+    """Версии регистраций в этом процессе. В снимок они не входят."""
+    return {viewer_id: viewer.revision for viewer_id, viewer in state.VIEWERS.snapshot()}
+
+
+def _versioned(viewer, previous):
+    if viewer == previous:
+        return previous
+    return dataclasses.replace(viewer, revision=_document_revision.increment() + 1)
 
 
 def registry_value():
@@ -182,7 +197,7 @@ def register(ctx, owner, content_types, viewer):
     previous = viewer_by_id(viewer.id)
     if previous is not None and previous.embedded and not viewer.embedded:
         viewer = dataclasses.replace(viewer, embedded=True)
-    state.VIEWERS.set(viewer.id, viewer)
+    state.VIEWERS.set(viewer.id, _versioned(viewer, previous))
     for content_type in normalized:
         state.VIEWER_TYPES.set(content_type, viewer.id)
     _announce()
@@ -267,9 +282,14 @@ def restore(value):
     """Реестр из I-состояния снимка. Записи нет — реестр как есть: набор модулей процесса тот же, их скан уже прошёл."""
     if not value:
         return
-    reset()
+    previous = dict(state.VIEWERS.snapshot())
+    viewers = ConcurrentDict(name='gui-viewers')
+    types = ConcurrentDict(name='gui-viewer-types')
     for item in value['viewers']:
         viewer = Viewer.from_value(item)
-        state.VIEWERS.set(viewer.id, viewer)
+        viewers.set(viewer.id, _versioned(viewer, previous.get(viewer.id)))
     for content_type, viewer_id in value['types'].items():
-        state.VIEWER_TYPES.set(content_type, viewer_id)
+        types.set(content_type, viewer_id)
+    state.VIEWERS = viewers
+    state.VIEWER_TYPES = types
+    _announce()

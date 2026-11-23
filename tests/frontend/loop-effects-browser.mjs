@@ -88,11 +88,28 @@ async function run() {
     check(engine.setNodeSize(body, 500, 500, { animate: false }), 'resize actual node');
     tick(); tick(); geometry(body, slot);
     check(Math.abs(ov.aabb[slot * 4 + 2] - ov.aabb[slot * 4] - beforeResize) > 1, 'sprite width updates with card resize');
+    const pos = [0, 0], overview = engine.getCamera(), view = engine._view();
+    R26.math.getWorldPos(engine.universe, body, pos);
+    const size = engine.screenRectOf(body), worldWidth = size.w / overview.k;
+    const zoomOnStars = width => {
+      engine.flyToPoint(pos[0], pos[1] - size.h / overview.k * 0.77, 0, width / worldWidth);
+      engine.step(1 / 60); tick();
+    };
+    zoomOnStars(view.w * 0.5);
+    const visibleOpacity = ov.opOut[slot];
+    zoomOnStars(view.w * 0.76);
+    check(ov.views[slot] && ov.opOut[slot] > 0 && ov.opOut[slot] < visibleOpacity, 'oversized stars begin to fade');
+    zoomOnStars(view.w * 1.05);
+    check(!ov.views[slot] && !ov.animating() && sprite() === slot, 'fully hidden stars stop keeping the graph awake');
+    zoomOnStars(view.w * 0.5);
+    check(ov.views[slot] && ov.opOut[slot] >= visibleOpacity - 0.02, 'stars reappear when zooming out within the same incident');
+    zoomOnStars(view.w * 1.05);
     await publish([stage('healed')]); tick();
     check(ov.opTo[slot] === 0 && ov.opDur[slot] === 1 && ov.opFrom[slot] > 0 &&
       ov.opFrom[slot] === ov.op[slot], 'exit starts from current opacity');
     now = LOOP_FADE_MS - 1; tick(); check(sprite() === slot, 'exit retains same sprite');
     now = LOOP_FADE_MS; tick(); check(sprite() < 0, 'exit removes sprite');
+    engine.flyToPoint(overview.cx, overview.cy, 0, overview.k);
     await publish([stage('treating')]); tick(); tick(); check(sprite() >= 0, 'treating catches coalesced looping');
     await publish([
       B.activity({ id: 'room', kind: 'room', rootId: 'parent', createdUs: 1 }),

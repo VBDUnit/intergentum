@@ -99,6 +99,7 @@ export const INTENT = Object.freeze({
   // фазе — публичная inference_abort_generation. stop_generation { activity } → value: { stopped } (false — генерации
   // уже нет). Нет модуля инференса — отказ no_function.
   STOP_GENERATION: 'stop_generation',
+  CLOCK_SAMPLE: 'clock_sample',
   DELETE_MESSAGE: 'delete_message',
   // args: { task: строка, chunks?: [вложения] } — новый агент от GUI с задачей первым сообщением (плашка GUI-ноды)
   // → value: { activity: id }. Задача пустая и вложений нет — модуль gui пишет первое сообщение сам: шаблон настройки

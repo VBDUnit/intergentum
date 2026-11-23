@@ -149,17 +149,22 @@
   // Волны не заменяют друг друга — добавляются в список линии и складываются.
   P.glow = function (h, o) {
     const s = this._slot(h); if (s < 0) return false;
+    const A = this.assets[this.asset[s]], G0 = A?.glow || {};
+    o = o || {};
+    const dir = o.dir === 'back' || o.dir === -1 ? -1 : 1;
     // Д-43: связь нарисована наконечниками на родословной — блик бежит по рёбрам пути (вместо волны по штрихам)
-    if (this.cfg.lineageHeads && this.lgN[s] > 0) {
+    const C = this.cfg, u = this.e.universe, a = this.bA[s], b = this.bB[s];
+    if (C.lineageHeads && this.kind[s] === O.KIND.LINK && this.arrow[s] && A?.type === 'dash' &&
+        u.gen[a] === this.gA[s] && u.gen[b] === this.gB[s] && C.edgeThick * this.e.camera.scale >= C.edgeMinThick &&
+        u.lineagePath(a, b)) {
       if (this.cfg.lineageGlow === false) return false;
-      const A0 = this.assets[this.asset[s]], ms = num(o && o.ms, num(A0 && A0.glow && A0.glow.ms, 900));
-      (this._lgPulses || (this._lgPulses = [])).push({ s, g: this.slotGen[s], t0: this._now(), dur: Math.max(0.05, ms / 1000), dir: o && (o.dir === 'back' || o.dir === -1) ? -1 : 1, rec: null });
+      const ms = num(o.ms, num(G0.ms, 900));
+      (this._lgPulses || (this._lgPulses = [])).push({ s, g: this.slotGen[s], t0: this._now(), dur: Math.max(0.05, ms / 1000),
+        dir, peak: num(o.peak, num(G0.peak, 1)), rec: null });
       if (this.e.wakeUpDude) this.e.wakeUpDude();
       return true;
     }
-    const A = this.assets[this.asset[s]], G0 = A && A.glow ? A.glow : {}, st = this._dst(s);
-    o = o || {};
-    const dir = o.dir === 'back' || o.dir === -1 ? -1 : 1;
+    const st = this._dst(s);
     st.waves.push({ t0: this._now(), dur: Math.max(0.01, num(o.ms, num(G0.ms, 900)) / 1000), peak: num(o.peak, num(G0.peak, 1)), w: Math.max(0.001, num(o.width, num(G0.width, 0.12))),
       sp: Math.max(0, num(o.sigmaPer, num(G0.sigmaPer, 1.2))), tl: Math.max(0.1, num(o.tail, num(G0.tail, 1))), dir });
     if (this.e.wakeUpDude) this.e.wakeUpDude();
@@ -597,46 +602,28 @@
   // ══ Д-43 · НАКОНЕЧНИКИ НА ЛИНИИ РОДОСЛОВНОЙ (TZ_D43_nakonechniki_na_rodoslovnoy.md) ══
   // Связь между предком и потомком одной комнаты, на пути между ними только узелки (или никого), — дуга не рисуется,
   // наконечники ставит цикл рёбер (dom._edges) на концах рёбер пути. Здесь: путь каждой связи и пометки рёбрам —
-  // каждый кадр оверлея при включённом режиме: O(рёбер) на индекс «ребро в тело» + ≤ 16 шагов на связь, без аллокаций.
+  // каждый кадр оверлея при включённом режиме: индекс рёбер общий с укладкой, до 16 шагов на направление.
   P._lineagePrep = function (u, dom, cam) {
-    const CFG = this.cfg, N = u.count, E = u.edgeCount, CLSR = R26.Universe.CLS.ROOM;
+    const CFG = this.cfg, E = u.edgeCount;
     this._lgWasOn = true;
-    let ein = this._lgIn; if (!ein || ein.length < N) ein = this._lgIn = new Int32Array(Math.max(N, 1024));
-    ein.fill(-1, 0, N);
-    for (let e = 0; e < E; e++) { const a = u.edgeSrc[e], b = u.edgeDst[e]; if (a >= 0 && b >= 0) ein[b] = e; }
     if (!dom._ehBits || dom._ehBits.length < E) { const c = Math.max(E * 2, 256); const nb = new Uint8Array(c); if (dom._ehBits) nb.set(dom._ehBits); dom._ehBits = nb; dom._ehH = dom._ehH || []; dom._ehList = dom._ehList || new Int32Array(64); }
     const EB = dom._ehBits, EH = dom._ehH;
     for (let k = 0; k < (dom._ehN | 0); k++) { const e = dom._ehList[k]; EB[e] = 0; EH[2 * e] = EH[2 * e + 1] = null; }
     dom._ehN = 0;
-    const hideThin = CFG.edgeThick * cam.scale < CFG.edgeMinThick, emAny = dom._emAny();
+    const hideThin = CFG.edgeThick * cam.scale < CFG.edgeMinThick;
     const lgE = this.lgE;
-    // от потомка вверх по входящим рёбрам до предка; промежуточные — только узелки; путь — в lgE[s·16 …] (от потомка)
-    const walk = (s, desc, anc) => {
-      let v = desc, k = 0;
-      while (k < 16) {
-        const e = ein[v]; if (e < 0) return 0;
-        if (emAny && dom._emModeOf(u, v) !== 0) return 0;   // ребро скрыто режимом линии к эмиттеру — дуга
-        lgE[s * 16 + k++] = e;
-        const p = u.edgeSrc[e];
-        if (p === anc) return k;
-        if (!(u.flags[p] & 1) || u.cls[p] === CLSR || !u.is_bead(p)) return 0;   // живая нода или комната посередине — дуга
-        v = p;
-      }
-      return 0;
-    };
     const mark = (e, side, H) => { if (!EB[e]) { if (dom._ehN >= dom._ehList.length) { const l = new Int32Array(dom._ehList.length * 2); l.set(dom._ehList); dom._ehList = l; } dom._ehList[dom._ehN++] = e; } EB[e] |= side ? 2 : 1; EH[2 * e + side] = H; };
     for (let n = 0; n < this.liveN; n++) {
       const s = this.live[n]; this.lgN[s] = 0;
       if (this.kind[s] !== 1 || hideThin || !this.arrow[s]) continue;
       const a = this.bA[s], b = this.bB[s];
       if (a < 0 || b < 0 || !(u.flags[a] & 1) || !(u.flags[b] & 1) || (u.gen[a] | 0) !== this.gA[s] || (u.gen[b] | 0) !== this.gB[s]) continue;
-      if (u.roomIdx[a] !== u.roomIdx[b] || u.cls[a] === CLSR || u.cls[b] === CLSR) continue;   // межкомнатные и комнаты — дуга
       const A = this.assets[this.asset[s]]; if (!A || !A.ready || A.type !== 'dash') continue;
       const hA = this._headOf(A, this.headA[s]), hB = this._headOf(A, this.headB[s]);
       if ((this.headA[s] >= 0 && !hA) || (this.headB[s] >= 0 && !hB)) continue;   // наконечник ещё не загружен — дуга
-      let k = walk(s, b, a), up = 1;
-      if (!k) { k = walk(s, a, b); up = 0; }
-      if (!k) continue;
+      const path = u.lineagePath(a, b, lgE, s * 16);
+      if (!path) continue;
+      const k = Math.abs(path), up = path > 0 ? 1 : 0;
       this.lgN[s] = k; this.lgUp[s] = up;
       // бит 4 — ребро на пути связи (своя непрозрачность lineageLinkOpacity); наконечники — биты 1/2
       for (let q = 0; q < k; q++) { const e = lgE[s * 16 + q]; if (!EB[e]) { if (dom._ehN >= dom._ehList.length) { const l = new Int32Array(dom._ehList.length * 2); l.set(dom._ehList); dom._ehList = l; } dom._ehList[dom._ehN++] = e; } EB[e] |= 4; }
@@ -676,27 +663,37 @@
     const mat = this._lgM2 || (this._lgM2 = new Float32Array(6)), st = this._lgSt || (this._lgSt = { ar: [null], gl: [null] });
     for (let q = L.length - 1; q >= 0; q--) {
       const P0 = L[q], s = P0.s, t = (now - P0.t0) / P0.dur;
-      const dead = t >= 1 || !(this.flags[s] & 1) || this.slotGen[s] !== P0.g || !(this.lgN[s] > 0);
+      const dead = t >= 1 || !(this.flags[s] & 1) || this.slotGen[s] !== P0.g;
       if (dead) { if (P0.rec && P0.rec.el.parentNode) P0.rec.el.parentNode.removeChild(P0.rec.el); L.splice(q, 1); continue; }
       const k = this.lgN[s], A = this.assets[this.asset[s]];
-      let all = true, tot = 0, T = 0;
-      for (let j = 0; j < k; j++) { const e = this.lgE[s * 16 + j]; if (HST[e] !== fr) { all = false; break; } tot += Math.hypot(HX2[e] - HX1[e], HY2[e] - HY1[e]); if (HTH[e] > T) T = HTH[e]; }
+      let all = true, tot = 0;
+      for (let j = 0; j < k; j++) { const e = this.lgE[s * 16 + j]; if (HST[e] !== fr) { all = false; break; } tot += Math.hypot(HX2[e] - HX1[e], HY2[e] - HY1[e]); }
       if (!all || !(tot > 1) || !A || !A.glow) { if (P0.rec && P0.rec.el.parentNode) P0.rec.el.parentNode.removeChild(P0.rec.el); continue; }
       // от отправителя к получателю: путь в lgE — от потомка к предку; рёбра идут предок → потомок
       const fromAnc = (P0.dir > 0) === (this.lgUp[s] === 1);
-      let want = (fromAnc ? t : 1 - t) * tot, px = 0, py = 0, dx = 1, dy = 0;
+      let want = (fromAnc ? t : 1 - t) * tot, px = 0, py = 0, dx = 1, dy = 0, thick = 0;
       for (let j = k - 1; j >= 0; j--) {
         const e = this.lgE[s * 16 + j], l = Math.hypot(HX2[e] - HX1[e], HY2[e] - HY1[e]);
-        if (want <= l || j === 0) { const f = l > 0 ? Math.min(1, want / l) : 0; px = HX1[e] + (HX2[e] - HX1[e]) * f; py = HY1[e] + (HY2[e] - HY1[e]) * f; dx = (HX2[e] - HX1[e]) / (l || 1); dy = (HY2[e] - HY1[e]) / (l || 1); break; }
+        if (want <= l || j === 0) {
+          const f = l > 0 ? Math.min(1, want / l) : 0;
+          px = HX1[e] + (HX2[e] - HX1[e]) * f; py = HY1[e] + (HY2[e] - HY1[e]) * f;
+          dx = (HX2[e] - HX1[e]) / (l || 1); dy = (HY2[e] - HY1[e]) / (l || 1); thick = HTH[e];
+          break;
+        }
         want -= l;
       }
       if (!P0.rec) { const el = document.createElement('div'); el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;background-repeat:no-repeat;pointer-events:none;'; P0.rec = { el, tr: '', bg: '', sz: '', ps: '', op: '' }; }
       if (P0.rec.el.parentNode !== dom.edgesLayer) dom.edgesLayer.appendChild(P0.rec.el);
-      const core = A.core, Tg = Math.max(T, 1.5) * (A.glow.arrowThick || 1) * (+this.cfg.lineageHeadMul || 3), w = Math.max(10, Tg * 4);
-      if (!R26.OverlayGeom.pinMatrix(core.p0[0], core.p0[1], core.p1[0], core.p1[1], px - dx * w / 2, py - dy * w / 2, px + dx * w / 2, py + dy * w / 2, Tg / core.thick, mat)) continue;
-      const env = Math.min(1, 6 * t, 6 * (1 - t));
+      const core = A.core, [fw, fh] = A.fsize;
+      // Размер в пикселях относится ко всему кадру атласа, включая размытие, а не к тонкой полосе его ядра.
+      const minPx = num(this.cfg.lineagePulseMinPx, 22), maxPx = Math.max(minPx, num(this.cfg.lineagePulseMaxPx, 48));
+      const scale = Math.min(maxPx, minPx + 8 * thick) / Math.hypot(fw, fh);
+      const half = Math.hypot(core.p1[0] - core.p0[0], core.p1[1] - core.p0[1]) * scale / 2;
+      if (!R26.OverlayGeom.pinMatrix(core.p0[0], core.p0[1], core.p1[0], core.p1[1],
+        px - dx * half, py - dy * half, px + dx * half, py + dy * half, scale, mat)) continue;
+      const env = Math.max(0, Math.min(P0.peak, 6 * t * P0.peak, 6 * (1 - t) * P0.peak, 1));
       st.gl[0] = P0.rec;
-      this._dashPut(st, 'gl', 0, A, A.glow.frame, glowMat(mat, A.glow.scale, A.fsize[0], A.fsize[1]), env, 'w', A.fsize[0], A.fsize[1]);
+      this._dashPut(st, 'gl', 0, A, Math.min(A.glow.frame, A.unfoldFrame), mat, env, tone, fw, fh);
     }
   };
   // попадание по связи в режиме наконечников: отрезки рёбер пути, нарисованные в последнем кадре

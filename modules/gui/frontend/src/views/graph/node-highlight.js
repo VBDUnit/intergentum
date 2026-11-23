@@ -2,12 +2,12 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 /* ПОДСВЕТКА НОДЫ ИЗВНЕ И МАРКЕР ОТКРЫТЫХ НАСТРОЕК — единственный хозяин engine.setHighlight (владелец, 15.10.2026).
 
-   Подсветка у движка одна на мир. Кто её хочет — только через шину, решает только этот файл:
+   Заливка и обводка у движка — отдельные эффекты. Кто их хочет — сообщает через шину:
    - 'hovered' из другого представления (мышь над строкой дерева) — подсвечено наведённое, пока наведено;
-   - 'settingsOf' — чьи настройки на виду в панели (ставит activity-settings/settings-focus.js): подсвечена её нода,
+   - 'settingsOf' — чьи настройки на виду в панели (ставит activity-settings/settings-focus.js): обведена её нода,
      а если нода за краем экрана — на неё указывает маркер у края (оверлей движка; щелчок по маркеру — перелёт);
-   - 'settingsQuiet' — в настройках этой активности в работе поле с разметкой node_highlight = false (цвет): нода
-     настроек не подсвечивается, чтобы был виден её настоящий цвет.
+   - 'settingsQuiet' — в работе поле с разметкой node_highlight = false (цвет): у комнаты снимается заливка,
+     чтобы был виден её настоящий цвет. Обводка ноды сохраняется.
    - 'highlightGroup' — { ids: [id] }: подсвечены сразу несколько нод (наведение на «Написать всем» — получатели);
      у движка это отдельные эффекты 'highlight' на каждое тело (addNodeEffect), не
      одна-на-мир подсветка — с ней не спорят.
@@ -20,6 +20,7 @@ import { Bus } from '../../core/bus.js';
 import { t, Lang } from '../../core/lang/index.js';
 import { activityLook } from '../activity-look.js';
 import { activitySettingsTexts as AT } from '../../activity-settings/texts.js';
+import { KIND } from '../../world/world.js';
 
 const STYLE = 'fmaos-settings-of';
 const actId = (v) => (v && v.kind === 'activity' ? v.id : null);
@@ -27,7 +28,7 @@ const actId = (v) => (v && v.kind === 'activity' ? v.id : null);
 export function createNodeHighlight(engine, binding, mirror, ownFrom) {
   const ov = engine.overlay;
   let hoverId = null, settingsId = null, quietId = null;
-  let marker = -1, markerBody = -1;
+  let marker = -1, markerBody = -1, outline = -1;
   let groupIds = [];
   const group = new Map();          // тело → хэндл эффекта
   if (ov) ov.defineMarkerStyle(STYLE, {
@@ -49,9 +50,11 @@ export function createNodeHighlight(engine, binding, mirror, ownFrom) {
   // всё состояние → движок; зовётся на любое изменение
   function apply() {
     const hover = bodyOf(hoverId);
-    const own = settingsId && quietId !== settingsId ? bodyOf(settingsId) : -1;
-    const hl = hover >= 0 ? hover : own;
+    const own = bodyOf(settingsId), slot = mirror.byId.get(settingsId);
+    const room = slot !== undefined && mirror.A.kind[slot] === KIND.ROOM;
+    const hl = hover >= 0 ? hover : room && quietId !== settingsId ? own : -1;
     engine.setHighlight(hl >= 0 ? hl : null);
+    outline = engine.setOutlineHighlight(own >= 0 && !room ? own : null);
     if (ov) {
       const body = bodyOf(settingsId);
       if (body !== markerBody || (body >= 0 && !ov.isLive(marker))) {
@@ -89,11 +92,11 @@ export function createNodeHighlight(engine, binding, mirror, ownFrom) {
   return {
     /* такт графа: тело родилось позже или сменилось */
     sync() {
-      if (settingsId && bodyOf(settingsId) !== markerBody) apply();
+      if (settingsId && (bodyOf(settingsId) !== markerBody || (outline >= 0 && !engine.nodeFx.isLive(outline)))) apply();
       else if ((groupIds.length || group.size) && groupStale()) { applyGroup(); engine.wakeUpDude(); }
     },
     // отладка из консоли: на какое тело маркер
     get markerBody() { return ov && marker >= 0 && ov.isLive(marker) ? markerBody : -1; },
-    destroy() { for (const off of offs) off(); dropMarker(); engine.setHighlight(null); groupIds = []; applyGroup(); },
+    destroy() { for (const off of offs) off(); dropMarker(); engine.setHighlight(null); engine.setOutlineHighlight(null); groupIds = []; applyGroup(); },
   };
 }

@@ -119,6 +119,25 @@ class RegistryTest(ViewersCase):
         main.restore_state(None, value, (), None)
         self.assertEqual(viewers.viewer_for_type('text/x-probe').id, f'{PROBE}.probe_view')
 
+    async def test_document_version_tracks_registration_and_reports_the_two_404s(self):
+        viewers = importlib.import_module('modules.gui.public.viewers')
+        viewer_id = f'{PROBE}.probe_view'
+        original = viewers.i_state()
+        self.addCleanup(viewers.restore, original)
+        before = viewers.document_versions()[viewer_id]
+        self.assertEqual(self.hello_of(self.stream)['viewer_documents'][viewer_id], before)
+        viewers.restore(original)
+        self.assertEqual(viewers.document_versions()[viewer_id], before)
+        changed = {**original, 'viewers': [dict(item, folder='missing-fixture-directory')
+                   if item['name'] == 'probe_view' else item for item in original['viewers']]}
+        viewers.restore(changed)
+        self.assertGreater(viewers.document_versions()[viewer_id], before)
+        missing = await self.request('GET', f'/api/viewer/{viewer_id}', self.headers())
+        self.assertEqual((missing.status, missing.headers['x-viewer-error']), (404, 'missing_files'))
+        unknown = await self.request('GET', '/api/viewer/missing.viewer', self.headers())
+        self.assertEqual((unknown.status, unknown.headers['x-viewer-error']), (404, 'unregistered'))
+        self.assertNotIn(b'missing-fixture-directory', missing.body)
+
 
 class InlineTest(ViewersCase):
     async def test_inline_by_manifest_or_setting_masks(self):

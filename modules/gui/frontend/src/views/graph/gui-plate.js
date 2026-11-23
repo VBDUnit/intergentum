@@ -39,10 +39,10 @@ const FROM = 'gui-plate';
 
 const INFERENCE_SETTINGS = 'settings:inference';   // файл настроек модуля инференса (провайдеры)
 
-export function createGuiPlate({ engine, mirror, commands, uploads, reach, links, panel, clipIcon }) {
+export function createGuiPlate({ engine, mirror, commands, uploads, reach, links, panel, windowClock, clipIcon }) {
   const root = document.createElement('div');
   root.style.cssText = 'position:absolute;inset:0;';
-  root.innerHTML = '<div class="g-root"><div class="g-hi"></div>'
+  root.innerHTML = '<div class="g-root"><div class="g-head"><div class="g-hi"></div></div>'
     + '<div class="g-setup" hidden><div class="g-setup__text"></div><div class="g-setup__list"></div>'
     + '<div class="g-row"><div class="g-setup__note" hidden></div><button class="g-btn g-setup__cfg" type="button"></button></div></div>'
     + '<div class="g-field"><textarea class="g-ta" spellcheck="false"></textarea>'
@@ -64,6 +64,7 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   const cfgBtn = root.querySelector('.g-setup__cfg');
   const mainParts = [root.querySelector('.g-field'), [...root.querySelectorAll('.g-row')].find((r) => !setupEl.contains(r))];   // .g-files — по вложениям, см. ниже
   bindText(root.querySelector('.g-hi'), guiTexts.hello);
+  const clock = windowClock?.mount(root.querySelector('.g-head'), 'plate', false);
   bindAttr(ta, 'placeholder', guiTexts.task);
   bindAttr(clip, ['title', 'aria-label'], guiTexts.attach);
   bindText(btn, guiTexts.createAgent);
@@ -299,11 +300,16 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     renderProviders(list);
     setSetup(!list.some((p) => p.name === prov));
   });
-  c.destroy = () => { offGui(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
+  c.destroy = () => { clock?.destroy(); offGui(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
 
-  const setLod = (lod) => { root.setAttribute('data-ctrl-lod', String(lod)); ta.readOnly = lod !== 2; ta.tabIndex = lod === 2 ? 0 : -1; };
+  const setLod = (lod) => {
+    root.setAttribute('data-ctrl-lod', String(lod));
+    ta.readOnly = lod !== 2;
+    ta.tabIndex = lod === 2 ? 0 : -1;
+    clock?.setShown(lod === 2);
+  };
   c.onShow = (nodeId, ctx) => { c.node = nodeId; setLod(ctx.lod); };
-  c.onHide = () => { c.node = null; };
+  c.onHide = () => { c.node = null; clock?.setShown(false); };
   c.onLODChanged = setLod;
   c.canScroll = () => ta.scrollHeight > ta.clientHeight + 1;
   // файлы из ОС, брошенные на ноду GUI (file-drop.js) — вложениями к задаче, как через скрепку; на мелком LOD и в выборе

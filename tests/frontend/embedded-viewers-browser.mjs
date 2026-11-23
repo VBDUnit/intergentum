@@ -6,6 +6,7 @@ import { buildModel } from '../../modules/gui/frontend/src/files/settings/model.
 import { Lang } from '../../modules/gui/frontend/src/core/lang/index.js';
 import { defineCustomTabKind } from '../../modules/gui/frontend/src/custom-tabs/custom-tabs.js';
 import { setModuleViewers } from '../../modules/gui/frontend/src/viewers/module-viewers.js';
+import { createEmbeddedViewers } from '../../modules/gui/frontend/src/viewers/embedded-viewer.js';
 
 const tick = (ms = 35) => new Promise(resolve => setTimeout(resolve, ms));
 async function until(test) {
@@ -25,6 +26,38 @@ window.addEventListener('message', event => {
 const saw = (v, more = () => true) => outputs.some(x => x.value === v && more(x));
 const speedFrames = [];
 window.addEventListener('message', event => { if (event.data?.speedTest) speedFrames.push(event.data); });
+
+async function hiddenMount() {
+  const host = add(), loads = [];
+  const group = createEmbeddedViewers(host, {
+    lang: () => 'en', onLang: () => () => {},
+    load: () => new Promise(resolve => loads.push(resolve)),
+  });
+  let ticks = 0;
+  const receive = event => { if (event.data === 'hidden-mount-test') ticks++; };
+  window.addEventListener('message', receive);
+  group.setVisible(false);
+  const slot = group.api.mount(host, 'timer');
+  check(loads.length === 0 && !host.querySelector('iframe'), 'mounting in a hidden tab does not begin document loading');
+  group.setVisible(true);
+  group.setVisible(false);
+  group.setVisible(true);
+  loads[0]('<script>throw new Error("stale document")</script>');
+  await tick();
+  check(!host.querySelector('iframe'), 'a response from before hiding cannot mount after reentry');
+  loads[1]('<script>setInterval(()=>parent.postMessage("hidden-mount-test","*"),30)</script>');
+  await until(() => ticks > 0);
+  group.setVisible(false);
+  check(!host.querySelector('iframe'), 'hiding destroys the frame that owns a running timer');
+  await tick(80);
+  const stopped = ticks;
+  await tick(200);
+  check(ticks === stopped, 'the hidden timer no longer sends messages');
+  slot.destroy();
+  group.destroy();
+  window.removeEventListener('message', receive);
+  host.remove();
+}
 
 async function settings() {
   const template = '#@ viewer = "chart"\n#@ refresh_ms = 70\nlevel = "initial"\n\n' +
@@ -72,6 +105,7 @@ async function settings() {
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await until(() => wrote);
   tab.setVisible(false);
+  check(!host.querySelector('iframe'), 'hiding a settings tab removes its frames synchronously');
   const before = reads;
   pending.get('level')({ value: 'stale', viewer_data: { n: 99 } });
   pending.get('plain')?.({ value: 'stale' });
@@ -81,7 +115,18 @@ async function settings() {
   await until(() => pending.has('level'));
   pending.get('level')({ value: 'fallback' });
   await until(() => saw('fallback'));
-  check(chart === host.querySelector('iframe[title="chart"]') && !saw(99), 'show resumes polling and forwards value when viewer_data is absent');
+  check(chart !== host.querySelector('iframe[title="chart"]') && !saw(99), 'show remounts once and forwards value when viewer_data is absent');
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  try {
+    document.dispatchEvent(new Event('visibilitychange'));
+    const beforeBackground = reads;
+    for (const flush of [...pending.values()]) flush({ value: 'background', viewer_data: { n: 98 } });
+    await tick(160);
+    check(!host.querySelector('iframe') && reads === beforeBackground && !saw(98),
+      'background browser page also stops field polling and destroys its iframe');
+  } finally { delete document.hidden; }
+  document.dispatchEvent(new Event('visibilitychange'));
+  await until(() => !!host.querySelector('iframe[title="chart"]'));
   tab.destroy();
   host.remove();
 }
@@ -239,6 +284,7 @@ try {
     },
     watchRegistry: () => () => {},
   });
+  await hiddenMount();
   await settings();
   const a = custom(true), b = custom(false);
   await until(() => saw(a.marker) && saw(b.marker));
@@ -247,6 +293,20 @@ try {
   b.update({ n: 44 });
   await until(() => saw(34) && saw(44));
   check(frame === a.tab.el.querySelector('iframe'), 'trusted and isolated tabs update independent viewer instances');
+  a.tab.onHide();
+  check(!a.tab.el.querySelector('iframe'), 'trusted tab hides its viewer but keeps its model');
+  a.update({ n: 54 });
+  await tick(80);
+  check(!saw(54), 'hidden trusted viewer does not consume new data');
+  a.tab.onShow();
+  await until(() => saw(54));
+  check(a.tab.el.querySelector('iframe') !== frame, 'returning to trusted tab mounts the latest value once');
+  b.tab.onHide();
+  b.update({ n: 64 });
+  await tick(150);
+  check(!saw(64), 'hidden isolated viewer does not consume new data');
+  b.tab.onShow();
+  await until(() => saw(64));
   a.tab.destroy();
   b.update({ n: 45 });
   await until(() => saw(45));

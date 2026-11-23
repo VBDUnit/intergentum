@@ -88,7 +88,8 @@ class HelloAndFramesTest(StreamCase):
         self.assertEqual((hello['gui'], hello['room'], hello['user']), (self.activity_id.value, self.room_id.value, None))
         self.assertTrue(self.broadcaster.sessions.contains(hello['session']))
         self.assertEqual(hello['look'], {'agent_size': [336, 485], 'tool_size': [220, 293],
-                                         'nav_hint': True, 'link_len_mul': 1.2})
+                                         'nav_hint': True, 'link_len_mul': 1.2,
+                                         'clock': {'header': True, 'plate': False, 'format': 'auto', 'flash': True}})
         self.assertEqual((hello['lan_urls'], hello['qr']), ([], None))
         frames = await self.frames(exchange)
         self.assertGreater(frames[0].fields[1], hello['position'], 'кадры — после приветствия')

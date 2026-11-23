@@ -165,7 +165,8 @@ async function independentPanel() {
   await until(() => viewers.documentNow(entry.viewer));
   defineViewerKind({ defineKind(_name, value) { kind = value; }, open() {} });
   viewers.remember('outside-frustum', { name: 'source.stl', hint: 'model/stl' });
-  const panel = kind.create('outside-frustum');
+  const createPanel = source => kind.create(`${viewers.sourceEpoch}/${source}`);
+  const panel = createPanel('outside-frustum');
   panel.el.style.cssText = 'position:absolute;left:420px;top:40px;width:400px;height:300px';
   document.body.append(panel.el);
   panel.onShow();
@@ -181,7 +182,7 @@ async function independentPanel() {
   check((await replaced.promise).type === 'model/obj' && detections === 2, 'world reset with the same source ID clears stale decisions');
   replaced.release(); detectionType = 'model/stl'; world({ world: true });
   ready = false; detectBusy = previewBusy = true;
-  const delayed = kind.create('delayed');
+  const delayed = createPanel('delayed');
   delayed.el.style.cssText = 'position:absolute;left:420px;top:40px;width:400px;height:300px';
   document.body.append(delayed.el);
   delayed.onShow();
@@ -206,7 +207,7 @@ async function independentPanel() {
     'hiding the panel cancels waiting preview and releases its lease');
   delayed.destroy();
   ready = false; streamMode = true; entry.view = { stream: true };
-  const streamPanel = kind.create('outside-frustum');
+  const streamPanel = createPanel('outside-frustum');
   streamPanel.el.style.cssText = 'position:absolute;left:420px;top:40px;width:400px;height:300px';
   document.body.append(streamPanel.el); streamPanel.onShow(); await until(() => ready);
   check(released === 1, 'sandbox streams a transferred part and explicitly releases it through GUI');
@@ -341,6 +342,121 @@ async function documentPageLimit() {
   }
 }
 
+async function documentRaces() {
+  const original = window.fetch, requests = [];
+  window.fetch = (url, { signal }) => new Promise(resolve => requests.push({ url, signal, resolve }));
+  let notice;
+  const mirror = { backendSource: { origin: location.origin, token: 'fixture' },
+    listen(_type, fn) { notice = fn; return () => {}; }, watch: () => () => {} };
+  const viewers = createModuleViewers(mirror, {});
+  const entry = { viewer: 'fixture.race', view: {} };
+  const types = { text_x_probe: entry };
+  const catalog = version => notice({ kind: 'viewers', value: { types, documents: { [entry.viewer]: version } } });
+  const hello = session => notice({ kind: 'hello', value: { session, viewers: types, viewer_documents: { [entry.viewer]: 1 } } });
+  const fail = (request, reason = 'missing_files') => request.resolve(new Response('private fixture path',
+    { status: 404, headers: { 'X-Viewer-Error': reason } }));
+  try {
+    for (const lateSuccess of [false, true]) {
+      hello(lateSuccess ? 'second' : 'first');
+      const old = requests.at(-1), count = requests.length;
+      const a = document.body.appendChild(document.createElement('div'));
+      const b = document.body.appendChild(document.createElement('div'));
+      let errA, errB;
+      const one = viewers.mount(a, { entry, source: 'first', key: 'first', onError: e => { errA = e; } });
+      const two = viewers.mount(b, { entry, source: 'second', key: 'second', onError: e => { errB = e; } });
+      catalog(1);
+      check(requests.length === count && !old.signal.aborted, 'equivalent catalogue shares the running document request');
+      catalog(2);
+      const fresh = requests.at(-1);
+      check(old.signal.aborted && fresh !== old && requests.length === count + 1, 'replacement retires the previous document once');
+      one.destroy();
+      if (lateSuccess) {
+        fail(fresh);
+        await until(() => errB);
+        check(/404.*viewer files/i.test(errB.message) && !errB.message.includes('private'), '404 identifies missing files safely');
+        old.resolve(new Response('<p>superseded</p>'));
+      } else {
+        fresh.resolve(new Response('<p>current</p>'));
+        await until(() => b.querySelector('.ctrl-iframe-host'));
+        fail(old);
+      }
+      await frames();
+      check(!errA && !a.querySelector('.ctrl-iframe-host'), 'retired subscriber stays closed');
+      check(lateSuccess ? viewers.documentNow(entry.viewer) === null && !b.querySelector('.ctrl-iframe-host')
+        : viewers.documentNow(entry.viewer) === '<p>current</p>' && !errB, 'only the current response can publish or clear the document');
+      two.destroy(); a.remove(); b.remove();
+    }
+  } finally { viewers.destroy(); window.fetch = original; }
+}
+
+async function textAttachments() {
+  const original = window.fetch;
+  const data = new Map(), reads = [], released = [];
+  const archived = 'archive:7:2:historical.md';
+  const bytes = text => new TextEncoder().encode(text);
+  data.set('live.md', { bytes: bytes('# Привет, мир'), hint: 'text/markdown', extension: 'md' });
+  data.set('bom.txt', { bytes: bytes('\uFEFFтекст с BOM'), extension: 'txt' });
+  data.set('empty.txt', { bytes: new Uint8Array(), hint: 'text/plain' });
+  data.set('bad.txt', { bytes: new Uint8Array([0xff, 0xfe, 0x00]), hint: 'text/plain' });
+  data.set('ambiguous.txt', { bytes: bytes('maybe'), ambiguous: true, hint: 'text/plain' });
+  data.set('binary.txt', { bytes: bytes('not plain'), type: 'application/x-binary', hint: 'text/plain' });
+  data.set('large.txt', { size: 12 << 20, hint: 'text/plain' });
+  data.set(archived, { bytes: bytes('# Исторический текст'), extension: 'md' });
+  let notice, kind, changedWorld;
+  const worldView = { state: { phase: 'idle' }, watch(fn) { changedWorld = fn; return () => {}; } };
+  const viewers = createModuleViewers({ worldView, backendSource: { origin: location.origin, token: 'fixture' },
+    listen(_type, fn) { notice = fn; return () => {}; }, watch: () => () => {} }, {
+    async send(command, args) {
+      if (command === 'content_detect') {
+        const item = data.get(args.source);
+        return { status: 'done', value: { ...item, size: item.size ?? item.bytes.length, revision: 0 } };
+      }
+      if (command === 'content_preview_begin') return { status: 'done', value: { token: args.source, limit: 16 << 20 } };
+      if (command === 'content_preview_end') released.push(args.token);
+      return { status: 'done' };
+    },
+  });
+  setModuleViewers(viewers);
+  notice({ kind: 'hello', value: { session: 'text', viewers: {} } });
+  defineViewerKind({ defineKind(_name, value) { kind = value; }, open() {} });
+  window.fetch = async (url, options) => {
+    const source = decodeURIComponent(String(url).split('/').at(-1));
+    reads.push([source, options.headers['X-Preview']]);
+    return new Response(data.get(source).bytes);
+  };
+  const open = source => {
+    const tab = kind.create(`${viewers.sourceEpoch}/${source}`);
+    tab.el.style.cssText = 'position:relative;width:500px;height:250px';
+    tab.el.firstElementChild.firstElementChild.style.cssText = 'position:absolute;inset:0';
+    document.body.append(tab.el);
+    tab.onShow();
+    return tab;
+  };
+  try {
+    for (const [source, checkText] of [
+      ['live.md', 'Привет, мир'], ['bom.txt', 'текст с BOM'], ['empty.txt', ''],
+      ['bad.txt', 'UTF-8'], ['ambiguous.txt', 'No preview'], ['binary.txt', 'No preview'], ['large.txt', 'too large'],
+    ]) {
+      const tab = open(source);
+      await until(() => checkText ? tab.el.textContent.includes(checkText) : tab.el.querySelector('.ctrl-syn'));
+      check(!tab.el.querySelector('iframe, button'), source + ' uses the text path or a clear refusal');
+      tab.destroy();
+    }
+    check(reads.map(([id]) => id).join() === 'live.md,bom.txt,empty.txt,bad.txt', 'text refusal checks type and size before transferring');
+    worldView.state = { phase: 'ready', shown: { revision: 7, intent: 2 } };
+    changedWorld(worldView.state);
+    const tab = open(archived);
+    await until(() => tab.el.textContent.includes('Исторический текст'));
+    check(reads.at(-1).every(value => value === archived), 'historical text is detected and read through the exact archive lease');
+    worldView.state = { phase: 'loading' };
+    changedWorld(worldView.state);
+    check(tab.el.textContent.includes('source has changed') && viewers.previewCounts().decoded === 0,
+      'moving to another frame releases text and its budget');
+    tab.destroy();
+    check(released.includes(archived), 'archive lease was returned');
+  } finally { window.fetch = original; viewers.destroy(); setModuleViewers(null); }
+}
+
 function gridModel(w, h) {
   const positions = new Float32Array(w * h * 3), indices = new Uint32Array((w - 1) * (h - 1) * 6);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 3; positions[i] = x; positions[i + 1] = y; }
@@ -439,6 +555,7 @@ async function geometry() {
 globalThis.contentTestDone = (async () => {
   try {
     await lifecycle(); await previewGeometry(); await independentPanel(); await documentPageLimit(); await viewerLoading();
+    await documentRaces(); await textAttachments();
     // Производительность micro3d — отдельный заход, не критерий приёмки модуля GUI.
     if (new URLSearchParams(location.search).get('geometry') === '1') await geometry();
     return { ok: true, results };

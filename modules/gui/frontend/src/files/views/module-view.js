@@ -45,6 +45,7 @@ export const moduleView = {
       if (!viewers || !entry) { fail(reasonText('other')); return; }
       box.replaceChildren();
       handle = viewers.mount(box, { entry, source, key: `file:${file.id}`, name: file.name, size: r.value.size,
+        onReady: () => box.querySelector(':scope > .panel-file__note')?.remove(),
         onError: (err) => fail(String(err && err.message || err)), onChanged: () => { if (shown) open(); } });
     }
     function hide() {

@@ -125,7 +125,7 @@ export function createGraphView(params, ctx) {
         attention = createAttention(engine, binding, mirror);             // внимание к ноде (тул set_attention): мигание и значок у края
         loopEffects = createLoopEffects(engine, binding, mirror, { wake: () => { engine.wakeUpDude(); Clock.wake(); } });
         sound = createSound({ engine, mirror, host, feeds: ctx.feeds });   // звук работы системы (Д-40; проба на стенде)
-        content = installNodeContent(engine, mirror, { feeds: ctx.feeds, commands: ctx.commands, reach: ctx.reach, links: ctx.links, panel: ctx.panel, clipIcon: ASSETS + 'gui/clip.svg' });
+        content = installNodeContent(engine, mirror, { feeds: ctx.feeds, commands: ctx.commands, reach: ctx.reach, links: ctx.links, panel: ctx.panel, windowClock: ctx.windowClock, clipIcon: ASSETS + 'gui/clip.svg' });
         inView = createInView(engine);   // кто в кадре — один хозяин события движка: линии связей и цель перетаскивания
         if (ctx.links && engine.overlay) linksLayer = createLinksLayer(engine, binding, mirror, ctx.links, host, userFly, inView);   // связи
         // бросок на ноду (движок — Д-34): элемент палитры; файлы из ОС — вложениями в поле ввода ноды (file-drop.js)

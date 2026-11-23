@@ -191,9 +191,11 @@ class ViewerRoutes:
         request.started = True
         await self._transport.send(request.session, status, headers, data, False, self._timeout)
 
-    async def _text(self, request, status, text):
-        await self._answer(request, status, text.encode('utf-8'), {'content-type': TEXT,
-                                                                    'x-content-type-options': 'nosniff'})
+    async def _text(self, request, status, text, *, viewer_error=None):
+        headers = {'content-type': TEXT, 'x-content-type-options': 'nosniff'}
+        if viewer_error:
+            headers['x-viewer-error'] = viewer_error
+        await self._answer(request, status, text.encode('utf-8'), headers)
 
     def _route(self, request):
         """Путь → (просмотрщик или `None`, остаток пути)."""
@@ -206,14 +208,16 @@ class ViewerRoutes:
     async def get(self, request, user, body):
         viewer, tail = self._route(request)
         if viewer is None:
-            return await self._text(request, 404, 'no such viewer')
+            return await self._text(request, 404, 'no such viewer', viewer_error='unregistered')
         if tail == 'embedded' and not viewer.embedded:
-            return await self._text(request, 404, 'viewer does not support embedding')
+            return await self._text(request, 404, 'viewer does not support embedding', viewer_error='not_embedded')
         if not tail or tail == 'embedded':
             try:
                 document = await self._document(viewer)
             except (OSError, UnicodeDecodeError) as error:
-                return await self._text(request, 404, f'viewer files: {type(error).__name__}')
+                reason = ('encoding' if isinstance(error, UnicodeDecodeError) else
+                          'missing_files' if isinstance(error, FileNotFoundError) else 'unreadable_files')
+                return await self._text(request, 404, f'viewer files: {type(error).__name__}', viewer_error=reason)
             return await self._answer(request, 200, document.encode('utf-8'), dict(DOCUMENT_HEADERS))
         section, _, relative = tail.partition('/')
         if section != 'static' or not relative:
@@ -235,7 +239,7 @@ class ViewerRoutes:
         styles = await self._files(viewer, '.css', viewer.styles)
         scripts = await self._files(viewer, '.js', viewer.scripts)
         names = [INDEX] + styles + scripts
-        signature = []
+        signature = [viewer.revision]
         for name in names:
             info = await self._run(INFO_ACT, os.path.join(viewer.folder, name))
             signature.append((name, info[0], str(info[1])))
@@ -245,7 +249,8 @@ class ViewerRoutes:
             return cached[1]
         texts = {name: (await self._run(READ_ACT, os.path.join(viewer.folder, name))).decode('utf-8') for name in names}
         document = assemble(texts[INDEX], [texts[name] for name in styles], [texts[name] for name in scripts])
-        self._documents[viewer.id] = (signature, document)
+        if registry.viewer_by_id(viewer.id) is viewer:
+            self._documents[viewer.id] = (signature, document)
         return document
 
     # --- труба к бекенду ---
@@ -280,7 +285,8 @@ class ViewerRoutes:
         if chunk is None:
             return await self._text(request, 404, 'chunk not available')
         allowance = preview.parts.try_get(part)[1].limit if part else preview.limit
-        key = (viewer.id, id(chunk), chunk_id, op, _frozen(args), allowance, self._server.preview_budget.settings.decoded_bytes)
+        key = (viewer.id, viewer.revision, id(chunk), chunk_id, op, _frozen(args), allowance,
+               self._server.preview_budget.settings.decoded_bytes)
         cached = self._cache.get(key)
         if cached is None:
             try:
@@ -409,7 +415,7 @@ class ViewerRoutes:
                         _mime, value = await self._render(viewer, chunk, source, 'preview_info', args, view.limit,
                             view.session, f'describe:{request_id}', function=viewer.describe)
                     return description(value, self._server.preview_budget.settings, view.limit)
-                made = await self._preparations.run(('describe', viewer.id, id(chunk), view.limit, _frozen(args)),
+                made = await self._preparations.run(('describe', viewer.id, viewer.revision, id(chunk), view.limit, _frozen(args)),
                     describe, view.session, f'describe:{request_id}')
                 await self._server.preview_budget.configure(view, made, viewer.id)
             content_type, data = self._shape(request_id, ('struct', view.representation))

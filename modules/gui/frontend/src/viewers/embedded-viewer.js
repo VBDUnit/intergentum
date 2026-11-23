@@ -11,15 +11,16 @@ export function createEmbeddedViewers(root, { load, lang, onLang, onRegistry }) 
   const instances = new Set();
   let shown = true;
   const api = {
-    mount(host, name) {
+    mount(host, name, { visible = true } = {}) {
       if (host?.nodeType !== 1 || !root.contains(host)) throw new TypeError('viewer container is outside its view');
       const instance = mountEmbedded(host, name, { load, lang, onLang, onRegistry });
-      instances.add(instance);
-      instance.setVisible(shown);
+      const record = { sync: () => instance.setVisible(shown && visible), destroy: instance.destroy };
+      instances.add(record);
+      record.sync();
       return {
         setData: instance.setData,
-        setVisible: instance.setVisible,
-        destroy() { instance.destroy(); instances.delete(instance); },
+        setVisible(value) { visible = value; record.sync(); },
+        destroy() { instance.destroy(); instances.delete(record); },
       };
     },
   };
@@ -27,9 +28,9 @@ export function createEmbeddedViewers(root, { load, lang, onLang, onRegistry }) 
     api,
     setVisible(visible) {
       shown = visible;
-      for (const instance of instances) instance.setVisible(visible);
+      for (const record of instances) record.sync();
     },
-    destroy() { for (const instance of instances) instance.destroy(); instances.clear(); },
+    destroy() { for (const record of instances) record.destroy(); instances.clear(); },
   };
 }
 
@@ -43,10 +44,11 @@ function mountEmbedded(host, name, { load, lang, onLang, onRegistry }) {
   let frame = null;
   let ready = false;
   let data;
-  let visible = true;
+  let visible = false;
   let alive = true;
   let generation = 0;
   let error = null;
+  let offLang, offRegistry;
   const theme = () => document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
   const post = (type, rest) => {
     if (ready && frame) frame.contentWindow?.postMessage({ type: 'r26:' + type, ...rest }, '*');
@@ -67,8 +69,6 @@ function mountEmbedded(host, name, { load, lang, onLang, onRegistry }) {
   };
   const resize = new ResizeObserver(geometry);
   const themeObserver = new MutationObserver(environment);
-  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  const offLang = onLang(() => { environment(); paintError(); });
 
   function dropFrame() {
     ready = false;
@@ -89,13 +89,12 @@ function mountEmbedded(host, name, { load, lang, onLang, onRegistry }) {
       if (Number.isFinite(height) && height > 0) frame.style.height = Math.min(height, 1200) + 'px';
     }
   }
-  window.addEventListener('message', receive);
 
   async function start() {
     const current = ++generation;
     try {
       const doc = await load(name);
-      if (!alive || current !== generation) return;
+      if (!alive || !visible || current !== generation) return;
       dropFrame();
       error = null;
       paintError();
@@ -108,19 +107,26 @@ function mountEmbedded(host, name, { load, lang, onLang, onRegistry }) {
         if (frame !== next) return;
         ready = true;
         environment();
-        post(visible ? 'show' : 'hide');
+        post('show');
         geometry();
-        if (visible && data !== undefined) post('data', { data });
+        if (data !== undefined) post('data', { data });
       });
       next.srcdoc = viewerRuntime(lang(), theme(), {}, 'embedded') + doc;
       slot.append(next);
       resize.observe(next);
     } catch (cause) {
-      if (alive && current === generation) fail(cause.message);
+      if (alive && visible && current === generation) fail(cause.message);
     }
   }
-  const offRegistry = onRegistry?.(start);
-  void start();
+  function stop() {
+    generation++;
+    dropFrame();
+    window.removeEventListener('message', receive);
+    offLang?.();
+    offRegistry?.();
+    offLang = offRegistry = null;
+    themeObserver.disconnect();
+  }
 
   return {
     setData(value) {
@@ -128,21 +134,22 @@ function mountEmbedded(host, name, { load, lang, onLang, onRegistry }) {
       if (visible) post('data', { data });
     },
     setVisible(value) {
-      if (value === visible) return;
+      if (!alive || value === visible) return;
       visible = value;
-      post(visible ? 'show' : 'hide');
-      geometry();
-      if (visible && data !== undefined) post('data', { data });
+      if (!visible) { stop(); return; }
+      error = null;
+      paintError();
+      window.addEventListener('message', receive);
+      themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+      offLang = onLang(() => { environment(); paintError(); });
+      offRegistry = onRegistry?.(name, () => { dropFrame(); void start(); });
+      void start();
     },
     destroy() {
       if (!alive) return;
       alive = false;
-      window.removeEventListener('message', receive);
-      offLang();
-      offRegistry?.();
+      stop();
       resize.disconnect();
-      themeObserver.disconnect();
-      dropFrame();
       slot.remove();
     },
   };

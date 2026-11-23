@@ -19,6 +19,7 @@ import { Theme } from '../core/theme.js';
 import { Registry } from '../core/registry.js';
 import { APP } from '../core/app-name.js';
 import { createShell } from './shell.js';
+import { createWindowClock, contributeHeaderClock } from './window-clock.js';
 import { Lang, T } from '../core/lang/index.js';
 import { defineLanguages } from '../lang/index.js';
 import { contributeLangMenu } from './lang-menu.js';
@@ -110,6 +111,8 @@ followLanguageInControls();          // тексты либы контролов
 contributeGraphCommands('main');      // кнопки «общий план» и «упорядочить всё» — до сборки раскладки
 // Канал команд бекенду (намерения пользователя; 078 — в воркере).
 const commands = createCommands(mirror);
+const windowClock = createWindowClock(mirror, commands);
+contributeHeaderClock('main', windowClock);
 // «пока» бекенду при закрытии страницы; плашка «нет связи с бекендом»
 sayByeOnClose(mirror);
 contributeLinkBanner('main', mirror);
@@ -160,7 +163,7 @@ contributeCustomTabButtons('main', panel, customTabs, mirror, worldView);
 const langKernel = createLangKernel(mirror, commands);
 contributeLangMenu('main', langKernel);
 contributeSoundControl('main');
-const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, filesMenu, links, reach, files, colors, palettes }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
+const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, filesMenu, links, reach, files, colors, palettes, windowClock }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
 
 // Для отладки из консоли браузера.
 window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs, worldView, worldPause };

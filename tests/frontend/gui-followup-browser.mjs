@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+import { Lang } from '/static/src/core/lang/index.js';
+import { Bus } from '/static/src/core/bus.js';
+import { defineLanguages } from '/static/src/lang/index.js';
+import { createComposerBox } from '/static/src/views/feed/composer-box.js';
+import { createNodeHighlight } from '/static/src/views/graph/node-highlight.js';
+import { clockDigits, createWindowClock } from '/static/src/app/window-clock.js';
+import { KIND } from '/static/src/world/world.js';
+
+const results = [], measurements = [];
+const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
+const frame = () => new Promise(requestAnimationFrame);
+async function until(predicate, label) {
+  const limit = performance.now() + 6000;
+  while (!predicate()) {
+    if (performance.now() > limit) throw Error(label);
+    await frame();
+  }
+}
+
+async function composerCases() {
+  const sent = [];
+  let stopped = 0, finishStop;
+  const box = createComposerBox(document.body, {
+    send: async chunks => { sent.push(chunks); return { status: 'done' }; },
+    onStop: () => { stopped++; return new Promise(resolve => { finishStop = resolve; }); },
+    uploads: { start: () => ({ ready: Promise.resolve('test-upload'), done: Promise.resolve(),
+      state: () => ({ failed: false, loading: false }), cancel() {} }) },
+  });
+  const button = box.el.querySelector('.fv__send');
+  const stop = () => box.el.hasAttribute('data-stop');
+  try {
+    check(button.disabled && !stop(), 'idle empty composer has no Stop');
+    box.setStop(true);
+    check(!button.disabled && stop(), 'busy empty composer shows Stop');
+    const editor = box.el.querySelector('[contenteditable="true"]');
+    editor.focus();
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    check(stopped === 0 && sent.length === 0, 'empty editor Enter does not cancel a generation');
+    document.execCommand('insertText', false, 'Следующая задача');
+    check(!stop() && !button.disabled, 'typing switches the button to Send');
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await until(() => stop(), 'Stop returns when the accepted message clears the draft');
+    check(sent[0][0].text === 'Следующая задача' && stopped === 0, 'Enter sends the draft without calling Stop');
+    box.attachFiles([new File(['a'], 'note.txt', { type: 'text/plain' })]);
+    check(!stop() && !button.disabled, 'an attachment by itself switches the button to Send');
+    const attachment = box.draft();
+    check(stop(), 'removing last attachment switches back to Stop');
+    box.restore(attachment);
+    button.click();
+    await until(() => stop(), 'Stop returns after sending the attachment');
+    check(sent[1][0].upload === 'test-upload' && stopped === 0, 'attachment goes through the existing send handler');
+    button.click(); button.click();
+    check(stopped === 1 && button.disabled, 'one cancel request while Stop is in flight');
+    box.setStop(false);
+    box.setStop(true);
+    finishStop({ status: 'refused', reason: 'not_running' });
+    await Promise.resolve();
+    check(stop() && !button.disabled && box.el.querySelector('.fv__note').hidden, 'old cancellation response cannot affect a new attempt');
+  } finally { box.destroy(); }
+}
+
+async function clockCases() {
+  const base = Date.UTC(2026, 10, 23), minute = 60_000;
+  let start = performance.now(), local = base + (23 * 60 + 59) * minute + 59_700, offset = 30 * minute, calls = 0;
+  const wall = () => local + performance.now() - start;
+  const notices = new Set();
+  const mirror = { sourceCfg: { kind: 'backend' }, listen(kind, fn) { notices.add(fn); return () => notices.delete(fn); } };
+  const emit = (kind, value) => { for (const fn of notices) fn({ kind, value }); };
+  const clock = createWindowClock(mirror, { send: async () => { calls++; return { status: 'done', value: { local_ms: Math.floor(wall() + offset) } }; } },
+    { wall, offset: () => 0 });
+  const host = document.body.appendChild(document.createElement('div'));
+  const bar = host.appendChild(document.createElement('div'));
+  bar.className = 'app-bar';
+  bar.style.cssText = 'width:570px;justify-content:flex-end;padding-right:65px;overflow:hidden';
+  const card = host.appendChild(document.createElement('div'));
+  card.style.cssText = 'width:640px;height:220px;position:relative;overflow:hidden;transform:scale(1.5);transform-origin:0 0';
+  card.innerHTML = '<div class="g-root"><div class="g-head"><div class="g-hi">Hello!</div></div></div>';
+  const header = clock.mount(bar, 'header'), plate = clock.mount(card.querySelector('.g-head'), 'plate');
+  const faces = [...host.querySelectorAll('.window-clock')], times = [...faces[0].querySelectorAll('time')];
+  const configure = (changes) => emit('look', { clock: { header: true, plate: false, format: 'auto', flash: true, ...changes } });
+  const setTime = value => { local = value; start = performance.now(); window.dispatchEvent(new Event('focus')); };
+  function checkFlashBounds(flare, surface, label) {
+    const fx = flare.getAnimations()[0];
+    fx.pause(); fx.currentTime = 0;
+    const clip = surface.getBoundingClientRect(), rect = flare.getBoundingClientRect();
+    measurements.push({ flash: label, clip: clip.toJSON(), frame: rect.toJSON() });
+    // В CSS у светящегося эллипса непрозрачность падает до нуля на 60% его полуосей.
+    check(rect.left + rect.width * 0.2 >= clip.left - 1 && rect.right - rect.width * 0.2 <= clip.right + 1 &&
+      rect.top + rect.height * 0.2 >= clip.top - 1 && rect.bottom - rect.height * 0.2 <= clip.bottom + 1, label);
+    fx.finish();
+  }
+  let hidden = false;
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  try {
+    check(clockDigits(0, '12h') === '12:00 AM' && clockDigits(720, '12h') === '12:00 PM', '12-hour midnight and noon');
+    Lang.setBackend('ru');
+    document.documentElement.dataset.theme = 'dark';
+    emit('hello', { session: 'clock-session' });
+    await until(() => faces[0].hasAttribute('data-dual'), 'server sample joins the local time');
+    check(!faces[0].hidden && faces[1].hidden, 'header clock on and plate clock off by default');
+    check(times[0].textContent === '23:59' && times[1].textContent === '00:29', 'different backend time and Russian automatic 24-hour format');
+    await until(() => times[0].textContent === '00:00', 'midnight boundary');
+    const animation = times[0].getAnimations()[0];
+    const flare = faces[0].querySelector('.window-clock__flare');
+    const keys = flare.getAnimations()[0]?.effect.getKeyframes();
+    check(animation?.effect.getKeyframes()[0].color === 'rgb(0, 0, 0)' && times[1].getAnimations().length === 0, 'only the local clock flashes at its hour in dark theme');
+    check(keys?.[0].transform === 'scale(3)' && keys[0].opacity === '1' && keys.at(-1).opacity === '0', 'white sprite shrinks and fades');
+    checkFlashBounds(flare, bar, 'flash fits inside the narrow header');
+    document.documentElement.dataset.theme = 'light';
+    offset = 45 * minute;
+    setTime(base + 14 * minute + 59_750);
+    await until(() => times[1].textContent === '01:00', '45-minute server time reaches the next hour');
+    check(times[1].getAnimations()[0]?.effect.getKeyframes()[0].color === 'rgb(255, 255, 255)', 'server clock flashes at its own hour in light theme');
+    configure({ plate: true, header: false, format: '12h', flash: false });
+    check(faces[0].hidden && !faces[1].hidden && faces[1].textContent.includes('12:15 AM'), 'independent visibility and explicit 12-hour format');
+    offset = 0;
+    setTime(base + 12 * 60 * minute);
+    await until(() => !faces[1].hasAttribute('data-dual'), 'clocks with the same local minute collapse to one');
+    hidden = true; document.dispatchEvent(new Event('visibilitychange'));
+    const last = calls;
+    setTime(base + 15 * 60 * minute);
+    await frame();
+    check(faces[1].hidden && calls === last, 'hidden page does not request the clock');
+    hidden = false; document.dispatchEvent(new Event('visibilitychange'));
+    check(!faces[1].hidden && faces[1].textContent.includes('3:00 PM') && faces[1].getAnimations({ subtree: true }).length === 0,
+      'returning from the background updates without replaying a flash');
+    offset = 30 * minute;
+    configure({ header: false, plate: true, format: '12h' });
+    setTime(base + (11 * 60 + 59) * minute + 59_750);
+    await until(() => faces[1].querySelector('time').textContent === '12:00 PM', '12-hour clock on the card reaches noon');
+    await until(() => faces[1].querySelector('.window-clock__flare').getAnimations().length > 0, 'card animates at noon');
+    checkFlashBounds(faces[1].querySelector('.window-clock__flare'), card, 'flash fits inside the enlarged card');
+    setTime(base + (11 * 60 + 29) * minute + 59_750);
+    const serverFlare = faces[1].querySelectorAll('.window-clock__flare')[1];
+    await until(() => serverFlare.getAnimations().length > 0, 'server clock on the card animates at noon');
+    checkFlashBounds(serverFlare, card, 'flash on the rightmost clock fits inside the enlarged card');
+    configure({ header: false, plate: false });
+    const disabled = calls;
+    window.dispatchEvent(new Event('focus')); await frame();
+    check(faces.every(face => face.hidden) && calls === disabled, 'disabled clocks do not sample on focus');
+  } finally {
+    delete document.hidden;
+    header.destroy(); plate.destroy(); clock.destroy(); host.remove();
+  }
+}
+
+async function graphCases() {
+  const enginePath = '/static/vendor/engine/';
+  for (const path of (await (await fetch(enginePath + 'SCRIPTS.txt')).text()).trim().split('\n')) {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script'); script.src = enginePath + path.trim();
+      script.onload = resolve; script.onerror = reject; document.head.append(script);
+    });
+  }
+  const host = document.body.appendChild(document.createElement('div'));
+  host.style.cssText = 'position:fixed;inset:0';
+  const engine = R26.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+    config: { debugHud: false, accessValidator: true, linkLayoutEnabled: true, cameraStartOnGui: false, assetsBase: enginePath + 'assets/' } });
+  engine.attach(host);
+  const u = engine.universe, d = engine.demiurge;
+  const step = (count = 1) => { for (let n = 0; n < count; n++) engine.step(1 / 60); };
+  const slots = bodies => JSON.stringify(bodies.map(i => [u.laidSlotDX_layout[i], u.laidSlotDY_layout[i]]));
+  const islands = () => u.stats.linkForce?.островов || 0;
+  const spawn = (room, parent, id) => {
+    const body = d.spawn({ preset: 'agent', roomId: room, parentId: parent, activityId: id, instant: true });
+    if (parent >= 0) d.addEdge(parent, body, 0);
+    return body;
+  };
+  try {
+    engine.setLineageHeads(true);
+    for (const orientation of ['h', 'v']) for (const count of [3, 5, 9]) {
+      engine.clearWorld(); engine.setLinks([]);
+      engine.setLayoutOrientation(orientation);
+      const room = d.spawnRoom({ activityId: 'room', instant: true });
+      const parent = spawn(room, -1, 'parent');
+      const children = Array.from({ length: count }, (_, n) => spawn(room, parent, 'child-' + n));
+      step(20);
+      const baseline = slots(children), before = islands();
+      const links = children.map(child => [parent, child, 1]);
+      engine.setLinks(links); step();
+      check(engine.getLinks().length === count && slots(children) === baseline && islands() === before,
+        `${orientation}: ${count} parent-only links keep the tree slots`);
+      engine.setEmitterLink(children[0], 'hidden'); step();
+      check(islands() > before && u.lineagePath(parent, children[0]) === 0, 'hidden emitter edge turns the pair into a spring');
+      engine.setEmitterLink(children[0], null); step();
+      check(slots(children) === baseline, 'showing the emitter edge restores tree layout');
+      engine.setLinks([...links, [children[0], children[2], 1]]); step();
+      check(slots(children) !== baseline, 'sibling link still changes the layout');
+      const after = slots(children), runs = islands();
+      for (const zoom of [0.25, 0.6, 1.2, 1]) { engine.flyToPoint(100, 120, 0, zoom); step(); }
+      check(slots(children) === after && islands() === runs, 'camera does not run the solver or change the slots');
+    }
+    engine.clearWorld(); engine.setLinks([]); engine.setLayoutOrientation('h');
+    const room = d.spawnRoom({ activityId: 'room', instant: true });
+    const a = spawn(room, -1, 'a'), mid = spawn(room, a, 'mid'), b = spawn(room, mid, 'b');
+    const otherRoom = d.spawnRoom({ activityId: 'other-room', instant: true });
+    const other = spawn(otherRoom, -1, 'other');
+    d.addEdge(b, other, 0); step(16);
+    check(u.lineagePath(a, mid) === 1 && u.lineagePath(mid, a) === -1, 'ancestor path keeps both directions');
+    check(u.lineagePath(a, b) === 0, 'living intermediate body requires a dashed connection');
+    check(u.lineagePath(b, other) === 0, 'room boundary requires a dashed connection');
+    const beforeCrossRoom = islands();
+    engine.setLinks([[b, other, 1]]); step();
+    check(islands() === beforeCrossRoom, 'cross-room link does not run the solver');
+    engine.setLinks([[a, b, 1], [b, other, 1]]); step();
+    const beforeDeath = islands();
+    d.kill(mid); step(50);
+    const path = new Int32Array(16);
+    check(u.lineagePath(a, b, path) === 2 && u.lineagePath(b, a) === -2 && path[0] !== path[1], 'the same link follows two edges when its intermediate body becomes a bead');
+    check(beforeDeath > beforeCrossRoom && islands() === beforeDeath, 'morph to a bead retires the spring without new pairs');
+
+    const ov = engine.overlay;
+    await ov.loadDashStyle('fixture', 'assets/overlay/line-d/line-d-atlas.json', { blurM: 0.5, shadow: { frame: 18 } });
+    const link = ov.addLink({ from: a, to: b, asset: 'fixture', arrow: 'both' });
+    const linkSlot = ov._slot(link), asset = ov.assets[ov.asset[linkSlot]];
+    await until(() => { step(); return asset.atlas.some(level => level.ok.w && level.ok.b); }, 'pulse atlas decoded');
+    const pa = [0, 0], pb = [0, 0];
+    R26.math.getWorldPos(u, a, pa); R26.math.getWorldPos(u, b, pb);
+    for (const theme of ['dark', 'light']) for (const zoom of [0.35, 0.8]) {
+      engine.setTheme(theme);
+      engine.flyToPoint((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, 0, zoom); step(2);
+      const draw = () => engine.frame(performance.now());
+      measurements.push({ theme, zoom, stats: { camera: engine.getCamera(), path: ov.lgN[linkSlot],
+        edges: [...path.slice(0, 2)].map(edge => engine.dom._eHSt[edge] === engine.dom._eHFrame), from: pa, to: pb } });
+      draw(); ov.glow(link, { ms: 700 }); ov.glow(link, { ms: 700, dir: 'back' });
+      await until(() => { draw(); return ov._lgPulses?.slice(-2).length === 2 &&
+        ov._lgPulses.slice(-2).every(p => p.rec?.el.style.backgroundImage); }, 'lineage pulses in both directions');
+      const pulses = ov._lgPulses.slice(-2);
+      const sizes = pulses.map(p => p.rec.el.getBoundingClientRect()).map(rect => [rect.width, rect.height]);
+      measurements.push({ theme, zoom, pulse: sizes.map(values => values.map(Math.round)) });
+      check(pulses[0].dir === 1 && pulses[1].dir === -1 && sizes.every(([w, h]) => w > 1 && h > 1 && Math.max(w, h) <= 48),
+        `${theme}, zoom ${zoom}: lineage pulses remain bounded in both directions`);
+    }
+
+    const elements = new Map([['a', a], ['b', b]]);
+    const highlight = createNodeHighlight(engine, { nodeOfActivity: id => elements.get(id) ?? -1 },
+      { byId: new Map([['a', 0], ['b', 1]]), A: { kind: [KIND.AGENT, KIND.AGENT], id: ['a', 'b'] } }, 'fixture');
+    try {
+      Bus.set('settingsOf', { kind: 'activity', id: 'a' }, 'test');
+      Bus.set('settingsQuiet', { kind: 'activity', id: 'a' }, 'test');
+      Bus.set('hovered', { kind: 'activity', id: 'b' }, 'test');
+      for (const zoom of [0.75, 1.5]) {
+        engine.flyToPoint(pa[0], pa[1], 0, zoom); step(2);
+        await until(() => { engine.frame(performance.now()); return host.querySelector('[data-node-outline]'); }, 'visible outline');
+        const ring = host.querySelector('[data-node-outline]'), bounds = ring.getBoundingClientRect(), node = engine.screenRectOf(a);
+        const frameRect = host.getBoundingClientRect();
+        check(Math.abs(bounds.left - frameRect.left - node.x + 4) < 1 && Math.abs(bounds.width - node.w - 8) < 1
+          && getComputedStyle(ring).borderLeftWidth === '2px', `outline maintains a two-pixel gap at zoom ${zoom}`);
+      }
+      check(engine.nodeFx.isLive(engine._hlH) && engine.nodeFx.isLive(engine._outlineH), 'hover fill and settings outline coexist during color editing');
+    } finally { highlight.destroy(); }
+    await until(() => { engine.frame(performance.now()); return !host.querySelector('[data-node-outline]'); }, 'outline disappears after closing settings');
+    check(engine.debug.check().length === 0 && !u._halted && !u.stats.nanTrap, 'engine coordinate scopes and invariants');
+  } finally { engine.detach(); host.remove(); }
+}
+
+defineLanguages(); Lang.choose('en');
+globalThis.contentTestDone = (async () => { await composerCases(); await clockCases(); await graphCases(); })()
+  .then(() => ({ ok: true, results, measurements }), error => ({ ok: false, error: error.stack, results, measurements }))
+  .then(value => { document.querySelector('#results').textContent = JSON.stringify(value); return value; });

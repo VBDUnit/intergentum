@@ -1,18 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Записывает должность в полулокальную мету вызвавшего агента или тула."""
+"""Записывает короткое имя по задаче в полулокальную мету вызвавшего агента или тула."""
 from kernel.entities.activity import AGENT, TOOL
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
 
 from modules.gui import state, texts
 
-NAME = 'set_my_function'
+NAME = 'set_my_name'
 KEY = 'gui.function'
 
 
 async def body(text):
-    limit = state.SETTINGS.nodes.function_max_chars
+    limit = state.SETTINGS.nodes.name_max_chars
     if len(text) > limit:
         return texts.refusal('function_too_long', limit=limit)
     if not text.strip():
@@ -31,15 +31,15 @@ def descriptor(settings):
     return dict(
         name=NAME,
         description={
-            'ru': 'Задаёт должность в заголовке твоей ноды. Назови свою функцию в текущей задаче. '
-                  'Передаваемая должность не должна превышать {{max_char_count}} символов. '
+            'ru': 'Задаёт имя в заголовке твоей ноды. Опиши свою роль в задаче одним-двумя словами. '
+                  'Имя не должно превышать {{max_char_count}} символов. '
                   'Тул подтвердит обновление или сообщит причину отказа.',
-            'en': 'Sets the job title in your node header. Name your function in the current task. '
-                  'The job title must not exceed {{max_char_count}} characters. '
+            'en': 'Sets the name in your node header. Describe your role in the task in one or two words. '
+                  'The name must not exceed {{max_char_count}} characters. '
                   'The tool confirms the update or explains why it was refused.',
         },
-        arguments=(ToolArgument('text', 'text', {'ru': 'Должность по текущей задаче',
-                                                 'en': 'Job title for the current task'}),),
+        arguments=(ToolArgument('text', 'text', {'ru': 'Короткое имя по текущей задаче',
+                                                 'en': 'Short name for the current task'}),),
         group='gui', required=False, external=False, default_timeout=30)
 
 

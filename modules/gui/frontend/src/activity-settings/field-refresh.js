@@ -11,7 +11,10 @@ export function createFieldRefresh({ host, commands, activity, entry, enabled, s
   const registry = moduleViewers();
   const viewers = createEmbeddedViewers(host, {
     load: name => registry.embeddedDocument(entry.module, name),
-    lang: Lang.current, onLang: Lang.watch, onRegistry: registry?.watchRegistry,
+    lang: Lang.current, onLang: Lang.watch,
+    onRegistry: (name, fn) => registry?.watchRegistry(ids => {
+      if (!ids || ids.includes(`${entry.module}.${name}`)) fn();
+    }),
   });
   const fields = new Map();
   const byRow = new Map();
@@ -28,7 +31,7 @@ export function createFieldRefresh({ host, commands, activity, entry, enabled, s
     }
   });
 
-  const visible = field => shown && field.visible && field.row.isConnected && field.row.getClientRects().length > 0;
+  const visible = field => shown && !document.hidden && field.visible && field.row.isConnected && field.row.getClientRects().length > 0;
   function sync(field) {
     const active = visible(field);
     field.viewer?.setVisible(active);
@@ -108,8 +111,7 @@ export function createFieldRefresh({ host, commands, activity, entry, enabled, s
       const value = setting(key);
       if (markup.viewer && value && registry) {
         if (!field.viewer) {
-          field.viewer = viewers.api.mount(slot, markup.viewer);
-          field.viewer.setVisible(visible(field));
+          field.viewer = viewers.api.mount(slot, markup.viewer, { visible: visible(field) });
         }
         const data = Object.hasOwn(value, 'viewer_data') ? value.viewer_data : value.value;
         if (!Object.is(field.data, data)) {
@@ -151,6 +153,7 @@ export function createFieldRefresh({ host, commands, activity, entry, enabled, s
     }
     syncAll();
   }
+  document.addEventListener('visibilitychange', invalidate);
   return {
     decorate, sync: syncAll, invalidate,
     setVisible(value) {
@@ -159,6 +162,7 @@ export function createFieldRefresh({ host, commands, activity, entry, enabled, s
       invalidate();
     },
     destroy() {
+      document.removeEventListener('visibilitychange', invalidate);
       shown = false;
       invalidate();
       observed.disconnect();

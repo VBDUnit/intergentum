@@ -43,8 +43,7 @@ const WAIT_TEXTS = { queued: 'phaseQueued', preparing: 'phasePreparing', sending
 /* host — куда встать; send(чанки) → Promise<{status, reason, text}>; uploads — мешок (uploads.js);
    onState() — сменилось «занято ли поле» (busy(): фокус, черновик, отправка, надпись) — место показа решает, прятать ли;
    awaitReply() → { promise, cancel } | null — ждать ответа адресата после доставки;
-   onStop() → Promise | null — кнопка «Стоп» (решение владельца 12.11): пока хозяин держит setStop(true), стрелка
-   «отправить» — квадрат, нажатие останавливает генерацию; Enter по-прежнему отправляет черновик. */
+   onStop() → Promise | null — квадрат «Стоп» при пустом черновике и отменяемой работе агента. */
 export function createComposerBox(host, { send, uploads, onState = () => {}, awaitReply = () => null, onStop = null }) {
   const box = document.createElement('div');
   box.className = 'fv__input';
@@ -81,11 +80,22 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
   const locked = () => phase === 'upload' || phase === 'send';
 
   const composer = Composer.lease();
+  let canStop = false, stopping = null;
+  const showStop = () => canStop && composer.getLength() === 0;
+  function paintSend() {
+    const empty = composer.getLength() === 0, stop = canStop && empty;
+    const pending = stop && stopping !== null;
+    box.toggleAttribute('data-empty', empty);
+    box.toggleAttribute('data-stop', stop);
+    box.toggleAttribute('data-stopping', pending);
+    sendBtn.disabled = locked() || pending || (empty && !stop);
+    bindAttr(sendBtn, ['title', 'aria-label'], stop ? feedTexts.stop : feedTexts.send);
+  }
   composer.mount(row, {
     placeholder: t(feedTexts.placeholder),
     endInset: SEND_INSET,                         // место под стрелку «отправить» внутри поля (Л-41)
     dnd: !!uploads,                               // нет мешка — файлов не принимаем
-    onChange: () => { if (!note.hidden) note.hidden = true; dropRemoved(); syncEmpty(); onState(); },
+    onChange: () => { if (!note.hidden) note.hidden = true; dropRemoved(); paintSend(); onState(); },
     onFiles: uploads ? (files, stamped) => attach(files, stamped) : null,
   });
   const offLang = Lang.watch(() => composer.update({ placeholder: t(feedTexts.placeholder) }));
@@ -106,33 +116,27 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
   }
   // кнопка не забирает фокус у поля: нажатие мышью не должно гасить каретку
   sendBtn.addEventListener('pointerdown', (e) => e.preventDefault());
-  // «Стоп»: генерация идёт (setStop) — кнопка останавливает её; повторное нажатие до ответа — ничего
-  let stopOn = false, stopping = false;
-  const paintSend = () => {
-    if (stopOn) box.dataset.stop = ''; else delete box.dataset.stop;
-    if (stopping) box.dataset.stopping = ''; else delete box.dataset.stopping;
-    bindAttr(sendBtn, ['title', 'aria-label'], stopOn ? feedTexts.stop : feedTexts.send);
-  };
   function stopNow() {
-    if (stopping || !onStop) return;
-    stopping = true; paintSend();
-    Promise.resolve(onStop()).catch((e) => console.warn('[лента] стоп не прошёл:', e && e.message))
-      .finally(() => { stopping = false; paintSend(); });
+    if (stopping || !showStop() || locked()) return;
+    const request = stopping = {};
+    paintSend();
+    Promise.resolve(onStop()).then(reply => {
+      if (stopping === request && reply && reply.status !== 'done') say(reasonRef(reply));
+    }, error => {
+      if (stopping === request) console.warn('[лента] стоп не прошёл:', error.message);
+    }).finally(() => {
+      if (stopping === request) { stopping = null; paintSend(); }
+    });
   }
-  sendBtn.addEventListener('click', () => (stopOn ? stopNow() : submit()));
+  sendBtn.addEventListener('click', () => (showStop() ? stopNow() : submit()));
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && phase === 'upload') { e.preventDefault(); e.stopPropagation(); setPhase(null); } }, true);
   box.addEventListener('focusin', () => onState());
   box.addEventListener('focusout', () => setTimeout(onState, 0));
 
-  // пустое поле — кнопка приглушена
-  function syncEmpty() {
-    if (composer.getLength() > 0) delete box.dataset.empty; else box.dataset.empty = '';
-  }
-
-  // Enter — отправить (не во время набора IME); Shift+Enter — перенос строки, как обычно.
+  // Enter в поле отправляет черновик. Фокус на кнопке оставляет её штатное действие.
   box.addEventListener('keydown', (e) => {
     if (locked() && !(e.key === 'Escape')) { e.preventDefault(); e.stopPropagation(); return; }   // поле недоступно
-    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.altKey) return;
+    if (e.target === sendBtn || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.altKey) return;
     e.preventDefault();
     e.stopPropagation();
     submit();
@@ -208,6 +212,7 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
     else if (phase === 'send') bindText(statusText, feedTexts.phaseSend);
     else if (phase === 'wait') bindText(statusText, feedTexts.phaseWait);
     else if (phase === 'delivered') bindText(statusText, feedTexts.phaseDelivered);
+    paintSend();
     onState();
   }
   // загрузка вложений: сумма по всем атомам черновика
@@ -256,7 +261,7 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
     if (!(r && r.status === 'done')) { setPhase(null); say(T(feedTexts.notSent, { reason: reasonRef(r) })); return; }
     owner.atoms.clear();                               // загрузки ушли в сообщение — не выбрасывать
     composer.setChunks([]);
-    syncEmpty();
+    paintSend();
     // 3. доставлено — ждём ответа адресата (агента); не агент — короткое «Доставлено»
     const w = awaitReply();
     if (!w) {
@@ -273,7 +278,7 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
     w.promise.then(() => { if (phaseRun === waitRun) { waitReply = null; setPhase(null); } });
   }
 
-  syncEmpty();
+  paintSend();
 
   return {
     el: box,
@@ -288,8 +293,9 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
     /* Идёт ли генерация адресата (хозяин знает фазу инференса): кнопка — «Стоп». Без onStop — ничего. */
     setStop(on) {
       const next = !!on && !!onStop;
-      if (next === stopOn) return;
-      stopOn = next;
+      if (next === canStop) return;
+      canStop = next;
+      if (!next) stopping = null;
       paintSend();
     },
     /* Поле занято — прятать нельзя: в нём фокус, черновик, идёт отправка или висит надпись. */
@@ -304,7 +310,7 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
       rec = { chunks: [], atoms: new Map() };
       composer.setChunks([]);
       note.hidden = true;
-      syncEmpty();
+      paintSend();
       return chunks.some((c) => isAtom(c) || (c.text && c.text.trim())) || out.atoms.size ? out : null;
     },
     /* Положить черновик в поле (null — пустое поле). Состояние загрузок — на сейчас. */
@@ -315,9 +321,11 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
         const s = up.state();
         composer.updateChunk(id, s.failed ? { loading: false, failed: true } : { loading: s.loading, progress: s.loading ? s.progress : null });
       }
-      syncEmpty();
+      paintSend();
     },
     destroy() {
+      stopping = null;
+      phaseRun++;
       if (waitReply) waitReply.cancel();
       clearTimeout(deliveredTimer);
       composer.body.contentEditable = 'true';

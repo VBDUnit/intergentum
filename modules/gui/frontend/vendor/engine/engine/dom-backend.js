@@ -2172,23 +2172,10 @@
 
   // ── ЛИНИЯ К ЭМИТТЕРУ: режим по ноде (10.10.2026). Разрежённо: Map i → { g (поколение), m }; нет записи — умолчание
   // cfg.emitterLinkDefault. m: 0 'shown', 1 'hidden', 2 'hover'. Пусто и умолчание 'shown' — проверка в цикле рёбер не идёт.
-  const EM = { shown: 0, hidden: 1, hover: 2 };
-  DomBackend.prototype.setEmitterLink = function (i, g, mode) {
-    const M = this._em || (this._em = new Map());
-    if (mode == null) M.delete(i);
-    else { const m = EM[mode]; if (m === undefined) { console.warn('[R26] setEmitterLink: режим', mode); return; } M.set(i, { g, m }); }
-  };
-  DomBackend.prototype._emDefault = function () { const m = EM[this.cfg.emitterLinkDefault]; return m === undefined ? 0 : m; };
-  DomBackend.prototype._emAny = function () { return (this._em && this._em.size > 0) || this._emDefault() !== 0; };
-  DomBackend.prototype._emModeOf = function (u, b) {
-    const r = this._em && this._em.get(b);
-    if (r) { if (r.g === (u.gen[b] | 0)) return r.m; this._em.delete(b); }   // тело переродилось — запись чужая
-    return this._emDefault();
-  };
   // есть ли линии «при наведении» — тогда смена наведения требует перерисовки рёбер
-  DomBackend.prototype._emHoverAny = function () {
-    if (this._emDefault() === 2) return true;
-    if (this._em) for (const r of this._em.values()) if (r.m === 2) return true;
+  DomBackend.prototype._emHoverAny = function (u) {
+    if (this.cfg.emitterLinkDefault === 'hover') return true;
+    for (const r of u.emitterModes.values()) if (r.mode === 2) return true;
     return false;
   };
 
@@ -2324,7 +2311,7 @@
     const hide = (ex2) => { if (ex2 && ex2.parentNode) ex2.parentNode.removeChild(ex2); };
     const fr = this._frameNo;
     const TH = CFG.edgeThick, EAX = this._eAx, EAY = this._eAy;
-    const emAny = this._emAny(), hb = this._hoverBody == null ? -1 : this._hoverBody;
+    const emAny = u.emitterModes.size || this.cfg.emitterLinkDefault !== 'shown', hb = this._hoverBody == null ? -1 : this._hoverBody;
     // Д-43: пометки «наконечник на ребре» (ставит оверлей); null — режим выкл, в цикле одна проверка байта
     const EHB = this.cfg.lineageHeads && this._ehN > 0 ? this._ehBits : null, ehTone = this.theme === 'light' ? 'b' : 'w';
     // Д-43: рёбра на пути связи (пометка оверлея) — своя непрозрачность lineageLinkOpacity; null/не число — как у остальных
@@ -2341,7 +2328,7 @@
       // культнутый/за-краем конец всё равно имеет мировую позицию → линия идёт к нему, а не пропадает.
       if (a < 0 || b < 0 || !(u.flags[a] & 1) || !(u.flags[b] & 1) || hideThin) { hide(ex); continue; }
       // ЛИНИЯ К ЭМИТТЕРУ — режим входящего в ноду ребра (engine.setEmitterLink): скрыта / только при наведении на ноду или эмиттер
-      if (emAny) { const md = this._emModeOf(u, b); if (md === 1 || (md === 2 && hb !== b && hb !== a)) { hide(ex); continue; } }
+      if (emAny) { const md = u.emitterMode(b); if (md === 1 || (md === 2 && hb !== b && hb !== a)) { hide(ex); continue; } }
       // К-3б · концы ребра — СЕРЕДИНЫ СТОРОН: начало = правая грань источника, конец = левая
       // грань приёмника (поток порождения слева направо, DESIGN §5a). Ширина — в мире:
       // sizeW × worldScale тела. Позиции из мира, не из карточек (кулл не рвёт линию).
@@ -2565,7 +2552,6 @@
     this.roomOverlays.clear();
     this.edgeEls.length = 0;
     this._ehEls = []; this._ehUsed = []; this._ehN = 0;
-    if (this._em) this._em.clear();
     this._pool = {};
     this._roomAcc = {};
     this._liveDom = 0;
@@ -2652,6 +2638,39 @@
     const sh = el._shadow;
     if (sh && sh._trB) { const st = this._shadowTr(el, sh); if (sh._tr !== st) { sh.style.transform = st; sh._tr = st; w++; } }
     return w;
+  };
+  // Отдельная обводка снаружи карточки. Размеры в экранных px: рамка
+  // рисуется поверх мира и не зависит от масштаба CSS карточки.
+  DomBackend.prototype._fxOutline = function (rec, card, opacity, rect, cam) {
+    if (!(opacity > 0)) {
+      if (!rec.outline) return 0;
+      rec.outline.remove();
+      rec.outline = null;
+      return 1;
+    }
+    const gap = 2, stroke = 2, outside = gap + stroke;
+    const k = cam.scale, w = (rect[2] - rect[0]) * k, h = (rect[3] - rect[1]) * k;
+    let ring = rec.outline;
+    if (!ring) {
+      ring = rec.outline = document.createElement('div');
+      ring.setAttribute('data-node-outline', '');
+      this.overlayLayer.append(ring);
+    }
+    const scale = w / card._lw;
+    const radius = [card.style.borderTopLeftRadius, card.style.borderTopRightRadius,
+      card.style.borderBottomRightRadius, card.style.borderBottomLeftRadius].map(value => {
+      const n = parseFloat(value);
+      return n > 0 ? (n * scale + outside).toFixed(2) + 'px' : '0';
+    }).join(' ');
+    const x = (rect[0] - cam.x) * k - outside, y = (rect[1] - cam.y) * k - outside;
+    const style = 'position:absolute;left:0;top:0;pointer-events:none;box-sizing:border-box;border:' + stroke +
+      'px solid var(--eng-text);opacity:' + opacity.toFixed(3) + ';border-radius:' + radius +
+      ';width:' + (w + 2 * outside).toFixed(2) + 'px;height:' + (h + 2 * outside).toFixed(2) +
+      'px;transform:translate(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px) rotate(' + (card._rot || 0) + 'deg)';
+    if (ring._painted === style) return 0;
+    ring._painted = style;
+    ring.style.cssText = style;
+    return 1;
   };
   // аппликатор канала shadowOp: множитель прозрачности тени карточки; только тёмная тема (светлая — без изменения)
   DomBackend.prototype._fxShadow = function (el, k) {

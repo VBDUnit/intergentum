@@ -26,11 +26,12 @@ import { T } from '../stream/codec078/format.js';
 import { encodeBlock } from '../stream/codec078/writer.js';
 import { decodeBlock } from '../stream/codec078/reader.js';
 import { toDict, fromDict } from '../stream/command/codec.js';
-import { Lang, bindText, unbind } from '../core/lang/index.js';
+import { Lang, bindText, t, unbind } from '../core/lang/index.js';
 import { IframeHost } from '../../vendor/controls/l4/iframe_host.js';
+import { deepEqual } from '../../vendor/controls/l1/value.js';
 import { createContentDemand } from './content-demand.js';
 import { createPreviewTransfers } from './preview-transfer.js';
-import { previewTexts } from './texts.js';
+import { previewTexts, viewerDocumentTexts } from './texts.js';
 import { createCapacity } from './capacity.js';
 
 const VIEWER_CALL = 0x10100;
@@ -50,61 +51,98 @@ const failure = (code, message) => Object.assign(new Error(message || code), { c
 export function createModuleViewers(mirror, commands) {
   let registry = {};
   let session = null;
-  const documents = new Map();      // id просмотрщика → { text | null, promise }
-  const embeddedDocuments = new Map();
+  let connection = null;
+  let documentVersions = {};
+  const documents = new Map();      // id + маршрут → документ действующей регистрации и окна
   const registryWatchers = new Set();
   const known = new Map();          // id чанка ядра → { hint, name, size } — для вкладки «открыть крупно»
   const watchers = new Set();
   const typeWatchers = new Set();
+  const sourceWatchers = new Set();
+  let sourceEpoch = 0;
+  function invalidateSources() {
+    sourceEpoch++;
+    known.clear();
+    previews.reset();
+    for (const fn of sourceWatchers) fn();
+  }
   const notify = () => { for (const fn of typeWatchers) fn(); };
   const serverCapacity = createCapacity();
   const detection = createContentDemand(commands, notify, {}, serverCapacity);
   const previews = createPreviewTransfers(commands, serverCapacity);
 
-  function fetchDocument(id, embedded = false) {
-    const b = mirror.backendSource;
-    if (!b) return Promise.reject(failure('no-backend'));
+  function documentError(id, status, reason) {
+    const label = Object.hasOwn(viewerDocumentTexts, reason) ? t(viewerDocumentTexts[reason]) : '';
+    return failure('viewer-document', `${id} (HTTP ${status})${label ? ' · ' + label : ''}`);
+  }
+
+  function readDocument(id, embedded = false) {
+    if (!connection) return Promise.reject(failure('no-backend'));
+    if (!Object.hasOwn(documentVersions, id)) return Promise.reject(documentError(id, 404, 'unregistered'));
     const suffix = embedded ? '/embedded' : '';
-    return fetch(`${b.origin}/api/viewer/${encodeURIComponent(id)}${suffix}`, {
-      headers: { 'X-Token': b.token }, cache: 'no-store',
-    }).then(r => {
-      if (!r.ok) throw failure('viewer-document', `${id} (HTTP ${r.status})`);
-      return r.text();
+    const key = id + suffix;
+    const previous = documents.get(key);
+    if (previous) return previous.promise;
+    const controller = new AbortController();
+    const record = { id, text: null, controller, promise: null };
+    record.promise = fetch(`${connection.origin}/api/viewer/${encodeURIComponent(id)}${suffix}`, {
+      headers: { 'X-Token': connection.token }, cache: 'no-store', signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw documentError(id, response.status, response.headers.get('x-viewer-error'));
+      }
+      const text = await response.text();
+      if (documents.get(key) !== record) throw failure('cancelled');
+      record.text = text;
+      if (!embedded) for (const fn of watchers) fn();
+      return text;
+    }).catch(error => {
+      if (documents.get(key) !== record) throw failure('cancelled');
+      documents.delete(key);
+      if (!embedded) console.warn('[просмотрщики]', error.message);
+      throw error;
     });
+    documents.set(key, record);
+    return record.promise;
   }
 
   function embeddedDocument(module, name) {
     if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(name)) {
       return Promise.reject(failure('viewer-name', String(name)));
     }
-    const id = `${module}.${name}`;
-    if (!embeddedDocuments.has(id)) {
-      const request = fetchDocument(id, true);
-      embeddedDocuments.set(id, request);
-      request.catch(() => { if (embeddedDocuments.get(id) === request) embeddedDocuments.delete(id); });
-    }
-    return embeddedDocuments.get(id);
+    return readDocument(`${module}.${name}`, true);
   }
 
   function prefetch() {
-    const b = mirror.backendSource;
-    if (!b) return;
-    for (const entry of Object.values(registry)) {
-      const id = entry && entry.viewer;
-      if (!id || documents.has(id)) continue;
-      const rec = { text: null, promise: null };
-      rec.promise = fetchDocument(id)
-        .then((text) => { rec.text = text; for (const fn of watchers) fn(); return text; });
-      rec.promise.catch((e) => { documents.delete(id); console.warn('[просмотрщики]', e && e.message); });
-      documents.set(id, rec);
+    if (!connection) return;
+    const ids = new Set(Object.values(registry).map(entry => entry.viewer));
+    for (const id of ids) if (!documents.has(id)) readDocument(id).catch(() => {});
+  }
+  function clearDocuments(keep) {
+    for (const [key, record] of documents) {
+      if (keep?.(record.id)) continue;
+      documents.delete(key);
+      record.controller.abort();
     }
   }
-  const set = (value) => {
-    registry = value && typeof value === 'object' ? value : {};
-    documents.clear();
-    embeddedDocuments.clear();
+  const set = (types = {}, versions, gui = connection?.gui) => {
+    const b = mirror.backendSource;
+    const nextConnection = b ? { origin: b.origin, token: b.token, session, gui } : null;
+    const nextVersions = versions ?? Object.fromEntries(Object.values(types).map(entry => [entry.viewer, 0]));
+    const sameConnection = deepEqual(connection, nextConnection);
+    if (sameConnection && deepEqual(documentVersions, nextVersions) && deepEqual(registry, types)) return;
+    const changedIds = [...new Set([...Object.keys(documentVersions), ...Object.keys(nextVersions)])]
+      .filter(id => !sameConnection || documentVersions[id] !== nextVersions[id]);
+    clearDocuments(id => sameConnection && Object.hasOwn(nextVersions, id) && documentVersions[id] === nextVersions[id]);
+    if (!sameConnection) {
+      connection = nextConnection;
+      invalidateSources();
+    }
+    documentVersions = nextVersions;
+    registry = types;
     prefetch();
-    for (const fn of registryWatchers) fn();
+    for (const fn of registryWatchers) fn(changedIds);
     for (const fn of watchers) fn();
     notify();
   };
@@ -115,28 +153,23 @@ export function createModuleViewers(mirror, commands) {
       previews.configure(value.content);
       detection.configure(value.content);
       detection.invalidate(value.content?.revision || 0);
-      set(value.viewers);
+      set(value.viewers, value.viewer_documents, value.gui);
     }
-    else if (kind === 'viewers' && value) set(value);
+    else if (kind === 'viewers' && value) set(value.types, value.documents);
     else if (kind === 'content_revision') detection.invalidate(value);
     else if (kind === 'content_capacity') serverCapacity.release();
   });
   const resetDetection = mirror.watch(changes => {
-    if (changes.resets || changes.world) { known.clear(); previews.reset(); detection.invalidate(); }
+    if (changes.resets || changes.world) { invalidateSources(); detection.invalidate(); }
   });
 
   let displayed = null;
   const stopView = mirror.worldView?.watch(state => {
-    if (state.phase === 'published') {
-      displayed = '';
-      previews.reset();
-      detection.invalidate();
-      return;
-    }
-    if (state.phase !== 'ready' && state.phase !== 'idle') return;
-    const key = state.phase === 'ready' && state.shown ? `${state.shown.revision}:${state.shown.intent}` : null;
+    const key = state.phase === 'ready' && state.shown ? `${state.shown.revision}:${state.shown.intent}`
+      : state.phase === 'idle' ? null : '';
     if (displayed === key) return;
     displayed = key;
+    invalidateSources();
     detection.invalidate();
   });
   const sourceFor = id => {
@@ -209,7 +242,7 @@ export function createModuleViewers(mirror, commands) {
     }
   });
 
-  const entryOf = (hint) => (hint ? registry[normalizeType(hint)] || null : null);
+  const entryOf = (hint) => hint && Object.hasOwn(registry, normalizeType(hint)) ? registry[normalizeType(hint)] : null;
   const documentNow = (id) => { const rec = documents.get(id); return rec ? rec.text : null; };
 
   function previewBinding(ctrl, source, { onResultLimit, manual = false } = {}) {
@@ -256,9 +289,11 @@ export function createModuleViewers(mirror, commands) {
 
   // Поднять просмотрщик во вкладке (окно файлов, «открыть крупно»): кадр на всю вкладку, грузится сразу (размер
   // не спрашиваем — человек сам открыл). Документ ещё не пришёл — ждём его.
-  function mount(host, { entry, source, key, name, size, onChanged, onError }) {
+  function mount(host, { entry, source, key, name, size, onChanged, onError, onReady }) {
     let alive = true;
-    let ctrl, binding, retry;
+    let ctrl, binding, retry, request;
+    let version;
+    const openedAt = connection;
     function release() {
       if (retry) { unbind(retry); retry.remove(); retry = null; }
       const closed = binding?.close();
@@ -273,31 +308,54 @@ export function createModuleViewers(mirror, commands) {
       retry.className = 'panel-file__preview-retry';
       bindText(retry, previewTexts.loadLarger);
       retry.addEventListener('click', async () => {
+        const current = request;
+        const text = documentNow(entry.viewer);
         await release();
-        start(true);
+        if (alive && request === current && text !== null) start(text, true);
       });
       host.append(retry);
     }
-    function start(manual = false) {
-      if (!alive) return;
+    function start(text, manual = false) {
+      onReady?.();
       ctrl = IframeHost.lease();
       binding = previewBinding(ctrl, source, { manual, onResultLimit: offerRetry });
       ctrl.mount(host, {
         chunk: { ...libChunk({ key, entry, source, name, size, onChanged }), size: binding.bytes, sourceSize: size },
-        srcdoc: documentNow(entry.viewer) || '', options: entry.view || {}, placement: 'panel',
+        srcdoc: text, options: entry.view || {}, placement: 'panel',
         stateKey: key, title: name || entry.viewer, lod: 2, clickToLoadBytes: Infinity,
         onLoadRequest: binding.load, onTemperature: binding.temperature,
       });
       ctrl.heavyPinned = true;
     }
-    if (documentNow(entry.viewer) != null) start();
-    else {
-      prefetch();
-      const rec = documents.get(entry.viewer);
-      if (!rec) { if (onError) onError(new Error('no backend')); }
-      else rec.promise.then(() => start(), (e) => { if (alive && onError) onError(e); });
+    function refresh() {
+      if (!alive) return;
+      if (connection !== openedAt) {
+        subscription.destroy();
+        onError?.(failure('changed', t(viewerDocumentTexts['window_changed'])));
+        return;
+      }
+      const nextVersion = documentVersions[entry.viewer];
+      if (request && nextVersion === version) return;
+      version = nextVersion;
+      release();
+      const text = documentNow(entry.viewer);
+      const pending = request = text !== null ? Promise.resolve(text) : readDocument(entry.viewer);
+      if (text !== null) { start(text); return; }
+      pending.then(doc => {
+        if (alive && request === pending) start(doc);
+      }, error => {
+        if (alive && request === pending && error.code !== 'cancelled') onError?.(error);
+      });
     }
-    return { destroy() { alive = false; release(); } };
+    registryWatchers.add(refresh);
+    const subscription = { destroy() {
+      alive = false;
+      request = null;
+      registryWatchers.delete(refresh);
+      release();
+    } };
+    refresh();
+    return subscription;
   }
 
   let opener = null;
@@ -306,6 +364,12 @@ export function createModuleViewers(mirror, commands) {
     match: entryOf,
     detect: detection.acquire,
     sourceFor,
+    get sourceEpoch() { return sourceEpoch; },
+    watchSource(fn) { sourceWatchers.add(fn); return () => sourceWatchers.delete(fn); },
+    isCurrentSource(source) {
+      const id = source.startsWith('archive:') ? source.split(':', 4)[3] : source;
+      return !!id && sourceFor(id) === source;
+    },
     detectionCounts: detection.counts,
     previewScope: previews.scope,
     previewBinding,
@@ -323,6 +387,7 @@ export function createModuleViewers(mirror, commands) {
     setOpener(fn) { opener = typeof fn === 'function' ? fn : null; },
     open(cid) { if (opener && cid) opener(cid); },
     documentNow,
+    requestDocument(id) { readDocument(id).catch(() => {}); },
     embeddedDocument,
     watchRegistry(fn) { registryWatchers.add(fn); return () => registryWatchers.delete(fn); },
     libChunk,
@@ -332,7 +397,7 @@ export function createModuleViewers(mirror, commands) {
     known(cid) { return known.get(cid) || null; },
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     watchTypes(fn) { typeWatchers.add(fn); return () => typeWatchers.delete(fn); },
-    destroy() { off(); stopView?.(); resetDetection(); previews.reset(); detection.invalidate(); watchers.clear(); typeWatchers.clear(); registryWatchers.clear(); embeddedDocuments.clear(); IframeHost.setCallHandler(null); },
+    destroy() { off(); stopView?.(); resetDetection(); invalidateSources(); detection.invalidate(); watchers.clear(); typeWatchers.clear(); registryWatchers.clear(); sourceWatchers.clear(); clearDocuments(); IframeHost.setCallHandler(null); },
   };
 }
 

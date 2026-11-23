@@ -23,6 +23,7 @@
     if (s.cap < u.cap) {
       const c = u.cap;
       s.rs = new Int32Array(c + 1); s.rp = new Int32Array(c + 1);          // CSR связей по комнатам: [rs[R], rs[R+1])
+      s.springCount = new Int32Array(c);
       s.ordHead = new Int32Array(c); s.ordNext = new Int32Array(c); s.ordStamp = new Int32Array(c);
       s.uf = new Int32Array(c); s.ufStamp = new Int32Array(c); s.emStamp = new Int32Array(c); s.plist = new Int32Array(c);
       s.bk = new Int32Array(c); s.bkStamp = new Int32Array(c); s.bkCur = 0;
@@ -43,6 +44,7 @@
     let c = Math.max(64, s.a.length); while (c < n) c *= 2;
     s.a = new Int32Array(c); s.b = new Int32Array(c); s.w = new Float64Array(c); s.lr = new Int32Array(c);
     s.ta = new Int32Array(c); s.tb = new Int32Array(c); s.tw = new Float64Array(c); s.adjL = new Int32Array(2 * c);
+    s.spring = new Uint8Array(c); s.tspring = new Uint8Array(c);
   }
   // буферы решателя v4 (растут при нехватке; в итерациях аллокаций нет). ne — оценка числа пар.
   function v4buf(s, n, ne) {
@@ -66,6 +68,7 @@
   }
   // ключи связей хозяина (engine.setLinks) — общие на мир
   function setKeys(u, L) { regOf(u).keys = L; }
+  function hasLinks(u) { return u.cfg.linkLayoutEnabled && !!REG.get(u)?.keys?.length; }
 
   // участник связи: живое тело-нода прямо в комнате (не комната, не узелок, не парящее, не оторванное)
   function eligible(u, i) {
@@ -82,21 +85,36 @@
       const d = k.indexOf('.'), i = +k.slice(2, d), g = +k.slice(d + 1);
       return i >= 0 && i < u.count && (u.flags[i] & 1) && (u.gen[i] | 0) === g ? i : -1;
     };
-    const rs = s.rs; rs.fill(0, 0, u.count + 1);
+    const rs = s.rs, springs = s.springCount;
+    rs.fill(0, 0, u.count + 1); springs.fill(0, 0, u.count);
     let n = 0;
     for (let q = 0; q < L.length; q++) {
       const ia = res(L[q][0]), ib = res(L[q][1]);
       if (ia === ib || !eligible(u, ia) || !eligible(u, ib) || u.roomIdx[ia] !== u.roomIdx[ib]) continue;
-      s.a[n] = ia; s.b[n] = ib; s.w[n] = L[q][2]; s.lr[n] = u.roomIdx[ia]; rs[u.roomIdx[ia] + 1]++; n++;
+      const spring = !(CFG.lineageHeads && u.lineagePath(ia, ib));
+      // Родословная исключает пружину. Порядок сиблингов по-прежнему учитывает их связь.
+      if (!spring && u.parentIdx[ia] !== u.parentIdx[ib]) continue;
+      const r = u.roomIdx[ia];
+      s.a[n] = ia; s.b[n] = ib; s.w[n] = L[q][2]; s.lr[n] = r; s.spring[n] = spring;
+      if (spring) springs[r]++;
+      rs[r + 1]++; n++;
     }
     s.n = n;
+    if (s.roomEp) {
+      // Прошлые места острова действуют лишь пока на острове остаются силовые пары.
+      for (let r = 0; r < u.count && r < s.roomEp.length; r++) {
+        if (s.roomHasPairs[r] && !springs[r]) s.roomEp[r]++;
+      }
+    }
+    const roomHasPairs = s.roomHasPairs?.length >= u.count ? s.roomHasPairs : (s.roomHasPairs = new Uint8Array(u.cap));
+    for (let r = 0; r < u.count; r++) roomHasPairs[r] = springs[r] > 0;
     if (!n) return;
     for (let r = 0; r < u.count; r++) rs[r + 1] += rs[r];
     // раскладка по комнатам (устойчивая: порядок внутри комнаты — порядок setLinks, он отсортирован)
-    const ta = s.ta, tb = s.tb, tw = s.tw, pos = s.rp;
+    const ta = s.ta, tb = s.tb, tw = s.tw, ts = s.tspring, pos = s.rp;
     for (let r = 0; r <= u.count; r++) pos[r] = rs[r];
-    for (let q = 0; q < n; q++) { const r = s.lr[q], p = pos[r]++; ta[p] = s.a[q]; tb[p] = s.b[q]; tw[p] = s.w[q]; }
-    for (let q = 0; q < n; q++) { s.a[q] = ta[q]; s.b[q] = tb[q]; s.w[q] = tw[q]; }
+    for (let q = 0; q < n; q++) { const r = s.lr[q], p = pos[r]++; ta[p] = s.a[q]; tb[p] = s.b[q]; tw[p] = s.w[q]; ts[p] = s.spring[q]; }
+    for (let q = 0; q < n; q++) { s.a[q] = ta[q]; s.b[q] = tb[q]; s.w[q] = tw[q]; s.spring[q] = ts[q]; }
   }
 
   // ── ТАКТ 1 · ПОРЯДОК СИБЛИНГОВ ──
@@ -145,8 +163,8 @@
   function island(u, R) {
     const CFG = u.cfg;
     if (!CFG.linkLayoutEnabled || CFG.linkLayoutForces === false) return;
-    const s = regOf(u); if (!s.n) return;
-    const q0 = s.rs[R], q1 = s.rs[R + 1]; if (q1 <= q0) return;
+    const s = regOf(u); if (!s.n || !s.springCount[R]) return;
+    const q0 = s.rs[R], q1 = s.rs[R + 1];
     const t0 = performance.now(), B = s.B, CLSR = R26.Universe.CLS.ROOM, V = CFG.layoutOrientation === 'v';
     const fl = u.flags, fc = u.firstChild, ns = u.nextSibling, rsc = u.rscale;
     // буфер острова: обход от тела комнаты в прямом порядке (родитель раньше детей); вложенная комната — лист-ящик
@@ -177,7 +195,7 @@
     // ── v4 · STRESS MAJORIZATION (TZ_D42_v4_stress.md + дополнение исследования, шаг 1: правила 1–3, проекция роста) ──
     // Цель каждой пары — расстояние; нода за итерацию встаёт во взвешенное среднее «куда её хочет каждая пара» (Якоби).
     // Двигаются связанные, их предки до общего предка концов связи и поддеревья; остальные стоят ровно на местах дерева.
-    const L0 = q1 - q0, Fv = v4buf(s, n, 4 * n + 2 * L0 + Math.min(4 * L0 * L0, n * n) + 16);
+    const L0 = s.springCount[R], Fv = v4buf(s, n, 4 * n + 2 * L0 + Math.min(4 * L0 * L0, n * n) + 16);
     const Tx = Fv.Tx, Ty = Fv.Ty, X = Fv.X, Y = Fv.Y, act = Fv.act, dep = Fv.dep, lsum = Fv.lsum;
     let NX = Fv.NX, NY = Fv.NY, Xc = X, Yc = Y;
     // места дерева в кадре острова (корни — от тела комнаты), s̄ — средняя ДИАГОНАЛЬ (как на стенде исследования)
@@ -195,6 +213,7 @@
     const la = s.ta, lb = s.tb, lw = s.tw, cap = +CFG.linkWeightCap > 0 ? +CFG.linkWeightCap : 3;
     let L = 0;
     for (let q = q0; q < q1; q++) {
+      if (!s.spring[q]) continue;
       const a = s.a[q], b = s.b[q]; if (s.bkStamp[a] !== bkCur || s.bkStamp[b] !== bkCur) continue;
       la[L] = s.bk[a]; lb[L] = s.bk[b]; lw[L] = Math.min(cap, s.w[q]); L++;
     }
@@ -473,5 +492,5 @@
     if (timedOut) { ST.таймаутов++; console.warn('[R26] linkforce: таймаут такта 2, комната ' + R + ' (' + ms.toFixed(1) + ' мс)'); }
   }
 
-  R26.LinkForce = { setKeys, prepare, order, island, _regOf: regOf };
+  R26.LinkForce = { setKeys, hasLinks, prepare, order, island, _regOf: regOf };
 })();

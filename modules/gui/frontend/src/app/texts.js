@@ -4,6 +4,11 @@
 
 import { defineTexts } from '../core/lang/index.js';
 
+export const windowClockTexts = defineTexts('windowClock', {
+  here: { ru: 'Здесь:', en: 'Frontend:' },
+  server: { ru: 'Сервер:', en: 'Backend:' },
+});
+
 export const shellTexts = defineTexts('shell', {
   'left.show':    { en: 'Show left panel', ru: 'Показать левую панель' },
   'left.hide':    { en: 'Hide left panel', ru: 'Скрыть левую панель' },

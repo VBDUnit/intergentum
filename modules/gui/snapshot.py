@@ -12,15 +12,15 @@
 другого запуска: окно садится на одну из её GUI-активностей, и та поднимается живым конфигом окна вместо конфига кадра
 (`handlers/reseat.py`).
 
-`ask_user`: вопрос уже в ленте — тело ждёт ответ дальше. `set_attention` и `set_my_function` повторяют запись меты
+`ask_user`: вопрос уже в ленте — тело ждёт ответ дальше. `set_attention` и `set_my_name` повторяют запись меты
 по исходным аргументам."""
 from modules.gui import state
 from modules.gui.handlers import reseat
 from modules.gui.server.config import ServerConfig
-from modules.gui.tools import ask_user, launch_gui, set_attention, set_my_function
+from modules.gui.tools import ask_user, launch_gui, set_attention, set_my_name
 
 SECRET_ARGUMENTS = ('users',)
-META_TOOL_BODIES = {set_attention.NAME: set_attention.body, set_my_function.NAME: set_my_function.body}
+META_TOOL_BODIES = {set_attention.NAME: set_attention.body, set_my_name.NAME: set_my_name.body}
 
 
 def tool_i_state(ctx, capture, tool_activity):

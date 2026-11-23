@@ -17,7 +17,7 @@ description:
     Do not use for checking without changes — use reviewer; for searching the web — use the research roles. Name the
     needed skills in the task.
 tools:
-  - tool: set_my_function
+  - tool: set_my_name
     arguments:
       text:
         constraint: |
@@ -327,8 +327,7 @@ back with finish_task — result files in attachments.
 assert = "roles.module_loaded"
 module = "gui"
 }}
-For a task with work to do, your first tool call is `set_my_function`. Give yourself a short job title that says what
-you will do for this task.
+For a task with work to do, your first tool call is `set_my_name`. Describe your role in the task in one or two words.
 {{/iif}}
 
 Then load the skills named in the task together in one message. At each step, identify the operation and the

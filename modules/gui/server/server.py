@@ -29,6 +29,7 @@ from modules.gui.server import links_io, view_sources, world_pause
 from modules.gui.server.stop import StopIntent
 from modules.gui.server.actions import ToolIntents
 from modules.gui.server.calls import Calls
+from modules.gui.server.clock import ClockIntents
 from modules.gui.server.auth import TokenGate
 from modules.gui.server.commands import Commands
 from modules.gui.server.live import LiveRoutes
@@ -55,7 +56,8 @@ def look_of(settings):
     return {'agent_size': [settings.nodes.agent_w, settings.nodes.agent_h],
             'tool_size': [settings.nodes.tool_w, settings.nodes.tool_h],
             'nav_hint': settings.canvas.nav_hint,
-            'link_len_mul': settings.canvas.link_len_mul}
+            'link_len_mul': settings.canvas.link_len_mul,
+            'clock': vars(settings.clock).copy()}
 
 
 class GuiServer:
@@ -103,7 +105,6 @@ class GuiServer:
         self.reach = Reach(ctx, self, contracts)
         self.reach.register(self.commands)
         SettingsWindow(ctx, self).register(self.commands)
-        StopIntent(ctx, contracts).register(self.commands)
         self.viewer_routes = ViewerRoutes(ctx, self, self._transport, self.static, settings, self._timeout)
         self.viewer_routes.register(self.routes)
         ViewSourceRoutes(ctx, self._transport, self.static, self._timeout).register(self.routes)
@@ -111,6 +112,7 @@ class GuiServer:
                          custom_tabs.tab_by_id).register(self.routes)
         self.windows = Windows(ctx, self, contracts)
         self.windows.register(self.commands, self.routes)
+        StopIntent(ctx, contracts, self.windows).register(self.commands)
         self.downloads = tab_downloads.TabDownloads(ctx, self, contracts)
         self.downloads.register(self.routes)
         custom_tabs.CustomTabIntents(ctx, self, contracts).register(self.commands)
@@ -118,6 +120,7 @@ class GuiServer:
         files_menu.FilesMenuIntents(ctx, self, contracts).register(self.commands)
         files_io.FilesIoIntents(ctx, self).register(self.commands)
         world_pause.WorldPauseIntents(ctx).register(self.commands)
+        ClockIntents(ctx).register(self.commands)
         role_titles.RoleTitlesIntents(ctx).register(self.commands)
 
     def _on_tick(self):
@@ -191,6 +194,7 @@ class GuiServer:
                 'look': look_of(settings), 'message_editor_rich': message_editor_rich(self._ctx),
                 'content': dict(vars(self.preview_budget.settings), revision=self.content_detection.revision),
                 'lan_urls': [], 'qr': None, 'caps': self.reach.snapshot(), 'viewers': viewers.registry_value(),
+                'viewer_documents': viewers.document_versions(),
                 'tool_views': tool_views.registry_value(), 'custom_tabs': custom_tabs.registry_value(),
                 'world_view': self.windows.view_of(session.id),
                 'files_reveal': reveal.available(self._ctx, session.address)}

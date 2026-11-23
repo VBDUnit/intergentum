@@ -110,7 +110,7 @@ export function toLibChunk(c, msg, index) {
 
 export function resolveLibChunk(c, result) {
   const viewers = moduleViewers();
-  const hint = result.ambiguous ? null : result.type || c.mime;
+  const hint = result.ambiguous ? null : result.type || result.hint || c.mime;
   const entry = viewers && hint ? viewers.match(hint) : null;
   viewers?.remember(c.source, { hint, name: c.name, size: c.size });
   if (isImage(hint)) return { ...c, type: IMAGE_TYPE, mime: hint };

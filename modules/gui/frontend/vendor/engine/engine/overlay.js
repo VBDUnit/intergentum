@@ -201,6 +201,8 @@
                 lods: lods.map((L) => ({ lod: L.w, W: L.w, H: L.h, src: L.src, cols: L.cols, rows: L.rows })) }],
       frames: desc.frames, fps: desc.fps, loop: desc.loop, strokeTex, kMin: desc.kMin, kMax: desc.kMax, hitPx: desc.hitPx,
       bleedPx: desc.bleedPx, fadeStartK: desc.fadeStartK, fadeEndK: desc.fadeEndK, minLenPx: desc.minLenPx, insetK: desc.insetK, parallax: null,
+      viewportFade: Array.isArray(desc.viewportFade) && desc.viewportFade[0] >= 0 && desc.viewportFade[1] > desc.viewportFade[0]
+        ? desc.viewportFade.slice(0, 2) : null,
       pivot: desc.pivot || [0.5, 0.5], hull
     });
   };
@@ -621,6 +623,14 @@
     const rel = need / A.maxLod;                 // растяжение относительно максимального уровня
     if (rel > A.fadeStartK) op *= 1 - smooth((rel - A.fadeStartK) / Math.max(1e-6, A.fadeEndK - A.fadeStartK));
     op *= SG.nodeOp;
+    const bb = this.aabb, o4 = s * 4, m = A.bleedPx;
+    if (A.viewportFade && this.kind[s] === KIND.OBJ && this.bA[s] >= 0) {
+      const area = this.e._view();
+      const size = Math.max((bb[o4 + 2] - bb[o4]) / Math.max(1, area.w),
+        (bb[o4 + 3] - bb[o4 + 1]) / Math.max(1, area.h));
+      const [start, end] = A.viewportFade;
+      op *= 1 - smooth(Math.min(1, Math.max(0, (size - start) / (end - start))));
+    }
     if (!(op > 0.002)) return 0;
     const li = this._pickLod(A, this.lodI[s], need, tone);
     this.lodI[s] = li;
@@ -636,7 +646,6 @@
     }
     this.frameI[s] = fi; this.opOut[s] = op;
     // отсев по экрану (AABB + запас), для огромных — точнее, по средней линии
-    const bb = this.aabb, o4 = s * 4, m = A.bleedPx;
     if (bb[o4] > vw + m || bb[o4 + 1] > vh + m || bb[o4 + 2] < -m || bb[o4 + 3] < -m) return 0;
     if (this.kind[s] === KIND.LINK && (bb[o4 + 2] - bb[o4]) * (bb[o4 + 3] - bb[o4 + 1]) > 9 * vw * vh && !this._curveOnScreen(s, A, -m, -m, vw + m, vh + m)) return 0;
     // запись в DOM только при изменении

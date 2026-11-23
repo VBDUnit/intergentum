@@ -49,7 +49,7 @@ export function createLoopEffects(engine, binding, mirror, { wake = () => {}, lo
     loading = true;
     load().then(asset => {
       if (destroyed) return;
-      overlay.defineAsset(ASSET, { ...asset, fadeStartK: Infinity });
+      overlay.defineAsset(ASSET, { ...asset, fadeStartK: Infinity, viewportFade: [0.6, 0.95] });
       const [w, h] = asset.lods[0].size;
       aspect = h / w;
       wake();

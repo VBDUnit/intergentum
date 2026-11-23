@@ -58,6 +58,10 @@ export const filesTexts = defineTexts('files', {
   // просмотрщик модуля (документы, картинки, архивы, звук и видео — .gui/viewers модулей)
   viewModule: { en: 'Viewer', ru: 'Просмотр' },
   viewerFailed: { en: 'The viewer did not open: {reason}', ru: 'Просмотрщик не открылся: {reason}' },
+  noAttachmentPreview: { en: 'No preview for this attachment.', ru: 'Для этого вложения нет просмотра.' },
+  attachmentEncoding: { en: 'The attachment could not be read as UTF-8 text.', ru: 'Вложение не удалось прочитать как текст UTF-8.' },
+  attachmentTooLarge: { en: 'The attachment is too large to preview. Download it from the feed.', ru: 'Вложение слишком велико для просмотра. Его можно скачать из ленты.' },
+  attachmentChanged: { en: 'The source has changed. Open the attachment again from the feed.', ru: 'Источник изменился. Откройте вложение заново из ленты.' },
   switchHint: { en: 'Show as: {name} (Ctrl+/)', ru: 'Показать как: {name} (Ctrl+/)' },
   goToLine: { en: 'Go to line', ru: 'К строке' },
   goToError: { en: 'Show', ru: 'Показать' },

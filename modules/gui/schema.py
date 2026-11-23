@@ -156,7 +156,7 @@ class NodesSettings:
     agent_h: int = 485
     tool_w: int = 220
     tool_h: int = 293
-    function_max_chars: int = 55
+    name_max_chars: int = 30
 
 
 @dataclasses.dataclass
@@ -165,6 +165,14 @@ class CanvasSettings:
     nav_hint: bool = True
     #: Множитель желаемой дистанции для укладки по связям (решение владельца).
     link_len_mul: float = 1.2
+
+
+@dataclasses.dataclass
+class ClockSettings:
+    header: bool = True
+    plate: bool = False
+    format: str = 'auto'
+    flash: bool = True
 
 
 @dataclasses.dataclass
@@ -201,6 +209,7 @@ class GuiSettings:
     create_agent: CreateAgentSettings = dataclasses.field(default_factory=CreateAgentSettings)
     nodes: NodesSettings = dataclasses.field(default_factory=NodesSettings)
     canvas: CanvasSettings = dataclasses.field(default_factory=CanvasSettings)
+    clock: ClockSettings = dataclasses.field(default_factory=ClockSettings)
     views: ViewsSettings = dataclasses.field(default_factory=ViewsSettings)
     ask_user: AskUserSettings = dataclasses.field(default_factory=AskUserSettings)
     operator: OperatorSettings = dataclasses.field(default_factory=OperatorSettings)
@@ -246,7 +255,7 @@ RANGES = (
     ('nodes.agent_h', 1, None),
     ('nodes.tool_w', 1, None),
     ('nodes.tool_h', 1, None),
-    ('nodes.function_max_chars', 1, None),
+    ('nodes.name_max_chars', 1, NodesSettings.name_max_chars),
     ('ask_user.timeout_s', 10, 7 * 24 * 3600),
 )
 
@@ -262,6 +271,8 @@ def check(settings):
     link_len_mul = settings.canvas.link_len_mul
     if not math.isfinite(link_len_mul) or link_len_mul <= 0:
         raise ValueError('настройка [canvas].link_len_mul: требуется положительное конечное число')
+    if settings.clock.format not in ('auto', '24h', '12h'):
+        raise ValueError('настройка [clock].format: допустимы auto, 24h и 12h')
     if not settings.content.auto_bytes <= settings.content.manual_bytes <= settings.content.window_bytes:
         raise ValueError('content: auto_bytes <= manual_bytes <= window_bytes')
     if bool(settings.server.tls_cert) != bool(settings.server.tls_key):

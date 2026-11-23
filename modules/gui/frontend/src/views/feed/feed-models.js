@@ -21,6 +21,7 @@ import { createUploads } from './uploads.js';
 
 const LINGER_MS = 20000;
 const LINGER_CAP = 48;
+const STOP_PHASES = new Set(['preparing', 'queued', 'sending', 'prefill', 'receiving', 'waiting_retry']);
 
 export function createFeedModels(mirror, commands = null, colors = null) {
   const entries = new Map();     // id активности → { model, refs, idleSince }
@@ -91,15 +92,23 @@ export function createFeedModels(mirror, commands = null, colors = null) {
   }
   // fn() — у активности поменялось что-то из записи (мета в том числе), она родилась или мир собран заново
   function watchActivity(id, fn) {
-    return mirror.watch((ch) => {
+    const off = mirror.watch((ch) => {
       const a = mirror.byId.get(id);
       if (ch.resets || (a !== undefined && (ch.attr.includes(a) || ch.created.includes(a) || ch.died.includes(a)))) fn();
     });
+    const offView = mirror.worldView?.watch(fn);
+    return () => { off(); offView?.(); };
+  }
+
+  function canStop(id) {
+    if (mirror.worldView && mirror.worldView.state.phase !== 'idle') return false;
+    const a = mirror.byId.get(id);
+    return a !== undefined && mirror.alive(a) && mirror.A.kind[a] === KIND.AGENT && STOP_PHASES.has(phaseOf(id)?.phase);
   }
 
   return {
     editorRich: () => mirror.messageEditorRich,
-    bodies, uploads, who, phaseOf, failureOf, watchActivity,
+    bodies, uploads, who, phaseOf, failureOf, watchActivity, canStop,
     /* Печать на экране: fn(id активности, символов ответа, символов размышления) — каждый такт допечатки. → снять. */
     onTyping(fn) { typing.add(fn); return () => typing.delete(fn); },
     colors,                      // цвета активностей (activity-color.js): тон ленты — цвет её активности

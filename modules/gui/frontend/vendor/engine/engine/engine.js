@@ -590,7 +590,13 @@
     return has ? this._flyToRect(x0, y0, x1, y1, durSec) : false;
   };
   // Д-43 · связь вдоль родословной: наконечники на линии родословной вместо 3D-дуги (TZ_D43_nakonechniki_na_rodoslovnoy.md)
-  Engine.prototype.setLineageHeads = function (on) { this.cfg.lineageHeads = !!on; this.wakeUpDude(); return this.cfg.lineageHeads; };
+  Engine.prototype.setLineageHeads = function (on) {
+    on = !!on;
+    if (on !== this.cfg.lineageHeads && R26.LinkForce?.hasLinks(this.universe)) this.demiurge.aligner.invalidateAll();
+    this.cfg.lineageHeads = on;
+    this.wakeUpDude();
+    return on;
+  };
   // Д-43 · ВИД НАКОНЕЧНИКОВ РОДОСЛОВНОЙ. o = { angleDeg, lenPx, thick, linkOpacity }: любое поле можно опустить.
   // angleDeg — ПОЛНЫЙ угол острия (между двумя штрихами), lenPx — длина штриха в экранных px, thick — толщина штриха ×
   // толщины ребра, linkOpacity — непрозрачность рёбер на пути связи 0…1 или null (как у остальных рёбер). → текущие значения.
@@ -1200,7 +1206,7 @@
     if (this.overlay) this.overlay.clear();
     if (this.nodeFx) this.nodeFx.clear();
     this.demiurge.clear();
-    this._hoverBody = -1; this._hoverGen = -1; this.dom._hoverBody = -1; this._hlH = -1;
+    this._hoverBody = -1; this._hoverGen = -1; this.dom._hoverBody = -1; this._hlH = -1; this._outlineH = -1;
     this._prioHint = 'host';
     this._flushEvents();
     // Д-26: снос — одно событие на весь мир (по телам onNodeFreed не приходит)
@@ -1259,7 +1265,7 @@
     this._hoverBody = i; this._hoverGen = g;
     this.dom._hoverBody = i;
     // линии к эмиттеру в режиме «при наведении» зависят от наведения — перерисовать
-    if (this.dom._emHoverAny()) this.wakeUpDude();
+    if (this.dom._emHoverAny(this.universe)) this.wakeUpDude();
     this._emitBody('onNodeHover', i, p);
   };
   // курсор стоит, мир поехал: наведённое тело всё ещё под курсором? Проверяется только оно (O(1)), новое не ищется —
@@ -1299,14 +1305,20 @@
   // ПОДСВЕТКА ИЗВНЕ БЕЗ ПЕРЕЛЁТА (10.10.2026): одна на мир — например, мышь над строкой дерева. ref | null — снять.
   // Эффект тел 'highlight' (node-fx.js): ровное усиление фона с плавным входом и выходом. → хэндл | −1
   Engine.prototype.setHighlight = function (ref, opts) {
-    const fx = this.nodeFx; if (!fx) return -1;
-    const r = ref == null ? null : fx._ref(ref);
-    const cur = this._hlH > 0 && fx.isLive(this._hlH) ? fx.byH.get(this._hlH) : null;
-    if (cur && r && cur.rec.i === r[0] && cur.rec.gen === r[1] && !cur.stop) return this._hlH;
-    if (cur) fx.remove(this._hlH);
-    this._hlH = r ? fx.add(ref, 'highlight', opts) : -1;
-    return this._hlH;
+    return setSingleHighlight(this, ref, opts, '_hlH', 'highlight');
   };
+  Engine.prototype.setOutlineHighlight = function (ref, opts) {
+    return setSingleHighlight(this, ref, opts, '_outlineH', 'outline');
+  };
+  function setSingleHighlight(engine, ref, opts, field, type) {
+    const fx = engine.nodeFx; if (!fx) return -1;
+    const r = ref == null ? null : fx._ref(ref);
+    const previous = engine[field], cur = fx.byH.get(previous);
+    if (cur && r && cur.rec.i === r[0] && cur.rec.gen === r[1] && !cur.stop) return previous;
+    if (cur) fx.remove(previous);
+    engine[field] = r ? fx.add(ref, type, opts) : -1;
+    return engine[field];
+  }
   // ═══ ЛИНИЯ К РОДИТЕЛЮ — ПОПАДАНИЕ, ПОДСВЕТКА, ЩЕЛЧОК (Д-32, «стёрка линии к родителю») ═══
   // Линия к родителю — ребро графа «родитель → нода» (рисует dom-backend._edges). Комнаты не отдаются (не отрываются).
   //   emitterLinkAt(sx, sy, { tolPx, index }) → id «i.gen» ноды, чья линия под точкой (экранные px холста), иначе −1;
@@ -1372,7 +1384,10 @@
   Engine.prototype.setEmitterLink = function (ref, mode) {
     const r = this.nodeFx ? this.nodeFx._ref(ref) : (typeof ref === 'number' ? [ref, this.universe.gen[ref] | 0] : null);
     if (!r) return false;
-    this.dom.setEmitterLink(r[0], r[1], mode);
+    const u = this.universe;
+    if (u.setEmitterMode(r[0], mode) && this.cfg.lineageHeads && R26.LinkForce?.hasLinks(u) && u.roomIdx[r[0]] >= 0) {
+      this.demiurge.aligner.markIsland(u.roomIdx[r[0]]);
+    }
     this.wakeUpDude();
     return true;
   };

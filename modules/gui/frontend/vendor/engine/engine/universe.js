@@ -161,6 +161,9 @@
     this.edgeCount = 0;
     this.edgeCap = 64;
     this.edgeFree = [];      // тумбстоуны рёбер (после kill) — переиспользуются addEdge, edgeCount не пухнет
+    this.edgeIncoming = null;
+    this.edgeIndexDirty = true;
+    this.emitterModes = new Map();
 
     // ПОРЯДОК ОБХОДА «РОДИТЕЛИ РАНЬШЕ ДЕТЕЙ» (топологический). Цель ребёнка = ПОЗИЦИЯ РОДИТЕЛЯ + слот,
     // поэтому обход по индексу слота давал ребёнку УСТАРЕВШУЮ позицию родителя, если индекс родителя
@@ -946,6 +949,7 @@
     this.edgeSrc[e] = a; this.edgeDst[e] = b;
     this.edgeKind[e] = kind || 0;
     this.edgeRest[e] = this.cfg.colGap;
+    this.edgeIndexDirty = true;
     return e;
   };
 
@@ -957,9 +961,66 @@
         const other = this.edgeSrc[e] === idx ? this.edgeDst[e] : this.edgeSrc[e];
         if (other >= 0) this.wake(other);
         this.edgeSrc[e] = -1; this.edgeDst[e] = -1;
+        this.edgeIndexDirty = true;
         free.push(e);
       }
     }
+    this.emitterModes.delete(idx);
+  };
+
+  const EMITTER_MODES = { shown: 0, hidden: 1, hover: 2 };
+  const LINEAGE_LIMIT = 16;
+  Universe.prototype.emitterMode = function (i) {
+    const override = this.emitterModes.get(i);
+    return override && override.gen === this.gen[i] ? override.mode : (EMITTER_MODES[this.cfg.emitterLinkDefault] ?? 0);
+  };
+  Universe.prototype.setEmitterMode = function (i, mode) {
+    if (mode != null && !Object.hasOwn(EMITTER_MODES, mode)) return false;
+    const before = this.emitterMode(i);
+    if (mode == null) this.emitterModes.delete(i);
+    else this.emitterModes.set(i, { gen: this.gen[i], mode: EMITTER_MODES[mode] });
+    return before !== this.emitterMode(i);
+  };
+  Universe.prototype.clearEdges = function () {
+    this.edgeCount = 0;
+    this.edgeFree.length = 0;
+    this.edgeIndexDirty = true;
+    this.emitterModes.clear();
+  };
+  Universe.prototype._incomingEdges = function () {
+    if (!this.edgeIncoming || this.edgeIncoming.length < this.count) {
+      this.edgeIncoming = new Int32Array(this.cap);
+      this.edgeIndexDirty = true;
+    }
+    const incoming = this.edgeIncoming;
+    if (this.edgeIndexDirty) {
+      incoming.fill(-1);
+      for (let e = 0; e < this.edgeCount; e++) {
+        const child = this.edgeDst[e];
+        if (this.edgeSrc[e] >= 0 && child >= 0) incoming[child] = e;
+      }
+      this.edgeIndexDirty = false;
+    }
+    return incoming;
+  };
+  function walkLineage(u, incoming, desc, anc, edges, offset) {
+    for (let k = 0; k < LINEAGE_LIMIT; k++) {
+      const e = incoming[desc];
+      if (e < 0 || u.emitterMode(desc) !== 0) break;
+      if (edges) edges[offset + k] = e;
+      const parent = u.edgeSrc[e];
+      if (parent === anc) return k + 1;
+      if (!(u.flags[parent] & F_ALIVE) || u.roomIdx[parent] !== u.roomIdx[anc] || !u.is_bead(parent)) break;
+      desc = parent;
+    }
+    return 0;
+  }
+  // Знак указывает направление: плюс — a предок b, минус — b предок a. Рёбра пишутся от потомка.
+  Universe.prototype.lineagePath = function (a, b, edges = null, offset = 0) {
+    if (a === b || !(this.flags[a] & F_ALIVE) || !(this.flags[b] & F_ALIVE) ||
+        this.cls[a] === CLS.ROOM || this.cls[b] === CLS.ROOM || this.roomIdx[a] !== this.roomIdx[b]) return 0;
+    const incoming = this._incomingEdges();
+    return walkLineage(this, incoming, b, a, edges, offset) || -walkLineage(this, incoming, a, b, edges, offset);
   };
 
   Universe.prototype._grow = function () {

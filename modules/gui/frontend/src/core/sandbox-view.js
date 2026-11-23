@@ -65,7 +65,8 @@ addEventListener('message',async(e)=>{if(e.source!==P)return;const d=e.data||{};
       if(RPC.includes('viewerDocument')){
         const {createEmbeddedViewers}=await import(BASE+'src/viewers/embedded-viewer.js');
         const viewers=createEmbeddedViewers(root,{load:api.viewerDocument,lang:()=>api.lang,
-          onLang:(f)=>api.on('lang',f),onRegistry:(f)=>api.on('viewer_registry',f)});
+          onLang:(f)=>api.on('lang',f),onRegistry:(name,f)=>api.on('viewer_registry',
+            (ids)=>{if(!ids||ids.includes(api.tab.module+'.'+name))f();})});
         viewers.setVisible(!!api.shown);
         api.on('shown',(value)=>viewers.setVisible(value));
         api.viewers=viewers.api;

@@ -19,14 +19,17 @@ ABORT = 'inference_abort_generation'
 
 
 class StopIntent:
-    def __init__(self, ctx, contracts):
+    def __init__(self, ctx, contracts, windows):
         self._ctx = ctx
         self._contracts = contracts
+        self._windows = windows
 
     def register(self, commands):
         commands.add('stop_generation', FUNCTION, self.stop_generation)
 
     async def stop_generation(self, args, command):
+        if self._windows.view_of(command.session.id).get('module'):
+            raise Refused('world_view')
         activity_id = self._contracts.activity(args.get('activity'))
         ctx = self._ctx
         if not ctx.kernel_module_exists_atomic(INFERENCE) or not any(

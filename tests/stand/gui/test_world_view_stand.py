@@ -70,6 +70,13 @@ class WorldViewCase(ActionsCase):
 
 
 class WorldViewTest(WorldViewCase):
+    async def test_archive_cannot_cancel_a_live_generation(self):
+        self.probe.SOURCES['r1'] = self.frames_of(1)
+        await self.watch('r1', 0)
+        await self.wait_notice('world_view', 1)
+        reply = await self.intent('stop_generation', activity=self.agent_id.value)
+        self.assertEqual(reply[:2], ('refused', 'world_view'))
+
     async def test_answer_switches_the_window_and_frames_come_from_the_module(self):
         self.probe.SOURCES['r1'] = self.frames_of(4)
         await self.watch('r1', 1)

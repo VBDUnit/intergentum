@@ -266,10 +266,10 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
 
   const loadViewer = (name) => {
     const registry = moduleViewers();
-    if (!registry || !tab) return Promise.reject(new Error('no viewer registry'));
+    if (!registry || !tab || !isShown()) return Promise.reject(new Error('viewer is unavailable'));
     return registry.embeddedDocument(tab.module, name);
   };
-  const offViewerRegistry = moduleViewers()?.watchRegistry(() => sandbox?.set('viewer_registry', null));
+  const offViewerRegistry = moduleViewers()?.watchRegistry(ids => sandbox?.set('viewer_registry', ids || null));
 
   function failed(err) {
     console.error(`[вкладка модуля ${id}]`, err);
@@ -303,7 +303,9 @@ function createTabContent(id, tabs, mirror, { openSettings = null } = {}) {
         if (my !== generation || !alive) return;
         if (typeof mod.mount !== 'function') throw new Error('view.js: mount(host, api)?');
         embedded = createEmbeddedViewers(host, { load: loadViewer, lang: () => api.lang,
-          onLang: (fn) => api.on('lang', fn), onRegistry: (fn) => moduleViewers()?.watchRegistry(fn) });
+          onLang: (fn) => api.on('lang', fn), onRegistry: (name, fn) => moduleViewers()?.watchRegistry(ids => {
+            if (!ids || ids.includes(`${tab.module}.${name}`)) fn();
+          }) });
         embedded.setVisible(isShown());
         mounted = mod.mount(host, api) || {};
         return;

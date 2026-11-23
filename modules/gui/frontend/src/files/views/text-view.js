@@ -7,6 +7,11 @@ import { filesTexts as FT } from '../../views/files/texts.js';
 import { SyntaxView } from '../../../vendor/controls/l4/syntax_view.js';
 import { syntaxFor } from '../editors.js';
 
+export function createTextControl({ host, doc, ext, readOnly }) {
+  const syntax = syntaxFor(ext);
+  return new SyntaxView({ host, doc, syntax: syntax ? syntax.make() : null, readOnly, wrap: true, lineNumbers: true });
+}
+
 export const textView = {
   id: 'text',
   title: FT.viewText,
@@ -15,8 +20,7 @@ export const textView = {
   // подпись в «Открыть как…»: «Текст (TOML)», если есть подсветка
   label(d) { const s = syntaxFor(d.ext); return s ? s.title : null; },
   create({ host, fdoc, file }) {
-    const make = syntaxFor(file.ext);
-    const view = new SyntaxView({ host, doc: fdoc.doc, syntax: make ? make.make() : null, readOnly: fdoc.readOnly, wrap: true, lineNumbers: true });
+    const view = createTextControl({ host, doc: fdoc.doc, ext: file.ext, readOnly: fdoc.readOnly });
     const offRo = fdoc.onReadOnly((ro) => view.update({ readOnly: ro }));
     let state = null;
     return {

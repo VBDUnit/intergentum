@@ -66,7 +66,7 @@ export function installNodeContent(engine, mirror, opts = {}) {
     acquire(info) {
       if (info.kind === 'gui') {
         let g = gPool.pop();
-        if (!g) { g = createGuiPlate({ engine, mirror, commands: opts.commands, uploads: feeds && feeds.uploads, reach: opts.reach, links: opts.links, panel: opts.panel, clipIcon: opts.clipIcon }); plates.push(g); }
+        if (!g) { g = createGuiPlate({ engine, mirror, commands: opts.commands, uploads: feeds && feeds.uploads, reach: opts.reach, links: opts.links, panel: opts.panel, windowClock: opts.windowClock, clipIcon: opts.clipIcon }); plates.push(g); }
         g.bind(info.activityId);
         shown.set(info.activityId, g); g.activityId = info.activityId;
         return g;

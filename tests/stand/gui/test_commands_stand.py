@@ -4,9 +4,13 @@
 запись» по каждой метке; `POST /api/command` — `bad_command`, `no_session`, `unknown_intent`, `unavailable`, ответы
 функции и команды-тула, отказ по делу, потолок тела."""
 import importlib
+from datetime import datetime, timezone
 
+from kernel.acts.builtin.sys import LocalTime
+from kernel.acts.names import LOCAL_TIME_ACT_NAME
 from kernel.serialization import kernel_deserialize_non_atomic, kernel_serialize_non_atomic
 from kernel.serialization.record import Record
+from tests.stand.gui._support import as_module
 from tests.stand.gui.test_stream_stand import NOTICE, StreamCase, records
 
 COMMAND, REPLY = 0x10000, 0x10001
@@ -98,3 +102,13 @@ class CommandRouteTest(StreamCase):
         limit = self.state.SETTINGS.limits.command_body_max
         response = await self.post(b'x' * (limit + 1))
         self.assertEqual(response.status, 413)
+
+    async def test_clock_sample_uses_local_wall_time(self):
+        def local():
+            return LocalTime(2026, 11, 23, 0, 30, 1, 555999, 19800)
+
+        with as_module('tester'):
+            self.kernel.acts.kernel_shadow_act_atomic(LOCAL_TIME_ACT_NAME, local)
+        clock = reply_of(await self.post(command(8, 'clock_sample', {})))
+        civil_ms = int(datetime(2026, 11, 23, 0, 30, 1, 555000, tzinfo=timezone.utc).timestamp() * 1000)
+        self.assertEqual(clock, (8, 'done', None, None, {'local_ms': civil_ms}))

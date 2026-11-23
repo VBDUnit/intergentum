@@ -30,7 +30,8 @@
   const CHANNELS = {
     bgGain: { neutral: 1, combine: (a, b) => (b > a ? b : a) },     // усиление светлоты фона — max
     shadowOp: { neutral: 1, combine: (a, b) => (b < a ? b : a) },   // множитель прозрачности тени карточки — min (только тёмная тема)
-    rotDeg: { neutral: 0, combine: (a, b) => a + b }                 // Д-41: поворот карточки, градусы — сумма
+    rotDeg: { neutral: 0, combine: (a, b) => a + b },                // Д-41: поворот карточки, градусы — сумма
+    outlineOp: { neutral: 0, combine: Math.max },
   };
   const num = (v, d) => (typeof v === 'number' && v === v ? v : d);
 
@@ -131,13 +132,14 @@
   };
   P.isLive = function (h) { return this.byH.has(h); };
   // хочет ли модуль кадров экрана (внешний таймер не должен засыпать): есть хоть один эффект
-  P.busy = function () { return this.live.length > 0; };
+  P.busy = function () { return this.live.some(rec => rec.list.some(fx => !fx.type.moves || fx.type.moves(fx))); };
   P.clear = function () { for (let n = this.live.length - 1; n >= 0; n--) this._drop(this.live[n], n); };
 
   P._restore = function (rec) {
     const el = rec.el; rec.el = null;
     if (el && el._fxOwner === rec) { this.e.dom._fxApply(el, 1, null); this.e.dom._fxShadow(el, 1); }
     if (el && el._rotOwner === rec) this.e.dom._fxRot(el, 0, null);
+    if (rec.outline) { rec.outline.remove(); rec.outline = null; }
   };
   P._drop = function (rec, n) {
     this._restore(rec);
@@ -172,6 +174,9 @@
         if (ok) for (const c in fx.ch) ch[c] = CHANNELS[c].combine(ch[c], fx.ch[c]);
       }
       if (seen) { vis++; wr += dom._fxApply(el, ch.bgGain, rec); if (kind === 'card') { wr += dom._fxShadow(el, ch.shadowOp); wr += dom._fxRot(el, ch.rotDeg, rec); } rec.el = el; }
+      if (rec.outline || (seen && ch.outlineOp > 0)) {
+        wr += dom._fxOutline(rec, el, seen ? ch.outlineOp : 0, this._r, e.camera);
+      }
       if (!rec.list.length) this._drop(rec, n);
     }
     this.stats.эффектов = this.byH.size; this.stats.тел = L.length; this.stats.видно = vis; this.stats.записей = wr;
@@ -228,6 +233,19 @@
       const t = fx.lv < 0 ? 0 : fx.lv, e = t * t * (3 - 2 * t);
       fx.ch.bgGain = 1 + (o.gain - 1) * e;
       return true;
+    }
+  });
+
+  NodeFx.defineType('outline', {
+    views: ['card'],
+    opts: (C, o) => ({ fade: Math.max(0.016, num(o.fadeMs, num(C.nodeHighlightFadeMs, 150)) / 1000) }),
+    moves: fx => fx.stop || fx.lv < 1,
+    start: fx => { fx.lv = 0; fx.ch.outlineOp = 0; },
+    step: (fx, ctx) => {
+      const step = ctx.dt / fx.o.fade;
+      fx.lv = fx.stop ? Math.max(0, fx.lv - step) : Math.min(1, fx.lv + step);
+      fx.ch.outlineOp = fx.lv;
+      return !fx.stop || fx.lv > 0;
     }
   });
 

@@ -355,11 +355,33 @@ tool_w = 220
 #@ default = 293
 #@ apply = "hot"
 tool_h = 293
-#@ title = { ru = "Должность в заголовке: предел символов", en = "Job title in node header: character limit" }
-#@ help = { ru = "Максимальная длина текста для тула set_my_function.", en = "Maximum text length accepted by set_my_function." }
-#@ default = 55
+#@ title = { ru = "Имя в заголовке: предел символов", en = "Name in node header: character limit" }
+#@ help = { ru = "Максимальная длина текста для тула set_my_name.", en = "Maximum text length accepted by set_my_name." }
+#@ default = 30
 #@ apply = "hot"
-function_max_chars = 55
+name_max_chars = 30
+
+#@ title = { ru = "Часы", en = "Clock" }
+[clock]
+#@ title = { ru = "Показывать в шапке", en = "Show in the header" }
+#@ default = true
+#@ apply = "hot"
+header = true
+#@ title = { ru = "Показывать на плашке «Привет!»", en = "Show on the welcome card" }
+#@ default = false
+#@ apply = "hot"
+plate = false
+#@ title = { ru = "Формат времени", en = "Time format" }
+#@ type = "enum"
+#@ default = "auto"
+#@ values = ["auto", "24h", "12h"]
+#@ labels = { auto = { ru = "Авто", en = "Auto" }, "24h" = { ru = "24 часа", en = "24 hours" }, "12h" = { ru = "12 часов (AM/PM)", en = "12 hours (AM/PM)" } }
+#@ apply = "hot"
+format = "auto"
+#@ title = { ru = "Вспышка в начале часа", en = "Flash on the hour" }
+#@ default = true
+#@ apply = "hot"
+flash = true
 
 #@ title = { ru = "Оператор", en = "Operator" }
 [operator]

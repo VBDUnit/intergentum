@@ -300,6 +300,7 @@ function viewerComplex() {
         inner.mount(host, full(o));
         if (!ready(o) && moduleViewers()) {
           unwatch = moduleViewers().watch(() => { if (inner && opts && ready(opts)) { unwatch(); unwatch = null; inner.update(full(opts)); } });
+          moduleViewers().requestDocument(o.chunk.viewer);
         }
       },
       update(o) { opts = o; if (inner) inner.update(full(o)); },

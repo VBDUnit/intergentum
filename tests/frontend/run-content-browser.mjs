@@ -62,6 +62,7 @@ try {
   const geometry = process.argv.includes('--geometry') ? '?geometry=1' : '';
   const page = process.argv.includes('--embedded-viewers') ? 'embedded-viewers-browser.html'
     : process.argv.includes('--settings-folds') ? 'settings-folds-browser.html'
+    : process.argv.includes('--gui-followup') ? 'gui-followup-browser.html'
     : process.argv.includes('--loops') ? 'loop-effects-browser.html' : 'content-browser.html';
   await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/tests/frontend/${page}${geometry}` }, sessionId);
   inputTimer = setInterval(() => { command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 }, sessionId).catch(() => {}); }, 20);

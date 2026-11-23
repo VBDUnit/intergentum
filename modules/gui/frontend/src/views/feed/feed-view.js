@@ -265,9 +265,8 @@ export function createFeedView(models, { send = null, edit = null, remove = null
     };
   }
   if (send) box = createComposerBox(dock, { send: (chunks) => { sendMark = tail.modelLen; return send(act, chunks); }, uploads: models.uploads, onState: syncDock, awaitReply,
-    onStop: stop ? () => (act ? stop(act) : null) : null });
-  // «Стоп» — пока у агента есть фаза генерации инференса (любая: подготовка, очередь, подключение, поток, повтор)
-  const syncStop = () => { if (box) box.setStop(!!act && models.who(act).nature === 'agent' && !!models.phaseOf(act)); };
+    onStop: stop ? () => (act && models.canStop(act) ? stop(act) : null) : null });
+  const syncStop = () => { if (box && stop) box.setStop(!!act && models.canStop(act)); };
   // активность завершилась: вместо поля — строка (dockEl — что сейчас выезжает снизу: поле или эта строка)
   const endEl = document.createElement('div');
   endEl.className = 'fv__ended';

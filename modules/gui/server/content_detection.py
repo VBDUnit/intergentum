@@ -53,7 +53,7 @@ class ContentDetection:
         if revision != self.revision or not self.server.view_sources.current(source, command.session.id, chunk):
             raise Refused('changed')
         return {'type': result.content_type, 'ambiguous': result.ambiguous, 'revision': revision,
-                'source': source, 'hint': chunk.type_hint, 'size': chunk.size}
+                'source': source, 'hint': chunk.type_hint, 'size': chunk.size, 'extension': chunk.extension}
 
     async def cancel(self, args, command):
         ticket = args.get('ticket')

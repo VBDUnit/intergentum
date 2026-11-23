@@ -754,7 +754,11 @@
     return idx;
   };
 
-  Demiurge.prototype.addEdge = function (a, b, kind) { return this.u.addEdge(a, b, kind); };
+  Demiurge.prototype.addEdge = function (a, b, kind) {
+    const u = this.u, edge = u.addEdge(a, b, kind);
+    if (this.cfg.lineageHeads && R26.LinkForce?.hasLinks(u) && u.roomIdx[b] >= 0) this.aligner.markIsland(u.roomIdx[b]);
+    return edge;
+  };
 
   // ══════════════════ ПАТЧ 3: ЖИЗНЬ ПОД ХОЗЯИНОМ, ИДЕНТИЧНОСТЬ, ВИД, РАЗМЕР, СНОС ══════════════════
   // РЕЖИМ ХОЗЯИНА (hostLifecycle = true, ставит engine из createEngine({ hostLifecycle })). Движок не принимает ни одного
@@ -868,7 +872,7 @@
     u.instantList.length = 0;
     if (u.relaxList) { for (let k = 0; k < u.relaxList.length; k++) u.set_relax_request(u.relaxList[k], 0); u.relaxList.length = 0; }
     for (let i = 0; i < u.count; i++) u.flags[i] = 0;
-    u.count = 0; u.freelist.length = 0; u.edgeCount = 0; u.edgeFree.length = 0;
+    u.count = 0; u.freelist.length = 0; u.clearEdges();
     u.activeCount = 0; u._checksum = 0; u._tickNo = 0; u.dirtyN = 0;
     if (u._reap) u._reap.length = 0;
     if (u.set_root_order) u.set_root_order([]);
@@ -1619,6 +1623,9 @@
     for (let k = 0; k < L.length; k++) {
       const i = L[k], kind = u.intentKind[i];
       if (!kind || !(u.flags[i] & 1)) continue;
+      if ((kind === 3 || kind === 5) && CFG.lineageHeads && R26.LinkForce?.hasLinks(u) && u.roomIdx[i] >= 0) {
+        this.aligner.markIsland(u.roomIdx[i]);
+      }
       if (kind === 1 || kind === 9 || kind === 13) {
         const inst = kind === 9;   // 9 — мгновенное рождение: сразу развёрнута, без ореола; 13 — родилась и умерла (Д-11)
         u.set_target_size(i, inst ? u.intentW[i] : CFG.ghostW, inst ? u.intentH[i] : CFG.ghostH);
