@@ -85,7 +85,7 @@
 | `upload_part` | Ф | `upload, offset, bytes` | мешок | `{}` | `upload_missing`, `upload_offset` (текст — сколько уже принято), `upload_too_large` (больше объявленного — загрузка выброшена) | Э6 |
 | `upload_discard` | Ф | `upload` | мешок | `{}` | — | Э6 |
 | `settings_list` | Ф | — | файлы настроек: ядро и загруженные модули; права GUI на тулы настроек | `{files: [{name, kind: kernel\|module, pending, icon, icon_type}], read, write}` (`pending` — `None`: без чтения не известно; `icon` — байты иконки настроек модуля из `.gui/settings_icon.svg\|png`, `icon_type` — её тип; нет — `None`, окно рисует обычную шестерёнку; иконка показывается как есть, без перекраски) | — | Э8 |
-| `read_settings` | Т | `target` | тул `read_settings(target, full = true)` (канон v26.133); YAML ответа разбирает бекенд | `{target, changed_since_start, header, sections: [{path, markup}], settings: [{key, path, markup, value, default, changed, apply?, secrets?} \| {key, path, markup, secret: true, secret_set}]}` — в порядке файла; `key` — как в ответе тула, `path` — части | `denied`, `bad_target`, `bad_settings` (ответ тула — не копия: отказ тула, текст в `text`) | Э8 |
+| `read_settings` | Т | `target` | тул `read_settings(target, full = true)` (канон v26.133); YAML ответа разбирает бекенд | `{target, changed_since_start, header, sections: [{path, markup}], settings: [{key, path, markup, value, default, changed, apply?, secrets?, entity_write?} \| {key, path, markup, secret: true, secret_set}]}` — в порядке файла; `key` — как в ответе тула, `path` — части | `denied`, `bad_target`, `bad_settings` (ответ тула — не копия: отказ тула, текст в `text`) | Э8 |
 | `write_settings` | Т | `target, changes: [[key, value \| null]]` | тул `write_settings(target, changes)` YAML-словарём; применилось ли — перечитыванием тулом чтения | `{settings}` — свежие настройки той же формы, что у `read_settings`; `text` — ответ тула | `denied`, `bad_target`, `bad_changes`, `not_applied` (тул не записал или записал не то — в `text` его ответ, в `value.settings` — свежие) | Э8 |
 | `write_secret_setting` | Т | `target, field, value` | тул `write_secret_setting` (значение — секретным аргументом); `""` — стереть; проверка — перечитыванием | `{settings}` | `denied`, `bad_target`, `bad_changes`, `not_applied` | Э8 |
 | `about` | Ф | `language` | рассказы модулей и строки субтитров из реестра вкладов; `title`, `summary` — на языке окна; строка субтитров — на всех языках с условием кадра (канон v26.103) | `{modules: [{module, title, summary, lines: [{ru, en, when?}]}]}` | — | Э4 |
@@ -101,6 +101,15 @@
 | `set_default_provider` | — | — | В9 | — | `unavailable` | — |
 | `world_pause`, `world_resume` | Ф | — | прямые ядерные `kernel_pause_world_atomic` / `kernel_resume_world_atomic` (арх gui §8б: работают и на паузе); идемпотентны. Флаг паузы окно видит в кадрах — глобальная `kernel_pause`; пока окно показывает живой мир, оно само выводит «Мир приостановлен» и кнопку «Возобновить работу» (`world_resume`) | `{paused}` | — | — |
 | `timeline_*` | — | — | recorder отложен | — | `unavailable` | — |
+
+**Наборы сущностей в `read_settings`.** Для узла набора бекенд передаёт `entity_write` из ответа
+тула. `writable` даёт разрешение на изменение набора, `fields` — отображение «поле шаблона →
+разрешена запись», `other_fields` — разрешение на поля вне шаблона, `readonly` — отображение
+«имя сущности → поля только для чтения». Окно использует эти разрешения для полей и операций
+над набором, а разметку — для внешнего вида. При отсутствии разрешений набор доступен для
+просмотра. Поля старого файла вне закрытого шаблона показываются только для чтения и остаются
+в копии при сохранении соседнего поля. У строки с такими полями переименование и дублирование
+недоступны, поскольку новая строка содержала бы поля, запрещённые к записи.
 
 `activity_menu_click` для собственных пунктов gui: «Попросить закончить» — функция gui печатает `send_message` с текстом
 просьбы лентой GUI (итог — `command_result`); «Завершить немедленно» — `kernel_delete_activity_async(id, cancel=True)`
