@@ -69,7 +69,7 @@ class CommandsTest(ImagesCommandsStandCase):
     async def test_commands_join_the_shell(self):
         names = set(self.module_state.COMMANDS)
         self.assertTrue({'convert', 'composite', 'identify', 'compare', 'montage', 'rsvg-convert', 'apngasm', 'apngdis',
-                         'jp2a'} <= names, names)
+                         'jp2a', 'image-scopes'} <= names, names)
         self.assertNotIn('mogrify', names)
         self.assertEqual(self.notifications(self.kernel, 'safe_shell.command_load_failed'), ())
         self.assertEqual(self.notifications(self.kernel, 'safe_shell.command_conflict'), ())

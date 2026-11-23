@@ -14,7 +14,8 @@ class ModuleStand(ImagesStandCase):
     async def test_registrations_and_clean_unload(self):
         state = importlib.import_module(f'modules.{MODULE}.state')
         tools, effectors, assertions = state.TOOLS, state.EFFECTORS, state.ASSERTIONS
-        self.assertEqual(len(tools), 25)
+        self.assertEqual(len(tools), 31)
+        self.assertIn('image_color_diagnostics', tools)
         self.assertIn('image_render_vector', tools)
         self.assertIn('image_create_canvas', tools)
         self.assertNotIn('image_ocr', tools)
@@ -24,7 +25,7 @@ class ModuleStand(ImagesStandCase):
             self.assertTrue(self.kernel.multimodal.kernel_effector_exists_atomic(name), name)
         for name in ('get_image_png_tokens', 'get_image_svg_xml_tokens', 'get_image_bgra8_tokens',
                      'analyzer_image_is_content', 'processor_image_fit', 'processor_image_collage',
-                     'encoder_image_gif'):
+                     'encoder_image_gif', 'converter_image_color_scope'):
             self.assertIn(name, effectors)
         for name in assertions:
             self.assertTrue(self.kernel.rules.kernel_assertion_exists_atomic(name), name)

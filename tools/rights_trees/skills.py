@@ -43,7 +43,8 @@ FACADES = {
     'graphics3d': ('ThreeD',),
 }
 COMMANDS = {
-    'images': ('convert', 'identify', 'compare', 'composite', 'apngasm', 'apngdis', 'jp2a', 'montage', 'rsvg-convert'),
+    'images': ('convert', 'identify', 'compare', 'composite', 'apngasm', 'apngdis', 'jp2a', 'montage', 'rsvg-convert',
+               'image-scopes'),
     'video_audio': ('ffmpeg', 'ffprobe', 'sox', 'soxi'),
     'documents': ('qrencode', 'zbarimg'),
     'archives': ('zip', 'unzip', 'tar', '7z', 'unrar'),
@@ -60,6 +61,7 @@ SKILLS = {
                          ('apngasm', 'apngdis', 'convert')),
     'images-vector': ('images', 'images:change', 'only', {'image_render_vector'}, (), ('rsvg-convert', 'convert')),
     'images-looking': ('images', 'images:look', 'all-except', set(), (), ()),
+    'images-color-diagnostics': ('images', 'images:diagnostics', 'all-except', set(), (), ()),
     'archives-basics': ('archives', 'archives:change', 'all-except', set(), FACADES['archives'], COMMANDS['archives']),
     'video-audio-basics': ('video_audio', 'video_audio', 'all-except', {'audio_generate'}, FACADES['video_audio'],
                            COMMANDS['video_audio']),
@@ -349,10 +351,8 @@ def _load(name):
 
 
 def _section(source):
-    if source == 'images:change':
-        return _load('images').section('change')
-    if source == 'images:look':
-        return _load('images').section('look')
+    if source.startswith('images:'):
+        return _load('images').section(source.split(':', 1)[1])
     if source == 'archives:change':
         archives = _load('archives')
         return archives.render(archives.TREES['change'])

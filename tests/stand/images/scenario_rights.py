@@ -33,7 +33,7 @@ from tests.base import ROOT
 from tests.contract.kernel.snapshots._support import SnapshotsAsyncContractCase
 
 MODULES = ('images', 'basic_tools', 'inference', 'roles')
-ROLES = ('look', 'change')
+ROLES = ('look', 'change', 'diagnostics')
 
 NAN_INF = ['nan', 'inf', '-inf', '1e400', 'NaN']
 SVG_TEXT = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>'
@@ -93,6 +93,7 @@ CASES = {
     'position': (['bottom', 'top'], ['Bottom', 'auto', 'side', '', 'top ']),
     'direction': (['forward', 'pingpong'], ['Forward', 'reverse', 'ping-pong', '', 'forward ']),
     'flag': (['true', 'false', 'TRUE', 'False', 'fAlSe'], ['yes', '1', 'да', ' true', 'truee', '']),
+    'scope_frame': (['0', '1', '42', '099', '999'], ['-1', '1000', '1.5', '1e2', '０', '']),
     # --- тексты ---
     'draw_text': (['Привет', 'A', 'x' * 1992, 'a\nb', '© 2026'], ['', 'x' * 1993, 'x' * 19920, 'y' * 5000, 'z' * 2000]),
     'caption': (['Рис. 3. Схема', 'A', 'x' * 920, 'a\nb', 'Figure 1'], ['', 'x' * 921, 'x' * 1992, 'y' * 19920, 'z' * 1000]),
@@ -166,7 +167,10 @@ CASES = {
 }
 
 #: Закрытые перечни, где законных значений меньше пяти по построению: пропускаются все — список целиком.
-CLOSED = {'filter', 'align', 'valign', 'mode', 'position', 'direction'}
+CLOSED = {'filter', 'align', 'valign', 'mode', 'position', 'direction', 'scope_choice'}
+
+SCOPE_ARGUMENTS = {'image': 'raster', 'frame': 'scope_frame', 'scales': 'flag', 'captions': 'flag',
+                   'width': 'canvas_side', 'height': 'canvas_side'}
 
 #: (роль, тул, аргумент) → вид примеров; роль `*` — любая.
 KIND = {
@@ -392,6 +396,18 @@ class ImagesRightsTest(SnapshotsAsyncContractCase):
 
     def samples(self, role, tool, argument):
         kind = KIND.get((role, tool, argument)) or KIND.get(('*', tool, argument)) or argument
+        if role == 'diagnostics':
+            layouts = self.generator.COLOR_SCOPE_LAYOUTS
+            if argument == 'preset':
+                family = next(family for family, name in self.generator.SCOPE_TOOLS.items() if name == tool)
+                presets = self.generator.COLOR_SCOPE_PRESETS
+                allowed = presets[family]
+                return 'scope_choice', (allowed, ['auto', 'RGB', 'auto ', '', 'x'] +
+                                        [other[0] for name, other in presets.items() if name != family])
+            if argument == 'sampling' or argument in layouts:
+                allowed = ('fast', 'full') if argument == 'sampling' else layouts[argument]
+                return 'scope_choice', (allowed, ['auto', 'RGB', 'auto ', '', 'x'])
+            kind = SCOPE_ARGUMENTS.get(argument, kind)
         self.assertIn(kind, CASES, f'нет примеров для {role}/{tool}.{argument}')
         return kind, CASES[kind]
 

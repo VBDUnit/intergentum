@@ -1719,13 +1719,49 @@ class Image:
     # ── группа analysis ──
 
     @typhon_visible(
-        ("analysis,+::Per-channel statistics: a list of [channel name, mean, peak] entries."
+        ("analysis,+::Per-channel statistics: a list of [channel name, min, max] entries."
         " Useful for checking exposure or finding empty images."))
     def channel_stats(self) -> list:
         self.milieu.organism.stress(1)
         итог = _вызвать(self.milieu.organism, imgcodec.channel_stats, self._живой().to_frame())
         self.milieu.organism.stress(len(итог))
         return [[имя, знач[0], знач[1]] for имя, знач in итог.items()]
+
+    @typhon_visible(
+        ("analysis,+::Measure one raster frame in 8-bit codes and return [scope_image, readings]. "
+         "Presets include card-rgb, card-yuv, vectorscope, brightness-saturation-overlay/parade, "
+         "rgb-overlay/parade, yuv-overlay/parade, and histogram-brightness/r/g/b/rgb-separate/rgb-stack/"
+         "rgb-overlay/brightness-rgb (spell each full preset name). Rect is WxH+X+Y. "
+         "Fast samples large regions; full measures every position. Optional layouts override the preset. "
+         "Readings include the frame, rect, source_format, analyzed_format, sampling, positions, pixels and "
+         "levels for Y/R/G/B with min/max and counts and shares at 0 and 255."))
+    def color_scope(self, preset: str = "card-rgb", frame: int = 0, rect: str = None,
+                    sampling: str = "fast", scales: bool = True, captions: bool = True,
+                    width: int = None, height: int = None, tone_layout: str = None,
+                    channel_layout: str = None, histogram_layout: str = None, language: str = "en") -> list:
+        организм = self.milieu.organism
+        холст = self._живой()
+        # Hold the frame snapshot while measuring and the chart while making
+        # its editable facade surface. The animation's other frames are already held.
+        копия = len(холст.data) if not self._кадры or not getattr(self, "_текущий", 0) else 0
+        размер = копия + 64 * len(self._кадры)
+        организм.stress(1 + размер // 4096 + len(self._кадры) // 8)
+        организм.charge(размер)
+        try:
+            источник = self._анимация() if self._кадры else холст.to_frame()
+            итог = _вызвать(организм, imgcodec.color_scope, источник, preset, frame=frame,
+                           rect=rect, sampling=sampling, scales=scales, captions=captions,
+                           width=width, height=height, tone_layout=tone_layout,
+                           channel_layout=channel_layout, histogram_layout=histogram_layout, language=language)
+            размер_выхода = len(итог.frame.data) + 8192
+            организм.charge(размер_выхода)
+            try:
+                картинка = self._новая(_вызвать(организм, imgcodec.Canvas.from_frame, итог.frame), "RGB")
+                return [картинка, итог.stats]
+            finally:
+                организм.release(размер_выхода)
+        finally:
+            организм.release(размер)
 
     @typhon_visible(
         ("analysis,+::How many pixels are fully transparent, and therefore invisible "
@@ -4830,7 +4866,7 @@ class PilImageStatModule:
         Group("channels", "Colour modes and channels: convert, split, merge, getchannel, putchannel, force_opaque"),
         Group("paths", "Polygons, arcs and SVG paths: polygon, polyline, arc, path"),
         Group("gradients", "Gradient brushes for any fill or outline: LinearBrush, RadialBrush, ConicBrush, CornerBrush"),
-        Group("analysis", "Inspecting and comparing: identify, sniff, compare, difference, channel_stats, add, subtract"),
+        Group("analysis", "Inspecting and comparing: identify, sniff, compare, difference, channel_stats, color_scope, add, subtract"),
         Group("annotate", "Watermarks and captions: watermark, tile_watermark, add_caption"),
         Group("tone", "Gamma, levels, tone curves and lookup tables: Gamma, Levels, Curve, point"),
         Group("compose", "Placing and blending images: Image.blend, Image.alpha_composite, draw_image, draw_image_at, blend_rect, flood, copy"),

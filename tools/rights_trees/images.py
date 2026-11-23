@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Деревья прав тулов модуля изображений — два набора: `look` (смотреть: геометрия с потолком стороны просмотра) и
-`change` (менять: все тулы модуля). Шаблоны деревьев ограничений один раз, числа — из таблицы потолков модуля
+"""Деревья прав тулов модуля изображений: `look`, `change` и `diagnostics`.
+Шаблоны деревьев ограничений один раз, числа — из таблицы потолков модуля
 `modules/images/limits.py` (та же таблица, по которой тела тулов отказывают текстом), затем тул за тулом — дерево на
 каждый аргумент (решение владельца 02.11 «безобидных аргументов не бывает»). Наборы берёт генератор навыков
 `tools/rights_trees/skills.py` и пишет их в блоки `tool-grants` навыков `images-*`; ролей модуль не держит.
 
-    python tools/rights_trees/images.py --print S  — напечатать секцию `tools:` набора S (look | change)
+    python tools/rights_trees/images.py --print S  — напечатать секцию `tools:` выбранного набора
 
 Утверждения — только из живой системы: ядро (`kernel/rules/builtin/*.py`) и модуль изображений
 (`modules/images/assertions/image.py`); чужих модулей права картинок не касаются. Синхронные узлы — первыми,
@@ -24,8 +24,10 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from modules.images import limits as L  # noqa: E402
+from modules.images.lib.microimg import COLOR_SCOPE_LAYOUTS, COLOR_SCOPE_PRESETS  # noqa: E402
+from modules.images.tools.scopes import LAYOUT_OPTIONS, SCOPE_TOOLS  # noqa: E402
 
-SETS = ('look', 'change')
+SETS = ('look', 'change', 'diagnostics')
 
 
 def ind(text, n):
@@ -675,6 +677,14 @@ def geometry(out_side):
 #: Набор → [(тул, {аргумент: дерево | (дерево, uses)})] в порядке шапки.
 RIGHTS = {
     'look': geometry(L.SIDE_OUT_VIEWER) + LADDER + (FINISH,),
+    'diagnostics': tuple((tool, {
+        'image': RASTER(),
+        'preset': VALUES(*COLOR_SCOPE_PRESETS[family]),
+        'frame': INT(0, L.FRAMES_IN - 1), 'rect': RECT(),
+        'sampling': VALUES('fast', 'full'), 'scales': FLAG, 'captions': FLAG,
+        'width': CANVAS_SIDE, 'height': CANVAS_SIDE,
+        **{key: VALUES(*COLOR_SCOPE_LAYOUTS[key]) for key in LAYOUT_OPTIONS[family]},
+    }) for family, tool in SCOPE_TOOLS.items()),
     'change': (
         ('image_info', {'image': INFO}),
         ('image_sample_colors', {'image': RASTER(), 'points': POINTS(L.POINTS, 0, L.SIDE_IN, 24 * L.POINTS),

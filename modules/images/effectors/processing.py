@@ -16,7 +16,8 @@ import math
 from kernel.entities.chunks import READ_ALL_LIMIT, TextChunk
 from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, AsyncSingleShotSession, Converter,
                                EffectorInputError, Field, Generator, Processor, Schema)
-from modules.images import ascii, formats, measure, ops, raw, render, work
+from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
+from modules.images import ascii, formats, limits as tool_limits, measure, ops, raw, render, work
 from modules.images.effectors.common import (CODEC_DURATION, PROCESS_DURATION, ImageSession, body, cost,
                                              native_field)
 from modules.images.lib import microimg
@@ -95,6 +96,31 @@ class AsciiSession(ImageSession):
                             top16_at=parameters['synthetic_top16'], repeat_at=parameters['synthetic_repeat'],
                             legend=parameters['legend'])
         return TextChunk(text, type_hint='text/plain')
+
+
+class ColorScopeSession(ImageSession):
+    """Растр → PNG прибора и текст измерений в одном пуловом сеансе."""
+
+    async def run(self, input, parameters):
+        organism = microimg.Homeostasis(microimg.DEFAULT)
+        with organism.scope():
+            organism.stress(1 + input.size // 8192)
+            organism.charge(input.size)
+            source = await body(input)
+            if input.type_hint in formats.PIPELINE_HINTS:
+                count = raw.frame_count(input)
+                if count > tool_limits.FRAMES_IN:
+                    raise microimg.LimitExceededError(f'at most {tool_limits.FRAMES_IN} input frames')
+                organism.stress(1 + count + input.size // 4096)
+                with organism.scope():
+                    organism.charge(input.size + count * 512)
+                    source = raw.from_bytes(input, source)
+            organism.release(input.size)
+            png, report = microimg.color_scope_png(source, homeostasis=organism,
+                                                   max_frames=tool_limits.FRAMES_IN, **parameters['options'])
+            organism.charge(len(png) * 2 + 8192)
+            return (TextChunk(report, type_hint='text/plain'),
+                    DetachedBinaryChunk(png, type_hint='image/png', extension='png'))
 
 
 def _ascii_scale(data, cols, mode, auto_orient):
@@ -354,6 +380,11 @@ def effectors(settings):
                                       Field('synthetic_repeat', 'float', default=tools.ascii_synthetic_repeat)),
                           routable=True, lossy=True, **pooled))
     made += [
+        Converter(name='converter_image_color_scope', session=ColorScopeSession,
+                  pairs=tuple((hint, output) for hint in RASTER_INPUTS + formats.FLOAT_HINTS
+                              for output in ('text/plain', 'image/png')),
+                  parameters=(native_field(native), Field('options', 'dict')),
+                  routable=False, lossy=True, **pooled),
         Processor(name='processor_image_apply', session=ApplySession, types=formats.PIPELINE_HINTS,
                   parameters=(Field('steps', 'list'),), lossy=True, cost=100, **local),
         Processor(name='processor_image_fit', session=FitSession, types=formats.PIPELINE_HINTS,

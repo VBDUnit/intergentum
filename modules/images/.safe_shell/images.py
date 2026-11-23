@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # external-environment
-"""Команды SafeShell модуля картинок: convert, composite, identify, compare, montage,
-rsvg-convert — над microimg 1.3.1.
+"""Команды SafeShell модуля картинок над microimg.
 
 `mogrify` нет намеренно: он правит файлы на месте, а файлы часто — вложения ленты, и ошибку
 агента не отменить. `magick` нет, как в Debian 12 (IM 6). Без них — «command not found».
@@ -435,15 +434,20 @@ class _Файлы:
     @host("read")
     async def читать(self, access, пути):
         итог = []
-        for путь in пути:
+        for запрос in пути:
+            путь, размер = (запрос["path"], запрос["size"]) if isinstance(запрос, dict) else (запрос, None)
             try:
                 св = access.info(путь)
                 if св is None:
                     итог.append({"error": "missing"})
                 elif св.get("directory"):
                     итог.append({"error": "directory"})
+                elif размер is not None and св["size"] != размер:
+                    итог.append({"error": "size changed"})
                 else:
-                    итог.append({"bytes": access.read(путь)})
+                    данные = access.read(путь, size=размер + 1) if размер is not None else access.read(путь)
+                    итог.append({"bytes": данные} if размер is None or len(данные) == размер
+                                else {"error": "size changed"})
             except FileNotFoundError:
                 итог.append({"error": "missing"})
             except PermissionError:
@@ -2976,6 +2980,77 @@ def _справки(cls, правила):
     д.flags = tuple(д.flags) + tuple(новые)
     д.result_codes = frozenset(д.result_codes) | {пр["код"] for пр in правила} | (
         {1} if any(пр.get("значение") is not None for пр in правила) else set())
+
+
+_SCOPES_USAGE = "Usage: image-scopes PRESET INPUT OUTPUT.png [options]"
+
+
+@command(
+    "image-scopes",
+    description="Measure a raster frame. Write a scope PNG and print numeric color readings. Run image-scopes --help for presets.",
+    flags=[
+        Flag("--help", param="help_request", description="Show presets and usage"),
+        Flag("--frame", param="frame", takes_value=True, description="Zero-based frame index, default 0"),
+        Flag("--rect", param="rect", takes_value=True, description="Source region WxH+X+Y in pixels"),
+        Flag("--sampling", param="sampling", takes_value=True, description="fast or full, default fast"),
+        Flag("--no-scales", param="no_scales", description="Hide scales, grid and reference targets"),
+        Flag("--no-captions", param="no_captions", description="Hide captions below the plots"),
+        Flag("--width", param="width", takes_value=True, description="PNG width in pixels"),
+        Flag("--height", param="height", takes_value=True, description="PNG height in pixels"),
+        Flag("--tone-layout", param="tone_layout", takes_value=True, description="overlay or parade"),
+        Flag("--channel-layout", param="channel_layout", takes_value=True, description="overlay or parade"),
+        Flag("--histogram-layout", param="histogram_layout", takes_value=True, description="Override the histogram layout"),
+        Flag("--language", param="language", takes_value=True, description="en or ru, default en"),
+    ],
+)
+class ImageScopes(_Файлы):
+    @main
+    async def run(self, ctx, *words, help_request=False, frame=None, rect=None, sampling=None,
+                  no_scales=False, no_captions=False, width=None, height=None, tone_layout=None,
+                  channel_layout=None, histogram_layout=None, language=None):
+        mi = _mi()
+        if help_request:
+            modes = "\n".join("  " + ", ".join(presets) for presets in mi.COLOR_SCOPE_PRESETS.values())
+            ctx.write(_SCOPES_USAGE + "\nPresets:\n" + modes + "\n"
+                      "Options: --frame N --rect WxH+X+Y --sampling fast|full --width PX --height PX "
+                      "--no-scales --no-captions --language en|ru\n"
+                      "Layouts: --tone-layout overlay|parade --channel-layout overlay|parade\n"
+                      "          --histogram-layout " + "|".join(mi.COLOR_SCOPE_LAYOUTS["histogram_layout"]) + "\n")
+            return
+        if len(words) != 3:
+            raise CommandFailure(1, _SCOPES_USAGE + "\n")
+        preset, path, output = words
+        if not output.lower().endswith(".png") or posixpath.normpath(path) == posixpath.normpath(output):
+            raise CommandFailure(1, "image-scopes: use a separate output file ending in .png\n")
+        info = (await ctx.channel.call("info", [path]))[0]
+        if info is None or info["directory"]:
+            raise CommandFailure(1, f"image-scopes: cannot read raster {path!r}\n")
+        org = mi.Homeostasis(mi.DEFAULT)
+        try:
+            with org.scope():
+                size = info["size"]
+                org.stress(1 + size // 8192)
+                org.charge(2 * (size + 1))   # read and transfer buffers
+                item = (await ctx.channel.call("read", [{"path": path, "size": size}]))[0]
+                if "error" in item:
+                    raise CommandFailure(1, f'image-scopes: {path!r}: {item["error"]}\n')
+                org.release(2 * (size + 1))
+                png, report = mi.color_scope_png(
+                    item["bytes"], preset, homeostasis=org,
+                    frame=0 if frame is None else frame, rect=rect,
+                    sampling="fast" if sampling is None else sampling,
+                    scales=not no_scales, captions=not no_captions, width=width, height=height,
+                    tone_layout=tone_layout, channel_layout=channel_layout,
+                    histogram_layout=histogram_layout, language="en" if language is None else language,
+                )
+                org.stress(1 + len(png) // 8192)
+                org.charge(2 * len(png) + 8192)
+                error = (await ctx.channel.call("write", [{"path": output, "bytes": png}]))[0]
+                if error:
+                    raise CommandFailure(1, f"image-scopes: {output!r}: {error}\n")
+                ctx.write(report + "\n")
+        except mi.ImageError as error:
+            raise CommandFailure(1, f"image-scopes: {error}\n") from error
 
 
 def _приложить_справки():

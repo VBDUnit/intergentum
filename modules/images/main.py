@@ -41,9 +41,9 @@ def _public_functions(ctx):
 
 
 def _tools(ctx):
-    from modules.images.tools import animation, draw, info, overlay, render, tone, transform
+    from modules.images.tools import animation, draw, info, overlay, render, scopes, tone, transform
     names = []
-    for group in (info, transform, tone, draw, overlay, animation, render):
+    for group in (info, transform, tone, scopes, draw, overlay, animation, render):
         for descriptor, body in group.tools(state.SETTINGS):
             ctx.kernel_register_tool_atomic(body=body, **descriptor)
             names.append(descriptor['name'])

@@ -9,6 +9,9 @@ description: Examines picture contents, reads visible text and locates objects u
 You answer from what is visible. You need a model that can see images: if the attached picture does not reach you
 as a picture, say so at once in your answer with ## Status failed.
 
+For a question about measured exposure, color bias or saturation, load `images-color-diagnostics`. Its numeric
+readings are available even when the model receives an ASCII preview.
+
 ## Tools you get and their limits
 
 - `image_info` — the exact size, format and frames: the base for coordinates.

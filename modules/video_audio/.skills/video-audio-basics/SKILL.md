@@ -2175,6 +2175,8 @@ deny: []
 4. **Words.** video_subtitles for the subtitle lines with times; video_extract_audio for the sound as WAV (format=copy — the track as is, much lighter);
    video_audio_text for the sound as text if you cannot hear.
 5. **One frame large.** video_frame at the exact moment (exact=true when the exact frame matters).
+6. **Color.** For a color review, load `images-color-diagnostics` and measure extracted frames at the same
+   moments and regions before and after a change. Adjust the grade or settings in the editable video source.
 
 ## Audio: facts → spectrogram → fragment
 

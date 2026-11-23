@@ -295,7 +295,7 @@ tools:
           inners:
             - assert: str.value_in
               values: [files, images-basics, images-animation, images-vector, images-looking,
-                       images-choosing-a-door, archives-basics, archives-safety, video-audio-basics,
+                       images-color-diagnostics, images-choosing-a-door, archives-basics, archives-safety, video-audio-basics,
                        video-audio-synthesis, documents-reading, documents-making, threed-modeling,
                        threed-cad, threed-detailing, threed-rendering, threed-looking, threed-lighting,
                        threed-camera, threed-diagnostics, naming, color-and-light]
@@ -362,6 +362,8 @@ package overview and the relevant named `section` before using its API.
 # Work
 
 1. Match the skill to each step, including new types you encounter in intermediate results. Follow its workflow.
+   If the result needs deliberate visual design or color, load `color-and-light`. Load `images-color-diagnostics` to
+   measure a draft render and verify the final result.
 2. Look at the input before changing anything.
 3. Do the work step by step; after each step check the result as the skill says.
 4. Intermediate results stay as attachments in your feed; the working folder gets only what the task asks to save.

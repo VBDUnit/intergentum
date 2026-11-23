@@ -53,6 +53,9 @@ RESULT_WORDS = {
     'image_caption': 'caption', 'image_paste': 'paste', 'image_animate': 'animation', 'image_frames': 'frame',
     'image_render_vector': '', 'image_render_chart': 'chart', 'image_render_diagram': 'diagram',
     'image_create_canvas': 'canvas',
+    'image_color_diagnostics': 'scopes', 'image_vectorscope': 'vectorscope',
+    'image_waveform_brightness_saturation': 'waveform', 'image_waveform_rgb': 'waveform',
+    'image_waveform_yuv': 'waveform', 'image_histogram': 'histogram',
 }
 #: Источник имени — первое из этих вложений вызова; у вектора текстом источника нет — имя `svg`.
 SOURCE_ARGUMENTS = ('image', 'base', 'frames')
@@ -122,7 +125,9 @@ def name_result(tool, arguments, result):
     if not stem and not word:
         word = 'vector'                         # растр вектора без имени источника
     if isinstance(result, tuple):
-        return tuple(_named(chunk, _tail(stem, word, index)) for index, chunk in enumerate(result, 1))
+        multiple = sum(isinstance(chunk, BinaryChunk) for chunk in result) > 1
+        return tuple(_named(chunk, _tail(stem, word, index if multiple else None))
+                     for index, chunk in enumerate(result, 1))
     return _named(result, _tail(stem, word, None))
 
 
@@ -207,9 +212,8 @@ async def _measures(chunk, fmt):
         raise Refusal(texts.text('broken', name=chunk.visible_name, error=error)) from error
 
 
-async def load(chunk, *, allow_vector=False, side=limits.SIDE_IN, frames=limits.FRAMES_IN, min_side=1):
-    """Чанк-картинка → `(анимация либы, формат)`; вектор — отказ «растеризуйте сначала». Потолки (`limits`): байты и
-    стороны — по шапке до декодирования, кадры — по декодированной картинке до операции над ними."""
+async def checked_kind(chunk, *, allow_vector=False, side=limits.SIDE_IN, min_side=1):
+    """Сигнатура, размер чанка и стороны по шапке перед растровым декодированием."""
     fmt = kind_of(chunk)
     if fmt != 'raw' and fmt.vector and not allow_vector:
         raise Refusal(texts.text('vector_first', name=chunk.visible_name, format=fmt.title))
@@ -220,6 +224,12 @@ async def load(chunk, *, allow_vector=False, side=limits.SIDE_IN, frames=limits.
             raise over_limit(chunk, 'long side, px', max(m.width_px, m.height_px), f'at most {side}')
         if min(m.width_px, m.height_px) < min_side:
             raise over_limit(chunk, 'short side, px', min(m.width_px, m.height_px), f'at least {min_side}')
+    return fmt
+
+
+async def load(chunk, *, allow_vector=False, side=limits.SIDE_IN, frames=limits.FRAMES_IN, min_side=1):
+    """Чанк-картинка → `(анимация либы, формат)`. Потолок кадров проверяется после декодирования."""
+    fmt = await checked_kind(chunk, allow_vector=allow_vector, side=side, min_side=min_side)
     if fmt == 'raw':
         image = await raw.read(chunk)
     else:

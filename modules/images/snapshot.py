@@ -3,11 +3,11 @@
 """Восстановление тулов после загрузки снимка (арх §7): у всех — РЕСТАРТ, тело заново с теми же аргументами. Тулы
 порождают новые чанки из входа и мир не меняют — повтор безопасен. Имена протокола носит только `main.py`."""
 from modules.images import state
-from modules.images.tools import animation, draw, info, overlay, render, tone, transform
+from modules.images.tools import animation, draw, info, overlay, render, scopes, tone, transform
 
 
 def _bodies():
-    return {descriptor['name']: body for group in (info, transform, tone, draw, overlay, animation, render)
+    return {descriptor['name']: body for group in (info, transform, tone, scopes, draw, overlay, animation, render)
             for descriptor, body in group.tools(state.SETTINGS)}
 
 

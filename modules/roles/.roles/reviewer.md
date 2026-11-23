@@ -181,7 +181,7 @@ tools:
       skill_name:
         constraint: |
           assert: str.value_in
-          values: [files-read, images-basics, images-animation, images-vector, images-looking,
+          values: [files-read, images-basics, images-animation, images-vector, images-looking, images-color-diagnostics,
                    images-choosing-a-door, archives-safety, documents-reading, threed-looking, threed-diagnostics]
 ---
 # Role

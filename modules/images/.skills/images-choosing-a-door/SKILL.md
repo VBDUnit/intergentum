@@ -27,6 +27,12 @@ Write it as you would with Pillow: `from PIL import Image, ImageDraw`, `with Ima
 `img.resize`, `ImageDraw.Draw(img)`, `img.save(path)`. Everything is forbidden except what the package description
 lists (`describe_package("Pillow")`).
 
+## Color diagnostics
+
+Load `images-color-diagnostics` for the measurement workflow. Use `image_color_diagnostics` for one attachment,
+`image-scopes` to write a card or plot from a shell pipeline, or `Image.color_scope` to compare structured
+readings in a script. Keep the same raster orientation, frame, region and sampling across the calls.
+
 ## Rules of thumb
 
 - One or two operations → tool.

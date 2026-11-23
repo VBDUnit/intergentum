@@ -71,6 +71,7 @@ from ._paint import _resample_sprite, _resample_area
 from ._svg import render_svg
 from ._effects import Curve, Brightness, Contrast, Levels, Gamma
 from ._analysis import ChannelStats, HiddenPixels, ContentBounds, Rect
+from ._colorscope import COLOR_SCOPE_PRESETS, COLOR_SCOPE_LAYOUTS, ColorScopeResult, build_scope
 from ._ascii import convolve, sobel, blur, binarize, to_ascii
 from ._collage import collage, plan_collage, CollagePlan, CollageCell
 from ._parallel import (ParallelConfig, set_parallel_config, get_parallel_config,
@@ -92,6 +93,7 @@ __all__ = [
     "emf_to_svg",
     "wmf_to_svg", "metafile_to_svg",
     "encode_png", "encode_gif", "encode_jpeg", "convert",
+    "color_scope", "color_scope_png", "ColorScopeResult", "COLOR_SCOPE_PRESETS", "COLOR_SCOPE_LAYOUTS",
     "downscale", "resize", "choose_factor", "gamma_filter",
     "try_probe", "try_decode", "try_decode_png", "try_encode_png", "try_encode_gif",
     "try_convert", "try_downscale", "try_resize", "try_gamma_filter", "inspect",
@@ -488,6 +490,50 @@ def convert(image, target_format, limits=DEFAULT, homeostasis=None):
                                    target_format, org=org)
         return _reframe(fr, w, h, pf, d)
     return _map_frames(image, _net_zero(org, one))
+
+
+@_imageerror_backstop
+def color_scope(image, preset="card-rgb", *, frame=0, rect=None, sampling="fast",
+                scales=True, captions=True, width=None, height=None, tone_layout=None,
+                channel_layout=None, histogram_layout=None, language="en",
+                limits=DEFAULT, homeostasis=None):
+    """Measure an 8-bit view of one raster frame and render a color scope card or plot.
+
+    See COLOR_SCOPE_PRESETS for the available instruments and COLOR_SCOPE_LAYOUTS
+    for optional overrides. Rect is (x, y, width, height) or "WxH+X+Y".
+    The fast mode samples only regions over 500,000 positions. Alpha zero is
+    excluded after conversion; other RGB codes are used as stored. The result
+    contains a BGR8 Frame, structured readings and their localized text.
+    """
+    return build_scope(image, preset, frame=frame, rect=rect, sampling=sampling,
+                       scales=scales, captions=captions, width=width, height=height,
+                       tone_layout=tone_layout, channel_layout=channel_layout,
+                       histogram_layout=histogram_layout, language=language,
+                       org=armed(homeostasis, limits), convert=convert)
+
+
+@_imageerror_backstop
+def color_scope_png(image, preset="card-rgb", *, max_frames=None, limits=DEFAULT,
+                    homeostasis=None, **options):
+    """Return (PNG bytes, text) for a raster file's bytes, Frame or Animation.
+
+    Decode the stored raster without EXIF rotation. The codec and the scope
+    share one organism. max_frames optionally enforces the caller's door quota.
+    """
+    org = armed(homeostasis, limits)
+    org.stress()
+    with org.scope():
+        if isinstance(image, bytes):
+            org.charge(len(image))
+            image = decode(image, limits=limits, auto_orient=False, homeostasis=org)
+        frames = image.frames if isinstance(image, Animation) else (image,)
+        if max_frames is not None and len(frames) > max_frames:
+            raise LimitExceededError(f"at most {max_frames} input frames")
+        org.stress(1 + len(frames) // 8)
+        org.charge(sum(len(frame.data) + 512 for frame in frames))
+        result = color_scope(image, preset, homeostasis=org, **options)
+        org.charge(len(result.frame.data) + 8192)
+        return encode_png(result.frame, homeostasis=org), result.text
 
 
 def downscale(image, max_pixels, max_width=None, max_height=None, *,

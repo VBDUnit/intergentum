@@ -323,6 +323,7 @@ A worker can access additional MCP tools through the `mcp` skill when those tool
 |---|---|---|
 | edit or make pictures, convert a typed RAW render to PNG | worker | images-basics (+ images-animation, images-vector when needed) |
 | what a picture shows: text, objects, counts | reviewer | images-looking |
+| evidence about exposure, color casts or saturation in a render | reviewer | images-color-diagnostics |
 | find facts in documents | reviewer | documents-reading |
 | write, fill, convert or assemble a document | worker | documents-making (+ documents-reading, a picture skill) |
 | archives: look inside, extract, pack | worker | archives-basics |

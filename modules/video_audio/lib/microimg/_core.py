@@ -1100,6 +1100,11 @@ def _gray_to_color(data, src, dst):
     return out
 
 
+_REC601_RGB = (9798, 19235, 3735)
+_REC601_SHIFT = 15
+_REC601_HALF = 1 << (_REC601_SHIFT - 1)
+
+
 def _color_to_gray(data, src, dst):
     """Collapse a colour buffer to 1-channel grey via Rec.601 luminance
     (0.299R + 0.587G + 0.114B). Channel order is BGR(A); alpha is ignored.
@@ -1112,17 +1117,19 @@ def _color_to_gray(data, src, dst):
         res = array.array("f", (0.299 * r + 0.587 * g + 0.114 * b
                                 for r, g, b in zip(r_, g_, b_)))
         return bytearray(_array_to_bytes(res))
+    kr, kg, kb = _REC601_RGB
+    bias, shift = _REC601_HALF, _REC601_SHIFT
     if bits == 8:
         # the 15-bit fixed-point form of the Rec.601 weights that OpenCV 4.x's
         # cvtColor(BGR2GRAY) uses (9798/19235/3735 of 32768, rounded): an 8-bit grey
         # matches OpenCV on ALL 16.7M colours (verified against cv2 4.13); plain
         # round() of the float weights differs by 1 on some ties
         b_, g_, r_ = data[0::sc], data[1::sc], data[2::sc]
-        return bytearray((r * 9798 + g * 19235 + b * 3735 + 16384) >> 15
+        return bytearray((r * kr + g * kg + b * kb + bias) >> shift
                          for r, g, b in zip(r_, g_, b_))
     a = _array_view(data, "uint", 16)      # gray16 -- the same 15-bit fixed point
     b_, g_, r_ = a[0::sc], a[1::sc], a[2::sc]   # as OpenCV 4.x (verified vs cv2 4.13)
-    res = array.array("H", ((r * 9798 + g * 19235 + b * 3735 + 16384) >> 15
+    res = array.array("H", ((r * kr + g * kg + b * kb + bias) >> shift
                             for r, g, b in zip(r_, g_, b_)))
     return bytearray(_array_to_bytes(res))
 

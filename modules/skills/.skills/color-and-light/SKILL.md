@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: color-and-light
-description: Chooses a color palette and describes lighting so that an image or video generator, or a designed page, gets a deliberate look instead of a flat one. Use when writing or fixing a prompt for Flux, Midjourney, Stable Diffusion or LTX-Video, when a result looks flat, muddy or oversaturated, or when a document, slide or interface needs a palette. Not for inventing names (use `naming`).
+description: Chooses a deliberate palette and lighting for an image, video, 3D scene, designed page or interface. Use when the result calls for visual design or good color, including when writing a generation prompt or fixing a flat, muddy or oversaturated result. Use images-color-diagnostics to measure the rendered result.
 ---
 # Color and light
 
@@ -14,6 +14,11 @@ This skill gives no tools. Use the image, video or document tools your role alre
 - `references/lighting.md` — three-point light, ratios, portrait setups, natural light, direction, light temperature in kelvin, rim and volumetric light. Read it when you need a concrete light setup.
 - `references/models.md` — what each generator understands and the common failures with fixes. Read it before the first prompt for a model you have not used in this task.
 
+Load `images-color-diagnostics` when you start a task with an image, video frame or render whose color matters.
+If the task starts from a design or prompt, load it before checking the first render. You must measure the draft
+and the final render with `image_color_diagnostics` when the result calls for deliberate color. Use a region
+and a single scope to investigate any defect you propose to fix.
+
 ## Workflow
 Copy this checklist and tick items as you go:
 - [ ] 1. Name the target: Flux, Midjourney, Stable Diffusion, LTX-Video, another generator, or a page (document, slide, interface). Unknown generator: write plain descriptive words, no hex codes, no negatives.
@@ -23,7 +28,8 @@ Copy this checklist and tick items as you go:
 - [ ] 5. Pick ONE light idea: where the light comes from, how hard it is, how it hits the subject. Example: "soft key light from the left, minimal fill, strong rim light separating the subject from a dark background".
 - [ ] 6. Optionally anchor the whole mood with one color grade or film stock ("bleach bypass", "Kodak Portra 400").
 - [ ] 7. Assemble the prompt in this order: subject, light, color with roles, grade. Color early: words at the start weigh more.
-- [ ] 8. Verify (below); fix and verify again.
+- [ ] 8. Inspect the render and measure it with the diagnostics skill. Fix a design issue at its source and repeat
+  the same measurement on the final render.
 
 Prompt template:
 ```

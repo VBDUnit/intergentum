@@ -7,6 +7,10 @@ description: Edits and converts raster images, including RAW attachments with im
 
 # Working with images
 
+For tonal or color checks, load `images-color-diagnostics`. Measure the source before changing curves or color
+and measure the edited raster again with the same frame and region. Use `color-and-light` when the result needs
+a deliberate palette or lighting.
+
 ## Tools you get and their limits
 
 - `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
@@ -1992,7 +1996,7 @@ tools:
                     min: 0
                     max: 0
                   - assert: str.value_in
-                    values: ["convert", "identify", "compare", "composite", "apngasm", "apngdis", "jp2a", "montage", "rsvg-convert", " convert", " identify", " compare", " composite", " apngasm", " apngdis", " jp2a", " montage", " rsvg-convert"]
+                    values: ["convert", "identify", "compare", "composite", "apngasm", "apngdis", "jp2a", "montage", "rsvg-convert", "image-scopes", " convert", " identify", " compare", " composite", " apngasm", " apngdis", " jp2a", " montage", " rsvg-convert", " image-scopes"]
                     case_sensitive: false
       paths:
         constraint: |
