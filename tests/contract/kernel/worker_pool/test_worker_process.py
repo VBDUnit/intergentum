@@ -4,7 +4,11 @@
 таймаут без повтора, смерть, одна задача за раз, задачи из чужого контекста, три режима остановки."""
 import asyncio
 import os
+from types import SimpleNamespace
+from unittest import skipUnless
+from unittest.mock import patch
 
+from kernel.acts.builtin import proc
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.serialization.structural import BODY_FILE_REF, RECIPIENT_PROCESS_WITHOUT_KERNEL, PackModes
 from kernel.workers import (OUTCOME_DIED, OUTCOME_FAILED, OUTCOME_OK, OUTCOME_TIMEOUT, STOP_EMERGENCY, STOP_GRACEFUL,
@@ -126,6 +130,28 @@ class ProcessWorkerTest(WorkerAsyncCase):
         self.assertEqual(caught.exception.last_mark, 'шаг 2')
         self.assertIn('шаг 2', str(caught.exception))
 
+    @skipUnless(hasattr(os, 'killpg'), 'проверяется отказ ОС при завершении действительной группы POSIX')
+    async def test_cleanup_error_preserves_timeout_and_last_mark(self):
+        kernel = self.make_worker_kernel(transport_kill_timeout=QUANTUM * 4)
+        worker = self.worker(kernel)
+        pid = await within(worker.run_async(samples.report_pid))
+
+        def denied(_pid, _signal):
+            raise PermissionError('process group denied')
+
+        outcomes = []
+        with patch.object(proc, 'os', SimpleNamespace(killpg=denied)):
+            with self.assertRaises(RemoteTaskTimeoutError) as caught:
+                await within(worker.run_async(samples.mark_then_hang, (['перед уборкой'],), timeout=QUANTUM * 50,
+                                              post=outcomes.append))
+            self.assertEqual(caught.exception.last_mark, 'перед уборкой')
+            self.assertIn('выход воркера не подтверждён', str(caught.exception))
+            self.assertTrue(ProcessWorkerStopTest._alive(kernel, pid), 'ошибка ОС не разрешает запасное убийство')
+        self.assertEqual([outcome.status for outcome in outcomes], [OUTCOME_TIMEOUT])
+        self.assertEqual(len(self.notifications(kernel, 'workers.cleanup_failed')), 1)
+        self.assertIsNotNone(await within(worker.stop_async(STOP_EMERGENCY)))
+        self.assertFalse(ProcessWorkerStopTest._alive(kernel, pid))
+
     async def test_one_task_at_a_time(self):
         """Первая задача держится на воротах и отмечает «вошёл»: «воркер занят» проверяется, когда она заведомо внутри,
         а не через пять миллисекунд после старта."""
@@ -191,6 +217,23 @@ class ProcessWorkerStopTest(WorkerAsyncCase):
         kernel = self.make_worker_kernel()
         worker = self.worker(kernel)
         self.assertIsNone(await within(worker.stop_async(STOP_GRACEFUL)))
+
+    @patch.object(proc, 'os', SimpleNamespace())
+    async def test_forced_shutdown_without_process_group_support(self):
+        kernel = self.make_worker_kernel()
+        for mode in (STOP_EMERGENCY, STOP_HYBRID):
+            with self.subTest(mode=mode):
+                worker = self.worker(kernel, name=mode)
+                pid = await within(worker.run_async(samples.report_pid))
+                folder = self.tmp_dir()
+                hung = asyncio.ensure_future(worker.run_async(worker_gates.hold, (folder, mode)))
+                self.assertTrue(await worker_gates.wait_entered_async(folder, mode))
+                code = await within(worker.stop_async(mode, timeout=QUANTUM * 20))
+                self.assertIsNotNone(code)
+                self.assertFalse(self._alive(kernel, pid))
+                self.assertEqual(await within(worker.stop_async(mode)), code)
+                with self.assertRaises((RemoteWorkerDiedError, RemoteWorkerStoppedError)):
+                    await within(hung)
 
     @staticmethod
     def _alive(kernel, pid):

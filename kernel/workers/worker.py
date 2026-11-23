@@ -19,6 +19,7 @@ import os
 
 from kernel import system_acts
 from kernel.launch_config import SYSTEM_ROOT
+from kernel.notifications import SEVERITY_WARNING
 from kernel.serialization.structural import (BODY_FILE_REF, DetachedUnpackContext, KernelUnpackContext, PackModes,
                                              RECIPIENT_PROCESS_WITHOUT_KERNEL, StructureError)
 from kernel.tasks import awaited_task_handle, schedule_or_defer_kernel_task
@@ -34,7 +35,7 @@ from kernel.workers.tasks import (CallMethodTask, CallTask, ClearObjectsTask, Cr
                                   GetAttributeTask, NextTask, ObjectsCleared, ReleaseObjectTask, RemoteObjectRef,
                                   SetAttributeTask, TaskFailure, TaskResult, check_references, path_of)
 from sync.atomic import Atomic
-from sync.async_floor import AsyncManualResetEvent
+from sync.async_floor import AsyncLock, AsyncManualResetEvent
 from sync.errors import WaitExhaustedError
 from sync.threads import run_blocking
 
@@ -122,6 +123,7 @@ class ProcessWorkerBackend(WorkerBackend):
         self._pack_modes = pack_modes
         self._emit = emit
         self._quantum = kernel.settings.transport_wait_quantum
+        self._cleanup_lock = AsyncLock(f'workers.{name}.cleanup', quantum=self._quantum)
         self._child = None
         self._link = None
         self._dead = None
@@ -156,8 +158,7 @@ class ProcessWorkerBackend(WorkerBackend):
     async def _ensure_started(self):
         if self._link is not None:
             return
-        # Своя группа процессов при запуске и убийство деревом (`tree=True`) — механизм слоя актов; пул им лишь
-        # пользуется: убийство воркера убивает и процессы, которые запустил код задач.
+        # Группа позволяет завершить и потомков. Доступность группы определяет акт запуска.
         self._child = await ChildProcess.spawn_async(self._kernel, (self._kernel.executable, '-m', EXECUTOR_MODULE), cwd=ROOT,
                                                      new_group=True, name=f'worker.{self._name}',
                                                      on_stderr_line=self._on_stderr_line)
@@ -174,28 +175,46 @@ class ProcessWorkerBackend(WorkerBackend):
         if parsed is not None and parsed[0] == self._serial:
             self._last_mark = parsed[1]
 
-    async def _drain_stderr(self):
-        """Перед отчётом об исходе — дочитать stderr мёртвого воркера: предсмертная метка иначе могла бы не успеть."""
-        await self._child.wait_stderr_async(self._kernel.settings.transport_kill_timeout)
+    def _cleanup_warning(self, detail):
+        self._kernel.notifications.kernel_notify_atomic(
+            SEVERITY_WARNING, 'workers.cleanup_failed', f'воркер «{self._name}»: {detail}')
 
-    async def _finish_process(self):
-        """Закрыть приёмопередатчик и процесс (идемпотентно); код выхода — запомнить."""
-        if self._link is not None:
-            await self._link.close_async()
-        if self._child is not None:
-            await self._child.close_async(kill_tree=True)
-            self._exit_code = self._child.exit_code
-        self._finished = True
+    async def _finish_process_async(self, *, timeout=None, force=False):
+        """Общая уборка под контекстом владельца. Ошибка уборки — отдельное оповещение, исход задачи остаётся своим."""
+        await self._cleanup_lock.acquire(self._kernel_alive, self._quantum)
+        try:
+            if self._finished:
+                return False
+            child = self._child
+            try:
+                if child.is_closed:
+                    # Предыдущая уборка уже закрыла каналы, но могла не подтвердить выход процесса.
+                    wait = self._kernel.settings.transport_kill_timeout if timeout is None else timeout
+                    await child.terminate_async(wait, fallback_to_process=True, force=force)
+                else:
+                    await child.close_async(kill_tree=True, fallback_to_process=True, force=force, exit_timeout=timeout)
+            except Exception as error:
+                self._cleanup_warning(f'уборка процесса: {type(error).__name__}: {error}')
+            else:
+                if child.exit_code is None:
+                    self._cleanup_warning('выход процесса не подтверждён')
+            try:
+                await self._link.close_async()
+            except Exception as error:
+                self._cleanup_warning(f'закрытие приёмопередатчика: {type(error).__name__}: {error}')
+            self._exit_code = child.exit_code
+            self._finished = self._exit_code is not None
+            return True
+        finally:
+            self._cleanup_lock.release()
 
     async def _died(self, cause):
         """Собеседник пропал или нарушил протокол: дождаться выхода (при нужде убить), бэкенд мёртв навсегда."""
         child = self._child
-        timeout = self._kernel.settings.transport_kill_timeout
-        code = await child.terminate_async(timeout)
-        await self._drain_stderr()
+        await self._finish_process_async()
+        code = self._exit_code
         self._dead = RemoteWorkerDiedError(f'воркер «{self._name}» умер ({type(cause).__name__}: {cause})',
                                            exit_code=code, stderr_tail=child.stderr_tail, last_mark=self._last_mark)
-        await self._finish_process()
         self._emit(WORKER_DIED, status=f'exit {code}')
         raise self._dead from cause
 
@@ -209,12 +228,11 @@ class ProcessWorkerBackend(WorkerBackend):
             return await handle.result_within_async(timeout, system_acts.monotonic, self._quantum)
         except WaitExhaustedError:
             handle.cancel()
-            await self._child.kill_async(tree=True)
-            await self._drain_stderr()
-            await self._finish_process()
-            self._dead = RemoteWorkerStoppedError(f'воркер «{self._name}» убит по таймауту задачи')
+            await self._finish_process_async(force=True)
+            stopped = 'воркер завершился' if self._exit_code is not None else 'выход воркера не подтверждён'
+            self._dead = RemoteWorkerStoppedError(f'воркер «{self._name}» списан по таймауту задачи')
             self._emit(WORKER_STOPPED, reason=REASON_TIMEOUT)
-            raise RemoteTaskTimeoutError(f'задача воркера «{self._name}» не уложилась в {timeout} с: воркер убит, '
+            raise RemoteTaskTimeoutError(f'задача воркера «{self._name}» не уложилась в {timeout} с: {stopped}, '
                                          f'повтора не будет', last_mark=self._last_mark) from None
 
     async def _call(self, task, timeout, on_start, keep_holds):
@@ -248,10 +266,7 @@ class ProcessWorkerBackend(WorkerBackend):
         if child is None:
             self._finished = True
             return None
-        if mode == STOP_EMERGENCY:
-            await child.kill_async(tree=True)
-            await child.wait_async(self._kernel.settings.transport_kill_timeout)
-        else:
+        if mode != STOP_EMERGENCY:
             if timeout is None:
                 timeout = GRACEFUL_STOP_TIMEOUT if mode == STOP_GRACEFUL else HYBRID_STOP_TIMEOUT
             try:
@@ -262,12 +277,11 @@ class ProcessWorkerBackend(WorkerBackend):
             if mode == STOP_GRACEFUL:
                 if await child.wait_async(timeout) is None:
                     return None                    # штатная остановка не убивает: процесс жив, решать владельцу
-            else:
-                await child.terminate_async(timeout)
-        await self._finish_process()
-        if self._dead is None:
-            self._dead = RemoteWorkerStoppedError(f'воркер «{self._name}» остановлен')
-        self._emit(WORKER_STOPPED, reason=REASON_STOP)
+        finished = await self._finish_process_async(timeout=timeout, force=mode == STOP_EMERGENCY)
+        if finished:
+            if self._dead is None:
+                self._dead = RemoteWorkerStoppedError(f'воркер «{self._name}» списан')
+            self._emit(WORKER_STOPPED, reason=REASON_STOP)
         return self._exit_code
 
 

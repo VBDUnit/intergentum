@@ -3,13 +3,20 @@
 """ТЗ 1.11в §2.6, §4 п.6: пул воркеров — ленивость, потолок всех воркеров, потолок свободных, списание умершего,
 умолчания потолков, закрытие штатное и аварийное без оставшихся процессов."""
 import asyncio
+import os
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from kernel.acts import names
+from kernel.acts.builtin import proc
 from tests._support import worker_gates
+from tests._support import world
 from tests._support.processes import process_alive
-from kernel.workers import MODE_IN_PROCESS, RemoteTaskError, RemoteWorkerDiedError, RemoteWorkerPoolClosedError
+from kernel.workers import (MODE_IN_PROCESS, RemoteTaskError, RemoteTaskTimeoutError, RemoteWorkerDiedError,
+                            RemoteWorkerPoolClosedError)
 from tests.contract.kernel.worker_pool import samples
 from tests.contract.kernel.worker_pool._support import WorkerAsyncCase, as_module, within
+from tests.contract.sync._support import QUANTUM
 
 
 class RemoteWorkerPoolTest(WorkerAsyncCase):
@@ -42,6 +49,19 @@ class RemoteWorkerPoolTest(WorkerAsyncCase):
             await within(pool.run_async(samples.exit_with, (5,)))
         fresh = await within(pool.run_async(samples.report_pid))
         self.assertNotEqual(fresh, first, 'умерший списан, задачу исполняет новый воркер')
+
+    @patch.object(proc, 'os', SimpleNamespace())
+    async def test_timeout_replaces_the_worker_without_process_group_support(self):
+        kernel = self.make_worker_kernel()
+        pool = self.pool(kernel, max_workers=1, max_free=1)
+        first = await within(pool.run_async(samples.report_pid))
+        witness = os.path.join(self.tmp_dir(), 'witness.txt')
+        with self.assertRaises(RemoteTaskTimeoutError) as caught:
+            await within(pool.run_async(samples.hang_with_witness, (witness,), timeout=QUANTUM * 50))
+        self.assertEqual(caught.exception.last_mark, 'witness written')
+        self.assertEqual(world.read_text(witness), 'x')
+        self.assertFalse(process_alive(first, kernel=kernel, module='owner'))
+        self.assertNotEqual(await within(pool.run_async(samples.report_pid)), first)
 
     async def test_graceful_close_leaves_no_processes(self):
         kernel = self.make_worker_kernel()

@@ -64,6 +64,7 @@ def echo(value):
 def hang_with_witness(path):
     with world.open_file(path, 'a', encoding='utf-8') as witness:
         witness.write('x')
+    mark_progress('witness written')
     world.sleep(3600)
 
 

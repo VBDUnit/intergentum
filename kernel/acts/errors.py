@@ -54,6 +54,10 @@ class ActRefusedValueError(ActRefusedError, ValueError):
     """Отказ тела акта ядра: значение не по форме."""
 
 
+class ProcessTreeUnavailableError(ActRefusedValueError):
+    """Талон процесса действителен, но у процесса нет группы, которую можно завершить."""
+
+
 class ActRefusedTypeError(ActRefusedError, TypeError):
     """Отказ тела акта ядра: тип не тот."""
 

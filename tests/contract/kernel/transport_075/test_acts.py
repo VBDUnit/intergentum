@@ -5,9 +5,11 @@
 двойники `_async`; ни один акт не берёт `KernelLock`."""
 import asyncio
 import os
+from unittest import skipUnless
 
 from kernel.acts import ActBlockedError, ActNotRegisteredError, TalonError
 from kernel.acts import names as act_names
+from kernel.acts.errors import ProcessTreeUnavailableError
 from kernel.acts.model import KIND_ATOMIC, KIND_BARE, KIND_WRAPPED
 from tests._support import world
 from tests._support.processes import process_alive
@@ -138,9 +140,8 @@ class ProcActsTest(TransportAsyncContractCase):
                 for talon in (h.stdin, h.stdout, h.stderr):
                     get(act_names.STDIO_CLOSE_ACT_NAME).run(talon)
 
-    async def test_kill_tree_is_explicit_and_needs_own_group(self):
-        """Дерево процессов ОС сама не убивает (ни POSIX, ни Windows): группа назначается при запуске
-        (`new_group`), убийство потомков — явной просьбой `proc.kill(tree=True)` (вердикт архитектора 1.11г)."""
+    @skipUnless(hasattr(os, 'killpg'), 'тесту нужна группа процессов POSIX')
+    async def test_kill_tree_kills_the_group_even_after_leader_exits(self):
         kernel = self.make_transport_kernel()
         get = kernel.acts.kernel_get_act_atomic
         witness = os.path.join(self.tmp_dir(), 'pid.txt')
@@ -171,13 +172,23 @@ class ProcActsTest(TransportAsyncContractCase):
                 if not not process_alive(grandchild, kernel=kernel):
                     world.kill(grandchild, 9)
             await get(act_names.PROC_WAIT_ACT_NAME).run_async(handles.process, DEADLINE)
+            for talon in (handles.stdin, handles.stdout, handles.stderr):
+                get(act_names.STDIO_CLOSE_ACT_NAME).run(talon)
+
+    async def test_strict_kill_tree_requires_an_owned_group(self):
+        kernel = self.make_transport_kernel()
+        get = kernel.acts.kernel_get_act_atomic
+        with as_module('owner'):
             plain = get(act_names.PROC_SPAWN_ACT_NAME).run(SLEEPER, None, None).value
-            with self.assertRaises(ValueError):
-                get(act_names.PROC_KILL_ACT_NAME).run(plain.process, True)    # без своей группы дерева нет
-            self.assertTrue(get(act_names.PROC_KILL_ACT_NAME).run(plain.process).value)
-            await get(act_names.PROC_WAIT_ACT_NAME).run_async(plain.process, DEADLINE)
-            for h in (handles, plain):
-                for talon in (h.stdin, h.stdout, h.stderr):
+            try:
+                with self.assertRaises(ProcessTreeUnavailableError) as caught:
+                    get(act_names.PROC_KILL_ACT_NAME).run(plain.process, True)
+                self.assertIsInstance(caught.exception, ValueError)
+                self.assertTrue(get(act_names.PROC_ALIVE_ACT_NAME).run(plain.process).value)
+            finally:
+                get(act_names.PROC_KILL_ACT_NAME).run(plain.process)
+                await get(act_names.PROC_WAIT_ACT_NAME).run_async(plain.process, DEADLINE)
+                for talon in (plain.stdin, plain.stdout, plain.stderr):
                     get(act_names.STDIO_CLOSE_ACT_NAME).run(talon)
 
     async def test_kill_of_finished_process_is_false(self):

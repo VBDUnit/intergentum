@@ -13,13 +13,13 @@
 `proc.terminate`, `proc.priority`, `proc.affinity` (письмо №4 пачки A, ТЗ `TZ_kernel_proc_control`). Устаревшая
 ручка — `False`, не действие над чужим процессом; платформенные ответы — `sync/processes.py`.
 """
-from kernel.acts.errors import ActRefusedRuntimeError, ActRefusedValueError
 import functools
 import os
 import subprocess
 
 from kernel.acts import names as act_names
 from kernel.acts.builtin._shared import step_sanity
+from kernel.acts.errors import ActRefusedRuntimeError, ActRefusedValueError, ProcessTreeUnavailableError
 from kernel.acts.model import ASYNC, KIND_BARE, PUBLIC, SYNC, ActArgument
 from kernel.acts.results import PRIORITY_LEVELS, ProcessHandles
 from sync.processes import ProcessControlUnsupportedError, process_inspector
@@ -62,13 +62,14 @@ def spawn(argv, cwd=None, env=None, new_group=False, *, quarantine):
     env = _check_env(env)
     if not isinstance(new_group, bool):
         raise ActRefusedValueError(f'proc.spawn: new_group — булево, получено {new_group!r}')
+    own_group = new_group and hasattr(os, 'killpg')
     try:
         process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   cwd=cwd, env=env, bufsize=0, start_new_session=new_group)
+                                   cwd=cwd, env=env, bufsize=0, start_new_session=own_group)
     except OSError as error:
         raise OSError(f'proc.spawn: не удалось запустить {argv[0]!r}: {error}') from None
     # Признак своей группы живёт на объекте процесса: по нему `proc.kill(tree=True)` знает, что убивать есть что.
-    process.own_group = new_group and hasattr(os, 'killpg')
+    process.own_group = own_group
     return ProcessHandles(quarantine.issue_talon(process), quarantine.issue_talon(process.stdin),
                           quarantine.issue_talon(process.stdout), quarantine.issue_talon(process.stderr), process.pid)
 
@@ -107,8 +108,8 @@ def kill(talon, tree=False, *, quarantine):
     exited = process.poll() is not None
     if tree:
         if not getattr(process, 'own_group', False):
-            raise ActRefusedValueError('proc.kill: tree=True — только для процесса, запущенного в своей группе '
-                             '(proc.spawn с new_group=True): потомков без группы надёжно не найти')
+            raise ProcessTreeUnavailableError('proc.kill: tree=True — только для процесса, запущенного в своей группе '
+                                              '(proc.spawn с new_group=True): потомков без группы надёжно не найти')
         try:
             os.killpg(process.pid, SIGKILL)
         except ProcessLookupError:

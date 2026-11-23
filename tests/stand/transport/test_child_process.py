@@ -5,8 +5,12 @@
 import asyncio
 import os
 import sys
+from types import SimpleNamespace
+from unittest import skipUnless
+from unittest.mock import patch
 
 from kernel.acts import ACT_RUN_BEFORE, ASYNC_ACT_RUN_BEFORE
+from kernel.acts.builtin import proc
 from kernel.entities.chunks import TextChunk
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.entities.message import Message
@@ -236,6 +240,7 @@ class TerminateTest(TransportAsyncContractCase):
         self.assertNotIn('proc.kill_async', async_runs, 'вышедшего сам не убивают')
         self._assert_no_blocking_acts(sync_runs)
 
+    @skipUnless(hasattr(os, 'killpg'), 'тесту нужна группа процессов POSIX')
     async def test_terminate_kills_the_hung_tree_and_returns_the_code(self):
         kernel = self.make_transport_kernel()
         sync_runs, async_runs = self._spy(kernel)
@@ -257,6 +262,30 @@ class TerminateTest(TransportAsyncContractCase):
             self.assertLess(asyncio.get_running_loop().time(), deadline + CHILD_DEADLINE, 'внук пережил завершение')
             await asyncio.sleep(QUANTUM)
         self._assert_no_blocking_acts(sync_runs)
+
+    @patch.object(proc, 'os', SimpleNamespace())
+    async def test_fallback_close_does_not_wait_forever_for_inherited_pipes(self):
+        kernel = self.make_transport_kernel()
+        pid_file = os.path.join(self.tmp_dir(), 'grandchild.pid')
+        with as_module('owner'):
+            child = await ChildProcess.spawn_async(kernel, _tree_child(pid_file), new_group=True, name='no-group')
+            self.addAsyncCleanup(close_as_owner_without_link, child)
+            deadline = asyncio.get_running_loop().time() + CHILD_DEADLINE
+            while not os.path.exists(pid_file) or not world.read_text(pid_file):
+                self.assertLess(asyncio.get_running_loop().time(), deadline, 'внук не родился')
+                await asyncio.sleep(QUANTUM)
+            grandchild = int(world.read_text(pid_file))
+            try:
+                channel = child.channel()
+                self.assertEqual(await channel.pop_bytes_async(), b'')
+                await within(child.close_async(kill_tree=True, fallback_to_process=True, force=True,
+                                               kill_timeout=QUANTUM * 40), seconds=10)
+                self.assertIsNotNone(child.exit_code)
+                self.assertFalse(channel.is_open)
+                self.assertTrue(process_alive(grandchild, kernel=kernel))
+            finally:
+                if process_alive(grandchild, kernel=kernel):
+                    world.kill(grandchild, 9)
 
     async def test_terminate_of_an_exiting_child_does_not_kill(self):
         kernel = self.make_transport_kernel()

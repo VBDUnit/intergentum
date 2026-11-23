@@ -341,7 +341,7 @@ class RemoteWorkerPool:
         self._kernel.notifications.kernel_notify_atomic(
             SEVERITY_WARNING, 'workers.lease_expired',
             f'пул «{self._name}», воркер «{lease.worker.name}»: аренда простаивала дольше '
-            f'{self._lease_idle_timeout} с — воркер убит и списан')
+            f'{self._lease_idle_timeout} с — воркер списывается')
         await lease.worker.stop_async(STOP_EMERGENCY)
 
     # --- закрытие ---
@@ -482,11 +482,11 @@ class WorkerLease:
             except RemoteTaskTimeoutError as error:
                 if not by_deadline:
                     raise
-                # Остаток дедлайна оборвал вызов: воркер уже убит механизмом таймаута задачи (ТЗ 1.15ж, пакет 6.4).
+                # Остаток дедлайна оборвал вызов: таймаут задачи запустил уборку воркера (ТЗ 1.15ж, пакет 6.4).
                 self.expired = True
                 self._expired_why = 'истекла: дедлайн аренды прошёл'
                 raise RemoteLeaseExpiredError(f'аренда воркера «{self.worker.name}»: вызов не уложился в дедлайн '
-                                              f'аренды ({left:.3f} с остатка) — воркер убит',
+                                              f'аренды ({left:.3f} с остатка) — воркер списан',
                                               last_mark=error.last_mark) from error
             finally:
                 self._in_call = False
