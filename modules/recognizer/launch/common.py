@@ -28,6 +28,7 @@ TOOL_KEY = 'recognizer.tool'
 CALL_INDEX_KEY = 'recognizer.call_index'
 ANSWER_CALL_ID_KEY = 'recognizer.call_id'
 ARGS_KEY = 'recognizer.args'
+FINGERPRINT_KEY = 'recognizer.call_fingerprint'
 REFUSED_KEY = 'recognizer.refused'
 REMARK_DEBT_KEY = 'recognizer.remark_debt'
 #: Ошибок записи вызова подряд у агента (полулокальный ключ активности; ТЗ контракта вызова §2.2): дошёл до

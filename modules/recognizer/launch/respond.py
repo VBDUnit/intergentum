@@ -400,10 +400,13 @@ def _answer(turn, chain, index):
         key, reason = _ATTACHMENT_REFUSALS[type(missing)]
         _refuse(turn, call.name, index, call.call_id, texts.text(key, tool=call.name, name=missing.name), reason)
         return False
-    if guid.asks(turn, params.tool_name, index, call.call_id, _args_text(chain, params)):
-        return False                                     # повтор того же вызова — переспрос с кодом вместо запуска
     links = check.links_of(turn.ctx, params, lambda name: _right_refs(turn, name))
-    return _execute(turn, chain, index, dataclasses.replace(params, launch_check=check.make(turn.ctx, links)), links)
+    fingerprint = guid.fingerprint(turn.ctx, links, chain)
+    args_text = _args_text(chain, params)[:state.SETTINGS.answer.answer_meta_args_limit]
+    if guid.asks(turn, params.tool_name, index, call.call_id, args_text, fingerprint):
+        return False                                     # повтор того же вызова — переспрос с кодом вместо запуска
+    launch_params = dataclasses.replace(params, launch_check=check.make(turn.ctx, links))
+    return _execute(turn, call, index, launch_params, links, args_text, fingerprint)
 
 
 #: Отказ по вложению: вид → (ключ текста банка, причина для оповещения).
@@ -482,9 +485,8 @@ def _write_document(ctx, created, links):
     ctx.kernel_append_chunk_atomic(target, found[1].id, TextChunk(check.document(links)))
 
 
-def _execute(turn, chain, index, params, links):
+def _execute(turn, call, index, params, links, args_text, fingerprint):
     ctx = turn.ctx
-    call = chain[0].call
     try:
         created = ctx.kernel_create_tool_activity_atomic(turn.activity_id, params)
     except ToolArgumentsError as error:
@@ -497,7 +499,7 @@ def _execute(turn, chain, index, params, links):
         return False
     turn.created = created
     _write_document(ctx, created, links)
-    slot = answers.slot(created, params.tool_name, index, call.call_id, _args_text(chain, params))
+    slot = answers.slot(created, params.tool_name, index, call.call_id, args_text, fingerprint)
     try:
         turn.put(slot)
     except EventVetoedError as error:

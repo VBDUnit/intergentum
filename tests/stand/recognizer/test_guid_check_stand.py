@@ -8,14 +8,18 @@
 модуля зацикливаний проверка спит.
 
 Механика без состояния: вопрос и код — в ленте, условие — в мете агента."""
+import json
 import os
 import shutil
 
+from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
+from kernel.entities.message import Message
 from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.tools.model import ToolArgument
 from tests._support.module_packages import load_modules
 from tests._support.waiting import wait_until_async
 from tests.base import ROOT
-from tests.stand.recognizer._support import MODULE, RecognizerStandCase, as_module, module_set
+from tests.stand.recognizer._support import A, MODULE, TESTER, RecognizerStandCase, as_module, module_set
 
 CALL = '<tool_call>{{"name": "read_file", "arguments": {{"path": "{path}"}}}}</tool_call>'
 CONFIRM_KEY = 'recognizer.confirm_guid'
@@ -24,6 +28,7 @@ LOOP_GUARD = 'loop_guard'
 
 class GuidCase(RecognizerStandCase):
     COUNT = 1
+    ARGUMENT = A('path')
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -32,7 +37,7 @@ class GuidCase(RecognizerStandCase):
         async def body(**kwargs):
             self.started.append(kwargs)
             return 'the file is empty'
-        self.register_tool('read_file', body)
+        self.register_tool('read_file', body, arguments=(self.ARGUMENT,))
         self.agent_id = self.agent()
         self.right(self.agent_id, 'read_file')
         if self.COUNT:
@@ -44,7 +49,7 @@ class GuidCase(RecognizerStandCase):
         self.say(self.agent_id, CALL.format(path=path))
 
     async def ran(self, count):
-        await wait_until_async(lambda: len(self.started) >= count)
+        self.assertTrue(await wait_until_async(lambda: len(self.started) >= count), self.started)
 
     def questions(self):
         return [m for m in self.feed(self.agent_id) if self.meta_of(m).get(CONFIRM_KEY)]
@@ -106,6 +111,117 @@ class RepeatAsksTest(WithLoopGuardCase):
         self.call('b.txt')
         await self.ran(2)
         self.assertEqual(self.questions(), [])
+
+    async def test_edits_past_the_preview_run_and_the_exact_repeat_asks(self):
+        async def run_python(**arguments):
+            self.started.append(arguments)
+            return 'done'
+
+        self.register_tool('run_python', run_python, arguments=(A('script'), A('context')))
+        self.right(self.agent_id, 'run_python')
+        prefix = 'view_layer.update()\n' * 500
+        scripts = [prefix + suffix for suffix in ('print(1)', 'print(2)', 'print(2)')]
+        calls = [dict(script=script, context=context) for script, context in zip(scripts, ('a', 'a', 'b'), strict=True)]
+
+        def send(arguments):
+            body = json.dumps(dict(name='run_python', arguments=arguments))
+            self.say(self.agent_id, f'<tool_call>{body}</tool_call>')
+
+        for count, arguments in enumerate(calls, 1):
+            send(arguments)
+            await self.ran(count)
+        previews = [self.meta_of(message)['recognizer.args'] for message in self.feed(self.agent_id)
+                    if self.meta_of(message).get('recognizer.tool') == 'run_python']
+        self.assertEqual(previews, [('script=' + prefix)[:192]] * 3)
+        self.assertEqual(self.started, calls)
+        self.assertEqual(self.questions(), [])
+        self.assertEqual(self.knocks(), [])
+
+        send(calls[-1])
+        await wait_until_async(lambda: len(self.questions()) == 1)
+        self.assertEqual(len(self.started), 3)
+
+    async def test_a_previous_preview_without_a_fingerprint_is_not_a_repeat(self):
+        self.call()
+        await self.ran(1)
+        self.say(self.agent_id, 'old result', author=self.root,
+                 meta=((AREA_SEMILOCAL, 'recognizer.tool', 'read_file'), (AREA_SEMILOCAL, 'recognizer.args', 'path=a.txt')))
+        self.call()
+        await self.ran(2)
+        self.assertEqual(self.questions(), [])
+
+    async def test_confirmation_does_not_depend_on_the_display_setting(self):
+        self.code('state').SETTINGS.answer.answer_meta_args = False
+        self.call()
+        await self.ran(1)
+        self.call()
+        await wait_until_async(lambda: len(self.questions()) == 1)
+        self.assertEqual(len(self.started), 1)
+        self.assertFalse(any('recognizer.args' in self.meta_of(message) for message in self.feed(self.agent_id)))
+
+    async def test_wrapped_call_compares_the_attachment_selected_from_the_feed(self):
+        async def wrap(tool):
+            self.started.append(dict(tool.arguments)['file'][0].id)
+            return 'started'
+
+        self.register_tool('wrap', wrap, arguments=(), wraps_next_call=True)
+        self.register_tool('consume', arguments=(A('file', 'chunks'),))
+        self.right(self.agent_id, 'wrap')
+        self.right(self.agent_id, 'consume')
+        call = 'tool: wrap\n---\ntool: consume\nfile: report.bin'
+        identifiers = []
+        attachment_message = None
+        for count, data in enumerate((b'original', b'corrected'), 1):
+            with as_module(TESTER):
+                identifier = new_identifier_with_custom_tail(ChunkId, 'report')
+                chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(data, identifier=identifier)
+                attachment = Message((chunk,), author=self.root)
+                if attachment_message is None:
+                    attachment_message = self.acts.kernel_add_message_atomic(self.agent_id, attachment)
+                else:
+                    self.acts.kernel_replace_message_content_atomic(self.agent_id, attachment_message, attachment,
+                                                                    'keep_meta')
+            identifiers.append(identifier)
+            self.say(self.agent_id, call)
+            await self.ran(count)
+        self.assertEqual(self.started, identifiers)
+        self.assertEqual(self.questions(), [])
+        self.say(self.agent_id, call)
+        await wait_until_async(lambda: len(self.questions()) == 1)
+        self.assertEqual(len(self.started), 2)
+
+
+class SecretRepeatTest(WithLoopGuardCase):
+    ARGUMENT = A('path', secret=True)
+
+    async def test_a_changed_secret_runs_and_an_exact_repeat_asks(self):
+        self.call('first-secret')
+        await self.ran(1)
+        self.call('second-secret')
+        await self.ran(2)
+        self.assertEqual(self.questions(), [])
+        self.call('second-secret')
+        await wait_until_async(lambda: len(self.questions()) == 1)
+        self.assertEqual(len(self.started), 2)
+        feed = self.feed(self.agent_id)
+        previews = [self.meta_of(message)['recognizer.args'] for message in feed
+                    if self.meta_of(message).get('recognizer.tool') == 'read_file']
+        self.assertEqual(len(set(previews)), 1)
+        for secret in ('first-secret', 'second-secret'):
+            self.assertNotIn(secret, repr(previews))
+            self.assertFalse(any(secret in self.text_of(message) for message in feed))
+
+
+class DefaultRepeatTest(WithLoopGuardCase):
+    ARGUMENT = ToolArgument('path', 'text', {'ru': 'путь', 'en': 'path'}, optional=True, default='a.txt')
+
+    async def test_omitted_and_explicit_default_are_the_same_call(self):
+        self.say(self.agent_id, 'tool: read_file')
+        await self.ran(1)
+        self.assertEqual(self.started, [{'path': 'a.txt'}])
+        self.call()
+        await wait_until_async(lambda: len(self.questions()) == 1)
+        self.assertEqual(len(self.started), 1)
 
 
 class OrdinaryAgentTest(WithLoopGuardCase):

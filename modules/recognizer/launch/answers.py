@@ -5,20 +5,27 @@
 в порядке вызовов: каждый следующий ставится под предыдущим ответом."""
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+from kernel.entities.meta import AREA_GLOBAL, AREA_LOCAL, AREA_SEMILOCAL
 from modules.recognizer import state
 from modules.recognizer.launch.common import (ANSWER_CALL_ID_KEY, ANSWER_KEY, ARGS_KEY, AUTHOR_OVERRIDE_KEY,
-                                             CALL_INDEX_KEY, COMPRESS_DISABLE_KEY, REFUSED_KEY, TOOL_KEY)
+                                             CALL_INDEX_KEY, COMPRESS_DISABLE_KEY, FINGERPRINT_KEY, REFUSED_KEY, TOOL_KEY)
 
 
-def slot(tool_activity_id, tool, index, call_id, args_text):
+def slot(tool_activity_id, tool, index, call_id, args_text, fingerprint):
     """Слот запуска: 0 чанков, автор — созданная активность; `compress.disable` +1 (снимает пересылка)."""
     message = Message((), author=tool_activity_id)
     _common(message, tool, index, call_id)
-    if args_text is not None and state.SETTINGS.answer.answer_meta_args:
-        message.meta.set(AREA_SEMILOCAL, ARGS_KEY, args_text[:state.SETTINGS.answer.answer_meta_args_limit])
+    set_call_details(message, args_text, fingerprint)
     message.meta.increment(AREA_GLOBAL, COMPRESS_DISABLE_KEY)
     return message
+
+
+def set_call_details(message, args_text, fingerprint):
+    """Короткая подпись для показа и отдельный локальный отпечаток для переспроса."""
+    if state.SETTINGS.answer.answer_meta_args:
+        message.meta.set(AREA_SEMILOCAL, ARGS_KEY, args_text)
+    if fingerprint is not None:
+        message.meta.set(AREA_LOCAL, FINGERPRINT_KEY, fingerprint)
 
 
 def refusal(caller_id, tool, index, call_id, text):
