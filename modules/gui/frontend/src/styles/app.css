@@ -32,6 +32,7 @@
   --bg-elev: hsl(0 0% 19%); --bg-sunk: hsl(0 0% 9%);
   --settings-gear: hsl(0 0% 72%); /* контур серой шестерёнки настроек: в тёмной — светло-серый */
   --bar-title: rgba(255, 255, 255, 0.32);   /* название в полосе: белое, почти прозрачное */
+  --clock-hour-ink: #fff;
   --bar-title-sheen: rgba(255, 255, 255, 0.5);   /* блик по названию — чуть ярче букв */
   --vbd-mark: #d99a4e;            /* знак автора: медное золото, светлее на тёмном */
 }
@@ -40,6 +41,7 @@
   --bg-elev: hsl(0 0% 98%); --bg-sunk: hsl(0 0% 89%);
   --settings-gear: hsl(0 0% 36%); /* в светлой — тёмно-серый */
   --bar-title: rgba(0, 0, 0, 0.32);         /* в светлой — чёрное, почти прозрачное */
+  --clock-hour-ink: #000;
   --bar-title-sheen: rgba(0, 0, 0, 0.42);         /* блик в светлой — чуть темнее букв */
   --vbd-mark: #b06a26;            /* знак автора: темнее на светлом */
 }
@@ -129,7 +131,8 @@ body { background: var(--app-bg); }
 .app-bar__gap { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .window-clock { display: inline-flex; align-items: center; gap: 0.65em; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .window-clock[hidden], .window-clock [hidden] { display: none !important; }
-.window-clock--header { padding: 0 0.45rem; font: 500 18px/1.1 Onest, system-ui, sans-serif; color: var(--ink); }
+.window-clock--header { padding: 0 0.45rem; font: 500 18px/1.1 Onest, system-ui, sans-serif; color: var(--bar-title); }
+.window-clock--header time { display: block; text-box: trim-both cap alphabetic; }
 .window-clock__lane { display: inline-flex; align-items: baseline; gap: 0.3em; }
 .window-clock__label { font-size: 0.68em; opacity: 0.75; }
 .window-clock__face { position: relative; }

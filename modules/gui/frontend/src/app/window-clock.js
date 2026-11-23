@@ -46,9 +46,8 @@ function lane(root, name) {
       if (!flash || minute === flashed) return;
       flashed = minute;
       cancel();
-      const light = document.documentElement.dataset.theme === 'light';
       const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-      textFx = digits.animate([{ color: light ? '#fff' : '#000' }, { color: 'inherit' }], { duration: 480, easing: 'ease-out' });
+      textFx = digits.animate([{ color: 'var(--clock-hour-ink)' }, { color: 'inherit' }], { duration: 10_000 });
       flareFx = flare.animate([{ transform: `scale(${motion ? 3 : 1})`, opacity: 1 },
         { transform: 'scale(1)', opacity: 0 }], { duration: 620, easing: 'ease-out' });
     },
@@ -154,7 +153,7 @@ export function createWindowClock(mirror, commands, {
 }
 
 export function contributeHeaderClock(bar, clock) {
-  Registry.contribute('bar:' + bar + ':end', {
-    id: 'window.clock', order: -10, render(host) { return clock.mount(host, 'header'); },
+  Registry.contribute('bar:' + bar + ':start', {
+    id: 'window.clock', order: 0.5, render(host) { return clock.mount(host, 'header'); },
   });
 }

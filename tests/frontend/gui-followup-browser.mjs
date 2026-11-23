@@ -2,10 +2,11 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import { Lang } from '/static/src/core/lang/index.js';
 import { Bus } from '/static/src/core/bus.js';
+import { Registry } from '/static/src/core/registry.js';
 import { defineLanguages } from '/static/src/lang/index.js';
 import { createComposerBox } from '/static/src/views/feed/composer-box.js';
 import { createNodeHighlight } from '/static/src/views/graph/node-highlight.js';
-import { clockDigits, createWindowClock } from '/static/src/app/window-clock.js';
+import { clockDigits, contributeHeaderClock, createWindowClock } from '/static/src/app/window-clock.js';
 import { KIND } from '/static/src/world/world.js';
 
 const results = [], measurements = [];
@@ -62,6 +63,7 @@ async function composerCases() {
 }
 
 async function clockCases() {
+  await document.fonts.load('500 18px Onest');
   const base = Date.UTC(2026, 10, 23), minute = 60_000;
   let start = performance.now(), local = base + (23 * 60 + 59) * minute + 59_700, offset = 30 * minute, calls = 0;
   const wall = () => local + performance.now() - start;
@@ -73,14 +75,47 @@ async function clockCases() {
   const host = document.body.appendChild(document.createElement('div'));
   const bar = host.appendChild(document.createElement('div'));
   bar.className = 'app-bar';
-  bar.style.cssText = 'width:570px;justify-content:flex-end;padding-right:65px;overflow:hidden';
+  bar.style.cssText = 'width:570px;overflow:hidden';
+  bar.innerHTML = `<div class="app-bar__slot app-bar__slot--start">
+    <button class="shell-btn"><span class="shell-btn__icon"></span></button></div>
+    <div class="app-bar__gap"><div class="app-bar__title"></div></div>`;
   const card = host.appendChild(document.createElement('div'));
   card.style.cssText = 'width:640px;height:220px;position:relative;overflow:hidden;transform:scale(1.5);transform-origin:0 0';
   card.innerHTML = '<div class="g-root"><div class="g-head"><div class="g-hi">Hello!</div></div></div>';
-  const header = clock.mount(bar, 'header'), plate = clock.mount(card.querySelector('.g-head'), 'plate');
+  contributeHeaderClock('clock-test', clock);
+  const left = bar.querySelector('.app-bar__slot--start');
+  const entry = Registry.slot('bar:clock-test:start').find(item => item.id === 'window.clock');
+  check(entry?.order > 0, 'header clock sits on the left after the sidebar toggle');
+  const header = entry.render(left), plate = clock.mount(card.querySelector('.g-head'), 'plate');
   const faces = [...host.querySelectorAll('.window-clock')], times = [...faces[0].querySelectorAll('time')];
   const configure = (changes) => emit('look', { clock: { header: true, plate: false, format: 'auto', flash: true, ...changes } });
   const setTime = value => { local = value; start = performance.now(); window.dispatchEvent(new Event('focus')); };
+  const titleColor = () => getComputedStyle(bar.querySelector('.app-bar__title')).backgroundColor;
+  const digitsColor = time => getComputedStyle(time).color;
+  function checkDigitCenter(time) {
+    const style = getComputedStyle(time), text = time.textContent;
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const metrics = canvas.measureText(text);
+    const marker = document.createElement('span');
+    marker.style.cssText = 'display:inline-block;width:0;height:0';
+    time.append(marker);
+    const baseline = marker.getBoundingClientRect().top;
+    marker.remove();
+    const inkCenter = baseline - (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2;
+    const icon = left.querySelector('.shell-btn__icon').getBoundingClientRect();
+    check(Math.abs(inkCenter - (icon.top + icon.height / 2)) <= 1, 'header digits align optically with the sidebar icon');
+  }
+  function checkHourFade(time, peak) {
+    const effect = time.getAnimations()[0];
+    check(effect?.effect.getTiming().duration === 10_000, 'hourly digits fade for ten seconds');
+    effect.pause(); effect.currentTime = 0;
+    check(digitsColor(time) === peak, 'hourly digits start at the theme peak color');
+    effect.currentTime = 5_000;
+    check(digitsColor(time) !== peak && digitsColor(time) !== titleColor(), 'hourly digits are still fading at five seconds');
+    effect.finish();
+    check(digitsColor(time) === titleColor(), 'hourly digits settle to the title color');
+  }
   function checkFlashBounds(flare, surface, label) {
     const fx = flare.getAnimations()[0];
     fx.pause(); fx.currentTime = 0;
@@ -97,22 +132,25 @@ async function clockCases() {
     check(clockDigits(0, '12h') === '12:00 AM' && clockDigits(720, '12h') === '12:00 PM', '12-hour midnight and noon');
     Lang.setBackend('ru');
     document.documentElement.dataset.theme = 'dark';
+    check(digitsColor(times[0]) === titleColor(), 'idle header digits share the title color');
+    checkDigitCenter(times[0]);
     emit('hello', { session: 'clock-session' });
     await until(() => faces[0].hasAttribute('data-dual'), 'server sample joins the local time');
     check(!faces[0].hidden && faces[1].hidden, 'header clock on and plate clock off by default');
     check(times[0].textContent === '23:59' && times[1].textContent === '00:29', 'different backend time and Russian automatic 24-hour format');
     await until(() => times[0].textContent === '00:00', 'midnight boundary');
-    const animation = times[0].getAnimations()[0];
     const flare = faces[0].querySelector('.window-clock__flare');
     const keys = flare.getAnimations()[0]?.effect.getKeyframes();
-    check(animation?.effect.getKeyframes()[0].color === 'rgb(0, 0, 0)' && times[1].getAnimations().length === 0, 'only the local clock flashes at its hour in dark theme');
+    check(times[1].getAnimations().length === 0, 'only the local clock flashes at its hour in dark theme');
+    checkHourFade(times[0], 'rgb(255, 255, 255)');
+    check(flare.getAnimations()[0]?.effect.getTiming().duration === 620, 'flare fades well before the digits');
     check(keys?.[0].transform === 'scale(3)' && keys[0].opacity === '1' && keys.at(-1).opacity === '0', 'white sprite shrinks and fades');
     checkFlashBounds(flare, bar, 'flash fits inside the narrow header');
     document.documentElement.dataset.theme = 'light';
     offset = 45 * minute;
     setTime(base + 14 * minute + 59_750);
     await until(() => times[1].textContent === '01:00', '45-minute server time reaches the next hour');
-    check(times[1].getAnimations()[0]?.effect.getKeyframes()[0].color === 'rgb(255, 255, 255)', 'server clock flashes at its own hour in light theme');
+    checkHourFade(times[1], 'rgb(0, 0, 0)');
     configure({ plate: true, header: false, format: '12h', flash: false });
     check(faces[0].hidden && !faces[1].hidden && faces[1].textContent.includes('12:15 AM'), 'independent visibility and explicit 12-hour format');
     offset = 0;
