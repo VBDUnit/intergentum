@@ -22,6 +22,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, EffectorInputError, Field, Processor, Schema
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
+from kernel.workers import mark_progress
 from modules.graphics3d import formats
 from modules.graphics3d.effectors.cad import CAD_STEPS, sketch_svg_effector
 from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, SCENE_REVISION_KEY, Micro3dSession, body, find_node,
@@ -133,7 +134,9 @@ def step_boolean(scene, cont, step):
     tool = find_node(scene, cont, step.get('target'))
     if tool is target:
         raise EffectorInputError('a boolean needs two different objects')
+    mark_progress(f'boolean {operation}: {target.name!r} with {tool.name!r}')
     scene.boolean(target, tool, BOOLEAN_OPS[operation])
+    mark_progress(f'boolean {operation}: collecting the report for {target.name!r}')
 
 
 def step_delete(scene, cont, step):
