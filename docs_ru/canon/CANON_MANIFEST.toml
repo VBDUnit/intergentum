@@ -88,7 +88,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "bbe1b05c49432a07fe38614a45be4eb4"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "c21efcbe29be561765d8981c4cd20d5c"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "87bc6d599878ec6dbdf3fdf4b08db41f"
-"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "9db301283a8a27c06bd58f86e48ed73c"
+"docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "6536825592536f8ea7b8a75132bfb5b7"
 "docs_ru/canon/canon.dontunpackthisinfrountedplease" = "8e96552a4000e0bb1d083bd6dec4bc47"
 "docs_ru/canon/concept/docs_conventions.md" = "cdcbce4fd6def7a222ff40e0406c02f0"
 "docs_ru/canon/concept/kernel/concept_000_overview.md" = "5a1d0f39100bea27faaeabf8ffd5c5b2"
@@ -110,7 +110,7 @@
 "docs_ru/canon/concept/kernel/concept_085_generation_sync.md" = "5b6b3bf62517cf490ad60c456ffb64a8"
 "docs_ru/canon/concept/kernel/concept_090_snapshots.md" = "992986ccccf9ca40e1f855b7d1869798"
 "docs_ru/canon/concept/kernel/concept_110_emergent_mechanics.md" = "d78f408afa5cb120641942f72906d3b4"
-"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "b9f25cc5ee7d16d3b69d7eff92161655"
+"docs_ru/canon/concept/kernel/concept_120_meta_keys_registry.md" = "5bd5064e82a2a3242347b40ab28d3c53"
 "docs_ru/canon/concept/modules/concept_module_archives.md" = "5240fcb7f7d29bdbb0ce3ed1053e52d7"
 "docs_ru/canon/concept/modules/concept_module_autocompress.md" = "ea928cdcb81892655c71685fdd8cf006"
 "docs_ru/canon/concept/modules/concept_module_basic_tools.md" = "adaa6cb30d09c140a623ca1b44b725e1"
@@ -160,7 +160,7 @@
 "docs_ru/canon/concept/modules/concept_module_typhon_heavy.md" = "9b0516d8c91281c63b4a4be7403353e8"
 "docs_ru/canon/concept/modules/concept_module_typhon_light.md" = "819f607b367da3d345a592219dcf924e"
 "docs_ru/canon/concept/modules/concept_module_universal_access.md" = "579391ae568a17a8ebf5e0dbe1b7680f"
-"docs_ru/canon/concept/modules/concept_module_video_audio.md" = "36ca0bc6f15486ebd4fb5a636878c647"
+"docs_ru/canon/concept/modules/concept_module_video_audio.md" = "8dff67f9ed2e567a9c51c35cd9b3fc27"
 "docs_ru/canon/concept/modules/concept_modules_external_streams.md" = "93fb0bd1c1ec6dfe469858606692f5e9"
 
 [[history]]
@@ -1411,4 +1411,9 @@ files = 158
 [[history]]
 date = "2026-11-23"
 verdict = "owner-2026-11-23: GUI viewers, graph and clocks, and attachment projection"
+files = 158
+
+[[history]]
+date = "2026-11-23"
+verdict = "owner-2026-11-23: streamed video storyboard previews"
 files = 158

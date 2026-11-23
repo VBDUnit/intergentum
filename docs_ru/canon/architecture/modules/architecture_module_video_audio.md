@@ -390,14 +390,17 @@
 Не больше `[frames].max_per_call` кадров за вызов.
 
 #### `video_storyboard`
-Раскадровка фрагмента: N кадров равномерно, одной картинкой с подписями (время и реплика субтитров, если есть).
+`count` задаёт число равномерных точек отбора во фрагменте. Несколько точек, попавших в один
+ключевой кадр, дают одно превью. Превью с таймкодами появляются в инструментальной ленте по мере
+извлечения. Итоговое полотно содержит подписи времени и реплики субтитров, если они доступны.
+Успешный вызов возвращает изображение или подтверждение записи по `dest`.
 
 | имя | тип | обяз. | значения | описание | рек. ограничение |
 |---|---|---|---|---|---|
 | `video` | chunks | нет* | один чанк видео | откуда | без ограничения |
 | `path` **[🔧 v26.159]** | text | нет* | путь к видеофайлу | вместо вложения | path.inside(working_dir) |
 | `from`, `to` | text | нет | время | фрагмент | без ограничения |
-| `count` | text | нет | кадров; умолчание `[keyframes].count` | сколько | 1–64 |
+| `count` | text | нет | точек отбора; умолчание `[keyframes].count` | число точек | 1–64 |
 | `dest` **[🔧 v26.159]** | text | нет | путь файла; пусто — вложением в ленту | куда записать результат | path.inside(working_dir) |
 
 #### `video_subtitles`
@@ -501,6 +504,7 @@
 | `analyzer_audio_{loudness,stereo,envelope,pitch_events,partials,summary,comparison}` **[🔧 v26.179: решения владельца 03–04.11]** | Analyzer | короткий звук → `{text, kind, values}` (текст отчёта, вид замера, скалярные показатели по конвенции имён); параметры `from_ms`, `to_ms`, по виду — `channel`, `band_low_hz`/`band_high_hz`, `rows` (`[measure].envelope_rows`), `max_lines` (`[measure].partials_lines`), `names`, `align`, `shift_ms` | `pool_only` | false | — | 100 | нет (синхронная сессия) |
 | `converter_video_mp4_extract`, `converter_video_quicktime_extract`, `converter_video_x_matroska_extract`, `converter_video_webm_extract`, `converter_video_mp2t_extract` | Converter | контейнер → звуковые дорожки (`audio/*` в исходном кодеке или `audio/pcm_*`) и субтитры `text/plain` — несколько выходов у входа. **[🔧 v26.179: решения владельца 03–04.11]** Звук — как есть: дорожка чанком её кодека (AAC → ADTS, MP3, Opus → Ogg, FLAC, PCM → WAV); Vorbis, AC-3 и звук TS файлом не отдаются — сырьём. Конвенция извлекателей (043): `with_images` (по умолчанию false), `max_images` (по умолчанию `[keyframes].count`), `exact`; кадры — первым выходом, одной картинкой (многокадровое сырьё; только без `track` и при видеодорожке); кадры не декодируются — строка `[no frames: причина]`, звук и субтитры всё равно | `pool_only` | **false** | false | 100 | да |
 | `converter_video_keyframes` | Converter | пары «каждый видеотип → `image/bgra8`» (многокадровое сырьё) | `pool_only` | **true** | true | 100 | да |
+| `converter_video_storyboard_frames` | Converter | видео → поток PNG-превью, затем многокадровое сырьё `image/bgra8` | `pool_only` | false | true | 100 | да |
 | `converter_video_keyframes_subtitles` **[🔧 v26.159: решение владельца 02.11]** | Converter | видео → `image/bgra8` (ключевые кадры, реплики в `frame_captions`) и `text/plain` (субтитры всего ролика) — для сжатия (§6) | `pool_only` | false | true | 100 | да |
 | `converter_video_subtitles` | Converter | пары «каждый видеотип → `text/plain`» | `pool_only` | false | false | 100 | да |
 | `analyzer_video_{duration_ms,width,height,frame_rate}` | Analyzer | видео → `{value: число}` | `pool_only` | false | — | — | да |
@@ -669,6 +673,7 @@ microaudio работает в воркере пула. Эффектор пер�
 | ключ | Л/П/Г | у чего | смысл | писатель | читатель |
 |---|---|---|---|---|---|
 | `video_audio.pcm` | П | чанки сырого звука | сведения сырья: частота, формат отсчёта, список дорожек (отсчёты, роль канала), длительность PCM в мс, исходный формат; для окна возможны `time_origin_ms` (начало на шкале записи) и `source_duration_ms` (достоверная длительность источника или `None`); **[🔧 v26.159: решение владельца 02.11]** `trimmed_ms` — сколько обрезал доводчик, `stripped_ms` — сколько вырезано тишины | эффекторы и тулы модуля | эффекторы и тулы модуля |
+| `video_audio.storyboard_time` | П | чанк PNG-превью | время кадра в секундах | `converter_video_storyboard_frames` | `video_storyboard` |
 | `video_audio.silence_stripped` | П | чанки звука после фазы 1 сжатия | метка «тишина вырезана» — против повторов цепочки | дополнение сжатия (`result_meta_pairs`) | дополнение сжатия (утверждение отбора) |
 | `frame_captions` | Г | многокадровое сырьё картинок | реплики по кадрам: `[[время_с, текст], …]` в порядке кадров | `converter_video_keyframes` (этот модуль) | раскадровка модуля картинок (подпись «время · реплика») |
 
