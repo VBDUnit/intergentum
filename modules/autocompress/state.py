@@ -5,12 +5,12 @@
 
 CTX = None
 SETTINGS = None
-#: Агенты, о рождении которых сказало ядро: id (текст) → id. Мёртвых тик вычёркивает сам (решение архитектора 29.10:
+#: Агенты, о рождении которых сказало ядро: id (текст) → экземпляр. Мёртвых тик вычёркивает сам (решение архитектора 29.10:
 #: перебрать все активности модулю нельзя, спуск по детям теряет сирот и параллельные корни — свой перечень).
 AGENTS = None
 #: Кеш тика: id агента (текст) → `monitor.Record`. Пишет только тикер.
 CACHE = None
-#: Агенты, у которых идёт сжатие: id (текст) → `True`.
+#: Экземпляры агентов, у которых идёт ожидание или сжатие: активность → `True`.
 RUNNING = None
 #: Взводится выгрузкой: тикер и ожидания тулов выходят.
 STOP = None
@@ -24,10 +24,11 @@ COMPRESS_PRESENT = False
 def reset():
     global CTX, SETTINGS, AGENTS, CACHE, RUNNING, STOP, TICKER, SUBSCRIPTIONS, COMPRESS_PRESENT
     from sync.async_floor import AsyncManualResetEvent
+    from sync.collections_concurrent import ConcurrentDict
     from sync.collections_rw import ReadWriteDict
     CTX = None
     SETTINGS = None
-    AGENTS = ReadWriteDict('autocompress.agents')
+    AGENTS = ConcurrentDict('autocompress.agents')
     CACHE = ReadWriteDict('autocompress.cache')
     RUNNING = ReadWriteDict('autocompress.running')
     STOP = AsyncManualResetEvent('autocompress.stop')

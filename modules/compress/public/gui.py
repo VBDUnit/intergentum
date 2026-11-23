@@ -26,7 +26,8 @@ async def gui_activity_menu_state(activity_id, items, context):
         note = None
         enabled = visible
         if visible:
-            if state.RUNNING.try_get(activity_id)[0]:
+            _, running = state.RUNNING.try_get(activity_id)
+            if running is not None and state.CTX.kernel_find_activity_atomic(activity_id) is running[0]:
                 enabled, note = False, texts.text('menu_running')
             elif state.CTX.kernel_get_feed_length_atomic(activity_id) < state.SETTINGS.gui.min_messages:
                 enabled, note = False, texts.text('menu_short')

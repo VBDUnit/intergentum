@@ -6,6 +6,7 @@
 построению: незаполненные слоты защищены `compress.disable`, ответы тулов лягут после диапазона. Провал — WARNING
 `autocompress.compress_failed`; гистерезис ставится на любом исходе, ошибки модуля сжатия — тоже (не молотим)."""
 from kernel.activities import ActivityNotFoundError, FeedRangeError, MessageNotFoundError
+from kernel.clock import ClockWaitAbandonedError
 from kernel.entities.activity import RoomActivity, ToolActivity
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
@@ -19,12 +20,12 @@ DISABLE_KEY = 'compress.disable'
 CANCELLED = 'cancelled'
 
 
-def start(ctx, key, agent_id, record):
+def start(ctx, activity, record):
     """Одно сжатие агента за раз: отметка «в работе» ставится до задачи и снимается её `finally`. Задачи модуля
     отменяет ядро перед `unload`."""
-    if state.RUNNING.try_add(key, True):
-        ctx.kernel_spawn_task_non_atomic(compress_async, key, agent_id, record,
-                                         name=f'autocompress: сжатие {agent_id.value}')
+    if state.RUNNING.try_add(activity, True):
+        ctx.kernel_spawn_task_non_atomic(compress_async, activity, record,
+                                         name=f'autocompress: сжатие {activity.id.value}')
 
 
 def _busy(ctx, agent_id):
@@ -37,16 +38,21 @@ def _busy(ctx, agent_id):
     return False
 
 
-async def _wait_tools_async(ctx, agent_id):
+async def _wait_tools_async(ctx, activity):
     """Ждать тулы агента до `wait_timeout` секундомером ядра; `False` — модуль выгружается или агента нет."""
     waiting = state.SETTINGS.waiting
-    alive = lambda: ctx.is_alive and ctx.kernel_find_activity_atomic(agent_id) is not None
+    agent_id = activity.id
+    alive = lambda: ctx.is_alive and ctx.kernel_find_activity_atomic(agent_id) is activity
     if not waiting.wait_tools or not waiting.wait_timeout:
         return alive()
     deadline = ctx.kernel_create_stopwatch_atomic(waiting.wait_timeout)
     while alive() and _busy(ctx, agent_id) and not deadline.expired:
         step = ctx.kernel_create_stopwatch_atomic(deadline.period)
-        if await step.wait_async(state.STOP, sanity=lambda: ctx.is_alive):
+        try:
+            stopped = await step.wait_async(state.STOP, sanity=alive)
+        except ClockWaitAbandonedError:
+            return False
+        if stopped:
             return False
     return alive() and not state.STOP.is_set()
 
@@ -106,12 +112,13 @@ def compress_callable(ctx):
         for info in ctx.kernel_get_module_public_functions_atomic(COMPRESS))
 
 
-async def compress_async(key, agent_id, record):
+async def compress_async(activity, record):
     ctx = state.CTX
+    agent_id = activity.id
     generation = None
     protected = set()
     try:
-        if not await _wait_tools_async(ctx, agent_id) or not compress_callable(ctx):
+        if not await _wait_tools_async(ctx, activity) or not compress_callable(ctx):
             return None
         observed = ctx.kernel_get_feed_generation_atomic(agent_id)
         messages = counted_messages(ctx, agent_id, record.messages)
@@ -120,7 +127,8 @@ async def compress_async(key, agent_id, record):
         ids = list(messages)[:end]
         if ids:
             protected = _protected(ctx, agent_id, set(ids))
-        if ctx.kernel_get_feed_generation_atomic(agent_id) != observed:
+        if ctx.kernel_get_feed_generation_atomic(agent_id) != observed \
+                or ctx.kernel_find_activity_atomic(agent_id) is not activity:
             return None
         generation = observed
         if not ids:
@@ -128,12 +136,16 @@ async def compress_async(key, agent_id, record):
         before = sum(tokens for _, tokens, _ in messages.values())
         try:
             report = await ctx.kernel_call_module_function_async(COMPRESS, COMPRESS_FEED, agent_id, None, ids[-1],
-                                                                 state.SETTINGS.compress.policy_name or None)
+                                                                 state.SETTINGS.compress.policy_name or None,
+                                                                 exclusive=True, expected_activity=activity)
         except FeedRangeError:
             # Пока сжатие открывало политику, граница исчезла. Следующий тик выберет новый диапазон.
             generation = None
             return None
-        if not report['success'] and report['outcome'] != CANCELLED:
+        if report['outcome'] == CANCELLED:
+            generation = None
+            return None
+        if not report['success']:
             ctx.kernel_notify_atomic(SEVERITY_WARNING, 'autocompress.compress_failed', {
                 'text': f'сжатие ленты {agent_id.value} не достигло целей ({report["outcome"]}: {report["reason"]}); '
                         f'следующее — не раньше, чем лента изменится и пройдёт пауза между сжатиями',
@@ -143,11 +155,11 @@ async def compress_async(key, agent_id, record):
         return None
     finally:
         try:
-            if generation is not None and ctx.is_alive and ctx.kernel_find_activity_atomic(agent_id) is not None:
+            if generation is not None and ctx.is_alive and ctx.kernel_find_activity_atomic(agent_id) is activity:
                 latest = ctx.kernel_get_feed_generation_atomic(agent_id)
                 released = protected and _protected(ctx, agent_id, protected) != protected
                 record.compressed_generation = generation if released else latest
                 cooldown = state.SETTINGS.thresholds.cooldown_seconds
                 record.cooldown = ctx.kernel_create_stopwatch_atomic(cooldown) if cooldown else None
         finally:
-            state.RUNNING.try_remove(key)
+            state.RUNNING.try_remove(activity)

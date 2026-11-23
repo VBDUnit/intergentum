@@ -7,7 +7,10 @@ import dataclasses
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
+from kernel.snapshots.settings import LoadParams, MergeRules
 from sync.async_floor import AsyncManualResetEvent
+from tests.contract.kernel.snapshots._support import _SnapshotsMixin
 from tests.stand.compress import samples
 from tests.stand.compress._support import CompressStandCase, as_module, code
 
@@ -134,7 +137,8 @@ class MenuTest(ToolStandCase):
         self.fill()
         state = await gui.gui_activity_menu_state(self.root, ('compress_context',), {})
         self.assertEqual(state['items']['compress_context'], {'visible': True, 'enabled': True, 'note': None})
-        code('state').RUNNING.update_or_remove(self.root, lambda found, count: (True, 1))
+        activity = self.kernel.activities.kernel_get_activity_atomic(self.root)
+        code('state').RUNNING.set(self.root, (activity, 1))
         state = await gui.gui_activity_menu_state(self.root, ('compress_context',), {})
         self.assertFalse(state['items']['compress_context']['enabled'])
         code('state').RUNNING.update_or_remove(self.root, lambda found, count: (False, None))
@@ -187,3 +191,67 @@ class GuiFilesTest(ToolStandCase):
         self.assertEqual([right['tool'] for right in rights], ['compress_context'])
         self.assertEqual(set(rights[0]['arguments']), {argument.name for argument in info.arguments},
                          'у каждого аргумента — ограничение (навык tool-rights)')
+
+
+class SnapshotRecoveryTest(ToolStandCase, _SnapshotsMixin):
+    async def test_restored_tool_has_priority_and_old_commit_cannot_touch_new_feed(self):
+        self.fill()
+        gate = samples.GATE['open']
+        gate.clear()
+        previous = self.acts.kernel_get_activity_atomic(self.root)
+        tool = self.launch(self.kernel, self.root, 'compress_context', (('policy', 'tiny'),))
+        self.assertTrue(await self.wait_for(lambda: len(samples.CALLS) == 1, 5))
+        frame = self.snapshot_i(self.kernel)
+        self.addCleanup(frame.release)
+
+        params = LoadParams(mode='add', merge=MergeRules(changed='new'), jitter_threshold=0, jitter_factor=0.2)
+        await self.load_world(self.kernel, frame, params=params)
+        current = self.acts.kernel_get_activity_atomic(self.root)
+        self.assertIsNot(current, previous)
+
+        feed = code('feed')
+        outcome = await feed.compress_feed(self.root, policy='tiny', exclusive=True, expected_activity=current)
+        self.assertEqual(outcome['outcome'], 'cancelled')
+        self.assertTrue(await self.wait_for(lambda: len(samples.CALLS) == 2, 5))
+        self.assertIs(current.meta.try_get(AREA_GLOBAL, feed.RUNNING_KEY)[1], True)
+
+        messages = self.acts.kernel_get_feed_messages_non_atomic(self.root)
+        generation = self.acts.kernel_get_feed_generation_atomic(self.root)
+        with as_module('tester'):
+            applied = self.ctx.kernel_call_module_function_atomic(
+                'compress', 'compress_apply_if_current', previous, generation, messages[0].id,
+                messages[-1].id, [Message((TextChunk('old result'),))])
+            self.ctx.kernel_call_module_function_atomic('compress', 'compress_update_running', previous, -1)
+        self.assertFalse(applied)
+        self.assertEqual(self.acts.kernel_get_feed_messages_non_atomic(self.root), messages)
+        self.assertIs(current.meta.try_get(AREA_GLOBAL, feed.RUNNING_KEY)[1], True)
+
+        gate.set()
+        await self.wait_gone(self.kernel, tool)
+        self.assertFalse(current.meta.try_get(AREA_GLOBAL, feed.RUNNING_KEY)[0])
+        self.assertEqual(self.feed_texts(), ['summary of 4 chunk(s)'])
+
+    async def test_add_restored_mark_does_not_disturb_a_live_compression(self):
+        from kernel.entities.activity import AgentActivityParams
+
+        self.fill()
+        gate = samples.GATE['open']
+        gate.clear()
+        worker = asyncio.ensure_future(code('feed').compress_feed(self.root, policy='tiny'))
+        self.addCleanup(gate.set)
+        self.assertTrue(await self.wait_for(lambda: len(samples.CALLS) == 1, 5))
+        live = self.acts.kernel_get_activity_atomic(self.root)
+        with as_module('tester'):
+            orphan = self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
+            self.acts.kernel_get_activity_atomic(orphan).meta.set(AREA_GLOBAL, 'compress.running', True)
+        frame = self.snapshot_i(self.kernel)
+        self.addCleanup(frame.release)
+        with as_module('tester'):
+            self.acts.kernel_delete_activity_atomic(orphan)
+        await self.load_world(self.kernel, frame, params=LoadParams(mode='add', merge=MergeRules()))
+        self.assertIs(self.acts.kernel_get_activity_atomic(self.root), live)
+        restored = self.acts.kernel_get_activity_atomic(orphan)
+        self.assertTrue(await self.wait_for(lambda: not restored.meta.try_get(AREA_GLOBAL, 'compress.running')[0], 5))
+        self.assertIs(live.meta.try_get(AREA_GLOBAL, 'compress.running')[1], True)
+        gate.set()
+        self.assertTrue((await worker)['success'])

@@ -22,10 +22,11 @@ class Record:
     держит (тик по неизменной ленте перепроверяет только его); `compressed_generation` и `cooldown` — след последнего
     сжатия (пишет задача сжатия до того, как снимет агента из «в работе»; кулдаун 0 — `None`)."""
 
-    __slots__ = ('service', 'feed_generation', 'total', 'messages', 'window', 'known', 'held',
+    __slots__ = ('activity', 'service', 'feed_generation', 'total', 'messages', 'window', 'known', 'held',
                  'compressed_generation', 'cooldown', 'running')
 
-    def __init__(self, service):
+    def __init__(self, service, activity=None):
+        self.activity = activity
         self.service = service
         self.feed_generation = None
         self.total = 0
@@ -76,20 +77,27 @@ def _released(record):
                                                                        or record.cooldown.expired)
 
 
-def _check(ctx, key, agent_id):
-    """Один агент за тик. Мёртвый — из перечня и кеша вон."""
-    activity = ctx.kernel_find_activity_atomic(agent_id)
-    if not isinstance(activity, AgentActivity):
-        state.AGENTS.try_remove(key)
+def _forget(key, activity):
+    # Событие рождения могло обновить перечень между проверкой ядра и очисткой.
+    state.AGENTS.update_or_remove(key, lambda found, saved: (found and saved is not activity, saved))
+    _, record = state.CACHE.try_get(key)
+    if record is not None and record.activity is activity:
         state.CACHE.try_remove(key)
+
+
+def _check(ctx, key, activity):
+    """Один агент за тик. Мёртвый — из перечня и кеша вон."""
+    agent_id = activity.id
+    if not isinstance(activity, AgentActivity) or ctx.kernel_find_activity_atomic(agent_id) is not activity:
+        _forget(key, activity)
         return
     found, record = state.CACHE.try_get(key)
-    if not found:
-        record = Record(_service(ctx, agent_id))
+    if not found or record.activity is not activity:
+        record = Record(_service(ctx, agent_id), activity)
         state.CACHE.set(key, record)
     if record.service:
         return
-    own = state.RUNNING.contains(key)       # своё сжатие идёт — ленту не пересчитываем, заголовок — по метке
+    own = state.RUNNING.contains(activity)  # своё сжатие идёт — ленту не пересчитываем, заголовок — по метке
     changed = False
     if not own:
         generation = ctx.kernel_get_feed_generation_atomic(agent_id)
@@ -106,17 +114,17 @@ def _check(ctx, key, agent_id):
     if own or running:                      # ленту уже жмут (своё или ручное) — второе сжатие поверх не пускаем
         return
     if record.held and state.COMPRESS_PRESENT and _released(record):
-        trigger.start(ctx, key, agent_id, record)
+        trigger.start(ctx, activity, record)
 
 
 def tick(ctx):
-    for key, agent_id in state.AGENTS.snapshot():
+    for key, activity in state.AGENTS.snapshot():
         if state.STOP.is_set() or ctx.kernel_is_world_paused_atomic():
             return
         try:
-            _check(ctx, key, agent_id)
+            _check(ctx, key, activity)
         except ActivityNotFoundError:
-            state.AGENTS.try_remove(key)    # умер посреди проверки
+            _forget(key, activity)
             state.CACHE.try_remove(key)
 
 

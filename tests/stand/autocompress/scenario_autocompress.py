@@ -17,6 +17,7 @@ import unittest
 
 from kernel.entities.activity import AgentActivityParams
 from kernel.entities.meta import AREA_GLOBAL
+from kernel.snapshots.settings import LoadParams
 from sync.async_floor import AsyncManualResetEvent
 from tests._support import world
 from tests._support.module_packages import load_modules
@@ -429,6 +430,20 @@ class WaitToolsTest(AutocompressCase):
         self.gate.set()
         self.assertTrue(await self.wait_for(lambda: any(self.cut(agent)), SECONDS), self.dump(agent))
 
+    async def test_old_wait_does_not_hold_replacement_with_the_same_id(self):
+        agent = self.quiet_agent()
+        self.fill(agent, 10)
+        frame = self.snapshot_i(self.kernel)
+        self.addCleanup(frame.release)
+        previous = self.acts.kernel_get_activity_atomic(agent)
+        self.launch(agent, 'slow')
+        running = self.code('state').RUNNING
+        self.assertTrue(await self.wait_for(lambda: running.contains(previous), SECONDS))
+        self.assertFalse(any(self.cut(agent)))
+        await self.load_world(self.kernel, frame)
+        self.assertIsNot(self.acts.kernel_get_activity_atomic(agent), previous)
+        self.assertTrue(await self.wait_for(lambda: any(self.cut(agent)), SECONDS), self.dump(agent))
+        self.assertTrue(await self.wait_for(lambda: not running.contains(previous), SECONDS))
 
 class WaitTimeoutTest(AutocompressCase):
     async def test_compression_goes_on_after_the_wait_timeout(self):
@@ -523,6 +538,64 @@ class IndirectAgentsTest(AutocompressCase):
 
 
 class SnapshotTest(AutocompressCase):
+    def running(self, agent):
+        return self.acts.kernel_get_activity_atomic(agent).meta.try_get(AREA_GLOBAL, 'compress.running')[0]
+
+    def mark_running(self, agent):
+        with as_module(COMPRESS):
+            self.acts.kernel_get_activity_atomic(agent).meta.set(AREA_GLOBAL, 'compress.running', True)
+
+    async def test_stale_mark_from_p_reschedules_without_a_new_message(self):
+        agent = self.quiet_agent()
+        self.fill(agent, 10)
+        capture = self.context(self.kernel)
+        self.addCleanup(self.release, self.kernel, capture)
+        first = capture.capture_frame()
+        self.addCleanup(first.release)
+        self.mark_running(agent)
+        tail = capture.try_capture_p_frame()
+        self.addCleanup(tail.release)
+        await self.load_world(self.kernel, first, (tail,), params=LoadParams(module_state='skip'))
+        self.assertTrue(await self.wait_for(lambda: any(self.cut(agent)), SECONDS), self.dump(agent))
+        self.assertTrue(await self.wait_for(lambda: not self.running(agent), SECONDS))
+
+    async def test_stale_mark_from_i_clears_below_threshold_on_resume(self):
+        self.kernel.globals.kernel_pause_world_atomic()
+        try:
+            agent = self.quiet_agent()
+            self.fill(agent, 2, 'short')
+            self.mark_running(agent)
+            frame = self.snapshot_i(self.kernel)
+            self.addCleanup(frame.release)
+            await self.load_world(self.kernel, frame)
+            self.assertIsNone(self.record(agent))
+        finally:
+            self.kernel.globals.kernel_resume_world_atomic()
+        self.assertTrue(await self.wait_for(lambda: self.record(agent) is not None, SECONDS))
+        self.assertFalse(self.running(agent))
+        self.assertFalse(self.record(agent).running)
+        self.assertFalse(any(self.cut(agent)))
+
+    async def test_two_loads_before_reconciliation_only_restart_current_feed(self):
+        agent = self.quiet_agent()
+        self.fill(agent, 10)
+        self.mark_running(agent)
+        frame = self.snapshot_i(self.kernel)
+        self.addCleanup(frame.release)
+        first = await self.materialize(self.kernel, frame)
+        second = await self.materialize(self.kernel, frame)
+        self.set_snapshot(self.kernel, first)
+        earlier = self.acts.kernel_get_activity_atomic(agent)
+        self.set_snapshot(self.kernel, second)
+        current = self.acts.kernel_get_activity_atomic(agent)
+        self.assertIsNot(current, earlier)
+        state = self.code('state')
+        self.code('monitor')._check(state.CTX, agent.value, earlier)
+        self.assertIs(state.AGENTS.try_get(agent.value)[1], current)
+        self.assertTrue(await self.wait_for(lambda: any(self.cut(agent)), SECONDS), self.dump(agent))
+        self.assertIs(earlier.meta.try_get(AREA_GLOBAL, 'compress.running')[1], True)
+        self.assertTrue(await self.wait_for(lambda: not self.running(agent), SECONDS))
+
     async def test_agent_from_a_snapshot_is_monitored(self):
         agent = self.quiet_agent()
         self.fill(agent, 2, 'short')

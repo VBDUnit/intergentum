@@ -38,14 +38,20 @@ def _tools(ctx):
 
 def _subscriptions(ctx):
     from kernel.events import FORM_SYNC
-    from kernel.snapshots import TOOL_ACTIVITY_RESTORING
+    from kernel.snapshots import SNAPSHOT_LOADED, SNAPSHOT_LOADING, TOOL_ACTIVITY_RESTORING
     from modules.compress import jobs
-    from modules.compress.handlers import results
+    from modules.compress.handlers import results, snapshots
     # Ядро несёт тело запуска тула подменяемым (Я2): тулу с пометкой `compress.result_prompt` — обёртка сжатия ответа.
     state.SUBSCRIPTIONS.append(ctx.kernel_subscribe_atomic(TOOL_CREATING, results.on_tool_creating, FORM_SYNC))
     state.SUBSCRIPTIONS.append(ctx.kernel_subscribe_atomic(TOOL_ACTIVITY_RESTORING, results.on_tool_restoring,
                                                            FORM_SYNC))
     state.SUBSCRIPTIONS.append(ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, jobs.on_all_modules_loaded, FORM_SYNC))
+    for event in snapshots.RESTORED_EVENTS:
+        state.SUBSCRIPTIONS.append(ctx.kernel_subscribe_atomic(event, snapshots.on_activity_created, FORM_SYNC))
+    state.SUBSCRIPTIONS.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADING, snapshots.on_snapshot_loading, FORM_SYNC))
+    # После полного I+P сверяем только влитые экземпляры. Правка метки не загружает снимок повторно.
+    state.SUBSCRIPTIONS.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, snapshots.on_snapshot_loaded, FORM_SYNC,
+                                                           emits=snapshots.EMITS))
 
 
 def init(ctx):
@@ -60,12 +66,18 @@ def init(ctx):
 
 
 def unload(ctx):
+    from kernel.entities.meta import AREA_GLOBAL
+    from modules.compress.feed import RUNNING_KEY
+
     for subscription in reversed(state.SUBSCRIPTIONS):
         ctx.kernel_unsubscribe_atomic(subscription)
     for name in reversed(state.TOOLS):
         ctx.kernel_delete_tool_atomic(name)
     for name in reversed(state.PUBLIC):
         ctx.kernel_unregister_public_function_atomic(name)
+    for identifier, (activity, _) in state.RUNNING.snapshot():
+        if ctx.kernel_find_activity_atomic(identifier) is activity:
+            activity.meta.try_delete(AREA_GLOBAL, RUNNING_KEY)
     state.reset()
     return None
 

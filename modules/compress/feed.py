@@ -28,6 +28,7 @@ from kernel.entities.chunks import BinaryChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.message import Message
 from kernel.notifications import SEVERITY_WARNING
+from kernel.modules.errors import ModuleUnloadingError
 from modules.compress import catalog, jobs, originals, report as reports, runner, state
 from sync.async_floor import AsyncManualResetEvent
 
@@ -123,8 +124,15 @@ def _fits(ctx, activity_id, frozen, excluded):
     return generation, True
 
 
-def _commit(ctx, activity_id, frozen, excluded, entries, *, preserve_binary_originals):
+def apply_if_current_atomic(activity, generation, first, last, layout):
+    ctx = state.CTX
+    return ctx.kernel_find_activity_atomic(activity.id) is activity and ctx.kernel_cas_replace_feed_range_atomic(
+        generation, activity.id, first, last, layout)
+
+
+def _commit(ctx, activity, frozen, excluded, entries, *, preserve_binary_originals):
     """Вливание циклом «прочитал → сверил → CAS»: `True` — влито; `False` — кусок изменился (решает вызывающий)."""
+    activity_id = activity.id
     layout = _layout(entries)
     changed = len(layout) != len(frozen) or any(entry.changed or entry.is_new for entry in entries)
     preserve = preserve_binary_originals and changed and any(
@@ -132,6 +140,8 @@ def _commit(ctx, activity_id, frozen, excluded, entries, *, preserve_binary_orig
         for message in frozen if message.id not in excluded
         for chunk in message.chunks)
     for _ in range(CAS_ATTEMPTS):
+        if ctx.kernel_find_activity_atomic(activity_id) is not activity:
+            return False
         generation, fits = _fits(ctx, activity_id, frozen, excluded)
         if not fits:
             return False
@@ -142,8 +152,8 @@ def _commit(ctx, activity_id, frozen, excluded, entries, *, preserve_binary_orig
                 continue
             planned = originals.preserve(ctx, frozen, excluded, layout, snapshot)
         try:
-            outcome = ctx.kernel_cas_replace_feed_range_atomic(generation, activity_id, frozen[0].id, frozen[-1].id,
-                                                               planned)
+            outcome = ctx.kernel_call_module_function_atomic(
+                'compress', 'compress_apply_if_current', activity, generation, frozen[0].id, frozen[-1].id, planned)
         except FeedRangeError:
             return False
         if outcome:
@@ -176,52 +186,89 @@ class CompressionRunningError(RuntimeError):
 
 
 async def compress_feed(activity_id, from_message_id=None, to_message_id=None, policy=None, model_selector=None, *,
-                        exclusive=False):
+                        exclusive=False, expected_activity=None):
     """Сжать кусок ленты активности (по умолчанию — всю ленту) и атомарно влить результат → отчёт (словарь).
     `from_message_id` / `to_message_id` — якоря куска включительно. Провал политики, отмена смертью цели или изменение
     куска при `on_lost_anchor = cancel` — лента не тронута, отчёт с причиной. `exclusive` — только если эту ленту сейчас
     никто не сжимает, иначе `CompressionRunningError` (ТЗ контракта вызова §4: тул `compress_context`); решение —
     тем же шагом счётчика, что и учёт идущих, до первого ожидания."""
     ctx = state.CTX
-    _running(ctx, activity_id, +1, exclusive=exclusive)
+    activity = ctx.kernel_get_activity_atomic(activity_id) if expected_activity is None else expected_activity
+    if activity.id != activity_id:
+        raise ValueError('ожидаемая активность не совпадает с целью сжатия')
+    claimed = _running(ctx, activity, +1, exclusive=exclusive, defer_to_tool=expected_activity is not None)
+    if claimed is None:
+        return _cancelled()
+    if not claimed:
+        if expected_activity is not None:
+            return _cancelled(reason='лента уже сжимается')
+        raise CompressionRunningError(f'лента {activity_id.value} уже сжимается')
     try:
         if ctx.kernel_is_world_paused_atomic():
             await ctx.kernel_wait_world_resumed_async()
         resolved = await catalog.resolve_async(ctx, policy)
-        return await _compress_async(ctx, activity_id, from_message_id, to_message_id, resolved, model_selector)
+        return await _compress_async(ctx, activity, from_message_id, to_message_id, resolved, model_selector)
     finally:
-        _running(ctx, activity_id, -1)
+        try:
+            _running(ctx, activity, -1)
+        except ModuleUnloadingError:
+            # Выгрузка закрыла публичные двери. unload снимет метки оставшихся операций.
+            pass
 
 
-def _running(ctx, activity_id, delta, *, exclusive=False):
-    """Счётчик идущих сжатий ленты и метка `compress.running` на её активности (свойство «сейчас сжимается»; по нему
-    автосжатие пишет «Сжатие контекста…» в заголовок ноды — решение владельца 02.11): ставится на 0 → 1, снимается на
-    1 → 0. Счётчик и мета — подряд, без ожиданий между ними: две операции одной ленты в цикле событий не перемешаются.
-    `exclusive` у прибавки: уже идёт хоть одно — ничего не меняется, `CompressionRunningError` (проверка и прибавка —
-    одна операция словаря слоя, окна «проверил — запустил» нет). Цели уже нет — снимать нечего."""
-    counts = []
+def _running(ctx, activity, delta, *, exclusive=False, defer_to_tool=False):
+    return ctx.kernel_call_module_function_atomic(
+        'compress', 'compress_update_running', activity, delta, exclusive=exclusive, defer_to_tool=defer_to_tool)
 
-    def step(found, count):
-        if exclusive and delta > 0 and count:
-            counts.append(None)
-            return True, count
-        count = (count or 0) + delta
-        counts.append(count)
-        return count > 0, count
-    state.RUNNING.update_or_remove(activity_id, step)
-    if counts[0] is None:
-        raise CompressionRunningError(f'лента {activity_id.value} уже сжимается')
-    first, last = delta > 0 and counts[0] == 1, delta < 0 and counts[0] == 0
-    activity = ctx.kernel_find_activity_atomic(activity_id) if first or last else None
-    if activity is None:
-        return
-    if first:
-        activity.meta.set(AREA_GLOBAL, RUNNING_KEY, True)
+
+def _manual_for_atomic(ctx, activity_id):
+    """Восстановленный тул зарегистрирован до старта тела, в том числе при джиттере."""
+    from modules.compress.tools import compress_context
+
+    for execution in ctx.kernel_get_running_tools_atomic():
+        if execution.owner != 'compress' or execution.tool_name != compress_context.NAME:
+            continue
+        tool = ctx.kernel_find_activity_atomic(execution.activity_id)
+        if tool is not None:
+            explicit = next((value for name, value in tool.arguments if name == 'target_activity_id'), '')
+            target = compress_context._target(explicit)[0] if explicit else tool.emitter_id
+            if target == activity_id:
+                return True
+    return False
+
+
+def update_running_atomic(activity, delta=0, *, exclusive=False, defer_to_tool=False):
+    """Учёт живого экземпляра под замком ядра. Нулевая дельта сверяет метку после загрузки."""
+    activity_id = activity.id
+    current = state.CTX.kernel_find_activity_atomic(activity_id) is activity
+    _, entry = state.RUNNING.try_get(activity_id)
+    own = entry is not None and entry[0] is activity
+    if not current:
+        if delta < 0 and own:
+            state.RUNNING.try_remove(activity_id)
+        return None
+    if delta < 0 and not own:
+        return None
+    count = entry[1] if own else 0
+    if delta > 0 and ((exclusive and count) or (defer_to_tool and _manual_for_atomic(state.CTX, activity_id))):
+        return False
+    count += delta
+    if count > 0:
+        state.RUNNING.set(activity_id, (activity, count))
+        if activity.meta.try_get(AREA_GLOBAL, RUNNING_KEY)[1] is not True:
+            activity.meta.set(AREA_GLOBAL, RUNNING_KEY, True)
     else:
+        state.RUNNING.try_remove(activity_id)
         activity.meta.try_delete(AREA_GLOBAL, RUNNING_KEY)
+    return True
 
 
-async def _compress_async(ctx, activity_id, from_message_id, to_message_id, resolved, model_selector):
+def _cancelled(policy=None, reason='экземпляр цели сжатия больше не жив'):
+    return reports.CompressionReport(policy=policy, outcome=CANCELLED, reason=reason).as_value()
+
+
+async def _compress_async(ctx, activity, from_message_id, to_message_id, resolved, model_selector):
+    activity_id = activity.id
     operation = _Operation(ctx, activity_id)
     subscriptions = (ctx.kernel_subscribe_atomic(ACTIVITY_DELETED_EVENT, operation.on_activity_deleted, FORM_SYNC),
                      ctx.kernel_subscribe_atomic(WORLD_RESUMED, operation.on_world_resumed, FORM_SYNC))
@@ -230,6 +277,8 @@ async def _compress_async(ctx, activity_id, from_message_id, to_message_id, reso
     try:
         retried = False
         while True:
+            if ctx.kernel_find_activity_atomic(activity_id) is not activity:
+                return _cancelled(resolved.name)
             frozen, excluded = _freeze(ctx, activity_id, from_message_id, to_message_id)
             if not frozen:
                 return reports.CompressionReport(policy=resolved.name, outcome=reports.DONE,
@@ -252,9 +301,11 @@ async def _compress_async(ctx, activity_id, from_message_id, to_message_id, reso
             if operation.dead:
                 report.outcome, report.reason = CANCELLED, 'цель сжатия удалена'
                 return report.as_value()
-            if _commit(ctx, activity_id, frozen, excluded, result.entries,
+            if _commit(ctx, activity, frozen, excluded, result.entries,
                        preserve_binary_originals=resolved.preserve_binary_originals):
                 return report.as_value()
+            if ctx.kernel_find_activity_atomic(activity_id) is not activity:
+                return _cancelled(resolved.name)
             again = state.SETTINGS.transaction.on_lost_anchor == RETRY_ONCE and not retried
             ctx.kernel_notify_atomic(SEVERITY_WARNING, ANCHOR_LOST, {
                 'text': f'кусок ленты {activity_id.value} изменился за время сжатия: '

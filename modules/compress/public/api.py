@@ -12,7 +12,7 @@ import asyncio
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
-from kernel.modules import FUNCTION_ASYNC, FUNCTION_NON_ATOMIC
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.compress import catalog, feed, jobs, runner, state
 from modules.compress.window import context_window
 
@@ -88,6 +88,10 @@ def compress_get_context_window(activity_id):
 
 
 FUNCTIONS = (
+    ('compress_update_running', feed.update_running_atomic, FUNCTION_ATOMIC,
+     'Изменить счётчик сжатия живого экземпляра активности и сверить метку.'),
+    ('compress_apply_if_current', feed.apply_if_current_atomic, FUNCTION_ATOMIC,
+     'Применить подготовленную раскладку к тому же экземпляру активности и поколению ленты.'),
     ('compress_feed', feed.compress_feed, FUNCTION_ASYNC,
      'Сжать кусок ленты активности (по умолчанию всю) и атомарно влить результат → отчёт; несжимаемые не трогаются.'),
     ('compress_messages', compress_messages, FUNCTION_ASYNC,
