@@ -390,8 +390,9 @@ def _отчёт_кодека(report, что, путь):
         return строки[0]
     if report.skipped:
         # С micro3d 11.11 отчёт кодека по-английски у самой либы.
-        for предмет, _почему in report.skipped:
-            строки.append("  skipped: %s" % str(предмет))
+        for предмет, почему in report.skipped:
+            строка = "  skipped: %s" % предмет
+            строки.append("%s — %s" % (строка, почему) if почему else строка)
     return "\n".join(строки)
 
 
@@ -421,7 +422,7 @@ def stack_line(entry):
 
 def codec_report(report, action, path):
     """Отчёт кодека по-английски. action — слово начала строки ("written", "read"), path — файл;
-    пропущенное — строками «skipped: material "имя"»."""
+    пропущенное — строками с именем и причиной."""
     return _отчёт_кодека(report, action, path)
 
 

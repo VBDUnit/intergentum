@@ -26,7 +26,7 @@ from ..image.model import Image
 from ..image.png import encode_png
 from .common import (ExportResult, Format, ImportResult, Report, Resolver, as_bytes, file_frame, json_guarded, register,
                      reframe_trs, unchecked_groups)
-from ..materials.mapping import UVMap
+from ..materials.mapping import FieldMap, Mapping, UVMap
 from ..mesh.geometry import Mesh
 from ..scene.entity import Empty
 from ..scene.scene import Scene
@@ -46,6 +46,7 @@ _FILTER = {"nearest": (9728, 9728), "bilinear": (9729, 9729), "trilinear": (9729
 GLB_MAGIC = 0x46546C67
 _BIG = not LITTLE_ENDIAN
 _CH_JSON, _CH_BIN = 0x4E4F534A, 0x004E4942
+_TEXTURE_BAKE_ERRORS = (MalformedError, UnsupportedError, TypeError, ValueError, KeyError)
 
 
 def _reframe(g, f):
@@ -160,15 +161,31 @@ def _const3(v, default):
     return (t + tuple(default[len(t):]))[:len(default)] if len(t) < len(default) else t[:len(default)]
 
 
+class _UVBakeUnavailable(UnsupportedError):
+    """Полю для вычисления недостаточно точки стандартной UV-развёртки."""
+
+
+def _uv_field(h, value):
+    field = _graph.CompiledField(_graph.as_node(value), h)
+    for node in field.nodes:
+        if isinstance(node, Mapping) and type(node) not in (UVMap, FieldMap):
+            raise _UVBakeUnavailable("%s requires coordinates beyond the base UV grid" % type(node).__name__)
+    missing = sorted(field.reads - {("vertex", "uv")})
+    if missing:
+        table, key = missing[0]
+        raise _UVBakeUnavailable("attribute %s.%s is unavailable on the base UV grid" % (table, key))
+    return field
+
+
 def _bake_png(out, value, what, srgb, channels):
     """Поле (текстура или граф) → PNG `bake_size`² в UV-пространстве (центры текселей; строка 0 —
     v = 1). Цвет — sRGB-код (`srgb`), данные (нормали, металл/шероховатость) — линейно."""
     h = out.h
     n = out.bake
     h.strangeness(n, _P_BAKE)
+    fld = _uv_field(h, value)
     h.stress_amount(n * n / 256.0)
     h.charge(n * n * channels * 2)
-    fld = _graph.CompiledField(_graph.as_node(value), h)
     px = bytearray(n * n * channels)
     i = 0
     for y in range(n):
@@ -193,7 +210,7 @@ def _image_png(out, tex):
     return None
 
 
-def _tex_ref(out, value, what, srgb, channels):
+def _tex_ref(out, value, what, srgb, channels, fallback):
     if isinstance(value, ImageTexture):
         png = _image_png(out, value)
         if png is not None:
@@ -201,10 +218,21 @@ def _tex_ref(out, value, what, srgb, channels):
             return {"index": out.texture(png, what, value.wrap, value.filter)}
     try:
         png = _bake_png(out, value, what, srgb, channels)
-    except (MalformedError, UnsupportedError, TypeError, ValueError, KeyError) as e:
-        out.rep.skip("texture %s" % what, "not baked into UV (%s) — default constant" % (str(e)[:80],))
+    except _TEXTURE_BAKE_ERRORS as e:
+        out.rep.skip("texture %s" % what, "not baked into UV (%s); %s" % (str(e)[:130], fallback))
         return None
     return {"index": out.texture(png, what)}
+
+
+def _uv_component(out, value, name, default):
+    """Сохраняет второй канал объединённой карты, если одному каналу нужен контекст поверхности."""
+    if _is_field(value):
+        try:
+            _uv_field(out.h, value)
+        except _TEXTURE_BAKE_ERRORS as error:
+            out.rep.skip("texture %s" % name, "%s; constant %g used" % (error, default))
+            return default
+    return value
 
 
 def _material(out, mat):
@@ -222,26 +250,31 @@ def _material(out, mat):
     else:
         p = {}
     if isinstance(mat, StandardMaterial):
+        defaults = mat.defaults()
         bc = p.get("base_color")
         if _is_field(bc):
-            ref = _tex_ref(out, bc, nm + "_base", True, 4)
+            ref = _tex_ref(out, bc, nm + "_base", True, 4, "constant base color used")
             if ref:
                 pbr["baseColorTexture"] = ref
+            else:
+                pbr["baseColorFactor"] = list(defaults["base_color"])
         else:
             pbr["baseColorFactor"] = list(_const3(bc, (0.8, 0.8, 0.8, 1.0)))
-        met, rough = p.get("metallic"), p.get("roughness")
+        met = _uv_component(out, p["metallic"], nm + "_metallic", defaults["metallic"])
+        rough = _uv_component(out, p["roughness"], nm + "_roughness", defaults["roughness"])
+        ref = None
         if _is_field(met) or _is_field(rough):
             mr = _graph.Add(_graph.Mul(_graph.as_node(rough if rough is not None else 0.0), (0.0, 1.0, 0.0)),
                             _graph.Mul(_graph.as_node(met if met is not None else 0.0), (0.0, 0.0, 1.0)))
-            ref = _tex_ref(out, mr, nm + "_mr", False, 3)
-            if ref:
-                pbr["metallicRoughnessTexture"] = ref
+            ref = _tex_ref(out, mr, nm + "_mr", False, 3, "constants used for metallic and roughness")
+        if ref:
+            pbr["metallicRoughnessTexture"] = ref
         else:
-            pbr["metallicFactor"] = float(met)
-            pbr["roughnessFactor"] = float(rough)
+            pbr["metallicFactor"] = defaults["metallic"] if _is_field(met) else float(met)
+            pbr["roughnessFactor"] = defaults["roughness"] if _is_field(rough) else float(rough)
         em = p.get("emissive")
         if _is_field(em):
-            ref = _tex_ref(out, em, nm + "_emissive", True, 3)
+            ref = _tex_ref(out, em, nm + "_emissive", True, 3, "emission omitted")
             if ref:
                 gm["emissiveTexture"] = ref
                 gm["emissiveFactor"] = [1.0, 1.0, 1.0]
@@ -257,7 +290,7 @@ def _material(out, mat):
         nmap = p.get("normal")
         if nmap is not None:
             src = nmap.inputs.get("value") if isinstance(nmap, _graph.NormalMap) else nmap
-            ref = _tex_ref(out, src, nm + "_normal", False, 3)
+            ref = _tex_ref(out, src, nm + "_normal", False, 3, "geometry normals used")
             if ref:
                 if isinstance(nmap, _graph.NormalMap):
                     ref["scale"] = float(_graph._scalar(nmap.inputs["strength"].value)) \

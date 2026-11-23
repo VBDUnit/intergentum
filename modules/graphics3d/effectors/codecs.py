@@ -116,6 +116,9 @@ class EncodeSession(Micro3dSession):
         if fmt.lib == 'm3d' and node is None:
             return m3d_chunk(scene, None, caught)
         file_name = str(parameters.get('name') or '') or 'scene'
+        report = None
+        if fmt is formats.GLB:
+            report = options['report'] = io_common.Report()
         if cont is not None:
             written = masks.export_file(scene, fmt.lib, node=node, name=file_name, container=cont, **options)
         elif fmt.lib == 'm3d':
@@ -127,7 +130,7 @@ class EncodeSession(Micro3dSession):
                 io_common.FORMATS[fmt.lib].encode(scene, **options)
         if isinstance(written, (bytes, bytearray)):
             chunk = DetachedBinaryChunk(bytes(written), type_hint=fmt.hint, extension=fmt.extensions[0])
-            chunk.meta.set(AREA_SEMILOCAL, REPORT_KEY, report_value(None, caught))
+            chunk.meta.set(AREA_SEMILOCAL, REPORT_KEY, report_value(report, caught, 'written', file_name))
             return chunk
         out = []
         for name in [written.main] + sorted(name for name in written.files if name != written.main):

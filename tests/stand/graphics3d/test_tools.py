@@ -459,6 +459,19 @@ class FilesStand(_ToolCalls):
             self.assertAlmostEqual(got, want, places=5, msg=centre)
         self.assertIn('copy', text)
 
+    async def test_export_glb_reports_a_surface_texture_fallback(self):
+        scene = self.placed(self.m3d.Scene())
+        slab = next(node for node in scene.iter_nodes() if node.name == 'slab')
+        texture = self.m3d.Gradient(mapping=self.m3d.PlanarMap(space='object'))
+        with scene.edit():
+            scene.set_material(slab, self.m3d.StandardMaterial('paint', base_color=texture))
+        self.attach('desk', self.m3d.encode_m3d(scene))
+        text, (glb,) = await self.answer('export_model', scene='desk.m3d', format='glb')
+        self.assertTrue(bytes(await glb.read_all_async()).startswith(b'glTF'))
+        self.assertIn('paint_base', text)
+        self.assertIn('PlanarMap', text)
+        self.assertIn('constant base color', text)
+
     def world_centre(self, scene, name):
         """Центр габарита узла в мире сцены — вне рендера это оси масок (поворот контейнера единичный)."""
         for node in scene.iter_nodes():

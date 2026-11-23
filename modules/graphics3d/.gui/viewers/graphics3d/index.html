@@ -100,7 +100,7 @@ var TEXT = {
         loading: 'Загрузка…',
         open: 'Открыть…', tris: 'треуг.', edgesN: 'рёбер', lights: 'ламп', fps: 'кадр/с',
         nogl: 'Просмотр недоступен: браузер не поддерживает WebGL2.', drop: 'Перетащите .glb или нажмите «Открыть…»',
-        bad: 'Файл не читается: ', report: 'приближено: ',
+        bad: 'Файл не читается: ', report: 'Материал приближён',
         top: 'Верх', bottom: 'Низ', left: 'Лево', right: 'Право', front: 'Перед', back: 'Зад', view3d: '3D',
         persp: 'Перспектива', orthoV: 'Ортография', level: 'Уровень', labels: 'Подписи',
         hideLabelsWhileRotating: 'Скрыть текст при вращении', quality: 'Качество' },
@@ -113,7 +113,7 @@ var TEXT = {
         loading: 'Loading…',
         open: 'Open…', tris: 'tris', edgesN: 'edges', lights: 'lights', fps: 'fps',
         nogl: 'Viewer unavailable: this browser has no WebGL2.', drop: 'Drop a .glb or press “Open…”',
-        bad: 'Cannot read the file: ', report: 'approximated: ',
+        bad: 'Cannot read the file: ', report: 'Material approximated',
         top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right', front: 'Front', back: 'Back', view3d: '3D',
         persp: 'Perspective', orthoV: 'Orthographic', level: 'Level', labels: 'Labels',
         hideLabelsWhileRotating: 'Hide text while rotating', quality: 'Quality' }
@@ -2206,8 +2206,9 @@ if (typeof IntersectionObserver === 'function') {
 }
 function status() {
   if (layout !== 'panel' || !model) return;
-  var L = (model.ext.lights || []).length, r = model.ext.report;
-  var parts = [Math.round(model.tris) + ' ' + t('tris'), model.edges + ' ' + t('edgesN'), L + ' ' + t('lights'),
+  var L = (model.ext.lights || []).length;
+  var parts = [model.ext.materialApproximation === true ? t('report') : '',
+               Math.round(model.tris) + ' ' + t('tris'), model.edges + ' ' + t('edgesN'), L + ' ' + t('lights'),
                (R && R.target ? R.target.w + '×' + R.target.h : ''), fps ? Math.round(fps) + ' ' + t('fps') : ''];
   $('status').textContent = parts.filter(Boolean).join('   ');
 }
