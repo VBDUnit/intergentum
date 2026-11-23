@@ -68,7 +68,9 @@ const copy = (target) => mock.read({ target }).value;
 check(dottedKey(['imports', 'lm.studio', 'enabled']) === 'imports."lm.studio".enabled', 'часть с точкой — в кавычках');
 
 {
-  const entry = (key, value, markup) => ({ key, path: [key], value, markup });
+  const entry = (key, value, markup) => ({ key, path: [key], value, markup, entity_write: {
+    writable: true, other_fields: false, fields: Object.fromEntries(Object.keys(markup.template).map((name) => [name, true])),
+  } });
   const answer = { settings: [
     entry('devices', { a: { enabled: true }, b: { enabled: false } },
       { type: 'entities', catalog: 'devices', children: ['channels'], template: { enabled: { default: true } } }),
@@ -89,6 +91,25 @@ check(dottedKey(['imports', 'lm.studio', 'enabled']) === 'imports."lm.studio".en
     && answer.settings[0].value.a.enabled, 'оба вида условий учитывают черновик, копия остаётся прежней');
   check(field.value === 'saved later\n' && field.saved === '' && field.mk.presets[0].text === 'a\nb',
     'точечный черновик и текст шаблона сохраняют переводы строк');
+}
+
+{
+  const answer = { settings: [{
+    key: 'providers', path: ['providers'], value: { one: { known: true, legacy: 'old' } },
+    markup: { type: 'entities', template: { known: { default: false } } },
+    entity_write: { writable: true, other_fields: false, fields: { known: true } },
+  }] };
+  const set = buildObjectModel(answer).sets.get('providers');
+  const [entity] = set.entities;
+  const [known, legacy] = entity.fields;
+  check(!known.mk.readonly && legacy.mk.readonly && !entity.canCopy,
+    'разрешение ядра управляет полем, неизвестное поле видно только для чтения');
+  check(setValueWithField(set, entity, 'known', false).one.legacy === 'old',
+    'правка соседнего поля сохраняет значение старого поля');
+  delete answer.settings[0].entity_write;
+  const unavailable = buildObjectModel(answer).sets.get('providers');
+  check(!unavailable.writable && unavailable.entities[0].fields.every(field => field.mk.readonly),
+    'без разрешения ядра интерфейс оставляет набор доступным для просмотра');
 }
 
 console.log(failed ? `\n${failed} FAIL` : '\nвсё ok');

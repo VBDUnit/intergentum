@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "1d98485a5108f107a0f4e9a83febbac2"
+kernel_hash = "6a4064febb4fd89d9cfc016d6d9ec18d"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -182,14 +182,14 @@ kernel_hash = "1d98485a5108f107a0f4e9a83febbac2"
 "kernel/modules/doors.py" = "ea43a18d6f838ac5170b66d6c95972dd"
 "kernel/modules/errors.py" = "75e33b42c9a7d97cd194ab4d5626910a"
 "kernel/modules/loader.py" = "3512a11b09dd1a50223fe30e69ddd882"
-"kernel/modules/manager.py" = "3327af04bf9c76654c4382fef83ff0a4"
+"kernel/modules/manager.py" = "0416b97a0f5cabd1cc94c0ab4781d9a9"
 "kernel/modules/model.py" = "652bf550e765f5073031fa18f72bba74"
 "kernel/modules/protected.py" = "445b040b90dfa6802b609f04d7bcce51"
 "kernel/modules/protected_container.py" = "adb95c8aeba42811526586b40d4d51d7"
 "kernel/modules/protected_remote.py" = "a87fb23f797c6627821377a103cc0036"
 "kernel/modules/protocol.py" = "49c07910b3fd0e185dc8f450b33b6c24"
 "kernel/modules/remote.py" = "3a8ec5c1a2a46eec9c07636ca1d555ca"
-"kernel/modules/settings_model.py" = "b1da882bae355a8876b0c0c2a1cb977e"
+"kernel/modules/settings_model.py" = "cf8308a62645358848269d0d1d068b41"
 "kernel/modules/settings_secrets.py" = "fdbb0c9aa398f09a379a7d893cac4aab"
 "kernel/modules/settings_store.py" = "f4dfb260a748b1cd201e7c155cb300ed"
 "kernel/modules/settings_watch.py" = "b5678d0dc50105e27b5e156cfb53ba82"

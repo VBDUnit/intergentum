@@ -17,3 +17,16 @@ class EditorSettingsTest(InferenceStandCase):
         self.assertTrue(await self.wait_for(lambda: self.rich() is False))
         await write_settings_async(self.kernel, 'inference', {('use_wysiwyg',): True})
         self.assertTrue(await self.wait_for(lambda: self.rich() is True))
+
+    async def test_saving_provider_options_preserves_the_default_set(self):
+        manager = self.kernel.modules
+        settings = await manager.kernel_read_settings_async('inference')
+        providers = settings.get('providers')
+        original = providers['lmstudio']['models']
+        providers['lmstudio']['max_parallel'] = 2
+        settings.set('providers', providers)
+        await manager.kernel_write_settings_async(settings)
+        saved = (await manager.kernel_read_settings_async('inference')).get('providers')
+        self.assertEqual(saved.keys(), providers.keys())
+        self.assertEqual(saved['lmstudio']['models'], original)
+        self.assertEqual(saved['lmstudio']['max_parallel'], 2)

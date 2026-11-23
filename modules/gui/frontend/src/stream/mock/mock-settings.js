@@ -346,7 +346,10 @@ function shapeOf(n) {
         if (over.has(key)) value = over.get(key);
         const markup = { type: 'entities', template: c.template };
         for (const k of ['title', 'help', 'item', 'label', 'unique', 'tab']) if (c[k] != null) markup[k] = c[k];
-        settings.push({ key, path: c.path, markup, value, default: c.def === undefined ? [] : c.def, changed: over.has(key) });
+        const entity_write = { writable: !c.aot, other_fields: !c.aot && !Object.keys(c.template).length,
+          fields: Object.fromEntries(Object.entries(c.template).map(([n, field]) => [n, !c.aot && !field.readonly])) };
+        settings.push({ key, path: c.path, markup, entity_write, value,
+          default: c.def === undefined ? [] : c.def, changed: over.has(key) });
       }
     }
   })(m.page.root.children);

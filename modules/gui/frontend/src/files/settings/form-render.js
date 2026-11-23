@@ -225,7 +225,7 @@ export function createFormRender({ host, source }) {
     } else if (!set.entities.length) el('div', 'sform-ents__empty', list).textContent = t(ST.empty);
     const itemName = set.item ? label(set.item, '') : '';
     for (const e of set.entities) entityCard(set, e, list);
-    const o = set.managed ? null : ops();
+    const o = set.managed || set.writable === false ? null : ops();
     if (o && o.add) {
       const bar = el('div', 'sform-ents__bar', box);
       const add = Button.lease();
@@ -259,13 +259,16 @@ export function createFormRender({ host, source }) {
     const inHeader = (f) => f === first || f.mk?.in_header;
     for (const f of fields) if (inHeader(f)) fieldRow(f, toolsEl,
       { inHeader: true, switchLabel: f === first ? switchName(f, title) : '' });
-    const o = set.managed ? null : ops();
+    const o = set.managed || set.writable === false ? null : ops();
     if (o) {
       const mk = (lbl, fn) => { const b = Button.lease(); b.mount(toolsEl, { label: t(lbl), variant: 'ghost', onClick: fn }); leasedAll.push({ c: b, Ctor: Button }); };
       // действия — над сущностью из ТЕКУЩЕЙ модели: карточка могла пережить правки значений без пересборки
       const act = (fn) => () => { const [cs, ce] = freshEntity(set, e); if (cs && ce) fn(cs, ce); };
-      if (!set.aot && o.rename) mk(ST.rename, act((cs, ce) => askName(toolsEl, ce.name, (n) => { const [s2, e2] = freshEntity(set, e); if (e2) o.rename(s2, e2, n); }, cs, ce.name)));
-      if (o.duplicate) mk(ST.duplicate, act((cs, ce) => {
+      if (!set.aot && e.canCopy !== false && o.rename) mk(ST.rename, act((cs, ce) => askName(toolsEl, ce.name, (n) => {
+        const [s2, e2] = freshEntity(set, e);
+        if (e2 && e2.canCopy !== false) o.rename(s2, e2, n);
+      }, cs, ce.name)));
+      if (e.canCopy !== false && o.duplicate) mk(ST.duplicate, act((cs, ce) => {
         if (cs.aot) { o.duplicate(cs, ce); return; }
         let n = ce.name + '_2', i = 2;
         while (cs.entities.some((x) => x.name === n)) n = `${ce.name}_${++i}`;
@@ -462,10 +465,10 @@ export function createFormRender({ host, source }) {
         if (c.kind === 'field') parts.push('f' + c.path.join('.') + ':' + c.type + (stateOf(c).absent ? '-' : '') + (visible(c) ? '' : 'h'));
         else if (c.kind === 'section') { parts.push(valueKey(['section', c.path, headerKey(c.children)])); walk(c.children); }
         else if (c.kind === 'entities') {
-          parts.push('e' + c.path.join('.') + (visible(c) ? '' : 'h') + valueKey(c.status));
+          parts.push(valueKey(['entities', c.path, visible(c), c.status, c.writable]));
           for (const e of c.entities) {
             const record = e.record;
-            parts.push(valueKey([e.name ?? e.index, record?.title, record?.description, record?.note, record?.status, headerKey(e.fields),
+            parts.push(valueKey([e.name ?? e.index, e.canCopy, record?.title, record?.description, record?.note, record?.status, headerKey(e.fields),
               c.label ? e.fields.find((f) => f.key.join('.') === c.label)?.value : null]));
             for (const f of e.fields) parts.push('f' + f.key.join('.') + (f.node ? '' : '-') + (visible(f) ? '' : 'h'));
             walk(e.children || []);

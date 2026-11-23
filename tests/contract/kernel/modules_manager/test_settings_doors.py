@@ -41,6 +41,32 @@ class _DoorsMixin:
 
 
 class ReadTest(_DoorsMixin, ModulesAsyncContractCase):
+    async def test_shipped_entity_outside_its_template_is_reported_on_read(self):
+        defaults = world.read_text(self.defaults_path)
+        world.write_text(self.defaults_path, defaults + '''
+#@ type = "entities"
+#@ template.url = { default = "" }
+[providers]
+[providers.alpha]
+url = "here"
+limit = 1
+''')
+        with self.assertRaisesRegex(ModuleSettingsError, r'providers\.alpha\.limit'):
+            await self.modules.kernel_read_settings_async(MODULE)
+
+    async def test_array_of_entities_without_a_write_path_is_exported_readonly(self):
+        defaults = world.read_text(self.defaults_path)
+        world.write_text(self.defaults_path, defaults + '''
+#@ type = "entities"
+#@ template.name = { default = "" }
+[[peers]]
+name = "one"
+''')
+        settings = await self.modules.kernel_read_settings_async(MODULE)
+        self.assertFalse(settings.node('peers').entity_write['writable'])
+        with self.assertRaises(SettingsValueError):
+            settings.set('peers', [{'name': 'two'}])
+
     async def test_without_current_file_it_is_the_defaults(self):
         settings = await self.modules.kernel_read_settings_async(MODULE)
         self.assertIsInstance(settings, Settings)

@@ -29,6 +29,15 @@ priority = 199
 #@ template.base_url = { default = "" }
 #@ template.token = { type = "secret", default = "" }
 #@ template.enabled = { default = true }
+#@ template.models = { default = ["*"] }
+#@ template.default_model = { default = "" }
+#@ template.max_parallel = { type = "int", min = 0, title = { ru = "Генераций разом", en = "Generations at once" }, help = { ru = "0 — без предела. Если не задано, у локального провайдера 1, у облачного — без предела.", en = "0 means unlimited. If unset, local providers allow one and cloud providers are unlimited." } }
+#@ template.advertise = { default = true, advanced = true }
+#@ template.streaming = { default = true, advanced = true }
+#@ template.economy = { type = "int", advanced = true }
+#@ template.sampling = { type = "raw", default = {}, advanced = true, title = { ru = "Сэмплинг", en = "Sampling" } }
+#@ template.extra = { type = "raw", default = {}, advanced = true }
+#@ template.multimodal = { type = "raw", default = {}, advanced = true }
 [providers]
 
 #@ title = { ru = "LM Studio на этой машине", en = "LM Studio on this machine" }
@@ -43,8 +52,6 @@ token = ""
 models = ["*"]
 #@ help = { ru = "Пусто — модель, загруженная в LM Studio.", en = "Empty — the model loaded in LM Studio." }
 default_model = ""
-#@ title = { ru = "Генераций разом", en = "Generations at once" }
-#@ help = { ru = "Сколько агентов генерируют у этого провайдера одновременно; остальные ждут очереди. 0 — без предела. Не задано — у локального 1, у облачного без предела.", en = "How many agents generate at this provider at once; the rest wait in a queue. 0 — no limit. Unset — 1 for a local one, no limit for a cloud one." }
 max_parallel = 1
 
 #@ title = { ru = "OpenRouter (бесплатные модели)", en = "OpenRouter (free models)" }

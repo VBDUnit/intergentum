@@ -95,7 +95,7 @@ def _secret_word(is_set):
 def _entity_secrets(settings, node):
     """Секретные поля набора сущностей → `{имя.поле: задан / не задан}`."""
     out = {}
-    for name, fields in (node.value or {}).items():
+    for name, fields in (node.value.items() if isinstance(node.value, dict) else ()):
         if not isinstance(fields, dict):
             continue
         for field in fields:
@@ -138,6 +138,7 @@ def _full_entry(settings, node):
     if node.apply_class is not None:
         entry['apply'] = node.apply_class
     if node.entities:
+        entry['entity_write'] = _plain(node.entity_write)
         secrets = _entity_secrets(settings, node)
         if secrets:
             entry['secrets'] = secrets

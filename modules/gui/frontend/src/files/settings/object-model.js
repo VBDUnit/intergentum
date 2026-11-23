@@ -153,11 +153,13 @@ export function buildObjectModel(answer, draft = new Map()) {
 
   function entitySet(entry, mk, eff, catalog, rows, lineage = []) {
     const value = eff.value;
+    const rules = entry.entity_write;
     const aot = Array.isArray(value) || (value == null && Array.isArray(entry.default));
     const set = { kind: 'entities', path: entry.path, aot, title: mk.title || null, help: mk.help || null, item: mk.item || null, label: mk.label || null,
       template: mk.template || {}, unique: mk.unique || null, def: mk.default, tab: mk.tab ? String(mk.tab) : null, header: null, entities: [],
       k: entry.key, value, changed: eff.changed, drafted: eff.drafted, mk, managed: !!catalog,
-      status: rows?.status || (catalog?.unavailable ? { ref: 'catalogUnavailable' } : null) };
+      status: rows?.status || (catalog?.unavailable ? { ref: 'catalogUnavailable' } : null),
+      writable: rules?.writable === true, writableFields: rules?.fields || {} };
     sets.set(lineage.length ? JSON.stringify([...lineage, entry.key]) : entry.path.join('.'), set);
     const secrets = entry.secrets || {};
     const list = rows ? (rows.rows || []).map((row) => [row.id, Object.hasOwn(value || {}, row.id) ? value[row.id] : {}, row])
@@ -165,15 +167,21 @@ export function buildObjectModel(answer, draft = new Map()) {
         [name, fields, Object.hasOwn(catalog?.rows || {}, name) ? catalog.rows[name] : null]);
     list.forEach(([name, fieldsOf, record], index) => {
       const e = { name: aot ? null : name, index, header: null, fields: [], children: [], set,
-        scope: {}, record };
+        scope: {}, record, canCopy: true };
       const own = fieldsOf && typeof fieldsOf === 'object' ? fieldsOf : {};
-      const names = [...Object.keys(set.template), ...Object.keys(own).filter((n) => !(n in set.template))];
+      const readonly = Object.hasOwn(rules?.readonly || {}, name) ? rules.readonly[name] : [];
+      const names = [...Object.keys(set.template), ...Object.keys(own).filter((n) => !Object.hasOwn(set.template, n))];
       for (const fname of names) {
-        const tmk = set.template[fname] || {};
+        const markup = Object.hasOwn(set.template, fname) ? set.template[fname] : {};
+        const writable = set.writable && !readonly.includes(fname) &&
+          (Object.hasOwn(set.writableFields, fname) ? set.writableFields[fname] === true : rules.other_fields === true);
+        const tmk = writable ? markup : { ...markup, readonly: true };
+        if (!writable && Object.hasOwn(own, fname)) e.canCopy = false;
         const path = [...entry.path, aot ? String(index) : name, fname];
+        const secretKey = dottedKey([name, fname]);
         let f;
-        if (tmk.type === 'secret') {
-          const isSet = secrets[dottedKey([name, fname])];
+        if (tmk.type === 'secret' || Object.hasOwn(secrets, secretKey)) {
+          const isSet = secrets[secretKey];
           f = makeField(null, path, tmk, isSet ? SECRET_SHOWN : '', '', !!isSet, true, null, { secretSet: isSet ?? null });
           f.type = 'secret';
         } else {
@@ -260,7 +268,9 @@ export function buildObjectModel(answer, draft = new Map()) {
 
 const templateDefaults = (set) => {
   const out = {};
-  for (const [n, m] of Object.entries(set.template)) if (m && m.default !== undefined && m.type !== 'secret') out[n] = clone(m.default);
+  for (const [n, m] of Object.entries(set.template)) {
+    if (set.writableFields[n] === true && m.default !== undefined && m.type !== 'secret') out[n] = clone(m.default);
+  }
   return out;
 };
 // секретные поля в значении набора — пустая строка: «не менять» (ядро держит значение у себя)

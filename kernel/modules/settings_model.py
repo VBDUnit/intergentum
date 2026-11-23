@@ -47,12 +47,14 @@ _NUMBER_TYPES = ('int', 'float', 'percent', 'size', 'duration')
 class SettingsNode:
     """Ключ настроек (лист или набор сущностей) — снимок на момент запроса: путь, значение, умолчание, изменён ли
     человеком (есть в текущем файле), разметка (только чтение), класс применения (у ядра), секрет."""
-    __slots__ = ('path', 'value', 'default', 'changed', 'markup', 'apply_class', 'secret', 'secret_set', 'entities')
+    __slots__ = ('path', 'value', 'default', 'changed', 'markup', 'apply_class', 'secret', 'secret_set', 'entities',
+                 'entity_write')
 
-    def __init__(self, path, value, default, changed, markup, apply_class, secret, secret_set, entities):
+    def __init__(self, path, value, default, changed, markup, apply_class, secret, secret_set, entity_write):
         for name, item in (('path', path), ('value', copy.deepcopy(value)), ('default', copy.deepcopy(default)),
                            ('changed', changed), ('markup', _frozen(markup)), ('apply_class', apply_class),
-                           ('secret', secret), ('secret_set', secret_set), ('entities', entities)):
+                           ('secret', secret), ('secret_set', secret_set), ('entities', entity_write is not None),
+                           ('entity_write', _frozen(entity_write))):
             object.__setattr__(self, name, item)
 
     def __setattr__(self, name, value):
@@ -196,6 +198,9 @@ class Settings:
         """Вернуть умолчание: в режиме «только изменённое» ключ уходит из текущего файла."""
         path = _path(path)
         self._writable(path)
+        root = self._entity_root(path)
+        if root is not None and root != path:
+            self._check_entities(root, path, _MISSING, f'настройки {_name(self._target)}: «{_dotted(path)}»')
         default = self._default_of(path)
         if default is _MISSING:
             raise SettingsValueError(f'настройки {_name(self._target)}: у «{_dotted(path)}» нет умолчания', path)
@@ -259,38 +264,74 @@ class Settings:
             raise SettingsValueError(f'настройки {_name(self._target)}: «{_dotted(path)}» только для чтения — его пишет '
                                      f'сам модуль', path)
 
+    def _entity_template(self, root):
+        return self._markup_of(root).get('template')
+
+    def _entity_writable(self, root):
+        value = _lookup(self._values, root)
+        writable = (isinstance(value, dict) or
+                    (value is _MISSING and not isinstance(self._markup_of(root).get('default'), list)))
+        return writable and (self._caller == self._target or self._markup_of(root).get('readonly') is not True)
+
+    def _entity_write(self, root):
+        template = self._entity_template(root)
+        writable = self._entity_writable(root)
+        readonly = {}
+        if self._caller != self._target:
+            for path, markup in self._markup.items():
+                if path[:-2] == root and markup.get('readonly') is True:
+                    readonly.setdefault(path[-2], []).append(path[-1])
+        return {'writable': writable, 'other_fields': writable and template is None,
+                'fields': {field: writable and self._entity_field_writable(spec) for field, spec in
+                           (template or {}).items()}, 'readonly': readonly}
+
+    def _entity_field_writable(self, spec):
+        return isinstance(spec, dict) and (spec.get('readonly') is not True or self._caller == self._target)
+
     def _check_entities(self, root, path, value, where):
-        template = self._markup_of(root).get('template')
-        template = template if isinstance(template, dict) else None
+        self._writable(root)
+        template = self._entity_template(root)
+        current = self.get(root, {})
+        if not self._entity_writable(root):
+            raise SettingsValueError(f'{where}: этот набор сущностей доступен только для чтения', path)
         rest = path[len(root):]
         if not rest:
-            items = value.items() if isinstance(value, dict) else None
-            if items is None:
+            if not isinstance(value, dict):
                 raise SettingsValueError(f'{where} — набор сущностей: значение — таблица «имя → поля»', path)
-            for name, fields in items:
+            for name, fields in value.items():
                 if not isinstance(fields, dict):
                     raise SettingsValueError(f'{where}: сущность «{name}» — таблица полей', path)
+                before = current.get(name)
+                before = before if isinstance(before, dict) else {}
                 for field, item in fields.items():
-                    self._check_entity_field(template, root + (name, field), field, item, where)
+                    if field not in before or not _unchanged(before[field], item):
+                        self._check_entity_field(template, root + (name, field), field, item, where)
+                for field in before.keys() - fields.keys():
+                    self._check_entity_field(template, root + (name, field), field, _MISSING, where)
             return
         if len(rest) != 2:
             raise SettingsValueError(f'{where}: поле сущности — путь «набор.имя.поле»', path)
-        current = self.get(root, {})
-        if not isinstance(current, dict) or rest[0] not in current:
+        if rest[0] not in current:
             raise SettingsValueError(f'{where}: сущности «{rest[0]}» нет — новую сущность задают набором целиком', path)
         self._check_entity_field(template, path, rest[1], value, where)
 
     def _check_entity_field(self, template, path, field, value, where):
+        self._writable(path)
         spec = template.get(field) if template is not None else {}
         if template is not None and not isinstance(spec, dict):
             raise SettingsValueError(f'{where}: поля «{field}» нет в шаблоне сущности', path)
-        spec = spec or {}
-        if spec.get('type') == 'secret':
+        if not self._entity_field_writable(spec):
+            raise SettingsValueError(f'{where}: поле «{field}» только для чтения — его пишет сам модуль', path)
+        if value is _MISSING:
+            return
+        if spec.get('type') == 'secret' or self._is_secret(path):
             if value not in ('', None):
                 raise SettingsValueError(f'{where}: поле «{field}» — секрет, значением не задаётся', path)
             return
         if 'default' in spec:
             _check_scalar(f'{where}, поле «{field}»', path, spec['default'], value, spec)
+        elif spec.get('type') == 'int':
+            _check_scalar(f'{where}, поле «{field}»', path, 0, value, spec)
 
     # --- внутреннее ---
 
@@ -299,10 +340,25 @@ class Settings:
         entities = root == path
         secret = self._is_secret(path)
         default = self._default_of(path)
+        if entities:
+            value = self._entity_for_read(path, value)
+            default = self._entity_for_read(path, default)
         return SettingsNode(path, '' if secret else value, None if default is _MISSING else default,
                             self._is_present(path), self._markup_of(path),
                             self._apply_class(_dotted(path)) if self._apply_class is not None else None,
-                            secret, secret and tuple(str(part) for part in path) in self._secrets_set, entities)
+                            secret, secret and tuple(str(part) for part in path) in self._secrets_set,
+                            self._entity_write(path) if entities else None)
+
+    def _entity_for_read(self, path, value):
+        def row(name, fields):
+            return ({key: '' if self._is_secret((*path, name, key)) else item for key, item in fields.items()}
+                    if isinstance(fields, dict) else fields)
+
+        if isinstance(value, dict):
+            return {name: row(name, fields) for name, fields in value.items()}
+        if isinstance(value, list):
+            return [row(index, fields) for index, fields in enumerate(value)]
+        return value
 
     def _walk(self, tree, path, out):
         for key, value in tree.items():
@@ -369,6 +425,9 @@ def build_settings(*, target, defaults_text, current_values, storage, defaults_p
             if base and isinstance(base[-1], int):
                 base = base[:-1]
             entities.add(base)
+            if base != block.path:
+                markup[base] = data
+    _check_shipped_entities(defaults, markup, entities, defaults_path)
     patterns = secret_patterns(block_list)
     # Ключ «про запас» умолчания не имеет: значение из текущего файла принимается как есть (как набор сущностей); так же —
     # отключение модуля человеком (в умолчаниях ключа может не быть).
@@ -388,6 +447,36 @@ def build_settings(*, target, defaults_text, current_values, storage, defaults_p
                        ('_set', {}), ('_resets', set()), ('_cleared', set()), ('_origins', {})):
         object.__setattr__(settings, name, item)
     return settings, result
+
+
+def _check_shipped_entities(defaults, markup, entities, defaults_path):
+    for root in sorted(entities):
+        template = markup[root].get('template')
+        where = f'умолчания настроек «{defaults_path}»: «{_dotted(root)}»'
+        if template is not None and (not isinstance(template, dict) or
+                                     not all(isinstance(spec, dict) for spec in template.values())):
+            raise ModuleSettingsError(f'{where}: шаблон — таблица описаний полей сущности')
+        rows = _lookup(defaults, root)
+        if rows is _MISSING:
+            continue
+        if not isinstance(rows, (dict, list)):
+            raise ModuleSettingsError(f'{where}: набор сущностей — таблица или массив таблиц')
+        for name, fields in (rows.items() if isinstance(rows, dict) else enumerate(rows)):
+            if not isinstance(fields, dict):
+                raise ModuleSettingsError(f'{where}: сущность «{name}» — таблица полей')
+            if template is not None:
+                missing = fields.keys() - template.keys()
+                if missing:
+                    paths = ', '.join(_dotted(root + (name, field)) for field in sorted(missing))
+                    raise ModuleSettingsError(f'{where}: в шаблоне отсутствуют поля {paths}')
+
+
+def _unchanged(before, after):
+    if isinstance(before, dict) and isinstance(after, dict):
+        return before.keys() == after.keys() and all(_unchanged(before[key], after[key]) for key in before)
+    if isinstance(before, (list, tuple)) and isinstance(after, (list, tuple)):
+        return len(before) == len(after) and all(_unchanged(a, b) for a, b in zip(before, after))
+    return _fits(before, after) and before == after
 
 
 # --- проверка значения по разметке ---

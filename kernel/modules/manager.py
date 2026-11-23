@@ -1310,7 +1310,6 @@ class KernelModuleManager(KernelSubsystem):
         target = copy_.target
         changes = copy_.pending_changes()
         caller = current_identity()
-        fresh, defaults_text = await run_blocking(functools.partial(self._build_settings, target, with_current=False, caller=caller), sanity=self._settings_sanity())
         values, resets = {}, set()
         for path, value in changes.values.items():
             root = copy_.entity_root(path)
@@ -1318,8 +1317,14 @@ class KernelModuleManager(KernelSubsystem):
                 values[root] = copy_.get(root)               # набор сущностей хранится целиком
             else:
                 values[path] = value
-        # Перепроверка — тем, что ляжет в файл: набор сущностей — целиком (его сущности могут жить только в текущем
-        # файле или быть заведены в этой же копии — свежие умолчания их не знают).
+        if not values and not changes.resets and not changes.cleared:
+            return SettingsWriteOutcome(target, copy_.stamp, (), (), ())
+        fresh, defaults_text = await run_blocking(
+            functools.partial(self._build_settings, target, with_current=True, caller=caller),
+            sanity=self._settings_sanity())
+        if copy_.stamp is not None and not copy_.stamp.same(fresh.stamp):
+            raise SettingsChangedError('файл настроек изменился с момента чтения — прочитайте его заново', fresh.stamp)
+        # Проверка изменений целого набора использует тот же текущий файл, что и формирование копии.
         for path, value in values.items():
             fresh.check_value(path, value)
         for path in changes.resets:
@@ -1327,8 +1332,6 @@ class KernelModuleManager(KernelSubsystem):
             resets.add(path)
         for path in changes.cleared:
             fresh.clear_secret(path)
-        if not values and not resets and not changes.cleared:
-            return SettingsWriteOutcome(target, copy_.stamp, (), (), ())
         names = tuple(sorted('.'.join(str(part) for part in path) for path in (*values, *resets)))
         if target is None:
             async def commit(accepted, accepted_resets):

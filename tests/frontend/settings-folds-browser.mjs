@@ -7,7 +7,10 @@ import { createFormRender } from '../../modules/gui/frontend/src/files/settings/
 
 const toggleTitle = { ru: 'Включить', en: 'On' };
 const section = (name) => ({ path: [name], markup: { title: name, collapsed: true } });
-const field = (path, value, markup = {}) => ({ key: path.join('.'), path, value, markup });
+const field = (path, value, markup = {}) => ({ key: path.join('.'), path, value, markup,
+  ...(markup.type === 'entities' ? { entity_write: { writable: true, other_fields: false,
+    fields: Object.fromEntries(Object.keys(markup.template).map((name) => [name, true])) } } : {}),
+});
 const answer = {
   sections: ['main', 'ordered', 'ordinary', 'empty', 'unnamed'].map(section),
   settings: [

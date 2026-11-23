@@ -110,6 +110,8 @@ def window_shape(answer):
                 item['apply'] = str(entry['apply'])
             if isinstance(entry.get('secrets'), dict):
                 item['secrets'] = {str(name): secret_flag(word) for name, word in entry['secrets'].items()}
+            if isinstance(entry.get('entity_write'), dict):
+                item['entity_write'] = _plain(entry['entity_write'])
         settings.append(item)
     sections = [{'path': list(split_key(str(section['path']))), 'markup': _plain(section.get('markup') or {})}
                 for section in answer.get('sections') or () if isinstance(section, dict) and section.get('path')]

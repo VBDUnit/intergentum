@@ -219,6 +219,26 @@ class EntityWriteTest(_SecretsCase):
         self.assertEqual(again.get(('providers', 'delta', 'url')), 'https://delta-1992.invalid')
         self.assertIn('alpha', again.get('providers'), 'сущности поставки в наборе остались')
 
+    async def test_saving_a_known_field_preserves_an_unlisted_field_from_the_current_file(self):
+        from kernel.modules.errors import SettingsValueError
+
+        world.makedirs(self.store_dir, exist_ok=True)
+        world.write_text(self.path, '[providers.alpha]\nurl = "old"\nlegacy = {enabled = true}\n')
+        modules = self.kernel.modules
+        settings = await modules.kernel_read_settings_async(OWNER)
+        rules = settings.node('providers').entity_write
+        self.assertTrue(rules['fields']['url'])
+        self.assertFalse(rules['other_fields'])
+        table = settings.get('providers')
+        table['alpha']['url'] = 'new'
+        settings.set('providers', table)
+        await modules.kernel_write_settings_async(settings)
+        fresh = await modules.kernel_read_settings_async(OWNER)
+        self.assertEqual(fresh.get('providers.alpha'), {'url': 'new', 'legacy': {'enabled': True}})
+        table['alpha'].pop('legacy')
+        with self.assertRaises(SettingsValueError):
+            fresh.set('providers', table)
+
 
 class EntityRebaseTest(_SecretsCase):
     """ТЗ §10 п.3: `rebase` у набора сущностей кладёт на свежий набор только разницу копии (по сущностям и полям) —

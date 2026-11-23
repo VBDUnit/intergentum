@@ -151,6 +151,21 @@ class KeysTest(SettingsWindowCase):
 
 
 class EntitiesTest(SettingsWindowCase):
+    async def test_entity_write_rules_reach_gui_and_preserve_old_values(self):
+        path = current_settings_path(self.settings_dir, PROBE)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as stream:
+            stream.write('[peers.one]\nurl = "old"\nlegacy = "keep"\n')
+        result = await self.result_of('read_settings', target=PROBE)
+        self.assertEqual(result['status'], 'done', result)
+        peers = self.entry(result['value'], 'peers')
+        self.assertTrue(peers['entity_write']['fields']['url'])
+        self.assertFalse(peers['entity_write']['other_fields'])
+        peers['value']['one']['url'] = 'new'
+        written = await self.result_of('write_settings', target=PROBE, changes=[['peers', peers['value']]])
+        self.assertEqual(written['status'], 'done', written)
+        self.assertEqual(self.current(PROBE)['peers']['one'], {'url': 'new', 'legacy': 'keep'})
+
     async def test_entity_set_is_written_whole_and_keeps_its_secrets(self):
         """Окно правит набор сущностей целиком; секретное поле в значении набора — пустая строка: «не менять»."""
         result = await self.result_of('write_secret_setting', target=PROBE, field='peers.one.token', value='sk-peer')
