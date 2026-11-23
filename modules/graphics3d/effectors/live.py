@@ -13,16 +13,20 @@
 Либа рендерит синхронно и сообщает ход наблюдателем, поэтому рендер идёт в пуле потоков слоя `sync`, а кадры
 приходят сеансу почтовым ящиком (без потолка: кусок тайлов терять нельзя). Закрытие сеанса (отмена тула, таймаут) поднимает флаг
 останова — наблюдатель на следующем вызове прерывает рендер исключением, как велит либа."""
+from contextlib import contextmanager
+
 from kernel.entities.meta import AREA_SEMILOCAL
-from kernel.multimodal import END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter, ExternalClass, Field
+from kernel.multimodal import (END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter, EffectorInputError,
+                               ExternalClass, Field)
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
+from kernel.workers.executor import mark_progress
 from modules.graphics3d import formats, state
 from modules.graphics3d.effectors.common import Warnings, body, input_refusal, limits, multiplier_field, prepare
 from modules.graphics3d.effectors.scene import (MANIFEST_KEY, RENDER_COST, SAMPLED_ENGINES, WARNINGS_KEY, draw,
                                                manifest_entries, set_render_engines)
 from modules.graphics3d.effectors.views import scene_of
-from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, LimitExceededError, MalformedError,
-                                                        UnsupportedError)
+from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, EffortExhaustedError, LimitExceededError,
+                                                        MalformedError, MemoryExceededError, UnsupportedError)
 from modules.graphics3d.lib.micro3d.core.limits import Homeostasis
 from modules.graphics3d.lib.micro3d.image.png import encode_png
 from sync.atomic import Atomic
@@ -31,6 +35,12 @@ from sync.threads import run_in_pool
 
 #: Мета хода на каждом кадре потока.
 PROGRESS_KEY = 'graphics3d.render_progress'
+#: Отказ по лимиту переходит границу пула текстом EffectorInputError.
+LIMIT_PREFIX = 'graphics3d.render_limit '
+PREPARE_SCENE = 'graphics3d.render.prepare_scene'
+RENDER_QUEUE = 'graphics3d.render.queue'
+RENDER_FRAME = 'graphics3d.render.frame'
+ENCODE_PNG = 'graphics3d.render.encode_png'
 #: Опорный кадр целиком — раз в такую долю хода; между ними — только новые тайлы кусками (решение владельца 13.11).
 KEY_EVERY = 0.25
 #: Предел времени финала, секунды: трассировка путей на чистом Python — минуты–десятки минут (арх §7.6; решение
@@ -86,22 +96,29 @@ class LiveRenderSession(AsyncEffectorSession):
         self.parameters = {}
         self._box = Mailbox('graphics3d.render_live', quantum=WAIT_QUANTUM)
         self._stop = Atomic(False)
+        self._phase = Atomic(PREPARE_SCENE)
         self._task = None
         self._done = False
 
     async def next(self):
         if self._done:
             return END_OF_STREAM
+        phase = self._phase.get()
+        mark_progress(phase)
         if self._task is None:
             data = await body(self.input)
             self._task = run_in_pool(self._work, data, self.input.type_hint, dict(self.parameters),
                                      name='graphics3d-render-live')
         alive = lambda: not self._stop.get()
         while True:
+            current = self._phase.get()
+            if current != phase:
+                phase = current
+                mark_progress(phase)
             taken, item = self._box.try_take()
             if taken:
                 break
-            await self._box.wait_async(lambda box: box.size() > 0, alive,
+            await self._box.wait_async(lambda box: box.size() > 0 or self._phase.get() != phase, alive,
                                        LIVE_DURATION)
         kind, value = item
         if kind == 'error':
@@ -117,12 +134,28 @@ class LiveRenderSession(AsyncEffectorSession):
 
     # --- в потоке пула ---
 
+    def _stage(self, phase):
+        self._phase.set(phase)
+        self._box.wake()
+
+    @contextmanager
+    def _render_guard(self, stopped):
+        self._stage(RENDER_QUEUE)
+        with self.GUARD(stopped):
+            self._stage(RENDER_FRAME)
+            yield
+
     def _work(self, data, hint, parameters):
         try:
             self._box.post(('final', self._render(data, hint, parameters)))
         except _Stopped:
             pass
-        except (DecodeError, MalformedError, UnsupportedError, LimitExceededError) as error:
+        except LimitExceededError as error:
+            kind = ('work' if isinstance(error, EffortExhaustedError) else
+                    'memory' if isinstance(error, MemoryExceededError) else 'limit')
+            detail = error.args[0] if error.args else ''
+            self._box.post(('error', EffectorInputError(f'{LIMIT_PREFIX}{kind} {self._phase.get()}\n{detail}')))
+        except (DecodeError, MalformedError, UnsupportedError) as error:
             self._box.post(('error', input_refusal(error)))
         except BaseException as error:        # поломка — вызывающему тем же исключением, не молча (плашка п.8)
             self._box.post(('error', error))
@@ -142,11 +175,19 @@ class LiveRenderSession(AsyncEffectorSession):
             scene = scene_of(data, hint, parameters, scene_limits=render_limits)
             observer = (self._observer(ceiling, _single_frame(scene, parameters))
                         if parameters.get('progress', True) else None)
-            picture, frames, _ = draw(scene, parameters, observer, stopped=self._stop.get, guard=self.GUARD)
+            self._stage(RENDER_FRAME)
+            guard = self._render_guard if self.GUARD is not None else None
+            picture, frames, _ = draw(scene, parameters, observer, stopped=self._stop.get, guard=guard)
+            camera = parameters.get('camera') or ''
+            if not camera and not parameters.get('views'):
+                active = scene.active_camera()
+                camera = active.name if active is not None else ''
+            self._stage(ENCODE_PNG)
             chunk = DetachedBinaryChunk(png_of(picture, ceiling), type_hint='image/png', extension='png')
             chunk.meta.set(AREA_SEMILOCAL, PROGRESS_KEY,
                            {'fraction': 1.0, 'unit': '', 'done': 0, 'total': 0, 'view': 0, 'views': 0,
-                            'width_px': picture.width, 'height_px': picture.height, 'active': [], 'final': True})
+                            'width_px': picture.width, 'height_px': picture.height, 'active': [], 'final': True,
+                            'camera': camera})
             chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest_entries(frames))
             set_render_engines(chunk, frames)
             warnings = caught.texts()

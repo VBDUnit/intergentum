@@ -594,7 +594,7 @@ critical = false
 
 [graphics3d.files]
 ".compress/graphics3d.compress.toml" = "1cd23a5c455fa73e9b5fc8b9bf8cea28"
-".facades/_micro3dfacade.py" = "cdcccb67c225b9d40949c1e32dae9cf2"
+".facades/_micro3dfacade.py" = "5b7963d652eb59e5f2b367e3d1081330"
 ".facades/threed.py" = "5bfbfab59dc15e45409fb762824fb976"
 ".gui/about.toml" = "11731185848119a02dc2f2c8b2da4f70"
 ".gui/subtitles/graphics3d.toml" = "47e693e2fe53b85de3402e46aa5576eb"
@@ -610,7 +610,7 @@ critical = false
 ".skills/threed-lighting/SKILL.md" = "637b3447ec27eef73f8cd6d577d61f4d"
 ".skills/threed-looking/SKILL.md" = "b767672464eae4c6d53b9678635afa43"
 ".skills/threed-modeling/SKILL.md" = "15dcf4a900d29ac08cdb7653b09adfe3"
-".skills/threed-rendering/SKILL.md" = "2175e7723c2b0d4142053a9a4f42b13b"
+".skills/threed-rendering/SKILL.md" = "11b031f959efd0155d8a533b1e42ea4a"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/scene.py" = "789d2e387130dfe946a01e8f01300f7b"
 "effectors/analyzers.py" = "0ef1dcc6e2e7b1c9372935f7fb131913"
@@ -621,7 +621,7 @@ critical = false
 "effectors/external_environment/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "effectors/external_environment/render.py" = "cadaaa6f636c782ad72c89540670e578"
 "effectors/external_environment/render_lock.py" = "b39f83f6c1c4986e6ba3c214638fbbfc"
-"effectors/live.py" = "d17bc7286f844e7060b5e86cbb448713"
+"effectors/live.py" = "9615924e247622efed6bc8a1263b18ad"
 "effectors/references.py" = "1b02317e59ddc419da931574e9171893"
 "effectors/scene.py" = "6666ebd3a852b362733fd6c2926cbe2e"
 "effectors/viewer.py" = "23cc3b8c1a7927a22598c10a9bb067e9"
@@ -869,7 +869,7 @@ critical = false
 "settings.toml" = "c135ea3c1379ad71e7d28249f779aef3"
 "snapshot.py" = "9c2b08afa3cffd51d35cb73c430590b4"
 "state.py" = "f60235683e68867714074906eb2c224b"
-"texts.py" = "236425f7eb5ad33191059d4da1756d43"
+"texts.py" = "8c458ee39aceb855320295d0714002f9"
 "tools/__init__.py" = "4c17917a7c5f770eacde4d8e1713fd79"
 "tools/cad.py" = "0bbd9ed3ab7435a4a72fcf275939820d"
 "tools/common.py" = "97623db8ca1e3ba40c4a53690dc4922c"
@@ -877,7 +877,7 @@ critical = false
 "tools/mesh.py" = "867ccf6c7874ee4821a61887c6ea1474"
 "tools/objects.py" = "3c8a52a20042bf4e74ec3969bc366ccc"
 "tools/scene.py" = "ecfcc78ee4e481d1855671f90dd42414"
-"tools/view.py" = "b8e8e175da56238d5620412a02de03ee"
+"tools/view.py" = "5909f791171970183706a603750ea585"
 
 [graphs]
 critical = false

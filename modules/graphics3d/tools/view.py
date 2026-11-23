@@ -10,17 +10,21 @@ from kernel.entities.message import Message
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import ToolArgument
-from kernel.multimodal import EffectorInputError
+from kernel.multimodal import EffectorExecutionError, EffectorInputError
+from kernel.workers.errors import (RemoteLeaseExpiredError, RemoteTaskError, RemoteTaskTimeoutError, RemoteWorkerDiedError,
+                                   RemoteWorkerPoolClosedError)
 from modules.graphics3d import limits, rawimage, state, texts
-from modules.graphics3d.effectors.live import PROGRESS_KEY
+from modules.graphics3d.effectors.live import (ENCODE_PNG, LIMIT_PREFIX, PREPARE_SCENE, PROGRESS_KEY, RENDER_FRAME,
+                                               RENDER_QUEUE)
 from modules.graphics3d.effectors.scene import ENGINES as RENDER_ENGINES
 from modules.graphics3d.effectors.scene import (LEGEND_LIMIT_EXCEEDED, LEVELS, RENDER_ENGINES_KEY, SAMPLED_ENGINES,
                                                WARNINGS_KEY)
 from modules.graphics3d.effectors.scene import view_names as masks_view_names
 from modules.graphics3d.effectors.views import ASCII_MODES, MANIFEST_KEY
 from modules.graphics3d.lib import micro3d_masks as masks
-from modules.graphics3d.tools.common import (GROUP_VIEW, Refusal, choice, descriptor, effector, named, refusing,
-                                             scene_chunk, stem, visible)
+from modules.graphics3d.lib.micro3d.core.errors import WorkerLostError
+from modules.graphics3d.tools.common import (GROUP_VIEW, Refusal, choice, descriptor, effector, effector_failure, named,
+                                             refusing, scene_chunk, stem, visible)
 
 GROUP_RENDER = 'scene_render'
 DESCRIPTION = {
@@ -272,6 +276,7 @@ async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None,
     found_warnings, warnings = result.meta.find_visible(WARNINGS_KEY)
     _, progress = result.meta.find_visible(PROGRESS_KEY)
     _, engines = result.meta.find_visible(RENDER_ENGINES_KEY)
+    camera = progress['camera']
     where = (texts.text('shot_view', view=views) if views else texts.text('shot_camera', camera=camera) if camera
              else texts.text('shot_auto'))
     engine = engine_name
@@ -279,10 +284,7 @@ async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None,
         engine = texts.text('engine_with_paths', engine=engine, paths=render_paths(engines))
     lines = [texts.text('rendered', scene=visible(chunk) or scene, engine=engine, where=where,
                         width=progress['width_px'], height=progress['height_px'])]
-    if engine_name in SAMPLED_ENGINES:
-        lines.append(texts.text('rendered_samples', count=count))
-    elif engine_name == 'PROGRESSIVE':
-        lines.append(texts.text('rendered_passes', count=count))
+    lines.extend(render_sampling(engine_name, count))
     if found_warnings and warnings:
         lines.append(texts.text('warnings'))
         lines += [f'  {line}' for line in warnings]
@@ -297,22 +299,92 @@ async def live_render(chunk, parameters):
     ctx = state.CTX
     activity = ctx.kernel_get_current_activity_atomic()
     parts, boxes = [], []
-    async with effector('converter_model_render_live').session_async(chunk, parameters) as session:
-        async for frame in session:
-            found, progress = frame.meta.find_visible(PROGRESS_KEY)
-            progress = progress if found else {}
-            if progress.get('final'):
-                return frame
-            parts.append(frame)
-            boxes.append(progress.get('box'))
-            if not progress.get('last', True):
-                continue
-            message = Message((TextChunk(progress_line(progress)), *parts), author=activity.id)
-            message.meta.set(AREA_SEMILOCAL, PROGRESS_KEY,
-                             dict(progress, boxes=boxes, layer=progress.get('layer', 'key')))
-            ctx.kernel_add_message_atomic(activity.id, message)
-            parts, boxes = [], []
+    last_progress = None
+    try:
+        async with effector('converter_model_render_live').session_async(chunk, parameters) as session:
+            async for frame in session:
+                found, progress = frame.meta.find_visible(PROGRESS_KEY)
+                progress = progress if found else {}
+                if progress.get('final'):
+                    return frame
+                parts.append(frame)
+                boxes.append(progress.get('box'))
+                if not progress.get('last', True):
+                    continue
+                message = Message((TextChunk(progress_line(progress)), *parts), author=activity.id)
+                message.meta.set(AREA_SEMILOCAL, PROGRESS_KEY,
+                                 dict(progress, boxes=boxes, layer=progress.get('layer', 'key')))
+                ctx.kernel_add_message_atomic(activity.id, message)
+                last_progress = progress
+                parts, boxes = [], []
+    except EffectorExecutionError as error:
+        raise Refusal(render_failure(chunk, parameters, error, last_progress)) from error
     raise RuntimeError('converter_model_render_live: the stream ended without the final frame')
+
+
+def render_sampling(engine, count):
+    if engine in SAMPLED_ENGINES:
+        unit = 'render_initial_paths' if engine == 'CYCLES' else 'render_initial_rays'
+        return texts.text('rendered_samples', count=count), texts.text(unit, count=count * count)
+    if engine == 'PROGRESSIVE':
+        return (texts.text('rendered_passes', count=count),)
+    return ()
+
+
+RENDER_PHASES = {
+    PREPARE_SCENE: 'render_prepare', RENDER_QUEUE: 'render_queue', RENDER_FRAME: 'render_frame',
+    ENCODE_PNG: 'render_encode_png',
+}
+RENDER_FAILURES = {
+    'work': 'render_work_budget', 'memory': 'render_memory_budget', 'limit': 'render_other_limit',
+}
+RENDER_TIMEOUT_TEXT = {
+    'ru': 'Истёк общий срок вызова render_scene. Последнее опубликованное обновление хода доступно в ленте вызова, '
+          'если рендер успел отправить его.',
+    'en': "The overall time limit for render_scene expired. If the render published a progress update, "
+          "the last one is available in the tool's feed.",
+}
+
+
+def render_failure(chunk, parameters, error, last_progress):
+    """Сохраняет причину отказа сквозь поток и последний опубликованный ход, если он был."""
+    engine, count = parameters['engine'], parameters['samples']
+    reason, phase, hint = None, None, None
+    if isinstance(error, EffectorInputError) and error.text.startswith(LIMIT_PREFIX):
+        header, _, detail = error.text[len(LIMIT_PREFIX):].partition('\n')
+        kind, _, phase = header.partition(' ')
+        if kind in RENDER_FAILURES:
+            reason = texts.text(RENDER_FAILURES[kind], detail=detail)
+        if kind == 'work':
+            can_reduce_samples = engine in (*SAMPLED_ENGINES, 'PROGRESSIVE') and count > 1
+            hint = 'render_reduce_samples' if can_reduce_samples else 'render_reduce_work'
+        elif kind == 'memory':
+            hint = 'render_reduce_memory'
+    else:
+        cause = error.__cause__
+        phase = getattr(cause, 'last_mark', None)
+        if isinstance(cause, RemoteTaskTimeoutError):
+            reason = texts.text('render_queue_timeout' if phase == RENDER_QUEUE else 'render_worker_timeout')
+        elif isinstance(cause, RemoteLeaseExpiredError):
+            reason = texts.text('render_lease_expired')
+        elif isinstance(cause, RemoteWorkerDiedError):
+            reason = texts.text('render_worker_lost', code=cause.exit_code)
+        elif isinstance(cause, RemoteTaskError) and cause.type_name == WorkerLostError.__name__:
+            reason = texts.text('render_process_lost', detail=cause.text)
+        elif isinstance(cause, RemoteWorkerPoolClosedError):
+            reason = texts.text('render_pool_closed')
+    if reason is None and not last_progress:
+        return effector_failure(error)
+    lines = [texts.text('render_request', scene=visible(chunk), engine=engine, width=parameters['width'],
+                        height=parameters['height']), reason or effector_failure(error)]
+    lines.extend(render_sampling(engine, count))
+    if phase in RENDER_PHASES:
+        lines.append(texts.text('render_last_stage', stage=texts.text(RENDER_PHASES[phase])))
+    if last_progress:
+        lines.append(texts.text('render_last_progress', progress=progress_line(last_progress)))
+    if hint:
+        lines.append(texts.text(hint))
+    return '\n'.join(lines)
 
 
 def progress_line(progress):
@@ -383,17 +455,18 @@ def tools(settings):
                      ToolArgument('projection', 'text', PROJECTION_HELP, optional=True, default='ORTHO'),
                      ToolArgument('size', 'text', VIEW_SIDE_HELP, optional=True, default=str(settings.views.size))],
                     group=GROUP_VIEW, timeout=PREVIEW_TIMEOUT), render_preview),
-        (descriptor('render_scene', RENDER_DESCRIPTION,
-                    [ToolArgument('scene', 'text', SCENE_HELP),
-                     ToolArgument('engine', 'text', ENGINE_HELP, optional=True, default=settings.render.engine),
-                     ToolArgument('resolution_x', 'text', WIDTH_HELP, optional=True,
-                                  default=str(settings.render.resolution_x)),
-                     ToolArgument('resolution_y', 'text', HEIGHT_HELP, optional=True,
-                                  default=str(settings.render.resolution_y)),
-                     ToolArgument('samples', 'text', SAMPLES_HELP, optional=True, default=str(settings.render.samples)),
-                     ToolArgument('camera', 'text', CAMERA_HELP, optional=True),
-                     ToolArgument('views', 'text', VIEWS_HELP, optional=True)],
-                    group=GROUP_RENDER, timeout=RENDER_TIMEOUT), render_scene),
+        (dict(descriptor(
+            'render_scene', RENDER_DESCRIPTION,
+            [ToolArgument('scene', 'text', SCENE_HELP),
+             ToolArgument('engine', 'text', ENGINE_HELP, optional=True, default=settings.render.engine),
+             ToolArgument('resolution_x', 'text', WIDTH_HELP, optional=True,
+                          default=str(settings.render.resolution_x)),
+             ToolArgument('resolution_y', 'text', HEIGHT_HELP, optional=True,
+                          default=str(settings.render.resolution_y)),
+             ToolArgument('samples', 'text', SAMPLES_HELP, optional=True, default=str(settings.render.samples)),
+             ToolArgument('camera', 'text', CAMERA_HELP, optional=True),
+             ToolArgument('views', 'text', VIEWS_HELP, optional=True)],
+            group=GROUP_RENDER, timeout=RENDER_TIMEOUT), timeout_text=RENDER_TIMEOUT_TEXT), render_scene),
         (descriptor('render_ascii', ASCII_DESCRIPTION,
                     [ToolArgument('scene', 'text', SCENE_HELP),
                      ToolArgument('cols', 'text', COLS_HELP, optional=True, default=str(settings.ascii_views.cols)),

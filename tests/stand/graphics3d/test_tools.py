@@ -13,6 +13,8 @@ import struct
 from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
+from kernel.multimodal import Converter, EffectorExecutionError, Field
+from kernel.workers.errors import RemoteTaskTimeoutError, RemoteWorkerDiedError
 from tests._support.frames import as_module
 from tests._support.waiting import within
 from tests.stand.graphics3d._support import Graphics3dStandCase
@@ -412,6 +414,72 @@ class RenderQueueTimeoutStand(Graphics3dStandCase):
                 await anext(session)
         _, progress = frame.meta.find_visible('graphics3d.render_progress')
         self.assertTrue(progress['final'])
+
+
+class RenderFailureStand(_ToolCalls):
+    def register_render(self, *, worker_timeout=None, memory_bytes=None):
+        live = importlib.import_module('modules.graphics3d.effectors.live')
+        state = importlib.import_module('modules.graphics3d.state')
+        source, = live.effectors(state.SETTINGS)
+        parameters = tuple(Field('workers', 'int', default=2) if field.name == 'workers' else field
+                           for field in source.parameters.fields)
+        if memory_bytes is not None:
+            parameters += (Field('memory_bytes', 'int', default=memory_bytes),)
+        converter = Converter(name=source.name, session=source.session_class, pairs=source.pairs,
+                              execution=source.execution, output_stream=source.output_stream, parameters=parameters,
+                              routable=False, lossy=source.lossy, max_duration=source.max_duration,
+                              worker_task_timeout=worker_timeout or source.worker_task_timeout)
+        with as_module('graphics3d'):
+            self.kernel.multimodal.kernel_delete_effector_atomic(converter.name)
+            self.kernel.multimodal.kernel_register_effector_atomic(converter)
+
+    async def test_budget_of_memory_is_reported_through_the_real_worker(self):
+        self.register_render(memory_bytes=4096)
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, chunks = await self.answer('render_scene', scene='desk.m3d', resolution_x='256', resolution_y='256')
+        self.assertFalse(chunks)
+        self.assertIn('Render memory budget exceeded', text)
+        self.assertIn('Last known stage:', text)
+
+    async def test_expiring_a_worker_in_the_real_render_queue_reports_the_queue(self):
+        self.register_render(worker_timeout=2)
+        locks = importlib.import_module('modules.graphics3d.effectors.external_environment.render_lock')
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        with locks.render_lock():
+            text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='CYCLES',
+                                             resolution_x='64', resolution_y='48')
+        self.assertFalse(chunks)
+        self.assertIn('Timed out while waiting in the render queue', text)
+        self.assertIn('Last known stage: waiting in the render queue', text)
+
+    async def test_overall_tool_timeout_has_its_own_message(self):
+        self.register_render()
+        self.kernel.tools.set_module_timeout_overrides('graphics3d', {'render_scene': 1})
+        locks = importlib.import_module('modules.graphics3d.effectors.external_environment.render_lock')
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        with locks.render_lock():
+            text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='CYCLES',
+                                             resolution_x='64', resolution_y='48')
+        self.assertFalse(chunks)
+        self.assertIn('overall time limit for render_scene expired', text)
+
+    async def test_worker_failures_keep_the_last_stage_and_published_progress(self):
+        live = importlib.import_module('modules.graphics3d.effectors.live')
+        view = importlib.import_module('modules.graphics3d.tools.view')
+        chunk = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        params = {'engine': 'CYCLES', 'samples': 1, 'width': 128, 'height': 96}
+        last = {'fraction': 0.25, 'unit': 'tiles', 'done': 2, 'total': 8}
+        for cause, reason in (
+            (RemoteTaskTimeoutError('timeout', last_mark=live.RENDER_FRAME), 'worker task timed out'),
+            (RemoteWorkerDiedError('worker quit', exit_code=3, last_mark=live.RENDER_FRAME), 'exit code 3'),
+        ):
+            with self.subTest(reason=reason):
+                error = EffectorExecutionError('worker failed')
+                error.__cause__ = cause
+                text = view.render_failure(chunk, params, error, last)
+                self.assertIn(reason, text)
+                self.assertIn('Last known stage: rendering the frame', text)
+                self.assertIn('Last progress update: Rendering: 25% (tiles 2/8)', text)
 
 
 class FilesStand(_ToolCalls):

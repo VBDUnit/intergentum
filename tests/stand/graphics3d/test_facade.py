@@ -59,6 +59,57 @@ class FacadeStand(HeavyStandCase):
         self.assertNotIn('Error', text.split('\n')[0], text)
         self.assertIn("box", text.lower(), text)
 
+    async def test_single_render_selectors_and_progressive_diagnostics(self):
+        await self.catalog_ready()
+        script = '''import bpy
+from math import pi
+bpy.ops.mesh.primitive_cube_add()
+bpy.ops.object.camera_add(location=(0, -5, 1), rotation=(pi / 2, 0, 0))
+cam = bpy.context.object
+cam.name = "Cam"
+bpy.context.scene.camera = cam
+bpy.ops.object.camera_add(location=(0, 0, 5))
+bpy.context.object.name = "front"
+before = m3d.snapshot()
+
+def png(view=None, camera=None, renderer="projection"):
+    return m3d.render(size=(32, 24), view=view, camera=camera, renderer=renderer)
+
+print("same camera", png() == png(camera="Cam") == png(view="Cam") == png(view="active"))
+print("collision", png(camera="front") == png(view="camera:front"), png(view="front") != png(camera="front"))
+print("svg", len(m3d.svg(camera="Cam", size=(32, 24))))
+print("ascii", m3d.ascii(camera="Cam", cols=12, rows=6) == m3d.ascii(view="camera:Cam", cols=12, rows=6))
+print("active", bpy.context.scene.camera.name)
+print("same scene", m3d.snapshot() == before)
+try:
+    png(view="missing")
+except ValueError as error:
+    print(error)
+try:
+    png(renderer="progressive")
+except ValueError as error:
+    print(error)
+m3d.render(renderer="progressive", size=(32, 24), samples=1, passes=2, camera="Cam")
+try:
+    m3d.render(renderer="progressive", size=(32, 24), samples=1, seconds=5, camera="Cam")
+except ValueError as error:
+    print(error)
+bpy.context.scene.render.engine = "CYCLES"
+bpy.context.scene.render.resolution_x = 32
+bpy.context.scene.render.resolution_y = 24
+bpy.context.scene.cycles.samples = 3
+bpy.ops.render.render()
+print(m3d.report())
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', seconds=60)
+        output = ''.join(self.script_output(answer, 'stdout'))
+        for line in ('same camera True', 'collision True True', 'svg ', 'ascii True', 'active Cam', 'same scene True',
+                     'unknown view', "view='camera:Cam'", 'progressive rendering needs passes= or seconds=',
+                     'progressive via pathtrace, 32x24, Cam', '1 initial paths per pixel per pass',
+                     '2 completed passes', 'seconds needs a host clock',
+                     'pathtrace via pathtrace, 32x24, Cam, 2 samples per pixel side (4 initial paths per pixel)'):
+            self.assertIn(line, output, self.text_of(answer))
+
     async def test_checkpoint_load_replaces_scene_and_preserves_its_settings(self):
         from modules.graphics3d.lib import micro3d
 

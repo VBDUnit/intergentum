@@ -723,20 +723,53 @@ def _камера_вида(мир, имя_вида, w, h, projection="ortho", fo
     return _маски.view_camera(мир.сцена, имя_вида, w / float(h), projection, focus)
 
 
-def _активная_камера(мир, w=None, h=None):
-    """Активная камера сцены. Камера Blender (bpy) пересобирается под аспект кадра w×h — как
-    в Blender, где угол объектива держится по большей стороне кадра (sensor_fit AUTO)."""
+def _активная_камера(мир):
     try:
-        узел = мир.сцена.active_camera()
+        return мир.сцена.active_camera()
     except _m.Micro3DError:
         return None
-    if узел is not None and w and h and мир.bpy is not None:
+
+
+def _выбрать_камеру(мир, view, camera, w, h, projection):
+    """Камера сцены, стандартный вид или резервный изометрический ракурс."""
+    if isinstance(camera, _m.Node):
+        return camera
+    if view is not None and camera is not None:
+        _отказ("choose a single camera= or view=, e.g. camera='Cam' or view='front'")
+    if camera is None:
+        if view is None or view == "active":
+            return _активная_камера(мир) or _камера_вида(мир, "iso", w, h, projection)
+        view = _строка(view, "view")
+        if view in ВИДЫ:
+            return _камера_вида(мир, view, w, h, projection)
+        camera = view.removeprefix("camera:")
+    camera = _строка(camera, "camera")
+    камеры = мир.сцена.cameras()
+    for узел in камеры:
+        if узел.name == camera:
+            return узел
+    _отказ("unknown %s %r; cameras: %s. Use camera='Cam', view='camera:Cam' or view='front'; "
+           "omit both for the active camera" %
+           ("view" if view is not None else "camera", view if view is not None else camera,
+            ", ".join(sorted(узел.name for узел in камеры)[:20]) or "none"))
+
+
+@contextmanager
+def _камера_кадра(мир, view, camera, w, h, projection):
+    """Камера bpy под аспект кадра (sensor_fit AUTO), с восстановлением исходной оптики."""
+    узел = _выбрать_камеру(мир, view, camera, w, h, projection)
+    if мир.bpy is not None:
         с = мир.bpy
         имя_д = getattr(с, "знаки_камер", {}).get(узел.id)
-        камеры = getattr(с, "камеры", {})
-        if имя_д in камеры:
-            узел.payload = камеры[имя_д].камера(w / float(h))
-    return узел
+        if имя_д in с.камеры:
+            исходная = узел.payload
+            узел.payload = с.камеры[имя_д].камера(w / float(h))
+            try:
+                yield узел
+            finally:
+                узел.payload = исходная
+            return
+    yield узел
 
 
 def _есть_свет(мир):
@@ -888,6 +921,21 @@ def _кадр_сцены(milieu, мир, renderer="projection", view=None, camer
     w, h = _размер(size)
     if w.bit_length() > БИТ_СТОРОНЫ or h.bit_length() > БИТ_СТОРОНЫ:
         _отказ("the picture is too large")
+    if renderer == "progressive":
+        if passes is None and seconds is None:
+            _отказ("progressive rendering needs passes= or seconds= (or both), "
+                   "e.g. m3d.render(renderer='progressive', passes=4, samples=1)")
+        if passes is not None:
+            passes = _целое(passes, "passes")
+            if passes < 1:
+                _отказ("passes must be at least 1")
+        if seconds is not None:
+            seconds = _число(seconds, "seconds")
+            if seconds < 0:
+                _отказ("seconds must be non-negative")
+            if not _дверь_либы.host_has("monotonic"):
+                _отказ("seconds needs a host clock, which is unavailable in this ThreeD session. "
+                       "Use passes= instead, e.g. m3d.render(renderer='progressive', passes=4, samples=1)")
     кв = {}
     if samples is not None:
         s = _целое(samples, "samples")
@@ -921,18 +969,9 @@ def _кадр_сцены(milieu, мир, renderer="projection", view=None, camer
             кв["progress_every"] = каждые
 
     def снять():
-        with _в_осях_micro3d(мир):
-            if camera is not None:
-                кам = camera
-            elif view is not None:
-                кам = _камера_вида(мир, view, w, h, "persp")
-            else:
-                кам = _активная_камера(мир, w, h) or _камера_вида(мир, "iso", w, h, "persp")
+        with _в_осях_micro3d(мир), _камера_кадра(мир, view, camera, w, h, "persp") as кам:
             if renderer == "progressive":
                 рр = _m.PathtraceRenderer(max_depth=max_depth or 8)
-                res = _m.render_progressive(мир.сцена, кам, w, h, renderer=рр,
-                                            passes=passes, seconds=seconds,
-                                            elements=tuple(кв.pop("elements", ("color",))), **кв)
             else:
                 if renderer in ("raytrace", "pathtrace") and max_depth is not None:
                     класс = {"raytrace": _m.RaytraceRenderer,
@@ -942,7 +981,30 @@ def _кадр_сцены(milieu, мир, renderer="projection", view=None, camer
                     рр = _рендерер(renderer)
                 if "elements" not in кв and mode is None:
                     кв["elements"] = ["color"]
-                res = рр.render(мир.сцена, кам, w, h, **кв)
+            выбранность = ""
+            if renderer in ("raytrace", "pathtrace", "progressive"):
+                с = кв.get("samples", рр.default_samples)
+                единица = "rays" if renderer == "raytrace" else "paths"
+                выбранность = ", %d samples per pixel side (%d initial %s per pixel%s)" % (
+                    с, с * с, единица, " per pass" if renderer == "progressive" else "")
+            try:
+                if renderer == "progressive":
+                    res = _m.render_progressive(мир.сцена, кам, w, h, renderer=рр, passes=passes,
+                                                seconds=seconds,
+                                                elements=tuple(кв.pop("elements", ("color",))), **кв)
+                else:
+                    res = рр.render(мир.сцена, кам, w, h, **кв)
+            except _m.EffortExhaustedError:
+                _отказ("%s %dx%d%s: render work budget exceeded. Reduce samples or passes first "
+                       "if they are above 1, then consider a smaller frame." % (renderer, w, h, выбранность))
+            except _m.MemoryExceededError:
+                _отказ("%s %dx%d%s: render memory budget exceeded. Try a smaller frame, "
+                       "simpler geometry or smaller textures." % (renderer, w, h, выбранность))
+            except _m.WorkerLostError as error:
+                _отказ("%s %dx%d: render process lost (%s)" % (renderer, w, h, error))
+            ход = ", %d completed passes" % res.passes if renderer == "progressive" else ""
+            мир.журнал.append("render: %s via %s, %dx%d, %s%s%s" %
+                              (renderer, res.render_engine or рр.name, w, h, кам.name, выбранность, ход))
             return res
     try:
         res = _делать(milieu, снять, менять=False)
@@ -1224,8 +1286,11 @@ class M3dModule:
         "scanline), 'gpu' (on the video card: shadows, reflections, fast at large sizes), "
         "'raycast', 'raytrace' (Whitted: exact mirrors and glass, no noise), "
         "'pathtrace' (global illumination, noisy at low samples) or 'progressive' (path "
-        "tracing pass after pass for passes= or seconds=). view= a view name, or the active "
-        "camera, or an iso view. size=(w, h); samples per pixel side; mode='faces' or "
+        "tracing pass after pass for passes=, or seconds= if the host supplies a clock). "
+        "Use camera='Cam', view='front', or "
+        "omit both for the active camera (iso if absent). size=(w, h); samples per pixel side "
+        "(N*N paths/rays per pixel, per pass in progressive); m3d.report() shows the actual "
+        "renderer. mode='faces' or "
         "'materials' for markup; post=[...] effects: denoise, fireflies, ssao, apply_ao, "
         "bloom, glare, fog, white_balance, auto_exposure, vignette, curves, levels, "
         "saturation, contrast, lut, chromatic_aberration, grain, sharpen, resample, fxaa — "
@@ -1235,7 +1300,7 @@ class M3dModule:
                samples: int = None, mode: str = None, post: list = None, path: str = None,
                shadows: object = None, lighting: str = None, glass: str = None,
                background: tuple = None, max_depth: int = None, seconds: float = None,
-               passes: int = None) -> bytes:
+               passes: int = None, camera: str = None) -> bytes:
         self.milieu.organism.stress(1)
         мир = self._мир()
         if renderer not in ("projection", "gpu", "raycast", "raytrace", "pathtrace",
@@ -1248,18 +1313,18 @@ class M3dModule:
                      "shaded": None}.get(mode, "?")
             if режим == "?":
                 _отказ("mode is 'faces', 'materials' or 'shaded'")
-        кадр, _ = _кадр_сцены(self.milieu, мир, renderer, view, None, size, режим, samples,
+        кадр, _ = _кадр_сцены(self.milieu, мир, renderer, view, camera, size, режим, samples,
                               post, shadows, lighting, glass, background, max_depth,
                               seconds, passes)
         return _сохранить_кадр(self.milieu, кадр, path)
 
     @typhon_visible(
         "render::The scene as line art in SVG (text): edges='feature' (default), 'hard', "
-        "'silhouette' or 'all'; hidden_line=True removes the hidden parts. view= a view name "
-        "or the active camera. path saves the .svg.")
+        "'silhouette' or 'all'; hidden_line=True removes the hidden parts. Use camera='Cam', "
+        "view='front', or omit both for the active camera. path saves the .svg.")
     def svg(self, view: str = None, size: tuple = (800, 600), edges: str = "feature",
             hidden_line: bool = True, stroke: str = "#000000", stroke_width: float = 1.0,
-            path: str = None) -> str:
+            path: str = None, camera: str = None) -> str:
         self.milieu.organism.stress(1)
         мир = self._мир()
         w, h = _размер(size)
@@ -1267,9 +1332,7 @@ class M3dModule:
             _отказ("edges is 'feature', 'hard', 'silhouette' or 'all'")
 
         def снять():
-            with _в_осях_micro3d(мир):
-                кам = (_камера_вида(мир, view, w, h, "ortho") if view is not None
-                       else _активная_камера(мир, w, h) or _камера_вида(мир, "iso", w, h, "ortho"))
+            with _в_осях_micro3d(мир), _камера_кадра(мир, view, camera, w, h, "ortho") as кам:
                 return _m.render_svg(мир.сцена, кам, w, h, edges=edges, hidden_line=hidden_line,
                                      stroke=_строка(stroke, "stroke"),
                                      stroke_width=_число(stroke_width, "stroke_width"))
@@ -1280,10 +1343,11 @@ class M3dModule:
 
     @typhon_visible(
         "render::The scene as ASCII art for a model without vision: cols × rows characters, "
-        "view= a view name or the active camera; style='brightness' (default), 'block', "
+        "use camera='Cam', view='front', or omit both for the active camera; "
+        "style='brightness' (default), 'block', "
         "'block5' or 'block3'.")
     def ascii(self, view: str = None, cols: int = 90, rows: int = 40, style: str = "brightness",
-              invert: bool = False) -> str:
+              invert: bool = False, camera: str = None) -> str:
         self.milieu.organism.stress(1)
         мир = self._мир()
         c, r = _целое(cols, "cols"), _целое(rows, "rows")
@@ -1293,10 +1357,7 @@ class M3dModule:
             _отказ("style is 'brightness', 'block', 'block5' or 'block3'")
 
         def снять():
-            with _в_осях_micro3d(мир):
-                кам = (_камера_вида(мир, view, c * 4, int(r * 8), "persp") if view is not None
-                       else _активная_камера(мир, c, r * 2) or _камера_вида(мир, "iso", c * 4, int(r * 8),
-                                                                   "persp"))
+            with _в_осях_micro3d(мир), _камера_кадра(мир, view, camera, c, r * 2, "persp") as кам:
                 кв = {}
                 if not _есть_свет(мир):
                     кв["lighting"] = "default"
@@ -10192,7 +10253,9 @@ class Scene:
         узел = _узел(мир, obj)
         if not isinstance(узел.payload, _m.Camera):
             _отказ("scene.camera takes a camera object")
-        _bpy(мир).камера_сцены = узел.id
+        с = _bpy(мир)
+        _делать(self.milieu, мир.сцена.set_active_camera, узел, менять=False)
+        с.камера_сцены = узел.id
 
     @typhon_visible("The world (background light), writable.")
     @property
@@ -10574,9 +10637,6 @@ def _рендер_bpy(milieu, путь=None):
     if кам_узел is None:
         _отказ("there is no camera: add one with bpy.ops.object.camera_add(...) and set "
                "bpy.context.scene.camera = obj")
-    имя_д = getattr(с, "знаки_камер", {}).get(кам_узел.id)
-    if имя_д in с.камеры:
-        кам_узел.payload = с.камеры[имя_д].камера(w / float(h))
     рендерер = _СВОИ_РЕНДЕРЕРЫ.get(р["m3d_renderer"]) if р["m3d_renderer"] else \
         _ДВИЖКИ[р["engine"]]
     samples = None
