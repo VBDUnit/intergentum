@@ -3,7 +3,7 @@
 """Файлы на входе и выходе тулов модуля: `path` читает, `dest` пишет модуль файлов — его публичными функциями
 `read_binary_file_pf_async` и `write_binary_file_pf_async` (ТЗ `TZ_files_one_door.md` §4, решение владельца 09.11;
 «тул в туле» со слабыми правами снят). Права на `path`/`dest` судит распознаватель по праву агента на сам тул —
-здесь тул запускается напрямую, проверяется путь файла. Настоящие модули `video_audio` и `files` в одном ядре.
+здесь тул запускается напрямую, проверяется путь файла. Модули `video_audio`, `files` и `images` в одном ядре.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -24,7 +24,7 @@ from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, ToolsAsy
 from tests.stand.video_audio._support import GOLDEN
 
 MODULE = 'video_audio'
-COPIES = (MODULE, 'files')
+COPIES = (MODULE, 'files', 'images')
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 Outcome = collections.namedtuple('Outcome', 'outcome text message')
 _SET = []
@@ -112,6 +112,21 @@ class FilesStand(ToolsAsyncContractCase):
         self.assertTrue(done.text.startswith('written: sound.wav'), done.text)
         with open(os.path.join(self.workspace, 'sound.wav'), 'rb') as stream:
             self.assertEqual(stream.read(4), b'RIFF')
+
+    async def test_storyboard_writes_png_and_names_a_write_failure(self):
+        shutil.copyfile(os.path.join(GOLDEN, 'video.mkv'), os.path.join(self.workspace, 'story.mkv'))
+        arguments = (('path', 'story.mkv'), ('count', '1'))
+        done = await self.tool(self.agent(), 'video_storyboard', arguments + (('dest', 'sheet.png'),))
+        self.assertTrue(done.text.startswith('written: sheet.png'), done.text)
+        with open(os.path.join(self.workspace, 'sheet.png'), 'rb') as stream:
+            self.assertEqual(stream.read(8), b'\x89PNG\r\n\x1a\n')
+
+        os.mkdir(os.path.join(self.workspace, 'blocked.png'))
+        refused = await self.tool(self.agent(), 'video_storyboard', arguments + (('dest', 'blocked.png'),))
+        self.assertIn('Frames extracted (1). Could not write the result.', refused.text)
+        self.assertIn('blocked.png', refused.text)
+        self.assertNotIn(self.workspace, refused.text)
+        self.assert_no_warnings(self.kernel)
 
     async def test_dest_in_missing_folders(self):
         shutil.copyfile(os.path.join(GOLDEN, 'video.mkv'), os.path.join(self.workspace, 'clip2.mkv'))

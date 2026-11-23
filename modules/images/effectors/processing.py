@@ -13,9 +13,9 @@
 - Генераторы полотна, диаграммы и графика — структура → сырьё `bgra8`."""
 import math
 
-from kernel.entities.chunks import TextChunk
+from kernel.entities.chunks import READ_ALL_LIMIT, TextChunk
 from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, AsyncSingleShotSession, Converter,
-                               Field, Generator, Processor, Schema)
+                               EffectorInputError, Field, Generator, Processor, Schema)
 from modules.images import ascii, formats, measure, ops, raw, render, work
 from modules.images.effectors.common import (CODEC_DURATION, PROCESS_DURATION, ImageSession, body, cost,
                                              native_field)
@@ -232,6 +232,8 @@ STORYBOARD_FLOOR = 100_000
 STORYBOARD_CELL = 120
 STORYBOARD_ZOOM = 8
 STORYBOARD_STEP = 0.7
+#: Предел входного сырья видео. 16 кадров UHD BGRA8 занимают около 506 МиБ до уменьшения.
+STORYBOARD_VIDEO_INPUT_BYTES = 1024 ** 3
 #: Промежуток между ячейками сетки, пикселей: соседние кадры не сливаются в одну картинку.
 STORYBOARD_GAP = 8
 #: Сколько раз уточнять раскладку: соотношение сторон сетки считается по ячейке прошлой раскладки.
@@ -271,7 +273,11 @@ class StoryboardSession(ImageSession):
                              f'{parameters["canvas_pixels"]}')
         if input.type_hint not in formats.RAW_HINTS:
             raise ValueError(f'storyboard: raw pixels only, got {input.type_hint!r}')
-        image = raw.from_bytes(input, await body(input))
+        is_video = raw.info(input).get('source_format') == 'video'
+        limit = STORYBOARD_VIDEO_INPUT_BYTES if is_video else READ_ALL_LIMIT
+        if input.size > limit:
+            raise EffectorInputError(f'images.storyboard_input_limit:{input.size}:{limit}')
+        image = raw.from_bytes(input, await input.read_all_async(limit=limit))
         frames = image.frames
         starts, clock = [], 0
         for frame in frames:

@@ -67,6 +67,18 @@ class VideoAudioStandCase(ToolsAsyncContractCase):
             data = f.read()
         return self.chunk(data, hint, name.rsplit('.', 1)[-1])
 
+    async def mkv_with_unknown_measurements(self):
+        source = self.golden('video.mkv', 'video/x-matroska')
+        data = bytearray(await source.read_all_async())
+        # VP8-дорожка без декодера: SPS исходного H.264 иначе восполнит размер и FPS из заголовка кодека.
+        codec = b'V_MPEG4/ISO/AVC'
+        data = data.replace(codec, b'V_VP8'.ljust(len(codec), b'\x00'), 1)
+        # Duration, DefaultDuration, PixelWidth: нули. Высота и индекс кадров остаются.
+        for tag, size in ((b'\x44\x89\x88', 8), (b'\x23\xe3\x83\x84', 4), (b'\xb0\x82', 2)):
+            start = data.index(tag) + len(tag)
+            data[start:start + size] = bytes(size)
+        return self.chunk(bytes(data), 'video/x-matroska', 'mkv')
+
     def sound(self, seconds=1.0, rate=8000, channels=1, freq=440.0, amplitude=0.5, sample_format='s16'):
         count = int(seconds * rate)
         tracks = [self.audio.synth('sine', freq * (index + 1), count, rate, sample_format, amplitude)

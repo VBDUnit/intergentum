@@ -6,8 +6,11 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import asyncio
+import importlib
 import os
 
+from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, AsyncSingleShotSession, EffectorInputError,
+                               Encoder, Processor)
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED, as_module
 from tests.stand.video_audio._support import BEFORE_DELETE, MODULE, VideoAudioStandCase
 
@@ -15,6 +18,16 @@ TOOLS = ('audio_info', 'audio_keep_fragment', 'audio_delete_fragment', 'audio_co
          'audio_gain', 'audio_filter', 'audio_strip_silence', 'audio_silence', 'audio_spectrum', 'audio_spectrogram',
          'audio_generate', 'audio_dtmf', 'audio_measure', 'audio_compare', 'audio_summarize', 'video_info', 'video_frame', 'video_frames', 'video_storyboard',
          'video_subtitles', 'video_extract_audio', 'video_audio_text')
+
+
+class _StoryboardInputRefusal(AsyncSingleShotSession):
+    async def process(self, chunk, parameters):
+        raise EffectorInputError(f'images.storyboard_input_limit:{chunk.size}:1024')
+
+
+class _BrokenStoryboardEncoder(AsyncSingleShotSession):
+    async def process(self, chunk, parameters):
+        raise RuntimeError('private encoder diagnostic')
 
 
 class ToolsStand(VideoAudioStandCase):
@@ -80,7 +93,7 @@ class ToolsStand(VideoAudioStandCase):
         (frame,) = await self.answer('video_frame', video=(mkv,), at='1.5')
         self.assertIn(frame.type_hint, ('image/png', 'image/bgra8'), getattr(frame, 'text', None))
         frames = await self.answer('video_frames', video=(mkv,), times='0.5, 1.5, 2.5')
-        self.assertEqual(len(frames), 3)
+        self.assertEqual([frame.type_hint for frame in frames], ['text/plain', 'image/bgra8'] * 3)
         (refusal,) = await self.answer('video_frames', video=(mkv,), to='4', step='0.1')
         self.assertIn('at most 32', refusal.text)
         (board,) = await self.answer('video_storyboard', video=(mkv,), count='4')
@@ -100,6 +113,45 @@ class ToolsStand(VideoAudioStandCase):
         self.assertIn('spectrogram', text.text)
         (refusal,) = await self.answer('video_info', video=(self.wav(),))
         self.assertIn('is not a video', refusal.text)
+
+    async def test_video_info_names_unknown_measurements_alongside_known_ones(self):
+        mkv = await self.mkv_with_unknown_measurements()
+        (info,) = await self.answer('video_info', video=(mkv,))
+        for field in ('duration', 'frame', 'frame rate'):
+            self.assertIn(f'{field}: cannot be determined', info.text)
+        self.assertIn('frames decodable: no', info.text)
+        self.assertIn('video vp8', info.text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_video_frames_step_excludes_end_and_invalid_crops_refuse(self):
+        video = self.golden('video.mp4', 'video/mp4')
+        for value, reason in (('20x10+1', 'Give crop as WxH'), ('20x10+301+0', 'outside the selected frame')):
+            (refusal,) = await self.answer('video_frames', video=(video,), times='0.1', crop=value)
+            self.assertIn(reason, refusal.text)
+
+        parts = await self.answer('video_frames', video=(video,), to='0.6', step='0.1', crop='20x10')
+        self.assertEqual([part.type_hint for part in parts], ['text/plain', 'image/bgra8'] * 6)
+        for label, frame in zip(parts[::2], parts[1::2]):
+            found, raw = frame.meta.find_visible('images.raw')
+            self.assertTrue(found)
+            self.assertEqual((raw['width_px'], raw['height_px']), (20, 10))
+            self.assertIn('frame time', label.text)
+        self.assertIn('requested 0:00:00.500', parts[-2].text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_raw_h264_does_not_report_the_default_decode_clock_as_metadata(self):
+        # Два синтетических кадра 16x16 из x264, SPS без VUI, без контейнера и его таймкодов.
+        samples = bytes.fromhex('000000016742c00ada79 0000000168ce0fc8 '
+                                '000000016588843a2628000902e0 00000001419a2010a5')
+        video = self.chunk(samples, 'video/h264', 'h264')
+        (info,) = await self.answer('video_info', video=(video,))
+        self.assertIn('duration: cannot be determined', info.text)
+        self.assertIn('frame rate: cannot be determined', info.text)
+        self.assertIn('frames: 2', info.text)
+        label, frame = await self.answer('video_frames', video=(video,), times='0.055')
+        self.assertIn('requested 0:00:00.055 · frame time cannot be determined', label.text)
+        self.assertEqual(frame.type_hint, 'image/bgra8')
+        self.assert_no_warnings(self.kernel)
 
 
 class SpectrogramAxesStand(VideoAudioStandCase):
@@ -207,6 +259,45 @@ class StoryboardStand(VideoAudioStandCase):
         (final,) = await self.answer('video_storyboard', video=(video,), count='1')
         self.assertEqual(final.type_hint, 'image/bgra8')
 
+    async def test_storyboard_names_the_input_limit_after_showing_the_previews(self):
+        with as_module('tester'):
+            self.kernel.multimodal.kernel_register_effector_atomic(Processor(
+                name='processor_image_storyboard', session=_StoryboardInputRefusal, types=('image/bgra8',),
+                execution=EXECUTION_IN_PROCESS_ONLY, max_duration=5.0))
+        video = self.golden('video.mkv', 'video/x-matroska')
+        messages = await self.call('video_storyboard', video=(video,), count='12')
+        preview_indexes = [index for index, message in enumerate(messages)
+                           if any(chunk.type_hint == 'image/png' for chunk in message.chunks)]
+        count = len(preview_indexes)
+        self.assertGreater(count, 0)
+        self.assertLess(count, 12)
+        self.assertIn(f'Frames extracted ({count}). Assembling the storyboard.',
+                      [chunk.text for message in messages[preview_indexes[-1] + 1:-1] for chunk in message.chunks])
+        (answer,) = messages[-1].chunks
+        self.assertIn(f'Frames extracted ({count}). Storyboard assembly failed.', answer.text)
+        self.assertIn('Raw frames take 1228800 bytes and the read limit is 1024 bytes.', answer.text)
+        self.assert_no_warnings(self.kernel)
+
+    async def test_storyboard_names_the_encoding_stage_without_worker_details(self):
+        with as_module('tester'):
+            self.kernel.multimodal.kernel_register_effector_atomic(Encoder(
+                name='encoder_storyboard_test_png', session=_BrokenStoryboardEncoder,
+                input_types=('image/bgra8',), output_types=('image/png',), execution=EXECUTION_POOL_ONLY,
+                routable=True, lossy=False, lossless_compression=True, lossy_compression=False, max_duration=10.0))
+        video = self.golden('video.mkv', 'video/x-matroska')
+        (answer,) = await self.answer('video_storyboard', video=(video,), count='1')
+        self.assertEqual(answer.text, 'Frames extracted (1). Could not encode the result as PNG. '
+                                     'Diagnostics are available to the operator.')
+        self.assertTrue(any('private encoder diagnostic' in str(notice.payload)
+                            for notice in self.notifications(self.kernel, code='errors.reported')))
+
+    async def test_storyboard_names_the_extraction_stage_for_unreadable_frames(self):
+        video = self.chunk(b'\x00\x00\x00\x18ftypisom' + bytes(64), 'video/mp4', 'mp4')
+        (answer,) = await self.answer('video_storyboard', video=(video,), count='4')
+        self.assertIn('Frame extraction failed.', answer.text)
+        self.assertIn('the frames of this video cannot be decoded', answer.text)
+        self.assert_no_warnings(self.kernel)
+
 
 class StoryboardCollageStand(VideoAudioStandCase):
     MODULES = (MODULE, 'images')
@@ -220,6 +311,27 @@ class StoryboardCollageStand(VideoAudioStandCase):
         (final,) = await self.answer('video_storyboard', video=(video,), count='12')
         self.assertEqual(final.type_hint, 'image/png')
         self.assertEqual(await final.read_all_async(), await expected.read_all_async())
+
+
+class FrameSamplesStand(VideoAudioStandCase):
+    MODULES = (MODULE, 'images')
+    OVERRIDES = {'multimodal_pool_max_workers': 1}
+
+    async def test_cropped_pngs_preserve_requested_order_duplicates_and_actual_times(self):
+        microimg = importlib.import_module(f'modules.{MODULE}.lib.microimg')
+        video = self.golden('video.mp4', 'video/mp4')
+        first_call = '1.531,0.519,1.531'
+        frames = await self.answer('video_frames', video=(video,), times=first_call, crop='57x39+3+5')
+        self.assertEqual([part.type_hint for part in frames], ['text/plain', 'image/png'] * 3)
+        for index, (request, actual) in enumerate((('1.531', '1.520'), ('0.519', '0.480'), ('1.531', '1.520'))):
+            label, frame = frames[2 * index:2 * index + 2]
+            self.assertIn(f'Frame {index + 1} · requested 0:00:0{request} · frame time 0:00:0{actual}', label.text)
+            (original,) = await self.answer('video_frame', video=(video,), at=request, exact='true')
+            expected = microimg.crop(microimg.decode(bytes(await original.read_all_async())), (3, 5, 57, 39))
+            made = microimg.decode(bytes(await frame.read_all_async()))
+            self.assertEqual((made.meta.width, made.meta.height), (57, 39))
+            self.assertEqual(made.frames[0].data, expected.frames[0].data)
+        self.assert_no_warnings(self.kernel)
 
 
 class FramesLimitSettingStand(VideoAudioStandCase):
@@ -241,16 +353,15 @@ class FramesLimitSettingStand(VideoAudioStandCase):
     async def test_the_body_and_the_description_take_the_setting(self):
         self.assertEqual(self.state.SETTINGS.frames.max_per_call, 4)
         found = self.kernel.tools.kernel_find_tool_atomic('video_frames', False)
-        self.assertIn('At most 4 frames per call', str(found[0].description))
+        self.assertIn('At most 4 frames', str(found[0].description))
         mkv = self.golden('video.mkv', 'application/octet-stream')
         frames = await self.answer('video_frames', video=(mkv,), times='0.5, 1, 1.5, 2')
-        self.assertEqual(len(frames), 4)
+        self.assertEqual(len(frames[1::2]), 4)
         (refusal,) = await self.answer('video_frames', video=(mkv,), times='0.5, 1, 1.5, 2, 2.5')
         self.assertIn('at most 4', refusal.text)
 
     async def test_default_is_one_truth_for_settings_and_rights(self):
         """`#@ default` и значение в `settings.toml` поставки, умолчание схемы и предел прав роли — одно число."""
-        import importlib
         import tomllib
         from tests._support import world
         from tests.base import ROOT

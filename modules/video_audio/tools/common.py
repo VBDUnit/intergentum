@@ -38,11 +38,20 @@ META = (('auto_export_mark', ('filesystem',)), ('auto_import_mark', ('filesystem
         ('additionalmessages', ADDITIONAL_MESSAGES))
 _INPUT_ERRORS = {'video_audio.audio_budget': 'too_heavy', 'video_audio.unsupported_audio': 'unsupported_audio',
                  'video_audio.audio_argument': 'audio_argument', 'video_audio.malformed_audio': 'malformed_audio',
-                 'video_audio.malformed_video': 'malformed_video', 'video_audio.video_argument': 'video_argument'}
+                 'video_audio.malformed_video': 'malformed_video', 'video_audio.video_argument': 'video_argument',
+                 'video_audio.frame_times_required': 'frame_times_required',
+                 'video_audio.frame_crop_format': 'frame_crop_format',
+                 'video_audio.frame_crop_outside': 'frame_crop_outside',
+                 'video_audio.frame_decode_unavailable': 'frame_decode_unavailable'}
 
 
 class Refusal(Exception):
     """Отказ по вине вызвавшего: текст для агента."""
+
+
+def effector_input_reason(error, *, fallback='failed'):
+    """Перевести известную причину, не подставляя исходный текст ошибки."""
+    return texts.text(_INPUT_ERRORS.get(error.text, fallback))
 
 
 def refusing(body):
@@ -54,7 +63,7 @@ def refusing(body):
         except Refusal as refusal:
             return str(refusal)
         except EffectorInputError as error:
-            return texts.text(_INPUT_ERRORS.get(error.text, 'failed'))
+            return effector_input_reason(error)
         except EffectorExecutionError:
             return texts.text('failed')
         except ValueError as error:
@@ -166,11 +175,17 @@ async def apply(chunk, steps, others=()):
     return await encode(made, fmt)
 
 
+def png_route():
+    try:
+        return state.CTX.kernel_find_route_non_atomic('image/bgra8', 'image/png')
+    except EffectorRouteError:
+        return None
+
+
 async def png_or_raw(raw):
     """Сырьё картинки → png маршрутом ядра (кодировщик — модуля картинок); маршрута нет — сырьё как есть."""
-    try:
-        route = state.CTX.kernel_find_route_non_atomic('image/bgra8', 'image/png')
-    except EffectorRouteError:                          # модуля картинок нет — кодировать нечем
+    route = png_route()
+    if route is None:
         return raw
     return await state.CTX.kernel_build_chain_atomic(route.names).run_async(raw)
 
@@ -232,10 +247,11 @@ def flag(value, name, default=False):
 
 def clock(value):
     """Секунды → `ч:мм:сс.мс`."""
-    millis = int(round(value * 1000))
+    sign = '-' if value < 0 else ''
+    millis = int(round(abs(value) * 1000))
     hours, rest = divmod(millis, 3_600_000)
     minutes, rest = divmod(rest, 60_000)
-    return f'{hours}:{minutes:02d}:{rest // 1000:02d}.{rest % 1000:03d}'
+    return f'{sign}{hours}:{minutes:02d}:{rest // 1000:02d}.{rest % 1000:03d}'
 
 
 def text(ru, en):

@@ -8,7 +8,7 @@
 синхронное, по шапке. CANON-QUESTION: арх §11 отмечает их синхронными (вопрос в отчёте захода)."""
 from kernel.rules import AssertionParameter
 from kernel.rules.kit import NOT_READY, fail, fetch
-from modules.video_audio import formats, state
+from modules.video_audio import formats, frame_sampling, state
 from modules.video_audio.assertions.common import chunks_of, not_a_chunk, prose
 
 P = AssertionParameter
@@ -37,7 +37,7 @@ def _flag(key, ru, en):
     return body
 
 
-def _measure(key, scale=1.0):
+def _measure(key, ru, en, scale=1.0):
     def body(argument, inner, ctx=None):
         chunks = chunks_of(argument)
         if chunks is None:
@@ -46,7 +46,10 @@ def _measure(key, scale=1.0):
             info = yield _info(chunk)
             if info['error']:
                 raise ValueError(f'{chunk.visible_name}: the container is not readable ({info["error"]})')
-            result = yield inner(info[key] * scale if scale != 1.0 else info[key])
+            value = info[key]
+            if value is None:
+                return fail(ctx, f'{chunk.visible_name}: {ru}', f'{chunk.visible_name}: {en}')
+            result = yield inner(value * scale if scale != 1.0 else value)
             if result is not True:
                 return result
         return True
@@ -96,15 +99,27 @@ def within_model_limits(argument, ctx=None):
     if info['error']:
         return fail(ctx, f'{chunk.visible_name}: контейнер не разбирается ({info["error"]})',
                     f'{chunk.visible_name}: the container is not readable ({info["error"]})')
-    if limits['max_duration_sec'] > 0 and info['duration_s'] > limits['max_duration_sec']:
-        return fail(ctx, f'{chunk.visible_name}: длительность {info["duration_s"]:.1f} с больше предела модели '
-                         f'{limits["max_duration_sec"]} с',
-                    f'{chunk.visible_name}: the duration {info["duration_s"]:.1f} s is over the model limit '
-                    f'{limits["max_duration_sec"]} s')
-    side = max(info['width_px'], info['height_px'])
-    if limits['max_side'] > 0 and side > limits['max_side']:
-        return fail(ctx, f'{chunk.visible_name}: сторона кадра {side} больше предела модели {limits["max_side"]}',
-                    f'{chunk.visible_name}: the frame side {side} is over the model limit {limits["max_side"]}')
+    duration_limit = limits['max_duration_sec']
+    if duration_limit > 0:
+        duration = info['duration_s']
+        if duration is None:
+            return fail(ctx, f'{chunk.visible_name}: невозможно определить длительность',
+                        f'{chunk.visible_name}: the duration cannot be determined')
+        if duration > duration_limit:
+            return fail(ctx, f'{chunk.visible_name}: длительность {duration:.1f} с больше предела модели '
+                             f'{duration_limit} с',
+                        f'{chunk.visible_name}: the duration {duration:.1f} s is over the model limit '
+                        f'{duration_limit} s')
+    side_limit = limits['max_side']
+    if side_limit > 0:
+        width, height = info['width_px'], info['height_px']
+        if width is None or height is None:
+            return fail(ctx, f'{chunk.visible_name}: невозможно определить размер кадра',
+                        f'{chunk.visible_name}: the frame size cannot be determined')
+        side = max(width, height)
+        if side > side_limit:
+            return fail(ctx, f'{chunk.visible_name}: сторона кадра {side} больше предела модели {side_limit}',
+                        f'{chunk.visible_name}: the frame side {side} is over the model limit {side_limit}')
     return True
 
 
@@ -113,8 +128,22 @@ def _awaits(name, body, schema, ru, en, description):
                 prose=prose(ru, en))
 
 
+def crop_is_valid(argument, ctx=None):
+    """Форму проверяет право, границы — эффектор по видимому кадру."""
+    try:
+        frame_sampling.parse_crop(argument)
+    except ValueError:
+        return fail(ctx, 'нужен кроп WxH или WxH+X+Y в пикселях',
+                    'expected a crop WxH or WxH+X+Y in pixels')
+    return True
+
+
 def assertions():
     return [
+        dict(name='video_audio.crop_is_valid', body=crop_is_valid, schema=(), sync_allowed=True,
+             description='пусто или прямоугольник WxH либо WxH+X+Y с целыми числами в пикселях',
+             prose=prose('пусто или кроп WxH либо WxH+X+Y в пикселях',
+                         'empty or a crop WxH or WxH+X+Y in pixels')),
         _awaits('video.is_decodable', _flag('is_decodable', 'кадры не читаются (кодек не H.264 8 бит 4:2:0 или '
                                                             'нет видеодорожки)',
                                             'the frames cannot be decoded (not H.264 8-bit 4:2:0, or no video '
@@ -123,12 +152,15 @@ def assertions():
                 'видео H.264, кадры которого декодирует библиотека модуля'),
         _awaits('video.has_subtitles', _flag('has_subtitles', 'текстовых субтитров нет', 'there are no text subtitles'),
                 (), 'у видео есть субтитры', 'the video has subtitles', 'есть текстовые субтитры'),
-        _awaits('video.duration', _measure('duration_s', 1000.0), (INNER,),
+        _awaits('video.duration', _measure('duration_s', 'невозможно определить длительность',
+                                          'the duration cannot be determined', scale=1000.0), (INNER,),
                 'для длительности видео (мс) верно: {inner}', 'for the video duration (ms): {inner}',
                 'для длительности ролика (мс) верно вложенное'),
-        _awaits('video.width', _measure('width_px'), (INNER,), 'для ширины кадра верно: {inner}',
+        _awaits('video.width', _measure('width_px', 'невозможно определить ширину кадра',
+                                       'the frame width cannot be determined'), (INNER,), 'для ширины кадра верно: {inner}',
                 'for the frame width: {inner}', 'для ширины кадра (пиксели) верно вложенное'),
-        _awaits('video.height', _measure('height_px'), (INNER,), 'для высоты кадра верно: {inner}',
+        _awaits('video.height', _measure('height_px', 'невозможно определить высоту кадра',
+                                        'the frame height cannot be determined'), (INNER,), 'для высоты кадра верно: {inner}',
                 'for the frame height: {inner}', 'для высоты кадра (пиксели) верно вложенное'),
         _awaits('video.within_model_limits', within_model_limits, (), 'ролик в пределах модели',
                 'the video is within the model limits',

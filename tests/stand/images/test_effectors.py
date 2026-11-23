@@ -5,7 +5,8 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
-from kernel.multimodal import EffectorRouteError
+from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.multimodal import EffectorInputError, EffectorRouteError
 from tests._support.waiting import within
 from tests.stand.images._support import ImagesStandCase
 
@@ -20,6 +21,24 @@ class RecognitionStand(ImagesStandCase):
         self.assertEqual(answer['value'], 'image/png')
         ok, answer = self.effector('analyzer_image_jpeg_is_content').try_invoke(chunk)
         self.assertEqual(answer['value'], None)
+
+
+class StoryboardInputLimitStand(ImagesStandCase):
+    OVERRIDES = {'block_hash_check': False}
+
+    async def test_storyboard_refuses_an_oversized_video_chunk_before_reading_it(self):
+        limit = 1024 ** 3
+        path = self.tmp_dir('large-raw-image-') + '/frames.raw'
+        with open(path, 'wb') as stream:
+            stream.truncate(limit + 1)
+        chunk = await self.kernel.activities.kernel_create_binary_chunk_from_file_async(
+            path, type_hint='image/bgra8', extension='raw')
+        chunk.meta.set(AREA_SEMILOCAL, self.raw.RAW_KEY, {'source_format': 'video'})
+
+        with self.assertRaises(EffectorInputError) as refused:
+            await within(self.effector('processor_image_storyboard').invoke_async(chunk))
+        self.assertEqual(refused.exception.text, f'images.storyboard_input_limit:{limit + 1}:{limit}')
+        self.assert_no_warnings(self.kernel)
 
 
 class ColdRecognitionStand(ImagesStandCase):

@@ -9,23 +9,22 @@
 - `converter_video_keyframes` — маршрутизируемый (арх §9.1: выход — N кадров независимо от длины ролика, перемотка
   к ключевым — дёшево);
 - `converter_video_subtitles` — реплики текстом (немаршрутизируемый);
-- анализаторы: длительность, размер кадра, частота кадров — числа; дорожки, декодируемость, субтитры, сведения
+- анализаторы: длительность, размер кадра, частота кадров — числа или None; дорожки, декодируемость, субтитры, сведения
   целиком — структуры.
 
 Параметры `native` и `processes` у всех: ядро Rust по `[native].enabled`, предел процессов декода — вычисленный в
 `init` из `[decode].max_processes` и числа ядер машины."""
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Converter, ExternalClass, Field, Schema
-from modules.video_audio import formats, storyboard
+from modules.video_audio import formats, frame_sampling, storyboard
 from modules.video_audio.effectors.common import HEAD_DURATION, PYTHON_COST, VIDEO_DURATION
 
 CONTAINERS = ('mp4', 'quicktime', 'x_matroska', 'webm', 'mp2t')
 NUMBERS = ('duration_ms', 'width', 'height', 'frame_rate')
 INFO_DURATION = HEAD_DURATION * 12
-_INT = Schema((Field('value', 'int'),))
-_FLOAT = Schema((Field('value', 'float'),))
+_MEASUREMENT = Schema((Field('value', 'any', description='Число или None, если определить его нельзя'),))
 _BOOL = Schema((Field('value', 'bool'),))
-_INFO = Schema((Field('container', 'str'), Field('duration_s', 'float'), Field('width_px', 'int'),
-                Field('height_px', 'int'), Field('frame_rate_fps', 'float'), Field('frame_count', 'int'),
+_INFO = Schema((Field('container', 'str'), Field('duration_s', 'any'), Field('width_px', 'any'),
+                Field('height_px', 'any'), Field('frame_rate_fps', 'any'), Field('frame_count', 'any'),
                 Field('tracks', 'list'), Field('is_decodable', 'bool'), Field('has_subtitles', 'bool'),
                 Field('error', 'str', default='')))
 
@@ -47,8 +46,7 @@ def effectors(settings, processes):
             Field('processes', 'int', default=int(processes)))
     hints = formats.VIDEO_HINTS
     pool = dict(execution=EXECUTION_POOL_ONLY, cost=PYTHON_COST, max_duration=VIDEO_DURATION)
-    made = [_info_analyzer(f'analyzer_video_{what}', what,
-                           _FLOAT if what in ('duration_ms', 'frame_rate') else _INT, base) for what in NUMBERS]
+    made = [_info_analyzer(f'analyzer_video_{what}', what, _MEASUREMENT, base) for what in NUMBERS]
     made += [
         _info_analyzer('analyzer_video_tracks', 'tracks', Schema((Field('container', 'str'), Field('tracks', 'list'))),
                        base),
@@ -86,6 +84,13 @@ def effectors(settings, processes):
                   session=ExternalClass('modules.video_audio.effectors.external_environment.video', 'StoryboardSession'),
                   pairs=tuple((hint, out) for hint in hints for out in ('image/png', 'image/bgra8')),
                   parameters=base + (Field('count', 'int', default=settings.keyframes.count),) + _span(),
+                  output_stream=True, routable=False, lossy=True, **pool),
+        Converter(name=frame_sampling.EFFECTOR,
+                  session=ExternalClass('modules.video_audio.effectors.external_environment.video',
+                                        'FrameSamplesSession'),
+                  pairs=tuple((hint, out) for hint in hints for out in ('image/png', 'image/bgra8')),
+                  parameters=base + (Field('times_s', 'list'), Field('crop', 'list', default=[]),
+                                     Field('png', 'bool', default=False)),
                   output_stream=True, routable=False, lossy=True, **pool),
         Converter(name='converter_video_subtitles',
                   session=ExternalClass('modules.video_audio.effectors.external_environment.video', 'SubtitlesSession'),

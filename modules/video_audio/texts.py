@@ -25,12 +25,25 @@ TEXTS = {
                   'en': 'the task is too heavy or unusual to process: take a shorter fragment and try again.'},
     'failed': {'ru': 'обработка не удалась; подробности доступны оператору.',
                'en': 'processing failed; diagnostics are available to the operator.'},
+    'operator_diagnostics': {'ru': 'Подробности доступны оператору.',
+                             'en': 'Diagnostics are available to the operator.'},
+    'effector_input_rejected': {'ru': 'Эффектор отклонил входные данные.', 'en': 'The effector rejected the input.'},
     'unsupported_audio': {'ru': 'этот формат или режим чтения звука не поддерживается.',
                           'en': 'this audio format or reading mode is not supported.'},
     'malformed_audio': {'ru': 'звуковой файл или отсчёты повреждены.', 'en': 'the audio file or samples are damaged.'},
     'malformed_video': {'ru': 'видеоконтейнер повреждён или недоступен.', 'en': 'the video container is damaged or unavailable.'},
     'video_argument': {'ru': 'запрошенная дорожка, формат или режим чтения видео недоступны.',
                        'en': 'the requested track, format or video reading mode is unavailable.'},
+    'frame_times_required': {'ru': 'Укажите хотя бы один момент отбора кадров.',
+                             'en': 'Give at least one valid time to sample a frame.'},
+    'frame_crop_format': {'ru': 'Кроп задаётся как WxH или WxH+X+Y в пикселях, с положительными W и H.',
+                          'en': 'Give crop as WxH or WxH+X+Y in pixels with positive W and H.'},
+    'frame_crop_outside': {'ru': 'Прямоугольник кропа выходит за границы выбранного кадра.',
+                           'en': 'The crop rectangle is outside the selected frame.'},
+    'frame_decode_unavailable': {'ru': 'Не удалось прочитать запрошенный видеокадр.',
+                                  'en': 'The requested video frame could not be decoded.'},
+    'frame_sample': {'ru': 'Кадр {index} · запрос {requested} · время кадра {actual}',
+                     'en': 'Frame {index} · requested {requested} · frame time {actual}'},
     'audio_argument': {'ru': 'входы или параметры несовместимы с этим замером.',
                        'en': 'the inputs or parameters are incompatible with this measurement.'},
     'progress_decode': {'ru': 'Идёт декодирование.', 'en': 'Decoding.'},
@@ -38,6 +51,21 @@ TEXTS = {
     'progress_spectrum': {'ru': 'Идёт расчёт спектра.', 'en': 'Calculating the spectrum.'},
     'progress_frames': {'ru': 'Читаются кадры.', 'en': 'Reading frames.'},
     'storyboard_preview': {'ru': 'Кадр {index} · {time}', 'en': 'Frame {index} · {time}'},
+    'storyboard_assembling': {'ru': 'Кадры извлечены ({count}). Собираю коллаж.',
+                             'en': 'Frames extracted ({count}). Assembling the storyboard.'},
+    'progress_storyboard': {'ru': 'Идёт сборка коллажа.', 'en': 'Assembling the storyboard.'},
+    'storyboard_extract_failed': {'ru': 'Извлечение кадров прервалось. {reason}',
+                                 'en': 'Frame extraction failed. {reason}'},
+    'storyboard_assemble_failed': {'ru': 'Кадры извлечены ({count}). Коллаж не собран. {reason}',
+                                  'en': 'Frames extracted ({count}). Storyboard assembly failed. {reason}'},
+    'storyboard_encode_failed': {'ru': 'Кадры извлечены ({count}). Не удалось закодировать результат в PNG. {reason}',
+                                 'en': 'Frames extracted ({count}). Could not encode the result as PNG. {reason}'},
+    'storyboard_write_failed': {'ru': 'Кадры извлечены ({count}). Результат не записан. {reason}',
+                                'en': 'Frames extracted ({count}). Could not write the result. {reason}'},
+    'storyboard_input_limit': {'ru': 'Сырые кадры занимают {size} байт при пределе чтения {limit} байт. '
+                                    'Запросите меньше кадров.',
+                               'en': 'Raw frames take {size} bytes and the read limit is {limit} bytes. '
+                                     'Request fewer frames.'},
     'progress_process': {'ru': 'Идёт обработка.', 'en': 'Processing.'},
     'progress_items': {'ru': 'Подготовлено {done} из {total}.', 'en': 'Prepared {done} of {total}.'},
     'progress_measured': {'ru': 'Измерено звуков: {done} из {total}.', 'en': 'Measured {done} of {total} sounds.'},
@@ -62,9 +90,10 @@ TEXTS = {
                    'en': 'format: {format}; duration: {duration}; sample rate: {rate} Hz; channels: {channels}; '
                          'sample format: {sample_format}; bitrate: {bitrate} kbit/s; peak: {peak} dB; mean: {mean} '
                          'dB; silence: {silence}%'},
-    'video_info': {'ru': 'контейнер: {container}; длительность: {duration}; кадр: {width}x{height}; частота кадров: '
+    'unknown_measurement': {'ru': 'невозможно определить', 'en': 'cannot be determined'},
+    'video_info': {'ru': 'контейнер: {container}; длительность: {duration}; кадр: {size}; частота кадров: '
                          '{fps}; кадров: {frames}; кадры читаются: {decodable}; дорожки: {tracks}',
-                   'en': 'container: {container}; duration: {duration}; frame: {width}x{height}; frame rate: {fps}; '
+                   'en': 'container: {container}; duration: {duration}; frame: {size}; frame rate: {fps}; '
                          'frames: {frames}; frames decodable: {decodable}; tracks: {tracks}'},
     'no_files_door': {'ru': 'файлы недоступны: модуль файлов не загружен; дайте звук или видео вложением.',
                       'en': 'files are not available: the files module is not loaded; give the audio or video as an '

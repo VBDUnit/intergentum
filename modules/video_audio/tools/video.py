@@ -3,15 +3,18 @@
 """Тулы видео (арх §7.2): сведения, кадр, кадры, раскадровка, субтитры, звуковая дорожка, звук текстом. Резать и
 пережимать видео нельзя — кодировщика видео нет; описания говорят это прямо. Снапшот-контракт у всех — «рестарт».
 
-Кадры — эффектором ключевых кадров модуля (сырьё `image/bgra8`), дальше png маршрутом ядра; раскадровка — эффектором
-раскадровки модуля картинок по имени (реплики субтитров в подписях — мета `frame_captions`); нет его — кадры сырьём."""
+Одиночный кадр идёт через эффектор ключевых кадров и маршрут PNG. Точная выборка идёт отдельным потоком с PTS.
+Раскадровку собирает эффектор модуля картинок (реплики субтитров в мете `frame_captions`)."""
+from decimal import Decimal
+
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
+from kernel.multimodal import EffectorExecutionError, EffectorInputError
 from kernel.tools import ToolArgument
-from modules.video_audio import storyboard, texts
+from modules.video_audio import frame_sampling, storyboard, texts
 from modules.video_audio.tools.common import (GROUP_VIDEO, TIMEOUT_INFO, TIMEOUT_VIDEO, Refusal, clock, deliver,
-                                              descriptor, effector, encode, flag, invoke, number, png_or_raw, raw_of, refusing,
-                                              seconds, text, video_input)
+                                              descriptor, effector, effector_input_reason, encode, flag, invoke, number,
+                                              png_or_raw, png_route, raw_of, refusing, seconds, text, video_input)
 
 from modules.video_audio.tools.progress import Progress
 
@@ -55,14 +58,19 @@ async def video_info(video=None, path=''):
     found = await invoke('analyzer_video_info', chunk)
     if found['error']:
         raise Refusal(texts.text('broken', error=found['error']))
-    tracks = ', '.join(f'{t["kind"]} {t["codec"]}' + (f' [{t["language"]}]' if t['language'] not in ('', 'und')
-                                                       else '') + ('' if t['is_supported'] else
-                                                                   f' ({texts.text("not_supported")})')
+    unknown = texts.text('unknown_measurement')
+    width, height = found['width_px'], found['height_px']
+    size = unknown if None in (width, height) else f'{width}x{height}'
+    duration, fps, frames = found['duration_s'], found['frame_rate_fps'], found['frame_count']
+    tracks = ', '.join(f'{t["kind"]} {t["codec"] if t["codec"] not in ("", "?") else unknown}'
+                       + (f' [{t["language"]}]' if t['language'] not in ('', 'und') else '')
+                       + ('' if t['is_supported'] else f' ({texts.text("not_supported")})')
                        for t in found['tracks'])
-    return texts.text('video_info', container=found['container'], duration=clock(found['duration_s']),
-                      width=found['width_px'], height=found['height_px'], fps=round(found['frame_rate_fps'], 3),
-                      frames=found['frame_count'], decodable=texts.text('yes' if found['is_decodable'] else 'no'),
-                      tracks=tracks or '—')
+    return texts.text('video_info', container=found['container'], size=size,
+                      duration=clock(duration) if duration is not None else unknown,
+                      fps=(round(fps, 3) or fps) if fps is not None else unknown,
+                      frames=frames if frames is not None else unknown,
+                      decodable=texts.text('yes' if found['is_decodable'] else 'no'), tracks=tracks or '—')
 
 
 @refusing
@@ -80,42 +88,93 @@ def _times(times, span, step, limit):
         pace = number(step, 'step', 0.1, default=1.0)
         if fragment['to_s'] < 0:
             raise ValueError('give times, or to (the end of the fragment) with step')
-        found, at = [], fragment['from_s']
-        while at < fragment['to_s'] and len(found) <= limit:
-            found.append(at)
+        at = Decimal(str(fragment['from_s']))
+        end = Decimal(str(fragment['to_s']))
+        pace = Decimal(str(pace))
+        found = []
+        while at < end and len(found) <= limit:
+            found.append(float(at))
             at += pace
     if len(found) > limit:
         raise Refusal(texts.text('too_many_frames', count=len(found), limit=limit))
+    if not found:
+        raise Refusal(texts.text('frame_times_required'))
     return found
 
 
 def _video_frames(limit):
     @refusing
-    async def video_frames(times, step, video=None, path='', **span):
-        chunk = await video_input(video, path)
-        await _decodable(chunk)
+    async def video_frames(times, step, video=None, path='', crop='', **span):
         chosen = _times(times, span, step, limit)
-        frames = []
+        try:
+            rect = frame_sampling.parse_crop(crop)
+        except ValueError:
+            raise Refusal(texts.text('frame_crop_format')) from None
+        chunk = await video_input(video, path)
         progress = Progress()
-        for at in chosen:
-            await progress.ctx.kernel_wait_world_resumed_async()
-            frames.append(await _frame(chunk, at, True))
-            progress.show('progress_items', done=len(frames), total=len(chosen))
-        return frames
+        # Как у одиночного кадра: при доступном PNG — картинка, иначе сырьё. Пакет кодируется на стороне сеанса.
+        parameters = {'times_s': chosen, 'crop': rect, 'png': png_route() is not None}
+        return await progress.run(_read_frame_samples(chunk, parameters, progress), 'progress_frames')
     return video_frames
+
+
+async def _read_frame_samples(chunk, parameters, progress):
+    chosen = parameters['times_s']
+    samples = {}
+    async with effector(frame_sampling.EFFECTOR).session_async(chunk, parameters) as stream:
+        async for frame in stream:
+            await progress.ctx.kernel_wait_world_resumed_async()
+            found, info = frame.meta.find_visible(frame_sampling.SAMPLE_KEY)
+            if not found:
+                raise RuntimeError('a sampled frame has no request index or timestamp')
+            index, pts = info['index'], info['pts_s']
+            actual = texts.text('unknown_measurement') if pts is None else clock(pts)
+            label = texts.text('frame_sample', index=index + 1, requested=clock(chosen[index]), actual=actual)
+            label = TextChunk(label, type_hint='text/plain')
+            samples[index] = (label, frame)
+            progress.show('progress_items', done=len(samples), total=len(chosen))
+    if len(samples) != len(chosen):
+        raise RuntimeError('frame sampling ended before returning all requested frames')
+    return [part for index in range(len(chosen)) for part in samples[index]]
 
 
 @refusing
 async def video_storyboard(count, video=None, path='', dest='', **span):
     chunk = await video_input(video, path)
-    await _decodable(chunk)
     parameters = _span(span) | {'count': int(number(count, 'count', 1, 64))}
-    progress = Progress()
-    raw = await progress.run(_read_storyboard(chunk, parameters, progress), 'progress_frames')
-    collage = effector('processor_image_storyboard')
-    if collage is not None:
-        raw = await collage.invoke_async(raw)
-    return await deliver(await png_or_raw(raw), dest)
+    stage = 'storyboard_extract_failed'
+    frame_count = 0
+    try:
+        await _decodable(chunk)
+        progress = Progress()
+        raw, frame_count = await progress.run(_read_storyboard(chunk, parameters, progress), 'progress_frames')
+        collage = effector('processor_image_storyboard')
+        if collage is not None:
+            stage = 'storyboard_assemble_failed'
+            progress = Progress()
+            await progress.ctx.kernel_wait_world_resumed_async()
+            progress.show('storyboard_assembling', immediate=True, count=frame_count)
+            raw = await progress.run(collage.invoke_async(raw), 'progress_storyboard')
+        stage = 'storyboard_encode_failed'
+        image = await png_or_raw(raw)
+        stage = 'storyboard_write_failed'
+        return await deliver(image, dest)
+    except Refusal as refusal:
+        reason = str(refusal)
+    except EffectorInputError as error:
+        reason = _storyboard_input_reason(error)
+    except EffectorExecutionError:
+        reason = texts.text('operator_diagnostics')
+    return texts.text(stage, count=frame_count, reason=reason)
+
+
+def _storyboard_input_reason(error):
+    code, _, details = error.text.partition(':')
+    if code == 'images.storyboard_input_limit':
+        size, _, limit = details.partition(':')
+        if all(value.isascii() and value.isdecimal() for value in (size, limit)):
+            return texts.text('storyboard_input_limit', size=size, limit=limit)
+    return effector_input_reason(error, fallback='effector_input_rejected')
 
 
 async def _read_storyboard(chunk, parameters, progress):
@@ -124,9 +183,9 @@ async def _read_storyboard(chunk, parameters, progress):
         async for frame in stream:
             await progress.ctx.kernel_wait_world_resumed_async()
             if frame.type_hint == 'image/bgra8':
-                return frame
+                return frame, frame_number
+            frame_number += 1
             if progress.activity is not None:
-                frame_number += 1
                 found, at = frame.meta.find_visible(storyboard.TIME_KEY)
                 if not found:
                     raise RuntimeError('a storyboard preview has no timestamp')
@@ -234,12 +293,16 @@ def tools(settings):
            'exact.',
            (VIDEO, ToolArgument('at', 'text', text('время кадра', 'the time of the frame')),
             _optional('exact', 'true — точно, false — быстро', 'true: exact, false: fast', 'false'))), video_frame),
-        (d('video_frames', f'Набор кадров картинками: по списку времён (times через запятую) или шагом step во '
-                           f'фрагменте from–to. Не больше {settings.frames.max_per_call} кадров за вызов.',
-           f'A set of frames as pictures: by a list of times (times, comma-separated) or every step seconds in the '
-           f'fragment from–to. At most {settings.frames.max_per_call} frames per call.',
+        (d('video_frames', f'Точные кадры по списку времён (times через запятую) или шагом step во фрагменте from–to. '
+                           f'У каждой картинки время запроса и время кадра, если оно известно. Максимум '
+                           f'{settings.frames.max_per_call} кадров.',
+           f'Exact frames by a list of times (times, comma-separated) or every step seconds in the fragment from–to. '
+           f'Each picture includes the requested time and the frame time, when known. At most '
+           f'{settings.frames.max_per_call} frames.',
            (VIDEO, _optional('times', 'времена через запятую', 'times separated by commas')) + span +
-           (_optional('step', 'шаг, секунды (не меньше 0.1)', 'step, seconds (0.1 or more)'),)),
+           (_optional('step', 'шаг, секунды (не меньше 0.1)', 'step, seconds (0.1 or more)'),
+            _optional('crop', 'область кадра WxH или WxH+X+Y, пиксели; пусто — весь кадр',
+                      'frame region WxH or WxH+X+Y, in pixels; empty: the whole frame'))),
          _video_frames(settings.frames.max_per_call)),
         (d('video_storyboard', 'Раскадровка фрагмента: count точек отбора равномерно. Превью уникальных кадров '
                                'появляются в ленте тула по мере чтения. Итог — одна картинка с временами и субтитрами.',

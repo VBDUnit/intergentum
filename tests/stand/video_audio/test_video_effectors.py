@@ -18,6 +18,20 @@ class VideoEffectorsStand(VideoAudioStandCase):
         rate = await self.effector('analyzer_video_frame_rate').invoke_async(self.golden('video.ts', 'video/mp2t'))
         self.assertAlmostEqual(rate['value'], 25.0, places=1)
 
+    async def test_unknown_measurements_are_preserved_by_both_analyzers(self):
+        mkv = await self.mkv_with_unknown_measurements()
+        info = await self.effector('analyzer_video_info').invoke_async(mkv)
+        self.assertEqual(info['error'], '')
+        self.assertFalse(info['is_decodable'])
+        self.assertEqual(info['height_px'], 240)
+        self.assertGreater(info['frame_count'], 0)
+        for source, measure in (('duration_s', 'duration_ms'), ('frame_rate_fps', 'frame_rate'), ('width_px', 'width')):
+            with self.subTest(measure=measure):
+                self.assertIsNone(info[source])
+                result = await self.effector(f'analyzer_video_{measure}').invoke_async(mkv)
+                self.assertIsNone(result['value'])
+        self.assert_no_warnings(self.kernel)
+
     async def test_extract_audio_and_subtitles(self):
         out = await self.effector('converter_video_x_matroska_extract').invoke_async(
             self.golden('video.mkv', 'video/x-matroska'))
@@ -84,6 +98,20 @@ class VideoAssertionsStand(VideoAudioStandCase):
         self.assertIs(await self.check_async(tree, policy), True)
         policy['model']['limits']['video']['formats'] = ['video/mp4']
         self.assertIn('does not take', str(await self.check_async(tree, policy)))
+
+    async def test_unknown_measurements_do_not_satisfy_an_active_limit(self):
+        mkv = await self.mkv_with_unknown_measurements()
+        spec = {'assert': 'video.width', 'inner': {'assert': 'num.in_range', 'min': 0, 'max': 640}}
+        self.assertIn('frame width cannot be determined', str(await self.check_async(spec, mkv)))
+        tree = {'assert': 'video.within_model_limits'}
+        limits = {'formats': ['video/x-matroska'], 'max_duration_sec': 60, 'max_side': 640, 'max_bytes': 0}
+        policy = {'chunk': mkv, 'type': 'video/x-matroska', 'model': {'limits': {'video': limits}}}
+        self.assertIn('duration cannot be determined', str(await self.check_async(tree, policy)))
+        limits['max_duration_sec'] = 0
+        self.assertIn('frame size cannot be determined', str(await self.check_async(tree, policy)))
+        limits['max_side'] = 0
+        self.assertIs(await self.check_async(tree, policy), True)
+        self.assert_no_warnings(self.kernel)
 
 
 class VideoCompressStand(VideoAudioStandCase):

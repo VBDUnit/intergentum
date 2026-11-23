@@ -16,8 +16,9 @@ class Progress:
                          if self.ctx.kernel_find_current_tool_atomic() else None)
         self.clock = self.ctx.kernel_create_stopwatch_atomic(INTERVAL) if self.activity is not None else None
 
-    def show(self, key, **values):
-        if self.clock is not None and self.clock.expired and not self.ctx.kernel_is_world_paused_atomic():
+    def show(self, key, *, immediate=False, **values):
+        if (self.clock is not None and (immediate or self.clock.expired)
+                and not self.ctx.kernel_is_world_paused_atomic()):
             text = TextChunk(texts.text(key, **values))
             self.activity.feed.add_message_atomic(Message((text,), author=self.activity.id))
             self.clock.restart()

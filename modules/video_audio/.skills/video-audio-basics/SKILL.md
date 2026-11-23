@@ -1306,8 +1306,8 @@ tools:
                 - assert: str.as_number
                   inner:
                     assert: num.is_finite_in_range
-                    min: -10
-                    max: 10
+                    min: -20
+                    max: 20
       from:
         constraint: |
           assert: bool.at_least_n
@@ -1318,7 +1318,7 @@ tools:
               max: 0
             - assert: video_audio.time_in_range
               min: 0
-              max: 10
+              max: 20
       to:
         constraint: |
           assert: bool.at_least_n
@@ -1329,7 +1329,7 @@ tools:
               max: 0
             - assert: video_audio.time_in_range
               min: 0
-              max: 10
+              max: 20
   - tool: audio_summarize
     arguments:
       audio:
@@ -1610,6 +1610,9 @@ tools:
                     assert: num.is_finite_in_range
                     min: 0.1
                     max: 3600
+      crop:
+        constraint: |
+          assert: video_audio.crop_is_valid
   - tool: video_storyboard
     arguments:
       video:
@@ -2167,7 +2170,8 @@ deny: []
 1. **Facts.** video_info: container, length, frame size, tracks, whether the frames can be decoded.
 2. **Storyboard.** video_storyboard shows the whole clip as one picture with times and subtitle lines under the
    frames. Start here instead of pulling frames one by one.
-3. **Closer.** video_storyboard with from/to for a part, or video_frames with a step, where something happens.
+3. **Closer.** Use video_frames with times or a from/to window and step. Each image has the requested and actual
+   frame time. To inspect a region, set crop to WxH+X+Y in pixels, for example `960x540+1301+801`.
 4. **Words.** video_subtitles for the subtitle lines with times; video_extract_audio for the sound as WAV (format=copy — the track as is, much lighter);
    video_audio_text for the sound as text if you cannot hear.
 5. **One frame large.** video_frame at the exact moment (exact=true when the exact frame matters).

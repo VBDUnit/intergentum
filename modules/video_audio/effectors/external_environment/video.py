@@ -12,10 +12,13 @@
 - ключевые кадры (`KeyframesSession`): N кадров равномерно по ролику перемоткой к ближайшему ключевому — одним
   многокадровым сырьём `image/bgra8`; длительность кадра — промежуток до следующего взятого, реплики субтитров —
   в мете `frame_captions`;
+- точная выборка (`FrameSamplesSession`): кадры в заданные моменты, по одному изображению с PTS и номером запроса;
 - субтитры (`SubtitlesSession`): реплики дорожки с временами текстом.
 
 Режим параллельности — `parallel="auto"` либы: сессия сама декодирует пачками кусков между ключевыми кадрами в
 процессах двери; число процессов — `processes` (предел из `[decode].max_processes`)."""
+import math
+from copy import copy
 from fractions import Fraction
 from functools import wraps
 
@@ -23,7 +26,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import END_OF_STREAM, EffectorInputError, EffectorSession, SingleShotSession
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
-from modules.video_audio import pcm, rawimage, storyboard
+from modules.video_audio import frame_sampling, pcm, rawimage, storyboard
 from modules.video_audio.effectors.external_environment.video_host import ChunkPath, install
 from modules.video_audio.lib import microaudio, microimg, microvideo
 
@@ -74,14 +77,38 @@ def _track(info):
             'reason': info.reason or '', 'language': info.language or '', 'title': info.title or ''}
 
 
+def _positive(value):
+    return value if value is not None and 0 < value < math.inf else None
+
+
+def _measurement(value):
+    if value is None:
+        return None
+    try:
+        return _positive(float(value))
+    except OverflowError:
+        return None
+
+
+def _estimated_timeline(track):
+    """Annex B без VUI получает рабочую частоту для навигации, у либы отмечено её происхождение."""
+    return track is not None and track.extra.get('fps_from') == 'default'
+
+
 def describe(session):
-    """Сведения ролика словарём (значение структуры анализаторов)."""
+    """Сведения ролика словарём. Неизвестные числовые параметры — None."""
     info = session.info
-    video = info.video_tracks[0].format if info.video_tracks else None
-    return {'container': info.container, 'duration_s': _seconds(info.duration),
-            'width_px': video.width if video else 0, 'height_px': video.height if video else 0,
-            'frame_rate_fps': float(video.fps) if video and video.fps else 0.0,
-            'frame_count': int(info.frame_count or 0),
+    track = info.video_tracks[0] if info.video_tracks else None
+    video = track.format if track is not None else None
+    estimated = _estimated_timeline(track)
+    duration = None if estimated else _measurement(info.duration)
+    if duration is not None and not math.isfinite(duration * 1000.0):
+        duration = None
+    return {'container': info.container, 'duration_s': duration,
+            'width_px': _positive(video.width) if video else None,
+            'height_px': _positive(video.height) if video else None,
+            'frame_rate_fps': _measurement(video.fps) if video and not estimated else None,
+            'frame_count': _positive(info.frame_count),
             'tracks': [_track(t) for t in info.video_tracks + info.audio_tracks + info.subtitle_tracks],
             'is_decodable': bool(info.video_tracks) and session.video_status is None,
             'has_subtitles': any(t.supported for t in info.subtitle_tracks), 'error': ''}
@@ -89,13 +116,13 @@ def describe(session):
 
 def broken(error):
     """Сведения ролика, чей контейнер либа не разобрала: пусто, кадры не читаются, `error` — почему."""
-    return {'container': '', 'duration_s': 0.0, 'width_px': 0, 'height_px': 0, 'frame_rate_fps': 0.0,
-            'frame_count': 0, 'tracks': [], 'is_decodable': False, 'has_subtitles': False,
+    return {'container': '', 'duration_s': None, 'width_px': None, 'height_px': None, 'frame_rate_fps': None,
+            'frame_count': None, 'tracks': [], 'is_decodable': False, 'has_subtitles': False,
             'error': type(error).__name__}
 
 
 class InfoSession(SingleShotSession):
-    """Сведения целиком (`measure` = `all`) или одно число / признак (`{value: …}`)."""
+    """Сведения целиком (`measure` = `all`) или один показатель (`{value: …}`)."""
 
     @_video_input
     def process(self, input, parameters):
@@ -112,7 +139,8 @@ class InfoSession(SingleShotSession):
         if what == 'all':
             return found
         if what == 'duration_ms':
-            return {'value': found['duration_s'] * 1000.0}
+            seconds = found['duration_s']
+            return {'value': None if seconds is None else seconds * 1000.0}
         if what == 'tracks':
             return {'container': found['container'], 'tracks': found['tracks']}
         return {'value': found[{'width': 'width_px', 'height': 'height_px', 'frame_rate': 'frame_rate_fps'}
@@ -240,9 +268,9 @@ def _caption(session, at):
     return ' '.join(' '.join((cue.plain or '').split()) for cue in session.subtitles.at(at)).strip()
 
 
-def _bgra(image):
+def _picture(image):
     frame = microimg.make_frame(image.width, image.height, 'bgr8', bytes(image.to_bgr()))
-    return microimg.convert(frame, 'bgra8').data
+    return microimg.convert(frame, 'bgra8')
 
 
 class KeyframesSession(SingleShotSession):
@@ -297,7 +325,7 @@ def _selected_frames(session, parameters, count, start, end):
         if size is None:
             size = dimensions
         if dimensions == size:
-            yield pts, size, _bgra(image), _caption(session, at)
+            yield pts, size, _picture(image).data, _caption(session, at)
 
 
 def _frame_strip(picked, end):
@@ -333,16 +361,15 @@ def _storyboard_frames(input, parameters):
     yield _frame_strip(picked, end)
 
 
-class StoryboardSession(EffectorSession):
-    """Превью отобранных кадров по одному, затем многокадровое сырьё для итогового коллажа."""
-
+class _VideoStreamSession(EffectorSession):
+    """Поток кадров: генератор владеет сессией декода и закрывает её при отмене."""
     def open(self, input):
         self.input = input
         self.stream = None
 
     def setup(self, parameters):
         self.close()
-        self.stream = _storyboard_frames(self.input, parameters)
+        self.stream = self.frames(self.input, parameters)
 
     @_video_input
     def next(self):
@@ -351,3 +378,55 @@ class StoryboardSession(EffectorSession):
     def close(self):
         if self.stream is not None:
             self.stream.close()
+
+
+class StoryboardSession(_VideoStreamSession):
+    """Превью отобранных кадров по одному, затем многокадровое сырьё для итогового коллажа."""
+
+    frames = staticmethod(_storyboard_frames)
+
+
+def _crop_frame(image, crop):
+    x, y, width, height = crop
+    if x + width > image.width or y + height > image.height:
+        raise EffectorInputError('video_audio.frame_crop_outside')
+    # Декодер держит полный кадр в своём окне. Цветовое преобразование читает видимую область копии описания.
+    cropped = copy(image)
+    cropped.crop_x += x
+    cropped.crop_y += y
+    cropped.width, cropped.height = width, height
+    return cropped
+
+
+def _frame_samples(input, parameters):
+    times, crop = parameters['times_s'], parameters['crop']
+    if not times or not all(type(at) in (int, float) and 0 <= at < math.inf for at in times):
+        raise EffectorInputError('video_audio.frame_times_required')
+    if crop and not frame_sampling.valid_crop(crop):
+        raise EffectorInputError('video_audio.frame_crop_format')
+    with _open(input, parameters) as session:
+        if session.video_status is not None:
+            raise EffectorInputError('video_audio.frame_decode_unavailable')
+        estimated = _estimated_timeline(session.info.video_tracks[0])
+        # Движение вперёд сохраняет курсор декодера внутри GOP. Номер возвращает результат на место в ответе.
+        for index, at in sorted(enumerate(times), key=lambda item: item[1]):
+            session.seek(at, exact=True)
+            frame = session.read()
+            if frame is None or frame.video is None:
+                raise EffectorInputError('video_audio.frame_decode_unavailable')
+            image = frame.video
+            pts = _seconds(image.pts) if image.pts is not None and not estimated else None
+            picture = _picture(_crop_frame(image, crop) if crop else image)
+            if parameters['png']:
+                chunk = DetachedBinaryChunk(microimg.encode_png(picture), type_hint='image/png', extension='png')
+            else:
+                chunk = rawimage.to_chunk(picture.meta.width, picture.meta.height, [picture.data],
+                                          source_format='video')
+            chunk.meta.set(AREA_SEMILOCAL, frame_sampling.SAMPLE_KEY, {'index': index, 'pts_s': pts})
+            yield chunk
+
+
+class FrameSamplesSession(_VideoStreamSession):
+    """Отдельные картинки в запрошенные моменты, с указанием фактического PTS."""
+
+    frames = staticmethod(_frame_samples)
