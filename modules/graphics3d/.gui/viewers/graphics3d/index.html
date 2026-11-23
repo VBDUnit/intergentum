@@ -102,7 +102,8 @@ var TEXT = {
         nogl: 'Просмотр недоступен: браузер не поддерживает WebGL2.', drop: 'Перетащите .glb или нажмите «Открыть…»',
         bad: 'Файл не читается: ', report: 'приближено: ',
         top: 'Верх', bottom: 'Низ', left: 'Лево', right: 'Право', front: 'Перед', back: 'Зад', view3d: '3D',
-        persp: 'Перспектива', orthoV: 'Ортография', level: 'Уровень', labels: 'Подписи', quality: 'Качество' },
+        persp: 'Перспектива', orthoV: 'Ортография', level: 'Уровень', labels: 'Подписи',
+        hideLabelsWhileRotating: 'Скрыть текст при вращении', quality: 'Качество' },
   en: { wire: 'Wireframe', flat: 'Flat', smooth: 'Smooth', hq: 'Quality', markup: 'Markup',
         shadows: 'Shadows', reflections: 'Reflections', edges: 'Edges', diag: 'Diagonals', hard: 'Hard only', sil: 'Silhouette',
         wirex: 'Wireframe (see-through)', fxaa: 'FXAA', low: 'Low', medium: 'Medium', high: 'High',
@@ -114,7 +115,8 @@ var TEXT = {
         nogl: 'Viewer unavailable: this browser has no WebGL2.', drop: 'Drop a .glb or press “Open…”',
         bad: 'Cannot read the file: ', report: 'approximated: ',
         top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right', front: 'Front', back: 'Back', view3d: '3D',
-        persp: 'Perspective', orthoV: 'Orthographic', level: 'Level', labels: 'Labels', quality: 'Quality' }
+        persp: 'Perspective', orthoV: 'Orthographic', level: 'Level', labels: 'Labels',
+        hideLabelsWhileRotating: 'Hide text while rotating', quality: 'Quality' }
 };
 
 var $ = function (id) { return document.getElementById(id); };
@@ -127,6 +129,7 @@ var canvas = $('cv'), host = $('host');
 var MODES = ['wire', 'wirex', 'flat', 'smooth', 'hq', 'markup'];
 function isWire(m) { return m === 'wire' || m === 'wirex'; }
 var S = { v: 1, mode: 'hq', shadows: true, edges: true, diag: false, hard: true, sil: true, labels: true,
+          hideLabelsWhileRotating: true,
           fxaa: null, quality: 'medium', scale: 1.0, level: 'surface', cam: null, autoRotate: true, rotationSeconds: 3,
           reflections: true };                     // отражение окружения (ТЗ_ОКРУЖЕНИЕ E0; цепочка в снимке — E5)
 var lang = 'ru', theme = 'dark', layout = 'panel', wheel = !window.viewer, openButton = !window.viewer;
@@ -1610,7 +1613,7 @@ function clearLabels() {
 function updateLabels(G, V, P) {
   var i;
   if (S.mode !== 'markup' || !S.labels || !model.faceTotal) { clearLabels(); return; }
-  if (moving()) { $('labels').style.display = 'none'; labelKey = ''; return; }
+  if (S.hideLabelsWhileRotating && moving()) { $('labels').style.display = 'none'; labelKey = ''; return; }
   var T = R.target, ck = [S.level, T.w, T.h, Array.prototype.join.call(V, ','), Array.prototype.join.call(P, ',')].join('|');
   var lc = $('labels');
   lc.style.left = canvas.style.left; lc.style.top = canvas.style.top; lc.style.width = canvas.style.width; lc.style.height = canvas.style.height;
@@ -1910,6 +1913,7 @@ function menuItems(key) {
       ['face', 'surface', 'node'].forEach(function (l) {
         it.push({ k: 'level_' + l, text: t(l), radio: true, on: S.level === l, keep: true, act: function () { S.level = l; } }); });
       it.push('sep'); tog('labels', t('labels'));
+      tog('hideLabelsWhileRotating', t('hideLabelsWhileRotating'));
     }
   } else if (key === 'edges') {
     if (!isWire(S.mode)) tog('edges', t('edges'));
@@ -2143,6 +2147,7 @@ function setState(s) {
   if (MODES.indexOf(S.mode) < 0) S.mode = 'hq';
   if (typeof s.autoRotate === 'boolean') S.autoRotate = s.autoRotate;
   else if (s.cam) S.autoRotate = false;
+  if (typeof s.hideLabelsWhileRotating === 'boolean') S.hideLabelsWhileRotating = s.hideLabelsWhileRotating;
   if ([2, 3, 5].indexOf(s.rotationSeconds) >= 0) S.rotationSeconds = s.rotationSeconds;
   rotationTime = null;
   S.cam = s.cam || null;
