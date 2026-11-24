@@ -33,11 +33,8 @@
 """
 import dataclasses
 
-from kernel.modules import FUNCTION_NON_ATOMIC
-from kernel.modules.errors import ModuleNotLoadedError, ModuleUnloadingError, PublicFunctionNotFoundError
 from kernel.notifications import SEVERITY_WARNING
 from sync.collections_concurrent import ConcurrentDict, ConcurrentQueue
-from sync.threads import run_blocking
 
 from modules.gui import state
 from modules.gui.server import auth, channel
@@ -46,9 +43,6 @@ from modules.gui.server.live import BINARY, WINDOW, body_content_type
 
 CALL = 'gui_custom_tab_call'
 FRAMES = 'gui_world_view_frames'
-#: Читатель формата I/P одинаков для кадров любого поставщика.
-POSITION_READER = 'recorder'
-PREPARE_POSITION = 'recorder_prepare_position_frames'
 BODY = 'gui_world_view_body'
 BODY_PREFIX = '/api/world_view/body/'
 TAB_EVENTS = ('opened', 'closed', 'shown', 'hidden')
@@ -72,7 +66,6 @@ class WorldView:
     intent: int = 0
     complete: bool = False
     shown: bool = False
-    history: dict | None = None
     archive_frames: tuple = ()
 
     def notice(self):
@@ -298,7 +291,7 @@ class Windows:
             same = was is not None and was.module == module and was.source == source
             entry = WorldView(module, tab, source, spec.get('position'), spec.get('banner'), spec.get('button'),
                               was.cursor if same else None, revision=ticket, intent=intent,
-                              history=was.history if same else None, archive_frames=was.archive_frames if same else ())
+                              archive_frames=was.archive_frames if same else ())
             return dataclasses.replace(c, applied=ticket, view=entry)
         previous = self._update(session.id, change)
         if previous.applied >= ticket or (intent and previous.intent != intent):
@@ -329,21 +322,13 @@ class Windows:
         self._send(session, {'revision': previous.ticket + 1, 'intent': previous.intent})
         self._spawn_event(entry.module, entry.tab, ENDED, {'source': entry.source, 'reason': reason}, context)
 
-    def _prepare_position(self, frame_bytes, previous):
-        ctx = self._ctx
-        try:
-            if ctx.kernel_module_exists_atomic(POSITION_READER) and any(
-                    info.name == PREPARE_POSITION and info.function_class == FUNCTION_NON_ATOMIC
-                    for info in ctx.kernel_get_module_public_functions_atomic(POSITION_READER)):
-                return ctx.kernel_call_module_function_non_atomic(POSITION_READER, PREPARE_POSITION, frame_bytes, previous)
-        except (ModuleNotLoadedError, ModuleUnloadingError, PublicFunctionNotFoundError):
-            return None
-        return None
-
     async def frames(self, args, command):
         """Окно тянет кадры модуля до текущей позиции. `fresh` — мир окна не из этого источника: курсор заново."""
-        entry = self._entry(command)
-        if args.get('revision', entry.revision) != entry.revision:
+        control = self._control(command.session.id)
+        entry = control.view
+        if entry is None:
+            raise Refused('no_world_view')
+        if control.intent != entry.intent or args.get('revision', entry.revision) != entry.revision:
             return {'stale': True, 'revision': entry.revision}
         context = self._contracts.context(command)
         cursor = None if args.get('fresh') else entry.cursor
@@ -363,9 +348,6 @@ class Windows:
         if sum(len(item) for item in frames) > limit:
             raise Refused('failed', f'кадров больше потолка [world_view].frames_max ({limit} Б)')
         reset, more = bool(value.get('reset')), bool(value.get('more'))
-        history = None if reset or args.get('fresh') else entry.history
-        if frames and (reset or history is not None):
-            history = await run_blocking(self._prepare_position, frames, history, sanity=self._server.is_alive)
         chain = () if args.get('fresh') else entry.archive_frames
         if reset:
             chain = tuple(frames)
@@ -375,7 +357,7 @@ class Windows:
         # старой цели или прошлого открытия того же source не может изменить новый просмотр. Клиент, отбросивший
         # уже выданную порцию, обязан запросить fresh; ready подтверждается отдельной командой shown.
         previous = self._update(command.session.id, lambda c: dataclasses.replace(c,
-            view=dataclasses.replace(entry, cursor=value.get('cursor'), complete=not more, history=history, archive_frames=chain,
+            view=dataclasses.replace(entry, cursor=value.get('cursor'), complete=not more, archive_frames=chain,
                                      shown=entry.shown and not (reset or frames or more)))
             if c.view is entry and c.intent == entry.intent else c)
         if previous.view is not entry or previous.intent != entry.intent:

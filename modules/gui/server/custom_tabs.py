@@ -121,6 +121,8 @@ class CustomTabIntents:
         ticket = self._server.windows.ticket(command.session.id, intent)   # до вызова: ответы приходят не по порядку вызовов
         if args.get('world_view_intent') is None:
             intent = self._server.windows.intent_of(command.session.id)
+        elif intent and intent < self._server.windows.intent_of(command.session.id):
+            raise Refused('stale_world_view')
         action = Action(self._server.calls, opener(self._server, command.session, tab.module))
         try:
             context = self._contracts.context(command)

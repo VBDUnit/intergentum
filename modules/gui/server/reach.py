@@ -32,6 +32,9 @@ RECOGNIZER = 'recognizer'
 IS_ALLOWED = 'recognizer_is_tool_allowed'
 TARGETS = 'recognizer_tool_targets'
 HISTORICAL_TARGETS = 'recognizer_historical_tool_targets'
+#: Читатель формата I/P одинаков для кадров любого поставщика.
+POSITION_READER = 'recorder'
+PREPARE_POSITION = 'recorder_prepare_position_frames'
 #: Возможность → тул, право на который её даёт.
 #: Связи — тулы парами (письмо сессии графов 02.11): обычный (своя комната) и `_interroom` (между комнатами); кнопка есть,
 #: если есть право хотя бы на один из пары. Кого с кем можно соединить — по ограничениям права (`link_targets`).
@@ -42,7 +45,7 @@ CREATE_AGENT = 'create_agent'
 
 @remote_control
 class PositionProgress:
-    """Проверка актуальности позиции между запросами одного пакета распознавателя."""
+    """Проверка актуальности между кадрами и запросами одного пакета распознавателя."""
 
     def __init__(self, check):
         self._check = check
@@ -175,22 +178,41 @@ class Reach:
             rights[value] = {'targets': same, 'cross': cross}
         return {'rights': rights, 'incomplete': incomplete}
 
+    def _archive_targets(self, frames, activities, current):
+        """Читать факты только для уже показанной позиции, которая запросила связи."""
+        current()
+        ctx = self._ctx
+        if not ctx.kernel_module_exists_atomic(POSITION_READER) or not any(
+                info.name == PREPARE_POSITION and info.function_class == FUNCTION_NON_ATOMIC
+                for info in ctx.kernel_get_module_public_functions_atomic(POSITION_READER)):
+            raise Refused('unavailable')
+        try:
+            world = ctx.kernel_call_module_function_non_atomic(
+                POSITION_READER, PREPARE_POSITION, frames, progress=PositionProgress(current))
+        except (ModuleNotLoadedError, ModuleUnloadingError, PublicFunctionNotFoundError):
+            raise Refused('unavailable') from None
+        current()
+        if world is None:
+            raise Refused('unavailable')
+        return self._recorded_rights(world, activities, current)
+
     async def message_targets(self, args, command):
         windows = self._server.windows
         if 'world_view_shown' in args:
             proof = args['world_view_shown']
             entry = windows.shown_view(command, proof)
-            if entry.history is None:
+            frames = entry.archive_frames
+            if not frames:
                 raise Refused('unavailable')
             activities = args.get('activities')
             if activities is not None and not isinstance(activities, (list, tuple)):
                 raise Refused('bad_command')
 
             def current():
-                if windows.shown_view(command, proof).history is not entry.history:
+                if windows.shown_view(command, proof).archive_frames is not frames:
                     raise Refused('stale_world_view')
 
-            result = await run_blocking(self._recorded_rights, entry.history, activities, current,
+            result = await run_blocking(self._archive_targets, frames, activities, current,
                                         sanity=self._server.is_alive)
             current()
             return result

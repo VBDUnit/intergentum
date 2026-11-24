@@ -84,28 +84,21 @@ def banner(name, time, position, count):
 
 # --- ответы вкладки -----------------------------------------------------------------------------------------------
 
-async def answer(index, position, window):
-    """Ответ вкладке. `interface` — справка для фронтенда: есть ли в мире этого кадра хоть одна GUI-активность — окну
-    есть куда сесть после «Вернуться сюда» (gui пересаживает окно и на запись другого запуска; решение владельца
-    04.11). Без неё «Вернуться сюда» бекенд не запрещает — система без gui законна; кнопку отсеивает фронтенд вкладки,
-    чтобы окно не потеряло управление."""
+def _show(window, index, position):
+    """Выбрать цель по индексу: кадры GUI запросит отдельно."""
     entries = index.snapshot()
-    entry = entries[position]
-    frame = entry.value(position)
-    frame['count'] = len(entries)
-    return {'world_view': {'source': index.name, 'position': {'at': position, 'epoch': index.epoch},
-                           'banner': banner(index.name, entry.time, position, len(entries)), 'button': BUTTON},
-            'frame': frame,
-            'interface': {'exists': await storage.interface_exists(index, position)}}
-
-
-async def _show(window, index, position):
-    count = index.count()
+    count = len(entries)
     if count == 0:
         raise PlaybackError(f'в записи {index.name} нет кадров')
     position = max(0, min(count - 1, position))
-    watch(window, Watch(index.name, position, index.epoch))
-    return await answer(index, position, window)
+    epoch = index.epoch
+    watch(window, Watch(index.name, position, epoch))
+    entry = entries[position]
+    frame = entry.value(position)
+    frame['count'] = count
+    return {'world_view': {'source': index.name, 'position': {'at': position, 'epoch': epoch},
+                           'banner': banner(index.name, entry.time, position, count), 'button': BUTTON},
+            'frame': frame}
 
 
 async def open_recording(context, name, position=None):
@@ -117,7 +110,7 @@ async def open_recording(context, name, position=None):
     if state.RECORDING.get() is not None:
         await recording.stop()
     target = index.count() - 1 if position is None else _int(position, 'position')
-    return await _show(window, index, target)
+    return _show(window, index, target)
 
 
 def current(context):
@@ -132,7 +125,7 @@ def current(context):
     return window, watch, index
 
 
-async def seek(context, position=None, time=None):
+def seek(context, position=None, time=None):
     window, _, index = current(context)
     if time is not None:
         if not isinstance(time, str):
@@ -140,12 +133,12 @@ async def seek(context, position=None, time=None):
         target = index.nearest(time)
     else:
         target = _int(position, 'position')
-    return await _show(window, index, target)
+    return _show(window, index, target)
 
 
-async def step(context, delta):
+def step(context, delta):
     window, watch, index = current(context)
-    return await _show(window, index, watch.position + _int(delta, 'delta'))
+    return _show(window, index, watch.position + _int(delta, 'delta'))
 
 
 def close(context):

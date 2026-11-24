@@ -8,6 +8,7 @@ import asyncio
 import os
 import shutil
 import tomllib
+from unittest.mock import patch
 
 from kernel.entities.activity import AgentActivityParams
 from kernel.entities.chunks import TextChunk
@@ -17,6 +18,42 @@ from tests._support.frames import as_module
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
 from tests.stand.recorder._support import A, RecorderStandCase, as_activity
+
+
+class PositionCacheTest(RecorderStandCase):
+    SETTINGS_TEXT = '[playback]\nposition_cache_entries = 2\n'
+
+    async def test_cached_positions_reuse_a_prefix_and_evict_the_least_recent(self):
+        name = await self.record_some()
+        _, index = self.state.INDEXES.try_get(name)
+
+        chains = [
+            (await self.call('gui_world_view_frames', name, None, {'at': at, 'epoch': index.epoch}, self.window))['frames']
+            for at in range(3)
+        ]
+        reader = 'recorder_prepare_position_frames'
+        newer = await self.call(reader, chains[2])
+        middle = await self.call(reader, chains[1])
+        self.assertEqual(middle['frame'], index.snapshot()[1].number)
+        self.assertIs(await self.call(reader, chains[1]), middle)
+
+        await self.call(reader, chains[0])
+        self.assertIs(await self.call(reader, chains[1]), middle)
+        reading = self.module('reading')
+        with patch.object(reading, '_parse_frame', wraps=reading._parse_frame) as parse:
+            restored = await self.call(reader, chains[2])
+        self.assertIsNot(restored, newer)
+        self.assertEqual(restored, newer)
+        self.assertEqual([call.args[0] for call in parse.call_args_list], chains[2][len(chains[1]):])
+
+    async def test_positions_larger_than_the_byte_budget_are_not_held(self):
+        name = await self.record_some(('text',))
+        self.state.POSITION_CACHE = self.module('position_cache').PositionCache(256, 1)
+        frames = (await self.call('gui_world_view_frames', name, None, {'at': 0, 'epoch': 0}, self.window))['frames']
+        reader = 'recorder_prepare_position_frames'
+        first, second = await self.call(reader, frames), await self.call(reader, frames)
+        self.assertIsNot(first, second)
+        self.assertEqual(first, second)
 
 
 class AddressHistoryTest(RecorderStandCase):

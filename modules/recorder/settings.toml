@@ -50,6 +50,18 @@ max_body_window_bytes = 4194304
 #@ type = "bool"
 #@ default = true
 freeze_graph_while_scrubbing = true
+#@ title = { ru = "Число позиций в кеше записи", en = "Number of cached recording positions" }
+#@ help = { ru = "Сколько подготовленных позиций хранить для повторной проверки связей. Ноль отключает кеш.", en = "How many prepared positions to keep for repeated link checks. Zero disables the cache." }
+#@ type = "int"
+#@ min = 0
+#@ default = 256
+position_cache_entries = 256
+#@ title = { ru = "Объём кеша позиций, байт", en = "Position cache budget, bytes" }
+#@ help = { ru = "Ограничивает оценочный объём данных в кеше дополнительно к числу позиций. Ноль отключает кеш.", en = "Bounds the estimated cache size in addition to the position count. Zero disables the cache." }
+#@ type = "int"
+#@ min = 0
+#@ default = 134217728
+position_cache_bytes = 134217728
 
 #@ title = { ru = "Точки останова", en = "Breakpoints" }
 [breakpoints]

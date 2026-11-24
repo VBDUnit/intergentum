@@ -4,6 +4,7 @@
 
 Вкладка (`tabs.py`) зовёт те же функции. Отказ по вине вызвавшего — `ValueError`/`RuntimeError` с понятным текстом
 (окно gui покажет его человеку). Операции над записями — по одной (`state.OPERATIONS`)."""
+from kernel.modules import RemoteControl
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.serialization.errors import SerializationError
 from kernel.snapshots.model import SnapshotLoadError
@@ -160,12 +161,14 @@ async def recorder_prepare_position(directory_path, frame_index, *, room_path=()
     return await reading.prepare_position(directory_path, frame_index, room_path)
 
 
-def recorder_prepare_position_frames(frames, previous=None):
-    """Факты из I/P в памяти или продолжение `previous` новыми P. Прежняя позиция не изменяется."""
+def recorder_prepare_position_frames(frames, previous=None, *, progress: RemoteControl = None):
+    """Факты из I/P в памяти или продолжение `previous` новыми P. Результат годится только для чтения."""
     if not frames:
         return previous
     try:
-        return reading.prepare_position_frames(frames, previous)
+        if previous is None and state.POSITION_CACHE is not None:
+            return state.POSITION_CACHE.prepare(frames, progress=progress)
+        return reading.prepare_position_frames(frames, previous, progress=progress)
     except (reading.TraceReadError, SnapshotLoadError, SerializationError):
         return None
 

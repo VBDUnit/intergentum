@@ -421,8 +421,16 @@ async def prepare_position(path, frame_index, room_path=()):
     return position
 
 
-def prepare_position_frames(frames, previous=None):
+def _checked_frames(frames, progress):
+    for data in frames:
+        progress.check_non_atomic()
+        yield data
+
+
+def prepare_position_frames(frames, previous=None, *, progress=None):
     """Собрать позицию из I/P либо продолжить её новыми P. Предыдущая позиция остаётся доступной для чтения."""
+    if progress is not None:
+        frames = _checked_frames(frames, progress)
     if previous is None:
         return _fold_position(read_frame_chain(frames))
     parsed = (_parse_frame(data, 'continuation frame') for data in frames)

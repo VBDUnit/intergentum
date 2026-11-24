@@ -5,10 +5,13 @@
 Все вызовы — от gui к модулю: подменить — ключ `world_view` в ответе вкладки (надпись плашки и кнопку задаёт модуль);
 кадры и тела gui тянет у модуля (`gui_world_view_frames`, `gui_world_view_body`); вернуть окно — ответ `gone`. Кадры
 пробника — настоящие кадры мира, снятые своим контекстом захвата."""
+import asyncio
 import gc
 import importlib
+import threading
 import tomllib
 from pathlib import Path
+from unittest.mock import patch
 
 from kernel.entities.activity import AgentActivityParams
 from kernel.entities.chunks import TextChunk
@@ -165,6 +168,44 @@ class OrderTest(WorldViewCase):
 
     def entry(self):
         return self.windows._control(self.session).view
+
+    async def test_historical_facts_are_lazy_and_work_from_an_old_position_is_discarded(self):
+        self.probe.SOURCES['r1'] = self.frames_of(3)
+        recorder = importlib.import_module('modules.recorder.state')
+        cache = recorder.POSITION_CACHE
+        prepare = cache.prepare
+        started, release = threading.Event(), threading.Event()
+
+        def delayed(frames, *, progress):
+            if not started.is_set():
+                started.set()
+                if not release.wait(5):
+                    raise TimeoutError('стенд не сменил позицию')
+            return prepare(frames, progress=progress)
+
+        async def show(position):
+            await self.watch('r1', position)
+            entry = self.entry()
+            await self.done('world_view_frames', revision=entry.revision)
+            proof = {'revision': entry.revision, 'intent': entry.intent}
+            await self.done('world_view_shown', **proof)
+            return proof
+
+        with patch.object(cache, 'prepare', side_effect=delayed) as prepare_call:
+            first = await show(1)
+            prepare_call.assert_not_called()
+            old = asyncio.create_task(self.intent('message_targets', world_view_shown=first))
+            try:
+                self.assertTrue(await self.wait_for(started.is_set, 3))
+                await show(0)
+                await show(2)
+                latest = await show(0)
+            finally:
+                release.set()
+                answer = await old
+            self.assertEqual(answer[:2], ('refused', 'stale_world_view'))
+            value = await self.done('message_targets', world_view_shown=latest)
+            self.assertIn(self.agent_id.value, value['rights'])
 
     async def test_message_targets_use_the_confirmed_view_of_the_requesting_window(self):
         self.probe.SOURCES['r1'] = self.frames_of(2, module_state=False)
@@ -359,6 +400,16 @@ class OrderTest(WorldViewCase):
         await self.watch('r1', 2)                                     # а этот — позже и ответил раньше
         self.windows.apply_answer(PROBE, 'counter', {'world_view': {'source': 'r1', 'position': 0}}, self.command(), old)
         self.assertEqual(self.entry().position, 2, 'поздний ответ старого вызова не применён')
+
+    async def test_older_seek_does_not_reach_the_module(self):
+        self.probe.SOURCES['r1'] = self.frames_of(2)
+        args = {'module': PROBE, 'tab': 'counter', 'op': 'watch'}
+        await self.done('custom_tab_call', **args, world_view_intent=2, args={'source': 'r1', 'position': 1})
+        before = len(self.calls('watch'))
+        reply = await self.intent('custom_tab_call', **args, world_view_intent=1, args={'source': 'r1', 'position': 0})
+        self.assertEqual(reply[:2], ('refused', 'stale_world_view'))
+        self.assertEqual(len(self.calls('watch')), before)
+        self.assertEqual(self.entry().position, 1)
 
     async def test_late_answer_after_leave_does_not_return_the_window(self):
         self.probe.SOURCES['r1'] = self.frames_of(2)
