@@ -355,6 +355,32 @@ except ValueError as error:
                     self.assertEqual(mapping.kind, 'direction')
                     self.assertEqual(mapping.tiling, (2, 3, 4) if name == 'generated' else (1, 1, 1))
 
+    async def test_degenerate_mesh_reports_a_gap_and_saves_in_typhon(self):
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        saved = Path(self.work, 'degenerate.m3d')
+        script = f'''import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+peer = bpy.data.meshes.new("peer")
+peer.from_pydata([(0, 1, 1), (1, 1, 1), (0, 2, 1)], [], [(0, 1, 2)])
+degenerate = bpy.data.meshes.new("degenerate")
+degenerate.from_pydata([(0, 0, 0), (0, 0, 0), (0, 3, 0)], [], [(0, 1, 2)])
+bpy.context.collection.objects.link(bpy.data.objects.new("peer", peer))
+bpy.context.collection.objects.link(bpy.data.objects.new("degenerate", degenerate))
+print(m3d.report(max_bytes=0))
+m3d.save({str(saved)!r})
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertTrue(saved.is_file(), self.text_of(answer))
+        scene = micro3d.decode_m3d(saved.read_bytes()).scene
+        mesh = scene.measure('degenerate')
+        self.assertEqual(mesh.triangles, 1)
+        self.assertEqual(len(mesh.zero_area), 1)
+        gap = scene.gap('peer', 'degenerate')
+        self.assertEqual(gap.kind, 'separate')
+        self.assertAlmostEqual(gap.distance, 1)
+
     async def test_report_byte_limit_and_full_log(self):
         await self.catalog_ready()
         script = '''import bpy
