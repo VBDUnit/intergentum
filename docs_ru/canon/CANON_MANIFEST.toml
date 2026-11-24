@@ -58,7 +58,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "72c040d819b0710c70cc383f8e9c9937"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "d09e1ac969390a731649caf7e84db2c4"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "a3d7ee464dd2c7e90455a86e97bc5fe9"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "e008c304d7d04dd86f5ba6ca22570280"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "41d1bbdfac6cfe71cd5d27b0148fd851"
@@ -80,7 +80,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "a45ba2031cf760504bbce8608612e738"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "bbbf483c65c3fdad3be822e12b3f8b40"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
-"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "6626f403151ad18143051bf92980b666"
+"docs_ru/canon/architecture/modules/architecture_module_roles.md" = "6d6a3b2e909955c2fffce13d471f7409"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "c54ea834b6b0367c046b61b9052b89c8"
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "6f8579467f6ed44e931c0464450bc702"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "077b460502eeed54d8829636a7d4c2b9"
@@ -149,7 +149,7 @@
 "docs_ru/canon/concept/modules/concept_module_recognizer.md" = "0d6f8117cf9844af9c988496aa1e1f47"
 "docs_ru/canon/concept/modules/concept_module_recorder.md" = "82c3b7776c66f50fe103597a2a820f71"
 "docs_ru/canon/concept/modules/concept_module_resource_locks.md" = "b645774c9fb31a05867805a595be43f7"
-"docs_ru/canon/concept/modules/concept_module_roles.md" = "9e730aa02f382766e38d423c66c928b5"
+"docs_ru/canon/concept/modules/concept_module_roles.md" = "6ee393d412ef1901bf82a65d6f49dbfd"
 "docs_ru/canon/concept/modules/concept_module_safe_shell.md" = "39e40eb80b61535216611a145e887275"
 "docs_ru/canon/concept/modules/concept_module_search.md" = "ba7ed6d81c56ddd7baa98c068a589c92"
 "docs_ru/canon/concept/modules/concept_module_security.md" = "c355cbe3295e4781eb10e828e03a71a7"
@@ -1426,4 +1426,9 @@ files = 158
 [[history]]
 date = "2026-11-24"
 verdict = "owner-2026-11-24: preserve attachment originals during feed compression"
+files = 158
+
+[[history]]
+date = "2026-11-24"
+verdict = "owner-2026-11-24: document the user-confirmed coder stock role"
 files = 158
