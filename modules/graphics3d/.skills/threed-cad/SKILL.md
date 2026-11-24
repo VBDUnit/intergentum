@@ -698,8 +698,8 @@ deny: []
   from geometry for dimensions. If they disagree, check that both refer to the same scene version and frame.
 - STL stores a tessellated surface. Allow for tessellation when comparing its measured volume or round
   features with the analytic dimensions. Retain the `.m3d` for the exact construction.
-- A typed RAW frame can be converted using `images-basics`. For an SVG sketch use `images-vector` if a
-  raster picture is needed. Load the relevant skill before writing conversion code.
+- Save final raster images as PNG. Save RAW only on an explicit user request. Use `images-basics` to convert
+  a typed RAW frame and `images-vector` to rasterize an SVG sketch. See `threed-rendering` for delivery.
 
 ## Edge cases
 

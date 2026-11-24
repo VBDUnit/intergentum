@@ -45,6 +45,7 @@ camera sees by changing the position and apparent size of the source.
 7. [ ] Compare the chosen frame with the previous one. For a reflective subject, use a small low-sample
    `render_scene(engine="CYCLES")` test if the quick preview gives a different reflection. Once the light works,
    save the scene and launch the heavy final as its own `render_scene` call. Follow progress in that call's feed.
+   Deliver the final raster frame as PNG. Save RAW only on an explicit user request. See `threed-rendering` for delivery.
 
 ## Verify
 

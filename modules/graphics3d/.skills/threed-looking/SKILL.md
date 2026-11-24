@@ -397,3 +397,4 @@ denied, which limit applied, and what is left undone.
 ## Report back
 
 The answer under ## Result; the pictures that prove it attached and named under ## Evidence.
+Save requested raster pictures as PNG using the delivery steps in `threed-rendering`. Save RAW only on an explicit user request.

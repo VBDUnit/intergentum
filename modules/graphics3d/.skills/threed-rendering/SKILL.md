@@ -442,6 +442,14 @@ For standard views alone, `views="quad"` gives a contact sheet with front, right
 `layout="frames"` to get four separate files. Use `views='front, camera:"Detail, close", iso'` for a specific order
 and camera names containing commas.
 
+## Save the final image
+
+Save and attach final raster frames as PNG. Save or attach RAW only when the user explicitly requests RAW.
+`render_scene` already attaches the completed PNG. In a ThreeD script use a `.png` output path with `m3d.render`.
+When a viewport or diagnostic result is a typed RAW attachment, load `images-basics` and run
+`image_resize(image="<RAW attachment name>", size="100%", filter="box")` for PNG at the same dimensions.
+Use the original attachment name so the tool can read its pixel format and size.
+
 ## Heavy frames from a scripted scene
 
 Strongly prefer a separate `render_scene` call for heavy `RAYTRACE`, `CYCLES` or `PROGRESSIVE` frames.

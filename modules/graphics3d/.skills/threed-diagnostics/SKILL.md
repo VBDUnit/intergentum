@@ -53,3 +53,4 @@ Stop that operation and report the blocked call, the stated limit and the checks
 ## Report back
 
 Give the scene version and camera, then list each finding with its location, evidence, likely cause and next check. If you rerendered, name the frame that confirms the correction.
+For a delivered raster image, follow `threed-rendering` and save PNG. Save RAW only on an explicit user request.

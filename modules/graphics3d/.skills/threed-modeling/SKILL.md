@@ -1212,7 +1212,8 @@ Choose a method from the requirements before making geometry.
 
 Before writing code, look for the relevant skill and an existing operation. When a task moves to another
 content type, load its skill. Use `images-basics` for typed RAW raster frames and `images-vector` for SVG
-conversion. Keep the source attachment with its metadata.
+conversion. Keep the source attachment with its metadata. For a final raster image, follow `threed-rendering`
+and save PNG. Save RAW only on an explicit user request.
 
 ## Workflow
 

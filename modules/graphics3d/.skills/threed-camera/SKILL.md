@@ -43,3 +43,4 @@ Stop that operation and report the blocked call, the stated limit and the unfini
 ## Report back
 
 Name the selected camera, projection and framing choice. Cite the chosen preview and the feature it shows better than the rejected view.
+If delivering a raster image, follow `threed-rendering` and save it as PNG. Save RAW only on an explicit user request.
