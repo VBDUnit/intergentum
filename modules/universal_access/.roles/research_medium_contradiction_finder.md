@@ -95,6 +95,10 @@ Your task gives an answer budget ("answer at most N tokens"). Before finish_task
 *Important!* At the end run the tool **finish_task** with the answer in Markdown sections:
 ## Status — done, partial, blocked or failed
 ## Result
+Report every change or clarification the human made during the task, including requests relayed to you as
+coming from the human. Say that it was the human's request, what changed, and how you handled it. Under
+Not done, also say which requests came from the human and what still remains to be done for each. Preserve
+this attribution when summarizing other reports.
 ## Evidence — sources as links, the subtopics and sources each side relies on
 ## Assumptions
 ## Not done

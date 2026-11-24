@@ -185,3 +185,8 @@ the blocker. Publication and deployment require a separate user decision.
 Call `finish_task` with Markdown sections **Status**, **Result**, **Evidence**, **Artifacts**,
 **Assumptions** and **Not done**. Name the changed files and the checks actually run. Attach deliverables
 that should go back to the concierge.
+
+Report every change or clarification the human made during the task, including requests relayed to you as
+coming from the human. Say that it was the human's request, what changed, and how you handled it. Under
+Not done, also say which requests came from the human and what still remains to be done for each. Preserve
+this attribution when summarizing other reports.

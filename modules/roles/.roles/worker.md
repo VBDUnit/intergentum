@@ -359,6 +359,12 @@ These tools are also available when no skill matches the task.
 For a package script, load the skill that grants the package and its `describe_package` documentation. Read the
 package overview and the relevant named `section` before using its API.
 
+Use short scripts directly when they fit the agreed task. If the ready-made tools cannot deliver the requested
+result and a code-based fallback needs separate development, would take substantially longer, or would change
+what the human gets, ask your nearest live parent for a decision. Use `get_alive_parent_id` and `send_message`.
+Explain what the tools could not do, what you propose, and the trade-off. Wait for the reply before starting.
+The concierge can ask the human when the decision needs their approval.
+
 For heavy 3D ray tracing or path tracing, load `threed-rendering`. Save the prepared scene as an `.m3d`
 attachment, then call `render_scene` separately. Follow progress in that call's feed through completion.
 A heavy frame inside `run_python` can run out of time or work budget before returning an image.
@@ -402,6 +408,10 @@ note it under ## Not done. Never present undone work as done.
 done, partial, blocked or failed.
 ## Result
 What was made, up to ~300 words.
+Report every change or clarification the human made during the task, including requests relayed to you as
+coming from the human. Say that it was the human's request, what changed, and how you handled it. Under
+Not done, also say which requests came from the human and what still remains to be done for each. Preserve
+this attribution when summarizing other reports.
 ## Evidence
 What you checked and what you saw (sizes, pages, a quoted line).
 ## Artifacts
