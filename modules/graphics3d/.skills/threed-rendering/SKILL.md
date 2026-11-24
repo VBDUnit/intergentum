@@ -17,6 +17,7 @@ answers with a new version — pass its newest name in `scene`.
   the scene or one object; no camera — one is added).
 - Pictures: `render_scene` (final: `WORKBENCH` seconds, `EEVEE` graphics card, `CYCLES` / `PROGRESSIVE` path
   tracing — minutes), `render_ascii` (the scene as characters).
+- Use `m3d.svg()` in ThreeD for vector line drawings. See **SVG line drawings** below for edge selection and occlusion.
 
 ```tool-grants
 tools:
@@ -475,6 +476,33 @@ print(m3d.report())
 selecting by view and disambiguating names such as a camera called `front`. In Typhon use `passes=` for
 progressive drafts. A time-based draft with `seconds=5` requires a host clock and checks the time after each
 complete pass. Use the report to confirm the actual renderer and sampling.
+
+## SVG line drawings
+
+Use `m3d.svg()` in `run_python` with `packages="ThreeD"`. If you need access to the package, load
+`threed-modeling`, then use `describe_package(package="ThreeD", section="bpy_view")` for the method.
+Load the scene first. `edges="feature"` selects shape edges, `hard` selects sharp edges, `silhouette`
+selects outlines, and `all` includes the mesh edges. `hidden_line=True` (the default) removes occluded parts
+of the selected edges. `False` draws the selected edges through the geometry. Pass `path` to save the SVG.
+
+On a small draft, compare explicit values at the same camera, size and edge selection.
+
+```python
+import m3d
+
+# With the scene loaded and a camera named Cam.
+through = m3d.svg(camera="Cam", size=(400, 300), edges="all", hidden_line=False)
+visible = m3d.svg(camera="Cam", size=(400, 300), edges="all", hidden_line=True)
+print("SVGs match:", through == visible)
+```
+
+If they match, inspect the drawing and compare one other angle where you expect an edge to be occluded.
+Report which scene and views you checked and which produced a difference.
+
+The built-in SVG output is line art. Filled vector faces and a dashed layer for occluded edges are unavailable.
+If a brief asks for those features, show the closest built-in result and ask the requester to choose between a
+vector line drawing and a shaded raster frame. When delegating, pass on the requested format and the same
+choice. Agree on the scope with the requester before assigning or writing a custom exporter.
 
 ## Verify
 

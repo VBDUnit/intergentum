@@ -598,7 +598,7 @@ critical = false
 
 [graphics3d.files]
 ".compress/graphics3d.compress.toml" = "1cd23a5c455fa73e9b5fc8b9bf8cea28"
-".facades/_micro3dfacade.py" = "17a811a5be78513e2ffe9c0631e8bb3a"
+".facades/_micro3dfacade.py" = "10cc593818858eba394c294858c96f2a"
 ".facades/threed.py" = "5bfbfab59dc15e45409fb762824fb976"
 ".gui/about.toml" = "11731185848119a02dc2f2c8b2da4f70"
 ".gui/subtitles/graphics3d.toml" = "47e693e2fe53b85de3402e46aa5576eb"
@@ -614,7 +614,7 @@ critical = false
 ".skills/threed-lighting/SKILL.md" = "fe2f203d20f1d4275f546b6868ba2674"
 ".skills/threed-looking/SKILL.md" = "66efc7e9571f6b249cd743984486e716"
 ".skills/threed-modeling/SKILL.md" = "35b9060a6f7fbfc1ec73d2aa7019ae7c"
-".skills/threed-rendering/SKILL.md" = "a4db6a0dec2b5fe8daebaf348ae69614"
+".skills/threed-rendering/SKILL.md" = "af92876dfa82228e8fa097fd7c170ad6"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/scene.py" = "789d2e387130dfe946a01e8f01300f7b"
 "effectors/analyzers.py" = "0ef1dcc6e2e7b1c9372935f7fb131913"
@@ -877,7 +877,7 @@ critical = false
 "tools/__init__.py" = "4c17917a7c5f770eacde4d8e1713fd79"
 "tools/cad.py" = "0bbd9ed3ab7435a4a72fcf275939820d"
 "tools/common.py" = "97623db8ca1e3ba40c4a53690dc4922c"
-"tools/files.py" = "00b538a43e9804b23d4e4f7792198113"
+"tools/files.py" = "b8b402bde4b4bcd0a221ff15b2ae2e5f"
 "tools/mesh.py" = "867ccf6c7874ee4821a61887c6ea1474"
 "tools/objects.py" = "3c8a52a20042bf4e74ec3969bc366ccc"
 "tools/scene.py" = "ecfcc78ee4e481d1855671f90dd42414"

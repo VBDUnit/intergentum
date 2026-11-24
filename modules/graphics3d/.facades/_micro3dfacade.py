@@ -1304,9 +1304,11 @@ class M3dModule:
         return _сохранить_кадр(self.milieu, кадр, path)
 
     @typhon_visible(
-        "render::The scene as line art in SVG (text): edges='feature' (default), 'hard', "
-        "'silhouette' or 'all'; hidden_line=True removes the hidden parts. Use camera='Cam', "
-        "view='front', or omit both for the active camera. path saves the .svg.")
+        "render::Draw the scene as SVG line art and return it as text. Use edges='feature' (default), "
+        "'hard', 'silhouette' or 'all'. hidden_line=True (default) removes occluded parts of selected edges. "
+        "False draws the selected edges through the geometry. SVG supports lines only, with no face fills "
+        "or dashed hidden-edge layer. Use camera='Cam', view='front', or omit both for the active camera. "
+        "path saves the .svg.")
     def svg(self, view: str = None, size: tuple = (800, 600), edges: str = "feature",
             hidden_line: bool = True, stroke: str = "#000000", stroke_width: float = 1.0,
             path: str = None, camera: str = None) -> str:

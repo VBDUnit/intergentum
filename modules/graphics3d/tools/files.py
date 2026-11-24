@@ -44,11 +44,12 @@ EXPORT_DESCRIPTION = {
     'ru': 'Записать сцену или один объект в формат: m3d, glb, gltf (+ .bin и текстуры), obj (+ .mtl и текстуры), stl, '
           'ply, 3mf, dxf; оси — как у Blender. Отвечает отчётом записи и файлом (у gltf и obj — несколькими). 3DS '
           'только читается; STEP, FBX, USD, blend здесь нет — отказ подскажет, чем заменить. Плоские форматы (stl, '
-          'ply, 3mf, dxf) теряют материалы и иерархию.',
+          'ply, 3mf, dxf) теряют материалы и иерархию. Для линейного SVG используйте m3d.svg() в пакете ThreeD.',
     'en': 'Write the scene or one object to a format: m3d, glb, gltf (+ .bin and textures), obj (+ .mtl and '
           'textures), stl, ply, 3mf, dxf; axes as in Blender. Answers with a write report and the file (several for '
           'gltf and obj). 3DS is read only; STEP, FBX, USD, blend are not available here — the refusal says what to '
-          'use instead. Flat formats (stl, ply, 3mf, dxf) lose materials and hierarchy.',
+          'use instead. Flat formats (stl, ply, 3mf, dxf) lose materials and hierarchy. '
+          'For SVG line art, use m3d.svg() in the ThreeD package.',
 }
 FILEPATH_HELP = {'ru': 'что читать: имя вложения или путь к файлу', 'en': 'what to read: an attachment name or a file path'}
 INTO_HELP = {'ru': 'влить в эту сцену (имя вложения или путь .m3d); не задано — новая сцена',
