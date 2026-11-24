@@ -4,6 +4,7 @@
 по аргументам и занятому порту, остановка, пользователи, пер-туловая тройка и рестарт после вливания снимка."""
 import re
 
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.tools import OUTCOME_RESULT
 from tests.stand.gui._support import MODULE, GuiStandCase, as_module
 
@@ -126,6 +127,9 @@ class SnapshotTest(GuiStandCase):
         activity_id, _ = await self.gui_up()
         token = self.token_of(activity_id)
         feed_before = self.texts(self.kernel, activity_id)
+        with as_module(MODULE):
+            activity = self.kernel.activities.kernel_get_activity_atomic(activity_id)
+            activity.meta.try_delete(AREA_GLOBAL, 'inference.hide_from')   # снимок до появления метки в GUI
         frame = self.snapshot_i(self.kernel)
         outcome = await self.load_world(self.kernel, frame)
         self.assertEqual(outcome.bodies, 1, 'тело интерфейса воскрешено')
@@ -133,6 +137,9 @@ class SnapshotTest(GuiStandCase):
         ok = await self.wait_for(lambda: len(self.notifications(self.kernel, code='gui.started')) == 2
                                  and len(self.notifications(self.kernel, code='gui.stopped')) == 1)
         self.assertTrue(ok, 'сервер поднят заново')
+        with as_module(MODULE):
+            activity = self.kernel.activities.kernel_get_activity_atomic(activity_id)
+            self.assertIs(activity.meta.find_visible('inference.hide_from')[1], True)
         self.assertEqual(self.token_of(activity_id), token)
         self.assertEqual(len(self.browser_calls), 1, 'браузер повторно не открыт')
         self.assertEqual(self.texts(self.kernel, activity_id), feed_before, 'ссылка повторно не напечатана')

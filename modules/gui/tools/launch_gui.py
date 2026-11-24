@@ -12,6 +12,7 @@ import asyncio
 from kernel.acts.errors import TalonError
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.tools import ToolArgument
 from sync.errors import WaitExhaustedError
@@ -25,6 +26,7 @@ from modules.gui.server.server import GuiServer
 NAME = 'launch_gui'
 GROUP = 'gui'
 BROWSER_ACT = 'gui.browser.open'
+HIDE_FROM_KEY = 'inference.hide_from'
 
 
 def _say(text):
@@ -75,6 +77,9 @@ async def run(config, *, fresh, wait_port=False):
     стартует новое тело, пока старое отменяется), — сначала дождаться порта."""
     ctx = state.CTX
     activity = ctx.kernel_get_current_activity_atomic()
+    # Почтовые тулы переносят этот признак с GUI на реплики человека.
+    if activity.meta.try_get(AREA_GLOBAL, HIDE_FROM_KEY)[1] is not True:
+        activity.meta.set(AREA_GLOBAL, HIDE_FROM_KEY, True)
     activity_id = activity.id
     server = GuiServer(ctx, config, state.SETTINGS, activity_id, activity.room_id)
     try:

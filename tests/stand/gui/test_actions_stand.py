@@ -110,11 +110,17 @@ class NestedGuiTest(ActionsCase):
 
 
 class SendMessageTest(ActionsCase):
+    def assert_human_message(self, text):
+        message = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(self.agent_id).messages[-1]
+        self.assertEqual(message.author, self.activity_id)
+        self.assertEqual(tuple(chunk.text for chunk in message.chunks), (text,))
+        self.assertIs(self.meta(message).get('inference.hide_from'), True)
+
     async def test_message_reaches_the_agent_through_the_interroom_tool(self):
         result = await self.result_of('send_message', activity=self.agent_id.value,
                                       chunks=[{'kind': 'text', 'text': 'привет от человека'}])
         self.assertEqual((result['status'], result['reason']), ('done', None), result)
-        self.assertIn('привет от человека', self.bodies(self.kernel, self.agent_id))
+        self.assert_human_message('привет от человека')
         self.assertEqual(self.calls()[-1].chunks[0].text.split('\n')[0], 'tool: send_message_interroom')
 
     async def test_plain_tool_cannot_reach_another_room(self):
@@ -128,6 +134,7 @@ class SendMessageTest(ActionsCase):
                                           chunks=[{'kind': 'text', 'text': 'по-простому'}])
             self.assertEqual(result['status'], 'done', result)
             self.assertEqual(self.calls()[-1].chunks[0].text.split('\n')[0], 'tool: send_message')
+            self.assert_human_message('по-простому')
             self.assertEqual((await self.intent('send_message', activity=stranger.value,
                                                 chunks=[{'kind': 'text', 'text': 'x'}]))[:2], ('refused', 'out_of_zone'))
         finally:
