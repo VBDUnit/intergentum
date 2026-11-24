@@ -26,6 +26,8 @@
 //
 // Обратный канал от контента: {type:'r26:height', h} — желаемая высота,
 // клампится токеном --iframe-max-h (дока §6).
+// {type:'r26:aspect', ratio} — ширина / высота слота в ленте. Слот следует
+// за своей шириной средствами CSS, даже когда кадр ещё скрыт.
 //
 // Состояние (договор жизненного цикла, l1/lifecycle.js). Песочницу убивают
 // без предупреждения (холод, тормоза, уход из окна), поэтому она СДАЁТ
@@ -118,7 +120,8 @@ if (typeof window !== 'undefined') {
     if (!d || typeof d.type !== 'string' || d.type.slice(0, 4) !== 'r26:') return;
     for (const h of mounted) {
       if (h._iframe && h._iframe.contentWindow === e.source) {
-        if (d.type === 'r26:height') h._requestHeight(+d.h || 0);
+        if (d.type === 'r26:height') h._requestSize('height', d.h);
+        else if (d.type === 'r26:aspect' && h.opts?.placement === 'feed') h._requestSize('aspect', d.ratio);
         else if (d.type === 'r26:state') h._acceptState(d.state);
         else if (d.type === 'r26:call') h._acceptCall(d);
         else if (d.type === 'r26:value') h._acceptValue(d.value);
@@ -220,7 +223,7 @@ function factory() {
   const ctrl = {
     node, opts: null, kind: 'iframe',
     _iframe: null, _temp: 'cold', _pendingTemp: null,
-    _pendingH: 0, _extVp: null, _lastSent: '',
+    _size: null, _pendingSize: null, _extVp: null, _lastSent: '',
     heavyVis: 0, heavyLod: 2, heavyPinned: false, heavyGesture: false,
     setTemp(t) { this._queueTemp(t); },
     _calls: null,     // id → AbortController живых вызовов
@@ -408,9 +411,7 @@ function factory() {
       // постера пишем сами, иначе у жирного чанка постер пустой.
       this._paintPosterState();
       this._paintLabel();
-      const m = metrics();
-      const h0 = Math.max(m.minH, Math.min(m.maxH, +o.height || m.minH));
-      node.style.height = h0.toFixed(0) + 'px';
+      if (!this._size) this._paintSize();
       Ticker.request();
     },
 
@@ -418,11 +419,23 @@ function factory() {
     // Пока задана — layout не читаем вовсе.
     setViewport(v) { this._extVp = v || null; Ticker.request(); },
 
-    _requestHeight(h) {
-      if (!h) return;
-      const m = metrics();
-      this._pendingH = Math.max(m.minH, Math.min(m.maxH, h));
+    _requestSize(kind, value) {
+      if (!Number.isFinite(value) || value <= 0) return;
+      const last = this._pendingSize || this._size;
+      if (last?.kind === kind && last.value === value) return;
+      this._pendingSize = { kind, value };
       Ticker.request();
+    },
+
+    _paintSize() {
+      const m = metrics();
+      const size = this._size;
+      const aspect = size?.kind === 'aspect';
+      node.style.aspectRatio = aspect ? String(size.value) : '';
+      node.style.minHeight = aspect ? m.minH + 'px' : '';
+      node.style.maxHeight = aspect ? m.maxH + 'px' : '';
+      const height = size?.value ?? (+this.opts.height || m.minH);
+      node.style.height = aspect ? '' : Math.round(Math.max(m.minH, Math.min(m.maxH, height))) + 'px';
     },
 
     _queueTemp(t) {
@@ -450,9 +463,10 @@ function factory() {
     },
 
     _flush() {
-      if (this._pendingH) {
-        node.style.height = this._pendingH.toFixed(0) + 'px';
-        this._pendingH = 0;
+      if (this._pendingSize) {
+        this._size = this._pendingSize;
+        this._pendingSize = null;
+        this._paintSize();
       }
       const t = this._pendingTemp;
       if (!t) return;
@@ -504,7 +518,8 @@ function factory() {
     reset() {
       this.unmount();
       this.opts = null;
-      this._temp = 'cold'; this._pendingTemp = null; this._pendingH = 0;
+      this._temp = 'cold'; this._pendingTemp = null;
+      this._size = this._pendingSize = null;
       this.heavyPinned = false; this.heavyVis = 0; this.heavyGesture = false; this.heavyLod = 2;
       this.heavyLastUse = 0; this.heavyTemp = 'cold';
       this.heavyFrozen = false; this._frozenValue = undefined; delete node.dataset.frozen;

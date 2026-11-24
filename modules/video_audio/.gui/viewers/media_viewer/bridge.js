@@ -62,6 +62,9 @@ const ViewerBridge = (() => {
     setHeight(px) {
       if (runtime && typeof runtime.setHeight === "function") runtime.setHeight(px);
     },
+    setAspectRatio(ratio) {
+      runtime?.setAspectRatio?.(ratio);
+    },
     on(event, handler) {
       if (runtime && typeof runtime.on === "function") runtime.on(event, handler);
     },

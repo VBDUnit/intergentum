@@ -185,8 +185,7 @@ function contentComplex(bodies) {
         if (!opts || opts.width === width) return;
         opts = { ...opts, width };
         selectGeometry();
-        // iframe получает изменение своего вьюпорта от IframeHost.
-        // Повторный update сбросил бы запрошенную им высоту на стартовую.
+        // IframeHost ведёт пропорцию по ширине слота и сам сообщает кадру новую геометрию.
         if (kind !== viewer) child?.update(childOpts());
       },
       setLod(lod) { if (opts && opts.lod !== lod) control.update({ ...opts, lod }); },

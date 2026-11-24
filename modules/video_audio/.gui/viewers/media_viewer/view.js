@@ -43,10 +43,11 @@
       player.controls = true;
       player.src = blobUrl(source.bytes, source.contentType);
       stage.appendChild(player);
-      if (info.width_px && info.height_px) ViewerBridge.setHeight(Math.round(320 * info.height_px / info.width_px));
+      if (info.width_px && info.height_px) ViewerBridge.setAspectRatio(info.width_px / info.height_px);
     } else {
       const sheet = await ViewerBridge.call("storyboard", { count: Number(options.storyboard_count) || 9 });
       const img = document.createElement("img");
+      img.addEventListener("load", () => ViewerBridge.setAspectRatio(img.naturalWidth / img.naturalHeight), { once: true });
       img.src = blobUrl(sheet.bytes, sheet.contentType || "image/png");
       stage.appendChild(img);
       caption.textContent = say("storyboard");

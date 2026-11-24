@@ -5,6 +5,7 @@ import { installChunkTypes } from '../../modules/gui/frontend/src/views/feed/chu
 import { ChunkRegistry } from '../../modules/gui/frontend/vendor/controls/l4/chunk_host.js';
 import { IframeHost } from '../../modules/gui/frontend/vendor/controls/l4/iframe_host.js';
 import { Ticker } from '../../modules/gui/frontend/vendor/controls/l1/ticker.js';
+import { HeavyCaps } from '../../modules/gui/frontend/vendor/controls/l1/heavy.js';
 import { createContentDemand } from '../../modules/gui/frontend/src/viewers/content-demand.js';
 import { createModuleViewers, normalizeType, setModuleViewers } from '../../modules/gui/frontend/src/viewers/module-viewers.js';
 import { defineViewerKind } from '../../modules/gui/frontend/src/viewers/viewer-kind.js';
@@ -70,7 +71,7 @@ async function previewGeometry() {
   canvas.width = 400; canvas.height = 260;
   imagePreview = { url: canvas.toDataURL(), w: canvas.width, h: canvas.height };
   let closes = 0;
-  const doc = '<script>viewer.setHeight(265)<\/script>';
+  const doc = '<script>viewer.setAspectRatio(4 / 3)</script>';
   const entry = { viewer: 'geometry', inline: true };
   setModuleViewers({
     remember() {}, match: () => entry, documentNow: () => doc,
@@ -86,7 +87,7 @@ async function previewGeometry() {
     ctrl.mount(host, o);
     const slot = () => host.firstElementChild;
     await until(() => slot()?.style.height && host.querySelector(selector) &&
-      Math.abs(parseFloat(slot().style.height) - (selector === 'iframe' ? 265 : 227.5)) < 1);
+      Math.abs(parseFloat(slot().style.height) - (selector === 'iframe' ? 262.5 : 227.5)) < 1);
     const height = slot().getBoundingClientRect().height;
     const releases = imageReleases + closes;
     clip.style.left = '20000px'; Ticker.request(); await frames();
@@ -100,7 +101,7 @@ async function previewGeometry() {
     await frames();
     check(Math.abs(slot().getBoundingClientRect().height - height) < 1, source + ' keeps slot steady on reentry');
     clip.style.width = '300px'; ctrl.setWidth(300); Ticker.request();
-    const resizedHeight = selector === 'iframe' ? 265 : 195;
+    const resizedHeight = selector === 'iframe' ? 225 : 195;
     await until(() => Math.abs(parseFloat(slot().style.height) - resizedHeight) < 1);
     check(Math.abs(slot().getBoundingClientRect().height - resizedHeight) < 1, source + ' measures a different width');
     ctrl.setLod(1); await frames();
@@ -109,6 +110,85 @@ async function previewGeometry() {
     clip.style.width = '350px';
   }
   imagePreview = null; clip.remove(); setModuleViewers(null);
+}
+
+async function responsiveImage() {
+  const base = '/modules/images/.gui/viewers/image_viewer/';
+  const [page, css, bridge, app] = await Promise.all(['index.html', 'view.css', 'bridge.js', 'view.js']
+    .map(async name => (await fetch(base + name)).text()));
+  const probe = `
+    const picture = document.getElementById('picture');
+    picture.addEventListener('load', () => parent.postMessage('image-loaded', '*'));
+    new ResizeObserver(() => {
+      const image = picture.getBoundingClientRect();
+      parent.postMessage({imageSize: {width: innerWidth, height: innerHeight, bottom: image.bottom}}, '*');
+    }).observe(document.getElementById('stage'));
+    addEventListener('message', event => {
+      if (event.data === 'fixed-height') {
+        viewer.setHeight(210);
+        viewer.setHeight(0);
+        viewer.setAspectRatio(Infinity);
+      }
+    });
+  `;
+  const srcdoc = page.replace('</head>', '<style>' + css + '</style></head>')
+    .replace('</body>', '<script>' + bridge + '\n' + app + '\n' + probe + '</script></body>');
+  const canvas = document.createElement('canvas');
+  canvas.width = 1023; canvas.height = 722;
+  const png = await new Promise(resolve => canvas.toBlob(resolve)).then(blob => blob.arrayBuffer());
+  IframeHost.setCallHandler(({op}) => {
+    if (op === 'png') return { contentType: 'image/png', payload: png.slice(0) };
+    return { contentType: 'struct', payload: op === 'preview_info' ? { decoded_bytes: 1023 * 722 * 4 } :
+      op === 'gui.info' ? { type: 'image/bgra8' } : {} };
+  });
+  const stage = document.createElement('div');
+  stage.style.cssText = 'position:absolute;left:20px;top:20px;width:530px';
+  document.body.append(stage);
+  const host = IframeHost.lease(), caps = HeavyCaps.byLevel;
+  const contentWindow = () => stage.querySelector('iframe')?.contentWindow;
+  const height = () => host.node.getBoundingClientRect().height;
+  let loaded = false, imageSize;
+  const receive = ({source, data}) => {
+    if (source !== contentWindow()) return;
+    if (data === 'image-loaded') loaded = true;
+    if (data?.imageSize) imageSize = data.imageSize;
+  };
+  addEventListener('message', receive);
+  try {
+    HeavyCaps.byLevel = caps.map(() => ({live:0, warm:4}));
+    host.mount(stage, {srcdoc, lod:2, placement:'feed', chunk:{id:'raw-render'}});
+    await until(() => loaded && host.node.dataset.temp === 'warm');
+    check(contentWindow() && stage.querySelector('iframe').clientWidth === 0, 'RAW preview starts in a hidden iframe');
+    HeavyCaps.byLevel = caps;
+    host.heavyPinned = true;
+    Ticker.request();
+    await until(() => imageSize?.width === 530);
+    await frames();
+    check(height() === 320, 'revealing the image uses its aspect ratio up to the feed limit');
+
+    const first = contentWindow();
+    stage.style.width = '240px';
+    await until(() => imageSize?.width === 240);
+    await frames();
+    check(Math.abs(height() - 240 * 722 / 1023) < 1 && contentWindow() === first &&
+      imageSize.bottom <= height() + 1, 'resizing the same preview fits the full image at the new width');
+    host.update({height:90});
+    check(Math.abs(height() - 240 * 722 / 1023) < 1, 'an ordinary update preserves the viewer sizing');
+    stage.style.width = '100px';
+    await until(() => imageSize?.width === 100);
+    check(height() === 90, 'the proportional preview respects the minimum height');
+    first.postMessage('fixed-height', '*');
+    await until(() => height() === 210);
+    host.update({height:90});
+    stage.style.width = '300px';
+    await frames();
+    check(height() === 210, 'fixed height survives updates, width changes and invalid requests');
+  } finally {
+    HeavyCaps.byLevel = caps;
+    removeEventListener('message', receive);
+    IframeHost.release(host);
+    stage.remove();
+  }
 }
 
 async function independentPanel() {
@@ -515,6 +595,8 @@ async function viewerLoading() {
         return glb && last?.loading;
       });
       check(last.placement === placement && !last.tris, `3D ${placement} shows loading during the GLB request`);
+      check(host.node.getBoundingClientRect().height === (placement === 'feed' ? 225 : 240),
+        `3D ${placement} uses the sizing contract for its placement`);
       glb({contentType:'model/gltf-binary', payload:gridModel(2, 2)});
       await until(() => {
         stage.querySelector('iframe')?.contentWindow.postMessage('probeLoading', '*');
@@ -554,7 +636,8 @@ async function geometry() {
 
 globalThis.contentTestDone = (async () => {
   try {
-    await lifecycle(); await previewGeometry(); await independentPanel(); await documentPageLimit(); await viewerLoading();
+    await responsiveImage(); await lifecycle(); await previewGeometry();
+    await independentPanel(); await documentPageLimit(); await viewerLoading();
     await documentRaces(); await textAttachments();
     // Производительность micro3d — отдельный заход, не критерий приёмки модуля GUI.
     if (new URLSearchParams(location.search).get('geometry') === '1') await geometry();

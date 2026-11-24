@@ -55,6 +55,7 @@ export function viewerRuntime(lang, theme, view, placement) {
   'emit:function(v){P.postMessage({type:"r26:value",value:v},"*");},' +
   'open:function(){P.postMessage({type:"r26:open"},"*");},') +
   'setHeight:function(h){P.postMessage({type:"r26:height",h:h},"*");},' +
+  (placement === 'feed' ? 'setAspectRatio:function(ratio){P.postMessage({type:"r26:aspect",ratio:ratio},"*");},' : '') +
   'onLang:function(f){on("lang",f);},' +
   'onTheme:function(f){on("theme",f);},' +
   'on:on};' +

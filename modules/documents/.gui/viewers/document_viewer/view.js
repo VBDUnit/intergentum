@@ -133,7 +133,7 @@
       pagesBox.append(box);
       slots.push({ index, box, aspect: A4, loading: false });
     }
-    ViewerBridge.setHeight(Math.round(window.innerWidth * A4));
+    ViewerBridge.setAspectRatio(1 / A4);
     applyState();
   }
 

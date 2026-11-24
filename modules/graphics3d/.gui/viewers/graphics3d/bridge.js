@@ -13,14 +13,13 @@
      зумом графа), `host` — размер внешнего окна, `visible` — доля видимого, `gesture` — идёт жест. Странице нужна
      ВИДИМАЯ часть в своих CSS-пикселях и экранных пикселей на CSS-пиксель: мост считает пересечение слота с окном;
    - место показа управляет колесом, компоновку панели по размерам выбирает страница;
-   - высота слота — по пропорции кадра снимка, один раз, когда известна ширина. */
+   - высоту слота ленты GUI ведёт по пропорции кадра снимка. */
 (function () {
   var V = window.viewer, M = window.micro3dViewer;
   if (!V || !M) return;
   M.configure({ reserveMemory: function (bytes) { return V.call('gui.memory', { bytes: bytes }); } });
   var FEED_MAX_HEIGHT = 330;          // слот ленты — до 320 px (viewers.md §6), крупный вид — выше
-  var ASPECT = 720 / 1280;            // пропорция кадра снимка ([viewer] настроек модуля)
-  var layout = null, heightAsked = false, timer = null;
+  var layout = null, timer = null;
 
   function setLayout(next) {
     if (next === layout) return;
@@ -35,6 +34,7 @@
   if (typeof V.onTheme === 'function') V.onTheme(function (t) { M.setTheme(t); });
   var placement = V.placement === 'feed' || V.placement === 'panel' ? V.placement : null;
   setLayout(placement || 'feed');
+  if (typeof V.setAspectRatio === 'function') V.setAspectRatio(1280 / 720);
 
   M.onState(function (state) {
     if (timer) clearTimeout(timer);
@@ -55,12 +55,7 @@
       visible: visible ? v.visible : 0,
       gesture: !!v.gesture
     });
-    var slotWidth = r.w / zoom, slotHeight = r.h / zoom;
-    if (!placement) setLayout(slotHeight > FEED_MAX_HEIGHT ? 'panel' : 'feed');
-    if (layout === 'feed' && !heightAsked && slotWidth > 0 && typeof V.setHeight === 'function') {
-      heightAsked = true;
-      V.setHeight(Math.round(slotWidth * ASPECT));
-    }
+    if (!placement) setLayout(r.h / zoom > FEED_MAX_HEIGHT ? 'panel' : 'feed');
   });
 
   // Отказ — словами в поле просмотрщика, не пустотой (плашка п.8: ошибки не молчат; трасса владельца 13.11 — поле

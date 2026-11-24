@@ -115,11 +115,6 @@
     return MESSAGES[lang][code] || MESSAGES[lang].other;
   }
 
-  function fitHeight() {
-    // Высота слота по пропорции картинки; интерфейс сам зажмёт её в свои пределы (договор gui, п. 5).
-    if (source && source.width > 0) ViewerBridge.setHeight(Math.round(window.innerWidth * source.height / source.width));
-  }
-
   function say(text) {
     message.textContent = text;
     message.hidden = !text;
@@ -151,6 +146,7 @@
   async function show(url, vector) {
     await load(url);
     source = { url, vector, width: picture.naturalWidth, height: picture.naturalHeight };
+    ViewerBridge.setAspectRatio(source.width / source.height);
     samplePixels();
     if (view.fitted) fit(); else apply();
   }
@@ -176,7 +172,6 @@
         kind.animated = answer.contentType === "image/apng";
       }
       if (kind.animated) await prepareAnimation();
-      fitHeight();
       restore();
     } catch (error) {
       say(explain(error));
