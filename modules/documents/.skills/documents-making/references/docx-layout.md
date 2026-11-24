@@ -1,0 +1,60 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
+# DOCX layout
+
+Use `create_document(format="docx", content=…)` with pseudo-HTML for a styled report, page furniture or a table
+that spans pages. Quote attribute values and close every tag. For an existing DOCX, keep its styles and use a
+targeted edit if that covers the request.
+
+## Example
+
+```html
+<document>
+<theme accent1="#1B2A4A" accent2="#C8963E" major-font="Georgia" minor-font="Calibri"/>
+<header style="color:#1B2A4A">Delivery operations</header>
+<footer>Page <page/></footer>
+<h1 style="border-bottom:1.5pt solid #C8963E">Delivery update</h1>
+<p>Use this table to identify the shipments due this week.</p>
+<table style="width:100%">
+<thead>
+<tr style="background:#E7F0FA"><th>Route</th><th>Load (kg)</th></tr>
+</thead>
+<tbody>
+<tr><td>North</td><td style="text-align:right">140</td></tr>
+<tr><td>East</td><td style="text-align:right">120</td></tr>
+</tbody>
+</table>
+</document>
+```
+
+Use `<thead>` for repeatable header rows in Word. For a long table, check its headings and the first and last rows
+around a page break. Keep units with the column headers. For a routine memo with the same data, a short heading and
+two bullets may be enough. Keep the table when the reader needs to compare rows.
+
+## Styles
+
+| Element | Properties |
+|---|---|
+| `span`, `b`, `i` | `color`, `background` (text highlight), `font-family`, `font-size`, `font-weight`, `font-style`, `text-decoration`, `letter-spacing` |
+| `p`, `div`, `h1`–`h6`, `li` | Text properties, paragraph `background`, `border` and its sides, `margin-*`, `text-indent`, `line-height` (a factor such as `1.5`), `text-align`, `page-break-before` or `page-break-after` set to `always` |
+| `table` | Text properties, `width` (pt or %), `border` (the grid) |
+| `tr` | Text properties, `background` |
+| `td`, `th` | Text properties, `background`, `border` and its sides, `padding-*`, `vertical-align`, `text-align` |
+| `img` | `width`, `height` |
+| `header`, `footer` | Text properties and `text-align`. Put `<page/>` inside for a page number. |
+| `shape` | `width`, `height`, `background` (including `linear-gradient(…)`), `border`, `border-radius`, `box-shadow`, `color`, `font-size`, `font-family`, `font-weight`, `text-align` |
+
+- Text properties can pass from a container to its paragraphs or from a table through rows and cells. For a warning
+  such as `[IGNORED] docx <span>: style text-align: …`, move the style to the paragraph and verify the result.
+  Use inline `style` attributes. `<blockquote>` and `<pre>` are supported.
+- `<theme>` sets the palette and fonts. The color slots are `accent1` through `accent6`, `dk1`, `dk2`, `lt1`
+  and `lt2`. Headings use `accent1` and `major-font`. Body text uses `minor-font`.
+- Colors can be `#RRGGBB`, `#RGB`, `rgb()` or named colors. Length units include `pt`, `mm`, `cm`, `in` and `px`.
+- A `<shape>` with width and height can stand in its own paragraph as a title block. With `position:absolute`,
+  `left` and `top`, it can cover text. Check clearance on the page if you need an overlay.
+- Use `<hr/>` for a line, `<page/>` in the body for a page break, or `<section size="A4-landscape"/>` for a section
+  of a different page size. Add a page break when the reader needs it. Check the last paragraph before it.
+- To add an attached picture to a DOCX, use the Documents package in `run_python`. Open the document with
+  `docx.Document(source_path)`, append the picture with `doc.add_picture(image_path)` and give it a caption in the
+  next paragraph. Save the result to `output_dir + "/report.docx"`. Use a native `<chart>` if the data must be
+  editable in Word.
