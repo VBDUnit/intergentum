@@ -22,8 +22,8 @@ from .cube import shared_pool
 from .framebuffer import Framebuffer
 from .modes import mode as resolve_mode
 from .renderer import ProjectionRenderer, RaycastRenderer, Renderer
-from ..scene.cameras import (CORNER_VIEWS, SIDE_VIEWS, OrthographicCamera, PerspectiveCamera,
-                                   view_direction, view_rotation)
+from ..scene.cameras import (CORNER_VIEWS, SIDE_VIEWS, Camera, OrthographicCamera, PerspectiveCamera,
+                             view_direction, view_rotation)
 from ..scene.entity import Node
 
 PROJECTIONS = ("ortho", "persp")
@@ -37,14 +37,20 @@ _INK = (0.95, 0.95, 0.95)
 class View:
     """Один вид: имя, направление взгляда (единичный вектор), поворот камеры, проекция. `direction`/`rotation` —
     в каноне («Y вверх»); в осях сцены — `frame(axes)` (АРХ_ОСИ: пресет — по правилу имён, вектор — координаты
-    буквально, верх кадра — вертикаль сцены)."""
-    __slots__ = ("name", "direction", "rotation", "projection", "_preset")
+    буквально, верх кадра — вертикаль сцены). `camera=` задаёт узел камеры сцены со своей оптикой и позой."""
+    __slots__ = ("name", "direction", "rotation", "projection", "_preset", "camera")
 
-    def __init__(self, name, direction=None, projection="ortho"):
+    def __init__(self, name, direction=None, projection="ortho", *, camera=None):
         if projection not in PROJECTIONS:
             raise MalformedError("view projection: %s" % "|".join(PROJECTIONS))
         self.name = str(name)
         self.projection = projection
+        self.camera = camera
+        if camera is not None:
+            if not isinstance(camera, Node) or not isinstance(camera.payload, Camera):
+                raise MalformedError("view camera: use a camera node")
+            self.direction = self.rotation = self._preset = None
+            return
         preset = direction if direction is not None else name
         if isinstance(preset, str):
             self.direction = view_direction(preset)
@@ -63,6 +69,8 @@ class View:
 
     def frame(self, axes):
         """(направление, поворот камеры) в осях сцены."""
+        if self.camera is not None:
+            raise MalformedError("view frame: an explicit scene camera supplies its own pose")
         if axes is None or axes.identity:
             return self.direction, self.rotation
         if self._preset is not None:
@@ -168,15 +176,14 @@ def render_views(scene, views=None, mode="face_markup", width=256, height=256, r
         own = None
         try:
             aspect = w / float(ht)
-            cams = {v.name: _camera(scene, v, focus, aspect, margin) for v in views}
-            dirs = {v.name: v.frame(scene.axes)[0] for v in views}
+            cams = {v.name: v.camera if v.camera is not None else _camera(scene, v, focus, aspect, margin)
+                    for v in views}
+            ortho = [v for v in views if v.camera is None and v.projection == "ortho"]
+            dirs = {v.name: v.frame(scene.axes)[0] for v in ortho}
             # ортография: противоположные виды — общая высота кадра (масштаб сравним)
-            for v in views:
-                if v.projection != "ortho":
-                    continue
-                for u in views:
-                    if (u is not v and u.projection == "ortho"
-                            and sum(a * b for a, b in zip(dirs[u.name], dirs[v.name])) < -0.999999):
+            for v in ortho:
+                for u in ortho:
+                    if u is not v and sum(a * b for a, b in zip(dirs[u.name], dirs[v.name])) < -0.999999:
                         a, b = cams[v.name].payload, cams[u.name].payload
                         a.height = b.height = max(a.height, b.height)
             if mode is None:                               # кадр вида — всегда путь элементов (RenderResult)

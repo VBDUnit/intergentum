@@ -23,6 +23,8 @@ You answer from the scene text, measures and labelled pictures; you change nothi
   `projection="PERSP"` shows depth. `ORTHO` (default) helps locate features and joints. Use it when a part is small, thin or
   hidden in the whole-scene picture; look before you guess.
 - `render_ascii` — the same views as characters, if you cannot see pictures.
+- Mix a scene camera and standard views with `camera="Cam", views="front, iso"`. For `render_preview` use
+  `layout="frames"` to return each shot separately. For a text-only check, `render_ascii` labels each shot.
 
 A scene is a `.m3d` attachment or a file path in the working folder; other 3D formats open the same way.
 
@@ -157,29 +159,22 @@ tools:
           case_sensitive: false
       views:
         constraint: |
-          assert: str.split_each
-          separators: [","]
-          inner:
-            assert: bool.at_least_n
-            n: 1
-            inners:
-              - assert: str.length_in_range
-                min: 0
-                max: 0
-              - assert: str.value_in
-                values: ["front", "back", "left", "right", "top", "bottom", "iso", "iso_front_left_top", "iso_front_left_bottom", "iso_front_right_top", "iso_front_right_bottom", "iso_back_left_top", "iso_back_left_bottom", "iso_back_right_top", "iso_back_right_bottom", "sides", "sides_and_corners", " front", " back", " left", " right", " top", " bottom", " iso", " iso_front_left_top", " iso_front_left_bottom", " iso_front_right_top", " iso_front_right_bottom", " iso_back_left_top", " iso_back_left_bottom", " iso_back_right_top", " iso_back_right_bottom", " sides", " sides_and_corners"]
-                case_sensitive: true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 2048
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
       camera:
         constraint: |
           assert: bool.all
           inners:
             - assert: str.length_in_range
-              min: 1
-              max: 120
+              min: 0
+              max: 2048
             - assert: str.contains_none_of_chars
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-            - assert: str.contains_none_of_chars
-              chars: "/\\:*?\"<>|"
       markup:
         constraint: |
           assert: str.value_in
@@ -204,6 +199,11 @@ tools:
                 assert: num.in_range
                 min: 64
                 max: 2048
+      layout:
+        constraint: |
+          assert: str.value_in
+          values: ["frames", "collage"]
+          case_sensitive: false
   - tool: render_preview
     arguments:
       scene:
@@ -231,24 +231,13 @@ tools:
               chars: "/\\:*?\"<>|"
       views:
         constraint: |
-          assert: bool.at_least_n
-          n: 1
+          assert: bool.all
           inners:
-            - assert: str.value_in
-              values: ["SIDES", "SIDES_AND_CORNERS"]
-              case_sensitive: false
-            - assert: str.split_each
-              separators: [","]
-              inner:
-                assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: str.length_in_range
-                    min: 0
-                    max: 0
-                  - assert: str.value_in
-                    values: ["front", "back", "left", "right", "top", "bottom", "iso", "iso_front_left_top", "iso_front_left_bottom", "iso_front_right_top", "iso_front_right_bottom", "iso_back_left_top", "iso_back_left_bottom", "iso_back_right_top", "iso_back_right_bottom", "sides", "sides_and_corners", " front", " back", " left", " right", " top", " bottom", " iso", " iso_front_left_top", " iso_front_left_bottom", " iso_front_right_top", " iso_front_right_bottom", " iso_back_left_top", " iso_back_left_bottom", " iso_back_right_top", " iso_back_right_bottom", " sides", " sides_and_corners"]
-                    case_sensitive: true
+            - assert: str.length_in_range
+              min: 0
+              max: 2048
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
       level:
         constraint: |
           assert: str.value_in
@@ -273,6 +262,20 @@ tools:
                 assert: num.in_range
                 min: 64
                 max: 1024
+      camera:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 2048
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+      layout:
+        constraint: |
+          assert: str.value_in
+          values: ["frames", "collage"]
+          case_sensitive: false
   - tool: render_ascii
     arguments:
       scene:
@@ -336,29 +339,22 @@ tools:
           case_sensitive: false
       views:
         constraint: |
-          assert: str.split_each
-          separators: [","]
-          inner:
-            assert: bool.at_least_n
-            n: 1
-            inners:
-              - assert: str.length_in_range
-                min: 0
-                max: 0
-              - assert: str.value_in
-                values: ["front", "back", "left", "right", "top", "bottom", "iso", "iso_front_left_top", "iso_front_left_bottom", "iso_front_right_top", "iso_front_right_bottom", "iso_back_left_top", "iso_back_left_bottom", "iso_back_right_top", "iso_back_right_bottom", "sides", "sides_and_corners", " front", " back", " left", " right", " top", " bottom", " iso", " iso_front_left_top", " iso_front_left_bottom", " iso_front_right_top", " iso_front_right_bottom", " iso_back_left_top", " iso_back_left_bottom", " iso_back_right_top", " iso_back_right_bottom", " sides", " sides_and_corners"]
-                case_sensitive: true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 2048
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
       camera:
         constraint: |
           assert: bool.all
           inners:
             - assert: str.length_in_range
-              min: 1
-              max: 120
+              min: 0
+              max: 2048
             - assert: str.contains_none_of_chars
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-            - assert: str.contains_none_of_chars
-              chars: "/\\:*?\"<>|"
 deny: []
 ```
 

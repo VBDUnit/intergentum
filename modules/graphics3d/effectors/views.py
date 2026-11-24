@@ -176,7 +176,6 @@ class AsciiSession(Micro3dSession):
     по очереди с подписями; режим, палитра знаков, инверсия, размер."""
 
     async def run(self, input, parameters, caught):
-        from modules.graphics3d.effectors.scene import find_camera, view_names
         mode = str(parameters['mode']).upper()
         if mode not in ASCII_MODES:
             raise EffectorInputError(f'mode is one of {", ".join(ASCII_MODES)}; got {parameters["mode"]!r}')
@@ -187,15 +186,18 @@ class AsciiSession(Micro3dSession):
                    'renderer': micro3d.ProjectionRenderer(), 'lighting': 'default'}
         if parameters['ramp']:
             options['ramp'] = str(parameters['ramp'])
+        try:
+            shots = masks.select_shots(scene, camera, views, parameters['default_views'])
+        except ValueError as error:
+            raise EffectorInputError(str(error)) from error
         parts = []
-        with lib_axes(scene):
-            node = find_camera(scene, camera) if camera else (None if views else scene.active_camera())
-            if node is not None:
-                parts.append(f'[camera {node.name}]\n{micro3d.render_ascii(scene, node, **options).rstrip()}')
-            else:
-                for view in view_names(views, parameters['default_views']):
-                    shot = masks.view_camera(scene, view, aspect=cols * 4 / float(rows * 8), projection='ortho')
-                    parts.append(f'[{view}]\n{micro3d.render_ascii(scene, shot, **options).rstrip()}')
+        with lib_axes(scene), scene._process(log_px=cols * rows * 32) as creature:
+            for shot in shots:
+                kind, node = shot
+                with creature.scope():
+                    if kind == 'view':
+                        node = masks.view_camera(scene, node, aspect=cols / float(rows * 2), projection='ortho')
+                    parts.append(f'[{masks.shot_label(shot)}]\n{micro3d.render_ascii(scene, node, **options).rstrip()}')
         parts += [f'warning: {line}' for line in caught.texts()]
         return TextChunk('\n\n'.join(parts), type_hint='text/plain')
 

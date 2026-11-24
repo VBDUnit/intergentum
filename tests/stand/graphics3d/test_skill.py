@@ -4,6 +4,7 @@
 import importlib
 import math
 import shutil
+import struct
 from pathlib import Path
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
@@ -100,3 +101,35 @@ class CadSkillStand(SkillsStandCase):
                                              object_name='plate', format='stl')
         self.assertTrue(any(isinstance(chunk, BinaryChunk) and chunk.visible_name.endswith('.stl')
                             for chunk in exported.chunks), exported.chunks)
+
+    async def test_worker_receives_mixed_shots_in_one_answer(self):
+        await self.wait_skill('threed-rendering')
+        self.allow_loud('roles.grouping_overflow')
+        self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
+        self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
+        worker = self.agent()
+        await self.call_module_async('roles', 'roles_set', worker, 'worker')
+        await self.call_from_feed(worker, 'load_skill', skill_name='threed-rendering')
+
+        micro3d = importlib.import_module('modules.graphics3d.lib.micro3d')
+        masks = importlib.import_module('modules.graphics3d.lib.micro3d_masks')
+        scene = micro3d.Scene()
+        world = masks.container(scene, create=True)
+        scene.add_box(parent=world)
+        scene.add_camera(name='Cam', parent=world, translation=(0, 0, 5))
+        scene.add_camera(name='Detail, close', parent=world, translation=(0, 0, 3))
+        with as_module('tester'):
+            chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(micro3d.encode_m3d(scene),
+                                                                            type_hint='model/x-m3d', extension='m3d')
+            self.acts.kernel_add_message_atomic(worker, Message((chunk,), author=worker))
+        answer = await self.call_from_feed(worker, 'render_scene', scene=chunk.visible_name, engine='WORKBENCH',
+                                          camera='"Detail, close", Cam', views='quad',
+                                          resolution_x='64', resolution_y='40')
+        frames = [chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk)]
+        self.assertEqual(len(frames), 6, answer.chunks)
+        labels = [frame.meta.find_visible('graphics3d.shot')[1]['label'] for frame in frames]
+        self.assertEqual(labels, ['camera Detail, close', 'camera Cam', 'front', 'right', 'top', 'iso'])
+        text = '\n'.join(chunk.text for chunk in answer.chunks if isinstance(chunk, TextChunk))
+        self.assertIn('Completed frames: 6', text)
+        for frame in frames:
+            self.assertEqual(struct.unpack_from('>II', await frame.read_all_async(), 16), (64, 40))

@@ -314,26 +314,24 @@ tools:
           assert: bool.all
           inners:
             - assert: str.length_in_range
-              min: 1
-              max: 120
+              min: 0
+              max: 2048
             - assert: str.contains_none_of_chars
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-            - assert: str.contains_none_of_chars
-              chars: "/\\:*?\"<>|"
       views:
         constraint: |
-          assert: str.split_each
-          separators: [","]
-          inner:
-            assert: bool.at_least_n
-            n: 1
-            inners:
-              - assert: str.length_in_range
-                min: 0
-                max: 0
-              - assert: str.value_in
-                values: ["front", "back", "left", "right", "top", "bottom", "iso", "iso_front_left_top", "iso_front_left_bottom", "iso_front_right_top", "iso_front_right_bottom", "iso_back_left_top", "iso_back_left_bottom", "iso_back_right_top", "iso_back_right_bottom", "sides", "sides_and_corners", " front", " back", " left", " right", " top", " bottom", " iso", " iso_front_left_top", " iso_front_left_bottom", " iso_front_right_top", " iso_front_right_bottom", " iso_back_left_top", " iso_back_left_bottom", " iso_back_right_top", " iso_back_right_bottom", " sides", " sides_and_corners"]
-                case_sensitive: true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 2048
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+      layout:
+        constraint: |
+          assert: str.value_in
+          values: ["frames", "collage"]
+          case_sensitive: false
   - tool: render_ascii
     arguments:
       scene:
@@ -397,29 +395,22 @@ tools:
           case_sensitive: false
       views:
         constraint: |
-          assert: str.split_each
-          separators: [","]
-          inner:
-            assert: bool.at_least_n
-            n: 1
-            inners:
-              - assert: str.length_in_range
-                min: 0
-                max: 0
-              - assert: str.value_in
-                values: ["front", "back", "left", "right", "top", "bottom", "iso", "iso_front_left_top", "iso_front_left_bottom", "iso_front_right_top", "iso_front_right_bottom", "iso_back_left_top", "iso_back_left_bottom", "iso_back_right_top", "iso_back_right_bottom", "sides", "sides_and_corners", " front", " back", " left", " right", " top", " bottom", " iso", " iso_front_left_top", " iso_front_left_bottom", " iso_front_right_top", " iso_front_right_bottom", " iso_back_left_top", " iso_back_left_bottom", " iso_back_right_top", " iso_back_right_bottom", " sides", " sides_and_corners"]
-                case_sensitive: true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 2048
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
       camera:
         constraint: |
           assert: bool.all
           inners:
             - assert: str.length_in_range
-              min: 1
-              max: 120
+              min: 0
+              max: 2048
             - assert: str.contains_none_of_chars
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-            - assert: str.contains_none_of_chars
-              chars: "/\\:*?\"<>|"
 deny: []
 ```
 
@@ -441,6 +432,13 @@ Copy this checklist and tick items as you go:
   EEVEE falls back to scanline if the GPU path fails. WORKBENCH uses standard lighting for form checks.
 - [ ] 5. Once camera and light are set, choose the requested final quality. For path tracing use
   `render_scene(scene="desk (11).m3d", engine="CYCLES", samples="4")`. Follow progress in the tool's own feed.
+
+For a camera and two standard angles in one result, use
+`render_scene(scene="desk (11).m3d", camera="Cam", views="front, iso", resolution_x="480", resolution_y="270")`.
+Each PNG is 480×270. Finished frames are attached to the same answer and are kept if a later frame times out.
+For standard views alone, `views="quad"` gives a contact sheet with front, right, top and iso. Add
+`layout="frames"` to get four separate files. Use `views='front, camera:"Detail, close", iso'` for a specific order
+and camera names containing commas.
 
 ## Rendering from ThreeD
 

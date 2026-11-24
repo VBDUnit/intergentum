@@ -66,7 +66,7 @@ def _усыновить(сам, готовый):
 
 import math
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import warnings
 import weakref
 from typing import Union
@@ -626,49 +626,6 @@ def _в_осях_micro3d(мир):
 # ═════════════════════════ виды ═════════════════════════
 
 ВИДЫ = _маски.VIEWS
-ДЕВЯТЬ = _маски.NINE
-ШЕСТЬ = _маски.SIX
-УГЛЫ = _маски.CORNERS
-
-
-def _набор_видов(n=None, views=None, projection="ortho"):
-    if views is not None:
-        if isinstance(views, str):
-            views = [views]
-        if not isinstance(views, (list, tuple)) or not views:
-            _не_тот_тип("views must be a list of view names, such as ['front', 'top', 'iso']")
-        имена = []
-        for v in views:
-            if isinstance(v, str):
-                if v not in ВИДЫ:
-                    _отказ("unknown view %r; views: %s" % (v, ", ".join(ВИДЫ)))
-                имена.append((v, ВИДЫ[v]))
-            elif isinstance(v, (list, tuple)) and len(v) == 2 and isinstance(v[0], str):
-                имена.append((v[0], _вектор(v[1], "view direction")))
-            else:
-                _не_тот_тип("a view is a name or a pair (name, direction)")
-    else:
-        n = 9 if n is None else _целое(n, "n")
-        if n == 9:
-            набор = ДЕВЯТЬ
-        elif n == 6:
-            набор = ШЕСТЬ
-        elif n == 14:
-            набор = ШЕСТЬ + УГЛЫ
-        elif n == 1:
-            набор = ("iso",)
-        elif n == 4:
-            набор = ("front", "right", "top", "iso")
-        elif n == 3:
-            набор = ("front", "top", "iso")
-        elif n == 8:
-            набор = УГЛЫ
-        else:
-            _отказ("n is 1, 3, 4, 6, 8, 9 or 14; or give views=[names]")
-        имена = [(v, ВИДЫ[v]) for v in набор]
-    if projection not in ("ortho", "persp"):
-        _отказ("projection is 'ortho' or 'persp'")
-    return _m.ViewSet([_маски.make_view(имя, d, projection) for имя, d in имена])
 
 
 _РЕНДЕРЕРЫ = {
@@ -1164,18 +1121,31 @@ class M3dModule:
         "mode='materials': colour and short name per material; mode='faces+materials': both "
         "pictures; mode='shaded': a normal render. n=9 views by default (6 sides + 3 corners: "
         "front-right-top, back-left-top, front-left-bottom), n=6, 14, 4, 3 or 1, or "
-        "views=['front', 'iso', ...]. level='surface' (default), 'polygon' (every polygon) or "
+        "views=['front', 'iso', ...]. To mix views and scene cameras use camera='Cam' and "
+        "views=['quad'], or views=['front', 'camera:Cam']. layout='frames' adds a frames "
+        "dict (name to PNG bytes) while keeping the collage. level='surface' (default), 'polygon' (every polygon) or "
         "'object'. Returns a dict: png (bytes), path, manifest (face name → object → pixels "
         "per view) and, for both modes, materials_png and materials_path. Give path to save "
         "the PNG.")
     def views(self, n: int = None, mode: str = "faces", renderer: str = "raycast",
               size: int = РАЗМЕР_ВИДА, columns: int = None, level: str = "surface",
-              path: str = None, views: list = None, projection: str = "ortho",
-              objects: list = None) -> dict:
+              path: str = None, views: object = None, projection: str = "ortho",
+              objects: list = None, camera: str = None, layout: str = "collage") -> dict:
         self.milieu.organism.stress(1)
         мир = self._мир()
         w, h = _размер(size)
-        набор = _набор_видов(n, views, projection)
+        if layout not in ("collage", "frames"):
+            _отказ("layout is 'collage' or 'frames'")
+        if projection not in ("ortho", "persp"):
+            _отказ("projection is 'ortho' or 'persp'")
+        ракурсы = None
+        if camera is not None or views is not None:
+            if views is not None and (not isinstance(views, (list, tuple, str)) or not views):
+                _не_тот_тип("views is a nonempty list or a comma-separated string")
+            try:
+                ракурсы = _маски.select_shots(мир.сцена, camera, views or (), ("iso",), active=False)
+            except (ValueError, TypeError) as error:
+                _отказ(str(error))
         if level not in ("surface", "polygon", "object", "node"):
             _отказ("level is 'surface', 'polygon' or 'object'")
         ур = "node" if level == "object" else level
@@ -1196,17 +1166,32 @@ class M3dModule:
             фокус = фокус[0] if len(фокус) == 1 else фокус
         if renderer not in _РЕНДЕРЕРЫ:
             _отказ("renderer is 'projection', 'gpu', 'raycast', 'raytrace' or 'pathtrace'")
-        итог = {"views": [str(v.name) for v in набор], "size": [w, h]}
+        итог = {"size": [w, h]}
         for k, (имя, режим) in enumerate(режимы[mode]):
             def снять():
                 кв = {}
                 if режим is None and not _есть_свет(мир):
                     кв["lighting"] = "default"
-                with _в_осях_micro3d(мир):
+                with _в_осях_micro3d(мир), ExitStack() as оптика:
+                    if ракурсы is not None:
+                        for вид, камера in ракурсы:
+                            if вид == "camera":
+                                оптика.enter_context(_камера_кадра(мир, None, камера, w, h, projection))
+                        набор = _маски.shot_view_set(ракурсы, projection)
+                    else:
+                        число = 9 if n is None else _целое(n, "n")
+                        try:
+                            набор = _маски.view_set(n=число, projection=projection)
+                        except ValueError as error:
+                            _отказ(str(error))
                     return _m.render_views(мир.сцена, views=набор, mode=режим, width=w,
-                                           height=h, renderer=renderer, focus=фокус,
+                                           height=h, renderer=_рендерер(renderer), focus=фокус,
                                            columns=columns, **кв)
             res = _делать(self.milieu, снять, менять=False)
+            итог["views"] = list(res.order)
+            if layout == "frames":
+                ключ = "materials_frames" if k > 0 else "frames"
+                итог[ключ] = {вид: _png(res.frames[вид][res.main]) for вид in res.order}
             png = _png(res.collage)
             путь_файла = path
             if path is not None and k > 0:

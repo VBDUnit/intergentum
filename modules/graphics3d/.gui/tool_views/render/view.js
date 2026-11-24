@@ -63,7 +63,7 @@ export function plan(feed, meta, drawn) {
   for (const m of feed) {
     if (!m.own) continue;
     const p = meta(m, 'graphics3d', KEY);
-    if (!p || typeof p !== 'object' || p.final) continue;
+    if (!p || typeof p !== 'object' || (p.final && !p.shot)) continue;
     const pictures = [];
     m.chunks.forEach((c, i) => { if (c.kind === 'binary' && c.hint === 'image/png') pictures.push(i); });
     const boxes = Array.isArray(p.boxes) ? p.boxes : [];
@@ -161,7 +161,8 @@ export function mount(host, api) {
     const resolution = p.width_px > 0 && p.height_px > 0 ? `${p.width_px} × ${p.height_px} px` : '';
     const tile = p.unit === 'tiles' && p.tile_size_px > 0
       ? `${tx('tile')} ${p.tile_size_px} × ${p.tile_size_px} px` : '';
-    note.textContent = [resolution, tile].filter(Boolean).join(' · ');
+    const shot = p.shot ? `${p.shot.index}/${p.shot.total} · ${p.shot.label}` : '';
+    note.textContent = [shot, resolution, tile].filter(Boolean).join(' · ');
     if (p.width_px && p.height_px) frame.style.aspectRatio = `${p.width_px} / ${p.height_px}`;
     layer.replaceChildren();
     for (const b of boxes(p)) {

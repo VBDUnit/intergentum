@@ -19,26 +19,24 @@ import math
 from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
-from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, EffectorInputError, Field, Generator, Schema
+from kernel.multimodal import (END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter,
+                               EffectorInputError, Field, Generator, Schema)
 from modules.graphics3d import formats, rawimage
-from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, HEAD_DURATION, Micro3dSession,
-                                                 body, find_node, limits,
+from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, HEAD_DURATION, Micro3dSession, Warnings,
+                                                 body, find_node, input_refusal, limits, prepare,
                                                  multiplier_field, renderer)
 from modules.graphics3d.effectors.views import MANIFEST_KEY, lib_axes, scene_of
 from modules.graphics3d.lib import micro3d
 from modules.graphics3d.lib import micro3d_masks as masks
+from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, LimitExceededError, MalformedError,
+                                                        UnsupportedError)
 from modules.graphics3d.lib.micro3d.io.m3d import decode_m3d, encode_m3d
+from modules.graphics3d.limits import RENDER_OUTPUT_BYTES, VIEWPORT_SIDE
 
 #: Что размечать (имена тула — заглавными, как у Blender; арх §7.5) → разметка либы.
 LEVELS = ('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL')
 #: Цена ребра: проекция на чистом Python — секунды на кадр.
 RENDER_COST = 400
-#: Наборы ракурсов по имени (6 сторон; 6 сторон и 8 углов).
-VIEW_PRESETS = {'sides': ('front', 'back', 'left', 'right', 'top', 'bottom'),
-                'sides_and_corners': ('front', 'back', 'left', 'right', 'top', 'bottom') + tuple(
-                    f'iso_{a}_{b}_{c}' for a in ('front', 'back') for b in ('left', 'right') for c in ('top', 'bottom'))}
-#: Ракурсов в одном коллаже, не больше.
-MAX_VIEWS = 14
 #: Метка источника кадра в мете сырья картинок.
 SOURCE_FORMAT = 'viewport'
 LEGEND_LIMIT_EXCEEDED = 'preview legend limit exceeded'
@@ -48,16 +46,6 @@ def _mode(level):
     if level == 'MATERIAL':
         return micro3d.material_markup()
     return micro3d.face_markup(level={'SURFACE': 'surface', 'POLYGON': 'polygon', 'OBJECT': 'node'}[level])
-
-
-def find_camera(scene, name):
-    """Узел камеры сцены по имени; нет — отказ с перечнем камер."""
-    cameras = [node for node in scene.iter_nodes() if isinstance(node.payload, micro3d.Camera)]
-    for node in cameras:
-        if node.name == name:
-            return node
-    known = ', '.join(sorted(node.name for node in cameras)) or 'none'
-    raise EffectorInputError(f'no camera named {name!r} in the scene; cameras: {known}')
 
 
 def manifest_entries(frames, limit=0):
@@ -103,20 +91,46 @@ class NewSceneSession(Micro3dSession):
         return DetachedBinaryChunk(encode_m3d(scene), type_hint=formats.M3D.hint, extension=formats.M3D.extensions[0])
 
 
-def view_names(text, default):
-    """Ракурсы словами (`front, iso`, `sides`, `sides_and_corners`) → имена видов масок; пусто — `default`."""
-    words = [word.strip() for word in str(text or '').split(',') if word.strip()]
-    names = []
-    for word in words or list(default):
-        for name in VIEW_PRESETS.get(word, (word,)):
-            if name not in masks.VIEWS:
-                raise EffectorInputError(f'unknown view {name!r}; views: {", ".join(masks.VIEWS)}, or sides, '
-                                         f'sides_and_corners')
-            if name not in names:
-                names.append(name)
-    if len(names) > MAX_VIEWS:
-        raise EffectorInputError(f'at most {MAX_VIEWS} views in one picture, got {len(names)}')
-    return names
+SHOT_KEY = 'graphics3d.shot'
+
+
+def draw_plan(scene, parameters):
+    """Одна проверка всего набора до расчёта, с прежним выбором одиночного кадра или коллажа."""
+    views, camera = parameters['views'], parameters['camera']
+    layout = parameters.get('layout') or ''
+    if layout not in ('', 'frames', 'collage'):
+        raise EffectorInputError("layout is 'frames' or 'collage'")
+    try:
+        shots = masks.select_shots(scene, camera, views, parameters['default_views'])
+    except ValueError as error:
+        raise EffectorInputError(str(error)) from error
+    has_camera = any(kind == 'camera' for kind, _ in shots)
+    if not layout:
+        layout = 'frames' if len(shots) > 1 and has_camera else 'collage'
+    if len(shots) == 1 and has_camera:
+        layout = 'single' if layout != 'frames' else layout
+    if parameters['engine'] == 'PROGRESSIVE' and layout == 'collage':
+        if not (camera or views) and not has_camera:
+            return [('auto', None)], 'single'
+        raise EffectorInputError("PROGRESSIVE renders one camera frame or separate frames. Use layout='frames' for views.")
+    return shots, layout
+
+
+def shot_size(parameters, shot):
+    if shot[0] == 'camera' and parameters.get('camera_width'):
+        return parameters['camera_width'], parameters['camera_height']
+    return parameters['width'], parameters['height']
+
+
+def shot_info(shot, index, total):
+    return {'index': index, 'total': total, 'label': masks.shot_label(shot),
+            'camera': shot[1].name if shot[0] == 'camera' else ''}
+
+
+def check_frame_bytes(size):
+    if size > RENDER_OUTPUT_BYTES:
+        raise EffectorInputError(f'output for separate frames exceeds {RENDER_OUTPUT_BYTES >> 20} MiB; '
+                                 'reduce the resolution or number of views')
 
 
 #: Движки финала словами Blender → рендерер либы (то же соответствие, что у маски `bpy` фасада: WORKBENCH —
@@ -127,7 +141,8 @@ SAMPLED_ENGINES = ('CYCLES', 'RAYTRACE')
 PROJECTIONS = ('ORTHO', 'PERSP')
 
 
-def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None):
+def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None, *, shots=None, layout=None,
+         creature=None):
     """Кадр по параметрам рендера → `(картинка, кадры либы)`: камерой (по имени, иначе активной) или коллажом видов.
     `observer(главный элемент кадра)` → наблюдатель хода либы `on_progress(доля, ход)` (у коллажа — на каждый вид по
     очереди). Многопроцессный рендер (`workers` > 1) идёт под `guard(stopped)` — замком «один такой рендер на машину»
@@ -135,8 +150,9 @@ def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None):
     level = str(parameters['level']).upper()
     if level not in LEVELS:
         raise EffectorInputError(f'level is one of {", ".join(LEVELS)}; got {parameters["level"]!r}')
-    width, height = int(parameters['width']), int(parameters['height'])
-    views, camera = str(parameters['views'] or ''), str(parameters['camera'] or '')
+    width, height = parameters['width'], parameters['height']
+    if shots is None:
+        shots, layout = draw_plan(scene, parameters)
     markup = bool(parameters['markup'])
     engine_name = str(parameters['engine'] or '').upper()
     if engine_name and engine_name not in ENGINES:
@@ -146,9 +162,6 @@ def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None):
     samples = int(parameters['samples'])
     if engine_name in SAMPLED_ENGINES:
         light['samples'] = samples
-    if engine_name == 'PROGRESSIVE' and views:
-        raise EffectorInputError('PROGRESSIVE renders one camera frame: give a camera or none (the active camera), '
-                                 'not views')
     workers = int(parameters.get('workers') or 1) if guard is not None else 1
     if workers > 1:
         # многопроцессный рендер либы (арх §3.1): процессы — пулом либы, один такой рендер на машину (замок)
@@ -157,31 +170,35 @@ def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None):
         light['on_progress'] = observer(mode.main)
         light['progress_every'] = float(parameters.get('progress_every') or 0.05)
     engine = renderer(bool(parameters['hardware']), engine_name)
-    with lib_axes(scene), (guard(stopped) if workers > 1 else contextlib.nullcontext()):
-        node = find_camera(scene, camera) if camera else (None if views else scene.active_camera())
-        if engine_name == 'PROGRESSIVE':
-            # Проходы трассировки с одним путём на пиксель, свод — среднее. Ход — по проходам (арх §7.6).
-            frame = micro3d.render_progressive(scene, node, width, height, renderer=engine, passes=max(1, samples),
-                                               samples=1, mode=mode, **light)
+    projection = str(parameters.get('projection') or 'ORTHO').upper()
+    if projection not in PROJECTIONS:
+        raise EffectorInputError(f'projection is ORTHO or PERSP; got {projection!r}')
+    focus = parameters.get('focus')
+    target = find_node(scene, masks.container(scene, create=False), focus) if focus else None
+    budget = scene._process(shared=creature) if creature is not None else contextlib.nullcontext()
+    with lib_axes(scene), (guard(stopped) if workers > 1 else contextlib.nullcontext()), budget:
+        if layout != 'collage':
+            (shot,) = shots
+            kind, node = shot
+            width, height = shot_size(parameters, shot)
+            if kind == 'view':
+                node = masks.view_camera(scene, node, width / height, projection.lower(), target)
+            if engine_name == 'PROGRESSIVE':
+                frame = micro3d.render_progressive(scene, node, width, height, renderer=engine,
+                                                   passes=max(1, samples), samples=1, mode=mode, **light)
+            else:
+                frame = engine.render(scene, node, width, height, mode=mode, **light)
             return frame[mode.main], (frame,), 1
-        if node is not None:
-            frame = engine.render(scene, node, width, height, mode=mode, **light)
-            return frame[mode.main], (frame,), 1
-        names = view_names(views, parameters['default_views'])
-        columns = 1 if len(names) == 1 else (2 if len(names) <= 4 else (3 if len(names) <= 9 else 4))
-        rows = -(-len(names) // columns)
-        side = max(64, min(width // columns, height // rows))
-        projection = str(parameters.get('projection') or 'ORTHO').upper()
-        if projection not in PROJECTIONS:
-            raise EffectorInputError(f'projection is ORTHO or PERSP; got {parameters.get("projection")!r}')
-        # кадрирование видов на одном объекте (арх §7.5 `render_preview`, `objects`): временные камеры либы, сцена
-        # не меняется — «рассмотреть деталь» без правки
-        focus = str(parameters.get('focus') or '')
-        target = find_node(scene, masks.container(scene, create=False), focus) if focus else None
-        result = micro3d.render_views(scene, views=masks.view_set(names, projection=projection.lower()), mode=mode,
+        count = len(shots)
+        columns = 1 if count == 1 else (2 if count <= 4 else (3 if count <= 9 else 4))
+        rows = -(-count // columns)
+        side = parameters.get('tile_size') or max(64, min(width // columns, height // rows))
+        if side * columns > VIEWPORT_SIDE[1] and parameters.get('tile_size'):
+            raise EffectorInputError(f'size: at most {VIEWPORT_SIDE[1] // columns} px for this collage')
+        result = micro3d.render_views(scene, views=masks.shot_view_set(shots, projection.lower()), mode=mode,
                                       width=side, height=side, renderer=engine, columns=columns, focus=target,
                                       **light)
-        return result.collage, tuple(result.frames.values()), len(names)
+        return result.collage, tuple(result.frames.values()), count
 
 
 def picture_bgra8(picture):
@@ -198,18 +215,52 @@ def set_render_engines(chunk, frames):
         chunk.meta.set(AREA_SEMILOCAL, RENDER_ENGINES_KEY, engines)
 
 
-class ViewportSession(Micro3dSession):
-    """Сцена → тестовый рендер (`image/bgra8`): кадр камерой или коллаж видов; манифест разметки — в мете."""
+class ViewportSession(AsyncEffectorSession):
+    """Поток сырья снимка экрана: один кадр/коллаж или отдельные снимки по мере запроса."""
 
-    async def run(self, input, parameters, caught):
-        scene = scene_of(await body(input), input.type_hint, parameters)
-        picture, frames, _ = draw(scene, parameters)
-        manifest = manifest_entries(frames, parameters['manifest_limit'])
+    async def open(self, input=None):
+        self.input = input
+        self._frames = None
+
+    async def next(self):
+        try:
+            if self._frames is None:
+                prepare()
+                data = await body(self.input)
+                with Warnings() as caught:
+                    scene = scene_of(data, self.input.type_hint, self.parameters)
+                self._frames = self._shots(scene, caught.texts())
+            return next(self._frames, END_OF_STREAM)
+        except (DecodeError, MalformedError, UnsupportedError, LimitExceededError) as error:
+            raise input_refusal(error) from error
+
+    async def close(self):
+        if self._frames is not None:
+            self._frames.close()
+
+    def _shots(self, scene, warnings):
+        parameters = self.parameters
+        shots, layout = draw_plan(scene, parameters)
+        if layout != 'frames':
+            yield self._frame(scene, shots, layout, warnings)
+            return
+        check_frame_bytes(sum(w * h * 4 for w, h in (shot_size(parameters, shot) for shot in shots)))
+        creature = scene._new_creature(log_px=parameters['width'] * parameters['height'])
+        for index, shot in enumerate(shots, 1):
+            with creature.scope():
+                frame = self._frame(scene, [shot], 'single', warnings if index == 1 else (), creature)
+            frame.meta.set(AREA_SEMILOCAL, SHOT_KEY, shot_info(shot, index, len(shots)))
+            yield frame
+
+    def _frame(self, scene, shots, layout, warnings, creature=None):
+        with Warnings() as caught:
+            picture, frames, _ = draw(scene, self.parameters, shots=shots, layout=layout, creature=creature)
+        manifest = manifest_entries(frames, self.parameters['manifest_limit'])
         chunk = rawimage.bgra8_chunk(picture.width, picture.height, picture_bgra8(picture),
                                      source_format=SOURCE_FORMAT)
         chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest)
         set_render_engines(chunk, frames)
-        warnings = caught.texts()
+        warnings = list(dict.fromkeys([*warnings, *caught.texts()]))
         if warnings:
             chunk.meta.set(AREA_SEMILOCAL, WARNINGS_KEY, warnings)
         return chunk
@@ -291,7 +342,7 @@ def effectors(settings):
                   input_schema=Schema((Field('unit', 'float', default=float(settings.scene.unit)),)),
                   routable=False, cost=CODEC_COST, max_duration=HEAD_DURATION),
         Converter(name='converter_model_render', session=ViewportSession, execution=EXECUTION_POOL_ONLY,
-                  pairs=tuple((hint, 'image/bgra8') for hint in formats.MODEL_HINTS),
+                  pairs=tuple((hint, 'image/bgra8') for hint in formats.MODEL_HINTS), output_stream=True,
                   parameters=(Field('level', 'str', default='SURFACE'), Field('views', 'str', default=''),
                               Field('camera', 'str', default=''), Field('width', 'int', default=side),
                               Field('height', 'int', default=side),
@@ -300,7 +351,9 @@ def effectors(settings):
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
                               Field('focus', 'str', default=''), Field('projection', 'str', default='ORTHO'),
-                              Field('manifest_limit', 'int', default=0),
+                              Field('manifest_limit', 'int', default=0), Field('layout', 'str', default=''),
+                              Field('tile_size', 'int', default=0), Field('camera_width', 'int', default=0),
+                              Field('camera_height', 'int', default=0),
                               multiplier),
                   routable=False, lossy=True, cost=RENDER_COST, max_duration=CODEC_DURATION,
                   worker_task_timeout=CODEC_DURATION),

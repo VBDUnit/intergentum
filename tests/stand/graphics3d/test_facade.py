@@ -81,6 +81,9 @@ print("svg", len(m3d.svg(camera="Cam", size=(32, 24))))
 print("ascii", m3d.ascii(camera="Cam", cols=12, rows=6) == m3d.ascii(view="camera:Cam", cols=12, rows=6))
 print("active", bpy.context.scene.camera.name)
 print("same scene", m3d.snapshot() == before)
+views = m3d.views(camera="Cam", views=["front", "camera:front"], size=32, layout="frames")
+print("views", views["views"], len(views["png"]), len(views["frames"]["camera Cam"]))
+print("views kept scene", m3d.snapshot() == before)
 try:
     png(view="missing")
 except ValueError as error:
@@ -104,6 +107,7 @@ print(m3d.report())
         _, answer = await self.call(script=script, packages='ThreeD', seconds=60)
         output = ''.join(self.script_output(answer, 'stdout'))
         for line in ('same camera True', 'collision True True', 'svg ', 'ascii True', 'active Cam', 'same scene True',
+                     "views ['camera Cam', 'front', 'camera front']", 'views kept scene True',
                      'unknown view', "view='camera:Cam'", 'progressive rendering needs passes= or seconds=',
                      'progressive via pathtrace, 32x24, Cam', '1 initial paths per pixel per pass',
                      '2 completed passes', 'seconds needs a host clock',

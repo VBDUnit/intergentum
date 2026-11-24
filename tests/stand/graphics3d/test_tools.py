@@ -215,7 +215,7 @@ class ToolsStand(_ToolCalls):
                  ({'scene': 'notes.txt'}, 'not a 3D scene'),
                  ({'scene': 'desk.m3d', 'level': 'shiny'}, 'level'),
                  ({'scene': 'desk.m3d', 'views': 'sideways'}, 'sideways'),
-                 ({'scene': 'desk.m3d', 'views': 'top', 'camera': 'c'}, 'not both'),
+                 ({'scene': 'desk.m3d', 'views': 'top', 'camera': 'c'}, "no camera named 'c'"),
                  ({'scene': 'desk.m3d', 'markup': 'maybe'}, 'markup'),
                  ({'scene': 'desk.m3d', 'max_size': '5'}, 'max_size'),
                  ({'scene': '/no/such/file.m3d'}, '/no/such/file.m3d'))
@@ -372,13 +372,56 @@ class ToolsStand(_ToolCalls):
         self.assertNotEqual((width, height), (128, 64), 'сетка с подписями меняет размер')
         self.assertIn(f'{width}x{height}', text)
         cases = (({'engine': 'blender_internal'}, 'engine'), ({'resolution_x': '9'}, 'resolution_x'),
-                 ({'samples': '100'}, 'samples'), ({'views': 'top', 'camera': 'c'}, 'not both'))
+                 ({'samples': '100'}, 'samples'), ({'views': 'top', 'camera': 'c'}, "no camera named 'c'"),
+                 ({'views': 'iso, nowhere'}, "unknown view 'nowhere'"))
         for arguments, expected in cases:
             with self.subTest(arguments=arguments):
                 text, chunks = await self.answer('render_scene', scene='desk.m3d', **arguments)
                 self.assertEqual(chunks, ())
                 self.assertIn(expected, text)
         self.assert_no_warnings(self.kernel)
+
+    async def test_mixed_previews_and_ascii_resolve_cameras_and_presets(self):
+        scene = self.scene()
+        with scene.edit():
+            scene.add_camera(name='front', translation=(0, 0.5, 6))
+            scene.add_camera(name='Detail, close', translation=(0, 0.5, 3))
+        self.attach('desk', self.m3d.encode_m3d(scene))
+        text, (collage,) = await self.answer('render_preview', scene='desk.m3d', size='64',
+                                             camera='front', views='iso', objects='leg')
+        self.assertIn('leg', text)
+        self.assertEqual(collage.type_hint, 'image/bgra8')
+        self.assertIn('128x84', text)
+        feed = await self.call('get_viewport_screenshot', scene='desk.m3d', max_size='64',
+                               views='front, camera:"Detail, close"', hardware='false')
+        images = [chunk for message in feed if any(key.name == 'forward_group' for key, _ in message.meta)
+                  for chunk in message.chunks if chunk.type_hint == 'image/bgra8']
+        self.assertEqual([image.meta.find_visible('graphics3d.shot')[1]['label'] for image in images],
+                         ['front', 'camera Detail, close'])
+        text, _ = await self.answer('render_ascii', scene='desk.m3d', camera='Detail, close', views='quad')
+        self.assertEqual([line for line in text.splitlines() if line.startswith('[') and line.endswith(']')],
+                         ['[camera Detail, close]', '[front]', '[right]', '[top]', '[iso]'])
+
+    async def test_progressive_separate_frames_keep_dimensions_and_independent_progress(self):
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        feed = await self.call('render_scene', scene='desk.m3d', views='front, iso', layout='frames',
+                               engine='PROGRESSIVE', samples='2', resolution_x='64', resolution_y='40')
+        finals = [chunk for message in feed if any(key.name == 'forward_group' for key, _ in message.meta)
+                  for chunk in message.chunks if chunk.type_hint == 'image/png']
+        self.assertEqual(len(finals), 2, feed[-1].chunks)
+        for index, (frame, name) in enumerate(zip(finals, ('front', 'iso')), 1):
+            self.assertEqual(struct.unpack_from('>II', await frame.read_all_async(), 16), (64, 40))
+            self.assertEqual(frame.meta.find_visible('graphics3d.shot')[1]['label'], name)
+            self.assertTrue(frame.visible_name.endswith(f'_{index:02}.png'), frame.visible_name)
+        progress = [value for message in feed for key, value in message.meta
+                    if key.name == 'graphics3d.render_progress' and 'shot' in value and not value['final']]
+        self.assertEqual({item['shot']['index'] for item in progress}, {1, 2})
+        self.assertEqual({(item['unit'], item['total']) for item in progress}, {('passes', 2)})
+        for message in feed:
+            meta = {key.name: value for key, value in message.meta}
+            update = meta.get('graphics3d.render_progress')
+            if update and not update['final']:
+                self.assertTrue(meta.get('no_forward'))
 
     async def test_tools_are_registered_as_canon_says(self):
         tools = (('scene_new', 'scene_objects', 120), ('get_viewport_screenshot', 'scene_view', 660),

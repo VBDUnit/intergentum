@@ -258,12 +258,13 @@ class Scene:
         return h
 
     @_contextlib.contextmanager
-    def _process(self, log_px=None):
+    def _process(self, log_px=None, *, shared=None):
         """Контекст процесса: заводит существо (если ещё не открыт), хоронит на выходе.
-        Реентрантно: вложенный вызов переиспользует существо внешнего процесса."""
+        Реентрантно: вложенный вызов переиспользует существо внешнего процесса.
+        `shared` — существо группы кадров этой сцены, временно присоединяемое на расчёт кадра."""
         own = self._active_h is None
         if own:
-            self._active_h = self._new_creature(log_px)
+            self._active_h = shared if shared is not None else self._new_creature(log_px)
         try:
             yield self._active_h
         finally:
