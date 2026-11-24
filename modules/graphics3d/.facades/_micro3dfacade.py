@@ -8071,6 +8071,22 @@ def _параметры_текстуры(т):
     return {}
 
 
+def _преобразование_проекции(м, размерность):
+    """Сокеты Mapping задают поворот в радианах, проекции micro3d — в градусах или кватернионом."""
+    if м is None:
+        return {}
+    углы = м.входы["Rotation"].значение
+    кв = {
+        "tiling": tuple(float(x) for x in м.входы["Scale"].значение[:размерность]),
+        "offset": tuple(float(x) for x in м.входы["Location"].значение[:размерность]),
+    }
+    if размерность == 3:
+        кв["rotation"] = _кватернион_из_эйлера(углы)
+    elif углы and углы[2]:
+        кв["rotation"] = math.degrees(float(углы[2]))
+    return кв
+
+
 def _проекция(дерево, у):
     """Вход Vector текстуры: Texture Coordinate / Mapping → проекция micro3d."""
     вход = у.входы.get("Vector")
@@ -8081,40 +8097,26 @@ def _проекция(дерево, у):
         ист = дерево.источник(м.входы["Vector"])
     вид = ист.имя if ист is not None else None
     картинка = у.тип == "ShaderNodeTexImage"
-    мир = дерево.вид == "world"
-    if мир and вид not in (None, "Generated", "Normal", "Window"):
-        _отказ("World texture coordinates %r are not available here. Use Generated, Normal or Window." % вид)
-    направление = мир and вид != "Window"
-    объём = направление and not картинка
-    кв = {}
-    if м is not None:
-        n = 3 if объём else 2
-        кв["tiling"] = tuple(float(x) for x in м.входы["Scale"].значение[:n])
-        кв["offset"] = tuple(float(x) for x in м.входы["Location"].значение[:n])
-        r = м.входы["Rotation"].значение
-        if объём:
-            кв["rotation"] = _кватернион_из_эйлера(r)
-        elif r and r[2]:
-            кв["rotation"] = math.degrees(float(r[2]))
-    if мир:
-        if картинка and у.свойства.get("projection") == "BOX":
+    коробка = картинка and у.свойства.get("projection") == "BOX"
+    if дерево.вид == "world":
+        if вид not in (None, "Generated", "Normal", "Window"):
+            _отказ("World texture coordinates %r are not available here. Use Generated, Normal or Window." % вид)
+        if коробка:
             _отказ("World image textures use a directional or screen projection (set projection to FLAT)")
-        if направление:
-            return _m.DirectionMap("direction" if объём else "latlong", **кв)
-        return _m.ScreenMap(**кв)
-    if картинка and у.свойства.get("projection") == "BOX":
-        return _m.BoxMap(**кв)
-    if ист is None:
-        if картинка:
-            return _m.UVMap("uv", **кв)
-        return _m.XYZMap("object", **кв)
-    if вид == "UV":
-        return _m.UVMap("uv", **кв)
-    if вид == "Window":
-        return _m.ScreenMap(**кв)
-    if вид in ("Object", "Generated"):
-        return _m.XYZMap("object", **кв)
-    return _m.UVMap("uv", **кв)
+        if вид != "Window":
+            if картинка:
+                return _m.DirectionMap("latlong", **_преобразование_проекции(м, 2))
+            return _m.DirectionMap("direction", **_преобразование_проекции(м, 3))
+
+    if коробка:
+        тип = _m.BoxMap
+    elif вид == "Window":
+        тип = _m.ScreenMap
+    elif вид in ("Object", "Generated") or (вид is None and not картинка):
+        тип = _m.XYZMap
+    else:
+        тип = _m.UVMap
+    return тип(**_преобразование_проекции(м, тип.dims))
 
 
 def _собрать_материал(milieu, имя):

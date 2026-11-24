@@ -222,6 +222,83 @@ print("repeat snapshot:", m3d.report())
                 self.assertIs(mats['multi'].submaterials[2], common)
                 self.assertEqual([m.name for m in mats['multi'].submaterials], ['Secondary', 'default', name])
 
+    async def test_mapping_uses_the_dimension_of_each_texture_projection(self):
+        from types import SimpleNamespace
+        from modules.graphics3d.lib import micro3d
+        from modules.graphics3d.lib.micro3d.image.png import encode_png
+
+        await self.catalog_ready()
+        image = Path(self.work, 'texture.png')
+        saved = Path(self.work, 'mapped.m3d')
+        with micro3d.Scene()._process() as health:
+            image.write_bytes(encode_png(1, 1, 4, bytes((64, 128, 255, 255)), health))
+        script = f'''import bpy
+from math import pi
+bpy.ops.wm.read_factory_settings(use_empty=True)
+image = bpy.data.images.load({str(image)!r})
+
+def mapped_texture(tree, source, kind, projection="FLAT"):
+    transform = tree.nodes.new("ShaderNodeMapping")
+    transform.inputs["Scale"].default_value = (2, 3, 4)
+    transform.inputs["Location"].default_value = (0.1, 0.2, 0.3)
+    transform.inputs["Rotation"].default_value = (0, pi / 2, pi / 2)
+    if source is not None:
+        coords = tree.nodes.new("ShaderNodeTexCoord")
+        tree.links.new(coords.outputs[source], transform.inputs["Vector"])
+    texture = tree.nodes.new(kind)
+    if kind == "ShaderNodeTexImage":
+        texture.image = image
+        texture.projection = projection
+    tree.links.new(transform.outputs["Vector"], texture.inputs["Vector"])
+    return texture
+
+for i, source in enumerate(["Object", "Generated", None, "UV", "Window", "Box", "Image Object"]):
+    name = source or "Unlinked"
+    bpy.ops.mesh.primitive_plane_add(location=(i * 3, 0, 0))
+    bpy.context.object.name = name
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    tree = material.node_tree
+    if source in ("Box", "Image Object"):
+        texture = mapped_texture(tree, "Object", "ShaderNodeTexImage", "BOX" if source == "Box" else "FLAT")
+    else:
+        texture = mapped_texture(tree, source, "ShaderNodeTexGradient")
+    tree.links.new(texture.outputs["Color"], tree.nodes.get("Principled BSDF").inputs["Base Color"])
+    bpy.context.object.active_material = material
+
+world = bpy.data.worlds.new("Sky")
+bpy.context.scene.world = world
+world.use_nodes = True
+tree = world.node_tree
+texture = mapped_texture(tree, "Normal", "ShaderNodeTexImage")
+tree.links.new(texture.outputs["Color"], tree.nodes.get("Background").inputs["Color"])
+m3d.save({str(saved)!r})
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertTrue(saved.exists(), self.text_of(answer))
+        scene = micro3d.decode_m3d(saved.read_bytes()).scene
+        nodes = {node.name: node for node in scene.iter_nodes()}
+        point = SimpleNamespace(object_position=lambda: ((0, 0, 1), None, None))
+        for name in ('Object', 'Generated', 'Unlinked', 'Image Object'):
+            with self.subTest(source=name):
+                mapping = nodes[name].material.base_color.texture.mapping
+                self.assertIsInstance(mapping, micro3d.XYZMap)
+                self.assertEqual(mapping.tiling, (2, 3, 4))
+                self.assertEqual(mapping.offset, (0.1, 0.2, 0.3))
+                coords = mapping.compute(SimpleNamespace(inner=point), {}).p
+                for actual, expected in zip(coords, (0.1, 4.2, 0.3)):
+                    self.assertAlmostEqual(actual, expected)
+        for name, kind in (('UV', micro3d.UVMap), ('Window', micro3d.ScreenMap), ('Box', micro3d.BoxMap),
+                           ('Sky', micro3d.DirectionMap)):
+            with self.subTest(source=name):
+                mapping = (scene.environment.node.texture.mapping if name == 'Sky'
+                           else nodes[name].material.base_color.texture.mapping)
+                self.assertIsInstance(mapping, kind)
+                self.assertEqual(mapping.tiling, (2, 3))
+                self.assertEqual(mapping.offset, (0.1, 0.2))
+                self.assertAlmostEqual(mapping.rotation, 90)
+        self.assertEqual(scene.environment.node.texture.mapping.kind, 'latlong')
+
     async def test_world_uses_ray_coordinates_for_procedural_textures(self):
         from modules.graphics3d.lib import micro3d
 

@@ -594,7 +594,7 @@ critical = false
 
 [graphics3d.files]
 ".compress/graphics3d.compress.toml" = "1cd23a5c455fa73e9b5fc8b9bf8cea28"
-".facades/_micro3dfacade.py" = "2074c5ec3a279f515d68f42c07834080"
+".facades/_micro3dfacade.py" = "3b6e85e100601e4ba1b00ad4573218b5"
 ".facades/threed.py" = "5bfbfab59dc15e45409fb762824fb976"
 ".gui/about.toml" = "11731185848119a02dc2f2c8b2da4f70"
 ".gui/subtitles/graphics3d.toml" = "47e693e2fe53b85de3402e46aa5576eb"
