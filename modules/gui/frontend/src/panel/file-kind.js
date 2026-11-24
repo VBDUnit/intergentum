@@ -28,6 +28,9 @@ import { moduleViewers } from '../viewers/module-viewers.js';
 import { createSettingsDoc } from '../files/settings/settings-doc.js';
 
 const READ_PART = 256 * 1024;
+const AUTO_TEXT_MAX = 32 * 1024;
+
+const smallEnoughForTextFallback = (size) => Number.isSafeInteger(size) && size >= 0 && size <= AUTO_TEXT_MAX;
 
 const pick = (title) => (typeof title === 'string' ? title : title[Lang.current()] || title.en || Object.values(title)[0] || '');
 
@@ -91,9 +94,13 @@ export function defineFileKind(panel, { files, commands }) {
         else say('panel-file__note', T(FT.readError, { reason: r.text || reasonText(r.reason || r.status) }));
       }
 
-      async function readText() {
-        const r = await files.readText(id, EDIT_MAX);
-        if (r.status === 'done' && r.value) { textReply = r.value; desc.text = true; }
+      async function readText(fallback = false) {
+        const r = await files.readText(id, fallback ? AUTO_TEXT_MAX : EDIT_MAX);
+        if (r.status === 'done' && r.value) {
+          // Размер мог измениться между распознаванием и чтением.
+          desc.text = !fallback || (smallEnoughForTextFallback(r.value.size) && !r.value.truncated);
+          if (desc.text) textReply = r.value;
+        }
         else if (r.reason === 'not_text') desc.text = false;
         return r;
       }
@@ -121,19 +128,22 @@ export function defineFileKind(panel, { files, commands }) {
           if (!alive) return;
           if (!settingsReply) { failed(r); return; }
         }
-        // Тип — до текста (владелец 03.11: щёлкнул файл — справа просмотр): однобайтовая кодировка читает текстом любые
-        // байты, и pdf открылся бы редактором. Первый кусок байт несёт тип, который распознало ядро; у типа есть
-        // просмотрщик модуля — он и показывает, текст не читаем.
+        // Сначала распознаём тип. Запасной текстовый вид пробуем только для маленького файла.
         if (first === 'text') {
-          await readBytes();                         // не вышло — не беда: дальше путь текста, как раньше
+          await readBytes();
           if (!alive) return;
-          if (desc.viewer) first = 'shown';
-        }
-        if (first === 'text') {
-          const r = await readText();
-          if (!alive) return;
-          if (desc.text === undefined) { failed(r); return; }
-          if (desc.text === false) first = 'bytes';
+          const candidate = choose({ ...desc, text: true }, { memo: false }).auto;
+          if (candidate?.needs === 'text') {
+            const fallback = candidate.id === 'text';
+            if (fallback && !smallEnoughForTextFallback(bytesReply?.size ?? files.entry(id)?.size)) {
+              desc.text = false;
+            } else {
+              const r = await readText(fallback);
+              if (!alive) return;
+              if (desc.text === undefined) { failed(r); return; }
+              if (desc.text === false) first = 'bytes';
+            }
+          }
         }
         if (first === 'bytes' && !bytesReply) {
           const r = await readBytes();

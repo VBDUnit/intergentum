@@ -9,6 +9,7 @@ import { HeavyCaps } from '../../modules/gui/frontend/vendor/controls/l1/heavy.j
 import { createContentDemand } from '../../modules/gui/frontend/src/viewers/content-demand.js';
 import { createModuleViewers, normalizeType, setModuleViewers } from '../../modules/gui/frontend/src/viewers/module-viewers.js';
 import { defineViewerKind } from '../../modules/gui/frontend/src/viewers/viewer-kind.js';
+import { defineFileKind } from '../../modules/gui/frontend/src/panel/file-kind.js';
 import { moduleView } from '../../modules/gui/frontend/src/files/views/module-view.js';
 import { T } from '../../modules/gui/frontend/src/stream/codec078/format.js';
 import { encodeBlock } from '../../modules/gui/frontend/src/stream/codec078/writer.js';
@@ -22,6 +23,68 @@ const frames = async () => { for (let n = 0; n < 3; n++) await new Promise(reque
 async function until(test) {
   const end = performance.now() + 10000;
   while (!test()) { if (performance.now() > end) throw Error('browser stand deadline'); await frames(); }
+}
+
+async function fileTextFallback() {
+  let kind;
+  const requests = [];
+  const cap = 32 * 1024;
+  const entries = [
+    { name: 'render.raw', size: 2954424, treeSize: 80 },
+    { name: 'unknown.data', size: cap + 1 },
+    { name: 'small.data', size: cap },
+    { name: 'growing.data', size: 80, textSize: cap + 1 },
+    { name: 'large.png', size: 2954424, hint: 'image/png' },
+    { name: 'large.md', size: cap + 1, hint: 'text/markdown' },
+  ];
+  const commands = { async send(name, args) {
+    requests.push([name, args.id]);
+    const entry = entries[args.id];
+    if (name === 'fs_read') return { status: 'done', value: { size: entry.size, hint: entry.hint, bytes: new Uint8Array(8) } };
+    if (name === 'view_file_open') return {status:'done', value:{source:'file_preview', type:entry.hint, size:entry.size}};
+    if (name === 'view_file_close') return {status:'done'};
+    throw Error('Unexpected command ' + name);
+  } };
+  const files = {
+    live: true,
+    entry(id) {
+      const entry = entries[id];
+      return entry && {kind:'f', name:entry.name, size:entry.treeSize ?? entry.size, mtime:0};
+    },
+    watch() { return () => {}; },
+    async readText(id, limit) {
+      requests.push(['text', id, limit]);
+      const entry = entries[id];
+      return { status: 'done', value: { text: 'preview', size: entry.textSize ?? entry.size, encoding:'iso8859-1',
+        newline:'lf', mtime:0, expect:'stamp' } };
+    },
+  };
+  setModuleViewers({
+    match: type => type === 'image/png' ? {viewer:'fixture.image'} : null,
+    mount() { return {destroy() {}}; },
+  });
+  defineFileKind({ defineKind(_name, value) { kind = value; } }, {files, commands});
+  try {
+    for (const [id, expected] of ['download', 'download', 'text', 'download', 'module', 'md'].entries()) {
+      const pane = kind.create(id);
+      document.body.append(pane.el);
+      try {
+        pane.onShow();
+        await until(() => !!pane.debug.view);
+        check(pane.debug.view === expected, `file tree selects ${expected} for ${entries[id].name}`);
+      } finally {
+        pane.destroy();
+        pane.el.remove();
+      }
+    }
+    const textReads = requests.filter(([name, id]) => name === 'text' && id !== 5);
+    check(JSON.stringify(textReads) === JSON.stringify([['text', 2, cap], ['text', 3, cap]]),
+      'only small eligible files issue a bounded automatic text read');
+    check(requests.some(([name, id]) => name === 'view_file_open' && id === 4),
+      'a matched viewer opens a file larger than the automatic text limit');
+  } finally {
+    setModuleViewers(null);
+  }
 }
 
 async function lifecycle() {
@@ -636,7 +699,7 @@ async function geometry() {
 
 globalThis.contentTestDone = (async () => {
   try {
-    await responsiveImage(); await lifecycle(); await previewGeometry();
+    await fileTextFallback(); await responsiveImage(); await lifecycle(); await previewGeometry();
     await independentPanel(); await documentPageLimit(); await viewerLoading();
     await documentRaces(); await textAttachments();
     // Производительность micro3d — отдельный заход, не критерий приёмки модуля GUI.
