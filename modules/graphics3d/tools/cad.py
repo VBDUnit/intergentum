@@ -26,9 +26,11 @@ EXTRUDE = {
 }
 HOLE = {
     'ru': 'Просверлить группу отверстий на плоской грани. Точки u v от центра грани в её локальной рамке. '
-          'Без depth — насквозь. Можно добавить цековку или потай 90°.',
+          'Без depth отверстия сквозные. При сверлении на выбранной грани можно сделать цековку или потай '
+          'с полным углом конуса 90°. Для готового отверстия нужна фаска его кромки.',
     'en': 'Drill a group of holes on a planar face. Points u v are relative to the face center in its local frame. '
-          'Omit depth for through holes. Optional counterbore or 90-degree countersink.',
+          'Omit depth for through holes. During drilling, optionally add a counterbore or a countersink with a '
+          '90-degree included cone angle at the selected entrance. Use an edge chamfer on an existing rim.',
 }
 FACE = {
     'ru': 'Тег грани или YAML-словарь: name, normal, at_max/at_min (x/y/z), surface, radius, contains, and, or. '
@@ -159,7 +161,7 @@ async def cad_hole(scene, part, face, points, diameter, depth=None, counterbore=
         countersink = _numbers(countersink, 'countersink', 2)
         width, angle = countersink
         if angle != 90:
-            raise ValueError('countersink: only a 90-degree angle is supported')
+            raise ValueError('countersink requires a 90-degree included cone angle')
         if width <= diameter or (depth is not None and (width - diameter) / 2 >= depth):
             raise ValueError('countersink: diameter must exceed the hole diameter and leave room for the blind hole')
     if len(points) > CAD_SPEC_CHARS:
@@ -203,8 +205,8 @@ def tools(settings):
             _text('mode', 'NEW (по умолчанию), ADD или CUT', 'NEW (default), ADD or CUT', optional=True),
             _text('through', 'true для сквозного CUT без depth', 'true for a through CUT without depth',
                   optional=True),
-            _text('direction', '1 (по умолчанию) или -1; CUT с 1 идёт внутрь грани',
-                  '1 (default) or -1; CUT with 1 points into the face', optional=True),
+            _text('direction', '1 (по умолчанию) или -1. CUT с 1 идёт против нормали эскиза',
+                  '1 (default) or -1. CUT with 1 goes opposite to the sketch normal', optional=True),
             _text('contours', 'all, only: 0,2 или except: 1; номера внешних контуров с 0',
                   'all, only: 0,2 or except: 1; zero-based outer contour indices', optional=True),
         ], group='scene_cad', timeout=CAD_TIMEOUT), cad_extrude),
@@ -214,7 +216,7 @@ def tools(settings):
             _text('diameter', 'диаметр отверстия в единицах сцены', 'hole diameter in scene units'), depth, name,
             _text('counterbore', 'диаметр и глубина цековки через пробел',
                   'counterbore diameter and depth separated by a space', optional=True),
-            _text('countersink', 'диаметр потая и угол 90 через пробел',
-                  'countersink diameter and angle 90 separated by a space', optional=True),
+            _text('countersink', 'диаметр входа и полный угол конуса (только 90°) через пробел',
+                  'mouth diameter and included cone angle (90 degrees only) separated by a space', optional=True),
         ], group='scene_cad', timeout=CAD_TIMEOUT), cad_hole),
     ]

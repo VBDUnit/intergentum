@@ -270,7 +270,16 @@ def step_cad_extrude(scene, cont, step):
         feature = micro3d.Extrude(depth=step.get('depth'), mode=step['mode'], sketch=sketch.name,
                                   contours=contour_selector, direction=step['direction'], name=step.get('name'),
                                   through=step['through'])
-        part.payload.apply_feature(feature, h=h)
+        try:
+            part.payload.apply_feature(feature, h=h)
+        except micro3d.UnsupportedError as error:
+            if feature.mode != 'CUT' or error.code != 'EXTRUDE_BOOLEAN_REFUSED':
+                raise
+            placement = ('With the sketch and direction fixed, changing depth moves only the far end of the cutter. '
+                         'If its entry face coincides with a body face, check the sketch plane and whether '
+                         'the cut enters the part.')
+            hint = f'{error.hint}\n{placement}' if error.hint else placement
+            raise micro3d.UnsupportedError(str(error), code=error.code, hint=hint) from error
     return f'{part.name}: {feature.mode} extrusion {feature.name or "extrude"!r} from sketch {sketch.name!r}'
 
 

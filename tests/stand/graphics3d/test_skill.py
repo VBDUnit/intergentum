@@ -49,8 +49,9 @@ class CadSkillStand(SkillsStandCase):
 
         # Оценка токенов бутафорским инференсом превышает бюджет worker и без CAD-навыка.
         self.allow_loud('roles.grouping_overflow')
-        # На стенде навыков инференс бутафорский. Регистрация нужна для сборки штатной роли.
+        # Эти тулы нужны для сборки штатной роли, но стенд не загружает их модули.
         self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
+        self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
         worker = self.agent()
         await self.call_module_async('roles', 'roles_set', worker, 'worker')
         feeds = self.acts.kernel_get_feed_snapshot_non_atomic(worker).messages
@@ -63,10 +64,16 @@ class CadSkillStand(SkillsStandCase):
         answer = await self.call_from_feed(worker, 'load_skill', skill_name=SKILL)
         text = ''.join(chunk.text for chunk in answer.chunks if isinstance(chunk, TextChunk))
         self.assertIn(f'Skill {SKILL} loaded.', text)
+        self.assertIn('## Chamfers and cuts', text)
         self.assertNotIn('tool-grants', text)
         names = {grant.tool for grant in self.grants_of(worker) if not grant.deny}
         self.assertTrue({'cad_create_part', 'cad_sketch', 'cad_extrude', 'cad_hole'} <= names)
         self.assertFalse(self.allowed(worker, 'create_object', {'scene': 'plate.m3d', 'type': 'CUBE'}))
+
+        reference = await self.call_from_feed(worker, 'read_file', path=str(Path(skill.folder) / 'references' / 'inputs.md'))
+        text = ''.join(chunk.text for chunk in reference.chunks if isinstance(chunk, TextChunk))
+        self.assertIn('## Specify the bevel in a section', text)
+        self.assertIn('## Read a Boolean refusal', text)
 
         started = await self.call_from_feed(worker, 'scene_new', name='plate', unit='0.001')
         scene, = [chunk for chunk in started.chunks if isinstance(chunk, BinaryChunk)]

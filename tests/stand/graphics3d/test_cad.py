@@ -252,6 +252,11 @@ class CadToolsStand(RecognizerStandCase):
                                  sketch='flush', depth='2', mode='ADD')
         self.assertIn('coincident faces', self.text_of(answer))
         self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
+        answer = await self.call('cad_extrude', scene=files['m3d'].visible_name, part='cad',
+                                 sketch='flush', depth='2', mode='CUT', direction='-1')
+        self.assertIn('coincident faces', self.text_of(answer))
+        self.assertIn('changing depth moves only the far end of the cutter', self.text_of(answer))
+        self.assertFalse(any(isinstance(chunk, BinaryChunk) for chunk in answer.chunks))
         scene, node, _ = await self.cad_body(files['m3d'])
         self.assertAlmostEqual(scene.measure(node).volume, 3600, places=5)
 
@@ -270,7 +275,7 @@ class CadToolsStand(RecognizerStandCase):
         for face, points, options, text in (
                 ('absent', '0 0', {}, 'found no face'),
                 ('base.end', '100 0', {}, 'outside'),
-                ('base.end', '0 0', {'countersink': '8 82'}, '90')):
+                ('base.end', '0 0', {'countersink': '8 82'}, '90-degree included cone angle')):
             with self.subTest(face=face, points=points, options=options):
                 answer = await self.call('cad_hole', scene=plate.visible_name, part='cad', face=face,
                                          points=points, diameter='4', **options)
