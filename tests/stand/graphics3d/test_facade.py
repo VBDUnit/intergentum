@@ -162,6 +162,66 @@ m3d.save({str(saved)!r})
         self.assertEqual(dict(result.names.node_names(nodes['keep'])), face_names)
         self.assertEqual(len(result.root.children[0].children), 4, nodes)
 
+    async def test_save_updates_only_stale_material_slots(self):
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        before = Path(self.work, 'materials-before.m3d')
+        after = Path(self.work, 'materials-after.m3d')
+        script = f'''import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+shared = bpy.data.materials.new("Shared")
+shared.use_nodes = True
+color = shared.node_tree.nodes.get("Principled BSDF").inputs["Base Color"]
+color.default_value = (1, 0, 0, 1)
+secondary = bpy.data.materials.new("Secondary")
+secondary.diffuse_color = (0, 0, 1, 1)
+
+bpy.ops.mesh.primitive_cube_add()
+single = bpy.context.object
+single.name = "single"
+single.active_material = shared
+bpy.ops.mesh.primitive_cube_add(location=(2, 0, 0))
+multi = bpy.context.object
+multi.name = "multi"
+multi.data.materials.append(secondary)
+multi.data.materials.append(None)
+multi.data.materials.append(shared)
+m3d.report()
+m3d.save({str(before)!r})
+print("initial save:", m3d.report())
+
+shared.name = "Shared updated"
+color.default_value = (0, 1, 0, 1)
+single.active_material = shared
+print("changed before save:", m3d.report())
+m3d.save({str(after)!r})
+print("changed at save:", m3d.report())
+first = m3d.snapshot()
+print("same scene:", m3d.snapshot() == first)
+print("repeat snapshot:", m3d.report())
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('initial save: no changes', output)
+        self.assertIn('same scene: True', output)
+        self.assertIn('repeat snapshot: no changes', output)
+        assigned = output.split('changed before save:', 1)[1].split('changed at save:', 1)
+        self.assertIn('object "single"', assigned[0])
+        self.assertNotIn('object "multi"', assigned[0])
+        self.assertIn('object "multi"', assigned[1])
+        self.assertNotIn('object "single"', assigned[1])
+
+        for path, name, color in ((before, 'Shared', (1.0, 0.0, 0.0)), (after, 'Shared updated', (0.0, 1.0, 0.0))):
+            with self.subTest(path=path.name):
+                scene = micro3d.decode_m3d(path.read_bytes()).scene
+                mats = {node.name: node.material for node in scene.iter_nodes()}
+                common = mats['single']
+                self.assertEqual(common.name, name)
+                self.assertEqual(common.params['base_color'], color)
+                self.assertIs(mats['multi'].submaterials[2], common)
+                self.assertEqual([m.name for m in mats['multi'].submaterials], ['Secondary', 'default', name])
+
     async def test_world_uses_ray_coordinates_for_procedural_textures(self):
         from modules.graphics3d.lib import micro3d
 

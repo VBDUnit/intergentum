@@ -7101,7 +7101,7 @@ class _СостояниеBpy:
         self.булеаны = {}           # id узла → [модификаторы BOOLEAN, ждущие применения]
         self.доп_моды = {}          # id узла → [описатели модификаторов без стека (BOOLEAN…)]
         self.стартовая = False
-        self.dirty = set()          # имена материалов, ждущих пересборки
+        self.dirty = set()          # имена материалов, ждущих обновления на узлах
 
 
 def _bpy(мир):
@@ -7936,17 +7936,28 @@ def _новый_материал(мир, имя):
     return имя
 
 
-def _грязный(milieu, имя):
-    _bpy(_мир(milieu)).dirty.add(имя)
+def _грязный(с, материал):
+    материал.собранный = None
+    с.dirty.add(материал.имя)
 
 
-def _назначить_материалы(milieu, узел):
+def _назначить_материалы(milieu, узел, только_новые=False):
     """Слоты объекта → материал узла (один — StandardMaterial…, несколько — MultiMaterial
     по material_index полигонов)."""
     мир = _мир(milieu)
     с = _bpy(мир)
     слоты = с.слоты.get(узел.id, [])
     мат = [_собрать_материал(milieu, x) if x else None for x in слоты]
+    if только_новые:
+        # Пока дерево не изменилось, сборка возвращает тот же материал.
+        # В многоматериале сравниваются ссылки в порядке слотов.
+        текущий = узел.material
+        if len(мат) == 1 and текущий is мат[0]:
+            return
+        if len(мат) > 1 and isinstance(текущий, _m.MultiMaterial) and текущий.name == "slots" \
+                and текущий.key == "material_id" \
+                and текущий.submaterials == [m if m is not None else _m.DEFAULT_MATERIAL for m in мат]:
+            return
 
     def назначить():
         # слоты → материал узла — общей либой масок (тот же код у тула assign_materials)
@@ -7961,16 +7972,13 @@ def _освежить_материалы(milieu):
         return
     с = мир.bpy
     if с.dirty:
-        грязные = set(с.dirty)
-        с.dirty.clear()
-        for имя in грязные:
-            if имя in с.материалы:
-                с.материалы[имя].собранный = None
+        грязные = с.dirty.copy()
         for nid, слоты in list(с.слоты.items()):
             if any(x in грязные for x in слоты if x):
                 узел = _найти_узел(мир, nid)
                 if узел is not None:
-                    _назначить_материалы(milieu, узел)
+                    _назначить_материалы(milieu, узел, только_новые=True)
+        с.dirty.difference_update(грязные)
     _освежить_мир(milieu)
 
 
@@ -8258,8 +8266,7 @@ class Material:
                 if x == self._имя:
                     слоты[i] = новое
         self._имя = новое
-        з.собранный = None
-        _грязный(self.milieu, новое)
+        _грязный(с, з)
 
     @typhon_visible("Use the node tree (writable; True creates Principled BSDF and Material "
                     "Output, as Blender does).")
@@ -8276,7 +8283,7 @@ class Material:
             з.включить_ноды()
         else:
             з.use_nodes = False
-        _грязный(self.milieu, self._имя)
+        _грязный(_bpy(_мир(self.milieu)), з)
 
     @typhon_visible("The node tree: nodes and links.")
     @property
@@ -8288,7 +8295,7 @@ class Material:
             з.use_nodes = False
         д = NodeTree(self.milieu)
         д._дерево = з.дерево
-        д._владелец = ("material", self._имя)
+        д._владелец = ("material", з)
         return д
 
     def _простое(self, поле, значение=None, ставить=False):
@@ -8303,7 +8310,7 @@ class Material:
                             "roughness": "Roughness"}.get(поле)
                     if ключ:
                         bsdf.входы[ключ].значение = значение
-            _грязный(self.milieu, self._имя)
+            _грязный(_bpy(_мир(self.milieu)), з)
             return None
         return getattr(з, поле)
 
@@ -8371,9 +8378,11 @@ class NodeTree:
         self._владелец = None
 
     def _грязь(self):
-        вид, имя = self._владелец
+        вид, владелец = self._владелец
         if вид == "material":
-            _грязный(self.milieu, имя)
+            с = _bpy(_мир(self.milieu))
+            if с.материалы.get(владелец.имя) is владелец:
+                _грязный(с, владелец)
 
     @typhon_visible("Nodes: .get('Principled BSDF'), .new('ShaderNodeTexImage'), .values().")
     @property
@@ -8910,7 +8919,8 @@ class ColorManagedInputColorspaceSettings:
         self.milieu.organism.stress(1)
         self._к.colorspace = _строка(v, "name")
         с = _bpy(_мир(self.milieu))
-        с.dirty.update(с.материалы.keys())
+        for материал in с.материалы.values():
+            _грязный(с, материал)
 
 
 # ── мир ──
@@ -11015,7 +11025,8 @@ class BpyOpsUV:
         с = _bpy(мир)
         for nid in с.выделенные or ([с.активный] if с.активный else []):
             с.проекции[nid] = вид
-        с.dirty.update(с.материалы.keys())
+        for материал in с.материалы.values():
+            _грязный(с, материал)
         return _ГОТОВО
 
     @typhon_visible("Smart UV project (a box projection here).")
