@@ -1266,9 +1266,7 @@ Which `style` each element takes in docx:
 
 - Every page you were asked for exists and reads as intended on the overview.
 - Numbers and names in the document match the task word for word.
-- For a page or slide with a deliberate palette, load `color-and-light` and `images-color-diagnostics`. Render the
-  actual page, measure a relevant region and fix the theme, style or source asset in the document. Render again
-  with the same settings to verify the change.
+- For a page or slide with a deliberate palette, load `color-and-light`. Render the page and check the foreground/background pairs that carry text or meaning at reading size. For a concrete tone or color issue in a raster asset or export, use `images-color-diagnostics` on the relevant region. Fix the theme, style or source asset and use the same settings for the comparison.
 
 ## Edge cases
 

@@ -1,55 +1,27 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
-# What each generator understands
+# Express color and light in a generator
 
-Contents: 1 Flux · 2 Midjourney · 3 Stable Diffusion · 4 LTX-Video · 5 Unknown generator · 6 Failures and fixes · 7 Priority order
+## Before the first backend-specific prompt
 
-## 1. Flux
-- Best color control; reads hex codes directly: "a vase with a smooth gradient from #47FF8A to #E0FF47, bright pink flowers (#FF008C)".
-- Also reads natural color words, film stock names, structured palettes.
-- Natural prose, 30–80 words.
-- **No negative prompts.** Describe what you want, never what to avoid.
+1. Find the actual route, model, version and exposed settings in the current tool description or authorized backend documentation. The assistant reading this skill may be a different model from the generator.
+2. Start with a plain-language description of a visible relationship. For example, “A dark blue room, a small warm lamp on the left revealing the keeper's hands, and a cool bright window behind.” Choose the order that makes the request clearest.
+3. Use color references, hex, weights, negative prompts or parameter ranges only after confirming support in the active route. Treat a prompt as a request for an appearance. Check exact swatches on the output.
+4. Make a small comparison when unsure. Hold framing and other settings fixed where possible. Change the description of one surface or light source and compare the same region.
 
-## 2. Midjourney
-- Hex codes help a little but are unreliable for exact colors.
-- Strongest color control: a swatch image (solid color blocks on white) attached as a style reference (`--sref`), plus named colors in the text.
-- For color-critical work: `--style raw` and a low `--stylize` (0–50).
-- Negatives through `--no` ("--no painting").
-- Multi-prompt weights against bleeding: "blue eyes ::2 white dress ::2".
-- "golden hour" adds a setting sun and a gold wash over other colors; "Rembrandt" may give a painting — add "--no painting".
-- Evocative color names draw objects: use "cerulean", "smalt", not "Tropical Rain Forest".
+## What to look up for common routes
 
-## 3. Stable Diffusion
-- **No hex codes at all.** Use words: "pastel pink", "burnt sienna", "dusty rose".
-- Full negative prompt support, and it matters here.
-- Weights: "(god rays:1.5)".
-- Per-object colors: the Regional Prompter extension or BREAK tokens.
-- Dark scenes are hard (the training set is biased to well-lit pictures): describe the darkness and, if available, use a noise-offset model ("dark studio, rim lighting, dimly lit, low key").
-- CFG 5–8 for photorealism; above ~10 colors oversaturate.
+| Route | Check in its current tool or documentation |
+| --- | --- |
+| FLUX | Whether the specific endpoint accepts reference images or palette controls, and how it handles plain color names and hex text. |
+| Midjourney | Whether the active version and mode expose image or style references, weighting or exclusions, and the accepted form. |
+| Stable Diffusion or an SD-derived workflow | Which checkpoint, conditioning, regional controls and negative inputs this workflow exposes. Confirm what a particular parameter controls before copying a range. |
+| LTX-Video or another video generator | Which prompt and reference inputs are available. Inspect whether the same material and the lighting direction stay consistent across key frames. |
 
-## 4. LTX-Video
-- Descriptive color language and film stock references; no hex codes.
-- Put color into the visual style part: "soft contrast, rich primaries, Kodak 2383 print look", "warm color grading with teal shadows".
-- Anchor light to physical sources in the scene.
+## When the result misses
 
-## 5. Unknown generator
-Plain descriptive words, two or three named colors with roles, one light idea, no hex codes, no negatives, no special syntax.
-
-## 6. Failures and fixes
-| failure | cause | fix |
-|---|---|---|
-| flat, over-lit | light not specified, the model falls back to even light | name source, direction, quality: "warm directional light from a window on the left" |
-| contradictory shadows | objects lit from different sides | one direction: "single hard light from the upper left, casting shadows to the lower right" |
-| over-stylized | vague "cinematic" or "dramatic" lighting | concrete: "single hard light from the right at 45 degrees, deep shadows on left" |
-| average, confused look | conflicting light terms | one light idea per prompt |
-| oversaturated | high CFG (SD), default stylize (Midjourney), chained image-to-image | CFG 5–8; `--stylize` 0–50; SD negatives "oversaturated, HDR, garish colors" |
-| muddy, washed out | too many competing colors, vague words | two or three colors; stronger contrast words; SD negatives "dull, desaturated, bland, bad colors" |
-| color on the wrong object | bleeding (SD) | Regional Prompter or BREAK; Midjourney weights `::` |
-| orange or plastic skin | training bias | "natural skin tones, accurate skin color"; SD negatives "unnatural skin tones, orange cast, plastic, CGI" |
-| scene not dark enough | bias to well-exposed pictures | "deep shadows obscuring most of the scene, single focused beam on subject, predominantly dark" |
-
-## 7. Priority order
-1. Light direction and quality — the biggest single gain.
-2. Two or three named colors with proportions.
-3. One film stock or color grade as an anchor.
-4. The syntax of the model: hex in Flux, swatch reference in Midjourney, weights and negatives in SD, film stock names in LTX-Video.
+- **Color on the wrong object.** Give the surface and its color together. Name where the competing color goes. Use region controls if the current route explicitly supports them.
+- **A flat result.** Name the source and which plane should light up or fall into shadow. Compare a preview for the intended contour.
+- **A reference color shifts.** Compare the swatch on the intended surface. If an exact brand or category color is required, use a controllable graphic or editing stage when available.
+- **Darkness hides required detail.** Name what should remain visible, such as the rim of a cup or the text on a sign. Try a local source or background edge.
+- **Style keywords overwhelm the subject.** Describe the intended light, dominant fields and local accents. Check the result before adding more style terms.

@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: images-color-diagnostics
-description: Diagnoses tone, color and saturation in the supplied raster using scopes and local measurements. Use for photos, renders, generated images, screenshots, exported pages and video frames when a result looks too dark, flat, tinted or oversaturated. It reports the evidence and the confidence of the diagnosis.
+description: Measures raster tone, color bias, saturation distribution and channel endpoints with scopes and local comparisons. Use when part of a photo, render, screenshot, exported page or video frame looks too dark, flat, tinted or oversaturated. For palette and lighting decisions use color-and-light.
 ---
 # Diagnose color in a raster
 
 Measure the supplied pixels and compare the evidence with what the image is meant to show. A photo, a 3D render, a generated image, a screenshot and a page export can have similar scope readings for different reasons. Record what you know about how the image was made and what reference or expected appearance the task gives you. Keep unknowns explicit.
 
-## Tools you get
+## Tools you get and their limits
 
-Attach one raster to a flat tool. Each call returns a PNG and readings for the measured frame. Start with `image_color_diagnostics` for the entire card, then pick a single view to inspect a suspected defect.
+Attach one raster to a flat tool. Each call returns a PNG and a text summary for the measured frame. Start with the single instrument that can answer a specific question. Use `image_color_diagnostics` for an overview when the affected channel or part of the image is unclear.
 
 | Tool | Presets and use |
 | --- | --- |
@@ -24,6 +24,17 @@ Attach one raster to a flat tool. Each call returns a PNG and readings for the m
 `frame` starts at 0. `rect` uses `WxH+X+Y` in pixels from the upper left of that frame. Omit it to measure the whole frame. `sampling=fast` measures all positions up to 500,000 and samples larger regions. Use `sampling=full` on a small region for exact counts. `scales` and `captions` default to `true`. `width` and `height` control the output PNG. The card accepts `tone_layout` and `channel_layout` (`overlay` or `parade`) and `histogram_layout` (the histogram preset suffix). These overrides also work on the corresponding single instrument.
 
 The flat tools measure the stored JPEG raster. Use the corresponding coordinates if your viewer rotates JPEGs. For PDF pages and vector illustrations, render the subject at an appropriate size first. Keep that render configuration for the comparison.
+
+The text reports the measured frame, region, sample count, analyzed format, and min/max and endpoint counts and
+shares for Y, R, G and B. Read those values directly. For a saturation question, look at the distribution in
+the S waveform if you have the chart. The report has no mean HSV saturation, percentile or per-bin table.
+The text summary remains useful when only a file note or an ASCII preview of the PNG reaches you.
+
+For a true mean RGB request, the documented Pillow `ImageStat.Stat(...).mean` is available with `images-basics`
+where the role allows it. An opaque or appropriately composited crop with known coordinates makes its pixel
+population explicit. If a required metric is unavailable, report that and use any relevant scope evidence.
+Use the tool summary for endpoints and the built-in statistic for means. A full-image interpreter loop for
+each pixel is costly and can stop before it returns a result.
 
 The shell and facade rights from `images-basics` support batches of rasters and repeated measurements.
 Use the full path of the input attachment. Replace `<feed-id>` in these examples with the ID from the available attachment folder.
@@ -950,8 +961,8 @@ deny: []
 
 ## Workflow
 
-1. Measure the whole image. Read the frame, region, source and analyzed formats, sampling mode and counts first. The numeric summary stays usable when the chart is reduced or arrives as ASCII.
-2. Read the relevant trace with its scale. Locate the suspect columns in the waveform and find the area on the source image. Draw a region around the subject or patch, excluding other motifs where possible. Measure that region with `sampling=full` and a comparable control region if one exists.
+1. State the color or tone question and the expected reference. A shape problem such as touching legs is usually checked on the silhouette at delivery size. For a small text or mark on a known background, check the actual foreground/background pair.
+2. Measure the affected region if you know it. Use a scope that can answer the question. Use the whole-frame card to find a starting point when the location is unclear. Read frame, region, formats, sampling and counts first. Use `sampling=full` on a bounded region when exact endpoint counts matter. Compare a meaningful control under matching settings when available.
 3. Report the measured property, its location and how it compares with the target. An intentional silhouette, a saturated logo and a specular highlight have different targets. If you can locate only a column range, state that or ask a vision-capable reviewer to locate the subject.
 4. Give a possible cause only when there is supporting evidence. Label the confidence and name what would verify it, such as a reference patch, capture or export metadata, or a controlled comparison. Finish an analysis request with the evidence report.
 5. When the task calls for a correction, hand the findings to the relevant skill for the source and intended result. For example, use `images-basics` for raster edits, `threed-rendering` for 3D, `documents-making` for a document or `video-audio-basics` for video. Use `color-and-light` to establish the intended appearance. Once a new image is available, repeat the same measurement with comparable framing, region, representation and sampling.
@@ -980,8 +991,8 @@ center to read its magnitude. Use a region or a waveform to find where it occurs
 
 ## Verify
 
-For example, if a red patch looks flat, locate the red trace on the card, then run `image_waveform_rgb` with
-`preset=rgb-parade`, `rect=80x60+20+40` (use the actual patch coordinates) and `sampling=full`.
+For example, if a red patch looks flat, use `image_waveform_rgb(image="draft.png", preset="rgb-parade",
+rect="80x60+20+40", sampling="full")` with the actual patch coordinates.
 If 31% of that patch is at R=255, report the share and whether the task or a reference calls for texture there.
 A matching reference with visible texture can help verify detail loss. Leave the source cause open if provenance is unknown.
 

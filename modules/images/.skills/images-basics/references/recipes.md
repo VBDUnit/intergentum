@@ -5,27 +5,20 @@
 
 ## Make a picture fit a size limit
 
-1. `image_info` — read width and height.
-2. `image_resize` with `size` = `1024x1024>` — shrink only if larger, keep proportions.
-3. Look at the result; if text became unreadable, crop to the important part first and resize again.
-
-Bad: `image_resize size=1024x1024!` on a photo — `!` ignores proportions and stretches faces.
-Good: `1024x1024>` (shrink to fit) or `1024x1024^` (cover the box, then crop).
+1. Use `image_info` for width and height.
+2. Use `image_resize` with `size="1024x1024>"` to shrink only a larger image and keep proportions.
+3. Check the result at delivery size. If needed, crop to the important part of the original and resize that crop. Use `1024x1024^` for a crop that must cover the box.
 
 ## Put a readable label on a busy photo
 
-1. `image_draw_text` with `stroke_width=2 stroke_fill=black fill=white` — outline keeps letters visible on any
-   background.
-2. Look. Still lost? Add a plate: `bg=black bg_opacity=0.6 bg_pad=6`.
-
-Bad: plain white text over a sky.
-Good: outlined text, or a caption strip with `image_caption` under the picture.
+1. If the label may move, try a quieter part of the photo. Keep it clear of the subject. If the task allows extra height, try a caption below the photo using `image_caption`.
+2. For text that must stay over the photo, test a local backing with `image_draw_text`, for example `fill=white bg=black bg_opacity=0.6 bg_pad=6`. The composite is the background the reader will see.
+3. Compare the actual export at delivery size. Use a thin outline if it helps. If it closes the openings of small letters, use the backing or move the label. Check a formal contrast requirement on the foreground and background of the actual label.
 
 ## Mark several areas
 
-1. `image_draw_rectangle` once per area, `outline=red width=3`, no `fill`.
-2. Look: rectangles must not cover what they point at.
+Use `image_draw_shape` with `type="rectangle"` and an outline for each area. Check edges and corner positions so the marks point without covering the subject.
 
 ## Cut out several pieces
 
-`image_crop_multi` with one `WxH+X+Y` per line — you get one picture per piece and can refer to each by its name.
+Pass one `WxH+X+Y` per line to `image_crop_multi`. Refer to each returned crop by its name.

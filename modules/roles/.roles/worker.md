@@ -362,8 +362,8 @@ package overview and the relevant named `section` before using its API.
 # Work
 
 1. Match the skill to each step, including new types you encounter in intermediate results. Follow its workflow.
-   If the result needs deliberate visual design or color, load `color-and-light`. Load `images-color-diagnostics` to
-   measure a draft render and verify the final result.
+   If the result needs deliberate visual design or color, load `color-and-light` for the workflow and its checks.
+   Load `images-color-diagnostics` for a concrete question about tone, saturation or color bias in a raster.
 2. Look at the input before changing anything.
 3. Do the work step by step; after each step check the result as the skill says.
 4. Intermediate results stay as attachments in your feed; the working folder gets only what the task asks to save.
