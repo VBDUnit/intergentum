@@ -10,11 +10,14 @@
 проверяемого — вопрос уходит сам; снос вопроса — отказ «снят»; разбор ответов по наборам слов."""
 import importlib
 import unittest
+from pathlib import Path
 
 from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
+from kernel.lib.strict_yaml import loads
 from kernel.rules import CheckContext
+from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import TOOL_FINISHED
 from tests.stand.gui._support import MODULE, as_module
 from tests.stand.gui.test_tool_views_stand import ToolViewsCase
@@ -177,6 +180,56 @@ class AgentRoomAnswerTest(ConfirmCase):
         self.assertEqual(outcome, 'error')
         self.assertNotIn('worker', roles)
         self.assertNotIn(self.TASK, bodies)
+
+
+class CoderAnswerTest(ConfirmCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        source = Path(ROOT, 'modules', 'roles', '.roles', 'concierge.md').read_text(encoding='utf-8')
+        header = loads(source.split('\n---\n', 1)[0][4:])[0]
+        grant = next(right for right in header['tools'] if right['tool'] == 'create_agent')
+        with as_module('tester'):
+            await self.kernel.modules.kernel_call_module_function_async(
+                'roles', 'roles_set_tool_grant', self.agent_id, 'create_agent', grant, 'upsert')
+
+    def create(self, **arguments):
+        with as_module('tester'):
+            text = self.kernel.kernel_generate_tool_call_text_atomic('create_agent', arguments)
+            self.kernel.activities.kernel_add_message_atomic(self.agent_id, Message((TextChunk(text),),
+                                                                                   author=self.agent_id))
+
+    def activities(self, kind):
+        with as_module('tester'):
+            found = self.kernel.activities.kernel_get_descendants_atomic(self.agent_id)
+        return [activity for activity in found if activity.value.startswith(kind + '_')]
+
+    async def test_coder_is_created_only_after_yes(self):
+        task = 'Implement the requested game feature. ' + 'x' * 562
+        self.assertEqual(len(task), 600)
+        for reply in ('Нет', 'Да'):
+            self.create(role='coder', task=task)
+            self.assertTrue(await self.wait_for(lambda: len(self.activities('tool')) >= 1, 5))
+            tool = self.activities('tool')[0]
+            ask = await self.question(tool)
+            question = self.ask_meta(ask)['question']
+            self.assertIn('role = coder', question)
+            self.assertIn('task = ' + task, question)
+            self.assertEqual(self.activities('agent'), [])
+            await self.answer(ask, reply)
+            await self.wait_gone(self.kernel, tool)
+            if reply == 'Нет':
+                self.assertEqual(self.activities('agent'), [])
+        coder, = self.activities('agent')
+        self.assertIn(task, self.bodies(self.kernel, coder))
+
+    async def test_coder_needs_a_task_that_fits_in_the_confirmation(self):
+        for arguments in ({'role': 'coder'}, {'role': 'coder', 'task': 'x' * 601}):
+            self.create(**arguments)
+        self.assertTrue(await self.wait_for(
+            lambda: sum('launch of tool' in value or 'запуск тула' in value
+                        for value in self.bodies(self.kernel, self.agent_id)) >= 2, 5))
+        self.assertEqual(self.activities('agent'), [])
+        self.assertEqual(self.activities('tool'), [])
 
 
 class NoOneTest(ConfirmCase):

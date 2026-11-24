@@ -417,7 +417,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
 
     async def test_concierge_asks_the_human(self):
         """Решения владельца 13.11 (трасса flute: консьерж завершился сам, создав исполнителя) и 09.11 (глубина
-        исследования): `finish_task` консьержа и запуск `research.medium` / `.large` — только с разрешения человека
+        исследования): `finish_task`, запуск `research.medium` / `.large` и создание `coder` требуют разрешения человека
         (`gui.user_confirmed`). Окна на стенде нет: такие вызовы отвергаются («спросить некого»), а дешёвые роли
         проходят без вопроса — ветка с вопросом в «или» не вычисляется."""
         rights = {right['tool']: right.get('arguments') or {}
@@ -430,12 +430,66 @@ class StockRightsTest(SnapshotsAsyncContractCase):
             role_tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(role, 'yaml', strict=True)
             answer_tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(answer, 'yaml', strict=True)
         for name in ('worker', 'reviewer', 'skill_author', 'consultant', 'universal_access.research.tiny', 'Worker'):
-            self.assertIs(await self.check(role_tree, name), True, name)
+            self.assertIs(await self.check(role_tree, {'value': name}), True, name)
         for name in ('universal_access.research.medium', 'universal_access.research.large', 'concierge',
-                     'universal_access.research.large.searcher', ''):
-            self.assertIsNot(await self.check(role_tree, name), True, name)
+                     'universal_access.research.large.searcher', 'it_cto', 'it_coder', 'coder', 'CODER', ''):
+            value = {'value': name, 'task': 'Implement the requested game feature.'}
+            self.assertIsNot(await self.check(role_tree, value), True, name)
         for text in ('Разговор окончен.', 'x', ''):
             self.assertIsNot(await self.check(answer_tree, text), True, text)
+
+    async def test_coder_execution_rights(self):
+        role = os.path.join(ROOT, 'modules', 'roles', '.roles', 'coder.md')
+        rights = {right['tool']: right for right in _rights(role)}
+        shell = 'run_shell_command_full'
+        python = 'run_python_full'
+        self.assertEqual(set(rights[shell]['arguments']), {'command', 'working_directory', 'context'})
+        self.assertEqual(set(rights[python]['arguments']), {'script', 'context'})
+        self.assertNotIn('create_agent', rights)
+        self.assertTrue(all(dict(self.tool(name).meta)['only_direct_resolution'] for name in (shell, python)))
+        with as_module('tester'):
+            issues = self.kernel.modules.kernel_call_module_function_non_atomic(
+                'roles', 'roles_check_rights', list(rights.values()), ())
+        self.assertEqual(issues, ())
+
+        cases = (
+            (shell, 'command',
+             ('git status --short', 'python3 -m unittest', 'py -m pytest', 'dotnet test',
+              'npm run build', 'cmake -G "Ninja" -S . -B build', 'clang -g example.c'),
+             ('', 'sudo example', 'git clean -fdx', 'git push', 'npm publish', 'npm install -g example',
+              'python -c "print(1)"', 'npm test && git status', 'npm test\ngit status', 'npm run %SCRIPT%',
+              'git status ' + 'x' * 4000)),
+            (python, 'script',
+             ('print(1)', 'from pathlib import Path\nprint(Path.cwd())', 'import unittest\nunittest.main()',
+              'import os\nprint(os.getcwd())', 'x = 1\n' + '# x\n' * 4800),
+             ('', '   ', 'print(1)\x00', 'shutil.rmtree(project)', 'os . system(command)',
+              'subprocess.run(args)', 'exec(source)', 'x' * 20001)),
+            (shell, 'working_directory',
+             (self.workdir, os.path.join(self.workdir, 'notes'), 'notes'),
+             ('..', '../modules', '/etc', '')),
+        )
+        for tool, argument, accepted, rejected in cases:
+            with as_module('tester'):
+                tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
+                    rights[tool]['arguments'][argument]['constraint'], 'yaml', strict=True)
+            for values, expected in ((accepted, True), (rejected, False)):
+                for value in values:
+                    with self.subTest(tool=tool, argument=argument, value=value[:75]):
+                        check = await self.check(tree, value)
+                        self.assertEqual(check is True, expected, check)
+
+    async def test_concierge_graph_rejects_coder_roles(self):
+        role = os.path.join(ROOT, 'modules', 'roles', '.roles', 'concierge.md')
+        right = next(right for right in _rights(role) if right['tool'] == 'static_graph')
+        with as_module('tester'):
+            graph = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(
+                right['arguments']['graph']['constraint'], 'yaml', strict=True)
+        links = [_link(SELF, 'w'), _link('w', 'p')]
+        program = _program('p', 'script_node_python')
+        self.assertIs(await self.check(graph, _graph([_agent('w', 'worker', 'reviewer'), program], links)), True)
+        for name in ('coder', 'CODER'):
+            for node in (_agent('w', name), _agent('w', 'worker', name)):
+                self.assertIsNot(await self.check(graph, _graph([node, program], links)), True, node)
 
     async def test_tools_have_few_arguments(self):
         """Решение владельца 03.11: у тула не больше 10 аргументов (модель путается в длинных схемах, а каждому

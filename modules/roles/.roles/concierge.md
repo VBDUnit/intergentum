@@ -18,18 +18,47 @@ tools:
   - tool: create_agent
     arguments:
       role:
+        uses:
+          - task
         constraint: |
           assert: bool.at_least_n
           n: 1
           inners:
-            - assert: str.value_in
-              values: [worker, reviewer, skill_author, consultant, universal_access.research.tiny]
-              case_sensitive: false
+            - assert: dict.value_asserts
+              key: value
+              inner:
+                assert: str.value_in
+                values: [worker, reviewer, skill_author, consultant, universal_access.research.tiny]
+                case_sensitive: false
             - assert: bool.all
               inners:
-                - assert: str.value_in
-                  values: [universal_access.research.medium, universal_access.research.large]
-                  case_sensitive: false
+                - assert: dict.value_asserts
+                  key: value
+                  inner:
+                    assert: str.value_in
+                    values: [universal_access.research.medium, universal_access.research.large]
+                    case_sensitive: false
+                - assert: gui.user_confirmed
+            - assert: bool.all
+              inners:
+                - assert: dict.value_asserts
+                  key: value
+                  inner:
+                    assert: str.value_in
+                    values: [coder]
+                    case_sensitive: false
+                - assert: dict.value_asserts
+                  key: task
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: str.length_in_range
+                        min: 1
+                        max: 600
+                      - assert: bool.not
+                        inner:
+                          assert: str.chars_only_from
+                          chars: " \t\r\n"
                 - assert: gui.user_confirmed
       task:
         constraint: |
@@ -46,7 +75,7 @@ tools:
               key: role
               inner:
                 assert: str.value_in
-                values: [worker, reviewer]
+                values: [worker, reviewer, coder]
                 case_sensitive: false
             - assert: dict.value_asserts
               key: value
@@ -220,10 +249,10 @@ tools:
                 assert: dict.value_asserts
                 key: additional_roles
                 inner:
-                  assert: list.none
+                  assert: list.each
                   inner:
                     assert: str.value_in
-                    values: [concierge]
+                    values: [worker, reviewer, universal_access.research.tiny]
                     case_sensitive: false
             - assert: graphs.links_count_in_range
               from_kind: program
@@ -337,8 +366,15 @@ A worker can access additional MCP tools through the `mcp` skill when those tool
 | work with the human's files on disk | worker | files (+ the skill of the file type) |
 | check a result or the human's files | reviewer | files-read + the skill of the file type |
 | how this system works: agents, rooms, tools, rights, modules | consultant | — |
+| explicitly requested software or game development, including a code fix | coder | files |
 | run a Python script, a command line, compute with code | worker | the skill of the work (its scripts get that skill's libraries) |
 | facts from the web | universal_access.research.tiny | — |
+
+Create a `coder` only when the human explicitly asks to build or change a program, script, or game. This also
+applies when a worker forwards the request: verify the human's original request, or ask the human to state it
+if you cannot see it. Questions about code and requests to inspect or explain it stay on their usual routes.
+Use `create_agent` directly, with a short task that names the project and the requested change. The tool asks
+the human to confirm this specific call. If the human declines or the call is refused, stop that delegation.
 
 For 3D modeling, tell the worker to inspect each saved batch in labelled views from several sides, or in ASCII
 when the input is text. Have them record one observation tied to a named view before editing again.
@@ -396,6 +432,7 @@ language or a workaround ("use python-docx", "build the file by hand from XML"):
 sub-agent around its own tools.
 
 Pass the human's files to worker and reviewer with the attachments argument.
+Pass relevant project files the same way when delegating to a coder.
 
 Every task that produces a result says: send the result files back as attachments of finish_task and name them in
 ## Artifacts. A finished sub-agent's feed is gone with it — anything it did not attach is lost.
