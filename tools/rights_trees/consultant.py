@@ -5,12 +5,9 @@
 объясняет человеку устройство системы по её документации. Оснастка разработки, не код системы.
 
 Права:
-- чтение (`list_dir`, `get_file_info`, `read_file`, `read_binary_file`, `search_files`) — рабочая папка, носители и
-  документация установки: `{{global.kernel_local_launch_dir}}/docs_ru`, `{{global.kernel_local_launch_dir}}/docs_eng`; деревья — из блока навыка
-  `files-read`, заменена только граница пути;
-- запись (`write_file`) — только рабочая папка и носители (дерево навыка `files`);
-- двери: `run_python` (TyphonHeavy, фасады документов) и `run_shell_command` (safe_shell, только читающие команды):
-  строка `paths` — документация только на чтение (`r`), рабочая папка — `r`, `w`, `rw`;
+- поиск и чтение строк (`search_files`, `read_file_lines`): права навыка `files-read` с дополнительными корнями
+  `{{global.kernel_local_launch_dir}}/docs_ru` и `{{global.kernel_local_launch_dir}}/docs_eng`;
+- запись текста (`write_file`) — рабочая папка и носители, на основе права навыка `files`;
 - `load_skill` — навыки документов (прочитать вложение человека, оформить ответ документом);
 - лестница — блоки шапки `reviewer`: `get_alive_parent_id`, `send_message` ближайшему живому агенту-родителю,
   `finish_task`.
@@ -34,12 +31,7 @@ FILES = os.path.join(ROOT, 'modules', 'files', '.skills', 'files', 'SKILL.md')
 
 #: Документация установки — только чтение.
 DOCS = ('{{global.kernel_local_launch_dir}}/docs_ru', '{{global.kernel_local_launch_dir}}/docs_eng')
-READ_TOOLS = ('list_dir', 'get_file_info', 'read_file', 'read_binary_file', 'search_files')
-WRITE_TOOLS = ('write_file',)
-#: Читающие команды safe_shell (`modules/safe_shell/lib/safeshell/commands/`): пишущих (`sed -i`, `mv`, `cp`, `rm`,
-#: `mkdir`) нет — консультант документацию не меняет, а своё пишет тулом `write_file`.
-COMMANDS = ('grep', 'find', 'cat', 'head', 'tail', 'wc', 'ls', 'sort', 'uniq', 'cut', 'echo')
-FACADES = ('Documents',)
+READ_TOOLS = ('search_files', 'read_file_lines')
 SKILLS = ('documents-reading', 'documents-making')
 #: Лестница — как у `reviewer` (вопрос вверх ближайшему живому агенту-родителю, итог): блоки берутся из его шапки.
 REVIEWER = os.path.join(ROOT, 'modules', 'roles', '.roles', 'reviewer.md')
@@ -56,10 +48,6 @@ def _skills():
 S = _skills()
 WORK = 'assert: path.inside\ndir: "{{global.working_dir}}"'
 VIRTUAL = 'assert: path.on_virtual'
-
-
-def docs_inside():
-    return S.any_(*(f'assert: path.inside\ndir: "{folder}"' for folder in DOCS))
 
 
 def read_inside():
@@ -107,36 +95,16 @@ def widened(chunk):
     return new
 
 
-def paths_lines():
-    """`paths` дверей: строка «путь режим»; документация — только `r`, рабочая папка и носители — `r`, `w`, `rw`."""
-    def mode(modes):
-        quoted = ', '.join(f'"{item}"' for item in modes)
-        return f'assert: str.suffix_from_last_in\nmarker: " "\nvalues: [{quoted}]'
-
-    def where(tree):
-        return 'assert: str.split_nth_asserts\nseparators: [" "]\nn: 1\nfrom_end: false\ninner:\n' + S.ind(tree, 2)
-
-    line = S.all_(S.length(3, S.PATH_CHARS + 3), S.no_ctrl(),
-                  S.not_('assert: str.split_at_least_n\nseparators: [" "]\nn: 3\ninner:\n  assert: any.is_provided'),
-                  S.any_(S.all_(mode(('r',)), where(docs_inside())),
-                         S.all_(mode(('r', 'w', 'rw')), where(S.any_(WORK, VIRTUAL)))))
-    return 'assert: str.split_each\nseparators: ["\\n"]\ninner:\n' + S.ind(line, 2)
-
-
-def doors():
-    python_tool, python = S.door_python(FACADES, ('r',))
-    python['paths'] = paths_lines()
-    shell_tool, shell = S.door_shell(COMMANDS, ('r',))
-    shell['paths'] = paths_lines()
-    return S._render(python_tool, python), S._render(*S.door_package_docs(FACADES)), S._render(shell_tool, shell)
+def write_text_only(chunk):
+    """Консультант сохраняет текст. Документы оформляет навыком."""
+    return re.sub(r'(?m)^      content:\n(?: {8}.*\n)+', '', chunk).replace(
+        'values: [auto, text, attachment]', 'values: [auto, text]')
 
 
 def section():
     read = _grants(FILES_READ)
-    write = _grants(FILES)
     parts = [widened(read[tool]) for tool in READ_TOOLS]
-    parts += [write[tool] for tool in WRITE_TOOLS]
-    parts += list(doors())
+    parts.append(write_text_only(_grants(FILES)['write_file']))
     parts.append(S._render('load_skill', {'skill_name': S.values(SKILLS)}))
     ladder = _role_rights(REVIEWER)
     parts += [ladder[tool] for tool in LADDER]

@@ -185,6 +185,13 @@ tools:
                 inner:
                   assert: any.is_provided
   - tool: run_in_background
+  - tool: get_generation_stats
+    arguments:
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: finish_task
     arguments:
       answer:
@@ -316,6 +323,9 @@ wait for the human's next message.
 First look at what you have: your tools and the skills loaded in your feed (each skill's instructions start with
 "Skill <name> loaded").
 
+- **Your current model or provider:** call `get_generation_stats` yourself and report the observed
+  `provider/model`. If the metrics give no model, say so. A question about what generated your replies is about
+  this session. Keep it with you.
 - **You have the tools for the work** — do it yourself, following the instructions of the loaded skill.
 - **You do not** — hand it out.
 - Even with the tools, hand out independent parts that can run in parallel, or a part that needs a tool you lack.
@@ -369,6 +379,11 @@ A worker can access additional MCP tools through the `mcp` skill when those tool
 | explicitly requested software or game development, including a code fix | coder | files |
 | run a Python script, a command line, compute with code | worker | the skill of the work (its scripts get that skill's libraries) |
 | facts from the web | universal_access.research.tiny | — |
+
+For a question about how Intergentum works, give the consultant a one-off task and relay its `finish_task`
+answer. If the human asks for a direct consultation, tell the consultant in the task to talk directly with
+the human, and tell the human to open the consultant's feed in the interface. The consultant stays available
+in that feed until the consultation ends.
 
 Create a `coder` only when the human explicitly asks to build or change a program, script, or game. This also
 applies when a worker forwards the request: verify the human's original request, or ask the human to state it
@@ -457,8 +472,6 @@ IF_UNCLEAR: ask me before guessing a status.
 # While sub-agents work
 
 - Sub-agents' answers come to you by themselves. Do not poll them and do not create duplicates.
-- The consultant answers you by a letter and stays alive to talk with the human: relay its answer, tell the human
-  they can talk to the consultant directly, and do not wait for it to finish.
 - Keep a private ledger: sub-agent — its area — status (list_descendants reminds you of their ids).
 - A sub-agent asks you — answer it with send_message. If you do not know the answer, ask the human, then pass the
   answer on.

@@ -374,7 +374,7 @@ class StockRightsTest(SnapshotsAsyncContractCase):
     async def test_consultant_reads_docs_and_writes_only_the_working_folder(self):
         """Консультант (решение владельца 09.11): документация системы — только чтение, запись — рабочая папка;
         двери — тот же раздел. Деревья тулов файлов целиком проверяет стенд навыков (`files-read`, `files`), здесь —
-        то, что у консультанта своё: граница путей, строка `paths`, команды, фасады. Папку системы ставит ядро —
+        то, что у консультанта своё: границы путей поиска, чтения строк и записи. Папку системы ставит ядро —
         глобальная `kernel_local_launch_dir` (письмо головной 09.11); примеры строятся от неё, включая склейку
         с другими разделителями и `..`."""
         with as_module('tester'):
@@ -383,26 +383,23 @@ class StockRightsTest(SnapshotsAsyncContractCase):
         with open(os.path.join(ROOT, 'modules', 'roles', '.roles', 'consultant.md'), encoding='utf-8') as stream:
             rights = {right['tool']: right['arguments']
                       for right in loads(stream.read().split('\n---', 1)[0][3:])[0]['tools']}
+        self.assertFalse(rights.keys() & {'run_shell_command', 'run_python'})
         work = self.workdir
         cases = {
-            ('read_file', 'path'): ([f'{work}/a.txt', 'notes', f'{system}/docs_ru/canon/x.md', f'{system}/docs_eng/a.md',
-                                     f'{system}/docs_ru/./canon//x.md'],
-                                    [f'{system}/modules/x.py', f'{system}/docs_ru/../modules/x.py', '/etc/passwd',
-                                     f'{system}/docs_rux/a.md', '']),
+            ('read_file_lines', 'path'): (
+                [f'{work}/a.txt', 'notes', f'{system}/docs_ru/canon/x.md', f'{system}/docs_eng/a.md',
+                 f'{system}/docs_ru/./canon//x.md'],
+                [f'{system}/modules/x.py', f'{system}/docs_ru/../modules/x.py', '/etc/passwd',
+                 f'{system}/docs_rux/a.md', ''],
+            ),
+            ('read_file_lines', 'from_line'): (['1', '2', '50', '1000', '2147483647'],
+                                               ['0', '-1', '2.5', '2147483648', '']),
+            ('read_file_lines', 'to_line'): (['1', '2', '50', '1000', '2147483647'],
+                                             ['0', '-1', '2.5', '2147483648', '']),
             ('search_files', 'path'): ([work, f'{system}/docs_ru', f'{system}/docs_ru/canon', 'notes', f'{system}/docs_eng'],
                                        [system, f'{system}/modules', '/etc', '..', '']),
             ('write_file', 'path'): ([f'{work}/answer.md', 'answer.md', 'notes/a.md', f'{work}/x/y.md', 'a.txt'],
                                      [f'{system}/docs_ru/a.md', f'{system}/docs_ru/canon/x.md', '/etc/x', '../x.md', '']),
-            ('run_shell_command', 'paths'): ([f'{system}/docs_ru r', f'{system}/docs_eng r', 'out rw', 'notes w',
-                                              f'{system}/docs_ru r\nout rw'],
-                                             [f'{system}/docs_ru w', f'{system}/docs_ru rw', f'{system}/modules r',
-                                              '/etc r', f'{system}/docs_ru r\n/etc r']),
-            ('run_python', 'paths'): ([f'{system}/docs_ru r', 'out rw', 'a.txt r', f'{system}/docs_eng/x r', 'x w'],
-                                      [f'{system}/docs_ru rw', f'{system} r', '../x r', 'out x', '']),
-            ('run_shell_command', 'commands'): (['grep', 'grep, find', 'cat,head,tail', 'GREP', ''],
-                                                ['rm', 'sed', 'grep, rm', 'mv', 'patch']),
-            ('run_python', 'packages'): (['Documents', 'documents', 'Documents;', '', 'DOCUMENTS'],
-                                         ['Pillow', 'Documents; Pillow', 'x', 'ThreeD', 'PyAV']),
         }
         problems = []
         for (tool, argument), (accept, reject) in cases.items():

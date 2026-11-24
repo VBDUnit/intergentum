@@ -22,6 +22,7 @@ EXPECTED = {
     'list_descendants': {'max_generations', 'agents', 'tools', 'rooms'},
     'ask_user': {'question', 'variants'},
     'run_in_background': set(),
+    'get_generation_stats': {'context'},
     'finish_task': {'answer'},
     # Статичные графы (письма модуля графов 02.11–03.11): навык и сам тул.
     'load_skill': {'skill_name'},
@@ -106,11 +107,8 @@ class ConciergeRoleTest(RolesStandCase):
 
 CONSULTANT = os.path.join(SOURCE_DIR, '.roles', 'consultant.md')
 #: Консультант (решение владельца 09.11): читает документацию установки, пишет только в рабочую папку, веба нет.
-CONSULTANT_TOOLS = {'list_dir', 'get_file_info', 'read_file', 'read_binary_file', 'search_files', 'write_file',
-                    'run_python', 'describe_package', 'run_shell_command', 'load_skill', 'get_alive_parent_id', 'send_message',
-                    'finish_task'}
-#: Пишущие команды safe_shell — консультанту не даются (документацию он не меняет).
-WRITING_COMMANDS = ('sed', 'mv', 'cp', 'rm', 'mkdir', 'patch')
+CONSULTANT_TOOLS = {'search_files', 'read_file_lines', 'write_file', 'load_skill', 'get_alive_parent_id',
+                    'send_message', 'finish_task'}
 
 
 class ConsultantRoleTest(RolesStandCase):
@@ -144,17 +142,12 @@ class ConsultantRoleTest(RolesStandCase):
 
     async def test_docs_are_read_only_and_writing_stays_in_the_working_folder(self):
         rights = self.rights()
-        for tool in ('list_dir', 'read_file', 'search_files'):
-            self.assertIn('{{global.kernel_local_launch_dir}}/docs_ru', rights[tool]['arguments']['path']['constraint'], tool)
+        for tool in ('read_file_lines', 'search_files'):
+            path = rights[tool]['arguments']['path']['constraint']
+            for folder in ('docs_ru', 'docs_eng'):
+                self.assertIn('{{global.kernel_local_launch_dir}}/' + folder, path, tool)
         write = rights['write_file']['arguments']['path']['constraint']
         self.assertNotIn('kernel_local_launch_dir', write, 'запись — только рабочая папка')
-        commands = rights['run_shell_command']['arguments']['commands']['constraint']
-        for command in WRITING_COMMANDS:
-            self.assertNotIn(f'"{command}"', commands, command)
-            self.assertNotIn(f' {command},', commands, command)
-        for door in ('run_python', 'run_shell_command'):
-            paths = rights[door]['arguments']['paths']['constraint']
-            self.assertIn('kernel_local_launch_dir', paths, door)
 
     async def test_asks_only_its_creator(self):
         target = self.rights()['send_message']['arguments']['target_activity_id']['constraint']
