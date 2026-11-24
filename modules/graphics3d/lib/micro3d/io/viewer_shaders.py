@@ -57,8 +57,10 @@ float4 vt = FETCH(vtx, dxy(vi * 4u + 3u), 0);
 _DATA_TEX = [("vtx", "float", None), ("tris", "uint", None)]
 
 # ── главный: плоский, гладкий, качество ──────────────────────────────────────
-_SHADE_FUNCS = TONE_FUNCS + _DATA_FUNCS + """
+_PIXEL_HASH = """
 float vhash(float2 p) { return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
+"""
+_SHADE_FUNCS = TONE_FUNCS + _DATA_FUNCS + _PIXEL_HASH + """
 float2 poisson(int i, float a, int n) {
     float r = sqrt((float(i) + 0.5) / float(max(n, 1)));
     float th = float(i) * 2.39996323 + a;
@@ -392,7 +394,7 @@ BLIT = Shader(
                ("iproj", "float4x4"), ("zrange", "float4")],
     textures=[("src", "float", "smp"), ("depth", "uint", None)],
     samplers=["smp"], varyings=[("vuv", "float2", "smooth")],
-    outputs=["float4"], functions="""
+    outputs=["float4"], functions=_PIXEL_HASH + """
 float flum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 float depth_at(float2 uv) {
     if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) { return 0.0; }
@@ -423,11 +425,15 @@ float occlusion(float2 uv, int samples) {
     n = n / normal_length;
     float depth_scale = ao.y > 0.5 ? 1.0 : max(-p.z, 1e-9);
     float2 r = min(ao.x * ao.zw / depth_scale, 48.0 * tx.xy);
+    // Jitter the disk per pixel, with no time input to flicker between draws.
+    float2 pixel = floor(uv / tx.xy);
+    float angle = vhash(pixel) * 6.283185307179586;
+    float radial = vhash(pixel.yx + float2(17.0, 59.0));
     float sum = 0.0;
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 32; i++) {
         if (i >= samples) { break; }
-        float a = float(i) * 2.39996323;
-        float2 q = uv + r * sqrt((float(i) + 0.5) / float(samples)) * float2(cos(a), sin(a));
+        float a = angle + float(i) * 2.39996323;
+        float2 q = uv + r * sqrt((float(i) + radial) / float(samples)) * float2(cos(a), sin(a));
         if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0) { continue; }
         q = (floor(q / tx.xy) + 0.5) * tx.xy;
         float dz = depth_at(q);

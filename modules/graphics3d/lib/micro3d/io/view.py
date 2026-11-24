@@ -406,7 +406,7 @@ def view_image(scene, width=640, height=480, camera_node=None, mode="hq", markup
         bounds = scene.world_aabb()
         radius = math.dist(*bounds) * 0.05 if bounds is not None else 0.0
         if radius > 0:
-            kw["post"] = [SSAO(radius=radius, radius_px=min(48, max(1, min(w, ht) // 24)), samples=8),
+            kw["post"] = [SSAO(radius=radius, radius_px=min(48, max(1, min(w, ht) // 24)), samples=16),
                           ApplyAO(ao="ssao"), Display("beauty.surface", output="color")]
     # готовый кадр режима (канал color: у разметки — цвета граней с подписями), как у render_projection
     buf = render_projection(scene, camera_node, w, ht, workers=workers, pool=pool, **kw)
