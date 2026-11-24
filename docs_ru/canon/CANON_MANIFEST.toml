@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "d4a324bb29c2dd294295bcdb0d517494"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "72c040d819b0710c70cc383f8e9c9937"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "b9884b042cface6edc3166d409995571"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "a3d7ee464dd2c7e90455a86e97bc5fe9"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
@@ -1431,4 +1431,9 @@ files = 158
 [[history]]
 date = "2026-11-24"
 verdict = "owner-2026-11-24: document the user-confirmed coder stock role"
+files = 158
+
+[[history]]
+date = "2026-11-24"
+verdict = "owner-2026-11-24: document published ThreeD viewer and final render details"
 files = 158
