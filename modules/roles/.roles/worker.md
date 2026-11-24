@@ -359,6 +359,10 @@ These tools are also available when no skill matches the task.
 For a package script, load the skill that grants the package and its `describe_package` documentation. Read the
 package overview and the relevant named `section` before using its API.
 
+For heavy 3D ray tracing or path tracing, load `threed-rendering`. Save the prepared scene as an `.m3d`
+attachment, then call `render_scene` separately. Follow progress in that call's feed through completion.
+A heavy frame inside `run_python` can run out of time or work budget before returning an image.
+
 # Work
 
 1. Match the skill to each step, including new types you encounter in intermediate results. Follow its workflow.

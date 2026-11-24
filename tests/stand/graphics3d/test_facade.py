@@ -59,6 +59,61 @@ class FacadeStand(HeavyStandCase):
         self.assertNotIn('Error', text.split('\n')[0], text)
         self.assertIn("box", text.lower(), text)
 
+    async def test_single_render_selectors_and_progressive_diagnostics(self):
+        await self.catalog_ready()
+        script = '''import bpy
+from math import pi
+bpy.ops.mesh.primitive_cube_add()
+bpy.ops.object.camera_add(location=(0, -5, 1), rotation=(pi / 2, 0, 0))
+cam = bpy.context.object
+cam.name = "Cam"
+bpy.context.scene.camera = cam
+bpy.ops.object.camera_add(location=(0, 0, 5))
+bpy.context.object.name = "front"
+before = m3d.snapshot()
+
+def png(view=None, camera=None, renderer="projection"):
+    return m3d.render(size=(32, 24), view=view, camera=camera, renderer=renderer)
+
+print("same camera", png() == png(camera="Cam") == png(view="Cam") == png(view="active"))
+print("collision", png(camera="front") == png(view="camera:front"), png(view="front") != png(camera="front"))
+print("svg", len(m3d.svg(camera="Cam", size=(32, 24))))
+print("ascii", m3d.ascii(camera="Cam", cols=12, rows=6) == m3d.ascii(view="camera:Cam", cols=12, rows=6))
+print("active", bpy.context.scene.camera.name)
+print("same scene", m3d.snapshot() == before)
+views = m3d.views(camera="Cam", views=["front", "camera:front"], size=32, layout="frames")
+print("views", views["views"], len(views["png"]), len(views["frames"]["camera Cam"]))
+print("views kept scene", m3d.snapshot() == before)
+try:
+    png(view="missing")
+except ValueError as error:
+    print(error)
+try:
+    png(renderer="progressive")
+except ValueError as error:
+    print(error)
+m3d.render(renderer="progressive", size=(32, 24), samples=1, passes=2, camera="Cam")
+try:
+    m3d.render(renderer="progressive", size=(32, 24), samples=1, seconds=5, camera="Cam")
+except ValueError as error:
+    print(error)
+bpy.context.scene.render.engine = "CYCLES"
+bpy.context.scene.render.resolution_x = 32
+bpy.context.scene.render.resolution_y = 24
+bpy.context.scene.cycles.samples = 3
+bpy.ops.render.render()
+print(m3d.report())
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', seconds=60)
+        output = ''.join(self.script_output(answer, 'stdout'))
+        for line in ('same camera True', 'collision True True', 'svg ', 'ascii True', 'active Cam', 'same scene True',
+                     "views ['camera Cam', 'front', 'camera front']", 'views kept scene True',
+                     'unknown view', "view='camera:Cam'", 'progressive rendering needs passes= or seconds=',
+                     'progressive via pathtrace, 32x24, Cam', '1 initial paths per pixel per pass',
+                     '2 completed passes', 'seconds needs a host clock',
+                     'pathtrace via pathtrace, 32x24, Cam, 2 samples per pixel side (4 initial paths per pixel)'):
+            self.assertIn(line, output, self.text_of(answer))
+
     async def test_checkpoint_load_replaces_scene_and_preserves_its_settings(self):
         from modules.graphics3d.lib import micro3d
 
@@ -106,6 +161,143 @@ m3d.save({str(saved)!r})
         nodes = {node.name: node for node in result.iter_nodes()}
         self.assertEqual(dict(result.names.node_names(nodes['keep'])), face_names)
         self.assertEqual(len(result.root.children[0].children), 4, nodes)
+
+    async def test_save_updates_only_stale_material_slots(self):
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        before = Path(self.work, 'materials-before.m3d')
+        after = Path(self.work, 'materials-after.m3d')
+        script = f'''import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+shared = bpy.data.materials.new("Shared")
+shared.use_nodes = True
+color = shared.node_tree.nodes.get("Principled BSDF").inputs["Base Color"]
+color.default_value = (1, 0, 0, 1)
+secondary = bpy.data.materials.new("Secondary")
+secondary.diffuse_color = (0, 0, 1, 1)
+
+bpy.ops.mesh.primitive_cube_add()
+single = bpy.context.object
+single.name = "single"
+single.active_material = shared
+bpy.ops.mesh.primitive_cube_add(location=(2, 0, 0))
+multi = bpy.context.object
+multi.name = "multi"
+multi.data.materials.append(secondary)
+multi.data.materials.append(None)
+multi.data.materials.append(shared)
+m3d.report()
+m3d.save({str(before)!r})
+print("initial save:", m3d.report())
+
+shared.name = "Shared updated"
+color.default_value = (0, 1, 0, 1)
+single.active_material = shared
+print("changed before save:", m3d.report())
+m3d.save({str(after)!r})
+print("changed at save:", m3d.report())
+first = m3d.snapshot()
+print("same scene:", m3d.snapshot() == first)
+print("repeat snapshot:", m3d.report())
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn('initial save: no changes', output)
+        self.assertIn('same scene: True', output)
+        self.assertIn('repeat snapshot: no changes', output)
+        assigned = output.split('changed before save:', 1)[1].split('changed at save:', 1)
+        self.assertIn('object "single"', assigned[0])
+        self.assertNotIn('object "multi"', assigned[0])
+        self.assertIn('object "multi"', assigned[1])
+        self.assertNotIn('object "single"', assigned[1])
+
+        for path, name, color in ((before, 'Shared', (1.0, 0.0, 0.0)), (after, 'Shared updated', (0.0, 1.0, 0.0))):
+            with self.subTest(path=path.name):
+                scene = micro3d.decode_m3d(path.read_bytes()).scene
+                mats = {node.name: node.material for node in scene.iter_nodes()}
+                common = mats['single']
+                self.assertEqual(common.name, name)
+                self.assertEqual(common.params['base_color'], color)
+                self.assertIs(mats['multi'].submaterials[2], common)
+                self.assertEqual([m.name for m in mats['multi'].submaterials], ['Secondary', 'default', name])
+
+    async def test_mapping_uses_the_dimension_of_each_texture_projection(self):
+        from types import SimpleNamespace
+        from modules.graphics3d.lib import micro3d
+        from modules.graphics3d.lib.micro3d.image.png import encode_png
+
+        await self.catalog_ready()
+        image = Path(self.work, 'texture.png')
+        saved = Path(self.work, 'mapped.m3d')
+        with micro3d.Scene()._process() as health:
+            image.write_bytes(encode_png(1, 1, 4, bytes((64, 128, 255, 255)), health))
+        script = f'''import bpy
+from math import pi
+bpy.ops.wm.read_factory_settings(use_empty=True)
+image = bpy.data.images.load({str(image)!r})
+
+def mapped_texture(tree, source, kind, projection="FLAT"):
+    transform = tree.nodes.new("ShaderNodeMapping")
+    transform.inputs["Scale"].default_value = (2, 3, 4)
+    transform.inputs["Location"].default_value = (0.1, 0.2, 0.3)
+    transform.inputs["Rotation"].default_value = (0, pi / 2, pi / 2)
+    if source is not None:
+        coords = tree.nodes.new("ShaderNodeTexCoord")
+        tree.links.new(coords.outputs[source], transform.inputs["Vector"])
+    texture = tree.nodes.new(kind)
+    if kind == "ShaderNodeTexImage":
+        texture.image = image
+        texture.projection = projection
+    tree.links.new(transform.outputs["Vector"], texture.inputs["Vector"])
+    return texture
+
+for i, source in enumerate(["Object", "Generated", None, "UV", "Window", "Box", "Image Object"]):
+    name = source or "Unlinked"
+    bpy.ops.mesh.primitive_plane_add(location=(i * 3, 0, 0))
+    bpy.context.object.name = name
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    tree = material.node_tree
+    if source in ("Box", "Image Object"):
+        texture = mapped_texture(tree, "Object", "ShaderNodeTexImage", "BOX" if source == "Box" else "FLAT")
+    else:
+        texture = mapped_texture(tree, source, "ShaderNodeTexGradient")
+    tree.links.new(texture.outputs["Color"], tree.nodes.get("Principled BSDF").inputs["Base Color"])
+    bpy.context.object.active_material = material
+
+world = bpy.data.worlds.new("Sky")
+bpy.context.scene.world = world
+world.use_nodes = True
+tree = world.node_tree
+texture = mapped_texture(tree, "Normal", "ShaderNodeTexImage")
+tree.links.new(texture.outputs["Color"], tree.nodes.get("Background").inputs["Color"])
+m3d.save({str(saved)!r})
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertTrue(saved.exists(), self.text_of(answer))
+        scene = micro3d.decode_m3d(saved.read_bytes()).scene
+        nodes = {node.name: node for node in scene.iter_nodes()}
+        point = SimpleNamespace(object_position=lambda: ((0, 0, 1), None, None))
+        for name in ('Object', 'Generated', 'Unlinked', 'Image Object'):
+            with self.subTest(source=name):
+                mapping = nodes[name].material.base_color.texture.mapping
+                self.assertIsInstance(mapping, micro3d.XYZMap)
+                self.assertEqual(mapping.tiling, (2, 3, 4))
+                self.assertEqual(mapping.offset, (0.1, 0.2, 0.3))
+                coords = mapping.compute(SimpleNamespace(inner=point), {}).p
+                for actual, expected in zip(coords, (0.1, 4.2, 0.3)):
+                    self.assertAlmostEqual(actual, expected)
+        for name, kind in (('UV', micro3d.UVMap), ('Window', micro3d.ScreenMap), ('Box', micro3d.BoxMap),
+                           ('Sky', micro3d.DirectionMap)):
+            with self.subTest(source=name):
+                mapping = (scene.environment.node.texture.mapping if name == 'Sky'
+                           else nodes[name].material.base_color.texture.mapping)
+                self.assertIsInstance(mapping, kind)
+                self.assertEqual(mapping.tiling, (2, 3))
+                self.assertEqual(mapping.offset, (0.1, 0.2))
+                self.assertAlmostEqual(mapping.rotation, 90)
+        self.assertEqual(scene.environment.node.texture.mapping.kind, 'latlong')
 
     async def test_world_uses_ray_coordinates_for_procedural_textures(self):
         from modules.graphics3d.lib import micro3d
@@ -162,6 +354,32 @@ except ValueError as error:
                     self.assertIsInstance(mapping, micro3d.DirectionMap)
                     self.assertEqual(mapping.kind, 'direction')
                     self.assertEqual(mapping.tiling, (2, 3, 4) if name == 'generated' else (1, 1, 1))
+
+    async def test_degenerate_mesh_reports_a_gap_and_saves_in_typhon(self):
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        saved = Path(self.work, 'degenerate.m3d')
+        script = f'''import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+peer = bpy.data.meshes.new("peer")
+peer.from_pydata([(0, 1, 1), (1, 1, 1), (0, 2, 1)], [], [(0, 1, 2)])
+degenerate = bpy.data.meshes.new("degenerate")
+degenerate.from_pydata([(0, 0, 0), (0, 0, 0), (0, 3, 0)], [], [(0, 1, 2)])
+bpy.context.collection.objects.link(bpy.data.objects.new("peer", peer))
+bpy.context.collection.objects.link(bpy.data.objects.new("degenerate", degenerate))
+print(m3d.report(max_bytes=0))
+m3d.save({str(saved)!r})
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertTrue(saved.is_file(), self.text_of(answer))
+        scene = micro3d.decode_m3d(saved.read_bytes()).scene
+        mesh = scene.measure('degenerate')
+        self.assertEqual(mesh.triangles, 1)
+        self.assertEqual(len(mesh.zero_area), 1)
+        gap = scene.gap('peer', 'degenerate')
+        self.assertEqual(gap.kind, 'separate')
+        self.assertAlmostEqual(gap.distance, 1)
 
     async def test_report_byte_limit_and_full_log(self):
         await self.catalog_ready()

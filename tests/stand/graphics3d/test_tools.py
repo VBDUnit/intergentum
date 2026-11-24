@@ -13,6 +13,8 @@ import struct
 from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
+from kernel.multimodal import Converter, EffectorExecutionError, Field
+from kernel.workers.errors import RemoteTaskTimeoutError, RemoteWorkerDiedError
 from tests._support.frames import as_module
 from tests._support.waiting import within
 from tests.stand.graphics3d._support import Graphics3dStandCase
@@ -213,7 +215,7 @@ class ToolsStand(_ToolCalls):
                  ({'scene': 'notes.txt'}, 'not a 3D scene'),
                  ({'scene': 'desk.m3d', 'level': 'shiny'}, 'level'),
                  ({'scene': 'desk.m3d', 'views': 'sideways'}, 'sideways'),
-                 ({'scene': 'desk.m3d', 'views': 'top', 'camera': 'c'}, 'not both'),
+                 ({'scene': 'desk.m3d', 'views': 'top', 'camera': 'c'}, "no camera named 'c'"),
                  ({'scene': 'desk.m3d', 'markup': 'maybe'}, 'markup'),
                  ({'scene': 'desk.m3d', 'max_size': '5'}, 'max_size'),
                  ({'scene': '/no/such/file.m3d'}, '/no/such/file.m3d'))
@@ -370,13 +372,56 @@ class ToolsStand(_ToolCalls):
         self.assertNotEqual((width, height), (128, 64), 'сетка с подписями меняет размер')
         self.assertIn(f'{width}x{height}', text)
         cases = (({'engine': 'blender_internal'}, 'engine'), ({'resolution_x': '9'}, 'resolution_x'),
-                 ({'samples': '100'}, 'samples'), ({'views': 'top', 'camera': 'c'}, 'not both'))
+                 ({'samples': '100'}, 'samples'), ({'views': 'top', 'camera': 'c'}, "no camera named 'c'"),
+                 ({'views': 'iso, nowhere'}, "unknown view 'nowhere'"))
         for arguments, expected in cases:
             with self.subTest(arguments=arguments):
                 text, chunks = await self.answer('render_scene', scene='desk.m3d', **arguments)
                 self.assertEqual(chunks, ())
                 self.assertIn(expected, text)
         self.assert_no_warnings(self.kernel)
+
+    async def test_mixed_previews_and_ascii_resolve_cameras_and_presets(self):
+        scene = self.scene()
+        with scene.edit():
+            scene.add_camera(name='front', translation=(0, 0.5, 6))
+            scene.add_camera(name='Detail, close', translation=(0, 0.5, 3))
+        self.attach('desk', self.m3d.encode_m3d(scene))
+        text, (collage,) = await self.answer('render_preview', scene='desk.m3d', size='64',
+                                             camera='front', views='iso', objects='leg')
+        self.assertIn('leg', text)
+        self.assertEqual(collage.type_hint, 'image/bgra8')
+        self.assertIn('128x84', text)
+        feed = await self.call('get_viewport_screenshot', scene='desk.m3d', max_size='64',
+                               views='front, camera:"Detail, close"', hardware='false')
+        images = [chunk for message in feed if any(key.name == 'forward_group' for key, _ in message.meta)
+                  for chunk in message.chunks if chunk.type_hint == 'image/bgra8']
+        self.assertEqual([image.meta.find_visible('graphics3d.shot')[1]['label'] for image in images],
+                         ['front', 'camera Detail, close'])
+        text, _ = await self.answer('render_ascii', scene='desk.m3d', camera='Detail, close', views='quad')
+        self.assertEqual([line for line in text.splitlines() if line.startswith('[') and line.endswith(']')],
+                         ['[camera Detail, close]', '[front]', '[right]', '[top]', '[iso]'])
+
+    async def test_progressive_separate_frames_keep_dimensions_and_independent_progress(self):
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        feed = await self.call('render_scene', scene='desk.m3d', views='front, iso', layout='frames',
+                               engine='PROGRESSIVE', samples='2', resolution_x='64', resolution_y='40')
+        finals = [chunk for message in feed if any(key.name == 'forward_group' for key, _ in message.meta)
+                  for chunk in message.chunks if chunk.type_hint == 'image/png']
+        self.assertEqual(len(finals), 2, feed[-1].chunks)
+        for index, (frame, name) in enumerate(zip(finals, ('front', 'iso')), 1):
+            self.assertEqual(struct.unpack_from('>II', await frame.read_all_async(), 16), (64, 40))
+            self.assertEqual(frame.meta.find_visible('graphics3d.shot')[1]['label'], name)
+            self.assertTrue(frame.visible_name.endswith(f'_{index:02}.png'), frame.visible_name)
+        progress = [value for message in feed for key, value in message.meta
+                    if key.name == 'graphics3d.render_progress' and 'shot' in value and not value['final']]
+        self.assertEqual({item['shot']['index'] for item in progress}, {1, 2})
+        self.assertEqual({(item['unit'], item['total']) for item in progress}, {('passes', 2)})
+        for message in feed:
+            meta = {key.name: value for key, value in message.meta}
+            update = meta.get('graphics3d.render_progress')
+            if update and not update['final']:
+                self.assertTrue(meta.get('no_forward'))
 
     async def test_tools_are_registered_as_canon_says(self):
         tools = (('scene_new', 'scene_objects', 120), ('get_viewport_screenshot', 'scene_view', 660),
@@ -412,6 +457,72 @@ class RenderQueueTimeoutStand(Graphics3dStandCase):
                 await anext(session)
         _, progress = frame.meta.find_visible('graphics3d.render_progress')
         self.assertTrue(progress['final'])
+
+
+class RenderFailureStand(_ToolCalls):
+    def register_render(self, *, worker_timeout=None, memory_bytes=None):
+        live = importlib.import_module('modules.graphics3d.effectors.live')
+        state = importlib.import_module('modules.graphics3d.state')
+        source, = live.effectors(state.SETTINGS)
+        parameters = tuple(Field('workers', 'int', default=2) if field.name == 'workers' else field
+                           for field in source.parameters.fields)
+        if memory_bytes is not None:
+            parameters += (Field('memory_bytes', 'int', default=memory_bytes),)
+        converter = Converter(name=source.name, session=source.session_class, pairs=source.pairs,
+                              execution=source.execution, output_stream=source.output_stream, parameters=parameters,
+                              routable=False, lossy=source.lossy, max_duration=source.max_duration,
+                              worker_task_timeout=worker_timeout or source.worker_task_timeout)
+        with as_module('graphics3d'):
+            self.kernel.multimodal.kernel_delete_effector_atomic(converter.name)
+            self.kernel.multimodal.kernel_register_effector_atomic(converter)
+
+    async def test_budget_of_memory_is_reported_through_the_real_worker(self):
+        self.register_render(memory_bytes=4096)
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        text, chunks = await self.answer('render_scene', scene='desk.m3d', resolution_x='256', resolution_y='256')
+        self.assertFalse(chunks)
+        self.assertIn('Render memory budget exceeded', text)
+        self.assertIn('Last known stage:', text)
+
+    async def test_expiring_a_worker_in_the_real_render_queue_reports_the_queue(self):
+        self.register_render(worker_timeout=2)
+        locks = importlib.import_module('modules.graphics3d.effectors.external_environment.render_lock')
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        with locks.render_lock():
+            text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='CYCLES',
+                                             resolution_x='64', resolution_y='48')
+        self.assertFalse(chunks)
+        self.assertIn('Timed out while waiting in the render queue', text)
+        self.assertIn('Last known stage: waiting in the render queue', text)
+
+    async def test_overall_tool_timeout_has_its_own_message(self):
+        self.register_render()
+        self.kernel.tools.set_module_timeout_overrides('graphics3d', {'render_scene': 1})
+        locks = importlib.import_module('modules.graphics3d.effectors.external_environment.render_lock')
+        self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        with locks.render_lock():
+            text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='CYCLES',
+                                             resolution_x='64', resolution_y='48')
+        self.assertFalse(chunks)
+        self.assertIn('overall time limit for render_scene expired', text)
+
+    async def test_worker_failures_keep_the_last_stage_and_published_progress(self):
+        live = importlib.import_module('modules.graphics3d.effectors.live')
+        view = importlib.import_module('modules.graphics3d.tools.view')
+        chunk = self.attach('desk', self.m3d.encode_m3d(self.scene()))
+        params = {'engine': 'CYCLES', 'samples': 1, 'width': 128, 'height': 96}
+        last = {'fraction': 0.25, 'unit': 'tiles', 'done': 2, 'total': 8}
+        for cause, reason in (
+            (RemoteTaskTimeoutError('timeout', last_mark=live.RENDER_FRAME), 'worker task timed out'),
+            (RemoteWorkerDiedError('worker quit', exit_code=3, last_mark=live.RENDER_FRAME), 'exit code 3'),
+        ):
+            with self.subTest(reason=reason):
+                error = EffectorExecutionError('worker failed')
+                error.__cause__ = cause
+                text = view.render_failure(chunk, params, error, last)
+                self.assertIn(reason, text)
+                self.assertIn('Last known stage: rendering the frame', text)
+                self.assertIn('Last progress update: Rendering: 25% (tiles 2/8)', text)
 
 
 class FilesStand(_ToolCalls):
@@ -458,6 +569,19 @@ class FilesStand(_ToolCalls):
         for got, want in zip(centre, (0.0, 0.0, 1.0)):
             self.assertAlmostEqual(got, want, places=5, msg=centre)
         self.assertIn('copy', text)
+
+    async def test_export_glb_reports_a_surface_texture_fallback(self):
+        scene = self.placed(self.m3d.Scene())
+        slab = next(node for node in scene.iter_nodes() if node.name == 'slab')
+        texture = self.m3d.Gradient(mapping=self.m3d.PlanarMap(space='object'))
+        with scene.edit():
+            scene.set_material(slab, self.m3d.StandardMaterial('paint', base_color=texture))
+        self.attach('desk', self.m3d.encode_m3d(scene))
+        text, (glb,) = await self.answer('export_model', scene='desk.m3d', format='glb')
+        self.assertTrue(bytes(await glb.read_all_async()).startswith(b'glTF'))
+        self.assertIn('paint_base', text)
+        self.assertIn('PlanarMap', text)
+        self.assertIn('constant base color', text)
 
     def world_centre(self, scene, name):
         """Центр габарита узла в мире сцены — вне рендера это оси масок (поворот контейнера единичный)."""

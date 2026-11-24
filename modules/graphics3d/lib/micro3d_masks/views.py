@@ -12,6 +12,8 @@
 Оба переводятся `to_lib`, поэтому кадр одинаков при любой (верной) таблице осей.
 """
 
+import shlex
+
 from . import axes as _axes
 
 from ._lib import micro3d as _m
@@ -152,3 +154,92 @@ def view_camera(scene, view, aspect=1.0, projection="ortho", focus=None, margin=
     with _axes.using(scene):
         вид = make_view(view if isinstance(view, str) else "view", view, projection)
     return _виды_либы._camera(scene, вид, focus, float(aspect), margin)
+
+
+_NAMED_SETS = {
+    "quad": PRESETS[4],
+    "sides": SIX,
+    "sides_and_corners": SIX + tuple(
+        f"iso_{depth}_{side}_{height}" for depth in ("front", "back")
+        for side in ("left", "right") for height in ("top", "bottom")),
+}
+MAX_SHOTS = 14
+
+
+def _list_words(text):
+    lexer = shlex.shlex(text, posix=True)
+    lexer.whitespace = ","
+    lexer.whitespace_split = True
+    lexer.quotes = '"'
+    lexer.escape = lexer.commenters = ""
+    try:
+        return [word for value in lexer if (word := value.strip())]
+    except ValueError:
+        raise ValueError('unclosed quote in shot list; use views=\'camera:"Cam, close", iso\'') from None
+
+
+def shot_views(views):
+    """Селекторы видов: камера с префиксом, пресет или направление фасада."""
+    shots = []
+    for token in _list_words(views) if isinstance(views, str) else views:
+        if not isinstance(token, str):
+            name, direction = token
+            shots.append(("direction", (str(name), view_direction(direction))))
+        elif token.startswith("camera:") and token[7:].strip():
+            shots.append(("camera", token[7:].strip()))
+        else:
+            for view in _NAMED_SETS.get(token.casefold(), (token,)):
+                if view not in VIEWS:
+                    raise ValueError(f"unknown view {token!r}; use front, iso, quad, sides, sides_and_corners "
+                                     "or camera:Cam")
+                shots.append(("view", view))
+    return shots
+
+
+def select_shots(scene, camera, views, default, *, active=True):
+    """Разрешить весь список на одной сцене до рендера. Камеры возвращаются узлами."""
+    view_shots = shot_views(views)
+    if not camera and not view_shots:
+        node = scene.active_camera() if active else None
+        if node is not None:
+            return [("camera", node)]
+        view_shots = shot_views(default)
+    by_name = {}
+    if camera or any(kind == "camera" for kind, _ in view_shots):
+        for node in scene.cameras():
+            by_name.setdefault(node.name, node)
+    names = ([camera] if camera in by_name else _list_words(camera)) if camera else []
+    shots = [("camera", name) for name in names] + view_shots
+    if not shots:
+        raise ValueError("give a camera name or a view, such as front or iso")
+    unique = list(dict.fromkeys(shots))
+    if len(unique) > MAX_SHOTS:
+        raise ValueError(f"at most {MAX_SHOTS} shots per request, got {len(unique)}")
+    resolved = []
+    for kind, value in unique:
+        if kind == "camera":
+            if value not in by_name:
+                known = ", ".join(sorted(by_name)[:20]) or "none"
+                raise ValueError(f"no camera named {value!r} in the scene; cameras: {known}. "
+                                 "Use camera='Cam' or views='camera:Cam, front'.")
+            value = by_name[value]
+        resolved.append((kind, value))
+    return resolved
+
+
+def shot_label(shot):
+    kind, value = shot
+    return "camera " + value.name if kind == "camera" else value[0] if kind == "direction" else value
+
+
+def shot_view_set(shots, projection):
+    """Коллаж либы с временными видами и съёмкой настоящими камерами."""
+    views = []
+    for kind, value in shots:
+        if kind == "camera":
+            views.append(_m.View(shot_label((kind, value)), camera=value))
+        elif kind == "direction":
+            views.append(make_view(*value, projection=projection))
+        else:
+            views.append(make_view(value, projection=projection))
+    return _m.ViewSet(views)

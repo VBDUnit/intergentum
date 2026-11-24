@@ -29,6 +29,11 @@ Choose the source by the effect you need.
 
 Scene units affect size and light falloff. Use the dimensions reported by the scene when positioning lamps and calibrate power from a test frame. Copying power from another scene can yield a very different image.
 
+For a catalog shot, make the finish and silhouette easy to compare. Use a neutral key, a clean background and
+enough fill to read important details. For a dramatic shot, decide where the eye should land, keep a distinct
+shadow side and let a small rim or pool of light separate the subject. For metal, shape the reflection the
+camera sees by changing the position and apparent size of the source.
+
 ## Workflow
 
 1. [ ] Pick a visual intent and a real reference when supplied. Identify the surface that needs the main highlight, the shadow detail to retain, and the desired mood.
@@ -37,13 +42,33 @@ Scene units affect size and light falloff. Use the dimensions reported by the sc
 4. [ ] Add fill only if the key leaves important detail too dark. Add a rim only where the outline needs separation. Change one cause at a time, then compare from the same camera with the same exposure.
 5. [ ] Choose the color relationship. Start with a neutral key such as `color: [1, 1, 1]` for accurate product color. Use a restrained warm key for interiors or a warmer mood, or a cool key or fill for daylight or a cool setting. Neutral is relative to the shot's white balance. Express the tint through the light's RGB `color` parameter and compare the same material under both the neutral and tinted light when color accuracy matters.
 6. [ ] Give the subject and background distinct value or color roles. A neutral subject often reads best against a quieter, slightly warmer or cooler background. For a deliberate palette, try neighboring hues for coherence or a restrained complementary accent for separation. Reserve saturated colored lights for an explicit stylistic reason and keep them local. Check a neutral part of the material under the key to catch an unintended cast.
-7. [ ] Compare the chosen frame with the previous one. For a reflective subject, use a small low-sample CYCLES test if the quick preview gives a different reflection. Increase output quality once the light works.
+7. [ ] Compare the chosen frame with the previous one. For a reflective subject, use a small low-sample
+   `render_scene(engine="CYCLES")` test if the quick preview gives a different reflection. Once the light works,
+   save the scene and launch the heavy final as its own `render_scene` call. Follow progress in that call's feed.
 
 ## Verify
 
 - The key defines the form. A useful highlight follows the surface and preserves its detail. The background and the material remain distinguishable even when viewed in grayscale.
 - The important shadow has readable detail, and the contact shadow makes the grounded subject sit on the surface. A suspended subject has a deliberate reason to float.
 - Check the corners of a white highlight. A small bright glint can work. A large featureless patch that hides a surface needs a change in aiming, size, power or exposure.
+
+## When to measure the light
+
+If available, load `images-color-diagnostics` when a shot looks washed out, a reflection loses detail, or a
+material looks tinted under a light intended to be neutral. Take a small shaded frame with the delivery camera and
+renderer. Compare two frames with the same crop, exposure and tone mapping. Measure the affected region as well as
+the overall image. A whole-frame average can hide a clipped reflection or a dark recess.
+
+| What you see | What to measure | What to change for the next test |
+| --- | --- | --- |
+| A broad white reflection erases detail | RGB waveform or histogram on the reflection. Check whether one or all channels flatten at the ceiling. | Move or rotate the key so the reflection follows the form. If it still clips, lower the key power. If several unrelated surfaces clip, test exposure separately. |
+| The part blends into the backdrop or a recess disappears | Brightness waveform across the silhouette, then measure the recess separately. | Lower an overly bright world for separation. If the recess alone needs detail, aim a soft fill across it and keep the contact shadow. |
+| A neutral material looks warm, cool or green | Vectorscope or RGB parade on the neutral surface, then compare with a neutral-key control. | Test the key color, then the world or a colored bounce one at a time. Preserve an intentional cast when it serves the shot and keeps important material colors readable. |
+
+For polished metal, start with one elongated area key and a dark region for it to reflect beside the highlight.
+If the draft is evenly pale, render a key-only control before adding another lamp. Rotate the key until the
+highlight describes the curve, then add fill only where the shape loses detail. Compare the new frame with the
+baseline and check the silhouette, the highlight and the shadow under the object before raising render quality.
 
 ## Edge cases
 

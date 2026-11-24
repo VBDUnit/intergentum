@@ -21,7 +21,7 @@ from ..core.errors import DecodeError, MalformedError, UnsupportedError
 from ..image.decode import decode_image
 from ..image.png import encode_png
 from .common import ExportResult, Format, ImportResult, Report, Resolver, as_bytes, file_frame, register, unchecked_groups
-from .gltf import _bake_png, _const3, _is_field, _safe
+from .gltf import _UVBakeUnavailable, _bake_png, _const3, _is_field, _safe
 from ..materials import graph as _graph
 from ..materials.mapping import UVMap
 from ..materials.material import MultiMaterial, StandardMaterial
@@ -463,12 +463,17 @@ def _mtl_block(mat, rep, files, bake, h):
         fn = "%s_%d_Kd.png" % (_safe(nm), len(files))       # имя файла — ASCII и уникальное
         if isinstance(bc, ImageTexture) and (bc.filter != "trilinear" or bc.wrap != ("repeat", "repeat")):
             rep.skip('map filter/repeat "%s"' % nm, "MTL does not store them (the reader has defaults)")
-        if isinstance(bc, ImageTexture) and bc.mapping is None and bc.image.depth == "B" and bc.image.colorspace == "srgb":
-            files[fn] = encode_png(bc.image.width, bc.image.height, bc.image.channels, bc.image.data, h)
+        try:
+            if isinstance(bc, ImageTexture) and bc.mapping is None and bc.image.depth == "B" and bc.image.colorspace == "srgb":
+                files[fn] = encode_png(bc.image.width, bc.image.height, bc.image.channels, bc.image.data, h)
+            else:
+                files[fn] = _bake_png(_Bk(h, rep, bake), bc, nm + " Kd", True, 3)
+        except _UVBakeUnavailable as error:
+            rep.skip("texture %s Kd" % nm, "%s; constant base color used" % error)
+            bc = mat.defaults()["base_color"]
         else:
-            files[fn] = _bake_png(_Bk(h, rep, bake), bc, nm + " Kd", True, 3)
-        lines += ["Kd 1 1 1", "map_Kd %s" % fn]
-    else:
+            lines += ["Kd 1 1 1", "map_Kd %s" % fn]
+    if not _is_field(bc):
         c = _const3(bc, (0.8, 0.8, 0.8, 1.0))
         lines.append("Kd %r %r %r" % (c[0], c[1], c[2]))
         if c[3] < 1.0:

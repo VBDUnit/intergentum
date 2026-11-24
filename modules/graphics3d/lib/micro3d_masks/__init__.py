@@ -25,7 +25,8 @@ from .axes import (DEFAULT_AXES, LIB_UP, FILE_AXES, file_rotation, file_fix, set
                    quat_mul, quat_conj, quat_from_matrix, quat_from_axes, IDENTITY)
 from .pose import Pose, needs_fix, parent_fix, settle_fix
 from .views import (VIEWS, SIX, NINE, CORNERS, PRESETS, in_lib_axes, view_direction,
-                    view_up, make_view, view_set, view_camera)
+                    view_up, make_view, view_set, view_camera, MAX_SHOTS, select_shots, shot_label,
+                    shot_view_set, shot_views)
 from .report import (ReportTextEN, ChangesTextEN, finding_text, warning_text, stack_line,
                      codec_report, colour_name, COLOURS, STACK_CODES, ELEMENT_NAMES,
                      scene_text, scene_text_en, TEXT_WORDS)

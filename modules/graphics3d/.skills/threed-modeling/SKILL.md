@@ -819,29 +819,22 @@ tools:
           case_sensitive: false
       views:
         constraint: |
-          assert: str.split_each
-          separators: [","]
-          inner:
-            assert: bool.at_least_n
-            n: 1
-            inners:
-              - assert: str.length_in_range
-                min: 0
-                max: 0
-              - assert: str.value_in
-                values: ["front", "back", "left", "right", "top", "bottom", "iso", "iso_front_left_top", "iso_front_left_bottom", "iso_front_right_top", "iso_front_right_bottom", "iso_back_left_top", "iso_back_left_bottom", "iso_back_right_top", "iso_back_right_bottom", "sides", "sides_and_corners", " front", " back", " left", " right", " top", " bottom", " iso", " iso_front_left_top", " iso_front_left_bottom", " iso_front_right_top", " iso_front_right_bottom", " iso_back_left_top", " iso_back_left_bottom", " iso_back_right_top", " iso_back_right_bottom", " sides", " sides_and_corners"]
-                case_sensitive: true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 2048
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
       camera:
         constraint: |
           assert: bool.all
           inners:
             - assert: str.length_in_range
-              min: 1
-              max: 120
+              min: 0
+              max: 2048
             - assert: str.contains_none_of_chars
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-            - assert: str.contains_none_of_chars
-              chars: "/\\:*?\"<>|"
       markup:
         constraint: |
           assert: str.value_in
@@ -866,6 +859,11 @@ tools:
                 assert: num.in_range
                 min: 64
                 max: 2048
+      layout:
+        constraint: |
+          assert: str.value_in
+          values: ["frames", "collage"]
+          case_sensitive: false
   - tool: render_preview
     arguments:
       scene:
@@ -893,24 +891,13 @@ tools:
               chars: "/\\:*?\"<>|"
       views:
         constraint: |
-          assert: bool.at_least_n
-          n: 1
+          assert: bool.all
           inners:
-            - assert: str.value_in
-              values: ["SIDES", "SIDES_AND_CORNERS"]
-              case_sensitive: false
-            - assert: str.split_each
-              separators: [","]
-              inner:
-                assert: bool.at_least_n
-                n: 1
-                inners:
-                  - assert: str.length_in_range
-                    min: 0
-                    max: 0
-                  - assert: str.value_in
-                    values: ["front", "back", "left", "right", "top", "bottom", "iso", "iso_front_left_top", "iso_front_left_bottom", "iso_front_right_top", "iso_front_right_bottom", "iso_back_left_top", "iso_back_left_bottom", "iso_back_right_top", "iso_back_right_bottom", "sides", "sides_and_corners", " front", " back", " left", " right", " top", " bottom", " iso", " iso_front_left_top", " iso_front_left_bottom", " iso_front_right_top", " iso_front_right_bottom", " iso_back_left_top", " iso_back_left_bottom", " iso_back_right_top", " iso_back_right_bottom", " sides", " sides_and_corners"]
-                    case_sensitive: true
+            - assert: str.length_in_range
+              min: 0
+              max: 2048
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
       level:
         constraint: |
           assert: str.value_in
@@ -935,6 +922,20 @@ tools:
                 assert: num.in_range
                 min: 64
                 max: 1024
+      camera:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 2048
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+      layout:
+        constraint: |
+          assert: str.value_in
+          values: ["frames", "collage"]
+          case_sensitive: false
   - tool: import_model
     arguments:
       filepath:
@@ -1271,12 +1272,19 @@ section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
   on that attachment or end the script with
   `m3d.views(n=6, mode="faces", renderer="projection", path=output_dir + "/batch-views.png")`.
   Inspect the returned collage or its ASCII representation before the next run.
+- If a procedural batch takes time, print a short marker after each major group. Save a usable scene before
+  starting an expensive next group. Building, smoothing and assigning materials to many separate objects can
+  repeatedly trigger contact checks even in a script that never renders. Keep objects separate where you need
+  independent editing. For many elements that form one mesh, prepare their buffers and submit them together.
+- For a heavy ray-traced or path-traced final, stop the script after saving the render-ready `.m3d`.
+  Load `threed-rendering` and use `render_scene` separately so the final has its own deadline and visible progress.
 - If a shell command produces or updates a supported scene file, run the same six-view check on that file before
   the next command group.
 - cadquery here: booleans on `Workplane` (`a.union(b)`, `a.cut(b)`), not on `Shape`; no `cq.Solid`, no `loft`;
   a `Workplane` is not iterable — use `.vals()`; do not end the script with a bare object.
-- bpy here: build meshes with `bpy.ops.mesh.primitive_*_add`, not `from_pydata` with repeated vertices (booleans fail
-  on them); `modifier_apply` applies the whole stack.
+- bpy here: use `bpy.ops.mesh.primitive_*_add` for built-in shapes. For custom `from_pydata` geometry, preserve the
+  source vertex indices when adding subdivision points. Check that each face references valid, distinct points
+  and has nonzero area before submitting the buffers. `modifier_apply` applies the whole stack.
 - The bundled `blender` command provides `--help` and `--version`. Use the ThreeD facade for Blender-style editing.
 
 For a repeated form with variable radii, start an empty scene and build one row:

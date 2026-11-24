@@ -211,6 +211,8 @@ def encode_view(scene, camera_node=None, width=1280, height=720, tonemap="neutra
     with scene._process(log_px=max(1, int(width)) * max(1, int(height))):
         h = scene.h
         rep = report if report is not None else Report()
+        skipped = getattr(rep, "skipped", ())
+        skipped_before = len(skipped)
         if not isinstance(bake_size, int) or isinstance(bake_size, bool) or bake_size < 1:
             raise MalformedError("encode_view: bake_size — an integer ≥ 1")
         check_tonemap(tonemap)
@@ -368,6 +370,8 @@ def encode_view(scene, camera_node=None, width=1280, height=720, tonemap="neutra
             "display": {"tonemap": tonemap, "aspect": aspect},
             "bbox": [list(bb[:3]), list(bb[3:])] if bb and bb[0] <= bb[3] else None,
             "markup": markup_level, "report": rep.text() if hasattr(rep, "text") else None}
+        if any(what.startswith("texture ") for what, _why in skipped[skipped_before:]):
+            doc["extensions"][EXTENSION]["materialApproximation"] = True
         used = set(out.used) | {EXTENSION}
         doc["extensionsUsed"] = sorted(used)
         for key in ("bufferViews", "accessors", "meshes", "materials", "textures", "images", "samplers",

@@ -35,6 +35,8 @@ Use `threed-looking` for `analyze_model`, `get_object_info`, labelled views and 
 
 - Give a location for each finding, such as the rear half of the bore or the shadow under the front edge. Tie the claim to a frame, a measurement or a control test.
 - Check the actual final frame before calling a visual task complete. Finishing the render and writing a file only establish that an image exists.
+- If available, load `images-color-diagnostics`. Use its measurements to compare exposure, contrast and
+  color balance in a plain camera frame against a control frame.
 - Mark a cause as unconfirmed if the available evidence does not distinguish it from another cause. On text-only input, report geometric findings and mark exposure, hue and specular quality as unverified.
 
 ## Edge cases

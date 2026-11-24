@@ -551,29 +551,22 @@ tools:
           case_sensitive: false
       views:
         constraint: |
-          assert: str.split_each
-          separators: [","]
-          inner:
-            assert: bool.at_least_n
-            n: 1
-            inners:
-              - assert: str.length_in_range
-                min: 0
-                max: 0
-              - assert: str.value_in
-                values: ["front", "back", "left", "right", "top", "bottom", "iso", "iso_front_left_top", "iso_front_left_bottom", "iso_front_right_top", "iso_front_right_bottom", "iso_back_left_top", "iso_back_left_bottom", "iso_back_right_top", "iso_back_right_bottom", "sides", "sides_and_corners", " front", " back", " left", " right", " top", " bottom", " iso", " iso_front_left_top", " iso_front_left_bottom", " iso_front_right_top", " iso_front_right_bottom", " iso_back_left_top", " iso_back_left_bottom", " iso_back_right_top", " iso_back_right_bottom", " sides", " sides_and_corners"]
-                case_sensitive: true
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 2048
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
       camera:
         constraint: |
           assert: bool.all
           inners:
             - assert: str.length_in_range
-              min: 1
-              max: 120
+              min: 0
+              max: 2048
             - assert: str.contains_none_of_chars
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-            - assert: str.contains_none_of_chars
-              chars: "/\\:*?\"<>|"
       markup:
         constraint: |
           assert: str.value_in
@@ -598,6 +591,11 @@ tools:
                 assert: num.in_range
                 min: 64
                 max: 2048
+      layout:
+        constraint: |
+          assert: str.value_in
+          values: ["frames", "collage"]
+          case_sensitive: false
   - tool: export_model
     arguments:
       scene:

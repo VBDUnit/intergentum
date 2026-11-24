@@ -13,24 +13,37 @@
 Либа рендерит синхронно и сообщает ход наблюдателем, поэтому рендер идёт в пуле потоков слоя `sync`, а кадры
 приходят сеансу почтовым ящиком (без потолка: кусок тайлов терять нельзя). Закрытие сеанса (отмена тула, таймаут) поднимает флаг
 останова — наблюдатель на следующем вызове прерывает рендер исключением, как велит либа."""
+from contextlib import contextmanager
+
 from kernel.entities.meta import AREA_SEMILOCAL
-from kernel.multimodal import END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter, ExternalClass, Field
+from kernel.multimodal import (END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter, EffectorInputError,
+                               ExternalClass, Field)
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
+from kernel.workers.executor import mark_progress
 from modules.graphics3d import formats, state
 from modules.graphics3d.effectors.common import Warnings, body, input_refusal, limits, multiplier_field, prepare
-from modules.graphics3d.effectors.scene import (MANIFEST_KEY, RENDER_COST, SAMPLED_ENGINES, WARNINGS_KEY, draw,
-                                               manifest_entries, set_render_engines)
+from modules.graphics3d.effectors.scene import (MANIFEST_KEY, RENDER_COST, SAMPLED_ENGINES, SHOT_KEY, WARNINGS_KEY,
+                                               check_frame_bytes, draw, draw_plan, manifest_entries, set_render_engines,
+                                               shot_info)
 from modules.graphics3d.effectors.views import scene_of
-from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, LimitExceededError, MalformedError,
-                                                        UnsupportedError)
+from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, EffortExhaustedError, LimitExceededError,
+                                                        MalformedError, MemoryExceededError, UnsupportedError)
 from modules.graphics3d.lib.micro3d.core.limits import Homeostasis
 from modules.graphics3d.lib.micro3d.image.png import encode_png
 from sync.atomic import Atomic
+from sync.errors import WaitExhaustedError
 from sync.mailbox import Mailbox
+from sync.signals import ManualResetEvent
 from sync.threads import run_in_pool
 
 #: Мета хода на каждом кадре потока.
 PROGRESS_KEY = 'graphics3d.render_progress'
+#: Отказ по лимиту переходит границу пула текстом EffectorInputError.
+LIMIT_PREFIX = 'graphics3d.render_limit '
+PREPARE_SCENE = 'graphics3d.render.prepare_scene'
+RENDER_QUEUE = 'graphics3d.render.queue'
+RENDER_FRAME = 'graphics3d.render.frame'
+ENCODE_PNG = 'graphics3d.render.encode_png'
 #: Опорный кадр целиком — раз в такую долю хода; между ними — только новые тайлы кусками (решение владельца 13.11).
 KEY_EVERY = 0.25
 #: Предел времени финала, секунды: трассировка путей на чистом Python — минуты–десятки минут (арх §7.6; решение
@@ -63,13 +76,6 @@ def _crop_png(rgba, width, box, ceiling):
     return encode_png(x1 - x0, y1 - y0, 4, data, Homeostasis(ceiling))
 
 
-def _single_frame(scene, parameters):
-    """Один кадр (камера по имени или активная, не коллаж видов) — только у него ход идёт тайлами одного холста."""
-    if str(parameters.get('views') or '') or str(parameters.get('engine') or '').upper() == 'PROGRESSIVE':
-        return False
-    return bool(parameters.get('camera')) or scene.active_camera() is not None
-
-
 def _boxes(tiles):
     return [[int(x0), int(y0), int(x1), int(y1)] for x0, y0, x1, y1 in tiles]
 
@@ -86,24 +92,41 @@ class LiveRenderSession(AsyncEffectorSession):
         self.parameters = {}
         self._box = Mailbox('graphics3d.render_live', quantum=WAIT_QUANTUM)
         self._stop = Atomic(False)
+        self._phase = Atomic(PREPARE_SCENE)
         self._task = None
         self._done = False
+        # Законченный кадр принят, прежде чем поток начинает следующий.
+        self._advance = ManualResetEvent()
+        self._awaiting_next = False
 
     async def next(self):
         if self._done:
             return END_OF_STREAM
+        if self._awaiting_next:
+            self._awaiting_next = False
+            self._advance.set()
+        phase = self._phase.get()
+        mark_progress(phase)
         if self._task is None:
             data = await body(self.input)
             self._task = run_in_pool(self._work, data, self.input.type_hint, dict(self.parameters),
                                      name='graphics3d-render-live')
         alive = lambda: not self._stop.get()
         while True:
+            current = self._phase.get()
+            if current != phase:
+                phase = current
+                mark_progress(phase)
             taken, item = self._box.try_take()
             if taken:
                 break
-            await self._box.wait_async(lambda box: box.size() > 0, alive,
+            await self._box.wait_async(lambda box: box.size() > 0 or self._phase.get() != phase, alive,
                                        LIVE_DURATION)
         kind, value = item
+        if kind == 'end':
+            self._done = True
+            return END_OF_STREAM
+        self._awaiting_next = kind == 'shot'
         if kind == 'error':
             self._done = True
             raise value
@@ -113,16 +136,44 @@ class LiveRenderSession(AsyncEffectorSession):
 
     async def close(self):
         self._stop.set(True)
+        self._advance.set()
         self._box.wake()
 
     # --- в потоке пула ---
 
+    def _stage(self, phase):
+        self._phase.set(phase)
+        self._box.wake()
+
+    @contextmanager
+    def _render_guard(self, stopped):
+        self._stage(RENDER_QUEUE)
+        with self.GUARD(stopped):
+            self._stage(RENDER_FRAME)
+            yield
+
     def _work(self, data, hint, parameters):
         try:
-            self._box.post(('final', self._render(data, hint, parameters)))
+            for frame in self._render(data, hint, parameters):
+                found, shot = frame.meta.find_visible(SHOT_KEY)
+                self._box.post(('shot' if found else 'final', frame))
+                if found and shot['index'] < shot['total']:
+                    try:
+                        self._advance.wait(lambda: not self._stop.get(), quantum=WAIT_QUANTUM)
+                    except WaitExhaustedError:
+                        raise _Stopped() from None
+                    self._advance.clear()
+                    if self._stop.get():
+                        raise _Stopped()
+            self._box.post(('end', None))
         except _Stopped:
             pass
-        except (DecodeError, MalformedError, UnsupportedError, LimitExceededError) as error:
+        except LimitExceededError as error:
+            kind = ('work' if isinstance(error, EffortExhaustedError) else
+                    'memory' if isinstance(error, MemoryExceededError) else 'limit')
+            detail = error.args[0] if error.args else ''
+            self._box.post(('error', EffectorInputError(f'{LIMIT_PREFIX}{kind} {self._phase.get()}\n{detail}')))
+        except (DecodeError, MalformedError, UnsupportedError) as error:
             self._box.post(('error', input_refusal(error)))
         except BaseException as error:        # поломка — вызывающему тем же исключением, не молча (плашка п.8)
             self._box.post(('error', error))
@@ -140,21 +191,48 @@ class LiveRenderSession(AsyncEffectorSession):
             render_limits.buf_reserve_coeff *= factor
         with Warnings() as caught:
             scene = scene_of(data, hint, parameters, scene_limits=render_limits)
-            observer = (self._observer(ceiling, _single_frame(scene, parameters))
-                        if parameters.get('progress', True) else None)
-            picture, frames, _ = draw(scene, parameters, observer, stopped=self._stop.get, guard=self.GUARD)
-            chunk = DetachedBinaryChunk(png_of(picture, ceiling), type_hint='image/png', extension='png')
-            chunk.meta.set(AREA_SEMILOCAL, PROGRESS_KEY,
-                           {'fraction': 1.0, 'unit': '', 'done': 0, 'total': 0, 'view': 0, 'views': 0,
-                            'width_px': picture.width, 'height_px': picture.height, 'active': [], 'final': True})
-            chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest_entries(frames))
-            set_render_engines(chunk, frames)
-            warnings = caught.texts()
-            if warnings:
-                chunk.meta.set(AREA_SEMILOCAL, WARNINGS_KEY, warnings)
-            return chunk
+            shots, layout = draw_plan(scene, parameters)
+        warnings = caught.texts()
+        if layout != 'frames':
+            yield self._frame(scene, parameters, ceiling, shots, layout, warnings)
+            return
+        total_bytes = 0
+        creature = scene._new_creature(log_px=parameters['width'] * parameters['height'])
+        for index, shot in enumerate(shots, 1):
+            with creature.scope():
+                frame = self._frame(scene, parameters, ceiling, [shot], 'single',
+                                    warnings if index == 1 else (), shot_info(shot, index, len(shots)), creature)
+            total_bytes += frame.size
+            check_frame_bytes(total_bytes)
+            yield frame
 
-    def _observer(self, ceiling, layered):
+    def _frame(self, scene, parameters, ceiling, shots, layout, warnings, shot=None, creature=None):
+        if self._stop.get():
+            raise _Stopped()
+        layered = layout != 'collage' and parameters['engine'] != 'PROGRESSIVE'
+        observer = self._observer(ceiling, layered, shot) if parameters.get('progress', True) else None
+        self._stage(RENDER_FRAME)
+        guard = self._render_guard if self.GUARD is not None else None
+        with Warnings() as caught:
+            picture, frames, _ = draw(scene, parameters, observer, stopped=self._stop.get, guard=guard,
+                                      shots=shots, layout=layout, creature=creature)
+        self._stage(ENCODE_PNG)
+        chunk = DetachedBinaryChunk(png_of(picture, ceiling), type_hint='image/png', extension='png')
+        kind, node = shots[0]
+        progress = {'fraction': 1.0, 'unit': '', 'done': 0, 'total': 0, 'view': 0, 'views': 0,
+                    'width_px': picture.width, 'height_px': picture.height, 'active': [], 'final': True,
+                    'camera': node.name if layout != 'collage' and kind == 'camera' else ''}
+        if shot is not None:
+            chunk.meta.set(AREA_SEMILOCAL, SHOT_KEY, shot)
+        chunk.meta.set(AREA_SEMILOCAL, PROGRESS_KEY, progress)
+        chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest_entries(frames))
+        set_render_engines(chunk, frames)
+        warnings = list(dict.fromkeys([*warnings, *caught.texts()]))
+        if warnings:
+            chunk.meta.set(AREA_SEMILOCAL, WARNINGS_KEY, warnings)
+        return chunk
+
+    def _observer(self, ceiling, layered, shot=None):
         """Наблюдатель хода либы → обновления хода в ящик (решение владельца 13.11). Рендер тайлами одного кадра
         (`layered`) отдаёт куски: только тайлы, готовые с прошлого раза, вырезанными PNG с координатами — вид рисует
         их поверх своего холста; раз в долю `KEY_EVERY` — опорный кадр целиком (с него вид собирает холст заново, его
@@ -175,6 +253,8 @@ class LiveRenderSession(AsyncEffectorSession):
                         'done': int(progress.done), 'total': int(progress.total or 0), 'view': place['view'],
                         'views': 0, 'width_px': picture.width, 'height_px': picture.height,
                         'active': _boxes(progress.active), 'final': False}
+                if shot is not None:
+                    base['shot'] = shot
                 if progress.tile_size is not None:
                     base['tile_size_px'] = progress.tile_size
                 tiles = layered and progress.unit == 'tiles' and fraction is not None
@@ -212,7 +292,8 @@ def effectors(settings):
                   execution=EXECUTION_POOL_ONLY,
                   output_stream=True, pairs=tuple((hint, 'image/png') for hint in formats.MODEL_HINTS),
                   parameters=(Field('level', 'str', default='SURFACE'), Field('views', 'str', default=''),
-                              Field('camera', 'str', default=''), Field('width', 'int', default=side),
+                              Field('camera', 'str', default=''), Field('layout', 'str', default=''),
+                              Field('width', 'int', default=side),
                               Field('height', 'int', default=side), Field('markup', 'bool', default=False),
                               Field('hardware', 'bool', default=False),
                               Field('default_views', 'list', default=list(settings.viewport.views)),

@@ -378,6 +378,8 @@ the human to confirm this specific call. If the human declines or the call is re
 
 For 3D modeling, tell the worker to inspect each saved batch in labelled views from several sides, or in ASCII
 when the input is text. Have them record one observation tied to a named view before editing again.
+When delegating a heavy ray-traced or path-traced final, tell the worker to save the `.m3d`, run
+`render_scene` separately and follow that call's progress. Include `threed-rendering` in the brief.
 For a studio render, add `threed-modeling` when the worker needs to create or move lights, cameras or support geometry.
 
 A researcher works on the web, so it gets no attachments and no files: describe what is needed in the task text, and
