@@ -99,6 +99,7 @@ class PoliticsFilesTest(InferenceStandCase):
 
     async def test_scene_revisions_keep_the_name_and_explicit_frame(self):
         prepare = importlib.import_module(f'modules.{MODULE}.conversion.prepare')
+        knowledge = importlib.import_module(f'modules.{MODULE}.providers.knowledge')
         ctx = importlib.import_module(f'modules.{MODULE}.state').CTX
         m3d = importlib.import_module('modules.graphics3d.lib.micro3d')
         masks = importlib.import_module('modules.graphics3d.lib.micro3d_masks')
@@ -115,9 +116,11 @@ class PoliticsFilesTest(InferenceStandCase):
         messages = (SimpleNamespace(chunks=(original,)), SimpleNamespace(chunks=(report, revision)),
                     SimpleNamespace(chunks=(preview,)))
         provider = SimpleNamespace(name='test', family='OPENAI_CHAT')
+        model = knowledge.ModelInfo(name='seeing', context_window=8192, max_output=1024,
+                                    tools_placement='native', continuation_style='none',
+                                    modalities=('text', 'image'))
         with _support.as_module(MODULE):
-            forms = await prepare.prepare_async(ctx, messages, provider,
-                                                SimpleNamespace(name='seeing', modalities=('text', 'image'), limits={}), 0)
+            forms = await prepare.prepare_async(ctx, messages, provider, model, 0)
         self.assertEqual(forms[str(original.id)].media_type, 'image/png')
         self.assertEqual(forms[str(preview.id)].media_type, 'image/png')
         result = forms[str(revision.id)]
