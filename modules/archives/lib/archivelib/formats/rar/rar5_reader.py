@@ -206,6 +206,9 @@ class Rar5Archive(Archive):
         if fe.solid or self._starts_solid_group(fe):
             # член solid-группы (зашифрованный или нет): группа распаковывается
             # общим потоком один раз и кэшируется
+            limited = getattr(self._creature, "decline_unbounded_solid", None)
+            if limited is not None:
+                limited()
             data = self._extract_solid5(fe, name)
             return _Rar5MemStream(_entry5(fe, self._hp), self._creature, data)
 
@@ -237,7 +240,12 @@ class Rar5Archive(Archive):
         extended = _check_algo(fe)
         packed = self._read_pack5(fe)
         window_size = 0x20000 << fe.dict_size_exp
+        reserve = getattr(self._creature, "reserve_block_output", None)
+        if reserve is not None:
+            reserve(fe.unp_size)
         data = rar5_decompress(packed, fe.unp_size, window_size, self._creature, extended)
+        if reserve is not None:
+            self._creature.correct_block_output(fe.unp_size, len(data))
         self._verify5(fe, data, name, None)
         return _Rar5MemStream(_entry5(fe, self._hp), self._creature, data)
 

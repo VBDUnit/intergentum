@@ -36,6 +36,38 @@ class ExtractSession(ArchiveSession):
 
     STRUCTURED = False
 
+    async def process(self, input, parameters):
+        if parameters['max_unpacked_bytes'] < 0:
+            return await super().process(input, parameters)
+        from modules.archives import engine
+        result, used, error = engine.within_budget(
+            input, parameters, lambda archive, budget: self._limited(archive, budget, parameters))
+        made, skipped = result if result is not None else ([], [])
+        summary = TextChunk('', type_hint='text/plain')
+        summary.meta.set(AREA_SEMILOCAL, 'container.extract', {
+            'unpacked_bytes': used, 'skipped': skipped, 'error': error})
+        return [*made, summary]
+
+    def _limited(self, archive, budget, parameters):
+        from modules.archives import engine
+        selected = dict.fromkeys(parameters['members'])
+        entries = {item['name']: item for item in engine.members(archive)
+                   if item['name'] in selected and item['kind'] == 'file' and not item['is_dir']}
+        made, skipped = [], []
+        for name in selected:
+            try:
+                if name not in entries:
+                    raise engine.Refusal(engine.NO_MEMBER)
+                data = engine.guarded(engine.read_limited, archive, entries[name], budget,
+                                      parameters['max_member_bytes'])
+            except engine.Refusal as error:
+                skipped.append([name, error.code])
+                continue
+            chunk = _chunk_from_member(name, parameters['source'], data)
+            chunk.meta.set(AREA_SEMILOCAL, 'container.member', name)
+            made.append(chunk)
+        return made, skipped
+
     def run(self, archive, parameters):
         from modules.archives import engine
 
@@ -47,10 +79,14 @@ class ExtractSession(ArchiveSession):
 
 
 def _member_chunk(archive, name, source, identifier=None):
+    from modules.archives import engine
+    return _chunk_from_member(name, source, engine.read_member(archive, name), identifier)
+
+
+def _chunk_from_member(name, source, data, identifier=None):
     from kernel.entities.identifiers import ChunkId
     from modules.archives import engine
 
-    data = engine.read_member(archive, name)
     extension = engine.split_name(name)[1] or 'bin'
     chunk = DetachedBinaryChunk(data, type_hint=formats.MEMBER_HINT, extension=extension,
                                 identifier=ChunkId.parse(identifier) if identifier is not None else None)
@@ -110,9 +146,10 @@ def effectors(settings, normalize):
     # CANON-QUESTION: смысл with_images/max_images для архива (отбирать ли картинки-члены) — вопрос в отчёте захода.
     extract = (PASSWORD, Field('members', 'list', default=[]), Field('identifiers', 'list', default=[]),
                Field('source', 'str', default=''), Field('with_images', 'bool', default=True),
-               Field('max_images', 'int', default=0))
+               Field('max_images', 'int', default=0), Field('max_member_bytes', 'int', default=0),
+               Field('max_unpacked_bytes', 'int', default=-1))
     made = [Converter(name=f'converter_{normalize(fmt.hint)}_extract', session=ExtractSession,
-                      output_types=(formats.MEMBER_HINT,), universality=UNIVERSAL_BINARY, routable=False,
+                      output_types=(formats.MEMBER_HINT, 'text/plain'), universality=UNIVERSAL_BINARY, routable=False,
                       lossy=False, execution=EXECUTION_POOL_ONLY, cost=100, max_duration=UNPACK_DURATION,
                       parameters=extract)
             for fmt in formats.ALL]

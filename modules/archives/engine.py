@@ -90,10 +90,10 @@ class ChunkFile:
         pass
 
 
-def open_chunk(chunk, password=None):
+def open_chunk(chunk, password=None, *, creature=None):
     """Открыть архив из чанка; отказ — `Refusal`."""
     try:
-        return al.open(ChunkFile(chunk), password=password or None)
+        return al.open(ChunkFile(chunk), password=password or None, creature=creature)
     except al.ArchiveError as error:
         found = refusal_of(error)
         if found is None:
@@ -200,6 +200,88 @@ def read_member(archive, name):
         return archive.read(name)
     with al.open_nested(archive, outer) as inner:
         return read_member(inner, rest)
+
+
+class UnpackBudget(al.Creature):
+    """Потолок работы потребителя поверх штатного организма архива."""
+
+    def __init__(self, total):
+        super().__init__()
+        self.remaining = total
+        self.used = 0
+        self.member_left = None
+
+    def limit_inflate_output(self, piece):
+        allowed = self.remaining if self.member_left is None else min(self.remaining, self.member_left)
+        if allowed <= 0:
+            raise Refusal('unpack_limit')
+        return min(piece, allowed)
+
+    def account_inflate_output(self, size):
+        self.remaining -= size
+        self.used += size
+        if self.member_left is not None:
+            self.member_left -= size
+
+    def reserve_block_output(self, size):
+        """Блок может включать другие файлы; его оплачивает общий бюджет."""
+        if size > self.remaining:
+            raise Refusal('unpack_limit')
+        self.remaining -= size
+        self.used += size
+
+    def correct_block_output(self, reserved, actual):
+        if actual > reserved:
+            raise Refusal('unpack_limit')
+        self.remaining += reserved - actual
+        self.used -= reserved - actual
+
+    def decline_unbounded_solid(self):
+        raise Refusal('unpack_block_unbounded')
+
+
+def within_budget(chunk, parameters, work):
+    """Открытие и оглавление тоже могут тратить байты (tar в сжатом потоке)."""
+    budget = UnpackBudget(parameters['max_unpacked_bytes'])
+    try:
+        with open_chunk(chunk, parameters.get('password'), creature=budget) as archive:
+            value = guarded(work, archive, budget)
+    except Refusal as error:
+        return None, budget.used, error.code
+    return value, budget.used, None
+
+
+def read_limited(archive, entry, budget, maximum):
+    """Прочитать один выбранный файл с учётом уже распакованного окна."""
+    size = entry['size'] or 0
+    if size > maximum or size > budget.remaining or not budget.remaining:
+        raise Refusal('unpack_limit')
+    if entry['encrypted']:
+        raise Refusal(PASSWORD)
+    rar = archive.format in ('rar3', 'rar5')
+    raw = ((archive.format == 'zip' or rar) and entry['method'] == 'store'
+           or archive.format in ('tar', 'cpio', 'ar') and not getattr(archive, '_wrapper', None))
+    if raw and (archive.format == 'zip' or rar):
+        packed = entry['packed']
+        if packed is None or packed > min(maximum, budget.remaining):
+            raise Refusal('unpack_limit')
+    budget.member_left = min(maximum, budget.remaining)
+    data = bytearray()
+    try:
+        with archive.open_member(entry['name']) as member:
+            for piece in member.chunks(min(WINDOW, budget.member_left)):
+                if len(data) + len(piece) > maximum:
+                    raise Refusal('unpack_limit')
+                # ZIP store и несжатые архивы не проходят через фильтр.
+                # Сжатые потоки с окном уже могли оплатить этот участок.
+                if raw:
+                    if len(piece) > budget.remaining:
+                        raise Refusal('unpack_limit')
+                    budget.account_inflate_output(len(piece))
+                data.extend(piece)
+        return bytes(data)
+    finally:
+        budget.member_left = None
 
 
 def split_name(name):

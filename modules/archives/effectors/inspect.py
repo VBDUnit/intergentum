@@ -7,6 +7,7 @@
 Ответ — `{'value': …, 'error': код | None, 'detail': …}`; ожидаемый отказ (нужен пароль, битые данные, выгорание) —
 код, не исключение. Параметры: `password`, у обхода — `depth` (`top_only` | `recursive` | `recursive_into_archives`)."""
 from kernel.multimodal import EXECUTION_POOL_ONLY, UNIVERSAL_BINARY, Analyzer, Field
+from modules.archives import formats
 from modules.archives.effectors.common import ANSWER, LIST_DURATION, PASSWORD, UNPACK_DURATION, ArchiveSession, ArchiveStepsSession
 
 
@@ -27,6 +28,20 @@ class StructureSession(ArchiveSession):
         from modules.archives import engine
         listed = engine.members(archive, _depth(parameters), parameters.get('password'))
         return {'value': {'members': listed, 'about': engine.about(archive)}}
+
+
+class ContainerMembersSession(ArchiveSession):
+    """Оглавление для выборочного чтения контейнера с общим бюджетом распаковки."""
+
+    async def process(self, input, parameters):
+        from modules.archives import engine
+        entries, used, error = engine.within_budget(input, parameters, self.run)
+        return {'value': entries, 'error': error, 'detail': '', 'unpacked_bytes': used}
+
+    def run(self, archive, budget):
+        from modules.archives import engine
+        return [{'name': item['name'], 'size': item['size']} for item in engine.members(archive)
+                if item['kind'] == 'file' and not item['is_dir']]
 
 
 class MemberCountSession(ArchiveSession):
@@ -92,10 +107,10 @@ class IntegrityStepsSession(ArchiveStepsSession):
         return {'value': None, 'error': refusal.code, 'detail': refusal.detail}
 
 
-def effectors(settings):
+def effectors(settings, normalize):
     pooled = dict(universality=UNIVERSAL_BINARY, output_schema=ANSWER, execution=EXECUTION_POOL_ONLY, cost=100)
     depth = Field('depth', 'str', default='recursive')
-    return [
+    declared = [
         Analyzer(name='analyzer_archive_structure', session=StructureSession, parameters=(PASSWORD, depth),
                  max_duration=LIST_DURATION, **pooled),
         Analyzer(name='analyzer_archive_member_count', session=MemberCountSession, parameters=(PASSWORD, depth),
@@ -111,3 +126,12 @@ def effectors(settings):
         Analyzer(name=INTEGRITY_STEPS, session=IntegrityStepsSession, parameters=(PASSWORD,),
                  output_stream=True, max_duration=UNPACK_DURATION, **pooled),
     ]
+    from kernel.multimodal import Schema
+    schema = Schema((*ANSWER.fields, Field('unpacked_bytes', 'int')))
+    declared.extend(Analyzer(name=f'analyzer_{normalize(fmt.hint)}_members', session=ContainerMembersSession,
+                             universality=UNIVERSAL_BINARY, execution=EXECUTION_POOL_ONLY, cost=100,
+                             max_duration=LIST_DURATION, output_schema=schema,
+                             parameters=(PASSWORD, Field('max_unpacked_bytes', 'int'),
+                                         Field('extensions', 'list', default=list(fmt.extensions))))
+                    for fmt in formats.ALL)
+    return declared

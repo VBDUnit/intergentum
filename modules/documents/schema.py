@@ -46,6 +46,14 @@ class SearchSettings:
     max_images: int = 50
     snippet_chars: int = 160
     max_matches: int = 50
+    max_files: int = 50
+    max_unpacked_bytes: int = 67108864
+
+    def __post_init__(self):
+        if not 1 <= self.max_files <= 500:
+            raise ValueError('[search].max_files must be in 1..500')
+        if self.max_unpacked_bytes < 1:
+            raise ValueError('[search].max_unpacked_bytes must be positive')
 
 
 @dataclasses.dataclass

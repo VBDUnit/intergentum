@@ -15,6 +15,9 @@ class LimitsSection:
     default_max_tokens_total: int = 20000
     # Арх §13: 32 МиБ — потолок байтов ответа (текст — 4 байта на символ, канон концепта).
     default_max_bytes_total: int = 33554432
+    max_member_bytes: int = 16777216
+    max_unpacked_bytes: int = 67108864
+    max_container_depth: int = 4
 
 
 @dataclasses.dataclass
@@ -65,7 +68,10 @@ def check(settings):
     for name, value, low in (('max_parallel_sources', limits.max_parallel_sources, 1),
                              ('source_max_chars', limits.source_max_chars, 16),
                              ('default_max_tokens_total', limits.default_max_tokens_total, 64),
-                             ('default_max_bytes_total', limits.default_max_bytes_total, 1024)):
+                             ('default_max_bytes_total', limits.default_max_bytes_total, 1024),
+                             ('max_member_bytes', limits.max_member_bytes, 1),
+                             ('max_unpacked_bytes', limits.max_unpacked_bytes, 1),
+                             ('max_container_depth', limits.max_container_depth, 1)):
         if value < low:
             problems.append(f'[limits].{name} = {value}: must be >= {low}')
     if settings.multimodal.max_images < 0:

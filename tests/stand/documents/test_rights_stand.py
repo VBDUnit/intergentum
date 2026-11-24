@@ -65,6 +65,10 @@ CASES = {
     # `extract` в стоковой роли нет (решение владельца 03.11): режим есть в коде — для отдельной роли.
     'hidden': (['ignore', 'report', 'IGNORE', 'Report', 'rEpOrT'],
                ['extract', 'EXTRACT', 'show', 'all', 'true', ' extract', '', 'extract,report']),
+    'dir': (['.', 'subdir', 'Мои отчёты', 'dir; name', 'a/b'],
+            ['', '/etc', '../outside', '../../elsewhere', '/var']),
+    'extensions': (['', 'pdf', '.txt, md', 'DOCX,pptx', 'a-b,c_1'],
+                   ['*', 'a/b', '%txt', 'a;b', 'x' * 257]),
     'table_format': (['markdown', 'csv', 'CSV', 'Markdown', 'cSv'], ['xlsx', 'html', 'tsv', '', 'csv ', 'json']),
     'context': (['', 'срок действия договора', 'Какие штрафы предусмотрены?', 'What is the term?', 'x' * 1992, '?'],
                 ['x' * 1993, 'x' * 19920, 'x' * 199205, LONG, 'y' * 5000]),
@@ -187,6 +191,8 @@ KIND = {
     ('read_qr', 'image'): 'photo', ('read_qr', 'all'): 'flag', ('merge_pdf', 'inputs'): 'pdfs',
     ('merge_pdf', 'pages'): 'pages_merge', ('split_pdf', 'file_path'): 'pdf', ('split_pdf', 'pages'): 'pages_split',
     ('search_document', 'limit'): 'matches', ('extract_images', 'limit'): 'images',
+    ('find_documents', 'whole_word'): 'flag', ('find_documents', 'match_case'): 'flag',
+    ('find_documents', 'fold_yo'): 'flag', ('find_documents', 'regex'): 'flag',
     ('get_alive_parent_id', 'agents'): 'flag', ('get_alive_parent_id', 'tools'): 'flag',
     ('send_message', 'target_activity_id'): 'target', ('send_message', 'text'): 'message',
     ('create_document', 'content'): 'content', ('create_document_gost', 'content'): 'content',
@@ -213,6 +219,8 @@ def role_rights():
 
 
 class RightsStand(DocumentsStandCase):
+    WITH_FILES = True
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         acts = self.kernel.activities

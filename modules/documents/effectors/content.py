@@ -11,6 +11,7 @@
 Анализаторы `pages`, `format`, `encrypted` и сводный `info` открывают документ библиотекой (решение владельца 27.10:
 глубже шапки — в пуле)."""
 from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Converter, Field, Schema
 from modules.documents import formats
 from modules.documents.effectors.common import (IMAGE_HINTS, OTHER_HINT, PARSE_DURATION, DocumentSession, binary,
@@ -36,14 +37,42 @@ class ExtractSession(DocumentSession):
             return [TextChunk(table, type_hint=hint) for table in found['tables']]
         made = []
         if part == 'content':
-            content = engine.read(data, fmt=parameters['format'], pages=parameters['pages'],
-                                  hidden=parameters['hidden'])
             hint = 'text/html' if parameters['format'] == 'html' else 'text/markdown'
-            made.append(TextChunk(content['text'], type_hint=hint))
+            if parameters['source_sections']:
+                try:
+                    for text, unit, label, hidden in engine.read_sections(
+                            data, fmt=parameters['format'], pages=parameters['pages'],
+                            hidden=parameters['hidden'], indexed=parameters['indexed']):
+                        chunk = TextChunk(text, type_hint=hint)
+                        chunk.meta.set(AREA_SEMILOCAL, 'documents.source_unit', unit)
+                        chunk.meta.set(AREA_SEMILOCAL, 'documents.source', label)
+                        chunk.meta.set(AREA_SEMILOCAL, 'source.location', label)
+                        if hidden:
+                            chunk.meta.set(AREA_SEMILOCAL, 'documents.hidden_found', True)
+                        made.append(chunk)
+                except engine.Refusal as error:
+                    return [_section_refusal(hint, error.key, error.values)]
+                except Exception as error:
+                    kind = engine.error_kind(error)
+                    if kind is None:
+                        raise
+                    key = 'too_heavy' if kind == 'limit' else 'broken'
+                    return [_section_refusal(hint, key, {'error': str(error)})]
+            else:
+                content = engine.read(data, fmt=parameters['format'], pages=parameters['pages'],
+                                      hidden=parameters['hidden'])
+                made.append(TextChunk(content['text'], type_hint=hint))
         if part == 'images' or parameters['with_images']:
             picked, _total = engine.images(data, limit=parameters['max_images'])
             made += [binary(blob, hint) for blob, hint in picked]
         return made
+
+
+def _section_refusal(hint, key, values):
+    chunk = TextChunk('', type_hint=hint)
+    chunk.meta.set(AREA_SEMILOCAL, 'documents.refusal', [key, values])
+    chunk.meta.set(AREA_SEMILOCAL, 'source.refusal', True)
+    return chunk
 
 
 class InfoSession(DocumentSession):
@@ -67,7 +96,8 @@ def effectors(settings, normalize):
     parameters = (Field('part', 'str', default='content'), Field('format', 'str', default=read.default_format),
                   Field('pages', 'str', default=''), Field('hidden', 'str', default=read.hidden_mode),
                   Field('with_images', 'bool', default=False), Field('table_format', 'str', default='markdown'),
-                  Field('max_images', 'int', default=settings.search.max_images), fonts)
+                  Field('max_images', 'int', default=settings.search.max_images),
+                  Field('source_sections', 'bool', default=False), Field('indexed', 'bool', default=False), fonts)
     outputs = TEXT_OUTPUTS + IMAGE_HINTS + (OTHER_HINT,)
     made = [Converter(name=f'converter_{normalize(fmt.hint)}_extract', session=ExtractSession,
                       pairs=tuple((fmt.hint, output) for output in outputs), parameters=parameters, lossy=False,

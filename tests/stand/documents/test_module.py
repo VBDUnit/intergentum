@@ -13,9 +13,8 @@ from tests.stand.documents._support import MODULE, DocumentsStandCase
 TOOLS = ('read_document', 'extract_tables', 'get_metadata', 'search_document', 'extract_images', 'create_document',
          'create_document_gost', 'convert_document', 'edit_document', 'add_office_chart', 'add_office_shape',
          'render_page', 'render_pages', 'render_pages_overview', 'plot_chart', 'plot_3d', 'plot_stat',
-         'render_formula', 'generate_qr', 'generate_barcode', 'read_qr', 'merge_pdf', 'split_pdf')
-#: Решения владельца 27.10: этих тулов в первой версии нет.
-ABSENT = ('find_documents', 'insert_svg')
+         'render_formula', 'generate_qr', 'generate_barcode', 'read_qr', 'merge_pdf', 'split_pdf', 'find_documents')
+ABSENT = ('insert_svg',)
 
 
 class ModuleStand(DocumentsStandCase):

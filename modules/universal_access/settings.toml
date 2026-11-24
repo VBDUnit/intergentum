@@ -26,6 +26,15 @@ default_max_tokens_total = 20000
 #@ help = { ru = "Умолчание аргумента max_bytes_total; текст считается по 4 байта на символ.", en = "Default of the max_bytes_total argument; text counts 4 bytes per character." }
 #@ default = 33554432
 default_max_bytes_total = 33554432
+#@ title = { ru = "Байт на файл внутри контейнера", en = "Bytes per file inside a container" }
+#@ default = 16777216
+max_member_bytes = 16777216
+#@ title = { ru = "Байт распаковки за адресное открытие", en = "Unpacked bytes per structured open" }
+#@ default = 67108864
+max_unpacked_bytes = 67108864
+#@ title = { ru = "Глубина контейнеров при адресном открытии", en = "Container depth for structured open" }
+#@ default = 4
+max_container_depth = 4
 
 #@ title = { ru = "Мультимодальное", en = "Multimodal" }
 [multimodal]

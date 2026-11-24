@@ -11,17 +11,20 @@
 ответа; провал источника — плашкой в его секции, пачка не падает. Снапшот-контракт — РЕСТАРТ (арх §4: начатый
 open/fetch в снимок не едет; дочерние активности — самостоятельные носители). Таймаут — 600 с
 (`APPENDIX_tool_timeouts`, раздел universal_access)."""
+from dataclasses import replace
+
 from kernel.tools import ToolArgument
-from modules.universal_access import assemble, classify, fanout, state, texts
+from modules.universal_access import assemble, classify, fanout, sections, state, texts
 from modules.universal_access.texts import both
 
 GROUP = 'web'
 #: `APPENDIX_tool_timeouts.md`, раздел universal_access: внешние источники + извлекатели.
 DEFAULT_TIMEOUT = 600
 #: Шаблоны сжатия — канон арх §7 [v26.53-fd] дословно.
-OPEN_PROMPT = ('Ответ собран из источников: {{sources}}. Оставь только то, что относится к цели запроса: '
-               '{{context|общая суть источников}}; сохрани имена источников, из которых взяты сведения')
-FETCH_PROMPT = OPEN_PROMPT + '; штампы недоверия у каждого источника сохранить'
+_PROMPT = ('Ответ собран из источников: {{sources}}. Оставь только то, что относится к цели запроса: '
+           '{{context|общая суть источников}}; сохрани имена источников, из которых взяты сведения')
+OPEN_PROMPT = _PROMPT.replace('{{sources}}', '{{sources|}} {{path|}}')
+FETCH_PROMPT = _PROMPT + '; штампы недоверия у каждого источника сохранить'
 _TRUE = ('true', 'yes', '1')
 _FALSE = ('false', 'no', '0')
 
@@ -30,13 +33,16 @@ class _Refusal(Exception):
     """Отказ по вине вызвавшего — текстом ответа."""
 
 
-def _number(name, value):
+def _number(name, value, minimum=1):
     if value is None or not str(value).strip():
         return None
     text = str(value).strip()
-    if not text.isdigit() or int(text) <= 0:
-        raise _Refusal(texts.text('bad_number', name=name, value=value))
-    return int(text)
+    try:
+        if text.isascii() and text.isdecimal() and (number := int(text)) >= minimum:
+            return number
+    except ValueError:
+        pass
+    raise _Refusal(texts.text('bad_number', name=name, value=value))
 
 
 def _flag(name, value):
@@ -64,12 +70,12 @@ def _stamps(untrusted):
 
 
 async def access(sources, max_tokens_total, max_tokens_each, max_bytes_each, max_bytes_total, multimodal, *,
-                 untrusted, language=None):
+                 untrusted, language=None, path=None, scan=None):
     """Ядро пары: пачка → сообщение ответа (или текст отказа по вине вызвавшего)."""
     try:
         limits = _limits(max_tokens_total, max_tokens_each, max_bytes_each, max_bytes_total)
         pulling = _flag('multimodal', multimodal) if multimodal is not None else state.SETTINGS.multimodal.enabled
-        items = classify.split_sources(sources)
+        items = [path] if path is not None else classify.split_sources(sources)
         if not items:
             raise _Refusal(texts.text('no_sources'))
     except _Refusal as refusal:
@@ -77,15 +83,41 @@ async def access(sources, max_tokens_total, max_tokens_each, max_bytes_each, max
     activity = state.CTX.kernel_get_current_activity_atomic()
     language = language.strip() if isinstance(language, str) else ''
     jobs = [fanout.Job(number, text, language=language) for number, text in enumerate(items, 1)]
-    await fanout.classify_all(activity, jobs)
-    await fanout.fetch_all(activity, jobs, pulling, limits.bytes_total)
-    return assemble.answer([job.section() for job in jobs], limits, _stamps(untrusted))
+    if path is None:
+        await fanout.classify_all(activity, jobs)
+    else:
+        job = jobs[0]
+        job.kind, job.address = classify.KIND_FILE, path
+        if len(path) > state.SETTINGS.limits.source_max_chars:
+            job.fail(texts.text('too_long', limit=state.SETTINGS.limits.source_max_chars))
+    await fanout.fetch_all(activity, jobs, pulling, limits.bytes_total, scan=scan)
+    return assemble.answer([job.section() for job in jobs], limits, _stamps(untrusted), scan=scan)
 
 
-async def open_body(sources, max_tokens_total=None, max_tokens_each=None, max_bytes_each=None, max_bytes_total=None,
-                    context=None, multimodal=None, language=None):
+async def open_body(sources=None, max_tokens_total=None, max_tokens_each=None, max_bytes_each=None, max_bytes_total=None,
+                    context=None, multimodal=None, language=None, path=None, source_sections=None, extensions=None,
+                    max_unpacked_bytes=None):
+    scan = None
+    try:
+        structured = source_sections is not None and _flag('source_sections', source_sections)
+        if path is not None and (not path.strip() or sources is not None) or structured and path is None:
+            raise _Refusal(texts.text('exact_path'))
+        if path is not None and '{{' in path:
+            raise _Refusal(texts.text('path_template'))
+        if structured:
+            ceilings = state.SETTINGS.limits
+            total = _number('max_unpacked_bytes', max_unpacked_bytes, minimum=0)
+            if total is None:
+                total = ceilings.max_unpacked_bytes
+            kinds = frozenset(part.strip().lstrip('.').casefold() for part in (extensions or '').split(',')
+                              if part.strip())
+            scan = sections.Scan(kinds, ceilings.max_member_bytes, min(total, ceilings.max_unpacked_bytes))
+        elif extensions is not None or max_unpacked_bytes is not None:
+            raise _Refusal(texts.text('sections_only'))
+    except _Refusal as refusal:
+        return str(refusal)
     return await access(sources, max_tokens_total, max_tokens_each, max_bytes_each, max_bytes_total, multimodal,
-                        untrusted=False, language=language)
+                        untrusted=False, language=language, path=path, scan=scan)
 
 
 async def fetch_body(sources, max_tokens_total=None, max_tokens_each=None, max_bytes_each=None, max_bytes_total=None,
@@ -158,10 +190,24 @@ EXPORT_KINDS = ('url', 'web_search', 'file', 'directory', 'inline')
 
 def tools(settings):
     arguments = _arguments(settings)
-    common = dict(arguments=arguments, group=GROUP, external=True, required=False, default_timeout=DEFAULT_TIMEOUT)
+    exact = (
+        ToolArgument('path', 'text', both('точный путь к одному файлу, вместо sources',
+                                          'exact path of one local file, instead of sources'), optional=True),
+        ToolArgument('source_sections', 'text', both('true — точный текст с адресами и статусом полноты',
+                                                     'true — exact text with locations and completion status'),
+                     optional=True),
+        ToolArgument('extensions', 'text', both('расширения файлов для адресного извлечения, через запятую',
+                                                'extensions to extract in the section mode, comma-separated'),
+                     optional=True),
+        ToolArgument('max_unpacked_bytes', 'text', both('сколько байт можно распаковать в режиме source_sections',
+                                                        'unpacking budget in bytes in source_sections mode'),
+                     optional=True),
+    )
+    common = dict(group=GROUP, external=True, required=False, default_timeout=DEFAULT_TIMEOUT)
     return (
         (dict(name='open', description=OPEN_DESCRIPTION,
+              arguments=(replace(arguments[0], optional=True), *arguments[1:], *exact),
               meta=(('compress.result_prompt', OPEN_PROMPT), (EXPORT_MARK, EXPORT_KINDS)), **common), open_body),
-        (dict(name='fetch', description=FETCH_DESCRIPTION,
+        (dict(name='fetch', description=FETCH_DESCRIPTION, arguments=arguments,
               meta=(('compress.result_prompt', FETCH_PROMPT), (EXPORT_MARK, EXPORT_KINDS)), **common), fetch_body),
     )

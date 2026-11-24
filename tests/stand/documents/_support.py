@@ -23,7 +23,7 @@ __all__ = ('DocumentsStandCase', 'MODULE')
 MODULE = 'documents'
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
 SOURCE_DIR = os.path.join(ROOT, 'modules', MODULE)
-_SET = []
+_SETS = {}
 
 DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
@@ -31,9 +31,9 @@ XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 PDF = 'application/pdf'
 
 
-def module_set():
+def module_set(with_files=False):
     """Папка набора с копией модуля — одна на процесс тестов; шрифты рисования — встроенные."""
-    if not _SET:
+    if with_files not in _SETS:
         import atexit
         folder = tempfile.mkdtemp(prefix='fmaos-documents-')
         atexit.register(shutil.rmtree, folder, True)
@@ -44,18 +44,33 @@ def module_set():
             text = source.read()
         with open(settings, 'w', encoding='utf-8') as sink:
             sink.write(text.replace('system_fonts = true', 'system_fonts = false'))
-        _SET.append(folder)
-    return _SET[0]
+        if with_files:
+            files = os.path.join(folder, 'files')
+            shutil.copytree(os.path.join(ROOT, 'modules', 'files'), files,
+                            ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+            workspace = os.path.join(folder, 'workspace')
+            os.mkdir(workspace)
+            settings = os.path.join(files, 'settings.toml')
+            with open(settings, encoding='utf-8') as source:
+                text = source.read()
+            with open(settings, 'w', encoding='utf-8') as sink:
+                sink.write(text.replace('override = ""', f'override = {workspace!r}'))
+        _SETS[with_files] = folder
+    return _SETS[with_files]
 
 
 class DocumentsStandCase(ToolsAsyncContractCase):
     OVERRIDES = {}
+    WITH_FILES = False
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.kernel = self.make_tools_kernel(**self.OVERRIDES)
         self.addAsyncCleanup(self._shutdown_pool)
-        load_modules(self.kernel, module_set(), {MODULE: {'critical': True}})
+        table = {MODULE: {'critical': True}}
+        if self.WITH_FILES:
+            table['files'] = {'critical': True}
+        load_modules(self.kernel, module_set(self.WITH_FILES), table)
         self.room_id, self.root = self.room(self.kernel)
         self.engine = importlib.import_module(f'modules.{MODULE}.engine')
 

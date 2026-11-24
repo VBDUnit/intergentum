@@ -69,7 +69,7 @@ SKILLS = {
                               {'audio_generate', 'audio_measure', 'audio_compare', 'audio_summarize'}, ('Pydub',), ()),
     'documents-reading': ('documents', 'documents', 'only',
                           {'read_document', 'extract_tables', 'get_metadata', 'search_document', 'extract_images',
-                           'render_page', 'render_pages', 'render_pages_overview', 'read_qr'},
+                           'render_page', 'render_pages', 'render_pages_overview', 'read_qr', 'find_documents'},
                           ('Documents', 'Codes'), ('zbarimg',)),
     'documents-making': ('documents', 'documents', 'only',
                          {'create_document', 'create_document_gost', 'convert_document', 'edit_document',

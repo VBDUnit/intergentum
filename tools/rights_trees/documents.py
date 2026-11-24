@@ -396,6 +396,13 @@ def rights(lists):
                      'max_version': integer(1, 40), 'all': FLAG}),
         ('merge_pdf', {'inputs': pdf(MERGE_PDF_BYTES, MERGE_INPUTS), 'pages': pages_b(MERGE_INPUTS)}),
         ('split_pdf', {'file_path': pdf(), 'pages': pages_b(lists['split_parts'])}),
+        ('find_documents', {'query': nonblank(1, LINE_CHARS),
+                            'dir': all_of(nonblank(1, 4096), node('path.inside', dir='{{global.working_dir}}')),
+                            'extensions': all_of(length(0, 256), node(
+                                'str.chars_only_from',
+                                chars='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,_+- ')),
+                            'whole_word': FLAG, 'match_case': FLAG, 'fold_yo': FLAG, 'regex': FLAG,
+                            'context': text(0, NOTE_CHARS)}),
     ]
     return table + convention()
 
