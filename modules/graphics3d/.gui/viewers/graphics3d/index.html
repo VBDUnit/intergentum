@@ -285,6 +285,66 @@ function envChain(c, g) {
   return { w: w, h: h, px: px, levels: lv, strength: +c.strength || 1 };
 }
 
+function extendBounds(bounds, other) {
+  for (var k = 0; k < 3; k++) {
+    bounds[0][k] = Math.min(bounds[0][k], other[0][k]);
+    bounds[1][k] = Math.max(bounds[1][k], other[1][k]);
+  }
+}
+function emptyBounds() { return [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]; }
+function meshBounds(mesh) {
+  var bounds = emptyBounds(), lo = bounds[0], hi = bounds[1];
+  mesh.prims.forEach(function (p) {
+    for (var i = 0; i < p.pos.length; i += 3) {
+      var w = xform(mesh.matrix, [p.pos[i], p.pos[i + 1], p.pos[i + 2]]);
+      for (var k = 0; k < 3; k++) { if (w[k] < lo[k]) lo[k] = w[k]; if (w[k] > hi[k]) hi[k] = w[k]; }
+    }
+  });
+  return isFinite(lo[0]) ? bounds : null;
+}
+function levelFloor(mesh, up, side, slope) {
+  // Transform triangle edges as directions. Translation and smoothing normals play no part.
+  var M = mesh.matrix.slice(); M[12] = M[13] = M[14] = 0;
+  var top = false;
+  for (var p of mesh.prims) {
+    if (p.mode !== 4) return false;
+    var pos = p.pos, idx = p.idx, count = idx ? idx.length : p.vcount;
+    for (var i = 0; i + 2 < count; i += 3) {
+      var a = 3 * (idx ? idx[i] : i), b = 3 * (idx ? idx[i + 1] : i + 1), c = 3 * (idx ? idx[i + 2] : i + 2);
+      var u = xform(M, [pos[b] - pos[a], pos[b + 1] - pos[a + 1], pos[b + 2] - pos[a + 2]]);
+      var v = xform(M, [pos[c] - pos[a], pos[c + 1] - pos[a + 1], pos[c + 2] - pos[a + 2]]);
+      var n = cross(u, v), vertical = Math.abs(n[up]), x = Math.abs(n[0]), z = Math.abs(n[side]);
+      if (vertical === 0 && x === 0 && z === 0) continue;
+      if (x < vertical * slope && z < vertical * slope) top = true;
+      else if (!(vertical <= (x + z) * slope)) return false;   // vertical sides of a thin slab
+    }
+  }
+  return top;
+}
+function floorFreeBounds(meshes, bounds, up) {
+  var side = up === 1 ? 2 : 1, slope = Math.tan(0.001 * Math.PI / 180);
+  var floor = -1, area = 0;
+  for (var i = 0; i < bounds.length; i++) {
+    if (!bounds[i]) continue;
+    var size = sub(bounds[i][1], bounds[i][0]);
+    var footprint = size[0] * size[side];
+    if (footprint > area && size[up] <= 0.01 * Math.min(size[0], size[side])) {
+      floor = i; area = footprint;
+    }
+  }
+  if (floor < 0) return null;
+  var rest = emptyBounds(), slab = bounds[floor];
+  bounds.forEach(function (b, i) { if (b && i !== floor) extendBounds(rest, b); });
+  if (!isFinite(rest[0][0])) return null;
+  var width = slab[1][0] - slab[0][0], depth = slab[1][side] - slab[0][side];
+  for (var k of [0, side]) {
+    if (slab[1][k] - slab[0][k] < 2 * (rest[1][k] - rest[0][k]) ||
+        slab[0][k] > rest[0][k] || slab[1][k] < rest[1][k]) return null;
+  }
+  if (slab[1][up] > rest[0][up] + (width + depth) * slope) return null;
+  return levelFloor(meshes[floor], up, side, slope) ? rest : null;
+}
+
 function buildModel(buf) {
   var g = parseGLB(buf), doc = g.doc;
   var ext = (doc.extensions || {})[EXT] || {};
@@ -342,21 +402,18 @@ function buildModel(buf) {
     mesh.node = (ext.nodes || [])[me ? me.node : -1] || null;
     mdl.meshes.push(mesh);
   });
-  // габарит: из снимка или по вершинам
+  // Full bounds include the floor. The optional tighter bounds are for camera fitting only.
   var bb = ext.bbox;
+  var bounds = !bb || mdl.meshes.length > 1 ? mdl.meshes.map(meshBounds) : [];
   if (!bb) {
-    var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    mdl.meshes.forEach(function (ms) { ms.prims.forEach(function (p) {
-      for (var i = 0; i < p.pos.length; i += 3) {
-        var w = xform(ms.matrix, [p.pos[i], p.pos[i + 1], p.pos[i + 2]]);
-        for (var k = 0; k < 3; k++) { if (w[k] < lo[k]) lo[k] = w[k]; if (w[k] > hi[k]) hi[k] = w[k]; }
-      }
-    }); });
-    bb = isFinite(lo[0]) ? [lo, hi] : [[-1, -1, -1], [1, 1, 1]];
+    bb = emptyBounds();
+    bounds.forEach(function (b) { if (b) extendBounds(bb, b); });
+    if (!isFinite(bb[0][0])) bb = [[-1, -1, -1], [1, 1, 1]];
   }
   mdl.bbox = bb;
   mdl.center = scl(add(bb[0], bb[1]), 0.5);
   mdl.radius = Math.max(1e-6, len(sub(bb[1], bb[0])) * 0.5);
+  mdl.focusBounds = bounds.length > 1 ? floorFreeBounds(mdl.meshes, bounds, ext.up === 'Z' ? 2 : 1) : null;
   mdl.envChain = envChain(ext.environment && ext.environment.chain, g);
   return mdl;
 }
@@ -1144,11 +1201,13 @@ function setOrtho(on) {
   C.ortho = !!on;
   stateChanged(); requestRender(); updateViewLabel();
 }
-function fitCamera() {
-  C.sceneM = null; C.target = model.center.slice();
+function fitCamera(ignoreFloor = false) {
+  var bounds = ignoreFloor ? model.focusBounds : null;
+  var radius = bounds ? Math.max(1e-6, len(sub(bounds[1], bounds[0])) * 0.5) : model.radius;
+  C.sceneM = null; C.target = bounds ? scl(add(bounds[0], bounds[1]), 0.5) : model.center.slice();
   var f = C.ortho ? 1.0 : Math.sin(Math.min(C.fov, 2.8) / 2);
-  C.dist = model.radius / Math.max(f, 1e-3) * 1.08;
-  if (C.ortho) C.height = model.radius * 2.2;
+  C.dist = radius / Math.max(f, 1e-3) * 1.08;
+  if (C.ortho) C.height = radius * 2.2;
 }
 function fitAll() {
   fitCamera();
@@ -2279,7 +2338,7 @@ async function load(buf) {
     await uploadModel(ticket);
     if (ticket !== loadTicket) throw Error('superseded load');
     C = cameraFromScene(!S.autoRotate);
-    if (S.autoRotate) fitCamera();
+    if (S.autoRotate || (!C.sceneM && model.focusBounds)) fitCamera(true);
     applyCam();
     (model.materials || []).forEach(function (m) {
       var p = m.pbrMetallicRoughness || {};
@@ -2297,7 +2356,8 @@ async function load(buf) {
 }
 function prepareModel(buf, ticket) {
   // Разбор и проверки геометрии — в отдельном потоке; хост разрешает память до больших выделений.
-  var functions = [m4, add, sub, scl, dot, len, xform, fail, parseGLB, halfToFloat, envChain, buildModel];
+  var functions = [m4, add, sub, scl, dot, len, cross, xform, fail, parseGLB, halfToFloat, envChain,
+                   extendBounds, emptyBounds, meshBounds, levelFloor, floorFreeBounds, buildModel];
   var code = 'var EXT=' + JSON.stringify(EXT) + ';var LIM=' + JSON.stringify(LIM) + ';' +
     functions.map(function (f) { return f.toString(); }).join('\n') + '\n(' + modelWorker.toString() + ')();';
   var url = URL.createObjectURL(new Blob([code], {type:'text/javascript'}));
