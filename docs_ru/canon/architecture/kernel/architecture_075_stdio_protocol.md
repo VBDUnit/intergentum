@@ -94,12 +94,13 @@ application/octet-stream>;base64,…`), если размер тела не бо
 
 ## 5. Дочерний процесс
 
-`await ChildProcess.spawn_async(kernel, argv, *, cwd=None, env=None, stderr_tail_bytes=None, name)`;
+`await ChildProcess.spawn_async(kernel, argv, *, cwd=None, env=None, new_group=False, stderr_tail_bytes=None, name, ...)`;
 `channel(chunk_size=None)` (один на процесс), `alive_non_atomic()`, `alive_async()`, `wait_async(timeout)`,
-`kill_async()`, `exit_code`, `stderr_tail`, `close_async(kill_timeout=None)`. Порядок закрытия ребёнка: закрыть СТОРОНУ ЗАПИСИ (ребёнок видит EOF на stdin
-и завершается сам) → ждать выхода до `transport_kill_timeout` → `terminate_async(timeout, tree=True)` → ждать → закрыть
-сторону чтения (дочитав хвост stderr); погасить талоны. Единственная дверь завершения — `terminate_async`; дубли
-«kill + wait» у пула и комнат — через неё.
+`kill_async`, `exit_code`, `stderr_tail`, `close_async`. Обычное закрытие даёт ребёнку EOF на stdin
+и ждёт выхода. При необходимости `terminate_async` отправляет сигнал и снова ждёт. При принудительной
+остановке (`force=True`) сигнал предшествует EOF. Пул передаёт `fallback_to_process=True` и при
+`ProcessTreeUnavailableError` повторяет завершение для самого процесса. Чтение хвостов stdout и stderr
+ограничено по времени. Талоны потоков закрываются и при ошибке завершения.
 Талоны выданы идентичности вызывающего (`041` §5): создавать приёмопередатчик над каналом и закрывать процесс
 обязан тот же владелец, под той же идентичностью.
 
