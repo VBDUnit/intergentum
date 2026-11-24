@@ -430,8 +430,9 @@ Copy this checklist and tick items as you go:
   Check camera framing, lights and materials with
   `render_scene(scene="desk (11).m3d", engine="EEVEE", resolution_x="480", resolution_y="320")`.
   EEVEE falls back to scanline if the GPU path fails. WORKBENCH uses standard lighting for form checks.
-- [ ] 5. Once camera and light are set, choose the requested final quality. For path tracing use
-  `render_scene(scene="desk (11).m3d", engine="CYCLES", samples="4")`. Follow progress in the tool's own feed.
+- [ ] 5. Once camera and light are set, save the exact scene version and launch the final as a separate
+  `render_scene(scene="desk (11).m3d", camera="Cam", engine="CYCLES", samples="4")` call.
+  Follow its progress through completion and inspect the resulting PNG before delivery.
 
 For a camera and two standard angles in one result, use
 `render_scene(scene="desk (11).m3d", camera="Cam", views="front, iso", resolution_x="480", resolution_y="270")`.
@@ -440,11 +441,21 @@ For standard views alone, `views="quad"` gives a contact sheet with front, right
 `layout="frames"` to get four separate files. Use `views='front, camera:"Detail, close", iso'` for a specific order
 and camera names containing commas.
 
-## Rendering from ThreeD
+## Heavy frames from a scripted scene
 
-When the saved scene and camera are ready, use `render_scene` for a long final render if the tool supports the shot.
-For a script-specific shot, choose the renderer explicitly after loading. `scene.cycles.samples` by itself
-does not select Cycles. If using Blender-style calls, set the engine and active camera before rendering.
+Strongly prefer a separate `render_scene` call for heavy `RAYTRACE`, `CYCLES` or `PROGRESSIVE` frames.
+The render tool has its own longer deadline and can stream previews in its feed. ThreeD inside `run_python`
+shares the script's time and work limits. Its renderer does not publish those previews in the stock Typhon feed.
+A single expensive frame can hit the script deadline even after the scene is ready.
+
+1. Use the script to build the scene, set the delivery camera, and save `m3d.save(output_dir + "/render-ready.m3d")`.
+2. Call `render_scene` with the attachment's actual name, the intended camera and engine, and a small or low-sample
+   test first. If a work-budget refusal occurs at a fixed delivery size, try fewer samples at the same size.
+3. Run the final separately and follow the tool feed. If it stops, keep the saved scene and any returned frames.
+   Use the reported reason and last progress update to decide what to change before retrying.
+
+Keep in-script rendering for small checks or script-specific features. For a Blender-style draft, set the engine
+explicitly after loading. Changing `scene.cycles.samples` alone leaves the current engine selected.
 
 ```python
 import bpy
@@ -453,7 +464,7 @@ scene.render.engine = "CYCLES"
 scene.camera = bpy.data.objects["Cam"]
 scene.cycles.samples = 4  # Blender-style target paths per pixel, rounded up to a square
 
-png = m3d.render(renderer="pathtrace", size=(480, 320), samples=2)  # active camera, 4 initial paths/pixel
+png = m3d.render(renderer="pathtrace", size=(160, 120), samples=1)  # a small draft from the active camera
 svg = m3d.svg(camera="Cam")
 preview = m3d.ascii(view="front")
 draft = m3d.render(renderer="progressive", camera="Cam", size=(160, 120), passes=4, samples=1)

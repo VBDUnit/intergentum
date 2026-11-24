@@ -1272,12 +1272,19 @@ section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
   on that attachment or end the script with
   `m3d.views(n=6, mode="faces", renderer="projection", path=output_dir + "/batch-views.png")`.
   Inspect the returned collage or its ASCII representation before the next run.
+- If a procedural batch takes time, print a short marker after each major group. Save a usable scene before
+  starting an expensive next group. Building, smoothing and assigning materials to many separate objects can
+  repeatedly trigger contact checks even in a script that never renders. Keep objects separate where you need
+  independent editing. For many elements that form one mesh, prepare their buffers and submit them together.
+- For a heavy ray-traced or path-traced final, stop the script after saving the render-ready `.m3d`.
+  Load `threed-rendering` and use `render_scene` separately so the final has its own deadline and visible progress.
 - If a shell command produces or updates a supported scene file, run the same six-view check on that file before
   the next command group.
 - cadquery here: booleans on `Workplane` (`a.union(b)`, `a.cut(b)`), not on `Shape`; no `cq.Solid`, no `loft`;
   a `Workplane` is not iterable — use `.vals()`; do not end the script with a bare object.
-- bpy here: build meshes with `bpy.ops.mesh.primitive_*_add`, not `from_pydata` with repeated vertices (booleans fail
-  on them); `modifier_apply` applies the whole stack.
+- bpy here: use `bpy.ops.mesh.primitive_*_add` for built-in shapes. For custom `from_pydata` geometry, preserve the
+  source vertex indices when adding subdivision points. Check that each face references valid, distinct points
+  and has nonzero area before submitting the buffers. `modifier_apply` applies the whole stack.
 - The bundled `blender` command provides `--help` and `--version`. Use the ThreeD facade for Blender-style editing.
 
 For a repeated form with variable radii, start an empty scene and build one row:

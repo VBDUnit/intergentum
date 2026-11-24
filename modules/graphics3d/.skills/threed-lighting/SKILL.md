@@ -42,7 +42,9 @@ camera sees by changing the position and apparent size of the source.
 4. [ ] Add fill only if the key leaves important detail too dark. Add a rim only where the outline needs separation. Change one cause at a time, then compare from the same camera with the same exposure.
 5. [ ] Choose the color relationship. Start with a neutral key such as `color: [1, 1, 1]` for accurate product color. Use a restrained warm key for interiors or a warmer mood, or a cool key or fill for daylight or a cool setting. Neutral is relative to the shot's white balance. Express the tint through the light's RGB `color` parameter and compare the same material under both the neutral and tinted light when color accuracy matters.
 6. [ ] Give the subject and background distinct value or color roles. A neutral subject often reads best against a quieter, slightly warmer or cooler background. For a deliberate palette, try neighboring hues for coherence or a restrained complementary accent for separation. Reserve saturated colored lights for an explicit stylistic reason and keep them local. Check a neutral part of the material under the key to catch an unintended cast.
-7. [ ] Compare the chosen frame with the previous one. For a reflective subject, use a small low-sample CYCLES test if the quick preview gives a different reflection. Increase output quality once the light works.
+7. [ ] Compare the chosen frame with the previous one. For a reflective subject, use a small low-sample
+   `render_scene(engine="CYCLES")` test if the quick preview gives a different reflection. Once the light works,
+   save the scene and launch the heavy final as its own `render_scene` call. Follow progress in that call's feed.
 
 ## Verify
 
