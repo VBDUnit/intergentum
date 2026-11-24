@@ -62,6 +62,7 @@ export function createLinksState(mirror, commands) {
 
   async function fetchTargets(all, proof = null) {
     if (!all.length) return;
+    const session = proof ? mirror.worldView.state.session : null;
     const no = ++batchNo;
     for (const id of all) asked.set(id, no);
     const args = proof ? { world_view_shown: proof } : { activities: all };
@@ -69,6 +70,11 @@ export function createLinksState(mirror, commands) {
     const ids = all.filter((id) => asked.get(id) === no);
     if (!ids.length) return;
     for (const id of ids) asked.delete(id);
+    if (proof) {
+      const state = mirror.worldView.state;
+      if (state.phase !== 'ready' || state.session !== session || state.intent !== proof.intent ||
+          state.shown?.revision !== proof.revision) return;
+    }
     const got = (r.value && r.value.rights) || {};
     if (proof && r.reason !== 'stale_world_view') {
       setArchiveStatus(r.status === 'done' ? (r.value?.incomplete ? 'partial' : null) : 'unavailable');

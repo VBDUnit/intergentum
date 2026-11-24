@@ -17,14 +17,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function fakeMirror() {
   const A = { present: [1, 1], kind: [KIND.AGENT, KIND.AGENT], id: ['ag_a', 'ag_b'], flags: [1, 1], emitter: [-1, -1] };
   const watchers = new Set(), listeners = new Set(), viewWatchers = new Set();
+  let view = { phase: 'idle', intent: 0, shown: null, session: 'test' };
   return {
     A, byId: new Map([['ag_a', 0], ['ag_b', 1]]), alive: (a) => (A.flags[a] & 1) === 1,
-    worldView: { watch(fn) { viewWatchers.add(fn); return () => viewWatchers.delete(fn); } },
+    worldView: { get state() { return view; }, watch(fn) { viewWatchers.add(fn); return () => viewWatchers.delete(fn); } },
     watch(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     listen(kind, fn) { if (kind === 'notice') listeners.add(fn); return () => listeners.delete(fn); },
     change(ch) { for (const fn of [...watchers]) fn({ world: false, created: [], gone: [], died: [], ...ch }); },
     notice(kind, value) { for (const fn of [...listeners]) fn({ kind, value }); },
-    show(phase, shown = null) { for (const fn of [...viewWatchers]) fn({ phase, shown }); },
+    show(phase, shown = null, intent = shown?.intent ?? view.intent) {
+      view = { ...view, phase, shown, intent };
+      for (const fn of [...viewWatchers]) fn(view);
+    },
   };
 }
 // Команды: каждый вопрос ждёт, пока тест не ответит на него сам (по номеру, в любом порядке).
@@ -83,10 +87,13 @@ function fakeCommands() {
   check(c.asked.length === 2 && c.asked[1].args.world_view_shown.revision === first.revision,
     'на подтверждённую позицию один архивный запрос, опрос готовности его не повторяет');
   check(!('activities' in c.asked[1].args), 'набор архивных активностей определяет сервер по позиции');
+  m.show('loading', first, second.intent);
+  c.answer(1, { rights: { ag_a: { targets: ['ag_b'] } } });
+  await sleep(0);
+  check(links.rights.size === 0, 'стрелки старой позиции отброшены сразу после нового намерения');
   m.show('published', second);
   m.show('ready', second);
   c.answer(2, { rights: { ag_b: { targets: ['ag_a'] } }, incomplete: true });
-  c.answer(1, { rights: { ag_a: { targets: ['ag_b'] } } });
   await sleep(0);
   check(links.canWrite('ag_b', 'ag_a', true) && !links.canWrite('ag_a', 'ag_b', true),
     'связи пришли с новой позиции даже без смены набора нод');

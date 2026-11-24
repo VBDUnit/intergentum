@@ -172,7 +172,7 @@ export function mount(host, api) {
   let requested = null;
   let viewState = api.worldViewState || api.worldView.state;
   let latestIntent = viewState.intent;
-  let shown = null;                  // последний ответ просмотра: { world_view, frame, interface }
+  let shown = null;                  // ответ просмотра, соответствующий опубликованному кадру
   let recordings = { total: 0, items: [] };
   let listVersion = null;
   let dragging = false;
@@ -227,23 +227,38 @@ export function mount(host, api) {
   const sliderBox = el('div', 'rt__grow', navRow);
   const slider = lease(Slider);
   slider.mount(sliderBox, { min: 0, max: 1, step: 1, value: 0,
-    onInput: (v) => { dragging = true; paintInstant(); holdGraph(); scrub(Math.round(v)); },
-    onChange: (v) => { dragging = false; paintInstant(); stopHolding(); scrub(Math.round(v)); } });
+    onInput: (v) => { dragging = true; holdGraph(); scrub(Math.round(v)); paintPlayback(); paintInstant(); },
+    onChange: (v) => { dragging = false; stopHolding(); scrub(Math.round(v)); paintPlayback(); paintInstant(); } });
 
-  // Перемотка на ходу (решение архитектора 30.10): каждое движение, давшее другой кадр, сразу уходит модулю — окно
-  // показывает кадр, пока ползунок тянут. В полёте не больше одного вызова; пока он идёт, копится только последний кадр.
-  let scrubBusy = false, scrubNext = null;
-  function scrub(position) {
-    if (shown && shown.frame && shown.frame.position === position && !scrubBusy && viewState.phase === 'ready') return;
-    const intent = api.worldView.begin(); // до очереди RPC: предыдущая цель уже устарела
-    scrubNext = { position, intent };
+  // Цель ползунка появляется сразу. Пока идёт вызов, отправки ждёт только последнее движение.
+  let scrubBusy = false, scrubNext = null, scrubTarget = null;
+  function clearScrub() { scrubNext = null; scrubTarget = null; }
+  function scrub(value) {
+    const info = requested || shown;
+    if (!info) return;
+    const position = Math.min(value, info.frame.count - 1);
+    if (scrubTarget?.position === position || (!scrubTarget && info.frame.position === position &&
+        info.intent === latestIntent && viewState.phase !== 'error')) return;
+    const next = { position };
+    scrubTarget = next;
+    next.intent = api.worldView.begin(); // до очереди RPC: предыдущая цель уже устарела
+    scrubNext = next;
     drainScrub();
   }
   async function drainScrub() {
     if (scrubBusy || !scrubNext) return;
     const next = scrubNext; scrubNext = null; scrubBusy = true;
-    try { take(await call('play_seek', { position: next.position }, next.intent)); }
-    finally { scrubBusy = false; drainScrub(); }
+    let value;
+    try { value = await call('play_seek', { position: next.position }, next.intent); }
+    finally {
+      scrubBusy = false;
+      if (scrubTarget === next) {
+        scrubTarget = null;
+        if (value === undefined) { paintPlayback(); paintInstant(); }
+        else take(value);
+      }
+      drainScrub();
+    }
   }
 
   // Анимация графа этого окна — погашена, пока тянут ползунок (настройка модуля, по умолчанию да). Ручка gui сама
@@ -274,15 +289,15 @@ export function mount(host, api) {
 
   // ◁ ▷: щелчок — кадр; удержание — перемотка с ускорением (шаг растёт, пока держат)
   function holdStep(btn, sign) {
-    let timer = null, held = 0;
-    const tick = async () => {
+    let timer = null, held = 0, generation = 0;
+    const tick = async (current) => {
       held += 1;
       const delta = sign * (held < 6 ? 1 : held < 15 ? 3 : held < 30 ? 10 : 30);
-      if (!busy) await call('play_step', { delta }).then(take);
-      timer = setTimeout(tick, held < 6 ? 220 : 90);
+      if (!busy && !dragging && !scrubTarget) await call('play_step', { delta }).then(take);
+      if (current === generation) timer = setTimeout(() => tick(current), held < 6 ? 220 : 90);
     };
-    const start = (e) => { if (e.button !== undefined && e.button !== 0) return; held = 0; stop(); tick(); };
-    const stop = () => { if (timer) clearTimeout(timer); timer = null; };
+    const start = (e) => { if (e.button !== undefined && e.button !== 0) return; held = 0; stop(); tick(generation); };
+    const stop = () => { generation++; if (timer) clearTimeout(timer); timer = null; };
     listen(btn.node, 'pointerdown', start);
     listen(btn.node, 'pointerup', stop);
     listen(btn.node, 'pointerleave', stop);
@@ -296,15 +311,21 @@ export function mount(host, api) {
   const viewingOps = new Set(['play_open', 'play_seek', 'play_step', 'play_close']);
   async function call(op, args, begun) {
     const session = viewState.session;
-    const intent = viewingOps.has(op) ? await (begun === undefined ? api.worldView.begin() : begun) : undefined;
-    if (intent !== undefined) latestIntent = Math.max(latestIntent, intent);
+    let intent;
+    if (viewingOps.has(op)) {
+      if (begun === undefined) clearScrub();
+      intent = await (begun === undefined ? api.worldView.begin() : begun);
+      if (intent < latestIntent || (session && session !== viewState.session)) return undefined;
+      latestIntent = intent;
+    }
     busy = true;
     try {
       const r = await api.call(op, args, { intent, shown: op === 'play_return_here' ? viewState.shown : undefined });
       if (r?.reason === 'session_changed' || (session && session !== viewState.session)) return undefined;
       if (intent !== undefined && intent !== latestIntent) return undefined;
       note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
-      return r && r.status === 'done' ? r.value : undefined;
+      if (!r || r.status !== 'done') return undefined;
+      return intent !== undefined && r.value?.world_view ? { ...r.value, intent } : r.value;
     } finally {
       busy = false;
     }
@@ -319,7 +340,7 @@ export function mount(host, api) {
   }
 
   function instantAvailable() {
-    return !!viewState.session && !dragging && (viewState.phase === 'idle' ||
+    return !!viewState.session && !dragging && !scrubTarget && (viewState.phase === 'idle' ||
       (viewState.phase === 'ready' && viewState.shown?.module === 'recorder'));
   }
 
@@ -373,7 +394,7 @@ export function mount(host, api) {
     } catch (error) { finishInstant(task, error.message); }
   }
 
-  // ответ просмотра: { world_view, frame, interface } | { world_view: null }
+  // Ответ выбора цели и публикация кадра приходят разными путями.
   function take(value) {
     if (value === undefined) return;
     if (value && 'world_view' in value && value.world_view === null) { shown = null; requested = null; leaving = true; }
@@ -383,8 +404,9 @@ export function mount(host, api) {
 
   function syncShown() {
     const spec = viewState.shown;
-    if (requested && spec && spec.intent === latestIntent &&
-        spec.source === requested.world_view.source && spec.position.at === requested.frame.position &&
+    if (requested && spec?.module === 'recorder' && spec.intent === requested.intent && spec.intent === latestIntent &&
+        spec.source === requested.world_view.source && spec.position?.at === requested.frame.position &&
+        spec.position?.epoch === requested.world_view.position.epoch &&
         (viewState.phase === 'published' || viewState.phase === 'ready')) shown = requested;
   }
 
@@ -495,17 +517,14 @@ export function mount(host, api) {
     if (storage && storage.ok === false) note.textContent = tx('storage') + (storage.reason || '');
   }
 
-  function paintFrameLabel(position) {
-    const f = shown && shown.frame;
-    if (!f) { frameLabel.textContent = ''; return; }
-    const pos = position === undefined ? f.position : position;
-    const time = position === undefined ? niceTime(f.time) : '…';
-    frameLabel.textContent = `${tx('dateTime')} ${time} · ${tx('frame')} ${pos + 1} ${tx('of')} ${f.count}`;
+  function paintFrameLabel(frame, position) {
+    const time = scrubTarget ? '…' : niceTime(frame.time);
+    frameLabel.textContent = `${tx('dateTime')} ${time} · ${tx('frame')} ${position + 1} ${tx('of')} ${frame.count}`;
   }
 
   function paintPlayback() {
     let watching = myWatch();
-    if (!watching) { shown = null; requested = null; leaving = false; } // окно вышло из записи (кнопкой вкладки, плашкой gui, gone)
+    if (!watching) { shown = null; requested = null; clearScrub(); leaving = false; }
     if (leaving) watching = null;                    // ответ «вышли» пришёл раньше модели — модели не верим
     if (watching && !shown && !requested && !restoring) {
       restoring = true;
@@ -517,13 +536,15 @@ export function mount(host, api) {
     play.style.display = replay ? '' : 'none';
     if (!replay) return;
     const f = (requested || shown).frame;
-    if (!dragging) slider.update({ min: 0, max: Math.max(1, f.count - 1), value: f.position });
-    paintFrameLabel();
-    const info = requested || shown;
-    const missing = info.interface && info.interface.exists === false;
+    const position = scrubTarget?.position ?? f.position;
+    if (!dragging) slider.update({ min: 0, max: Math.max(1, f.count - 1), value: position });
+    paintFrameLabel(f, position);
+    const ready = !scrubTarget && !dragging && viewState.phase === 'ready' &&
+      shown === requested && shown?.intent === viewState.intent;
+    const missing = ready && viewState.hasInterface === false;
     warn.textContent = missing ? `⚠ ${tx('noInterface')}` : '';
-    hereBtn.update({ label: tx('returnHere'), disabled: missing || viewState.phase !== 'ready',
-      busy: viewState.phase === 'loading' || viewState.phase === 'published' });
+    hereBtn.update({ label: tx('returnHere'), disabled: !ready || viewState.hasInterface !== true,
+      busy: !!scrubTarget || viewState.phase === 'loading' || viewState.phase === 'published' });
     stopBtn.update({ label: tx('stop') });
   }
 
@@ -602,6 +623,7 @@ export function mount(host, api) {
     const reconnected = viewState.session && v.session && v.session !== viewState.session;
     viewState = v; latestIntent = Math.max(latestIntent, v.intent);
     if (reconnected) {
+      clearScrub();
       myKey = null;
       note.textContent = '';
       stopInstant();
@@ -625,6 +647,7 @@ export function mount(host, api) {
   return {
     destroy() {
       offState(); offLang(); offOpen(); offView();
+      clearScrub();
       stopPrev(); stopNext(); stopHolding();
       stopInstant();
       for (const off of offs) off();

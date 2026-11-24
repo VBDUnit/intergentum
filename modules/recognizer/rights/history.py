@@ -3,7 +3,7 @@
 """Сведения о тулах и утверждениях для подсказки по зафиксированной позиции."""
 from dataclasses import dataclass
 
-from kernel.action_context import KERNEL_IDENTITY
+from kernel.action_context import KERNEL_IDENTITY, current_identity
 from kernel.rules.errors import HistoricalFactsUnavailable
 from kernel.snapshots.position import Position
 from modules.recognizer import state
@@ -54,6 +54,14 @@ class HistoricalWorld(Position):
         self._assertions = catalog['assertions']
         self._module_hashes = value['module_hashes']
         self._current_hashes = ctx.kernel_get_module_hashes_atomic()
+        self._feeds = {}
+
+    def _feed(self, activity):
+        # Видимость локальной меты сообщения зависит от текущего читателя.
+        key = current_identity(), activity.id
+        if key not in self._feeds:
+            self._feeds[key] = super()._feed(activity)
+        return self._feeds[key]
 
     def find_tool(self, spelling, include_aliases=False):
         name = spelling.casefold() if isinstance(spelling, str) else None

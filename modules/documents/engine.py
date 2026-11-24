@@ -15,6 +15,7 @@
 Между библиотеками — только байты (README семейства §3). Одна сборка поставщиков (`REGISTRY` microviz, слитый с
 microread) даёт документу сразу содержимое, вид и правку."""
 import csv
+import dataclasses
 import io
 
 #: Метки находок скрытого (`microread`, `findings_markdown` / `findings_html`): так помечено замаскированное.
@@ -156,6 +157,73 @@ def read(data, *, fmt='markdown', pages='', hidden='ignore', password=None):
         text = registry().need('markup', 'markdown').to_html(text, None, doc.organism)
     found = hidden != 'ignore' and any(marker in text for marker in HIDDEN_MARKERS)
     return {'text': text, 'format': doc.format, 'blocks': len(texts), 'hidden_found': found}
+
+
+def _page_lines(scene, microviz, microread, limits, mode):
+    """Текст из сцены просмотра. Смена оформления внутри строки не разрывает слово."""
+    stack = [iter(scene.items)]
+    background = None
+    baseline = None
+    parts = []
+    while stack:
+        item = next(stack[-1], None)
+        if item is None:
+            stack.pop()
+        elif isinstance(item, microviz.Rect) and item.meta.get('role') == 'page-background':
+            background = getattr(item.fill, 'rgb', None)
+        elif isinstance(item, microviz.Group):
+            stack.append(iter(item.children))
+            baseline = None
+        elif isinstance(item, microviz.TextRun) and item.text:
+            hidden = microread.docx_run_visibility(False, item.size, item.color, item.highlight or background)
+            if hidden:
+                if mode is not microread.Mode.IGNORE:
+                    finding = microread.Finding(hidden, item.text, '')
+                    parts.append('\n' + microread.finding_mark(finding, mode, limits) + '\n')
+                continue
+            if parts and (baseline is None or abs(item.baseline - baseline) > 0.5):
+                parts.append('\n')
+            parts.append(item.text)
+            baseline = item.baseline
+    return ''.join(parts).strip()
+
+
+def read_sections(data, *, fmt, pages, hidden, indexed):
+    """Физические страницы PDF/DOCX, исходные слайды и листы. Пустые единицы занимают своё место."""
+    microread, _ooxml, _docx, _pdf, microviz = libs()
+    marks = 'html' if fmt == 'html' else 'markdown'
+    limits = dataclasses.replace(_read_limits(hidden, marks), source_sections=True)
+    doc = microread.open(data, limits=limits)
+    if doc.format == 'docx':
+        doc = open_viz(data)
+        picked = page_indexes(pages, len(doc.pages))
+        mode = microread.Mode(hidden)
+        if mode is not microread.Mode.IGNORE:
+            hidden_limits = dataclasses.replace(limits, source_sections=False,
+                                                hidden=microread.HiddenConfig(vanish=mode))
+            hidden_read = microread.open(data, limits=hidden_limits)
+            if any(any(marker in block.markdown for marker in HIDDEN_MARKERS)
+                   for block in hidden_read.iter_blocks() if isinstance(block, microread.TextBlock)):
+                raise Refusal('hidden_section_unavailable')
+        units = [(microread.SourceSection('page', index + 1),
+                  _page_lines(doc.pages[index].scene(), microviz, microread, limits, mode)) for index in picked]
+    else:
+        groups = []
+        for block in doc.iter_blocks():
+            if isinstance(block, microread.SourceSection):
+                groups.append((block, []))
+            elif isinstance(block, microread.TextBlock) and groups:
+                groups[-1][1].append(block.markdown)
+        units = [(groups[index][0], '\n\n'.join(groups[index][1]).strip())
+                 for index in page_indexes(pages, len(groups))]
+    for unit, text in units:
+        label = f'{unit.kind.capitalize()} {unit.number}' + (f' — {unit.name}' if unit.name else '')
+        found = hidden != 'ignore' and any(marker in text for marker in HIDDEN_MARKERS)
+        if indexed:
+            text = f'# {label}\n\n{text}'
+        if fmt == 'html' and text:
+            text = registry().need('markup', 'markdown').to_html(text, None, doc.organism)
+        yield text, {'kind': unit.kind, 'number': unit.number, 'name': unit.name}, label, found
 
 
 def _table_rows(lines):

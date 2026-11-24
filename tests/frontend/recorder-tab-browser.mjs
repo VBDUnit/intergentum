@@ -10,6 +10,12 @@ import { TextField } from '../../modules/gui/frontend/vendor/controls/l4/textfie
 import { TextArea } from '../../modules/gui/frontend/vendor/controls/l4/textarea.js';
 import { createSandboxView, BASE_STYLES } from '../../modules/gui/frontend/src/core/sandbox-view.js';
 
+function pointerAt(host, { type, fraction }) {
+  const slider = host.querySelector('.ctrl-slider');
+  const bounds = slider.querySelector('.ctrl-slider__groove').getBoundingClientRect();
+  slider.dispatchEvent(new PointerEvent(type, { pointerId: 1, button: 0, clientX: bounds.left + bounds.width * fraction }));
+}
+
 export async function testRecorderTab(check, sandbox = false) {
   const host = document.createElement('div'); document.body.append(host);
   const events = new Map(), calls = [];
@@ -56,6 +62,7 @@ export async function testRecorderTab(check, sandbox = false) {
   if (sandbox) {
     const source = await (await fetch('/modules/recorder/.gui/custom_tabs/timeline/view.js')).text();
     const src = source.replace('export function mount(host, api)', 'function originalMount(host, api)') + `
+${pointerAt.toString()}
 export function mount(host, api) {
   const mounted = originalMount(host, api);
   const button = () => [...host.querySelectorAll('button')].find(b => b.textContent.includes('Вернуться сюда'));
@@ -63,13 +70,14 @@ export function mount(host, api) {
   api.on('test_probe', () => { const b = button(), snap = instantaneous(); api.test.report(b ? {disabled:b.disabled,busy:b.hasAttribute('data-busy'),text:host.textContent,instantDisabled:snap.disabled,instantBusy:snap.hasAttribute('data-busy')} : null); });
   api.on('test_click', () => button().click());
   api.on('test_instant', () => instantaneous().click());
+  api.on('test_pointer', (value) => pointerAt(host, value));
   return mounted;
 }`;
     frame = createSandboxView({ host, src, title: 'recorder test',
       controls: [['Button', 'button'], ['Slider', 'slider'], ['Toggle', 'toggle'], ['Select', 'select'], ['TextField', 'textfield'], ['TextArea', 'textarea']],
       styles: [...BASE_STYLES, 'vendor/controls/l4/button.css'],
       fields: { module: api.module, lang: 'ru', theme: 'dark', lod: 2, worldViewState: state, state: null, opened: null },
-      events: ['world_view', 'state', 'lang', 'theme', 'open', 'test_probe', 'test_click', 'test_instant'],
+      events: ['world_view', 'state', 'lang', 'theme', 'open', 'test_probe', 'test_click', 'test_instant', 'test_pointer'],
       rpc: { call: api.call, download: api.download, 'worldView.begin': () => api.worldView.begin(), 'graph.holdAnimation': () => null,
         'test.report': (value) => { if (probeAnswer) probeAnswer(value); return null; } },
       onState() {}, onError(error) { loadError = String(error); } });
@@ -77,8 +85,9 @@ export function mount(host, api) {
   } else mounted = mount(host, api);
   await wait(() => !!answer);
   check(!!answer, 'вкладка запросила кадр');
-  answer({ status: 'done', value: { world_view: { source: 'clip', position: { at: 0, epoch: 1 } },
-    frame: { position: 0, count: 4, time: '20261117_120000_000' }, interface: { exists: true } } });
+  const viewReply = (position) => ({ status: 'done', value: { world_view: { source: 'clip', position: { at: position, epoch: 1 } },
+    frame: { position, count: 4, time: '20261117_120000_000' } } });
+  answer(viewReply(0));
   const button = () => [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Вернуться сюда'));
   const instantaneous = () => [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Скачать мгновенный снимок'));
   if (!sandbox) {
@@ -106,7 +115,7 @@ export function mount(host, api) {
   for (let n = 0; n < 100; n++) { view = await probe(); if (view) break; await new Promise((r) => setTimeout(r, 25)); }
   check(view && view.disabled && view.busy, 'ответ RPC не включает возврат; крутилка показана');
   const shown = { module: 'recorder', source: 'clip', position: { at: 0, epoch: 1 }, intent: state.intent, revision: 100 };
-  emit({ phase: 'published', shown });
+  emit({ phase: 'published', shown, hasInterface: true });
   view = await probe(); check(view.disabled && view.busy && view.instantDisabled, 'до подтверждения кадра возврат и снимок закрыты');
   emit({ phase: 'ready' });
   view = await probe(); check(!view.disabled && !view.busy, 'готовая ревизия включает возврат');
@@ -121,6 +130,41 @@ export function mount(host, api) {
   instantPhase = 'ready';
   await wait(() => !!downloaded);
   check(downloaded.op === 'instant_download' && downloaded.args.ref === 'instant:1', 'скачивание начинается автоматически');
+
+  const seekCalls = () => calls.filter((c) => c.op === 'play_seek');
+  const pointer = (type, fraction) => {
+    const value = { type, fraction };
+    if (frame) frame.set('testSignal', ++signal, { event: 'test_pointer', payload: value });
+    else pointerAt(host, value);
+  };
+  const before = seekCalls().length;
+  pointer('pointerdown', 1 / 3);
+  await wait(() => seekCalls().length === before + 1);
+  const lateAnswer = answer, firstIntent = state.intent;
+  for (let i = 0; i < 24; i++) pointer('pointermove', i % 2 ? 2 / 3 : 0);
+  pointer('pointermove', 1);
+  pointer('pointerup', 1);
+  view = await probe();
+  check(view.text.includes('кадр 4 из 4') && view.disabled, 'на отпускании видна последняя цель, возврат закрыт');
+  check(seekCalls().length === before + 1, 'пока ответ задержан, движения накопились в одну цель');
+  lateAnswer(viewReply(1));
+  await wait(() => seekCalls().length === before + 2);
+  check(seekCalls().at(-1).args.position === 3 && state.intent > firstIntent, 'послан последний кадр');
+  view = await probe();
+  check(view.text.includes('кадр 4 из 4'), 'запоздалый ответ не откатывает цель');
+  answer(viewReply(3));
+  emit({ phase: 'published', shown: { ...shown, revision: 101, intent: state.intent, position: { at: 3, epoch: 1 } },
+    hasInterface: false });
+  emit({ phase: 'ready' });
+  for (let n = 0; n < 100; n++) {
+    view = await probe();
+    if (!view.busy) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  check(view.text.includes('кадр 4 из 4') && view.text.includes('⚠') && view.disabled,
+    'подтверждена последняя цель, возврат в кадр без интерфейса выключен');
+  check(seekCalls().length === before + 2, 'отпускание не отправляет повторный переход');
+
   api.worldView.begin();
   view = await probe(); check(view.disabled && view.busy, 'новое намерение немедленно блокирует возврат');
   emit({ phase: 'error', error: 'controlled failure' });

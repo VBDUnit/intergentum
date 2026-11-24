@@ -248,6 +248,9 @@ class Rar3Archive(Archive):
         if fe.method != M_STORE and (fe.solid or self._starts_solid_group(fe)):
             # член solid-группы (зашифрованный или нет): группа распаковывается
             # общим потоком один раз и кэшируется
+            limited = getattr(self._creature, "decline_unbounded_solid", None)
+            if limited is not None:
+                limited()
             out = self._extract_solid(fe, name)
             return _Rar3MemStream(_entry_of3(fe, self._hp), self._creature, out)
 
@@ -277,7 +280,12 @@ class Rar3Archive(Archive):
         # методы 0x31-0x35: Unpack29 (LZ; PPMd-блоки → отдельный слой)
         self._creature.stress(1 + (fe.pack_size >> 16), "rar3-read-pack")
         packed = self._read_pack(fe)
+        reserve = getattr(self._creature, "reserve_block_output", None)
+        if reserve is not None:
+            reserve(fe.unp_size)
         out = rar3_decompress(packed, fe.unp_size, self._creature)
+        if reserve is not None:
+            self._creature.correct_block_output(fe.unp_size, len(out))
         if fe.crc is not None:
             if (zlib.crc32(out) & 0xFFFFFFFF) != fe.crc and self._cp.verify_crc:
                 raise CorruptArchive("RAR3: CRC mismatch for {0!r}".format(name))

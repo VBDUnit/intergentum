@@ -29,6 +29,8 @@ class Playback:
     max_response_bytes: int = 4194304
     max_body_window_bytes: int = 4194304
     freeze_graph_while_scrubbing: bool = True
+    position_cache_entries: int = 256
+    position_cache_bytes: int = 128 * 1024 ** 2
 
 
 @dataclasses.dataclass
@@ -74,6 +76,9 @@ def check(settings):
     for name in ('max_response_bytes', 'max_body_window_bytes'):
         if getattr(settings.playback, name) < 1024:
             raise ValueError(f'[playback].{name} — не меньше 1024, получено {getattr(settings.playback, name)}')
+    for name in ('position_cache_entries', 'position_cache_bytes'):
+        if getattr(settings.playback, name) < 0:
+            raise ValueError(f'[playback].{name} — не меньше 0, получено {getattr(settings.playback, name)}')
     if not 0.05 <= settings.breakpoints.time_poll_seconds <= 60:
         raise ValueError(f'[breakpoints].time_poll_seconds — 0.05…60, получено '
                          f'{settings.breakpoints.time_poll_seconds}')

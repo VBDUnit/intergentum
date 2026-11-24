@@ -51,6 +51,14 @@ class PlaybackTest(RecorderStandCase):
         self.assertFalse(forward['reset'], 'вперёд в той же группе — только P')
         self.assertEqual(forward['cursor'], target)
 
+    async def test_playback_goal_is_chosen_without_reading_frame_files(self):
+        recording = await self.record_some()
+        with patch('modules.recorder.storage.frame_bytes', side_effect=AssertionError('чтение фрейма')):
+            opened = await self.open(recording, 0)
+            forward = await self.tab('play_seek', {'position': 2})
+            backward = await self.tab('play_step', {'delta': -100})
+        self.assertEqual([value['frame']['position'] for value in (opened, forward, backward)], [0, 2, 0])
+
     async def test_frames_are_loadable_by_the_kernel(self):
         recording = await self.record_some(('один', 'два'))
         count = len(self.files(recording))
@@ -229,8 +237,7 @@ class DeleteAndSeekTest(RecorderStandCase):
 
 
 class InterfaceTest(RecorderStandCase):
-    """Справка фронтенду: есть ли в мире кадра хоть одна GUI-активность (тул `launch_gui`) — окну есть куда сесть
-    после «Вернуться сюда», в том числе в запись другого запуска (решение владельца 04.11). Бекенд не запрещает."""
+    """Существование GUI-активности нужно кнопке. Вызов оператора перематывает также в мир без GUI."""
 
     async def record_birth(self):
         import asyncio
@@ -248,29 +255,6 @@ class InterfaceTest(RecorderStandCase):
         await self.wait_for(lambda: session.frames > before, 5)
         await self.call('recorder_stop_recording')
         return recording, node
-
-    async def test_flag_is_about_any_gui_activity(self):
-        recording, node = await self.record_birth()
-        first = await self.tab('play_open', {'recording': recording, 'position': 0}, self.window)
-        self.assertEqual(first['interface'], {'exists': False})
-        last = await self.tab('play_open', {'recording': recording}, self.window)
-        self.assertEqual(last['interface'], {'exists': True}, 'чужая GUI-активность — тоже место окну')
-
-    async def test_flag_from_frames_on_disk(self):
-        recording, node = await self.record_birth()
-        _, index = self.state.INDEXES.try_get(recording)
-        for entry in index.snapshot():
-            entry.delta = None                                  # как у записи, поднятой сканом с диска
-        self.assertTrue((await self.tab('play_open', {'recording': recording}, self.window))['interface']['exists'])
-        self.assertFalse((await self.tab('play_step', {'delta': -100}, self.window))['interface']['exists'])
-
-    async def test_agent_is_not_an_interface(self):
-        recording = await self.call('recorder_start_recording')
-        session = self.state.RECORDING.get()
-        self.agent(self.kernel, self.room_id)
-        await self.wait_for(lambda: session.frames >= 2, 5)
-        await self.call('recorder_stop_recording')
-        self.assertFalse((await self.tab('play_open', {'recording': recording}, self.window))['interface']['exists'])
 
     async def test_backend_still_rewinds_before_the_node_existed(self):
         recording, node = await self.record_birth()

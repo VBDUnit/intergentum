@@ -132,8 +132,7 @@ async def write(session, frame):
         temp = path + storage.TEMP_SUFFIX
         await state.CTX.kernel_write_snapshot_async(frame, temp, session.index.bodies)
         await storage.run_act(storage.RENAME_ACT, temp, path)
-        delta = storage.activities_delta(frame.kind, frame.records)
-        session.index.entries.append(storage.Entry(time, frame.number, frame.kind, name, delta))
+        session.index.entries.append(storage.Entry(time, frame.number, frame.kind, name))
         session.frames += 1
         session.last_time = time
     finally:

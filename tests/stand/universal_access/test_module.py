@@ -23,11 +23,13 @@ class Registrations(AccessStandCase):
                 meta = dict(info.meta)
                 self.assertEqual((info.group, info.external, info.required, info.default_timeout),
                                  ('web', True, False, 600))
-                self.assertIn('{{sources}}', meta['compress.result_prompt'])
+                self.assertIn('{{sources', meta['compress.result_prompt'])
                 self.assertIn('{{context|', meta['compress.result_prompt'])
-                self.assertEqual([argument.name for argument in info.arguments],
-                                 ['sources', 'max_tokens_total', 'max_tokens_each', 'max_bytes_each',
-                                  'max_bytes_total', 'context', 'multimodal', 'language'])
+                arguments = ['sources', 'max_tokens_total', 'max_tokens_each', 'max_bytes_each',
+                             'max_bytes_total', 'context', 'multimodal', 'language']
+                if name == 'open':
+                    arguments += ['path', 'source_sections', 'extensions', 'max_unpacked_bytes']
+                self.assertEqual([argument.name for argument in info.arguments], arguments)
         self.assertIn('штампы недоверия', dict(self.kernel.tools.kernel_get_tool_info_atomic('fetch').meta)[
             'compress.result_prompt'])
         self.assertEqual(self.kernel.tools.kernel_get_tool_info_atomic('web_search').group, 'web')

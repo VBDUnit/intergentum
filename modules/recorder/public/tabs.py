@@ -91,9 +91,9 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
             return await playback.open_recording(context, found.get('recording'), found.get('position'))
     if op == 'play_seek':
         found = _args(args, 'position', 'time')
-        return await playback.seek(context, found.get('position'), found.get('time'))
+        return playback.seek(context, found.get('position'), found.get('time'))
     if op == 'play_step':
-        return await playback.step(context, _args(args, 'delta').get('delta'))
+        return playback.step(context, _args(args, 'delta').get('delta'))
     if op == 'play_close':
         _args(args)
         return playback.close(context)

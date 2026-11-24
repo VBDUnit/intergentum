@@ -9,6 +9,17 @@ LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
 
 TEXTS = {
+    'exact_path': {'ru': 'Передайте один непустой path отдельно от sources. Для source_sections нужен path.',
+                   'en': 'Pass one nonempty path on its own. source_sections requires path.'},
+    'path_template': {'ru': 'В точном пути запрещён маркер шаблона {{.',
+                      'en': 'An exact path cannot contain the template opener {{.'},
+    'sections_only': {'ru': 'extensions и max_unpacked_bytes доступны в режиме source_sections.',
+                      'en': 'extensions and max_unpacked_bytes require source_sections.'},
+    'container_budget': {'ru': 'исчерпан бюджет чтения контейнера', 'en': 'container reading budget reached'},
+    'container_block_unbounded': {'ru': 'распаковка общего блока этого формата пока не ограничивается бюджетом',
+                                  'en': 'this format lacks budgeted decoding of a shared block'},
+    'section_no_text': {'ru': 'извлекатель не вернул текст', 'en': 'the extractor returned no text'},
+    'section_skipped': {'ru': '{location}: {reason}', 'en': '{location}: {reason}'},
     # --- отказы по вине вызвавшего ---
     'no_sources': {'ru': 'источников нет: sources — источники через «;» (адрес, путь, папка, имя вложения, запрос).',
                    'en': 'there are no sources: sources are sources separated by «;» (an address, a path, a folder, '

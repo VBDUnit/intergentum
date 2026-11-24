@@ -105,9 +105,12 @@ async def content_type_of(chunk):
     return detection.content_type or hint, detection.content_type is not None
 
 
-def _parameters(effector, multimodal, base_url, server_type):
+def _parameters(effector, multimodal, base_url, server_type, source_sections=False):
     wanted = {WITH_IMAGES: bool(multimodal), MAX_IMAGES: int(state.SETTINGS.multimodal.max_images),
               BASE_URL: base_url, ENCODING: server_type}
+    if source_sections:
+        if 'source_sections' in effector.parameters.names:
+            wanted.update(source_sections=True, part='content', format='markdown', indexed=False, hidden='ignore')
     declared = effector.parameters.names
     return {name: value for name, value in wanted.items() if name in declared}
 
@@ -193,7 +196,7 @@ def _empty(made):
     return not made or all(isinstance(item, TextChunk) and not item.text.strip() for item in made)
 
 
-async def extract(chunk, multimodal, cap, base_url=''):
+async def extract(chunk, multimodal, cap, base_url='', *, source_sections=False, identified=None):
     """Один добытый чанк → `(чанки, плашки)`: единицы извлекателя или сам чанк с плашкой; нераспознанные байты,
     похожие на текст, — текстом (не больше `cap` байт: дальше всё равно срежут лимиты ответа)."""
     ctx = state.CTX
@@ -203,16 +206,18 @@ async def extract(chunk, multimodal, cap, base_url=''):
         chunk, planks = await _unpack(chunk, server_type, layers)
         if planks:
             return (chunk,), planks
-    content_type, recognized = await content_type_of(chunk)
+    content_type, recognized = identified or await content_type_of(chunk)
     if isinstance(chunk, TextChunk) and (content_type is None or content_type == PLAIN):
         return (chunk,), ()
     name = extractor_name(content_type) if content_type else None
     effector = ctx.kernel_get_effector_atomic(name) if name else None
     if effector is None and not recognized and not isinstance(chunk, TextChunk) and \
-            (content_type is None or content_type.startswith(TEXT_FAMILY)):
+            (content_type is None or content_type.startswith(TEXT_FAMILY)
+             or source_sections and content_type == 'application/octet-stream'):
         text = await _as_text(chunk, cap, _charset(server_type))
         if text is not None:
-            return (text,), ()
+            cut = (texts.text('cut', limit='max_bytes_total'),) if source_sections and chunk.size > cap else ()
+            return (text,), cut
     if content_type is None:
         ctx.kernel_notify_atomic(SEVERITY_INFO, NO_EXTRACTOR, {'type': None})
         return (chunk,), (texts.text('unknown_type', name=chunk.visible_name),)
@@ -222,11 +227,13 @@ async def extract(chunk, multimodal, cap, base_url=''):
         ctx.kernel_notify_atomic(SEVERITY_INFO, NO_EXTRACTOR, {'type': content_type})
         return (chunk,), (texts.text('no_extractor', type=content_type),)
     made, error = await _run(name, chunk, content_type,
-                             _parameters(effector, multimodal, base_url, server_type))
+                             _parameters(effector, multimodal, base_url, server_type, source_sections))
     if error is not None:
         return (chunk,), (_failure(content_type, error),)
     redirects = _redirects(made)
     planks = tuple(texts.text('redirect', url=url) for url in redirects)
+    if source_sections:
+        return tuple(made), planks
     if _empty(made) and (chunk.size if not isinstance(chunk, TextChunk) else len(chunk.text.strip())):
         return (), planks or (texts.text('no_text', type=content_type),)
     return tuple(item for item in made if not (isinstance(item, TextChunk) and not item.text.strip())), planks

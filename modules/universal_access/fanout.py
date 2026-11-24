@@ -22,7 +22,7 @@ import dataclasses
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.notifications import SEVERITY_WARNING
-from modules.universal_access import calls, classify, extract, state, texts
+from modules.universal_access import calls, classify, extract, sections, state, texts
 from modules.universal_access.assemble import Section
 from sync.async_floor import AsyncSemaphore
 
@@ -233,7 +233,7 @@ async def _extracted(job, chunks, multimodal, cap):
     return tuple(out)
 
 
-async def _fetch(activity, job, multimodal, cap):
+async def _fetch(activity, job, multimodal, cap, scan):
     if job.kind == classify.KIND_INLINE:
         job.chunks = await _extracted(job, (job.chunk,), multimodal, cap)
         return
@@ -248,14 +248,18 @@ async def _fetch(activity, job, multimodal, cap):
         job.fail(texts.text('tool_said', tool=tool, answer=first.text() or '—'))
     elif job.kind == classify.KIND_FILE and not any(isinstance(chunk, BinaryChunk) for chunk in first.chunks):
         job.fail(texts.text('tool_said', tool=tool, answer=first.text() or '—'))
+    elif scan is not None:
+        chunk = next(chunk for chunk in first.chunks if isinstance(chunk, BinaryChunk))
+        job.chunks = await sections.read(chunk, cap, scan, (job.address,))
+        job.planks.extend(scan.notes)
     elif job.kind in (classify.KIND_URL, classify.KIND_FILE):
         job.chunks = await _extracted(job, first.chunks, multimodal, cap)
     else:
         job.chunks = tuple(chunk for _tool, answer in answers for chunk in answer.chunks)
 
 
-async def fetch_all(activity, jobs, multimodal, cap):
+async def fetch_all(activity, jobs, multimodal, cap, *, scan=None):
     """Добыча и извлечение; `cap` — потолок байтов ответа (текст из байтов читается не дальше него)."""
     await _grant_fetch(activity, jobs)
     alive = [job for job in jobs if job.failure is None]
-    await each(alive, lambda job: _fetch(activity, job, multimodal, cap))
+    await each(alive, lambda job: _fetch(activity, job, multimodal, cap, scan))

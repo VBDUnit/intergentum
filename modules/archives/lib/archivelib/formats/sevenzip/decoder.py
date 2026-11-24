@@ -164,7 +164,18 @@ def decode_folder(folder, packed_streams, creature=None, password=None):
         creature.stress(1, "7z-coder-run")
         creature.charge(est, "7z-coder-out")
         held[0] += est
+        reserve = getattr(creature, "reserve_block_output", None)
+        if reserve is not None:
+            # Распакованный выход LZMA/PPMd/BCJ2 ограничен размером кодера.
+            # Copy, AES и BCJ могут вернуть размер входного буфера.
+            if c.method_id in (_M7Z_COPY, _M7Z_AES) or c.method_id in _BCJ_FILTERS:
+                est = max(est, len(inputs[0]))
+            elif out_size is None:
+                raise CorruptArchive("7z: coder without bounded output size")
+            reserve(est)
         result = _run_coder(c, inputs, out_size, creature, password)
+        if reserve is not None:
+            creature.correct_block_output(est, len(result))
         memo[ci] = result
         return result
 

@@ -15,9 +15,7 @@
 import os
 import re
 
-from kernel.serialization import kernel_deserialize_non_atomic
 from kernel.serialization.format import EMPTY_MAGIC
-from kernel.snapshots import records as frame_records
 from kernel.snapshots.model import FRAME_I, FRAME_P
 from sync.collections_rw import ReadWriteList
 
@@ -55,17 +53,15 @@ async def run_act(name, *args):
 
 
 class Entry:
-    """Кадр в индексе: время (текст имени), номер в контексте захвата, вид, имя файла; `delta` — какие активности
-    кадр несёт (`activities_delta`), `None` — ещё не разобран (запись с диска; разбор — при первом вопросе)."""
+    """Кадр в индексе: время (текст имени), номер в контексте захвата, вид, имя файла."""
 
-    __slots__ = ('time', 'number', 'kind', 'name', 'delta')
+    __slots__ = ('time', 'number', 'kind', 'name')
 
-    def __init__(self, time, number, kind, name, delta=None):
+    def __init__(self, time, number, kind, name):
         self.time = time
         self.number = number
         self.kind = kind
         self.name = name
-        self.delta = delta
 
     def value(self, position):
         return {'position': position, 'time': self.time, 'number': self.number, 'kind': self.kind}
@@ -308,63 +304,3 @@ async def body_window(index, token, offset, size):
     if not await run_act(EXISTS_ACT, path):
         return None
     return bytes(await run_act(READ_ACT, path, offset, size))
-
-
-# --- активности кадра (справка «нода окна существует в этом кадре») -----------------------------------------------
-
-def _text(value):
-    return getattr(value, 'value', value)
-
-
-#: Тул интерфейса: его активность в мире кадра — окну gui есть куда сесть после «Вернуться сюда» (gui пересаживает окно
-#: на GUI-активность записи, `modules/gui/handlers/reseat.py`; решение владельца 04.11 — узнавать по имени тула).
-GUI_TOOL = 'launch_gui'
-
-
-def activities_delta(kind, records):
-    """Из записей кадра: I → `(все активности, активности интерфейса)`; P → `(родились, умерли, родились из них —
-    интерфейса)` — множества id текстом. Активности дочерних миров (вложенные кадры) не разбираются: окно gui смотрит
-    свой мир."""
-    if kind == FRAME_I:
-        found = [record for record in records if getattr(record, 'label', None) == frame_records.LABEL_ACTIVITY]
-        return (frozenset(_text(record.fields[1]) for record in found),
-                frozenset(_text(record.fields[1]) for record in found if record.fields[5] == GUI_TOOL))
-    born, gone, interfaces = set(), set(), set()
-    for record in records:
-        label = getattr(record, 'label', None)
-        if label == frame_records.LABEL_ACTIVITY_CREATED:
-            activity = frame_records.activity_of(record)
-            identifier = _text(activity.fields[1])
-            born.add(identifier)
-            gone.discard(identifier)
-            if activity.fields[5] == GUI_TOOL:
-                interfaces.add(identifier)
-        elif label == frame_records.LABEL_ACTIVITY_REMOVED:
-            identifier = _text(record.fields[1])
-            gone.add(identifier)
-            born.discard(identifier)
-    return frozenset(born), frozenset(gone), frozenset(interfaces)
-
-
-async def _delta(index, entry):
-    if entry.delta is None:
-        values, _ = kernel_deserialize_non_atomic(await frame_bytes(index, entry))
-        entry.delta = activities_delta(entry.kind, values[1:])
-    return entry.delta
-
-
-async def interface_exists(index, position):
-    """Была ли в мире кадра позиции хоть одна активность интерфейса (тул `launch_gui`): I группы + рождения и смерти P
-    до позиции. Только справка фронтенду."""
-    start = index.group(position)
-    if start is None:
-        return False
-    entries = index.snapshot()
-    first = await _delta(index, entries[start])
-    alive, interfaces = set(first[0]), set(first[1])
-    for entry in entries[start + 1:position + 1]:
-        born, gone, born_interfaces = await _delta(index, entry)
-        alive -= gone
-        alive |= born
-        interfaces |= born_interfaces
-    return bool(alive & interfaces)

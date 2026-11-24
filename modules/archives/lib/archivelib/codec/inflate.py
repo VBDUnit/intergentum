@@ -157,6 +157,9 @@ class _InflateBase(Filter):
         # За объём выданных байт платит формат при выдаче члена; здесь — частота
         # кусков и страх перед коэффициентом сжатия (его формат не видит).
         cre = self._creature
+        account = getattr(cre, "account_inflate_output", None)
+        if account is not None:
+            account(out_len)
         self._in_total += in_len
         self._out_total += out_len
         cre.stress(1, "inflate-chunk")
@@ -165,6 +168,10 @@ class _InflateBase(Filter):
             # выход куска не больше _PIECE, k — накопленное превышение порога:
             # числа малые, расчёт цены бомбой не станет
             cre.stress(((out_len >> KIB_SHIFT) + 1) * k * k, "inflate-ratio")
+
+    def _output_size(self):
+        limit = getattr(self._creature, "limit_inflate_output", None)
+        return _PIECE if limit is None else limit(_PIECE)
 
 
 class _ZlibInflate(_InflateBase):
@@ -185,7 +192,7 @@ class _ZlibInflate(_InflateBase):
             if data is None:
                 return b""
         buf = self._tail + data if self._tail else data
-        out = self._dec.decompress(buf, _PIECE)
+        out = self._dec.decompress(buf, self._output_size())
         self._tail = self._dec.unconsumed_tail
         return out
 
@@ -197,6 +204,10 @@ class _ZlibInflate(_InflateBase):
     def _tail_flush(self):
         if self._dec.eof:
             return b""
+        if getattr(self._creature, "limit_inflate_output", None) is not None:
+            # В отличие от decompress, размер у flush — только исходная
+            # ёмкость буфера. Для ограниченного чтения нужен предел выхода.
+            return self._dec.decompress(b"", self._output_size())
         return self._dec.flush(_PIECE)
 
 
@@ -228,7 +239,7 @@ class _BufferedInflate(_InflateBase):
             data = self._after_end(data)
             if data is None:
                 return b""
-        return self._dec.decompress(data, _PIECE)
+        return self._dec.decompress(data, self._output_size())
 
     def _pending(self, last_len):
         if self._dec.eof:
@@ -280,7 +291,7 @@ class ZipLzmaInflate(_BufferedInflate):
             self._hdr = bytearray()
         if self._dec.eof:
             return b""             # хвост за маркером конца ZIP-члена не нужен
-        return self._dec.decompress(data, _PIECE)
+        return self._dec.decompress(data, self._output_size())
 
     def _pending(self, last_len):
         if self._dec is None or self._dec.eof:

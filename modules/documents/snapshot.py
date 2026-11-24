@@ -4,9 +4,9 @@
 теми же аргументами, мир они не меняют. Создание, правка и перевод документа — ОБРЫВ: повтор создал или изменил бы
 файл второй раз; тело обрыва пишет, что работа прервана. Имена протокола носит только `main.py`."""
 from modules.documents import state, texts
-from modules.documents.tools import create, draw, read, render
+from modules.documents.tools import create, draw, find, read, render
 
-GROUPS = (read, create, render, draw)
+GROUPS = (read, find, create, render, draw)
 ABORT = frozenset(('create_document', 'create_document_gost', 'convert_document', 'edit_document', 'add_office_chart',
                    'add_office_shape', 'merge_pdf', 'split_pdf'))
 

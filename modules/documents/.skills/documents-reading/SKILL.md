@@ -15,6 +15,7 @@ You find what the task asks for in documents and quote it with its place. You ch
 
 - `get_metadata` — the format and the number of pages: look before reading.
 - `search_document` — find a phrase; `read_document` — read pages, or the parts that answer a question (`context`).
+- `find_documents` — search a folder in the working directory. Use `extensions` to narrow the search and check whether any files were skipped.
 - `extract_tables` — table data; `extract_images` — the pictures inside.
 - `render_page`, `render_pages`, `render_pages_overview` — pages as pictures, to see the layout.
 - `read_qr` — read QR codes and barcodes on a page or a picture.
@@ -671,6 +672,72 @@ tools:
           assert: str.value_in
           values: ["true", "false"]
           case_sensitive: false
+  - tool: find_documents
+    arguments:
+      query:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 205
+            - assert: str.norm.trimmed
+              chars: "\x09\x0a\x0b\x0c\x0d\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+              inner:
+                assert: str.length_in_range
+                min: 1
+                max: 205
+      dir:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: bool.all
+              inners:
+                - assert: str.length_in_range
+                  min: 1
+                  max: 4096
+                - assert: str.norm.trimmed
+                  chars: "\x09\x0a\x0b\x0c\x0d\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+                  inner:
+                    assert: str.length_in_range
+                    min: 1
+                    max: 4096
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+      extensions:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 256
+            - assert: str.chars_only_from
+              chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,_+- "
+      whole_word:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      match_case:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      fold_yo:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      regex:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 1992
   - tool: run_python
     arguments:
       script:

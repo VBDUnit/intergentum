@@ -42,6 +42,12 @@ export function createMirror() {
     viewState = { ...viewState, ...value };
     for (const fn of viewWatchers) fn(viewState);
   }
+  function hasInterface() {
+    for (const slot of byId.values()) {
+      if (m.alive(slot) && A.toolName[slot] === 'launch_gui') return true;
+    }
+    return false;
+  }
   let fsWatched = [];              // раскрытые папки дерева — последний набор (новому воркеру после перезапуска)
 
   const A = {
@@ -181,7 +187,9 @@ export function createMirror() {
         for (const fn of watchers) fn(changes);
       }
       for (const p of accepted) {
-        if (p.view) viewStatus({ phase: 'published', intent: viewIntent, shown: p.view, spec: p.view });
+        if (p.view && p.intent === viewIntent) {
+          viewStatus({ phase: 'published', intent: p.intent, shown: p.view, spec: p.view, hasInterface: hasInterface() });
+        }
         link.send({ type: 'ack', seq: p.seq, accepted: true });
       }
     },

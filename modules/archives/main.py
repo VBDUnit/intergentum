@@ -27,7 +27,7 @@ def _effectors(ctx):
     from modules.archives.effectors import inspect, pack, recognize
     normalize = ctx.kernel_normalize_type_hint_atomic
     names = []
-    for effector in (recognize.effectors(state.SETTINGS, normalize) + inspect.effectors(state.SETTINGS)
+    for effector in (recognize.effectors(state.SETTINGS, normalize) + inspect.effectors(state.SETTINGS, normalize)
                      + pack.effectors(state.SETTINGS, normalize)):
         ctx.kernel_register_effector_atomic(effector)
         names.append(effector.name)

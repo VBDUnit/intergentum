@@ -14,6 +14,8 @@ OPERATIONS = None
 RECORDING = None
 #: Индексы записей: id записи → `storage.Index`.
 INDEXES = None
+#: Кеш подготовленных исторических позиций.
+POSITION_CACHE = None
 #: Учёт окон gui: `(gui, session)` → `playback.Watch`.
 WINDOWS = None
 #: Мгновенные снимки по сессиям окон. Файлы держит задача выдачи.
@@ -37,7 +39,7 @@ def alive():
 
 def reset():
     global CTX, SETTINGS, MODEL, OPERATIONS, RECORDING, INDEXES, WINDOWS, BREAKPOINTS, SUBSCRIPTIONS, STOP, LIST_VERSION, \
-        OPENS, INSTANT_JOBS
+        OPENS, INSTANT_JOBS, POSITION_CACHE
     from sync.async_floor import AsyncLock, AsyncManualResetEvent
     from sync.atomic import Atomic
     from sync.collections_rw import ReadWriteDict
@@ -48,6 +50,7 @@ def reset():
     OPERATIONS = AsyncLock('recorder.operations')
     RECORDING = Atomic(None)
     INDEXES = ReadWriteDict('recorder.indexes')
+    POSITION_CACHE = None
     WINDOWS = ReadWriteDict('recorder.windows')
     INSTANT_JOBS = ReadWriteDict('recorder.instant-jobs')
     BREAKPOINTS = None

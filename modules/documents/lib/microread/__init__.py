@@ -11641,6 +11641,7 @@ class Limits(_CoreLimits):
     block_char_limit: int = 64 * 1024
     # слово такой длины и короче при нарезке не дробим (небольшой перебор ок).
     max_word_keep: int = 128
+    source_sections: bool = False
 
     # --- xlsx: кластеризация заполненных ячеек листа в md-таблицы ---
     xlsx_radius: int = 8            # радиус склейки соседних ячеек (Чебышёв)
@@ -11852,6 +11853,21 @@ def is_low_contrast(fg, bg, threshold=CONTRAST_INVISIBLE):
 # --------------------------------------------------------------------------
 TINY_FONT_PT = 3.0        # шрифт мельче — микрошрифт
 HUGE_FONT_PT = 200.0      # крупнее — аномалия
+
+
+def docx_run_visibility(vanish, pt, fg, bg):
+    """Код скрытия рана DOCX по разрешённым свойствам."""
+    if vanish:
+        return "vanish"
+    if pt and pt < TINY_FONT_PT:
+        return "tiny_font"
+    if pt and pt > HUGE_FONT_PT:
+        return "huge_font"
+    if isinstance(fg, tuple) and len(fg) >= 3:
+        background = bg if isinstance(bg, tuple) else (255, 255, 255)
+        if is_low_contrast(tuple(fg[:3]), tuple(background[:3])):
+            return "white_on_white"
+    return None
 ACTUALTEXT_MIN_CHARS = 8  # ActualText короче — вероятно лигатура, не инъекция
 
 
@@ -11967,6 +11983,13 @@ __all__ = [
 @dataclass(frozen=True)
 class TextBlock:
     markdown: str
+
+
+@dataclass(frozen=True)
+class SourceSection:
+    kind: str
+    number: int
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -12938,20 +12961,7 @@ class _DocxRenderer:
         """Тип скрытия текущего прогона docx или None (видимый) — по
         РАЗРЕШЁННЫМ свойствам (прямые + стиль знака + стиль абзаца)."""
         self.b.stress(1)
-        if self._vanish:
-            return "vanish"
-        pt = self._run_pt
-        if pt and pt < TINY_FONT_PT:
-            return "tiny_font"
-        if pt and pt > HUGE_FONT_PT:
-            return "huge_font"
-        fg = self._run_color
-        if isinstance(fg, tuple) and len(fg) >= 3:
-            bg = self._run_bg if isinstance(self._run_bg, tuple) \
-                else (255, 255, 255)
-            if is_low_contrast(tuple(fg[:3]), tuple(bg[:3])):
-                return "white_on_white"
-        return None
+        return docx_run_visibility(self._vanish, self._run_pt, self._run_color, self._run_bg)
 
     def text(self, s):
         # Видимый текст рана — ТОЛЬКО содержимое w:t (§17.3.3.31; так же m:t
@@ -13482,6 +13492,8 @@ def _produce_pdf_impl(budget, data, cfg, password=None):
         builder = _BlockBuilder(budget, cfg)
         pages = _collect_pages(doc, budget)
         for pi, (page_ref, res) in enumerate(pages, 1):
+            if cfg.source_sections:
+                yield (SourceSection("page", pi), 0)
             label = "стр. %d" % pi
             for bs in _extract_page(doc, budget, cfg, builder, page_ref, res,
                                     expect_size, label):
@@ -14106,7 +14118,9 @@ def produce_xlsx(budget, data, cfg):
         sheets = _load_workbook_sheets(budget, zf, names)
         xtheme = _load_theme(budget, zf, "xl")     # тема книги (раз на пакет)
         state = {"pen": 1000, "base": cfg.xlsx_cluster_base, "sheet": ""}
-        for nm, path, sheet_state in sheets:
+        for number, (nm, path, sheet_state) in enumerate(sheets, 1):
+            if cfg.source_sections:
+                yield (SourceSection("sheet", number, nm), 0)
             if not path or path not in names:
                 continue
             budget.stress(2)
@@ -15886,7 +15900,9 @@ def produce_pptx(budget, data, cfg):
             budget.release(len(pxml))
         prels = _load_rels(budget, zf, "ppt/presentation.xml", names)
         theme = _load_theme(budget, zf, "ppt")     # тема презентации (раз на пакет)
-        for rid in slide_rids:
+        for number, rid in enumerate(slide_rids, 1):
+            if cfg.source_sections:
+                yield (SourceSection("slide", number), 0)
             budget.stress(2)
             if rid not in prels or prels[rid][0] != "int":
                 continue
