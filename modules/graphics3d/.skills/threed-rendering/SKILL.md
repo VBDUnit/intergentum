@@ -474,8 +474,9 @@ complete pass. Use the report to confirm the actual renderer and sampling.
 - For a designed shot, inspect the actual final image. Check the silhouette against the background, the main
   highlight and the shadow detail. For a grounded subject, check the contact with its support. If a check fails,
   correct the cause on a small frame before spending the final render budget.
-- When the render needs deliberate color or lighting, load `color-and-light` and `images-color-diagnostics`.
-  Measure the render and check suspect areas. Adjust the scene's lights, materials or view settings and
+- When the render needs deliberate color or lighting, load `color-and-light`. If available, load
+  `images-color-diagnostics` to measure exposure, contrast and color balance on a plain test frame before
+  committing to the final render. Measure suspect areas. Adjust the scene's lights, materials or view settings and
   re-render using the same camera and presentation transform. Use an export with the intended exposure and
   tone mapping if the source render is linear float.
 

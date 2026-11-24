@@ -44,6 +44,8 @@ Scene units affect size and light falloff. Use the dimensions reported by the sc
 - The key defines the form. A useful highlight follows the surface and preserves its detail. The background and the material remain distinguishable even when viewed in grayscale.
 - The important shadow has readable detail, and the contact shadow makes the grounded subject sit on the surface. A suspended subject has a deliberate reason to float.
 - Check the corners of a white highlight. A small bright glint can work. A large featureless patch that hides a surface needs a change in aiming, size, power or exposure.
+- If available, load `images-color-diagnostics`. Compare plain test frames from the same camera and exposure
+  to locate an unintended color cast, lost shadow detail or blown highlights.
 
 ## Edge cases
 
