@@ -478,6 +478,32 @@ class StockRightsTest(SnapshotsAsyncContractCase):
                         check = await self.check(tree, value)
                         self.assertEqual(check is True, expected, check)
 
+    async def test_coder_web_denials_override_skill_grants(self):
+        tools = ('web_search', 'open', 'fetch', 'download', 'download_async', 'download_inline',
+                 'get_info', 'get_size', 'get_type', 'get_creation_date', 'get_change_date', 'get_hash')
+        constraint = 'assert: str.length_in_range\nmin: 1\nmax: 2048\n'
+        grants = [
+            {'tool': name, 'arguments': {argument.name: {'constraint': constraint}
+                                         for argument in self.tool(name).arguments if not argument.optional}}
+            for name in tools
+        ]
+        modules = self.kernel.modules
+        with as_module('tester'):
+            await modules.kernel_call_module_function_async('roles', 'roles_set', self.caller, 'coder')
+            generation = self.kernel.activities.kernel_get_feed_generation_atomic(self.caller)
+        with as_module('skills'):
+            await modules.kernel_call_module_function_async('roles', 'roles_replace_skill_grants', self.caller,
+                                                             'test-web', grants, (), generation)
+        with as_module('tester'):
+            for name in (*tools, 'run_python_full', 'run_shell_command_full'):
+                with self.subTest(tool=name):
+                    verdict = modules.kernel_call_module_function_atomic('recognizer', 'recognizer_is_tool_allowed',
+                                                                        self.caller, name)
+                    if name in tools:
+                        self.assertEqual(verdict, {'allowed': False, 'reason': 'denied'})
+                    else:
+                        self.assertTrue(verdict['allowed'], verdict)
+
     async def test_concierge_graph_rejects_coder_roles(self):
         role = os.path.join(ROOT, 'modules', 'roles', '.roles', 'concierge.md')
         right = next(right for right in _rights(role) if right['tool'] == 'static_graph')

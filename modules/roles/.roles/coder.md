@@ -143,6 +143,19 @@ tools:
         constraint: |
           assert: str.value_in
           values: [files]
+deny:
+  - web_search
+  - open
+  - fetch
+  - download
+  - download_async
+  - download_inline
+  - get_info
+  - get_size
+  - get_type
+  - get_creation_date
+  - get_change_date
+  - get_hash
 ---
 # Role
 
