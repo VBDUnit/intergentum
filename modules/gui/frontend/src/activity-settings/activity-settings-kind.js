@@ -6,6 +6,9 @@
    order), у каждой — форма своего модуля (module-tab.js). Открывается из меню активности («Настройки») и значком в
    шапке её чата в панели. Цвет вкладки панели — цвет активности.
 
+   Выбор вкладки модуля общий для настроек активностей в этой панели. Если вкладка не подходит активности,
+   показываем первую из её каталога, сохраняя выбор пользователя.
+
    Свежесть: при показе вкладки панели переспрашиваются все вкладки модулей (запросы маленькие) — так сразу видно,
    какие выключены (нет функций, упали, вне зоны); после своей записи вкладка модуля перечитывается сама.
 
@@ -27,6 +30,7 @@ export const ACTIVITY_SETTINGS = 'activity-settings';
 
 export function defineActivitySettingsKind(panel, { mirror, commands, colors, catalog }) {
   const titles = new Map();
+  let preferredTab = null;
   const nameOf = (id) => {
     const a = mirror.byId.get(id);
     if (a === undefined) return titles.get(id) || id;
@@ -75,6 +79,7 @@ export function defineActivitySettingsKind(panel, { mirror, commands, colors, ca
         dot.hidden = !tone;
       }
       const keyOf = (x) => x.module + '/' + x.tab;
+      const tabToShow = () => list.some(x => keyOf(x) === preferredTab) ? preferredTab : keyOf(list[0]);
       // вкладки для Tabs: подпись, модуль в подсказке, выключенная (нет функций, упал, отказ) — серая (dimmed, Л-30)
       const isOff = (x) => { const st = states.get(keyOf(x)); return !!st && typeof st === 'object'; };
       const tabDescs = () => list.map((x) => ({ id: keyOf(x), label: pickTitle(x.title, Lang.current(), x.tab), title: x.module, dimmed: isOff(x) }));
@@ -119,8 +124,8 @@ export function defineActivitySettingsKind(panel, { mirror, commands, colors, ca
         tabs = Tabs.lease();
         tabs.mount(body, {
           tabs: tabDescs(),
-          active: keyOf(list[0]),
-          onSelect: syncVisible,
+          active: tabToShow(),
+          onSelect: (key) => { preferredTab = key; syncVisible(); },
           renderPanel: (k, host) => { const x = list.find((y) => keyOf(y) === k); if (x) mountPage(x, host); },
           releasePanel: (k) => { const p = pages.get(k); if (p) { p.tab.destroy(); pages.delete(k); } },
         });
@@ -129,9 +134,10 @@ export function defineActivitySettingsKind(panel, { mirror, commands, colors, ca
         probe(false);
       }
       // состояние вкладок, ещё не собранных: тот же get, без формы
-      function probe(refresh) {
+      function probe(refresh, justMounted = null) {
         for (const x of list) {
           const k = keyOf(x);
+          if (k === justMounted) continue;   // первая загрузка уже началась в mountPage
           if (pages.has(k)) { if (refresh) pages.get(k).tab.load(); continue; }
           commands.send(INTENT.ACTIVITY_SETTINGS_GET, { activity: id, module: x.module, tab: x.tab, language: Lang.current() }).then((r) => {
             if (!alive || pages.has(k)) return;
@@ -152,7 +158,17 @@ export function defineActivitySettingsKind(panel, { mirror, commands, colors, ca
       ];
       return {
         el: root,
-        onShow() { panelShown = true; paintHead(); if (list.length) probe(true); syncVisible(); },
+        onShow() {
+          paintHead();
+          if (tabs) {
+            const key = tabToShow();
+            const alreadyMounted = pages.has(key);
+            tabs.setActive(key);
+            probe(true, alreadyMounted ? null : key);
+          }
+          panelShown = true;
+          syncVisible();
+        },
         onHide() { panelShown = false; syncVisible(); },
         destroy() {
           alive = false;

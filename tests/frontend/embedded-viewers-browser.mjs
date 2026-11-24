@@ -2,8 +2,14 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 
 import { createModuleTab } from '../../modules/gui/frontend/src/activity-settings/module-tab.js';
+import { ACTIVITY_SETTINGS, defineActivitySettingsKind } from '../../modules/gui/frontend/src/activity-settings/activity-settings-kind.js';
+import { createActivityCatalog } from '../../modules/gui/frontend/src/activity-settings/catalog.js';
+import { createSettingsFocus } from '../../modules/gui/frontend/src/activity-settings/settings-focus.js';
 import { buildModel } from '../../modules/gui/frontend/src/files/settings/model.js';
 import { Lang } from '../../modules/gui/frontend/src/core/lang/index.js';
+import { Bus } from '../../modules/gui/frontend/src/core/bus.js';
+import { createSidePanel } from '../../modules/gui/frontend/src/panel/side-panel.js';
+import { KIND } from '../../modules/gui/frontend/src/world/world.js';
 import { defineCustomTabKind } from '../../modules/gui/frontend/src/custom-tabs/custom-tabs.js';
 import { setModuleViewers } from '../../modules/gui/frontend/src/viewers/module-viewers.js';
 import { createEmbeddedViewers } from '../../modules/gui/frontend/src/viewers/embedded-viewer.js';
@@ -267,6 +273,74 @@ async function generationSpeed() {
   host.remove();
 }
 
+async function settingsSelection() {
+  const ids = ['agent_first', 'agent_second', 'tool_bridge', 'agent_third'];
+  const off = () => () => {};
+  const mirror = {
+    byId: new Map(ids.map((id, slot) => [id, slot])),
+    A: { id: ids, kind: [KIND.AGENT, KIND.AGENT, KIND.TOOL, KIND.AGENT], toolName: [null, null, 'bridge', null] },
+    watch: off, listen: off,
+  };
+  const tabs = [
+    { module: 'gui', tab: 'look', order: 0, for: ['agent', 'tool'], template: 'label = ""' },
+    { module: 'gui_probe', tab: 'diagnostics', for: ['agent'], template:
+      '#@ refresh_ms = 70\n#@ viewer = "chart"\nlabel = ""' },
+  ];
+  const reads = [];
+  const commands = { async send(name, { activity }) {
+    if (name === 'activity_tabs') return { status: 'done', value: { tabs } };
+    const setting = { value: activity, viewer_data: { n: activity } };
+    if (name === 'activity_settings_get') return { status: 'done', value: { settings: { label: setting } } };
+    if (name === 'activity_setting_get') {
+      reads.push(activity);
+      return { status: 'done', value: { setting } };
+    }
+    throw new Error('unexpected command ' + name);
+  } };
+  const host = add();
+  host.style.cssText = 'position:fixed;inset:0';
+  const panel = createSidePanel({});
+  const catalog = createActivityCatalog(mirror, commands);
+  panel.mount(host);
+  defineActivitySettingsKind(panel, { mirror, commands, catalog });
+  const focus = createSettingsFocus(panel);
+  const diagnostics = 'gui_probe/diagnostics';
+  const activeTab = () => host.querySelector('.side-panel__content:not([hidden]) [role="tab"][aria-selected="true"]')?.dataset.id;
+  async function select(id) {
+    Bus.set('selected', { kind: 'activity', id }, 'graph');
+    await until(() => panel.active?.id === id && activeTab());
+  }
+  try {
+    focus.open(ids[0]);
+    await until(() => activeTab() === 'gui/look');
+    host.querySelector('[role="tab"][data-id="gui_probe/diagnostics"]').click();
+    await until(() => reads.includes(ids[0]) && saw(ids[0]));
+    panel.pin(ACTIVITY_SETTINGS + ':' + ids[0]);
+
+    await select(ids[1]);
+    check(activeTab() === diagnostics, 'switching agents keeps the chosen module tab');
+    await until(() => reads.includes(ids[1]) && saw(ids[1]));
+    const previousReads = reads.filter(id => id === ids[0]).length;
+    check(!panel.contentOf(ACTIVITY_SETTINGS, ids[0]).el.querySelector('iframe'),
+      'the previous pinned settings stop their viewer on hide');
+    await tick(160);
+    check(reads.filter(id => id === ids[0]).length === previousReads, 'the previous agent stops field polling');
+
+    await select(ids[2]);
+    check(activeTab() === 'gui/look', 'an activity without the chosen tab falls back to its first tab');
+    await select(ids[3]);
+    check(activeTab() === diagnostics, 'fallback preserves the choice for the next compatible agent');
+    host.querySelector('.side-panel__content:not([hidden]) [role="tab"][data-id="gui/look"]').click();
+    await select(ids[0]);
+    check(activeTab() === 'gui/look', 'a manual selection also carries over to already open settings');
+  } finally {
+    focus.destroy();
+    panel.destroy();
+    catalog.destroy();
+    host.remove();
+  }
+}
+
 try {
   if (!Lang.has('ru')) Lang.define('ru', 'Russian');
   if (!Lang.has('en')) Lang.define('en', 'English');
@@ -286,6 +360,7 @@ try {
   });
   await hiddenMount();
   await settings();
+  await settingsSelection();
   const a = custom(true), b = custom(false);
   await until(() => saw(a.marker) && saw(b.marker));
   const frame = a.tab.el.querySelector('iframe');
