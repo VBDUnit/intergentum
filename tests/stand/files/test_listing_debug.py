@@ -56,6 +56,16 @@ class ListingDebugTest(FilesStandCase):
         result = self.kernel.kernel_load_yaml_non_atomic(messages[-1])
         self.assertIn('refused', result)
 
+    async def test_pruned_folders_never_reach_enumeration(self):
+        self.write('debug-prune/recordings/.folder.toml', '[folder]\nexclude_from_file_search = true\n')
+        self.write('debug-prune/recordings/recorded.txt', 'a')
+        self.enable()
+        messages = await self.captured(path='debug-prune', max_depth='2', format='yaml')
+        diagnostics = [message for message in messages if message.startswith('[list_dir #')]
+        self.assertTrue(any('excluded_from_search' in message and '/recordings' in message for message in diagnostics))
+        self.assertFalse(any('BEGIN enumerate' in message and '/recordings' in message for message in diagnostics))
+        self.assertNotIn('recorded.txt', messages[-1])
+
     async def test_empty_text_result_is_after_diagnostics(self):
         self.write('debug-empty/a.txt', 'a')
         self.enable()

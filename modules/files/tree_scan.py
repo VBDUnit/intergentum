@@ -40,6 +40,7 @@ from sync.async_floor import AsyncManualResetEvent
 
 DIR_LIST = act_names.async_twin(act_names.FS_DIR_LIST_ACT_NAME)
 FILE_READ = act_names.async_twin(act_names.FS_FILE_READ_ACT_NAME)
+BINARY_READ = act_names.async_twin(act_names.FS_BINARY_READ_ACT_NAME)
 FILE_INFO = act_names.async_twin(act_names.FS_FILE_INFO_ACT_NAME)
 #: Ключ корня рабочей папки в `state.TREE_ROOTS`; корни дисков — по точке монтирования.
 WORKDIR_KEY = ':working_dir'
@@ -382,11 +383,12 @@ async def _list(root, path):
 
 
 class FolderMark:
-    """Описание папки: запечатана ли, значок `(байты, тип)` или `None`, имя файла значка."""
-    __slots__ = ('sealed', 'look', 'icon')
+    """Описание папки: запечатана ли, исключена ли из поиска и какой у неё значок."""
+    __slots__ = ('sealed', 'look', 'icon', 'exclude_from_file_search')
 
-    def __init__(self, sealed=False, look=None, icon=None):
+    def __init__(self, sealed=False, look=None, icon=None, *, exclude_from_file_search=False):
         self.sealed, self.look, self.icon = sealed, look, icon
+        self.exclude_from_file_search = exclude_from_file_search
 
 
 async def _descriptor(root, path, *, with_icon=True):
@@ -394,14 +396,18 @@ async def _descriptor(root, path, *, with_icon=True):
     (SVG или PNG, не больше `ICON_MAX` байт), `sealed` — в дереве как файл, внутрь не заходить. Нет описания —
     обычная папка; описание битое или значок негодный — WARNING с причиной (раз на папку и причину), то, что годно,
     берётся (битый значок — без значка; битый файл описания — обычная папка)."""
-    found = await _info(root, child_path(path, DESCRIPTOR))
+    descriptor = child_path(path, DESCRIPTOR)
+    found = await _info(root, descriptor)
     if found is None or not found.is_file:
         return FolderMark()
     if found.size > DESCRIPTOR_MAX:
         _warn(path, f'{DESCRIPTOR} is larger than {DESCRIPTOR_MAX} bytes')
         return FolderMark()
     try:
-        data = await _run(root, FILE_READ, child_path(path, DESCRIPTOR))
+        data = await _run(root, BINARY_READ, descriptor, 0, DESCRIPTOR_MAX + 1)
+        if len(data) > DESCRIPTOR_MAX:
+            _warn(path, f'{DESCRIPTOR} is larger than {DESCRIPTOR_MAX} bytes')
+            return FolderMark()
         folder = tomllib.loads(data.decode('utf-8')).get('folder', {})
     except OSError:
         return FolderMark()
@@ -415,17 +421,25 @@ async def _descriptor(root, path, *, with_icon=True):
     if not isinstance(sealed, bool):
         _warn(path, f'{DESCRIPTOR}: sealed must be true or false')
         sealed = False
+    excluded = folder.get('exclude_from_file_search', False)
+    if not isinstance(excluded, bool):
+        _warn(path, f'{DESCRIPTOR}: exclude_from_file_search must be true or false')
+        excluded = False
+    mark = FolderMark(sealed, exclude_from_file_search=excluded)
     icon = folder.get('icon')
     if icon is None:
-        return FolderMark(sealed)
+        return mark
     if not isinstance(icon, str) or not icon or '/' in icon or '\\' in icon or icon in ('.', '..'):
         _warn(path, f'{DESCRIPTOR}: icon must be a file name in the same folder')
-        return FolderMark(sealed)
-    return FolderMark(sealed, await _icon(root, path, icon) if with_icon else None, icon)
+        return mark
+    mark.icon = icon
+    if with_icon:
+        mark.look = await _icon(root, path, icon)
+    return mark
 
 
 async def folder_mark(path):
-    """Описание для list_dir: та же проверка TOML, значок для текстового листинга читать не нужно."""
+    """Описание для файловых тулов: та же проверка TOML, без чтения значка."""
     return await _descriptor(None, path, with_icon=False)
 
 

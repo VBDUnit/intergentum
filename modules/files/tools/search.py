@@ -16,7 +16,7 @@
 import bisect
 
 from kernel.modules.model import FUNCTION_ASYNC
-from modules.files import fuzzy, globbing, state, texts, textio
+from modules.files import fuzzy, globbing, state, texts, textio, tree_scan
 from modules.files.tools import paths as pathing
 from modules.files.tools import textfile
 from modules.files.tools.common import (GROUP_SEARCH, RESTART, TIMEOUT_HEAVY, argument, as_bool, as_choice, as_int,
@@ -230,14 +230,23 @@ async def search_files(query, path=None, scope=None, mode=None, include=None, ma
     target = await textfile.info(located.path)
     if target is not None and not target.is_dir:
         return await _in_file(located.path, target, scope, chosen_scope, matcher, around, max_results)
-    root = located.path.rstrip('/') or '/'
+    root = located.path
     limits = _Limits(depth, scan if not by_content else settings.search_max_scan_names, scan, seconds,
                      results)
     found = []
     seen = []
+    excluded = 0
     stack = [(root, 1)]
     while stack and limits.hit is None:
+        if limits.watch.expired:
+            limits.stop('search_cut_time')
+            break
         folder, level = stack.pop()
+        if settings.respect_search_excludes and (await tree_scan.folder_mark(folder)).exclude_from_file_search:
+            if level == 1:
+                return texts.text('search_excluded_root', path=located.path)
+            excluded += 1
+            continue
         try:
             listed = sorted(await textfile.entries(folder), key=lambda entry: entry.name.casefold())
         except (PermissionError, FileNotFoundError, NotADirectoryError):
@@ -290,6 +299,8 @@ async def search_files(query, path=None, scope=None, mode=None, include=None, ma
     tail = None
     if limits.hit is not None:
         tail = texts.text(limits.hit, results=limits.results, scan=scan, seconds=limits.seconds)
+    if excluded:
+        tail = joined(texts.text('search_excluded_folders', count=excluded), tail)
     if not found:
         similar = ()
         if not by_content and match_mode == 'text':
@@ -331,10 +342,12 @@ def descriptors():
     return (
         tool(search_files, GROUP_SEARCH, 'Найти файлы и папки по имени или строки по содержимому: подстрока (text), '
              'слово целиком (word), маска * ? [..] (glob) или регулярное выражение (regex). Регистр учитывается, '
-             'только если в запросе есть заглавная буква. Ответ: пути или «путь:строка: текст».',
+             'только если в запросе есть заглавная буква. По умолчанию пропускает содержимое папок, исключённых '
+             'через .folder.toml. Ответ: пути или «путь:строка: текст».',
              'Find files and folders by name or lines by content: a substring (text), a whole word (word), a * ? [..] '
              'mask (glob) or a regular expression (regex). Case matters only when the query has a capital letter. '
-             'The answer: paths or «path:line: text».',
+             'By default, skips the contents of folders excluded through .folder.toml. The answer: paths or '
+             '«path:line: text».',
              (argument('query', 'что ищем', 'what to find'),
               argument('path', 'где искать (по умолчанию — рабочая папка)', 'where to search (the working folder '
                        'by default)', optional=True),

@@ -73,6 +73,33 @@ class ListingLimitsTest(FilesStandCase):
         self.assertEqual([row['name'] for row in value['entries']],
                          ['d000', 'd001', '.folder.toml', 'f000.txt', 'f001.txt'])
 
+    async def test_recursive_listing_shows_marked_folder_without_opening_it(self):
+        vault = f'{self.folder}/recordings'
+        self.write(f'{vault}/.folder.toml', '[folder]\nexclude_from_file_search = true\n')
+        self.write(f'{vault}/hidden.txt', 'recorded')
+        self.write(f'{self.folder}/src/current.txt', 'current')
+        value = await self.listing(max_depth='2')
+        marked, ordinary = value['entries']
+        self.assertEqual(marked['name'], 'recordings')
+        self.assertTrue(marked['search_excluded'])
+        self.assertNotIn('entries', marked)
+        self.assertEqual(ordinary['entries'][0]['name'], 'current.txt')
+        filtered = await self.listing(max_depth='3', filter='*.txt;??only_files??')
+        self.assertEqual([row['name'] for row in filtered['entries']], ['current.txt'])
+        text = await self.call('list_dir', path=vault, max_depth='2')
+        self.assertIn('excluded from traversal', text)
+        self.assertIn('max_depth=1', text)
+        yaml = await self.call('list_dir', path=vault, max_depth='2', format='yaml')
+        root = self.kernel.kernel_load_yaml_non_atomic(yaml)
+        self.assertTrue(root['search_excluded'])
+        self.assertNotIn('total_files', root)
+        self.assertIn('hidden.txt', await self.call('list_dir', path=vault, max_depth='1'))
+        settings = self.module_state.SETTINGS
+        self.module_state.SETTINGS = dataclasses.replace(settings, tools=dataclasses.replace(
+            settings.tools, respect_search_excludes=False))
+        self.addCleanup(setattr, self.module_state, 'SETTINGS', settings)
+        self.assertIn('hidden.txt', await self.call('list_dir', path=self.folder, max_depth='2'))
+
     async def test_filter_applies_before_limit_and_counts_are_unfiltered(self):
         self.populate(4)
         self.write(f'{self.folder}/z.py', 'x')

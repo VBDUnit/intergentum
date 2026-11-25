@@ -103,6 +103,7 @@ class ToolsSettings:
     sealed_max_folders_per_folder: int = 10
     get_markdown_toc_level: int = 5
     list_filter: str = '*'
+    respect_search_excludes: bool = True
     search_content_ext: str = '*text'
     search_content_max_size: int = 524288
     search_max_depth: int = 16

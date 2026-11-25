@@ -6,6 +6,8 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import dataclasses
+import importlib
+from unittest.mock import patch
 
 from tests.stand.files.test_tools_reading import ToolsCase
 
@@ -98,6 +100,27 @@ class SearchTest(ToolsCase):
         by_name = await self.call('search_files', query='concept', path=self.rel('docs/concept.md'), scope='names')
         self.assertIn('is a file', by_name, 'по именам ищут в папке: честный отказ, не «ничего не найдено»')
         self.assertNotIn('nothing found', by_name)
+
+    async def test_search_prunes_marked_folders_before_enumeration(self):
+        self.put('recordings/.folder.toml', '[folder]\nexclude_from_file_search = true\n')
+        self.put('recordings/recorded.txt', 'rare marker\n')
+        self.put('src/current.txt', 'rare marker\n')
+        textfile = importlib.import_module('modules.files.tools.textfile')
+        with patch.object(textfile, 'entries', wraps=textfile.entries) as entries:
+            answer = await self.call('search_files', query='rare marker', path=self.rel(), scope='content')
+        self.assertIn('current.txt:1:', answer)
+        self.assertIn('folders skipped due to .folder.toml: 1', answer)
+        self.assertNotIn('recorded.txt', answer)
+        self.assertFalse(any(call.args[0].endswith('/recordings') for call in entries.await_args_list))
+        names = await self.call('search_files', query='recordings', path=self.rel(), scope='folders')
+        self.assertIn('/recordings/', names)
+        root = await self.call('search_files', query='recorded', path=self.rel('recordings'))
+        self.assertIn('excluded from search', root)
+        direct = await self.call('search_files', query='rare marker', path=self.rel('recordings/recorded.txt'))
+        self.assertIn('recorded.txt:1:', direct)
+        self.limited(respect_search_excludes=False)
+        answer = await self.call('search_files', query='rare marker', path=self.rel(), scope='content')
+        self.assertIn('recorded.txt:1:', answer)
 
     async def test_tool_has_few_arguments(self):
         info, _by_alias = self.kernel.tools.kernel_find_tool_atomic('search_files')

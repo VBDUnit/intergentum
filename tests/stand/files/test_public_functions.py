@@ -397,19 +397,28 @@ class FilesMenuStand(FilesStandCase):
         file_ = await self.call('gui_files_menu_state', {'kind': 'f', 'path': '/w/a'}, ['seal'], {})
         self.assertFalse(file_['items']['seal']['visible'])
 
-    async def test_click_writes_the_descriptor_keeping_the_icon(self):
+    async def test_click_updates_sealed_keeping_other_descriptor_keys_and_comments(self):
         folder = os.path.join(self.workspace, 'menu_rec')
-        self.write('menu_rec/.folder.toml', '[folder]\nicon = "mark.svg"\n')
+        original = ('# Folder settings\n[folder]\nicon = "mark.svg"\nexclude_from_file_search = true\n'
+                    '\n[other]\nkey = "value"\n')
+        self.write('menu_rec/.folder.toml', original)
         action = self.Action()
         self.assertIsNone(await self.call('gui_files_menu_click', {'kind': 'd', 'path': folder}, 'seal', {},
                                           action=action))
         (tool, args), = action.calls
         self.assertEqual(tool, 'write_file')
         self.assertTrue(args['path'].endswith('.folder.toml'))
-        self.assertEqual(args['text'], '[folder]\nicon = "mark.svg"\nsealed = true\n')
+        self.assertIn('expect', args)
+        self.assertEqual(args['text'], original.replace('\n\n[other]', '\nsealed = true\n\n[other]'))
+        self.write('menu_rec/.folder.toml', args['text'])
         action = self.Action()
         await self.call('gui_files_menu_click', {'kind': 'd', 'path': folder}, 'unseal', {}, action=action)
-        self.assertEqual(action.calls[0][1]['text'], '[folder]\nicon = "mark.svg"\n')
+        self.assertEqual(action.calls[0][1]['text'], original.replace('\n\n[other]', '\nsealed = false\n\n[other]'))
+        self.write('menu_rec/.folder.toml', '[folder\n')
+        action = self.Action()
+        self.assertIn('could not update .folder.toml', await self.call(
+            'gui_files_menu_click', {'kind': 'd', 'path': folder}, 'seal', {}, action=action))
+        self.assertEqual(action.calls, [])
         self.assertIn('путь', await self.call('gui_files_menu_click', {'kind': 'd'}, 'seal', {'language': 'ru'},
                                               action=self.Action()))
 

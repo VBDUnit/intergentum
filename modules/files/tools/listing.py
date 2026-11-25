@@ -146,12 +146,19 @@ def _filter(value):
     return next(iter(chosen), 'both'), tuple(patterns) or ('*',)
 
 
-async def _limited_entries(folder, trace, *, mode, patterns, limit, descend):
+async def _limited_entries(folder, trace, *, mode, patterns, limit, descend, respect_search_excludes):
     """Сначала имена/виды, затем ограниченная выборка; размеры здесь не запрашиваются.
 
     Счётчики — все непосредственные дети до фильтра. Лимиты — только подходящие к показу записи.
     nsmallest хранит ограниченную выборку, а не сортирует целиком многотысячный каталог.
     """
+    mark = None
+    if respect_search_excludes:
+        with trace.step('descriptor', path=folder):
+            mark = await tree_scan.folder_mark(folder)
+        if mark.exclude_from_file_search:
+            trace.note('excluded_from_search', path=folder)
+            return (), {'search_excluded': True}
     with trace.step('enumerate', path=folder):
         try:
             listed = (await state.CTX.kernel_get_act_atomic(ASYNC_NAME).run_async(folder)).value
@@ -160,10 +167,11 @@ async def _limited_entries(folder, trace, *, mode, patterns, limit, descend):
             return (), dict(total_files=0, total_folders=0, files_cut=False, folders_cut=False)
         trace.note('enumerated', path=folder, count=len(listed))
     file_limit = folder_limit = limit
-    if any(entry.name == tree_scan.DESCRIPTOR for entry in listed):
+    if mark is None and any(entry.name == tree_scan.DESCRIPTOR for entry in listed):
         with trace.step('descriptor', path=folder):
             mark = await tree_scan.folder_mark(folder)
-            trace.note('descriptor_value', path=folder, sealed=mark.sealed)
+    if mark is not None:
+        trace.note('descriptor_value', path=folder, sealed=mark.sealed)
         if mark.sealed:
             file_limit = min(file_limit, state.SETTINGS.tools.sealed_max_files_per_folder)
             folder_limit = min(folder_limit, state.SETTINGS.tools.sealed_max_folders_per_folder)
@@ -218,7 +226,16 @@ async def list_dir(path, filter=None, max_depth=None, max_lines=None, max_line_l
     # Невидимые папки не должны создавать неограниченную работу без единой строки результата.
     visit_limit = line_limit * depth_limit
     trace.note('enter', path=located.path, depth=1, stack_size=1)
-    listed, root_limits = await _limited_entries(located.path, trace, descend=depth_limit > 1, **selection)
+    recursive = depth_limit > 1
+    respect_search_excludes = settings.respect_search_excludes
+    listed, root_limits = await _limited_entries(located.path, trace, descend=recursive,
+                                                 respect_search_excludes=recursive and respect_search_excludes,
+                                                 **selection)
+    if root_limits.get('search_excluded'):
+        with trace.step('result', format=form, count=0):
+            if form == FORMAT_YAML:
+                return listing_output.yaml_answer(dict(path=located.path, entries=[], **root_limits), width)
+            return listing_output.text_line(texts.text('listing_search_excluded_root', path=located.path), width)
     stack = [(iter(listed), located.path.rstrip('/'), 1, root, root_limits, False)]
     while stack:
         iterator, folder, depth, children, folder_limits, collapsed = stack[-1]
@@ -260,7 +277,14 @@ async def list_dir(path, filter=None, max_depth=None, max_lines=None, max_line_l
                 child = folder + '/' + entry.name
                 nested = []
                 trace.note('enter', path=child, depth=depth + 1, stack_size=len(stack) + 1)
-                listed, limits = await _limited_entries(child, trace, descend=depth + 1 < depth_limit, **selection)
+                listed, limits = await _limited_entries(child, trace, descend=depth + 1 < depth_limit,
+                                                        respect_search_excludes=respect_search_excludes, **selection)
+                if limits.get('search_excluded'):
+                    if visible and form == FORMAT_YAML:
+                        node.update(limits)
+                    elif visible:
+                        lines[-1] += '  ' + texts.text('listing_search_excluded')
+                    continue
                 if form == FORMAT_YAML and visible:
                     node['entries'] = nested
                     node.update(limits)
@@ -327,9 +351,11 @@ def descriptors():
     path = argument('path', PATH_RU, PATH_EN)
     return (
         tool(list_dir, GROUP_LISTING, 'Содержимое папки: папки первыми, файлы с размерами; по умолчанию один уровень, '
-             'глубже — деревом. Неполный список — уточни path/filter. Путь с ...[*path_was_clamped*]... сокращён: '
+             'глубже — деревом. По умолчанию рекурсия пропускает папки, исключённые через .folder.toml. '
+             'Неполный список — уточни path/filter. Путь с ...[*path_was_clamped*]... сокращён: '
              'не передавай его другим тулам.', 'List a folder: folders first, files with sizes; one level by default, '
-             'deeper as a tree. For a partial listing narrow path/filter. Paths with ...[*path_was_clamped*]... '
+             'deeper as a tree. By default, recursion skips folders excluded through .folder.toml. '
+             'For a partial listing narrow path/filter. Paths with ...[*path_was_clamped*]... '
              'are abbreviated: do not pass them to other tools.',
              (path,
               argument('filter', 'маски имён через «;»; ??only_dirs?? — только папки, ??only_files?? — только файлы '

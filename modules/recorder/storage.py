@@ -6,7 +6,8 @@
 без него — `<папка настроек>/recorder/recordings`. Запись — папка `<слово>_<ГГГГММДД_ЧЧММСС>`; кадр — файл
 `<ГГГГММДД_ЧЧММСС_ммм>_<номер>_<I|P>.frame`; тела — `bodies/`, их пишет дверь ядра `kernel_write_snapshot_async`.
 В папке записи ещё описание папки модуля файлов `.folder.toml` и значок `recording.svg` (арх files §4 «Описание
-папки», v26.157): в дереве «Файлы и настройки» запись — со своим значком и не раскрывается.
+папки», v26.157): в дереве «Файлы и настройки» запись — со своим значком и не раскрывается. Описание в корне
+хранилища исключает его из рекурсивного поиска по файлам.
 
 Номер кадра в имени — ради цепочки: пустые P на диск не пишутся, а загрузка ядра требует, чтобы база каждого P была
 номером предыдущего кадра (пустой — тоже кадр). Пропуски заполняются пустышками `EMPTY_MAGIC` при чтении (`chain`).
@@ -14,7 +15,11 @@
 Индекс записи — кеш в памяти по именам файлов, без открытия кадров; у идущей записи его дополняет писалка."""
 import os
 import re
+import tomllib
+from contextlib import suppress
 
+from kernel.lib.toml_update import update_values
+from kernel.notifications import SEVERITY_WARNING
 from kernel.serialization.format import EMPTY_MAGIC
 from kernel.snapshots.model import FRAME_I, FRAME_P
 from sync.collections_rw import ReadWriteList
@@ -33,6 +38,9 @@ TOKEN = re.compile(r'^[A-Za-z0-9_\-]{1,128}$')
 NAME_ATTEMPTS = 8
 #: Описание папки для модуля файлов: значок в той же папке, «не раскрывать».
 DESCRIPTOR = '.folder.toml'
+DESCRIPTOR_MAX = 16 * 1024
+ROOT_EXCLUDE_KEY = 'exclude_from_file_search'
+ROOT_DESCRIPTOR_TEXT = f'[folder]\n{ROOT_EXCLUDE_KEY} = true\n'.encode('utf-8')
 ICON = 'recording.svg'
 DESCRIPTOR_TEXT = f'[folder]\nicon = "{ICON}"\nsealed = true\n'.encode('utf-8')
 ICON_SOURCE = os.path.join(os.path.dirname(__file__), 'assets', ICON)
@@ -45,6 +53,7 @@ DELETE_FILE_ACT = 'fs.file.delete_async'
 EXISTS_ACT = 'fs.file.exists_async'
 RENAME_ACT = 'fs.file.rename_async'
 READ_ACT = 'fs.binary.read_async'
+READ_PROTECTED_ACT = 'fs.binary.read_protected_async'
 WRITE_ACT = 'fs.binary.write_async'
 
 
@@ -159,6 +168,7 @@ async def create_recording(moment):
     if path is None:
         raise OSError(reason)
     await run_act(CREATE_ACT, path, True)
+    await mark_root(path)
     stamp = moment.strftime('%Y%m%d_%H%M%S')
     ctx = state.CTX
     name = None
@@ -181,11 +191,41 @@ async def create_recording(moment):
     return index
 
 
+async def mark_root(path):
+    """Поставить метку на хранилище записей. Явное решение оператора и остальные поля TOML сохраняются."""
+    target = os.path.join(path, DESCRIPTOR)
+    try:
+        try:
+            previous = await run_act(READ_PROTECTED_ACT, target, DESCRIPTOR_MAX)
+        except FileNotFoundError:
+            with suppress(FileExistsError):
+                await run_act(WRITE_ACT, target, ROOT_DESCRIPTOR_TEXT, False)
+            return
+        text = previous['data'].decode('utf-8')
+        folder = tomllib.loads(text).get('folder', {})
+        if isinstance(folder, dict) and ROOT_EXCLUDE_KEY in folder:
+            return
+        updated = update_values(text, {('folder', ROOT_EXCLUDE_KEY): True}).encode('utf-8')
+        if len(updated) > DESCRIPTOR_MAX:
+            raise ValueError(f'{DESCRIPTOR} would exceed {DESCRIPTOR_MAX} bytes')
+        temporary = target + '.' + state.CTX.kernel_random_bytes_atomic(16).hex() + TEMP_SUFFIX
+        try:
+            await run_act(WRITE_ACT, temporary, updated)
+            if await run_act(READ_PROTECTED_ACT, target, DESCRIPTOR_MAX) != previous:
+                raise OSError('folder descriptor changed during update')
+            await run_act(RENAME_ACT, temporary, target)
+        finally:
+            with suppress(FileNotFoundError):
+                await run_act(DELETE_FILE_ACT, temporary)
+    except (OSError, ValueError) as error:
+        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'recorder.folder_mark_failed',
+                                       {'recording': path, 'reason': str(error)})
+
+
 async def mark_folder(name, path):
     """Папка записи в дереве файлов — запись: значок и «не раскрывать». Сначала значок, потом описание: появившееся
     описание модуль файлов читает сразу и находит значок на месте. Описание уже есть — не трогаем; значок другой
     (сменился значок модуля) — переписываем. Отказ диска — WARNING, запись живёт (в дереве — обычная папка)."""
-    from kernel.notifications import SEVERITY_WARNING
     try:
         icon = await run_act(READ_ACT, ICON_SOURCE)
         icon_path = os.path.join(path, ICON)
@@ -208,6 +248,7 @@ async def scan():
     live = recording.index.name if recording is not None else None
     found = {}
     if path is not None and await run_act(EXISTS_ACT, path):
+        await mark_root(path)
         for entry in await run_act(LIST_ACT, path):
             if not entry.is_dir or RECORDING_NAME.match(entry.name) is None or entry.name == live:
                 continue

@@ -157,7 +157,10 @@ class FolderLookTest(RecorderStandCase):
         return described, icon
 
     async def test_new_recording_is_sealed_with_icon(self):
+        self.assertFalse(os.path.exists(self.root_dir))
         recording = await self.record_some(('a',))
+        with open(os.path.join(self.root_dir, '.folder.toml'), 'rb') as file:
+            self.assertEqual(tomllib.load(file), {'folder': {'exclude_from_file_search': True}})
         described, icon = self.look(recording)
         self.assertEqual(described, {'icon': 'recording.svg', 'sealed': True})
         self.assertIn(b'<svg', icon)
@@ -178,6 +181,23 @@ class FolderLookTest(RecorderStandCase):
         self.assertIn(b'<circle', self.look(recording)[1], 'сменившийся значок модуля переписан')
         loud = [n for n in self.notifications(self.kernel) if n.severity in ('WARNING', 'ERROR', 'CRITICAL')]
         self.assertEqual(loud, [], [f'{n.severity} {n.code}' for n in loud])
+
+    async def test_scan_adds_the_root_marker_and_preserves_existing_settings(self):
+        os.makedirs(self.root_dir)
+        path = os.path.join(self.root_dir, '.folder.toml')
+        original = '# Root settings\n[folder]\nicon = "mark.svg"\n\n[other]\nkey = "value"\n'
+        with open(path, 'w', encoding='utf-8') as file:
+            file.write(original)
+        await self.module('storage').scan()
+        with open(path, encoding='utf-8') as file:
+            self.assertEqual(file.read(), original.replace('\n\n[other]', '\nexclude_from_file_search = true\n\n[other]'))
+        custom = original.replace('\n\n[other]', '\nexclude_from_file_search = false\n\n[other]')
+        with open(path, 'w', encoding='utf-8') as file:
+            file.write(custom)
+        await self.module('storage').scan()
+        with open(path, encoding='utf-8') as file:
+            self.assertEqual(file.read(), custom)
+        self.assertEqual(os.listdir(self.root_dir), ['.folder.toml'])
 
 
 class QuietTest(RecorderStandCase):

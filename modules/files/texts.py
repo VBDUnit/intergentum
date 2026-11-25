@@ -93,6 +93,9 @@ FIXED = {
                             'en': 'max_line_length={width}: YAML with max_depth={depth} needs at least {minimum} '
                                   'characters including indentation and the clamp marker'},
     'listing_empty': {'ru': '{path}: ничего', 'en': '{path}: nothing'},
+    'listing_search_excluded': {'ru': '(исключена из обхода)', 'en': '(excluded from traversal)'},
+    'listing_search_excluded_root': {'ru': '{path}: папка исключена из обхода. Для просмотра укажи max_depth=1.',
+                                     'en': '{path}: folder excluded from traversal. To list it, use max_depth=1.'},
     'listing_totals': {'ru': '(всего в папке {files} файлов и {folders} подпапок)',
                        'en': '({files} files and {folders} subfolders in this folder in total)'},
     'file_info': {'ru': 'файл {path}\nразмер: {size} байт\nизменён: {modified}\nсоздан: {created}\nправа: {mode}\nштамп: {stamp}',
@@ -188,6 +191,10 @@ FIXED = {
                           'en': 'the regex mode is not available now — search in the text or glob mode'},
     'regex_error': {'ru': 'регулярное выражение «{pattern}»: {reason}', 'en': 'the regular expression «{pattern}»: {reason}'},
     'search_nothing': {'ru': 'ничего не найдено', 'en': 'nothing found'},
+    'search_excluded_root': {'ru': '{path}: папка исключена из поиска через .folder.toml',
+                             'en': '{path}: folder excluded from search through .folder.toml'},
+    'search_excluded_folders': {'ru': '… папок пропущено по настройке .folder.toml: {count}',
+                                'en': '… folders skipped due to .folder.toml: {count}'},
     'search_names_in_file': {'ru': '«{path}» — файл, а не папка: по именам ищут в папке; в этом файле — scope=content',
                              'en': '«{path}» is a file, not a folder: names are searched in a folder; inside this file '
                                    '— scope=content'},

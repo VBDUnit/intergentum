@@ -132,6 +132,10 @@ sealed_max_files_per_folder = 10
 sealed_max_folders_per_folder = 10
 
 #@ group = { ru = "Поиск", en = "Search" }
+#@ title = { ru = "Пропускать папки, исключённые из поиска", en = "Skip folders excluded from file search" }
+#@ help = { ru = "search_files и рекурсивный list_dir пропускают содержимое папок с exclude_from_file_search = true в секции [folder] файла .folder.toml.", en = "search_files and recursive list_dir skip the contents of folders with exclude_from_file_search = true in the [folder] section of .folder.toml." }
+#@ default = true
+respect_search_excludes = true
 #@ title = { ru = "Расширения поиска по содержимому", en = "Extensions for content search" }
 #@ help = { ru = "Список через «;» (например «*.py;*.md») или «*text» — все файлы, которые выглядят текстовыми.", en = "A «;»-separated list (for example «*.py;*.md») or «*text» — every file that looks like text." }
 #@ default = "*text"
