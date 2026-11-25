@@ -16,7 +16,7 @@
    пока показывает мир модуля вместо живого (app/main.js по app/world-view.js): дерево тогда — из кадров модуля, а
    уточнения (fs_list) окно на это время отклоняет само.
 
-   Раскрытые папки помнятся в браузере (по пути корня: id записей стабильны, пока живёт модуль файлов).
+   Раскрытые папки помнятся по пути корня до перезагрузки страницы. При загрузке открыты только корни модуля файлов.
 
    API: entriesOf(id) → { entries, more, loading, error } | null; roots(); isOpen(id); toggle(id); open(id);
    entry(id) → запись | null (из любой известной папки); learn(кортежи) — пополнить справочник; live; setLive(on, at?); watch(fn) → снять; destroy().
@@ -27,15 +27,10 @@
 import { INTENT } from '../link/commands.js';
 import { NOTICE } from '../stream/command/schema.js';
 import { createSettingsRoot } from './settings-root.js';
-import { loadValue, saveValue } from '../core/local-store.js';
 
-const KEY = 'fmaos.files.open';
 const REFRESH_MS = 200;
 const REFINE_COOLDOWN_MS = 2000;
 const DIR_KINDS = new Set(['d', 'w', 'v']);
-
-function readOpen() { const v = loadValue(KEY, null); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
-function writeOpen(v) { saveValue(KEY, v); }
 
 // запись кадра (объект из воркера) или ответа fs_list (кортеж) → одна форма
 // запечатанная папка (флаг 8, описание папки) — не раскрывается; свой значок приходит только в слепке кадров
@@ -61,7 +56,8 @@ export function createFilesState(mirror, commands) {
   const askedAt = new Map();         // id папки → когда последний раз уточняли (performance.now) — кулдаун
   const known = new Map();           // id → запись (из слепка и уточнений) — для вкладки файла и подписей
   const watchers = new Set();
-  let live = true, at = null, timer = 0, saved = readOpen(), lastWatch = '';
+  const expansionsByRoot = new Map();
+  let live = true, at = null, timer = 0, lastWatch = '';
   // Уточнения у бекенда нет (ответ unavailable — возможность ещё не сделана): дерево — слепок из кадров, это не ошибка
   // и не повод спрашивать снова. Снова спросить — с новым миром (I-кадр: бекенд мог смениться).
   let refineOff = false;
@@ -190,11 +186,10 @@ export function createFilesState(mirror, commands) {
   function save() {
     const k = rootKey();
     if (!k) return;
-    saved[k] = { open: [...open], closedRoots: [...closedRoots], extraOpen: [...extraOpen] };
-    writeOpen(saved);
+    expansionsByRoot.set(k, { open: [...open], closedRoots: [...closedRoots], extraOpen: [...extraOpen] });
   }
   function restore() {
-    const k = rootKey(), v = k && saved[k];
+    const v = expansionsByRoot.get(rootKey());
     open.clear(); closedRoots.clear(); extraOpen.clear();
     if (v) { for (const id of v.open || []) open.add(id); for (const id of v.closedRoots || []) closedRoots.add(id); for (const id of v.extraOpen || []) extraOpen.add(id); }
   }
