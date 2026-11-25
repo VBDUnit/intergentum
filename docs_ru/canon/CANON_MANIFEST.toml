@@ -45,7 +45,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_model_routing_selection.md" = "a09020c452dd5637e47cfe5a449cc50e"
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
 "docs_ru/canon/architecture/modules/architecture_module_archives.md" = "cbdabe69967b5f1b2312729477d935fc"
-"docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "f3f389c3c4c2126e28049f4fbdae3ea0"
+"docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "75efa0cf59c78b81ebb337cf978f78ff"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "0c8882b5d9fbccd929a2413b469613a5"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "c1a3929f300829fb932ff1706dbd37a9"
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
@@ -1446,4 +1446,9 @@ files = 158
 [[history]]
 date = "2026-11-25"
 verdict = "owner-2026-11-25: document annotated idle guard replies and confirmed departures"
+files = 158
+
+[[history]]
+date = "2026-11-25"
+verdict = "owner-2026-11-25: document the autocompression tail budget"
 files = 158
