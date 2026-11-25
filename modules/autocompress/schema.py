@@ -13,7 +13,7 @@ class Monitor:
 class Thresholds:
     threshold_percent: int = 80
     threshold_tokens_abs: int = 0
-    keep_last_percent_of_tokens: float = 10.0
+    keep_last_percent_of_tokens: float = 4.6875  # 6000 токенов при окне 128000
     keep_last_min_count_tokens: int = 2048
     keep_last_n: int = 0
     cooldown_seconds: int = 60

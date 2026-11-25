@@ -88,7 +88,7 @@ STOCK = {
     'tick_seconds = 5.0': 'tick_seconds = 0.5',
     'threshold_tokens_abs = 0': 'threshold_tokens_abs = 1000',
     'keep_last_n = 0': 'keep_last_n = 3',
-    'keep_last_percent_of_tokens = 10.0': 'keep_last_percent_of_tokens = 0.0',
+    'keep_last_percent_of_tokens = 4.6875': 'keep_last_percent_of_tokens = 0.0',
     'keep_last_min_count_tokens = 2048': 'keep_last_min_count_tokens = 0',
     'cooldown_seconds = 60': 'cooldown_seconds = 0',
     'wait_timeout = 30': 'wait_timeout = 1',
@@ -229,7 +229,7 @@ KNOWN_WINDOW = '\n[models."dummy-model"]\ncontext_window = 8192\n'
 
 
 class TokenTailTest(AutocompressCase):
-    SETTINGS = {key: key for key in ('keep_last_n = 0', 'keep_last_percent_of_tokens = 10.0',
+    SETTINGS = {key: key for key in ('keep_last_n = 0', 'keep_last_percent_of_tokens = 4.6875',
                                     'keep_last_min_count_tokens = 2048')}
     SETTINGS_TAIL = '\n[models."dummy-model"]\ncontext_window = 128000\n'
 
@@ -247,14 +247,18 @@ class TokenTailTest(AutocompressCase):
         self.assertTrue(await self.wait_for(lambda: self.cut(agent)[-1], SECONDS), self.dump(agent))
         self.assertEqual(self.feed(agent)[-1].id, newest)
 
-    def test_tail_uses_budget_floor_and_stops_at_uncounted_chunk(self):
+    def test_tail_respects_token_budget_and_stops_at_uncounted_chunk(self):
         trigger = self.code('trigger')
         thresholds = self.code('state').SETTINGS.thresholds
         values = {'older': (0, 1, False), 'uncounted': (0, 0, True), 'newest': (0, 2048, False)}
         self.assertEqual(trigger._range_end(values, 8192, thresholds), 2)
         values['uncounted'] = (0, 0, False)
         self.assertEqual(trigger._range_end(values, 8192, thresholds), 1)
-        self.assertEqual(trigger._range_end(values, 128000, thresholds), 0)
+
+        values = {'older': (0, 1, False), 'newest': (0, 6000, False)}
+        self.assertEqual(trigger._range_end(values, 128000, thresholds), 1)
+        values['newest'] = (0, 6001, False)
+        self.assertEqual(trigger._range_end(values, 128000, thresholds), 2)
 
 
 class ImageTailTest(AutocompressCase):
@@ -295,12 +299,12 @@ class ImageTailTest(AutocompressCase):
         compressed = await self.wait_for(lambda: tokens() < 52000, SECONDS)
         self.assertTrue(compressed, [(notice.code, notice.payload) for notice in self.kernel.notifications.ring_snapshot()])
         messages = self.feed(agent)
-        self.assertEqual([message.id for message in messages[-4:]], ids[-4:])
-        self.assertEqual([message.chunks[0].id for message in messages[-4:]], original[-4:])
+        self.assertEqual([message.id for message in messages[-2:]], ids[-2:])
+        self.assertEqual([message.chunks[0].id for message in messages[-2:]], original[-2:])
         self.assertEqual([chunk.id for message in messages for key, value in message.meta
                           if key.owner == 'compress' and key.name == 'compress.old_chunks' and value is True
-                          for chunk in message.chunks], original[:-4])
-        self.assertLessEqual(tokens(), 23200)   # цель 12 800 для диапазона плюс четыре исходные картинки
+                          for chunk in message.chunks], original[:-2])
+        self.assertLessEqual(tokens(), 18000)   # цель 12 800 для диапазона плюс две исходные картинки по 2600
 
 
 class PercentThresholdTest(AutocompressCase):

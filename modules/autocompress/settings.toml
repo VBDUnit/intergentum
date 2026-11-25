@@ -35,8 +35,8 @@ threshold_tokens_abs = 0
 #@ type = "float"
 #@ min = 0
 #@ max = 100
-#@ default = 10.0
-keep_last_percent_of_tokens = 10.0
+#@ default = 4.6875
+keep_last_percent_of_tokens = 4.6875
 #@ title = { ru = "Минимальный бюджет хвоста, токенов", en = "Minimum tail budget, tokens" }
 #@ type = "int"
 #@ min = 0
