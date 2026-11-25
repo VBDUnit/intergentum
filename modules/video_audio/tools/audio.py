@@ -118,6 +118,8 @@ async def audio_spectrogram(musical, profile, bands_per_octave, pitch_events, au
     raw, _ = await audio_window(await _input(audio, path), fragment)
     if kind == 'text':
         made = await invoke('converter_audio_spectrogram_text', raw, view)
+        if pcm.info(raw).get('time_basis') == 'video':
+            return f'{texts.text("attached_video_time")}\n\n{made.text}'
         return made.text
     image = await invoke('converter_audio_spectrogram', raw, {'axes': draw_axes})
     return await deliver(await png_or_raw(image), dest)

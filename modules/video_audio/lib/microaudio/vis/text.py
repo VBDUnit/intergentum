@@ -38,10 +38,7 @@ _TXT_FLUX_BANDS = 8        # грубые полосы для поиска ат�
 _TXT_MAX_SMALL_FRAMES = 8000
 _TXT_EPS = 1e-20
 _TXT_TITLES = {
-    'spectrum': 'ASCII spectrogram of a sound. Each row is a moment in time, each column is a frequency band '
-                '(low to high), each digit is the intensity (0 = quiet, 9 = loud, "." = silence). '
-                'It may be music, speech, other sounds, or a mix of them; try to work out which. '
-                'The header lines starting with "#" explain the details.',
+    'spectrum': 'ASCII spectrogram. Rows cover slices of time. Columns are adjacent frequency bands, low to high.',
     'chroma': 'ASCII chromagram of a sound. Each row is a moment in time, each column is a musical pitch class '
               '(C to B, all octaves together), each digit is how strongly that note sounds (0 = weak, 9 = strongest, '
               '"." = absent). It may be music, speech, other sounds, or a mix of them; try to work out which. '
@@ -372,7 +369,7 @@ class TextSpectrogram:
             pad = tiers[2].n // 2
             m_lo = max(0, i0 - pad)
             m_hi = min(total, i1 + pad)
-            mono, row_e, ch_e = self._mix(sel, m_lo, m_hi, i0, i1, nrows, n, h)
+            mono, row_e, ch_e, digital_silence = self._mix(sel, m_lo, m_hi, i0, i1, nrows, n, h)
             h.charge(total_frames * 64 + nrows * (ncols + 24) * 8, 'vis.text.frames')
             cells = [[-400.0] * ncols for _ in range(nrows)]
             row_peaks = [[] for _ in range(nrows)]
@@ -442,8 +439,7 @@ class TextSpectrogram:
                 ceil_ = pmax if self.db_mode == 'auto' else float(self.db_ceiling)
                 step = float(self.db_step)
             floor_ = ceil_ - 10.0 * step
-            silent = gmax < -150.0 and self.db_mode == 'auto'
-            if silent:                                        # цифровая тишина: всё -- точки
+            if gmax < -150.0 and self.db_mode == 'auto':        # ниже порога визуализации: всё -- точки
                 floor_ = float('inf')
             onsets, flux = self._onsets(flux_frames, floor_, sm.hop, sr, i0, n, nrows) if want_flux else ([], [])
             bpm = self._tempo(flux, sm.hop, sr, n) if self.tempo else None
@@ -461,7 +457,7 @@ class TextSpectrogram:
         self._onsets_full = onsets
         text, meta = self._format(cells, row_pitches, row_chroma, row_e, ch_e, onset_rows, onset_ms, bpm,
                                   edges, semis, aligned, group, ceil_, floor_, step, sr, i0, i1, total,
-                                  nrows, row_len, len(tracks), channel, tiers, h, limits)
+                                  nrows, row_len, len(tracks), channel, tiers, h, limits, digital_silence)
         return text, meta
 
     @staticmethod
@@ -510,11 +506,14 @@ class TextSpectrogram:
             per = [array.array('f', bytes(ln * 4)) for _ in srcs]
         k = 1.0 / len(sel)
         CH = 65536
+        digital_silence = True
         for a in range(m_lo, m_hi, CH):
             b = min(m_hi, a + CH)
             acc = None
             for q, s in enumerate(srcs):
                 v = s.values(a, b)
+                if digital_silence and a < i1 and b > i0:
+                    digital_silence = not any(itertools.islice(v, max(0, i0 - a), min(b, i1) - a))
                 if per is not None:
                     per[q][a - m_lo:b - m_lo] = array.array('f', v)
                 acc = v if acc is None else list(map(operator.add, acc, v))
@@ -543,7 +542,7 @@ class TextSpectrogram:
                 ch_e[0][r] /= cnt
                 ch_e[1][r] /= cnt
                 ch_e[2][r] /= cnt
-        return (per if per is not None else mono), row_e, ch_e
+        return (per if per is not None else mono), row_e, ch_e, digital_silence
 
     @staticmethod
     def _frame(t, j, mono, m_lo, h):
@@ -798,7 +797,7 @@ class TextSpectrogram:
 
     def _format(self, cells, row_pitches, row_chroma, row_e, ch_e, onset_rows, onset_ms, bpm, edges, semis,
                 aligned, group, ceil_, floor_, step, sr, i0, i1, total, nrows, row_len, nch, channel, tiers, h,
-                limits=DEFAULT):
+                limits, digital_silence):
         spec = self.mode == 'spectrum'
         ncols = len(edges) - 1 if spec else 12
         h.charge(nrows * (ncols * 2 + 96 + 12 * self.peaks), 'vis.text.out')
@@ -815,6 +814,8 @@ class TextSpectrogram:
         title = self.title if self.title is not None else _TXT_TITLES[self.mode]
         if title:
             L.extend(title.splitlines())
+        if sel_v.extra.get('time_basis') == 'edited':
+            L.append('# Time is measured on the edited audio timeline.')
         if channel >= 0:
             chs = 'channel %d of %d' % (channel, nch)
         elif nch > 1:
@@ -831,36 +832,32 @@ class TextSpectrogram:
                      % ('spectrogram' if spec else 'chromagram'))
             L.append('# audio: %s-%s of %s, %d Hz, %s' % (_txt_time(t0), _txt_time(t0 + dur), total_label, sr, chs))
             L.append('# rows: %d, each %.3f s; the time label is the start of the slice' % (nrows, row_len / sr))
-            if spec:
-                L.append("# cells: energy of a frequency band (strongest moment within the slice). "
-                         "9 = within %g dB of the ceiling, each step down = %g dB quieter, 0 = %g..%g dB below, "
-                         "'.' = quieter than that" % (step, step, 9 * step, 10 * step))
-                if silent:
-                    L.append('# ceiling: none, the view is digital silence')
-                else:
-                    L.append('# ceiling: %.1f dB (%s; a full-scale sine = 0 dB)' %
-                             (ceil_, 'loudest cell in this view' if self.db_mode == 'auto' else 'fixed'))
-                L.extend(self._band_header(edges, semis, aligned if self._mus() else None, group))
-            else:
-                L.append("# cells: strength of each pitch class (all octaves folded together) relative to the "
-                         "strongest pitch class in the same slice: 9 = strongest, each step down = %g dB weaker, "
-                         "'.' = weaker than %g dB or no tone" % (self.chroma_step, 10 * self.chroma_step))
-                L.append('# columns: C C# D D# E F F# G G# A A# B (in the ruler lowercase = sharp: c = C#)')
-                L.append("# a slice whose tones are all quieter than %g dB below the loudest tone is shown as '.'"
-                         % (10 * step))
         else:
             L.append('# %s-%s (of %s), %s; %d rows of %.3f s, time = start of the row'
                      % (_txt_time(t0), _txt_time(t0 + dur), total_label, chs, nrows, row_len / sr))
-            if spec:
-                if silent:
-                    L.append('# the view is digital silence')
-                else:
-                    L.append('# each digit step = %g dB; 9 = loudest in this view; "." = more than %g dB below it'
-                             % (step, 10 * step))
-                L.extend(self._band_header(edges, semis, aligned if self._mus() else None, group, short=True))
+        if spec:
+            if digital_silence:
+                L.append('# The analyzed samples are digital silence.')
+            if silent:
+                L.append('# All bands are below the automatic display threshold (-150 dB).')
             else:
-                L.append('# columns: C C# D D# E F F# G G# A A# B (ruler: lowercase = sharp); each digit step = %g dB '
-                         'below the strongest note of the row' % self.chroma_step)
+                basis = 'loudest cell in this view' if self.db_mode == 'auto' else 'fixed'
+                L.append('# Ceiling %.1f dB (%s, full-scale sine = 0 dB). '
+                         '9 starts %g dB below the ceiling and includes higher values. '
+                         'Each digit step is %g dB. "." is below %.1f dB.' % (ceil_, basis, step, step, floor_))
+            if self.verbose:
+                L.append('# A cell represents the strongest measured level in one frequency band in the time slice.')
+            if group and group < ncols:
+                L.append('# Each group between | separators contains adjacent bands, one cell per position.')
+            L.extend(self._band_header(edges, semis, aligned if self._mus() else None, group, short=not self.verbose))
+        elif self.verbose:
+            L.append('# Cells show the strength of each pitch class relative to the strongest in the same slice. '
+                     '9 is strongest. Each step down is %g dB. "." is below that scale or has no tone.'
+                     % self.chroma_step)
+            L.append('# Columns C C# D D# E F F# G G# A A# B. Lowercase in the ruler means sharp.')
+        else:
+            L.append('# Columns C C# D D# E F F# G G# A A# B. Each step is %g dB below the strongest note of the row.'
+                     % self.chroma_step)
         extra = []
         if self.loudness:
             extra.append('rms = loudness in dBFS' + (' (a full-scale sine = -3)' if self.verbose else ''))

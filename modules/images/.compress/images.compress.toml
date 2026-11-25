@@ -231,6 +231,24 @@ parameters = { value = 1 }
 aggregator = { kind = "SUM", type = "int" }
 overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
 
+# --- фаза 1: собрать обзор из кадров с подписями до изменения размеров и кодирования ---
+
+[[contributions]]
+phase = 1
+
+[contributions.action]
+kind = "REPLACE_EACH"
+effector = "processor_image_storyboard"
+chunk_assertion = { assert = "bool.all", inners = [{ assert = "image.is_raw" }, { assert = "chunk.meta_asserts", inner = { assert = "dict.has_key", key = "frame_captions" } }] }
+priority = 220.0
+attachment_caption_template = "{{result.meta.images.storyboard_summary}}\n{{chunk.attachment_caption}}"
+
+[[contributions.action.batch_limits]]
+analyzer = "analyzer_any_constant"
+parameters = { value = 1 }
+aggregator = { kind = "SUM", type = "int" }
+overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
+
 # --- фаза 1: уменьшить (200) — сырьё не меньше 64×64 ---
 
 [[contributions]]

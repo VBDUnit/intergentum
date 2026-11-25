@@ -3,7 +3,7 @@
 name = "microaudio"
 version = "1.5.2"
 source_repo = "https://github.com/VBDUnit/microaudio"
-source_commit = "2b6b5e6598d39c2af9972632c159de5e774620b7"
+source_commit = "ce7cac66190fafdea9b913602a8a33bd3cc8bc90"
 status = "ready"
 mirrors = []
 binary_paths = []

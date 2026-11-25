@@ -6,11 +6,16 @@
 закодированного — по шапке (длительность сжатого по кадрам — оценка по доле шапки в весе файла). Показатели по
 отсчётам (пик, частоты, тишина, дорожки) — асинхронно, анализаторами модуля в пуле (те же, что у тулов, — одна
 реализация); закодированный звук для них декодируется сам, если это разрешает `[assertions].auto_decode`."""
-from kernel.entities.chunks import TextChunk
+import math
+import struct
+
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.multimodal import EffectorInputError
 from kernel.rules import AssertionParameter
 from kernel.rules.kit import NOT_READY, fail, fetch
 from modules.video_audio import formats, pcm, state
 from modules.video_audio.assertions.common import RAW, chunks_of, not_a_chunk, per_chunk, prose, recognized
+from modules.video_audio.effectors import spectrogram_axes
 from modules.video_audio.effectors.common import head_of
 from modules.video_audio.lib import microaudio
 
@@ -157,25 +162,30 @@ def model_limits(policy):
     return made
 
 
-def within_model_limits(argument, ctx=None):
-    """Звук в пределах модели (арх §11): длительность, частота (из списка), каналы, вес — у сырья вес сырья, у
-    закодированного размер файла; предел 0 (или пустой список частот) — без предела. Формат не проверяет — это дело
-    стокового финала инференса."""
+async def _file_duration_ms(chunk, hint):
+    ctx = state.CTX
+    if chunk.type_hint != hint:
+        chunk = ctx.kernel_copy_chunk_atomic(chunk, type_hint=hint)
+    try:
+        return (await ctx.kernel_get_effector_atomic('analyzer_audio_duration_ms').invoke_async(chunk))['value']
+    except EffectorInputError:
+        return None
+
+
+def _check_model_limits(argument, ctx, native):
     if not isinstance(argument, dict) or argument.get('chunk') is None:
         return fail(ctx, 'нужен словарь политики с чанком', 'a policy dictionary with a chunk is required')
     chunk = argument['chunk']
     if chunks_of(chunk) is None:
         return not_a_chunk(chunk, ctx)
     limits = model_limits(argument)
-    found = details(chunk)
-    raw = recognized(chunk) == RAW
-    weight = pcm.raw_bytes(pcm.info(chunk)) if raw else chunk.size
-    seconds = found['duration_ms'] / 1000.0
-    if limits['max_duration_sec'] > 0 and seconds > limits['max_duration_sec']:
-        return fail(ctx, f'{chunk.visible_name}: длительность {seconds:.1f} с больше предела модели '
-                         f'{limits["max_duration_sec"]} с',
-                    f'{chunk.visible_name}: the duration {seconds:.1f} s is over the model limit '
-                    f'{limits["max_duration_sec"]} s')
+    try:
+        fmt = recognized(chunk)
+        found = details(chunk)
+        weight = pcm.raw_bytes(pcm.info(chunk)) if fmt == RAW else chunk.size
+    except (AudioAssertionError, microaudio.AudioError, pcm.PcmError):
+        return fail(ctx, f'{chunk.visible_name}: не удалось прочитать параметры звука',
+                    f'{chunk.visible_name}: the audio properties could not be read')
     if limits['sample_rates'] and found['sample_rate'] not in limits['sample_rates']:
         return fail(ctx, f'{chunk.visible_name}: частота {found["sample_rate"]} Гц не из тех, что ест модель',
                     f'{chunk.visible_name}: the sample rate {found["sample_rate"]} Hz is not one the model takes')
@@ -187,7 +197,93 @@ def within_model_limits(argument, ctx=None):
     if limits['max_bytes'] > 0 and weight > limits['max_bytes']:
         return fail(ctx, f'{chunk.visible_name}: вес {weight} байт больше предела модели {limits["max_bytes"]}',
                     f'{chunk.visible_name}: the weight {weight} bytes is over the model limit {limits["max_bytes"]}')
+    if limits['max_duration_sec'] > 0:
+        duration = found['duration_ms']
+        if native and fmt != RAW and fmt.name in ('mp3', 'aac', 'ogg') and chunk.size > formats.HEAD:
+            duration = yield fetch(lambda: NOT_READY, lambda: _file_duration_ms(chunk, fmt.hint),
+                                   'analyzer_audio_duration_ms')
+        if not duration:
+            return fail(ctx, f'{chunk.visible_name}: невозможно определить длительность звука',
+                        f'{chunk.visible_name}: the audio duration cannot be determined')
+        seconds = duration / 1000.0
+        if seconds > limits['max_duration_sec']:
+            return fail(ctx, f'{chunk.visible_name}: длительность {seconds:.1f} с больше предела модели '
+                             f'{limits["max_duration_sec"]} с',
+                        f'{chunk.visible_name}: the duration {seconds:.1f} s is over the model limit '
+                             f'{limits["max_duration_sec"]} s')
     return True
+
+
+def within_model_limits(argument, ctx=None):
+    """Быстрая проверка по шапке или мете PCM, в том числе для доводчика сырья."""
+    return (yield from _check_model_limits(argument, ctx, native=False))
+
+
+def within_native_limits(argument, ctx=None):
+    """Для нативной доставки вместо оценки по доле шапки проверяет длительность самого файла."""
+    return (yield from _check_model_limits(argument, ctx, native=True))
+
+
+def _spectrogram_layout(chunk):
+    if not isinstance(chunk, BinaryChunk) or not formats.is_pcm_hint(chunk.type_hint):
+        return None, 0
+    try:
+        info = pcm.info(chunk)
+    except pcm.PcmError:
+        return None, 0
+    channels = len(info['tracks'])
+    if not channels or info['duration_ms'] <= 0:
+        return None, 0
+    pixels = state.SETTINGS.spectrogram.canvas_pixels
+    if pixels < 2048:
+        return None, 0
+    return spectrogram_axes.layout(*spectrogram_axes.canvas(pixels), pixels, channels), channels
+
+
+def _image_limits(argument):
+    model = argument.get('model', {})
+    limits = model.get('limits', {}) if isinstance(model, dict) else {}
+    image = limits.get('image', {}) if isinstance(limits, dict) else {}
+    if not isinstance(image, dict):
+        return 0, 0, 0
+    values = (image.get(key) for key in ('max_side', 'max_pixels', 'max_bytes'))
+    return tuple(int(value) if type(value) in (int, float) and 0 < value < math.inf else 0 for value in values)
+
+
+def spectrogram_can_render(argument, ctx=None):
+    if not isinstance(argument, dict):
+        return fail(ctx, 'нужен словарь политики', 'a policy dictionary is required')
+    if state.CTX.kernel_get_effector_atomic('encoder_image_png') is None:
+        return fail(ctx, 'нет кодировщика PNG', 'the PNG encoder is unavailable')
+    plan, channels = _spectrogram_layout(argument.get('chunk'))
+    if plan is None:
+        return fail(ctx, 'нужен непустой PCM', 'non-empty PCM is required')
+    side, pixels, size = _image_limits(argument)
+    area = plan.width * plan.height
+    long_side = max(plan.width, plan.height)
+    scale = min(side / long_side if 0 < side < long_side else 1.0,
+                math.sqrt(pixels / area) if 0 < pixels < area else 1.0,
+                math.sqrt(size / (area * 4)) if 0 < size < area * 4 else 1.0)
+    if plan.readable_at(int(plan.width * scale), int(plan.height * scale), channels):
+        return True
+    return fail(ctx, 'пределы изображения слишком малы для шкал', 'the image limits are too small for labelled axes')
+
+
+def spectrogram_png_readable(argument, ctx=None):
+    if not isinstance(argument, dict):
+        return fail(ctx, 'нужен словарь политики', 'a policy dictionary is required')
+    plan, channels = _spectrogram_layout(argument.get('branch_input'))
+    png = argument.get('chunk')
+    if plan is not None and isinstance(png, BinaryChunk) and png.size >= 33:
+        header = png.try_read(0, 24)
+        if header is not None and bytes(header[:16]) == b'\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR':
+            width, height = struct.unpack_from('>II', header, 16)
+            side, pixels, size = _image_limits(argument)
+            if (plan.readable_at(width, height, channels) and (not side or max(width, height) <= side)
+                    and (not pixels or width * height <= pixels) and (not size or png.size <= size)):
+                return True
+    return fail(ctx, 'итоговый PNG не сохраняет читаемые шкалы в пределах модели',
+                'the final PNG cannot deliver readable axes within the model limits')
 
 
 def within_limits(argument, max_seconds, max_bytes, max_flac_bytes, max_lossy_bytes, ctx=None):
@@ -292,5 +388,16 @@ def assertions():
              description='над словарём политики инференса: длительность, частота, каналы и вес (у сырья — вес сырья) '
                          'в пределах model.limits.audio (пусто — умолчания [limits_audio])',
              prose=prose('звук в пределах модели', 'the audio is within the model limits')),
+        _composite('audio.within_native_limits', within_native_limits, (),
+                   'звук в пределах модели для нативной доставки',
+                   'the audio is within the model limits for native delivery',
+                   'пределы нативного звука над словарём политики, с измерением длительности файла при необходимости',
+                   awaits=True),
+        dict(name='audio.spectrogram_can_render', body=spectrogram_can_render, schema=(), sync_allowed=True,
+             description='масштаб графика по PCM и пределам изображения, наличие кодировщика PNG',
+             prose=prose('можно построить читаемую спектрограмму', 'a readable spectrogram can be rendered')),
+        dict(name='audio.spectrogram_png_readable', body=spectrogram_png_readable, schema=(), sync_allowed=True,
+             description='читаемость и пределы PNG по фактическому размеру и входному PCM ветки',
+             prose=prose('шкалы спектрограммы читаемы в итоговом PNG', 'the final PNG has readable spectrogram axes')),
     ]
     return made

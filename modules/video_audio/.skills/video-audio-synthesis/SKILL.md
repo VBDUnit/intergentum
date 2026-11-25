@@ -7,8 +7,8 @@ description: Makes short sounds by synthesis in a script and checks them by numb
 
 # Making sounds by synthesis
 
-You cannot hear. You make a sound with a script, measure it with the same tools you would measure a sample with,
-change one knob, and repeat until the numbers say what you meant. A person listens last.
+Render a sound with a script. Use the same measurement on the render and its reference, and change one parameter
+per iteration. Ask for listening feedback when the task needs a judgement about how the result sounds.
 
 ## Tools you get and their limits
 
@@ -21,9 +21,8 @@ change one knob, and repeat until the numbers say what you meant. A person liste
   `loudness` as needed. At most 20 s at a time.
 - `audio_compare` — your render against the sample, or two variants; aligned by the attack.
 - `audio_summarize` — a table of a whole set: loudness and character side by side.
-- `audio_spectrogram` with `as=text` — a map of what sounds where; on a sound under 0.5 s it switches to 2 ms rows
-  by itself.
-- `audio_gain` — even out loudness before comparing.
+- Load `video-audio-basics` for `audio_spectrogram`, `audio_gain` and `audio_concat`. With `as=text` the
+  automatic profile picks fine time rows for sounds shorter than 0.5 s.
 
 ```tool-grants
 tools:
@@ -348,8 +347,8 @@ tools:
                 - assert: str.as_number
                   inner:
                     assert: num.is_finite_in_range
-                    min: -10
-                    max: 10
+                    min: -20
+                    max: 20
       from:
         constraint: |
           assert: bool.at_least_n
@@ -360,7 +359,7 @@ tools:
               max: 0
             - assert: video_audio.time_in_range
               min: 0
-              max: 10
+              max: 20
       to:
         constraint: |
           assert: bool.at_least_n
@@ -371,7 +370,7 @@ tools:
               max: 0
             - assert: video_audio.time_in_range
               min: 0
-              max: 10
+              max: 20
   - tool: audio_summarize
     arguments:
       audio:
@@ -544,30 +543,35 @@ Copy this checklist and tick items as you go:
 - [ ] 1. **Role of the sound.** Answer to a user action, background event, stream of frequent events, error,
   success, signal, live sound or effect. Read the table "Roles and character" in `references/recipes.md`: it gives
   pitch, envelope, timbre, stereo and level for each role.
-- [ ] 2. **Sample, if there is one.** Measure it: `audio_measure(audio="sample.wav", what="summary")`, then
+- [ ] 2. **Reference, if there is one.** Use the same reference throughout. Measure it with
+  `audio_measure(audio="sample.wav", what="summary")`, then
   `audio_measure(audio="sample.wav", what="envelope,pitch,partials,stereo")`. Check its edges first: a sample with
   nothing below 1 kHz was filtered when recorded — do not copy that.
 - [ ] 3. **Hypothesis "what is it made of".** Write it in one line with numbers, for example: "a 6 kHz tone, FM
   250 Hz ±100 Hz, gate 45 ms, channels differ in modulation". Not "looks like".
-- [ ] 4. **Recipe.** Take the closest recipe from `references/recipes.md`, paste it under the blocks, change the
-  numbers to your hypothesis. Render 2–4 variants in one script (`output_dir + "/a.wav"`, `output_dir + "/b.wav"`, …).
+- [ ] 4. **Recipe.** Take the closest recipe from `references/recipes.md`, paste it under the blocks and set the
+  numbers from your hypothesis. Save the script and its settings. Render the baseline and variants under
+  `output_dir`. Across variants change one parameter with the others fixed.
 - [ ] 5. **Scene for frequent sounds.** If the sound repeats (typing, ticks, tokens), also render a scene of a dozen
   repeats at the real rate (the `typing` recipe shows how) and judge the scene, not the single sound.
 - [ ] 6. **Verify** (below). Change one knob per round.
 - [ ] 7. **Set.** Several sounds of one product: `audio_summarize` on all of them; bring them to the levels of the
   role table with `audio_gain`.
-- [ ] 8. **Ask a person to listen.** Ask for specifics: "where does it sound machine-made", "what grates", "which of
-  A/B/C" — not "do you like it".
+- [ ] 8. **Listening feedback.** When the task calls for a subjective judgement, ask a person a specific question
+  such as which of A/B/C fits the action or where the sound becomes tiring.
 
 ## Verify
 
-- Measure the render with the same `what` as the sample; `audio_compare(audio="sample.wav\nmine.wav")` shows both
-  with differences. Not equal — change one knob, render, measure again.
+- Measure the render and the reference with the same `what` and comparable windows.
+  `audio_compare(audio="sample.wav\nmine.wav")` reports the differences. Change one parameter and repeat the check.
 - Before comparing variants, even out their loudness: the quieter one almost always seems nicer.
-- `true_peak` must stay below -1 dBTP; a "clipping" warning means lower the level.
-- Vertical stripes across the whole spectrogram are clicks: round the edges (`fade_edges(x, 0.6)`).
-- Stereo correlation below 0, or a mono-loss warning, means the sound will vanish on a phone speaker.
-- A sound must survive the player shifting it by an octave: top line under 10 kHz, bottom over 80 Hz.
+- Use the loudness and true-peak targets from the task. Check the peak if the tool reports clipping.
+- A vertical stripe spanning many frequencies marks a short attack. Check the envelope and the nearby time slices.
+  It could come from a wanted impact, a consonant, an edit or a click. If it is an unwanted edge, try
+  `fade_edges(x, 0.6)` and measure the result again.
+- Negative stereo correlation or a mono-loss warning calls for a mono-sum check. Some frequencies may cancel more
+  than others. Measure the summed signal before deciding how much to change.
+- If the player transposes the sound by an octave, render the extremes and check their band, level and character.
 
 ## Edge cases
 

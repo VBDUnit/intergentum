@@ -70,6 +70,19 @@ class VideoEffectorsStand(VideoAudioStandCase):
         route = self.kernel.multimodal.kernel_find_route_non_atomic('video/mp4', 'image/bgra8')
         self.assertEqual(route.names, ('converter_video_keyframes',))
 
+    async def test_keyframe_caption_uses_the_presented_frame_time(self):
+        video = self.golden('video.mkv', 'video/x-matroska')
+        keyframes = self.effector('converter_video_keyframes')
+        # Hello активна с 0,523 до 2,023 с. В 0,540 виден ещё кадр с PTS 0,503.
+        for requested, exact, pts, subtitle in ((0.540, False, 0.023, ''),
+                                                (0.540, True, 0.503, ''),
+                                                (0.550, True, 0.543, 'Hello'),
+                                                (2.040, True, 2.023, '')):
+            with self.subTest(requested=requested, exact=exact):
+                frame = await keyframes.invoke_async(video, {'count': 1, 'from_s': requested, 'to_s': requested,
+                                                             'exact': exact})
+                self.assertEqual(frame.meta.find_visible('frame_captions'), (True, [[pts, subtitle]]))
+
     async def test_subtitles_text(self):
         text = await self.effector('converter_video_subtitles').invoke_async(
             self.golden('video.mkv', 'video/x-matroska'))
@@ -120,6 +133,7 @@ class VideoCompressStand(VideoAudioStandCase):
         out = await self.effector('converter_video_keyframes_subtitles').invoke_async(
             self.golden('video.mkv', 'video/x-matroska'), {'count': 3})
         self.assertEqual([chunk.type_hint for chunk in out], ['image/bgra8', 'text/plain'])
+        self.assertTrue(out[1].text.startswith('Subtitle track 0 ('))
         self.assertIn('Hello', out[1].text)
         alone = await self.effector('converter_video_keyframes_subtitles').invoke_async(
             self.golden('video.mp4', 'video/mp4'), {'count': 2})

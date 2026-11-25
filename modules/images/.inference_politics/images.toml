@@ -30,13 +30,17 @@ when = { assert = "bool.all", inners = [
 ] }
 action = { kind = "convert_auto", target = "image/bgra8" }
 
-# Анимация в сырье — в неподвижную раскадровку (сырьё): «анимация» — свойство, не тип, маршрутизатор её не увидит.
+# Многокадровое сырьё и одиночный кадр с подписью — в неподвижную раскадровку.
 [[conversion]]
 when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.is_raw" } },
-    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.measure", measure_name = "frame_count", inner = { assert = "num.greater_than", value = 1 } } },
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "bool.not", inner = { assert = "bool.none", inners = [
+        { assert = "image.measure", measure_name = "frame_count", inner = { assert = "num.greater_than", value = 1 } },
+        { assert = "chunk.meta_asserts", inner = { assert = "dict.has_key", key = "frame_captions" } },
+    ] } } },
 ] }
 action = { kind = "convert_direct", effector = "processor_image_storyboard" }
+result_note = "images.storyboard_summary"
 
 # Слепой провайдер: растровую картинку — в ascii-текст (цепочку строит маршрутизатор).
 [[conversion]]
@@ -63,7 +67,7 @@ when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.is_raw" } },
     { assert = "bool.not", inner = { assert = "image.within_model_limits" } },
 ] }
-action = { kind = "convert_direct", effector = "processor_image_fit", parameters = "{{model.limits.image}}" }
+action = { kind = "convert_direct", effector = "processor_image_fit", parameters = "{{model.limits.image}}", parameter_keys = ["max_side", "max_pixels", "max_bytes"] }
 
 # Шаг 3: сырьё (уже в пределах) — в png.
 [[conversion]]

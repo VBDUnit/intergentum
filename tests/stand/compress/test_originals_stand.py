@@ -15,12 +15,16 @@ from tests.stand.compress._support import CompressStandCase, as_module, module_d
 from tests.stand.compress.test_feed_stand import COUNT
 
 BINARY = {'assert': 'chunk.is_binary_with_size_in_range', 'min': 0, 'max': 1000}
+ATTACHMENT = 'compress.original_attachment'
+CAPTION = 'compress.attachment_caption'
 
 
 class Shorten(SingleShotSession):
     result = None
 
     def process(self, input, parameters):
+        if isinstance(self.result, dict):
+            return self.result[input.id]
         return self.result
 
 
@@ -54,13 +58,14 @@ class OriginalAttachmentsTest(_SnapshotsMixin, CompressStandCase):
                 name='processor_test_shorten', session=Shorten, types=('application/octet-stream',), max_duration=5))
         return source, original
 
-    async def compress(self, **options):
+    async def compress(self, *, target=3, caption=None, kind='REPLACE_EACH', **options):
         policy = {
             'targets': [{'chunk_assertion': BINARY, 'analyzer': 'analyzer_binary_size',
-                         'aggregator': {'kind': 'SUM'}, 'target_value': 3}],
+                         'aggregator': {'kind': 'SUM'}, 'target_value': target}],
             'phases': [{'max_iterations': 1, 'actions': [
-                {'kind': 'REPLACE_EACH', 'effector': 'processor_test_shorten',
-                 'chunk_assertion': BINARY, 'batch_limits': [COUNT]}]}],
+                {'kind': kind, 'effector': 'processor_test_shorten',
+                 'chunk_assertion': BINARY, 'batch_limits': [COUNT],
+                 **({'attachment_caption_template': caption} if caption else {})}]}],
             **options,
         }
         with as_module('tester'):
@@ -82,7 +87,7 @@ class OriginalAttachmentsTest(_SnapshotsMixin, CompressStandCase):
         self.addCleanup(self.release, self.kernel, capture)
         first = capture.capture_frame()
         self.addCleanup(first.release)
-        await self.compress()
+        await self.compress(caption='Saved sensor view')
         tail = capture.try_capture_p_frame()
         self.addCleanup(tail.release)
 
@@ -96,12 +101,46 @@ class OriginalAttachmentsTest(_SnapshotsMixin, CompressStandCase):
         self.assertTrue(any(key.area == AREA_SEMILOCAL and key.owner == 'compress'
                             and key.name == 'compress.old_chunks' and value is True
                             for key, value in archive.meta.pairs()))
+        link = {'source': source.id.value, 'chunk': original.id.value, 'name': 'asset.bin'}
+        self.assertEqual(derivative.chunks_non_atomic()[0].meta.try_get(AREA_SEMILOCAL, ATTACHMENT), (True, link))
 
         collection = {body.token: bytes(body.chunk.try_read_all()) for frame in (first, tail) for body in frame.bodies}
         await self.load_world(self.kernel, first, (tail,), bodies=collection)
         restored = self.attachment('asset.bin')
         self.assertEqual(restored.id, original.id)
         self.assertEqual(bytes(restored.try_read_all()), b'original body')
+        result = self.messages()[1].chunks_non_atomic()[0].meta
+        self.assertEqual(result.try_get(AREA_SEMILOCAL, ATTACHMENT), (True, link))
+        self.assertEqual(result.try_get(AREA_SEMILOCAL, CAPTION), (True, 'Saved sensor view'))
+
+    async def test_two_attachments_keep_distinct_originals_after_two_passes(self):
+        with as_module('tester'):
+            originals = [self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                body, type_hint='application/octet-stream', extension='bin',
+                identifier=new_identifier_with_custom_tail(ChunkId, name))
+                for name, body in (('first', b'first original'), ('second', b'second original'))]
+            source = Message(tuple(originals))
+            self.acts.kernel_add_message_atomic(self.agent, source)
+            self.kernel.multimodal.kernel_register_effector_atomic(Processor(
+                name='processor_test_shorten', session=Shorten, types=('application/octet-stream',), max_duration=5))
+            Shorten.result = {chunk.id: self.acts.kernel_copy_chunk_atomic(chunk, content=b'new') for chunk in originals}
+        await self.compress(target=6, caption='One attachment')
+        interim = self.messages()[-1].chunks_non_atomic()
+        with as_module('tester'):
+            Shorten.result = {chunk.id: self.acts.kernel_copy_chunk_atomic(chunk, content=b'x') for chunk in interim}
+        await self.compress(target=2)
+        for chunk, original in zip(self.messages()[-1].chunks_non_atomic(), originals, strict=True):
+            self.assertEqual(chunk.meta.try_get(AREA_SEMILOCAL, ATTACHMENT), (True, {
+                'source': source.id.value, 'chunk': original.id.value, 'name': original.visible_name}))
+            self.assertEqual(self.attachment(original.visible_name).id, original.id)
+
+        with as_module('tester'):
+            first = self.messages()[-1].chunks_non_atomic()[0]
+            Shorten.result = self.acts.kernel_copy_chunk_atomic(first, content=b'z')
+        await self.compress(target=1, kind='MERGE_TO_ONE')
+        result = self.messages()[-1].chunks_non_atomic()[0].meta
+        self.assertEqual(result.try_get(AREA_SEMILOCAL, ATTACHMENT), (True, {'available': False}))
+        self.assertFalse(result.has(AREA_SEMILOCAL, CAPTION))
 
     async def test_draft_has_one_binary_owner(self):
         _, original = self.put_file(draft=True)
@@ -120,3 +159,5 @@ class OriginalAttachmentsTest(_SnapshotsMixin, CompressStandCase):
         await self.compress(preserve_binary_originals=False)
         self.assertEqual(self.messages(), (source,))
         self.assertNotEqual(self.attachment('asset.bin').id, original.id)
+        self.assertEqual(source.chunks_non_atomic()[0].meta.try_get(AREA_SEMILOCAL, ATTACHMENT),
+                         (True, {'available': False}))

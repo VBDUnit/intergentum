@@ -36,6 +36,50 @@ class AudioEffectorsStand(VideoAudioStandCase):
         converted = await self.kernel.multimodal.kernel_build_chain_atomic(route.names).run_async(self.mp3(seconds=0.3))
         self.assertEqual(self.audio.sniff(bytes(await converted.read_all_async())), 'wav')
 
+    async def test_audio_sample_clock_survives_windows_edits_and_wav_round_trip(self):
+        pulse = self.audio.fade_out(self.sound(seconds=0.4, freq=1200), 400)
+        sound = self.audio.mix(self.sound(seconds=40, amplitude=0), pulse, position=13200, units='ms')
+        wav = self.chunk(self.audio.encode(sound, 'wav'), 'audio/wav', 'wav')
+        window = self.effector('converter_audio_window')
+        measure = self.effector('analyzer_audio_envelope')
+        first = await window.invoke_async(wav, {'from_ms': 12000.0, 'to_ms': 14000.0})
+        raw = await window.invoke_async(first, {'from_ms': 500.0, 'to_ms': 1500.0})
+        self.assertEqual(self.pcm.timeline(self.pcm.info(raw)),
+                         {'time_origin_ms': 12500.0, 'source_duration_ms': 40000.0})
+        peak = (await measure.invoke_async(raw))['values']['peak_ms']
+        self.assertAlmostEqual(peak, 13200.0, delta=2.0)
+
+        strip = self.effector('processor_audio_strip_silence')
+        trimmed = await strip.invoke_async(raw, {'min_seconds': 0.1})
+        self.assertEqual(self.pcm.info(trimmed)['time_origin_ms'], 13200.0)
+        self.assertEqual((await measure.invoke_async(trimmed))['values']['peak_ms'], peak)
+
+        apply = self.effector('processor_audio_apply')
+        filtered = await apply.invoke_async(trimmed, {'steps': [{'op': 'resample', 'sample_rate': 11025},
+                                                                {'op': 'gain', 'db': -3}]})
+        self.assertEqual(self.pcm.timeline(self.pcm.info(filtered)), self.pcm.timeline(self.pcm.info(trimmed)))
+        self.assertAlmostEqual(self.pcm.info(filtered)['duration_ms'], self.pcm.info(trimmed)['duration_ms'],
+                               delta=1000.0 / 11025)
+        resampled_peak = (await measure.invoke_async(filtered))['values']['peak_ms']
+        self.assertAlmostEqual(resampled_peak, peak, delta=2.0)
+
+        joined = await apply.invoke_async(raw, {'steps': [{'op': 'delete', 'from_ms': 200, 'to_ms': 400}]})
+        self.assertEqual(self.pcm.timeline(self.pcm.info(joined)), {'time_basis': 'edited'})
+        encoded = await self.effector('encoder_audio_wav').invoke_async(joined)
+        (display,) = await self.answer('audio_measure', what='envelope', audio=(encoded,))
+        self.assertIn('edited audio timeline', display.text)
+        shifted = await window.invoke_async(encoded, {'from_ms': 100.0, 'to_ms': 600.0})
+        self.assertEqual(self.pcm.timeline(self.pcm.info(shifted)),
+                         {'time_basis': 'edited', 'time_origin_ms': 100.0, 'source_duration_ms': 800.0})
+        text = await self.effector('converter_audio_spectrogram_text').invoke_async(shifted)
+        self.assertIn('edited audio timeline', text.text)
+        self.assertAlmostEqual((await measure.invoke_async(shifted))['values']['peak_ms'], peak - 12700.0,
+                               delta=2.0)
+
+        emptied = await apply.invoke_async(raw, {'steps': [{'op': 'delete', 'from_ms': 0, 'to_ms': 1000}]})
+        self.assertEqual(self.pcm.info(emptied)['duration_ms'], 0)
+        self.assertNotIn('time_origin_ms', self.pcm.info(emptied))
+
     async def test_fit_and_strip_silence(self):
         sound = self.audio.concat([self.sound(seconds=1.0, rate=48000, channels=2),
                                    self.audio.pad(self.sound(seconds=0.2, rate=48000, channels=2), 2000, 0,

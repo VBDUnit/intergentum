@@ -89,7 +89,8 @@ class ToolsStand(VideoAudioStandCase):
         mkv = self.golden('video.mkv', 'application/octet-stream')
         (info,) = await self.answer('video_info', video=(mkv,))
         self.assertIn('320x240', info.text)
-        self.assertIn('subtitle srt', info.text)
+        self.assertIn('audio #0', info.text)
+        self.assertIn('subtitle #0 srt', info.text)
         (frame,) = await self.answer('video_frame', video=(mkv,), at='1.5')
         self.assertIn(frame.type_hint, ('image/png', 'image/bgra8'), getattr(frame, 'text', None))
         frames = await self.answer('video_frames', video=(mkv,), times='0.5, 1.5, 2.5')
@@ -107,10 +108,19 @@ class ToolsStand(VideoAudioStandCase):
         self.assertIn(kept.type_hint, ('audio/aac', 'audio/mpeg', 'audio/ogg', 'audio/flac', 'audio/wav'),
                       'format=copy — дорожка в её кодеке, без перекодирования')
         self.assertLess(kept.size, wav.size)
+        found, packets = kept.meta.find_visible(self.pcm.VIDEO_TRACK_KEY)
+        self.assertTrue(found)
+        self.assertEqual(packets['index'], 0)
+        self.assertAlmostEqual(packets['packet_end_s'], 2.0, delta=0.024)
         (refusal,) = await self.answer('video_extract_audio', video=(mkv,), format='copy', dest='out.xyz.m4a')
         self.assertIn('as is it is written to a', refusal.text)
         (text,) = await self.answer('video_audio_text', video=(mkv,))
         self.assertIn('spectrogram', text.text)
+        (window,) = await self.answer('video_audio_text', video=(mkv,), **{'from': '1.123', 'to': '1.627'})
+        self.assertIn('Track #0. Video time: 0:00:01.123 – 0:00:01.627', window.text)
+        (missing,) = await self.answer('video_audio_text', video=(mkv,), track='12')
+        self.assertIn('there is no audio track 12', missing.text)
+        self.assertIn('#0 aac', missing.text)
         (refusal,) = await self.answer('video_info', video=(self.wav(),))
         self.assertIn('is not a video', refusal.text)
 
@@ -120,7 +130,11 @@ class ToolsStand(VideoAudioStandCase):
         for field in ('duration', 'frame', 'frame rate'):
             self.assertIn(f'{field}: cannot be determined', info.text)
         self.assertIn('frames decodable: no', info.text)
-        self.assertIn('video vp8', info.text)
+        self.assertIn('video #0 vp8', info.text)
+        (audio,) = await self.answer('video_extract_audio', video=(mkv,))
+        self.assertEqual(audio.type_hint, 'audio/wav')
+        self.assertIsNone(self.pcm.attached_timeline(audio)['source_duration_ms'])
+        self.assertAlmostEqual((await self.audio_of(audio)).total_duration_ms, 4000, delta=100)
         self.assert_no_warnings(self.kernel)
 
     async def test_video_frames_step_excludes_end_and_invalid_crops_refuse(self):
@@ -151,6 +165,12 @@ class ToolsStand(VideoAudioStandCase):
         label, frame = await self.answer('video_frames', video=(video,), times='0.055')
         self.assertIn('requested 0:00:00.055 · frame time cannot be determined', label.text)
         self.assertEqual(frame.type_hint, 'image/bgra8')
+        messages = await self.call('video_storyboard', video=(video,), count='1')
+        (storyboard,) = messages[-1].chunks
+        self.assertEqual(storyboard.meta.find_visible('frame_captions'), (True, [[None, '']]))
+        ((preview_label, preview),) = [msg.chunks for msg in messages[1:-1] if len(msg.chunks) == 2]
+        self.assertEqual(preview.type_hint, 'image/png')
+        self.assertEqual(preview_label.text, 'Frame 1 · cannot be determined')
         self.assert_no_warnings(self.kernel)
 
 
@@ -181,21 +201,56 @@ class SpectrogramAxesStand(VideoAudioStandCase):
             data = bytes(await image.read_all_async())
             plot_height = shape.plot_size[1]
             band_height = (plot_height - channels + 1) // channels
+
+            def has_labels(top, bottom, left, right):
+                stride = shape.width * 4
+                return any(data[row * stride + x * 4] > 165 for row in range(top, bottom)
+                           for x in range(left, right))
+
             for channel in range(channels):
                 top = shape.top + channel * (band_height + 1)
                 bottom = shape.top + plot_height if channel == channels - 1 else top + band_height
-                row_bytes = shape.width * 4
-                self.assertTrue(any(bytes(spectrogram_axes.INK) in data[row * row_bytes:
-                                                                       row * row_bytes + (shape.left - 10) * 4]
-                                    for row in range(top, bottom)), f'{channels} channels, missing label {channel}')
+                self.assertTrue(has_labels(top, bottom, 3 * shape.font, shape.left - 10),
+                                f'{channels} channels, missing frequency labels for channel {channel}')
+                self.assertTrue(has_labels(top, bottom, 0, 3 * shape.font),
+                                f'{channels} channels, missing channel number {channel}')
             if channels == 2:
                 sound.extra['time_origin_ms'] = 0
                 beginning = await render.invoke_async(self.pcm.to_chunk(sound),
                                                        {'canvas_pixels': pixels, 'axes': True})
                 data_at_zero = bytes(await beginning.read_all_async())
+                header = shape.top * shape.width * 4
                 footer = (shape.top + plot_height) * shape.width * 4
-                self.assertEqual(data[:footer], data_at_zero[:footer])
+                self.assertNotEqual(data[:header], data_at_zero[:header])
+                self.assertEqual(data[header:footer], data_at_zero[header:footer])
                 self.assertNotEqual(data[footer:], data_at_zero[footer:])
+
+    async def test_ascii_uses_the_actual_short_profile_boundary(self):
+        for ms in (499, 500, 501):
+            (report,) = await self.answer('audio_spectrogram', audio=(self.wav(seconds=0.7),),
+                                          **{'as': 'text', 'to': str(ms / 1000)})
+            self.assertIn('time = start of the row', report.text)
+            self.assertEqual('# profile: short sound' in report.text, ms < 500)
+            self.assertIn('"." is below', report.text)
+
+    async def test_ascii_legend_describes_the_current_level_and_channel_view(self):
+        ceilings = []
+        for amplitude in (0.5, 0.05):
+            (report,) = await self.answer('audio_spectrogram', audio=(self.wav(amplitude=amplitude),),
+                                          **{'as': 'text'})
+            ceiling = next(line for line in report.text.splitlines() if line.startswith('# Ceiling '))
+            ceilings.append(float(ceiling.split()[2]))
+            self.assertIn('contains adjacent bands, one cell per position', report.text)
+            self.assertNotIn('bal =', report.text)
+            self.assertNotIn('corr =', report.text)
+        self.assertAlmostEqual(ceilings[0] - ceilings[1], 20.0, delta=0.2)
+
+        (stereo,) = await self.answer('audio_spectrogram', audio=(self.wav(channels=2),), **{'as': 'text'})
+        self.assertIn('2 channels, power averaged', stereo.text)
+        self.assertIn('bal =', stereo.text)
+        self.assertIn('corr =', stereo.text)
+        (silent,) = await self.answer('audio_spectrogram', audio=(self.wav(amplitude=0),), **{'as': 'text'})
+        self.assertIn('digital silence', silent.text)
 
 
 class StoryboardStand(VideoAudioStandCase):

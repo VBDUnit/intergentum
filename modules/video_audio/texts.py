@@ -73,8 +73,28 @@ TEXTS = {
                             'доступны тулами video_extract_audio и video_subtitles.',
                       'en': '{name}: the frames of this video cannot be decoded (H.264 8-bit 4:2:0 is needed); the '
                             'audio and subtitles are available through video_extract_audio and video_subtitles.'},
-    'no_audio_track': {'ru': '{name}: звуковой дорожки {track} нет (всего читаемых дорожек: {count}).',
-                       'en': '{name}: there is no audio track {track} (readable audio tracks: {count}).'},
+    'no_audio_track': {'ru': '{name}: звуковой дорожки {track} нет. Дорожки в контейнере: {tracks}.',
+                       'en': '{name}: there is no audio track {track}. Audio tracks in the container: {tracks}.'},
+    'audio_track_unreadable': {'ru': '{name}: звуковая дорожка {track} найдена, но её не удалось прочитать. '
+                                     'Дорожки в контейнере: {tracks}.',
+                               'en': '{name}: audio track {track} was found but could not be read. '
+                                     'Audio tracks in the container: {tracks}.'},
+    'audio_track_empty': {'ru': '{name}: в заданном интервале нет звука для дорожки {track}.',
+                          'en': '{name}: no audio for track {track} in the requested interval.'},
+    'audio_extract_container': {'ru': '{name}: контейнер не поддерживает извлечение звуковых дорожек.',
+                                'en': '{name}: audio track extraction is unavailable for this container.'},
+    'video_pcm_time': {'ru': 'Дорожка №{track}. Время видео: {start} – {end} (по отсчётам, {rate} Гц).',
+                       'en': 'Track #{track}. Video time: {start} – {end} (sample window, {rate} Hz).'},
+    'video_fragment_time': {'ru': 'Дорожка №{track}. Время от начала извлечённого фрагмента. Запрошено: {start} – {end}.',
+                            'en': 'Track #{track}. Time is relative to the extracted fragment. '
+                                  'Requested interval: {start} – {end}.'},
+    'video_packet_time': {'ru': 'Дорожка №{track}. Границы скопированных пакетов: {start} – {end}.',
+                          'en': 'Track #{track}. Copied packet boundaries: {start} – {end}.'},
+    'until_end': {'ru': 'до конца', 'en': 'to the end'},
+    'edited_audio_time': {'ru': 'Время отсчитывается в смонтированной записи.',
+                          'en': 'Time is measured on the edited audio timeline.'},
+    'attached_video_time': {'ru': 'Временные отметки даны по шкале исходного видео.',
+                             'en': 'Timestamps are on the source video timeline.'},
     'too_many_frames': {'ru': 'кадров вышло {count}, за вызов можно не больше {limit}: увеличьте шаг или сузьте '
                               'фрагмент.',
                         'en': '{count} frames requested, at most {limit} per call: increase the step or narrow the '

@@ -2,13 +2,13 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Правила политики конвертации (арх §7.3; ТЗ 2.2г §1 п.2–3): правило — условие и действие.
 
-Условие `when` — дерево утверждений движка ядра таблицей (та же форма, что у дополнений сжатия); его данные — словарь-
-четвёрка (`prepare.py`): `chunk`, `type`, `provider`, `model`, `economy`. Нет `when` — правило срабатывает всегда.
+Условие `when` — дерево утверждений движка ядра таблицей (та же форма, что у дополнений сжатия); его данные
+собирает `prepare.py`. `result_when` проверяет непосредственный результат конвертации, `final_when` — итог прогона.
 Действие `action` — строка без параметров (`pass_through`, `pass_through_as_text`, `stub`, `drop`, `error`) либо
-таблица `{ kind, effector?, target?, parameters? }` (`convert_direct` — эффектор по имени, `convert_auto` —
+таблица `{ kind, effector?, target?, parameters?, parameter_keys? }` (`convert_direct` — эффектор по имени, `convert_auto` —
 маршрутизатор в `target`; без `target` — в ближайший тип, который модель ест: текст и нативные типы семейства по её
 модальностям, арх §7.3). Параметры — таблица значений либо строка-подстановка целиком
-(`"{{model.limits.image}}"` — раздел пределов модели и есть параметры эффектора)."""
+(`"{{model.limits.image}}"`). `parameter_keys` у прямого вызова выбирает поля из полученной таблицы."""
 import dataclasses
 
 from kernel.rules import AssertionTreeError
@@ -28,8 +28,8 @@ TEXT_PLAIN = 'text/plain'
 #: Секции файла дополнения: паспорт и правила конвертации; прочее — неизвестная секция (§7.3: оповещение и пропуск).
 META = 'meta'
 CONVERSION = 'conversion'
-RULE_FIELDS = frozenset(('when', 'action'))
-ACTION_FIELDS = frozenset(('kind', 'effector', 'target', 'parameters'))
+RULE_FIELDS = frozenset(('when', 'action', 'result_when', 'final_when', 'result_note'))
+ACTION_FIELDS = frozenset(('kind', 'effector', 'target', 'parameters', 'parameter_keys'))
 
 
 class RuleError(ValueError):
@@ -48,6 +48,11 @@ class Rule:
     parameters: object = None
     #: Только для текстовых чанков (стоковое «текст — как есть»: условия-дерева у стокового финала нет).
     text_only: bool = False
+    result_tree: object = None
+    final_tree: object = None
+    operator: bool = False
+    result_note: str = ''
+    parameter_keys: tuple = ()
 
     @property
     def label(self):
@@ -79,42 +84,64 @@ def _action(raw, where):
             raise RuleError(f'{where}: у {CONVERT_DIRECT} нет имени эффектора (effector)')
         if 'target' in raw:
             raise RuleError(f'{where}: target — поле {CONVERT_AUTO}')
-        return {'kind': kind, 'effector': effector, 'parameters': parameters}
+        keys = raw.get('parameter_keys', ())
+        if 'parameter_keys' in raw:
+            if parameters is None:
+                raise RuleError(f'{where}: parameter_keys требует parameters')
+            if (not isinstance(keys, (list, tuple)) or not keys
+                    or any(not isinstance(key, str) or not key for key in keys)
+                    or len(set(keys)) != len(keys)):
+                raise RuleError(f'{where}: parameter_keys — непустой список разных имён параметров')
+        return {'kind': kind, 'effector': effector, 'parameters': parameters, 'parameter_keys': tuple(keys)}
     target = raw.get('target', '')
     if not isinstance(target, str) or ('target' in raw and not target):
         raise RuleError(f'{where}: target — подсказка типа строкой (нет поля — ближайший тип, который ест модель)')
-    if 'effector' in raw or parameters is not None:
-        raise RuleError(f'{where}: у {CONVERT_AUTO} нет effector и parameters — цепочку строит маршрутизатор')
+    if 'effector' in raw or parameters is not None or 'parameter_keys' in raw:
+        raise RuleError(f'{where}: у {CONVERT_AUTO} нет effector, parameters и parameter_keys — '
+                        'цепочку строит маршрутизатор')
     return {'kind': kind, 'target': target.casefold()}
 
 
-def parse_rule(ctx, raw, source, index):
+def _condition(ctx, raw, field, where):
+    if field not in raw:
+        return None
+    value = raw[field]
+    if not isinstance(value, dict):
+        raise RuleError(f'{where}: {field} — дерево утверждений таблицей, получено {type(value).__name__}')
+    try:
+        return ctx.kernel_parse_assertion_tree_non_atomic(value, 'structure', name=f'{where} ({field})', strict=True)
+    except AssertionTreeError as error:
+        raise RuleError(f'{where}: условие {field} не собирается: {error}') from None
+
+
+def parse_rule(ctx, raw, source, index, *, operator=False):
     """Правило из таблицы → `Rule`; не по форме — `RuleError`."""
     where = f'{source}, правило №{index}'
     if not isinstance(raw, dict):
         raise RuleError(f'{where}: правило — таблица, получено {type(raw).__name__}')
     unknown = set(raw) - RULE_FIELDS
     if unknown:
-        raise RuleError(f'{where}: неизвестные поля {sorted(unknown)} (есть: when, action)')
+        raise RuleError(f'{where}: неизвестные поля {sorted(unknown)} (есть: {", ".join(sorted(RULE_FIELDS))})')
     if 'action' not in raw:
         raise RuleError(f'{where}: нет действия (action)')
     action = _action(raw['action'], where)
-    tree = None
-    if 'when' in raw:
-        if not isinstance(raw['when'], dict):
-            raise RuleError(f'{where}: when — дерево утверждений таблицей, получено {type(raw["when"]).__name__}')
-        try:
-            tree = ctx.kernel_parse_assertion_tree_non_atomic(raw['when'], 'structure', name=where, strict=True)
-        except AssertionTreeError as error:
-            raise RuleError(f'{where}: условие не собирается: {error}') from None
-    return Rule(source=source, index=index, tree=tree, **action)
+    for field in ('result_when', 'final_when', 'result_note'):
+        if field in raw and action['kind'] not in CONVERTS:
+            raise RuleError(f'{where}: {field} допустим только при конвертации')
+    note = raw.get('result_note', '')
+    if 'result_note' in raw and (not isinstance(note, str) or '.' not in note
+                                 or not all(part.isidentifier() and part.isascii() for part in note.split('.'))):
+        raise RuleError(f'{where}: result_note — имя полулокального ключа с префиксом модуля')
+    return Rule(source=source, index=index, tree=_condition(ctx, raw, 'when', where),
+                result_tree=_condition(ctx, raw, 'result_when', where), final_tree=_condition(ctx, raw, 'final_when', where),
+                result_note=note, operator=operator, **action)
 
 
-def parse_rules(ctx, items, source):
+def parse_rules(ctx, items, source, *, operator=False):
     """Список правил секции → кортеж `Rule` по порядку."""
     if not isinstance(items, (list, tuple)):
         raise RuleError(f'{source}: секция {CONVERSION} — список правил, получено {type(items).__name__}')
-    return tuple(parse_rule(ctx, item, source, index) for index, item in enumerate(items, 1))
+    return tuple(parse_rule(ctx, item, source, index, operator=operator) for index, item in enumerate(items, 1))
 
 
 def parse_addition(ctx, data, source):

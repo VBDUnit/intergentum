@@ -11,6 +11,8 @@ from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 
 MARK = 'compress.old_chunks'
 INFO = 'compress.old_chunks.info'
+ATTACHMENT = 'compress.original_attachment'
+CAPTION = 'compress.attachment_caption'
 DRAFT = 'files.draft'
 IMPORT = 'import'
 NO_FORWARD = 'no_forward'
@@ -23,12 +25,39 @@ def _globals(pairs):
     return {key.name: value for key, value in pairs if key.area == AREA_GLOBAL}
 
 
-def _origin(message):
-    for key, value in message.meta:
+def source_message(message):
+    pairs = message.meta.pairs() if hasattr(message.meta, 'pairs') else message.meta
+    for key, value in pairs:
         if key.area == AREA_SEMILOCAL and key.owner == 'compress' and key.name == INFO \
                 and isinstance(value, dict) and isinstance(value.get('source'), str):
             return {'source': value['source'], 'author_is_activity': value.get('author_is_activity', True)}
     return {'source': message.id.value, 'author_is_activity': isinstance(message.author, Identifier)}
+
+
+def attachment_value(chunk, name):
+    return next((value for key, value in chunk.meta.pairs() if key.area == AREA_SEMILOCAL
+                 and key.owner == 'compress' and key.name == name), None)
+
+
+def attachment_source(chunk, message, preserve):
+    """Источник уже известной производной либо двоичный вход, который будет сохранён при вливании."""
+    saved = attachment_value(chunk, ATTACHMENT)
+    if saved is not None:
+        return saved
+    if not isinstance(chunk, BinaryChunk):
+        return None
+    if not preserve or message is None:
+        return {'available': False}
+    return {'source': source_message(message)['source'], 'chunk': chunk.id.value, 'name': chunk.visible_name}
+
+
+def common_attachment(sources):
+    """A result with several distinct sources cannot designate one of them as its original."""
+    sources = [source for source in sources if source is not None]
+    if not sources:
+        return None
+    first = sources[0]
+    return first if all(source == first for source in sources) else {'available': False}
 
 
 def _placement(chunk, values, origin):
@@ -75,7 +104,7 @@ def _contents(layout, live):
             message_id = item[0] if isinstance(item, tuple) else item
             source = live[message_id]
             chunks = item[1] if isinstance(item, tuple) else source.chunks
-            yield chunks, _globals(source.meta), _origin(source)
+            yield chunks, _globals(source.meta), source_message(source)
 
 
 def _file_name(chunk):
@@ -156,7 +185,7 @@ def preserve(ctx, frozen, excluded, layout, snapshot):
     for item in layout:
         if isinstance(item, tuple) and DRAFT in _globals(inputs[item[0]].meta):
             source = inputs[item[0]]
-            planned.extend(_draft_result(source, item[1], _globals(source.meta), _origin(source),
+            planned.extend(_draft_result(source, item[1], _globals(source.meta), source_message(source),
                                          {id(chunk) for chunk in source.chunks}))
         else:
             planned.append(item)
@@ -171,7 +200,7 @@ def preserve(ctx, frozen, excluded, layout, snapshot):
     archived = []
     for source in inputs.values():
         values = _globals(source.meta)
-        origin = _origin(source)
+        origin = source_message(source)
         missing = []
         draft = False
         first = True

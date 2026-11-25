@@ -16,7 +16,13 @@ INNER = P('inner', 'assertion')
 
 
 async def info_async(chunk):
-    return await state.CTX.kernel_get_effector_atomic('analyzer_video_info').invoke_async(chunk)
+    ctx = state.CTX
+    if chunk.type_hint not in formats.VIDEO_HINTS:
+        head = await chunk.read_async(0, min(chunk.size, formats.HEAD))
+        fmt = formats.video_format(bytes(head))
+        if fmt is not None:
+            chunk = ctx.kernel_copy_chunk_atomic(chunk, type_hint=fmt.hint)
+    return await ctx.kernel_get_effector_atomic('analyzer_video_info').invoke_async(chunk)
 
 
 def _info(chunk):

@@ -234,10 +234,11 @@ class ProcessingStand(ImagesStandCase):
         не совпало с числом кадров — шаблон по умолчанию."""
         from kernel.entities.meta import AREA_GLOBAL
         processing = __import__('modules.images.effectors.processing', fromlist=['frame_captions'])
-        chunk = await self.decoded(self.gif(3))
-        chunk.meta.set(AREA_GLOBAL, 'frame_captions', [[0.5, 'Hello'], [12.25, ''], [30.0, '  two   words ']])
-        self.assertEqual(processing.frame_captions(chunk, 3), ['0.50 s · Hello', '12.25 s', '30.00 s · two words'])
-        self.assertIsNone(processing.frame_captions(chunk, 4))
+        chunk = await self.decoded(self.gif(4))
+        chunk.meta.set(AREA_GLOBAL, 'frame_captions', [[0.5, 'Hello'], [12.25, ''], [None, ''], [30.0, '  two   words ']])
+        self.assertEqual(processing.frame_captions(chunk, 4),
+                         ['0.50 s · Hello', '12.25 s', 'Time unknown', '30.00 s · two words'])
+        self.assertIsNone(processing.frame_captions(chunk, 3))
         result = await within(self.effector('processor_image_storyboard').invoke_async(chunk,
                                                                                         {'canvas_pixels': 200000}))
         self.assertEqual(self.raw.frame_count(result), 1)

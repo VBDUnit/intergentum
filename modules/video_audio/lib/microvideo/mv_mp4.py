@@ -488,6 +488,7 @@ class Mp4Demuxer(Demuxer):
                     raise MalformedError("MP4: stss refers to sample %d outside 1..%d" % (x, n))
                 sync[x - 1] = 1
         t.off, t.size, t.dts, t.cto, t.sync = off, array.array("I", t.sizes), dts, cto, sync
+        t._next_dts = cur
         t.stts = t.ctts = t.stsc = t.stss = t.chunks = t.sizes = None
 
     # ── фрагменты ─────────────────────────────────────────────────────────
@@ -741,11 +742,11 @@ class Mp4Demuxer(Demuxer):
         end = n if end is None else min(end, n)
         ts = t.timescale
         for k in range(start, end):
-            dur = (t.dts[k + 1] - t.dts[k]) if k + 1 < n else None
+            dur = (t.dts[k + 1] if k + 1 < n else t._next_dts) - t.dts[k]
             yield Packet(track, self.source.read(t.off[k], t.size[k], "mp4-sample"),
                          pts=Fraction(self._pts_ticks(t, k), ts),
                          dts=Fraction(t.dts[k] - t.shift + t.delay, ts),
-                         duration=Fraction(dur, ts) if dur is not None else None,
+                         duration=Fraction(dur, ts) if dur > 0 else None,
                          is_key=bool(t.sync[k]))
 
     def _close(self):

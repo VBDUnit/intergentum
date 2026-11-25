@@ -902,8 +902,8 @@ class VideoCapture:
 
     @typhon_visible(
         ("Set a property: cv2.CAP_PROP_POS_FRAMES to jump to a frame number, "
-        "CAP_PROP_POS_MSEC to a time in milliseconds, CAP_PROP_POS_AVI_RATIO to a fraction"
-        " of the length. The jump is exact. Returns True."))
+        "CAP_PROP_POS_MSEC to the frame visible at the requested time in milliseconds, "
+        "CAP_PROP_POS_AVI_RATIO to a fraction of the length. Returns True."))
     def set(self, propId: int, value: float) -> bool:
         self.milieu.organism.stress(1)
         номер = _целое(propId, "propId")

@@ -7,8 +7,8 @@
 
 - сведения (`InfoSession`): контейнер, длительность, размер кадра, частота кадров, дорожки с кодеками, декодируются ли
   кадры, есть ли текстовые субтитры;
-- разбор контейнера (`ExtractSession`): звуковые дорожки — сырым звуком (мета `video_audio.pcm`), субтитры —
-  текстом с временами; несколько выходов у входа;
+- разбор контейнера (`ExtractSession`): пакеты в родном кодеке или сырой звук на шкале ролика (мета `video_audio.pcm`),
+  субтитры текстом с временами; несколько выходов у входа;
 - ключевые кадры (`KeyframesSession`): N кадров равномерно по ролику перемоткой к ближайшему ключевому — одним
   многокадровым сырьём `image/bgra8`; длительность кадра — промежуток до следующего взятого, реплики субтитров —
   в мете `frame_captions`;
@@ -19,6 +19,7 @@
 процессах двери; число процессов — `processes` (предел из `[decode].max_processes`)."""
 import math
 from copy import copy
+from dataclasses import dataclass
 from fractions import Fraction
 from functools import wraps
 
@@ -114,6 +115,63 @@ def describe(session):
             'has_subtitles': any(t.supported for t in info.subtitle_tracks), 'error': ''}
 
 
+#: Компактный обзор оставляет длинный перечень дорожек явному video_info.
+OVERVIEW_TRACK_LIMIT = 4
+OVERVIEW_SUMMARY = 'video_audio.overview_summary'
+
+
+def _track_label(number, track):
+    language = (track.language or '')[:20]
+    if not language or language.casefold() == 'und' or not language.isascii() \
+            or not language.replace('-', '').isalnum():
+        language = 'unknown language'
+    codec = (track.codec or '')[:20]
+    if not codec or not codec.isascii() or any(not (char.isalnum() or char in '._-/') for char in codec):
+        codec = 'unknown codec'
+    return f'{number} ({language}, {codec})'
+
+
+def _track_list(label, tracks):
+    if not tracks:
+        return f'{label}: none.'
+    shown = ', '.join(_track_label(number, track)
+                      for number, track in enumerate(tracks[:OVERVIEW_TRACK_LIMIT]))
+    remaining = len(tracks) - OVERVIEW_TRACK_LIMIT
+    if remaining > 0:
+        shown += f', and {remaining} more'
+    return f'{label}: {shown}.'
+
+
+def _overview(info, *, interval=None, subtitles=False):
+    if info is None:
+        return 'Duration unknown. Audio and subtitle tracks unknown.'
+    estimated = info.video_tracks and _estimated_timeline(info.video_tracks[0])
+    duration = None if estimated else _measurement(info.duration)
+    if interval is not None:
+        start, end = interval
+        known = duration is not None and start <= end
+        times = f'Sampled {clock(start)} to {clock(end)}.' if known else 'Sampled interval unknown.'
+    else:
+        times = f'Duration {clock(duration)}.' if duration is not None else 'Duration unknown.'
+    tracks = ' ' + _track_list('Audio tracks', info.audio_tracks) + ' ' + _track_list(
+        'Subtitle tracks', info.subtitle_tracks)
+    return times + tracks + (' Frame captions use subtitle track 0.' if subtitles else '')
+
+
+class OverviewSession(SingleShotSession):
+    """Сведения из контейнера для запроса, в который не попали кадры."""
+
+    def process(self, input, parameters):
+        try:
+            with _open(input, parameters, video=None) as session:
+                info = session.info
+        except microvideo.DecodeError:
+            info = None
+        return TextChunk(f'Video {input.visible_name!r}. No video frames or audio are attached. '
+                         f'{_overview(info)} Use video_info for details or select a track by its '
+                         'zero-based number with video_extract_audio or video_subtitles.', type_hint='text/plain')
+
+
 def broken(error):
     """Сведения ролика, чей контейнер либа не разобрала: пусто, кадры не читаются, `error` — почему."""
     return {'container': '', 'duration_s': None, 'width_px': None, 'height_px': None, 'frame_rate_fps': None,
@@ -128,7 +186,7 @@ class InfoSession(SingleShotSession):
     def process(self, input, parameters):
         what = parameters['measure']
         try:
-            with _open(input, parameters) as session:
+            with _open(input, parameters, video=None if what == 'tracks' else 0) as session:
                 found = describe(session)
         except microvideo.DecodeError as error:
             if what not in ('all', 'is_decodable', 'has_subtitles'):
@@ -147,14 +205,21 @@ class InfoSession(SingleShotSession):
                                .get(what, what)]}
 
 
-def sound_of(frame, view):
+def sound_of(frame, view, duration):
     """Звук отрезка (`AudioFrame` — дорожки раздельно) → звук microaudio."""
     roles = list(frame.format.channel_roles or ()) if frame.format is not None else []
     tracks = []
     for index, samples in enumerate(frame.samples):
         role = roles[index] if index < len(roles) else ('mono' if len(frame.samples) == 1 else f'channel_{index + 1}')
         tracks.append(microaudio.Track(bytearray(samples), view.sample_rate, view.sample_format, channel_role=role))
-    return microaudio.Sound(tracks)
+    if frame.pts is None or frame.pts < 0:
+        timeline = {'time_basis': 'fragment'}
+    else:
+        # audio.read() rounds both boundaries to this grid before decoding.
+        first_sample = round(frame.pts * view.sample_rate)
+        timeline = {'time_basis': 'video', 'time_origin_ms': first_sample * 1000.0 / view.sample_rate,
+                    'source_duration_ms': float(duration) * 1000.0 if duration and duration > 0 else None}
+    return microaudio.Sound(tracks, extra=timeline)
 
 
 def cues_text(cues, start=0.0):
@@ -180,6 +245,15 @@ def _is_track(wanted, number, track):
     return (track.language or '').casefold() == wanted.casefold()
 
 
+def _track_chunk(chunk, number, packet_bounds=None):
+    meta = {'index': number}
+    if packet_bounds is not None:
+        start_s, end_s = packet_bounds
+        meta.update(packet_start_s=float(start_s), packet_end_s=None if end_s is None else float(end_s))
+    chunk.meta.set(AREA_SEMILOCAL, pcm.VIDEO_TRACK_KEY, meta)
+    return chunk
+
+
 def _track_as_is(input, parameters, number, start, end):
     """Звуковая дорожка «как есть» — чанком её кодека без декодирования (решение владельца 03.11: «звук пусть остаётся
     каким был»; AAC → ADTS, MP3, Opus → Ogg, FLAC, PCM → WAV); кодек файлом не отдаётся (Vorbis, AC-3, звук TS) —
@@ -187,10 +261,13 @@ def _track_as_is(input, parameters, number, start, end):
     with _open(input, parameters, video=None, audio=number, audio_mode='as_is') as session:
         try:
             track = session.audio_file(start, end)
+            if not track.packets:
+                raise EffectorInputError('video_audio.audio_track_empty')
             data = b''.join(track.chunks())
         except microvideo.UnsupportedError:
             return None
-    return DetachedBinaryChunk(data, type_hint=track.mime, extension=track.extension)
+    return _track_chunk(DetachedBinaryChunk(data, type_hint=track.mime, extension=track.extension),
+                        number, (track.start, track.end if track.end_known else None))
 
 
 class ExtractSession(SingleShotSession):
@@ -206,6 +283,10 @@ class ExtractSession(SingleShotSession):
             info = probe.info
         made = []
         wanted = str(parameters.get('track') or '').strip()
+        selected = [(number, track) for number, track in enumerate(info.audio_tracks)
+                    if not wanted or _is_track(wanted, number, track)]
+        if wanted and not selected:
+            raise EffectorInputError('video_audio.audio_track_missing')
         if parameters.get('with_images') and parameters.get('max_images', 0) > 0 and not wanted and info.video_tracks:
             try:
                 made.extend(_frames(input, parameters, parameters['max_images'], with_subtitles=False))
@@ -213,21 +294,41 @@ class ExtractSession(SingleShotSession):
                 # Кадры этого ролика не декодируются (не H.264 8 бит 4:2:0) — звук и субтитры всё равно отдаются, а
                 # причина — строкой, чтобы получатель не принял отсутствие кадров за пустое видео.
                 made.append(TextChunk('[no frames could be decoded]', type_hint='text/plain'))
-        for number, track in enumerate(info.audio_tracks):
-            if wanted and not _is_track(wanted, number, track):
-                continue
-            kept = _track_as_is(input, parameters, number, start, end)
-            if kept is not None:
-                made.append(kept)
-                continue
-            if not track.supported:
-                continue
-            with _open(input, parameters, video=None, audio=number) as session:
-                if session.audio is None:
+        audio_end = end
+        if info.duration is not None and info.duration > 0 and end is not None:
+            audio_end = min(end, info.duration)
+        failure = 'video_audio.audio_track_unreadable'
+        for number, track in selected:
+            if info.duration is not None and 0 < info.duration <= (start or 0):
+                failure = 'video_audio.audio_track_empty'
+                break
+            try:
+                if not parameters.get('decode_audio'):
+                    kept = _track_as_is(input, parameters, number, start, audio_end)
+                    if kept is not None:
+                        made.append(kept)
+                        continue
+                if not track.supported:
                     continue
-                sound = sound_of(session.audio.read(start, end), session.audio)
-                sound.source_format = track.codec
-                made.append(pcm.to_chunk(sound))
+                with _open(input, parameters, video=None, audio=number) as session:
+                    if session.audio is None:
+                        continue
+                    frame = session.audio.read(start, audio_end)
+                    if not frame.sample_count:
+                        failure = 'video_audio.audio_track_empty'
+                        continue
+                    sound = sound_of(frame, session.audio, info.duration)
+            except EffectorInputError as error:
+                if error.text != 'video_audio.audio_track_empty':
+                    raise
+                failure = error.text
+                continue
+            except microvideo.UnsupportedError:
+                continue
+            sound.source_format = track.codec
+            made.append(_track_chunk(pcm.to_chunk(sound), number))
+        if wanted and not made:
+            raise EffectorInputError(failure)
         for number, track in enumerate(info.subtitle_tracks):
             if not track.supported or wanted:
                 continue
@@ -262,10 +363,10 @@ class SubtitlesSession(SingleShotSession):
             return TextChunk(cues_text(session.subtitles.cues(start, end)), type_hint='text/plain')
 
 
-def _caption(session, at):
-    if session.subtitles is None:
+def _caption(session, pts):
+    if pts is None or session.subtitles is None:
         return ''
-    return ' '.join(' '.join((cue.plain or '').split()) for cue in session.subtitles.at(at)).strip()
+    return ' '.join(' '.join((cue.plain or '').split()) for cue in session.subtitles.at(pts)).strip()
 
 
 def _picture(image):
@@ -289,14 +390,22 @@ def _frames(input, parameters, count, with_subtitles):
     with _open(input, parameters, subtitles=0) as session:
         start, end = _frame_range(session, parameters)
         picked = list(_selected_frames(session, parameters, count, start, end))
+        info = session.info
     made = _frame_strip(picked, end)
-    if not with_subtitles:
+    text = ''
+    if with_subtitles and info.subtitle_tracks:
+        # Кадры + субтитры всего ролика отдельным текстом (сжатие ленты).
+        with _open(input, parameters, video=None, subtitles=0) as subtitles:
+            if subtitles.subtitles is not None:
+                text = cues_text(subtitles.subtitles.cues(None, None))
+    summary = _overview(info, interval=(start, end), subtitles=any(frame.caption for frame in picked))
+    made.meta.set(AREA_SEMILOCAL, OVERVIEW_SUMMARY, summary + ' Audio is separate. Use video_extract_audio or '
+                  'video_subtitles with a zero-based track number for a narrower interval.')
+    if not text:
         return [made]
-    # Кадры + субтитры всего ролика отдельным текстом (сжатие ленты: видео → картинка и текст, дальше — чужие
-    # юрисдикции, решение владельца 02.11).
-    with _open(input, parameters, video=None, subtitles=0) as subtitles:
-        text = cues_text(subtitles.subtitles.cues(None, None)) if subtitles.subtitles is not None else ''
-    return [made, TextChunk(text, type_hint='text/plain')] if text else [made]
+    label = _track_label(0, info.subtitle_tracks[0])
+    return [made, TextChunk(f'Subtitle track {label} from the video. Container timestamps.\n{text}',
+                            type_hint='text/plain')]
 
 
 def _frame_range(session, parameters):
@@ -307,41 +416,53 @@ def _frame_range(session, parameters):
     return start or 0.0, min(end, duration) if end is not None else duration
 
 
+@dataclass(frozen=True)
+class _SelectedFrame:
+    pts: Fraction | None
+    picture: microimg.Frame
+    time_s: float | None
+    caption: str
+
+
 def _selected_frames(session, parameters, count, start, end):
     count = max(1, int(count))
+    estimated = _estimated_timeline(session.info.video_tracks[0])
     seen, size = set(), None
     for index in range(count):
         at = start + (end - start) * (index + 0.5) / count
         session.seek(at, exact=parameters.get('exact', False))
-        frame = session.read()
-        if frame is None or frame.video is None:
+        image = session.video.read()
+        if image is None:
             continue
-        image = frame.video
-        pts = _seconds(image.pts)
-        if pts in seen:
+        pts = image.pts
+        key = (pts, image.index if pts is None else None)
+        if key in seen:
             continue
-        seen.add(pts)
+        seen.add(key)
         dimensions = (image.width, image.height)
         if size is None:
             size = dimensions
         if dimensions == size:
-            yield pts, size, _picture(image).data, _caption(session, at)
+            actual = None if estimated else pts
+            time_s = _seconds(actual) if actual is not None else None
+            yield _SelectedFrame(pts, _picture(image), time_s, _caption(session, actual))
 
 
 def _frame_strip(picked, end):
     if not picked:
         raise VideoInputError('no frame could be read from the video')
-    width, height = picked[0][1]
-    times = [entry[0] for entry in picked]
-    durations = [max(1, round((following - at) * 1000)) for at, following in zip(times, times[1:] + [end])]
-    captions = [[at, caption] for at, _, _, caption in picked]
-    return rawimage.to_chunk(width, height, [entry[2] for entry in picked],
-                             durations if len(picked) > 1 else None, source_format='video', captions=captions)
+    first = picked[0].picture
+    times = [frame.pts for frame in picked]
+    durations = None
+    if len(times) > 1 and None not in times:
+        durations = [max(1, round((following - at) * 1000)) for at, following in zip(times, times[1:] + [end])]
+    captions = [[frame.time_s, frame.caption] for frame in picked]
+    return rawimage.to_chunk(first.width, first.height, [frame.picture.data for frame in picked], durations,
+                             source_format='video', captions=captions)
 
 
-def _preview(at, size, pixels):
-    width, height = size
-    frame = microimg.make_frame(width, height, 'bgra8', pixels)
+def _preview(frame, at):
+    width, height = frame.width, frame.height
     side = max(width, height)
     if side > storyboard.PREVIEW_SIDE:
         frame = microimg.resize(frame, max(1, round(width * storyboard.PREVIEW_SIDE / side)),
@@ -357,7 +478,7 @@ def _storyboard_frames(input, parameters):
         start, end = _frame_range(session, parameters)
         for frame in _selected_frames(session, parameters, parameters['count'], start, end):
             picked.append(frame)
-            yield _preview(*frame[:3])
+            yield _preview(frame.picture, frame.time_s)
     yield _frame_strip(picked, end)
 
 

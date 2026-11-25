@@ -14,11 +14,13 @@
 import math
 
 from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Converter, Field, Schema, SingleShotSession
 from modules.video_audio import formats, pcm, rawimage
 from modules.video_audio.effectors.audio_common import audio_input, duration_ms, load_any, load_raw, mono, segments
 from modules.video_audio.effectors.common import PROCESS_DURATION, PYTHON_COST, ChunkSource
 from modules.video_audio.effectors import spectrogram_axes
+from modules.video_audio.effectors.spectrogram_axes import canvas
 from modules.video_audio.lib import microaudio
 
 NUMBERS = ('duration_ms', 'sample_count', 'track_count', 'sample_rate', 'peak_db', 'mean_db', 'silence_ratio')
@@ -153,10 +155,16 @@ class BandPeakSession(SingleShotSession):
                              for track in sound.tracks)}
 
 
-def canvas(pixels):
-    """Полотно спектрограммы площадью около `pixels`, вдвое шире высоты."""
-    height = max(32, int(math.sqrt(max(2048, pixels) / 2)))
-    return height * 2, height
+def _view_bounds(parameters, rate, samples):
+    start, end = parameters['from_ms'], parameters['to_ms']
+    if not math.isfinite(start) or not math.isfinite(end):
+        raise microaudio.ArgumentError('time bounds must be finite')
+    duration = samples * 1000 / rate
+    first = round(max(0, min(start, duration)) * rate / 1000)
+    last = samples if end < 0 else round(min(end, duration) * rate / 1000)
+    if last <= first:
+        raise microaudio.ArgumentError('empty time range')
+    return first * 1000 / rate, last * 1000 / rate, last - first
 
 
 class SpectrogramImageSession(SingleShotSession):
@@ -165,18 +173,29 @@ class SpectrogramImageSession(SingleShotSession):
         sound = load_raw(input)
         pixels = parameters['canvas_pixels']
         width, height = canvas(pixels)
-        start = parameters['from_ms'] if parameters['from_ms'] > 0 else None
-        end = parameters['to_ms'] if parameters['to_ms'] >= 0 else None
         visualizer = microaudio.SpectreVisualizer('bgra8')
+        rate = sound.tracks[0].sample_rate
+        max_samples = max(track.sample_count for track in sound.tracks)
+        start, end, count = _view_bounds(parameters, rate, max_samples)
+        window = max(16, min(count, rate * 120 // 1000))
+        visualizer.fft_size = min(visualizer.fft_size, 1 << (window.bit_length() - 1))
+        tracks = [microaudio.pad(track, after=max_samples - track.sample_count) if track.sample_count < max_samples
+                  else track for track in sound.tracks]
         if parameters['axes']:
             layout = spectrogram_axes.layout(width, height, pixels, sound.track_count)
+            if layout.plot_size[0] < 32 or layout.plot_size[1] < sound.track_count:
+                raise microaudio.ArgumentError('canvas is too small for the spectrogram axes')
             if layout.plot_size[1] < sound.track_count * 2:
                 visualizer.channel_padding = 0
-            plot, metadata = visualizer.render(sound, layout.plot_size, start, end)
-            w, h, data = spectrogram_axes.draw(layout, plot, metadata, (sound.extra or {}).get('time_origin_ms', 0))
+            plot, metadata = visualizer.render(tracks, layout.plot_size, start, end)
+            w, h, data = spectrogram_axes.draw(layout, plot, metadata, sound.extra.get('time_origin_ms', 0),
+                                              sound.extra.get('time_basis'))
         else:
-            (w, h, _, data), _ = visualizer.render(sound, (width, height), start, end)
-        return rawimage.to_chunk(w, h, [bytes(data)], source_format='spectrogram')
+            (w, h, _, data), metadata = visualizer.render(tracks, (width, height), start, end)
+        result = rawimage.to_chunk(w, h, [bytes(data)], source_format='spectrogram')
+        result.meta.set(AREA_SEMILOCAL, spectrogram_axes.SUMMARY, spectrogram_axes.summary(
+            metadata, sound.extra.get('time_origin_ms', 0), sound.extra.get('time_basis')))
+        return result
 
 
 #: Короче — короткий профиль текстовой спектрограммы при `profile = 'auto'` (microaudio 1.3.0: строки по 2 мс, малое
@@ -202,10 +221,9 @@ class SpectrogramTextSession(SingleShotSession):
         renderer.pitch_events = bool(parameters['pitch_events'])
         if parameters['bands_per_octave'] > 0:
             renderer.bands_per_octave = parameters['bands_per_octave']
-        start = parameters['from_ms'] if parameters['from_ms'] > 0 else None
-        end = parameters['to_ms'] if parameters['to_ms'] >= 0 else None
-        view = (duration_ms(sound) if end is None else min(end, duration_ms(sound))) - (start or 0.0)
-        text, _ = renderer.render(sound, rows=text_rows(parameters['profile'], view, parameters['rows']),
+        rate = sound.tracks[0].sample_rate
+        start, end, count = _view_bounds(parameters, rate, min(track.sample_count for track in sound.tracks))
+        text, _ = renderer.render(sound, rows=text_rows(parameters['profile'], count * 1000 / rate, parameters['rows']),
                                   start_ms=start, end_ms=end)
         return TextChunk(text, type_hint='text/plain')
 

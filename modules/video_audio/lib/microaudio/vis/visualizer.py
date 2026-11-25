@@ -551,9 +551,9 @@ class SpectreVisualizer(AudioVisualizer):
         h.fear_value(fs, 65536, 1024, 'vis.fft_size')          # честно до 32768 (Audition), дальше -- кусает
         h.fear_value(len(self.palette), 1024, 1, 'vis.palette')
         lg = fs.bit_length()
-        h.stress(w * fs * lg, 'vis.fft')                       # грубо наперёд: w окон по fs*log fs
-        h.stress(w * band_h, 'vis.paint')
         n = i1 - i0
+        h.stress(min(w, n + 1) * fs * lg, 'vis.fft')            # один FFT на уникальный центр окна
+        h.stress(w * band_h, 'vis.paint')
         win = _vis_window(self.window, fs)
         gain = sum(win) / 2.0 or 1.0
         inv = 1.0 / gain
@@ -570,25 +570,28 @@ class SpectreVisualizer(AudioVisualizer):
         need = sorted(set(ybin))
         h.charge(w * band_h * 4, 'vis.columns')                # хранилище столбцов (снимется после полосы)
         cols = array.array('f', bytes(w * band_h * 4))
-        maxstart = max(0, n - fs)
         gmax = -1e30
         eps = 1e-12
         rf = rfft
+        previous_center = None
+        levels = None
         for x in range(w):
-            start = i0 + (x * maxstart // (w - 1) if w > 1 else 0)
-            seg = src.window(start, fs) if n >= fs else src.window(i0, n) + [0.0] * (fs - max(0, n))
-            X = rf([seg[k] * win[k] for k in range(fs)])
-            dbb = {}
-            for b in need:
-                c = X[b]
-                m = math.sqrt(c.real * c.real + c.imag * c.imag) * inv
-                d = 20.0 * math.log10(m + eps)
-                dbb[b] = d
-                if d > gmax:
-                    gmax = d
+            center = i0 + ((x * n + (w - 1) // 2) // (w - 1) if w > 1 else n // 2)
+            if center != previous_center:
+                start = center - fs // 2
+                lo, hi = max(i0, start), min(i1, start + fs)
+                seg = [0.0] * (lo - start) + src.window(lo, hi - lo) + [0.0] * (start + fs - hi)
+                transform = rf([seg[k] * win[k] for k in range(fs)])
+                dbb = {}
+                for b in need:
+                    c = transform[b]
+                    magnitude = math.sqrt(c.real * c.real + c.imag * c.imag) * inv
+                    dbb[b] = 20.0 * math.log10(magnitude + eps)
+                gmax = max(gmax, max(dbb.values()))
+                levels = array.array('f', (dbb[b] for b in ybin))
+                previous_center = center
             base = x * band_h
-            for r in range(band_h):
-                cols[base + r] = dbb[ybin[r]]
+            cols[base:base + band_h] = levels
         ceil_ = gmax if self.db_mode == 'auto' else float(self.db_ceiling)
         floor_ = ceil_ - float(self.db_range)
         span = ceil_ - floor_

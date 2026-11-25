@@ -104,7 +104,8 @@ async def audio_measure(what, channel, band, audio=None, path='', **span):
     count = len(info['tracks'])
     if channel >= count:
         raise Refusal(texts.text('no_channel', channel=channel, count=count))
-    answers = []
+    basis = {'edited': 'edited_audio_time', 'video': 'attached_video_time'}.get(info.get('time_basis'))
+    answers = [texts.text(basis)] if basis else []
     for name in wanted:
         if name == 'stereo' and count < 2:
             answers.append(texts.text('mono_no_stereo'))

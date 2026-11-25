@@ -3,7 +3,8 @@
 """Инструменты над дорожками: синтез, усиление, смешивание, арифметика, ресемплинг, фильтры и
 эквалайзеры, спектр, Гёрцель и DTMF, анализ тишины, лимитер, ремикс каналов."""
 import math
-from ..core.common import (ArgumentError, BIT_SLACK, DEFAULT, Limits, MalformedError, Sound, Track, UnsupportedError, beast, bytes_per_sample, get_format)
+from ..core.common import (ArgumentError, BIT_SLACK, DEFAULT, Limits, MalformedError, Sound, Track, UnsupportedError,
+                           beast, bytes_per_sample, edited_timeline, get_format)
 from ..core.formats import (_read_to_f64, _write_from_f64)
 from .fft import (hann, rfft)
 from .edit import (_pos, _runs, _window_flags, peak_level_db)
@@ -68,7 +69,7 @@ def mix(a, b, gain_a: float=1.0, gain_b: float=1.0, position=0, units: str='samp
         h = beast(state, limits)
         h.touch('mix.sound')
         out = [mix(ta, tb, gain_a, gain_b, position, units, limits, state=h) for ta, tb in zip(a.tracks, b.tracks)]
-        return Sound(tracks=out, source_format=a.source_format, extra=dict(a.extra))
+        return Sound(tracks=out, source_format=a.source_format, extra=edited_timeline(a.extra))
     _validate(a)
     _validate(b)
     if a.sample_rate != b.sample_rate:
@@ -873,4 +874,4 @@ def remix_channels(sound: Sound, layout: str='stereo', limits: Limits=DEFAULT, s
             for i in range(rn):
                 rb[i] = R[i]
             out = [Track(_write_from_f64(h, lb, fmt), fs, fmt, 'left', {}), Track(_write_from_f64(h, rb, fmt), fs, fmt, 'right', {})]
-    return Sound(out)
+    return Sound(out, source_format=sound.source_format, extra=dict(sound.extra))

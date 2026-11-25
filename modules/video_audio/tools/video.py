@@ -11,10 +11,10 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.multimodal import EffectorExecutionError, EffectorInputError
 from kernel.tools import ToolArgument
-from modules.video_audio import frame_sampling, storyboard, texts
+from modules.video_audio import frame_sampling, pcm, storyboard, texts
 from modules.video_audio.tools.common import (GROUP_VIDEO, TIMEOUT_INFO, TIMEOUT_VIDEO, Refusal, clock, deliver,
                                               descriptor, effector, effector_input_reason, encode, flag, invoke, number,
-                                              png_or_raw, png_route, raw_of, refusing, seconds, text, video_input)
+                                              png_or_raw, png_route, refusing, seconds, text, video_input)
 
 from modules.video_audio.tools.progress import Progress
 
@@ -62,15 +62,21 @@ async def video_info(video=None, path=''):
     width, height = found['width_px'], found['height_px']
     size = unknown if None in (width, height) else f'{width}x{height}'
     duration, fps, frames = found['duration_s'], found['frame_rate_fps'], found['frame_count']
-    tracks = ', '.join(f'{t["kind"]} {t["codec"] if t["codec"] not in ("", "?") else unknown}'
-                       + (f' [{t["language"]}]' if t['language'] not in ('', 'und') else '')
-                       + ('' if t['is_supported'] else f' ({texts.text("not_supported")})')
-                       for t in found['tracks'])
+    tracks = []
+    next_number = {}
+    for track in found['tracks']:
+        kind = track['kind']
+        index = next_number.get(kind, 0)
+        next_number[kind] = index + 1
+        codec = track['codec'] if track['codec'] not in ('', '?') else unknown
+        language = f' [{track["language"]}]' if track['language'] not in ('', 'und') else ''
+        support = '' if track['is_supported'] else f' ({texts.text("not_supported")})'
+        tracks.append(f'{kind} #{index} {codec}{language}{support}')
     return texts.text('video_info', container=found['container'], size=size,
                       duration=clock(duration) if duration is not None else unknown,
                       fps=(round(fps, 3) or fps) if fps is not None else unknown,
                       frames=frames if frames is not None else unknown,
-                      decodable=texts.text('yes' if found['is_decodable'] else 'no'), tracks=tracks or '—')
+                      decodable=texts.text('yes' if found['is_decodable'] else 'no'), tracks=', '.join(tracks) or '—')
 
 
 @refusing
@@ -189,7 +195,8 @@ async def _read_storyboard(chunk, parameters, progress):
                 found, at = frame.meta.find_visible(storyboard.TIME_KEY)
                 if not found:
                     raise RuntimeError('a storyboard preview has no timestamp')
-                label = TextChunk(texts.text('storyboard_preview', index=frame_number, time=clock(at)))
+                time = texts.text('unknown_measurement') if at is None else clock(at)
+                label = TextChunk(texts.text('storyboard_preview', index=frame_number, time=time))
                 progress.activity.feed.add_message_atomic(Message((label, frame), author=progress.activity.id))
                 progress.clock.restart()
     raise RuntimeError('the storyboard stream ended without the frame strip')
@@ -202,19 +209,25 @@ async def video_subtitles(track, video=None, path='', **span):
     return made.text or texts.text('no_subtitles')
 
 
-async def _track(chunk, track, span):
-    """Звуковая дорожка извлекателем — как есть (AAC, MP3, Opus, FLAC, WAV), а где кодек файлом не отдаётся — сырьём."""
-    made = await invoke(f'converter_video_{_container(chunk)}_extract', chunk, _span(span) | {'track': track or ''})
-    sounds = [part for part in made if (part.type_hint or '').startswith('audio/')]
-    if not sounds:
-        raise Refusal(texts.text('no_audio_track', name=chunk.visible_name, track=track or '0', count=0))
-    return sounds[0]
-
-
-async def _audio_track(chunk, track, span):
-    """Дорожка сырьём — для обработки и анализа (декодер модуля, если извлекатель отдал её в кодеке)."""
-    raw, _ = await raw_of(await _track(chunk, track, span))
-    return raw
+async def _track(chunk, track, span, *, decode):
+    """Тул всегда выбирает дорожку. Пустой выбор — первая звуковая дорожка."""
+    wanted = (track or '').strip() or '0'
+    params = span | {'track': wanted, 'decode_audio': decode}
+    try:
+        made = await invoke(f'converter_video_{_container(chunk)}_extract', chunk, params)
+    except EffectorInputError as error:
+        if error.text == 'video_audio.audio_track_empty':
+            raise Refusal(texts.text('audio_track_empty', name=chunk.visible_name, track=wanted)) from None
+        if error.text not in ('video_audio.audio_track_missing', 'video_audio.audio_track_unreadable'):
+            raise
+        info = await invoke('analyzer_video_tracks', chunk)
+        audio = [entry for entry in info['tracks'] if entry['kind'] == 'audio']
+        tracks = ', '.join(f'#{number} {entry["codec"]}' +
+                           (f' [{entry["language"]}]' if entry['language'] else '')
+                           for number, entry in enumerate(audio))
+        key = 'no_audio_track' if error.text == 'video_audio.audio_track_missing' else 'audio_track_unreadable'
+        raise Refusal(texts.text(key, name=chunk.visible_name, track=wanted, tracks=tracks or '—')) from None
+    return made[0]
 
 
 #: `format` тула `video_extract_audio`: WAV (декод) или дорожка как есть.
@@ -232,7 +245,7 @@ def _container(chunk):
     name = {'video/mp4': 'mp4', 'video/quicktime': 'quicktime', 'video/x-matroska': 'x_matroska',
             'video/webm': 'webm', 'video/mp2t': 'mp2t'}.get(chunk.type_hint)
     if name is None:
-        raise Refusal(texts.text('no_audio_track', name=chunk.visible_name, track='0', count=0))
+        raise Refusal(texts.text('audio_extract_container', name=chunk.visible_name))
     return name
 
 
@@ -242,28 +255,45 @@ async def video_extract_audio(track, format, video=None, path='', dest='', **spa
     if kind not in EXTRACT_FORMATS:
         raise ValueError(f'format: wav or copy, got {format!r}')
     chunk = await video_input(video, path)
-    found = await _track(chunk, track, span)
+    found = await _track(chunk, track, _span(span), decode=kind == 'wav')
     if kind == 'copy' and found.type_hint in CODECS:
         wanted = _extension_of(dest) if (dest or '').strip() else ''
         allowed = {found.extension} | ({'ogg'} if found.extension == 'opus' else set()) \
             | ({'wave'} if found.extension == 'wav' else set())
         if wanted and wanted not in allowed:
             raise Refusal(texts.text('copy_extension', codec=CODECS[found.type_hint], extension=found.extension))
-        return await deliver(found, dest)
-    raw, _ = await raw_of(found)
-    made = await deliver(await encode(raw, None, 'wav'), dest)
+        made = await deliver(found, dest)
+        if isinstance(made, str):
+            _, bounds = found.meta.find_visible(pcm.VIDEO_TRACK_KEY)
+            end = bounds['packet_end_s']
+            made += '\n' + texts.text('video_packet_time', track=bounds['index'],
+                                      start=clock(bounds['packet_start_s']),
+                                      end=clock(end) if end is not None else texts.text('unknown_measurement'))
+        return made
+    made = await deliver(await encode(found, None, 'wav'), dest)
     if kind == 'copy':
         note = texts.text('copy_raw')
-        return f'{note}\n{made}' if isinstance(made, str) else made
+        return f'{note}\n{made}' if isinstance(made, str) else (TextChunk(note), made)
     return made
 
 
 @refusing
 async def video_audio_text(track, musical, video=None, path='', **span):
     chunk = await video_input(video, path)
-    sound = await _audio_track(chunk, track, span)
-    made = await invoke('converter_audio_spectrogram_text', sound, {'musical': flag(musical, 'musical')})
-    return made.text
+    params = _span(span)
+    raw = await _track(chunk, track, params, decode=True)
+    info = pcm.info(raw)
+    _, selected = raw.meta.find_visible(pcm.VIDEO_TRACK_KEY)
+    if info.get('time_basis') == 'video':
+        start = info['time_origin_ms']
+        note = texts.text('video_pcm_time', track=selected['index'], start=clock(start / 1000.0),
+                          end=clock((start + info['duration_ms']) / 1000.0), rate=info['sample_rate_hz'])
+    else:
+        end = params['to_s']
+        note = texts.text('video_fragment_time', track=selected['index'], start=clock(params['from_s']),
+                          end=clock(end) if end >= 0 else texts.text('until_end'))
+    made = await invoke('converter_audio_spectrogram_text', raw, {'musical': flag(musical, 'musical')})
+    return f'{note}\n\n{made.text}'
 
 
 def tools(settings):

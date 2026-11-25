@@ -14,6 +14,7 @@
 import math
 
 from kernel.entities.chunks import READ_ALL_LIMIT, TextChunk
+from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, AsyncSingleShotSession, Converter,
                                EffectorInputError, Field, Generator, Processor, Schema)
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
@@ -233,20 +234,24 @@ def storyboard_caption(template, index, total, start_ms):
 #: Реплики по кадрам от чужого модуля (реестр 120: `frame_captions`, глобальный; пишет разбор ключевых кадров видео):
 #: `[[время_с, текст], …]` в порядке кадров — подпись кадра «время · реплика».
 FRAME_CAPTIONS_KEY = 'frame_captions'
+STORYBOARD_SUMMARY = 'images.storyboard_summary'
 
 
 def frame_captions(chunk, count):
-    """Подписи кадров из `frame_captions` («12.50 s · реплика»; без реплики — только время) или `None`: ключа нет или
-    число записей не совпало с числом кадров."""
+    """Подписи кадров из `frame_captions` с временем и необязательной репликой или `None`, если мета не подходит."""
     found, value = chunk.meta.find_visible(FRAME_CAPTIONS_KEY)
     if not found or not isinstance(value, list) or len(value) != count:
         return None
     lines = []
     for entry in value:
-        if not isinstance(entry, (list, tuple)) or len(entry) != 2 or not isinstance(entry[0], (int, float)):
+        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
             return None
-        text = ' '.join(str(entry[1] or '').split())
-        lines.append(f'{float(entry[0]):.2f} s · {text}' if text else f'{float(entry[0]):.2f} s')
+        at, subtitle = entry
+        if at is not None and not isinstance(at, (int, float)):
+            return None
+        time = 'Time unknown' if at is None else f'{float(at):.2f} s'
+        text = ' '.join(str(subtitle or '').split())
+        lines.append(f'{time} · {text}' if text else time)
     return lines
 
 
@@ -313,7 +318,8 @@ class StoryboardSession(ImageSession):
         chosen = [frames[index] for index in picks]
         lines = frame_captions(input, len(frames))
         if lines is not None:
-            captions = [lines[index] for index in picks]
+            captions = [f'{position}/{len(picks)} · {lines[index]}'
+                        for position, index in enumerate(picks, 1)]
         else:
             captions = [storyboard_caption(parameters['caption'], index, len(frames), starts[index])
                         for index in picks]
@@ -334,7 +340,13 @@ class StoryboardSession(ImageSession):
             weight = raw_weight(meta.width, meta.height, microimg.bytes_per_pixel(meta.pixel_format))
             if limit <= 0 or weight <= limit or smaller < STORYBOARD_FLOOR or \
                     plan.cells[0].image[2] * STORYBOARD_STEP ** 0.5 < STORYBOARD_CELL:
-                return raw.to_chunk(made)
+                result = raw.to_chunk(made)
+                if is_video:
+                    count = len(picks)
+                    noun = 'frame' if count == 1 else 'frames'
+                    result.meta.set(AREA_SEMILOCAL, STORYBOARD_SUMMARY,
+                                    f'Storyboard contains {count} distinct sampled video {noun}.')
+                return result
             canvas = smaller
 
 

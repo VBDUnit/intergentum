@@ -1,0 +1,294 @@
+{
+  "generator_sha256": "972769cf924ecd6c9d9032b19f275865227115f646a676330762d0350bfbd267",
+  "license": "CC0-1.0",
+  "pairs": [
+    {
+      "id": "tone-glide",
+      "source": "tone_glide",
+      "source_seconds": 28,
+      "sample_rate_hz": 8000,
+      "from_s": 24,
+      "to_s": 27,
+      "sample_window": [
+        192000,
+        216000
+      ],
+      "channels": 1,
+      "png_settings": {
+        "axes": true,
+        "canvas_pixels": 1000000,
+        "channel_mode": "panels"
+      },
+      "png_size_px": [
+        1414,
+        707
+      ],
+      "png_view": "Spectrogram image. 24 - 27 s on the audio timeline. 1 channel(s), FFT window 64 ms. A text rendering of this image describes pixels. Use audio_spectrogram on the saved audio attachment for native analysis when available.",
+      "text_settings": {
+        "profile": "auto",
+        "rows": 6,
+        "musical": false,
+        "bands_per_octave": null,
+        "pitch_events": false
+      },
+      "text_view": "# 0:24.00-0:27.00 (of 0:28.00), mono; 6 rows of 0.500 s, time = start of the row",
+      "sha256": {
+        "wav": "76877f32ad9043ceda2df2215bf57553e91084de8a279bcb8619eda7aca19e98",
+        "png": "c3b0dabde950503bdfd115687a36d53b241470bd8e2db9ea7d6c70de6290e4cb",
+        "text": "52d081879e4d459040619159a80c1ab4a1d9d4c9a908b1a7097a56285e5d9159"
+      }
+    },
+    {
+      "id": "vowel-hiss",
+      "source": "vowel_hiss",
+      "source_seconds": 3,
+      "sample_rate_hz": 16000,
+      "from_s": 0,
+      "to_s": 3,
+      "sample_window": [
+        0,
+        48000
+      ],
+      "channels": 1,
+      "png_settings": {
+        "axes": true,
+        "canvas_pixels": 1000000,
+        "channel_mode": "panels"
+      },
+      "png_size_px": [
+        1414,
+        707
+      ],
+      "png_view": "Spectrogram image. 0 - 3 s on the audio timeline. 1 channel(s), FFT window 64 ms. A text rendering of this image describes pixels. Use audio_spectrogram on the saved audio attachment for native analysis when available.",
+      "text_settings": {
+        "profile": "auto",
+        "rows": 36,
+        "musical": false,
+        "bands_per_octave": null,
+        "pitch_events": false
+      },
+      "text_view": "# 0:00.00-0:03.00 (of 0:03.00), mono; 36 rows of 0.083 s, time = start of the row",
+      "sha256": {
+        "wav": "d35c5590639fe7f1a1885ac2c221a198f7d9045163c87cc7ea823d093289e403",
+        "png": "6299ca6661e8eea191d417fa7c0ca53abba078ef344e49143a798275932f4615",
+        "text": "24f06649ca5714850b7a88fbf393e311ada5a9637cff2c43beb51cca1fef8c19"
+      }
+    },
+    {
+      "id": "pluck-piano",
+      "source": "pluck_piano",
+      "source_seconds": 3.2,
+      "sample_rate_hz": 16000,
+      "from_s": 0,
+      "to_s": 3.2,
+      "sample_window": [
+        0,
+        51200
+      ],
+      "channels": 1,
+      "png_settings": {
+        "axes": true,
+        "canvas_pixels": 1000000,
+        "channel_mode": "panels"
+      },
+      "png_size_px": [
+        1414,
+        707
+      ],
+      "png_view": "Spectrogram image. 0 - 3.2 s on the audio timeline. 1 channel(s), FFT window 64 ms. A text rendering of this image describes pixels. Use audio_spectrogram on the saved audio attachment for native analysis when available.",
+      "text_settings": {
+        "profile": "auto",
+        "rows": 40,
+        "musical": false,
+        "bands_per_octave": null,
+        "pitch_events": false
+      },
+      "text_view": "# 0:00.00-0:03.20 (of 0:03.20), mono; 40 rows of 0.080 s, time = start of the row",
+      "sha256": {
+        "wav": "c9f464ea5f7111b68813cc6bfa0d7e93ed13c93ca1f5426a6e977762d386c565",
+        "png": "b1165e9c9d0682c3e27c9180a1da7595ce761cc4429ce10c0f9948cbec49b1cb",
+        "text": "0618e33ae2c0158efc32eebdb27b81b4b1d93a1291fd89f31e15d3958dea3bc6"
+      }
+    },
+    {
+      "id": "bow-breath",
+      "source": "bow_breath",
+      "source_seconds": 3,
+      "sample_rate_hz": 16000,
+      "from_s": 0,
+      "to_s": 3,
+      "sample_window": [
+        0,
+        48000
+      ],
+      "channels": 1,
+      "png_settings": {
+        "axes": true,
+        "canvas_pixels": 1000000,
+        "channel_mode": "panels"
+      },
+      "png_size_px": [
+        1414,
+        707
+      ],
+      "png_view": "Spectrogram image. 0 - 3 s on the audio timeline. 1 channel(s), FFT window 64 ms. A text rendering of this image describes pixels. Use audio_spectrogram on the saved audio attachment for native analysis when available.",
+      "text_settings": {
+        "profile": "auto",
+        "rows": 36,
+        "musical": false,
+        "bands_per_octave": null,
+        "pitch_events": false
+      },
+      "text_view": "# 0:00.00-0:03.00 (of 0:03.00), mono; 36 rows of 0.083 s, time = start of the row",
+      "sha256": {
+        "wav": "2206ff09a58a90e179f3e1b813b0e88410b1d911698b9929c627c730131ce721",
+        "png": "ceacba0757bba89a14b94243cf5b0c4ba7da1bfcef69fd1c6ed6e17969f0c475",
+        "text": "90c9362b84d9f195a1c8061d483b20bb15987c1a9056f880a4e78440670083c4"
+      }
+    },
+    {
+      "id": "drum-kit",
+      "source": "drums",
+      "source_seconds": 3,
+      "sample_rate_hz": 16000,
+      "from_s": 0,
+      "to_s": 3,
+      "sample_window": [
+        0,
+        48000
+      ],
+      "channels": 1,
+      "png_settings": {
+        "axes": true,
+        "canvas_pixels": 1000000,
+        "channel_mode": "panels"
+      },
+      "png_size_px": [
+        1414,
+        707
+      ],
+      "png_view": "Spectrogram image. 0 - 3 s on the audio timeline. 1 channel(s), FFT window 64 ms. A text rendering of this image describes pixels. Use audio_spectrogram on the saved audio attachment for native analysis when available.",
+      "text_settings": {
+        "profile": "auto",
+        "rows": 36,
+        "musical": false,
+        "bands_per_octave": null,
+        "pitch_events": false
+      },
+      "text_view": "# 0:00.00-0:03.00 (of 0:03.00), mono; 36 rows of 0.083 s, time = start of the row",
+      "sha256": {
+        "wav": "b2208d91f01b8abf86c201c0c3fc97780a3dbedfdf7017b16310a65ab40455b2",
+        "png": "bb2c6e33adc32b4fb07e52f44450d1d58c4d3d16cce96356e8433133d9819c70",
+        "text": "009e196aa74e5cdb59cc09f0d8d7699d96984bec218865f848d99caa21363aa3"
+      }
+    },
+    {
+      "id": "noise-hum",
+      "source": "noise_hum",
+      "source_seconds": 3,
+      "sample_rate_hz": 16000,
+      "from_s": 0,
+      "to_s": 3,
+      "sample_window": [
+        0,
+        48000
+      ],
+      "channels": 1,
+      "png_settings": {
+        "axes": true,
+        "canvas_pixels": 1000000,
+        "channel_mode": "panels"
+      },
+      "png_size_px": [
+        1414,
+        707
+      ],
+      "png_view": "Spectrogram image. 0 - 3 s on the audio timeline. 1 channel(s), FFT window 64 ms. A text rendering of this image describes pixels. Use audio_spectrogram on the saved audio attachment for native analysis when available.",
+      "text_settings": {
+        "profile": "auto",
+        "rows": 36,
+        "musical": false,
+        "bands_per_octave": null,
+        "pitch_events": false
+      },
+      "text_view": "# 0:00.00-0:03.00 (of 0:03.00), mono; 36 rows of 0.083 s, time = start of the row",
+      "sha256": {
+        "wav": "3845e4500c83f45477bf676172edc85775d25844979b5b220d18d97473e3a4d9",
+        "png": "654cb5e66b15a3338943a904f1dcd17d3bc26f8c68b55d0ffa83df17d48df85f",
+        "text": "7db17682611057adf9f4cfc08bc6d36725df21eed9b7e0aa68a55b1c76d4316f"
+      }
+    },
+    {
+      "id": "rhythm-mechanism",
+      "source": "rhythm_mechanism",
+      "source_seconds": 3.6,
+      "sample_rate_hz": 16000,
+      "from_s": 0,
+      "to_s": 3.6,
+      "sample_window": [
+        0,
+        57600
+      ],
+      "channels": 1,
+      "png_settings": {
+        "axes": true,
+        "canvas_pixels": 1000000,
+        "channel_mode": "panels"
+      },
+      "png_size_px": [
+        1414,
+        707
+      ],
+      "png_view": "Spectrogram image. 0 - 3.6 s on the audio timeline. 1 channel(s), FFT window 64 ms. A text rendering of this image describes pixels. Use audio_spectrogram on the saved audio attachment for native analysis when available.",
+      "text_settings": {
+        "profile": "auto",
+        "rows": 42,
+        "musical": false,
+        "bands_per_octave": null,
+        "pitch_events": false
+      },
+      "text_view": "# 0:00.00-0:03.60 (of 0:03.60), mono; 42 rows of 0.086 s, time = start of the row",
+      "sha256": {
+        "wav": "5b8a366d794bb2ce45ac42e84d33c9e66eb3295e4d8408ac7421685443c4d2da",
+        "png": "880150c4fd7ff77dbe884e31cf38e1d02b59166652d79a0121da88994b86a549",
+        "text": "7587aa4f12433c799ad82451e663747b418919e1430bdb75b56f443619ec2b47"
+      }
+    },
+    {
+      "id": "stereo-attack",
+      "source": "stereo_attack",
+      "source_seconds": 2,
+      "sample_rate_hz": 16000,
+      "from_s": 0,
+      "to_s": 2,
+      "sample_window": [
+        0,
+        32000
+      ],
+      "channels": 2,
+      "png_settings": {
+        "axes": true,
+        "canvas_pixels": 1000000,
+        "channel_mode": "panels"
+      },
+      "png_size_px": [
+        1414,
+        707
+      ],
+      "png_view": "Spectrogram image. 0 - 2 s on the audio timeline. 2 channel(s), FFT window 64 ms. A text rendering of this image describes pixels. Use audio_spectrogram on the saved audio attachment for native analysis when available.",
+      "text_settings": {
+        "profile": "auto",
+        "rows": 36,
+        "musical": false,
+        "bands_per_octave": null,
+        "pitch_events": false
+      },
+      "text_view": "# 0:00.00-0:02.00 (of 0:02.00), 2 channels, power averaged; 36 rows of 0.056 s, time = start of the row",
+      "sha256": {
+        "wav": "04c8a01f4d3acb81df4d2d522ba20ba7c1c449d8332ffb2e5903cb8c017ae3a8",
+        "png": "3ac9b9199c50a46f26579f421f6eaeea6803f4c63a88fadd4c835182d7c26f50",
+        "text": "0f27ea3b8ee8dd4b460b385be8c484db2e2d9fb27305e1232d38629600910185"
+      }
+    }
+  ]
+}

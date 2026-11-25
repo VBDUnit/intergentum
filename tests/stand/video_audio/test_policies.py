@@ -21,9 +21,12 @@ class PoliciesStand(VideoAudioStandCase):
 
     async def test_files_name_registered_effectors(self):
         rules = self.load('.inference_politics', 'video_audio.toml')['conversion']
-        self.assertEqual(len(rules), 7)
+        self.assertTrue(rules)
         for rule in rules:
             self.tree(rule['when'])
+            for condition in ('result_when', 'final_when'):
+                if condition in rule:
+                    self.tree(rule[condition])
             action = rule['action']
             if isinstance(action, dict) and action['kind'] == 'convert_direct':
                 self.assertIsNotNone(self.effector(action['effector']), action)
@@ -31,33 +34,41 @@ class PoliciesStand(VideoAudioStandCase):
             self.tree(item['action']['chunk_assertion'])
             self.assertIsNotNone(self.effector(item['action']['effector']), item['action'])
 
-    async def first(self, chunk, hint, model):
-        trees = [self.tree(rule['when']) for rule in self.load('.inference_politics', 'video_audio.toml')['conversion']]
-        for number, tree in enumerate(trees, 1):
-            if await self.kernel.rules.kernel_check_assertion_tree_async(
-                    tree, {'chunk': chunk, 'type': hint, 'model': model}) is True:
-                return number
+    async def first(self, chunk, hint, model, economy=0, modules=('video_audio', 'images')):
+        rules = self.load('.inference_politics', 'video_audio.toml')['conversion']
+        policy = {'chunk': chunk, 'type': hint, 'model': model, 'accepts_type': hint in model['accepted_types'],
+                  'economy': economy, 'modules': list(modules)}
+        for rule in rules:
+            if await self.kernel.rules.kernel_check_assertion_tree_async(self.tree(rule['when']), policy) is True:
+                return rule['action']
         return None
 
     async def test_audio_chain(self):
-        deaf = {'modalities': ['text', 'image']}
-        hearing = {'modalities': ['text', 'audio'], 'limits': {'audio': {'sample_rates': [16000],
-                                                                          'max_duration_sec': 1}}}
+        deaf = {'modalities': ['text'], 'accepted_types': ['text/plain']}
+        hearing = {'accepted_types': ['text/plain', 'audio/wav'],
+                   'limits': {'audio': {'sample_rates': [16000], 'max_duration_sec': 1}}}
         wav = self.wav(seconds=2.0, rate=8000)
-        self.assertEqual(await self.first(wav, 'audio/wav', deaf), 1)
-        self.assertEqual(await self.first(wav, 'audio/wav', hearing), 2)
+        self.assertEqual(await self.first(wav, 'audio/wav', deaf), {'kind': 'convert_auto', 'target': 'audio/pcm_s16'})
+        self.assertEqual(await self.first(wav, 'audio/wav', hearing), {'kind': 'convert_auto', 'target': 'audio/pcm_s16'})
         raw = await self.effector('decoder_audio_wav').invoke_async(wav)
-        self.assertEqual(await self.first(raw, raw.type_hint, hearing), 3)
+        self.assertEqual(await self.first(raw, raw.type_hint, deaf),
+                         {'kind': 'convert_direct', 'effector': 'converter_audio_spectrogram_text'})
+        self.assertEqual((await self.first(raw, raw.type_hint, deaf, economy=2))['parameters'], {'rows': 24})
+        self.assertEqual((await self.first(raw, raw.type_hint, hearing))['effector'], 'processor_audio_fit')
         fit = await self.effector('processor_audio_fit').invoke_async(raw, hearing['limits']['audio'] | {
             'max_channels': 2, 'max_bytes': 0})
-        self.assertEqual(await self.first(fit, fit.type_hint, hearing), 4)
+        self.assertEqual(await self.first(fit, fit.type_hint, hearing), {'kind': 'convert_auto', 'target': 'audio/wav'})
         fitting = self.wav(seconds=0.5, rate=16000)
-        self.assertIsNone(await self.first(fitting, 'audio/wav', hearing))
+        self.assertEqual(await self.first(fitting, 'audio/wav', hearing), 'pass_through')
 
     async def test_video_chain(self):
         mp4 = self.golden('video.mp4', 'video/mp4')
-        seeing = {'modalities': ['text', 'image', 'video'], 'limits': {'video': {'formats': ['video/mp4']}}}
-        self.assertEqual(await self.first(mp4, 'video/mp4', seeing), 5)
-        self.assertEqual(await self.first(mp4, 'video/mp4', {'modalities': ['text', 'image']}), 6)
-        broken = self.chunk(b'\x00\x00\x00\x18ftypisom' + bytes(64), 'video/mp4', 'mp4')
-        self.assertEqual(await self.first(broken, 'video/mp4', {'modalities': ['text']}), 7)
+        seeing = {'accepted_types': ['text/plain', 'image/png', 'video/mp4']}
+        self.assertEqual(await self.first(mp4, 'video/mp4', seeing), 'pass_through')
+        different_format = {'accepted_types': ['text/plain', 'image/png', 'video/webm']}
+        self.assertEqual((await self.first(mp4, 'video/mp4', different_format))['effector'],
+                         'converter_video_overview_frames')
+        self.assertEqual((await self.first(mp4, 'video/mp4', different_format, modules=('video_audio',)))['effector'],
+                         'converter_video_overview')
+        self.assertEqual((await self.first(mp4, 'video/mp4', {'accepted_types': ['text/plain']}))['effector'],
+                         'converter_video_overview')

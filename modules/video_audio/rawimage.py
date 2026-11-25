@@ -7,8 +7,8 @@
 - `images.raw` — `width_px`, `height_px`, `pixel_format`, `loop_count`, `direction`, `source_format`, `dpi_x`,
   `dpi_y`, `pixel_aspect` (`[числитель, знаменатель]`);
 - `images.frame_bounds` — границы кадров: `[[смещение_байт, длительность_мс], …]` (`-1` — вечный кадр);
-- `frame_captions` (глобальный, реестр 120) — реплики по кадрам `[[время_с, текст], …]` в порядке кадров; пишет
-  разбор ключевых кадров, читает раскадровка модуля картинок.
+- `frame_captions` (глобальный, реестр 120) — `[[время_с, реплика], …]` в порядке кадров.
+  Неизвестное время — `None`, отсутствующая реплика — пустая строка. Читает раскадровка модуля картинок.
 
 Тип картинок привносит модуль картинок, не этот: модуль только кладёт сырьё в его конвенции. Сторона без ядра."""
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
@@ -23,7 +23,7 @@ BYTES_PER_PIXEL = 4
 
 def to_chunk(width, height, frames, durations_ms=None, source_format='', captions=None):
     """Кадры BGRA8 (байты одинакового размера) → сырой чанк картинки с метой; `durations_ms` — длительность каждого
-    кадра (`None` — один вечный кадр); `captions` — реплики `[[время_с, текст], …]` (пишутся, только если не пусты)."""
+    кадра; `captions` — время и реплика каждого кадра."""
     size = width * height * BYTES_PER_PIXEL
     if not frames or any(len(frame) != size for frame in frames):
         raise ValueError(f'every frame must be {width}x{height} BGRA8 ({size} bytes)')
@@ -35,6 +35,7 @@ def to_chunk(width, height, frames, durations_ms=None, source_format='', caption
         'width_px': width, 'height_px': height, 'pixel_format': 'bgra8', 'loop_count': 0, 'direction': 'forward',
         'source_format': source_format, 'dpi_x': None, 'dpi_y': None, 'pixel_aspect': [1, 1]})
     chunk.meta.set(AREA_SEMILOCAL, BOUNDS_KEY, bounds)
-    if captions and any(text for _, text in captions):
-        chunk.meta.set(AREA_GLOBAL, CAPTIONS_KEY, [[float(at), str(text)] for at, text in captions])
+    if captions:
+        chunk.meta.set(AREA_GLOBAL, CAPTIONS_KEY, [[float(at) if at is not None else None, str(text)]
+                                                 for at, text in captions])
     return chunk
