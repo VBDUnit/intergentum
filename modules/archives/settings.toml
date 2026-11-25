@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Модуль архивов (архитектура модуля archives §13). Потолков на «вредный вход» здесь нет и быть не должно: бомбы,
-# матрёшки и флуд гасит вегетативка библиотеки. Ниже — только объём ответа агенту и умолчания поведения.
+# матрёшки и флуд гасит вегетативка библиотеки.
 
 [module]
 name = "archives"
@@ -21,6 +21,12 @@ max_chunks_per_call = 50
 #@ help = { ru = "Умолчание аргумента overwrite при распаковке в папку.", en = "Default of the overwrite argument when extracting to a folder." }
 #@ default = "false"
 default_overwrite = "false"
+#@ type = "int"
+#@ title = { ru = "Размер пачки при распаковке на диск", en = "Disk extraction batch size" }
+#@ help = { ru = "Сколько файлов archive_extract извлекает за один вызов воркера при записи в dest. Меньше файлов в пачке снижает расход памяти, но увеличивает число вызовов.", en = "How many files archive_extract extracts per worker call when writing to dest. Smaller batches use less memory and require more calls." }
+#@ min = 1
+#@ default = 16
+disk_batch_size = 16
 
 [create]
 #@ title = { ru = "Формат архива по умолчанию", en = "Default archive format" }

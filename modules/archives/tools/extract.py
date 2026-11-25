@@ -22,8 +22,6 @@ from modules.archives.tools.inspect import ARCHIVE, PASSWORD
 from modules.archives.tools.progress import Progress
 
 UNSAFE_FOUND = 'archives.unsafe_found'
-#: Сколько членов вынимать за один заход в пул при распаковке на диск: память воркера — пачка, не весь архив.
-DISK_BATCH = 16
 
 
 def _matches(name, masks):
@@ -104,6 +102,7 @@ async def _to_feed(chunk, plan, password, progress, resumed=False):
 
 async def _to_disk(chunk, fmt, members, files, dest, password, overwrite, unsafe, progress):
     ctx = state.CTX
+    batch_size = state.SETTINGS.extract.disk_batch_size
     root = destination(dest)
     await ctx.kernel_wait_world_resumed_async()
     await create_directory(root)
@@ -125,8 +124,8 @@ async def _to_disk(chunk, fmt, members, files, dest, password, overwrite, unsafe
     written, skipped = 0, []
     if targets:
         progress.show('disk_progress', stage=True, done=0, total=len(targets), skipped=0)
-    for start in range(0, len(targets), DISK_BATCH):
-        batch = targets[start:start + DISK_BATCH]
+    for start in range(0, len(targets), batch_size):
+        batch = targets[start:start + batch_size]
         made = await run_effector(chunk, extractor(fmt), chunk, {
             'password': password or '', 'members': [member['name'] for member, _ in batch], 'identifiers': [],
             'source': chunk.visible_name})
@@ -192,19 +191,20 @@ def tools(settings):
             'ru': 'Распаковать архив целиком или выборочно. members — имена или маски членов по одному на строку '
                   '(«docs/*.pdf», папка «src/»); пусто — все файлы. Без dest файлы приходят вложениями к ответу — '
                   'каждый своего типа (docx — документом, png — картинкой, вложенный архив — архивом) и открываются '
-                  'их собственными тулами. dest — папка на диске (от рабочей папки), когда файлы должны пережить '
-                  'беседу: новая или существующая папка; файлы, которые там уже есть, не перезаписываются (их '
-                  'назовёт ответ), перезапись — overwrite=true, только если её просили. Члены с опасными именами '
-                  '(выход из папки, абсолютные пути) и ссылки не распаковываются — ответ их назовёт. Сначала '
+                  'их собственными тулами. dest — новая или существующая папка на диске (от рабочей папки). '
+                  'Пути членов сохраняются внутри dest. При overwrite=false ответ перечислит '
+                  'существующие файлы, которые тул пропустил. Перезапись — overwrite=true, только если её просили. '
+                  'Члены с опасными именами (выход из папки, абсолютные пути) и ссылки не распаковываются — ответ '
+                  'их назовёт. Сначала '
                   'посмотрите archive_tree или archive_list и берите только нужное.',
             'en': 'Extract an archive whole or in part. members are member names or masks, one per line ("docs/*.pdf", '
                   'a folder "src/"); empty means all files. Without dest the files come back as attachments to the '
                   'answer, each of its own type (a docx as a document, a png as an image, a nested archive as an '
-                  'archive), and are opened by their own tools. dest is a folder on disk (relative to the working '
-                  'folder) when the files must outlive the conversation: a new or an existing folder; files already '
-                  'there are not overwritten (the answer names them), overwrite=true replaces them — only when that '
-                  'was asked. Members with dangerous names (leaving the folder, absolute paths) and links are not '
-                  'extracted — the answer names them. Look with archive_tree or archive_list first and take only '
+                  'archive), and are opened by their own tools. dest is a new or existing folder on disk (relative '
+                  'to the working folder). Member paths are preserved under dest. With overwrite=false, the answer '
+                  'lists existing files that were skipped. Use overwrite=true only when replacement was requested. '
+                  'Members with dangerous names (leaving the folder, absolute paths) and links are not extracted. '
+                  'The answer names them. Look with archive_tree or archive_list first and take only '
                   'what you need.'},
             (ARCHIVE,
              ToolArgument('members', 'text', argument_text('имена или маски по одному на строку; пусто — все',

@@ -13,7 +13,10 @@ import os
 import shutil
 import tempfile
 
-from tests.stand.archives._support import ArchivesStandCase
+from kernel.launch_config import LaunchConfiguration
+from kernel.workers import WORKER_ACQUIRED
+from tests._support.settings import current_settings_path
+from tests.stand.archives._support import ArchivesStandCase, zip_bytes
 
 
 class PlacesStand(ArchivesStandCase):
@@ -130,3 +133,55 @@ class PlacesStand(ArchivesStandCase):
         with open(os.path.join(folder, 'readme.txt'), 'rb') as handle:
             self.assertEqual(handle.read(), b'mine')
         self.assertTrue(os.path.exists(os.path.join(self.workspace, 'existing_dest', 'data', 'n.csv')))
+
+    async def test_two_zip_parts_share_a_destination_across_the_default_batch_boundary(self):
+        source = os.path.join(self.workspace, 'zip sequences')
+        os.makedirs(source)
+        frames = {f'shot/{number:04}.png': bytes((number,)) for number in range(20)}
+        first = list(frames.items())
+        parts = (('part A (.zip)', dict(first[:17]), 3), ('part B (.zip)', dict(first[17:]), 2))
+        originals = {}
+        for name, members, expected_leases in parts:
+            original = originals[name] = zip_bytes(members)
+            with open(os.path.join(source, name), 'wb') as stream:
+                stream.write(original)
+            answer = await self.answer('read_binary_file', path=f'zip sequences/{name}')
+            attachment = answer[-1]
+            self.assertIn('shot/', await self.text('archive_tree', archive_path=(attachment,)))
+            leases = self.collect(self.kernel, WORKER_ACQUIRED)
+            result = await self.text('archive_extract', archive_path=(attachment,), dest='zip sequences/result',
+                                     overwrite='false')
+            self.assertIn(f'{len(members)} files', result)
+            self.assertEqual(len(leases), expected_leases)  # Оглавление и по одной аренде на каждую пачку.
+
+        dest = os.path.join(source, 'result')
+        self.assertEqual(sorted(os.listdir(os.path.join(dest, 'shot'))),
+                         [name.removeprefix('shot/') for name in frames])
+        for name, data in frames.items():
+            with open(os.path.join(dest, name), 'rb') as stream:
+                self.assertEqual(stream.read(), data)
+        for name, data in originals.items():
+            with open(os.path.join(source, name), 'rb') as stream:
+                self.assertEqual(stream.read(), data)
+        self.assert_no_warnings(self.kernel)
+
+
+class ConfiguredDiskBatchStand(ArchivesStandCase):
+    def make_tools_kernel(self, **overrides):
+        settings_dir = self.tmp_dir('archives-settings-')
+        path = current_settings_path(settings_dir, 'archives')
+        os.makedirs(os.path.dirname(path))
+        with open(path, 'w', encoding='utf-8') as stream:
+            stream.write('[extract]\ndisk_batch_size = 2\n')
+        return super().make_tools_kernel(launch=LaunchConfiguration(settings_dir=settings_dir), **overrides)
+
+    async def test_disk_extraction_uses_the_batch_size_from_user_settings(self):
+        files = {'a.txt': b'a', 'b.txt': b'b', 'c.txt': b'c', 'd.txt': b'd', 'e.txt': b'e'}
+        leases = self.collect(self.kernel, WORKER_ACQUIRED)
+        result = await self.text('archive_extract', archive_path=(self.zip(files),), dest='custom_batch')
+        self.assertIn('5 files', result)
+        self.assertEqual(len(leases), 4)  # Оглавление и три пачки: 2, 2, 1.
+        for name, data in files.items():
+            with open(os.path.join(self.workspace, 'custom_batch', name), 'rb') as stream:
+                self.assertEqual(stream.read(), data)
+        self.assert_no_warnings(self.kernel)

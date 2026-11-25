@@ -7,7 +7,44 @@ description: How to work with archives here — look before extracting, take onl
 
 # Working with archives
 
-The archive tools are named archive_* — they are not in common agent toolkits, so read their descriptions.
+## Inspect, choose a destination, extract, verify
+
+1. **Inspect the archive.** For a disk file, use `read_binary_file` from the `files` skill. Pass the visible name of
+   the returned attachment as `archive_path` to `archive_tree`. The tool recognizes the format from the bytes, so
+   a name ending in `(.zip)` can be left as it is. Use `archive_list` when you need details such as sizes or encryption.
+2. **Choose the layout.** For disk extraction, pick one real member and check where it will land: `dest` followed by
+   its path in the archive. Use one destination directory per result. Two independent ZIPs with the same internal
+   root and disjoint member names can share a destination. Give an archive with several top-level items a directory
+   of its own when those items belong together.
+3. **Extract.** With `dest` set, `archive_extract` preserves paths under it. Omit `members` to take everything, or
+   specify names or masks such as `docs/*.pdf`. Omit `dest` to receive files as feed attachments.
+4. **Verify.** Read the extraction reports for skipped files. For a sequence, compare the actual set of frame names
+   with the expected range. If existing names overlap, resolve the conflict before writing the next part.
+
+### Example: two ZIPs form one sequence
+
+Read `zip sequences/part A (.zip)` using `read_binary_file`. If the returned attachment is named `part A (.zip)`,
+inspect it with:
+
+```yaml
+tool: archive_tree
+archive_path: part A (.zip)
+```
+
+Read and inspect part B the same way. Suppose A contains `shot/0000.png` through `shot/0058.png` and B contains
+`shot/0059.png` through `shot/0120.png`. Extract A with:
+
+```yaml
+tool: archive_extract
+archive_path: part A (.zip)
+dest: zip sequences/result
+overwrite: "false"
+```
+
+Call `archive_extract` for B using its attachment name and the same `dest` and `overwrite`. All expected frames
+should now be in `zip sequences/result/shot/`. Check for every name from `0000.png` through `0120.png`. When the
+requested layout calls for a different directory name and the target is free, use the permitted `move_file`
+operation once on the whole directory.
 
 ## Tools you get and their limits
 
@@ -17,11 +54,10 @@ The archive tools are named archive_* — they are not in common agent toolkits,
 - `archive_tree`, `archive_list`, `archive_test` — look inside; `archive_extract` — take members out (as attachments,
   or to `dest` on disk); `archive_create` — pack attachments or paths. `password` is a secret argument. Paths — the
   working folder or virtual media.
-- `run_python` with `packages: "Archives"` — zipfile, tarfile, rarfile, py7zr, gzip, bz2, lzma in a
-  script, for what the tools do not cover: `import zipfile`, `with zipfile.ZipFile(path) as z: z.namelist()`,
-  `z.extractall("out")`; `with tarfile.open(path, "w:gz") as t: t.add(name)`. In the package everything is forbidden
-  except what its description lists (`describe_package`).
-- `run_shell_command` with `commands:` from zip, unzip, tar, 7z, unrar.
+- `run_python` with `packages: "Archives"` — script access to zipfile, tarfile, rarfile, py7zr, gzip, bz2 and lzma
+  for tasks that need custom processing. `describe_package` lists the available operations.
+- `run_shell_command` — archive commands from zip, unzip, tar, 7z and unrar. List every command used in the line
+  in `commands`.
 
 ```tool-grants
 tools:
@@ -561,20 +597,8 @@ tools:
 deny: []
 ```
 
-## The loop: look → decide → take → check
-
-1. **Look first.** archive_tree shows the structure — what kind of thing is inside. archive_list shows member details:
-   sizes, compression, encryption, links.
-2. **Decide what you need.** Instead of "extract everything and see", pick members by name or mask: `docs/*.pdf`,
-   a folder `src/`.
-3. **Take it.** archive_extract without dest returns the files as attachments, each of its own type: a docx is a
-   document, a png is a picture, a nested archive is an archive. Open them with the tools of their type.
-4. **Check the report.** The answer names members that were not extracted and why.
-
-- Instead of recursing into nested archives at once, look at the top level first: what you need is usually there.
-- Instead of extracting over the current folder, give dest a new folder: otherwise names collide and you cannot tell
-  what was overwritten.
-- Put files on disk (dest) only when they must outlive the conversation; attachments are enough for reading.
+To open an extracted attachment, use the tools for its own type. Inspect an archive's own tree first and enable
+`recursive` only when you need to inspect archives within it.
 
 ## What can be read and what can be written
 
@@ -588,5 +612,20 @@ deny: []
 - Read feed attachments from `/mnt/attachments_in_feed_as_files/<your id>/`. The root and its `temp/` contain flat files.
   Use a permitted working directory for archive trees, or return members as attachments.
 - The working folder is open to `run_python` and `run_shell_command` only when you list it in `paths` (its full path
-  or a subfolder, with a mode). Without it `os.listdir(".")` and relative names fail even though `os.getcwd()` prints
-  the folder.
+  or the specific files or subfolders needed, with a mode). `os.getcwd()` reports a location. File access requires
+  a matching declaration.
+- For a shell command that needs only one disk file, use that file's absolute path in both `paths` and `line`.
+  To list a ZIP with `unzip -l`, set `commands: unzip` and declare the ZIP with mode `r`.
+
+When you need a script to inspect a disk ZIP, declare the package and the file in the same call:
+
+```yaml
+tool: run_python
+packages: Archives
+paths: samples/input.zip r
+script: |
+  import zipfile
+  with zipfile.ZipFile("samples/input.zip") as archive:
+      names = archive.namelist()
+  names
+```

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Схема настроек модуля архивов (арх §13) — валидирует ядро (`kernel_get_module_settings_atomic(schema)`).
 
-Потолков на вредный вход нет (арх §13): этим занимается вегетативка библиотеки. Кэпы — про объём ответа агенту."""
+Защита входа — в библиотеке. Настройки модуля задают объём ответов, размер пачки дисковой распаковки и умолчания."""
 import dataclasses
 
 
@@ -15,6 +15,11 @@ class ListSettings:
 class ExtractSettings:
     max_chunks_per_call: int = 50
     default_overwrite: str = 'false'
+    disk_batch_size: int = 16
+
+    def __post_init__(self):
+        if self.disk_batch_size < 1:
+            raise ValueError('archives setting extract.disk_batch_size must be at least 1')
 
 
 @dataclasses.dataclass
