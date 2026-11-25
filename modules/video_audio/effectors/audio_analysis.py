@@ -14,6 +14,7 @@
 import math
 
 from kernel.entities.chunks import TextChunk
+from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, Converter, Field, Schema, SingleShotSession
 from modules.video_audio import formats, pcm, rawimage
 from modules.video_audio.effectors.audio_common import audio_input, duration_ms, load_any, load_raw, mono, segments
@@ -190,8 +191,11 @@ class SpectrogramImageSession(SingleShotSession):
             w, h, data = spectrogram_axes.draw(layout, plot, metadata, sound.extra.get('time_origin_ms', 0),
                                               sound.extra.get('time_basis'))
         else:
-            (w, h, _, data), _ = visualizer.render(tracks, (width, height), start, end)
-        return rawimage.to_chunk(w, h, [bytes(data)], source_format='spectrogram')
+            (w, h, _, data), metadata = visualizer.render(tracks, (width, height), start, end)
+        result = rawimage.to_chunk(w, h, [bytes(data)], source_format='spectrogram')
+        result.meta.set(AREA_SEMILOCAL, spectrogram_axes.SUMMARY, spectrogram_axes.summary(
+            metadata, sound.extra.get('time_origin_ms', 0), sound.extra.get('time_basis')))
+        return result
 
 
 #: Короче — короткий профиль текстовой спектрограммы при `profile = 'auto'` (microaudio 1.3.0: строки по 2 мс, малое

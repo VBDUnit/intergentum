@@ -26,7 +26,10 @@
 import dataclasses
 import re
 
-from kernel.entities.chunks import TextChunk
+from kernel.activities.errors import ActivityNotFoundError
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.entities.predicates import MessagePredicate, SearchOptions
 from kernel.multimodal import MultimodalError
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from modules.inference import state
@@ -57,6 +60,7 @@ class Form:
     data: bytes = b''
     name: str = ''
     note: str = ''
+    converted: bool = False
 
 
 class PolicyChunkError(Exception):
@@ -323,7 +327,7 @@ def _limits_key(value):
     return (type(value), value)
 
 
-async def prepare_async(ctx, messages, provider, info, economy):
+async def prepare_async(ctx, messages, provider, info, economy, *, activity_id=None):
     """Формы чанков диапазона `messages` → словарь «id чанка → `Form`» (у нативных — с байтами). `error` у чанка —
     `PolicyChunkError` (оповещение уже сделано)."""
     modules = levels.composition(ctx)
@@ -338,6 +342,7 @@ async def prepare_async(ctx, messages, provider, info, economy):
     capacity = state.SETTINGS.multimodal.policy.cache_entries
     out = {}
     for message in messages:
+        source_notes = set()
         for chunk in message.chunks:
             key = str(chunk.id)
             if key in out:
@@ -352,6 +357,18 @@ async def prepare_async(ctx, messages, provider, info, economy):
                 _remember(cache_key, (form, final), capacity)
             if form.kind == FORM_NATIVE:
                 form = dataclasses.replace(form, data=bytes(await final.read_all_async()))
+            if form.kind != FORM_DROP:
+                meta = chunk.meta.pairs()
+                source = _saved_source_note(ctx, activity_id, meta) if activity_id is not None else ''
+                caption = _compress_meta(meta, 'compress.attachment_caption')
+                notes = [form.note]
+                if isinstance(caption, str):
+                    notes.append(caption)
+                if source and source not in source_notes:
+                    source_notes.add(source)
+                    notes.append(source)
+                if len(notes) > 1:
+                    form = dataclasses.replace(form, note='\n'.join(filter(None, notes)))
             out[key] = form
     return out
 
@@ -364,7 +381,39 @@ async def _noted_async(ctx, form, original, final):
     target = form.media_type if form.kind == FORM_NATIVE else await content_type_async(ctx, final)
     if source == target:
         return form
-    return dataclasses.replace(form, note=state.SETTINGS.render.converted_note.format(source=source, target=target))
+    return dataclasses.replace(form, converted=True,
+                               note=state.SETTINGS.render.converted_note.format(source=source, target=target))
+
+
+def _compress_meta(pairs, name):
+    return next((value for key, value in pairs if key.area == AREA_SEMILOCAL and key.owner == 'compress'
+                 and key.name == name), None)
+
+
+def _saved_source_note(ctx, activity_id, pairs):
+    """Use the same visible-name lookup as the attachment argument recognizer, then verify the identity."""
+    ref = _compress_meta(pairs, 'compress.original_attachment')
+    if ref is None:
+        return ''
+    unavailable = '[Saved source attachment unavailable.]'
+    if not isinstance(ref, dict) or not all(isinstance(ref.get(key), str) for key in ('source', 'chunk', 'name')):
+        return unavailable
+    predicate = MessagePredicate(chunk_name=ref['name'])
+    try:
+        found = ctx.kernel_find_message_ascending_atomic(activity_id, predicate, SearchOptions())
+    except ActivityNotFoundError:
+        return unavailable
+    if found is None:
+        return unavailable
+    _, message = found
+    original = predicate.matching_chunk(message)
+    if not isinstance(original, BinaryChunk) or original.id.value != ref['chunk']:
+        return unavailable
+    info = _compress_meta(message.meta.pairs(), 'compress.old_chunks.info')
+    source = info.get('source', message.id.value) if isinstance(info, dict) else message.id.value
+    if source != ref['source']:
+        return unavailable
+    return f'[Saved source attachment {ref["name"]!r}. Use its name with a permitted attachment tool.]'
 
 
 def _remember(key, value, capacity):

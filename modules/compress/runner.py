@@ -21,12 +21,12 @@ import dataclasses
 import decimal
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
-from kernel.entities.meta import AREA_GLOBAL
+from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_NON_ATOMIC
 from kernel.multimodal.errors import EffectorExecutionError, EffectorNotRegisteredError, StructureError
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.render import TextRenderOptions
-from modules.compress import aggregators
+from modules.compress import aggregators, originals
 from modules.compress import policy as model
 from modules.compress import report as reports
 from modules.compress import state
@@ -43,6 +43,7 @@ TEMPLATE_MARK = '{{'
 #: Имя двери ядра «токены чанка» в отчёте и оповещениях — когда цель или триплет мерит `tokens: true`.
 TOKENS_DOOR = 'kernel_get_chunk_tokens_non_atomic'
 _EFFECTOR_ERRORS = (EffectorExecutionError, StructureError)
+MAX_ATTACHMENT_CAPTION = 600
 #: Кто говорит в сообщении слияния (ТЗ «Порядок 04.11» §6): метку даёт инференс — публичной функцией по процедуре 060;
 #: правило подписи — одно, у инференса. Нет инференса или функции — куски без меток и INFO, раз на прогон.
 INFERENCE = 'inference'
@@ -120,7 +121,7 @@ class CompressionRun:
     параметром, по нему `same_as_target` берёт модель этого агента (арх inference_effectors §9, v26.142)."""
 
     def __init__(self, ctx, policy, messages, *, excluded=None, context_meta=None, model_selector=None,
-                 target_activity_id=None):
+                 target_activity_id=None, track_originals=False):
         """`messages` — живые или свободные сообщения либо снимки ленты; у снимков несжимаемые называет вызывающий
         (`excluded` — id, решённые по живым сообщениям): у снимка нет двери меты, правило ядра на нём не спросить."""
         self._ctx = ctx
@@ -128,6 +129,7 @@ class CompressionRun:
         self._context_meta = dict(context_meta or {})
         self._model_selector = model_selector
         self._target_activity_id = target_activity_id
+        self._track_originals = track_originals
         self._flat = None                   # публичная функция инференса «куски с меткой»: есть ли — раз на прогон
         self._limits = None                 # числа целей прогона: доля окна раскрывается в начале run_async
         self._entries = []
@@ -322,7 +324,15 @@ class CompressionRun:
                 if result is None:
                     out.append(chunk)
                     continue
-                out.extend(self._mark_results(action, result))
+                source = self._attachment_source(entry, chunk)
+                carried_caption = originals.attachment_value(chunk, originals.CAPTION)
+                items = result if isinstance(result, (list, tuple)) else (result,)
+                for item in items:
+                    caption = carried_caption
+                    if action.attachment_caption_template is not None and isinstance(item, BinaryChunk):
+                        caption = (await self._render_async(action.attachment_caption_template, chunk,
+                                                            result=item)).strip()[:MAX_ATTACHMENT_CAPTION]
+                    out.append(self._mark_result(action, item, source, {id(chunk)}, caption))
                 if action.per_chunk_caption_template is not None:
                     out.append(TextChunk(await self._render_async(action.per_chunk_caption_template, chunk)))
                 entry.changed = True
@@ -353,7 +363,11 @@ class CompressionRun:
                 else:
                     out.append(chunk)
             entry.chunks = out
-        chunks = list(self._mark_results(action, result))
+        source = originals.common_attachment(self._attachment_source(entry, chunk)
+                                             for entry, (matching, _) in zip(batch, pairs) for chunk in matching)
+        caption = originals.attachment_value(taken[0], originals.CAPTION) if len(taken) == 1 else None
+        items = result if isinstance(result, (list, tuple)) else (result,)
+        chunks = [self._mark_result(action, item, source, absorbed, caption) for item in items]
         if action.result_caption_template is not None:
             names = ', '.join(chunk.visible_name for chunk in taken)
             chunks.append(TextChunk(await self._render_async(action.result_caption_template, chunks[0], names=names)))
@@ -419,12 +433,31 @@ class CompressionRun:
         if doomed:
             self._entries = [entry for entry in self._entries if id(entry) not in doomed]
 
-    def _mark_results(self, action, result):
-        chunks = result if isinstance(result, (list, tuple)) else (result,)
-        for chunk in chunks:
-            for key, value in action.result_meta_pairs.items():
-                chunk.meta.set(AREA_GLOBAL, key, value)
-        return chunks
+    def _attachment_source(self, entry, chunk):
+        if not self._track_originals:
+            return None
+        return originals.attachment_source(chunk, entry.origin, self._policy.preserve_binary_originals)
+
+    def _mark_result(self, action, chunk, source, inputs, caption):
+        if id(chunk) not in inputs:
+            marks = []
+            for key, value in ((originals.ATTACHMENT, source),
+                               (originals.CAPTION, (caption or None) if isinstance(chunk, BinaryChunk) else None)):
+                if key == originals.ATTACHMENT and not self._track_originals:
+                    continue
+                own = originals.attachment_value(chunk, key)
+                if value != own and (own is not None or value and not chunk.meta.has(AREA_SEMILOCAL, key)):
+                    marks.append((key, value))
+            if marks:
+                chunk = self._ctx.kernel_copy_chunk_atomic(chunk)
+                for key, value in marks:
+                    if value is not None:
+                        chunk.meta.set(AREA_SEMILOCAL, key, value)
+                    else:
+                        chunk.meta.delete(AREA_SEMILOCAL, key)
+        for key, value in action.result_meta_pairs.items():
+            chunk.meta.set(AREA_GLOBAL, key, value)
+        return chunk
 
     # --- эффекторы, утверждения, шаблоны ---
 
@@ -538,12 +571,17 @@ class CompressionRun:
             return verdict
         return await self._ctx.kernel_check_assertion_tree_async(tree, data) is True
 
-    async def _render_async(self, template, chunk, *, names=None):
+    async def _render_async(self, template, chunk, *, names=None, result=None):
         data = {'chunk': self._chunk_data(chunk, names)}
-        return await self._ctx.kernel_render_text_async(template, data, _TEMPLATE_OPTIONS)
+        options = _TEMPLATE_OPTIONS
+        if result is not None:
+            data['result'] = self._chunk_data(result, None, context_meta={})
+            known = {f'result.meta.{key}': value for key, value in data['result']['meta'].items()}
+            options = dataclasses.replace(options, known_values=known)
+        return await self._ctx.kernel_render_text_async(template, data, options)
 
-    def _chunk_data(self, chunk, names):
-        meta = dict(self._context_meta)
+    def _chunk_data(self, chunk, names, *, context_meta=None):
+        meta = dict(self._context_meta if context_meta is None else context_meta)
         if chunk is None:
             return {'id': '', 'type_help': '', 'type': '', 'meta': meta, 'names': names or ''}
         meta.update((key.name, value) for key, value in chunk.meta.pairs())

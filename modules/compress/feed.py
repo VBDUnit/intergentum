@@ -178,7 +178,7 @@ async def _watch(ctx, operation, done):
 async def _machine(ctx, policy, frozen, excluded, model_selector, target_activity_id):
     effective = await catalog.build_effective_policy_async(ctx, policy)
     return await runner.CompressionRun(ctx, effective, frozen, excluded=excluded, model_selector=model_selector,
-                                       target_activity_id=target_activity_id).run_async()
+                                       target_activity_id=target_activity_id, track_originals=True).run_async()
 
 
 class CompressionRunningError(RuntimeError):

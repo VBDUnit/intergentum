@@ -9,6 +9,7 @@ from modules.video_audio.lib import microimg
 BACKGROUND = bytes((30, 24, 20, 255))
 INK = (245, 245, 245, 255)
 TICK = bytes((144, 132, 122, 255))
+SUMMARY = 'video_audio.spectrogram_summary'
 CHANNEL_ROLES = {'left': 'L', 'right': 'R', 'center': 'C', 'lfe': 'LFE', 'front_left': 'FL', 'front_right': 'FR',
                  'surround_left': 'SL', 'surround_right': 'SR', 'rear_left': 'RL', 'rear_right': 'RR'}
 
@@ -140,13 +141,27 @@ def _legend(canvas, layout, legend):
                        INK, 'dBFS', layout.font, v_align='middle', fmt='bgra8')
 
 
-def _guide(canvas, layout, metadata, origin_ms):
-    plot_width, _ = layout.plot_size
+def _interval(metadata, origin_ms):
     shown = metadata['time']
     start = _seconds(origin_ms + shown['start_ms'])
     end = _seconds(origin_ms + shown['end_ms'])
     window = metadata['bands'][0]['axis']['fft_size'] * 1000 / metadata['sample_rate']
-    interval = f'{start} - {end} s'
+    return f'{start} - {end} s', window
+
+
+def summary(metadata, origin_ms, time_basis):
+    interval, window = _interval(metadata, origin_ms)
+    basis = {'edited': 'edited audio', 'video': 'source video', 'fragment': 'extracted fragment'}.get(
+        time_basis, 'audio')
+    return (f'Spectrogram image. {interval} on the {basis} timeline. '
+            f'{metadata["channel_count"]} channel(s), FFT window {window:.3g} ms. '
+            'A text rendering of this image describes pixels. '
+            'Use audio_spectrogram on the saved audio attachment for native analysis when available.')
+
+
+def _guide(canvas, layout, metadata, origin_ms):
+    plot_width, _ = layout.plot_size
+    interval, window = _interval(metadata, origin_ms)
     for text in (f'{interval} | FFT window {window:.3g} ms', interval):
         if microimg.measure_text(text, layout.font).advance_w <= plot_width:
             microimg.draw_text(canvas, layout.width, layout.height, layout.left, layout.font // 3, INK,

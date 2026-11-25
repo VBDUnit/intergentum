@@ -123,6 +123,7 @@ class CompressionAction:
     on_missing: MissingBehavior | None = None
     placeholder_template: str | None = None
     per_chunk_caption_template: str | None = None
+    attachment_caption_template: str | None = None
     result_caption_template: str | None = None
     result_meta_pairs: dict = dataclasses.field(default_factory=dict)
     keep_if_meta: bool = False
@@ -350,7 +351,8 @@ def _triplet(value, path):
 
 _ACTION_FIELDS = ('meta', 'on_missing', 'chunk_assertion', 'batch_limits', 'kind', 'effector', 'parameters', 'priority',
                   'placeholder_template', 'per_chunk_caption_template', 'result_caption_template', 'result_meta_pairs',
-                  'keep_if_meta', 'keep_if_meta_template', 'model_selector', 'except_latest_by')
+                  'keep_if_meta', 'keep_if_meta_template', 'model_selector', 'except_latest_by',
+                  'attachment_caption_template')
 
 
 def _group_key(value, path):
@@ -366,6 +368,8 @@ def _action(value, path):
     kind = _text(_required(table, 'kind', path), _join(path, 'kind')).upper()
     if kind not in ACTION_KINDS:
         raise PolicyError(_join(path, 'kind'), f'одно из {ACTION_KINDS}, получено {table["kind"]!r}')
+    if 'attachment_caption_template' in table and kind != REPLACE_EACH:
+        raise PolicyError(_join(path, 'attachment_caption_template'), 'подпись вложения допустима только при замене')
     effector = table.get('effector')
     if effector is not None:
         effector = _text(effector, _join(path, 'effector'))
@@ -391,6 +395,7 @@ def _action(value, path):
                                                                               _join(path, 'on_missing')),
         placeholder_template=_optional_text(table, 'placeholder_template', path),
         per_chunk_caption_template=_optional_text(table, 'per_chunk_caption_template', path),
+        attachment_caption_template=_optional_text(table, 'attachment_caption_template', path),
         result_caption_template=_optional_text(table, 'result_caption_template', path),
         result_meta_pairs=_dict_field(table, 'result_meta_pairs', path),
         keep_if_meta=_flag(table.get('keep_if_meta', False), _join(path, 'keep_if_meta')),

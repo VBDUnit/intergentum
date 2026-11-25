@@ -451,13 +451,13 @@ async def _finish(source, talon, mode, control):
         control.unprotect()
 
 
-async def _forms_async(ctx, messages, regs, provider, info):
+async def _forms_async(ctx, messages, regs, provider, info, activity_id):
     """Формы чанков ленты по политике конвертации (арх §7.3): уровень экономии — регулировка агента, иначе провайдера."""
     found, economy = regs.try_get(regulations.ECONOMY)
     if not found:
         economy = regulations.provider_economy(provider)
-    forms = await prepare.prepare_async(ctx, messages, provider, info, economy)
-    if not info.modalities_known and any(form.note for form in forms.values()):
+    forms = await prepare.prepare_async(ctx, messages, provider, info, economy, activity_id=activity_id)
+    if not info.modalities_known and any(form.converted for form in forms.values()):
         ctx.kernel_notify_atomic(SEVERITY_INFO, 'inference.model_modalities_unknown',
                                  f'«{provider.name}/{info.name}»: модальности модели неизвестны, '
                                  'вложения подготовлены по консервативной политике')
@@ -473,7 +473,7 @@ async def _build_async(ctx, agent_id, regs, provider, model, quirks, info, faile
     continuation = generation.retry_policy == POLICY_CONTINUATION
     _asked, requested = state.CONTINUE.try_remove(agent_id)      # «доделай этот ответ» — на одну сборку
     messages = ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages
-    forms = await _forms_async(ctx, request_builder.in_range(messages), regs, provider, info)
+    forms = await _forms_async(ctx, request_builder.in_range(messages), regs, provider, info, agent_id)
     request, reason, anchor = request_builder.build(ctx, messages, agent_id, provider, model, quirks, info,
                                                     state.SETTINGS, continuation=continuation, forms=forms,
                                                     requested=requested)
@@ -482,7 +482,7 @@ async def _build_async(ctx, agent_id, regs, provider, model, quirks, info, faile
     if generation.continuation_fallback == FALLBACK_RESTART:
         ctx.kernel_remove_message_atomic(agent_id, anchor)
         messages = ctx.kernel_get_feed_snapshot_non_atomic(agent_id).messages
-        forms = await _forms_async(ctx, request_builder.in_range(messages), regs, provider, info)
+        forms = await _forms_async(ctx, request_builder.in_range(messages), regs, provider, info, agent_id)
         return (*request_builder.build(ctx, messages, agent_id, provider, model, quirks, info, state.SETTINGS,
                                        forms=forms), messages)
     if failed_at != anchor:
