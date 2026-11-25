@@ -233,6 +233,25 @@ class SpectrogramAxesStand(VideoAudioStandCase):
             self.assertEqual('# profile: short sound' in report.text, ms < 500)
             self.assertIn('"." is below', report.text)
 
+    async def test_ascii_legend_describes_the_current_level_and_channel_view(self):
+        ceilings = []
+        for amplitude in (0.5, 0.05):
+            (report,) = await self.answer('audio_spectrogram', audio=(self.wav(amplitude=amplitude),),
+                                          **{'as': 'text'})
+            ceiling = next(line for line in report.text.splitlines() if line.startswith('# Ceiling '))
+            ceilings.append(float(ceiling.split()[2]))
+            self.assertIn('contains adjacent bands, one cell per position', report.text)
+            self.assertNotIn('bal =', report.text)
+            self.assertNotIn('corr =', report.text)
+        self.assertAlmostEqual(ceilings[0] - ceilings[1], 20.0, delta=0.2)
+
+        (stereo,) = await self.answer('audio_spectrogram', audio=(self.wav(channels=2),), **{'as': 'text'})
+        self.assertIn('2 channels, power averaged', stereo.text)
+        self.assertIn('bal =', stereo.text)
+        self.assertIn('corr =', stereo.text)
+        (silent,) = await self.answer('audio_spectrogram', audio=(self.wav(amplitude=0),), **{'as': 'text'})
+        self.assertIn('digital silence', silent.text)
+
 
 class StoryboardStand(VideoAudioStandCase):
     OVERRIDES = {'multimodal_pool_max_workers': 1, 'globals_pause_poll_period': 0.05}

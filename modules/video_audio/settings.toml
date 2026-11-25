@@ -8,6 +8,7 @@
 
 [module]
 name = "video_audio"
+hash_include = [".skills/audio-reading-*/assets/*.png", ".skills/audio-reading-*/assets/*.wav"]
 
 [decode]
 #@ title = { ru = "Процессов декода видео на машину", en = "Video decode processes per machine" }

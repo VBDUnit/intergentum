@@ -1,0 +1,18 @@
+ASCII spectrogram. Rows cover slices of time. Columns are adjacent frequency bands, low to high.
+# 0:24.00-0:27.00 (of 0:28.00), mono; 6 rows of 0.500 s, time = start of the row
+# Ceiling -7.5 dB (loudest cell in this view, full-scale sine = 0 dB). 9 starts 6 dB below the ceiling and includes higher values. Each digit step is 6 dB. "." is below -67.5 dB.
+# Each group between | separators contains adjacent bands, one cell per position.
+# columns: 24 frequency bands, low to high, 4 per octave; groups between "|" are octaves (frequency doubles), the ruler shows the lowest frequency of each group in Hz
+# right side: rms = loudness in dBFS; tones = strongest pitched components (Hz, ":-6" = level in dB (full-scale sine = 0)), loudest first, overtones removed; on: * = a new tone starts, x = a hit, click or noise burst
+# loudness: -11.1 LUFS (whole view), true peak -7.5 dBTP
+# steady pulse of onsets: none
+```text
+time    | 64      | 127     | 254     | 508     | 1k      | 2k      || rms  | tones                       | on
+0:24.00 | 1 1 1 1 | 1 2 2 2 | . . 4 9 | . . . . | 2 2 1 1 | 1 1 0 0 || -11  | 440:-8                      | *
+0:24.50 | . . . . | . . . . | . . 4 9 | . . . . | . . . . | . . . . || -11  | 440:-8                      |
+0:25.00 | . . . . | . . . . | . . 4 9 | . . . . | . . . . | . . . . || -11  | 440:-8                      |
+0:25.50 | . . . . | . . . . | . . 4 9 | . . . . | . . . . | . . . . || -11  | 440:-8                      |
+0:26.00 | . . . . | . . . . | . . 1 9 | 9 9 9 6 | . . . . | . . . . || -11  | 495:-16 825:-16 605:-16     | *
+0:26.50 | . . . . | . . . . | . . . . | . . . 9 | 9 9 2 0 | . . . . || -11  | 1184:-15 1235:-15 935:-16   | *
+```
+End of spectrogram.
