@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "5a3848ef7f81951784659bfb7e2f6aa3"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "fb8e419129104af725fe918b4d7a6792"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "13d8287ae3f82e13ccd3384a29623344"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "e27070eea71da06745b3a8ce7b3ab19c"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
@@ -124,7 +124,7 @@
 "docs_ru/canon/concept/modules/concept_module_external_db.md" = "5e82949d14833d17888af3cec54113f2"
 "docs_ru/canon/concept/modules/concept_module_files.md" = "7ea3f896a8b2c9ad334d29e00e1d1991"
 "docs_ru/canon/concept/modules/concept_module_forwarding.md" = "7d9eb52b21c7e3a355ffbf0f306bddf4"
-"docs_ru/canon/concept/modules/concept_module_graphics3d.md" = "0fddb59afc791c2b205c8d62418704fe"
+"docs_ru/canon/concept/modules/concept_module_graphics3d.md" = "6d693379e1dfbb68ee585dc223815a0d"
 "docs_ru/canon/concept/modules/concept_module_graphs.md" = "cfc28090ed936c2f89eba06ac2c69f77"
 "docs_ru/canon/concept/modules/concept_module_gui.md" = "b046df33a164cd776be011895a84802d"
 "docs_ru/canon/concept/modules/concept_module_hints.md" = "f57d91028b842d6312ee04edeefda7b7"
@@ -1461,4 +1461,9 @@ files = 158
 [[history]]
 date = "2026-11-25"
 verdict = "owner-2026-11-25: document media representations and folder traversal exclusions"
+files = 158
+
+[[history]]
+date = "2026-11-25"
+verdict = "owner-2026-11-25: document SAT exchange and render delivery"
 files = 158
