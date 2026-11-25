@@ -13,6 +13,7 @@ TEXTS = {
     'no_grant_api': 'The rights of this skill were not granted: the system has no role module.',
     'dropped': 'This skill cannot grant rights on: {tools} (they need a direct right of your role).',
     'no_folder_tool': 'The folder of this skill cannot be opened: there is no {tool} tool.',
+    'restricted_recipient': 'The recipient is not allowed to load skill «{name}».',
     'now_unavailable': 'Now unavailable: {skills}.',
     'include_outside': 'An include of this skill was not inserted: {reason}',
     'include_failed': 'The includes of this skill were not expanded: {reason}',

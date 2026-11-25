@@ -81,9 +81,19 @@ tools:
     arguments:
       role:
         constraint: |
-          assert: str.value_in
-          values: [reviewer, universal_access.research.tiny]
-          case_sensitive: false
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.value_in
+              values: [reviewer, universal_access.research.tiny]
+              case_sensitive: false
+            - assert: bool.all
+              inners:
+                - assert: str.value_in
+                  values: [hardware_inspector]
+                  case_sensitive: false
+                - assert: roles.module_loaded
+                  module: hardware
       task:
         constraint: |
           assert: str.length_in_range

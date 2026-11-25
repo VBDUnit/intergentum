@@ -56,6 +56,7 @@ class RoleSet:
     task_in_prose: bool
     messages: tuple
     additional: tuple = ()
+    standalone: bool = False
 
 
 def _notify(ctx, code, text, **fields):
@@ -169,6 +170,8 @@ async def build_async(ctx, role, params=None, *, author=None, additional=(), win
     params = dict(params or {})
     state.CATALOG = await catalog.scan_async(ctx, True)  # резолвер анонсов ролей берёт готовое (060)
     state.PROVIDERS = providers.collect(ctx)            # и резолвер ключей провайдеров (060)
+    if parsed.standalone and additional:
+        raise RoleBuildError('standalone roles cannot receive additional roles')
     extras = await _extras_async(ctx, additional, path)
     found = dict(parsed=parsed, path=path, params=params, author=author, extras=extras, missing=set())
     detail = _Detail()
@@ -197,7 +200,7 @@ async def build_async(ctx, role, params=None, *, author=None, additional=(), win
                                f'[grouping].token_budget = {settings.grouping.token_budget}', role=parsed.name,
                 tokens=tokens)
     return RoleSet(parsed.name, path, params, parsed.task_in_prose, tuple(messages),
-                   tuple(extra_path for extra_path, _extra in extras))
+                   tuple(extra_path for extra_path, _extra in extras), parsed.standalone)
 
 
 async def _assemble_async(ctx, detail, *, parsed, path, params, author, extras, missing):
@@ -238,6 +241,8 @@ async def _extras_async(ctx, additional, main_path):
     out, seen = [], {main_path}
     for item in additional or ():
         found = await locate_async(ctx, item)
+        if found[1].standalone:
+            raise RoleBuildError('a standalone role cannot be used as an additional role')
         if found[0] not in seen:
             seen.add(found[0])
             out.append(found)

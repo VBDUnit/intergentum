@@ -60,6 +60,16 @@ tools:
                           assert: str.chars_only_from
                           chars: " \t\r\n"
                 - assert: gui.user_confirmed
+            - assert: bool.all
+              inners:
+                - assert: dict.value_asserts
+                  key: value
+                  inner:
+                    assert: str.value_in
+                    values: [hardware_inspector]
+                    case_sensitive: false
+                - assert: roles.module_loaded
+                  module: hardware
       task:
         constraint: |
           assert: str.length_in_range

@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+
+[module]
+name = "hardware"
+requires_modules = ["roles", "skills", "recognizer", "inference", "forwarding"]
+
+[collect]
+#@ title = { ru = "Число активных экранов, видимых ОС", en = "Display count" }
+#@ default = true
+display_count = true
+
+#@ title = { ru = "Ширина и высота текущего режима каждого экрана в пикселях", en = "Display resolution" }
+#@ default = true
+display_resolution = true
+
+#@ title = { ru = "Частота текущего режима каждого экрана в Гц, может быть дробной", en = "Display refresh hz" }
+#@ default = true
+display_refresh_hz = true
+
+#@ title = { ru = "Аппаратная модель каждого экрана", en = "Display model" }
+#@ default = true
+display_model = true
+
+#@ title = { ru = "Модель CPU", en = "Cpu model" }
+#@ default = true
+cpu_model = true
+
+#@ title = { ru = "Частота CPU в Гц с указанием вида показателя", en = "Cpu frequency" }
+#@ default = true
+cpu_frequency = true
+
+#@ title = { ru = "Число физических ядер, видимых ОС", en = "Cpu physical cores" }
+#@ default = true
+cpu_physical_cores = true
+
+#@ title = { ru = "Число аппаратных GPU, видимых ОС", en = "Gpu count" }
+#@ default = true
+gpu_count = true
+
+#@ title = { ru = "Модель каждого GPU", en = "Gpu model" }
+#@ default = true
+gpu_model = true
+
+#@ title = { ru = "Выделенная память каждого GPU в байтах", en = "Gpu dedicated bytes" }
+#@ default = true
+gpu_dedicated_bytes = true
+
+#@ title = { ru = "Модель системной платы", en = "Board model" }
+#@ default = true
+board_model = true
+
+#@ title = { ru = "Модель каждого целого видимого накопителя", en = "Storage model" }
+#@ default = true
+storage_model = true
+
+#@ title = { ru = "Ёмкость каждого целого видимого накопителя в байтах", en = "Storage capacity bytes" }
+#@ default = true
+storage_capacity_bytes = true
+
+#@ title = { ru = "Общая ёмкость системного тома в байтах", en = "System volume total bytes" }
+#@ default = true
+system_volume_total_bytes = true
+
+#@ title = { ru = "Свободное место системного тома, доступное пользователю, в байтах", en = "System volume available bytes" }
+#@ default = true
+system_volume_available_bytes = true
+
+#@ title = { ru = "Общий видимый ОС объём RAM в байтах", en = "Ram total bytes" }
+#@ default = true
+ram_total_bytes = true
+
+#@ title = { ru = "Название ОС", en = "Os name" }
+#@ default = true
+os_name = true
+
+#@ title = { ru = "Версия ОС, на Linux — релиз ядра", en = "Os version" }
+#@ default = true
+os_version = true
+
+#@ title = { ru = "Сборка ОС из штатного источника", en = "Os build" }
+#@ default = true
+os_build = true
+
+#@ title = { ru = "Производитель CPU", en = "Cpu vendor" }
+#@ default = false
+cpu_vendor = false
+
+#@ title = { ru = "Число логических процессоров, видимых ОС", en = "Cpu logical count" }
+#@ default = false
+cpu_logical_count = false
+
+#@ title = { ru = "Производитель каждого GPU", en = "Gpu vendor" }
+#@ default = false
+gpu_vendor = false
+
+#@ title = { ru = "Неуникальный идентификатор производителя GPU", en = "Gpu vendor id" }
+#@ default = false
+gpu_vendor_id = false
+
+#@ title = { ru = "Идентификатор модели GPU, общий для экземпляров", en = "Gpu device id" }
+#@ default = false
+gpu_device_id = false
+
+#@ title = { ru = "Признак общей памяти CPU и GPU по адаптерам", en = "Gpu unified memory" }
+#@ default = false
+gpu_unified_memory = false
+
+#@ title = { ru = "Вращающийся или невращающийся носитель, где это известно ОС", en = "Storage kind" }
+#@ default = false
+storage_kind = false
+
+#@ title = { ru = "Доступная RAM по данным ОС в байтах", en = "Ram available bytes" }
+#@ default = false
+ram_available_bytes = false
+
+#@ title = { ru = "Архитектура видимой ОС", en = "Os architecture" }
+#@ default = false
+os_architecture = false
+
+#@ title = { ru = "Имя дистрибутива Linux", en = "Os distribution" }
+#@ default = false
+os_distribution = false
+
+#@ title = { ru = "Версия дистрибутива Linux", en = "Os distribution version" }
+#@ default = false
+os_distribution_version = false
+
+#@ title = { ru = "Статус VM и распознанный тип, если есть", en = "Environment vm" }
+#@ default = false
+environment_vm = false
+
+#@ title = { ru = "Статус контейнера и распознанный тип, если есть", en = "Environment container" }
+#@ default = false
+environment_container = false
+
+#@ title = { ru = "Статус WSL и распознанный тип, если есть", en = "Environment wsl" }
+#@ default = false
+environment_wsl = false
+
+[collector]
+#@ title = { ru = "Срок запроса сборщику, с", en = "Collector request timeout, s" }
+#@ type = "int"
+#@ min = 1
+#@ max = 30
+#@ default = 10
+request_timeout_sec = 10

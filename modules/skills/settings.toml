@@ -28,6 +28,10 @@ folder_tool = "read_file"
 #@ title = { ru = "Аргумент пути тула чтения", en = "Path argument of the read tool" }
 #@ default = "path"
 folder_argument = "path"
+#@ title = { ru = "Роли с ограниченной полкой скиллов", en = "Roles with a restricted skill shelf" }
+#@ help = { ru = "Записи роль=модуль. Для такой роли загрузка и обучение ограничены прозой на полке модуля и чтением папки загруженного скилла.", en = "Entries are role=module. Skill loading and teaching for that role are restricted to prose from the module shelf and read access to the loaded skill's folder." }
+#@ type = "list"
+restricted_shelves = ["hardware_inspector=hardware"]
 #@ title = { ru = "Невыдаваемые тулы", en = "Tools a skill cannot grant" }
 #@ help = { ru = "Права на эти тулы навык не выдаёт никогда: смена ролей, весь каталог тулов, обучение других активностей навыкам (иначе навык обходил бы ограничение роли на load_skill), создание агентов (иначе агент получал бы права через ребёнка с более сильной ролью). Тулы с only_direct_resolution не выдаются и без списка.", en = "A skill never grants rights to these tools: role changes, the whole tool catalog, teaching skills to other activities (otherwise a skill would bypass the role's limit on load_skill), creating agents (otherwise the agent would gain rights through a child with a stronger role). Tools with only_direct_resolution are never granted, list or not." }
 #@ type = "list"

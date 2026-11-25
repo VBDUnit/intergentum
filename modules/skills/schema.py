@@ -21,6 +21,7 @@ class GrantSettings:
     reapply_dynamic: bool = True
     folder_tool: str = 'read_file'
     folder_argument: str = 'path'
+    restricted_shelves: list[str] = dataclasses.field(default_factory=lambda: ['hardware_inspector=hardware'])
     forbidden: list[str] = dataclasses.field(default_factory=lambda: [
         'set_role', 'assign_role', 'assign_role_interroom', 'remove_role', 'revoke_role', 'revoke_role_interroom',
         'list_all_tools', 'load_skill_for', 'load_skill_for_interroom', 'create_agent', 'create_agent_extended',

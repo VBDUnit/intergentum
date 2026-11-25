@@ -155,7 +155,7 @@ SRC_CONVENTION = ('конвенция ролей «вопросы вверх п�
                   '04.11: верхние роли — списком снаружи роли, проверка — линтером); данные — '
                   'tools/lint/data/role_convention.toml; навык roles §4–§5')
 CONVENTION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'role_convention.toml')
-CONVENTION_KEYS = ('top_roles', 'parent_tools', 'child_tools', 'spawn_tools', 'finish_tools')
+CONVENTION_KEYS = ('top_roles', 'terminal_roles', 'parent_tools', 'child_tools', 'spawn_tools', 'finish_tools')
 #: Ключ верхнего уровня шапки роли (`name:`, `tools:`, `deny:` …) и элемент списка запретов `- <тул>`.
 _KEY = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*):(.*)$')
 _DENIED = re.compile(r'^\s*-\s*([A-Za-z0-9_]+)\s*$')
@@ -167,7 +167,7 @@ def read_convention(path=CONVENTION_FILE):
         raw = tomllib.load(stream)
     out = {}
     for key in CONVENTION_KEYS:
-        value = raw.get(key)
+        value = raw.get(key, []) if key == 'terminal_roles' else raw.get(key)
         if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
             raise ValueError(f'{path}: {key} — список непустых строк, получено {value!r}')
         out[key] = tuple(value)
@@ -228,7 +228,7 @@ def check_convention(root, units):
         name, line, granted, denied = header
         granted -= denied
         gaps = []
-        if name not in rule['top_roles'] and not granted & set(rule['parent_tools']):
+        if name not in (*rule['top_roles'], *rule['terminal_roles']) and not granted & set(rule['parent_tools']):
             gaps.append(f'нет права узнать родителя ({", ".join(rule["parent_tools"])})')
         spawns = sorted(granted & set(rule['spawn_tools']))
         if spawns and not granted & set(rule['child_tools']):

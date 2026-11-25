@@ -66,6 +66,9 @@ async def setup_async(root_id, arguments):
                                            additional=additional)
     except RoleBuildError as error:
         return await _fail(ctx, root_id, await texts.say(ctx, 'refused_role', reason=error), epoch)
+    if built.standalone:
+        text = await texts.say(ctx, 'refused_role', reason='standalone roles require an ordinary child agent')
+        return await _fail(ctx, root_id, text, epoch)
     if state.EPOCH.get() != epoch:
         return None
     try:

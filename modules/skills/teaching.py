@@ -94,7 +94,7 @@ def _allowed(ctx, target_id, tool):
     return ctx.kernel_call_module_function_atomic(grants.RECOGNIZER, IS_ALLOWED, target_id, tool).get('allowed')
 
 
-def has_rights(ctx, entry, target_id):
+def has_rights(ctx, entry, target_id, *, folder_allowed=True):
     """Права навыка у цели на месте (машина прав распознавателя)."""
     if not grants._roles_ready(ctx):
         return True                                      # прав навык не выдаёт — проверять нечего
@@ -111,7 +111,7 @@ def has_rights(ctx, entry, target_id):
         if ctx.kernel_tool_exists_atomic(tool) and _allowed(ctx, target_id, tool):
             return False
     settings = state.SETTINGS.grant
-    if settings.skill_folder_auto and ctx.kernel_tool_exists_atomic(settings.folder_tool) \
+    if folder_allowed and settings.skill_folder_auto and ctx.kernel_tool_exists_atomic(settings.folder_tool) \
             and found.get(grants.CHECK_CALL) == FUNCTION_NON_ATOMIC:
         verdict = ctx.kernel_call_module_function_non_atomic(
             grants.RECOGNIZER, grants.CHECK_CALL, target_id, settings.folder_tool,
@@ -121,19 +121,49 @@ def has_rights(ctx, entry, target_id):
     return True
 
 
+def _restricted_shelf(ctx, target_id):
+    policies = dict(item.split('=', 1) for item in state.SETTINGS.grant.restricted_shelves if '=' in item)
+    if not policies or not grants._roles_ready(ctx):
+        return None
+    role = ctx.kernel_call_module_function_atomic(grants.ROLES, 'roles_identify', target_id)
+    return policies.get(role[0]) if role is not None else None
+
+
+def _allowed_on_shelf(ctx, entry, target_id, shelf):
+    if (entry.module != shelf or entry.file.tools or entry.file.deny or entry.file.dropped
+            or entry.file.dynamic_grants or entry.file.replace_grants or providers.REFERENCE.search(entry.file.instruction)):
+        return False
+    if (state.CATALOG is None or state.CATALOG.find(entry.name) is not entry
+            or grants._functions(ctx, grants.RECOGNIZER).get(grants.CHECK_CALL) != FUNCTION_NON_ATOMIC):
+        return False
+    reply = ctx.kernel_call_module_function_non_atomic(grants.RECOGNIZER, grants.CHECK_CALL, target_id,
+                                                       grants.LOAD_SKILL, {'skill_name': entry.name})
+    return reply.get('checked') is True and reply.get('allowed') is True
+
+
 async def prepare(ctx, entry, target_id):
     """Подготовить ответ загрузки навыка в активность `target_id`."""
     generation = ctx.kernel_get_feed_generation_atomic(target_id) if entry.file.replace_grants else None
-    body, lines = await instruction(ctx, entry)
+    shelf = _restricted_shelf(ctx, target_id)
+    settings = state.SETTINGS.grant
+    folder_allowed = shelf is None or (settings.folder_tool, settings.folder_argument) == ('read_file', 'path')
+    if shelf is not None:
+        if not _allowed_on_shelf(ctx, entry, target_id, shelf):
+            return Prepared(error=texts.text('restricted_recipient', name=entry.name))
+        body, lines = entry.file.instruction, []
+    else:
+        body, lines = await instruction(ctx, entry)
     try:
         entry, body, dynamic = await providers.resolve(ctx, entry, body, target_id)
     except providers.ProviderError as error:
         return Prepared(error=texts.text('provider_failed', name=entry.name, reason=error))
+    if _restricted_shelf(ctx, target_id) != shelf:
+        return Prepared(error=texts.text('restricted_recipient', name=entry.name))
     target = ctx.kernel_find_activity_atomic(target_id)
     earlier_prose = tuple(_loaded_prose(ctx, entry, target_id)) if dynamic and target is not None else ()
     printed = target is not None and (body in earlier_prose if dynamic else has_prose(target, body))
     reapply = entry.file.replace_grants or (dynamic and state.SETTINGS.grant.reapply_dynamic)
-    if printed and not reapply and has_rights(ctx, entry, target_id):
+    if printed and not reapply and has_rights(ctx, entry, target_id, folder_allowed=folder_allowed):
         return Prepared()
     if entry.file.replace_grants:
         try:
@@ -141,7 +171,7 @@ async def prepare(ctx, entry, target_id):
         except ValueError as error:
             return Prepared(error=texts.text('provider_failed', name=entry.name, reason=error))
     else:
-        lines += await grants.Granting(ctx, entry, target_id).grant()
+        lines += await grants.Granting(ctx, entry, target_id).grant(folder_allowed=folder_allowed)
     if dynamic and printed:
         summary = texts.text('rights_reapplied', name=entry.name, target=target_id.value)
         return Prepared(report='\n'.join([summary] + lines))

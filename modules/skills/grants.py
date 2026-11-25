@@ -160,7 +160,7 @@ class Granting:
             await self._attempt(state.SETTINGS.grant.folder_tool, self._folder)
         return self.lines
 
-    async def grant(self):
+    async def grant(self, *, folder_allowed=True):
         """Выдать права навыка и право на его папку → строки ответа."""
         ctx = self.ctx
         file = self.entry.file
@@ -178,7 +178,7 @@ class Granting:
             await self._attempt(tool, lambda tool=tool: self._deny(tool))
         if file.dropped:
             self.lines.append(texts.text('dropped', tools=', '.join(file.dropped)))
-        if state.SETTINGS.grant.skill_folder_auto:
+        if folder_allowed and state.SETTINGS.grant.skill_folder_auto:
             await self._attempt(state.SETTINGS.grant.folder_tool, self._folder)
         if granted or file.deny:
             ctx.kernel_notify_atomic(SEVERITY_INFO, UPDATED, f'навык {self.entry.name}: права активности '

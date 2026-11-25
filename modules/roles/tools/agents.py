@@ -177,6 +177,8 @@ async def _create(role, task, provider, model, attachments, generation_params, a
                                            additional=additional, window=window_size)
     except RoleBuildError as error:
         return await texts.say(ctx, 'refused_role', reason=error)
+    if built.standalone and (extra is not None or attachments):
+        return await texts.say(ctx, 'refused_role', reason='standalone roles require a text task without extra rights')
     task_text = await task_text_async(ctx, built, task) if task else None
     if existing is not None:
         answer(me_activity, await texts.say(ctx, 'created_before', agent=existing.id.value, role=built.name))

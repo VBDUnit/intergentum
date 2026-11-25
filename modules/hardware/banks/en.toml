@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+[templates]
+invalid = "{Check the field list|Correct the field list}: use unique names from the catalog."
+none = "{No fields are enabled for this request|None of the requested fields are enabled}."
+start = "{The collector did not start|The collector did not respond at startup}."
+exchange = "{The collector could not return the information|The exchange with the collector was interrupted}."
+cleanup = "{The collector resources could not be released|The collector did not shut down cleanly}."
+aborted = "{Collection was interrupted|The request was stopped} during restoration. {Call the tool again|Repeat the request} for current data."
+truncated = "{The remaining records did not fit in the answer|Only part of the records fit in the answer}."

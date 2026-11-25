@@ -13,7 +13,7 @@ from kernel.language import REQUIRED_LANGUAGES
 from modules.roles import names
 
 FENCE = '---'
-KEYS = frozenset(('name', 'titles', 'description', 'task_in_prose', 'tools', 'deny'))
+KEYS = frozenset(('name', 'titles', 'description', 'task_in_prose', 'standalone', 'tools', 'deny'))
 RIGHT_KEYS = frozenset(('tool', 'taboo_kept', 'arguments'))
 ARGUMENT_KEYS = frozenset(('constraint', 'uses'))
 
@@ -31,6 +31,7 @@ class RoleFile:
     tools: tuple
     deny: tuple
     prose: str
+    standalone: bool = False
 
 
 def _split(text):
@@ -108,9 +109,12 @@ def parse(ctx, text):
     task_in_prose = header.get('task_in_prose', False)
     if not isinstance(task_in_prose, bool):
         raise RoleFileError('«task_in_prose» — true или false')
+    standalone = header.get('standalone', False)
+    if not isinstance(standalone, bool):
+        raise RoleFileError('«standalone» — true или false')
     tools = header.get('tools', [])
     if not isinstance(tools, list):
         raise RoleFileError('«tools» — блочный список прав')
     deny = _strings(header['deny'], '«deny»') if 'deny' in header else ()
     return RoleFile(name, _languages(header, 'titles'), _languages(header, 'description'), task_in_prose,
-                    tuple(check_right(right, index) for index, right in enumerate(tools)), deny, prose)
+                    tuple(check_right(right, index) for index, right in enumerate(tools)), deny, prose, standalone)

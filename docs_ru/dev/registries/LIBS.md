@@ -24,6 +24,7 @@
 | micro3d | graphics3d | 1.0.3 | https://github.com/VBDUnit/micro3d | ready | да |  |
 | micro3d_masks | graphics3d | 1.2.0 | поставка 3D 12.11 вечер (раздел blender, оси — свойство сцены) | ready | да |  |
 | markup | gui | 0.1.0 | оригинал — modules/gui/lib/markup | in_progress | да |  |
+| system_info | hardware | 0.2.0 | оригинал — modules/hardware/lib/system_info | in_progress | да |  |
 | fontgate | images | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microimg | images | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
 | httpwire | inference | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
