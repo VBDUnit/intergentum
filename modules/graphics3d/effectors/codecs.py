@@ -140,9 +140,11 @@ class EncodeSession(Micro3dSession):
             hint = fmt.hint if name == written.main else formats.NEIGHBOUR_HINTS.get('.' + extension,
                                                                                      'application/octet-stream')
             chunk = DetachedBinaryChunk(bytes(written.files[name]), type_hint=hint, extension=extension)
-            chunk.meta.set(AREA_SEMILOCAL, FILE_NAME_KEY, str(name))
             if name == written.main:
                 chunk.meta.set(AREA_SEMILOCAL, REPORT_KEY, report_value(written.report, caught, 'written', name))
+                if not fmt.files and len(written.files) == 1:
+                    return chunk
+            chunk.meta.set(AREA_SEMILOCAL, FILE_NAME_KEY, str(name))
             out.append(chunk)
         return out
 
@@ -190,7 +192,8 @@ def effectors(settings):
         made.append(Decoder(name=f'decoder_model_{fmt.name}', session=DecodeSession, input_types=(fmt.hint,),
                             output_types=(formats.M3D.hint,), execution=EXECUTION_POOL_ONLY,
                             parameters=(Field('format', 'str', default=fmt.name), multiplier) + decoder_fields,
-                            routable=True, lossy=fmt.lossy_read, cost=CODEC_COST, max_duration=CODEC_DURATION))
+                            routable=not fmt.exchange_only, lossy=fmt.lossy_read, cost=CODEC_COST,
+                            max_duration=CODEC_DURATION))
     encoder_fields = (Field('bake_size', 'int', default=1024), Field('smoothing', 'str', default='number'),
                       Field('binary', 'bool', default=True), Field('unit', 'str', default=''),
                       Field('node', 'str', default=''), Field('name', 'str', default=''))
@@ -201,7 +204,8 @@ def effectors(settings):
         made.append(Encoder(name=f'encoder_model_{fmt.name}', session=EncodeSession, input_types=(formats.M3D.hint,),
                             output_types=(fmt.hint,) + neighbours, execution=EXECUTION_POOL_ONLY,
                             parameters=(Field('format', 'str', default=fmt.name), multiplier) + encoder_fields,
-                            routable=not fmt.files, lossy=True, cost=CODEC_COST, max_duration=CODEC_DURATION,
+                            routable=not (fmt.files or fmt.exchange_only), lossy=True, cost=CODEC_COST,
+                            max_duration=CODEC_DURATION,
                             lossless_compression=False, lossy_compression=False))
     for fmt in formats.PICTURES:
         made.append(Decoder(name=f'decoder_image_{fmt.name}', session=PictureDecodeSession, input_types=(fmt.hint,),

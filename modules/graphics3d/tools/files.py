@@ -30,23 +30,27 @@ ROOT_KEY = 'graphics3d.root'
 EXPORT_PARAMETERS = ('binary', 'bake_size', 'unit', 'smoothing')
 BY_LIB = {fmt.lib: fmt for fmt in formats.MODELS}
 IMPORT_DESCRIPTION = {
-    'ru': 'Прочитать файл 3D-модели (m3d, glb, gltf, obj, stl, ply, 3mf, 3ds, dxf) в сцену .m3d — новую или в '
+    'ru': 'Прочитать файл 3D-модели (m3d, glb, gltf, obj, stl, ply, 3mf, 3ds, dxf, sat) в сцену .m3d — новую или в '
           'существующую (scene): прочитанное ложится объектом, оси файла переводятся в оси Blender (Z вверх). '
           'Отвечает отчётом чтения — что прочитано и что пропущено (анимации, скины и т. п.) — и файлом сцены. '
-          'Соседние файлы gltf и obj (.bin, .mtl, текстуры) берутся из той же папки, если файл указан путём.',
-    'en': 'Read a 3D model file (m3d, glb, gltf, obj, stl, ply, 3mf, 3ds, dxf) into a .m3d scene — a new one or an '
+          'SAT 7.0 читается в редактируемые CAD-тела. Соседние файлы gltf и obj (.bin, .mtl, текстуры) берутся из '
+          'той же папки, если файл указан путём.',
+    'en': 'Read a 3D model file (m3d, glb, gltf, obj, stl, ply, 3mf, 3ds, dxf, sat) into a .m3d scene — a new one or an '
           'existing one (scene): what is read lands as an object, the file axes become Blender\'s (Z up). Answers '
           'with a read report — what was read and what was skipped (animations, skins and so on) — and the scene '
-          'file. Neighbour files of gltf and obj (.bin, .mtl, textures) come from the same folder when the file is '
+          'file. SAT 7.0 imports as editable CAD bodies. Neighbour files of gltf and obj (.bin, .mtl, textures) come '
+          'from the same folder when the file is '
           'given by path.',
 }
 EXPORT_DESCRIPTION = {
     'ru': 'Записать сцену или один объект в формат: m3d, glb, gltf (+ .bin и текстуры), obj (+ .mtl и текстуры), stl, '
-          'ply, 3mf, dxf; оси — как у Blender. Отвечает отчётом записи и файлом (у gltf и obj — несколькими). 3DS '
+          'ply, 3mf, dxf, sat. SAT 7.0 переносит поддерживаемую геометрию замкнутых тел в миллиметрах. Историю '
+          'построений сохраняет .m3d. Отвечает отчётом записи и файлом (у gltf и obj — несколькими). 3DS '
           'только читается; STEP, FBX, USD, blend здесь нет — отказ подскажет, чем заменить. Плоские форматы (stl, '
           'ply, 3mf, dxf) теряют материалы и иерархию. Для линейного SVG используйте m3d.svg() в пакете ThreeD.',
     'en': 'Write the scene or one object to a format: m3d, glb, gltf (+ .bin and textures), obj (+ .mtl and '
-          'textures), stl, ply, 3mf, dxf; axes as in Blender. Answers with a write report and the file (several for '
+          'textures), stl, ply, 3mf, dxf, sat. SAT 7.0 exchanges supported closed-solid geometry in millimetres. '
+          '.m3d retains the construction history. Answers with a write report and the file (several for '
           'gltf and obj). 3DS is read only; STEP, FBX, USD, blend are not available here — the refusal says what to '
           'use instead. Flat formats (stl, ply, 3mf, dxf) lose materials and hierarchy. '
           'For SVG line art, use m3d.svg() in the ThreeD package.',
@@ -59,8 +63,8 @@ LOCATION_HELP = {'ru': 'куда поставить прочитанное, [x, 
 ROTATION_HELP = {'ru': 'поворот прочитанного, Эйлер XYZ в радианах [x, y, z]',
                  'en': 'rotation of what is read, Euler XYZ in radians [x, y, z]'}
 SCENE_HELP = {'ru': 'какая сцена: имя вложения или путь', 'en': 'which scene: an attachment name or a path'}
-FORMAT_HELP = {'ru': 'во что: m3d, glb, gltf, obj, stl, ply, 3mf, dxf', 'en': 'into what: m3d, glb, gltf, obj, stl, '
-                                                                             'ply, 3mf, dxf'}
+FORMAT_HELP = {'ru': 'во что: m3d, glb, gltf, obj, stl, ply, 3mf, dxf, sat',
+               'en': 'into what: m3d, glb, gltf, obj, stl, ply, 3mf, dxf, sat'}
 OBJECT_HELP = {'ru': 'записать только этот объект (с потомками)', 'en': 'write only this object (with its children)'}
 FILE_HELP = {'ru': 'имя файла без расширения; деф. — имя сцены', 'en': 'file name without extension; default — the '
                                                                        'scene name'}
@@ -114,7 +118,7 @@ async def neighbours(path, fmt, chunk):
 
 @refusing
 async def import_model(filepath, scene=None, name=None, location=None, rotation=None):
-    chunk, fmt = await scene_chunk(filepath)
+    chunk, fmt = await scene_chunk(filepath, allow_exchange=True)
     place = {}
     if location:
         place['location'] = vector(location, 'location')

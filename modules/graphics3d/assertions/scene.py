@@ -135,7 +135,7 @@ def assertions():
     """Описания регистраций (порядок канона: распознавание → свойства)."""
     return [dict(name='scene.is_content', body=is_content, schema=(P('format', 'str_list', ()),), sync_allowed=True,
                  description='чанк хранит трёхмерную сцену (по сигнатуре): m3d, glb, gltf, obj, stl, ply, 3mf, 3ds, '
-                             'dxf; `format` — только эти расширения',
+                             'dxf, sat; `format` — только эти расширения',
                  prose={'ru': _prose_is_content('ru'), 'en': _prose_is_content('en')}),
             dict(name='scene.measure', body=measure_body, sync_allowed=False, awaits=True,
                  schema=(P('name', 'choice', choices=MEASURES), P('inner', 'assertion')),

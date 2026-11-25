@@ -15,14 +15,41 @@ import struct as _struct
 import base64 as _b64
 import lzma as _lzma
 
-from .topology import (BCoEdge, BEdge, BFace, BLoop, BRep, BShell, BSolid, BVertex)
+from .topology import (BCoEdge, BEdge, BFace, BRep, BShell, BSolid, BVertex)
 from ..core.limits import (_builder_h)
 from ..geom.curve import (Line)
 from ..geom.surface import (PlaneSurface)
 from ..mesh.geometry import (PolyMesh)
+from .analytic import _link_loop
 
 
 # --- B-1.4 Мост mesh/poly → B-rep (полигон = планарная грань, ребро = линейное) ---
+
+def _planar_face(vertices, indices, surface, edges):
+    """Assemble an oriented polygon with shared B-rep edges."""
+    coedges = []
+    for i, vi in enumerate(indices):
+        vj = indices[(i + 1) % len(indices)]
+        key = frozenset((vi, vj))
+        a, b = vertices[vi], vertices[vj]
+        edge = edges.get(key)
+        if edge is None:
+            direction = b.point - a.point
+            edge = BEdge(Line(a.point, direction), a, b, t1=direction.length())
+            edges[key] = edge
+        coedge = BCoEdge(edge, orientation=edge.v_start is a)
+        edge.coedges.append(coedge)
+        a.coedges.append(coedge)
+        coedges.append(coedge)
+    return BFace(surface, [_link_loop(coedges)])
+
+
+def _pair_coedges(edges):
+    for edge in edges.values():
+        if len(edge.coedges) == 2:
+            a, b = edge.coedges
+            a.mate, b.mate = b, a
+
 
 @armed(size_of=lambda pm, *a, **k: pm.face_count, bytes_per=512)
 def polymesh_to_brep(pm):
@@ -36,17 +63,6 @@ def polymesh_to_brep(pm):
     bverts = [BVertex((pos[i*3], pos[i*3+1], pos[i*3+2])) for i in range(nv)]
     edge_map = {}      # frozenset({vi,vj}) → BEdge
     bfaces = []
-
-    def get_edge(vi, vj):
-        key = frozenset((vi, vj))
-        e = edge_map.get(key)
-        if e is None:
-            line = Line(bverts[vi].point, (bverts[vj].point - bverts[vi].point))
-            e = BEdge(line, bverts[vi], bverts[vj])
-            # диапазон параметра линии = длина ребра
-            e.t0 = 0.0; e.t1 = (bverts[vj].point - bverts[vi].point).length()
-            edge_map[key] = e
-        return e
 
     for f in range(pm.face_count):
         vids = pm.face_vertices(f)
@@ -64,28 +80,9 @@ def polymesh_to_brep(pm):
                 break
         if surf is None:
             continue
-        coedges = []
-        for i in range(len(vids)):
-            vi = vids[i]; vj = vids[(i + 1) % len(vids)]
-            e = get_edge(vi, vj)
-            # ориентация coedge: совпадает ли обход (vi→vj) с направлением ребра (v_start→v_end)
-            fwd = (e.v_start is bverts[vi])
-            ce = BCoEdge(e, orientation=fwd)
-            e.coedges.append(ce)
-            bverts[vi].coedges.append(ce)
-            coedges.append(ce)
-        # связать next/prev по кругу
-        for i in range(len(coedges)):
-            coedges[i].next = coedges[(i + 1) % len(coedges)]
-            coedges[i].prev = coedges[(i - 1) % len(coedges)]
-        loop = BLoop(coedges, is_outer=True)
-        bfaces.append(BFace(surf, [loop], orientation=True))
+        bfaces.append(_planar_face(bverts, vids, surf, edge_map))
 
-    # связать mate: у ребра с 2 coedge — они взаимные mate
-    for e in edge_map.values():
-        if len(e.coedges) == 2:
-            e.coedges[0].mate = e.coedges[1]
-            e.coedges[1].mate = e.coedges[0]
+    _pair_coedges(edge_map)
 
     shell = BShell(bfaces, closed=all(len(e.coedges) == 2 for e in edge_map.values()))
     return BRep([BSolid([shell])])

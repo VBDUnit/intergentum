@@ -59,7 +59,7 @@ class Scene:
                  "node_count", "_active_camera", "unit", "_environment", "_fonts", "_names", "_check",
                  "_check_sig", "_surfaces")
 
-    def __init__(self, limits=None, unit=1.0, up="Y"):
+    def __init__(self, limits=None, unit=1.0, up="Y", *, _h=None):
         """unit — метров в одной единице сцены (1.0 — метры, как glTF; 0.001 — мм). Читает его
         физика света: закон 1/d² считается в метрах, поэтому освещённость от лампы не зависит
         от того, в чём моделили (ШАГ1_ФИЗИКА_МАТЕРИАЛА.md §3).
@@ -89,7 +89,7 @@ class Scene:
         self._check_sig = None                 # подпись сцены последней проверки рендера
         self._surfaces = SurfaceSettings()     # поверхности (ТЗ_MVP М3): угол — вкл, 30°
         # построение корня — тоже процесс (разовый)
-        with self._process():
+        with self._process(shared=_h):
             self.root = self._mk_node("<root>", Empty("<root>"))
             self.root.parent = None
 

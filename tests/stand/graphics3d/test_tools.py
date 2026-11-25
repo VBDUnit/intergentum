@@ -570,6 +570,64 @@ class FilesStand(_ToolCalls):
             self.assertAlmostEqual(got, want, places=5, msg=centre)
         self.assertIn('copy', text)
 
+    async def test_sat_export_and_explicit_import_preserve_the_report_and_scale(self):
+        m = self.m3d
+        src = m.Scene(unit=0.001)
+        src.add_box(name='bracket', width=200, height=10, depth=30)
+        src.add_plane(name='floor')
+        self.attach('studio', m.encode_m3d(src))
+        text, (sat,) = await self.answer('export_model', scene='studio.m3d', format='sat', name='exchange')
+        self.assertEqual(sat.visible_name, 'exchange.sat')
+        self.assertEqual(sat.type_hint, 'model/x-sat')
+        self.assertIn('SAT body bracket', text)
+        self.assertIn('skipped: floor', text)
+        data = bytes(await sat.read_all_async())
+        self.attach('exchange', data, hint='application/octet-stream', extension='sat')
+        text, (new,) = await self.answer('import_model', filepath='exchange.sat', name='part')
+        self.assertIn('SAT body #0', text)
+        scene = await self.decoded(new)
+        body, = [node for node in scene.iter_nodes() if isinstance(node.payload, m.CADBody)]
+        self.assertTrue(scene.measure(body).closed)
+        self.assertAlmostEqual(scene.measure(body).volume * (scene.unit * 1000) ** 3, 60000, places=2)
+
+        target = m.Scene(unit=0.01)
+        target.add_box(name='existing')
+        self.attach('assembly', m.encode_m3d(target))
+        text, (merged,) = await self.answer('import_model', filepath='exchange.sat', scene='assembly.m3d', name='part',
+                                           location='[3, 0, 0]')
+        scene = await self.decoded(merged)
+        body, = [node for node in scene.iter_nodes() if isinstance(node.payload, m.CADBody)]
+        self.assertEqual(scene.unit, 0.01)
+        self.assertAlmostEqual(self.world_centre(scene, body.name)[0], 3)
+        self.assertAlmostEqual(scene.measure(body).volume, 60, places=3)
+        self.assertTrue(any(node.name == 'existing' for node in scene.iter_nodes()))
+        self.assertTrue(merged.meta.find_visible('graphics3d.scene_revision')[1])
+
+        text, (selection,) = await self.answer('export_model', scene='studio.m3d', format='sat', object_name='bracket')
+        self.assertEqual(selection.visible_name, 'studio.sat')
+        self.assertNotIn('floor', text)
+        text, chunks = await self.answer('export_model', scene='studio.m3d', format='sat', object_name='floor')
+        self.assertEqual(chunks, ())
+        self.assertIn('no representable solid bodies', text)
+        text, chunks = await self.answer('get_scene_info', scene='exchange.sat')
+        self.assertEqual(chunks, ())
+        self.assertIn('import_model', text)
+
+    async def test_sat_by_path_and_unsupported_version(self):
+        data = self.encoded('sat')
+        path = os.path.join(self.tmp_dir('sat_source'), 'incoming.bin')
+        with open(path, 'wb') as handle:
+            handle.write(data.replace(b'700 ', b'800 ', 1).replace(b'@7 micro3d @7 SAT 7.0 @0 ',
+                                                                    b'7 micro3d 7 SAT 7.0 0 ', 1))
+        text, chunks = await self.answer('import_model', filepath=path)
+        self.assertEqual(chunks, ())
+        self.assertIn('SAT version 800', text)
+        with open(path, 'wb') as handle:
+            handle.write(data)
+        text, (imported,) = await self.answer('import_model', filepath=path)
+        self.assertEqual(imported.visible_name, 'incoming.m3d')
+        self.assertIn('SAT body', text)
+
     async def test_export_glb_reports_a_surface_texture_fallback(self):
         scene = self.placed(self.m3d.Scene())
         slab = next(node for node in scene.iter_nodes() if node.name == 'slab')

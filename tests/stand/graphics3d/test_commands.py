@@ -30,6 +30,7 @@ CASES = (
     ("blender --background --factory-startup --python-expr 'import bpy'", 1, 'code tool'),
     ('blender -b -noaudio -P {work}/scene.py', 1, 'code tool'),
     ('blender -b {work}/model.glb -o out_ -F PNG -f 1', 1, 'import_scene.gltf'),
+    ('blender -b {work}/body.sat', 1, 'm3d.import_file'),
     ('blender -b {work}/scene.blend -f 1', 1, '.m3d'),
 )
 
@@ -64,7 +65,8 @@ class BlenderCommandStand(ShellStandCase):
         self.assertEqual(self.notifications(self.kernel, 'safe_shell.command_conflict'), ())
 
     async def test_cases_of_the_command_author(self):
-        for name, data in (('scene.py', b'import bpy\n'), ('model.glb', b'glTF'), ('scene.blend', b'BLENDER')):
+        for name, data in (('scene.py', b'import bpy\n'), ('model.glb', b'glTF'), ('scene.blend', b'BLENDER'),
+                           ('body.sat', b'700 0 1 0\n')):
             self.put(name, data)
         for line, code, piece in CASES:
             line = line.format(work=self.work)

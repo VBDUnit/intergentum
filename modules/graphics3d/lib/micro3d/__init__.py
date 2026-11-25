@@ -121,6 +121,7 @@ from .io.gltf import (encode_gltf, decode_gltf)  # noqa
 from .io.three_ds import (decode_3ds)  # noqa
 from .io.threemf import (decode_3mf, encode_3mf)  # noqa
 from .io.dxf import (decode_dxf, encode_dxf)  # noqa
+from .io.sat import decode_sat, encode_sat  # noqa
 from .io.stl import (_sniff_stl, _decode_stl_binary, _decode_stl_ascii, decode_stl, encode_stl)  # noqa
 from .materials.material import (MaterialInput, _as_input, Material, StandardMaterial, GlassMaterial, MatteShadowMaterial, MultiMaterial, DEFAULT_MATERIAL)  # noqa
 from .materials.texture import (Texture, ImageTexture, ProceduralTexture, Checker, Noise, Gradient, build_mips, ColorTexture, CheckerTexture, NoiseTexture, BitmapTexture)  # noqa
@@ -202,6 +203,7 @@ from .cad.features import (Feature, SketchFeature, Extrude, Revolve, Hole, Chamf
                                   PlaneFeature, AxisFeature, PointFeature, MODE_NEW, MODE_ADD, MODE_CUT, MODE_INTERSECT)
 from .cad.select import faces, edges  # noqa
 from .cad.sketch2d import Sketch, Seg2, Arc2, Circle2, rect, rect_corners, slot, polygon, linear_array, polar_array  # noqa
+from .cad.imported import ImportedSolid  # noqa
 from .scene.check import (CheckWarning, FloatingPartWarning, InterpenetrationWarning, InsideOutWarning, OpenMeshWarning, OffFrameWarning, TinyNodeWarning, Finding, CheckSettings, SceneCheck, CHECK_RULES)  # noqa
 from .scene.spline import (_rect_contour, VERTEX_TYPES, SplineVertex, Spline, Shape, _as_contour)  # noqa
 

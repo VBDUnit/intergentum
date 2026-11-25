@@ -15,9 +15,13 @@ TEXTS = {
                   'en': 'there is no attachment {name} in this feed or above it; a file path is written with a slash.'},
     'no_file': {'ru': 'файла {path} нет или он не читается ({error}).',
                 'en': 'the file {path} does not exist or cannot be read ({error}).'},
-    'not_scene': {'ru': '{name} — не 3D-сцена: по содержимому это не m3d, glTF, OBJ, STL, PLY, 3MF, 3DS или DXF.',
-                  'en': '{name} is not a 3D scene: by its content it is not m3d, glTF, OBJ, STL, PLY, 3MF, 3DS or '
-                        'DXF.'},
+    'not_scene': {'ru': '{name} — не 3D-сцена: по содержимому это не m3d, glTF, OBJ, STL, PLY, 3MF, 3DS, DXF или SAT.',
+                  'en': '{name} is not a 3D scene: by its content it is not m3d, glTF, OBJ, STL, PLY, 3MF, 3DS, DXF '
+                        'or SAT.'},
+    'exchange_scene': {'ru': '{name} — формат обмена {format}. Сначала прочитайте его через import_model, '
+                              'затем используйте полученную сцену .m3d.',
+                       'en': '{name} is a {format} exchange file. Import it with import_model and use the '
+                             'resulting .m3d scene.'},
     'bad_name': {'ru': 'имя сцены {name!r} не годится для имени файла: {error}',
                  'en': 'the scene name {name!r} does not work as a file name: {error}'},
     'bad_argument': {'ru': 'неверный аргумент: {error}', 'en': 'invalid argument: {error}'},

@@ -1453,8 +1453,8 @@ class M3dModule:
 
     @typhon_visible(
         "files::Save objects in any supported format by the extension: .glb, .gltf, .obj (+ "
-        ".mtl and maps), .stl, .ply, .3mf, .dxf (outlines), .m3d. obj limits it to one object. "
-        "Returns the codec report: what was written and what was skipped and why.")
+        ".mtl and maps), .stl, .ply, .3mf, .dxf (outlines), .sat (SAT 7.0 solids in millimetres), "
+        ".m3d (editable scene). obj limits it to one object. Returns the codec report with skipped bodies and reasons.")
     def export(self, path: str, obj: object = None) -> str:
         self.milieu.organism.stress(1)
         мир = self._мир()
@@ -1465,8 +1465,8 @@ class M3dModule:
 
     @typhon_visible(
         "files::Load a file into the scene by its extension: .glb, .gltf, .obj (with .mtl and "
-        "maps next to it), .stl, .ply, .3mf, .3ds, .dxf, .m3d. Returns the names of the new "
-        "objects; m3d.report() tells their faces.")
+        "maps next to it), .stl, .ply, .3mf, .3ds, .dxf, .sat, .m3d. SAT 7.0 imports supported solids "
+        "as editable CAD bases. Returns the names of the new objects. m3d.report() includes the codec report.")
     def import_file(self, path: str, up: str = None) -> list:
         self.milieu.organism.stress(1)
         мир = self._мир()
@@ -1523,7 +1523,7 @@ def _после_загрузки(мир):
 # ═════════════════════════ форматы файлов ═════════════════════════
 #
 # Реестр либы (`FORMATS`, проверено): чтение — m3d, glTF/glb, OBJ(+MTL), STL, PLY, 3MF, 3DS,
-# DXF; запись — всё, кроме 3DS. Оси: мир сцены — Z вверх; glTF и 3MF по спецификации свои
+# DXF, SAT; запись — всё, кроме 3DS. Оси: мир сцены — Z вверх; glTF и 3MF по спецификации свои
 # (glTF — Y вверх, 3MF либа переводит сама) → на время записи контейнер повёрнут, при чтении
 # — обёртка +90° вокруг X. STL, PLY, OBJ, DXF, 3DS — как есть, как пишут и читают trimesh и
 # CadQuery.
@@ -1537,8 +1537,10 @@ _НЕТ_ФОРМАТА = {"." + f: текст for f, текст in _маски.M
 _отчёт_кодека = _отчёт_масок._отчёт_кодека
 
 
-def _проверить_формат(путь, набор):
+def _проверить_формат(путь, набор, *, mesh_only=False):
     расш = _расширение(путь)
+    if mesh_only and расш == ".sat":
+        _отказ("Use m3d.import_file(path) or m3d.export(path) for SAT solids and the codec report.")
     if расш in _НЕТ_ФОРМАТА:
         _отказ(_НЕТ_ФОРМАТА[расш])
     if расш not in набор:
@@ -1553,9 +1555,9 @@ def _имя_без_расширения(путь):
     return имя[:i] if i > 0 else имя
 
 
-def _экспорт(milieu, мир, путь, узел=None, **параметры):
+def _экспорт(milieu, мир, путь, узел=None, *, mesh_only=False, **параметры):
     """Сцена (или объект) → файл по расширению. → текст отчёта кодека."""
-    расш = _проверить_формат(путь, ЗАПИСЬ)
+    расш = _проверить_формат(путь, ЗАПИСЬ, mesh_only=mesh_only)
     корень = узел if узел is not None else мир.контейнер
     сцена = мир.сцена
     имя = _имя_без_расширения(путь)
@@ -1580,6 +1582,7 @@ def _данные_экспорта(milieu, мир, расш, узел=None, **п
     сцена = мир.сцена
 
     def записать():
+        _проверить_формат(расш, ЗАПИСЬ, mesh_only=True)
         if расш == ".gltf":
             _отказ("glTF as text needs its .bin next to it; use file_type='glb' for bytes")
         if расш == ".obj":
@@ -1633,7 +1636,9 @@ def _импорт(milieu, мир, путь, данные=None, up=None, имя_�
             мир.сцена, данные, расш, resources=_ресурсы(milieu, путь) if многофайл else None,
             name=имя, up=up.lower(), container=мир.контейнер)
         return ([] if корень is None else [корень]), отчёт
-    узлы, _отчёт = _делать(milieu, прочитать)
+    узлы, отчёт = _делать(milieu, прочитать)
+    if отчёт is not None and (отчёт.read or отчёт.skipped):
+        мир.журнал.append(_отчёт_кодека(отчёт, "read", путь))
     for nd in мир.узлы():
         _поза(мир, nd)
     return узлы
@@ -12967,7 +12972,7 @@ class Trimesh:
         путь = _строка(file_obj, "file_obj")
         if file_type is not None and not путь.lower().endswith("." + file_type.lower()):
             путь = путь + "." + file_type.lower()
-        _экспорт(self.milieu, мир, путь, узел)
+        _экспорт(self.milieu, мир, путь, узел, mesh_only=True)
         return None
 
     # ── вид ──
@@ -13414,7 +13419,7 @@ class TrimeshScene:
             расш = "." + _путь_файла_скрипта(file_obj, file_type).rsplit(".", 1)[-1]
             script_file_write(file_obj, _данные_экспорта(self.milieu, мир, расш))
             return None
-        _экспорт(self.milieu, мир, _строка(file_obj, "file_obj"))
+        _экспорт(self.milieu, мир, _строка(file_obj, "file_obj"), mesh_only=True)
         return None
 
     @typhon_visible("Render the scene to PNG bytes, resolution=(w, h) — no screen needed. "
@@ -13804,11 +13809,13 @@ class TrimeshModule:
         данные = None
         if is_script_file(file_obj):
             путь = _путь_файла_скрипта(file_obj, file_type)
+            _проверить_формат(путь, ЧТЕНИЕ, mesh_only=True)
             данные = _прочитать_файл_скрипта(self.milieu, file_obj)
         else:
             путь = _строка(file_obj, "file_obj")
             if file_type is not None and not путь.lower().endswith("." + file_type.lower()):
                 _отказ("give the file with its extension, e.g. 'part.%s'" % file_type.lower())
+            _проверить_формат(путь, ЧТЕНИЕ, mesh_only=True)
         было = set(nd.id for nd in мир.узлы())
         _импорт(self.milieu, мир, путь, данные)
         новые = [nd for nd in мир.узлы() if nd.id not in было and nd.payload is not None

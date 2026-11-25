@@ -435,6 +435,41 @@ print(m3d.report())
         self.assertGreater(int(total), len(preview))
         self.assertEqual(drained, 'no changes')
 
+    async def test_sat_import_reports_a_skipped_body_in_typhon(self):
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        scene = micro3d.Scene(unit=0.001)
+        scene.add_box(name='good', width=20, height=8, depth=10)
+        scene.add_box(name='unsupported', translation=(50, 0, 0))
+        encoded = micro3d.encode_sat(scene)
+        # Give the second serialized body's first face an unsupported surface.
+        data = encoded.files[encoded.main]
+        rows = data.splitlines(keepends=True)
+        second_lump = int(rows[4].split()[4][1:]) + 3
+        shell = int(rows[second_lump].split()[5][1:]) + 3
+        face = int(rows[shell].split()[6][1:]) + 3
+        surface = int(rows[face].split()[8][1:]) + 3
+        self.assertTrue(rows[surface].startswith(b'plane-surface '))
+        rows[surface] = rows[surface].replace(b'plane-surface ', b'spline-surface ', 1)
+        src = Path(self.work, 'input.sat')
+        dst = Path(self.work, 'output.sat')
+        src.write_bytes(b''.join(rows))
+        script = f'''
+print(m3d.import_file({str(src)!r}))
+print(m3d.report())
+print(m3d.export({str(dst)!r}))
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertIn("['input']", output)
+        self.assertIn('skipped: body #1', output)
+        self.assertIn('spline-surface', output)
+        self.assertIn('written', output)
+        result = micro3d.decode_sat(dst.read_bytes())
+        body, = result.root.children
+        self.assertTrue(result.scene.measure(body).closed)
+
     async def test_default_countersink_reaches_cad(self):
         await self.catalog_ready()
         script = '''import cadquery as cq

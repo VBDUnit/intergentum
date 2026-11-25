@@ -163,6 +163,10 @@ class Blender:
                 ctx.write_error('Error: Cannot read file "%s": No such file or directory\n'
                                 % путь)
                 код = 1
+            elif расш == ".sat":
+                ctx.write_error('Error: Import SAT in the code tool with ThreeD: m3d.import_file(%r).\n'
+                                % путь)
+                код = 1
             elif расш in СЦЕНЫ:
                 ctx.write_error('Error: Cannot read file "%s": File format is not supported\n'
                                 % путь)

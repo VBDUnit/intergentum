@@ -27,7 +27,7 @@ class _Api:
 
 
 class ViewerStand(Graphics3dStandCase):
-    async def test_all_declared_model_formats_render_or_report_missing_dependencies(self):
+    async def test_declared_formats_have_their_expected_viewer_behaviour(self):
         formats = importlib.import_module(f'modules.{MODULE}.formats')
         def block(tag, data):
             return struct.pack('<HI', tag, len(data) + 6) + data
@@ -50,7 +50,9 @@ class ViewerStand(Graphics3dStandCase):
                     found = await self.kernel.multimodal.kernel_detect_content_type_or_ambiguity_async(chunk, chunk.extension)
                     self.assertEqual(found.content_type, fmt.hint)
                     kind, value = await self.view(chunk, 'glb')
-                    if kind == 'struct':
+                    if fmt.exchange_only:
+                        self.assertEqual((kind, value), ('struct', {'error': 'not_scene'}))
+                    elif kind == 'struct':
                         self.assertTrue(fmt.files, value)
                         self.assertEqual(value['error'], 'bad_input')
                     else:

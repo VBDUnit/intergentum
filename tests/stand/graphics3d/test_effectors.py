@@ -8,12 +8,13 @@
 import array
 import struct
 
+from kernel.multimodal import EffectorRouteError
 from tests._support.waiting import within
 from tests.stand.graphics3d._support import Graphics3dStandCase
 
 #: Формат либы → подсказка, которую должно дать распознавание.
 RECOGNIZED = {'m3d': 'model/x-m3d', 'glb': 'model/gltf-binary', 'obj': 'model/obj', 'stl': 'model/stl',
-              'ply': 'model/ply', '3mf': 'model/3mf', 'dxf': 'image/vnd.dxf'}
+              'ply': 'model/ply', '3mf': 'model/3mf', 'dxf': 'image/vnd.dxf', 'sat': 'model/x-sat'}
 
 
 class RecognitionStand(Graphics3dStandCase):
@@ -42,7 +43,8 @@ class RecognitionStand(Graphics3dStandCase):
         self.assertEqual(answer['value'], 'model/x-m3d')
 
     async def test_text_and_pictures_are_not_scenes(self):
-        for data in (b'just some text bytes', b'\x89PNG\r\n\x1a\n' + bytes(40), b'{"name": "not gltf"}'):
+        for data in (b'just some text bytes', b'\x89PNG\r\n\x1a\n' + bytes(40), b'{"name": "not gltf"}',
+                     b'700 0 1 0\n@99 not a counted string\n1 1e-6 1e-10\n'):
             ok, answer = self.effector('analyzer_model_is_content').try_invoke(self.chunk(data, None, 'bin'))
             self.assertTrue(ok, data)
             self.assertIsNone(answer['value'], data)
@@ -93,7 +95,8 @@ class CodecStand(Graphics3dStandCase):
     async def test_every_writable_format_round_trips_through_m3d(self):
         m3d = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
         for name, decoder in (('stl', 'decoder_model_stl'), ('ply', 'decoder_model_ply'),
-                              ('3mf', 'decoder_model_3mf'), ('gltf_binary', 'decoder_model_gltf_binary')):
+                              ('3mf', 'decoder_model_3mf'), ('gltf_binary', 'decoder_model_gltf_binary'),
+                              ('x_sat', 'decoder_model_x_sat')):
             written = await within(self.effector(f'encoder_model_{name}').invoke_async(m3d))
             back = await within(self.effector(decoder).invoke_async(written))
             self.assertEqual(back.type_hint, 'model/x-m3d', name)
@@ -112,6 +115,17 @@ class CodecStand(Graphics3dStandCase):
         self.assertEqual(tuple(route.names), ('decoder_model_stl', 'encoder_model_gltf_binary'))
         encoder = self.effector('encoder_model_obj')
         self.assertFalse(encoder.routable)
+
+    async def test_sat_effectors_are_explicit_and_have_no_preview_route(self):
+        for name in ('encoder_model_x_sat', 'decoder_model_x_sat'):
+            effector = self.effector(name)
+            self.assertFalse(effector.routable)
+            self.assertEqual(effector.execution, 'pool_only')
+        route = self.kernel.multimodal.kernel_find_route_non_atomic
+        for source, dest in (('model/x-sat', 'model/x-m3d'), ('model/x-m3d', 'model/x-sat'),
+                             ('model/x-sat', 'image/bgra8'), ('model/x-sat', 'text/plain')):
+            with self.subTest(source=source, dest=dest), self.assertRaises(EffectorRouteError):
+                route(source, dest)
 
 
 class PictureStand(Graphics3dStandCase):

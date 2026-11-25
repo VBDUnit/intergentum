@@ -75,6 +75,26 @@ class OverviewInference(InferenceStandCase):
         self.assertTrue(any('converter_model_views' in str(n.payload) for n in routes))
         self.assert_no_warnings(self.kernel, allowed=('multimodal.lossy_route',))
 
+    async def test_sat_attachment_stays_a_file_stub(self):
+        m3d = importlib.import_module('modules.graphics3d.lib.micro3d')
+        scene = m3d.Scene()
+        scene.add_box()
+        result = m3d.encode_sat(scene)
+        chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+            result.files[result.main], type_hint='model/x-sat', extension='sat')
+        estimate = self.kernel.multimodal.kernel_get_chunk_tokens_non_atomic
+        self.assertLess(estimate(chunk), estimate(self.model()))
+        agent = self.agent()
+        self.add(agent, chunks=(TextChunk('keep the exchange file'), chunk))
+        await self.settle(agent, seconds=120)
+        content = self.request()['messages'][-1]['content']
+        if not isinstance(content, str):
+            self.assertTrue(all(part['type'] == 'text' for part in content), content)
+            content = '\n'.join(part.get('text', '') for part in content)
+        self.assertIn(chunk.visible_name, content)
+        self.assertNotIn('End-of-ACIS-data', content)
+        self.assertFalse(self.notifications(self.kernel, code='multimodal.lossy_route'))
+
 
 class TextOverviewInference(OverviewInference):
     SETTINGS_TAIL = ''

@@ -19,7 +19,10 @@ phase = 1
 [contributions.action]
 kind = "REPLACE_EACH"
 effector = "converter_model_views"
-chunk_assertion = { assert = "scene.is_content" }
+# Форматы, для которых доступен обзор. SAT сохраняется файлом обмена.
+chunk_assertion = { assert = "scene.is_content", format = [
+    "m3d", "glb", "gltf", "obj", "stl", "ply", "3mf", "3ds", "dxf",
+] }
 except_latest_by = { analyzer = "analyzer_model_version_key" }
 per_chunk_caption_template = "{[an earlier version of this 3D scene, kept as a picture of its views]|[earlier 3D scene version, now only its views]}"
 meta = { name = "earlier scene versions to views" }

@@ -7,6 +7,7 @@
 синхронный разбор отвечает «не знаю» (`UNDECIDED`), когда шапки мало, а асинхронный дочитывает: JSON — окно начала,
 3MF — центральный каталог zip в хвосте. Сторона без ядра: файл импортируют процесс системы и воркер пула."""
 import dataclasses
+import re
 import struct
 
 #: Сколько байт начала смотрит синхронный разбор (шапка чанка — 4 КиБ, `assertions` §7а).
@@ -28,6 +29,8 @@ ZIP_MAGIC = b'PK\x03\x04'
 MODEL_3MF = b'3D/3dmodel.model'
 #: Записи OBJ, по которым шапка узнаётся как OBJ (эвристика по шапке, арх §6).
 OBJ_RECORDS = (b'v', b'vt', b'vn', b'vp', b'f', b'o', b'g', b's', b'usemtl', b'mtllib', b'l', b'p')
+SAT_LENGTH = re.compile(rb'@?([0-9]{1,4})[ \t]')
+SAT_REAL = re.compile(rb'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -42,6 +45,7 @@ class Format:
     family: str = 'model'       # слово семейства в имени эффектора (арх §9)
     lib: str = ''               # имя формата в реестре кодеков либы (`micro3d.io.common.FORMATS`)
     files: bool = False         # пишется несколькими файлами (главный + соседи: `.bin`, `.mtl`, картинки)
+    exchange_only: bool = False  # явный обмен через файловые тулы, без автоматического пути к сцене и обзору
 
 
 M3D = Format('x_m3d', 'model/x-m3d', ('m3d',), 'm3d', lossy_read=False, lib='m3d')
@@ -53,11 +57,12 @@ PLY = Format('ply', 'model/ply', ('ply',), 'PLY', lib='ply')
 THREEMF = Format('3mf', 'model/3mf', ('3mf',), '3MF', lib='3mf')
 THREEDS = Format('x_3ds', 'application/x-3ds', ('3ds',), '3DS', writable=False, lib='3ds')
 DXF = Format('vnd_dxf', 'image/vnd.dxf', ('dxf',), 'DXF', lib='dxf')
+SAT = Format('x_sat', 'model/x-sat', ('sat',), 'ACIS SAT', lib='sat', exchange_only=True)
 #: Картинки с плавающей точкой — кодеки этого модуля до переезда в модуль картинок (арх §6, решение владельца 03.11).
 EXR = Format('x_exr', 'image/x-exr', ('exr',), 'OpenEXR', lossy_read=False, family='image')
 HDR = Format('vnd_radiance', 'image/vnd.radiance', ('hdr',), 'Radiance HDR', lossy_read=False, family='image')
 
-MODELS = (M3D, GLB, GLTF, OBJ, STL, PLY, THREEMF, THREEDS, DXF)
+MODELS = (M3D, GLB, GLTF, OBJ, STL, PLY, THREEMF, THREEDS, DXF, SAT)
 PICTURES = (EXR, HDR)
 ALL = MODELS + PICTURES
 #: Подсказки соседних файлов многофайловых форматов (glTF JSON — `.bin` и картинки, OBJ — `.mtl` и картинки).
@@ -65,7 +70,7 @@ NEIGHBOUR_HINTS = {'.bin': 'application/octet-stream', '.mtl': 'model/mtl', '.pn
                    '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}
 BY_NAME = {fmt.name: fmt for fmt in ALL}
 BY_HINT = {fmt.hint: fmt for fmt in ALL}
-MODEL_HINTS = tuple(fmt.hint for fmt in MODELS)
+MODEL_HINTS = tuple(fmt.hint for fmt in MODELS if not fmt.exchange_only)
 #: Форматы, которым шапки бывает мало (арх §6: «асинхронно»).
 NEEDS_MORE = (GLTF, THREEMF)
 
@@ -125,6 +130,27 @@ def _dxf(head):
     return len(lines) >= 2 and lines[0] == b'0' and lines[1].upper() == b'SECTION'
 
 
+def _sat(head):
+    """ACIS SAT header, with byte counts used by both Autodesk and Spatial writers."""
+    lines = head.split(b'\n', 3)
+    if len(lines) != 4:
+        return False
+    header = lines[0].split()
+    if len(header) != 4 or not all(word.isdigit() for word in header):
+        return False
+    metadata = lines[1].lstrip(b' \t')
+    for _ in range(3):
+        prefix = SAT_LENGTH.match(metadata)
+        if prefix is None:
+            return False
+        end = prefix.end() + int(prefix[1])
+        if end > len(metadata) or metadata[end:end + 1] not in (b'', b' ', b'\t', b'\r'):
+            return False
+        metadata = metadata[end:].lstrip(b' \t')
+    units = lines[2].split()
+    return not metadata.strip() and len(units) == 3 and all(SAT_REAL.fullmatch(word) for word in units)
+
+
 def recognize_head(head, size):
     """Формат по шапке → `Format`, `None` (не сцена и не картинка модуля) или `UNDECIDED` (решит только чтение дальше
     шапки: JSON-форматы, zip, который может быть 3MF)."""
@@ -151,6 +177,8 @@ def recognize_head(head, size):
         return THREEDS
     if _dxf(head):
         return DXF
+    if _sat(head):
+        return SAT
     if _obj(head):
         return OBJ
     return None

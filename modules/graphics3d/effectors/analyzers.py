@@ -83,7 +83,7 @@ def picture_tokens(size, parameters):
 
 class SceneTokensSession(SingleShotSession):
     def process(self, input, parameters):
-        return {'value': scene_tokens(parameters)}
+        return {'value': parameters['stub_tokens'] if parameters['stub_only'] else scene_tokens(parameters)}
 
 
 class PictureTokensSession(SingleShotSession):
@@ -108,8 +108,9 @@ def effectors(settings, normalize):
                         Field('ascii_rows', 'int', default=ascii_views.rows))
     for fmt in formats.MODELS:
         made.append(Analyzer(name=f'get_{normalize(fmt.hint)}_tokens', session=SceneTokensSession,
-                             input_types=(fmt.hint,), parameters=scene_parameters, output_schema=INT, cost=1,
-                             max_duration=HEAD_DURATION))
+                             input_types=(fmt.hint,), parameters=scene_parameters +
+                             (Field('stub_only', 'bool', default=fmt.exchange_only),),
+                             output_schema=INT, cost=1, max_duration=HEAD_DURATION))
     picture_parameters = (Field('pixels_per_token', 'int', default=tokens.pixels_per_token),
                           Field('max_pixels', 'int', default=tokens.max_pixels))
     for fmt in formats.PICTURES:

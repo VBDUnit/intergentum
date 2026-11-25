@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-cad
-description: Builds editable dimensioned parts in .m3d from CAD sketches, extrusions and grouped holes. Use for plates, brackets, slots, bores, edge chamfers and 90-degree countersinks. Includes SVG sketch reports and optional mesh export. For organic meshes, repeated scripts or general scene work use threed-modeling.
+description: Builds editable dimensioned parts in .m3d from CAD sketches, extrusions and grouped holes. Use for plates, brackets, slots, bores, edge chamfers and 90-degree countersinks. Includes SVG sketch reports and optional SAT or mesh export. For organic meshes, repeated scripts or general scene work use threed-modeling.
 ---
 # Dimensioned 3D parts
 
@@ -625,7 +625,7 @@ tools:
       format:
         constraint: |
           assert: str.value_in
-          values: ["m3d", "glb", "gltf", "obj", "stl", "ply", "3mf", "dxf"]
+          values: ["m3d", "glb", "gltf", "obj", "stl", "ply", "3mf", "dxf", "sat"]
           case_sensitive: false
       object_name:
         constraint: |
@@ -680,8 +680,22 @@ deny: []
 - [ ] 7. `analyze_model(scene="plate (5).m3d", object_name="plate")`. Use
   `get_object_info(scene="plate (5).m3d", object_name="plate")` for face details.
 - [ ] 8. Keep and deliver the checked `.m3d` as the editable CAD source. It contains the sketches, features and
-  their parameters. For a slicer or an explicit STL request, add a copy with
+  their parameters. For Inventor or another SAT recipient use the SAT workflow below. For a slicer or an explicit STL
+  request, add a copy with
   `export_model(scene="plate (5).m3d", object_name="plate", format="stl")`.
+
+### SAT exchange
+
+- Export the checked solid with `export_model(scene="part.m3d", object_name="part", format="sat", name="part")`.
+  SAT 7.0 carries geometry in millimetres. The supported analytic surfaces are planes and cylinders with straight or
+  circular boundaries. A solid with a conical countersink or another unsupported surface can be skipped. Read the
+  report and identify the bodies actually transferred before sending the file. For a requested faceted substitute,
+  keep the analytic `.m3d` and export a checked `ToPoly` copy.
+- To bring in a SAT file, load `threed-modeling` for `import_model(filepath="part.sat")`. Read the import report,
+  verify dimensions and closure on the returned `.m3d`, and use the imported body as the base for subsequent features.
+  The original CAD history stays in its source document.
+- In ThreeD, use `m3d.import_file("part.sat")` followed by `m3d.report()`, or `m3d.export("part.sat")` to write the
+  exchange file and get its report.
 
 ## Verify
 

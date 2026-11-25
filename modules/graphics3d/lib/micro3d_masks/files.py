@@ -20,14 +20,14 @@ from . import scene as _scene
 from . import views as _views
 from ._lib import micro3d as _m
 
-READ_FORMATS = ("m3d", "glb", "gltf", "obj", "stl", "ply", "3mf", "3ds", "dxf")
-WRITE_FORMATS = ("m3d", "glb", "gltf", "obj", "stl", "ply", "3mf", "dxf")
+READ_FORMATS = ("m3d", "glb", "gltf", "obj", "stl", "ply", "3mf", "3ds", "dxf", "sat")
+WRITE_FORMATS = ("m3d", "glb", "gltf", "obj", "stl", "ply", "3mf", "dxf", "sat")
 Y_UP_FORMATS = ("glb", "gltf", "3mf")
 
 # Чего нет — ответ агенту с рецептом (ключ — формат без точки).
 MISSING_FORMATS = {
-    "step": "STEP export is not available here; use .glb, .3mf or .stl",
-    "stp": "STEP export is not available here; use .glb, .3mf or .stl",
+    "step": "STEP is unavailable; use .sat for supported solids or .stl for meshes",
+    "stp": "STEP is unavailable; use .sat for supported solids or .stl for meshes",
     "iges": "IGES is not available here; use .glb, .3mf or .stl",
     "igs": "IGES is not available here; use .glb, .3mf or .stl",
     "brep": "BREP files are not available here; save the scene as .m3d",
@@ -125,8 +125,9 @@ def export_file(scene, fmt, node=None, name="scene", report=None, container=None
 
     options: binary (ply; glb/gltf — по формату), triangles (ply, по умолчанию True),
     smoothing (obj, 'number'), bake_size (glTF/obj, 1024), unit (3mf).
-    → bytes; для gltf и obj — результат кодера либы (`.files` {имя: bytes}, `.main`,
-    `.report`): рядом лежат .bin / .mtl / текстуры. report — `micro3d.Report` для пропущенного."""
+    → bytes или результат кодера либы (`.files` {имя: bytes}, `.main`, `.report`).
+    У gltf и obj рядом лежат .bin / .mtl / текстуры. У SAT главный файл один.
+    report — `micro3d.Report` для пропущенного."""
     f = check_format(fmt, write=True)
     cont = container if container is not None else _scene.container(scene)
     корень = node if node is not None else cont
@@ -148,4 +149,6 @@ def export_file(scene, fmt, node=None, name="scene", report=None, container=None
     if f == "ply":
         return _m.encode_ply(scene, node=корень, binary=options.get("binary", True),
                              triangles=options.get("triangles", True))
+    if f == "sat":
+        return _m.encode_sat(scene, node=корень)
     return _m.encode_dxf(scene, node=корень)

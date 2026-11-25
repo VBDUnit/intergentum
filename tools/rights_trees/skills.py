@@ -211,9 +211,6 @@ def door_shell(commands, modes):
 THREED_OBJECT_TYPES = ('CUBE', 'PLANE', 'GRID', 'UV_SPHERE', 'ICO_SPHERE', 'CYLINDER', 'CONE', 'TORUS', 'CIRCLE',
                        'PYRAMID', 'TUBE', 'CISTERN', 'SPINDLE', 'TORUS_KNOT', 'HEDRA', 'TEAPOT', 'LOGO', 'TEXT', 'EMPTY',
                        'LIGHT', 'CAMERA')
-THREED_VIEWS = ['front', 'back', 'left', 'right', 'top', 'bottom', 'iso'] + [
-    f'iso_{a}_{b}_{c}' for a in ('front', 'back') for b in ('left', 'right') for c in ('top', 'bottom')] + [
-    'sides', 'sides_and_corners']
 THREED_RULES = ('FLOATING', 'INTERPENETRATION', 'INSIDE_OUT', 'OPEN', 'OFF_FRAME', 'TINY', 'TOUCHING', 'NO_EFFECT',
                 'EMPTY_RESULT', 'DEGENERATE', 'NOT_TOUCHING', 'TOUCH_ONLY', 'SELF_INTERSECT', 'INTERSECTS',
                 'INSIDE_ANOTHER', 'NEAREST')
@@ -243,8 +240,9 @@ def threed_tools():
                            contour_part.format(n=1) + ind(values(('only', 'except')), 2),
                            contour_part.format(n=2) + ind(index_list, 2),
                            not_(contour_part.format(n=3) + ind(length(0, L3D.CAD_SPEC_CHARS), 2)))
-    # имена видов — как в коде тула, с учётом регистра (`TOP` тул не знает)
-    views = listed(',', ', ', THREED_VIEWS).replace('case_sensitive: false', 'case_sensitive: true')
+    # Камеры разрешаются по именам текущей сцены. Тулы проверяют списки видов и камер.
+    render_selectors = all_(length(0, 2048), no_ctrl())
+    layout = values(('frames', 'collage'))
     params = lines(4000)
     target = any_(name, vector)
     pose = {'location': vector, 'rotation': vector, 'scale': vector}
@@ -318,22 +316,27 @@ def threed_tools():
                                   'surface_angle': decimal(0, 180), 'object_name': name}),
         ('analyze_model', {'scene': scene, 'object_name': name}),
         ('get_viewport_screenshot', {'scene': scene, 'level': values(('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL')),
-                                     'views': views, 'camera': name, 'markup': flag(), 'hardware': flag(),
-                                     'max_size': integer(64, 2048, 4)}),
+                                     'views': render_selectors, 'camera': render_selectors,
+                                     'markup': flag(), 'hardware': flag(), 'max_size': integer(64, 2048, 4),
+                                     'layout': layout}),
         ('render_preview', {'scene': scene, 'objects': name,
-                            'views': any_(values(('SIDES', 'SIDES_AND_CORNERS')), views),
+                            'views': render_selectors,
                             'level': values(('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL')),
-                            'projection': values(('ORTHO', 'PERSP')), 'size': integer(64, 1024, 4)}),
+                            'projection': values(('ORTHO', 'PERSP')), 'size': integer(64, 1024, 4),
+                            'camera': render_selectors, 'layout': layout}),
         ('render_scene', {'scene': scene,
                           'engine': values(('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE')),
                           'resolution_x': integer(16, 4096, 4), 'resolution_y': integer(16, 4096, 4),
-                          'samples': integer(1, 64, 2), 'camera': name, 'views': views}),
+                          'samples': integer(1, 64, 2), 'camera': render_selectors, 'views': render_selectors,
+                          'layout': layout}),
         ('render_ascii', {'scene': scene, 'cols': integer(20, 200, 3), 'rows': integer(10, 100, 3),
                           'mode': values(('BRIGHTNESS', 'BLOCK', 'BLOCK5', 'BLOCK3')),
-                          'ramp': all_(length(2, 64), no_ctrl()), 'invert': flag(), 'views': views, 'camera': name}),
+                          'ramp': all_(length(2, 64), no_ctrl()), 'invert': flag(),
+                          'views': render_selectors, 'camera': render_selectors}),
         ('import_model', {'filepath': path_text(), 'scene': scene, 'name': name, 'location': vector,
                           'rotation': vector}),
-        ('export_model', {'scene': scene, 'format': values(('m3d', 'glb', 'gltf', 'obj', 'stl', 'ply', '3mf', 'dxf')),
+        ('export_model', {'scene': scene,
+                          'format': values(('m3d', 'glb', 'gltf', 'obj', 'stl', 'ply', '3mf', 'dxf', 'sat')),
                           'object_name': name, 'name': name,
                           'parameters': all_(length(1, 400), no_ctrl().replace('\\x0a', ''))}),
         ('merge_scenes', {'scene': scene, 'other': path_text(), 'name': name, 'location': vector,

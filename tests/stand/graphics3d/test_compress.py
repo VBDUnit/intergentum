@@ -31,12 +31,19 @@ class SceneVersionsStand(CompressStandCase):
         return Message((chunk,))
 
     async def test_older_versions_become_views_and_the_latest_stays(self):
+        m3d = importlib.import_module(f'modules.{GRAPHICS}.lib.micro3d')
+        scene = m3d.decode_m3d(self.scene_bytes(2)).scene
+        result = m3d.encode_sat(scene)
+        exchanges = tuple(Message((self.kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(
+            result.files[result.main], type_hint='model/x-sat', extension='sat',
+            identifier=new_identifier_with_custom_tail(ChunkId, name)),))
+            for name in ('exchange', 'exchange (2)'))
         messages = (self.version('scene', 1), self.version('other', 2), self.version('scene (2)', 3),
-                    self.version('scene (3)', 4))
+                    self.version('scene (3)', 4), *exchanges)
         policy = {'meta': {'name': 'scenes'}, 'extensible': True,
                   'targets': [{'meta': {'name': 'scenes'}, 'chunk_assertion': {'assert': 'scene.is_content'},
                                'analyzer': 'analyzer_any_constant', 'parameters': {'value': 1},
-                               'aggregator': {'kind': 'SUM'}, 'target_value': 2}],
+                               'aggregator': {'kind': 'SUM'}, 'target_value': 4}],
                   'phases': [{'meta': {'name': 'one'}, 'max_iterations': 2, 'max_useless_iterations': 1,
                               'actions': []}]}
         out, report = await code('public.api').compress_messages(messages, policy)
@@ -47,5 +54,7 @@ class SceneVersionsStand(CompressStandCase):
         self.assertEqual(names[1], ['other.m3d'], 'единственная версия other — последняя')
         self.assertEqual(kinds[2][0], 'image/bgra8', names)                    # scene (2).m3d → виды
         self.assertEqual(names[3], ['scene (3).m3d'], 'последняя версия scene — файлом')
+        self.assertEqual(names[4:], [['exchange.sat'], ['exchange (2).sat']])
+        self.assertEqual(kinds[4:], [['model/x-sat'], ['model/x-sat']])
         found, of = out[0].chunks_non_atomic()[0].meta.find_visible('graphics3d.views_of')
         self.assertEqual((found, of), (True, 'scene.m3d'))

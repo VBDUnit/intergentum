@@ -20,7 +20,7 @@ vertices`).
   package, request its overview, then the relevant named `section` for full API details.
 
 - Scene: `scene_new` (unit — metres per scene unit: `0.001` for millimetres), `get_scene_info`, `get_object_info`,
-  `import_model`, `export_model` (m3d, glb, gltf, obj, stl, ply, 3mf, dxf).
+  `import_model`, `export_model` (m3d, glb, gltf, obj, stl, ply, 3mf, dxf, sat).
 - Objects: `create_object`, `modify_object`, `duplicate_object` (`count`, `offset` — a row), `join_objects`,
   `delete_object`, `boolean_operation`.
 - Faces: `extrude_faces`, `inset_faces`, `bevel_edges` (edges `K-M`), `move_vertices` (corners `K-M-N`).
@@ -1008,7 +1008,7 @@ tools:
       format:
         constraint: |
           assert: str.value_in
-          values: ["m3d", "glb", "gltf", "obj", "stl", "ply", "3mf", "dxf"]
+          values: ["m3d", "glb", "gltf", "obj", "stl", "ply", "3mf", "dxf", "sat"]
           case_sensitive: false
       object_name:
         constraint: |
@@ -1233,6 +1233,17 @@ Copy this checklist and tick items as you go:
 - [ ] 7. Check `analyze_model(scene="bracket (9).m3d")` and keep the checked `.m3d` as the editable scene.
   Choose an export for the destination. Use `export_model(scene="bracket (9).m3d", format="stl")` for a slicer
   or an explicit STL request. Use GLB when the recipient needs a mesh with its materials in one file.
+
+### SAT exchange
+
+Use `import_model(filepath="part.sat")` to open an exchange file as an editable `.m3d`. Read the import report,
+then inspect and measure the resulting bodies in the `.m3d`. ThreeD gives the same report through
+`m3d.import_file("part.sat")` and `m3d.report()`.
+
+If the recipient needs SAT, use `export_model(scene="part.m3d", format="sat", object_name="part")` or
+`m3d.export("part.sat")` from ThreeD. Check the source scene units first, especially after STL import. Closed meshes
+with supported planar faces become faceted solids. Check the export report for open shells or unsupported faces.
+Save the working `.m3d` for edits, materials and hierarchy.
 
 ## Holes and cuts in meshes
 

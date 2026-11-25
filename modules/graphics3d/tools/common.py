@@ -92,7 +92,7 @@ def is_path(text):
     return '/' in text or '\\' in text
 
 
-async def scene_chunk(scene):
+async def scene_chunk(scene, *, allow_exchange=False):
     """Аргумент `scene` → `(чанк с подсказкой своего формата, формат)`; не сцена или не нашлась — отказ словами."""
     text = (scene or '').strip()
     if not text:
@@ -105,6 +105,8 @@ async def scene_chunk(scene):
     fmt = await measure.recognize_async(chunk)
     if fmt is None or fmt is formats.UNDECIDED or fmt not in formats.MODELS:
         raise Refusal(texts.text('not_scene', name=text))
+    if fmt.exchange_only and not allow_exchange:
+        raise Refusal(texts.text('exchange_scene', name=text, format=fmt.title))
     return typed(chunk, fmt), fmt
 
 

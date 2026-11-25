@@ -8,6 +8,7 @@
 или записан с причиной."""
 from ..cad.features import (ALL, EXCEPT, ONLY, AxisFeature, Boolean, Chamfer, Extrude, Hole,
                                   PlaneFeature, PointFeature, Revolve, SketchFeature, ToBody, ToPoly)
+from ..cad.imported import ImportedSolid
 from ..cad.select import edges, faces
 from ..cad.sketch2d import Arc2, Circle2, Seg2
 from ..core.limits import Representation
@@ -48,7 +49,7 @@ _LIST = (
     Teapot, Text, SplineVertex, Spline, Shape, MultiObject, ModifiedObject, CADBody, Empty,
     # стеки
     AutoSmooth, BevelModifier, Bend, Taper, Twist,
-    PointFeature, AxisFeature, PlaneFeature, SketchFeature, Extrude, Revolve, Hole, Chamfer, Boolean,
+    PointFeature, AxisFeature, PlaneFeature, SketchFeature, Extrude, Revolve, Hole, Chamfer, Boolean, ImportedSolid,
     ToPoly, ToBody, ALL, ONLY, EXCEPT, faces, edges, Seg2, Arc2, Circle2,
     # камеры, лампы, связи
     PerspectiveCamera, OrthographicCamera, PanoramaCamera, FisheyeCamera,

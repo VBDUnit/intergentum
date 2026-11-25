@@ -5,8 +5,8 @@
 разрешитель ресурсов многофайловых форматов, регистр форматов и обёртки `load`/`save` — ЕДИНСТВЕННОЕ
 место IO, которое касается файлов, и только через дверь хоста (`core/host`).
 
-Кодеки файлов не открывают: `decode_X(data: bytes, …) → ImportResult`, `encode_X(scene, …) → bytes`
-(многофайловые — `{имя: bytes}`). Ресурсы (MTL, текстуры, внешние буферы) кодек получает через
+Кодеки файлов не открывают: `decode_X(data: bytes, …) → ImportResult`, `encode_X(scene, …) → bytes | ExportResult`.
+Ресурсы (MTL, текстуры, внешние буферы) кодек получает через
 `Resolver`: словарь `{uri: bytes}`, вызываемое `uri → bytes` или — у `load` — папку главного файла
 дверью. Пути за пределы папки (`..`, абсолютные, `file://`, сеть) — отказ по умолчанию
 (`allow_outside=True` — явный выбор вызывающего); `data:` URI — разбираются сами.
@@ -63,7 +63,7 @@ class ImportResult:
 
 
 class ExportResult:
-    """Итог экспорта многофайлового формата: `files` — {имя: bytes} (главный — `main`), отчёт."""
+    """Итог экспорта с отчётом: `files` — {имя: bytes} (главный — `main`)."""
     __slots__ = ("files", "main", "report")
 
     def __init__(self, files, main, report):
@@ -246,12 +246,14 @@ def json_guarded(js, h, who):
 
 class Format:
     """Формат: расширения, декодер `(bytes, resources=…, **kw) → ImportResult`, кодер
-    `(scene, **kw) → bytes | ExportResult`, многофайловый ли (ресурсы рядом)."""
-    __slots__ = ("name", "exts", "decode", "encode", "multi")
+    `(scene, **kw) → bytes | ExportResult`, многофайловый ли (ресурсы рядом).
+    `shared_decode` передаёт декодеру существо чтения и рамку осей до публикации сцены."""
+    __slots__ = ("name", "exts", "decode", "encode", "multi", "shared_decode")
 
-    def __init__(self, name, exts, decode, encode, multi=False):
+    def __init__(self, name, exts, decode, encode, multi=False, shared_decode=False):
         self.name = name; self.exts = tuple(exts); self.decode = decode; self.encode = encode
         self.multi = multi
+        self.shared_decode = shared_decode
 
 
 FORMATS = {}
@@ -280,16 +282,21 @@ def format_of(path, format=None):
 def read_file(path, h):
     """Файл целиком через дверь: кортизол по размеру ДО чтения, ровно `size` байт."""
     f = _host.open_regular(path)
-    with f:
-        size = int(f.size)
-        h.bits_cost(size, 32)
-        h.stress()
-        h.stress_amount(1 + size / 4096.0)
-        h.charge(size)
-        data = f.read_at(0, size)
-    if len(data) != size:
-        raise MalformedError("file %r changed while being read" % (path,))
-    return data
+    charged = 0
+    try:
+        with f:
+            size = int(f.size)
+            h.bits_cost(size, 32)
+            h.stress()
+            h.stress_amount(1 + size / 4096.0)
+            charged = h.charge(size)
+            data = f.read_at(0, size)
+        if len(data) != size:
+            raise MalformedError("file %r changed while being read" % (path,))
+        return data
+    except BaseException:
+        h.release(charged)
+        raise
 
 
 def write_file(path, data):
@@ -304,12 +311,19 @@ def write_file(path, data):
 def load(path, scene=None, format=None, allow_outside=False, limits=None, axes=None, **kw):
     """Файл → сцена (импорт): формат по расширению или `format=`; ресурсы многофайловых — дверью
     из папки главного файла (за папку — только `allow_outside=True`). `axes` — «Y»/«Z»: рамка файла формата
-    без осей (STL, OBJ, PLY, DXF; АРХ_ОСИ §5) — корень импорта поворачивается в оси сцены. → ImportResult."""
+    без осей (STL, OBJ, PLY, DXF, SAT; АРХ_ОСИ §5) — корень импорта поворачивается в оси сцены. → ImportResult."""
     fmt = format_of(path, format)
+    if fmt.decode is None:
+        raise UnsupportedError("format %s: import is not supported" % fmt.name)
+    if axes is not None and fmt.name not in _AXISLESS:
+        raise MalformedError("load: axes= — only for formats without axes (%s); %s has axes by its specification"
+                             % (", ".join(sorted(_AXISLESS)), fmt.name))
     # чтение — под лимитами вызывающего: своей сцены (её запас) или `limits=` (вне процесса у сцены существа нет —
     # `scene.h` здесь отказывал, загрузка в существующую сцену падала; найдено гейтом ТЗ_ОСИ О4)
     h = _builder_h(scene._active_h if scene is not None else None,
                    limits if limits is not None or scene is None else scene._limits)
+    if fmt.shared_decode and scene is not None and scene._active_h is None:
+        h.charge(scene._live_bytes)
     data = read_file(path, h)
     if fmt.multi:
         base = _host.path_module().dirname(path)
@@ -318,17 +332,19 @@ def load(path, scene=None, format=None, allow_outside=False, limits=None, axes=N
         def from_door(rel):
             return read_file(_host.path_module().join(base, *rel.split("/")) if not _host.path_module().isabs(rel) else rel, rh)
         kw["resources"] = Resolver(from_door, h, allow_outside)
+    if fmt.shared_decode:
+        try:
+            return fmt.decode(data, scene=scene, limits=limits, h=h, axes=axes, **kw)
+        finally:
+            h.release(len(data))
     res = fmt.decode(data, scene=scene, limits=limits, **kw)
     if axes is not None:
-        if fmt.name not in _AXISLESS:
-            raise MalformedError("load: axes= — only for formats without axes (%s); %s has axes by its specification"
-                                 % (", ".join(sorted(_AXISLESS)), fmt.name))
         reframe_import(res, axes)
     return res
 
 
 #: форматы без рамки осей в спецификации (АРХ_ОСИ §5): координаты буквально, переопределение — `axes=`
-_AXISLESS = frozenset(("stl", "obj", "ply", "dxf"))
+_AXISLESS = frozenset(("stl", "obj", "ply", "dxf", "sat"))
 
 
 def reframe_import(res, file_axes):

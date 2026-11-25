@@ -388,6 +388,8 @@ def _отчёт_кодека(report, что, путь):
     строки = ["%s %s" % (что, путь)]
     if report is None:
         return строки[0]
+    for предмет, количество in report.read:
+        строки.append("  %s ×%d" % (предмет, количество))
     if report.skipped:
         # С micro3d 11.11 отчёт кодека по-английски у самой либы.
         for предмет, почему in report.skipped:

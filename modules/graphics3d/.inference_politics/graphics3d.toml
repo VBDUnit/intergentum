@@ -16,6 +16,11 @@
 name = "graphics3d"
 description = "Original 3D attachments get marked views with soft AO or ASCII views. Scene revisions from editing tools are shown by name; EXR and HDR become raw pixels"
 
+# SAT — формат обмена. Обзоры создаются по .m3d после явного импорта.
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["model/x-sat"] } }
+action = "stub"
+
 # Версия после правки: в запросе имя файла и текст ответа тула. Явный кадр — самостоятельный чанк картинки.
 [[conversion]]
 when = { assert = "bool.all", inners = [
