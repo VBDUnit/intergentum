@@ -14,12 +14,18 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import base64
+import dataclasses
 import importlib
+import io
 import os
 import shutil
 import tempfile
 import tomllib
+import wave
+from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from kernel.entities.chunks import TextChunk
 from tests.base import ROOT
@@ -126,12 +132,115 @@ class PoliticsFilesTest(InferenceStandCase):
         result = forms[str(revision.id)]
         self.assertEqual((result.kind, result.text), (prepare.FORM_STUB, revision.visible_name))
 
+    def make_snapshot_kernel(self, **overrides):
+        return super().make_snapshot_kernel(block_header_size=4096, **overrides)
+
+    def media_model(self, limits=None):
+        knowledge = importlib.import_module(f'modules.{MODULE}.providers.knowledge')
+        return knowledge.ModelInfo(name='media', context_window=8192, max_output=1024, tools_placement='native',
+                                   continuation_style='none', modalities=('text', 'image', 'audio', 'video'),
+                                   limits=limits or {})
+
+    def media_family(self, formats):
+        family = importlib.import_module(f'modules.{MODULE}.providers.families.family')
+        base = importlib.import_module(f'modules.{MODULE}.providers.families.base')
+
+        class MediaFamily(family.Family):
+            name = 'STAND_MEDIA'
+            native_types = frozenset(formats)
+
+            def serialize(self, request, quirks):
+                return [(part['type'], part['media_type'], base64.b64encode(part['data']))
+                        for part in request['messages'][0]['content'] if part['type'] != 'text']
+
+        adapter = MediaFamily()
+        self.enterContext(mock.patch.dict(base.FAMILIES, {adapter.name: adapter}))
+        return adapter
+
+    async def media_form(self, chunk, model, family):
+        prepare = importlib.import_module(f'modules.{MODULE}.conversion.prepare')
+        ctx = importlib.import_module(f'modules.{MODULE}.state').CTX
+        provider = SimpleNamespace(name='test', family=family)
+        messages = (SimpleNamespace(chunks=(chunk,)),)
+        with _support.as_module(MODULE):
+            forms = await prepare.prepare_async(ctx, messages, provider, model, 0)
+        return forms[str(chunk.id)]
+
+    def sample_wav(self, frames=6000):
+        buffer = io.BytesIO()
+        with wave.open(buffer, 'wb') as stream:
+            stream.setparams((2, 2, 8000, 0, 'NONE', 'not compressed'))
+            stream.writeframes(bytes(frames * 4))
+        return self.acts.kernel_create_binary_chunk_from_bytes_atomic(buffer.getvalue(), type_hint='audio/wav',
+                                                                     extension='wav')
+
+    async def test_media_delivery_and_cache_respect_family_and_limits(self):
+        adapter = self.media_family(('video/mp4', 'image/png'))
+        data = (Path(ROOT) / 'tests/stand/video_audio/golden/video.mp4').read_bytes()
+        chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(data, type_hint='application/octet-stream',
+                                                                     extension='mp4')
+        model = self.media_model()
+        storyboard = await self.media_form(chunk, model, 'OPENAI_CHAT')
+        self.assertEqual(storyboard.media_type, 'image/png')
+        original = await self.media_form(chunk, model, adapter.name)
+        self.assertEqual((original.media_type, original.data), ('video/mp4', data))
+        view = importlib.import_module(f'modules.{MODULE}.build.view')
+        content = view.content(SimpleNamespace(chunks=(chunk,)), {str(chunk.id): original})
+        self.assertEqual(adapter.serialize({'messages': [{'content': content}]}, None),
+                         [('video', 'video/mp4', base64.b64encode(data))])
+        smaller = dataclasses.replace(model, limits={'video': {'max_side': 32}})
+        self.assertEqual((await self.media_form(chunk, smaller, adapter.name)).media_type, 'image/png')
+        self.assertEqual((await self.media_form(chunk, model, adapter.name)).data, data)
+
+    async def test_audio_conversion_checks_encoded_result_before_advancing(self):
+        adapter = self.media_family(('audio/wav',))
+        chunk = self.sample_wav()
+        direct = self.media_model({'audio': {'sample_rates': [8000]}})
+        original = await self.media_form(chunk, direct, adapter.name)
+        self.assertEqual(original.data, bytes(await chunk.read_all_async()))
+        fitted = self.media_model({'audio': {'sample_rates': [16000], 'max_channels': 1, 'max_duration_sec': 1}})
+        output = await self.media_form(chunk, fitted, adapter.name)
+        self.assertEqual(output.media_type, 'audio/wav')
+        with wave.open(io.BytesIO(output.data)) as wav:
+            self.assertEqual((wav.getframerate(), wav.getnchannels(), wav.getnframes()), (16000, 1, 12000))
+        view = importlib.import_module(f'modules.{MODULE}.build.view')
+        content = view.content(SimpleNamespace(chunks=(chunk,)), {str(chunk.id): output})
+        self.assertEqual(adapter.serialize({'messages': [{'content': content}]}, None),
+                         [('audio', 'audio/wav', base64.b64encode(output.data))])
+        wav = self.sample_wav(frames=32)
+        decoder = self.kernel.multimodal.kernel_get_effector_atomic('decoder_audio_wav')
+        pcm = await decoder.invoke_async(wav)
+        too_small = self.media_model({'audio': {'sample_rates': [8000], 'max_bytes': pcm.size}})
+        for source in (wav, pcm):
+            with self.subTest(source=source.type_hint):
+                fallback = await self.media_form(source, too_small, adapter.name)
+                self.assertEqual(fallback.kind, 'text')
+                self.assertIn('spectrogram', fallback.text.lower())
+
+    async def test_mp3_uses_a_compatible_encoder_and_checks_actual_sample_rate(self):
+        adapter = self.media_family(('audio/mpeg',))
+        chunk = self.sample_wav()
+        allowed = self.media_model({'audio': {'sample_rates': [16000], 'max_duration_sec': 1}})
+        output = await self.media_form(chunk, allowed, adapter.name)
+        self.assertEqual(output.media_type, 'audio/mpeg')
+        self.assertGreater(len(output.data), 4096)
+        encoded = self.acts.kernel_create_binary_chunk_from_bytes_atomic(output.data, type_hint='audio/mpeg',
+                                                                       extension='mp3')
+        analyzer = self.kernel.multimodal.kernel_get_effector_atomic('analyzer_audio_sample_rate')
+        self.assertEqual((await analyzer.invoke_async(encoded))['value'], 16000)
+        forbidden = self.media_model({'audio': {'sample_rates': [8000]}})
+        fallback = await self.media_form(chunk, forbidden, adapter.name)
+        self.assertEqual(fallback.kind, 'text')
+        self.assertIn('spectrogram', fallback.text.lower())
+
     async def test_a_broken_file_is_caught(self):
         """Проверка видит то, что должна: псевдосинтаксис строкой, неизвестное утверждение, лишний файл."""
         rules = importlib.import_module(f'modules.{MODULE}.conversion.rules')
         ctx = importlib.import_module(f'modules.{MODULE}.state').CTX
         for text in ('[[conversion]]\nwhen = "chunk.type == \'image/png\'"\naction = "stub"\n',
                      '[[conversion]]\nwhen = { assert = "no.such_assertion" }\naction = "stub"\n',
-                     '[[conversion]]\naction = "convert_direct(encoder_image_png)"\n'):
+                     '[[conversion]]\naction = "convert_direct(encoder_image_png)"\n',
+                     '[[conversion]]\naction = "stub"\nresult_when = { assert = "const.true" }\n',
+                     '[[conversion]]\naction = { kind = "convert_auto" }\nresult_when = "invalid"\n'):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 rules.parse_addition(ctx, tomllib.loads(text), 'probe:bad.toml')

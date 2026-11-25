@@ -1,65 +1,83 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-# Дополнение модуля видео и звука к политике инференса (арх video_audio §6; арх inference «Уровни и дополнения»): как
-# готовить звук и видео под провайдера. Формат инференса: `when` — дерево утверждений движка ядра над словарём
-# (`chunk`, `type` — тип по байтам, `provider`, `model`, `economy`), `action` — строка или таблица. Цепочкой правил, как у
-# картинок: доводчик — только «сырьё → сырьё»; тип подгоняет маршрутизатор, числа — доводчик; шаги связывает повторный
-# прогон политики. Звук, худший случай — три прогона (в сырьё → доводчик → кодирование). Закодированный звук в пределах
-# ни одним правилом не берётся — дальше стоковый финал инференса. Видео без декодируемых кадров — плашка: звук и
-# субтитры агент возьмёт тулами.
+# Дополнение к политике инференса (арх video_audio §6, арх inference §7.3).
+# Нативность определяется по MIME в запросе, пределы проверяет владелец типа.
+# Звук: закодированный → PCM → доводка PCM → совместимое кодирование, максимум три перехода.
+# Кандидат кодировщика проверяется до продвижения, есть текстовый запасной путь.
+# Видео: нативная доставка, ключевые кадры или заглушка.
 
 [meta]
 name = "video_audio"
-description = "Audio and video for the model: deaf models get a spectrogram, hearing ones get audio fitted to their limits; video passes as is when the model sees it and it fits, otherwise key frames, otherwise a stub"
+description = "Deliver compatible audio and video within model limits, or produce audio spectrograms and video key frames"
 
-# --- звук ---
-
-# Модель не слышит: звук — в то, что она ест (маршрутизатор выберет спектрограмму картинкой для зрячей, текстом для
-# слепой; дальше — политика картинок).
 [[conversion]]
 when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "audio/" } },
-    { assert = "bool.none", inners = [
-        { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["audio"] } } } },
-    ] },
+    { assert = "dict.value_asserts", key = "accepts_type", inner = { assert = "any.value_in", values = [true] } },
+    { assert = "audio.within_native_limits" },
 ] }
-action = { kind = "convert_auto" }
+action = "pass_through"
 
-# Слышит, шаг 1: закодированный звук не в пределах (длительность, частота, каналы, вес) — в сырьё.
+# Если есть совместимый кодировщик, подготавливаем сырьё. Посылать исходник мы уже попробовали выше.
 [[conversion]]
 when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "audio/" } },
     { assert = "dict.value_asserts", key = "chunk", inner = { assert = "bool.not", inner = { assert = "audio.is_pcm" } } },
-    { assert = "bool.not", inner = { assert = "audio.within_model_limits" } },
+    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "accepted_types", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["audio/wav", "audio/mpeg"] } } } },
 ] }
 action = { kind = "convert_auto", target = "audio/pcm_s16" }
 
-# Шаг 2: сырьё не в пределах (у сырья вес — вес самого сырья) — доводчик.
 [[conversion]]
 when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "chunk", inner = { assert = "audio.is_pcm" } },
+    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "accepted_types", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["audio/wav", "audio/mpeg"] } } } },
     { assert = "bool.not", inner = { assert = "audio.within_model_limits" } },
 ] }
 action = { kind = "convert_direct", effector = "processor_audio_fit", parameters = "{{model.limits.audio}}" }
+result_when = { assert = "audio.within_model_limits" }
 
-# Шаг 3: сырьё (уже в пределах) — в тип, который модель ест (wav, mp3 — маршрутизатор).
+# Сначала WAV без потерь. Если запись велика или не годится по другому пределу, можно попробовать MP3.
 [[conversion]]
-when = { assert = "dict.value_asserts", key = "chunk", inner = { assert = "audio.is_pcm" } }
-action = { kind = "convert_auto" }
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "audio.is_pcm" } },
+    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "accepted_types", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["audio/wav"] } } } },
+] }
+action = { kind = "convert_auto", target = "audio/wav" }
+result_when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["audio/wav"] } },
+    { assert = "audio.within_native_limits" },
+] }
 
-# --- видео ---
+[[conversion]]
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "audio.is_pcm" } },
+    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "accepted_types", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["audio/mpeg"] } } } },
+] }
+action = { kind = "convert_auto", target = "audio/mpeg" }
+result_when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["audio/mpeg"] } },
+    { assert = "audio.within_native_limits" },
+] }
 
-# Модель видит видео и ролик в её пределах — как есть, даже если наша либа этот кодек не декодирует (кодек —
-# ограничение либы, не модели).
+# Текст строится из звука. Заглушка завершает ветку, если декодирование или анализ невозможны.
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "audio/" } }
+action = { kind = "convert_auto", target = "text/plain" }
+
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "audio/" } }
+action = "stub"
+
+# Совместимый MIME и пределы достаточно проверить даже для локально недекодируемого видео.
 [[conversion]]
 when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "video/" } },
-    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "modalities", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["video"] } } } },
+    { assert = "dict.value_asserts", key = "accepts_type", inner = { assert = "any.value_in", values = [true] } },
     { assert = "video.within_model_limits" },
 ] }
 action = "pass_through"
 
-# Кадры декодируются — ключевые кадры (многокадровое сырьё); дальше их готовит политика картинок.
+# Ключевые кадры передаются по обычной политике модуля картинок.
 [[conversion]]
 when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "video/" } },
@@ -67,7 +85,6 @@ when = { assert = "bool.all", inners = [
 ] }
 action = { kind = "convert_direct", effector = "converter_video_keyframes" }
 
-# Иначе — плашка.
 [[conversion]]
 when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "video/" } }
 action = "stub"

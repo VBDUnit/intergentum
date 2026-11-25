@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Правила политики конвертации (арх §7.3; ТЗ 2.2г §1 п.2–3): правило — условие и действие.
 
-Условие `when` — дерево утверждений движка ядра таблицей (та же форма, что у дополнений сжатия); его данные — словарь-
-четвёрка (`prepare.py`): `chunk`, `type`, `provider`, `model`, `economy`. Нет `when` — правило срабатывает всегда.
+Условие `when` — дерево утверждений движка ядра таблицей (та же форма, что у дополнений сжатия); его данные
+собирает `prepare.py`. Условие `result_when` проверяет результат действия конвертации перед принятием.
 Действие `action` — строка без параметров (`pass_through`, `pass_through_as_text`, `stub`, `drop`, `error`) либо
 таблица `{ kind, effector?, target?, parameters? }` (`convert_direct` — эффектор по имени, `convert_auto` —
 маршрутизатор в `target`; без `target` — в ближайший тип, который модель ест: текст и нативные типы семейства по её
@@ -28,7 +28,7 @@ TEXT_PLAIN = 'text/plain'
 #: Секции файла дополнения: паспорт и правила конвертации; прочее — неизвестная секция (§7.3: оповещение и пропуск).
 META = 'meta'
 CONVERSION = 'conversion'
-RULE_FIELDS = frozenset(('when', 'action'))
+RULE_FIELDS = frozenset(('when', 'action', 'result_when'))
 ACTION_FIELDS = frozenset(('kind', 'effector', 'target', 'parameters'))
 
 
@@ -48,6 +48,7 @@ class Rule:
     parameters: object = None
     #: Только для текстовых чанков (стоковое «текст — как есть»: условия-дерева у стокового финала нет).
     text_only: bool = False
+    result_tree: object = None
 
     @property
     def label(self):
@@ -88,6 +89,18 @@ def _action(raw, where):
     return {'kind': kind, 'target': target.casefold()}
 
 
+def _condition(ctx, raw, field, where):
+    if field not in raw:
+        return None
+    value = raw[field]
+    if not isinstance(value, dict):
+        raise RuleError(f'{where}: {field} — дерево утверждений таблицей, получено {type(value).__name__}')
+    try:
+        return ctx.kernel_parse_assertion_tree_non_atomic(value, 'structure', name=f'{where} ({field})', strict=True)
+    except AssertionTreeError as error:
+        raise RuleError(f'{where}: условие {field} не собирается: {error}') from None
+
+
 def parse_rule(ctx, raw, source, index):
     """Правило из таблицы → `Rule`; не по форме — `RuleError`."""
     where = f'{source}, правило №{index}'
@@ -95,19 +108,14 @@ def parse_rule(ctx, raw, source, index):
         raise RuleError(f'{where}: правило — таблица, получено {type(raw).__name__}')
     unknown = set(raw) - RULE_FIELDS
     if unknown:
-        raise RuleError(f'{where}: неизвестные поля {sorted(unknown)} (есть: when, action)')
+        raise RuleError(f'{where}: неизвестные поля {sorted(unknown)} (есть: when, action, result_when)')
     if 'action' not in raw:
         raise RuleError(f'{where}: нет действия (action)')
     action = _action(raw['action'], where)
-    tree = None
-    if 'when' in raw:
-        if not isinstance(raw['when'], dict):
-            raise RuleError(f'{where}: when — дерево утверждений таблицей, получено {type(raw["when"]).__name__}')
-        try:
-            tree = ctx.kernel_parse_assertion_tree_non_atomic(raw['when'], 'structure', name=where, strict=True)
-        except AssertionTreeError as error:
-            raise RuleError(f'{where}: условие не собирается: {error}') from None
-    return Rule(source=source, index=index, tree=tree, **action)
+    if 'result_when' in raw and action['kind'] not in CONVERTS:
+        raise RuleError(f'{where}: result_when допустим только при конвертации')
+    return Rule(source=source, index=index, tree=_condition(ctx, raw, 'when', where),
+                result_tree=_condition(ctx, raw, 'result_when', where), **action)
 
 
 def parse_rules(ctx, items, source):

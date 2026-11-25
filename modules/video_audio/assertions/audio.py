@@ -7,6 +7,7 @@
 отсчётам (пик, частоты, тишина, дорожки) — асинхронно, анализаторами модуля в пуле (те же, что у тулов, — одна
 реализация); закодированный звук для них декодируется сам, если это разрешает `[assertions].auto_decode`."""
 from kernel.entities.chunks import TextChunk
+from kernel.multimodal import EffectorInputError
 from kernel.rules import AssertionParameter
 from kernel.rules.kit import NOT_READY, fail, fetch
 from modules.video_audio import formats, pcm, state
@@ -157,25 +158,30 @@ def model_limits(policy):
     return made
 
 
-def within_model_limits(argument, ctx=None):
-    """Звук в пределах модели (арх §11): длительность, частота (из списка), каналы, вес — у сырья вес сырья, у
-    закодированного размер файла; предел 0 (или пустой список частот) — без предела. Формат не проверяет — это дело
-    стокового финала инференса."""
+async def _file_duration_ms(chunk, hint):
+    ctx = state.CTX
+    if chunk.type_hint != hint:
+        chunk = ctx.kernel_copy_chunk_atomic(chunk, type_hint=hint)
+    try:
+        return (await ctx.kernel_get_effector_atomic('analyzer_audio_duration_ms').invoke_async(chunk))['value']
+    except EffectorInputError:
+        return None
+
+
+def _check_model_limits(argument, ctx, native):
     if not isinstance(argument, dict) or argument.get('chunk') is None:
         return fail(ctx, 'нужен словарь политики с чанком', 'a policy dictionary with a chunk is required')
     chunk = argument['chunk']
     if chunks_of(chunk) is None:
         return not_a_chunk(chunk, ctx)
     limits = model_limits(argument)
-    found = details(chunk)
-    raw = recognized(chunk) == RAW
-    weight = pcm.raw_bytes(pcm.info(chunk)) if raw else chunk.size
-    seconds = found['duration_ms'] / 1000.0
-    if limits['max_duration_sec'] > 0 and seconds > limits['max_duration_sec']:
-        return fail(ctx, f'{chunk.visible_name}: длительность {seconds:.1f} с больше предела модели '
-                         f'{limits["max_duration_sec"]} с',
-                    f'{chunk.visible_name}: the duration {seconds:.1f} s is over the model limit '
-                    f'{limits["max_duration_sec"]} s')
+    try:
+        fmt = recognized(chunk)
+        found = details(chunk)
+        weight = pcm.raw_bytes(pcm.info(chunk)) if fmt == RAW else chunk.size
+    except (AudioAssertionError, microaudio.AudioError, pcm.PcmError):
+        return fail(ctx, f'{chunk.visible_name}: не удалось прочитать параметры звука',
+                    f'{chunk.visible_name}: the audio properties could not be read')
     if limits['sample_rates'] and found['sample_rate'] not in limits['sample_rates']:
         return fail(ctx, f'{chunk.visible_name}: частота {found["sample_rate"]} Гц не из тех, что ест модель',
                     f'{chunk.visible_name}: the sample rate {found["sample_rate"]} Hz is not one the model takes')
@@ -187,7 +193,31 @@ def within_model_limits(argument, ctx=None):
     if limits['max_bytes'] > 0 and weight > limits['max_bytes']:
         return fail(ctx, f'{chunk.visible_name}: вес {weight} байт больше предела модели {limits["max_bytes"]}',
                     f'{chunk.visible_name}: the weight {weight} bytes is over the model limit {limits["max_bytes"]}')
+    if limits['max_duration_sec'] > 0:
+        duration = found['duration_ms']
+        if native and fmt != RAW and fmt.name in ('mp3', 'aac', 'ogg') and chunk.size > formats.HEAD:
+            duration = yield fetch(lambda: NOT_READY, lambda: _file_duration_ms(chunk, fmt.hint),
+                                   'analyzer_audio_duration_ms')
+        if not duration:
+            return fail(ctx, f'{chunk.visible_name}: невозможно определить длительность звука',
+                        f'{chunk.visible_name}: the audio duration cannot be determined')
+        seconds = duration / 1000.0
+        if seconds > limits['max_duration_sec']:
+            return fail(ctx, f'{chunk.visible_name}: длительность {seconds:.1f} с больше предела модели '
+                             f'{limits["max_duration_sec"]} с',
+                        f'{chunk.visible_name}: the duration {seconds:.1f} s is over the model limit '
+                             f'{limits["max_duration_sec"]} s')
     return True
+
+
+def within_model_limits(argument, ctx=None):
+    """Быстрая проверка по шапке или мете PCM, в том числе для доводчика сырья."""
+    return (yield from _check_model_limits(argument, ctx, native=False))
+
+
+def within_native_limits(argument, ctx=None):
+    """Для нативной доставки вместо оценки по доле шапки проверяет длительность самого файла."""
+    return (yield from _check_model_limits(argument, ctx, native=True))
 
 
 def within_limits(argument, max_seconds, max_bytes, max_flac_bytes, max_lossy_bytes, ctx=None):
@@ -292,5 +322,10 @@ def assertions():
              description='над словарём политики инференса: длительность, частота, каналы и вес (у сырья — вес сырья) '
                          'в пределах model.limits.audio (пусто — умолчания [limits_audio])',
              prose=prose('звук в пределах модели', 'the audio is within the model limits')),
+        _composite('audio.within_native_limits', within_native_limits, (),
+                   'звук в пределах модели для нативной доставки',
+                   'the audio is within the model limits for native delivery',
+                   'пределы нативного звука над словарём политики, с измерением длительности файла при необходимости',
+                   awaits=True),
     ]
     return made

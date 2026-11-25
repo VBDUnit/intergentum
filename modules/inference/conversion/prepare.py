@@ -3,19 +3,21 @@
 """Прогон политики конвертации по чанкам диапазона (арх §7.3–§7.4; ТЗ 2.2г §1 п.2–7): каждый чанк → готовая форма
 для сборщика запроса — текст, нативное вложение, заглушка (видимая форма исходного чанка) или ничего.
 
-Данные условия — словарь-четвёрка: `chunk` — сам чанк (утверждения `chunk.*` и распознавания контент-модулей работают
+Данные условия — словарь: `chunk` — сам чанк (утверждения `chunk.*` и распознавания контент-модулей работают
 по нему как есть), `type` — тип по байтам (дверь распознавания ядра; не распознан или неоднозначен — подсказка чанка),
-`provider`, `model` (`name`, `modalities`, `limits`), `economy`. Правила — по порядку уровней, первое сработавшее
+`provider`, `model` (`name`, `modalities`, `limits`, `accepted_types`), `economy` и `accepts_type` (тип чанка входит в
+`model.accepted_types`). Правила — по порядку уровней, первое сработавшее
 применяется. Результат `convert_*` — новый чанк, он прогоняется заново; терминалы — действия без конвертации и «эффектор
-вернул тот же чанк» (как `pass_through`). Конвертация не вышла (маршрута нет, эффектор отказал) — правило не сработало,
-прогон идёт к следующему. Потолок проходов — `[multimodal.policy].max_passes`: превышен — ERROR
+вернул тот же чанк» (как `pass_through`). Если маршрут не найден, эффектор отказал или результат не прошёл
+`result_when` (то же окружение с новым чанком), пробуется следующее правило на прежнем чанке.
+Потолок принятых переходов — `[multimodal.policy].max_passes`: превышен — ERROR
 `inference.policy_pass_cap` с цепочкой правил, генерация не запускается (как у действия `error`).
 
 Сменился формат (итоговый чанк — другого типа, чем исходный) — у текстовой и нативной формы подпись `note`
 (`[render].converted_note`, ТЗ 2.2д §3): модель знает, что видит не оригинал. Инференс типов не знает — подпись общая,
 по двум типам; у заглушки и выброса подписи нет.
 
-Кеш форм учитывает чанк, состав модулей, провайдера, модель с модальностями и уровень экономии: хранит
+Кеш форм учитывает чанк, состав модулей, провайдера с семейством, модель с модальностями, MIME, пределы и экономию: хранит
 итоговый чанк, байты нативного вложения читаются при каждой сборке (менеджер блоков вправе охладить тело). В снимок не
 входит."""
 import dataclasses
@@ -139,7 +141,7 @@ def _route(ctx, content_type, targets):
     return best
 
 
-async def _convert_async(ctx, rule, chunk, content_type, data, family):
+async def _convert_async(ctx, rule, chunk, content_type, data):
     """`(вход, результат)` конвертации или `None` — не вышло (правило не сработало). Вход — чанк с подсказкой по
     байтам: эффектор, вернувший его, вернул «тот же чанк». `convert_auto` без цели — в ближайший тип, который модель
     ест; тип уже съедобен — «тот же чанк»."""
@@ -157,7 +159,7 @@ async def _convert_async(ctx, rule, chunk, content_type, data, family):
             return given, await chain.run_async(given, {rule.effector: parameters})
         except MultimodalError:
             return None                                  # эффектор отказал: тело ядро уже доложило на своей границе
-    targets = (rule.target,) if rule.target else family.accepted_types(data['model']['modalities'])
+    targets = (rule.target,) if rule.target else data['model']['accepted_types']
     if content_type in targets:
         return chunk, chunk
     chain = _route(ctx, content_type, targets)
@@ -189,15 +191,19 @@ async def _as_text_async(chunk):
         return None
 
 
+async def _chunk_data_async(ctx, base, chunk):
+    content_type = await content_type_async(ctx, chunk)
+    return dict(base, chunk=chunk, type=content_type, accepts_type=content_type in base['model']['accepted_types'])
+
+
 async def _run_async(ctx, original, policy, base, family):
     """Прогон одного чанка → `(форма, итоговый чанк)`."""
-    chunk = original
+    data = await _chunk_data_async(ctx, base, original)
     chain = []
     passes = 0
     limit = state.SETTINGS.multimodal.policy.max_passes
     while True:
-        content_type = await content_type_async(ctx, chunk)
-        data = dict(base, chunk=chunk, type=content_type)
+        chunk, content_type = data['chunk'], data['type']
         produced = None
         for rule in policy:
             if rule.text_only and not is_text(chunk):
@@ -221,14 +227,19 @@ async def _run_async(ctx, original, policy, base, family):
                     'text': f'чанк {original.visible_name}: правило {rule.label} дало error; генерация не запущена',
                     'chunk': original.visible_name, 'rules': list(chain)})
                 raise PolicyChunkError(original, chain, 'правило дало error')
-            converted = await _convert_async(ctx, rule, chunk, content_type, data, family)
+            converted = await _convert_async(ctx, rule, chunk, content_type, data)
             if converted is None:
                 continue
             given, result = converted
+            same = result.id == given.id
+            candidate = data if result is chunk else await _chunk_data_async(ctx, base, result)
+            if rule.result_tree is not None and await ctx.kernel_check_assertion_tree_async(
+                    rule.result_tree, candidate) is not True:
+                continue
             chain.append(rule.label)
-            if result.id == given.id:
+            if same:
                 return await _final_async(ctx, given, content_type, original, family), given
-            produced = result
+            produced = candidate
             break
         if produced is None:                             # стоковый финал кончается заглушкой — сюда не доходим
             return Form(FORM_STUB, text=original.visible_name, name=original.visible_name), chunk
@@ -238,11 +249,16 @@ async def _run_async(ctx, original, policy, base, family):
                 'text': f'чанк {original.visible_name}: рекурсивный прогон политики превысил max_passes = {limit}; '
                         f'чанк — ошибка, генерация не запущена', 'chunk': original.visible_name, 'rules': list(chain)})
             raise PolicyChunkError(original, chain, f'превышен потолок проходов {limit}')
-        chunk = produced
+        data = produced
 
 
-def model_card(info):
-    return {'name': info.name, 'modalities': list(info.modalities), 'limits': dict(info.limits)}
+def _limits_key(value):
+    """Хешируемый снимок значений для кеша, с сохранением их типов."""
+    if isinstance(value, dict):
+        return (dict, tuple((key, _limits_key(child)) for key, child in sorted(value.items())))
+    if isinstance(value, (list, tuple)):
+        return (type(value), tuple(_limits_key(child) for child in value))
+    return (type(value), value)
 
 
 async def prepare_async(ctx, messages, provider, info, economy):
@@ -250,7 +266,13 @@ async def prepare_async(ctx, messages, provider, info, economy):
     `PolicyChunkError` (оповещение уже сделано)."""
     modules = levels.composition(ctx)
     policy = await levels.effective_async(ctx, provider.name, modules)
-    base = {'provider': provider.name, 'model': model_card(info), 'economy': economy}
+    family = families.family_of(provider.family)
+    accepted_types = family.accepted_types(info.modalities)
+    model = {'name': info.name, 'modalities': list(info.modalities), 'limits': dict(info.limits),
+             'accepted_types': list(accepted_types)}
+    base = {'provider': provider.name, 'model': model, 'economy': economy}
+    destination = (provider.name, provider.family, info.name, info.base_name, info.modalities, accepted_types,
+                   _limits_key(model['limits']), economy)
     capacity = state.SETTINGS.multimodal.policy.cache_entries
     out = {}
     for message in messages:
@@ -258,12 +280,12 @@ async def prepare_async(ctx, messages, provider, info, economy):
             key = str(chunk.id)
             if key in out:
                 continue
-            cache_key = (key, modules, provider.name, info.name, info.base_name, info.modalities, economy)
+            cache_key = (key, modules, destination)
             found, entry = state.POLITICS_FORMS.try_get(cache_key)
             if found:
                 form, final = entry
             else:
-                form, final = await _run_async(ctx, chunk, policy, base, families.family_of(provider.family))
+                form, final = await _run_async(ctx, chunk, policy, base, family)
                 form = await _noted_async(ctx, form, chunk, final)
                 _remember(cache_key, (form, final), capacity)
             if form.kind == FORM_NATIVE:
