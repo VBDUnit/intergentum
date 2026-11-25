@@ -93,12 +93,11 @@ class _AudioView:
         return s._audio_safe(lambda: c.frame(round(a * c.rate), round(b * c.rate), a))
 
     def _end(self):
-        """Конец звука: длительность файла, а без неё — время последнего пакета."""
+        """Конец шкалы: длительность файла или конец декодированного звука."""
         s = self._s
-        if s.info.duration is not None:
+        if s.info.duration is not None and s.info.duration > 0:
             return s.info.duration
-        times = s._acur._times
-        return times[-1] if times else 0
+        return s._audio_safe(s._acur.end_time)
 
     def chunks(self, start=None, end=None, seconds=Fraction(1, 10)):
         """Звук кусками по seconds (по умолчанию 0.1 с) на отрезке [start, end);

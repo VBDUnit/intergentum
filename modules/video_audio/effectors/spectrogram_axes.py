@@ -64,7 +64,7 @@ def _scale_rows(canvas, layout, axis, top, bottom):
                            _frequency(hz), font, h_align='right', v_align='middle', fmt='bgra8')
 
 
-def _time_axis(canvas, layout, axis, origin_ms):
+def _time_axis(canvas, layout, axis, origin_ms, time_basis):
     plot_width, plot_height = layout.plot_size
     ticks = [(0, axis['start_ms']), (plot_width - 1, axis['end_ms'])]
     ticks.extend((tick['x'], tick['ms']) for tick in axis['ticks'])
@@ -82,8 +82,10 @@ def _time_axis(canvas, layout, axis, origin_ms):
             canvas[offset:offset + 4] = TICK
         microimg.draw_text(canvas, layout.width, layout.height, x, y + 8, INK, label, layout.font,
                            h_align='center', fmt='bgra8')
+    label = {'edited': 'Edited time (s)', 'video': 'Video time (s)', 'fragment': 'Fragment time (s)'}.get(
+        time_basis, 'Time (s)')
     microimg.draw_text(canvas, layout.width, layout.height, layout.left + plot_width // 2,
-                       y + layout.font * 2, INK, 'Time (s)', layout.font, h_align='center', fmt='bgra8')
+                       y + layout.font * 2, INK, label, layout.font, h_align='center', fmt='bgra8')
 
 
 def _legend(canvas, layout, legend):
@@ -109,7 +111,7 @@ def _legend(canvas, layout, legend):
                        INK, 'dBFS', layout.font, v_align='middle', fmt='bgra8')
 
 
-def draw(layout, plot, metadata, origin_ms):
+def draw(layout, plot, metadata, origin_ms, time_basis=None):
     """Сохранить поле спектра и отрисовать каждую шкалу на своём поле."""
     width, height, _, pixels = plot
     canvas = bytearray(BACKGROUND * (layout.width * layout.height))
@@ -119,6 +121,6 @@ def draw(layout, plot, metadata, origin_ms):
         y = layout.top + band['y_bottom']
         offset = (y * layout.width + layout.left - 8) * 4
         canvas[offset:offset + 32] = TICK * 8
-    _time_axis(canvas, layout, metadata['time'], origin_ms)
+    _time_axis(canvas, layout, metadata['time'], origin_ms, time_basis)
     _legend(canvas, layout, metadata['bands'][0]['axis']['color_legend'])
     return layout.width, layout.height, canvas

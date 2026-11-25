@@ -284,7 +284,8 @@ _FLIP8 = bytes(b ^ 0x80 for b in range(256))
 class AudioFile:
     """Звуковая дорожка самостоятельным файлом. Поля: codec, mime, extension,
     sample_rate, channels, start, end (секунды, Fraction — по границам пакетов),
-    packets (число пакетов). chunks(size) — байты файла по частям; перебирать
+    end_known (известна ли конечная граница, иначе end — оценка), packets
+    (число пакетов). chunks(size) — байты файла по частям; перебирать
     можно сколько угодно раз, пока сессия открыта."""
 
     def __init__(self, session, track, start=None, end=None):
@@ -308,21 +309,30 @@ class AudioFile:
         k0 = 0 if start is None else max(0, bisect.bisect_right(times, start) - 1)
         k1 = n if end is None else bisect.bisect_left(times, end)
         k1 = max(k0, min(k1, n))
-        self._k0, self._k1 = k0, k1
-        self._whole = k0 == 0 and k1 == n
-        self.packets = k1 - k0
         self._times = times
-        self.start = times[k0] if k0 < n else (times[-1] if times else Fraction(0))
-        self.end = self._end_time(k1)
+        self._whole = k0 == 0 and k1 == n
         self._prep()                                 # ошибки конфигурации — сразу
+        self.end, self.end_known = self._end_time(k1)
+        if k1 == n and self.end_known and start is not None and start >= self.end:
+            k0 = n
+        self._k0, self._k1 = k0, k1
+        self.packets = k1 - k0
+        self.start = times[k0] if k0 < n else self.end
 
     def _end_time(self, k1):
         times = self._times
         if k1 < len(times):
-            return times[k1]
-        if self._s.info.duration is not None:
-            return max(self._s.info.duration, times[-1] if times else 0)
-        return times[-1] if times else Fraction(0)
+            return times[k1], True
+        demux = self._s._demux
+        index = self._t.index
+        packet = next(demux.packets(index, k1 - 1, k1))
+        duration = packet.duration
+        if self.codec == 'pcm' and self.sample_rate and self.channels:
+            sample_bytes = (self._pcm[0] + 7) // 8 * self.channels
+            duration = Fraction(len(packet.data) // sample_bytes, self.sample_rate)
+        if duration is not None and duration > 0:
+            return times[-1] + duration, True
+        return max(self._s.info.duration or 0, times[-1]), False
 
     def __repr__(self):
         return "AudioFile(%s %s, %.3f..%.3f s, %d packets)" % (
@@ -421,7 +431,9 @@ class AudioFile:
         # pre-skip (MKV CodecDelay, MP4 edit list), а гранула считает отсчёты
         # от начала первого пакета вместе с pre-skip: конец = (end - t0) * 48000.
         t0 = self._times[self._k0] if self._k0 < len(self._times) else 0
-        limit = round((self.end - t0) * 48000)
+        # Граница пакета может выходить за окно показа контейнера.
+        presentation_end = max(self._s.info.duration or 0, self._times[-1])
+        limit = round((presentation_end - t0) * 48000)
         seq = 2
         gran = 0
         page, segs, size = [], 0, 0

@@ -15,7 +15,7 @@ from kernel.multimodal import (EXECUTION_POOL_ONLY, Converter, Decoder, Effector
                                SingleShotSession)
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.video_audio import formats, pcm
-from modules.video_audio.effectors.audio_common import audio_input, duration_ms, load_raw, map_tracks
+from modules.video_audio.effectors.audio_common import audio_input, duration_ms, load_any, load_raw, map_tracks
 from modules.video_audio.effectors.common import CODEC_DURATION, PROCESS_DURATION, PYTHON_COST, ChunkSource, head_of
 from modules.video_audio.lib import microaudio
 
@@ -27,7 +27,7 @@ _EXACT = {'u8': 8, 's16': 16, 's24': 24, 's32': 32, 'f32': 24, 'f64': 53}
 class DecodeSession(SingleShotSession):
     @audio_input
     def process(self, input, parameters):
-        return pcm.to_chunk(microaudio.decode(ChunkSource(input)))
+        return pcm.to_chunk(load_any(input))
 
 
 def _window_bounds(parameters, rate, count):
@@ -74,6 +74,12 @@ class WindowSession(SingleShotSession):
             limit = parameters['limit_ms']
             preroll = round(limit * info.sample_rate / 1000.0) if limit >= 0 else None
             sound = audio.read_window(start, end, max_preroll_samples=preroll)
+        attached = pcm.attached_timeline(input)
+        if 'time_origin_ms' in attached:
+            sound.extra['time_origin_ms'] += attached['time_origin_ms']
+            sound.extra['source_duration_ms'] = attached.get('source_duration_ms')
+        if 'time_basis' in attached:
+            sound.extra['time_basis'] = attached['time_basis']
         if limit >= 0 and duration_ms(sound) > limit:
             raise EffectorInputError('video_audio.window_long:')
         return pcm.to_chunk(sound)
@@ -82,8 +88,9 @@ class WindowSession(SingleShotSession):
 class WavEncodeSession(SingleShotSession):
     @audio_input
     def process(self, input, parameters):
-        data = microaudio.encode(load_raw(input), 'wav')
-        return DetachedBinaryChunk(data, type_hint='audio/wav', extension='wav')
+        sound = load_raw(input)
+        data = microaudio.encode(sound, 'wav')
+        return pcm.set_attached_timeline(DetachedBinaryChunk(data, type_hint='audio/wav', extension='wav'), sound.extra)
 
 
 def mp3_ready(sound):
@@ -101,8 +108,12 @@ def mp3_ready(sound):
 class Mp3EncodeSession(SingleShotSession):
     @audio_input
     def process(self, input, parameters):
-        data = microaudio.encode(mp3_ready(load_raw(input)), 'mp3', {'bitrate': parameters['bitrate']})
-        return DetachedBinaryChunk(data, type_hint='audio/mpeg', extension='mp3')
+        sound = mp3_ready(load_raw(input))
+        data = microaudio.encode(sound, 'mp3', {'bitrate': parameters['bitrate']})
+        chunk = DetachedBinaryChunk(data, type_hint='audio/mpeg', extension='mp3')
+        # При повторном декоде положение исходного отсчёта зависит от задержки и заполнения MP3.
+        return pcm.set_attached_timeline(chunk, {'time_basis': 'edited'} if sound.extra.get('time_basis') == 'edited'
+                                         else {})
 
 
 class SampleFormatSession(SingleShotSession):

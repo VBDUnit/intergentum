@@ -107,10 +107,19 @@ class ToolsStand(VideoAudioStandCase):
         self.assertIn(kept.type_hint, ('audio/aac', 'audio/mpeg', 'audio/ogg', 'audio/flac', 'audio/wav'),
                       'format=copy — дорожка в её кодеке, без перекодирования')
         self.assertLess(kept.size, wav.size)
+        found, packets = kept.meta.find_visible(self.pcm.VIDEO_TRACK_KEY)
+        self.assertTrue(found)
+        self.assertEqual(packets['index'], 0)
+        self.assertAlmostEqual(packets['packet_end_s'], 2.0, delta=0.024)
         (refusal,) = await self.answer('video_extract_audio', video=(mkv,), format='copy', dest='out.xyz.m4a')
         self.assertIn('as is it is written to a', refusal.text)
         (text,) = await self.answer('video_audio_text', video=(mkv,))
         self.assertIn('spectrogram', text.text)
+        (window,) = await self.answer('video_audio_text', video=(mkv,), **{'from': '1.123', 'to': '1.627'})
+        self.assertIn('Track #0. Video time: 0:00:01.123 – 0:00:01.627', window.text)
+        (missing,) = await self.answer('video_audio_text', video=(mkv,), track='12')
+        self.assertIn('there is no audio track 12', missing.text)
+        self.assertIn('#0 aac', missing.text)
         (refusal,) = await self.answer('video_info', video=(self.wav(),))
         self.assertIn('is not a video', refusal.text)
 
@@ -121,6 +130,10 @@ class ToolsStand(VideoAudioStandCase):
             self.assertIn(f'{field}: cannot be determined', info.text)
         self.assertIn('frames decodable: no', info.text)
         self.assertIn('video vp8', info.text)
+        (audio,) = await self.answer('video_extract_audio', video=(mkv,))
+        self.assertEqual(audio.type_hint, 'audio/wav')
+        self.assertIsNone(self.pcm.attached_timeline(audio)['source_duration_ms'])
+        self.assertAlmostEqual((await self.audio_of(audio)).total_duration_ms, 4000, delta=100)
         self.assert_no_warnings(self.kernel)
 
     async def test_video_frames_step_excludes_end_and_invalid_crops_refuse(self):

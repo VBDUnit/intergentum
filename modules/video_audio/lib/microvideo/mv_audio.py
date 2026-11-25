@@ -325,10 +325,13 @@ class AudioCursor:
         self.bps = {"u8": 1, "s16": 2, "s24": 3, "s32": 4, "f32": 4, "f64": 8}.get(self.sample_format, 2)
         # позиция первого отсчёта пакета на шкале (время контейнера, минус задержка декодера)
         self._pos = [round(t * self.rate) for t in self._times]
+        scale_ns = session.info.extra.get("timecode_scale_ns", 0)
+        self._clock_slack = 1 + (scale_ns * self.rate + 999_999_999) // 1_000_000_000
         self._next = None                 # следующий пакет к подаче
         self._buf = None                  # отсчёты по каналам (bytearray), начиная с _b0
         self._b0 = 0
         self._held = 0
+        self._decoded_end = None
 
     def _reset(self, a):
         k = bisect.bisect_right(self._pos, a) - 1
@@ -336,19 +339,49 @@ class AudioCursor:
         k0 = max(0, k - (self._dec.preroll or 0))
         self._dec.reset_to(k0)
         self._next = k0
+        if self._held:
+            self._s.being.release(self._held)
+            self._held = 0
         self._buf = [bytearray() for _ in range(self.channels)]
         self._b0 = self._pos[k0] - self._dec.delay if self._n else 0
-        self._settle_pos = self._b0
+        self._in_gap = False
 
-    def _feed(self):
+    def _feed(self, start, end):
         """Подать следующий пакет; False — пакеты кончились."""
         if self._next is None or self._next >= self._n:
             return False
         k = self._next
+        target = self._pos[k] - self._dec.delay
+        buf_end = self._b0 + len(self._buf[0]) // self.bps
+        # Соседние PTS в MKV округлены до тика. Не вставлять дырки на округлении.
+        # Настоящий разрыв заполняется только до конца запрошенного окна.
+        if self._in_gap or target > buf_end + self._clock_slack:
+            being = self._s.being
+            if buf_end < start <= target:
+                for channel in self._buf:
+                    channel.clear()
+                being.release(self._held)
+                self._held = 0
+                self._b0 = buf_end = start
+            count = min(end, target) - buf_end
+            size = count * self.bps
+            being.tax(count, being.limits.byte_tax, "audio-gap")
+            being.charge(size * len(self._buf), "audio-gap")
+            self._held += size * len(self._buf)
+            silence = (b"\x80" if self.sample_format == "u8" else b"\x00") * size
+            for channel in self._buf:
+                channel += silence
+            if end <= target:
+                self._in_gap = end < target
+                return True
+            self._in_gap = False
+            buf_end = target
         pkt = next(self._s._demux.packets(self._t.index, k, k + 1))
         chunk = self._dec.decode_packet(pkt.data)
         self._next = k + 1
         n = chunk.sample_count
+        skip = min(n, buf_end - target) if target < buf_end - self._clock_slack else 0
+        n -= skip
         if n:
             tracks = chunk.tracks
             if len(tracks) != len(self._buf):              # смена числа каналов (PS)
@@ -359,8 +392,24 @@ class AudioCursor:
             self._s.being.charge(nb, "audio-buffer")
             self._held += nb
             for c, tr in enumerate(tracks):
-                self._buf[c] += bytes(tr.samples)[: n * self.bps]
+                self._buf[c] += bytes(tr.samples)[skip * self.bps:(skip + n) * self.bps]
         return True
+
+    def end_time(self):
+        """Конец дорожки без длительности контейнера: декод хвоста с разогревом."""
+        if not self._pos:
+            return Fraction(0)
+        if self._decoded_end is None:
+            self._reset(self._pos[-1])
+            last = self._pos[-1] - self._dec.delay
+            while self._next < self._n:
+                position = self._next
+                self._feed(last, last + 1)
+                if self._next == position:
+                    break
+            end = self._b0 + len(self._buf[0]) // self.bps
+            self._decoded_end = Fraction(max(0, end), self.rate)
+        return self._decoded_end
 
     def get(self, a, b):
         """Отсчёты [a, b) по каналам. До начала дорожки и за концом — тишина
@@ -381,7 +430,7 @@ class AudioCursor:
         buf_end = self._b0 + (len(self._buf[0]) // self.bps if self._buf else 0)
         if self._buf is None or a < self._b0 or a > buf_end + self.rate:   # назад или далеко вперёд
             self._reset(a)
-        while self._b0 + len(self._buf[0]) // self.bps < b and self._feed():
+        while self._b0 + len(self._buf[0]) // self.bps < b and self._feed(a, b):
             pass
         out = []
         z = b"\x80" if self.sample_format == "u8" else b"\x00"
@@ -390,7 +439,7 @@ class AudioCursor:
             lo = (a - self._b0) * self.bps
             hi = (b - self._b0) * self.bps
             have = bytes(ch[max(lo, 0):max(min(hi, len(ch)), 0)])
-            pre = z * (self.bps * max(0, -(a - self._b0)))        # до начала шкалы
+            pre = z * min(hi - lo, max(0, -lo))                 # до начала шкалы, в пределах окна
             post = z * max(0, (hi - lo) - len(have) - len(pre))   # за концом дорожки
             out.append(pre + have + post)
         # отпустить то, что уже позади a (окно звука — не больше секунды назад)

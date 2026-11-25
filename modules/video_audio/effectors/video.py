@@ -61,6 +61,7 @@ def effectors(settings, processes):
         made.append(Converter(name=f'converter_video_{name}_extract', session=extract,
                               pairs=tuple((hint, out) for out in outputs),
                               parameters=base + (Field('track', 'str', default=''),
+                                                 Field('decode_audio', 'bool', default=False),
                                                  Field('with_images', 'bool', default=False),
                                                  Field('max_images', 'int', default=settings.keyframes.count),
                                                  Field('exact', 'bool', default=False)) + _span(),

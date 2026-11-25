@@ -815,6 +815,8 @@ class TextSpectrogram:
         title = self.title if self.title is not None else _TXT_TITLES[self.mode]
         if title:
             L.extend(title.splitlines())
+        if sel_v.extra.get('time_basis') == 'edited':
+            L.append('# Time is measured on the edited audio timeline.')
         if channel >= 0:
             chs = 'channel %d of %d' % (channel, nch)
         elif nch > 1:

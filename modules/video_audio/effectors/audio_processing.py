@@ -19,6 +19,7 @@ from modules.video_audio import formats, pcm
 from modules.video_audio.effectors.audio_common import audio_input, duration_ms, load_raw, map_tracks, raws, segments
 from modules.video_audio.effectors.common import PROCESS_DURATION, PYTHON_COST
 from modules.video_audio.lib import microaudio
+from modules.video_audio.lib.microaudio.core.common import edited_timeline
 
 RAW_WEIGHT_MARGIN = 1.02
 WAVES = ('sine', 'square', 'triangle', 'sawtooth')
@@ -149,7 +150,9 @@ def apply_step(sound, step, others):
     if op == 'invert_value':
         return map_tracks(sound, microaudio.invert_value)
     if op == 'reverse_time':
-        return map_tracks(sound, microaudio.reverse_time)
+        reversed_sound = map_tracks(sound, microaudio.reverse_time)
+        reversed_sound.extra = edited_timeline(sound.extra)
+        return reversed_sound
     if op == 'limiter':
         return map_tracks(sound, lambda t: microaudio.limiter(t, _number(step, 'threshold_db', 0.0),
                                                               _number(step, 'drive', 0.0)))
@@ -210,7 +213,7 @@ def apply_step(sound, step, others):
             out = _blend(track, source, mode)
             out.channel_role = track.channel_role
             made.append(out)
-        return microaudio.Sound(made, source_format=sound.source_format)
+        return microaudio.Sound(made, source_format=sound.source_format, extra=edited_timeline(sound.extra))
     raise StepError(f'unknown step op {op!r}')
 
 
@@ -279,7 +282,8 @@ class MergeSession(SingleShotSession):
         roles = ('left', 'right') if len(tracks) == 2 else tuple(f'channel_{index + 1}' for index in range(len(tracks)))
         for track, role in zip(tracks, roles if len(tracks) > 1 else ()):
             track.channel_role = role
-        return pcm.to_chunk(microaudio.Sound(tracks))
+        extra = edited_timeline(sounds[0].extra) if len(sounds) > 1 else dict(sounds[0].extra)
+        return pcm.to_chunk(microaudio.Sound(tracks, extra=extra))
 
 
 # --- генератор ---

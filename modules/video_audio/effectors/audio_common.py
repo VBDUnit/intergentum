@@ -46,7 +46,9 @@ def load_any(chunk):
     """Любой поддержанный звук → звук либы: сырьё — из тела, закодированное — декодом окнами."""
     if formats.is_pcm_hint(chunk.type_hint):
         return load_raw(chunk)
-    return microaudio.decode(ChunkSource(chunk))
+    sound = microaudio.decode(ChunkSource(chunk))
+    sound.extra.update(pcm.attached_timeline(chunk))
+    return sound
 
 
 def raws(input):
@@ -91,4 +93,4 @@ def map_tracks(sound, function):
         out = function(track)
         out.channel_role = track.channel_role
         made.append(out)
-    return microaudio.Sound(made, source_format=sound.source_format)
+    return microaudio.Sound(made, source_format=sound.source_format, extra=dict(sound.extra))

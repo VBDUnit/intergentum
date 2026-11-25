@@ -7,8 +7,8 @@
 
 - сведения (`InfoSession`): контейнер, длительность, размер кадра, частота кадров, дорожки с кодеками, декодируются ли
   кадры, есть ли текстовые субтитры;
-- разбор контейнера (`ExtractSession`): звуковые дорожки — сырым звуком (мета `video_audio.pcm`), субтитры —
-  текстом с временами; несколько выходов у входа;
+- разбор контейнера (`ExtractSession`): пакеты в родном кодеке или сырой звук на шкале ролика (мета `video_audio.pcm`),
+  субтитры текстом с временами; несколько выходов у входа;
 - ключевые кадры (`KeyframesSession`): N кадров равномерно по ролику перемоткой к ближайшему ключевому — одним
   многокадровым сырьём `image/bgra8`; длительность кадра — промежуток до следующего взятого, реплики субтитров —
   в мете `frame_captions`;
@@ -129,7 +129,7 @@ class InfoSession(SingleShotSession):
     def process(self, input, parameters):
         what = parameters['measure']
         try:
-            with _open(input, parameters) as session:
+            with _open(input, parameters, video=None if what == 'tracks' else 0) as session:
                 found = describe(session)
         except microvideo.DecodeError as error:
             if what not in ('all', 'is_decodable', 'has_subtitles'):
@@ -148,14 +148,21 @@ class InfoSession(SingleShotSession):
                                .get(what, what)]}
 
 
-def sound_of(frame, view):
+def sound_of(frame, view, duration):
     """Звук отрезка (`AudioFrame` — дорожки раздельно) → звук microaudio."""
     roles = list(frame.format.channel_roles or ()) if frame.format is not None else []
     tracks = []
     for index, samples in enumerate(frame.samples):
         role = roles[index] if index < len(roles) else ('mono' if len(frame.samples) == 1 else f'channel_{index + 1}')
         tracks.append(microaudio.Track(bytearray(samples), view.sample_rate, view.sample_format, channel_role=role))
-    return microaudio.Sound(tracks)
+    if frame.pts is None or frame.pts < 0:
+        timeline = {'time_basis': 'fragment'}
+    else:
+        # audio.read() rounds both boundaries to this grid before decoding.
+        first_sample = round(frame.pts * view.sample_rate)
+        timeline = {'time_basis': 'video', 'time_origin_ms': first_sample * 1000.0 / view.sample_rate,
+                    'source_duration_ms': float(duration) * 1000.0 if duration and duration > 0 else None}
+    return microaudio.Sound(tracks, extra=timeline)
 
 
 def cues_text(cues, start=0.0):
@@ -181,6 +188,15 @@ def _is_track(wanted, number, track):
     return (track.language or '').casefold() == wanted.casefold()
 
 
+def _track_chunk(chunk, number, packet_bounds=None):
+    meta = {'index': number}
+    if packet_bounds is not None:
+        start_s, end_s = packet_bounds
+        meta.update(packet_start_s=float(start_s), packet_end_s=None if end_s is None else float(end_s))
+    chunk.meta.set(AREA_SEMILOCAL, pcm.VIDEO_TRACK_KEY, meta)
+    return chunk
+
+
 def _track_as_is(input, parameters, number, start, end):
     """Звуковая дорожка «как есть» — чанком её кодека без декодирования (решение владельца 03.11: «звук пусть остаётся
     каким был»; AAC → ADTS, MP3, Opus → Ogg, FLAC, PCM → WAV); кодек файлом не отдаётся (Vorbis, AC-3, звук TS) —
@@ -188,10 +204,13 @@ def _track_as_is(input, parameters, number, start, end):
     with _open(input, parameters, video=None, audio=number, audio_mode='as_is') as session:
         try:
             track = session.audio_file(start, end)
+            if not track.packets:
+                raise EffectorInputError('video_audio.audio_track_empty')
             data = b''.join(track.chunks())
         except microvideo.UnsupportedError:
             return None
-    return DetachedBinaryChunk(data, type_hint=track.mime, extension=track.extension)
+    return _track_chunk(DetachedBinaryChunk(data, type_hint=track.mime, extension=track.extension),
+                        number, (track.start, track.end if track.end_known else None))
 
 
 class ExtractSession(SingleShotSession):
@@ -207,6 +226,10 @@ class ExtractSession(SingleShotSession):
             info = probe.info
         made = []
         wanted = str(parameters.get('track') or '').strip()
+        selected = [(number, track) for number, track in enumerate(info.audio_tracks)
+                    if not wanted or _is_track(wanted, number, track)]
+        if wanted and not selected:
+            raise EffectorInputError('video_audio.audio_track_missing')
         if parameters.get('with_images') and parameters.get('max_images', 0) > 0 and not wanted and info.video_tracks:
             try:
                 made.extend(_frames(input, parameters, parameters['max_images'], with_subtitles=False))
@@ -214,21 +237,41 @@ class ExtractSession(SingleShotSession):
                 # Кадры этого ролика не декодируются (не H.264 8 бит 4:2:0) — звук и субтитры всё равно отдаются, а
                 # причина — строкой, чтобы получатель не принял отсутствие кадров за пустое видео.
                 made.append(TextChunk('[no frames could be decoded]', type_hint='text/plain'))
-        for number, track in enumerate(info.audio_tracks):
-            if wanted and not _is_track(wanted, number, track):
-                continue
-            kept = _track_as_is(input, parameters, number, start, end)
-            if kept is not None:
-                made.append(kept)
-                continue
-            if not track.supported:
-                continue
-            with _open(input, parameters, video=None, audio=number) as session:
-                if session.audio is None:
+        audio_end = end
+        if info.duration is not None and info.duration > 0 and end is not None:
+            audio_end = min(end, info.duration)
+        failure = 'video_audio.audio_track_unreadable'
+        for number, track in selected:
+            if info.duration is not None and 0 < info.duration <= (start or 0):
+                failure = 'video_audio.audio_track_empty'
+                break
+            try:
+                if not parameters.get('decode_audio'):
+                    kept = _track_as_is(input, parameters, number, start, audio_end)
+                    if kept is not None:
+                        made.append(kept)
+                        continue
+                if not track.supported:
                     continue
-                sound = sound_of(session.audio.read(start, end), session.audio)
-                sound.source_format = track.codec
-                made.append(pcm.to_chunk(sound))
+                with _open(input, parameters, video=None, audio=number) as session:
+                    if session.audio is None:
+                        continue
+                    frame = session.audio.read(start, audio_end)
+                    if not frame.sample_count:
+                        failure = 'video_audio.audio_track_empty'
+                        continue
+                    sound = sound_of(frame, session.audio, info.duration)
+            except EffectorInputError as error:
+                if error.text != 'video_audio.audio_track_empty':
+                    raise
+                failure = error.text
+                continue
+            except microvideo.UnsupportedError:
+                continue
+            sound.source_format = track.codec
+            made.append(_track_chunk(pcm.to_chunk(sound), number))
+        if wanted and not made:
+            raise EffectorInputError(failure)
         for number, track in enumerate(info.subtitle_tracks):
             if not track.supported or wanted:
                 continue

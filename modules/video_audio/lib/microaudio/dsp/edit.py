@@ -16,8 +16,8 @@ Track -- один канал; Sound -- набор каналов. Все опе�
 слагаемого, потом произведение/сумма.
 """
 import math
-from ..core.common import (ArgumentError, BIT_SLACK, DEFAULT, Limits, MalformedError, Sound, Track, UnsupportedError, beast,
-                           bytes_per_sample, get_format)
+from ..core.common import (ArgumentError, BIT_SLACK, DEFAULT, TIMELINE_FIELDS, Limits, MalformedError, Sound, Track,
+                           UnsupportedError, beast, bytes_per_sample, edited_timeline, get_format, window_timeline)
 from ..core.formats import (_read_to_f64, _write_from_f64, convert)
 
 _EDIT_BLOCK = 32              # по умолчанию: кривая считается раз в 32 отсчёта, внутри -- линейно
@@ -53,10 +53,18 @@ def _rate_of(tracks):
     return r
 
 
-def _rebuild(x, tracks, is_sound):
+def _rebuild(x, tracks, is_sound, extra=None):
     if not is_sound:
         return tracks[0]
-    return Sound(tracks=tracks, source_format=x.source_format, extra=dict(x.extra))
+    return Sound(tracks=tracks, source_format=x.source_format, extra=dict(x.extra) if extra is None else extra)
+
+
+def _sliced(x, tracks, is_sound, keep, length, rate):
+    if not is_sound or keep == [(0, length)]:
+        return _rebuild(x, tracks, is_sound)
+    extra = (window_timeline(x.extra, keep[0][0], rate, length * 1000.0 / rate)
+             if len(keep) == 1 else edited_timeline(x.extra))
+    return _rebuild(x, tracks, is_sound, extra)
 
 
 def _new_track(t, buf):
@@ -362,7 +370,7 @@ def _overlap_add(a, b, h):
         buf = h.alloc_bytes(len(enc))
         buf[:] = enc
         out.append(_new_track(x, buf))
-    return _rebuild(a, out, sa)
+    return _rebuild(a, out, sa, edited_timeline(a.extra) if sa else None)
 
 
 # ================================================================ монтаж
@@ -391,7 +399,7 @@ def cut(x, start, end=None, units='samples', limits: Limits = DEFAULT, state=Non
         buf = h.alloc_bytes((b - a) * bps)
         buf[:] = t.samples[a * bps:b * bps]
         out.append(_new_track(t, buf))
-    return _rebuild(x, out, is_sound)
+    return _sliced(x, out, is_sound, [(s, e)] if s < e else [], n, rate)
 
 
 def _ranges(ranges, units, rate, h):
@@ -417,7 +425,8 @@ def _ranges(ranges, units, rate, h):
         b = _pos(b, units, rate, h, 'end')
         if a > b:
             raise MalformedError('ranges: start > end')
-        out.append((a, b))
+        if a < b:
+            out.append((a, b))
     out.sort()
     merged = []
     for a, b in out:
@@ -427,6 +436,19 @@ def _ranges(ranges, units, rate, h):
         else:
             merged.append((a, b))
     return merged
+
+
+def _kept_ranges(removed, length):
+    keep = []
+    position = 0
+    for start, end in removed:
+        start, end = min(start, length), min(end, length)
+        if start > position:
+            keep.append((position, start))
+        position = end
+    if position < length:
+        keep.append((position, length))
+    return keep
 
 
 def delete(x, ranges, units='samples', limits: Limits = DEFAULT, state=None):
@@ -440,18 +462,12 @@ def delete(x, ranges, units='samples', limits: Limits = DEFAULT, state=None):
     h.touch('delete')
     rs = _ranges(ranges, units, rate, h)
     out = []
+    length = max(t.sample_count for t in tracks)
+    kept = _kept_ranges(rs, length)
     for t in tracks:
         bps = bytes_per_sample(t.sample_format)
         n = t.sample_count
-        keep = []
-        pos = 0
-        for a, b in rs:
-            a, b = min(a, n), min(b, n)
-            if a > pos:
-                keep.append((pos, a))
-            pos = max(pos, b)
-        if pos < n:
-            keep.append((pos, n))
+        keep = kept if n == length else _kept_ranges(rs, n)
         total = sum(b - a for a, b in keep)
         h.require_shape(1, t.sample_rate, total, t.sample_format)
         buf = h.alloc_bytes(total * bps)
@@ -461,7 +477,7 @@ def delete(x, ranges, units='samples', limits: Limits = DEFAULT, state=None):
             buf[o:o + ln] = t.samples[a * bps:b * bps]
             o += ln
         out.append(_new_track(t, buf))
-    return _rebuild(x, out, is_sound)
+    return _sliced(x, out, is_sound, kept, length, rate)
 
 
 def concat(items, limits: Limits = DEFAULT, state=None):
@@ -508,7 +524,18 @@ def concat(items, limits: Limits = DEFAULT, state=None):
             buf[o:o + ln] = t.samples
             o += ln
         out.append(_new_track(first, buf))
-    return _rebuild(items[0], out, is_sound)
+    if not is_sound or len(items) == 1:
+        return _rebuild(items[0], out, is_sound)
+    nonempty = [item for item, (tracks, _) in zip(items, parts) if any(t.sample_count for t in tracks)]
+    extra = dict(items[0].extra)
+    if len(nonempty) == 1:
+        for key in TIMELINE_FIELDS:
+            extra.pop(key, None)
+            if key in nonempty[0].extra:
+                extra[key] = nonempty[0].extra[key]
+    else:
+        extra = edited_timeline(extra)
+    return _rebuild(items[0], out, is_sound, extra)
 
 
 def repeat(x, count, limits: Limits = DEFAULT, state=None):
@@ -538,7 +565,7 @@ def repeat(x, count, limits: Limits = DEFAULT, state=None):
                 h.grind('repeat.copy')
             buf[k * ln:(k + 1) * ln] = src
         out.append(_new_track(t, buf))
-    return _rebuild(x, out, is_sound)
+    return _rebuild(x, out, is_sound, edited_timeline(x.extra) if is_sound and count != 1 else None)
 
 
 def pad(x, before=0, after=0, units='samples', limits: Limits = DEFAULT, state=None):
@@ -562,7 +589,7 @@ def pad(x, before=0, after=0, units='samples', limits: Limits = DEFAULT, state=N
         buf = _silence_bytes(fmt, a + n + b, h)
         buf[a * bps:(a + n) * bps] = t.samples
         out.append(_new_track(t, buf))
-    return _rebuild(x, out, is_sound)
+    return _rebuild(x, out, is_sound, edited_timeline(x.extra) if is_sound and (a or b) else None)
 
 
 # ================================================================ анализатор отрезков

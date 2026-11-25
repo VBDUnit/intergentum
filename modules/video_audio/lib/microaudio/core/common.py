@@ -336,6 +336,27 @@ class Sound:
         return max((t.duration_ms for t in self.tracks))
 
 
+TIMELINE_FIELDS = ('time_origin_ms', 'source_duration_ms', 'time_basis')
+
+
+def window_timeline(extra, first_sample, sample_rate, duration_ms):
+    """Metadata for a non-empty contiguous window, on the input's sample clock."""
+    result = dict(extra)
+    result['time_origin_ms'] = extra.get('time_origin_ms', 0.0) + first_sample * 1000.0 / sample_rate
+    if 'time_origin_ms' not in extra:
+        result.setdefault('source_duration_ms', duration_ms)
+    return result
+
+
+def edited_timeline(extra):
+    """Start a local timeline when there is no continuous mapping to the input."""
+    result = dict(extra)
+    result.pop('time_origin_ms', None)
+    result.pop('source_duration_ms', None)
+    result['time_basis'] = 'edited'
+    return result
+
+
 def deinterleave(h: Homeostasis, data, channels: int, bps: int):
     """Интерливнутый буфер LRLR... → список из channels моно-буферов.
 

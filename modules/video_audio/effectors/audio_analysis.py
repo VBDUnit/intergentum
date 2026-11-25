@@ -173,7 +173,8 @@ class SpectrogramImageSession(SingleShotSession):
             if layout.plot_size[1] < sound.track_count * 2:
                 visualizer.channel_padding = 0
             plot, metadata = visualizer.render(sound, layout.plot_size, start, end)
-            w, h, data = spectrogram_axes.draw(layout, plot, metadata, (sound.extra or {}).get('time_origin_ms', 0))
+            w, h, data = spectrogram_axes.draw(layout, plot, metadata, sound.extra.get('time_origin_ms', 0),
+                                              sound.extra.get('time_basis'))
         else:
             (w, h, _, data), _ = visualizer.render(sound, (width, height), start, end)
         return rawimage.to_chunk(w, h, [bytes(data)], source_format='spectrogram')

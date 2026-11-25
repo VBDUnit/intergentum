@@ -9,6 +9,8 @@
 - `tracks` — список дорожек `{samples: число отсчётов, role: роль канала}`;
 - `duration_ms` — длительность самой длинной дорожки, миллисекунды (float);
 - `source_format` — из какого формата раскодирован (`wav`, `mp3`, …; пусто — сгенерирован или собран).
+- `time_origin_ms`, `source_duration_ms`, `time_basis` — необязательная шкала отсчётов;
+  для кодированных вложений переносится отдельной метой `video_audio.audio_timeline`.
 
 Сырого звука без этой меты нет: эффекторы отказывают «сведения о сыром звуке не найдены» (арх §6). Сторона без ядра:
 файл импортируют процесс системы и воркер пула."""
@@ -16,9 +18,11 @@ from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.video_audio import formats
 from modules.video_audio.lib import microaudio
+from modules.video_audio.lib.microaudio.core.common import TIMELINE_FIELDS, window_timeline
 
 PCM_KEY = 'video_audio.pcm'
-TIMELINE = ('time_origin_ms', 'source_duration_ms')
+TIMELINE_KEY = 'video_audio.audio_timeline'
+VIDEO_TRACK_KEY = 'video_audio.video_audio_track'
 
 
 class PcmError(ValueError):
@@ -27,6 +31,22 @@ class PcmError(ValueError):
 
 def hint_of(sample_format):
     return f'audio/pcm_{sample_format}'
+
+
+def timeline(extra):
+    return {key: extra[key] for key in TIMELINE_FIELDS if key in extra}
+
+
+def attached_timeline(chunk):
+    found, value = chunk.meta.find_visible(TIMELINE_KEY)
+    return timeline(value) if found and isinstance(value, dict) else {}
+
+
+def set_attached_timeline(chunk, extra):
+    fields = timeline(extra)
+    if fields:
+        chunk.meta.set(AREA_SEMILOCAL, TIMELINE_KEY, fields)
+    return chunk
 
 
 def describe(sound):
@@ -41,7 +61,7 @@ def describe(sound):
             'tracks': [{'samples': count, 'role': track.channel_role} for count, track in zip(counts, tracks)],
             'duration_ms': max(counts) * 1000.0 / first.sample_rate,
             'source_format': sound.source_format or '',
-            **{key: sound.extra[key] for key in TIMELINE if key in sound.extra}}
+            **timeline(sound.extra)}
 
 
 def to_chunk(sound):
@@ -92,7 +112,7 @@ def from_values(meta, data, name):
                                      channel_role=track.get('role') or 'mono'))
         offset += size
     return microaudio.Sound(made, source_format=meta.get('source_format') or None,
-                            extra={key: meta[key] for key in TIMELINE if key in meta})
+                            extra=timeline(meta))
 
 
 def window(source, meta, start, end):
@@ -112,9 +132,13 @@ def window(source, meta, start, end):
             raise PcmError('raw audio body ended inside a track')
         made.append(microaudio.Track(bytearray(data), rate, fmt, track.get('role') or 'mono'))
         offset += count * width
-    return microaudio.Sound(made, source_format=meta.get('source_format') or None,
-                            extra={'time_origin_ms': meta.get('time_origin_ms', 0.0) + start * 1000.0 / rate,
-                                   'source_duration_ms': meta.get('source_duration_ms', meta['duration_ms'])})
+    extra = timeline(meta)
+    if any(track.sample_count for track in made):
+        extra = window_timeline(extra, start, rate, meta['duration_ms'])
+    else:
+        extra.pop('time_origin_ms', None)
+        extra.setdefault('source_duration_ms', meta['duration_ms'])
+    return microaudio.Sound(made, source_format=meta.get('source_format') or None, extra=extra)
 
 
 async def read(chunk):
