@@ -8,6 +8,8 @@
   чанками их собственного кодека, как есть (не отдаётся файлом — сырьём), субтитры текстом; `with_images` — ещё и кадры картинкой, не больше `max_images` (конвенция извлекателей);
 - `converter_video_keyframes` — маршрутизируемый (арх §9.1: выход — N кадров независимо от длины ролика, перемотка
   к ключевым — дёшево);
+- `converter_video_overview_frames` — тот же отбор со сроком для автоматического запроса;
+- `converter_video_overview` — текстовые сведения контейнера без декода дорожек;
 - `converter_video_subtitles` — реплики текстом (немаршрутизируемый);
 - анализаторы: длительность, размер кадра, частота кадров — числа или None; дорожки, декодируемость, субтитры, сведения
   целиком — структуры.
@@ -21,6 +23,8 @@ from modules.video_audio.effectors.common import HEAD_DURATION, PYTHON_COST, VID
 CONTAINERS = ('mp4', 'quicktime', 'x_matroska', 'webm', 'mp2t')
 NUMBERS = ('duration_ms', 'width', 'height', 'frame_rate')
 INFO_DURATION = HEAD_DURATION * 12
+#: Предел кадрам внутри построения запроса. Явные тулы сохраняют обычный таймаут декодера.
+OVERVIEW_FRAMES_DURATION = 60.0
 _MEASUREMENT = Schema((Field('value', 'any', description='Число или None, если определить его нельзя'),))
 _BOOL = Schema((Field('value', 'bool'),))
 _INFO = Schema((Field('container', 'str'), Field('duration_s', 'any'), Field('width_px', 'any'),
@@ -56,6 +60,9 @@ def effectors(settings, processes):
     ]
     outputs = formats.AUDIO_HINTS + ('text/plain', 'image/bgra8')
     extract = ExternalClass('modules.video_audio.effectors.external_environment.video', 'ExtractSession')
+    keyframes = ExternalClass('modules.video_audio.effectors.external_environment.video', 'KeyframesSession')
+    sampling = base + (Field('count', 'int', default=settings.keyframes.count),
+                       Field('exact', 'bool', default=False))
     for name in CONTAINERS:
         hint = formats.BY_NAME[name].hint
         made.append(Converter(name=f'converter_video_{name}_extract', session=extract,
@@ -67,19 +74,22 @@ def effectors(settings, processes):
                                                  Field('exact', 'bool', default=False)) + _span(),
                               routable=False, lossy=False, **pool))
     made += [
+        Converter(name='converter_video_overview',
+                  session=ExternalClass('modules.video_audio.effectors.external_environment.video', 'OverviewSession'),
+                  pairs={hint: 'text/plain' for hint in hints}, parameters=base, routable=False, lossy=True,
+                  execution=EXECUTION_POOL_ONLY, cost=PYTHON_COST, max_duration=INFO_DURATION),
+        Converter(name='converter_video_overview_frames', session=keyframes,
+                  pairs={hint: 'image/bgra8' for hint in hints}, parameters=sampling + _span(),
+                  routable=False, lossy=True, **(pool | {'max_duration': OVERVIEW_FRAMES_DURATION})),
         Converter(name='converter_video_keyframes',
-                  session=ExternalClass('modules.video_audio.effectors.external_environment.video', 'KeyframesSession'),
+                  session=keyframes,
                   pairs={hint: 'image/bgra8' for hint in hints},
-                  parameters=base + (Field('count', 'int', default=settings.keyframes.count),
-                                     Field('exact', 'bool', default=False),
-                                     Field('subtitles', 'bool', default=False)) + _span(),
+                  parameters=sampling + (Field('subtitles', 'bool', default=False),) + _span(),
                   routable=True, lossy=True, **pool),
         Converter(name='converter_video_keyframes_subtitles',
-                  session=ExternalClass('modules.video_audio.effectors.external_environment.video', 'KeyframesSession'),
+                  session=keyframes,
                   pairs=tuple((hint, out) for hint in hints for out in ('image/bgra8', 'text/plain')),
-                  parameters=base + (Field('count', 'int', default=settings.keyframes.count),
-                                     Field('exact', 'bool', default=False),
-                                     Field('subtitles', 'bool', default=True)) + _span(),
+                  parameters=sampling + (Field('subtitles', 'bool', default=True),) + _span(),
                   routable=False, lossy=True, **pool),
         Converter(name=storyboard.EFFECTOR,
                   session=ExternalClass('modules.video_audio.effectors.external_environment.video', 'StoryboardSession'),

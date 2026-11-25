@@ -575,6 +575,7 @@ class CompressionRun:
         data = {'chunk': self._chunk_data(chunk, names)}
         options = _TEMPLATE_OPTIONS
         if result is not None:
+            data['chunk']['attachment_caption'] = originals.attachment_value(chunk, originals.CAPTION) or ''
             data['result'] = self._chunk_data(result, None, context_meta={})
             known = {f'result.meta.{key}': value for key, value in data['result']['meta'].items()}
             options = dataclasses.replace(options, known_values=known)

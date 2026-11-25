@@ -3,7 +3,7 @@
 # Дополнение к политике инференса (арх video_audio §6, арх inference §7.3).
 # Нативность определяется по MIME в запросе, пределы проверяет владелец типа.
 # Звук: закодированный → PCM → нативное вложение или представление спектра.
-# Видео: нативная доставка, ключевые кадры или заглушка.
+# Видео: нативная доставка, раскадровка или сведения из контейнера.
 
 [meta]
 name = "video_audio"
@@ -100,13 +100,24 @@ when = { assert = "bool.all", inners = [
 ] }
 action = "pass_through"
 
-# Ключевые кадры передаются по обычной политике модуля картинок.
+# Пробная раскадровка проходит обычную политику картинок. При отказе возвращаемся к исходному контейнеру.
 [[conversion]]
 when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "video/" } },
-    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "video.is_decodable" } },
+    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "accepted_types", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["image/png"] } } } },
+    { assert = "dict.value_asserts", key = "modules", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["images"] } } },
 ] }
-action = { kind = "convert_direct", effector = "converter_video_keyframes" }
+action = { kind = "convert_direct", effector = "converter_video_overview_frames" }
+result_note = "video_audio.overview_summary"
+final_when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "form", inner = { assert = "str.value_in", values = ["native"] } },
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/png"] } },
+    { assert = "dict.value_asserts", key = "accepts_type", inner = { assert = "any.value_in", values = [true] } },
+] }
+
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "video/" } }
+action = { kind = "convert_direct", effector = "converter_video_overview" }
 
 [[conversion]]
 when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "video/" } }

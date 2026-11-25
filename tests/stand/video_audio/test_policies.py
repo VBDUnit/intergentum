@@ -34,10 +34,10 @@ class PoliciesStand(VideoAudioStandCase):
             self.tree(item['action']['chunk_assertion'])
             self.assertIsNotNone(self.effector(item['action']['effector']), item['action'])
 
-    async def first(self, chunk, hint, model, economy=0):
+    async def first(self, chunk, hint, model, economy=0, modules=('video_audio', 'images')):
         rules = self.load('.inference_politics', 'video_audio.toml')['conversion']
         policy = {'chunk': chunk, 'type': hint, 'model': model, 'accepts_type': hint in model['accepted_types'],
-                  'economy': economy}
+                  'economy': economy, 'modules': list(modules)}
         for rule in rules:
             if await self.kernel.rules.kernel_check_assertion_tree_async(self.tree(rule['when']), policy) is True:
                 return rule['action']
@@ -66,6 +66,9 @@ class PoliciesStand(VideoAudioStandCase):
         seeing = {'accepted_types': ['text/plain', 'image/png', 'video/mp4']}
         self.assertEqual(await self.first(mp4, 'video/mp4', seeing), 'pass_through')
         different_format = {'accepted_types': ['text/plain', 'image/png', 'video/webm']}
-        self.assertEqual((await self.first(mp4, 'video/mp4', different_format))['effector'], 'converter_video_keyframes')
-        broken = self.chunk(b'\x00\x00\x00\x18ftypisom' + bytes(64), 'video/mp4', 'mp4')
-        self.assertEqual(await self.first(broken, 'video/mp4', {'accepted_types': ['text/plain']}), 'stub')
+        self.assertEqual((await self.first(mp4, 'video/mp4', different_format))['effector'],
+                         'converter_video_overview_frames')
+        self.assertEqual((await self.first(mp4, 'video/mp4', different_format, modules=('video_audio',)))['effector'],
+                         'converter_video_overview')
+        self.assertEqual((await self.first(mp4, 'video/mp4', {'accepted_types': ['text/plain']}))['effector'],
+                         'converter_video_overview')

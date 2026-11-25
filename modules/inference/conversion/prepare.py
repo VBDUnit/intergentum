@@ -6,13 +6,15 @@
 Данные условия — словарь: `chunk` — сам чанк (утверждения `chunk.*` и распознавания контент-модулей работают
 по нему как есть), `type` — тип по байтам (дверь распознавания ядра; не распознан или неоднозначен — подсказка чанка),
 `provider`, `model` (`name`, `modalities`, `limits`, `accepted_types`), `economy` и `accepts_type` (тип чанка входит в
-`model.accepted_types`). Правила — по порядку уровней, первое сработавшее
+`model.accepted_types`), `modules` — список загруженных модулей. Правила — по порядку уровней, первое сработавшее
 применяется. Результат `convert_*` — новый чанк, он прогоняется заново; терминалы — действия без конвертации и «эффектор
 вернул тот же чанк» (как `pass_through`). Если маршрут не найден, эффектор отказал или результат не прошёл
 `result_when` (то же окружение с новым чанком), пробуется следующее правило на прежнем чанке.
 `final_when` откладывает принятие до готовой формы. Одну такую ветку можно попробовать в пределах оставшихся
 переходов. При её отклонении исходный чанк ветки и счётчик переходов восстанавливаются, а проверка идёт дальше
 по текущему списку. Условие видит итоговый чанк, его форму (`form`) и вход ветки (`branch_input`).
+`result_note` добавляет в текстовую или нативную форму строку из полулокальной меты результата успешного звена.
+Заметки отклонённой ветки отбрасываются вместе с её формой.
 Потолок принятых переходов — `[multimodal.policy].max_passes`: превышен — ERROR
 `inference.policy_pass_cap` с цепочкой правил, генерация не запускается (как у действия `error`).
 
@@ -48,6 +50,8 @@ OCTET_STREAM = 'application/octet-stream'
 _SUBSTITUTION = re.compile(r'\{\{\s*([A-Za-z_][\w.]*)\s*\}\}')
 #: Свойства чанка, видимые подстановкой `{{chunk.*}}`.
 CHUNK_FIELDS = ('type_hint', 'size', 'visible_name', 'extension')
+#: Подпись звена выражает краткий результат и не превращается в самостоятельный документ.
+RESULT_NOTE_LIMIT = 600
 
 
 @dataclasses.dataclass(frozen=True)
@@ -221,6 +225,23 @@ class _Outcome:
     operator_stop: bool = False
 
 
+def _add_notes(outcome, notes):
+    if not notes or outcome.form.kind not in (FORM_TEXT, FORM_NATIVE):
+        return outcome
+    note = '\n'.join(filter(None, (*notes, outcome.form.note)))
+    return dataclasses.replace(outcome, form=dataclasses.replace(outcome.form, note=note))
+
+
+def _result_note(chunk, name):
+    """Отбор по области и владельцу: одноимённая мета другого происхождения не считается результатом звена."""
+    if not name:
+        return ''
+    owner = name.partition('.')[0]
+    return next((value.strip()[:RESULT_NOTE_LIMIT] for key, value in chunk.meta.pairs()
+                 if key.area == AREA_SEMILOCAL and key.owner == owner and key.name == name
+                 and isinstance(value, str)), '')
+
+
 @dataclasses.dataclass
 class _PolicyRun:
     ctx: object
@@ -249,6 +270,7 @@ class _PolicyRun:
     async def walk_async(self, data, chain, *, trial=False):
         name = self.original.visible_name
         failed = [] if trial else None
+        notes = []
         while True:
             chunk, content_type = data['chunk'], data['type']
             for rule in self.policy:
@@ -259,11 +281,11 @@ class _PolicyRun:
                     continue
                 if rule.kind == rules.PASS_THROUGH:
                     form = await _final_async(self.ctx, chunk, content_type, self.original, self.family)
-                    return _Outcome(form, chunk)
+                    return _add_notes(_Outcome(form, chunk), notes)
                 if rule.kind == rules.PASS_THROUGH_AS_TEXT:
                     form = await _as_text_async(chunk)
                     if form is not None:
-                        return _Outcome(form, chunk)
+                        return _add_notes(_Outcome(form, chunk), notes)
                     continue
                 if rule.kind == rules.STUB:
                     return _Outcome(Form(FORM_STUB, text=name, name=name), chunk, rule.operator)
@@ -290,18 +312,21 @@ class _PolicyRun:
                 if rule.result_tree is not None and await self.ctx.kernel_check_assertion_tree_async(
                         rule.result_tree, candidate) is not True:
                     continue
+                note = _result_note(result, rule.result_note)
                 if same:
                     form = await _final_async(self.ctx, given, content_type, self.original, self.family)
                     outcome = _Outcome(form, given)
                     if not speculative or await self._accepted_async(rule, outcome, chunk):
-                        return outcome
+                        return _add_notes(outcome, [*notes, note] if note else notes)
                     continue
 
                 if speculative:
                     outcome = await self.walk_async(candidate, chain + [rule.label], trial=True)
                     if await self._accepted_async(rule, outcome, chunk):
-                        return outcome
+                        return _add_notes(outcome, [*notes, note] if note else notes)
                     continue
+                if note:
+                    notes.append(note)
                 chain.append(rule.label)
                 if len(chain) > self.limit:
                     self._abort(PASS_CAP, f'рекурсивный прогон политики превысил max_passes = {self.limit}', chain)
@@ -336,7 +361,7 @@ async def prepare_async(ctx, messages, provider, info, economy, *, activity_id=N
     accepted_types = family.accepted_types(info.modalities)
     model = {'name': info.name, 'modalities': list(info.modalities), 'limits': dict(info.limits),
              'accepted_types': list(accepted_types)}
-    base = {'provider': provider.name, 'model': model, 'economy': economy}
+    base = {'provider': provider.name, 'model': model, 'economy': economy, 'modules': list(modules)}
     destination = (provider.name, provider.family, info.name, info.base_name, info.modalities, accepted_types,
                    _limits_key(model['limits']), economy)
     capacity = state.SETTINGS.multimodal.policy.cache_entries
@@ -381,8 +406,8 @@ async def _noted_async(ctx, form, original, final):
     target = form.media_type if form.kind == FORM_NATIVE else await content_type_async(ctx, final)
     if source == target:
         return form
-    return dataclasses.replace(form, converted=True,
-                               note=state.SETTINGS.render.converted_note.format(source=source, target=target))
+    label = state.SETTINGS.render.converted_note.format(source=source, target=target)
+    return dataclasses.replace(form, converted=True, note='\n'.join(filter(None, (label, form.note))))
 
 
 def _compress_meta(pairs, name):

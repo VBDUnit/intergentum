@@ -133,6 +133,7 @@ class VideoCompressStand(VideoAudioStandCase):
         out = await self.effector('converter_video_keyframes_subtitles').invoke_async(
             self.golden('video.mkv', 'video/x-matroska'), {'count': 3})
         self.assertEqual([chunk.type_hint for chunk in out], ['image/bgra8', 'text/plain'])
+        self.assertTrue(out[1].text.startswith('Subtitle track 0 ('))
         self.assertIn('Hello', out[1].text)
         alone = await self.effector('converter_video_keyframes_subtitles').invoke_async(
             self.golden('video.mp4', 'video/mp4'), {'count': 2})

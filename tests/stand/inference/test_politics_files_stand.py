@@ -196,6 +196,35 @@ class PoliticsFilesTest(InferenceStandCase):
         self.enterContext(mock.patch.object(prepare, '_convert_async', side_effect=record))
         return calls
 
+    async def test_video_overview_reports_delivered_samples_or_container_tracks(self):
+        video = Path(__file__).resolve().parents[1] / 'video_audio' / 'golden' / 'video.mkv'
+        source = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+            video.read_bytes(), type_hint='video/x-matroska', extension='mkv')
+        calls = self.record_conversions()
+        seeing = dataclasses.replace(self.media_model(), modalities=('text', 'image'))
+        image = await self.media_form(source, seeing, 'OPENAI_CHAT')
+        self.assertEqual((image.kind, image.media_type, image.name), ('native', 'image/png', source.visible_name))
+        self.assertIn('Storyboard contains 4 distinct sampled video frames.', image.note)
+        self.assertIn('Sampled 0:00:00.000', image.note)
+        self.assertIn('Audio tracks: 0 (', image.note)
+        self.assertIn('Subtitle tracks: 0 (', image.note)
+        self.assertIn('Frame captions use subtitle track 0.', image.note)
+
+        calls.clear()
+        blind = dataclasses.replace(seeing, modalities=('text',))
+        text = await self.media_form(source, blind, 'OPENAI_CHAT')
+        self.assertIn(f'Video {source.visible_name!r}. No video frames or audio are attached.', text.text)
+        self.assertIn('Audio tracks: 0 (', text.text)
+        self.assertNotIn('converter_video_overview_frames', [name for name, _, _ in calls])
+
+        calls.clear()
+        tiny = dataclasses.replace(seeing, limits={'image': {'max_bytes': 1}})
+        failed_image = await self.media_form(source, tiny, 'OPENAI_CHAT')
+        self.assertIn('converter_video_overview_frames', [name for name, _, _ in calls])
+        self.assertEqual(failed_image.kind, 'text')
+        self.assertIn('Subtitle tracks: 0 (', failed_image.text)
+        self.assertNotIn('Storyboard contains', failed_image.note)
+
     async def test_waveform_delivers_png_through_image_policy_and_the_wire_adapter(self):
         calls = self.record_conversions()
         wav = self.sample_wav()

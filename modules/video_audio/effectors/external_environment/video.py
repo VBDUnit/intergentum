@@ -115,6 +115,63 @@ def describe(session):
             'has_subtitles': any(t.supported for t in info.subtitle_tracks), 'error': ''}
 
 
+#: Компактный обзор оставляет длинный перечень дорожек явному video_info.
+OVERVIEW_TRACK_LIMIT = 4
+OVERVIEW_SUMMARY = 'video_audio.overview_summary'
+
+
+def _track_label(number, track):
+    language = (track.language or '')[:20]
+    if not language or language.casefold() == 'und' or not language.isascii() \
+            or not language.replace('-', '').isalnum():
+        language = 'unknown language'
+    codec = (track.codec or '')[:20]
+    if not codec or not codec.isascii() or any(not (char.isalnum() or char in '._-/') for char in codec):
+        codec = 'unknown codec'
+    return f'{number} ({language}, {codec})'
+
+
+def _track_list(label, tracks):
+    if not tracks:
+        return f'{label}: none.'
+    shown = ', '.join(_track_label(number, track)
+                      for number, track in enumerate(tracks[:OVERVIEW_TRACK_LIMIT]))
+    remaining = len(tracks) - OVERVIEW_TRACK_LIMIT
+    if remaining > 0:
+        shown += f', and {remaining} more'
+    return f'{label}: {shown}.'
+
+
+def _overview(info, *, interval=None, subtitles=False):
+    if info is None:
+        return 'Duration unknown. Audio and subtitle tracks unknown.'
+    estimated = info.video_tracks and _estimated_timeline(info.video_tracks[0])
+    duration = None if estimated else _measurement(info.duration)
+    if interval is not None:
+        start, end = interval
+        known = duration is not None and start <= end
+        times = f'Sampled {clock(start)} to {clock(end)}.' if known else 'Sampled interval unknown.'
+    else:
+        times = f'Duration {clock(duration)}.' if duration is not None else 'Duration unknown.'
+    tracks = ' ' + _track_list('Audio tracks', info.audio_tracks) + ' ' + _track_list(
+        'Subtitle tracks', info.subtitle_tracks)
+    return times + tracks + (' Frame captions use subtitle track 0.' if subtitles else '')
+
+
+class OverviewSession(SingleShotSession):
+    """Сведения из контейнера для запроса, в который не попали кадры."""
+
+    def process(self, input, parameters):
+        try:
+            with _open(input, parameters, video=None) as session:
+                info = session.info
+        except microvideo.DecodeError:
+            info = None
+        return TextChunk(f'Video {input.visible_name!r}. No video frames or audio are attached. '
+                         f'{_overview(info)} Use video_info for details or select a track by its '
+                         'zero-based number with video_extract_audio or video_subtitles.', type_hint='text/plain')
+
+
 def broken(error):
     """Сведения ролика, чей контейнер либа не разобрала: пусто, кадры не читаются, `error` — почему."""
     return {'container': '', 'duration_s': None, 'width_px': None, 'height_px': None, 'frame_rate_fps': None,
@@ -333,14 +390,22 @@ def _frames(input, parameters, count, with_subtitles):
     with _open(input, parameters, subtitles=0) as session:
         start, end = _frame_range(session, parameters)
         picked = list(_selected_frames(session, parameters, count, start, end))
+        info = session.info
     made = _frame_strip(picked, end)
-    if not with_subtitles:
+    text = ''
+    if with_subtitles and info.subtitle_tracks:
+        # Кадры + субтитры всего ролика отдельным текстом (сжатие ленты).
+        with _open(input, parameters, video=None, subtitles=0) as subtitles:
+            if subtitles.subtitles is not None:
+                text = cues_text(subtitles.subtitles.cues(None, None))
+    summary = _overview(info, interval=(start, end), subtitles=any(frame.caption for frame in picked))
+    made.meta.set(AREA_SEMILOCAL, OVERVIEW_SUMMARY, summary + ' Audio is separate. Use video_extract_audio or '
+                  'video_subtitles with a zero-based track number for a narrower interval.')
+    if not text:
         return [made]
-    # Кадры + субтитры всего ролика отдельным текстом (сжатие ленты: видео → картинка и текст, дальше — чужие
-    # юрисдикции, решение владельца 02.11).
-    with _open(input, parameters, video=None, subtitles=0) as subtitles:
-        text = cues_text(subtitles.subtitles.cues(None, None)) if subtitles.subtitles is not None else ''
-    return [made, TextChunk(text, type_hint='text/plain')] if text else [made]
+    label = _track_label(0, info.subtitle_tracks[0])
+    return [made, TextChunk(f'Subtitle track {label} from the video. Container timestamps.\n{text}',
+                            type_hint='text/plain')]
 
 
 def _frame_range(session, parameters):

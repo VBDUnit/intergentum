@@ -227,7 +227,7 @@ parameters = { value = 1 }
 aggregator = { kind = "SUM", type = "int" }
 overflow_assertion = { assert = "num.in_range", min = 65, max = 2147483647 }
 
-# --- видео, фаза 1: ключевые кадры + субтитры текстом (200) — дальше картинки жмёт модуль картинок, текст — механика
+# --- видео, фаза 1: ключевые кадры + субтитры текстом (240) — дальше картинки жмёт модуль картинок, текст — механика
 # сжатия текста ---
 
 [[contributions]]
@@ -237,8 +237,8 @@ phase = 1
 kind = "REPLACE_EACH"
 effector = "converter_video_keyframes_subtitles"
 chunk_assertion = { assert = "bool.all", inners = [{ assert = "video.is_content" }, { assert = "video.is_decodable" }] }
-priority = 200.0
-per_chunk_caption_template = "{[key frames of an earlier video]|[an earlier video, now its key frames]}"
+priority = 240.0
+attachment_caption_template = "{{result.meta.video_audio.overview_summary}}"
 
 [[contributions.action.batch_limits]]
 analyzer = "analyzer_any_constant"

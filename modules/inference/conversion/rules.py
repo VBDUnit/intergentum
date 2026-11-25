@@ -28,7 +28,7 @@ TEXT_PLAIN = 'text/plain'
 #: Секции файла дополнения: паспорт и правила конвертации; прочее — неизвестная секция (§7.3: оповещение и пропуск).
 META = 'meta'
 CONVERSION = 'conversion'
-RULE_FIELDS = frozenset(('when', 'action', 'result_when', 'final_when'))
+RULE_FIELDS = frozenset(('when', 'action', 'result_when', 'final_when', 'result_note'))
 ACTION_FIELDS = frozenset(('kind', 'effector', 'target', 'parameters'))
 
 
@@ -51,6 +51,7 @@ class Rule:
     result_tree: object = None
     final_tree: object = None
     operator: bool = False
+    result_note: str = ''
 
     @property
     def label(self):
@@ -114,12 +115,16 @@ def parse_rule(ctx, raw, source, index, *, operator=False):
     if 'action' not in raw:
         raise RuleError(f'{where}: нет действия (action)')
     action = _action(raw['action'], where)
-    for field in ('result_when', 'final_when'):
+    for field in ('result_when', 'final_when', 'result_note'):
         if field in raw and action['kind'] not in CONVERTS:
             raise RuleError(f'{where}: {field} допустим только при конвертации')
+    note = raw.get('result_note', '')
+    if 'result_note' in raw and (not isinstance(note, str) or '.' not in note
+                                 or not all(part.isidentifier() and part.isascii() for part in note.split('.'))):
+        raise RuleError(f'{where}: result_note — имя полулокального ключа с префиксом модуля')
     return Rule(source=source, index=index, tree=_condition(ctx, raw, 'when', where),
                 result_tree=_condition(ctx, raw, 'result_when', where), final_tree=_condition(ctx, raw, 'final_when', where),
-                operator=operator, **action)
+                result_note=note, operator=operator, **action)
 
 
 def parse_rules(ctx, items, source, *, operator=False):
