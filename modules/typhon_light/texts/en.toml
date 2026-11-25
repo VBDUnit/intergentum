@@ -4,7 +4,7 @@
 # No wording names the protection mechanism, its counters or ceilings (arch II.3.3).
 
 [templates]
-reminder = "{Reminder|Keep in mind|Note}: {everything is forbidden here except|here everything is forbidden except} values, if/for/while, comprehensions, f-strings, top-level `def` with defaults and keyword arguments, `dict(name=value)`, `dir(obj)`, `hasattr(obj, name)`, `try/except/else/finally`, `raise`, `assert`, `del`, built-in functions, `math`, `tre`, `import`/`from` (math, tre), `print`, `exit(value)`."
+reminder = "{Reminder|Keep in mind|Note}: {everything is forbidden here except|here everything is forbidden except} values, if/for/while, comprehensions, f-strings, top-level `def` with defaults and keyword arguments, `dict(name=value)`, `dir(obj)`, `hasattr(obj, name)`, `getattr(obj, name[, default])`, `try/except/else/finally`, `raise`, `assert`, `del`, built-in functions, `math`, `tre`, `import`/`from` (math, tre), `print`, `exit(value)`."
 stopped = "{The script was stopped|Execution was interrupted}: too much work, too much data, too long a run or too deep a recursion. {Simplify the algorithm or reduce the input data; rewrite recursion as a loop with a stack|Cut the number of steps or the amount of data; replace deep recursion with a loop and a stack}."
 internal = "{Internal execution error|The executor failed}: no result was produced. The script itself is not at fault."
 regex_syntax_hint = "{The pattern itself seems to be wrong|The pattern is malformed}: it can be checked on its own with the re_check_syntax tool."

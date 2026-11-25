@@ -3,8 +3,9 @@
 """Прогон строки: правила доступа к файлам, хост библиотеки, исход (арх §0.6, §7; решение архитектора 20.10 по
 доступу к файлам).
 
-Встроенные правила открывают каталог вложений и собственную папку данного запуска. Относительные пути
-в аргументе paths разрешаются от рабочей папки. Стартовое место определяется правилами данного запуска.
+Встроенные правила открывают каталог вложений и собственную папку данного запуска. Относительные декларации
+`paths` разрешаются от рабочей папки, зафиксированной при создании инструментальной активности. Стартовое место
+определяется свёрнутыми правилами данного запуска.
 Папку системных шрифтов ОС «только чтение» модуль ставит сам (решение владельца 03.11, `fonts`): команды,
 рисующие текст, видят шрифты ОС; фильтр двери шрифтов — в доступе к файлам (`access.FsAccess`). Объявил агент ровно
 этот путь сам — правило модуля не ставится, фильтр двери действует всё равно.
@@ -15,8 +16,12 @@
 правил, библиотека отвергает — молча открытым доступ не становится. Пределы разбора — настройки модуля, одни у хоста,
 процесса оболочки и утверждений (`limits()`). Сбои снятия и завершения, накопленные хостом, уходят оператору
 оповещениями."""
+from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_WARNING
+from kernel.tools import NotInToolBodyError
 from modules.safe_shell import catalog, state
+from modules.safe_shell.lib.path_access import BASE_KEY
+from modules.safe_shell.lib.path_access.tree import DeclarationError, declarations, effective_rules, path_key, spell_absolute
 from modules.safe_shell.schema import SYSTEM_FONTS
 from modules.safe_shell.lib.safeshell.guarded import GuardSetupError, build_rules, normalize
 from modules.safe_shell.lib.safeshell.host import Host
@@ -24,10 +29,7 @@ from modules.safe_shell.lib.safeshell.lexer import Limits
 
 #: Режим папки системных шрифтов ОС — только чтение (решение владельца 03.11).
 FONTS_MODE = 'ro'
-#: Режимы аргумента `paths` (как у TyphonHeavy) → режимы библиотеки.
-MODES = {'r': 'ro', 'w': 'wo', 'rw': 'rw'}
 CLOSED = ('deny', 'hide_and_deny')
-DOT_SEGMENTS = frozenset(('.', '..'))
 WORKING_DIR_VARIABLE = 'working_dir'
 #: Потолок ожидания снятия процесса, секунды: дверь хоста после сигнала ждёт конец двух насосов и уборку — до трёх
 #: сроков `host.KILL_REAP_WAIT` по 5 с; меньший потолок оборвал бы уборку на середине и оставил талоны сиротами.
@@ -37,12 +39,9 @@ KILL_WAIT = 20.0
 class PathsError(ValueError):
     """Ошибочная строка `paths`, объявление пути вложения, конфликт режимов или отказ библиотеки."""
 
-    def __init__(self, *, line=None, reason=None, feed_path=None, conflict_path=None):
-        super().__init__(line or reason or feed_path or conflict_path)
-        self.line = line
-        self.reason = reason
+    def __init__(self, *, feed_path=None):
+        super().__init__(feed_path)
         self.feed_path = feed_path
-        self.conflict_path = conflict_path
 
 
 def working_dir():
@@ -50,6 +49,20 @@ def working_dir():
     if not found or not isinstance(value, str) or not value:
         return None
     return value if state.CTX.kernel_is_absolute_path_atomic(value) else None   # `C:/…` и `//сервер/…` — тоже
+
+
+def bind_working_dir(payload):
+    activity = state.CTX.kernel_find_activity_atomic(payload.activity_id)
+    if activity is not None and activity.tool_owner == 'safe_shell' and activity.tool_name == 'run_shell_command':
+        activity.meta.set(AREA_SEMILOCAL, BASE_KEY, working_dir())
+
+
+def _active_base():
+    try:
+        activity = state.CTX.kernel_get_current_activity_atomic()
+    except NotInToolBodyError:
+        return working_dir()
+    return activity.meta.get(AREA_SEMILOCAL, BASE_KEY)
 
 
 def path_style():
@@ -60,13 +73,13 @@ def path_style():
     return state.HOST.style
 
 
-def font_rule(declared):
+def font_rule(declared, style):
     """Правило папки шрифтов ОС «только чтение» (`[]` — папка этой ОС неизвестна или агент объявил тот же путь сам)."""
     gate = state.FONTS
     if gate is None:
         return []
-    root = normalize(gate.root, '/', path_style())
-    if root is None or any(path == root for path, _mode in declared):
+    root = normalize(gate.root, '/', style)
+    if root is None or path_key(root, style.windows) in declared:
         return []
     return [(root, FONTS_MODE)]
 
@@ -78,50 +91,39 @@ def feed_directories():
     return ctx.kernel_call_module_function_atomic('files', 'feed_directories')
 
 
+def _normalize_declaration(entry, base_dir, style):
+    ctx = state.CTX
+    unc = (lambda path: normalize(path, '/', style)) if style.windows else None
+    path = spell_absolute(entry, base_dir, ctx.kernel_is_absolute_path_atomic, ctx.kernel_sanitize_path_atomic,
+                          normalize_unc=unc)
+    normalized = normalize(path, '/', style)
+    if normalized is None or normalized != path:
+        raise DeclarationError(entry, 'invalid')
+    return normalized
+
+
 def rules_for(paths_text, directories=None):
-    """Перечень правил и стартовое место прогона по аргументу `paths` → `(правила, место)`; иначе `PathsError`."""
-    base_dir = working_dir()
+    """Перечень правил и стартовое место прогона."""
+    base_dir = _active_base()
     style = path_style()
-    declared = []
-    for raw in (paths_text or '').splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        path, _, mode = line.rpartition(' ')
-        path = path.strip()
-        if not path or mode not in MODES or DOT_SEGMENTS & set(path.replace('\\', '/').split('/')):
-            # `.` и `..` — отказ, а не нормализация: роль проверяет строку как написана, и `/tmp/.. rw`, прошедший
-            # ограничение «начинается с /tmp», после нормализации открыл бы всю файловую систему (правила TyphonHeavy).
-            raise PathsError(line=line)
-        if not state.CTX.kernel_is_absolute_path_atomic(path):    # одно определение с ядром: `C:/…` — абсолютный
-            if base_dir is None:
-                raise PathsError(line=line)
-            path = base_dir.rstrip('/') + '/' + path
-        normalized = normalize(path, '/', style)
-        if normalized is None:
-            raise PathsError(line=line)     # не сводится к пути: «/» на его месте открыл бы всю файловую систему
-        declared.append((normalized, MODES[mode]))
+    declared = declarations(paths_text, lambda entry: _normalize_declaration(entry, base_dir, style),
+                            fold=style.windows)
     if directories is None:
         directories = feed_directories()
     mounts = []
     if len(directories) > 1:
         root, output_dir, *_ = directories
         mounts = [(root, 'ro'), (output_dir, 'rw')]
-        for path, _mode in declared:
-            if path == root or path.startswith(root + '/'):
-                raise PathsError(feed_path=path)
-    # Сравнение как в наборе правил библиотеки, где на Windows регистр не различается.
-    unique = {}
-    for path, mode in declared:
-        key = path.lower() if style.windows else path
-        previous = unique.setdefault(key, (path, mode))
-        if previous[1] != mode:
-            raise PathsError(conflict_path=path)
-    rules = mounts + font_rule(declared) + list(unique.values())
+        feed = path_key(root, style.windows)
+        for key, entry in declared.items():
+            if key[:len(feed)] == feed:
+                raise PathsError(feed_path=entry.source.path)
+    rules = effective_rules(declared, mounts + font_rule(declared, style), fold=style.windows)
     try:
         built = build_rules(rules, style=style)
     except GuardSetupError as error:
-        raise PathsError(reason=str(error)) from None
+        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'safe_shell.path_rules_rejected', {'reason': str(error)})
+        raise PathsError() from None
     place = normalize(base_dir, '/', style) if base_dir else None
     if place is None or built.набор.resolve(place) in CLOSED:
         place = directories[1] + '/temp' if mounts else '/'

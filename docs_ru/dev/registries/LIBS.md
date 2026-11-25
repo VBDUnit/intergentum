@@ -18,6 +18,7 @@
 | microviz | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
 | microbrowsing | download | 1.4.0 | поставка chromewire 2026-11-10 r9 (в системе — microbrowsing) | ready | да |  |
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
+| path_access | files | 0.2.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
 | vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
 | fontgate | graphics3d | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | micro3d | graphics3d | 1.0.3 | https://github.com/VBDUnit/micro3d | ready | да |  |
@@ -36,15 +37,17 @@
 | milieu_fs | python_scripts | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да |  |
 | fontgate | safe_shell | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | patchlib | safe_shell | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
+| path_access | safe_shell | 0.2.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
 | safeshell | safe_shell | 0.7.2 | поставка SafeShell 0.7.2 (13.11.2026): контекст прогона; снятие процесса при выгрузке | ready | да |  |
 | fontgate | typhon_heavy | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да |  |
-| typhon_heavy | typhon_heavy | 0.11.1 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
-| typhon_light | typhon_light | 0.6.11 | https://github.com/VBDUnit/TyphonLight | ready | да |  |
+| path_access | typhon_heavy | 0.2.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
+| typhon_heavy | typhon_heavy | 0.11.3 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
+| typhon_light | typhon_light | 0.6.13 | https://github.com/VBDUnit/TyphonLight | ready | да |  |
 | html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
-| microaudio | video_audio | 1.4.0 | поставка microaudio 1.4.0 (одно имя, probe → AudioInfo), 05.11; пометка внешней среды у host_default — хозяин | ready | да |  |
+| microaudio | video_audio | 1.5.2 | https://github.com/VBDUnit/microaudio | ready | да |  |
 | microimg | video_audio | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
-| microvideo | video_audio | 1.2.2 | поставка microvideo 1.2.2 (без audiocodec, на microaudio 1.4.0), 05.11; пометка внешней среды у host_default и mv_async — хозяин | checking | да |  |
+| microvideo | video_audio | 1.2.2 | https://github.com/VBDUnit/microvideo | checking | да |  |
 
 ## Ожидаемые либы (план; переезжают в таблицу по мере появления папок)
 

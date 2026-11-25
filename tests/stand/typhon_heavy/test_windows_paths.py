@@ -112,7 +112,7 @@ class HostSetupTest(HeavyStandCase):
     async def test_rejected_rule_gives_own_words_and_operator_notice(self):
         access = importlib.import_module(f'modules.{MODULE}.access')
         original = access.font_rule
-        access.font_rule = lambda declared: [('relative/fonts', 'ro')]
+        access.font_rule = lambda declared, fold: [('relative/fonts', 'ro')]
         self.addCleanup(setattr, access, 'font_rule', original)
         _, answer = await self.call(script='print(1)\n2')
         text = self.text_of(answer)

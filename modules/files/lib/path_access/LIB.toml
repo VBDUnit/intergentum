@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+name = "path_access"
+version = "0.2.0"
+source_repo = "оригинал — modules/files/lib/path_access"
+source_commit = ""
+status = "in_progress"
+mirrors = []
+binary_paths = []

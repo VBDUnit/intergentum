@@ -513,6 +513,30 @@ If a brief asks for those features, show the closest built-in result and ask the
 vector line drawing and a shaded raster frame. When delegating, pass on the requested format and the same
 choice. Agree on the scope with the requester before assigning or writing a custom exporter.
 
+### Resume a script render from a checkpoint
+
+Use `threed-modeling` for the `ThreeD` package right and the first preview. In a fresh call, use
+the current visible checkpoint name in `attachments` and point `source` to that file in your feed.
+This run checks the saved camera, then uses an explicit isometric view for comparison.
+
+~~~yaml
+tool: run_python
+packages: ThreeD
+attachments: panel.m3d
+inputs: "source: /mnt/attachments_in_feed_as_files/agent_example/panel.m3d"
+script: |
+  import bpy
+
+  m3d.load(source, replace=True)
+  assert bpy.context.scene.camera.name == "Panel camera"
+  assert len(bpy.data.objects["Panel"].data.polygons) == 1
+  print("checkpoint verified")
+  m3d.render(renderer="projection", view="iso", size=(160, 120), path=output_dir + "/panel-iso.png")
+~~~
+
+When the small frame is correct, start another call for each higher-quality variant. Give each
+call the same verified checkpoint and change one render setting.
+
 ## Verify
 
 - The picture shows what the user asked: subject in frame, not cut off, light from a sensible side.

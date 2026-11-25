@@ -21,7 +21,7 @@
 from .serotonin import Serotonin
 from .errors import TyphonError, ErrorKind
 from .lang.lexer import tokenize
-from .lang.parser import parse
+from .lang.parser import LITERAL_UNPACKING, parse
 from .lang import ast_nodes as ast
 from .config import depth_cost
 
@@ -57,6 +57,9 @@ class _NameWalker:
         # анализатор про псевдонимы этого прогона не знает — их назовут при `run`. Отбор по
         # именам делает тот, кто их назначил, то есть хост.
         self.member_calls = {}
+        # Привязку самой встройки проверяем после обхода области. Объявление или
+        # присваивание может находиться ниже вызова и попадать в его область видимости.
+        self._getattr_calls = set()
         # Обращение, у которого имя члена собрано на лету, — непрозрачно так же, как
         # eval/exec: список методов заведомо неполон, и молчать об этом нельзя.
         self.dynamic_members = False
@@ -273,6 +276,12 @@ class _NameWalker:
         self.assigns |= (вложенный.assigns & глобальные)
         self.uses_dynamic = self.uses_dynamic or вложенный.uses_dynamic
         self.dynamic_members = self.dynamic_members or вложенный.dynamic_members
+        if вложенный._getattr_calls:
+            self.serotonin.stress(len(вложенный._getattr_calls))
+            if "getattr" in локальные:
+                self.dynamic_members = True
+            else:
+                self._getattr_calls.update(вложенный._getattr_calls)
         for имя, члены in вложенный.member_calls.items():
             self.member_calls.setdefault(имя, set()).update(члены)
 
@@ -299,16 +308,28 @@ class _NameWalker:
             self.dynamic_members = True
 
     def _maybe_dynamic(self, call, level=0):
-        """eval(...)/exec(...): литеральную строку-код разбираем рекурсивно; вычисляемую — слепое пятно."""
+        """Учесть косвенное чтение членов и вложенные исходники."""
         func = call.func
-        if isinstance(func, ast.Name) and func.id in ("dir", "hasattr"):
+        if not isinstance(func, ast.Name):
+            return
+        if func.id == "getattr":
+            if (len(call.args) in (2, 3) and not call.keywords
+                    and isinstance(call.args[0], ast.Name)
+                    and isinstance(call.args[1], ast.Str)):
+                имя, член = call.args[0].id, call.args[1].value
+                self.serotonin.stress(len(имя))
+                self.serotonin.stress(len(член))
+                self._getattr_calls.add((имя, член))
+            else:
+                self.dynamic_members = True
+        elif func.id in ("dir", "hasattr"):
             if (func.id == "hasattr" and len(call.args) == 2
                     and isinstance(call.args[0], ast.Name)
                     and isinstance(call.args[1], ast.Str)):
                 self.member_calls.setdefault(call.args[0].id, set()).add(call.args[1].value)
             else:
                 self.dynamic_members = True
-        if isinstance(func, ast.Name) and func.id in ("eval", "exec") and call.args:
+        elif func.id in ("eval", "exec") and call.args:
             arg = call.args[0]
             if isinstance(arg, ast.Str):
                 try:
@@ -322,9 +343,10 @@ class _NameWalker:
                     # запрещённого, — сознательно: при появлении нового вида ошибки он по
                     # умолчанию полетит наружу, а не будет тихо съеден (INTERNAL — тоже
                     # наружу: неожиданная ошибка библиотеки не есть «непрозрачный код»).
-                    if e.kind != ErrorKind.SYNTAX:
+                    if not (e.kind == ErrorKind.SYNTAX
+                            or (e.kind == ErrorKind.PYTHON_MISMATCH and e.mismatch == LITERAL_UNPACKING)):
                         raise
-                    self.uses_dynamic = True      # кривой код внутри — считаем непрозрачным
+                    self.uses_dynamic = True      # отказ во вложенном исходнике виден только при запуске
                     return
                 self.walk(sub, False, level)      # подмешиваем имена из вложенного кода
             else:
@@ -348,6 +370,13 @@ def analyze_names(serotonin, module):
     """
     w = _NameWalker(serotonin)
     w.walk(module, False)
+    if w._getattr_calls:
+        if "getattr" in w.functions or "getattr" in w.assigns or w.uses_dynamic:
+            w.dynamic_members = True
+        else:
+            for имя, член in w._getattr_calls:
+                serotonin.stress(1)
+                w.member_calls.setdefault(имя, set()).add(член)
     free = w.reads - w.assigns - _external_names() - set(w.functions) - w.locals
     члены = {имя: sorted(набор) for имя, набор in w.member_calls.items()}
     return (w.reads, w.assigns, free, w.uses_dynamic, члены, w.dynamic_members,
@@ -366,8 +395,8 @@ class AnalyzeResult:
                       собирается трогать у объектов. Регистрация типов даёт полный список
                       возможностей ДО запуска, поэтому политика хоста может сверить одно с
                       другим и не пустить скрипт, который хочет лишнего;
-      dynamic_members — обращение через точку, у которого объект не назван именем
-                      (`f().метод`, `x[0].метод`). Тогда member_calls НЕПОЛОН;
+      dynamic_members — обращение с неназванным объектом, вычисляемым именем члена
+                      или неоднозначной привязкой getattr. Тогда member_calls НЕПОЛОН;
       functions     — словарь {имя подпрограммы: число параметров}. Скрипт объявляет их
                       сам, поэтому в `free` они не входят;
       locals        — frozenset имён, локальных для функций (параметры и присваиваемые в

@@ -171,6 +171,8 @@ def _public_functions(ctx):
     functions = (
         ('canonize_path', api.canonize_path, 'Канонизировать путь от базы: ссылки по одному компоненту, выход за '
          'базу и неоднозначности Windows — отказ; прав не проверяет.', FUNCTION_NON_ATOMIC),
+        ('write_path_key', api.write_path_key, 'Компонентный ключ канонического пути для сравнения целей записи '
+         'на принимающем носителе; прав не проверяет.', FUNCTION_NON_ATOMIC),
         ('is_virtual_path', api.is_virtual_path, 'Путь на виртуальном носителе (лентовые точки, тома в ОЗУ)? Та же '
          'логика, что утверждение path.on_virtual: относительный — от рабочей папки, путь канонизуется; → bool.',
          FUNCTION_NON_ATOMIC),

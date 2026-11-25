@@ -26,12 +26,13 @@ import unicodedata
 from . import ast_nodes as ast
 from .tokens import Tok, KEYWORDS
 from .lexer import tokenize
-from ..errors import TyphonError, ErrorKind
+from ..errors import TyphonError, ErrorKind, Position
 from ..config import depth_cost
 from ..values.DANGER_parse_numbers import parse_int_digits
 
 # Порог гейта по длине идентификатора — тот же, что в лексере (см. его комментарий).
 _ИМЯ_БИТ = 12
+LITERAL_UNPACKING = "literal-unpacking"
 
 
 # ─── конструкции Python, которых в Typhon нет ───
@@ -619,8 +620,9 @@ class _Parser:
             try:
                 элементы = self._элементы_with_в_скобках()
             except TyphonError as e:
-                if e.kind not in (ErrorKind.SYNTAX, ErrorKind.PYTHON_MISMATCH):
-                    raise                                  # выгорание не глотается
+                if (e.kind not in (ErrorKind.SYNTAX, ErrorKind.PYTHON_MISMATCH)
+                        or e.mismatch == LITERAL_UNPACKING):
+                    raise
                 self.i = место
                 элементы = None
         if элементы is None:
@@ -701,10 +703,12 @@ class _Parser:
             elts.append(self._parse_star_or_expr())
         return self._new(ast.Tuple, elts, pos=p)
 
-    def _parse_star_or_expr(self):
+    def _parse_star_or_expr(self, *, star_min_bp=0):
         if self._at_op("*"):
             p = self._advance().position
-            return self._new(ast.Starred, self.parse_expr(), pos=p)
+            if star_min_bp and self._at_name("not"):
+                self._error("invalid syntax", self._cur().position)
+            return self._new(ast.Starred, self.parse_expr(star_min_bp), pos=p)
         return self.parse_expr()
 
     def _starts_star_or_expr(self):
@@ -1148,7 +1152,8 @@ class _Parser:
         if t.type == Tok.FSTRING:
             self._advance()
             is_raw, template = t.value
-            return self._parse_fstring(is_raw, template, t.position)
+            body_pos = getattr(t, "body_pos", None) or t.position
+            return self._parse_fstring(is_raw, template, t.position, body_pos)
         if t.type == Tok.NAME:
             if t.value == "True":
                 self._advance(); return self._new(ast.Const, True, pos=t.position)
@@ -1198,22 +1203,20 @@ class _Parser:
         p = self._advance().position                      # (
         if self._at_op(")"):
             self._advance(); return self._new(ast.Tuple, [], pos=p)
-        first = self.parse_expr()
+        first = self._parse_star_or_expr(star_min_bp=_BP_COMPARE + 1)
         if self._генератор_ли():
+            if isinstance(first, ast.Starred):
+                self._error("iterable unpacking cannot be used in a comprehension", first.pos)
             # 0.11.1: `(x for x in xs)` — генераторное выражение, вычисляется СРАЗУ, как
             # список: цена та же, что у `[x for x in xs]`, ленивости нет.
             gens = self._parse_comp_clauses()
             self._expect_op(")")
             return self._new(ast.ListComp, first, gens, pos=p)
         if self._at_op(","):
-            elts = [first]
-            while self._at_op(","):
-                self._advance()
-                if self._at_op(")"):
-                    break
-                elts.append(self.parse_expr())
-            self._expect_op(")")
+            elts = self._parse_display_elements(first, ")")
             return self._new(ast.Tuple, elts, pos=p)
+        if isinstance(first, ast.Starred):
+            self._error("cannot use starred expression here", first.pos)
         self._expect_op(")")
         return first                                 # просто группировка
 
@@ -1221,19 +1224,38 @@ class _Parser:
         p = self._advance().position                      # [
         if self._at_op("]"):
             self._advance(); return self._new(ast.List, [], pos=p)
-        first = self.parse_expr()
+        first = self._parse_star_or_expr(star_min_bp=_BP_COMPARE + 1)
         if self._at_name("for"):
+            if isinstance(first, ast.Starred):
+                self._error("iterable unpacking cannot be used in a comprehension", first.pos)
             gens = self._parse_comp_clauses()
             self._expect_op("]")
             return self._new(ast.ListComp, first, gens, pos=p)
+        elts = self._parse_display_elements(first, "]")
+        return self._new(ast.List, elts, pos=p)
+
+    def _parse_display_elements(self, first, closing):
+        """Проверить форму литерала прежде, чем сообщить о распаковке."""
         elts = [first]
+        starred = first if isinstance(first, ast.Starred) else None
         while self._at_op(","):
             self._advance()
-            if self._at_op("]"):
+            if self._at_op(closing):
                 break
-            elts.append(self.parse_expr())
-        self._expect_op("]")
-        return self._new(ast.List, elts, pos=p)
+            element = self._parse_star_or_expr(star_min_bp=_BP_COMPARE + 1)
+            if starred is None and isinstance(element, ast.Starred):
+                starred = element
+            elts.append(element)
+        self._expect_op(closing)
+        if starred is not None:
+            self._literal_unpacking(starred.pos)
+        return elts
+
+    def _literal_unpacking(self, pos):
+        self._error(_отказ(
+            "Unpacking values with * in a list or tuple is unavailable here. "
+            "List the items explicitly, for example (rgb[0], rgb[1], rgb[2], 1.0)."),
+            pos, mismatch=LITERAL_UNPACKING)
 
     def _parse_dict_or_comp(self):
         p = self._advance().position                      # {
@@ -1287,7 +1309,7 @@ class _Parser:
 
     # ───────── f-строки ─────────
 
-    def _parse_fstring(self, is_raw, template, pos):
+    def _parse_fstring(self, is_raw, template, pos, body_pos):
         parts = []
         buf = []
         i = 0
@@ -1309,7 +1331,7 @@ class _Parser:
                     buf.append("{"); i += 2; continue
                 if buf:
                     parts.append(decode("".join(buf))); buf = []
-                field_parts, i = self._parse_fstring_field(template, i + 1, pos)
+                field_parts, i = self._parse_fstring_field(template, i + 1, pos, body_pos)
                 parts.extend(field_parts)
                 continue
             if c == "}":
@@ -1321,7 +1343,7 @@ class _Parser:
             parts.append(decode("".join(buf)))
         return self._new(ast.FString, parts, pos=pos)
 
-    def _parse_fstring_field(self, template, start, pos):
+    def _parse_fstring_field(self, template, start, pos, body_pos):
         """Разобрать поле `{ … }` ЧЕСТНО. Один проход с КОРРЕКТНЫМ пропуском строковых литералов
         (экранирование `\\<символ>` и тройные кавычки) и учётом скобок находит, где КОНЧАЕТСЯ
         выражение, — первый на глубине скобок 0 терминатор: ':' (формат), '!r/!s/!a' (преобразование),
@@ -1362,7 +1384,6 @@ class _Parser:
         if expr_end is None:
             self._error("f-string: expecting '}'", pos)
 
-        expr_text = template[start:expr_end]
         term = template[expr_end]
 
         if term == "=":                                      # отладочная форма {expr=}
@@ -1370,10 +1391,10 @@ class _Parser:
             while marker < n and template[marker] in " \t":
                 marker += 1
             debug_literal = template[start:marker]           # «expr=» с пробелами как в исходнике
-            conv, spec, j = self._read_conv_spec(template, marker, n, pos)
+            conv, spec, j = self._read_conv_spec(template, marker, n, pos, body_pos)
             if conv is None and spec is None:
                 conv = "r"                                   # {x=} без формата → repr
-            value = self._parse_embedded_expr(expr_text, pos)
+            value = self._parse_embedded_expr(template, start, expr_end, pos, body_pos)
             fv = self._new(ast.FormattedValue, value, conv, spec, pos=pos)
             return [debug_literal, fv], j
 
@@ -1384,10 +1405,10 @@ class _Parser:
             conv = template[j + 1]                           # r/s/a (проверено сканером)
             j += 2
         if j < n and template[j] == ":":
-            spec, j = self._read_fstring_spec(template, j + 1, pos)
+            spec, j = self._read_fstring_spec(template, j + 1, pos, body_pos)
         if j >= n or template[j] != "}":
             self._error("f-string: expecting '}'", pos)
-        value = self._parse_embedded_expr(expr_text, pos)
+        value = self._parse_embedded_expr(template, start, expr_end, pos, body_pos)
         return [self._new(ast.FormattedValue, value, conv, spec, pos=pos)], j + 1
 
     def _skip_string(self, template, i, n, pos):
@@ -1416,7 +1437,7 @@ class _Parser:
             j += 1
         self._error("f-string: unterminated string", pos)
 
-    def _read_conv_spec(self, template, k, n, pos):
+    def _read_conv_spec(self, template, k, n, pos, body_pos):
         """После отладочного '=' прочитать необязательные !преобразование и :формат, затем '}'.
         Вернуть (conv|None, spec|None, индекс_после_'}')."""
         while k < n and template[k] in " \t":
@@ -1429,12 +1450,12 @@ class _Parser:
             conv = template[k + 1]
             k += 2
         if k < n and template[k] == ":":
-            spec, k = self._read_fstring_spec(template, k + 1, pos)
+            spec, k = self._read_fstring_spec(template, k + 1, pos, body_pos)
         if k >= n or template[k] != "}":
             self._error("f-string: expecting '}'", pos)
         return conv, spec, k + 1
 
-    def _read_fstring_spec(self, template, start, pos):
+    def _read_fstring_spec(self, template, start, pos, body_pos):
         """Прочитать указатель формата после ':' до ЗАКРЫВАЮЩЕЙ '}' поля. Указатель — мини-f-строка:
         он может содержать вложенные поля `{expr[!conv][:spec]}`, которые ВЫЧИСЛЯЮТСЯ во время работы и
         собирают итоговую строку указателя (например, `{x:{width}.{prec}f}`). Литеральные куски
@@ -1450,7 +1471,7 @@ class _Parser:
             if c == "{":                                 # вложенное поле (без '{{'-экранирования:
                 if buf:                                  # литеральная '{' в указателе всё равно невалидна)
                     parts.append("".join(buf)); buf = []
-                field_parts, i = self._parse_fstring_field(template, i + 1, pos)
+                field_parts, i = self._parse_fstring_field(template, i + 1, pos, body_pos)
                 parts.extend(field_parts)
                 continue
             if c == "}":
@@ -1462,15 +1483,31 @@ class _Parser:
             return "".join(parts), i
         return self._new(ast.FString, parts, pos=pos), i  # иначе — мини-шаблон, соберётся при работе
 
-    def _parse_embedded_expr(self, text, pos):
-        text = text.strip()                          # ведущие/хвостовые пробелы поля {  x  } — не отступ
+    def _parse_embedded_expr(self, template, start, end, pos, body_pos):
+        raw = template[start:end]
+        text = raw.strip()                           # ведущие/хвостовые пробелы поля {  x  } — не отступ
         if text == "":
             self._error("f-string: valid expression required before '}'", pos)
         sub_tokens = tokenize(self.serotonin, text)
         sub = _Parser(self.serotonin, sub_tokens)
         sub.depth = self.depth                       # глубину продолжаем, не обнуляем
         sub._allow_del = self._allow_del             # и флаг `del` — тот же
-        return sub.parse_single_expression()
+        try:
+            return sub.parse_single_expression()
+        except TyphonError as error:
+            if error.kind != ErrorKind.PYTHON_MISMATCH or error.mismatch != LITERAL_UNPACKING:
+                raise
+            # Вложенный лексер отсчитал позицию от начала обрезанного выражения.
+            self.serotonin.stress(len(raw))
+            start += len(raw) - len(raw.lstrip())
+            self.serotonin.stress(start)
+            line = body_pos.line + template.count("\n", 0, start) + error.position.line - 1
+            column = error.position.column
+            if error.position.line == 1:
+                self.serotonin.stress(start)
+                previous_line = template.rfind("\n", 0, start)
+                column += (start + body_pos.column if previous_line < 0 else start - previous_line) - 1
+            self._literal_unpacking(Position(line, column))
 
     def _decode_escapes(self, s, pos):
         """Раскрыть escape-последовательности в литеральной части f-строки (\\n, \\t, \\xHH…).

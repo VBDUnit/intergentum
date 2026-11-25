@@ -99,14 +99,13 @@ class _Функция(object):
 _ЛИТЕРАЛ_ЧУЖОГО_ЯЗЫКА = {"null": "None", "true": "True", "false": "False",
                          "nil": "None", "undefined": "None"}
 
-# ⚠ ИМЕНА, КОТОРЫЕ ЕСТЬ В PYTHON, НО НЕТ ЗДЕСЬ: `next`, `getattr`, `open`, `ValueError`.
+# ⚠ ИМЕНА, КОТОРЫЕ ЕСТЬ В PYTHON, НО НЕТ ЗДЕСЬ: `next`, `vars`, `open`, `ExceptionGroup`.
 #
 # Берутся ИЗ САМОГО PYTHON (`dir(builtins)`), а не списком руками: список отстал бы от
 # версии интерпретатора.
 #
-# Прежнее решение было «`getattr` → не определено, чтобы агент не отличал фильтр от
-# опечатки». Оно ОТМЕНЕНО эталоном, п. 8: о `next` сказать «name 'next' is not defined» — ложь,
-# и ложь выдающая подмену: каждый питонист знает, что `next` определён. Честный ответ —
+# Прежнее решение «не определено, чтобы агент не отличал фильтр от опечатки»
+# отменено эталоном, п. 8: каждый питонист знает, что `next` определён. Честный ответ —
 # «заблокировано здесь». Настоящая опечатка по-прежнему даёт «not defined».
 import builtins as _питон_встройки
 _ВСТРОЙКИ_PYTHON = frozenset(dir(_питон_встройки))
@@ -1086,25 +1085,8 @@ class Evaluator:
         return ops.get_item(self.serotonin, container, key)
 
     def _attribute(self, node):
-        # чтение члена value.attr — по белому списку типа (см. resolve_member_read). Значение слева
-        # вычисляем всегда (побочные эффекты — как в Python). Метод без скобок в список чтения НЕ
-        # входит, поэтому `value.метод` (без вызова) по-прежнему даст чистую ошибку «нет такого члена».
         value = self.eval_node(node.value)
-        try:
-            getter = ops.resolve_member_read(self.serotonin, value, node.attr)
-        except TyphonError:
-            # Член не читается — но, может быть, это метод или функция модуля, взятая без
-            # скобок: `s = math.sqrt`. Тогда «нет такого атрибута» было бы неправдой.
-            from .values import DANGER_methods as methods
-            if methods.lookup(value, node.attr) is None:
-                raise
-            имя = ("%s.%s" % (node.value.id, node.attr) if isinstance(node.value, ast.Name)
-                   else "." + node.attr)        # слева выражение — называем только метод
-            raise TyphonError(
-                ErrorKind.PYTHON_MISMATCH,
-                "`%s` is a function, not a value: it can only be called. Write `%s(...)`. %s"
-                % (имя, имя, _ЭТО_НЕ_PYTHON), node.pos, mismatch="func-as-value")
-        return getter(self.serotonin)
+        return ops.read_member(self.serotonin, value, node.attr)
 
     # ───────── вызовы ─────────
 
@@ -1179,7 +1161,12 @@ class Evaluator:
         kwargs = {}
         for kw in kw_nodes:
             kwargs[kw.arg] = self.eval_node(kw.value)
-        return builtins.call(self, name, args, kwargs)
+        try:
+            return builtins.call(self, name, args, kwargs)
+        except TyphonError as error:
+            if error.kind != ErrorKind.BURNOUT and not self.вложенный_прогон:
+                error.приписать_позицию(name_node.pos)
+            raise
 
     # ───────── включения списков и словарей ─────────
 

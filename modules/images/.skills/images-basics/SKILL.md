@@ -1912,36 +1912,24 @@ tools:
             max: 2147483647
       paths:
         constraint: |
-          assert: str.split_each
-          separators: ["\n"]
+          assert: path.each_access
           inner:
             assert: bool.all
             inners:
-              - assert: str.length_in_range
-                min: 3
-                max: 4099
-              - assert: str.contains_none_of_chars
-                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-              - assert: bool.not
+              - assert: dict.value_asserts
+                key: mode
                 inner:
-                  assert: str.split_at_least_n
-                  separators: [" "]
-                  n: 3
-                  inner:
-                    assert: any.is_provided
-              - assert: str.suffix_from_last_in
-                marker: " "
-                values: ["r", "w", "rw"]
-              - assert: str.split_nth_asserts
-                separators: [" "]
-                n: 1
-                from_end: false
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
                 inner:
                   assert: bool.at_least_n
                   n: 1
                   inners:
                     - assert: path.inside
-                      dir: "{{global.working_dir}}"
+                      dir: "."
                     - assert: path.on_virtual
       inputs:
         constraint: |
@@ -1999,36 +1987,24 @@ tools:
                     case_sensitive: false
       paths:
         constraint: |
-          assert: str.split_each
-          separators: ["\n"]
+          assert: path.each_access
           inner:
             assert: bool.all
             inners:
-              - assert: str.length_in_range
-                min: 3
-                max: 4099
-              - assert: str.contains_none_of_chars
-                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-              - assert: bool.not
+              - assert: dict.value_asserts
+                key: mode
                 inner:
-                  assert: str.split_at_least_n
-                  separators: [" "]
-                  n: 3
-                  inner:
-                    assert: any.is_provided
-              - assert: str.suffix_from_last_in
-                marker: " "
-                values: ["r", "w", "rw"]
-              - assert: str.split_nth_asserts
-                separators: [" "]
-                n: 1
-                from_end: false
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
                 inner:
                   assert: bool.at_least_n
                   n: 1
                   inners:
                     - assert: path.inside
-                      dir: "{{global.working_dir}}"
+                      dir: "."
                     - assert: path.on_virtual
       context:
         constraint: |
@@ -2059,6 +2035,33 @@ For a size limit, photo label or markup, read `references/recipes.md` from the s
 
 So: a tiff, tga or bmp you received comes back as png after processing. If the user asks to "save as bmp" or "as
 webp", say before you start that the result will be png (or jpeg for photos) — not after.
+
+## Create a tiny PNG from RGB bytes
+
+When a script constructs pixels directly, declare `Pillow` and use `Image.frombytes`. Read the
+size and copy while the source is open. Close both images after checking and saving them.
+
+~~~yaml
+tool: run_python
+packages: Pillow
+script: |
+  from PIL import Image
+
+  source = Image.frombytes("RGB", (2, 1), bytes([255, 0, 0, 0, 255, 0]))
+  try:
+      copy = source.copy()
+      try:
+          assert copy.size == (2, 1)
+          assert copy.getpixel((0, 0)) == (255, 0, 0)
+          assert copy.getpixel((1, 0)) == (0, 255, 0)
+          copy.save(output_dir + "/rgb-check.png")
+      finally:
+          copy.close()
+          del copy
+  finally:
+      source.close()
+      del source
+~~~
 
 ## Choosing the output format
 

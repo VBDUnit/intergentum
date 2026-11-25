@@ -208,6 +208,13 @@ NAMES = or_empty(all_of(length(1, NAMES_MAX * (NAME_MAX + 1)), none_of(ZI), line
                                          'assert: str.split_each\nseparators: ["/"]\ninner:\n' + inner(_PART, 2)
                                          + '\n'))))
 
+#: Буквальный относительный каталог. Пустой компонент допустим только после единственного завершающего `/`.
+STRIP_PREFIX = or_empty(all_of(length(1, PATH_MAX), none_of(ZI + r'\n'),
+                               not_('assert: str.starts_with\nprefix: "/"\n'),
+                               not_('assert: str.contains\nfragment: "//"\n'),
+                               'assert: str.split_each\nseparators: ["/"]\ninner:\n'
+                               + inner(or_empty(_PART), 2) + '\n'))
+
 FORMAT = f'assert: str.value_in\nvalues: [{FORMATS}]\ncase_sensitive: false\n'
 #: Файл архива: путь в рабочей папке или на виртуальном диске с расширением архива (тул пишет архивы, не `.bashrc`).
 CREATE_DEST = or_empty(all_of(*PATH_FORM, f'assert: path.ext_in\nlist: "{ARCHIVE_EXTENSIONS}"\n', PLACE))
@@ -226,7 +233,7 @@ LOOK = (
 )
 CHANGE = (
     ('archive_extract', {'archive_path': ARCHIVE_EXTRACT, 'members': MEMBERS, 'dest': EXTRACT_DEST,
-                         'password': PASSWORD, 'overwrite': FLAG}),
+                         'password': PASSWORD, 'overwrite': FLAG, 'strip_prefix': STRIP_PREFIX}),
     ('archive_create', {'files': FILES, 'paths': PATHS, 'names': NAMES, 'format': FORMAT, 'dest': CREATE_DEST,
                         'overwrite': FLAG}),
 )

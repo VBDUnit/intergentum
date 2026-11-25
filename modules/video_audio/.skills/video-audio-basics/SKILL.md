@@ -2039,36 +2039,24 @@ tools:
             max: 2147483647
       paths:
         constraint: |
-          assert: str.split_each
-          separators: ["\n"]
+          assert: path.each_access
           inner:
             assert: bool.all
             inners:
-              - assert: str.length_in_range
-                min: 3
-                max: 4099
-              - assert: str.contains_none_of_chars
-                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-              - assert: bool.not
+              - assert: dict.value_asserts
+                key: mode
                 inner:
-                  assert: str.split_at_least_n
-                  separators: [" "]
-                  n: 3
-                  inner:
-                    assert: any.is_provided
-              - assert: str.suffix_from_last_in
-                marker: " "
-                values: ["r", "w", "rw"]
-              - assert: str.split_nth_asserts
-                separators: [" "]
-                n: 1
-                from_end: false
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
                 inner:
                   assert: bool.at_least_n
                   n: 1
                   inners:
                     - assert: path.inside
-                      dir: "{{global.working_dir}}"
+                      dir: "."
                     - assert: path.on_virtual
       inputs:
         constraint: |
@@ -2126,36 +2114,24 @@ tools:
                     case_sensitive: false
       paths:
         constraint: |
-          assert: str.split_each
-          separators: ["\n"]
+          assert: path.each_access
           inner:
             assert: bool.all
             inners:
-              - assert: str.length_in_range
-                min: 3
-                max: 4099
-              - assert: str.contains_none_of_chars
-                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-              - assert: bool.not
+              - assert: dict.value_asserts
+                key: mode
                 inner:
-                  assert: str.split_at_least_n
-                  separators: [" "]
-                  n: 3
-                  inner:
-                    assert: any.is_provided
-              - assert: str.suffix_from_last_in
-                marker: " "
-                values: ["r", "w", "rw"]
-              - assert: str.split_nth_asserts
-                separators: [" "]
-                n: 1
-                from_end: false
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
                 inner:
                   assert: bool.at_least_n
                   n: 1
                   inners:
                     - assert: path.inside
-                      dir: "{{global.working_dir}}"
+                      dir: "."
                     - assert: path.on_virtual
       context:
         constraint: |
@@ -2221,6 +2197,44 @@ deny: []
 
 Report the call, the restriction and the remaining work to the parent. Keep the same permissions when diagnosing
 the refusal.
+
+## Read one frame with OpenCV
+
+Use `packages: OpenCV`. Start with one supported clip and one frame. For a clip on disk, declare
+its path with read access. Keep spaces in the file name.
+
+~~~yaml
+tool: run_python
+packages: OpenCV
+paths: media/clip 1.mp4 r
+inputs: "input_path: media/clip 1.mp4"
+script: |
+  import cv2
+
+  cap = cv2.VideoCapture(input_path)
+  try:
+      if not cap.isOpened():
+          raise ValueError("Video could not be opened. Check the path and supported format.")
+      print("reading the first frame")
+      ok, frame = cap.read()
+      if not ok:
+          raise ValueError("Video opened but did not yield a frame.")
+      if not cv2.imwrite(output_dir + "/frame.png", frame):
+          raise ValueError("Frame could not be saved.")
+      print("frame saved")
+  finally:
+      cap.release()
+~~~
+
+For a clip from the feed, use these fields with the same script. Copy the clip's current visible
+name into both fields and put your agent ID in `input_path`.
+
+~~~yaml
+tool: run_python
+packages: OpenCV
+attachments: clip 1.mp4
+inputs: "input_path: /mnt/attachments_in_feed_as_files/agent_example/clip 1.mp4"
+~~~
 
 ## Content from outside
 

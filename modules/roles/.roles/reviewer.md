@@ -104,36 +104,24 @@ tools:
             max: 2147483647
       paths:
         constraint: |
-          assert: str.split_each
-          separators: ["\n"]
+          assert: path.each_access
           inner:
             assert: bool.all
             inners:
-              - assert: str.length_in_range
-                min: 3
-                max: 4099
-              - assert: str.contains_none_of_chars
-                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-              - assert: bool.not
+              - assert: dict.value_asserts
+                key: mode
                 inner:
-                  assert: str.split_at_least_n
-                  separators: [" "]
-                  n: 3
-                  inner:
-                    assert: any.is_provided
-              - assert: str.suffix_from_last_in
-                marker: " "
-                values: ["r"]
-              - assert: str.split_nth_asserts
-                separators: [" "]
-                n: 1
-                from_end: false
+                  assert: str.value_in
+                  values: ["r"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
                 inner:
                   assert: bool.at_least_n
                   n: 1
                   inners:
                     - assert: path.inside
-                      dir: "{{global.working_dir}}"
+                      dir: "."
                     - assert: path.on_virtual
       inputs:
         constraint: |
@@ -182,7 +170,7 @@ tools:
         constraint: |
           assert: str.value_in
           values: [files-read, images-basics, images-animation, images-vector, images-looking, images-color-diagnostics,
-                   images-choosing-a-door, archives-safety, documents-reading, threed-looking, threed-diagnostics]
+                   images-choosing-a-door, archives-safety, documents-reading, threed-looking, threed-diagnostics, python-scripting]
 ---
 # Role
 
@@ -222,6 +210,7 @@ For a SAT exchange file, ask the parent for the imported `.m3d` attachment and i
 After loading the matching skills, use `calculate` for an expression; `run_python` for a script
 (libraries come with skills; declared `paths` — read only, inside the working folder). Skills widen these with their libraries.
 These tools are also available when no skill matches the task.
+Load `python-scripting` for setting up a script and checking its inputs and results within your read-only access.
 For a package script, load the skill that grants the package and its `describe_package` documentation. Read the
 package overview and the relevant named `section` before using its API.
 

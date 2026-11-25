@@ -15,6 +15,8 @@ from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_WARNING
 from kernel.tools import ToolArgument
 from modules.safe_shell import shell, state, texts
+from modules.safe_shell.lib.path_access import ParseError
+from modules.safe_shell.lib.path_access.tree import DeclarationError
 from modules.safe_shell.lib.safeshell.host import WorkerDied
 from modules.safe_shell.lib.safeshell.parser import inspect
 from modules.safe_shell.progress import CURRENT, RunProgress
@@ -63,8 +65,15 @@ ARGUMENTS = (
     _argument('line', 'строка оболочки, можно многострочную', 'the shell line, possibly multi-line'),
     _argument('commands', 'имена команд через запятую — какие понадобятся (пусто — ни одной)',
               'comma-separated command names you will need (empty — none)'),
-    _argument('paths', 'реальные пути, нужные командам: по строке «путь режим», режим r, w или rw',
-              'real paths the commands need: one «path mode» per line, mode r, w or rw', optional=True),
+    _argument('paths', 'Реальные пути для команд. По одной записи «путь режим» на строку (r, w или rw). '
+              'Пробелы внутри пути можно писать как есть. С заголовком list: отдельной первой строкой можно '
+              'разделять записи также запятыми или точками с запятой после режима. В списке заключи путь в двойные '
+              'кавычки, если его имя содержит такой разделитель. Относительные пути считаются от рабочей папки.',
+              'Disk paths the commands need. Write one path and its mode per line, for example zip sequences r. '
+              'Keep spaces inside names. Modes are r, w, and rw. For comma or semicolon separation, start with '
+              'list: alone on the first line and put separators after the mode. Example list entry: '
+              '"zip sequences, final" r. Quote paths with spaces separately in the shell line. '
+              'Relative paths resolve from the working folder.', optional=True),
     _argument('context', 'зачем — что хотим узнать (для сжатия больших ответов)',
               'why — what we want to learn (used to compress large answers)', optional=True),
 )
@@ -140,11 +149,11 @@ async def run_shell_command(line, commands, paths=None, context=None):
     directories = shell.feed_directories()
     try:
         rules, place = shell.rules_for(paths, directories)
+    except (ParseError, DeclarationError) as error:
+        return _answer([texts.text('paths_rejected', reason=error.message(texts.language()))], None, used)
     except shell.PathsError as error:
-        refusal = (texts.text('bad_paths', line=error.line) if error.line is not None
-                   else texts.text('paths_feed', path=error.feed_path) if error.feed_path is not None
-                   else texts.text('paths_conflict', path=error.conflict_path) if error.conflict_path is not None
-                   else texts.text('paths_rejected', reason=error.reason))
+        refusal = (texts.text('paths_feed', path=error.feed_path) if error.feed_path is not None
+                   else texts.text('path_rules_rejected'))
         return _answer([refusal], None, used)
     try:
         progress = RunProgress(state.CTX, used)

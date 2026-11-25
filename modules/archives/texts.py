@@ -67,6 +67,20 @@ TEXTS = {
                              'the archive → attachment name):\n{lines}'},
     'extracted_disk': {'ru': 'распаковано в {dest}: файлов {count}, папок {dirs}.',
                        'en': 'extracted to {dest}: {count} files, {dirs} folders.'},
+    'strip_prefix_needs_dest': {'ru': 'Для strip_prefix укажите папку назначения dest.',
+                                'en': 'Set dest to an output folder when using strip_prefix.'},
+    'strip_prefix_invalid': {'ru': 'strip_prefix — относительный каталог внутри архива, например frames/camera/.',
+                             'en': 'strip_prefix must be a relative folder inside the archive, such as frames/camera/.'},
+    'strip_prefix_mismatch': {'ru': 'Член {member!r} находится вне каталога {prefix!r}. Уточните members или strip_prefix.',
+                              'en': 'Member {member!r} is outside {prefix!r}. Adjust members or strip_prefix.'},
+    'strip_prefix_collision': {'ru': 'Члены {first!r} и {second!r} конфликтуют по пути {target!r}. Уточните members.',
+                               'en': 'Members {first!r} and {second!r} conflict at {target!r}. Adjust members.'},
+    'extract_batch_stopped': {
+        'ru': 'Распаковка остановлена: результаты извлечения не соответствуют плану. '
+              'Уже записано в {dest}: файлов {count}, папок {dirs}.',
+        'en': 'Extraction stopped because the results did not match the plan. '
+              'Already written to {dest}: {count} files, {dirs} folders.',
+    },
     'skipped_existing': {'ru': 'Уже были и не перезаписаны (overwrite=false): {names}',
                          'en': 'Already present and not overwritten (overwrite=false): {names}'},
     'no_dest': {'ru': 'папка назначения {dest} недоступна: {error}', 'en': 'the destination {dest} is not usable: {error}'},

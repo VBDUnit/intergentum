@@ -178,6 +178,17 @@ def canonize(base, path):
     return ctx.kernel_call_module_function_non_atomic(FILES, CANONIZE, base, path)
 
 
+def write_path_key(path):
+    ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic(FILES):
+        raise Refusal(texts.text('no_dest', dest=path, error='the files module is not loaded'))
+    function = next((item for item in ctx.kernel_get_module_public_functions_atomic(FILES)
+                     if item.name == 'write_path_key' and item.function_class == FUNCTION_NON_ATOMIC), None)
+    if function is None:
+        raise Refusal(texts.text('no_dest', dest=path, error='the files module has no write_path_key'))
+    return ctx.kernel_call_module_function_non_atomic(FILES, function.name, path)
+
+
 def working_dir():
     found, value = state.CTX.kernel_global_try_get_atomic(WORKING_DIR)
     if not found or not value:

@@ -154,12 +154,15 @@ def _argument(name, en, ru):
 
 LOAD_SKILL = dict(
     name='load_skill',
-    description={'en': 'Load a skill: you get its instructions and the tools it needs. Load a skill when your task '
-                       'matches its description. Skills you can load:\n{{#lod}}{{skill_announces}}{{#or}}'
-                       '{{skill_announces_short}}{{#or}}{{skill_names}}{{/lod}}',
-                 'ru': 'Загрузить навык: получишь его инструкцию и нужные ему тулы. Загружай навык, когда задача '
-                       'подходит под его описание. Навыки, которые можно загрузить:\n{{#lod}}{{skill_announces}}'
-                       '{{#or}}{{skill_announces_short}}{{#or}}{{skill_names}}{{/lod}}'},
+    # Рендерер сравнивает длины веток до подстановок, поэтому у каждого уровня своя подпись списка.
+    description={'en': 'Load a skill when your task matches its description to get its instructions and tools.\n'
+                       '{{#lod}}Skills you can load, with their purpose and when to use them:\n{{skill_announces}}'
+                       '{{#or}}Skills and their purpose:\n{{skill_announces_short}}'
+                       '{{#or}}Skills: {{skill_names}}{{/lod}}',
+                 'ru': 'Загрузи навык, если он подходит задаче, чтобы получить инструкцию и нужные тулы.\n'
+                       '{{#lod}}Доступные навыки, их назначение и случаи применения:\n{{skill_announces}}'
+                       '{{#or}}Навыки и их назначение:\n{{skill_announces_short}}'
+                       '{{#or}}Навыки: {{skill_names}}{{/lod}}'},
     arguments=(_argument('skill_name', 'the name of the skill', 'имя навыка'),),
     external=True, required=True, default_timeout=TIMEOUT)
 

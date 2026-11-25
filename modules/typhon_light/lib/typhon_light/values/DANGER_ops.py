@@ -1324,6 +1324,12 @@ def resolve_member_read(serotonin, value, name):
     return getter
 
 
+def read_member(serotonin, value, name):
+    """Прочитать объявленный член с оплатой поиска и геттера."""
+    getter = resolve_member_read(serotonin, value, name)
+    return getter(serotonin)
+
+
 def resolve_member_write(serotonin, value, name):
     """Разрешить `value.name = ...` как ЗАПИСЬ члена по белому списку (зеркало).
     Берёт стресс (>=1), банит подчёркивания. Возвращает связанный сеттер (serotonin, new) -> None;

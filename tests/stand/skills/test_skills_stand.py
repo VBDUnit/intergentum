@@ -804,7 +804,7 @@ class AuthoringTest(SkillsStandCase):
         grants = """tools:
   - tool: create_file
     arguments:
-      path:
+      text:
         constraint: |
           assert: str.starts_with
           prefix: /reports
@@ -814,7 +814,7 @@ deny:
   - phantom_tool
 """
         answer = await self.check(self.draft('bad-rights', skill_text('bad-rights', grants=grants)))
-        self.assertIn('text', answer, 'обязательный аргумент без ограничения')
+        self.assertIn('the required argument path has no constraint', answer)
         self.assertIn('no_such_tool', answer)
         self.assertIn('set_role', answer, 'невыдаваемый тул')
         self.assertIn('phantom_tool', answer)
@@ -843,8 +843,8 @@ deny:
         self.assertEqual(self.call_module('roles', 'roles_check_rights', rights, ()), (), 'текст годится в блок как есть')
 
     async def test_build_tool_grant_lists_what_is_missing(self):
-        answer = await self.build('create_file', 'path:\n  assert: const.true\n')   # text у create_file обязателен
-        self.assertIn('text', answer)
+        answer = await self.build('create_file', 'text:\n  assert: const.true\n')
+        self.assertIn('the required argument path has no constraint', answer)
         self.assertNotIn('No problems found', answer)
         self.assertIn('not YAML', await self.build('write_file', 'path: [unclosed'))
 

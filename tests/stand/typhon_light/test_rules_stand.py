@@ -55,6 +55,15 @@ class AssertionsTest(TyphonStandCase):
                    'inner': {'assert': 'list.size_in_range', 'min': 2, 'max': 2}}
         self.assertIsNot(await self.check(by_code, {1, 2, 3}), True, 'множество {1, 0} — не список')
 
+    async def test_getattr_in_expression_and_code_assertions(self):
+        expression = {'assert': 'typhon.expression_is_true',
+                      'expression': 'getattr(tre.search("a", value), "string", "") == value'}
+        self.assertIs(await self.check(expression, 'abc'), True)
+        self.assertIsNot(await self.check(expression, 'xyz'), True)
+        code = {'assert': 'typhon.code_is_true', 'code': 'field = "p" + "i"\ngetattr(math, field) > value'}
+        self.assertIs(await self.check(code, 3), True)
+        self.assertIsNot(await self.check(code, 4), True)
+
     async def test_sync_check_refuses_typhon_node(self):
         tree = self.tree({'assert': 'typhon.regex_search', 'pattern': 'a'})
         self.assertFalse(tree.is_sync_allowed)
@@ -85,6 +94,14 @@ class EffectorsTest(TyphonStandCase):
         self.assertEqual(sub.text, 'a#b##c###')
         self.assertEqual(length, {'value': 9})
         self.assertEqual(doubled.size, 18, 'байты результатом — бинарный чанк')
+        self.assert_no_warnings(self.kernel)
+
+    async def test_getattr_in_expression_effector(self):
+        chunk = TextChunk('abc', type_hint='text/plain')
+        with as_module('tester'):
+            result = await self.effector('analyzer_any_typhon_expression').invoke_async(
+                chunk, {'expression': 'len(getattr(tre.search("b", value), "string", ""))'})
+        self.assertEqual(result, {'value': 3})
         self.assert_no_warnings(self.kernel)
 
 

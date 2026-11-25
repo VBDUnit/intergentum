@@ -60,6 +60,9 @@ CASES = {
     'members': (['', 'docs/*.pdf', 'src/', 'a.txt\nb.txt', '*', 'docs/*.pdf\n', 'Отчёт 2026.docx', 'm' * 4096,
                  _many(64)],
                 ['\n', 'a\rb', 'a\x00', 'a\u202eb', 'm' * 4097, _many(65), 'a\u2028b', 'a\x85b']),
+    'strip_prefix': (['', 'frames', 'frames/', 'frames/inside', 'Пролёт камеры/04/', 'n' * 255 + '/'],
+                     ['/frames', 'C:/frames', '../frames', 'frames/../other', 'frames//', 'frames/./other',
+                      'frames\\inside', 'frames*/', 'frames\n', 'frames/CON/', 'n' * 256]),
     # существующая папка — законна (решение владельца 03.11: `out`, сама рабочая папка); существующий файл — нет
     'extract_dest': (['', 'new', 'unpacked/2026', './x', 'a b/c', '@workdir/x', 'Отчёт/распаковано',
                       '/mnt/attachments_in_feed_as_files/agent_fixture/temp/unpacked', 'out', '.', '@workdir', 'out/..'],

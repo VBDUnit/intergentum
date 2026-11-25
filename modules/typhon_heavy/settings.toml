@@ -43,6 +43,10 @@ max_attachments = 16
 #@ help = { ru = "Сколько напечатанного скриптом повторяется в финальном сообщении; полный вывод остаётся в ленте тула.", en = "How much of the script's printed output is repeated in the final message; the full output stays in the tool feed." }
 #@ default = 20000
 max_console_chars = 20000
+#@ title = { ru = "Последняя отметка при остановке, символов", en = "Last script output on stop, characters" }
+#@ help = { ru = "Предел фрагмента с пометкой обрезки при отмене или таймауте, внутри общего потолка вывода. Ноль выключает фрагмент.", en = "Limit of the output fragment with its truncation mark on cancellation or timeout, within the overall output ceiling. Zero disables the fragment." }
+#@ default = 1024
+max_stop_console_chars = 1024
 #@ title = { ru = "Таймаут тула run_python по умолчанию, секунд", en = "Default timeout of the run_python tool, seconds" }
 #@ help = { ru = "Сроки тулов — механика ядра: оператор переопределяет их в [tool_timeouts]. Библиотеке модуль своего предела не даёт.", en = "Tool deadlines are a kernel mechanism: the operator overrides them in [tool_timeouts]. The module gives the library no limit of its own." }
 #@ default = 600

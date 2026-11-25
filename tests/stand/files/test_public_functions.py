@@ -17,6 +17,7 @@ from tests.stand.files._support import MODULE, FilesStandCase
 
 DECLARED = {
     'canonize_path': FUNCTION_NON_ATOMIC,
+    'write_path_key': FUNCTION_NON_ATOMIC,
     'is_virtual_path': FUNCTION_NON_ATOMIC,
     'get_known_dir': FUNCTION_NON_ATOMIC,
     'set_working_directory_pf': FUNCTION_NON_ATOMIC,

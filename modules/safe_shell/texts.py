@@ -31,16 +31,13 @@ FIXED = {
     'diagnostic_header': {'ru': '[диагностика]', 'en': '[stderr]'},
     'binary_output': {'ru': '[вывод двоичный — приложен файлом]', 'en': '[binary output — attached as a file]'},
     'refused': {'ru': 'строка не выполнена: {text}', 'en': 'the line was not run: {text}'},
-    'bad_paths': {'ru': 'аргумент paths — строки «путь режим»: путь без «.» и «..», режим r, w или rw; ошибка в «{line}»',
-                  'en': 'argument paths is lines «path mode»: a path without «.» and «..», mode r, w or rw; '
-                        'error in «{line}»'},
     'paths_feed': {'ru': 'путь {path} относится к папкам вложений. Убери его из paths. Доступ к вложениям зависит '
                          'от ленты. Если файл в другой ленте, попроси переслать его как вложение.',
                    'en': '{path} is an attachment path. Remove it from paths. Attachment access depends on the feed. '
                          'If the file is in another feed, ask for it as an attachment.'},
-    'paths_conflict': {'ru': 'для пути {path} указаны разные режимы доступа. Оставь один режим.',
-                       'en': 'path {path} has conflicting access modes. Specify one mode.'},
     'paths_rejected': {'ru': 'перечень путей не принят: {reason}', 'en': 'the path list was not accepted: {reason}'},
+    'path_rules_rejected': {'ru': 'Не удалось подготовить файловые правила запуска.',
+                            'en': 'The file rules for this run could not be prepared.'},
     'syntax_notes': {'ru': 'запрещено всё, кроме: конвейера `|`, связок `&&`, `||`, `;` и перевода строки, '
                            'перенаправлений `>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `&>`, переменных `$ИМЯ`, подстановки '
                            '`$(…)` и кавычек; необъявленная переменная — ошибка, а не пустая строка.',

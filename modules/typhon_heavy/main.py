@@ -57,11 +57,17 @@ def _tools(ctx):
 
 
 def _subscriptions(ctx):
-    from kernel.events import FORM_ASYNC_TASK
+    from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.modules import ALL_MODULES_LOADED, MODULE_SETTINGS_CHANGED
-    from modules.typhon_heavy import providers
-    from modules.typhon_heavy.handlers import lifecycle
-    state.SUBSCRIPTIONS = (ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_loaded, FORM_ASYNC_TASK),
+    from kernel.tools import TOOL_FINISHED
+    from modules.typhon_heavy import access, providers
+    from modules.typhon_heavy.handlers import lifecycle, stopped
+    # Добавление приложения будит подписчиков ленты. Другие финалы не получат буфер этой задачи.
+    emits = ('before_kernel_add_message_atomic', 'after_kernel_add_message_atomic')
+    state.SUBSCRIPTIONS = (ctx.kernel_subscribe_atomic('after_kernel_create_tool_activity_atomic',
+                                                       access.bind_working_dir, FORM_SYNC),
+                           ctx.kernel_subscribe_atomic(TOOL_FINISHED, stopped.on_tool_finished, FORM_SYNC, emits=emits),
+                           ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_loaded, FORM_ASYNC_TASK),
                            ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, providers.on_settings_changed,
                                                        FORM_ASYNC_TASK))
 

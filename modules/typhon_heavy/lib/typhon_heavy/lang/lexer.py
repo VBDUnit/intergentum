@@ -22,7 +22,7 @@
 
 import unicodedata
 
-from .tokens import Tok, Token, KEYWORDS
+from .tokens import Tok, Token, KEYWORDS, _FStringToken
 from ..errors import TyphonError, ErrorKind, Position
 from ..values.DANGER_parse_numbers import parse_int_digits, parse_float_text
 
@@ -99,9 +99,11 @@ class _Lexer:
             self.col += 1
         return c
 
-    def _emit(self, type_, value, position):
+    def _emit(self, type_, value, position, *, body_pos=None):
         self.serotonin.stress(1)            # стресс за токен
-        self.tokens.append(Token(type_, value, position))
+        token = (Token(type_, value, position) if body_pos is None
+                 else _FStringToken(type_, value, position, body_pos))
+        self.tokens.append(token)
 
     def _error(self, message, position=None, mismatch=None, debug=None):
         """Отказ разбора. С `mismatch` — расхождение с Python, без — обычная ошибка."""
@@ -474,6 +476,7 @@ class _Lexer:
         """f-строка: захватываем СЫРОЙ шаблон между кавычками, отслеживая `{…}`, `{{`/`}}`
         и вложенные скобки/строки внутри подстановок, чтобы правильно найти конец. Разбор
         самих выражений `{…}` — задача парсера (слой 4)."""
+        body_pos = self._pos()
         out = []
         while True:
             c = self._peek()
@@ -503,9 +506,10 @@ class _Lexer:
                 out.append(self._advance())
                 continue
             out.append(self._advance())
-        # Значение токена f-строки — пара (сырая?, шаблон): раскрывать ли escape в литеральных
+        # Позиция тела нужна для координат ошибок внутри подстановки.
+        # Флаг сырой строки определяет, раскрывать ли escape в литеральных
         # кусках, решает парсер (слой 4). Для сырой строки (rf"…") он их НЕ раскрывает.
-        self._emit(Tok.FSTRING, (is_raw, "".join(out)), start)
+        self._emit(Tok.FSTRING, (is_raw, "".join(out)), start, body_pos=body_pos)
 
     def _capture_fstring_expr(self, out, triple, start):
         """Захватить подстановку `{…}` целиком (включая закрывающую `}`), отслеживая

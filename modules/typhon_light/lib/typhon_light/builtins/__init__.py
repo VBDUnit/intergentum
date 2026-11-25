@@ -18,6 +18,7 @@ zip, reversed (ленивые — стресс поэлементно при о�
 import struct
 
 from ..errors import TyphonError, ErrorKind
+from ..lang.parser import LITERAL_UNPACKING
 from ..serotonin import stress_square
 from ..values import DANGER_ops as ops
 from .. import config
@@ -499,6 +500,21 @@ def _b_hasattr(ev, args, kwargs):
     return has_member(ev.serotonin, args[0], args[1])
 
 
+def _b_getattr(ev, args, kwargs):
+    _arity("getattr", args, 2, 3)
+    _no_kwargs("getattr", kwargs)
+    value, name = args[0], args[1]
+    s = ev.serotonin
+    if isinstance(name, str):
+        s.stress(len(name))                 # до хеша имени и формирования сообщения
+    try:
+        return ops.read_member(s, value, name)
+    except TyphonError as error:
+        if len(args) == 3 and error.kind == ErrorKind.TYPE and error.guest_type == "AttributeError":
+            return args[2]
+        raise
+
+
 def _b_dict(ev, args, kwargs):
     _arity("dict", args, 0, 1)
     s = ev.serotonin
@@ -969,7 +985,12 @@ def _run_nested(ev, code, name):
         # Обе строки: строку вызова впереди поставит инструкция скрипта, строка внутри
         # переданного текста — после (общий вид с TyphonHeavy):
         # `line 2: in the code passed to eval(), line 1: invalid syntax`.
-        raise TyphonError(ошибка.kind, "in the code passed to %s(), %s" % (name, ошибка.message),
+        message = "in the code passed to %s(), %s" % (name, ошибка.message)
+        if ошибка.kind == ErrorKind.PYTHON_MISMATCH and ошибка.mismatch == LITERAL_UNPACKING:
+            line, column = ошибка.position
+            detail = ошибка.message.removeprefix("line %d: " % line)
+            message = "in the code passed to %s() at line %d, column %d: %s" % (name, line, column, detail)
+        raise TyphonError(ошибка.kind, message,
                           None, mismatch=ошибка.mismatch, debug=ошибка.debug,
                           guest_type=ошибка.guest_type)
     result = None
@@ -1052,7 +1073,7 @@ _REGISTRY = {
     "bytes": _b_bytes,
     "Decimal": _b_decimal,
     "bool": _b_bool, "chr": _b_chr, "ord": _b_ord, "hex": _b_hex, "oct": _b_oct, "bin": _b_bin,
-    "dir": _b_dir, "hasattr": _b_hasattr,
+    "dir": _b_dir, "hasattr": _b_hasattr, "getattr": _b_getattr,
     "list": _b_list, "tuple": _b_tuple, "dict": _b_dict, "abs": _b_abs, "pow": _b_pow,
     "set": _b_set,
     "divmod": _b_divmod, "min": _b_min, "max": _b_max, "sum": _b_sum, "round": _b_round,

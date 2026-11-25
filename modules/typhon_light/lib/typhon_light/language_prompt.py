@@ -334,8 +334,10 @@ patterns, and you will spend attempts tuning the multipliers.
 ### Inspecting the allowed interface and handling errors
 
 `dir(obj)` lists public members; `hasattr(obj, name)` checks declared availability without
-calling a getter. Names starting OR ending in _ are forbidden; hasattr returns False for them.
-Methods cannot become values; getattr, vars, setattr and delattr are blocked.
+calling a getter. `getattr(obj, name)` reads the same declared value as dot access. Use
+`getattr(obj, name, default)` for a fallback when the member is missing. Other errors
+propagate. Names starting or ending with _ are forbidden. Call methods directly, for example
+`obj.method(...)`.
 
 Use ordinary try/except/else/finally, raise (including bare raise and raise ... from), and assert.
 Catch matching virtual exception types, tuples of them, or use bare except last. The binding

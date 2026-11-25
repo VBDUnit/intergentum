@@ -115,7 +115,8 @@ def _resolve(root, parts, path, limit_root=None, limit_parts=None):
         component = unicodedata.normalize('NFC', component)
         _check_component(component, path)
         candidate = join_path(root, stack + [component])
-        found = _run(act_names.FS_FILE_LINK_INFO_ACT_NAME, candidate)
+        # FAT32 has no links. Its lookup can fail when a parent of a new path does not exist yet.
+        found = None if vdisks.locate(candidate) is not None else _run(act_names.FS_FILE_LINK_INFO_ACT_NAME, candidate)
         target = None
         if found is not None and found.kind == 'link':
             depth += 1
@@ -158,6 +159,20 @@ def canonize_path(base, path):
     else:
         root, stack = _resolve(base_root, list(base_parts) + parts, path, base_root, list(base_parts))
     return join_path(root, stack)
+
+
+def write_path_key(path):
+    """Компонентный ключ канонического пути для сравнения ещё не созданных целей записи."""
+    if '{{' in path:
+        raise PathInvalid('a literal write target cannot contain a template opening')
+    target = router.target_of(path)
+    if target.volume is not None:
+        root, parts = split_path(vdisks.root_text(target.volume))
+        return (root, *parts, *(part.upper() for part in target.inner.split('/') if part))
+    root, parts = split_path(path)
+    if target.place is None and state.PLATFORM in ('win32', 'darwin'):
+        return (root.casefold(), *(part.casefold() for part in parts))
+    return (root, *parts)
 
 
 def is_virtual_path(path):

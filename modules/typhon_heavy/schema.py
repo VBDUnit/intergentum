@@ -33,6 +33,8 @@ class LimitsSettings:
     max_attachments: int = 16
     # Потолок вывода `print` в финальном сообщении тула, символов (арх II.8.4).
     max_console_chars: int = 20000
+    # Потолок последней отметки stdout при отмене или таймауте, внутри max_console_chars.
+    max_stop_console_chars: int = 1024
     # Таймаут по умолчанию для менеджера тулов. Оператор переопределяет его в `[tool_timeouts]`.
     tool_timeout_sec: int = 600
 

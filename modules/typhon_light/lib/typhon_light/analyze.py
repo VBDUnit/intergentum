@@ -21,7 +21,7 @@
 from .serotonin import Serotonin
 from .errors import TyphonError, ErrorKind
 from .lang.lexer import tokenize
-from .lang.parser import parse
+from .lang.parser import LITERAL_UNPACKING, parse
 from .lang import ast_nodes as ast
 from .config import depth_cost
 
@@ -280,9 +280,10 @@ class _NameWalker:
                     # запрещённого, — сознательно: при появлении нового вида ошибки он по
                     # умолчанию полетит наружу, а не будет тихо съеден (INTERNAL — тоже
                     # наружу: неожиданная ошибка библиотеки не есть «непрозрачный код»).
-                    if e.kind != ErrorKind.SYNTAX:
+                    if not (e.kind == ErrorKind.SYNTAX
+                            or (e.kind == ErrorKind.PYTHON_MISMATCH and e.mismatch == LITERAL_UNPACKING)):
                         raise
-                    self.uses_dynamic = True      # кривой код внутри — считаем непрозрачным
+                    self.uses_dynamic = True      # отказ во вложенном исходнике виден только при запуске
                     return
                 self.walk(sub, False, level)      # подмешиваем имена из вложенного кода
             else:

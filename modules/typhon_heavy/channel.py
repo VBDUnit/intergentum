@@ -21,10 +21,12 @@
 **Ссылки.** Слою правил библиотеки нужен `lstat` — сведения без разыменования ссылки (арх II.6.5 «Ссылки проверяет
 слой»): базовый акт ядра `fs.file.link_info` (письмо №7, вердикт архитектора 20.10; модуль файлов его затеняет). Имя
 не видно ему, но видно `fs.file.info` — виртуальная точка, ссылок там нет по построению."""
+import asyncio
 import errno
 
 from kernel.acts import names as act_names
-from kernel.acts.errors import ActNotRegisteredError, ActRefusedError
+from kernel.acts.errors import (ActBlockedError, ActNotAllowedError, ActNotRegisteredError, ActRefusedError,
+                                ActVetoedError)
 from kernel.serialization import kernel_deserialize_value_non_atomic, kernel_serialize_value_non_atomic
 from modules.typhon_heavy import fonts, state
 
@@ -48,10 +50,20 @@ STANDARD_TEXTS = {'ENOENT': 'No such file or directory', 'EACCES': 'Permission d
                   'EBUSY': 'Device or resource busy', 'EIO': 'Input/output error'}
 #: Текст для кода вне таблицы — общий ответ ОС «ошибка ввода-вывода».
 FALLBACK_TEXT = STANDARD_TEXTS['EIO']
+#: Акты ФС при добавлении диагностического текста могут сохранить класс исключения без числового errno.
+ERROR_TYPES = ((FileNotFoundError, errno.ENOENT), (FileExistsError, errno.EEXIST),
+               (IsADirectoryError, errno.EISDIR), (NotADirectoryError, errno.ENOTDIR),
+               (PermissionError, errno.EACCES))
 
 
 def _standard_text(number):
     return STANDARD_TEXTS.get(errno.errorcode.get(number, ''), FALLBACK_TEXT)
+
+
+def _error_number(error):
+    if error.errno:
+        return error.errno
+    return next((number for kind, number in ERROR_TYPES if isinstance(error, kind)), None)
 
 
 def _act(name):
@@ -203,24 +215,55 @@ FONT_READS = {'stat': _font_info, 'lstat': _font_info, 'list': _font_list, 'read
 #: Операции записи и их пути (номера аргументов): путь в папке шрифтов — отказ.
 WRITES = {'publish_begin': (0,), 'write': (0,), 'append': (0,), 'mkdir': (0,), 'rmdir': (0,), 'unlink': (0,), 'rename': (0, 1)}
 
+#: Запись в ленту становится видимой на publish_finish. Начало и порции потока идут во временное хранилище Files.
+MUTATIONS = frozenset(('write', 'append', 'mkdir', 'rmdir', 'unlink', 'rename', 'publish_finish'))
+#: Отказы проверки пути, доступа и предусловий операции. Остальные ошибки ввода-вывода могут прийти после изменения.
+BEFORE_MUTATION = frozenset((errno.ENOENT, errno.ENOTDIR, errno.EISDIR, errno.EEXIST, errno.ENOTEMPTY, errno.EACCES,
+                             errno.EPERM, errno.EROFS, errno.ENAMETOOLONG, errno.EXDEV))
 
-async def _perform(operation, args):
+
+class FileEffects:
+    def __init__(self):
+        self.possible = False
+
+
+async def _perform(operation, args, effects):
     """Операция канала: в папке шрифтов — только дверью шрифтов; остальное — файловыми актами как прежде."""
     if operation in FONT_READS and args and fonts.covers(args[0]):
         return await fonts.in_thread(FONT_READS[operation], *args)
     for index in WRITES.get(operation, ()):
         if index < len(args) and fonts.covers(args[index]):
             state.FONTS.refuse_write(args[index])
-    return await OPERATIONS[operation](*args)
+    perform = OPERATIONS[operation]
+    if effects is None or operation not in MUTATIONS:
+        return await perform(*args)
+    try:
+        value = await perform(*args)
+    except (ActBlockedError, ActNotAllowedError, ActNotRegisteredError, ActRefusedError):
+        raise
+    except ActVetoedError as error:
+        if error.phase == 'после':
+            effects.possible = True
+        raise
+    except OSError as error:
+        if _error_number(error) not in BEFORE_MUTATION:
+            effects.possible = True
+        raise
+    except (asyncio.CancelledError, Exception):
+        # Поток ОС мог успеть произвести изменение, пока тело теряло ответ.
+        effects.possible = True
+        raise
+    effects.possible = True
+    return value
 
 
-async def serve(request):
+async def serve(request, effects=None):
     """Обработчик запроса ядра (`on_core_request` библиотеки): байты запроса → байты ответа."""
     operation, *args = kernel_deserialize_value_non_atomic(request)
     try:
-        value = await _perform(operation, args)
+        value = await _perform(operation, args, effects)
     except OSError as error:
-        number = error.errno or EACCES
+        number = _error_number(error) or EACCES
         answer = ('error', number, _standard_text(number))
     except ActRefusedError:
         answer = ('error', EACCES, PERMISSION_DENIED)

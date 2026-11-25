@@ -8,6 +8,7 @@
 """
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -18,6 +19,24 @@ from tests.stand.typhon_heavy._support import MODULE as HEAVY, HeavyStandCase
 
 GRAPHICS = 'graphics3d'
 _SET = []
+CAMERA_SCENE = '''import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+bpy.ops.object.camera_add(location=(20, 0, 6))
+away = bpy.context.object
+away.name = "away"
+bpy.ops.object.camera_add(location=(0, 0, 6))
+chosen = bpy.context.object
+chosen.name = "chosen"
+'''
+# Нативный снимок сохраняет оптику при стандартном аспекте Blender 16:9.
+CAMERA_CAPTURES = '''def capture(folder, label, view=None):
+    path = folder + "/" + label
+    m3d.render(renderer="projection", view=view, size=(64, 36), mode="faces", path=path + ".png")
+    m3d.svg(view=view, size=(64, 36), edges="all", path=path + ".svg")
+    with open(path + ".txt", "w") as result:
+        result.write(m3d.ascii(view=view, cols=32, rows=9))
+'''
 
 
 def module_set():
@@ -50,6 +69,13 @@ class FacadeStand(HeavyStandCase):
         sections = {name for name, _ in package.groups}
         self.assertTrue({'cq_view', 'cq_edit', 'bpy_view', 'bpy_edit', 'trimesh_view', 'trimesh_edit'} <= sections,
                         sections)
+
+    async def test_describe_package_explains_camera_selection(self):
+        await self.catalog_ready()
+        _, answer = await self.call('describe_package', package='ThreeD', section='bpy_view')
+        text = self.text_of(answer)
+        self.assertEqual(text.casefold().count('omit both for the active camera'), 3, text)
+        self.assertIn('The native active camera remains available to m3d', text)
 
     async def test_script_builds_a_part_and_reads_the_scene(self):
         await self.catalog_ready()
@@ -298,6 +324,143 @@ m3d.save({str(saved)!r})
                 self.assertEqual(mapping.offset, (0.1, 0.2))
                 self.assertAlmostEqual(mapping.rotation, 90)
         self.assertEqual(scene.environment.node.texture.mapping.kind, 'latlong')
+
+    def assert_same_camera_capture(self, first, second):
+        for suffix in ('png', 'svg', 'txt'):
+            with self.subTest(format=suffix, first=first, second=second):
+                self.assertEqual(Path(self.work, f'{first}.{suffix}').read_bytes(),
+                                 Path(self.work, f'{second}.{suffix}').read_bytes())
+
+    async def test_assigning_bpy_camera_updates_renderers_and_checkpoint(self):
+        from modules.graphics3d.lib import micro3d
+        from modules.graphics3d.lib.micro3d.core.limits import Homeostasis
+        from modules.graphics3d.lib.micro3d.image.png import decode_png
+
+        await self.catalog_ready()
+        checkpoint = Path(self.work, 'selected.m3d')
+        script = CAMERA_SCENE + CAMERA_CAPTURES + f'''folder = {self.work!r}
+capture(folder, "away")
+bpy.context.scene.camera = chosen
+bpy.ops.object.camera_add(location=(30, 0, 6))
+bpy.data.objects.new("extra", bpy.data.cameras.new("Extra optics"))
+print(bpy.context.scene.camera.name)
+capture(folder, "chosen")
+capture(folder, "iso", view="iso")
+m3d.save({str(checkpoint)!r})
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertEqual(self.script_output(answer, 'stdout'), ['chosen\n'], self.text_of(answer))
+        self.assertTrue(checkpoint.is_file(), self.text_of(answer))
+        result = micro3d.decode_m3d(checkpoint.read_bytes()).scene
+        self.assertEqual(result.active_camera().name, 'chosen')
+
+        away = decode_png(Path(self.work, 'away.png').read_bytes(), Homeostasis())
+        chosen = decode_png(Path(self.work, 'chosen.png').read_bytes(), Homeostasis())
+        for image, visible in ((away, False), (chosen, True)):
+            center = (image.width * (image.height // 2) + image.width // 2) * image.channels
+            self.assertEqual(image.data[center:center + image.channels] != image.data[:image.channels], visible)
+        for label, visible in (('away', False), ('chosen', True)):
+            svg = Path(self.work, f'{label}.svg').read_text(encoding='utf-8')
+            xs = [float(x) for x in re.findall(r'[ML](-?\d+(?:\.\d+)?),', svg)]
+            self.assertTrue(xs, svg)
+            self.assertTrue(all(0 <= x < chosen.width for x in xs) if visible else max(xs) < 0, xs)
+        away_ascii = Path(self.work, 'away.txt').read_text(encoding='utf-8')
+        chosen_ascii = Path(self.work, 'chosen.txt').read_text(encoding='utf-8')
+        self.assertEqual(len(set(''.join(away_ascii.splitlines()))), 1)
+        self.assertGreater(len(set(''.join(chosen_ascii.splitlines()))), 1)
+        for suffix in ('png', 'svg', 'txt'):
+            with self.subTest(format=suffix):
+                self.assertNotEqual(Path(self.work, f'chosen.{suffix}').read_bytes(),
+                                    Path(self.work, f'iso.{suffix}').read_bytes())
+
+        script = 'import bpy\n' + CAMERA_CAPTURES + f'''m3d.load({str(checkpoint)!r}, replace=True)
+print(bpy.context.scene.camera.name)
+capture({self.work!r}, "loaded")
+capture({self.work!r}, "named", view="camera:chosen")
+try:
+    m3d.render(view="missing")
+except ValueError as error:
+    print(str(error))
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertTrue(output.startswith('chosen\n'), self.text_of(answer))
+        self.assertIn("unknown view 'missing'", output)
+        self.assertIn('omit both for the active camera', output)
+        self.assert_same_camera_capture('chosen', 'loaded')
+        self.assert_same_camera_capture('chosen', 'named')
+
+    async def test_clearing_bpy_camera_preserves_native_renderers_and_checkpoint(self):
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        checkpoint = Path(self.work, 'cleared.m3d')
+        script = CAMERA_SCENE + CAMERA_CAPTURES + f'''folder = {self.work!r}
+bpy.context.scene.camera = chosen
+capture(folder, "chosen")
+bpy.context.scene.camera = None
+print(bpy.context.scene.camera is None)
+capture(folder, "cleared")
+m3d.save({str(checkpoint)!r})
+data = m3d.snapshot()
+bpy.context.scene.camera = away
+m3d.restore(data, replace=True)
+print(bpy.context.scene.camera.name)
+capture(folder, "restored")
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertEqual(''.join(self.script_output(answer, 'stdout')), 'True\nchosen\n', self.text_of(answer))
+        self.assert_same_camera_capture('chosen', 'cleared')
+        self.assert_same_camera_capture('cleared', 'restored')
+        result = micro3d.decode_m3d(checkpoint.read_bytes()).scene
+        self.assertEqual(result.active_camera().name, 'chosen')
+
+        script = 'import bpy\n' + CAMERA_CAPTURES + f'''m3d.load({str(checkpoint)!r}, replace=True)
+print(bpy.context.scene.camera.name)
+capture({self.work!r}, "loaded")
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertEqual(self.script_output(answer, 'stdout'), ['chosen\n'], self.text_of(answer))
+        self.assert_same_camera_capture('cleared', 'loaded')
+
+    async def test_camera_after_scene_merge_and_deletion(self):
+        from modules.graphics3d.lib import micro3d
+
+        await self.catalog_ready()
+        incoming = Path(self.work, 'incoming.m3d')
+        source = micro3d.Scene()
+        source.set_active_camera(source.add_camera(name='incoming'))
+        incoming.write_bytes(micro3d.encode_m3d(source))
+        script = CAMERA_SCENE + CAMERA_CAPTURES + f'''folder = {self.work!r}
+capture(folder, "away")
+bpy.context.scene.camera = chosen
+capture(folder, "chosen")
+m3d.load({str(incoming)!r}, replace=False)
+print(bpy.data.objects["incoming"].name, bpy.context.scene.camera.name)
+capture(folder, "merged")
+bpy.data.objects.remove(bpy.data.objects["incoming"])
+try:
+    bpy.context.scene.camera = bpy.data.objects["Cube"]
+except ValueError as error:
+    print(str(error))
+bpy.data.objects.remove(chosen)
+print(bpy.context.scene.camera is None)
+try:
+    bpy.context.scene.camera = chosen
+except ValueError as error:
+    print(str(error))
+capture(folder, "deleted")
+bpy.data.objects.remove(away)
+capture(folder, "camera-less")
+capture(folder, "iso", view="iso")
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        output = ''.join(self.script_output(answer, 'stdout'))
+        self.assertEqual(output, 'incoming chosen\nscene.camera takes a camera object\nTrue\n'
+                         'the object "chosen" was deleted\n', self.text_of(answer))
+        self.assert_same_camera_capture('chosen', 'merged')
+        self.assert_same_camera_capture('away', 'deleted')
+        self.assert_same_camera_capture('iso', 'camera-less')
 
     async def test_world_uses_ray_coordinates_for_procedural_textures(self):
         from modules.graphics3d.lib import micro3d

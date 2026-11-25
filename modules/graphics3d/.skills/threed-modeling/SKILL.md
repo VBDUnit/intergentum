@@ -1073,36 +1073,24 @@ tools:
             max: 2147483647
       paths:
         constraint: |
-          assert: str.split_each
-          separators: ["\n"]
+          assert: path.each_access
           inner:
             assert: bool.all
             inners:
-              - assert: str.length_in_range
-                min: 3
-                max: 4099
-              - assert: str.contains_none_of_chars
-                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-              - assert: bool.not
+              - assert: dict.value_asserts
+                key: mode
                 inner:
-                  assert: str.split_at_least_n
-                  separators: [" "]
-                  n: 3
-                  inner:
-                    assert: any.is_provided
-              - assert: str.suffix_from_last_in
-                marker: " "
-                values: ["r", "w", "rw"]
-              - assert: str.split_nth_asserts
-                separators: [" "]
-                n: 1
-                from_end: false
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
                 inner:
                   assert: bool.at_least_n
                   n: 1
                   inners:
                     - assert: path.inside
-                      dir: "{{global.working_dir}}"
+                      dir: "."
                     - assert: path.on_virtual
       inputs:
         constraint: |
@@ -1160,36 +1148,24 @@ tools:
                     case_sensitive: false
       paths:
         constraint: |
-          assert: str.split_each
-          separators: ["\n"]
+          assert: path.each_access
           inner:
             assert: bool.all
             inners:
-              - assert: str.length_in_range
-                min: 3
-                max: 4099
-              - assert: str.contains_none_of_chars
-                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-              - assert: bool.not
+              - assert: dict.value_asserts
+                key: mode
                 inner:
-                  assert: str.split_at_least_n
-                  separators: [" "]
-                  n: 3
-                  inner:
-                    assert: any.is_provided
-              - assert: str.suffix_from_last_in
-                marker: " "
-                values: ["r", "w", "rw"]
-              - assert: str.split_nth_asserts
-                separators: [" "]
-                n: 1
-                from_end: false
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
                 inner:
                   assert: bool.at_least_n
                   n: 1
                   inners:
                     - assert: path.inside
-                      dir: "{{global.working_dir}}"
+                      dir: "."
                     - assert: path.on_virtual
       context:
         constraint: |
@@ -1300,6 +1276,69 @@ section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
   source vertex indices when adding subdivision points. Check that each face references valid, distinct points
   and has nonzero area before submitting the buffers. `modifier_apply` applies the whole stack.
 - The bundled `blender` command provides `--help` and `--version`. Use the ThreeD facade for Blender-style editing.
+
+To render from a camera already in the scene, select it in `bpy` and omit `view`:
+
+```python
+import bpy
+
+bpy.context.scene.camera = bpy.data.objects["Camera B"]
+m3d.save(output_dir + "/checkpoint.m3d")
+m3d.render(renderer="projection", size=(320, 240), path=output_dir + "/chosen.png")
+m3d.render(renderer="projection", view="iso", size=(320, 240), path=output_dir + "/iso.png")
+```
+
+`m3d.svg` and `m3d.ascii` follow the same camera selection when you omit `view`. Pass a named view such as
+`"iso"` for a fixed angle. In a fresh run, restore and verify the selection:
+
+```python
+import bpy
+
+m3d.load(output_dir + "/checkpoint.m3d", replace=True)
+print("Active camera", bpy.context.scene.camera.name)
+```
+
+Assigning `None` clears the live `bpy` selection. The native active camera still determines the `m3d` angle
+and becomes the `bpy` selection again when a checkpoint replaces the scene.
+
+### Check a small custom mesh
+
+Read the `bpy_edit` section of `describe_package(package="ThreeD")`. Make a single face from distinct
+vertices and check its material and socket names before expanding the mesh.
+
+~~~yaml
+tool: run_python
+packages: ThreeD
+script: |
+  import bpy
+
+  bpy.ops.wm.read_factory_settings(use_empty=True)
+  mesh = bpy.data.meshes.new("Panel mesh")
+  mesh.from_pydata([(-1, -1, 0), (1, -1, 0), (0, 1, 0)], [], [(0, 1, 2)])
+  panel = bpy.data.objects.new("Panel", mesh)
+  bpy.context.collection.objects.link(panel)
+  bpy.data.materials.new("Slate")
+  panel.data.materials.append(bpy.data.materials["Slate"])
+  assert len(panel.data.polygons) == 1
+  assert panel.data.materials[0].name == "Slate"
+  material = bpy.data.materials["Slate"]
+  material.use_nodes = True
+  node = material.node_tree.nodes.get("Principled BSDF")
+  inputs = list(node.inputs.keys())
+  outputs = list(node.outputs.keys())
+  assert "Base Color" in inputs and "BSDF" in outputs
+  print("panel checked", len(panel.data.polygons), material.name)
+
+  bpy.ops.object.camera_add(location=(0, 0, 4))
+  bpy.context.object.name = "Panel camera"
+  bpy.context.scene.camera = bpy.context.object
+  m3d.save(output_dir + "/panel.m3d")
+  print("rendering the first preview")
+  m3d.render(renderer="projection", size=(160, 120), path=output_dir + "/panel-preview.png")
+~~~
+
+Use the delivered `.m3d` for the next run in `threed-rendering`. Use `.glb` through the documented
+export and import operations when exchanging model geometry.
 
 For a repeated form with variable radii, start an empty scene and build one row:
 

@@ -90,8 +90,10 @@ Identifiers may be in any language, including Cyrillic.
 
 Member names starting or ending with `_` are forbidden; underscores inside names are allowed.
 `dir(obj)` lists public members. `hasattr(obj, name)` checks declarations without reading a
-property: True does not guarantee a successful read or call. Methods can only be called,
-never stored. Existing static methods also work through type values: `T=float; T.fromhex("1")`.
+property. `getattr(obj, name)` reads the same declared value as dot access when the name is
+computed. `getattr(obj, name, default)` returns the default for a missing member. Other errors
+propagate. Call methods directly, for example `obj.method(...)`. Existing static methods also
+work through type values: `T=float; T.fromhex("1")`.
 
 `Decimal` is exact decimal arithmetic, up to {DIGITS} significant digits: `Decimal(1) /
 Decimal(3)` gives {DIGITS} threes. Past that the last digit is rounded half to even, so do
@@ -531,7 +533,7 @@ eval("x * 2")              -> uses your variables
 exec("x = 5")              -> assigns to your x
 exec("def f(): return 7")  -> declares f; f() then gives 7
 eval("import json")        -> ERROR   modules not listed here are not available inside eval either
-eval("getattr(x, 'y')")    -> ERROR   what is blocked outside is blocked inside too
+eval("getattr(math, 'pi')") -> the same value as math.pi
 ```
 
 They are NOT an escape hatch. Whatever is blocked outside is blocked inside.

@@ -139,8 +139,8 @@ def no_ctrl():
     return f'assert: str.contains_none_of_chars\nchars: "{CTRL}"'
 
 
-def inside():
-    return any_('assert: path.inside\ndir: "{{global.working_dir}}"', 'assert: path.on_virtual')
+def inside(directory='{{global.working_dir}}'):
+    return any_(f'assert: path.inside\ndir: "{directory}"', 'assert: path.on_virtual')
 
 
 def path_text():
@@ -168,13 +168,19 @@ def listed(separator, spaced, items):
             + ind(any_(length(0, 0), values(both)), 2))
 
 
+def access_pair(modes, where):
+    mode = 'assert: dict.value_asserts\nkey: mode\ninner:\n' + ind(values(modes, case_sensitive=True), 2)
+    path = 'assert: dict.value_asserts\nkey: path\ninner:\n' + ind(where, 2)
+    return all_(mode, path)
+
+
+def each_access(inner):
+    return 'assert: path.each_access\ninner:\n' + ind(inner, 2)
+
+
 def paths_lines(modes):
-    """`paths`: строка «путь режим» на каждой строке; путь — без пробелов, внутри рабочей папки или на носителе."""
-    line = all_(length(3, PATH_CHARS + 3), no_ctrl(),
-                not_('assert: str.split_at_least_n\nseparators: [" "]\nn: 3\ninner:\n  assert: any.is_provided'),
-                f'assert: str.suffix_from_last_in\nmarker: " "\nvalues: [{", ".join(f"{chr(34)}{m}{chr(34)}" for m in modes)}]',
-                'assert: str.split_nth_asserts\nseparators: [" "]\nn: 1\nfrom_end: false\ninner:\n' + ind(inside(), 2))
-    return f'assert: str.split_each\nseparators: ["\\n"]\ninner:\n' + ind(line, 2)
+    """В каждой декларации `paths` допустимый режим относится к рабочей папке или виртуальному носителю."""
+    return each_access(access_pair(modes, inside('.')))
 
 
 def door_calculate():

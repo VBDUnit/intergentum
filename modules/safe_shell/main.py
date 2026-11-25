@@ -42,11 +42,13 @@ def _tools(ctx):
 
 
 def _subscriptions(ctx):
-    from kernel.events import FORM_ASYNC_TASK
+    from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.modules import ALL_MODULES_LOADED, MODULE_SETTINGS_CHANGED
-    from modules.safe_shell import providers
+    from modules.safe_shell import providers, shell
     from modules.safe_shell.handlers import lifecycle
-    state.SUBSCRIPTIONS = (ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_loaded, FORM_ASYNC_TASK),
+    state.SUBSCRIPTIONS = (ctx.kernel_subscribe_atomic('after_kernel_create_tool_activity_atomic',
+                                                       shell.bind_working_dir, FORM_SYNC),
+                           ctx.kernel_subscribe_atomic(ALL_MODULES_LOADED, lifecycle.on_all_loaded, FORM_ASYNC_TASK),
                            ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, providers.on_settings_changed,
                                                        FORM_ASYNC_TASK))
 

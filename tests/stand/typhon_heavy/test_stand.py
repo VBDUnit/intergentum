@@ -420,8 +420,14 @@ class WindowsPathTest(HeavyStandCase):
             self.kernel.globals.kernel_global_set_atomic('working_dir', 'C:\\Users\\user\\Documents')
         base = access.working_dir()
         self.assertEqual(base, 'C:\\Users\\user\\Documents')
-        self.assertEqual(access._declared('notes rw', base), [('C:/Users/user/Documents/notes', access.MODES['rw'])])
-        self.assertEqual(access._declared('D:\\data r', None), [('D:/data', access.MODES['r'])])
+        for paths, folder, expected in (
+            ('notes rw', base, ('C:/Users/user/Documents/notes', 'rw')),
+            ('D:\\data r', None, ('D:/data', 'ro')),
+            ('D:/ rw', None, ('D:/', 'rw')),
+        ):
+            self.assertEqual([(rule.path, rule.mode) for rule in access._declared(paths, folder).values()], [expected])
+        with self.assertRaisesRegex(ValueError, 'UNC'):
+            access._declared(r'\\server\share r', None)
 
 
 if __name__ == '__main__':

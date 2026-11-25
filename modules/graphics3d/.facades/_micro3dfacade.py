@@ -676,7 +676,8 @@ def _камера_вида(мир, имя_вида, w, h, projection="ortho", fo
     """Временная камера (вне графа сцены), кадрирующая сцену с вида маски. Зовётся внутри
     `_в_осях_micro3d`."""
     if имя_вида not in ВИДЫ:
-        _отказ("unknown view %r; views: %s" % (имя_вида, ", ".join(ВИДЫ)))
+        _отказ("unknown view %r; views: %s. Omit view to use the active scene camera."
+               % (имя_вида, ", ".join(ВИДЫ)))
     return _маски.view_camera(мир.сцена, имя_вида, w / float(h), projection, focus)
 
 
@@ -7118,6 +7119,12 @@ def _bpy(мир):
     return мир.bpy
 
 
+def _назначить_камеру(мир, узел):
+    """Обновить нативный выбор и выбор bpy внутри операции над сценой."""
+    мир.сцена.set_active_camera(узел)
+    _bpy(мир).камера_сцены = узел.id
+
+
 def _стартовая_сцена(milieu, мир):
     """Сцена при первом обращении к bpy — как `blender -b`: куб 2 м, камера, лампа 1000 Вт.
     Если в сцене уже есть объекты (деталь из cq), стартовых объектов не добавляем."""
@@ -7142,7 +7149,7 @@ def _стартовая_сцена(milieu, мир):
         кам = _новый_объект_камеры(мир, "Camera", кам_д)
         _поставить_позу(мир, кам, (7.3589, -6.9258, 4.9583),
                         (math.radians(63.56), 0.0, math.radians(46.69)))
-        с.камера_сцены = кам.id
+        _назначить_камеру(мир, кам)
         с.активный = куб.id
         с.выделенные = [куб.id]
     _делать(milieu, создать)
@@ -9895,7 +9902,7 @@ class BpyOpsObject:
             _поза_добавления(мир, узел, location, rotation, scale)
             _сделать_активным(мир, узел)
             if с.камера_сцены is None:
-                с.камера_сцены = узел.id
+                _назначить_камеру(мир, узел)
         _делать(self.milieu, создать)
         return _ГОТОВО
 
@@ -10234,7 +10241,11 @@ class Scene:
         self.milieu.organism.stress(1)
         return _настройки(self.milieu, "m3d")
 
-    @typhon_visible("The camera used for renders (writable).")
+    @typhon_visible(
+        "The camera used for renders (writable). Assign a camera in this scene to select "
+        "the active camera used by m3d and saved in checkpoints. Assign None to clear the "
+        "live bpy selection. The native active camera remains available to m3d and is "
+        "restored as the bpy camera when a checkpoint replaces the scene.")
     @property
     def camera(self) -> "Object":
         self.milieu.organism.stress(1)
@@ -10252,12 +10263,15 @@ class Scene:
         if obj is None:
             _bpy(мир).камера_сцены = None
             return
-        узел = _узел(мир, obj)
-        if not isinstance(узел.payload, _m.Camera):
-            _отказ("scene.camera takes a camera object")
-        с = _bpy(мир)
-        _делать(self.milieu, мир.сцена.set_active_camera, узел, менять=False)
-        с.камера_сцены = узел.id
+
+        def назначить():
+            узел = _узел(мир, obj)
+            if not isinstance(узел.payload, _m.Camera):
+                _отказ("scene.camera takes a camera object")
+            if _найти_узел(мир, узел.id) is not узел:
+                _отказ("scene.camera requires a live camera from the current scene")
+            _назначить_камеру(мир, узел)
+        _делать(self.milieu, назначить, менять=False)
 
     @typhon_visible("The world (background light), writable.")
     @property
@@ -11315,7 +11329,7 @@ def _объекты(milieu):
             elif isinstance(object_data, Camera):
                 узел = _новый_объект_камеры(мир, имя, object_data._д)
                 if с.камера_сцены is None:
-                    с.камера_сцены = узел.id
+                    _назначить_камеру(мир, узел)
             elif isinstance(object_data, Mesh):
                 исходный = object_data._узел
                 if исходный.name.startswith("__mesh_data__"):

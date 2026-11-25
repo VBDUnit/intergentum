@@ -66,6 +66,32 @@ except AttributeError:
         self.assertEqual(self.script_output(final, 'stdout'), ['missing\nabsent\n'])
         self.assert_no_warnings(self.kernel)
 
+    async def test_getattr_reads_a_facade_property(self):
+        await self.catalog_ready()
+        script = '''from PIL import Image
+picture = Image.new("RGB", (7, 5), "white")
+field = "wid" + "th"
+assert "save" in dir(picture)
+assert hasattr(picture, "save")
+try:
+    getattr(picture, "no_such_property")
+except AttributeError:
+    missing = True
+[getattr(picture, field), getattr(picture, "height"), getattr(picture, "no_such_property", 9),
+ missing, getattr(math, "pi") == math.pi]
+'''
+        _, final = await self.call(script=script, packages='Pillow')
+        self.assertEqual(self.script_output(final, 'value'), ['[7, 5, 9, True, True]'], self.text_of(final))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_literal_unpacking_reports_the_star_through_the_worker(self):
+        script = 'rgb = (1, 0, 0)\nf"{(*rgb, 1.0)}"'
+        _, final = await self.call(script=script)
+        text = self.text_of(final)
+        self.assertIn('Error while running `*` (line 2, column 5)', text)
+        self.assertIn('(rgb[0], rgb[1], rgb[2], 1.0)', text)
+        self.assert_no_warnings(self.kernel)
+
     async def test_all_description_levels_and_reminder(self):
         await self.catalog_ready()
         api = importlib.import_module(f'modules.{MODULE}.public.api')
@@ -77,11 +103,14 @@ except AttributeError:
                 keys = self.kernel.kernel_get_template_data_names_non_atomic(template)
                 values = api.get_tool_description_variable_value(keys, TOOL, None, None)
                 text = await self.kernel.kernel_render_text_async(template, dict(values), options)
-                for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)', 'dict(name=value)'):
+                self.assertFalse(values['feed_files'])
+                self.assertNotIn('Save deliverables under', text)
+                for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)',
+                                'getattr(obj, name[, default])', 'dict(name=value)'):
                     self.assertIn(feature, text)
                 for obsolete in ('No try/except', 'Нет try/except', 'no dir()', 'there is no exception handling'):
                     self.assertNotIn(obsolete, text)
         _, final = await self.call(script='1')
-        for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)'):
+        for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)', 'getattr(obj, name[, default])'):
             self.assertIn(feature, self.text_of(final))
         self.assert_no_warnings(self.kernel)

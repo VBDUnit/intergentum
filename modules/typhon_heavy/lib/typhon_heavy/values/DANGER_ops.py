@@ -1516,6 +1516,12 @@ def resolve_member_read(serotonin, value, name, registry=None, type_registry=Non
     return getter
 
 
+def read_member(serotonin, value, name, registry=None, type_registry=None):
+    """Прочитать объявленный член с оплатой поиска и геттера."""
+    getter = resolve_member_read(serotonin, value, name, registry, type_registry)
+    return getter(serotonin)
+
+
 def _член_как_значение(value, name):
     """Метод или функция модуля, взятые БЕЗ вызова: `s = math.sqrt`, `key=xs.count`.
 

@@ -118,33 +118,27 @@ async def calculate(expression, inputs=None, context=None):
     return imported(parts + _output_parts(result.output) + [texts.variant('reminder')])
 
 
-DESCRIPTION_HEAD = {
-    'ru': 'Посчитать выражение или выполнить короткий алгоритм на Python. Запрещено всё, кроме: значений, if/for/'
-          'while, включений, f-строк, `def` верхнего уровня с дефолтами и именованными аргументами, `dict(name=value)`, '
-          '`dir(obj)`, `hasattr(obj, name)`, `try/except/else/finally`, `raise`, `assert`, `del`, встроенных функций, '
-          '`math` и `tre` с необязательным import на уровне модуля, `print` и `exit(значение)`. '
-          'Результат — значение последнего выражения или exit(значение); '
-          'печать print видна в ответе. Входные данные — аргументом inputs: ключи приходят переменными.',
-    'en': 'Calculate an expression or run a short algorithm in Python. Everything is forbidden except: values, if/for/'
-          'while, comprehensions, f-strings, top-level `def` with defaults and keyword arguments, `dict(name=value)`, '
-          '`dir(obj)`, `hasattr(obj, name)`, `try/except/else/finally`, `raise`, `assert`, `del`, the built-in functions, '
-          '`math` and `tre` with optional import at module level, `print` and `exit(value)`. '
-          'The result is the value of the last expression or exit(value); '
-          '`print` output is shown in the answer. In long scripts, use `print` for brief progress updates and '
-          'important intermediate results. Print at the end of a stage or before a long operation. '
-          'Avoid printing on every iteration of a hot loop. If you need to process many independent items, '
-          'split them into small batches and pass each batch through `inputs` in a separate `calculate` call. '
-          'Input data — the inputs argument: its keys arrive as variables.',
-}
-DESCRIPTION_MEDIUM = {
-    'ru': 'Есть: целые произвольной длины, float, Decimal, строки, байты, списки, словари, множества, кортежи; if/while/'
-          'for, списковые включения, def с дефолтами и именованными аргументами, try/except/else/finally, '
-          'raise, assert, dir/hasattr по разрешённому интерфейсу; math и tre доступны без импорта.',
-    'en': 'Available: arbitrary-length int, float, Decimal, str, bytes, list, dict, set, tuple; if/while/for, list '
-          'comprehensions, top-level def with defaults and keywords, try/except/else/finally, raise, assert, '
-          'dir/hasattr over the allowed interface; math and tre are available without import.',
-}
-DESCRIPTION_SHORT = {'ru': 'Есть основные встроенные функции.', 'en': 'The basic built-in functions are available.'}
+DESCRIPTION_HEAD = (
+    'Calculate an expression or run a short algorithm in Python. Everything is forbidden except: values, if/for/'
+    'while, comprehensions, f-strings, top-level `def` with defaults and keyword arguments, `dict(name=value)`, '
+    '`dir(obj)`, `hasattr(obj, name)`, `getattr(obj, name[, default])` for declared readable members, '
+    '`try/except/else/finally`, `raise`, `assert`, `del`, the built-in functions, '
+    '`math` and `tre` with optional import at module level, `print` and `exit(value)`. '
+    'The result is the value of the last expression or exit(value); '
+    '`print` output is shown in the answer. In long scripts, use `print` for brief progress updates and '
+    'important intermediate results. Print at the end of a stage or before a long operation. '
+    'Avoid printing on every iteration of a hot loop. If you need to process many independent items, '
+    'split them into small batches and pass each batch through `inputs` in a separate `calculate` call. '
+    'Use `dir(obj)` to list declared members and `hasattr(obj, name)` to check a declaration. '
+    'Read a declared value with `getattr(obj, name, default)`. Call methods with `obj.method(...)`. '
+    'Input data — the inputs argument: its keys arrive as variables, for example `x: 21` for `x * 2`.'
+)
+DESCRIPTION_MEDIUM = (
+    'Available: arbitrary-length int, float, Decimal, str, bytes, list, dict, set, tuple; if/while/for, list '
+    'comprehensions, top-level def with defaults and keywords, try/except/else/finally, raise, assert, '
+    'dir/hasattr/getattr over the allowed interface; math and tre are available without import.'
+)
+DESCRIPTION_SHORT = 'The basic built-in functions are available.'
 #: Конструкции рендерера, которые испортили бы промпт языка внутри описания (арх 040: блоки `{{…}}` и группы
 #: вариативности); новая версия библиотеки с ними — отказ загрузки, а не молча испорченное описание.
 RENDER_MARKS = ('{{', '}}')
@@ -171,12 +165,11 @@ def build_descriptor():
     вердикт 19.10). Три уровня детализации блоком `{{#lod}}` рендерера; критичное для корректности — вне блока."""
     prompt = lib.get_language_prompt()
     _check_prompt(prompt)
-    description = {language: f'{DESCRIPTION_HEAD[language]}\n\n{{{{#lod}}}}{prompt}{{{{#or}}}}'
-                             f'{DESCRIPTION_MEDIUM[language]}{{{{#or}}}}{DESCRIPTION_SHORT[language]}{{{{/lod}}}}'
-                   for language in ('ru', 'en')}
+    description = (f'{DESCRIPTION_HEAD}\n\n{{{{#lod}}}}{prompt}{{{{#or}}}}'
+                   f'{DESCRIPTION_MEDIUM}{{{{#or}}}}{DESCRIPTION_SHORT}{{{{/lod}}}}')
     return dict(
         name=NAME,
-        description=description,
+        description=dict.fromkeys(('en', 'ru'), description),
         arguments=(argument('expression', 'код на Python: что посчитать; результат — последнее выражение либо exit(значение)',
                             'Python code: what to compute; the result is the last expression or exit(value)'),
                    argument('inputs', 'входные значения YAML-словарём «имя: значение» (например «x: 21»); каждый ключ — '

@@ -249,7 +249,7 @@ class RunTest(ShellStandCase):
         """`/tmp/.. rw` прошёл бы ограничение роли «начинается с /tmp» и открыл бы весь диск."""
         for paths in (f'{self.work}/.. rw', f'{self.work}/./x r'):
             with self.subTest(paths=paths):
-                self.assertIn('mode r, w or rw', self.text_of(await self.call('ls /', 'ls', paths=paths)))
+                self.assertIn('path segments', self.text_of(await self.call('ls /', 'ls', paths=paths)))
 
 
 class RulesTest(ShellStandCase):
@@ -292,6 +292,9 @@ class WindowsPathsTest(ShellStandCase):
         self.assertIn(('C:/Users/user/Documents/Intergentum/notes', 'ro'), rules)
         self.assertEqual(place, 'C:/Users/user/Documents/Intergentum', 'стартовое место — рабочая папка')
         self.assertFalse([path for path, _mode in rules if '\\' in path or path.startswith('/C:')], rules)
+        unc_rules, _ = shell.rules_for(r'\\server\share r' + '\n' + r'//SERVER/share/archive r')
+        self.assertIn(('//server/share/', 'ro'), unc_rules)
+        self.assertFalse(any(path.lower().startswith('//server/share/archive') for path, _ in unc_rules))
 
 
 class PoolTest(ShellStandCase):

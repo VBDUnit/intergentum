@@ -4,7 +4,7 @@
 готового каталога и не идёт его собирать.
 
 `get_tool_description_variable_value(keys, tool_name, argument_name, argument_constraints)` — значения ключей
-`package_list`, `package_count` и `language_prompt` (языковой текст библиотеки). Перечень — только пакеты, проходящие дерево ограничения аргумента `packages` этого
+`package_list`, `package_count`, `language_prompt`, `script_files` и `feed_files`. Перечень — только пакеты, проходящие дерево ограничения аргумента `packages` этого
 агента (арх §8в «Фильтрация»): нет дерева (или вызов вне установки роли) — всё; в дереве асинхронные узлы — всё
 (канонизированное поведение); иначе каждое имя — синхронным входом движка правил. Сумма описаний длиннее порога
 `[prompt].inline_limit_tokens` — только имена (подробности — `describe_package`).
@@ -14,6 +14,7 @@
 # safe_shell: зарегистрирован публичной функцией с этим именем; исполнения кода публичной функцией нет."""
 from kernel.rules import CheckContext
 from modules.typhon_heavy import state, texts
+from modules.typhon_heavy.access import FILES_MODULE
 
 PACKAGES_ARGUMENT = 'packages'
 KEY_LIST = 'package_list'
@@ -23,6 +24,8 @@ KEY_LANGUAGE = 'language_prompt'
 #: Есть ли у скрипта свои файлы (`[scripts].files`): ветки описания `{{#if script_files}}` — open и os или только
 #: методы пакетов.
 KEY_FILES = 'script_files'
+#: Files предоставляет вложения и output_dir независимо от встроенных open и os.
+KEY_FEED_FILES = 'feed_files'
 #: Грубая оценка токенов английского текста: около четырёх символов на токен — для порога сворачивания хватает.
 CHARS_PER_TOKEN = 4
 
@@ -61,11 +64,13 @@ def get_tool_description_variable_value(keys, tool_name, argument_name, argument
             values[key] = state.LANGUAGE_PROMPTS.get(state.SETTINGS.scripts.files, '')
         elif key == KEY_FILES:
             values[key] = bool(state.SETTINGS.scripts.files)
+        elif key == KEY_FEED_FILES:
+            values[key] = state.CTX.kernel_module_exists_atomic(FILES_MODULE)
     return values
 
 
 FUNCTIONS = (
     ('get_tool_description_variable_value', get_tool_description_variable_value,
-     'значения ключей описания run_python (package_list, package_count, language_prompt, script_files) для подготовки описаний ролями; перечень '
+     'значения ключей описания run_python для подготовки описаний ролями; перечень '
      'пакетов — по дереву ограничения аргумента packages'),
 )

@@ -771,36 +771,24 @@ tools:
             max: 2147483647
       paths:
         constraint: |
-          assert: str.split_each
-          separators: ["\n"]
+          assert: path.each_access
           inner:
             assert: bool.all
             inners:
-              - assert: str.length_in_range
-                min: 3
-                max: 4099
-              - assert: str.contains_none_of_chars
-                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-              - assert: bool.not
+              - assert: dict.value_asserts
+                key: mode
                 inner:
-                  assert: str.split_at_least_n
-                  separators: [" "]
-                  n: 3
-                  inner:
-                    assert: any.is_provided
-              - assert: str.suffix_from_last_in
-                marker: " "
-                values: ["r", "w", "rw"]
-              - assert: str.split_nth_asserts
-                separators: [" "]
-                n: 1
-                from_end: false
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
                 inner:
                   assert: bool.at_least_n
                   n: 1
                   inners:
                     - assert: path.inside
-                      dir: "{{global.working_dir}}"
+                      dir: "."
                     - assert: path.on_virtual
       inputs:
         constraint: |
@@ -858,36 +846,24 @@ tools:
                     case_sensitive: false
       paths:
         constraint: |
-          assert: str.split_each
-          separators: ["\n"]
+          assert: path.each_access
           inner:
             assert: bool.all
             inners:
-              - assert: str.length_in_range
-                min: 3
-                max: 4099
-              - assert: str.contains_none_of_chars
-                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-              - assert: bool.not
+              - assert: dict.value_asserts
+                key: mode
                 inner:
-                  assert: str.split_at_least_n
-                  separators: [" "]
-                  n: 3
-                  inner:
-                    assert: any.is_provided
-              - assert: str.suffix_from_last_in
-                marker: " "
-                values: ["r", "w", "rw"]
-              - assert: str.split_nth_asserts
-                separators: [" "]
-                n: 1
-                from_end: false
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
                 inner:
                   assert: bool.at_least_n
                   n: 1
                   inners:
                     - assert: path.inside
-                      dir: "{{global.working_dir}}"
+                      dir: "."
                     - assert: path.on_virtual
       context:
         constraint: |
@@ -916,6 +892,28 @@ Use the source's page number for PDF, slide number for PPTX and original sheet n
 name in a citation when it is known. Use `render_page` for a DOCX page in Intergentum's layout. For a passage in
 DOCX, use text search or the source locations from `find_documents`. When needed, check the page in the render
 before citing that page.
+
+### Read a cell's fill and link
+
+With `packages: Documents`, read `describe_package(package="Documents", section="xlsx_more")`. The cell's
+`fill.fgColor` gives a Color. Its `rgb` is ARGB text for a direct RGB color.
+`Cell.hyperlink` gives the link target as a string or `None`. Use `getattr` to read the
+declared field by name, and handle a missing link as `None`.
+
+~~~yaml
+tool: run_python
+packages: Documents
+paths: tables/status 1.xlsx r
+inputs: "source: tables/status 1.xlsx"
+script: |
+  from openpyxl import load_workbook
+
+  book = load_workbook(source)
+  cell = book.active["A1"]
+  color = cell.fill.fgColor
+  link = getattr(cell, "hyperlink", None)
+  [cell.value, color.rgb, link]
+~~~
 
 ## Verify
 

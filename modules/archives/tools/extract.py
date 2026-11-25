@@ -13,11 +13,11 @@ from kernel.multimodal import EffectorInputError
 from kernel.tools import ToolArgument
 from modules.archives import engine, state, texts
 from modules.archives.effectors.common import refusal_code
-from modules.archives.effectors.pack import EXTRACT_STEPS
+from modules.archives.effectors.pack import EXTRACT_STEPS, EXTRACTED_FROM
 from modules.archives.tools import extraction_state
 from modules.archives.tools.common import (REFUSAL_CODES, Refusal, archive, argument_text, canonize, create_directory,
                                            descriptor, destination, effector, extractor, flag, lines, notify, refuse,
-                                           refusing, run_effector, single, structure, write_file)
+                                           refusing, run_effector, single, structure, write_file, write_path_key)
 from modules.archives.tools.inspect import ARCHIVE, PASSWORD
 from modules.archives.tools.progress import Progress
 
@@ -100,36 +100,121 @@ async def _to_feed(chunk, plan, password, progress, resumed=False):
     return (_answer(text, plan.unsafe),) + made
 
 
-async def _to_disk(chunk, fmt, members, files, dest, password, overwrite, unsafe, progress):
-    ctx = state.CTX
-    batch_size = state.SETTINGS.extract.disk_batch_size
-    root = destination(dest)
-    await ctx.kernel_wait_world_resumed_async()
-    await create_directory(root)
+def _prefix_parts(value):
+    parts = value.removesuffix('/').split('/')
+    if (len(value) > 4096 or '\\' in value or any(not part or len(part) > 255 or part == '.' for part in parts)
+            or engine.unsafe_reason(value) is not None):
+        raise Refusal(texts.text('strip_prefix_invalid'))
+    return engine.safe_name(value).split('/')
+
+
+def _target(root, member, prefix):
+    name = member['name']
+    parts = engine.safe_name(name).split('/')
+    if parts[:len(prefix)] != prefix or (parts == prefix and not member['is_dir']):
+        raise Refusal(texts.text('strip_prefix_mismatch', member=name, prefix='/'.join(prefix)))
+    rest = parts[len(prefix):]
+    return canonize(root, '/'.join(rest)) if rest else root
+
+
+def _check_targets(planned):
+    explicit, parents = {}, {}
+    for member, path in planned:
+        key = write_path_key(path)
+        name = member['name'] + '/' if member['is_dir'] and not member['name'].endswith('/') else member['name']
+        existing = explicit.get(key)
+        conflict = existing[0] if existing is not None else None
+        if conflict is None and not member['is_dir']:
+            conflict = parents.get(key)
+        if conflict is not None:
+            raise Refusal(texts.text('strip_prefix_collision', first=conflict, second=name, target=path))
+        for depth in range(1, len(key)):
+            parent = key[:depth]
+            ancestor = explicit.get(parent)
+            if ancestor is not None:
+                ancestor_name, is_dir, ancestor_path = ancestor
+                if not is_dir:
+                    raise Refusal(texts.text('strip_prefix_collision', first=ancestor_name, second=name,
+                                             target=ancestor_path))
+            parents.setdefault(parent, name)
+        explicit[key] = (name, member['is_dir'], path)
+
+
+async def _disk_plan(root, files, directories, prefix, unsafe):
     targets = []
-    for member in files:
-        try:
-            targets.append((member, canonize(root, engine.safe_name(member['name']))))
-        except ValueError:
-            unsafe.append((member['name'], 'escape_realpath'))
-    dirs = 0
-    for member in members:
-        if member['is_dir'] and not member['archive'] and _reason(member) is None:
+    folders = []
+    for members, planned in ((files, targets), (directories, folders)):
+        for member in members:
+            await state.CTX.kernel_wait_world_resumed_async()
             try:
-                await ctx.kernel_wait_world_resumed_async()
-                await create_directory(canonize(root, engine.safe_name(member['name'])))
-                dirs += 1
+                planned.append((member, _target(root, member, prefix)))
             except ValueError:
                 unsafe.append((member['name'], 'escape_realpath'))
+    if prefix:
+        _check_targets(targets + folders)
+    return targets, folders
+
+
+async def _make_directories(root, folders, unsafe):
+    ctx = state.CTX
+    await ctx.kernel_wait_world_resumed_async()
+    await create_directory(root)
+    dirs = 0
+    for member, path in folders:
+        try:
+            if path != root:
+                await ctx.kernel_wait_world_resumed_async()
+                await create_directory(path)
+            dirs += 1
+        except ValueError:
+            unsafe.append((member['name'], 'escape_realpath'))
+    return dirs
+
+
+def _batch_problem(names, chunks, source):
+    if len(names) != len(chunks):
+        return 'count', 0
+    for position, (name, item) in enumerate(zip(names, chunks), 1):
+        if not isinstance(item, BinaryChunk):
+            return 'type', position
+        found, origin = item.meta.try_get(AREA_SEMILOCAL, EXTRACTED_FROM)
+        if not found or origin != {'archive': source, 'member': name}:
+            return 'origin', position
+    return None
+
+
+async def _to_disk(chunk, fmt, members, files, dest, prefix, password, overwrite, unsafe, progress):
+    ctx = state.CTX
+    await ctx.kernel_wait_world_resumed_async()
+    batch_size = state.SETTINGS.extract.disk_batch_size
+    root = destination(dest)
+    directories = [member for member in members
+                   if member['is_dir'] and not member['archive'] and _reason(member) is None]
+    targets, folders = await _disk_plan(root, files, directories, prefix, unsafe)
+    dirs = 0
     written, skipped = 0, []
+    failed = False
     if targets:
         progress.show('disk_progress', stage=True, done=0, total=len(targets), skipped=0)
+    else:
+        dirs = await _make_directories(root, folders, unsafe)
     for start in range(0, len(targets), batch_size):
+        await ctx.kernel_wait_world_resumed_async()
         batch = targets[start:start + batch_size]
+        names = [member['name'] for member, _ in batch]
+        source = chunk.visible_name
         made = await run_effector(chunk, extractor(fmt), chunk, {
-            'password': password or '', 'members': [member['name'] for member, _ in batch], 'identifiers': [],
-            'source': chunk.visible_name})
+            'password': password or '', 'members': names, 'identifiers': [], 'source': source})
         made = list(made) if isinstance(made, (list, tuple)) else [made]
+        problem = _batch_problem(names, made, source)
+        if problem is not None:
+            reason, position = problem
+            notify('archives.extract_batch_mismatch', reason=reason, position=position, start=start,
+                   expected=len(batch), received=len(made))
+            failed = True
+            break
+        if start == 0:
+            dirs = await _make_directories(root, folders, unsafe)
         for (member, target), item in zip(batch, made):
             await ctx.kernel_wait_world_resumed_async()
             try:
@@ -138,16 +223,20 @@ async def _to_disk(chunk, fmt, members, files, dest, password, overwrite, unsafe
             except FileExistsError:
                 skipped.append(member['name'])
             progress.show('disk_progress', done=written, total=len(targets), skipped=len(skipped))
-    text = texts.text('extracted_disk', dest=root, count=written, dirs=dirs)
+    report = 'extract_batch_stopped' if failed else 'extracted_disk'
+    text = texts.text(report, dest=root, count=written, dirs=dirs)
     if skipped:
         text += '\n' + texts.text('skipped_existing', names=', '.join(skipped))
     return _answer(text + _unsafe_lines(unsafe), unsafe)
 
 
 @refusing
-async def archive_extract(archive_path, members='', dest='', password=None, overwrite=None):
+async def archive_extract(archive_path, members='', dest='', password=None, overwrite=None, strip_prefix=''):
     progress = Progress()
     to_disk = bool((dest or '').strip())
+    if strip_prefix and not to_disk:
+        raise Refusal(texts.text('strip_prefix_needs_dest'))
+    prefix = _prefix_parts(strip_prefix) if strip_prefix else []
     if not to_disk:
         source = single(archive_path)
         if isinstance(source, BinaryChunk) and source.is_corrupted:
@@ -182,30 +271,24 @@ async def archive_extract(archive_path, members='', dest='', password=None, over
         extraction_state.write_plan(progress.activity, chunk, plan)
         return await _to_feed(chunk, plan, password, progress)
     write_over = flag(overwrite, 'overwrite', state.SETTINGS.extract.default_overwrite)
-    return await _to_disk(chunk, fmt, selected, files, dest.strip(), password, write_over, unsafe, progress)
+    return await _to_disk(chunk, fmt, selected, files, dest.strip(), prefix, password, write_over, unsafe, progress)
+
+
+_DESCRIPTION = (
+    'Extract an archive whole or in part. Use archive_tree or archive_list first and take only what you need. '
+    'Set members to names or masks, one per line ("docs/*.pdf", a folder "src/"), or leave it empty for all files. '
+    'Without dest, files come back as attachments of their own types. To save files on disk, set dest to a new or '
+    'existing folder. Relative paths start in the working folder. Member paths are preserved under dest. '
+    'With overwrite=false, the answer lists existing files that were skipped. '
+    'Set overwrite=true only if the user wants to replace them. With dest, use strip_prefix to remove a shared '
+    'internal folder. For example, strip_prefix=04-shatter-camera/ writes 04-shatter-camera/0000.png to dest/0000.png. '
+    'Select members within that folder. The answer lists skipped links and members with unsafe paths.'
+)
 
 
 def tools(settings):
     return (
-        (descriptor('archive_extract', {
-            'ru': 'Распаковать архив целиком или выборочно. members — имена или маски членов по одному на строку '
-                  '(«docs/*.pdf», папка «src/»); пусто — все файлы. Без dest файлы приходят вложениями к ответу — '
-                  'каждый своего типа (docx — документом, png — картинкой, вложенный архив — архивом) и открываются '
-                  'их собственными тулами. dest — новая или существующая папка на диске (от рабочей папки). '
-                  'Пути членов сохраняются внутри dest. При overwrite=false ответ перечислит '
-                  'существующие файлы, которые тул пропустил. Перезапись — overwrite=true, только если её просили. '
-                  'Члены с опасными именами (выход из папки, абсолютные пути) и ссылки не распаковываются — ответ '
-                  'их назовёт. Сначала '
-                  'посмотрите archive_tree или archive_list и берите только нужное.',
-            'en': 'Extract an archive whole or in part. members are member names or masks, one per line ("docs/*.pdf", '
-                  'a folder "src/"); empty means all files. Without dest the files come back as attachments to the '
-                  'answer, each of its own type (a docx as a document, a png as an image, a nested archive as an '
-                  'archive), and are opened by their own tools. dest is a new or existing folder on disk (relative '
-                  'to the working folder). Member paths are preserved under dest. With overwrite=false, the answer '
-                  'lists existing files that were skipped. Use overwrite=true only when replacement was requested. '
-                  'Members with dangerous names (leaving the folder, absolute paths) and links are not extracted. '
-                  'The answer names them. Look with archive_tree or archive_list first and take only '
-                  'what you need.'},
+        (descriptor('archive_extract', dict.fromkeys(('en', 'ru'), _DESCRIPTION),
             (ARCHIVE,
              ToolArgument('members', 'text', argument_text('имена или маски по одному на строку; пусто — все',
                                                            'names or masks, one per line; empty — all'),
@@ -216,5 +299,8 @@ def tools(settings):
              PASSWORD,
              ToolArgument('overwrite', 'text', argument_text('true — перезаписывать существующие файлы в dest',
                                                              'true overwrites existing files in dest'),
-                          optional=True, default=settings.extract.default_overwrite))), archive_extract),
+                          optional=True, default=settings.extract.default_overwrite),
+             ToolArgument('strip_prefix', 'text', argument_text('общий относительный каталог внутри архива; нужен dest',
+                                                                'shared relative folder inside the archive; requires dest'),
+                          optional=True, default=''))), archive_extract),
     )

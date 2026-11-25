@@ -16,8 +16,9 @@ description: How to work with archives here — look before extracting, take onl
    its path in the archive. Use one destination directory per result. Two independent ZIPs with the same internal
    root and disjoint member names can share a destination. Give an archive with several top-level items a directory
    of its own when those items belong together.
-3. **Extract.** With `dest` set, `archive_extract` preserves paths under it. Omit `members` to take everything, or
-   specify names or masks such as `docs/*.pdf`. Omit `dest` to receive files as feed attachments.
+3. **Extract.** With `dest` set, `archive_extract` preserves paths under it by default. Set `strip_prefix` to
+   remove a shared internal folder while keeping its subfolders. Omit `members` to take everything, or specify
+   names or masks such as `docs/*.pdf`. Omit `dest` to receive files as feed attachments.
 4. **Verify.** Read the extraction reports for skipped files. For a sequence, compare the actual set of frame names
    with the expected range. If existing names overlap, resolve the conflict before writing the next part.
 
@@ -42,9 +43,9 @@ overwrite: "false"
 ```
 
 Call `archive_extract` for B using its attachment name and the same `dest` and `overwrite`. All expected frames
-should now be in `zip sequences/result/shot/`. Check for every name from `0000.png` through `0120.png`. When the
-requested layout calls for a different directory name and the target is free, use the permitted `move_file`
-operation once on the whole directory.
+should now be in `zip sequences/result/shot/`. To put the frames directly in `zip sequences/result/`, add
+`strip_prefix: shot/` to both calls. Check for every name from `0000.png` through `0120.png`. To rename or
+move the result as a whole, load `files` and use `move_file` with a free destination.
 
 ## Tools you get and their limits
 
@@ -284,6 +285,62 @@ tools:
           assert: str.value_in
           values: ["true", "false"]
           case_sensitive: false
+      strip_prefix:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 0
+            - assert: bool.all
+              inners:
+                - assert: str.length_in_range
+                  min: 1
+                  max: 4096
+                - assert: str.contains_none_of_chars
+                  chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u202f\u205f\u2060\u2066\u2067\u2068\u2069\u3000\ufeff<>:\"|?*\\\n"
+                - assert: bool.not
+                  inner:
+                    assert: str.starts_with
+                    prefix: "/"
+                - assert: bool.not
+                  inner:
+                    assert: str.contains
+                    fragment: "//"
+                - assert: str.split_each
+                  separators: ["/"]
+                  inner:
+                    assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: str.length_in_range
+                        min: 0
+                        max: 0
+                      - assert: bool.all
+                        inners:
+                          - assert: str.length_in_range
+                            min: 1
+                            max: 255
+                          - assert: bool.not
+                            inner:
+                              assert: str.ends_with
+                              suffix: "."
+                          - assert: bool.not
+                            inner:
+                              assert: str.ends_with
+                              suffix: " "
+                          - assert: bool.not
+                            inner:
+                              assert: str.value_in
+                              values: [con, prn, aux, nul, com1, com2, com3, com4, com5, com6, com7, com8, com9, lpt1, lpt2, lpt3, lpt4, lpt5, lpt6, lpt7, lpt8, lpt9]
+                              case_sensitive: false
+                          - assert: bool.not
+                            inner:
+                              assert: str.prefix_until_in
+                              marker: "."
+                              values: [con, prn, aux, nul, com1, com2, com3, com4, com5, com6, com7, com8, com9, lpt1, lpt2, lpt3, lpt4, lpt5, lpt6, lpt7, lpt8, lpt9]
+                              case_sensitive: false
   - tool: archive_create
     arguments:
       files:
@@ -471,36 +528,24 @@ tools:
             max: 2147483647
       paths:
         constraint: |
-          assert: str.split_each
-          separators: ["\n"]
+          assert: path.each_access
           inner:
             assert: bool.all
             inners:
-              - assert: str.length_in_range
-                min: 3
-                max: 4099
-              - assert: str.contains_none_of_chars
-                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-              - assert: bool.not
+              - assert: dict.value_asserts
+                key: mode
                 inner:
-                  assert: str.split_at_least_n
-                  separators: [" "]
-                  n: 3
-                  inner:
-                    assert: any.is_provided
-              - assert: str.suffix_from_last_in
-                marker: " "
-                values: ["r", "w", "rw"]
-              - assert: str.split_nth_asserts
-                separators: [" "]
-                n: 1
-                from_end: false
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
                 inner:
                   assert: bool.at_least_n
                   n: 1
                   inners:
                     - assert: path.inside
-                      dir: "{{global.working_dir}}"
+                      dir: "."
                     - assert: path.on_virtual
       inputs:
         constraint: |
@@ -558,36 +603,24 @@ tools:
                     case_sensitive: false
       paths:
         constraint: |
-          assert: str.split_each
-          separators: ["\n"]
+          assert: path.each_access
           inner:
             assert: bool.all
             inners:
-              - assert: str.length_in_range
-                min: 3
-                max: 4099
-              - assert: str.contains_none_of_chars
-                chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
-              - assert: bool.not
+              - assert: dict.value_asserts
+                key: mode
                 inner:
-                  assert: str.split_at_least_n
-                  separators: [" "]
-                  n: 3
-                  inner:
-                    assert: any.is_provided
-              - assert: str.suffix_from_last_in
-                marker: " "
-                values: ["r", "w", "rw"]
-              - assert: str.split_nth_asserts
-                separators: [" "]
-                n: 1
-                from_end: false
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
                 inner:
                   assert: bool.at_least_n
                   n: 1
                   inners:
                     - assert: path.inside
-                      dir: "{{global.working_dir}}"
+                      dir: "."
                     - assert: path.on_virtual
       context:
         constraint: |
@@ -612,20 +645,30 @@ To open an extracted attachment, use the tools for its own type. Inspect an arch
 - Read feed attachments from `/mnt/attachments_in_feed_as_files/<your id>/`. The root and its `temp/` contain flat files.
   Use a permitted working directory for archive trees, or return members as attachments.
 - The working folder is open to `run_python` and `run_shell_command` only when you list it in `paths` (its full path
-  or the specific files or subfolders needed, with a mode). `os.getcwd()` reports a location. File access requires
-  a matching declaration.
-- For a shell command that needs only one disk file, use that file's absolute path in both `paths` and `line`.
-  To list a ZIP with `unzip -l`, set `commands: unzip` and declare the ZIP with mode `r`.
+  or a subfolder, with a mode). Without it `os.listdir(".")` and relative names fail even though `os.getcwd()` prints
+  the folder.
+- For an archive on disk, declare the package and the folder in the same call. This example reads an archive in
+  the `zip сиквенсы` subfolder of the current working folder. If `zipfile` is unavailable, declare `Archives` in
+  `packages` and keep the required folder in `paths`.
 
-When you need a script to inspect a disk ZIP, declare the package and the file in the same call:
-
-```yaml
+~~~yaml
 tool: run_python
 packages: Archives
-paths: samples/input.zip r
-script: |
+paths: |-
+  zip сиквенсы r
+script: |-
   import zipfile
-  with zipfile.ZipFile("samples/input.zip") as archive:
-      names = archive.namelist()
-  names
-```
+  with zipfile.ZipFile("zip сиквенсы/Пролёт.zip") as z:
+      print(z.namelist())
+context: Check archive member names before extracting
+~~~
+
+For a shell listing, put quotes around the absolute path in the shell line. The declaration in `paths`
+uses the one-entry-per-line format. This example uses `C:/Work` as the working folder.
+
+~~~yaml
+tool: run_shell_command
+commands: 7z
+paths: zip сиквенсы r
+line: 7z l "C:/Work/zip сиквенсы/Пролёт.zip"
+~~~

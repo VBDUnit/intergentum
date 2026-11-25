@@ -3,11 +3,13 @@
 """Утверждения модуля работы с файлами для движка правил (арх §11): пути (`path.*`), файлы (`file.*`, `binary.*`) и
 цели патча (`patch.each_target` — права `apply_patch` на каждый файл патча до запуска, решение владельца 23.10).
 
-Аргумент — путь текстом (значение аргумента тула). Все канонизируют первым шагом (`canonize_path` от базы: параметр
-`base`, по умолчанию рабочая папка): правила судят фактический путь, а не написание. Канонизация и всё, что смотрит
+Аргумент обычно содержит путь текстом. Проверки места канонизируют путь (`canonize_path` от базы: параметр `base`,
+по умолчанию рабочая папка), а `path.access_within` сравнивает текстовые границы файловых деклараций запуска.
+Канонизация и всё, что смотрит
 на файл, ходят актами — это внешний мир, поэтому такие утверждения асинхронного вида (`can_run_sync` — «нет», работа
 — в `body_async`, синхронное тело недостижимо), `sync_allowed=False`. Синхронны только чисто строковые
-(`path.ext_in`, `path.matches_glob`).
+(`path.ext_in`, `path.matches_glob`). У `path.each_access` разбор синхронный, а сама проверка зависит от вложенного
+дерева. Каждому вложенному дереву передаются путь и режим одной декларации.
 
 Путь, который не канонизируется (выход за базу, неоднозначность Windows, петля ссылок), — провал с причиной, не
 ошибка: это свойство значения. Ответ мира при чтении файла (нет файла, нет прав) — тоже провал с причиной.
@@ -17,11 +19,15 @@
 import zlib
 
 from kernel.acts import names as act_names
-from kernel.rules import AssertionParameter
+from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.rules import NOT_PROVIDED, AssertionParameter
 from kernel.rules import kit
+from kernel.tools import NotInToolBodyError
 from modules.files import globbing, router, state, textio
 from modules.files.public import api
 from modules.files.lib import patchlib
+from modules.files.lib.path_access import BASE_KEY, ParseError, parse
+from modules.files.lib.path_access.tree import DeclarationError, declarations, excess, spell_absolute
 from modules.files.public import binary
 from modules.files.tools import editing
 from modules.files.tools import paths as pathing
@@ -100,6 +106,10 @@ def _canonize(value, base):
 
 async def _canonical(value, base, ctx):
     """→ (канонический путь, None) либо (None, причина провала)."""
+    if not base:
+        captured, pinned = _bound_working_dir()
+        if captured:
+            base = pinned
     try:
         return await run_blocking(_canonize, value, base, sanity=state.alive), None
     except _Bad as bad:
@@ -112,6 +122,14 @@ def _starts(path, prefix, sensitive):
     return path == prefix.rstrip('/') or path.startswith(prefix.rstrip('/') + '/')
 
 
+def _bound_working_dir():
+    try:
+        activity = state.CTX.kernel_get_current_activity_atomic()
+    except NotInToolBodyError:
+        return False, None
+    return activity.meta.try_get(AREA_SEMILOCAL, BASE_KEY)
+
+
 # --- пути ---
 
 def canonical_assert_body(argument, inner, ctx, base=''):
@@ -122,6 +140,64 @@ def canonical_assert_body(argument, inner, ctx, base=''):
     if path is None:
         return reason
     return (yield from kit.transform(path, inner, ctx, ('канонического пути', 'the canonical path')))
+
+
+def _access_items(entries, inner, ctx):
+    for path, mode, line, column in entries:
+        label = ctx.text(f'строка {line}, столбец {column}', f'line {line}, column {column}')
+        yield label, inner, {'path': path, 'mode': mode}
+
+
+def each_access_body(argument, inner, ctx):
+    if argument is NOT_PROVIDED:
+        return True
+    entries = []
+    try:
+        for entry in parse(argument):
+            entries.append(entry)
+            kit.limited(entries, 'paths')
+    except ParseError as error:
+        return kit.fail(ctx, error.message('ru'), error.message('en'))
+    return (yield from kit.quantify(_access_items(entries, inner, ctx), inner, kit.EACH, 0, ctx,
+                                    ('деклараций доступа', 'path access entries')))
+
+
+def access_within(argument, allowed, ctx=None):
+    """Сравнить итоговые режимы заявки и предела на всех границах обоих деревьев."""
+    if argument is NOT_PROVIDED or argument is None or argument == '':
+        return True
+    captured, base = _bound_working_dir()
+    if not captured:
+        found, value = state.CTX.kernel_global_try_get_atomic('working_dir')
+        base = value if found and isinstance(value, str) and value else None
+    system = state.CTX
+    fold = state.PLATFORM == 'win32'
+
+    def normalize(entry):
+        return spell_absolute(entry, base, system.kernel_is_absolute_path_atomic, system.kernel_sanitize_path_atomic)
+
+    try:
+        requested = declarations(argument, normalize, fold=fold, literal=True)
+    except (ParseError, DeclarationError) as error:
+        return kit.fail(ctx, error.message('ru'), error.message('en'))
+    try:
+        limit = declarations(allowed, normalize, fold=fold, policy=True, literal=True)
+    except (ParseError, DeclarationError) as error:
+        line = error.line if isinstance(error, ParseError) else error.entry.line
+        return kit.fail(ctx, f'в праве на paths недопустимая строка {line}',
+                        f'the paths right contains an invalid entry on line {line}')
+    crossing = excess(requested, limit)
+    if crossing is None:
+        return True
+    entry, missing, at_requested_root = crossing
+    ru_operation, en_operation = {1: ('чтение', 'read'), 2: ('запись', 'write'),
+                                  3: ('чтение и запись', 'read and write')}[missing]
+    ru_scope, en_scope = ('на этом пути', 'at this path') if at_requested_root else (
+        'в части этого поддерева', 'in part of this subtree')
+    return kit.fail(ctx, f'paths, строка {entry.line}, столбец {entry.column}: {entry.path!r} '
+                    f'запрашивает {ru_operation}, право не разрешает его {ru_scope}',
+                    f'paths, line {entry.line}, column {entry.column}: {entry.path!r} '
+                    f'requests {en_operation} access that the right does not allow {en_scope}')
 
 
 def _patch_targets(text, strip, base):
@@ -461,6 +537,12 @@ def _sync(name, body, schema, ru, en, description):
 VALUE_DIR = AssertionParameter('dir', 'str')
 SIGNATURE = AssertionParameter('signature', 'bytes')
 ASSERTIONS = (
+    _sync('path.access_within', access_within, (AssertionParameter('allowed', 'str'),),
+          'декларации доступа в пределах установленного дерева', 'path access within the configured rule tree',
+          'итоговые операции каждой области заявки входят в предел, заданный деревом доступа'),
+    dict(name='path.each_access', body=each_access_body, schema=(AssertionParameter('inner', 'assertion'),),
+         sync_allowed=True, description='каждая декларация доступа проверяется как словарь {path, mode}',
+         prose=_prose('для каждой пары пути и режима верно: {inner}', 'every path and access mode pair satisfies: {inner}')),
     dict(name='path.canonical_assert', body=canonical_assert_body,
          schema=(AssertionParameter('inner', 'assertion'), VALUE_BASE), sync_allowed=False, awaits=True,
          description='канонический путь (от базы) проверяется вложенным деревом',

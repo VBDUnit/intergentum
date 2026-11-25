@@ -29,9 +29,11 @@
 потолком); заголовки, пометка обрезки и напоминание — в чанках без метки. Текст агенту прежний: сборка инференса
 склеивает чанки переводом строки, оформление отдаёт ему свой. **`inputs`** — YAML-словарь «имя: значение», ключи —
 переменные скрипта; разбор — как у `calculate` TyphonLight (дверь YAML ядра, схема `core`)."""
+import asyncio
 import codecs
 import hashlib
 import keyword
+from collections import deque
 
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
@@ -39,7 +41,10 @@ from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.tools import ToolArgument
 from modules.typhon_heavy import access, channel, state, texts
+from modules.typhon_heavy.handlers import stopped as stop_delivery
 from modules.typhon_heavy.lib import typhon_heavy as lib
+from modules.typhon_heavy.lib.path_access import ParseError
+from modules.typhon_heavy.lib.path_access.tree import DeclarationError
 
 NAME = 'run_python'
 MODULE = 'typhon_heavy'
@@ -57,115 +62,76 @@ PACKAGES_SEPARATOR = ';'
 STOPPED_KINDS = frozenset((lib.ErrorKind.BURNOUT, lib.ErrorKind.TIMEOUT, lib.ErrorKind.WORKER_CRASHED))
 BROKEN_KINDS = frozenset((lib.ErrorKind.PROTOCOL_VIOLATION, lib.ErrorKind.INTERNAL))
 
-DESCRIPTION = {
-    'en': 'Run a Python script. Everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
-          'list, dict, set, tuple), if/elif/else, for, while, comprehensions, f-strings, top-level `def` called by '
-          'name with defaults and keyword arguments, `dict(name=value)`, `dir(obj)`, `hasattr(obj, name)`, '
-          '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math` and `tre` (regular expressions), `import` of what is here, `with`, '
-          '`del`, `print` and `exit(value)`{{#if script_files}}, open() and os for files{{/if}}. The value of the last '
-          'expression is returned; `print` output is returned too. In long scripts, use `print` for brief progress '
-          'updates and important intermediate results. Print at the end of a stage or before a long operation. '
-          'Avoid printing on every iteration of a hot loop. If you need to process many files or pages, '
-          'split them into small batches and process each batch in a separate `run_python` call. '
-          'Input data — the inputs argument (a YAML mapping): '
-          'its keys arrive as variables. Import is allowed in module-level blocks, but not inside def (including '
-          'eval/exec called there); it never loads host code. Missing modules raise ModuleNotFoundError.\n'
-          '{{#lod}}{{language_prompt}}\n'
-          '`import` and `from … import` work as in Python for what is here: `math`, `tre`{{#if script_files}}, `os`'
-          '{{/if}} and the modules of the declared packages, e.g. `from PIL import Image`, `import docx`, '
-          '`from openpyxl.styles import Font`; any other module is an error that names what is available. Package '
-          'objects take `[]`, `len()`, `for`, `with`, `del` and operators as in their library, e.g. `ws["A1"] = 5`, '
-          '`seg[:1000]`, `a + b`. Catch ordinary errors with try/except; execution stops and forbidden features '
-          'cannot be caught. No classes, lambda, getattr or globals(). Member names beginning or ending in `_` '
-          'are forbidden. dir/hasattr inspect only the declared interface; methods are not values. '
-          '{{#if script_files}}Files: open() (text utf-8, or binary with "b"), `with open(...) as f`, os.listdir, '
-          'os.makedirs, os.remove, os.rename, os.path.exists/isfile/isdir/join/basename/dirname/splitext/getsize — only '
-          'in the folders below; catch FileNotFoundError for a missing file or check os.path.exists first. Package methods that take '
-          'a file accept a path or a file opened with "b", e.g. Image.open(path), img.save(path), '
-          '`with open(path, "rb") as f: Image.open(f)`.'
-          '{{else}}The script itself has no file functions (no open()): files are read and written by package methods '
-          'that take a path, e.g. Image.open(path), img.save(path).{{/if}}\n'
-          '{{#or}}`import` and `from … import` work as in Python for `math`, `tre`{{#if script_files}}, `os`{{/if}} and '
-          'the modules of the declared packages (`from PIL import Image`, `import docx`); other modules do not exist. '
-          'Package objects take `[]`, `len()`, `for`, `with`, `del` and operators as in their library. '
-          'Ordinary errors can be caught; forbidden features and execution stops cannot. No classes, lambda '
-          'or member names beginning or ending in `_`. '
-          '{{#if script_files}}Files: open(), `with open(...) as f`, os and os.path — only in the folders below; check '
-          'os.path.exists first. Package methods take a path or a file opened with "b".'
-          '{{else}}No open(): files go through package methods that take a path.{{/if}}\n'
-          '{{#or}}`import` works for `math`, `tre` and the declared packages\' modules. Ordinary errors can be caught with try/except. '
-          '{{#if script_files}}Files: open(), with, os, os.path in the folders below.'
-          '{{else}}No open(): files go through package methods that take a path.{{/if}}\n{{/lod}}'
-          'Libraries: everything is forbidden except the packages declared in the packages argument, under their '
-          'usual names; in a package everything is forbidden except what its description lists.\n'
-          '{{#if package_count}}Available packages ({{package_count}}):\n{{package_list}}\n'
-          '{{#lod}}Declare every package the script uses, separated by `;`, e.g. packages: "Pillow". An undeclared '
-          'package does not exist for the script, and neither do its modules. describe_package shows everything a '
-          'package allows.'
-          '{{#or}}Declare used packages in packages, `;`-separated; details via describe_package.{{/lod}}\n'
-          '{{else}}No packages are connected yet: a skill may bring them — load the skill your task needs (load_skill), '
-          'then check list_packages. Until then scripts can only compute.\n{{/if}}'
-          'Read the calling agent’s attachments at /mnt/attachments_in_feed_as_files/<agent id>/. '
-          'Inside the script, save results as output_dir + "/name.ext" for delivery to the caller. '
-          'Use output_dir + "/temp/name.ext" for editable drafts. System fonts are read-only. '
-          'Declare additional paths in paths.',
-    'ru': 'Выполнить скрипт на Python. Запрещено всё, кроме: значений (int, float, Decimal, str, bytes, bool, None, '
-          'list, dict, set, tuple), if/elif/else, for, while, включений, f-строк, `def` верхнего уровня с вызовом по '
-          'имени с дефолтами и именованными аргументами, `dict(name=value)`, `dir(obj)`, `hasattr(obj, name)`, '
-          '`try/except/else/finally`, `raise`, `assert`, встроенных функций, `math` и `tre` (регулярные выражения), `import` того, что здесь есть, `with`, '
-          '`del`, `print` и `exit(значение)`{{#if script_files}}, open() и os для файлов{{/if}}. Возвращается '
-          'значение последнего выражения и вывод `print`. Входные данные — аргументом inputs (YAML-словарь): ключи '
-          'приходят переменными. Импорт разрешён в блоках модуля, но не внутри def (включая вызванные оттуда '
-          'eval/exec); код хоста не загружается. Отсутствующий модуль даёт ModuleNotFoundError.\n'
-          '{{#lod}}{{language_prompt}}\n'
-          '`import` и `from … import` работают как в Python для того, что здесь есть: `math`, `tre`{{#if script_files}}'
-          ', `os`{{/if}} и модули объявленных пакетов, например `from PIL import Image`, `import docx`, '
-          '`from openpyxl.styles import Font`; любой другой модуль — ошибка с перечнем доступного. Объекты пакетов '
-          'принимают `[]`, `len()`, `for`, `with`, `del` и операторы, как в их библиотеке, например `ws["A1"] = 5`, '
-          '`seg[:1000]`, `a + b`. Обычные ошибки можно ловить через try/except; запреты и останов исполнения — нельзя. '
-          'Нет классов, lambda, getattr и globals(). Имена членов с `_` в начале или конце запрещены. '
-          'dir/hasattr проверяют объявленный интерфейс; методы не являются значениями. '
-          '{{#if script_files}}Файлы: open() (текст utf-8 или двоичный с «b»), `with open(...) as f`, os.listdir, '
-          'os.makedirs, os.remove, os.rename, os.path.exists/isfile/isdir/join/basename/dirname/splitext/getsize — '
-          'только в папках ниже; отсутствие файла можно обработать через FileNotFoundError или проверить os.path.exists. Методы пакетов, '
-          'принимающие файл, берут путь или файл, открытый с «b», например Image.open(path), img.save(path), '
-          '`with open(path, "rb") as f: Image.open(f)`.'
-          '{{else}}У самого скрипта нет функций для файлов (нет open()): файлы читают и пишут методы пакетов, '
-          'принимающие путь, например Image.open(path), img.save(path).{{/if}}\n'
-          '{{#or}}`import` и `from … import` работают как в Python для `math`, `tre`{{#if script_files}}, `os`{{/if}} и '
-          'модулей объявленных пакетов (`from PIL import Image`, `import docx`); других модулей нет. Объекты пакетов '
-          'принимают `[]`, `len()`, `for`, `with`, `del` и операторы, как в их библиотеке. Обычные ошибки '
-          'перехватываются, запреты и останов исполнения — нет. Нет классов, lambda и членов с `_` по краям. '
-          '{{#if script_files}}Файлы: open(), `with open(...) as f`, os и os.path — только в папках ниже; сначала '
-          'проверь os.path.exists. Методы пакетов берут путь или файл, открытый с «b».'
-          '{{else}}Нет open(): файлы — через методы пакетов, принимающие путь.{{/if}}\n'
-          '{{#or}}`import` работает для `math`, `tre` и модулей объявленных пакетов. Обычные ошибки можно перехватывать через try/except. '
-          '{{#if script_files}}Файлы: open(), with, os, os.path в папках ниже.'
-          '{{else}}Нет open(): файлы — через методы пакетов, принимающие путь.{{/if}}\n{{/lod}}'
-          'Библиотеки: запрещено всё, кроме пакетов, объявленных в аргументе packages, под их привычными именами; в '
-          'пакете запрещено всё, кроме перечисленного в его описании.\n'
-          '{{#if package_count}}Доступные пакеты ({{package_count}}):\n{{package_list}}\n'
-          '{{#lod}}Объяви каждый пакет, который использует скрипт, через `;`, например packages: "Pillow". '
-          'Необъявленного пакета для скрипта не существует, как и его модулей. Всё, что разрешает пакет, — '
-          'describe_package.'
-          '{{#or}}Используемые пакеты — в packages через `;`; подробности — describe_package.{{/lod}}\n'
-          '{{else}}Пакеты ещё не подключены: их может дать навык — загрузи нужный задаче навык (load_skill), затем '
-          'проверь list_packages. До тех пор скрипт может только вычислять.\n{{/if}}'
-          'Читай вложения вызвавшего агента из /mnt/attachments_in_feed_as_files/<id агента>/. '
-          'В скрипте сохрани результат по пути output_dir + "/имя.ext", чтобы он вернулся вызвавшему. '
-          'Для изменяемых черновиков используй output_dir + "/temp/имя.ext". Системные шрифты доступны на чтение. '
-          'Дополнительные пути перечисляй в paths.',
-}
+_DESCRIPTION = (
+    'Run a Python script. Everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
+    'list, dict, set, tuple), if/elif/else, for, while, comprehensions, f-strings, top-level `def` called by '
+    'name with defaults and keyword arguments, `dict(name=value)`, `dir(obj)`, `hasattr(obj, name)`, '
+    '`getattr(obj, name[, default])` for declared readable members, '
+    '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math` and `tre` '
+    '(regular expressions), `import` of what is here, `with`, '
+    '`del`, `print` and `exit(value)`{{#if script_files}}, open() and os for files{{/if}}. The value of the last '
+    'expression is returned; `print` output is returned too. In long scripts, use `print` for brief progress '
+    'updates and important intermediate results. Print at the end of a stage or before a long operation. '
+    'Avoid printing on every iteration of a hot loop. If you need to process many files or pages, '
+    'split them into small batches and process each batch in a separate `run_python` call. '
+    'Use `dir(obj)` to list declared members and `hasattr(obj, name)` to check a declaration. '
+    'Read a declared value with `getattr(obj, name, default)`. Call methods with `obj.method(...)`. '
+    'Declare the facades you use in `packages` and the disk paths you need in `paths` on each call. '
+    'Write one path per line, ending in `r`, `w`, or `rw`. Keep spaces inside path names. '
+    '{{#if feed_files}}Pass attachments by their current visible names in `attachments`. Read them under '
+    '/mnt/attachments_in_feed_as_files/<calling-agent-id>/. Save deliverables under `output_dir` '
+    'and editable drafts under `output_dir + "/temp/"`. For long work, save a checkpoint before the next stage. '
+    '{{/if}}Input data — the inputs argument (a YAML mapping): '
+    'its keys arrive as variables. Import is allowed in module-level blocks, but not inside def (including '
+    'eval/exec called there); it never loads host code. Missing modules raise ModuleNotFoundError.\n'
+    '{{#lod}}{{language_prompt}}\n'
+    '`import` and `from … import` work as in Python for what is here: `math`, `tre`{{#if script_files}}, `os`'
+    '{{/if}} and the modules of the declared packages, e.g. `from PIL import Image`, `import docx`, '
+    '`from openpyxl.styles import Font`; any other module is an error that names what is available. Package '
+    'objects take `[]`, `len()`, `for`, `with`, `del` and operators as in their library, e.g. `ws["A1"] = 5`, '
+    '`seg[:1000]`, `a + b`. Catch ordinary errors with try/except; execution stops and forbidden features '
+    'cannot be caught. No classes, lambda or globals(). Member names beginning or ending in `_` '
+    'are forbidden. Use `getattr(obj, name, default)` to supply a fallback for a missing member. '
+    'To separate paths by commas or semicolons, put `list:` alone on the first line. Put separators after the mode. '
+    'For example, after that header write `"media/clip, final.mp4" r; notes rw`. '
+    '{{#if script_files}}Files: open() (text utf-8, or binary with "b"), `with open(...) as f`, os.listdir, '
+    'os.makedirs, os.remove, os.rename, os.path.exists/isfile/isdir/join/basename/dirname/splitext/getsize — only '
+    'in the folders below; catch FileNotFoundError for a missing file or check os.path.exists first. Package methods that take '
+    'a file accept a path or a file opened with "b", e.g. Image.open(path), img.save(path), '
+    '`with open(path, "rb") as f: Image.open(f)`.'
+    '{{else}}The script itself has no file functions (no open()): files are read and written by package methods '
+    'that take a path, e.g. Image.open(path), img.save(path).{{/if}}\n'
+    '{{#or}}`import` and `from … import` work as in Python for `math`, `tre`{{#if script_files}}, `os`{{/if}} and '
+    'the modules of the declared packages (`from PIL import Image`, `import docx`); other modules do not exist. '
+    'Package objects take `[]`, `len()`, `for`, `with`, `del` and operators as in their library. '
+    'Ordinary errors can be caught; forbidden features and execution stops cannot. No classes, lambda '
+    'or member names beginning or ending in `_`. '
+    '{{#if script_files}}Files: open(), `with open(...) as f`, os and os.path — only in the folders below; check '
+    'os.path.exists first. Package methods take a path or a file opened with "b".'
+    '{{else}}No open(): files go through package methods that take a path.{{/if}}\n'
+    '{{#or}}`import` works for `math`, `tre` and the declared packages\' modules. Ordinary errors can be caught with try/except. '
+    '{{#if script_files}}Files: open(), with, os, os.path in the folders below.'
+    '{{else}}No open(): files go through package methods that take a path.{{/if}}\n{{/lod}}\n'
+    'Libraries: everything is forbidden except the packages declared in the packages argument, under their '
+    'usual names; in a package everything is forbidden except what its description lists.\n'
+    '{{#if package_count}}Available packages ({{package_count}}):\n{{package_list}}\n'
+    '{{#lod}}Declare every package the script uses, separated by `;`, e.g. packages: "Pillow". An undeclared '
+    'package does not exist for the script, and neither do its modules. describe_package shows everything a '
+    'package allows.'
+    '{{#or}}Declare used packages in packages, `;`-separated; details via describe_package.{{/lod}}\n'
+    '{{else}}No packages are available under this right. Load the matching content skill, then use '
+    '`describe_package` if that skill grants it.{{/if}}'
+)
+DESCRIPTION = dict.fromkeys(('en', 'ru'), _DESCRIPTION)
 
 ADDITIONAL_MESSAGES = (
     'In run_python scripts everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
     'list, dict, set, tuple), if/elif/else, for, while, comprehensions, f-strings, top-level `def` called by name '
     'with defaults and keyword arguments, `dict(name=value)`, `dir(obj)`, `hasattr(obj, name)`, '
+    '`getattr(obj, name[, default])` for declared readable members, '
     '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math`, `tre`, `import` of what is here (the modules of the '
     'declared packages included), `with`, `del`, `print` and `exit(value)`. Libraries: everything is forbidden except '
     'the declared packages; in a package everything is forbidden except what its description lists.',
-    'The runner sets output_dir to the current run’s attachment directory. Save final files there and drafts '
-    'in its temp subfolder. Use the calling agent’s ID to construct an absolute input path. '
     'The working folder is open only when allowed by paths.',
 
 )
@@ -181,8 +147,15 @@ ARGUMENTS = (
               'packages the script uses, separated by `;`', optional=True),
     _argument('attachments', 'chunks', 'вложения своей ленты, нужные скрипту', 'attachments of your feed the script needs',
               optional=True),
-    _argument('paths', 'text', 'реальные пути, нужные скрипту: по строке «путь режим», режим r, w или rw',
-              'real paths the script needs: one «path mode» per line, mode r, w or rw', optional=True),
+    _argument('paths', 'text', 'Реальные пути для скрипта. По одной записи «путь режим» на строку (r, w или rw). '
+              'Пробелы внутри пути можно писать как есть. С заголовком list: отдельной первой строкой можно '
+              'разделять записи также запятыми или точками с запятой после режима. В списке заключи путь в двойные '
+              'кавычки, если его имя содержит такой разделитель. Относительные пути считаются от рабочей папки.',
+              'Disk paths the script needs. Write one path and its mode per line, for example media/clip 1.mp4 r. '
+              'Keep spaces inside names. Modes are r, w, and rw. For comma or semicolon separation, start with '
+              'list: alone on the first line and put separators after the mode. Example list entry: '
+              '"media/clip, final.mp4" r. '
+              'Relative paths resolve from the working folder.', optional=True),
     _argument('inputs', 'text', 'входные значения YAML-словарём «имя: значение» (например «x: 21»); каждый ключ — '
                                 'переменная в скрипте; длинный текст — блоком «|»',
               'input values as a YAML mapping "name: value" (e.g. "x: 21"); every key is a variable in the script; '
@@ -283,19 +256,27 @@ class _Output:
     Библиотека отдаёт печать кадрами байт UTF-8; кадр может разрезать символ — декодер инкрементальный, битое —
     заменой. Зовётся библиотекой синхронно, из сборщика потока ошибок воркера."""
 
-    def __init__(self, activity, limit):
+    def __init__(self, activity, limit, stop_limit):
         self._activity = activity
         self._limit = max(limit, 0)
         self._decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
         self._kept = []
         self._size = 0
         self.trimmed = False
+        self._stop_limit = min(self._limit, max(stop_limit, 0))
+        # Один дополнительный символ нужен, чтобы отличить CRLF на границе кадров от обрезки строки.
+        self._tail = deque(maxlen=self._stop_limit + 1)
+        self._tail_nonblank = False
+        self._tail_overflow = False
+        self._last_line = None
 
     def __call__(self, data):
         piece = self._decoder.decode(bytes(data))
         if not piece:
             return
         self._activity.feed.add_message_atomic(_imported([piece]))
+        if self._stop_limit:
+            self._record_tail(piece)
         room = self._limit - self._size
         if len(piece) > room:
             self.trimmed = True
@@ -310,6 +291,47 @@ class _Output:
             return []
         return [texts.text('output_header') + '\n', (''.join(self._kept), SCRIPT_STDOUT),
                 texts.text('output_trimmed') if self.trimmed else '']
+
+    def _record_tail(self, piece):
+        start = 0
+        capacity = self._tail.maxlen
+        while start < len(piece):
+            newline = piece.find('\n', start)
+            end = len(piece) if newline < 0 else newline
+            if not self._tail_nonblank:
+                self._tail_nonblank = any(not piece[index].isspace() for index in range(start, end))
+            if len(self._tail) + end - start > capacity:
+                self._tail_overflow = True
+            self._tail.extend(piece[max(start, end - capacity):end])
+            if newline < 0:
+                return
+            if self._tail_nonblank:
+                self._last_line = self._stopped_line(complete=True)
+            self._tail.clear()
+            self._tail_nonblank = self._tail_overflow = False
+            start = newline + 1
+
+    def _stopped_line(self, *, complete):
+        text = ''.join(self._tail)
+        if complete:
+            text = text.removesuffix('\r')
+        trimmed = self._tail_overflow or len(text) > self._stop_limit
+        if trimmed:
+            room = self._stop_limit - len('…\n')
+            text = text[-room:] if room > 0 else ''
+        return text, trimmed
+
+    def stop_block(self):
+        line = self._last_line
+        if line is None and self._tail_nonblank:
+            line = self._stopped_line(complete=False)
+        if line is None:
+            return []
+        text, trimmed = line
+        parts = ['…\n' if text else '…'] if trimmed else []
+        if text:
+            parts.append((text, SCRIPT_STDOUT))
+        return parts
 
 
 def _packages(text):
@@ -415,10 +437,11 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     directories = access.feed_directories()
     try:
         rules, base = access.rules_for(paths, directories)
+    except (ParseError, DeclarationError) as error:
+        return _imported([texts.text('refused', reason=error.message(texts.language()))])
     except access.PathsError as error:
-        reason = (texts.text('bad_paths', line=error.line) if error.line is not None
-                  else texts.text('paths_feed', path=error.feed_path) if error.feed_path is not None
-                  else texts.text('paths_conflict', path=error.conflict_path))
+        reason = (texts.text('paths_feed', path=error.feed_path) if error.feed_path is not None
+                  else texts.text('too_many_paths', limit=access.MAX_EFFECTIVE_RULES))
         return _imported([texts.text('refused', reason=reason)])
     # Тип называется парой «пакет/класс» (библиотека 0.11): классы одного имени бывают у двух пакетов одного прогона
     # (`Font` у Pillow и у Documents), и без имени пакета это ошибка настройки до старта.
@@ -429,7 +452,13 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
                 alias == 'output_dir' for package in declared for alias, _ in package.entries):
             return _imported([texts.text('refused', reason=texts.text('inputs_name_taken', name='output_dir'))])
         values_in = dict(values_in or {}, output_dir=directories[1])
-    output = _Output(state.CTX.kernel_get_current_activity_atomic(), limits.max_console_chars)
+    activity = state.CTX.kernel_get_current_activity_atomic()
+    output = _Output(activity, limits.max_console_chars, limits.max_stop_console_chars)
+    file_effects = channel.FileEffects()
+
+    async def core_request(request):
+        return await channel.serve(request, file_effects)
+
     try:
         result = await lib.run_async(
             script, serotonin=limits.serotonin, inputs=values_in, values=values or None, multiplier=limits.multiplier,
@@ -438,7 +467,15 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
             link_mode=state.SETTINGS.links.mode if rules else 'deny',
             link_exceptions=access.link_exceptions() if rules else None,
             script_files=bool(rules) and state.SETTINGS.scripts.files,
-            on_core_request=channel.serve if rules else None, timeout=None, on_output=output)
+            on_core_request=core_request if rules else None, timeout=None, on_output=output)
+    except asyncio.CancelledError:
+        segments = output.stop_block()
+        group = 'Last script output' if segments else 'File changes'
+        if file_effects.possible:
+            segments += ['\n\n' if segments else '', texts.text('file_effects')]
+        if segments:
+            stop_delivery.remember(activity, _imported(_compose(segments)), group)
+        raise
     except lib.TyphonError as error:
         # Отказ до отправки исполнителю (путь фасада или ядра вне белого списка) — тот же вид, исключением.
         if error.kind != lib.ErrorKind.HOST_SETUP:
@@ -449,6 +486,12 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
         _report(script, result)
     _report_files(result)
     segments, stopped = _answer_segments(script, result)
+    if not result.ok and file_effects.possible:
+        segments += ['\n\n', texts.text('file_effects')]
+    if (not result.ok and result.error.kind in (lib.ErrorKind.FILE, lib.ErrorKind.FACADE, lib.ErrorKind.VALUE)
+            and result.files_touched.get('denied')
+            and not (paths or '').strip() and any(package.name == 'Archives' for package in declared)):
+        segments += ['\n\n', texts.text('archives_no_paths')]
     # Прежний ответ — блоки «значение», «вывод», «напоминание» через пустую строку; теперь те же отрезки, разложенные
     # по чанкам (`_compose`): агент видит тот же текст, значение и вывод — в своих помеченных чанках.
     for block in (output.block(), [texts.variant('reminder')]):

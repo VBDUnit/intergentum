@@ -214,7 +214,7 @@ def _имя_не_найдено(имя, позиция):
 
     Одна точка на оба места (обращение к имени и вызов по имени) — чтобы они не разошлись.
 
-    ⚠ Встроенное имя Python (`next`, `getattr`, `open`, `ExceptionGroup`) → `X is blocked here`
+    ⚠ Встроенное имя Python (`next`, `vars`, `open`, `ExceptionGroup`) → `X is blocked here`
     с общей припиской — тем же словом, что у `lambda` и `import`: одна семья отказов, одно
     правило «разрешено то, что перечислено».
 
@@ -222,7 +222,7 @@ def _имя_не_найдено(имя, позиция):
     отвечать на неё надо как Python.
 
     Решение архитектора: на встроенное имя ответ — «запрещено», а не «у нас этого нет» и не
-    «не поддерживается». Прежнее решение (для `getattr` — «не определено») этим отменено.
+    «не поддерживается». Прежнее решение «не определено» этим отменено.
     """
     if имя in _ВСТРОЕННЫЕ_PYTHON:
         raise TyphonError(
@@ -1441,13 +1441,8 @@ class Evaluator:
                           % ops.type_name(container), index.pos, guest_type='TypeError')
 
     def _attribute(self, node):
-        # чтение члена value.attr — по белому списку типа (см. resolve_member_read). Значение слева
-        # вычисляем всегда (побочные эффекты — как в Python). Метод без скобок в список чтения НЕ
-        # входит, поэтому `value.метод` (без вызова) по-прежнему даст чистую ошибку «нет такого члена».
         value = self.eval_node(node.value)
-        getter = ops.resolve_member_read(self.serotonin, value, node.attr,
-                                         self.registry, self.type_registry)
-        return getter(self.serotonin)
+        return ops.read_member(self.serotonin, value, node.attr, self.registry, self.type_registry)
 
     # ───────── вызовы ─────────
 
@@ -1566,7 +1561,12 @@ class Evaluator:
         kwargs = {}
         for kw in kw_nodes:
             kwargs[kw.arg] = self.eval_node(kw.value)
-        return builtins.call(self, name, args, kwargs)
+        try:
+            return builtins.call(self, name, args, kwargs)
+        except TyphonError as error:
+            if error.kind not in _БЕЗ_СТРОКИ and not self._вложенный_код:
+                error.приписать_позицию(name_node.pos)
+            raise
 
     # ───────── включения списков и словарей ─────────
 

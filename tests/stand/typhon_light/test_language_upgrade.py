@@ -41,13 +41,36 @@ T = float
             self.assertEqual(self.script_output(final, 'stdout'), [])
         self.assertEqual(len(self.notifications(self.kernel, code='typhon_light.script_stopped')), 1)
 
+    async def test_getattr_reads_the_allowed_interface(self):
+        script = '''field = "p" + "i"
+try:
+    getattr(math, "missing")
+except AttributeError:
+    missing = True
+[getattr(math, field) == math.pi, getattr(math, "missing", 9), missing,
+ getattr(ValueError("test"), "args") == ("test",)]
+'''
+        final = await self.answer('calculate', expression=script)
+        self.assertEqual([c.text for c in self.script_output(final, 'value')],
+                         ['[True, 9, True, True]'], self.text_of(final))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_literal_unpacking_reports_nested_coordinates_through_the_worker(self):
+        script = 'rgb = (1, 0, 0)\neval("(*rgb, 1.0)")'
+        final = await self.answer('calculate', expression=script)
+        text = self.text_of(final)
+        self.assertIn('line 2, column 1: in the code passed to eval() at line 1, column 2', text)
+        self.assertIn('(rgb[0], rgb[1], rgb[2], 1.0)', text)
+        self.assert_no_warnings(self.kernel)
+
     async def test_description_and_reminder_allow_new_constructs(self):
         description = self.kernel.tools.kernel_get_tool_info_atomic('calculate').description
         for language in ('ru', 'en'):
             head = description[language].split('{{#lod}}')[0]
-            for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)', 'dict(name=value)'):
+            for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)',
+                            'getattr(obj, name[, default])', 'dict(name=value)'):
                 self.assertIn(feature, head)
         final = await self.answer('calculate', expression='1')
-        for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)'):
+        for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)', 'getattr(obj, name[, default])'):
             self.assertIn(feature, self.text_of(final))
         self.assert_no_warnings(self.kernel)
