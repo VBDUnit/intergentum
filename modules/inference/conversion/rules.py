@@ -5,10 +5,10 @@
 Условие `when` — дерево утверждений движка ядра таблицей (та же форма, что у дополнений сжатия); его данные
 собирает `prepare.py`. `result_when` проверяет непосредственный результат конвертации, `final_when` — итог прогона.
 Действие `action` — строка без параметров (`pass_through`, `pass_through_as_text`, `stub`, `drop`, `error`) либо
-таблица `{ kind, effector?, target?, parameters? }` (`convert_direct` — эффектор по имени, `convert_auto` —
+таблица `{ kind, effector?, target?, parameters?, parameter_keys? }` (`convert_direct` — эффектор по имени, `convert_auto` —
 маршрутизатор в `target`; без `target` — в ближайший тип, который модель ест: текст и нативные типы семейства по её
 модальностям, арх §7.3). Параметры — таблица значений либо строка-подстановка целиком
-(`"{{model.limits.image}}"` — раздел пределов модели и есть параметры эффектора)."""
+(`"{{model.limits.image}}"`). `parameter_keys` у прямого вызова выбирает поля из полученной таблицы."""
 import dataclasses
 
 from kernel.rules import AssertionTreeError
@@ -29,7 +29,7 @@ TEXT_PLAIN = 'text/plain'
 META = 'meta'
 CONVERSION = 'conversion'
 RULE_FIELDS = frozenset(('when', 'action', 'result_when', 'final_when', 'result_note'))
-ACTION_FIELDS = frozenset(('kind', 'effector', 'target', 'parameters'))
+ACTION_FIELDS = frozenset(('kind', 'effector', 'target', 'parameters', 'parameter_keys'))
 
 
 class RuleError(ValueError):
@@ -52,6 +52,7 @@ class Rule:
     final_tree: object = None
     operator: bool = False
     result_note: str = ''
+    parameter_keys: tuple = ()
 
     @property
     def label(self):
@@ -83,12 +84,21 @@ def _action(raw, where):
             raise RuleError(f'{where}: у {CONVERT_DIRECT} нет имени эффектора (effector)')
         if 'target' in raw:
             raise RuleError(f'{where}: target — поле {CONVERT_AUTO}')
-        return {'kind': kind, 'effector': effector, 'parameters': parameters}
+        keys = raw.get('parameter_keys', ())
+        if 'parameter_keys' in raw:
+            if parameters is None:
+                raise RuleError(f'{where}: parameter_keys требует parameters')
+            if (not isinstance(keys, (list, tuple)) or not keys
+                    or any(not isinstance(key, str) or not key for key in keys)
+                    or len(set(keys)) != len(keys)):
+                raise RuleError(f'{where}: parameter_keys — непустой список разных имён параметров')
+        return {'kind': kind, 'effector': effector, 'parameters': parameters, 'parameter_keys': tuple(keys)}
     target = raw.get('target', '')
     if not isinstance(target, str) or ('target' in raw and not target):
         raise RuleError(f'{where}: target — подсказка типа строкой (нет поля — ближайший тип, который ест модель)')
-    if 'effector' in raw or parameters is not None:
-        raise RuleError(f'{where}: у {CONVERT_AUTO} нет effector и parameters — цепочку строит маршрутизатор')
+    if 'effector' in raw or parameters is not None or 'parameter_keys' in raw:
+        raise RuleError(f'{where}: у {CONVERT_AUTO} нет effector, parameters и parameter_keys — '
+                        'цепочку строит маршрутизатор')
     return {'kind': kind, 'target': target.casefold()}
 
 

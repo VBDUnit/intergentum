@@ -31,7 +31,7 @@ when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "accepted_types", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["audio/wav", "audio/mpeg"] } } } },
     { assert = "bool.not", inner = { assert = "audio.within_model_limits" } },
 ] }
-action = { kind = "convert_direct", effector = "processor_audio_fit", parameters = "{{model.limits.audio}}" }
+action = { kind = "convert_direct", effector = "processor_audio_fit", parameters = "{{model.limits.audio}}", parameter_keys = ["max_duration_sec", "sample_rates", "max_channels", "max_bytes"] }
 result_when = { assert = "audio.within_model_limits" }
 
 # Сначала WAV без потерь. Если запись велика или не годится по другому пределу, можно попробовать MP3.

@@ -228,7 +228,8 @@ class PoliticsFilesTest(InferenceStandCase):
     async def test_waveform_delivers_png_through_image_policy_and_the_wire_adapter(self):
         calls = self.record_conversions()
         wav = self.sample_wav()
-        model = dataclasses.replace(self.media_model({'image': {'max_side': 800}}), modalities=('text', 'image'))
+        limits = {'image': {'max_side': 800, 'formats': ['image/png'], 'max_count': 4}}
+        model = dataclasses.replace(self.media_model(limits), modalities=('text', 'image'))
         output = await self.media_form(wav, model, 'OPENAI_CHAT')
         self.assertEqual((output.kind, output.media_type), ('native', 'image/png'))
         self.assertEqual(struct.unpack('>II', output.data[16:24]), (800, 400))
@@ -371,13 +372,37 @@ class PoliticsFilesTest(InferenceStandCase):
         self.assertEqual((await self.media_form(chunk, smaller, adapter.name)).media_type, 'image/png')
         self.assertEqual((await self.media_form(chunk, model, adapter.name)).data, data)
 
+    def test_direct_rule_can_select_parameters_from_a_model_section(self):
+        state = importlib.import_module(f'modules.{MODULE}.state')
+        prepare = importlib.import_module(f'modules.{MODULE}.conversion.prepare')
+        rules = importlib.import_module(f'modules.{MODULE}.conversion.rules')
+        action = {'kind': 'convert_direct', 'effector': 'processor_audio_fit', 'parameters': '{{model.limits.audio}}'}
+        supplied = {'sample_rates': [], 'max_bytes': 0, 'formats': ['audio/wav']}
+        data = {'model': {'limits': {'audio': supplied}}}
+        original = rules.parse_rule(state.CTX, {'action': action}, 'test', 1, operator=True)
+        self.assertEqual(prepare.parameters_of(original, data), supplied)
+
+        projection = action | {'parameter_keys': ['sample_rates', 'max_bytes', 'max_channels']}
+        selected = rules.parse_rule(state.CTX, {'action': projection}, 'test', 2)
+        self.assertEqual(prepare.parameters_of(selected, data), {'sample_rates': [], 'max_bytes': 0})
+        self.assertEqual(prepare.parameters_of(selected, {}), {})
+        self.assertIsNone(prepare.parameters_of(selected, {'model': {'limits': {'audio': 'invalid'}}}))
+
+        for bad in ([], 'sample_rates', ['max_bytes', 'max_bytes'], [None]):
+            with self.subTest(keys=bad), self.assertRaisesRegex(rules.RuleError, 'parameter_keys'):
+                rules.parse_rule(state.CTX, {'action': action | {'parameter_keys': bad}}, 'test', 3)
+        with self.assertRaisesRegex(rules.RuleError, 'parameter_keys'):
+            rules.parse_rule(state.CTX, {'action': {'kind': 'convert_auto', 'parameter_keys': ['max_bytes']}},
+                             'test', 4)
+
     async def test_audio_conversion_checks_encoded_result_before_advancing(self):
         adapter = self.media_family(('audio/wav',))
         chunk = self.sample_wav()
         direct = self.media_model({'audio': {'sample_rates': [8000]}})
         original = await self.media_form(chunk, direct, adapter.name)
         self.assertEqual(original.data, bytes(await chunk.read_all_async()))
-        fitted = self.media_model({'audio': {'sample_rates': [16000], 'max_channels': 1, 'max_duration_sec': 1}})
+        fitted = self.media_model({'audio': {'sample_rates': [16000], 'max_channels': 1, 'max_duration_sec': 1,
+                                             'formats': ['audio/wav']}})
         output = await self.media_form(chunk, fitted, adapter.name)
         self.assertEqual(output.media_type, 'audio/wav')
         with wave.open(io.BytesIO(output.data)) as wav:

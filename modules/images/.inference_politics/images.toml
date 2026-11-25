@@ -67,7 +67,7 @@ when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.is_raw" } },
     { assert = "bool.not", inner = { assert = "image.within_model_limits" } },
 ] }
-action = { kind = "convert_direct", effector = "processor_image_fit", parameters = "{{model.limits.image}}" }
+action = { kind = "convert_direct", effector = "processor_image_fit", parameters = "{{model.limits.image}}", parameter_keys = ["max_side", "max_pixels", "max_bytes"] }
 
 # Шаг 3: сырьё (уже в пределах) — в png.
 [[conversion]]

@@ -122,14 +122,19 @@ def _substitute(value, data):
 
 
 def parameters_of(rule, data):
-    """Параметры эффектора правила с подстановками; молчащий раздел (`{{model.limits.image}}` без записи) — пустая
-    таблица: пределы доводчика по умолчанию. Не таблица — `None` (правило не исполнимо)."""
+    """Подставить параметры и взять указанные правилом ключи. Пропущенные поля получает схема эффектора.
+
+    Отсутствующий раздел даёт пустую таблицу. Значение другого типа делает правило неисполнимым."""
     if rule.parameters is None:
         return {}
     value = _substitute(rule.parameters, data)
     if value is None:
         return {}
-    return value if isinstance(value, dict) else None
+    if not isinstance(value, dict):
+        return None
+    if rule.parameter_keys:
+        return {key: value[key] for key in rule.parameter_keys if key in value}
+    return value
 
 
 def _failed(ctx, rule, reason):
