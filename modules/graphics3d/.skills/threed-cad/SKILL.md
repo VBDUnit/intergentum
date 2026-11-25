@@ -687,10 +687,11 @@ deny: []
 ### SAT exchange
 
 - Export the checked solid with `export_model(scene="part.m3d", object_name="part", format="sat", name="part")`.
-  SAT 7.0 carries geometry in millimetres. The supported analytic surfaces are planes and cylinders with straight or
-  circular boundaries. A solid with a conical countersink or another unsupported surface can be skipped. Read the
-  report and identify the bodies actually transferred before sending the file. For a requested faceted substitute,
-  keep the analytic `.m3d` and export a checked `ToPoly` copy.
+  SAT 7.0 carries geometry in millimetres. It supports planar faces, cylindrical walls and full circular conical
+  bands. A round countersink or chamfer transfers as a cone when both rims are complete circles on the same axis.
+  A cone ending at an apex or trimmed to a sector can cause the whole body to be skipped. Read the report and
+  identify the bodies actually transferred before sending the file. For a requested faceted substitute, keep the
+  analytic `.m3d` and export a checked `ToPoly` copy.
 - To bring in a SAT file, load `threed-modeling` for `import_model(filepath="part.sat")`. Read the import report,
   verify dimensions and closure on the returned `.m3d`, and use the imported body as the base for subsequent features.
   The original CAD history stays in its source document.

@@ -9,7 +9,7 @@ from ..brep.query import _edge_geom
 from ..core.errors import MalformedError, StackError, UnsupportedError
 from ..core.linalg import Mat4, Vec3
 from ..geom.curve import Circle, Line
-from ..geom.surface import CylinderSurface, PlaneSurface
+from ..geom.surface import ConeSurface, CylinderSurface, PlaneSurface
 from ..mesh.geometry import Mesh, PolyMesh
 from ..scene.entity import Empty, _proc_fn
 from ..scene.modifiers import ModifiedObject
@@ -89,15 +89,26 @@ def _curve_record(edge, placement):
             *(d * radius for d in placement.direction(major)), "1", "I", "I"), (0.0, span)
 
 
-def _surface_record(s, placement):
-    origin = placement.point(s.origin)
+def _surface_record(s, loops, placement):
     if type(s) is PlaneSurface:
-        return ("plane-surface", *origin, *placement.direction(s.normal), *placement.direction(s.u_axis),
+        return ("plane-surface", *placement.point(s.origin), *placement.direction(s.normal), *placement.direction(s.u_axis),
                 "forward_v", "I", "I", "I", "I")
-    radius = s.radius * placement.distance_scale
+    origin = s.origin
+    sine, cosine = 0.0, 1.0
+    if type(s) is ConeSurface:
+        lower = loops[0][0].edge.curve.center
+        axial = (lower - s.origin).dot(s.axis)
+        origin = s.origin + s.axis * axial
+        radius = s._radius_at_axial(axial)
+        slope = (s.radius2 - s.radius1) / s.height
+        normalizer = math.hypot(1, slope)
+        sine, cosine = slope / normalizer, 1 / normalizer
+    else:
+        radius = s.radius
+    radius *= placement.distance_scale
     major = placement.direction(s.frame()[0])
-    return ("cone-surface", *origin, *placement.direction(s.axis), *(d * radius for d in major),
-            "1", "I", "I", "0", "1", radius, "forward", "I", "I", "I", "I")
+    return ("cone-surface", *placement.point(origin), *placement.direction(s.axis), *(d * radius for d in major),
+            "1", "I", "I", sine, cosine, radius, "forward", "I", "I", "I", "I")
 
 
 class _Records:
@@ -139,7 +150,7 @@ class _Records:
             return vertex_ids[vertex]
 
         for (face, loops), fid in zip(faces.items(), face_ids):
-            surface = self.add(*_surface_record(face.surface, placement))
+            surface = self.add(*_surface_record(face.surface, loops, placement))
             lids = self.reserve(len(loops))
             self.rows[fid] = ("face", fid + 1 if fid + 1 < face_ids.stop else None,
                               lids.start, shell_id, None, surface, _sense(face.orientation), "single")
@@ -172,7 +183,7 @@ class _Records:
                 for shell, sid in zip(solid.shells, shells):
                     _require(shell.solid is solid, "shell belongs to a different solid")
                     faces = _shell_loops(shell, placement.tolerance, self.h)
-                    curved = curved or any(type(face.surface) is CylinderSurface for face in faces)
+                    curved = curved or any(type(face.surface) in (CylinderSurface, ConeSurface) for face in faces)
                     self._shell(sid, sid + 1 if sid + 1 < shells.stop else None, lump, faces, placement)
                     del faces
         except AnalyticBoundaryError:

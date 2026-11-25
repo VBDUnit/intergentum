@@ -1242,8 +1242,9 @@ then inspect and measure the resulting bodies in the `.m3d`. ThreeD gives the sa
 
 If the recipient needs SAT, use `export_model(scene="part.m3d", format="sat", object_name="part")` or
 `m3d.export("part.sat")` from ThreeD. Check the source scene units first, especially after STL import. Closed meshes
-with supported planar faces become faceted solids. Check the export report for open shells or unsupported faces.
-Save the working `.m3d` for edits, materials and hierarchy.
+with supported planar faces become faceted solids. For a round countersink or chamfer with two complete circular
+rims on the same axis, use `threed-cad` to exchange the analytic surface. Check the export report for open shells
+or unsupported faces. Save the working `.m3d` for edits, materials and hierarchy.
 
 ## Holes and cuts in meshes
 

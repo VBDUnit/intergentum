@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Boundary checks for exact solids with planar and cylindrical faces."""
+"""Boundary checks for the supported analytic solid surfaces."""
 import math
 
 from ..core.errors import UnsupportedError
 from ..geom.curve import Circle, Line
-from ..geom.surface import CylinderSurface, PlaneSurface
+from ..geom.surface import ConeSurface, CylinderSurface, PlaneSurface
 from .query import _edge_geom
 from .topology import BCoEdge, BLoop
 
@@ -117,25 +117,35 @@ def _plane_loops(face, tol, h):
     return loops
 
 
+def _round_trim(loops, kind):
+    """Find the circular and straight uses of a band before checking its support."""
+    if len(loops) == 2 and all(len(loop.coedges) == 1 for loop in loops):
+        sides = ()
+        rims = [loop.coedges[0] for loop in loops]
+    else:
+        _require(len(loops) == 1 and len(loops[0].coedges) == 4,
+                 "unsupported %s trim: expected two rims and optional straight sides" % kind)
+        cycle = loops[0].coedges
+        rims = [ce for ce in cycle if type(ce.edge.curve) is Circle]
+        sides = [ce for ce in cycle if type(ce.edge.curve) is Line]
+        _require(len(rims) == len(sides) == 2 and all(ce.next in sides for ce in rims),
+                 "%s trim must alternate arcs and straight sides" % kind)
+    _require(all(type(ce.edge.curve) is Circle for ce in rims), "%s rim is not circular" % kind)
+    return rims, sides
+
+
+def _rim_forward(ce, axis, forward):
+    return (_circle_axis(ce.edge.curve).dot(axis) > 0) == (ce.orientation == forward)
+
+
 def _cylinder_loops(face, tol):
     """Circumferential rims and axial boundaries, including artificial full-turn seams."""
     s = face.surface
     _require(s.radius > tol and math.isfinite(s.radius), "degenerate cylinder radius")
-    if len(face.loops) == 2 and all(len(loop.coedges) == 1 for loop in face.loops):
-        sides = ()
-        rims = [loop.coedges[0] for loop in face.loops]
-    else:
-        _require(len(face.loops) == 1 and len(face.loops[0].coedges) == 4,
-                 "unsupported cylinder trim; expected two rims with optional axial sides")
-        cycle = face.loops[0].coedges
-        rims = [ce for ce in cycle if type(ce.edge.curve) is Circle]
-        sides = [ce for ce in cycle if type(ce.edge.curve) is Line]
-        _require(len(rims) == len(sides) == 2 and all(ce.next in sides for ce in rims),
-                 "cylinder trim must alternate arcs and straight sides")
-        for ce in sides:
-            _require(ce.edge.curve.direction.cross(s.axis).length() <= _RESNOR,
-                     "cylinder side does not follow the axis")
-    _require(all(type(ce.edge.curve) is Circle for ce in rims), "cylinder rim is not circular")
+    rims, sides = _round_trim(face.loops, "cylinder")
+    for ce in sides:
+        _require(ce.edge.curve.direction.cross(s.axis).length() <= _RESNOR,
+                 "cylinder side does not follow the axis")
 
     def height(ce):
         return (ce.edge.curve.center - s.origin).dot(s.axis)
@@ -148,8 +158,7 @@ def _cylinder_loops(face, tol):
         c = e.curve
         _require(s._radial(c.center).length() <= tol and abs(c.radius - s.radius) <= tol
                  and c.axis.cross(s.axis).length() <= _RESNOR, "rim is off the cylinder")
-        _require((_circle_axis(c).dot(s.axis) > 0) == (ce.orientation == forward),
-                 "cylinder rim has inconsistent winding")
+        _require(_rim_forward(ce, s.axis, forward), "cylinder rim has inconsistent winding")
         spans.append(e.t1 - e.t0)
     _require(abs(spans[0] - spans[1]) * s.radius <= tol, "cylinder rim arcs have different sweeps")
 
@@ -164,6 +173,50 @@ def _cylinder_loops(face, tol):
     return [face.loops[0].coedges]
 
 
+def _cone_trim(loops, origin, axis, radius, slope, tol):
+    """Check two full rims against one nappe of a circular conical surface."""
+    _require(math.isfinite(radius) and math.isfinite(slope) and slope != 0,
+             "invalid cone radius or slope")
+    rims, sides = _round_trim(loops, "cone")
+    sections = []
+    for ce in rims:
+        edge = ce.edge
+        _require(edge.v_start is edge.v_end, "unsupported cone sector: expected full circular rims")
+        c = edge.curve
+        d = c.center - origin
+        z = d.dot(axis)
+        r = radius + slope * z
+        _require(math.isfinite(r) and r > tol, "conical trim reaches or crosses the apex")
+        _require((d - axis * z).length() <= tol and abs(c.radius - r) <= tol
+                 and c.axis.cross(axis).length() <= _RESNOR, "rim is off the cone")
+        sections.append((z, r, ce))
+    sections.sort(key=lambda section: section[0])
+    _require(sections[1][0] - sections[0][0] > tol, "coincident cone rims")
+    return sections, sides
+
+
+def _cone_loops(face, tol):
+    s = face.surface
+    _require(math.isfinite(s.height) and s.height > 0 and math.isfinite(s.radius2),
+             "invalid cone dimensions")
+    slope = (s.radius2 - s.radius1) / s.height
+    sections, sides = _cone_trim(face.loops, s.origin, s.axis, s.radius1, slope, tol)
+    rims = [section[2] for section in sections]
+    for ce, forward in zip(rims, (face.orientation, not face.orientation)):
+        _require(_rim_forward(ce, s.axis, forward), "cone rim has inconsistent winding")
+    if sides:
+        _require(sides[0].edge is sides[1].edge and sides[0].mate is sides[1],
+                 "full conical side has an ambiguous seam")
+        a, b = (ce.edge for ce in rims)
+        # On a single nappe a generator connects the same azimuth at both rims.
+        da = a.v_start.point - a.curve.center
+        db = b.v_start.point - b.curve.center
+        scale = max(a.curve.radius, b.curve.radius)
+        _require((da * (scale / a.curve.radius) - db * (scale / b.curve.radius)).length() <= tol,
+                 "cone seam does not follow a generatrix")
+    return [(ce,) for ce in rims]
+
+
 def _shell_loops(shell, tol, h):
     """Check actual manifold incidence. The Euler builder's closed flag may be stale."""
     _require(bool(shell.faces), "empty shell")
@@ -176,7 +229,7 @@ def _shell_loops(shell, tol, h):
         kind = type(surface)
         _require(face.shell is shell and face not in faces and face.loops,
                  "face %d has no valid shell or boundary loops" % index)
-        _require(kind in (PlaneSurface, CylinderSurface),
+        _require(kind in (PlaneSurface, CylinderSurface, ConeSurface),
                  "face %d has unsupported surface %s" % (index, kind.__name__))
         try:
             for loop in face.loops:
@@ -197,7 +250,12 @@ def _shell_loops(shell, tol, h):
                         _check_edge(edge, tol)
                         uses[edge] = []
                     uses[edge].append(ce)
-            faces[face] = _plane_loops(face, tol, h) if kind is PlaneSurface else _cylinder_loops(face, tol)
+            if kind is PlaneSurface:
+                faces[face] = _plane_loops(face, tol, h)
+            elif kind is ConeSurface:
+                faces[face] = _cone_loops(face, tol)
+            else:
+                faces[face] = _cylinder_loops(face, tol)
         except AnalyticBoundaryError as exc:
             raise AnalyticBoundaryError("face %d: %s" % (index, exc)) from None
 
@@ -257,6 +315,14 @@ def _signed_volume(shell, tol, h):
         if type(s) is PlaneSurface:
             area = sum(_plane_loop_area(face, loop, tol, h) for loop in face.loops) * 0.5
             flux += sign * (s.origin - pivot).dot(s.normal) * area
+        elif type(s) is ConeSurface:
+            low, high = (loop[0].edge.curve for loop in _cone_loops(face, tol))
+            height = (high.center - low.center).dot(s.axis)
+            slope = (s.radius2 - s.radius1) / s.height
+            r0 = s._radius_at_axial((low.center - s.origin).dot(s.axis))
+            r1 = s._radius_at_axial((high.center - s.origin).dot(s.axis))
+            # The radial term containing the pivot integrates to zero over 2π.
+            flux += sign * math.pi * height * (r0 + r1) * (r0 - slope * (low.center - pivot).dot(s.axis))
         else:
             rims = [ce.edge for loop in _cylinder_loops(face, tol) for ce in loop if type(ce.edge.curve) is Circle]
             a, b = rims

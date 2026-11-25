@@ -5,7 +5,7 @@
 import math
 import re
 
-from ..brep.analytic import (AnalyticBoundaryError, _check_edge, _cylinder_loops, _link_loop, _new_coedge,
+from ..brep.analytic import (AnalyticBoundaryError, _check_edge, _cone_trim, _link_loop, _new_coedge,
                              _plane_loop_area, _require, _shell_loops, _signed_volume)
 from ..brep.topology import BEdge, BFace, BRep, BShell, BSolid, BVertex
 from ..cad.imported import ImportedSolid
@@ -14,7 +14,7 @@ from ..core.errors import DecodeError, MalformedError, UnsupportedError
 from ..core.linalg import Mat4, Vec3
 from ..core.limits import _builder_h
 from ..geom.curve import Circle, Line
-from ..geom.surface import CylinderSurface, PlaneSurface
+from ..geom.surface import ConeSurface, CylinderSurface, PlaneSurface
 from ..ops.boolean import brep_relation
 from ..scene.cad_object import CADBody
 from ..scene.entity import Empty, Node
@@ -277,7 +277,7 @@ class _Boundary:
             self.edges[index] = edge
         return self.edges[index]
 
-    def surface(self, index, orientation):
+    def surface(self, index, orientation, loops):
         s = self.doc.record(index)
         place = self.placement
         if s[0] == b"plane-surface":
@@ -290,16 +290,30 @@ class _Boundary:
             return PlaneSurface(origin, axis, u), orientation
         if s[0] == b"cone-surface":
             _need(len(s) >= 24, "incomplete cone or cylinder #%d" % index)
-            _require(_real(s[16], self.h) == 0, "conical surface #%d is outside the cylinder subset" % index)
+            sine = _real(s[16], self.h)
             cosine = _real(s[17], self.h)
-            _require(abs(cosine) == 1 and _real(s[13], self.h) == 1
-                     and s[14:16] == [b"I", b"I"] and s[19:] == [b"forward", b"I", b"I", b"I", b"I"],
-                     "unsupported cylinder frame #%d" % index)
+            kind = "cone" if sine else "cylinder"
+            _require(_real(s[13], self.h) == 1 and s[14:16] == [b"I", b"I"]
+                     and s[19:] == [b"forward", b"I", b"I", b"I", b"I"],
+                     "unsupported %s frame #%d" % (kind, index))
             axis = _unit(place.direction(self.vec(s[7:10])))
             major = self.vec(s[10:13])
-            _need(abs(axis.dot(_unit(place.direction(major)))) <= _NORM_TOL, "cylinder directions are not perpendicular")
+            _need(abs(axis.dot(_unit(place.direction(major)))) <= _NORM_TOL,
+                  "%s directions are not perpendicular" % kind)
             radius = math.hypot(*major) * place.scale
-            return CylinderSurface(place.point(self.vec(s[4:7])), axis, radius), orientation == (cosine > 0)
+            origin = place.point(self.vec(s[4:7]))
+            outward = orientation == (cosine > 0)
+            if sine == 0:
+                _require(abs(cosine) == 1, "unsupported cylinder frame #%d" % index)
+                return CylinderSurface(origin, axis, radius), outward
+            _require(cosine != 0 and abs(math.hypot(sine, cosine) - 1) <= _NORM_TOL
+                     and _real(s[18], self.h) > 0, "invalid cone angle or parameter scale #%d" % index)
+            try:
+                sections, _ = _cone_trim(loops, origin, axis, radius, sine / cosine, place.tolerance)
+            except AnalyticBoundaryError as exc:
+                raise AnalyticBoundaryError("cone #%d: %s" % (index, exc)) from None
+            (z0, r0, _), (z1, r1, _) = sections
+            return ConeSurface(origin + axis * z0, axis, r0, r1, z1 - z0), outward
         raise AnalyticBoundaryError("unsupported surface %s #%d" % (s[0].decode("ascii"), index))
 
     def loop(self, index, row):
@@ -330,11 +344,11 @@ class _Boundary:
             _need(face[6] == index, "face #%d belongs to a different shell" % fi)
             _require(face[7] == _NULL and face[10] == b"single", "face #%d does not bound a solid" % fi)
             self.h.charge(704)
-            surface, orientation = self.surface(face[8], _sense(face[9]))
             loops = []
             for li, data in self.doc.chain(face[5], b"loop", 7):
                 _need(data[6] == fi, "loop #%d belongs to a different face" % li)
                 loops.append(self.loop(li, data))
+            surface, orientation = self.surface(face[8], _sense(face[9]), loops)
             f = BFace(surface, loops, orientation)
             if type(surface) is PlaneSurface:
                 for loop in loops:
@@ -360,7 +374,7 @@ class _Boundary:
         with self.h.scope():
             trims = _shell_loops(shell, self.placement.tolerance, self.h)
             seams = [(f, loops[0][0], loops[1][0]) for f, loops in trims.items()
-                     if type(f.surface) is CylinderSurface and len(f.loops) == 2]
+                     if type(f.surface) in (CylinderSurface, ConeSurface) and len(f.loops) == 2]
             del trims
         if seams:
             self.h.charge(96 * len(seams))
@@ -464,7 +478,7 @@ def _prepare_lump(doc, index, row, placement, scene):
     for faces in shell_data:
         for surface, _, loops in faces:
             h.stress()
-            curved = curved or surface[0] == "cylinder"
+            curved = curved or surface[0] in ("cylinder", "cone")
             occupied += 1024 + 192 * len(loops) + 256 * sum(len(uses) for _, uses in loops)
     return body, occupied, curved
 

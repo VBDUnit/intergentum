@@ -12,7 +12,7 @@ from ..core.errors import MalformedError, UnsupportedError
 from ..core.linalg import Vec3
 from ..core.limits import _builder_h
 from ..geom.curve import Circle, Line
-from ..geom.surface import CylinderSurface, PlaneSurface
+from ..geom.surface import ConeSurface, CylinderSurface, PlaneSurface
 from .body import CadBody
 from .features import Feature
 
@@ -81,11 +81,16 @@ def _surface(fields):
     kind, origin, axis, parameter = _shape(fields, 4)
     if kind == "plane":
         return PlaneSurface(_vector(origin), _vector(axis), _vector(parameter))
-    if kind == "cylinder":
+    if kind in ("cylinder", "cone"):
         direction = _vector(axis)
         if not math.isclose(math.hypot(*direction), 1.0, abs_tol=1e-10):
-            raise MalformedError("ImportedSolid: invalid cylinder axis")
-        return CylinderSurface(_vector(origin), direction, _number(parameter))
+            raise MalformedError("ImportedSolid: invalid %s axis" % kind)
+        if kind == "cylinder":
+            return CylinderSurface(_vector(origin), direction, _number(parameter))
+        r0, r1, height = map(_number, _shape(parameter, 3))
+        if r0 <= 0 or r1 <= 0 or height <= 0:
+            raise MalformedError("ImportedSolid: invalid cone dimensions")
+        return ConeSurface(_vector(origin), direction, r0, r1, height)
     raise MalformedError("ImportedSolid: unknown surface")
 
 
@@ -151,6 +156,8 @@ class ImportedSolid(Feature):
                     surface = ("plane", tuple(s.origin), tuple(s.normal), tuple(s.u_axis))
                 elif type(s) is CylinderSurface:
                     surface = ("cylinder", tuple(s.origin), tuple(s.axis), s.radius)
+                elif type(s) is ConeSurface:
+                    surface = ("cone", tuple(s.origin), tuple(s.axis), (s.radius1, s.radius2, s.height))
                 else:
                     raise UnsupportedError("ImportedSolid: unsupported surface %s" % type(s).__name__)
                 loops = []
