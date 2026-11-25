@@ -231,6 +231,7 @@ overflow_assertion = { assert = "num.greater_than", value = 600 }
 | `priority` | нет | порядок в фазе, больше — раньше, умолчание 100.0 |
 | `placeholder_template` | нет | `MERGE_TO_ONE`, `DELETE`: текст на месте изъятого чанка |
 | `per_chunk_caption_template` | нет | `REPLACE_EACH`: подпись после каждого заменённого чанка |
+| `attachment_caption_template` | нет | `REPLACE_EACH`: краткая подпись бинарного результата в мете, до 600 символов |
 | `result_caption_template` | нет | `MERGE_TO_ONE`: подпись к результату; `{{chunk.names}}` — имена слитых |
 | `result_meta_pairs` | нет | ключ-значение в мету чанков-результатов |
 | `model_selector` | нет | LLM-эффекторам: `same_as_target` — модель агента, чью ленту жмут, или словарь регулировок |
@@ -242,6 +243,10 @@ overflow_assertion = { assert = "num.greater_than", value = 600 }
 пачка не бывает пустой (переполняющий в одиночку идёт один). Счётчик штук — `analyzer_any_constant` с
 `value = 1` и `SUM`; «одна штука занимает 4096 пикселей полотна» — тот же анализатор с `value = 4096` (образец —
 коллаж картинок).
+
+В `attachment_caption_template` используй `{{result.meta.<имя>}}` для сведений эффектора и
+`{{chunk.attachment_caption}}` для прежней подписи. Результат сохраняется в
+`compress.attachment_caption` на бинарном чанке и читается инференсом.
 
 **Шаблоны** рендерит ядро со словарём `chunk` (`id`, `type_help`, `type`, `meta.*`, в подписи результата —
 `names`); можно `{{global.имя}}`, условия `{{#iif утверждение}}…{{/iif}}` и **вариативность** `{а|б}` — подписи

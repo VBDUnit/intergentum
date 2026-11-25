@@ -118,7 +118,7 @@ when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "chunk", inner = { assert = "image.is_raw" } },
     { assert = "bool.not", inner = { assert = "image.within_model_limits" } },
 ] }
-action = { kind = "convert_direct", effector = "processor_image_fit", parameters = "{{model.limits.image}}" }
+action = { kind = "convert_direct", effector = "processor_image_fit", parameters = "{{model.limits.image}}", parameter_keys = ["max_side", "max_pixels", "max_bytes"] }
 
 # Шаг 3: сырьё (уже в пределах) — в png.
 [[conversion]]
@@ -136,7 +136,7 @@ action = { kind = "convert_direct", effector = "encoder_image_png" }
 
 Подсказки `image/x-raw` в модуле нет — сырьё узнаётся по четырём своим подсказкам.
 
-⚠ **Пределы приходят подстановкой `{{model.limits.image}}`** — предел текущей модели приезжает доводчику параметром, правило остаётся одним на всех провайдеров. Ключи раздела `limits.image` — НАШИ (§13), инференс их не читает, передаёт конвертом.
+Из `{{model.limits.image}}` правило передаёт доводчику только `max_side`, `max_pixels` и `max_bytes`. Формат параметров задаёт паспорт эффектора.
 
 ⚠ **Рекурсия: результат прогоняется политикой заново** — потому доводку получит и картинка, отрендеренная из 3D чужим модулем; тот про наши пределы не знает.
 
@@ -887,6 +887,12 @@ ping-pong анимации           → тул image_animate
 `images.storyboard_input_limit:<size_bytes>:<limit_bytes>`. Настройки `[storyboard].canvas_pixels`
 и `[storyboard].max_bytes` ограничивают выходное полотно.
 
+По `frame_captions` сборщик подписывает панели временем и доступными репликами. Он считает
+размещённые панели после ограничения числа кадров. При одном кадре используется его фактический
+таймкод, если он известен. Короткая сводка `images.storyboard_summary` сопровождает сырой результат
+и передаётся политикой инференса в заметку к форме. Уже отрисованные подписи и число панелей
+сохраняются в подготовленном изображении.
+
 ---
 
 ## 10. Акты внешнего взаимодействия (канон `041`)
@@ -1021,6 +1027,7 @@ ping-pong анимации           → тул image_animate
 
 | ключ | Л/П/Г | у чего | смысл | писатель | читатель |
 |---|---|---|---|---|---|
+| `images.storyboard_summary` | П | чанк раскадровки | сводка о фактически размещённых панелях | сборщик изображений | политики инференса и сжатия |
 | `images.raw` **[🔧 v26.112]** | П | чанки сырья | размеры и сведения анимации сырья: `width_px`, `height_px`, `pixel_format`, `loop_count`, `direction`, `source_format`, `dpi_x`, `dpi_y`, `pixel_aspect` | эффекторы и тулы модуля | эффекторы и тулы модуля; бекенд просмотрщика |
 | `images.frame_bounds` | П | многокадровые чанки | границы кадров (конвенция `043`): `[[смещение_байт, длительность_мс], …]` **[🔧 v26.112]** | эффекторы и тулы модуля | эффекторы и тулы модуля |
 
