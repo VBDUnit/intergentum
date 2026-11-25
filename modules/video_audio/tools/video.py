@@ -189,7 +189,8 @@ async def _read_storyboard(chunk, parameters, progress):
                 found, at = frame.meta.find_visible(storyboard.TIME_KEY)
                 if not found:
                     raise RuntimeError('a storyboard preview has no timestamp')
-                label = TextChunk(texts.text('storyboard_preview', index=frame_number, time=clock(at)))
+                time = texts.text('unknown_measurement') if at is None else clock(at)
+                label = TextChunk(texts.text('storyboard_preview', index=frame_number, time=time))
                 progress.activity.feed.add_message_atomic(Message((label, frame), author=progress.activity.id))
                 progress.clock.restart()
     raise RuntimeError('the storyboard stream ended without the frame strip')

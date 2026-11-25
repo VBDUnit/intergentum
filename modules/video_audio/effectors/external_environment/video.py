@@ -19,6 +19,7 @@
 процессах двери; число процессов — `processes` (предел из `[decode].max_processes`)."""
 import math
 from copy import copy
+from dataclasses import dataclass
 from fractions import Fraction
 from functools import wraps
 
@@ -262,10 +263,10 @@ class SubtitlesSession(SingleShotSession):
             return TextChunk(cues_text(session.subtitles.cues(start, end)), type_hint='text/plain')
 
 
-def _caption(session, at):
-    if session.subtitles is None:
+def _caption(session, pts):
+    if pts is None or session.subtitles is None:
         return ''
-    return ' '.join(' '.join((cue.plain or '').split()) for cue in session.subtitles.at(at)).strip()
+    return ' '.join(' '.join((cue.plain or '').split()) for cue in session.subtitles.at(pts)).strip()
 
 
 def _picture(image):
@@ -307,41 +308,53 @@ def _frame_range(session, parameters):
     return start or 0.0, min(end, duration) if end is not None else duration
 
 
+@dataclass(frozen=True)
+class _SelectedFrame:
+    pts: Fraction | None
+    picture: microimg.Frame
+    time_s: float | None
+    caption: str
+
+
 def _selected_frames(session, parameters, count, start, end):
     count = max(1, int(count))
+    estimated = _estimated_timeline(session.info.video_tracks[0])
     seen, size = set(), None
     for index in range(count):
         at = start + (end - start) * (index + 0.5) / count
         session.seek(at, exact=parameters.get('exact', False))
-        frame = session.read()
-        if frame is None or frame.video is None:
+        image = session.video.read()
+        if image is None:
             continue
-        image = frame.video
-        pts = _seconds(image.pts)
-        if pts in seen:
+        pts = image.pts
+        key = (pts, image.index if pts is None else None)
+        if key in seen:
             continue
-        seen.add(pts)
+        seen.add(key)
         dimensions = (image.width, image.height)
         if size is None:
             size = dimensions
         if dimensions == size:
-            yield pts, size, _picture(image).data, _caption(session, at)
+            actual = None if estimated else pts
+            time_s = _seconds(actual) if actual is not None else None
+            yield _SelectedFrame(pts, _picture(image), time_s, _caption(session, actual))
 
 
 def _frame_strip(picked, end):
     if not picked:
         raise VideoInputError('no frame could be read from the video')
-    width, height = picked[0][1]
-    times = [entry[0] for entry in picked]
-    durations = [max(1, round((following - at) * 1000)) for at, following in zip(times, times[1:] + [end])]
-    captions = [[at, caption] for at, _, _, caption in picked]
-    return rawimage.to_chunk(width, height, [entry[2] for entry in picked],
-                             durations if len(picked) > 1 else None, source_format='video', captions=captions)
+    first = picked[0].picture
+    times = [frame.pts for frame in picked]
+    durations = None
+    if len(times) > 1 and None not in times:
+        durations = [max(1, round((following - at) * 1000)) for at, following in zip(times, times[1:] + [end])]
+    captions = [[frame.time_s, frame.caption] for frame in picked]
+    return rawimage.to_chunk(first.width, first.height, [frame.picture.data for frame in picked], durations,
+                             source_format='video', captions=captions)
 
 
-def _preview(at, size, pixels):
-    width, height = size
-    frame = microimg.make_frame(width, height, 'bgra8', pixels)
+def _preview(frame, at):
+    width, height = frame.width, frame.height
     side = max(width, height)
     if side > storyboard.PREVIEW_SIDE:
         frame = microimg.resize(frame, max(1, round(width * storyboard.PREVIEW_SIDE / side)),
@@ -357,7 +370,7 @@ def _storyboard_frames(input, parameters):
         start, end = _frame_range(session, parameters)
         for frame in _selected_frames(session, parameters, parameters['count'], start, end):
             picked.append(frame)
-            yield _preview(*frame[:3])
+            yield _preview(frame.picture, frame.time_s)
     yield _frame_strip(picked, end)
 
 

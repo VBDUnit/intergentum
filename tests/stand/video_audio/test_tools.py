@@ -151,6 +151,12 @@ class ToolsStand(VideoAudioStandCase):
         label, frame = await self.answer('video_frames', video=(video,), times='0.055')
         self.assertIn('requested 0:00:00.055 · frame time cannot be determined', label.text)
         self.assertEqual(frame.type_hint, 'image/bgra8')
+        messages = await self.call('video_storyboard', video=(video,), count='1')
+        (storyboard,) = messages[-1].chunks
+        self.assertEqual(storyboard.meta.find_visible('frame_captions'), (True, [[None, '']]))
+        ((preview_label, preview),) = [msg.chunks for msg in messages[1:-1] if len(msg.chunks) == 2]
+        self.assertEqual(preview.type_hint, 'image/png')
+        self.assertEqual(preview_label.text, 'Frame 1 · cannot be determined')
         self.assert_no_warnings(self.kernel)
 
 
