@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-cad
-description: Builds editable dimensioned parts in .m3d from CAD sketches, extrusions and grouped holes. Use for plates, brackets, slots, bores, edge chamfers and 90-degree countersinks. Includes SVG sketch reports and optional SAT or mesh export. For organic meshes, repeated scripts or general scene work use threed-modeling.
+description: Builds editable dimensioned parts in .m3d and exports solids to SAT 7.0 for Inventor and other CAD systems. Use for plates, brackets, slots, bores, edge chamfers and 90-degree countersinks. Includes SVG sketch reports. For SAT import or general scene work use threed-modeling.
 ---
 # Dimensioned 3D parts
 
@@ -695,8 +695,9 @@ deny: []
 - To bring in a SAT file, load `threed-modeling` for `import_model(filepath="part.sat")`. Read the import report,
   verify dimensions and closure on the returned `.m3d`, and use the imported body as the base for subsequent features.
   The original CAD history stays in its source document.
-- In ThreeD, use `m3d.import_file("part.sat")` followed by `m3d.report()`, or `m3d.export("part.sat")` to write the
-  exchange file and get its report.
+- For scripts, load `threed-modeling` to get ThreeD. Use `m3d.import_file("part.sat")` followed by `m3d.report()`
+  to read a file, or `m3d.export("part.sat")` to write an exchange file and get its report. To export a specific
+  CadQuery workplane or shape, use `cq.exporters.export(part, "part.sat")` and read its returned report.
 
 ## Verify
 
@@ -718,8 +719,8 @@ deny: []
 
 ## Edge cases
 
-- If the user requires STEP or IGES, explain that the available editable CAD file is `.m3d`. Offer a mesh
-  copy if it serves the intended use.
+- If the user asks for STEP or IGES, explain that those formats are unavailable. Offer SAT 7.0 if the recipient
+  accepts it and keep `.m3d` for the construction history.
 - A sketch with gaps or self-intersections can be saved and inspected. Read the reported gap positions
   or intersections, then add a corrected sketch with a new name and extrude that sketch.
 - A face query must resolve to one face. Use a feature tag or narrow the query using the returned candidates.

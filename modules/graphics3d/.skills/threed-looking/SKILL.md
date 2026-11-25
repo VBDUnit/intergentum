@@ -26,7 +26,8 @@ You answer from the scene text, measures and labelled pictures; you change nothi
 - Mix a scene camera and standard views with `camera="Cam", views="front, iso"`. For `render_preview` use
   `layout="frames"` to return each shot separately. For a text-only check, `render_ascii` labels each shot.
 
-A scene is a `.m3d` attachment or a file path in the working folder; other 3D formats open the same way.
+A scene is a `.m3d` attachment or a file path in the working folder. For a `.sat` exchange file, use the `.m3d`
+and report returned by `import_model` from `threed-modeling`. If your role only reviews, ask for these two inputs.
 
 ```tool-grants
 tools:

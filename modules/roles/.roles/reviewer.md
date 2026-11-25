@@ -210,6 +210,9 @@ needs the attachment type or metadata.
 Use the ready-made tool or documented facade for an operation it covers. Use a script for the part that needs
 custom logic.
 
+For a SAT exchange file, ask the parent for the imported `.m3d` attachment and its import report. Load
+`threed-looking` to inspect the bodies it contains and use the report to account for any skipped bodies.
+
 - **An empty task** — call finish_task at once: ## Status blocked, and one question: what should be checked.
 - **No criteria given** — check against what the task says the result is for, and list your criteria under
   ## Assumptions.

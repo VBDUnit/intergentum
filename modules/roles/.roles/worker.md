@@ -370,6 +370,10 @@ For heavy 3D ray tracing or path tracing, load `threed-rendering`. Save the prep
 attachment, then call `render_scene` separately. Follow progress in that call's feed through completion.
 A heavy frame inside `run_python` can run out of time or work budget before returning an image.
 
+For ACIS SAT 7.0, load `threed-modeling` to import or convert files. For building a dimensioned part and
+exporting it as SAT, load `threed-cad`. Check the import or export report for skipped bodies and keep `.m3d`
+as the editable source.
+
 # Work
 
 1. Match the skill to each step, including new types you encounter in intermediate results. Follow its workflow.

@@ -115,17 +115,17 @@ Z → Y), `file_rotation()` / `file_fix()`; glb отсюда открывает�
 
 | имя | что делает | сигнатура |
 |---|---|---|
-| `READ_FORMATS`, `WRITE_FORMATS`, `Y_UP_FORMATS` | m3d glb gltf obj stl ply 3mf 3ds dxf; запись — без 3ds; Y-вверх — glb gltf 3mf | `tuple` |
+| `READ_FORMATS`, `WRITE_FORMATS`, `Y_UP_FORMATS` | Чтение m3d glb gltf obj stl ply 3mf 3ds dxf sat. Запись без 3ds. Ось Y вверх для glb gltf 3mf | `tuple` |
 | `MISSING_FORMATS` | чего нет — текст с рецептом (step, fbx, usd, blend…) | `dict` |
 | `FormatError` | нет формата / не пишется (наследник `ValueError`, текст — для агента) | — |
 | `format_of`, `check_format` | 'a.GLB' → 'glb'; проверка с рецептом | `check_format(fmt, write=False) -> str` |
 | `import_file` | байты → узлы под контейнером; Y-вверх — под обёрткой `<name>_import` с `file_fix()` | `import_file(scene, data, fmt, resources=None, name=None, up=None, container=None) -> (root, report)` |
 | `export_file` | сцена/узел → формат; glb/gltf/3mf — с контейнером в осях файла | `export_file(scene, fmt, node=None, name="scene", report=None, container=None, **options) -> bytes \| результат кодера` |
 
-`resources` — {имя: bytes} или функция `(отн. путь) → bytes` (.bin, .mtl, текстуры). `export_file`
-для gltf и obj возвращает результат кодера либы (`.files` {имя: bytes}, `.main`, `.report`),
-для прочих — bytes. options: `binary`, `triangles` (ply), `smoothing` (obj), `bake_size`, `unit` (3mf).
-Байты, а не пути: файлы читает и пишет вызывающий.
+`resources` — {имя: bytes} или функция `(отн. путь) → bytes` (.bin, .mtl, текстуры). Для gltf, obj и sat
+`export_file` возвращает результат кодера (`.files`, `.main`, `.report`). У SAT один выходной файл, а отчёт
+указывает пропущенные тела. Остальные форматы возвращают байты. Параметры включают `binary` и `triangles`
+для ply, `smoothing` для obj, `bake_size` для запекания и `unit` для 3mf. Файлы читает и пишет вызывающий.
 
 ### scene — контейнер, единицы, файл
 

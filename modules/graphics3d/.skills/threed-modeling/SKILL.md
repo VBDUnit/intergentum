@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-modeling
-description: Builds, edits and converts 3D meshes and scenes, including STL and GLB, with primitives, face edits and procedural scripts. Use for organic forms, assemblies or repeated shapes. For dimensioned CAD parts use threed-cad. For geometry inspection use threed-looking.
+description: Builds and edits 3D meshes and scenes and exchanges STL, GLB and SAT files. Use for organic forms, assemblies, repeated shapes or importing SAT from Inventor. For dimensioned CAD parts use threed-cad. For geometry inspection use threed-looking.
 ---
 # Modeling in 3D
 
@@ -20,7 +20,7 @@ vertices`).
   package, request its overview, then the relevant named `section` for full API details.
 
 - Scene: `scene_new` (unit — metres per scene unit: `0.001` for millimetres), `get_scene_info`, `get_object_info`,
-  `import_model`, `export_model` (m3d, glb, gltf, obj, stl, ply, 3mf, dxf, sat).
+  `import_model`, `export_model`. Both support SAT 7.0. Use the imported `.m3d` for further work.
 - Objects: `create_object`, `modify_object`, `duplicate_object` (`count`, `offset` — a row), `join_objects`,
   `delete_object`, `boolean_operation`.
 - Faces: `extrude_faces`, `inset_faces`, `bevel_edges` (edges `K-M`), `move_vertices` (corners `K-M-N`).
@@ -1326,7 +1326,8 @@ the next row before saving to a new name.
   Report bounds as bounds when that is the dimension the tool can confirm.
 - Contacts as planned: touching by face where parts meet; no "intersects" or "inside" where they must not.
 - `analyze_model` shows no problems you did not intend (floating, inside out, open, tiny).
-- The exported file reads back with `import_model` with the same objects.
+- Reopen the exported file with `import_model` and check the geometry expected in that format. For SAT, check
+  the body count, dimensions and closure against the export report.
 
 ## Edge cases
 
@@ -1336,8 +1337,8 @@ the next row before saving to a new name.
 - Use `threed-cad` to add a feature to a CAD body. For a mesh with modifiers, load `threed-detailing` and check
   whether baking them with `apply_modifiers` is appropriate before editing faces.
 - The same edit twice with the same result — change the approach; never rebuild the whole scene to fix one part.
-- For a requested format the exporter lacks (STEP, FBX, USD, blend), explain the limitation and offer a format
-  that fits the destination. Preserve the editable `.m3d` when the model needs further work.
+- For a STEP request, offer SAT 7.0 if the receiving CAD system accepts it. For FBX, USD or blend, choose an
+  alternative that fits the destination. Preserve the editable `.m3d` when the model needs further work.
 
 ## When a call is denied
 

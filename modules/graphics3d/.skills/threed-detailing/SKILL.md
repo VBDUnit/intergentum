@@ -663,6 +663,9 @@ deny: []
 
 ## Workflow
 
+To bring a SAT body into the current scene, load `threed-modeling` and use
+`import_model(filepath="part.sat", scene="assembly.m3d")`. Use the returned `.m3d` for detail work.
+
 Copy this checklist and tick items as you go:
 - [ ] 1. From the empty scene `vase.m3d`, create the cross-section of the bottom and walls:
   `create_curve(scene="vase.m3d", name="profile", closed="false",

@@ -4807,7 +4807,7 @@ class CqExporters:
     TYPHON_DESCRIPTION = (
         "CadQuery exporters: export(part, 'file.stl') — the type comes from the extension: "
         ".stl, .3mf, .glb, .gltf, .obj, .ply, .svg (line drawing; opt like CadQuery: "
-        "projectionDir, width, height, showHidden, strokeWidth), .m3d.")
+        "projectionDir, width, height, showHidden, strokeWidth), .m3d, .sat (SAT 7.0 solids).")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -4816,7 +4816,7 @@ class CqExporters:
     @typhon_visible(
         "Save a part (a Workplane, a shape or an Assembly) to a file by its extension, as "
         "CadQuery's exporters.export. exportType ('STL', 'SVG', 'GLTF', '3MF', 'OBJ') "
-        "overrides the extension.")
+        "overrides the extension. For SAT 7.0, give the file a .sat extension and read the returned report.")
     def export(self, w: object, fname: str, exportType: str = None, tolerance: float = 0.1,
                angularTolerance: float = 0.1, opt: dict = None) -> str:
         self.milieu.organism.stress(1)
@@ -4917,11 +4917,11 @@ class CqImporters:
         w._эскиз = контуры
         return w
 
-    @typhon_visible("rare::STEP import is not available here.")
+    @typhon_visible("rare::STEP import is unavailable. For SAT 7.0 solids use m3d.import_file(path).")
     def importStep(self, fileName: str) -> "Workplane":
         self.milieu.organism.stress(1)
-        _отказ("STEP import is not available here; meshes come in with trimesh.load or "
-               "m3d.import_file (.stl, .obj, .glb, .3mf, .ply, .3ds)")
+        _отказ("STEP import is not available here. For SAT 7.0 solids use m3d.import_file('part.sat'). "
+               "For meshes, use trimesh.load or m3d.import_file.")
 
 
 @typhon_type
@@ -4993,8 +4993,8 @@ class Assembly:
         _делать(self.milieu, добавить)
         return self
 
-    @typhon_visible("Save the assembly: .glb, .gltf, .3mf, .stl, .obj, .ply, .m3d, as "
-                    "CadQuery's Assembly.save.")
+    @typhon_visible("Save the assembly: .glb, .gltf, .3mf, .stl, .obj, .ply, .m3d, .sat (SAT 7.0 solids). "
+                    "Read the returned report for skipped bodies.")
     def save(self, path: str, exportType: str = None) -> str:
         self.milieu.organism.stress(1)
         return _экспорт(self.milieu, _мир(self.milieu), _строка(path, "path"),
@@ -5015,7 +5015,8 @@ class CadqueryModule:
     TYPHON_DESCRIPTION = (
         "CadQuery: parametric parts. `import cadquery as cq`; "
         "cq.Workplane('XY').box(80, 60, 10).faces('>Z').workplane().hole(5); "
-        "cq.exporters.export(part, 'part.stl'). Parts are Z up, sizes in millimetres by "
+        "cq.exporters.export(part, 'part.sat') for SAT solids or 'part.stl' for a mesh. "
+        "Parts are Z up, sizes in millimetres by "
         "convention. Every part is in the scene at once: m3d.report() lists its faces and "
         "m3d.views() shows them.")
 

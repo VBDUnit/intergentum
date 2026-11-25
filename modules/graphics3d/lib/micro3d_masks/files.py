@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Файлы чужих форматов — в осях масок.
 
-Чтение: m3d, glb, gltf, obj (+mtl), stl, ply, 3mf, 3ds, dxf. Запись — всё, кроме 3ds.
+Чтение: m3d, glb, gltf, obj (+mtl), stl, ply, 3mf, 3ds, dxf, sat. Запись — всё, кроме 3ds.
 Оси: мир масок — Z вверх. glTF (Y вверх по спецификации) и 3MF (либа переводит в свой Y-верх
 сама) пишутся с контейнером, повёрнутым в оси файла (`axes.FILE_AXES` — как пишет Blender: X → X,
 Y → −Z, Z → Y), и читаются под обёрткой-пустышкой с обратным поворотом. От таблицы осей это не
@@ -28,8 +28,8 @@ Y_UP_FORMATS = ("glb", "gltf", "3mf")
 MISSING_FORMATS = {
     "step": "STEP is unavailable; use .sat for supported solids or .stl for meshes",
     "stp": "STEP is unavailable; use .sat for supported solids or .stl for meshes",
-    "iges": "IGES is not available here; use .glb, .3mf or .stl",
-    "igs": "IGES is not available here; use .glb, .3mf or .stl",
+    "iges": "IGES is unavailable; use .sat for supported solids or .stl for meshes",
+    "igs": "IGES is unavailable; use .sat for supported solids or .stl for meshes",
     "brep": "BREP files are not available here; save the scene as .m3d",
     "fbx": "FBX is not available here; use .glb (glTF binary)",
     "usd": "USD is not available here; use .glb (glTF binary)",

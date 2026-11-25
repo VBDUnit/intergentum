@@ -419,6 +419,7 @@ deny: []
 
 For a designed render, use `threed-lighting` and `threed-camera` to choose a light setup and shot.
 Use `threed-diagnostics` to check a test frame from the delivery camera before the expensive render.
+For SAT input, use `import_model` from `threed-modeling` and set up materials and lighting in the returned `.m3d`.
 
 Copy this checklist and tick items as you go:
 - [ ] 1. Materials: `set_material_nodes(scene="desk (8).m3d", object_name="top", material_name="oak",

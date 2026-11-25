@@ -140,6 +140,7 @@ report2 = rep2.text()                                     # «схлопнут �
 - **Ввод-вывод**:
   - `.m3d` (свой, без потерь);
   - glTF/GLB, OBJ+MTL, STL, PLY, 3MF, DXF — чтение и запись;
+  - SAT 7.0 — чтение и запись точных тел, экспорт замкнутых сеток с плоскими гранями;
   - 3DS — чтение;
   - картинки PNG, JPEG, Radiance HDR, OpenEXR.
 - **Шрифты**: встроенные STIX Two Text и Noto Sans по четыре начертания, файлы OpenType/TrueType и
@@ -1087,11 +1088,16 @@ quick = render_projection(sc, camera_node=cam, width=48, height=36, samples=2, t
 | **3MF** | ✓ | ✓ | объекты, компоненты, базовые материалы, единицы; свой ZIP с проверкой CRC и защитой от zip-бомб |
 | **DXF** | ✓ | ✓ | LINE, ARC, CIRCLE, LWPOLYLINE/POLYLINE с bulge, ELLIPSE, SPLINE (рациональные); замкнутые контуры — в форму с дырками (`as_shape=True`); единицы |
 | **3DS** | ✓ | — | меши с группами сглаживания, материалы, UV, лампы, камеры, карты |
+| **SAT 7.0** | ✓ | ✓ | замкнутые тела с плоскими, цилиндрическими и полными круговыми коническими гранями. Импорт в `CADBody`, экспорт вычисленной геометрии в миллиметрах |
 
 **Кодеки по именам**: `encode_m3d` / `decode_m3d`, `encode_gltf` / `decode_gltf`, `encode_obj`,
 `encode_obj_files` (OBJ + MTL + картинки) / `decode_obj`, `encode_stl` / `decode_stl`, `encode_ply` /
-`decode_ply`, `encode_3mf` / `decode_3mf`, `encode_dxf` / `decode_dxf`, `decode_3ds`. Реестр форматов —
-`FORMATS`; итог многофайлового экспорта — `ExportResult`.
+`decode_ply`, `encode_3mf` / `decode_3mf`, `encode_dxf` / `decode_dxf`, `decode_3ds`, `encode_sat` / `decode_sat`.
+Реестр форматов — `FORMATS`. `encode_sat` возвращает `ExportResult` с одним файлом и отчётом.
+
+SAT сохраняет круговые потаи и кольцевые фаски аналитически, когда их границы образуют два полных соосных
+круговых обода. Отчёт указывает пропущенные тела и причины. `decode_sat` создаёт импортное основание
+`ImportedSolid`, поверх которого можно продолжать построения. Для сохранения стека построений используйте `.m3d`.
 
 **Снимок для веб-просмотрщика** — `encode_view(scene, …)` → байты GLB (`ТЗ_ПРОСМОТРЩИК.md`). Внутри
 валидный glTF 2.0 и расширение `MICRO3D_view` с тем же сырьём, что получают рендереры:

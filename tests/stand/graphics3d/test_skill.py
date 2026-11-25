@@ -42,6 +42,7 @@ class CadSkillStand(SkillsStandCase):
         skill = self.catalog().find(SKILL)
         self.assertEqual(skill.module, 'graphics3d')
         self.assertIn('dimensioned parts', skill.description)
+        self.assertIn('SAT 7.0', skill.description)
         draft = Path(self.workspace) / SKILL
         shutil.copytree(skill.folder, draft)
         result = await self.tool(self.agent(), 'check_skill', (('path', str(draft)),))
@@ -108,6 +109,23 @@ class CadSkillStand(SkillsStandCase):
                                              object_name='plate', format='stl')
         self.assertTrue(any(isinstance(chunk, BinaryChunk) and chunk.visible_name.endswith('.stl')
                             for chunk in exported.chunks), exported.chunks)
+
+        exported = await self.call_from_feed(worker, 'export_model', scene=scene.visible_name,
+                                             object_name='plate', format='sat', name='exchange')
+        sat, = [chunk for chunk in exported.chunks if isinstance(chunk, BinaryChunk)]
+        self.assertEqual(sat.visible_name, 'exchange.sat')
+        self.assertEqual(sat.type_hint, 'model/x-sat')
+        self.assertFalse(self.allowed(worker, 'import_model', {'filepath': sat.visible_name}))
+
+        await self.wait_skill('threed-modeling')
+        await self.call_from_feed(worker, 'load_skill', skill_name='threed-modeling')
+        imported = await self.call_from_feed(worker, 'import_model', filepath=sat.visible_name)
+        m3d, = [chunk for chunk in imported.chunks if isinstance(chunk, BinaryChunk)]
+        reloaded = micro3d.decode_m3d(bytes(await m3d.read_all_async())).scene
+        body, = [node for node in reloaded.iter_nodes() if isinstance(node.payload, micro3d.CADBody)]
+        self.assertTrue(reloaded.measure(body).closed)
+        self.assertEqual(sum(isinstance(face.surface, micro3d.ConeSurface)
+                             for face in body.payload.body().brep.faces()), 2)
 
     async def test_worker_receives_mixed_shots_in_one_answer(self):
         await self.wait_skill('threed-rendering')

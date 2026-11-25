@@ -41,8 +41,8 @@ DESCRIPTION = {
           'scanline fallback. Answers with the picture and a list: short name — '
           'object, colour, pixels. A final frame — render_scene.',
 }
-SCENE_HELP = {'ru': 'какая сцена: имя вложения (как имя файла) или путь к файлу',
-              'en': 'which scene: an attachment name (like a file name) or a file path'}
+SCENE_HELP = {'ru': 'какая сцена: имя вложения или путь к файлу. Для SAT укажите .m3d из ответа import_model',
+              'en': 'which scene: an attachment name or a file path. For SAT, pass the .m3d from import_model'}
 LEVEL_HELP = {'ru': 'что размечать: SURFACE (поверхности), POLYGON (каждый полигон), OBJECT (детали — для стыков), '
                     'MATERIAL (материалы)',
               'en': 'what to mark: SURFACE (surfaces), POLYGON (every polygon), OBJECT (parts — for joints), MATERIAL '

@@ -33,23 +33,26 @@ IMPORT_DESCRIPTION = {
     'ru': 'Прочитать файл 3D-модели (m3d, glb, gltf, obj, stl, ply, 3mf, 3ds, dxf, sat) в сцену .m3d — новую или в '
           'существующую (scene): прочитанное ложится объектом, оси файла переводятся в оси Blender (Z вверх). '
           'Отвечает отчётом чтения — что прочитано и что пропущено (анимации, скины и т. п.) — и файлом сцены. '
-          'SAT 7.0 читается в редактируемые CAD-тела. Соседние файлы gltf и obj (.bin, .mtl, текстуры) берутся из '
+          'SAT 7.0 читает поддерживаемые тела как редактируемые основания CAD. Для просмотра и правок используйте '
+          'полученную .m3d. Соседние файлы gltf и obj (.bin, .mtl, текстуры) берутся из '
           'той же папки, если файл указан путём.',
     'en': 'Read a 3D model file (m3d, glb, gltf, obj, stl, ply, 3mf, 3ds, dxf, sat) into a .m3d scene — a new one or an '
           'existing one (scene): what is read lands as an object, the file axes become Blender\'s (Z up). Answers '
           'with a read report — what was read and what was skipped (animations, skins and so on) — and the scene '
-          'file. SAT 7.0 imports as editable CAD bodies. Neighbour files of gltf and obj (.bin, .mtl, textures) come '
-          'from the same folder when the file is '
-          'given by path.',
+          'file. SAT 7.0 imports supported solids as editable CAD bases. Use the resulting .m3d for viewing and '
+          'editing. Neighbour files of gltf and obj (.bin, .mtl, textures) come from the same folder when the '
+          'file is given by path.',
 }
 EXPORT_DESCRIPTION = {
     'ru': 'Записать сцену или один объект в формат: m3d, glb, gltf (+ .bin и текстуры), obj (+ .mtl и текстуры), stl, '
-          'ply, 3mf, dxf, sat. SAT 7.0 переносит поддерживаемую геометрию замкнутых тел в миллиметрах. Историю '
+          'ply, 3mf, dxf, sat. SAT 7.0 переносит в миллиметрах замкнутые тела с плоскими, цилиндрическими и '
+          'полными круговыми коническими гранями. Отчёт указывает пропущенные тела и причины. Историю '
           'построений сохраняет .m3d. Отвечает отчётом записи и файлом (у gltf и obj — несколькими). 3DS '
           'только читается; STEP, FBX, USD, blend здесь нет — отказ подскажет, чем заменить. Плоские форматы (stl, '
           'ply, 3mf, dxf) теряют материалы и иерархию. Для линейного SVG используйте m3d.svg() в пакете ThreeD.',
     'en': 'Write the scene or one object to a format: m3d, glb, gltf (+ .bin and textures), obj (+ .mtl and '
-          'textures), stl, ply, 3mf, dxf, sat. SAT 7.0 exchanges supported closed-solid geometry in millimetres. '
+          'textures), stl, ply, 3mf, dxf, sat. SAT 7.0 exchanges closed solids in millimetres, with planes, '
+          'cylinders and full circular conical bands. The report names skipped bodies and gives reasons. '
           '.m3d retains the construction history. Answers with a write report and the file (several for '
           'gltf and obj). 3DS is read only; STEP, FBX, USD, blend are not available here — the refusal says what to '
           'use instead. Flat formats (stl, ply, 3mf, dxf) lose materials and hierarchy. '
@@ -155,10 +158,12 @@ async def merge_into(target, target_name, other, object_name, place):
 
 
 MERGE_DESCRIPTION = {
-    'ru': 'Влить другую сцену в эту: объекты другой сцены (любого 3D-формата) встают под новый объект с именем name, '
-          'его поза — location / rotation. Отвечает отчётом и новой версией этой сцены.',
-    'en': 'Merge another scene into this one: the objects of the other scene (any 3D format) go under a new object '
-          'named name, posed by location / rotation. Answers with the report and a new version of this scene.'}
+    'ru': 'Влить другую сцену в эту: объекты другой сцены встают под новый объект с именем name, '
+          'его поза — location / rotation. Для SAT используйте import_model с аргументом scene. '
+          'Отвечает отчётом и новой версией этой сцены.',
+    'en': 'Merge another scene into this one: the objects of the other scene go under a new object named name, '
+          'posed by location / rotation. For SAT, use import_model with its scene argument. '
+          'Answers with the report and a new version of this scene.'}
 
 
 @refusing
