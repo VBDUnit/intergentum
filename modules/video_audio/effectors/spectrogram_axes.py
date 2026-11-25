@@ -8,6 +8,8 @@ from modules.video_audio.lib import microimg
 BACKGROUND = bytes((30, 24, 20, 255))
 INK = (245, 245, 245, 255)
 TICK = bytes((144, 132, 122, 255))
+CHANNEL_ROLES = {'left': 'L', 'right': 'R', 'center': 'C', 'lfe': 'LFE', 'front_left': 'FL', 'front_right': 'FR',
+                 'surround_left': 'SL', 'surround_right': 'SR', 'rear_left': 'RL', 'rear_right': 'RR'}
 
 
 @dataclass(frozen=True)
@@ -27,14 +29,12 @@ class Layout:
 
 def layout(width, height, pixels, channels):
     """Уместить поля и по возможности дать каждой полосе место для нескольких подписей."""
-    pixels = max(65536, pixels)
     font = max(12, min(28, round(width / 59)))
-    vertical_padding = 6 * font
-    height = max(height, channels + vertical_padding,
-                 min(pixels // 256, channels * (font * 7 // 4) + vertical_padding))
+    vertical_padding = 7 * font
+    height = max(height, min(pixels // 224, channels * (font * 7 // 4) + vertical_padding))
     width = min(width, pixels // height)
     font = max(12, min(font, round(width / 32)))
-    return Layout(width, height, font, 5 * font, 2 * font, 6 * font, 4 * font)
+    return Layout(width, height, font, 7 * font, 3 * font, 6 * font, 4 * font)
 
 
 def _seconds(milliseconds):
@@ -45,10 +45,21 @@ def _frequency(hz):
     return f'{hz / 1000:g} kHz' if hz >= 1000 else f'{hz:g} Hz'
 
 
-def _scale_rows(canvas, layout, axis, top, bottom):
+def _scale_rows(canvas, layout, band):
     """Разместить деления в пределах одной полосы, отсекая тесные по высоте подписи."""
+    top, bottom = layout.top + band['y_top'], layout.top + band['y_bottom']
+    axis = band['axis']
     height = bottom - top + 1
     font = min(layout.font, max(1, height * 3 // 4))
+    index = str(band['channel_index'] + 1)
+    role = CHANNEL_ROLES.get(band['channel_role'])
+    label = f'{index} {role}' if role else index
+    if microimg.measure_text(label, font).advance_w > 3 * layout.font:
+        label = index
+    microimg.draw_text(canvas, layout.width, layout.height, layout.font // 4, (top + bottom) // 2, INK,
+                       label, font, v_align='middle', fmt='bgra8')
+    # Две крайние подписи имеют пространство под текст и зазор между строками.
+    font = min(font, max(10, (height - 1) * 4 // 9))
     inset = font // 2
     candidates = [(top, axis['freq_top']), (bottom, axis['freq_bottom'])]
     candidates.extend((layout.top + tick['y'], tick['freq']) for tick in axis['ticks'])
@@ -111,16 +122,37 @@ def _legend(canvas, layout, legend):
                        INK, 'dBFS', layout.font, v_align='middle', fmt='bgra8')
 
 
+def _guide(canvas, layout, metadata, origin_ms):
+    plot_width, _ = layout.plot_size
+    shown = metadata['time']
+    start = _seconds(origin_ms + shown['start_ms'])
+    end = _seconds(origin_ms + shown['end_ms'])
+    window = metadata['bands'][0]['axis']['fft_size'] * 1000 / metadata['sample_rate']
+    interval = f'{start} - {end} s'
+    for text in (f'{interval} | FFT window {window:.3g} ms', interval):
+        if microimg.measure_text(text, layout.font).advance_w <= plot_width:
+            microimg.draw_text(canvas, layout.width, layout.height, layout.left, layout.font // 3, INK,
+                               text, layout.font, fmt='bgra8')
+            break
+    guide = 'Time right | Frequency up | Level by color'
+    if microimg.measure_text(guide, layout.font).advance_w <= plot_width:
+        microimg.draw_text(canvas, layout.width, layout.height, layout.left, layout.font * 3 // 2, INK,
+                           guide, layout.font, fmt='bgra8')
+    microimg.draw_text(canvas, layout.width, layout.height, layout.font // 4, layout.font * 3 // 2, INK,
+                       'Ch', layout.font, fmt='bgra8')
+
+
 def draw(layout, plot, metadata, origin_ms, time_basis=None):
     """Сохранить поле спектра и отрисовать каждую шкалу на своём поле."""
     width, height, _, pixels = plot
     canvas = bytearray(BACKGROUND * (layout.width * layout.height))
     microimg.blit(canvas, layout.width, layout.height, pixels, width, height, layout.left, layout.top, 4)
     for band in metadata['bands']:
-        _scale_rows(canvas, layout, band['axis'], layout.top + band['y_top'], layout.top + band['y_bottom'])
+        _scale_rows(canvas, layout, band)
         y = layout.top + band['y_bottom']
         offset = (y * layout.width + layout.left - 8) * 4
         canvas[offset:offset + 32] = TICK * 8
     _time_axis(canvas, layout, metadata['time'], origin_ms, time_basis)
     _legend(canvas, layout, metadata['bands'][0]['axis']['color_legend'])
+    _guide(canvas, layout, metadata, origin_ms)
     return layout.width, layout.height, canvas

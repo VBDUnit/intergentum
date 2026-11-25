@@ -200,21 +200,37 @@ class SpectrogramAxesStand(VideoAudioStandCase):
             data = bytes(await image.read_all_async())
             plot_height = shape.plot_size[1]
             band_height = (plot_height - channels + 1) // channels
+
+            def has_labels(top, bottom, left, right):
+                stride = shape.width * 4
+                return any(data[row * stride + x * 4] > 165 for row in range(top, bottom)
+                           for x in range(left, right))
+
             for channel in range(channels):
                 top = shape.top + channel * (band_height + 1)
                 bottom = shape.top + plot_height if channel == channels - 1 else top + band_height
-                row_bytes = shape.width * 4
-                self.assertTrue(any(bytes(spectrogram_axes.INK) in data[row * row_bytes:
-                                                                       row * row_bytes + (shape.left - 10) * 4]
-                                    for row in range(top, bottom)), f'{channels} channels, missing label {channel}')
+                self.assertTrue(has_labels(top, bottom, 3 * shape.font, shape.left - 10),
+                                f'{channels} channels, missing frequency labels for channel {channel}')
+                self.assertTrue(has_labels(top, bottom, 0, 3 * shape.font),
+                                f'{channels} channels, missing channel number {channel}')
             if channels == 2:
                 sound.extra['time_origin_ms'] = 0
                 beginning = await render.invoke_async(self.pcm.to_chunk(sound),
                                                        {'canvas_pixels': pixels, 'axes': True})
                 data_at_zero = bytes(await beginning.read_all_async())
+                header = shape.top * shape.width * 4
                 footer = (shape.top + plot_height) * shape.width * 4
-                self.assertEqual(data[:footer], data_at_zero[:footer])
+                self.assertNotEqual(data[:header], data_at_zero[:header])
+                self.assertEqual(data[header:footer], data_at_zero[header:footer])
                 self.assertNotEqual(data[footer:], data_at_zero[footer:])
+
+    async def test_ascii_uses_the_actual_short_profile_boundary(self):
+        for ms in (499, 500, 501):
+            (report,) = await self.answer('audio_spectrogram', audio=(self.wav(seconds=0.7),),
+                                          **{'as': 'text', 'to': str(ms / 1000)})
+            self.assertIn('time = start of the row', report.text)
+            self.assertEqual('# profile: short sound' in report.text, ms < 500)
+            self.assertIn('"." is below', report.text)
 
 
 class StoryboardStand(VideoAudioStandCase):

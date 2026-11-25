@@ -2,8 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Дополнение к политике инференса (арх video_audio §6, арх inference §7.3).
 # Нативность определяется по MIME в запросе, пределы проверяет владелец типа.
-# Звук: закодированный → PCM → доводка PCM → совместимое кодирование, максимум три перехода.
-# Кандидат кодировщика проверяется до продвижения, есть текстовый запасной путь.
+# Звук: закодированный → PCM → нативное вложение или представление спектра.
 # Видео: нативная доставка, ключевые кадры или заглушка.
 
 [meta]
@@ -18,12 +17,11 @@ when = { assert = "bool.all", inners = [
 ] }
 action = "pass_through"
 
-# Если есть совместимый кодировщик, подготавливаем сырьё. Посылать исходник мы уже попробовали выше.
+# PCM используется и для нативной записи, и для анализа. Посылать исходник уже попробовали выше.
 [[conversion]]
 when = { assert = "bool.all", inners = [
     { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "audio/" } },
     { assert = "dict.value_asserts", key = "chunk", inner = { assert = "bool.not", inner = { assert = "audio.is_pcm" } } },
-    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "accepted_types", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["audio/wav", "audio/mpeg"] } } } },
 ] }
 action = { kind = "convert_auto", target = "audio/pcm_s16" }
 
@@ -59,11 +57,19 @@ result_when = { assert = "bool.all", inners = [
     { assert = "audio.within_native_limits" },
 ] }
 
-# Текст строится из звука. Заглушка завершает ветку, если декодирование или анализ невозможны.
+# Текст строится непосредственно из звука. В экономном режиме сокращаем число строк обычного профиля.
 [[conversion]]
-when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "audio/" } }
-action = { kind = "convert_auto", target = "text/plain" }
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "audio.is_pcm" } },
+    { assert = "dict.value_asserts", key = "economy", inner = { assert = "num.greater_than", value = 1 } },
+] }
+action = { kind = "convert_direct", effector = "converter_audio_spectrogram_text", parameters = { rows = 24 } }
 
+[[conversion]]
+when = { assert = "dict.value_asserts", key = "chunk", inner = { assert = "audio.is_pcm" } }
+action = { kind = "convert_direct", effector = "converter_audio_spectrogram_text" }
+
+# Заглушка завершает ветку, когда из источника не удалось получить спектрограмму.
 [[conversion]]
 when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.starts_with", prefix = "audio/" } }
 action = "stub"

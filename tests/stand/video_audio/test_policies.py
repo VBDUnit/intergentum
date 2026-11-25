@@ -33,22 +33,26 @@ class PoliciesStand(VideoAudioStandCase):
             self.tree(item['action']['chunk_assertion'])
             self.assertIsNotNone(self.effector(item['action']['effector']), item['action'])
 
-    async def first(self, chunk, hint, model):
+    async def first(self, chunk, hint, model, economy=0):
         rules = self.load('.inference_politics', 'video_audio.toml')['conversion']
-        policy = {'chunk': chunk, 'type': hint, 'model': model, 'accepts_type': hint in model['accepted_types']}
+        policy = {'chunk': chunk, 'type': hint, 'model': model, 'accepts_type': hint in model['accepted_types'],
+                  'economy': economy}
         for rule in rules:
             if await self.kernel.rules.kernel_check_assertion_tree_async(self.tree(rule['when']), policy) is True:
                 return rule['action']
         return None
 
     async def test_audio_chain(self):
-        deaf = {'modalities': ['text', 'image', 'audio'], 'accepted_types': ['text/plain', 'image/png']}
+        deaf = {'modalities': ['text'], 'accepted_types': ['text/plain']}
         hearing = {'accepted_types': ['text/plain', 'audio/wav'],
                    'limits': {'audio': {'sample_rates': [16000], 'max_duration_sec': 1}}}
         wav = self.wav(seconds=2.0, rate=8000)
-        self.assertEqual(await self.first(wav, 'audio/wav', deaf), {'kind': 'convert_auto', 'target': 'text/plain'})
+        self.assertEqual(await self.first(wav, 'audio/wav', deaf), {'kind': 'convert_auto', 'target': 'audio/pcm_s16'})
         self.assertEqual(await self.first(wav, 'audio/wav', hearing), {'kind': 'convert_auto', 'target': 'audio/pcm_s16'})
         raw = await self.effector('decoder_audio_wav').invoke_async(wav)
+        self.assertEqual(await self.first(raw, raw.type_hint, deaf),
+                         {'kind': 'convert_direct', 'effector': 'converter_audio_spectrogram_text'})
+        self.assertEqual((await self.first(raw, raw.type_hint, deaf, economy=2))['parameters'], {'rows': 24})
         self.assertEqual((await self.first(raw, raw.type_hint, hearing))['effector'], 'processor_audio_fit')
         fit = await self.effector('processor_audio_fit').invoke_async(raw, hearing['limits']['audio'] | {
             'max_channels': 2, 'max_bytes': 0})

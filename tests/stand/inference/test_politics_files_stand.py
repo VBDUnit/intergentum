@@ -157,13 +157,13 @@ class PoliticsFilesTest(InferenceStandCase):
         self.enterContext(mock.patch.dict(base.FAMILIES, {adapter.name: adapter}))
         return adapter
 
-    async def media_form(self, chunk, model, family):
+    async def media_form(self, chunk, model, family, economy=0):
         prepare = importlib.import_module(f'modules.{MODULE}.conversion.prepare')
         ctx = importlib.import_module(f'modules.{MODULE}.state').CTX
         provider = SimpleNamespace(name='test', family=family)
         messages = (SimpleNamespace(chunks=(chunk,)),)
         with _support.as_module(MODULE):
-            forms = await prepare.prepare_async(ctx, messages, provider, model, 0)
+            forms = await prepare.prepare_async(ctx, messages, provider, model, economy)
         return forms[str(chunk.id)]
 
     def sample_wav(self, frames=6000):
@@ -216,6 +216,23 @@ class PoliticsFilesTest(InferenceStandCase):
                 fallback = await self.media_form(source, too_small, adapter.name)
                 self.assertEqual(fallback.kind, 'text')
                 self.assertIn('spectrogram', fallback.text.lower())
+
+    async def test_sound_to_text_builds_native_ascii_from_wav_and_pcm(self):
+        wav = self.sample_wav()
+        decoder = self.kernel.multimodal.kernel_get_effector_atomic('decoder_audio_wav')
+        pcm = await decoder.invoke_async(wav)
+        model = dataclasses.replace(self.media_model(), modalities=('text',))
+        view = importlib.import_module(f'modules.{MODULE}.build.view')
+        for chunk in (wav, pcm):
+            normal = await self.media_form(chunk, model, 'OPENAI_CHAT')
+            economical = await self.media_form(chunk, model, 'OPENAI_CHAT', economy=2)
+            for form, rows in ((normal, 60), (economical, 24)):
+                self.assertEqual(form.kind, 'text')
+                content = view.content(SimpleNamespace(chunks=(chunk,)), {str(chunk.id): form})
+                self.assertIn('ASCII spectrogram', content)
+                self.assertIn(f'{rows} rows of', content)
+                self.assertIn('digital silence', content)
+            self.assertLess(len(economical.text), len(normal.text))
 
     async def test_mp3_uses_a_compatible_encoder_and_checks_actual_sample_rate(self):
         adapter = self.media_family(('audio/mpeg',))
