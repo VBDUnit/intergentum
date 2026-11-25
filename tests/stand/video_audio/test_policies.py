@@ -24,8 +24,9 @@ class PoliciesStand(VideoAudioStandCase):
         self.assertTrue(rules)
         for rule in rules:
             self.tree(rule['when'])
-            if 'result_when' in rule:
-                self.tree(rule['result_when'])
+            for condition in ('result_when', 'final_when'):
+                if condition in rule:
+                    self.tree(rule[condition])
             action = rule['action']
             if isinstance(action, dict) and action['kind'] == 'convert_direct':
                 self.assertIsNotNone(self.effector(action['effector']), action)

@@ -10,6 +10,9 @@
 применяется. Результат `convert_*` — новый чанк, он прогоняется заново; терминалы — действия без конвертации и «эффектор
 вернул тот же чанк» (как `pass_through`). Если маршрут не найден, эффектор отказал или результат не прошёл
 `result_when` (то же окружение с новым чанком), пробуется следующее правило на прежнем чанке.
+`final_when` откладывает принятие до готовой формы. Одну такую ветку можно попробовать в пределах оставшихся
+переходов. При её отклонении исходный чанк ветки и счётчик переходов восстанавливаются, а проверка идёт дальше
+по текущему списку. Условие видит итоговый чанк, его форму (`form`) и вход ветки (`branch_input`).
 Потолок принятых переходов — `[multimodal.policy].max_passes`: превышен — ERROR
 `inference.policy_pass_cap` с цепочкой правил, генерация не запускается (как у действия `error`).
 
@@ -141,34 +144,45 @@ def _route(ctx, content_type, targets):
     return best
 
 
-async def _convert_async(ctx, rule, chunk, content_type, data):
+def _targets(rule, data):
+    return (rule.target,) if rule.target else data['model']['accepted_types']
+
+
+async def _convert_async(ctx, rule, chunk, content_type, data, *, failed=None):
     """`(вход, результат)` конвертации или `None` — не вышло (правило не сработало). Вход — чанк с подсказкой по
     байтам: эффектор, вернувший его, вернул «тот же чанк». `convert_auto` без цели — в ближайший тип, который модель
     ест; тип уже съедобен — «тот же чанк»."""
-    if rule.kind == rules.CONVERT_DIRECT:
-        if ctx.kernel_get_effector_atomic(rule.effector) is None:
-            _failed(ctx, rule, f'эффектора «{rule.effector}» нет')
-            return None
-        parameters = parameters_of(rule, data)
-        if parameters is None:
-            _failed(ctx, rule, 'параметры после подстановки — не таблица')
-            return None
-        try:
+    parameters = {}
+    try:
+        if rule.kind == rules.CONVERT_DIRECT:
+            if ctx.kernel_get_effector_atomic(rule.effector) is None:
+                _failed(ctx, rule, f'эффектора «{rule.effector}» нет')
+                return None
+            overrides = parameters_of(rule, data)
+            if overrides is None:
+                _failed(ctx, rule, 'параметры после подстановки — не таблица')
+                return None
+            if overrides:
+                parameters[rule.effector] = overrides
             chain = ctx.kernel_build_chain_atomic([rule.effector])
-            given = await typed_async(ctx, chunk, content_type)
-            return given, await chain.run_async(given, {rule.effector: parameters})
-        except MultimodalError:
-            return None                                  # эффектор отказал: тело ядро уже доложило на своей границе
-    targets = (rule.target,) if rule.target else data['model']['accepted_types']
-    if content_type in targets:
-        return chunk, chunk
-    chain = _route(ctx, content_type, targets)
-    if chain is None:
+        else:
+            targets = _targets(rule, data)
+            if content_type in targets:
+                return chunk, chunk
+            chain = _route(ctx, content_type, targets)
+            if chain is None:
+                return None
+    except MultimodalError:
+        return None
+    attempt = (chunk.id, chain.names, parameters)
+    if failed is not None and attempt in failed:
         return None
     try:
         given = await typed_async(ctx, chunk, content_type)
-        return given, await chain.run_async(given)
+        return given, await chain.run_async(given, parameters)
     except MultimodalError:
+        if failed is not None:
+            failed.append(attempt)
         return None                                      # цепочка отказала: тело ядро уже доложило на своей границе
 
 
@@ -196,61 +210,109 @@ async def _chunk_data_async(ctx, base, chunk):
     return dict(base, chunk=chunk, type=content_type, accepts_type=content_type in base['model']['accepted_types'])
 
 
+@dataclasses.dataclass(frozen=True)
+class _Outcome:
+    form: Form
+    chunk: object
+    operator_stop: bool = False
+
+
+@dataclasses.dataclass
+class _PolicyRun:
+    ctx: object
+    original: object
+    policy: tuple
+    base: dict
+    family: object
+    limit: int
+    tried: bool = False
+
+    async def _accepted_async(self, rule, outcome, input_chunk):
+        if outcome.operator_stop:
+            return True
+        if outcome.form.kind not in (FORM_TEXT, FORM_NATIVE):
+            return False
+        data = await _chunk_data_async(self.ctx, self.base, outcome.chunk)
+        data.update(form=outcome.form.kind, branch_input=input_chunk)
+        return await self.ctx.kernel_check_assertion_tree_async(rule.final_tree, data) is True
+
+    def _abort(self, code, reason, chain):
+        self.ctx.kernel_notify_atomic(SEVERITY_ERROR, code, {
+            'text': f'чанк {self.original.visible_name}: {reason}, генерация не запущена',
+            'chunk': self.original.visible_name, 'rules': list(chain)})
+        raise PolicyChunkError(self.original, chain, reason)
+
+    async def walk_async(self, data, chain, *, trial=False):
+        name = self.original.visible_name
+        failed = [] if trial else None
+        while True:
+            chunk, content_type = data['chunk'], data['type']
+            for rule in self.policy:
+                if rule.text_only and not is_text(chunk):
+                    continue
+                if rule.tree is not None and await self.ctx.kernel_check_assertion_tree_async(
+                        rule.tree, data) is not True:
+                    continue
+                if rule.kind == rules.PASS_THROUGH:
+                    form = await _final_async(self.ctx, chunk, content_type, self.original, self.family)
+                    return _Outcome(form, chunk)
+                if rule.kind == rules.PASS_THROUGH_AS_TEXT:
+                    form = await _as_text_async(chunk)
+                    if form is not None:
+                        return _Outcome(form, chunk)
+                    continue
+                if rule.kind == rules.STUB:
+                    return _Outcome(Form(FORM_STUB, text=name, name=name), chunk, rule.operator)
+                if rule.kind == rules.DROP:
+                    return _Outcome(Form(FORM_DROP, name=name), chunk, rule.operator)
+                if rule.kind == rules.ERROR:
+                    self._abort(CHUNK_ERROR, f'правило {rule.label} дало error', chain + [rule.label])
+
+                speculative = rule.final_tree is not None
+                # На границе пробной ветки допустим терминал либо штатный convert_auto без смены чанка.
+                if (trial or speculative) and len(chain) >= self.limit:
+                    if rule.kind != rules.CONVERT_AUTO or content_type not in _targets(rule, data):
+                        continue
+                if speculative:
+                    if self.tried:
+                        continue
+                    self.tried = True
+                converted = await _convert_async(self.ctx, rule, chunk, content_type, data, failed=failed)
+                if converted is None:
+                    continue
+                given, result = converted
+                same = result.id == given.id
+                candidate = data if result is chunk else await _chunk_data_async(self.ctx, self.base, result)
+                if rule.result_tree is not None and await self.ctx.kernel_check_assertion_tree_async(
+                        rule.result_tree, candidate) is not True:
+                    continue
+                if same:
+                    form = await _final_async(self.ctx, given, content_type, self.original, self.family)
+                    outcome = _Outcome(form, given)
+                    if not speculative or await self._accepted_async(rule, outcome, chunk):
+                        return outcome
+                    continue
+
+                if speculative:
+                    outcome = await self.walk_async(candidate, chain + [rule.label], trial=True)
+                    if await self._accepted_async(rule, outcome, chunk):
+                        return outcome
+                    continue
+                chain.append(rule.label)
+                if len(chain) > self.limit:
+                    self._abort(PASS_CAP, f'рекурсивный прогон политики превысил max_passes = {self.limit}', chain)
+                data = candidate
+                break
+            else:
+                return _Outcome(Form(FORM_STUB, text=name, name=name), chunk)
+
+
 async def _run_async(ctx, original, policy, base, family):
     """Прогон одного чанка → `(форма, итоговый чанк)`."""
     data = await _chunk_data_async(ctx, base, original)
-    chain = []
-    passes = 0
-    limit = state.SETTINGS.multimodal.policy.max_passes
-    while True:
-        chunk, content_type = data['chunk'], data['type']
-        produced = None
-        for rule in policy:
-            if rule.text_only and not is_text(chunk):
-                continue
-            if rule.tree is not None and await ctx.kernel_check_assertion_tree_async(rule.tree, data) is not True:
-                continue
-            if rule.kind == rules.PASS_THROUGH:
-                return await _final_async(ctx, chunk, content_type, original, family), chunk
-            if rule.kind == rules.PASS_THROUGH_AS_TEXT:
-                form = await _as_text_async(chunk)
-                if form is None:
-                    continue                             # не текст UTF-8: правило не сработало
-                return form, chunk
-            if rule.kind == rules.STUB:
-                return Form(FORM_STUB, text=original.visible_name, name=original.visible_name), chunk
-            if rule.kind == rules.DROP:
-                return Form(FORM_DROP, name=original.visible_name), chunk
-            if rule.kind == rules.ERROR:
-                chain.append(rule.label)
-                ctx.kernel_notify_atomic(SEVERITY_ERROR, CHUNK_ERROR, {
-                    'text': f'чанк {original.visible_name}: правило {rule.label} дало error; генерация не запущена',
-                    'chunk': original.visible_name, 'rules': list(chain)})
-                raise PolicyChunkError(original, chain, 'правило дало error')
-            converted = await _convert_async(ctx, rule, chunk, content_type, data)
-            if converted is None:
-                continue
-            given, result = converted
-            same = result.id == given.id
-            candidate = data if result is chunk else await _chunk_data_async(ctx, base, result)
-            if rule.result_tree is not None and await ctx.kernel_check_assertion_tree_async(
-                    rule.result_tree, candidate) is not True:
-                continue
-            chain.append(rule.label)
-            if same:
-                return await _final_async(ctx, given, content_type, original, family), given
-            produced = candidate
-            break
-        if produced is None:                             # стоковый финал кончается заглушкой — сюда не доходим
-            return Form(FORM_STUB, text=original.visible_name, name=original.visible_name), chunk
-        passes += 1
-        if passes > limit:
-            ctx.kernel_notify_atomic(SEVERITY_ERROR, PASS_CAP, {
-                'text': f'чанк {original.visible_name}: рекурсивный прогон политики превысил max_passes = {limit}; '
-                        f'чанк — ошибка, генерация не запущена', 'chunk': original.visible_name, 'rules': list(chain)})
-            raise PolicyChunkError(original, chain, f'превышен потолок проходов {limit}')
-        data = produced
-
+    run = _PolicyRun(ctx, original, policy, base, family, state.SETTINGS.multimodal.policy.max_passes)
+    outcome = await run.walk_async(data, [])
+    return outcome.form, outcome.chunk
 
 def _limits_key(value):
     """Хешируемый снимок значений для кеша, с сохранением их типов."""

@@ -3,7 +3,7 @@
 """Правила политики конвертации (арх §7.3; ТЗ 2.2г §1 п.2–3): правило — условие и действие.
 
 Условие `when` — дерево утверждений движка ядра таблицей (та же форма, что у дополнений сжатия); его данные
-собирает `prepare.py`. Условие `result_when` проверяет результат действия конвертации перед принятием.
+собирает `prepare.py`. `result_when` проверяет непосредственный результат конвертации, `final_when` — итог прогона.
 Действие `action` — строка без параметров (`pass_through`, `pass_through_as_text`, `stub`, `drop`, `error`) либо
 таблица `{ kind, effector?, target?, parameters? }` (`convert_direct` — эффектор по имени, `convert_auto` —
 маршрутизатор в `target`; без `target` — в ближайший тип, который модель ест: текст и нативные типы семейства по её
@@ -28,7 +28,7 @@ TEXT_PLAIN = 'text/plain'
 #: Секции файла дополнения: паспорт и правила конвертации; прочее — неизвестная секция (§7.3: оповещение и пропуск).
 META = 'meta'
 CONVERSION = 'conversion'
-RULE_FIELDS = frozenset(('when', 'action', 'result_when'))
+RULE_FIELDS = frozenset(('when', 'action', 'result_when', 'final_when'))
 ACTION_FIELDS = frozenset(('kind', 'effector', 'target', 'parameters'))
 
 
@@ -49,6 +49,8 @@ class Rule:
     #: Только для текстовых чанков (стоковое «текст — как есть»: условия-дерева у стокового финала нет).
     text_only: bool = False
     result_tree: object = None
+    final_tree: object = None
+    operator: bool = False
 
     @property
     def label(self):
@@ -101,28 +103,30 @@ def _condition(ctx, raw, field, where):
         raise RuleError(f'{where}: условие {field} не собирается: {error}') from None
 
 
-def parse_rule(ctx, raw, source, index):
+def parse_rule(ctx, raw, source, index, *, operator=False):
     """Правило из таблицы → `Rule`; не по форме — `RuleError`."""
     where = f'{source}, правило №{index}'
     if not isinstance(raw, dict):
         raise RuleError(f'{where}: правило — таблица, получено {type(raw).__name__}')
     unknown = set(raw) - RULE_FIELDS
     if unknown:
-        raise RuleError(f'{where}: неизвестные поля {sorted(unknown)} (есть: when, action, result_when)')
+        raise RuleError(f'{where}: неизвестные поля {sorted(unknown)} (есть: {", ".join(sorted(RULE_FIELDS))})')
     if 'action' not in raw:
         raise RuleError(f'{where}: нет действия (action)')
     action = _action(raw['action'], where)
-    if 'result_when' in raw and action['kind'] not in CONVERTS:
-        raise RuleError(f'{where}: result_when допустим только при конвертации')
+    for field in ('result_when', 'final_when'):
+        if field in raw and action['kind'] not in CONVERTS:
+            raise RuleError(f'{where}: {field} допустим только при конвертации')
     return Rule(source=source, index=index, tree=_condition(ctx, raw, 'when', where),
-                result_tree=_condition(ctx, raw, 'result_when', where), **action)
+                result_tree=_condition(ctx, raw, 'result_when', where), final_tree=_condition(ctx, raw, 'final_when', where),
+                operator=operator, **action)
 
 
-def parse_rules(ctx, items, source):
+def parse_rules(ctx, items, source, *, operator=False):
     """Список правил секции → кортеж `Rule` по порядку."""
     if not isinstance(items, (list, tuple)):
         raise RuleError(f'{source}: секция {CONVERSION} — список правил, получено {type(items).__name__}')
-    return tuple(parse_rule(ctx, item, source, index) for index, item in enumerate(items, 1))
+    return tuple(parse_rule(ctx, item, source, index, operator=operator) for index, item in enumerate(items, 1))
 
 
 def parse_addition(ctx, data, source):

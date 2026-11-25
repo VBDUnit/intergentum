@@ -6,12 +6,16 @@
 закодированного — по шапке (длительность сжатого по кадрам — оценка по доле шапки в весе файла). Показатели по
 отсчётам (пик, частоты, тишина, дорожки) — асинхронно, анализаторами модуля в пуле (те же, что у тулов, — одна
 реализация); закодированный звук для них декодируется сам, если это разрешает `[assertions].auto_decode`."""
-from kernel.entities.chunks import TextChunk
+import math
+import struct
+
+from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.multimodal import EffectorInputError
 from kernel.rules import AssertionParameter
 from kernel.rules.kit import NOT_READY, fail, fetch
 from modules.video_audio import formats, pcm, state
 from modules.video_audio.assertions.common import RAW, chunks_of, not_a_chunk, per_chunk, prose, recognized
+from modules.video_audio.effectors import spectrogram_axes
 from modules.video_audio.effectors.common import head_of
 from modules.video_audio.lib import microaudio
 
@@ -220,6 +224,68 @@ def within_native_limits(argument, ctx=None):
     return (yield from _check_model_limits(argument, ctx, native=True))
 
 
+def _spectrogram_layout(chunk):
+    if not isinstance(chunk, BinaryChunk) or not formats.is_pcm_hint(chunk.type_hint):
+        return None, 0
+    try:
+        info = pcm.info(chunk)
+    except pcm.PcmError:
+        return None, 0
+    channels = len(info['tracks'])
+    if not channels or info['duration_ms'] <= 0:
+        return None, 0
+    pixels = state.SETTINGS.spectrogram.canvas_pixels
+    if pixels < 2048:
+        return None, 0
+    return spectrogram_axes.layout(*spectrogram_axes.canvas(pixels), pixels, channels), channels
+
+
+def _image_limits(argument):
+    model = argument.get('model', {})
+    limits = model.get('limits', {}) if isinstance(model, dict) else {}
+    image = limits.get('image', {}) if isinstance(limits, dict) else {}
+    if not isinstance(image, dict):
+        return 0, 0, 0
+    values = (image.get(key) for key in ('max_side', 'max_pixels', 'max_bytes'))
+    return tuple(int(value) if type(value) in (int, float) and 0 < value < math.inf else 0 for value in values)
+
+
+def spectrogram_can_render(argument, ctx=None):
+    if not isinstance(argument, dict):
+        return fail(ctx, 'нужен словарь политики', 'a policy dictionary is required')
+    if state.CTX.kernel_get_effector_atomic('encoder_image_png') is None:
+        return fail(ctx, 'нет кодировщика PNG', 'the PNG encoder is unavailable')
+    plan, channels = _spectrogram_layout(argument.get('chunk'))
+    if plan is None:
+        return fail(ctx, 'нужен непустой PCM', 'non-empty PCM is required')
+    side, pixels, size = _image_limits(argument)
+    area = plan.width * plan.height
+    long_side = max(plan.width, plan.height)
+    scale = min(side / long_side if 0 < side < long_side else 1.0,
+                math.sqrt(pixels / area) if 0 < pixels < area else 1.0,
+                math.sqrt(size / (area * 4)) if 0 < size < area * 4 else 1.0)
+    if plan.readable_at(int(plan.width * scale), int(plan.height * scale), channels):
+        return True
+    return fail(ctx, 'пределы изображения слишком малы для шкал', 'the image limits are too small for labelled axes')
+
+
+def spectrogram_png_readable(argument, ctx=None):
+    if not isinstance(argument, dict):
+        return fail(ctx, 'нужен словарь политики', 'a policy dictionary is required')
+    plan, channels = _spectrogram_layout(argument.get('branch_input'))
+    png = argument.get('chunk')
+    if plan is not None and isinstance(png, BinaryChunk) and png.size >= 33:
+        header = png.try_read(0, 24)
+        if header is not None and bytes(header[:16]) == b'\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR':
+            width, height = struct.unpack_from('>II', header, 16)
+            side, pixels, size = _image_limits(argument)
+            if (plan.readable_at(width, height, channels) and (not side or max(width, height) <= side)
+                    and (not pixels or width * height <= pixels) and (not size or png.size <= size)):
+                return True
+    return fail(ctx, 'итоговый PNG не сохраняет читаемые шкалы в пределах модели',
+                'the final PNG cannot deliver readable axes within the model limits')
+
+
 def within_limits(argument, max_seconds, max_bytes, max_flac_bytes, max_lossy_bytes, ctx=None):
     """Звук в пределах тула (одно утверждение вместо дерева примитивов в каждом праве; трасса coral 12.11): бинарный,
     от 1 до `max_bytes` байт, звук (сигнатура или сырьё с метой), и хотя бы одно из трёх: длительность по шапке — до
@@ -327,5 +393,11 @@ def assertions():
                    'the audio is within the model limits for native delivery',
                    'пределы нативного звука над словарём политики, с измерением длительности файла при необходимости',
                    awaits=True),
+        dict(name='audio.spectrogram_can_render', body=spectrogram_can_render, schema=(), sync_allowed=True,
+             description='масштаб графика по PCM и пределам изображения, наличие кодировщика PNG',
+             prose=prose('можно построить читаемую спектрограмму', 'a readable spectrogram can be rendered')),
+        dict(name='audio.spectrogram_png_readable', body=spectrogram_png_readable, schema=(), sync_allowed=True,
+             description='читаемость и пределы PNG по фактическому размеру и входному PCM ветки',
+             prose=prose('шкалы спектрограммы читаемы в итоговом PNG', 'the final PNG has readable spectrogram axes')),
     ]
     return made

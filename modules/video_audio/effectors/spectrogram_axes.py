@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Поля и шкалы PNG-спектрограммы по геометрии и палитре microaudio."""
 from dataclasses import dataclass
+import math
 
 from modules.video_audio.lib import microimg
 
@@ -26,6 +27,19 @@ class Layout:
     def plot_size(self):
         return self.width - self.left - self.right, self.height - self.top - self.bottom
 
+    def readable_at(self, width, height, channels):
+        plot_width, plot_height = self.plot_size
+        band_height = (plot_height - channels + 1) // channels
+        font = _frequency_font(self.font, band_height)
+        scale = min(width / self.width, height / self.height)
+        return font * scale >= 12 and band_height >= 2.25 * font and plot_width * scale >= 144
+
+
+def canvas(pixels):
+    """Полотно спектрограммы площадью около `pixels`, вдвое шире высоты."""
+    height = max(32, math.isqrt(max(2048, pixels) // 2))
+    return height * 2, height
+
 
 def layout(width, height, pixels, channels):
     """Уместить поля и по возможности дать каждой полосе место для нескольких подписей."""
@@ -45,6 +59,10 @@ def _frequency(hz):
     return f'{hz / 1000:g} kHz' if hz >= 1000 else f'{hz:g} Hz'
 
 
+def _frequency_font(font, height):
+    return min(font, max(1, height * 3 // 4), max(10, (height - 1) * 4 // 9))
+
+
 def _scale_rows(canvas, layout, band):
     """Разместить деления в пределах одной полосы, отсекая тесные по высоте подписи."""
     top, bottom = layout.top + band['y_top'], layout.top + band['y_bottom']
@@ -59,7 +77,7 @@ def _scale_rows(canvas, layout, band):
     microimg.draw_text(canvas, layout.width, layout.height, layout.font // 4, (top + bottom) // 2, INK,
                        label, font, v_align='middle', fmt='bgra8')
     # Две крайние подписи имеют пространство под текст и зазор между строками.
-    font = min(font, max(10, (height - 1) * 4 // 9))
+    font = _frequency_font(layout.font, height)
     inset = font // 2
     candidates = [(top, axis['freq_top']), (bottom, axis['freq_bottom'])]
     candidates.extend((layout.top + tick['y'], tick['freq']) for tick in axis['ticks'])

@@ -57,6 +57,23 @@ result_when = { assert = "bool.all", inners = [
     { assert = "audio.within_native_limits" },
 ] }
 
+# Итог картинки проверяется после штатной политики изображений. При отказе остаётся тот же PCM.
+[[conversion]]
+when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "chunk", inner = { assert = "audio.is_pcm" } },
+    { assert = "dict.value_asserts", key = "model", inner = { assert = "dict.value_asserts", key = "accepted_types", inner = { assert = "list.at_least_n", n = 1, inner = { assert = "str.value_in", values = ["image/png"] } } } },
+    { assert = "bool.not", inner = { assert = "dict.value_asserts", key = "economy", inner = { assert = "num.greater_than", value = 1 } } },
+    { assert = "audio.spectrogram_can_render" },
+] }
+action = { kind = "convert_direct", effector = "converter_audio_spectrogram", parameters = { axes = true } }
+result_when = { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/bgra8"] } }
+final_when = { assert = "bool.all", inners = [
+    { assert = "dict.value_asserts", key = "form", inner = { assert = "str.value_in", values = ["native"] } },
+    { assert = "dict.value_asserts", key = "type", inner = { assert = "str.value_in", values = ["image/png"] } },
+    { assert = "dict.value_asserts", key = "accepts_type", inner = { assert = "any.value_in", values = [true] } },
+    { assert = "audio.spectrogram_png_readable" },
+] }
+
 # Текст строится непосредственно из звука. В экономном режиме сокращаем число строк обычного профиля.
 [[conversion]]
 when = { assert = "bool.all", inners = [

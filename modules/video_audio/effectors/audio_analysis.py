@@ -19,6 +19,7 @@ from modules.video_audio import formats, pcm, rawimage
 from modules.video_audio.effectors.audio_common import audio_input, duration_ms, load_any, load_raw, mono, segments
 from modules.video_audio.effectors.common import PROCESS_DURATION, PYTHON_COST, ChunkSource
 from modules.video_audio.effectors import spectrogram_axes
+from modules.video_audio.effectors.spectrogram_axes import canvas
 from modules.video_audio.lib import microaudio
 
 NUMBERS = ('duration_ms', 'sample_count', 'track_count', 'sample_rate', 'peak_db', 'mean_db', 'silence_ratio')
@@ -151,12 +152,6 @@ class BandPeakSession(SingleShotSession):
         return {'value': max(max(FLOOR_DB, microaudio.band_amplitude_db(track, parameters['frequency'],
                                                                          parameters['q']))
                              for track in sound.tracks)}
-
-
-def canvas(pixels):
-    """Полотно спектрограммы площадью около `pixels`, вдвое шире высоты."""
-    height = max(32, int(math.sqrt(max(2048, pixels) / 2)))
-    return height * 2, height
 
 
 def _view_bounds(parameters, rate, samples):

@@ -18,8 +18,10 @@ import base64
 import dataclasses
 import importlib
 import io
+import json
 import os
 import shutil
+import struct
 import tempfile
 import tomllib
 import wave
@@ -28,6 +30,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 from kernel.entities.chunks import TextChunk
+from kernel.multimodal import EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, AsyncSingleShotSession, Converter, Encoder
+from kernel.multimodal import EffectorInputError, Field
 from tests.base import ROOT
 from tests._support.module_packages import load_modules
 from tests._support.waiting import within
@@ -38,6 +42,11 @@ FOLDER = '.inference_politics'
 SUFFIX = '.toml'
 MODULES_DIR = os.path.join(ROOT, 'modules')
 _SET = []
+
+
+class RefuseSpectrogram(AsyncSingleShotSession):
+    async def process(self, input, parameters):
+        raise EffectorInputError('test spectrogram renderer refused')
 
 
 def owners():
@@ -174,6 +183,147 @@ class PoliticsFilesTest(InferenceStandCase):
         return self.acts.kernel_create_binary_chunk_from_bytes_atomic(buffer.getvalue(), type_hint='audio/wav',
                                                                      extension='wav')
 
+    def record_conversions(self):
+        prepare = importlib.import_module(f'modules.{MODULE}.conversion.prepare')
+        convert = prepare._convert_async
+        calls = []
+
+        async def record(ctx, rule, chunk, content_type, data, **options):
+            result = await convert(ctx, rule, chunk, content_type, data, **options)
+            calls.append((rule.effector or rule.target, chunk, result))
+            return result
+
+        self.enterContext(mock.patch.object(prepare, '_convert_async', side_effect=record))
+        return calls
+
+    async def test_waveform_delivers_png_through_image_policy_and_the_wire_adapter(self):
+        calls = self.record_conversions()
+        wav = self.sample_wav()
+        model = dataclasses.replace(self.media_model({'image': {'max_side': 800}}), modalities=('text', 'image'))
+        output = await self.media_form(wav, model, 'OPENAI_CHAT')
+        self.assertEqual((output.kind, output.media_type), ('native', 'image/png'))
+        self.assertEqual(struct.unpack('>II', output.data[16:24]), (800, 400))
+        transitions = [name for name, _, result in calls if result is not None and result[0].id != result[1].id]
+        self.assertEqual(transitions, ['audio/pcm_s16', 'converter_audio_spectrogram', 'processor_image_fit',
+                                       'encoder_image_png'])
+        pcm = calls[0][2][1]
+        regular = await self.media_form(pcm, dataclasses.replace(model, limits={}), 'OPENAI_CHAT')
+        self.assertEqual((regular.kind, regular.media_type), ('native', 'image/png'))
+        self.assertEqual(struct.unpack('>II', regular.data[16:24]), (1414, 707))
+        view = importlib.import_module(f'modules.{MODULE}.build.view')
+        adapter = importlib.import_module(f'modules.{MODULE}.providers.families.openai_chat')
+        quirks = importlib.import_module(f'modules.{MODULE}.state').DIALECTS['openai']
+        content = view.content(SimpleNamespace(chunks=(wav,)), {str(wav.id): output})
+        body = json.loads(adapter.serialize({'model': model.name, 'messages': [{'role': 'user', 'content': content}]},
+                                           quirks))
+        caption, image = body['messages'][0]['content']
+        self.assertIn(wav.visible_name, caption['text'])
+        url = image['image_url']['url']
+        self.assertTrue(url.startswith('data:image/png;base64,'))
+        self.assertEqual(base64.b64decode(url.split(',', 1)[1]), output.data)
+
+    async def test_spectrogram_skips_render_for_limits_mime_economy_and_missing_encoder(self):
+        calls = self.record_conversions()
+        wav = self.sample_wav()
+        model = dataclasses.replace(self.media_model(), modalities=('text', 'image'))
+        jpeg_only = self.media_family(('image/jpeg',))
+        for limits, family, economy in (({'max_side': 150}, 'OPENAI_CHAT', 0),
+                                        ({'max_bytes': 1}, 'OPENAI_CHAT', 0),
+                                        ({}, jpeg_only.name, 0), ({}, 'OPENAI_CHAT', 2)):
+            with self.subTest(limits=limits, family=family, economy=economy):
+                output = await self.media_form(wav, dataclasses.replace(model, limits={'image': limits}), family,
+                                               economy=economy)
+                self.assertEqual(output.kind, 'text')
+                self.assertIn('ASCII spectrogram', output.text)
+        with _support.as_module('images'):
+            self.kernel.multimodal.kernel_delete_effector_atomic('encoder_image_png')
+        missing = await self.media_form(wav, model, 'OPENAI_CHAT')
+        self.assertTrue(missing.text.startswith('ASCII spectrogram'))
+        self.assertNotIn('converter_audio_spectrogram', [name for name, _, _ in calls])
+
+    async def test_late_png_refusal_uses_the_same_pcm_without_decoding_again(self):
+        calls = self.record_conversions()
+        with _support.as_module('images'):
+            self.kernel.multimodal.kernel_delete_effector_atomic('encoder_image_png')
+            session = importlib.import_module('modules.images.effectors.codecs').PngEncodeSession
+            self.kernel.multimodal.kernel_register_effector_atomic(Encoder(
+                name='encoder_image_png', session=session, input_types=('image/bgra8',), output_types=('image/png',),
+                parameters=(Field('level', 'int', default=99), Field('native', 'bool', default=False)),
+                routable=True, lossy=False, lossless_compression=True, lossy_compression=False,
+                execution=EXECUTION_POOL_ONLY, cost=1, max_duration=10.0))
+        model = dataclasses.replace(self.media_model(), modalities=('text', 'image'))
+        output = await self.media_form(self.sample_wav(), model, 'OPENAI_CHAT')
+        self.assertEqual(output.kind, 'text')
+        self.assertTrue(output.text.startswith('ASCII spectrogram'))
+        decoded, = [conversion[1] for name, _, conversion in calls if name == 'audio/pcm_s16']
+        self.assertIn(('encoder_image_png', None), [(name, result) for name, _, result in calls])
+        rendered_pcm, = [chunk for name, chunk, _ in calls if name == 'converter_audio_spectrogram']
+        text_pcm, = [chunk for name, chunk, _ in calls if name == 'converter_audio_spectrogram_text']
+        self.assertEqual(decoded.id, rendered_pcm.id)
+        self.assertEqual(decoded.id, text_pcm.id)
+
+    async def test_render_refusal_tries_text_without_setting_up_png_encoding(self):
+        calls = self.record_conversions()
+        with _support.as_module('video_audio'):
+            self.kernel.multimodal.kernel_delete_effector_atomic('converter_audio_spectrogram')
+            self.kernel.multimodal.kernel_register_effector_atomic(Converter(
+                name='converter_audio_spectrogram', session=RefuseSpectrogram,
+                pairs={'audio/pcm_s16': 'image/bgra8'}, parameters=(Field('axes', 'bool', default=False),),
+                routable=False, lossy=True, execution=EXECUTION_IN_PROCESS_ONLY, max_duration=5.0))
+        model = dataclasses.replace(self.media_model(), modalities=('text', 'image'))
+        output = await self.media_form(self.sample_wav(), model, 'OPENAI_CHAT')
+        self.assertEqual(output.kind, 'text')
+        self.assertTrue(output.text.startswith('ASCII spectrogram'))
+        self.assertIn(('converter_audio_spectrogram', None), [(name, result) for name, _, result in calls])
+        self.assertNotIn('encoder_image_png', [name for name, _, _ in calls])
+
+    async def test_final_when_respects_operator_terminals_and_the_speculative_pass_budget(self):
+        rules = importlib.import_module(f'modules.{MODULE}.conversion.rules')
+        prepare = importlib.import_module(f'modules.{MODULE}.conversion.prepare')
+        state = importlib.import_module(f'modules.{MODULE}.state')
+        model = dataclasses.replace(self.media_model({'image': {'max_side': 800}}), modalities=('text', 'image'))
+        calls = self.record_conversions()
+        with mock.patch.object(state.SETTINGS.multimodal.policy, 'max_passes', 3):
+            output = await self.media_form(self.sample_wav(), model, 'OPENAI_CHAT')
+        self.assertTrue(output.text.startswith('ASCII spectrogram'))
+        self.assertIn('processor_image_fit', [name for name, _, _ in calls])
+        self.assertNotIn('encoder_image_png', [name for name, _, _ in calls])
+
+        bgra = {'assert': 'dict.value_asserts', 'key': 'type',
+                'inner': {'assert': 'str.value_in', 'values': ['image/bgra8']}}
+        for terminal in ('stub', 'drop', 'error'):
+            policy = rules.parse_rules(state.CTX, [{'when': bgra, 'action': terminal}], '[multimodal.policy]',
+                                       operator=True)
+            with mock.patch.object(state, 'POLICY_GLOBAL', policy), self.subTest(terminal=terminal):
+                if terminal == 'error':
+                    with self.assertRaises(prepare.PolicyChunkError):
+                        await self.media_form(self.sample_wav(), model, 'OPENAI_CHAT')
+                else:
+                    output = await self.media_form(self.sample_wav(), model, 'OPENAI_CHAT')
+                    self.assertEqual(output.kind, terminal)
+
+    async def test_final_png_dimensions_are_checked_after_an_operator_resize(self):
+        prepare_state = importlib.import_module(f'modules.{MODULE}.state')
+        rules = importlib.import_module(f'modules.{MODULE}.conversion.rules')
+        when = {'assert': 'bool.all', 'inners': [
+            {'assert': 'dict.value_asserts', 'key': 'type',
+             'inner': {'assert': 'str.value_in', 'values': ['image/bgra8']}},
+            {'assert': 'dict.value_asserts', 'key': 'chunk',
+             'inner': {'assert': 'image.measure', 'measure_name': 'width',
+                       'inner': {'assert': 'num.greater_than', 'value': 200}}},
+        ]}
+        policy = rules.parse_rules(prepare_state.CTX, [{'when': when, 'action': {
+            'kind': 'convert_direct', 'effector': 'processor_image_fit', 'parameters': {'max_side': 200},
+        }}], '[multimodal.policy]', operator=True)
+        model = dataclasses.replace(self.media_model(), modalities=('text', 'image'))
+        calls = self.record_conversions()
+        with mock.patch.object(prepare_state, 'POLICY_GLOBAL', policy):
+            output = await self.media_form(self.sample_wav(), model, 'OPENAI_CHAT')
+        encoded, = [result[1] for name, _, result in calls if name == 'encoder_image_png']
+        self.assertEqual(struct.unpack('>II', bytes(await encoded.read_async(16, 8))), (200, 100))
+        self.assertEqual(output.kind, 'text')
+        self.assertTrue(output.text.startswith('ASCII spectrogram'))
+
     async def test_media_delivery_and_cache_respect_family_and_limits(self):
         adapter = self.media_family(('video/mp4', 'image/png'))
         data = (Path(ROOT) / 'tests/stand/video_audio/golden/video.mp4').read_bytes()
@@ -258,6 +408,8 @@ class PoliticsFilesTest(InferenceStandCase):
                      '[[conversion]]\nwhen = { assert = "no.such_assertion" }\naction = "stub"\n',
                      '[[conversion]]\naction = "convert_direct(encoder_image_png)"\n',
                      '[[conversion]]\naction = "stub"\nresult_when = { assert = "const.true" }\n',
-                     '[[conversion]]\naction = { kind = "convert_auto" }\nresult_when = "invalid"\n'):
+                     '[[conversion]]\naction = { kind = "convert_auto" }\nresult_when = "invalid"\n',
+                     '[[conversion]]\naction = "stub"\nfinal_when = { assert = "const.true" }\n',
+                     '[[conversion]]\naction = { kind = "convert_auto" }\nfinal_when = "invalid"\n'):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 rules.parse_addition(ctx, tomllib.loads(text), 'probe:bad.toml')
