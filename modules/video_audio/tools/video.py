@@ -62,15 +62,21 @@ async def video_info(video=None, path=''):
     width, height = found['width_px'], found['height_px']
     size = unknown if None in (width, height) else f'{width}x{height}'
     duration, fps, frames = found['duration_s'], found['frame_rate_fps'], found['frame_count']
-    tracks = ', '.join(f'{t["kind"]} {t["codec"] if t["codec"] not in ("", "?") else unknown}'
-                       + (f' [{t["language"]}]' if t['language'] not in ('', 'und') else '')
-                       + ('' if t['is_supported'] else f' ({texts.text("not_supported")})')
-                       for t in found['tracks'])
+    tracks = []
+    next_number = {}
+    for track in found['tracks']:
+        kind = track['kind']
+        index = next_number.get(kind, 0)
+        next_number[kind] = index + 1
+        codec = track['codec'] if track['codec'] not in ('', '?') else unknown
+        language = f' [{track["language"]}]' if track['language'] not in ('', 'und') else ''
+        support = '' if track['is_supported'] else f' ({texts.text("not_supported")})'
+        tracks.append(f'{kind} #{index} {codec}{language}{support}')
     return texts.text('video_info', container=found['container'], size=size,
                       duration=clock(duration) if duration is not None else unknown,
                       fps=(round(fps, 3) or fps) if fps is not None else unknown,
                       frames=frames if frames is not None else unknown,
-                      decodable=texts.text('yes' if found['is_decodable'] else 'no'), tracks=tracks or '—')
+                      decodable=texts.text('yes' if found['is_decodable'] else 'no'), tracks=', '.join(tracks) or '—')
 
 
 @refusing

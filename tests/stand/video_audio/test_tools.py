@@ -89,7 +89,8 @@ class ToolsStand(VideoAudioStandCase):
         mkv = self.golden('video.mkv', 'application/octet-stream')
         (info,) = await self.answer('video_info', video=(mkv,))
         self.assertIn('320x240', info.text)
-        self.assertIn('subtitle srt', info.text)
+        self.assertIn('audio #0', info.text)
+        self.assertIn('subtitle #0 srt', info.text)
         (frame,) = await self.answer('video_frame', video=(mkv,), at='1.5')
         self.assertIn(frame.type_hint, ('image/png', 'image/bgra8'), getattr(frame, 'text', None))
         frames = await self.answer('video_frames', video=(mkv,), times='0.5, 1.5, 2.5')
@@ -129,7 +130,7 @@ class ToolsStand(VideoAudioStandCase):
         for field in ('duration', 'frame', 'frame rate'):
             self.assertIn(f'{field}: cannot be determined', info.text)
         self.assertIn('frames decodable: no', info.text)
-        self.assertIn('video vp8', info.text)
+        self.assertIn('video #0 vp8', info.text)
         (audio,) = await self.answer('video_extract_audio', video=(mkv,))
         self.assertEqual(audio.type_hint, 'audio/wav')
         self.assertIsNone(self.pcm.attached_timeline(audio)['source_duration_ms'])

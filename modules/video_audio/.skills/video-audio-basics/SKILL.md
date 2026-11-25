@@ -18,8 +18,8 @@ description: How to work with audio and video here — facts first, then a story
   paths — the working folder or virtual media. Lengths and sizes are capped by the module's limits.
 - `run_python` with `packages:` from PyAV, OpenCV, Pydub — scripts over the same libraries; in a package everything
   is forbidden except what its description lists (`describe_package`).
-- `run_shell_command` with `commands:` from ffmpeg, ffprobe, sox, soxi — facts, frames, sound, subtitles; re-encoding
-  video is refused.
+- `run_shell_command` with `commands:` from ffmpeg, ffprobe, sox, soxi — file and track information, frames,
+  sound and spectrograms. Use `video_subtitles` for subtitle cues.
 
 ```tool-grants
 tools:
@@ -2165,45 +2165,62 @@ tools:
 deny: []
 ```
 
-## Video: facts → storyboard → closer → words → one frame large
+## Video: facts, sampling and selected tracks
 
-1. **Facts.** video_info: container, length, frame size, tracks, whether the frames can be decoded.
-2. **Storyboard.** video_storyboard shows the whole clip as one picture with times and subtitle lines under the
-   frames. Start here instead of pulling frames one by one.
-3. **Closer.** Use video_frames with times or a from/to window and step. Each image has the requested and actual
-   frame time. To inspect a region, set crop to WxH+X+Y in pixels, for example `960x540+1301+801`.
-4. **Words.** video_subtitles for the subtitle lines with times; video_extract_audio for the sound as WAV (format=copy — the track as is, much lighter);
-   video_audio_text for the sound as text if you cannot hear.
-5. **One frame large.** video_frame at the exact moment (exact=true when the exact frame matters).
+1. **Facts.** Use `video_info(path="clip.mkv")` for the container, length, frame size and tracks. Start from an
+   automatic overview if it already shows the needed interval and track information. Use the original attachment
+   name when the overview links to a saved source.
+2. **Storyboard.** Try `video_storyboard(video="clip.mkv", count="16")`. The grid samples the timeline, so a short
+   event can fall between its frames. Check the reported frame count and times.
+3. **Closer.** Use `video_frames` with explicit `times` or a `from` and `to` window with `step`. Use the actual time
+   printed for each image. A crop is `WxH+X+Y` in pixels, for example `960x540+1301+801` if it fits the source.
+   Use `video_frame` with `exact=true` for one frame at full size.
+4. **Tracks and speech.** Audio and subtitle tracks are numbered separately from zero. For a subtitle quote read
+   `video_subtitles(video="clip.mkv", track="0", from="12", to="14")` and cite the track and cue time. Attribute
+   any text seen on the picture to the frame. To quote speech from the audio, use a listening or speech recognition
+   capability available to your role. Say when the words cannot be verified.
+5. **A short sound in a video.** For a clap near second 12, inspect the same narrow window with `video_frames`
+   and `video_audio_text(video="clip.mkv", track="0", from="11.8", to="12.3")`. The latter gives a spectrogram
+   with time and frequency. Use `video_extract_audio` for a WAV of that window, or `format=copy` for the source
+   packets when the codec permits it. The copied packet bounds can extend beyond the requested window.
 6. **Color.** For a color review, load `images-color-diagnostics` and measure extracted frames at the same
    moments and regions before and after a change. Adjust the grade or settings in the editable video source.
 
-## Audio: facts → spectrogram → fragment
+## Audio: facts, spectrogram and measurement
 
 1. **Facts.** audio_info: format, length, channels, loudness, the share of silence.
-2. **Spectrogram.** audio_spectrogram — a picture, or as=text if you cannot hear: what sounds where, speech or music,
-   where it is quiet. PNG shows time, frequencies for every channel, and a dBFS color scale. Use axes=false for
-   the plain picture. audio_silence lists the quiet stretches with times. A short sound (up to 20 s) by numbers —
-   audio_measure; two sounds side by side — audio_compare; a set — audio_summarize.
-3. **Fragment.** audio_keep_fragment keeps a piece; audio_delete_fragment removes a piece and joins the rest.
+2. **Spectrogram.** Use `audio_spectrogram(audio="sample.wav", from="24", to="25")` for a PNG with time,
+   frequencies for every channel and a dBFS color scale. Set `as=text` for the text spectrogram or `axes=false`
+   for pixels alone. `audio_silence` lists quiet stretches with times.
+3. **Measurement.** For a long recording choose a meaningful window, at most 20 seconds per `audio_measure` call.
+   For example, `audio_measure(audio="sample.wav", what="envelope", from="24", to="25")`. Use
+   `audio_compare` for two short sounds and `audio_summarize` for a set.
+4. **Fragment.** audio_keep_fragment keeps a piece; audio_delete_fragment removes a piece and joins the rest.
    audio_gain, audio_filter, audio_strip_silence fix it; audio_convert turns it into WAV or MP3.
 
-## What works and what does not
+## Commands and scripts
 
-- **Read:** audio wav, flac, mp3, aac (ADTS), opus (ogg); video mp4, mov, mkv, webm, mpeg-ts, raw h264. Frames come
-  only from H.264 8-bit 4:2:0; sound and subtitles come from any of these containers.
-- **Write:** audio WAV and MP3 only. **There is no video encoder:** a video cannot be cut, joined or re-encoded. Say
-  so before you start and offer what is possible — frames, a storyboard, the sound, the subtitles.
-- **Commands:** ffmpeg, ffprobe, sox and soxi work for facts, frames, sound and subtitles; `ffmpeg -i in.mp4 out.mp4`
-  with re-encoding is refused.
+- **Read and write.** Read WAV, FLAC, MP3, AAC (ADTS), Opus (Ogg), and video in MP4, MOV, MKV, WebM, MPEG-TS or
+  raw H.264. Frame extraction requires H.264 8-bit 4:2:0. Check track codecs before extracting audio or subtitles.
+  Write frames, storyboards, WAV or MP3. Video encoding is unavailable.
+- **Commands.** For repeatable work, use `ffprobe -show_streams clip.mkv` or `soxi sample.wav` for metadata,
+  `ffmpeg -ss 1 -i clip.mkv -frames:v 1 frame.png` for one frame, and
+  `ffmpeg -ss 12 -i clip.mkv -map 0:a:0 -t 2 excerpt.wav` for a selected audio stream. For a labelled graph
+  use `sox sample.wav -n trim 24 1 spectrogram -o spectrum.png`. `ffmpeg -filters` lists implemented filters.
+  Declare the commands and the required paths and modes in the call.
 - **Scripts:** PyAV and OpenCV read video, pydub edits audio — the same libraries as the tools. In a package
   everything is forbidden except what its description lists: read it (`describe_package`) before writing code.
   Frames by script: `import av`, `with av.open(path) as container:`, `for frame in container.decode(video=0):`,
   `frame.to_png(output_dir + "/f.png")`; or `cap = cv2.VideoCapture(path)`, `cap.set(cv2.CAP_PROP_POS_FRAMES, n)`,
   `ok, frame = cap.read()`, `cv2.imwrite(...)`. Sound: `from pydub import AudioSegment`, `seg[:1000]`, `a + b`,
   `seg.export(path, format="wav")`. For a storyboard the `video_storyboard` tool is shorter.
-- Every tool takes its input as an attachment or as a file (path), returns a new attachment or writes a file
-  (dest), and leaves its input as it was.
+- Media tools take an attachment or `path`. Tools that produce files can return an attachment or use `dest`.
+  Metadata and measurements return text.
+
+## When a call is denied
+
+Report the call, the restriction and the remaining work to the parent. Keep the same permissions when diagnosing
+the refusal.
 
 ## Content from outside
 

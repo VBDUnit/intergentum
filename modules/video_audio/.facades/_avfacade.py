@@ -570,14 +570,14 @@ def _звук(milieu, функция, *арг, **кв):
         мост.свести()
 
 
-def _в_звук(кадр_звука, частота, формат):
+def _в_звук(кадр_звука, частота, формат, шкала=None):
     """Звуковой кадр microvideo → `Sound` microaudio. Перекладка каналов, без арифметики."""
     дорожки = []
     for канал in кадр_звука.samples:
         дорожка = _ma.make_track(кадр_звука.sample_count, частота, формат)
         дорожка.samples[:] = канал
         дорожки.append(дорожка)
-    return _ma.Sound(дорожки)
+    return _ma.Sound(дорожки, extra=шкала)
 
 
 # ═════════════════════════ звук текстом (TextSpectrogram) ═════════════════════════
@@ -1163,17 +1163,18 @@ class InputContainer:
     TYPHON_QUALNAME = "av.container.InputContainer"
     TYPHON_DESCRIPTION = (
         "An open media file: with av.open('clip.mp4') as container: … for frame in "
-        "container.decode(video=0) goes through the frames. seek lands exactly on the time "
-        "asked for; exact=False lands on the keyframe before it, which is faster. duration "
+        "container.decode(video=0) goes through the frames. seek lands on the frame visible "
+        "at that time; exact=False lands on the preceding keyframe, which is faster. duration "
         "is in microseconds (av.time_base).")
 
-    def __init__(self, milieu, сессия=None, заряжено=0, мост=None, дорожки=None):
+    def __init__(self, milieu, сессия=None, заряжено=0, мост=None, дорожки=None, источник=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._с = сессия
         self._заряжено = заряжено
         self._мост = мост
         self._дорожки = дорожки
+        self._источник = источник
 
     def _живой(self):
         if self._с is None:
@@ -1213,57 +1214,80 @@ class InputContainer:
         "Decode from the current position: for frame in container.decode(video=0) — or "
         "decode(stream) with a stream from container.streams — goes through the video frame "
         "by frame, for any length; decode(audio=0) gives pieces of sound of 0.1 s, "
-        "decode(subtitles=0) subtitle lines. A video frame lives until the next step of the "
+        "decode(subtitles=0) subtitle lines. Audio and subtitle numbers select tracks within "
+        "their own type, counting from zero. A video frame lives until the next step of the "
         "loop: keep what you need from it (frame.to_png(), frame.to_bytes(), frame.time).")
     def decode(self, *streams, video: int = None, audio: int = None,
                subtitles: int = None) -> "generator":
         self.milieu.organism.stress(1)
-        с = self._живой()
+        self._живой()
+        дорожки = {"video": self._дорожки._видео, "audio": self._дорожки._звук,
+                   "subtitle": self._дорожки._субтитры}
+        номера = {"video": video, "audio": audio, "subtitle": subtitles}
         for дорожка in streams:
-            if not isinstance(дорожка, Stream):
+            if not isinstance(дорожка, Stream) or дорожка not in дорожки[дорожка._вид]:
                 _не_тот_тип("decode() takes streams from container.streams, or video=0, "
                             "audio=0, subtitles=0")
-            вид = дорожка._вид
-            if вид == "video":
-                video = 0
-            elif вид == "audio":
-                audio = 0
-            else:
-                subtitles = 0
-        выбрано = [в for в in (video, audio, subtitles) if в is not None]
-        if len(выбрано) != 1:
-            _отказ("pass exactly one of video=0, audio=0 or subtitles=0")
-        if video is not None:
-            if not self._дорожки._видео:
+            номера[дорожка._вид] = дорожка._номер
+        выбрано = [(вид, номер) for вид, номер in номера.items() if номер is not None]
+        прямые = sum(номер is not None for номер in (video, audio, subtitles))
+        if len(streams) + прямые != 1:
+            _отказ("pass exactly one stream or one of video, audio or subtitles")
+        вид, номер = выбрано[0]
+        номер = _целое(номер, "track")
+        if вид == "video":
+            if not дорожки["video"]:
                 _отказ("this file has no video track; its sound: container.audio_wav() or "
                        "container.audio_file('sound')")
+            if номер != 0:
+                _отказ("video decoding uses video track 0")
             return generator(self.milieu, self)
-        if audio is not None:
-            if not self._дорожки._звук or с.audio_status is not None:
-                return generator(self.milieu, None, [])
-            вид = с.audio
+        if not дорожки[вид] and номер == 0:
+            return generator(self.milieu, None, [])
+        if not 0 <= номер < len(дорожки[вид]):
+            _отказ("no %s track %d; there are %d" % (вид, номер, len(дорожки[вид])))
+        return generator(self.milieu, None, self._декод_дорожки(вид, номер))
+
+    def _декод_дорожки(self, вид, номер):
+        с = self._живой()
+        начало = с.position[0]
+        мост, отдельная = None, None
+        try:
+            if номер != 0:
+                мост = _МостВидео(self.milieu.organism)
+                отдельная = _видео(_mv.open, self._источник, video=None, audio=номер if вид == "audio" else None,
+                                   subtitles=номер if вид == "subtitle" else None, options=_ПОСЛЕДОВАТЕЛЬНО,
+                                   being=мост, limits=_ПРЕДЕЛЫ)
+                с = отдельная
+            if вид == "subtitle":
+                if с.subtitles.status is not None:
+                    return []
+                реплики = list(_видео(с.subtitles.cues))
+                self.milieu.organism.stress(len(реплики))
+                return [Subtitle(self.milieu, р) for р in реплики]
+            if с.audio_status is not None or начало is None:
+                return []
+            звук = с.audio
             итог = []
-            if с.position[0] is None:
-                return generator(self.milieu, None, итог)          # видео дочитано до конца — как у PyAV, звука дальше нет
-            for кусок in _видео(вид.chunks, float(с.position[0]), None):
+            for кусок in _видео(звук.chunks, float(начало), None):
                 self.milieu.organism.stress(1)
                 if len(итог) >= ПОРОГ_СПИСКА:
-                    _отказ("decode(audio=0) is limited to %d pieces here; use "
-                           "container.audio_wav(start, end) for a longer part" % ПОРОГ_СПИСКА)
-                итог.append(AudioFrame(self.milieu, кусок, вид.sample_rate, вид.sample_format,
-                                       float(кусок.pts)))
-            return generator(self.milieu, None, итог)
-        if not self._дорожки._субтитры or с.subtitles.status is not None:
-            return generator(self.milieu, None, [])
-        реплики = list(_видео(с.subtitles.cues))
-        self.milieu.organism.stress(len(реплики))
-        return generator(self.milieu, None, [Subtitle(self.milieu, р) for р in реплики])
+                    _отказ("decode(audio=...) is limited to %d pieces here; use a shorter source" % ПОРОГ_СПИСКА)
+                итог.append(AudioFrame(self.milieu, кусок, звук.sample_rate, звук.sample_format, float(кусок.pts)))
+            return итог
+        finally:
+            try:
+                if отдельная is not None:
+                    отдельная.close()
+            finally:
+                if мост is not None:
+                    мост.свести()
 
     @typhon_visible(
         "Move to a time: offset is in microseconds (av.time_base), or in stream.time_base "
         "units when stream= is given: container.seek(int(12.5 / stream.time_base), "
-        "stream=stream). It lands exactly on that time; exact=False lands on the keyframe "
-        "before it, which is faster.")
+        "stream=stream). It selects the frame visible at that time. Read frame.time for "
+        "its presentation timestamp. exact=False selects the preceding keyframe.")
     def seek(self, offset: int, backward: bool = True, any_frame: bool = False,
              stream: "Stream" = None, exact: bool = True) -> None:
         self.milieu.organism.stress(1)
@@ -1307,17 +1331,18 @@ class InputContainer:
         кан = _целое(channel, "channel")
         начало = None if start is None else float(_число(start, "start"))
         конец = None if end is None else float(_число(end, "end"))
-        # Звук — от начала файла до end, а отрезок отдаётся визуализатору: так метки времени в
-        # тексте — время файла, а не время вырезанного куска.
-        кусок = _видео(с.audio.read, 0.0, конец)
-        звук = _в_звук(кусок, с.audio.sample_rate, с.audio.sample_format)
+        длительность = с.info.duration
+        if конец is not None and длительность:
+            конец = min(конец, float(длительность))
+        кусок = _видео(с.audio.read, начало, конец)
+        if not кусок.sample_count:
+            _отказ("there is no sound between start and end")
+        частота = с.audio.sample_rate
+        шкала = {"time_origin_ms": round(кусок.pts * частота) * 1000 / частота, "time_basis": "video",
+                 "source_duration_ms": float(длительность) * 1000 if длительность else None}
+        звук = _в_звук(кусок, частота, с.audio.sample_format, шкала)
         if кан >= звук.track_count:
             _отказ("channel %d does not exist: the sound has %d" % (кан, звук.track_count))
-        if начало is not None:
-            кв["start_ms"] = начало * 1000.0
-        if not кусок.sample_count or (начало is not None and
-                                      начало * с.audio.sample_rate >= кусок.sample_count):
-            _отказ("there is no sound between start and end")
         текст, _сведения = _звук(self.milieu, вид.render, звук, channel=кан, **кв)
         if path is not None:
             _записать_файл(self.milieu, path, текст.encode("utf-8"))
@@ -1576,6 +1601,7 @@ class InputContainer:
         self.milieu.organism.stress(1)
         с = self._с
         self._с = None
+        self._источник = None
         if с is not None:
             try:
                 с.close()
@@ -1671,7 +1697,7 @@ class AvModule:
                     int(д.extra.get("timescale", 1000) or 1000)) for н, д in enumerate(видео_д)],
             звуковые,
             [Stream(self.milieu, "subtitle", н, д, 0, 1000) for н, д in enumerate(суб_д)])
-        return InputContainer(self.milieu, сессия, заряд, мост, дорожки)
+        return InputContainer(self.milieu, сессия, заряд, мост, дорожки, источник)
 
 
 # ═════════════════════════ объявление ═════════════════════════

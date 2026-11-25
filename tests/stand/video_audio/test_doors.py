@@ -7,10 +7,13 @@ pydub) находятся в служебных подпапках модуля 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
+import io
 import json
 import os
 import shutil
 import tempfile
+import wave
+from pathlib import Path
 
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
@@ -39,6 +42,14 @@ def module_set(owner):
 
 def golden(work, name):
     shutil.copyfile(os.path.join(GOLDEN, name), os.path.join(work, name))
+
+
+def mkv_without_duration():
+    data = (Path(GOLDEN) / 'video.mkv').read_bytes()
+    duration = b'\x44\x89\x88'
+    if duration not in data:
+        raise ValueError('fixture must contain a Matroska Duration element')
+    return data.replace(duration, b'\x44\x8a\x88', 1)
 
 
 class ShellDoorTest(ShellStandCase):
@@ -70,6 +81,25 @@ class ShellDoorTest(ShellStandCase):
         self.assertIn('[exit code: 0]', text, text)
         with open(os.path.join(self.work, 'f.png'), 'rb') as stream:
             self.assertEqual(stream.read(8), b'\x89PNG\r\n\x1a\n')
+
+    async def test_ffmpeg_refuses_a_missing_audio_track(self):
+        golden(self.work, 'video.mkv')
+        result = self.text_of(await self.call(
+            f'ffmpeg -ss 0.2 -i {self.work}/video.mkv -map 0:a:1 -t 0.5 {self.work}/out.wav',
+            'ffmpeg', paths=f'{self.work} rw'))
+        self.assertIn("Stream map '0:a:1' matches no streams", result)
+        self.assertIn('[exit code: 1]', result)
+        self.assertFalse(os.path.exists(os.path.join(self.work, 'out.wav')))
+
+    async def test_ffmpeg_reads_audio_when_container_duration_is_unknown(self):
+        self.put('unknown.mkv', mkv_without_duration())
+        result = self.text_of(await self.call(
+            f'ffmpeg -ss 0.2 -i {self.work}/unknown.mkv -map 0:a:0 -t 0.5 {self.work}/out.wav',
+            'ffmpeg', paths=f'{self.work} rw'))
+        self.assertIn('[exit code: 0]', result)
+        with wave.open(io.BytesIO(self.read('out.wav')), 'rb') as audio:
+            self.assertEqual(audio.getnframes(), audio.getframerate() // 2)
+            self.assertTrue(any(audio.readframes(audio.getnframes())))
 
     async def test_ffprobe_reads_gif_timing_and_frame_count(self):
         from modules.video_audio.lib import microimg
@@ -133,6 +163,25 @@ class FacadeDoorTest(HeavyStandCase):
         text = self.text_of(answer)
         self.assertIn('pydub.AudioSegment.from_file', text)
         self.assertNotIn('video data is damaged', text)
+
+    async def test_av_spectrogram_keeps_source_time_without_inventing_duration(self):
+        await self.catalog_ready()
+        self.put('unknown.mkv', mkv_without_duration())
+        script = ('import av\n'
+                  f'with av.open("{self.work}/unknown.mkv") as container:\n'
+                  '    print(container.spectrogram_text(start=0.2, end=0.7, rows=4))')
+        _, answer = await self.call(script=script, packages='PyAV', paths=f'{self.work} r')
+        self.assertIn('0:00.20-0:00.70 (of unknown length)', self.text_of(answer))
+
+    async def test_av_refuses_a_missing_audio_track(self):
+        await self.catalog_ready()
+        golden(self.work, 'video.mkv')
+        script = ('import av\n'
+                  f'with av.open("{self.work}/video.mkv") as container:\n'
+                  '    for frame in container.decode(audio=1):\n'
+                  '        print(frame.samples)')
+        _, answer = await self.call(script=script, packages='PyAV', paths=f'{self.work} r')
+        self.assertIn('no audio track 1', self.text_of(answer))
 
     async def test_cv2_mask_arithmetic_preserves_shape_and_rounds_the_sum(self):
         await self.catalog_ready()
