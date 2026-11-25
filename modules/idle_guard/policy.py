@@ -16,6 +16,7 @@ DIAGNOSES = frozenset(('SILENT_FINISH', 'MALFORMED_CALL', 'INSTRUCTED_WAIT', 'WA
                       'ORPHAN_WAIT', 'DEADLOCK_CYCLE', 'HELD', 'PROVIDER_DOWN', 'GENERATION_FAILED',
                       'EMPTY_GENERATION', 'UNKNOWN_IDLE'))
 ACTIONS = frozenset(('WAIT', 'LOG', 'PROBE', 'ANNOUNCE', 'ESCALATE', 'STOP', 'WOUND_WAIT_STOP'))
+PROTOCOL_VARIANTS = frozenset(('probe_context', 'clarify_missing', 'orphan_known'))
 WORD = re.compile(r'\w+')
 
 
@@ -62,13 +63,14 @@ def _policy(data, texts, settings):
     rules = data.pop('rules')
     if not isinstance(rules, dict) or set(rules) != DIAGNOSES:
         raise ValueError('политика должна содержать лестницы всех известных диагнозов')
+    nudge_texts = texts.keys() - PROTOCOL_VARIANTS
     for diagnosis, ladder in rules.items():
         if not isinstance(ladder, list) or any(not isinstance(step, list) for step in ladder):
             raise ValueError(f'{diagnosis}: лестница должна быть списком ступеней')
         for step in ladder:
             for action in step:
                 if not isinstance(action, str) or not (action in ACTIONS or
-                    action.startswith('NUDGE ') and action.removeprefix('NUDGE ') in texts
+                    action.startswith('NUDGE ') and action.removeprefix('NUDGE ') in nudge_texts
                 ):
                     raise ValueError(f'{diagnosis}: неизвестная реакция {action!r}')
     stage_clamps = data.pop('stage_clamps', [])

@@ -7,6 +7,7 @@ from importlib import import_module
 
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.activity import AgentActivityParams
+from kernel.entities.identifiers import AgentActivityId
 from kernel.modules.model import FUNCTION_ASYNC
 from tests._support import world
 from tests._support.module_packages import load_modules
@@ -138,7 +139,8 @@ class IdleGuardStandTest(_IdleGuardStand):
 
 
 class ConversationalCycleTest(_IdleGuardStand):
-    SCRIPT = ([{'content': 'WAIT ALL: bob'}], [{'content': 'WAIT ALL: alice'}], [{'content': 'resumed'}])
+    SCRIPT = ([{'content': 'WAIT ALL: bob (I need the result, then I can finish.)'}],
+              [{'content': 'WAIT ALL: alice'}], [{'content': 'resumed'}])
 
     async def test_completed_answers_to_guard_questions_form_a_cycle(self):
         with as_module('tester'):
@@ -153,6 +155,156 @@ class ConversationalCycleTest(_IdleGuardStand):
             self.assertTrue(replies)
             self.assertTrue(self.meta_of(replies[0]).get('no_forward'))
         await self.quiet()
+
+
+class WaitReplyTest(_IdleGuardStand):
+    def test_wait_reply_grammar(self):
+        probe = import_module('modules.idle_guard.probe')
+        first = AgentActivityId('agent_alpha_0101010101_zsh_timely_plane__fn5-')
+        second = AgentActivityId('agent_beta_0101010102_qs7_faithful_sorghum')
+        aliases = {'two words': second}
+        cases = (
+            (f'WAIT ANY: {first} (need a reply, mentions {second})', (first,), False, True, 'need a reply'),
+            (f'Мой ответ — WAIT_ANY: {first} Please send a result.', (first,), False, False, 'Please send'),
+            (f'WAIT ALL: `{first}`, "two words"\nПричина: нужен результат', (first, second), True, True, 'нужен'),
+            (f'WAIT ALL: {first}\n## Result\nA real result.', (first,), True, False, ''),
+            (f'> WAIT ANY: {first}\n\nWAIT ANY: {second}', (second,), False, False, ''),
+        )
+        for content, targets, require_all, diagnostic, reason in cases:
+            with self.subTest(content=content):
+                reply = probe.parse(content, aliases.get)
+                self.assertEqual(reply.kind, 'wait')
+                self.assertEqual(reply.dependency.targets, targets)
+                self.assertEqual(reply.dependency.require_all, require_all)
+                self.assertEqual(reply.diagnostic, diagnostic)
+                self.assertIn(reason, reply.reason)
+        for content in (f'```\nWAIT ANY: {first}\n```', f'Example: "WAIT ANY: {first}"',
+                        f'WAIT ANY: {first}\nWAIT ALL: {second}', f'WAIT ANY: {first}, typo',
+                        f'WAIT ANY: {first}x'):
+            with self.subTest(content=content):
+                self.assertEqual(probe.parse(content, aliases.get).kind, 'unknown')
+        self.assertEqual(probe.parse(f'WAIT ANY: {first} (not strict)', aliases.get, strict=True).kind, 'unknown')
+
+    def tracker(self, *agents):
+        state = import_module('modules.idle_guard.state')
+        scanner = import_module('modules.idle_guard.scanner')
+        tracker = scanner.Tracker(state.CTX, state.SETTINGS)
+        for agent in agents:
+            tracker.track(self.acts.kernel_get_activity_atomic(agent))
+        return tracker
+
+    def ask_and_answer(self, tracker, agent, reply):
+        record = tracker.agents[agent]
+        work = self.add(agent, 'I am waiting for the result.', author=agent)
+        tracker.signal('turn', agent, work, None, 0)
+        record.diagnosis = 'WAITING'
+        self.assertTrue(tracker.start_probe(self.acts.kernel_get_activity_atomic(agent), consume_probe=True))
+        tracker.advance_investigations()
+        question = tracker.questions[agent]
+        answer = self.add(agent, reply, author=agent)
+        tracker.signal('turn', agent, answer, question.question_id, 0)
+        tracker.queue_probe_replies()
+        return work, answer
+
+    async def test_confirmed_departure_is_announced_once_without_idle_threshold(self):
+        waiting, departed = self.agent(), self.agent()
+        tracker = self.tracker(waiting, departed)
+        with as_module('tester'):
+            await self.acts.kernel_delete_activity_async(departed)
+        tracker.forget(departed)
+        work, answer = self.ask_and_answer(tracker, waiting, f'WAIT ANY: {departed} (need a response)')
+        tracker.advance_investigations()
+        record = tracker.agents[waiting]
+        self.assertEqual(record.work_turn, work)
+        self.assertEqual(record.last_turn, answer)
+        self.assertIsNotNone(record.orphan, self.dump(waiting))
+        self.assertTrue(record.orphan.source.current(tracker.ctx))
+        self.assertIsNotNone(tracker.fresh_activity(waiting))
+        self.assertLess(record.watch.elapsed, tracker.settings.timeout.fixed_first_sec)
+        await tracker.consider(waiting, record)
+        notes = [m for m in self.feed(waiting) if 'no longer active in your room' in self.text_of(m)]
+        self.assertEqual(len(notes), 1, (record.diagnosis, record.step, record.unavailable, self.dump(waiting)))
+        self.assertIn(str(departed), self.text_of(notes[0]))
+        self.assertEqual((record.step, record.nudges), (1, 1))
+        repeated = self.add(waiting, f'My answer — WAIT_ANY: {departed} (still waiting)', author=waiting)
+        tracker.signal('turn', waiting, repeated, notes[0].id, 0)
+        await tracker.consider(waiting, record)
+        self.assertEqual(record.work_turn, work)
+        self.assertEqual((record.step, record.nudges), (1, 1))
+        self.assertEqual(len([m for m in self.feed(waiting) if 'no longer active in your room' in self.text_of(m)]), 1)
+        await self.quiet()
+
+    async def test_mixed_alternatives_keep_live_targets_out_of_an_unconfirmed_cycle(self):
+        waiting, live, departed = self.agent(), self.agent(), self.agent()
+        tracker = self.tracker(waiting, live, departed)
+        with as_module('tester'):
+            await self.acts.kernel_delete_activity_async(departed)
+        tracker.forget(departed)
+        self.ask_and_answer(tracker, waiting, f'WAIT ANY: {departed}, {live} (need a response)')
+        self.assertIsNone(tracker.agents[waiting].orphan)
+        self.assertNotIn(waiting, tracker.graph_inputs()[0])
+        tracker.advance_investigations()
+        self.assertIn(live, tracker.questions)
+        await self.settle(live)
+
+    async def test_followup_can_reference_context_already_in_addressed_feed(self):
+        waiting, live = self.agent(), self.agent()
+        reason = 'Please send the draft'
+        with as_module('tester'), self.acts.kernel_get_activity_atomic(live).meta.scope(AREA_GLOBAL, 'inference.disable'):
+            letter = self.add(live, reason, author=waiting, meta=((AREA_GLOBAL, 'import', 'activity'),))
+        await self.quiet()
+        tracker = self.tracker(waiting, live)
+        self.ask_and_answer(tracker, waiting, f'WAIT_ANY: {live} ({reason})')
+        tracker.advance_investigations()
+        prompts = [m for m in self.feed(live) if self.meta_of(m).get('inference.from') == 'idle_guard']
+        self.assertEqual(len(prompts), 1)
+        self.assertIn(str(letter), self.text_of(prompts[0]))
+        self.assertNotIn(reason, self.text_of(prompts[0]))
+        await self.settle(live)
+
+    async def test_new_input_prevents_publication_from_an_old_answer(self):
+        waiting, live = self.agent(), self.agent()
+        tracker = self.tracker(waiting, live)
+        self.ask_and_answer(tracker, waiting, f'WAIT ANY: {live} (need the result)')
+        self.add(waiting, 'The result is now available.', author=live)
+        tracker.advance_investigations()
+        self.assertFalse([m for m in self.feed(live) if self.meta_of(m).get('inference.from') == 'idle_guard'])
+        await self.settle(waiting)
+
+    async def test_unknown_identifier_is_clarified_without_claiming_departure(self):
+        waiting = self.agent()
+        tracker = self.tracker(waiting)
+        missing = AgentActivityId('agent_gamma_0101010103_zsh_timely_plane')
+        self.ask_and_answer(tracker, waiting, f'WAIT ANY: {missing}')
+        self.assertIsNone(tracker.agents[waiting].orphan)
+        tracker.advance_investigations()
+        copy = [self.text_of(m) for m in self.feed(waiting) if 'were not found in your room' in self.text_of(m)]
+        self.assertEqual(len(copy), 1, self.dump(waiting))
+        self.assertIn(str(missing), copy[0])
+        await self.settle(waiting)
+
+    async def test_expired_reply_keeps_work_turn_and_consumed_probe(self):
+        waiting, busy = self.agent(), self.agent()
+        tracker = self.tracker(waiting, busy)
+        limits = replace(tracker.settings.deadlock, answer_timeout_sec=1)
+        tracker.settings = replace(tracker.settings, deadlock=limits)
+        meta = self.acts.kernel_get_activity_atomic(busy).meta
+        with as_module('tester'):
+            meta.set(AREA_GLOBAL, 'inference.phase', 'queued')
+        try:
+            work, _ = self.ask_and_answer(tracker, waiting, f'WAIT_ANY: {busy} (need a reply)')
+            tracker.advance_investigations()
+            self.assertNotIn(busy, tracker.questions)
+        finally:
+            with as_module('tester'):
+                meta.try_delete(AREA_GLOBAL, 'inference.phase')
+        observation = tracker.dependencies[waiting]
+        self.assertTrue(await self.wait_for(lambda: observation.shelf_life.expired, 4))
+        self.assertNotIn(waiting, tracker.graph_inputs()[0])
+        record = tracker.agents[waiting]
+        self.assertEqual((record.work_turn, record.diagnosis, record.step), (work, 'WAITING', 1))
+        self.assertTrue(record.probed)
+        self.assertNotIn(waiting, tracker.investigations)
 
 
 class SilentFinishTest(_IdleGuardStand):

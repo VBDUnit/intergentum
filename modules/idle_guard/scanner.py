@@ -34,6 +34,14 @@ class Agent:
     nudges: int = 0
     unavailable: object = None
     unavailable_scans: int = 0
+    work_turn: object = None
+    probed: bool = False
+    wait_step: int = 0
+    settled: bool = False
+    orphan: object = None
+
+    def __post_init__(self):
+        self.work_turn = self.last_turn
 
     def progress(self):
         self.watch.restart()
@@ -42,6 +50,27 @@ class Agent:
         self.since_action = None
         self.diagnosis = None
         self.step = self.nudges = 0
+        self.wait_step = 0
+        self.probed = self.settled = False
+        self.orphan = None
+
+
+@dataclass(frozen=True)
+class Observation:
+    dependency: graph.Dependency
+    source: observe.Source
+    investigation: probe.Investigation
+    shelf_life: object
+    reason: str
+
+
+@dataclass
+class Orphan:
+    targets: tuple
+    source: observe.Source
+    shelf_life: object
+    step: int = 0
+    nudges: int = 0
 
 
 @dataclass
@@ -90,10 +119,10 @@ class Tracker:
         if isinstance(activity, RoomActivity):
             self.rooms.append(activity_id)
         elif isinstance(activity, AgentActivity):
-            last_turn, received_task = observe.initial_feed(self.ctx, activity_id, restored)
+            last_turn, received_task, settled = observe.initial_feed(self.ctx, activity_id, restored)
             self.agents[activity_id] = Agent(
                 activity.room_id, self.ctx.kernel_create_stopwatch_atomic(), last_turn is not None, last_turn,
-                received_task=received_task,
+                received_task=received_task, settled=settled,
                 samples=deque(maxlen=self.settings.adaptive.window_pairs))
         elif isinstance(activity, ToolActivity) and activity.tool_owner == 'basic_tools' and activity.tool_name in WAIT_TOOLS:
             self.waits.add(activity_id)
@@ -143,7 +172,9 @@ class Tracker:
                 self.cycles.clear()
                 self.departed.clear()
                 for record in self.agents.values():
+                    settled = record.settled or record.probed
                     record.progress()
+                    record.settled = settled
                     record.stream = (None, None)
                     record.sample = None
                     record.samples.clear()
@@ -179,7 +210,7 @@ class Tracker:
         elif kind == 'stream':
             record.stream = message, anchor
         elif kind in ('turn', 'broken_turn'):
-            previous_turn = record.last_turn
+            previous_turn = record.work_turn
             record.started = True
             record.last_turn = message
             record.empty = False
@@ -187,7 +218,10 @@ class Tracker:
             record.stream = (None, None)
             if kind == 'turn' and question is not None and anchor == question.question_id:
                 question.answer = message
+            elif self.protocol_turn(agent, message, anchor):
+                self.dependencies.pop(agent, None)
             else:
+                record.work_turn = message
                 self.invalidate(agent)
                 had_prompt = record.prompted
                 if record.sample is not None and kind == 'turn' and not had_prompt:
@@ -203,7 +237,16 @@ class Tracker:
                 else:
                     record.progress()
         elif kind == 'foreign':
+            if record.probed or record.settled:
+                arrival = observe.message_snapshot(self.ctx, agent, message)
+                if (arrival is None or observe.meta(arrival, 'type') in ('system', 'tool_names_batch')
+                        or arrival.author is None and observe.meta(arrival, 'inference.from')):
+                    return
             self.invalidate(agent)
+            if record.probed or record.settled or record.orphan is not None:
+                record.progress()
+                record.work_turn = None
+                record.prompted = False
             record.received_task = True
             if record.quiet_since is not None and record.sample is None and not record.prompted:
                 record.sample = max(0, stamp - record.quiet_since)
@@ -219,10 +262,23 @@ class Tracker:
                 self.questions.pop(agent, None)
             if record.last_turn == message:
                 self.dependencies.pop(agent, None)
+            if record.work_turn == message:
+                record.work_turn = None
         elif kind == 'empty':
             record.empty = True
             record.watch.restart()
             record.quiet_since = None
+
+    def protocol_turn(self, agent, message, anchor):
+        prompt = observe.message_snapshot(self.ctx, agent, anchor)
+        if (prompt is None or observe.meta(prompt, state.PROTOCOL) is not True
+                or observe.meta(prompt, 'inference.from') != 'idle_guard'):
+            return False
+        answer, content = probe.own_reply(self.ctx, agent, message)
+        if (answer is not None and self.in_epoch() and not self.ctx.kernel_is_world_paused_atomic()
+                and probe.parse(content, lambda word: self.resolve(self.agents[agent].room, word)).diagnostic):
+            observe.mark_probe_reply(self.ctx, agent, answer)
+        return True
 
     def new_progress(self, agent, message, previous):
         if self.descendant_count[agent]:
@@ -293,14 +349,14 @@ class Tracker:
                    or (custom_tail(identity) or '').casefold() == folded]
         return matches[0] if len(matches) == 1 else None
 
-    def interests(self, investigation, agent, depth):
+    def interests(self, investigation, agent, depth, source=None):
         limits = self.settings.deadlock
         if (agent not in investigation.seen and depth <= limits.max_graph_depth
                 and len(investigation.seen) < limits.max_participants):
             investigation.seen.add(agent)
-            investigation.pending.append((agent, depth, False))
+            investigation.pending.append(probe.Request(agent, depth, source=source))
 
-    def start_probe(self, activity):
+    def start_probe(self, activity, *, consume_probe):
         limits = self.settings.deadlock
         if not limits.enabled:
             return False
@@ -309,7 +365,7 @@ class Tracker:
         if self.new_probes >= limits.max_probes_per_scan or len(self.investigations) >= limits.max_open_investigations:
             self.probe_cap_reached = True
             return False
-        investigation = probe.Investigation(activity.id, activity.room_id)
+        investigation = probe.Investigation(activity.id, activity.room_id, consume_probe)
         self.investigations[activity.id] = investigation
         self.interests(investigation, activity.id, 0)
         self.new_probes += 1
@@ -343,45 +399,87 @@ class Tracker:
             return
         via_llm = isinstance(question.answer, tuple)
         parsed_text = question.answer[1] if via_llm else content
-        kind, dependency, diagnostic = probe.parse(parsed_text, lambda word: self.resolve(activity.room_id, word))
-        if kind == 'unknown' and content and self.settings.deadlock.llm_parse and not via_llm:
+        parsed = probe.parse(parsed_text, lambda word: self.resolve(activity.room_id, word), strict=via_llm)
+        if parsed.kind == 'unknown' and content and self.settings.deadlock.llm_parse and not via_llm:
             question.parsing = True
             self.ctx.kernel_spawn_task_non_atomic(probe.parse_with_llm, self.ctx, self.epoch, agent, answer.id, content,
                                                   name='idle_guard.parse_wait')
             return
         self.questions.pop(agent, None)
-        if diagnostic and not via_llm:
-            observe.mark_probe_reply(self.ctx, agent, answer)
-        depth = question.depth
-        if kind == 'done':
-            record = self.agents[agent]
-            record.progress()
-            record.prompted = False
+        generation = observe.mark_probe_reply(self.ctx, agent, answer) if parsed.diagnostic and not via_llm else answer.generation
+        if generation is None:
             return
-        if kind == 'external':
-            self.agents[agent].diagnosis = 'WAITING_LEGIT'
-            self.agents[agent].since_action = self.ctx.kernel_create_stopwatch_atomic()
+        record = self.agents[agent]
+        if parsed.kind == 'done':
+            record.settled = True
             return
+        if parsed.kind == 'external':
+            record.diagnosis = 'WAITING_LEGIT'
+            record.step = 0
+            record.orphan = None
+            record.since_action = self.ctx.kernel_create_stopwatch_atomic()
+            return
+        source = observe.reply_source(self.ctx, agent, answer.id, generation, question.question_id)
+        if source is not None:
+            self.accept_wait(activity, question, parsed, source)
+
+    def accept_wait(self, activity, question, parsed, source):
+        agent, room = activity.id, activity.room_id
+        dependency = parsed.dependency
+        investigation = question.investigation
+        live, gone, missing = [], [], []
         if dependency is not None:
-            targets = tuple(self.ctx.kernel_find_activity_atomic(target) for target in dependency.targets)
-            if all(target is not None and target.room_id == activity.room_id for target in targets):
-                shelf_life = self.ctx.kernel_create_stopwatch_atomic(self.settings.deadlock.answer_timeout_sec)
-                self.dependencies[agent] = (dependency, answer.id, investigation, shelf_life)
-                for target in targets:
-                    if isinstance(target, AgentActivity):
-                        self.interests(investigation, target.id, depth + 1)
+            for target_id in dependency.targets:
+                target = self.ctx.kernel_find_activity_atomic(target_id)
+                if target is not None and target.room_id == room:
+                    live.append(target)
+                elif target is None and (room, target_id) in self.departed:
+                    gone.append(target_id)
+                else:
+                    missing.append(target_id)
+            shelf_life = self.ctx.kernel_create_stopwatch_atomic(self.settings.deadlock.answer_timeout_sec)
+            if gone and (dependency.require_all or len(gone) == len(dependency.targets)):
+                record = self.agents[agent]
+                if record.orphan is None:
+                    record.orphan = Orphan(tuple(gone), source, shelf_life)
+                    record.diagnosis = 'ORPHAN_WAIT'
+                    record.step = 0
+                    record.since_action = None
                 return
-            if question.clarification and all(
-                (target is not None and target.room_id == activity.room_id)
-                or (target is None and (activity.room_id, target_id) in self.departed)
-                for target, target_id in zip(targets, dependency.targets, strict=True)
-            ) and (dependency.require_all or all(target is None for target in targets)):
-                self.agents[agent].diagnosis = 'ORPHAN_WAIT'
-                self.agents[agent].step = 0
-                self.agents[agent].since_action = None
+            if not missing and live:
+                self.dependencies[agent] = Observation(dependency, source, investigation, shelf_life, parsed.reason)
+                for target in live:
+                    if isinstance(target, AgentActivity):
+                        self.interests(investigation, target.id, question.depth + 1, source)
                 return
         if not question.clarification:
-            investigation.pending.insert(0, (agent, depth, True))
+            investigation.pending.insert(0, probe.Request(agent, question.depth, True, tuple(missing), source))
+
+    def publish_question(self, request):
+        agent = request.agent
+        source = request.source
+        if request.clarification:
+            if self.agents[agent].last_turn != source.message or not source.current(self.ctx):
+                return None
+            if request.missing:
+                return observe.publish(self.ctx, self.epoch, agent, 'clarify_missing', sources=(source,),
+                                       missing=request.missing,
+                                       targets=', '.join(str(target) for target in request.missing))
+            return observe.publish(self.ctx, self.epoch, agent, 'clarify', sources=(source,))
+        if source is not None:
+            observation = self.dependencies.get(source.activity)
+            if (observation is None or observation.source != source or not source.current(self.ctx)
+                    or self.agents[source.activity].last_turn != source.message):
+                return None
+            if observation.reason and not observation.shelf_life.expired and len(observation.dependency.targets) == 1:
+                delivered = observe.delivered_context(self.ctx, agent, source.activity, observation.reason)
+                if delivered is not None:
+                    sent = observe.publish(self.ctx, self.epoch, agent, 'probe_context', sources=(source, delivered),
+                                           sender=source.activity, message=delivered.message)
+                    if sent is not None:
+                        return sent
+        sources = (source,) if source is not None else ()
+        return observe.publish(self.ctx, self.epoch, agent, 'probe', sources=sources)
 
     def advance_investigations(self):
         limits = self.settings.deadlock
@@ -389,16 +487,24 @@ class Tracker:
             if any(question.investigation is investigation for question in self.questions.values()):
                 continue
             while investigation.pending and investigation.count < limits.max_questions:
-                agent, depth, clarification = investigation.pending.pop(0)
+                request = investigation.pending.pop(0)
+                agent = request.agent
                 activity = self.fresh_activity(agent)
                 if activity is None or activity.room_id != investigation.room or agent in self.questions:
                     continue
-                section = 'clarify' if clarification else 'probe'
-                question_id = observe.publish(self.ctx, self.epoch, agent, section)
+                record = self.agents[agent]
+                if not request.clarification and (record.probed or record.settled or record.orphan is not None):
+                    continue
+                question_id = self.publish_question(request)
                 if question_id is not None:
                     deadline = self.ctx.kernel_create_stopwatch_atomic(limits.answer_timeout_sec)
-                    self.questions[agent] = probe.Question(investigation, question_id, deadline, clarification, depth)
-                    self.agents[agent].prompted = True
+                    self.questions[agent] = probe.Question(investigation, question_id, deadline,
+                                                           request.clarification, request.depth)
+                    record.prompted = record.probed = True
+                    if investigation.consume_probe and agent == investigation.root and not request.clarification:
+                        record.step += 1
+                        record.wait_step = record.step
+                        record.since_action = self.ctx.kernel_create_stopwatch_atomic()
                     investigation.count += 1
                     break
             else:
@@ -409,21 +515,24 @@ class Tracker:
         dependencies = {}
         evidence = {}
         interrupts = {}
-        for agent, (dependency, message, investigation, shelf_life) in tuple(self.dependencies.items()):
-            expired = shelf_life.expired and self.investigations.get(investigation.root) is not investigation
-            if expired or agent not in self.agents or self.agents[agent].last_turn != message:
+        for agent, observation in tuple(self.dependencies.items()):
+            investigation = observation.investigation
+            expired = observation.shelf_life.expired and self.investigations.get(investigation.root) is not investigation
+            if (expired or agent not in self.agents or self.agents[agent].last_turn != observation.source.message
+                    or not observation.source.current(self.ctx)):
                 self.dependencies.pop(agent, None)
                 continue
             activity = self.ctx.kernel_find_activity_atomic(agent)
             if not observe.active(activity) or observe.generating(activity) or self.descendant_count[agent]:
                 self.dependencies.pop(agent, None)
                 continue
+            dependency = observation.dependency
             targets = [self.ctx.kernel_find_activity_atomic(target) for target in dependency.targets]
             if any(target is None or target.room_id != activity.room_id for target in targets):
-                self.dependencies.pop(agent, None)
+                # Живых адресатов можно опросить, но неполный набор не подтверждает цикл.
                 continue
             dependencies[agent] = dependency
-            evidence[agent] = message
+            evidence[agent] = observation.source.message
 
         by_agent = defaultdict(dict)
         for execution in self.waits:
@@ -540,7 +649,7 @@ class Tracker:
             for agent in participants:
                 observed = self.dependencies.pop(agent, None)
                 if observed is not None:
-                    self.investigations.pop(observed[2].root, None)
+                    self.investigations.pop(observed.investigation.root, None)
                 self.questions.pop(agent, None)
                 record = self.agents[agent]
                 record.watch.restart()
@@ -575,11 +684,24 @@ class Tracker:
             record.unavailable = None
             record.unavailable_scans = 0
             return
-        if agent in self.questions or agent in self.investigations or agent in self.dependencies:
+        if record.settled or agent in self.questions or agent in self.investigations or agent in self.dependencies:
             return
         if record.quiet_since is None:
             record.quiet_since = self.ctx.kernel_get_coarse_time_atomic().work
         chosen = policy.for_activity(activity)
+        orphan = record.orphan
+        if orphan is not None and (
+            any(self.ctx.kernel_find_activity_atomic(target) is not None for target in orphan.targets)
+            or not orphan.step and (
+                orphan.shelf_life.expired or record.last_turn != orphan.source.message
+                or not orphan.source.current(self.ctx, publishing=True)
+            )
+        ):
+            record.orphan = orphan = None
+            record.diagnosis = 'WAITING'
+            record.step = max(record.wait_step, int(record.probed))
+        early_orphan = (orphan is not None and orphan.step == 0
+                        and tuple(chosen.actions('ORPHAN_WAIT', 0)) == ('NUDGE orphan',))
         timeout = policy.threshold(self.settings, chosen, record.samples)
         stage_timeout = (policy.threshold(self.settings, chosen, record.samples, record.step)
                          if record.step and chosen.stage_clamps else timeout)
@@ -588,7 +710,7 @@ class Tracker:
         if not record.started and record.received_task and not startup_failure:
             self.update_provider(activity, record)
             startup_failure = record.unavailable_scans >= self.settings.inference_check.stop_after_scans
-        if not startup_failure and record.watch.elapsed < min(timeout, stage_timeout):
+        if not (startup_failure or early_orphan) and record.watch.elapsed < min(timeout, stage_timeout):
             return
         activity = self.fresh_activity(agent)
         if activity is None:
@@ -604,32 +726,53 @@ class Tracker:
         except ActivityNotFoundError:
             return
         diagnosis, kind = observe.classify(self.ctx, activity, record, chosen)
-        if record.diagnosis in ('ORPHAN_WAIT', 'WAITING_LEGIT') and diagnosis in ('WAITING', 'UNKNOWN_IDLE'):
+        if orphan is not None and diagnosis in ('WAITING', 'UNKNOWN_IDLE', 'SILENT_FINISH'):
+            diagnosis = 'ORPHAN_WAIT'
+        elif record.diagnosis == 'WAITING_LEGIT' and diagnosis in ('WAITING', 'UNKNOWN_IDLE'):
             diagnosis = record.diagnosis
+        elif record.probed and diagnosis == 'UNKNOWN_IDLE':
+            if record.diagnosis != 'WAITING':
+                return
+            diagnosis = 'WAITING'
         if record.diagnosis != diagnosis:
             record.diagnosis = diagnosis
-            record.step = record.nudges = 0
+            if diagnosis == 'ORPHAN_WAIT' and orphan is not None:
+                record.step, record.nudges = orphan.step, orphan.nudges
+            else:
+                record.step = max(record.wait_step, int(record.probed)) if diagnosis == 'WAITING' else 0
+                record.nudges = 0
             record.since_action = None
         elif record.step:
             timeout = stage_timeout
-        if not startup_failure and record.watch.elapsed < timeout:
+        early_orphan = early_orphan and diagnosis == 'ORPHAN_WAIT'
+        if not (startup_failure or early_orphan) and record.watch.elapsed < timeout:
             return
-        if record.since_action is not None and record.since_action.elapsed < chosen.response_timeout_sec:
+        if not early_orphan and record.since_action is not None and record.since_action.elapsed < chosen.response_timeout_sec:
             return
         actions = chosen.actions(diagnosis, record.step)
         if not actions:
             return
         if diagnosis == 'GENERATION_FAILED' and kind == 'body' and actions == ('NUDGE retry',):
             actions = ('ESCALATE',)
-        if 'PROBE' in actions and not self.start_probe(activity):
-            if self.probe_cap_reached:
+        if 'PROBE' in actions:
+            if record.probed:
                 return
-            actions = ('LOG',)
+            if not self.start_probe(activity, consume_probe=tuple(actions) == ('PROBE',)):
+                if self.probe_cap_reached:
+                    return
+                actions = ('LOG',)
         outcomes = []
         for action in actions:
             if action.startswith('NUDGE ') and record.nudges < chosen.max_nudges:
-                if observe.publish(self.ctx, self.epoch, agent, action.removeprefix('NUDGE '),
-                                   expected_generation=generation) is None:
+                section = action.removeprefix('NUDGE ')
+                if section == 'orphan' and orphan is not None and orphan.step == 0:
+                    sent = observe.publish(self.ctx, self.epoch, agent, 'orphan_known', expected_generation=generation,
+                                           sources=(orphan.source,), departed=orphan.targets,
+                                           targets=', '.join(str(target) for target in orphan.targets))
+                else:
+                    sent = observe.publish(self.ctx, self.epoch, agent, section, expected_generation=generation,
+                                           followup=diagnosis == 'ORPHAN_WAIT')
+                if sent is None:
                     return
                 record.nudges += 1
                 record.prompted = True
@@ -657,8 +800,13 @@ class Tracker:
                                           f'тишина {record.watch.elapsed:.1f} с, порог {timeout:.1f} с '
                                           f'({self.settings.timeout.mode}), {provider or "?"}/{model or "?"}. '
                                           f'{", ".join(outcomes) or "достигнут предел побудок"}')
-        record.step += 1
-        record.since_action = self.ctx.kernel_create_stopwatch_atomic()
+        if tuple(actions) != ('PROBE',):
+            record.step += 1
+            record.since_action = self.ctx.kernel_create_stopwatch_atomic()
+            if diagnosis == 'ORPHAN_WAIT' and orphan is not None:
+                orphan.step, orphan.nudges = record.step, record.nudges
+            elif diagnosis == 'WAITING':
+                record.wait_step = record.step
 
     async def tick(self):
         self.drain()

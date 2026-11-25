@@ -9,6 +9,7 @@ DISABLE = 'inference.disable'
 PHASE = 'inference.phase'
 STREAM = 'inference.token_receiving'
 INTERRUPTED = 'inference.interrupted'
+PROTOCOL = 'idle_guard.protocol'
 
 
 def reset():

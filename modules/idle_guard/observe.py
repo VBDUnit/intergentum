@@ -1,18 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Чтение наблюдаемых фактов. Публикация сообщения по поколению прочитанной ленты."""
+from dataclasses import dataclass
+
 from kernel.activities.errors import ActivityNotFoundError, FeedRangeError, MessageNotFoundError
 from kernel.entities.activity import AgentActivity
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message, MessageSnapshot
 from kernel.entities.meta import AREA_GLOBAL, MetaMutation, OP_SET
-from kernel.entities.predicates import COND_EQUALS, KIND_EMPTY, MessagePredicate, SearchOptions
+from kernel.entities.predicates import COND_EQUALS, KIND_EMPTY, KIND_NON_EMPTY, MessagePredicate, SearchOptions
 from kernel.events.errors import EventVetoedError
 from kernel.modules.model import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from modules.idle_guard import state
 
 SLOTS = MessagePredicate(kind=KIND_EMPTY, meta_key='answer', meta_condition=COND_EQUALS, meta_value=True)
 OWN_FEED = SearchOptions(stop_at_start=True)
+LATEST_OWN_FEED = SearchOptions(stop_at_start=True, backwards=True)
+PROTOCOL_SECTIONS = frozenset(('probe', 'probe_context', 'clarify', 'clarify_missing', 'orphan_known'))
+LATEST_NON_EMPTY = MessagePredicate(kind=KIND_NON_EMPTY)
 # Для восстановления последнего хода после загрузки. Живые ходы приходят событиями.
 RESTORED_TAIL = 128
 
@@ -80,13 +85,24 @@ def initial_feed(ctx, agent, restored):
         length = ctx.kernel_get_feed_length_atomic(agent)
         feed = ctx.kernel_get_feed_snapshot_non_atomic(agent, from_index=max(0, length - RESTORED_TAIL))
     except (ActivityNotFoundError, FeedRangeError):
-        return None, False
-    turn = next((message.id for message in reversed(feed.messages)
-                 if restored and message.author == agent and message.chunks and meta(message, state.STREAM) is not True
-                 and meta(message, 'inference.author_override') in (None, agent.value)), None)
+        return None, False, False
+    turn, diagnostic_tail = None, False
+    if restored:
+        for index in range(len(feed.messages) - 1, -1, -1):
+            message = feed.messages[index]
+            if (message.author != agent or not message.chunks or meta(message, state.STREAM) is True
+                    or meta(message, 'inference.author_override') not in (None, agent.value)):
+                continue
+            anchor = feed.messages[index - 1] if index else None
+            if (meta(message, 'no_forward') is True and anchor is not None
+                    and meta(anchor, 'inference.from') == 'idle_guard'):
+                diagnostic_tail = True
+                continue
+            turn = message.id
+            break
     task = any(message.author != agent and message.chunks and not meta(message, 'no_forward')
                and meta(message, 'type') not in ('system', 'tool', 'tool_names_batch') for message in feed.messages)
-    return turn, task
+    return turn, task, diagnostic_tail
 
 
 def classify(ctx, activity, record, chosen):
@@ -97,7 +113,7 @@ def classify(ctx, activity, record, chosen):
         return 'PROVIDER_DOWN', record.unavailable
     if record.empty:
         return 'EMPTY_GENERATION', None
-    message = message_snapshot(ctx, activity.id, record.last_turn)
+    message = message_snapshot(ctx, activity.id, record.work_turn)
     if message is None:
         return 'UNKNOWN_IDLE', None
     if meta(message, 'recognizer.malformed_suspect'):
@@ -115,7 +131,69 @@ def classify(ctx, activity, record, chosen):
     return 'UNKNOWN_IDLE', None
 
 
-def publish(ctx, epoch, target, section, *, interrupt=None, expected_generation=None, **fields):
+@dataclass(frozen=True)
+class Source:
+    activity: object
+    message: object
+    generation: int
+    question: object = None
+    feed_generation: int | None = None
+
+    def current(self, ctx, *, publishing=False):
+        try:
+            if self.question is not None:
+                ctx.kernel_get_message_atomic(self.activity, self.question)
+            if (publishing and self.feed_generation is not None
+                    and ctx.kernel_get_feed_generation_atomic(self.activity) != self.feed_generation):
+                return False
+            message = ctx.kernel_get_message_atomic(self.activity, self.message)
+            return message.generation_atomic() == self.generation
+        except (ActivityNotFoundError, MessageNotFoundError):
+            return False
+
+
+@dataclass(frozen=True)
+class Publication:
+    epoch: int
+    leaf: bool
+    sources: tuple
+    departed: tuple
+    missing: tuple
+
+
+def reply_source(ctx, agent, message, generation, question):
+    try:
+        feed_generation = ctx.kernel_get_feed_generation_atomic(agent)
+        last = ctx.kernel_find_message_ascending_atomic(agent, LATEST_NON_EMPTY, LATEST_OWN_FEED)
+    except ActivityNotFoundError:
+        return None
+    if last is not None and last[1].id == message:
+        source = Source(agent, message, generation, question, feed_generation)
+        if source.current(ctx, publishing=True):
+            return source
+    return None
+
+
+def delivered_context(ctx, target, source, reason):
+    """Ссылка на уже доставленный адресату текст с тем же пояснением."""
+    predicate = MessagePredicate(author=source, meta_key='import', meta_condition=COND_EQUALS,
+                                 meta_value='activity')
+    try:
+        found = ctx.kernel_find_message_ascending_atomic(target, predicate, LATEST_OWN_FEED)
+    except ActivityNotFoundError:
+        return None
+    if found is None:
+        return None
+    message = message_snapshot(ctx, target, found[1].id)
+    normalized = ' '.join(reason.split()).casefold()
+    if (message is None or not normalized or meta(message, 'inference.hide_from') is True
+            or normalized not in ' '.join(text(message).split()).casefold()):
+        return None
+    return Source(target, message.id, message.generation)
+
+
+def publish(ctx, epoch, target, section, *, interrupt=None, expected_generation=None,
+            sources=(), departed=(), missing=(), followup=False, **fields):
     if epoch != state.EPOCH.get() or ctx.kernel_is_snapshot_loading_atomic() or ctx.kernel_is_world_paused_atomic():
         return None
     activity = ctx.kernel_find_activity_atomic(target)
@@ -124,6 +202,9 @@ def publish(ctx, epoch, target, section, *, interrupt=None, expected_generation=
     message = Message((TextChunk(state.BANKS.render(ctx, section, **fields)),))
     # Реплика собеседника даёт инференсу повод продолжить после последнего ответа агента.
     message.meta.set_many(AREA_GLOBAL, (('no_forward', True), ('inference.from', 'idle_guard')))
+    leaf = section in PROTOCOL_SECTIONS or followup
+    if leaf:
+        message.meta.set(AREA_GLOBAL, state.PROTOCOL, True)
     try:
         generation = (ctx.kernel_get_feed_generation_atomic(target) if expected_generation is None
                       else expected_generation)
@@ -132,7 +213,7 @@ def publish(ctx, epoch, target, section, *, interrupt=None, expected_generation=
             return None
         if interrupt is not None and (not blocked or wait_target(ctx, interrupt) is None):
             return None
-        state.WRITES.set(message, epoch)
+        state.WRITES.set(message, Publication(epoch, leaf, sources, departed, missing))
         try:
             return ctx.kernel_cas_add_message_atomic(generation, target, message).result
         finally:
@@ -144,6 +225,7 @@ def publish(ctx, epoch, target, section, *, interrupt=None, expected_generation=
 def mark_probe_reply(ctx, agent, reply):
     mutation = MetaMutation(OP_SET, AREA_GLOBAL, 'no_forward', 'idle_guard', value=True)
     try:
-        ctx.kernel_cas_change_message_meta_atomic(reply.generation, agent, reply.id, mutation)
+        result = ctx.kernel_cas_change_message_meta_atomic(reply.generation, agent, reply.id, mutation)
+        return result.generation if result.applied else None
     except (ActivityNotFoundError, MessageNotFoundError, EventVetoedError):
-        pass
+        return None

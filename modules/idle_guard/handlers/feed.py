@@ -27,7 +27,8 @@ def note(agent_id, kind, message_id=None, anchor=None):
 
 def _arrival(activity_id, message, anchor):
     agent = agent_of(activity_id)
-    if agent is None or state.WRITES.contains(message):
+    if (agent is None or state.WRITES.contains(message)
+            or message.author is None and message.meta.find_visible('inference.from')[1] == 'idle_guard'):
         return
     if message.author == agent and message.meta.find_visible('inference.author_override')[1] in (None, agent.value):
         if message.meta.find_visible(state.STREAM)[1] is True:
@@ -49,7 +50,8 @@ def on_changed(payload):
     if isinstance(payload, MetaChangePayload) or state.CTX.kernel_is_snapshot_loading_atomic():
         return
     if isinstance(payload, MessageChangePayload) and not (
-        any(change.name == state.STREAM for change in payload.meta_changes)
+        any(change.name == state.STREAM and change.old is True and change.new is False
+            for change in payload.meta_changes)
         or (payload.data_changed and payload.message is not None and
             payload.message.meta.find_visible('answer')[1] is True)
     ):
@@ -74,14 +76,23 @@ def on_changed(payload):
 
 
 def before_publication(payload):
-    found, epoch = state.WRITES.try_get(payload.message)
+    found, intent = state.WRITES.try_get(payload.message)
     if not found:
         return None
     ctx = state.CTX
     activity = ctx.kernel_find_activity_atomic(payload.activity_id)
-    if (epoch != state.EPOCH.get() or ctx.kernel_is_snapshot_loading_atomic() or ctx.kernel_is_world_paused_atomic()
+    if (intent.epoch != state.EPOCH.get() or ctx.kernel_is_snapshot_loading_atomic() or ctx.kernel_is_world_paused_atomic()
             or not isinstance(activity, AgentActivity) or activity.meta.find_visible(state.EXPECTED)[1] is True
             or activity.meta.is_in_scope('global', state.DISABLE)
             or activity.meta.find_visible(state.PHASE)[1] is not None):
         return HandlerResult.veto('состояние изменилось до публикации сообщения стража')
+    if intent.leaf and ctx.kernel_get_descendants_atomic(activity.id):
+        return HandlerResult.veto('появились потомки до публикации сообщения стража')
+    if (any(not source.current(ctx, publishing=True) for source in intent.sources)
+            or any(ctx.kernel_find_activity_atomic(target) is not None for target in intent.departed)):
+        return HandlerResult.veto('подтверждение изменилось до публикации сообщения стража')
+    for target_id in intent.missing:
+        target = ctx.kernel_find_activity_atomic(target_id)
+        if target is not None and target.room_id == activity.room_id:
+            return HandlerResult.veto('адресат появился до публикации уточнения стража')
     return None

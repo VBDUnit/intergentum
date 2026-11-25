@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 [general]
-en = "{Your work has been quiet.|Please check the task.} Take the next concrete step, or use finish_task if the task is complete."
-ru = "{Давно не было рабочих ходов.|Проверь состояние задачи.} Сделай следующий конкретный шаг или вызови finish_task, если задача выполнена."
-zh = "请继续执行下一步。如果任务已完成，请调用 finish_task。"
+en = "{Your work has been quiet.|Please check the task.} Take the next concrete step. If the task is complete, call finish_task with the result in its required answer argument. If there is no result text, put a brief status in answer."
+ru = "{Давно не было рабочих ходов.|Проверь состояние задачи.} Сделай следующий конкретный шаг. Если задача выполнена, вызови finish_task и передай результат в обязательном аргументе answer. Если текста результата нет, укажи в answer краткий статус."
+zh = "请继续执行下一步。如果任务已完成，请调用 finish_task，并在必填参数 answer 中填写结果。如果没有可提交的结果文本，请在 answer 中简要说明任务状态。"
 
 [finish]
-en = "{Your last reply reads like the result.|It looks as if the task is complete.} If it is complete, call finish_task with the result."
-ru = "{Последний ответ похож на итог.|Похоже, задача выполнена.} Если работа завершена, вызови finish_task с итогом."
-zh = "最后一条回复像是任务结果。如果任务已完成，请调用 finish_task 并附上结果。"
+en = "{Your last reply reads like the result.|It looks as if the task is complete.} If it is complete, call finish_task with the result in its required answer argument. If there is no result text, put a brief status in answer."
+ru = "{Последний ответ похож на итог.|Похоже, задача выполнена.} Если работа завершена, вызови finish_task и передай итог в обязательном аргументе answer. Если текста результата нет, укажи в answer краткий статус."
+zh = "最后一条回复像是任务结果。如果任务已完成，请调用 finish_task，并在必填参数 answer 中填写结果。如果没有可提交的结果文本，请在 answer 中简要说明任务状态。"
 
 [finish_again]
-en = "If the task is complete, submit the result with finish_task. Otherwise, continue the work."
-ru = "Если задача завершена, передай результат через finish_task. Иначе продолжи работу."
-zh = "如果任务已完成，请使用 finish_task 提交结果；否则请继续工作。"
+en = "If the task is complete, call finish_task with the result in its required answer argument. If there is no result text, put a brief status in answer. If the task is still in progress, continue the work."
+ru = "Если задача завершена, вызови finish_task и передай результат в обязательном аргументе answer. Если текста результата нет, укажи в answer краткий статус. Если задача ещё не завершена, продолжи работу."
+zh = "如果任务已完成，请调用 finish_task，并在必填参数 answer 中填写结果。如果没有可提交的结果文本，请在 answer 中简要说明任务状态。如果任务尚未完成，请继续工作。"
 
 [format]
 en = 'The previous tool call could not be read. Use the registered tool format and supply the required arguments.'
@@ -26,19 +26,34 @@ ru = "{Предыдущая попытка не удалась.|Прошлый �
 zh = "上一步没有得到可用结果。如果仍需要，请重试。"
 
 [probe]
-en = "What are you waiting for? Reply on one line: WAIT ALL: id1, id2 (all required), WAIT ANY: id1, id2 (any sufficient), or WAIT EXTERNAL for a person or event. Use exact activity IDs if known. If there is nothing to wait for, continue the task."
-ru = "Кого или чего ты ждёшь? Ответь одной строкой: WAIT ALL: id1, id2 (нужны все), WAIT ANY: id1, id2 (достаточно любого) или WAIT EXTERNAL (человек или событие). Если знаешь, укажи точные ID. Если ожидание кончилось, продолжи задачу."
-zh = "你正在等待什么？请用一行答复：WAIT ALL: id1, id2（全部），WAIT ANY: id1, id2（任意一个），或 WAIT EXTERNAL（等待人或事件）。如果无需等待，请继续工作。"
+en = "What are you waiting for? Use WAIT ALL: id1, id2 if you need all of them, WAIT ANY: id1, id2 if any one is enough, or WAIT EXTERNAL for a person or event. Use exact activity IDs and optionally add a short reason in parentheses. If there is nothing to wait for, continue the task."
+ru = "Кого или чего ты ждёшь? Напиши WAIT ALL: id1, id2, если нужны все, WAIT ANY: id1, id2, если достаточно любого, или WAIT EXTERNAL, если ждёшь человека или событие. Укажи точные ID и при желании добавь краткую причину в скобках. Если ожидание кончилось, продолжи задачу."
+zh = "你正在等待什么？如果必须等所有活动，请回复 WAIT ALL: id1, id2；如果只需等待任意一个，请回复 WAIT ANY: id1, id2；如果等待人或事件，请回复 WAIT EXTERNAL。请使用准确的活动 ID，可在括号内简述原因。如果无需等待，请继续工作。"
+
+[probe_context]
+en = "{sender} said they are waiting for your response. See their message {message} in your feed. Can you continue, or are you waiting for someone? Reply with WAIT ALL or WAIT ANY and the exact activity IDs, WAIT EXTERNAL, or WAIT NONE."
+ru = "{sender} сообщил, что ждёт твоего ответа. Посмотри его сообщение {message} в своей ленте. Ты можешь продолжить или тоже ждёшь? Ответь WAIT ALL или WAIT ANY с точными ID, WAIT EXTERNAL или WAIT NONE."
+zh = "{sender} 表示正在等你的回复。请查看你消息流中的消息 {message}。你能继续工作，还是也在等待？请回复 WAIT ALL 或 WAIT ANY 并给出准确的活动 ID，或回复 WAIT EXTERNAL 或 WAIT NONE。"
 
 [clarify]
 en = "I could not identify the activity you meant. Confirm what you are waiting for using WAIT ALL: or WAIT ANY: and the exact activity IDs, or use WAIT EXTERNAL."
 ru = "Я не смог однозначно найти того, кого ты ждёшь. Подтверди цель точным ID в строке WAIT ALL: или WAIT ANY:. Для человека или события напиши WAIT EXTERNAL."
 zh = "无法确定等待对象。请使用 WAIT ALL: 或 WAIT ANY: 并给出准确的活动 ID，或回复 WAIT EXTERNAL。"
 
+[clarify_missing]
+en = "These activities were not found in your room: {targets}. Check the IDs and reply with WAIT ALL or WAIT ANY, or continue with what you have."
+ru = "Сейчас в твоей комнате не найдены активности {targets}. Проверь ID и ответь в формате WAIT ALL или WAIT ANY либо продолжи с тем, что есть."
+zh = "在你的房间中未找到这些活动：{targets}。请检查 ID 后用 WAIT ALL 或 WAIT ANY 回复，或用已有信息继续。"
+
 [orphan]
 en = "The activity you confirmed is no longer available. Continue with what you have or report what is missing."
 ru = "Активность, которую ты подтвердил, уже отсутствует. Продолжи с тем, что есть, или сообщи, чего не хватает."
 zh = "你确认的活动已结束或不存在。请继续工作，或说明缺少什么。"
+
+[orphan_known]
+en = "These activities are no longer active in your room: {targets}. If their results are already in your feed, use them. Otherwise, continue with what you have or say exactly what is missing."
+ru = "В твоей комнате больше не активны {targets}. Если их результаты уже в твоей ленте, используй их. Иначе продолжи с тем, что есть, или сообщи, чего именно не хватает."
+zh = "这些活动已不在你的房间中运行：{targets}。如果结果已经在消息流中，请使用这些结果；否则请用已有信息继续，或具体说明缺少什么。"
 
 [cycle]
 en = "Confirmed circular wait between {participants}. Review what you are waiting for and continue or arrange a way for one participant to finish."
