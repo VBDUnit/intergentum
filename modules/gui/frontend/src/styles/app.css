@@ -216,32 +216,42 @@ body { background: var(--app-bg); }
 /* справа от подсказки всегда 200 px — там знак авторства */
 .nav-hint--author { left: auto; right: 12px; max-width: 176px; }
 /* Знак и карточка остаются у видимого края графа. Зона кнопки не поворачивается вместе с рисунком. */
-.vbd-mark { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
-.vbd-mark__button { position: absolute; top: 12px; right: 8px; display: grid; place-items: center; width: 66px; height: 43px;
+.vbd-mark { position: absolute; inset: 0; overflow: clip; pointer-events: none; z-index: 2;
+  --vbd-about-shadow: url('../../vendor/engine/assets/shadow/shadow_dark_atlas.png'); --vbd-shadow-opacity: .62; }
+[data-theme='light'] .vbd-mark {
+  --vbd-about-shadow: url('../../vendor/engine/assets/shadow/shadow_light_atlas.png'); --vbd-shadow-opacity: .86; }
+.vbd-mark__button { position: absolute; top: 9px; right: 16px; z-index: 1; display: grid; place-items: center; width: 66px; height: 43px;
   pointer-events: auto; touch-action: manipulation; user-select: none; cursor: pointer; color: var(--vbd-mark);
   background: none; border: 0; padding: 0; border-radius: 5px; }
 .vbd-mark__art { width: 54px; height: auto; transform: rotate(30deg); opacity: .15; pointer-events: none;
   transition: transform 700ms ease-in-out, opacity 700ms ease-in-out; }
-.vbd-mark[data-active] .vbd-mark__art { transform: rotate(0deg); opacity: 1; }
+.vbd-mark:is([data-hover], [data-turned], :has(.vbd-mark__button:focus-visible)) .vbd-mark__art { opacity: 1; }
+.vbd-mark[data-hover]:not([data-turned]) .vbd-mark__art { transition-duration: 700ms, 150ms; }
+.vbd-mark[data-turned] .vbd-mark__art { transform: rotate(0deg); }
 .vbd-mark__sweep { transform-box: view-box; }
 .vbd-mark[data-shine] .vbd-mark__sweep { animation: vbd-sweep 1000ms linear both; }
 @keyframes vbd-sweep { to { transform: translateX(148%); } }
 .vbd-mark__glow { position: absolute; inset: -3px 8px; opacity: 0; pointer-events: none;
-  background: radial-gradient(ellipse, var(--vbd-mark), transparent 68%); }
+  background: url('../../vendor/engine/assets/glow_circle_neutral.png') center / 100% 100% no-repeat; }
 .vbd-mark[data-shine] .vbd-mark__glow { animation: vbd-glow 1000ms linear; }
 @keyframes vbd-glow {
   from { transform: translateX(-52%); opacity: 0; }
   45% { opacity: .45; }
   to { transform: translateX(52%); opacity: 0; }
 }
-.vbd-about { position: absolute; top: 59px; right: 14px; max-width: calc(100% - 28px); box-sizing: border-box;
-  display: grid; gap: 5px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 8px;
-  background: var(--app-bg); color: var(--ink); box-shadow: 0 5px 24px #0003; pointer-events: auto;
-  font: 13px/1.4 var(--font-body, sans-serif); overflow-wrap: anywhere; }
+.vbd-about { position: absolute; top: 6px; right: 14px; max-width: calc(100% - 28px); isolation: isolate;
+  pointer-events: auto; font: 13px/1.4 var(--font-body, sans-serif); overflow-wrap: anywhere; }
+/* Кадр 4х3 из общего атласа. Высота 511 px, отступ 602 px, высота атласа 2304 px. */
+.vbd-about::before { content: ''; position: absolute; inset: -34% -25%; z-index: -1; pointer-events: none;
+  background: var(--vbd-about-shadow) 0 33.575% / 100% 450.881% no-repeat; opacity: var(--vbd-shadow-opacity);
+  transform: translateY(3px); }
 .vbd-about[hidden] { display: none; }
-.vbd-about h2 { margin: 0; font-size: 18px; }
+.vbd-about[inert] { pointer-events: none; }
+.vbd-about__sheet { box-sizing: border-box; display: grid; gap: 5px; padding: 14px 18px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--app-bg); color: var(--ink); }
+.vbd-about h2 { margin: 0; padding-right: 72px; font-size: 22px; }
 .vbd-about p { margin: 0; }
-.vbd-about__subtitle { white-space: pre-line; }
+.vbd-about .vbd-about__subtitle { white-space: pre-line; margin-bottom: 6px; }
 .vbd-about a { color: var(--ink); text-underline-offset: 2px; width: fit-content; }
 @media (prefers-reduced-motion: reduce) {
   .graph-zoom, .vbd-mark__art { transition: none; }

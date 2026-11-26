@@ -372,20 +372,44 @@ async function graphControlsCases() {
       'zoom button labels follow the selected language');
     Lang.choose('en');
 
-    check(getComputedStyle(art).opacity === '0.15' && getComputedStyle(art).transitionDuration === '0.7s, 0.7s',
-      'VBD starts subdued with 700 ms transitions');
-    logo.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'pen' }));
-    await until(() => host.querySelector('.vbd-mark').hasAttribute('data-shine'), 'VBD shine starts after its rotation');
-    check(getComputedStyle(art).opacity === '1' && getComputedStyle(art).transform === 'matrix(1, 0, 0, 1, 0, 0)'
-      && getComputedStyle(logo.querySelector('.vbd-mark__sweep')).animationDuration === '1s'
-      && getComputedStyle(logo.querySelector('.vbd-mark__glow')).animationDuration === '1s',
-      'the horizontal VBD mark runs a one-second masked shine and glow');
+    const badge = host.querySelector('.vbd-mark');
+    const shine = () => badge.hasAttribute('data-shine');
+    const flat = () => getComputedStyle(art).transform === 'matrix(1, 0, 0, 1, 0, 0)';
+    const enter = (el, relatedTarget = null) => el.dispatchEvent(new PointerEvent('pointerenter',
+      { pointerType: 'pen', relatedTarget }));
+    const leave = (el, relatedTarget = null) => el.dispatchEvent(new PointerEvent('pointerleave',
+      { pointerType: 'pen', relatedTarget }));
+    await until(() => getComputedStyle(art).opacity === '0.15', 'the resting VBD mark is translucent');
+    enter(badge);
+    await until(() => getComputedStyle(art).opacity === '1', 'hover makes the mark opaque');
+    check(!flat() && card.hidden && !shine(), 'hover leaves the mark tilted with the card closed');
+
     logo.click();
-    check(!card.hidden && card.querySelectorAll('a[href^="mailto:"]').length === 2
-      && card.getBoundingClientRect().right < group.getBoundingClientRect().right,
-      'VBD card opens within the visible graph with both email addresses');
+    check(card.hidden && !shine(), 'click starts the turn before showing the card');
+    await until(() => !card.hidden, 'card starts to slide after the turn');
+    check(flat() && !shine() && card.getAnimations().length === 1, 'the card slides after the mark is horizontal');
+    await until(shine, 'shine starts after the card finishes sliding');
+    const cardRect = card.getBoundingClientRect(), logoRect = art.getBoundingClientRect();
+    check(card.getAnimations().length === 0 && cardRect.left < logoRect.left && cardRect.right > logoRect.right
+      && cardRect.top < logoRect.top && logoRect.bottom < cardRect.bottom,
+      'an inset in the card frames the horizontal logo');
+    check(getComputedStyle(card).boxShadow === 'none'
+      && getComputedStyle(card, '::before').backgroundImage.includes('shadow_')
+      && getComputedStyle(logo.querySelector('.vbd-mark__glow')).backgroundImage.includes('glow_circle_neutral.png'),
+      'the card shadow and logo glow use image assets');
+    check(card.querySelectorAll('a[href^="mailto:"]').length === 2 && /Yekaterinburg/.test(card.textContent),
+      'card contains the final city and both addresses');
+
+    leave(badge, card.querySelector('a'));
+    check(!card.inert && !card.hidden, 'moving into the card keeps its links reachable');
+    leave(badge, host.querySelector('.graph-surface'));
+    await frame();
+    check(!shine() && !card.hidden && card.getAnimations().length === 1 && art.getAnimations().length >= 2,
+      'leaving the logo and card starts sliding, turning and fading together');
+    await until(() => card.hidden && getComputedStyle(art).opacity === '0.15', 'card closes and the mark fades');
+    logo.click();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    check(card.hidden && document.activeElement === logo, 'Escape closes the VBD card and restores focus');
+    check(card.hidden && document.activeElement === logo, 'Escape cancels opening and restores focus');
   } finally { graph.onHide(); graph.unmount(); host.remove(); }
 }
 

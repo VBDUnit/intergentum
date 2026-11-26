@@ -6,7 +6,7 @@ import { bindAttr, bindText, defineTexts } from '../core/lang/index.js';
 
 const AT = defineTexts('vbdAbout', {
   title: { en: 'About Intergentum', ru: 'Об Intergentum' },
-  subtitle: { en: 'Swarm-based multimodal\nagentic operating system', ru: 'Роевая мультимодальная\nагентная операционная система' },
+  subtitle: { en: 'Multimodal fractal\nsystem for agent swarms', ru: 'Мультимодальная фрактальная\nсистема для роёв агентов' },
 });
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -28,6 +28,10 @@ const CONTOURS = [
     + '4 12 6 18l5 13c0 2 1 3 1 5z',
 ];
 
+const SHOW_MS = 360, HIDE_MS = 700;
+// При линейной оси времени первая половина — t², вторая — 2t−t².
+const SPEED_UP = 'cubic-bezier(.333333, 0, .666667, .333333)';
+const SLOW_DOWN = 'cubic-bezier(.333333, .666667, .666667, 1)';
 let serial = 0;
 
 function svgElement(tag, attrs) {
@@ -84,65 +88,111 @@ export function installVbdMark(overlay) {
   bindText(subtitle, AT.subtitle);
   const author = document.createElement('p');
   author.textContent = '© 2026 Dmitry Moskvin (VBDUnit)';
-  card.append(title, subtitle, author);
+  const city = document.createElement('p');
+  city.textContent = 'Yekaterinburg';
+  const sheet = document.createElement('div');
+  sheet.className = 'vbd-about__sheet';
+  sheet.append(title, subtitle, author, city);
+  card.append(sheet);
   for (const email of ['vbdunit@yandex.ru', 'vbdunit@gmail.com']) {
     const link = document.createElement('a');
     link.href = 'mailto:' + email;
     link.textContent = email;
-    card.append(link);
+    sheet.append(link);
   }
   host.append(button, card);
   overlay.append(host);
 
-  let hover = false, focus = false;
-  function update() {
-    const active = hover || focus || !card.hidden;
-    host.toggleAttribute('data-active', active);
-    if (!active) host.removeAttribute('data-shine');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let expanded = false, generation = 0, sliding = null, closeOnLeave = false;
+
+  function slide(show, done) {
+    const wasHidden = card.hidden;
+    card.hidden = false;
+    const travel = card.offsetWidth + 50;
+    const from = wasHidden ? travel : new DOMMatrixReadOnly(getComputedStyle(card).transform).m41;
+    const to = show ? 0 : travel;
+    sliding?.cancel();
+    sliding = null;
+    const translate = (px) => `translateX(${px}px)`;
+    card.style.transform = translate(to);
+    if (reducedMotion.matches || Math.abs(to - from) < 0.5) { done(); return; }
+    const animation = card.animate([
+      { transform: translate(from), easing: SPEED_UP },
+      { transform: translate((from + to) / 2), easing: SLOW_DOWN },
+      { transform: translate(to) },
+    ], { duration: show ? SHOW_MS : HIDE_MS });
+    sliding = animation;
+    animation.onfinish = () => {
+      if (sliding !== animation) return;
+      sliding = null;
+      done();
+    };
   }
 
-  function close(restoreFocus = false) {
-    if (card.hidden) return;
-    card.hidden = true;
+  function close({ restoreFocus = false, immediate = false } = {}) {
+    if (!expanded && !immediate) return;
+    expanded = false;
+    generation++;
     button.setAttribute('aria-expanded', 'false');
+    host.removeAttribute('data-turned');
+    host.removeAttribute('data-shine');
+    card.inert = true;
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('keydown', escape, true);
     if (restoreFocus) button.focus();
-    update();
+    if (immediate || card.hidden) {
+      sliding?.cancel();
+      sliding = null;
+      card.hidden = true;
+    } else {
+      slide(false, () => { card.hidden = true; });
+    }
   }
   function outside(event) { if (!host.contains(event.target)) close(); }
   function escape(event) {
     if (event.key !== 'Escape') return;
     event.preventDefault();
     event.stopPropagation();
-    close(true);
+    close({ restoreFocus: true });
   }
-  button.addEventListener('click', () => {
-    if (!card.hidden) { close(); return; }
-    card.hidden = false;
+  async function open(event) {
+    expanded = true;
+    const current = ++generation;
+    closeOnLeave = event.pointerType !== 'touch'
+      && (event.detail !== 0 || host.hasAttribute('data-hover'));
     button.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', escape, true);
-    update();
-  });
-  button.addEventListener('pointerenter', (event) => {
-    if (event.pointerType === 'touch') return;
-    hover = true;
-    update();
-  });
-  button.addEventListener('pointerleave', () => { hover = false; update(); });
-  button.addEventListener('focus', () => { focus = button.matches(':focus-visible'); update(); });
-  button.addEventListener('blur', () => { focus = false; update(); });
-  art.addEventListener('transitionend', (event) => {
-    if (event.target === art && event.propertyName === 'transform' && host.hasAttribute('data-active')) {
-      host.setAttribute('data-shine', '');
+    host.setAttribute('data-turned', '');
+    const turn = art.getAnimations().find(animation => animation.transitionProperty === 'transform');
+    if (turn) {
+      try { await turn.finished; } catch { return; } // закрытие отменило поворот
     }
+    if (current !== generation) return;
+    card.inert = false;
+    slide(true, () => {
+      if (current === generation && !reducedMotion.matches) host.setAttribute('data-shine', '');
+    });
+  }
+  button.addEventListener('click', (event) => {
+    if (expanded) close();
+    else open(event);
+  });
+  host.addEventListener('pointerenter', (event) => {
+    if (event.pointerType === 'touch') return;
+    host.setAttribute('data-hover', '');
+    if (expanded) closeOnLeave = true;
+  });
+  host.addEventListener('pointerleave', (event) => {
+    if (event.pointerType === 'touch' || (event.relatedTarget instanceof Node && host.contains(event.relatedTarget))) return;
+    host.removeAttribute('data-hover');
+    if (closeOnLeave) close();
   });
 
   function hide() {
-    hover = focus = false;
-    close();
-    update();
+    host.removeAttribute('data-hover');
+    close({ immediate: true });
   }
   return { hide, destroy() { hide(); host.remove(); } };
 }
