@@ -54,7 +54,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "fa5d14824b61b2203d3f489c6195fbf3"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "70b0bfbaedb74216edf001e60fcb3a9e"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "5a3848ef7f81951784659bfb7e2f6aa3"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "75f71d5f1fff9cc00e0f62b497be8ebe"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "13d8287ae3f82e13ccd3384a29623344"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
@@ -1473,4 +1473,9 @@ files = 158
 [[history]]
 date = "2026-11-26"
 verdict = "owner-2026-11-26: integrate hardware canon and align roles, skills and tool timeout"
+files = 160
+
+[[history]]
+date = "2026-11-26"
+verdict = "owner-2026-11-26: document empty apply_diff stamps and the stock files grant"
 files = 160
