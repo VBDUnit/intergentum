@@ -85,6 +85,11 @@ class FeedSettings:
 
 
 @dataclasses.dataclass
+class AttachmentsSettings:
+    pending_limit: int = 128
+
+
+@dataclasses.dataclass
 class ContentSettings:
     """Ленивое распознавание по спросу и независимый бюджет представлений (ТЗ GUI 17.11)."""
     window_active: int = 4
@@ -203,6 +208,7 @@ class GuiSettings:
     viewer: ViewerSettings = dataclasses.field(default_factory=ViewerSettings)
     world_view: WorldViewSettings = dataclasses.field(default_factory=WorldViewSettings)
     feed: FeedSettings = dataclasses.field(default_factory=FeedSettings)
+    attachments: AttachmentsSettings = dataclasses.field(default_factory=AttachmentsSettings)
     content: ContentSettings = dataclasses.field(default_factory=ContentSettings)
     menu: MenuSettings = dataclasses.field(default_factory=MenuSettings)
     journal: JournalSettings = dataclasses.field(default_factory=JournalSettings)
@@ -219,6 +225,7 @@ class GuiSettings:
 
 #: Нижние (и верхние) границы таблицы §13: путь → (минимум, максимум | None).
 RANGES = (
+    ('attachments.pending_limit', 1, 4096),
     ('content.window_active', 1, 64),
     ('content.window_queue', 1, 4096),
     ('content.server_active', 1, 256),

@@ -33,6 +33,7 @@ from modules.gui.server.clock import ClockIntents
 from modules.gui.server.auth import TokenGate
 from modules.gui.server.commands import Commands
 from modules.gui.server.live import LiveRoutes
+from modules.gui.server.incoming_attachments import IncomingAttachments
 from modules.gui.server.reach import Reach
 from modules.gui.server.settings_window import SettingsWindow
 from modules.gui.server.request import Request
@@ -79,6 +80,7 @@ class GuiServer:
         self.static = StaticFiles(ctx, self._transport, self._timeout)
         self.routes = Routes(self._transport, self.static, TokenGate(ctx, config), settings, self._timeout)
         self.calls = Calls(ctx, activity_id, self.is_alive)
+        self.attachments = IncomingAttachments(ctx, activity_id, self.is_alive, settings)
         self.uploads = Uploads(ctx, self, settings)
         self.broadcaster = Broadcaster(ctx, room_id, settings, self.is_alive, on_tick=self._on_tick)
         LiveRoutes(ctx, self._transport, self.broadcaster, settings, self._timeout, self.hello,
@@ -220,10 +222,12 @@ class GuiServer:
             async with asyncio.TaskGroup() as group:
                 self._group = group
                 group.create_task(self.broadcaster.run_ticker(), name='gui-ticker')
+                attachments = group.create_task(self.attachments.run(), name='gui-incoming-attachments')
                 while True:
                     item = await self._transport.accept_next(iterator)
                     if item.get('done'):
                         self._alive = False
+                        attachments.cancel()
                         self.broadcaster.shutdown()        # дети (тикер, потоки) кончаются — группа не ждёт вечно
                         break
                     if 'method' not in item:                       # порция тела уже принятого запроса
@@ -272,6 +276,7 @@ class GuiServer:
     async def stop(self):
         """Закрыть слушатель (net закрыл бы его и сам за умершим тулом — закрываем явно)."""
         self._alive = False
+        self.attachments.stop()
         self.broadcaster.shutdown()
         try:
             if self._listener is not None:

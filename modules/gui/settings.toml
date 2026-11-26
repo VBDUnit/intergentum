@@ -135,6 +135,17 @@ wait_s = 60
 #@ apply = "hot"
 keep_s = 60
 
+#@ title = { ru = "Входящие вложения", en = "Incoming attachments" }
+#@ advanced = true
+[attachments]
+#@ title = { ru = "Очередь входящих вложений", en = "Incoming attachment queue" }
+#@ help = { ru = "Сколько входящих вложений может одновременно ждать записи в forward_attachments у одного GUI-бекенда.", en = "Maximum number of incoming attachments waiting for a write to forward_attachments per GUI backend." }
+#@ type = "int"
+#@ min = 1
+#@ max = 4096
+#@ default = 128
+pending_limit = 128
+
 #@ title = { ru = "Распознавание и представления", en = "Content recognition and previews" }
 #@ advanced = true
 [content]

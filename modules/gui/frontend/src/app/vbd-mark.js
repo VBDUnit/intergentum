@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* ЗНАК АВТОРА — плашка «VBD» в правом верхнем углу графа, наискосок.
+/* Знак автора и карточка «О системе» в экранном слое графа. */
 
-   Знак вшит кодом: при запуске страницы картинка один раз собирается здесь из контуров ниже (SVG-элементы DOM), а не
-   берётся файлом. Это исключение из общего правила, разрешённое автором только для его знака (решение 26.10.2026).
-   Цвет — от темы (в тёмной светлее, в светлой темнее). Ресурсов не тратит: статичная картинка, без анимации и
-   обработчиков, собирается один раз. Знак не ловит мышь (pointer-events: none) — щелчки проходят к графу под ним.
+import { bindAttr, bindText, defineTexts } from '../core/lang/index.js';
 
-   vbdMark() → один и тот же элемент на всю жизнь страницы; place(host) — перенести его в угол хоста (графа). */
+const AT = defineTexts('vbdAbout', {
+  title: { en: 'About Intergentum', ru: 'Об Intergentum' },
+  subtitle: { en: 'Swarm-based multimodal\nagentic operating system', ru: 'Роевая мультимодальная\nагентная операционная система' },
+});
 
 const NS = 'http://www.w3.org/2000/svg';
 const CONTOURS = [
@@ -28,28 +28,121 @@ const CONTOURS = [
     + '4 12 6 18l5 13c0 2 1 3 1 5z',
 ];
 
-let mark = null;
+let serial = 0;
 
-export function vbdMark() {
-  if (mark) return mark;
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 1000 540');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', 'vbd-mark');
-  const g = document.createElementNS(NS, 'g');
-  g.setAttribute('fill', 'currentColor');   // цвет — от темы (app.css, --vbd-mark)
-  g.setAttribute('fill-rule', 'evenodd');
-  for (const d of CONTOURS) {
-    const p = document.createElementNS(NS, 'path');
-    p.setAttribute('d', d);
-    g.appendChild(p);
-  }
-  svg.appendChild(g);
-  mark = svg;
-  return mark;
+function svgElement(tag, attrs) {
+  const el = document.createElementNS(NS, tag);
+  for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+  return el;
 }
 
-export function placeVbdMark(host) {
-  const m = vbdMark();
-  if (m.parentNode !== host) host.appendChild(m);
+function artwork(id) {
+  const outline = id + '-outline', mask = id + '-mask', sheen = id + '-sheen';
+  const svg = svgElement('svg', { viewBox: '0 0 1000 540', 'aria-hidden': 'true', class: 'vbd-mark__art' });
+  const defs = svgElement('defs', {});
+  const contours = svgElement('g', { id: outline, 'fill-rule': 'evenodd' });
+  for (const d of CONTOURS) contours.append(svgElement('path', { d }));
+  const stencil = svgElement('mask', { id: mask, x: '0', y: '0', width: '1000', height: '540', maskUnits: 'userSpaceOnUse' });
+  stencil.append(svgElement('use', { href: '#' + outline, fill: '#fff' }));
+  const gradient = svgElement('linearGradient', { id: sheen, x1: '0%', y1: '60%', x2: '100%', y2: '40%' });
+  for (const [offset, opacity] of [['0%', '0'], ['50%', '1'], ['100%', '0']]) {
+    gradient.append(svgElement('stop', { offset, 'stop-color': 'white', 'stop-opacity': opacity }));
+  }
+  defs.append(contours, stencil, gradient);
+  const sweep = svgElement('g', { mask: 'url(#' + mask + ')' });
+  sweep.append(svgElement('rect', { x: '-480', width: '480', height: '540',
+    fill: 'url(#' + sheen + ')', class: 'vbd-mark__sweep' }));
+  svg.append(defs, svgElement('use', { href: '#' + outline, fill: 'currentColor' }), sweep);
+  return svg;
+}
+
+export function installVbdMark(overlay) {
+  const id = 'vbd-about-' + ++serial;
+  const host = document.createElement('div');
+  host.className = 'vbd-mark';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'vbd-mark__button';
+  button.setAttribute('aria-controls', id);
+  button.setAttribute('aria-expanded', 'false');
+  bindAttr(button, 'aria-label', AT.title);
+  const glow = document.createElement('span');
+  glow.className = 'vbd-mark__glow';
+  glow.setAttribute('aria-hidden', 'true');
+  const art = artwork(id);
+  button.append(glow, art);
+
+  const card = document.createElement('section');
+  card.id = id;
+  card.className = 'vbd-about';
+  card.hidden = true;
+  bindAttr(card, 'aria-label', AT.title);
+  const title = document.createElement('h2');
+  title.textContent = 'Intergentum';
+  const subtitle = document.createElement('p');
+  subtitle.className = 'vbd-about__subtitle';
+  bindText(subtitle, AT.subtitle);
+  const author = document.createElement('p');
+  author.textContent = '© 2026 Dmitry Moskvin (VBDUnit)';
+  card.append(title, subtitle, author);
+  for (const email of ['vbdunit@yandex.ru', 'vbdunit@gmail.com']) {
+    const link = document.createElement('a');
+    link.href = 'mailto:' + email;
+    link.textContent = email;
+    card.append(link);
+  }
+  host.append(button, card);
+  overlay.append(host);
+
+  let hover = false, focus = false;
+  function update() {
+    const active = hover || focus || !card.hidden;
+    host.toggleAttribute('data-active', active);
+    if (!active) host.removeAttribute('data-shine');
+  }
+
+  function close(restoreFocus = false) {
+    if (card.hidden) return;
+    card.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', escape, true);
+    if (restoreFocus) button.focus();
+    update();
+  }
+  function outside(event) { if (!host.contains(event.target)) close(); }
+  function escape(event) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(true);
+  }
+  button.addEventListener('click', () => {
+    if (!card.hidden) { close(); return; }
+    card.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape, true);
+    update();
+  });
+  button.addEventListener('pointerenter', (event) => {
+    if (event.pointerType === 'touch') return;
+    hover = true;
+    update();
+  });
+  button.addEventListener('pointerleave', () => { hover = false; update(); });
+  button.addEventListener('focus', () => { focus = button.matches(':focus-visible'); update(); });
+  button.addEventListener('blur', () => { focus = false; update(); });
+  art.addEventListener('transitionend', (event) => {
+    if (event.target === art && event.propertyName === 'transform' && host.hasAttribute('data-active')) {
+      host.setAttribute('data-shine', '');
+    }
+  });
+
+  function hide() {
+    hover = focus = false;
+    close();
+    update();
+  }
+  return { hide, destroy() { hide(); host.remove(); } };
 }

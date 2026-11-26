@@ -11,6 +11,7 @@
 Синхронная запись чанка читает его тело синхронной попыткой: тело не в памяти (холодный чанк) — `BlockingIOError`, для
 такого есть асинхронная форма."""
 import errno
+import unicodedata
 import zlib
 
 from kernel.acts import names as act_names
@@ -214,10 +215,62 @@ def write_binary_file_pf(chunk, path, overwrite=False):
     return None
 
 
-async def write_binary_file_pf_async(chunk, path, overwrite=False):
-    """Чанк → файл атомарно (`write_whole`), тело — окнами."""
-    await write_whole(chunk, canonical(path), bool(overwrite))
+async def write_binary_file_pf_async(chunk, path, overwrite=False, *, base=None):
+    """Чанк → файл окнами. С base — новая запись по относительному пути без перенаправлений."""
+    if base is None:
+        await write_whole(chunk, canonical(path), bool(overwrite))
+    else:
+        if overwrite:
+            raise ValueError('scoped writes must not replace existing files')
+        await _write_scoped(chunk, base, path)
     return None
+
+
+def _scoped_path(base, path):
+    """Сверить закреплённую базу и относительную цель с каноническим адресом файлового модуля."""
+    root, parts = api.split_path(unicodedata.normalize('NFC', base))
+    subroot, subparts = api.split_path(unicodedata.normalize('NFC', path))
+    if not root or subroot or any(part in ('', '.', '..') for part in subparts) or '{{' in base + path:
+        raise ValueError('scoped file operations need an absolute base and a literal relative path')
+    expected = api.join_path(root, [part for part in parts if part] + subparts)
+    if api.canonize_path(base, path) != expected:
+        raise PermissionError(errno.EACCES, 'the scoped path was redirected', expected)
+    return expected
+
+
+async def _write_scoped(chunk, base, path):
+    target = _scoped_path(base, path)
+    pending = path + PARTIAL_SUFFIX
+    partial = _scoped_path(base, pending)
+    if _on_feed(target):
+        raise ValueError('scoped destination must be a directory on a file volume')
+    await _async(act_names.FS_BINARY_WRITE_ACT_NAME, target, b'', False)
+    owns_partial = False
+    try:
+        _scoped_path(base, path)
+        _scoped_path(base, pending)
+        if router.target_of(partial).volume is not None:
+            # Потоковых талонов на томе нет, а ссылок том не поддерживает.
+            await _async(act_names.FS_BINARY_WRITE_ACT_NAME, partial, b'', False)
+            owns_partial = True
+            written = await write_chunk(chunk, partial)
+        else:
+            talon = await _stream(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME, partial, False)
+            owns_partial = True
+            try:
+                written = await _write_to_talon(talon, chunk.read_async, chunk.size)
+            finally:
+                await _stream(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME, talon)
+        if written != chunk.size:
+            raise OSError(errno.EIO, 'incomplete attachment body', target)
+        await _async(act_names.FS_FILE_RENAME_ACT_NAME, _scoped_path(base, pending), _scoped_path(base, path))
+    except BaseException:
+        try:
+            if owns_partial:
+                await _discard(_scoped_path(base, pending))
+        finally:
+            await _discard(_scoped_path(base, path))
+        raise
 
 
 def _write_whole_sync(body, target, overwrite):
@@ -283,9 +336,31 @@ def create_directory_pf(path):
     return None
 
 
-async def create_directory_pf_async(path):
-    await _async(act_names.FS_DIR_CREATE_ACT_NAME, canonical(path), True)
+async def create_directory_pf_async(path, *, base=None):
+    if base is None:
+        await _async(act_names.FS_DIR_CREATE_ACT_NAME, canonical(path), True)
+    else:
+        directory = _scoped_path(base, path)
+        try:
+            await _async(act_names.FS_DIR_CREATE_ACT_NAME, directory, False)
+        except FileExistsError:
+            if not (await _async(act_names.FS_FILE_INFO_ACT_NAME, _scoped_path(base, path))).is_dir:
+                raise
     return None
+
+
+async def _write_to_talon(talon, read, size):
+    window = state.SETTINGS.feed_io.window_bytes
+    offset = 0
+    while offset < size:
+        piece = bytes(await read(offset, min(window, size - offset)))
+        if not piece:
+            break
+        count = await _stream(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME, talon, piece)
+        offset += count
+        if count != len(piece):
+            break
+    return offset
 
 
 async def write_stream(target, read, size, *, overwrite=True, append=False):
@@ -295,15 +370,9 @@ async def write_stream(target, read, size, *, overwrite=True, append=False):
     window = state.SETTINGS.feed_io.window_bytes
     if _on_feed(target) and not append:
         talon = await _stream(act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME, target, overwrite)
-        offset = 0
-        while offset < size:
-            piece = bytes(await read(offset, min(window, size - offset)))
-            if not piece:
-                break
-            await _stream(act_names.FS_BINARY_STREAM_WRITE_NEXT_ACT_NAME, talon, piece)
-            offset += len(piece)
+        written = await _write_to_talon(talon, read, size)
         await _stream(act_names.FS_BINARY_STREAM_WRITE_FINISH_ACT_NAME, talon)
-        return offset
+        return written
     offset = 0
     while True:
         piece = bytes(await read(offset, min(window, size - offset))) if offset < size else b''
@@ -519,11 +588,11 @@ FUNCTIONS = (
     ('write_binary_file_pf', write_binary_file_pf, 'чанк → файл атомарно: временный файл рядом и переименование '
      '(chunk, path, overwrite=False); тело чанка — синхронной попыткой (холодное — BlockingIOError)', False),
     ('write_binary_file_pf_async', write_binary_file_pf_async, 'чанк → файл атомарно окнами: временный файл рядом и '
-     'переименование (chunk, path, overwrite=False)', True),
+     'переименование (chunk, path, overwrite=False, *, base=None); с base — относительный путь без перенаправлений', True),
     ('create_directory_pf', create_directory_pf, 'папка со всеми недостающими родителями (path); есть — не ошибка',
      False),
-    ('create_directory_pf_async', create_directory_pf_async, 'папка со всеми недостающими родителями (path); есть — '
-     'не ошибка', True),
+    ('create_directory_pf_async', create_directory_pf_async, 'папка (path, *, base=None); с base — относительный '
+     'путь без перенаправлений, база уже существует; есть — не ошибка', True),
     ('append_binary_file_pf', append_binary_file_pf, 'дописать чанк в конец файла (chunk, path)', False),
     ('append_binary_file_pf_async', append_binary_file_pf_async, 'дописать чанк в конец файла окнами (chunk, path)',
      True),

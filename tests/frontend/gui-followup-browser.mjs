@@ -5,6 +5,7 @@ import { Bus } from '/static/src/core/bus.js';
 import { Registry } from '/static/src/core/registry.js';
 import { defineLanguages } from '/static/src/lang/index.js';
 import { createComposerBox } from '/static/src/views/feed/composer-box.js';
+import { createGraphView } from '/static/src/views/graph/graph-view.js';
 import { createNodeHighlight } from '/static/src/views/graph/node-highlight.js';
 import { clockDigits, contributeHeaderClock, createWindowClock } from '/static/src/app/window-clock.js';
 import { KIND } from '/static/src/world/world.js';
@@ -294,7 +295,101 @@ async function graphCases() {
   } finally { engine.detach(); host.remove(); }
 }
 
+async function graphControlsCases() {
+  let inset = 120, panelChanged;
+  const host = document.body.appendChild(document.createElement('div'));
+  host.style.cssText = 'position:fixed;inset:0;width:min(800px,100vw);height:min(540px,100vh)';
+  const graph = createGraphView({ config: { assetsBase: '/static/vendor/engine/assets/' } }, {
+    panel: { get cover() { return inset; }, watch(fn) { panelChanged = fn; return () => {}; } },
+  });
+  graph.mount(host);
+  graph.onShow();
+  const group = host.querySelector('.graph-zoom');
+  const [plus, minus] = [...group.querySelectorAll('button')];
+  const logo = host.querySelector('.vbd-mark__button'), art = logo.querySelector('svg');
+  const card = host.querySelector('.vbd-about');
+  const camera = () => graph.engine.getCamera();
+  const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+  const pointer = (el, type, pointerType, x, y) => el.dispatchEvent(new PointerEvent(type,
+    { pointerType, pointerId: 12, isPrimary: true, button: 0, buttons: type === 'pointerdown' ? 1 : 0,
+      clientX: x, clientY: y, bubbles: true }));
+  let graphInput = 0;
+  host.querySelector('.graph-surface').addEventListener('pointerdown', () => { graphInput++; }, true);
+  for (const button of [plus, minus]) {
+    let captured;
+    // Синтетический указатель стенда не зарегистрирован браузером как физический.
+    button.setPointerCapture = (id) => { captured = id; };
+    button.hasPointerCapture = (id) => captured === id;
+    button.releasePointerCapture = () => { captured = null; };
+  }
+  try {
+    await frame();
+    const firstRight = group.getBoundingClientRect().right;
+    inset = 180; panelChanged();
+    check(firstRight - group.getBoundingClientRect().right === 60, 'graph zoom follows the visible edge');
+    check(getComputedStyle(group).opacity === '0.2', 'idle graph zoom opacity is 20 percent');
+    const point = plus.getBoundingClientRect();
+    const x = point.left + point.width / 2, y = point.top + point.height / 2;
+    group.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+    await until(() => getComputedStyle(group).opacity === '0.9', 'hover reaches 90 percent opacity');
+    const prev = camera();
+    for (const pointerType of ['mouse', 'pen', 'touch']) {
+      const before = camera().k;
+      pointer(plus, 'pointerdown', pointerType, x, y);
+      pointer(plus, 'pointerup', pointerType, x, y);
+      plus.dispatchEvent(new MouseEvent('click', { detail: 1 }));
+      check(Math.abs(camera().k / before - 1.12) < 1e-6, pointerType + ' tap zooms exactly one step');
+    }
+    check(graphInput === 0 && Math.abs(camera().cx - prev.cx) < 1e-6 && Math.abs(camera().cy - prev.cy) < 1e-6,
+      'zoom remains centered in the visible rect and does not interact with the graph surface');
+
+    pointer(plus, 'pointerdown', 'pen', x, y);
+    await wait(380);
+    const early = camera().k;
+    await wait(150);
+    const middle = camera().k;
+    await wait(440);
+    const late = camera().k;
+    await wait(150);
+    check(Math.log(camera().k / late) > Math.log(middle / early), 'held zoom gains speed over time');
+    pointer(plus, 'pointerup', 'pen', -10, -10);
+    await wait(650);
+    const released = camera().k;
+    await wait(100);
+    check(camera().k === released, 'pointerup outside stops the held zoom');
+
+    pointer(plus, 'pointerdown', 'touch', x, y);
+    await wait(320);
+    pointer(plus, 'pointercancel', 'touch', x, y);
+    const canceled = camera().k;
+    await wait(350);
+    check(camera().k === canceled, 'pointer cancellation stops zoom immediately');
+
+    check(plus.getAttribute('aria-label') === 'Zoom in' && minus.getAttribute('aria-label') === 'Zoom out',
+      'zoom buttons are named in English');
+    Lang.choose('ru');
+    check(plus.getAttribute('aria-label') === 'Приблизить' && minus.getAttribute('aria-label') === 'Отдалить',
+      'zoom button labels follow the selected language');
+    Lang.choose('en');
+
+    check(getComputedStyle(art).opacity === '0.15' && getComputedStyle(art).transitionDuration === '0.7s, 0.7s',
+      'VBD starts subdued with 700 ms transitions');
+    logo.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'pen' }));
+    await until(() => host.querySelector('.vbd-mark').hasAttribute('data-shine'), 'VBD shine starts after its rotation');
+    check(getComputedStyle(art).opacity === '1' && getComputedStyle(art).transform === 'matrix(1, 0, 0, 1, 0, 0)'
+      && getComputedStyle(logo.querySelector('.vbd-mark__sweep')).animationDuration === '1s'
+      && getComputedStyle(logo.querySelector('.vbd-mark__glow')).animationDuration === '1s',
+      'the horizontal VBD mark runs a one-second masked shine and glow');
+    logo.click();
+    check(!card.hidden && card.querySelectorAll('a[href^="mailto:"]').length === 2
+      && card.getBoundingClientRect().right < group.getBoundingClientRect().right,
+      'VBD card opens within the visible graph with both email addresses');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    check(card.hidden && document.activeElement === logo, 'Escape closes the VBD card and restores focus');
+  } finally { graph.onHide(); graph.unmount(); host.remove(); }
+}
+
 defineLanguages(); Lang.choose('en');
-globalThis.contentTestDone = (async () => { await composerCases(); await clockCases(); await graphCases(); })()
+globalThis.contentTestDone = (async () => { await composerCases(); await clockCases(); await graphCases(); await graphControlsCases(); })()
   .then(() => ({ ok: true, results, measurements }), error => ({ ok: false, error: error.stack, results, measurements }))
   .then(value => { document.querySelector('#results').textContent = JSON.stringify(value); return value; });

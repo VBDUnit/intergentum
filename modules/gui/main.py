@@ -76,11 +76,11 @@ ROOM_CREATED = ('after_kernel_create_agent_room_atomic', 'after_kernel_create_to
 
 
 def _subscriptions(ctx):
-    from kernel.activities import MESSAGE_ADDED_EVENTS
+    from kernel.activities import MESSAGE_ADDED_EVENTS, MESSAGE_CHANGED_EVENTS
     from kernel.events import FORM_ASYNC_TASK, FORM_SYNC
     from kernel.modules import ALL_MODULES_LOADED, MODULE_SETTINGS_CHANGED
     from kernel.snapshots import SNAPSHOT_LOADED, SNAPSHOT_LOADING
-    from modules.gui.handlers import ask, caption, confirm, content, contributions, links, reseat, settings
+    from modules.gui.handlers import ask, attachments, caption, confirm, content, contributions, links, reseat, settings
     state.SUBSCRIPTIONS = (
         *(ctx.kernel_subscribe_atomic(event, content.on_effectors_changed, FORM_SYNC) for event in
           ('after_kernel_register_effector_atomic', 'after_kernel_delete_effector_atomic',
@@ -99,7 +99,9 @@ def _subscriptions(ctx):
         ctx.kernel_subscribe_atomic(AGENT_CREATED, links.on_agent_created, FORM_ASYNC_TASK),
         *(ctx.kernel_subscribe_atomic(event, links.on_room_created, FORM_ASYNC_TASK) for event in ROOM_CREATED),
         ctx.kernel_subscribe_atomic(caption.EVENT, caption.on_activity_meta_changed, FORM_SYNC),
-        *(ctx.kernel_subscribe_atomic(event, ask.on_message_added, FORM_SYNC, 0) for event in MESSAGE_ADDED_EVENTS))
+        *(ctx.kernel_subscribe_atomic(event, ask.on_message_added, FORM_SYNC, 0) for event in MESSAGE_ADDED_EVENTS),
+        *(ctx.kernel_subscribe_atomic(event, attachments.on_feed_event, FORM_SYNC, 0)
+          for event in dict.fromkeys(MESSAGE_ADDED_EVENTS + MESSAGE_CHANGED_EVENTS)))
 
 
 def init(ctx):

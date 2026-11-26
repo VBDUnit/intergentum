@@ -196,15 +196,57 @@ body { background: var(--app-bg); }
 
 /* граф занимает всю панель; размер ему даёт хозяин (движок сам ничего не навязывает) */
 .graph-host { position: relative; flex: 1 1 auto; min-height: 0; }
-/* знак автора (app/vbd-mark.js): правый верхний угол графа, наискосок; мышь не ловит */
+.graph-surface { position: absolute; inset: 0; z-index: 0; }
+.graph-controls { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+
+.graph-zoom { position: absolute; right: 0; top: 50%; transform: translateY(-50%); z-index: 1;
+  display: grid; opacity: .2; transition: opacity 160ms ease-in-out; }
+.graph-zoom:is([data-hover], [data-pressed], :has(:focus-visible)) { opacity: .9; }
+.graph-zoom button { pointer-events: auto; touch-action: none; user-select: none; cursor: pointer;
+  width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); background: var(--app-bg); color: var(--ink);
+  font: 500 21px/1 var(--font-body, sans-serif); }
+.graph-zoom button:first-child { border-radius: 8px 0 0 0; }
+.graph-zoom button:last-child { border-radius: 0 0 0 8px; border-top: 0; }
+.graph-zoom button:focus-visible, .vbd-mark__button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.graph-zoom button:active { background: color-mix(in srgb, var(--ink) 12%, var(--app-bg)); }
 /* подсказка навигации (views/graph/nav-hint.js): одна строка вдоль низа графа, мелко и полупрозрачно; мышь не ловит */
 .nav-hint { position: absolute; left: 12px; right: 200px; bottom: 8px; z-index: 5; pointer-events: none; user-select: none;
   font: 11px/1.45 var(--font-body, sans-serif); color: var(--ink); opacity: 0.3;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* справа от подсказки всегда 200 px — там знак авторства */
 .nav-hint--author { left: auto; right: 12px; max-width: 176px; }
-.vbd-mark { position: absolute; top: 18px; right: 14px; width: 54px; height: auto; transform: rotate(32deg);
-  color: var(--vbd-mark); opacity: 0.15; pointer-events: none; user-select: none; z-index: 5; }
+/* Знак и карточка остаются у видимого края графа. Зона кнопки не поворачивается вместе с рисунком. */
+.vbd-mark { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.vbd-mark__button { position: absolute; top: 12px; right: 8px; display: grid; place-items: center; width: 66px; height: 43px;
+  pointer-events: auto; touch-action: manipulation; user-select: none; cursor: pointer; color: var(--vbd-mark);
+  background: none; border: 0; padding: 0; border-radius: 5px; }
+.vbd-mark__art { width: 54px; height: auto; transform: rotate(30deg); opacity: .15; pointer-events: none;
+  transition: transform 700ms ease-in-out, opacity 700ms ease-in-out; }
+.vbd-mark[data-active] .vbd-mark__art { transform: rotate(0deg); opacity: 1; }
+.vbd-mark__sweep { transform-box: view-box; }
+.vbd-mark[data-shine] .vbd-mark__sweep { animation: vbd-sweep 1000ms linear both; }
+@keyframes vbd-sweep { to { transform: translateX(148%); } }
+.vbd-mark__glow { position: absolute; inset: -3px 8px; opacity: 0; pointer-events: none;
+  background: radial-gradient(ellipse, var(--vbd-mark), transparent 68%); }
+.vbd-mark[data-shine] .vbd-mark__glow { animation: vbd-glow 1000ms linear; }
+@keyframes vbd-glow {
+  from { transform: translateX(-52%); opacity: 0; }
+  45% { opacity: .45; }
+  to { transform: translateX(52%); opacity: 0; }
+}
+.vbd-about { position: absolute; top: 59px; right: 14px; max-width: calc(100% - 28px); box-sizing: border-box;
+  display: grid; gap: 5px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--app-bg); color: var(--ink); box-shadow: 0 5px 24px #0003; pointer-events: auto;
+  font: 13px/1.4 var(--font-body, sans-serif); overflow-wrap: anywhere; }
+.vbd-about[hidden] { display: none; }
+.vbd-about h2 { margin: 0; font-size: 18px; }
+.vbd-about p { margin: 0; }
+.vbd-about__subtitle { white-space: pre-line; }
+.vbd-about a { color: var(--ink); text-underline-offset: 2px; width: fit-content; }
+@media (prefers-reduced-motion: reduce) {
+  .graph-zoom, .vbd-mark__art { transition: none; }
+  .vbd-mark[data-shine] :is(.vbd-mark__sweep, .vbd-mark__glow) { animation: none; }
+}
 
 /* заглушки */
 .placeholder { padding: var(--sp-2) var(--sp-4) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); }

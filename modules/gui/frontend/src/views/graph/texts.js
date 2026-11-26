@@ -19,6 +19,11 @@ export const graphTexts = defineTexts('graph', {
   arrange:  { en: 'Arrange all, including nodes not aligned with their parent\nShift+click — leave those where they are', ru: 'Упорядочить всё, включая ноды, которые не выравниваются относительно родителя\nShift+щелчок — их оставить на месте' },
 });
 
+export const zoomTexts = defineTexts('graphZoom', {
+  in: { en: 'Zoom in', ru: 'Приблизить' },
+  out: { en: 'Zoom out', ru: 'Отдалить' },
+});
+
 // приветственная плашка GUI-ноды
 export const guiTexts = defineTexts('gui', {
   hello:       { en: 'Hello!', ru: 'Привет!' },

@@ -45,9 +45,9 @@ import { createInView } from './in-view.js';
 import { installDropTarget } from './drop-target.js';
 import { createFileDrop } from './file-drop.js';
 import { installHiddenSync } from './hidden-sync.js';
-import { placeVbdMark } from '../../app/vbd-mark.js';
+import { installVbdMark } from '../../app/vbd-mark.js';
 import { placeNavHint } from './nav-hint.js';
-import { installKeyZoom } from './key-zoom.js';
+import { installGraphZoom } from './key-zoom.js';
 import { createModuleLines } from './commentary/module-lines.js';
 
 const FROM = 'graph';
@@ -62,7 +62,7 @@ export function createGraphView(params, ctx) {
   let attention = null, captions = null, sound = null, loopEffects = null;
   let holdTimer = 0;   // погашенная анимация (setScrubbing) — до него
   let engine = null, binding = null, content = null, linksLayer = null, linkDraw = null, offClock = null, offBus = [], visible = false;
-  let keyZoom = null, theses = null;
+  let zoom = null, vbd = null, surface = null, overlay = null, frame = null, theses = null;
   let inView = null, dropTarget = null, hiddenSync = null, cam = null, director = null, offDirClock = null;
   let overviewAfterTick = false;     // «упорядочить всё»: общий план — после тика, в котором движок пересчитал цели
 
@@ -71,8 +71,14 @@ export function createGraphView(params, ctx) {
   }
 
   return {
-    mount(host) {
-      host.classList.add('graph-host');
+    mount(container) {
+      frame = container;
+      frame.classList.add('graph-host');
+      const host = surface = document.createElement('div');
+      host.className = 'graph-surface';
+      overlay = document.createElement('div');
+      overlay.className = 'graph-controls';
+      frame.append(host, overlay);
       engine = R26.createEngine({
         autoRun: false,
         startScenario: false,
@@ -83,11 +89,11 @@ export function createGraphView(params, ctx) {
       });
       engine.onThemeApplied = (name, palette) => applyPalette(palette);
       engine.attach(host);
-      placeVbdMark(host);       // знак автора в правом верхнем углу графа (один элемент на страницу)
+      vbd = installVbdMark(overlay);
       placeNavHint(host, mirror);       // подсказка навигации в левом нижнем углу графа
-      keyZoom = installKeyZoom(engine); // «+» и «−» — зум с разгоном
+      zoom = installGraphZoom(engine, overlay);
       GraphRec.attach(engine);   // запись движений движка — прибор консоли «Запись»
-      host.__graph = { engine, get binding() { return binding; }, get highlight() { return highlight; }, get links() { return linksLayer; }, get hiddenSync() { return hiddenSync; }, get director() { return director; } };   // для отладки из консоли браузера
+      frame.__graph = { engine, get binding() { return binding; }, get highlight() { return highlight; }, get links() { return linksLayer; }, get hiddenSync() { return hiddenSync; }, get director() { return director; } };   // для отладки из консоли браузера
       engine.setTheme(Theme.get());
       applyPalette(engine.getTheme().palette);
       offBus.push(Theme.watch((name) => { engine.setTheme(name); engine.wakeUpDude(); Clock.wake(); }));
@@ -144,6 +150,7 @@ export function createGraphView(params, ctx) {
       if (ctx.panel) {
         const syncInsets = () => {
           const right = ctx.panel.cover;
+          overlay.style.right = right + 'px';
           if (right === engine.getViewInsets().right) return;
           engine.setViewInsets({ right });
           Clock.wake();
@@ -291,8 +298,8 @@ export function createGraphView(params, ctx) {
       });
     },
 
-    onShow() { visible = true; if (engine) engine.wakeUpDude(); Clock.wake(); },
-    onHide() { visible = false; },
+    onShow() { visible = true; zoom?.show(); if (engine) engine.wakeUpDude(); Clock.wake(); },
+    onHide() { visible = false; zoom?.hide(); vbd?.hide(); },
 
     unmount() {
       if (offClock) offClock();
@@ -301,7 +308,8 @@ export function createGraphView(params, ctx) {
       clearTimeout(holdTimer); holdTimer = 0;
       offBus = [];
       if (hiddenSync) hiddenSync.destroy();
-      if (keyZoom) { keyZoom.destroy(); keyZoom = null; }
+      zoom?.destroy(); zoom = null;
+      vbd?.destroy(); vbd = null;
       if (theses) { theses.destroy(); theses = null; }
       if (dropTarget) dropTarget.destroy();
       if (linkDraw) linkDraw.destroy();
@@ -317,6 +325,9 @@ export function createGraphView(params, ctx) {
       if (binding) binding.destroy();
       if (content) content.destroy();
       if (engine) { GraphRec.detach(engine); engine.detach(); }
+      if (frame) delete frame.__graph;
+      surface?.remove(); overlay?.remove();
+      frame = surface = overlay = null;
       engine = null; binding = null; content = null; highlight = null; linksLayer = null; linkDraw = null; inView = null; dropTarget = null; hiddenSync = null;
       cam = null; director = null; offDirClock = null;
     },
