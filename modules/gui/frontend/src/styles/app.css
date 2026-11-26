@@ -227,7 +227,7 @@ body { background: var(--app-bg); }
   transition: transform 700ms ease-in-out, opacity 700ms ease-in-out; }
 .vbd-mark:is([data-hover], [data-turned], :has(.vbd-mark__button:focus-visible)) .vbd-mark__art { opacity: 1; }
 .vbd-mark[data-hover]:not([data-turned]) .vbd-mark__art { transition-duration: 700ms, 150ms; }
-.vbd-mark[data-turned] .vbd-mark__art { transform: rotate(0deg); }
+.vbd-mark[data-turned] .vbd-mark__art { transform: rotate(0deg); transition-duration: 350ms, 700ms; }
 .vbd-mark__sweep { transform-box: view-box; }
 .vbd-mark[data-shine] .vbd-mark__sweep { animation: vbd-sweep 1000ms linear both; }
 @keyframes vbd-sweep { to { transform: translateX(148%); } }

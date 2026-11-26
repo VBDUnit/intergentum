@@ -375,6 +375,8 @@ async function graphControlsCases() {
     const badge = host.querySelector('.vbd-mark');
     const shine = () => badge.hasAttribute('data-shine');
     const flat = () => getComputedStyle(art).transform === 'matrix(1, 0, 0, 1, 0, 0)';
+    const turnDuration = () => art.getAnimations().find(animation => animation.transitionProperty === 'transform')
+      ?.effect.getTiming().duration;
     const enter = (el, relatedTarget = null) => el.dispatchEvent(new PointerEvent('pointerenter',
       { pointerType: 'pen', relatedTarget }));
     const leave = (el, relatedTarget = null) => el.dispatchEvent(new PointerEvent('pointerleave',
@@ -385,7 +387,7 @@ async function graphControlsCases() {
     check(!flat() && card.hidden && !shine(), 'hover leaves the mark tilted with the card closed');
 
     logo.click();
-    check(card.hidden && !shine(), 'click starts the turn before showing the card');
+    check(card.hidden && !shine() && turnDuration() === 350, 'click starts a 350 ms turn before showing the card');
     await until(() => !card.hidden, 'card starts to slide after the turn');
     check(flat() && !shine() && card.getAnimations().length === 1, 'the card slides after the mark is horizontal');
     await until(shine, 'shine starts after the card finishes sliding');
@@ -404,8 +406,8 @@ async function graphControlsCases() {
     check(!card.inert && !card.hidden, 'moving into the card keeps its links reachable');
     leave(badge, host.querySelector('.graph-surface'));
     await frame();
-    check(!shine() && !card.hidden && card.getAnimations().length === 1 && art.getAnimations().length >= 2,
-      'leaving the logo and card starts sliding, turning and fading together');
+    check(!shine() && !card.hidden && card.getAnimations().length === 1 && art.getAnimations().length >= 2
+      && turnDuration() === 700, 'leaving starts sliding, the 700 ms return turn, and fading together');
     await until(() => card.hidden && getComputedStyle(art).opacity === '0.15', 'card closes and the mark fades');
     logo.click();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
