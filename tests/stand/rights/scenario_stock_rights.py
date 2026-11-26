@@ -228,6 +228,8 @@ CLOSED = {'isolation', 'reminder_scope', 'reminder_operation', 'list_format', 'o
 CASES[('*', 'write_mode')] = (['auto', 'text'], ['', 'binary', 'attachment', 'AUTO', 'text ', 'text\n', 'guess'])
 CASES[('*', 'read_mode')] = (['auto', 'text', 'attachment', 'AUTO', 'Text', 'ATTACHMENT'],
                             ['', 'binary', 'text ', 'text\n', 'guess'])
+_stamp_accept, _stamp_reject = CASES[('*', 'expect')]
+CASES[('*', 'expect_or_empty')] = (['', *_stamp_accept], [' ', *[value for value in _stamp_reject if value]])
 
 #: (тул, аргумент) → ключ набора примеров; аргумента нет — ключ — его имя.
 KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'additional_roles'): 'role',
@@ -251,6 +253,7 @@ KIND = {('create_agent', 'additional_roles'): 'role', ('create_agent_room', 'add
         ('move_file', 'destination'): 'path', ('list_dir', 'filter'): 'name_mask', ('list_dir', 'format'): 'list_format',
         ('get_file_info', 'format'): 'list_format', ('list_dir', 'max_depth'): 'tree_depth',
         ('write_binary_file', 'content'): 'one_chunk', ('apply_diff', 'dry_run'): 'flag', ('copy_file', 'overwrite'): 'flag',
+        ('apply_diff', 'expect'): 'expect_or_empty',
         ('delete_file', 'recursive'): 'flag'}
 #: Уже ограниченные до разбора и не переписанные — проверяются своими тестами модулей.
 OWN_TESTS = {('send_message', 'target_activity_id'), ('send_message_interroom', 'target_activity_id'),

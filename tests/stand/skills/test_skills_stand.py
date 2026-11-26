@@ -10,8 +10,11 @@ import asyncio
 import importlib
 import os
 import shutil
+from pathlib import Path
 from types import SimpleNamespace
 
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL
 from sync.async_floor import AsyncManualResetEvent
 from tests.stand.skills._support import COPIES, MODULE, SHELF, TESTER, SkillsStandCase, as_module, module_set, skill_text
@@ -314,6 +317,41 @@ class LoadTest(SkillsStandCase):
     async def test_unknown_skill(self):
         answer = await self.load('nothing-here')
         self.assertIn('There is no skill named', answer.text)
+
+
+class FilesSkillTest(SkillsStandCase):
+    async def test_apply_diff_expect_with_stock_grant(self):
+        agent = self.agent()
+        loaded = await self.tool(agent, 'load_skill', (('skill_name', 'files'),))
+        self.assertIn('Skill files loaded', loaded.text)
+
+        cases = (
+            (None, 'new\n', ''),
+            ('""', 'new\n', ''),
+            ('|-\n', 'new\n', ''),
+            ('" "', 'old\n', 'refused by the pre-launch check'),
+            ('"garbage"', 'old\n', 'refused by the pre-launch check'),
+            ('"1:1"', 'old\n', 'changed since it was read'),
+        )
+        for index, (expect, content, diagnostic) in enumerate(cases):
+            with self.subTest(expect=expect):
+                target = Path(self.workspace, f'apply-diff-expect-{index}.md')
+                target.write_text('old\n', encoding='utf-8')
+                text = (f'tool: apply_diff\npath: {target.name}\ndiff: |\n'
+                        '  <<<<<<< SEARCH\n  old\n  =======\n  new\n  >>>>>>> REPLACE\n')
+                if expect is not None:
+                    text += f'expect: {expect}\n'
+                before = set(self._finished)
+                with as_module(TESTER):
+                    self.acts.kernel_add_message_atomic(agent, Message((TextChunk(text),), author=agent))
+                self.assertTrue(await self.wait_for(lambda: self._finished.keys() - before))
+                [activity] = self._finished.keys() - before
+                await self.wait_gone(self.kernel, activity)
+                reply = ''.join(chunk.text for chunk in self._last[activity].chunks_non_atomic()
+                                if isinstance(chunk, TextChunk))
+                self.assertEqual(target.read_text(encoding='utf-8'), content, reply)
+                if diagnostic:
+                    self.assertIn(diagnostic, reply)
 
 
 class LoadWithoutRolesTest(SkillsStandCase):

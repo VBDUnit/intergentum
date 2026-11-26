@@ -391,47 +391,52 @@ tools:
           case_sensitive: false
       expect:
         constraint: |
-          assert: bool.all
+          assert: bool.at_least_n
+          n: 1
           inners:
-            - assert: str.length_in_range
-              min: 3
-              max: 64
-            - assert: str.chars_only_from
-              chars: "0123456789abcdef:"
-            - assert: str.split_at_least_n
-              separators: [":"]
-              n: 2
-              inner:
-                assert: any.is_provided
-            - assert: bool.not
-              inner:
-                assert: str.split_at_least_n
-                separators: [":"]
-                n: 4
-                inner:
-                  assert: any.is_provided
-            - assert: str.split_nth_asserts
-              separators: [":"]
-              n: 1
-              inner:
-                assert: bool.all
-                inners:
-                  - assert: str.length_in_range
-                    min: 1
-                    max: 20
-                  - assert: str.chars_only_from
-                    chars: "0123456789"
-            - assert: str.split_nth_asserts
-              separators: [":"]
-              n: 2
-              inner:
-                assert: bool.all
-                inners:
-                  - assert: str.length_in_range
-                    min: 1
-                    max: 20
-                  - assert: str.chars_only_from
-                    chars: "0123456789"
+            - assert: str.value_in
+              values: [""]
+            - assert: bool.all
+              inners:
+                - assert: str.length_in_range
+                  min: 3
+                  max: 64
+                - assert: str.chars_only_from
+                  chars: "0123456789abcdef:"
+                - assert: str.split_at_least_n
+                  separators: [":"]
+                  n: 2
+                  inner:
+                    assert: any.is_provided
+                - assert: bool.not
+                  inner:
+                    assert: str.split_at_least_n
+                    separators: [":"]
+                    n: 4
+                    inner:
+                      assert: any.is_provided
+                - assert: str.split_nth_asserts
+                  separators: [":"]
+                  n: 1
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: str.length_in_range
+                        min: 1
+                        max: 20
+                      - assert: str.chars_only_from
+                        chars: "0123456789"
+                - assert: str.split_nth_asserts
+                  separators: [":"]
+                  n: 2
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: str.length_in_range
+                        min: 1
+                        max: 20
+                      - assert: str.chars_only_from
+                        chars: "0123456789"
       encoding:
         constraint: |
           assert: str.value_in
@@ -821,6 +826,7 @@ diff: |
 - After writing: `get_file_info(path=…)` — the file is there and its size is not zero.
 - Changing an existing file: take its stamp from `get_file_info` before reading the text and pass it as `expect`
   to `apply_diff` or `write_file`. If the file changes in the meantime, read it again before preparing a new change.
+  For `apply_diff`, omit `expect` or use `""` if you have no stamp.
 - Before deleting: `get_file_info` — it is the file you think it is. Delete a folder (`recursive="true"`) only when
   the task says so.
 

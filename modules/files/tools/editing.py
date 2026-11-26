@@ -185,7 +185,7 @@ async def apply_diff(path, diff, dry_run=None, expect=None, encoding=None):
     if foreign:
         raise refuse('diff_one_file', path=target_path, other=', '.join(sorted(foreign)))
     async with locked(target_path):
-        target = await _read_target(target_path, encoding, expect)
+        target = await _read_target(target_path, encoding, None if expect == '' else expect)
         return await _apply(patch, {target_path: target}, dry)
 
 
