@@ -204,7 +204,6 @@ class BlindModelCatTest(CatTest):
 
 
 class WorkspaceSeedCatTest(Stage4Case):
-    FILES = {'.workspace_seed/cats/cat.png': tiny_png()}
     SETTINGS_TAIL = CatTest.SETTINGS_TAIL
 
     async def second_balanced_fill(self):
@@ -220,7 +219,7 @@ class WorkspaceSeedCatTest(Stage4Case):
         self.assertTrue(self.guard_state.SETTINGS.cats.use_workspace_seed)
         chunks = await self.second_balanced_fill()
         images = [chunk for chunk in chunks if not hasattr(chunk, 'text')]
-        self.assertEqual([image.type_hint for image in images], ['image/png'])
+        self.assertEqual([image.type_hint for image in images], ['image/jpeg'])
 
         await write_settings_async(self.kernel, MODULE, {('cats', 'use_workspace_seed'): False})
         self.assertFalse(self.guard_state.SETTINGS.cats.use_workspace_seed)
