@@ -118,6 +118,16 @@ class ExecutorsSeeFeedPoints(ToolsAsyncContractCase):
         self.assertEqual(bytes(self.results(feed)['heavy.txt'].try_read(0, 16)), b'ATTACHED PAYLOAD')
         self.assert_no_warnings(self.kernel)
 
+    async def test_typhon_heavy_delivers_the_selected_line_endings(self):
+        feed = await self.call(
+            'run_python',
+            script='with open(output_dir + "/lines.txt", "w", **{"newline": "\\r\\n"}) as f:\n'
+                   '    f.write("one\\ntwo\\n")\n')
+        self.assertIn('lines.txt', self.results(feed), self.text_of(feed))
+        recipient = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(self.root).messages
+        result = self.results(recipient)['lines.txt']
+        self.assertEqual(bytes(await result.read_all_async()), b'one\r\ntwo\r\n')
+
     async def test_python_scripts(self):
         await self.ready('python_scripts')
         feed = await self.call('run_python_full',

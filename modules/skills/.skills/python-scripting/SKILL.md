@@ -53,6 +53,20 @@ expression: |
   sum(range(n + 1))
 ~~~
 
+Both Python tools accept `import re` at module level. Use `*items` for positional arguments and
+`**options` for named arguments, or to build a collection such as `[*items]` or `{**options}`.
+
+```python
+import re
+
+def collect(head, *tail):
+    return (head, tail)
+
+assert collect(**{"head": "alpha"}) == ("alpha", ())
+assert collect(*["alpha", "beta", "beta"]) == ("alpha", ("beta", "beta"))
+assert re.search(r"\d+", "edge 12").group() == "12"
+```
+
 A short script that reads one text attachment. Replace both names in the example with the actual name and agent ID.
 Use this form when file functions are available in `run_python`.
 
@@ -81,8 +95,12 @@ script: |
   paths start at the working folder. Use `w` for write access and `rw` when both are required and allowed.
 - For an optional declared value, use `getattr(obj, name, default)`. Use `dir(obj)` for the declared
   names and `hasattr(obj, name)` to check a declaration. Call methods directly with `obj.method(...)`.
-- Use a loop or a top-level `def` for code that needs a `lambda` or a nested function. For fixed-size
-  unpacking inside a literal, list the elements, for example `(rgb[0], rgb[1], rgb[2], 1.0)`.
+- Give each parameter a value once. `collect("alpha", **{"head": "beta"})` raises `TypeError`.
+  In a function declaration, list named parameters explicitly. A final `*tail` collects extra positional values.
+- Use a loop or a top-level `def` for code that needs a `lambda` or a nested function.
+- In `run_python`, when file functions are available, use `with open(source, newline="") as stream`
+  and `stream.readline()` to keep the first line's original ending. Use `newline="\n"` when writing a file
+  that requires LF on every platform.
 - For an optional file, check the exact path with `os.path.exists` when available or catch the documented
   missing-file exception around the read. Keep that handler narrow.
 

@@ -109,11 +109,9 @@ would show; plain `float` is far faster."""
 # НЕВЕРЕН» — удар по самой цепочке рассуждения.
 # ⚠ 0.9.0: `import` появился (только для модулей прогона), и прежнее «There is no `import`»
 # стало бы ложью. Удар по цепочке рассуждения сохранён: модули ЕСТЬ без импорта.
-_ВРЕЗКА_ПРО_МОДУЛИ = """> **This is the single most common thing people miss.** Without an `import` line the
-> natural conclusion — "so there are no modules" — is WRONG. The modules listed above are
-> always present, fully working: write `math.sin(x)` directly. It is not needed to import
-> them; `import math` is accepted and changes nothing. Modules not listed here are not
-> available in this environment."""
+_ВРЕЗКА_ПРО_МОДУЛИ = """> Use `math` directly and `import re` for regular expressions.
+> `tre` remains available for existing scripts. Imports bind only the modules available
+> to the current run."""
 
 
 # ⚠ Строка `files` — ОТДЕЛЬНОЙ константой: при файлах скрипта (`script_files`) её нет, а
@@ -124,7 +122,7 @@ _СТРОКА_БЕЗ_ФАЙЛОВ = "files         no open(), no paths, no file 
 _ЧЕГО_НЕТ = """## WHAT IS FORBIDDEN HERE
 
 ```
-import        of the modules above works but is not needed; other modules are not available
+import        use import re and the imports listed for the current run
 class         blocked
 lambda        blocked: a function cannot be passed or stored here
 except*       blocked; ExceptionGroup is not available
@@ -150,6 +148,15 @@ missing public imported names raise ImportError. Neither loads code from outside
 listed modules. Private imports, relative imports and import * remain blocked.
 Function declarations still belong at the top level, outside blocks.
 
+### Argument and collection unpacking
+
+Use `f(*items, **options)` to supply positional and named arguments. Named argument
+keys are strings and each name may occur once. Use `[*items]`, `(*items,)`,
+`{*items}` and `{**options}` to build collections. A later dictionary entry replaces
+an earlier value for the same key.
+
+Use `a @ b` when the declared package documents that operation for those types.
+
 ### Subroutines: `def` works, with rules
 
 ```
@@ -167,6 +174,7 @@ area(3, 4)
 
 ```
 def name(a, b=1):   parameters may have defaults; call with f(2, b=3)
+def name(a, *rest): extra positional arguments are collected in rest, a tuple
 return value       optional — without it, the LAST EXPRESSION is the value
 global name        write to an outer variable; without it, assignment makes a local one
 ```
@@ -189,7 +197,7 @@ What is forbidden in functions here:
 
 ```
 nested def         functions live only at the top level
-*args / **kwargs   list the parameters by name
+**kwargs in def    declare the named parameters explicitly
 f without ()       a function is not a value: it cannot be passed or stored
 decorators         none
 closures           none
@@ -366,6 +374,10 @@ os.path.exists  os.path.isfile  os.path.isdir  os.path.getsize
 os.path.join  os.path.basename  os.path.dirname  os.path.splitext
 ```
 
+Use `open(path, newline="")` to preserve line endings on read. The default normalizes
+CRLF and CR to LF on read and uses the system separator on write. Pass
+`newline="\\n"` for LF or `newline="\\r\\n"` for CRLF on write.
+
 `os` is already here, no import needed.
 
 A missing file raises `FileNotFoundError`: catch it with `try/except` or check first
@@ -424,23 +436,12 @@ Read them: they are written to be acted on, not just to refuse."""
 # дописать потом.
 _ПОЯСНЕНИЯ_МОДУЛЕЙ = {
     "math": "the full module",
-    # ⚠ Раньше здесь стояло «behaves like Python's `re`» — преуменьшение того же рода, что было
-    # с `math`: сказали меньше, чем есть. И это преуменьшение ПРО БЕЗОПАСНОСТЬ, а не про
-    # полноту: атомарные группы и притяжательные кванторы — защита от катастрофического
-    # бэктрекинга. Модель, прочитавшая «как `re`», их не напишет (в `re` их нет) и сделает
-    # уязвимую регулярку там, где могла бы безопасную. А у нас движок со своей ВМ и растущим
-    # тарифом за шаг: злая регулярка потратит весь запас, а не просто отработает медленно.
-    #
-    # Список ниже собран из парсера и ПРОВЕРЕН ЗАПУСКОМ, все 21 конструкция. Обещать в
-    # промпте то, чего нет, хуже, чем промолчать: первое даёт потерянный прогон, второе —
-    # просто менее эффективный код.
-    "tre": ("regular expressions, used instead of `re`: everything `re` has, PLUS PCRE "
-            "features (see below)"),
+    "re": "regular expressions, available with `import re`",
 }
 
 # Раздел про PCRE — рукописный, потому что это не список имён, а рассказ о возможностях.
-# Ставится сразу после членов `tre`.
-_PCRE = """**`tre` is stronger than `re`.** These all work and are worth using:
+# Ставится после членов `re`.
+_PCRE = """**Regular expression features**
 
 ```
 (?>...)          atomic group: no backtracking into it
@@ -455,14 +456,8 @@ a{1,3}+          possessive counted repeat
 (?i:...)         flags scoped to a group; (?-i:...) turns them off
 ```
 
-⚠ **The first two lines are about SAFETY, not convenience.** Atomic groups and possessive
-quantifiers are the standard defence against catastrophic backtracking. Here each further step
-of a match is heavier than the one before, so a pattern that backtracks exponentially does
-not merely run slow — it STOPS THE WHOLE RUN.
-
-If a quantifier does not need to give characters back, make it possessive. If a group does not
-need to be re-entered, make it atomic. `(?>\\w+)@` instead of `\\w+@` is no harder to write
-and removes a whole class of failure."""
+Prefer atomic groups or possessive quantifiers when matched characters do not
+need to be reconsidered. This can prevent excessive backtracking."""
 
 # Сколько имён в строке при перечислении. Читателю-модели удобнее плотные строки, но слишком
 # длинные ломают перенос в чужих просмотрщиках.
@@ -503,10 +498,10 @@ def _модули():
     from .values import DANGER_regex as _re
 
     найденные = []
-    for имя in sorted(_b._MODULES):
+    for имя in sorted(имя for имя in _b.import_modules() if имя != "tre"):
         if имя == "math":
             члены = sorted(set(_math._DISPATCH) | set(_math._CONSTS))
-        elif имя == "tre":
+        elif имя == "re":
             члены = sorted(_re._RE_DISPATCH)
         else:
             члены = []
@@ -580,7 +575,7 @@ def _раздел_встроенных():
 def _раздел_модулей():
     модули = _модули()
     имена = [и for и, _ in модули]
-    заголовок = "## ⚠ MODULES: %s — ALREADY HERE, NO IMPORT" % (
+    заголовок = "## MODULES: %s" % (
         " AND ".join("`%s`" % и for и in имена) if имена else "none")
 
     строки = [заголовок, ""]
@@ -602,7 +597,7 @@ def _раздел_модулей():
         строки.append("```")
         строки.append("")
     строки.append(_ВРЕЗКА_ПРО_МОДУЛИ)
-    if any(и == "tre" for и, _ in модули):
+    if any(и == "re" for и, _ in модули):
         строки.append("")
         строки.append(_PCRE)
     return "\n".join(строки)

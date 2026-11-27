@@ -5,7 +5,7 @@
 
 `import` в языке НИЧЕГО НЕ ЗАГРУЖАЕТ. Модули — значения, уже существующие в прогоне:
 
-    math, tre               всегда
+    math, re, tre           всегда доступны для импорта
     os, os.path             при файлах скрипта (`script_files`)
     модули фасадов          `python_modules` фасадов, ВЫДАННЫХ ЭТОМУ ПРОГОНУ
 
@@ -29,7 +29,6 @@ from ..errors import TyphonError, ErrorKind
 
 # Подсказки для частых модулей, которых нет: модель пишет их по привычке.
 _ПОДСКАЗКИ = {
-    "re": "Use `tre` instead -- it is already available: `tre.search(p, s)`",
     "random": "There is no randomness here; your instructions show the sine hash",
 }
 

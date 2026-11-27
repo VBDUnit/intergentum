@@ -235,15 +235,17 @@ class CatalogTest(HeavyStandCase):
             self.assertIn('import', language)
             self.assertEqual('no open()' in language, not files, files)
             rendered = {}
-            for lod in (1.0, 0.0):
+            for lod in (1.0, 0.5, 0.0):
                 options = dataclasses.replace(TEMPLATE_ONLY, lod=lod)
                 template = self.kernel.kernel_parse_text_template_non_atomic(tool.DESCRIPTION['en'], options)
                 keys = self.kernel.kernel_get_template_data_names_non_atomic(template)
                 values = api.get_tool_description_variable_value(keys, TOOL, None, None)
                 rendered[lod] = await self.kernel.kernel_render_text_async(template, dict(values), options)
+                self.assertEqual('open(path, newline="")' in rendered[lod], files, (files, lod))
+                self.assertIn('Use `import re` at module level', rendered[lod])
             self.assertIn(language.strip()[:200], rendered[1.0])
             self.assertNotIn(language.strip()[:200], rendered[0.0])
-            self.assertIn("`import` works for `math`, `tre` and the declared packages' modules", rendered[0.0])
+            self.assertIn("`import` works for `math`, `re`, `tre` and the declared packages' modules", rendered[0.0])
             self.assertEqual('Files: open(), with, os, os.path' in rendered[0.0], files, files)
             self.assertEqual('No open()' in rendered[0.0], not files, files)
             self.assertNotIn('There is no `import`', rendered[1.0])

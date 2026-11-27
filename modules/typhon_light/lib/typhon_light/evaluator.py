@@ -23,6 +23,7 @@ from .lang.parser import _ЭТО_НЕ_PYTHON
 from .lang import tokenize, parse
 from .serotonin import Serotonin
 from .values import DANGER_ops as ops
+from .values.DANGER_argbind import _АРГУМЕНТЫ_БИТ
 from .values import DANGER_render as render
 from .values import DANGER_convert as convert
 from .errors import TyphonError, ErrorKind
@@ -383,11 +384,17 @@ class Evaluator:
         с лёгким, а раздельные счётчики эту разницу скрывали бы: каждый видел бы
         свою половину, а питоновский стек платит за произведение."""
         from .values.DANGER_argbind import bind_function
-        аргументы = bind_function(self.serotonin, функция.имя, функция.параметры,
-                                  функция.default_exprs, функция.defaults, аргументы, kwargs or {})
+        vararg = функция.node.vararg
+        аргументы, rest = bind_function(
+            self.serotonin, функция.имя, функция.параметры, функция.default_exprs,
+            функция.defaults, аргументы, kwargs or {}, variadic=vararg is not None)
         self.serotonin.stress(1)                              # пол: плата за сам вызов
         self.serotonin.stress(len(функция.параметры))         # раскладка аргументов по именам
         локальные = dict(zip(функция.параметры, аргументы))
+        if vararg is not None:
+            self.serotonin.stress(1)
+            self.serotonin.stress(len(vararg))
+            локальные[vararg] = rest
         # Имена, которым в теле ПРИСВАИВАЮТ, считаются локальными с самого начала — как в
         # Python, где это решает компилятор. Без предварительного сбора рецепт про `global`
         # не сработал бы: `_name` не знал бы, что имя присваивается ниже по телу, и выдал
@@ -399,7 +406,7 @@ class Evaluator:
         # работой вызова: функция с тысячами присваиваний и `return` в первой строке иначе
         # копировала бы тысячи имён за копейки на вызов.
         self.serotonin.stress(len(присваиваемые))
-        self._кадры.append({"локальные": set(функция.параметры) | присваиваемые,
+        self._кадры.append({"локальные": set(локальные) | присваиваемые,
                             "глобальные": set(),
                             "имена": локальные})
         # Пространство имён подменяется на локальное текущего вызова; внешние читаются
@@ -613,7 +620,7 @@ class Evaluator:
         from .values import DANGER_imports as imports
         if node.level:
             raise TyphonError(ErrorKind.PYTHON_MISMATCH,
-                              "relative imports are blocked; use math or tre", node.pos, mismatch="import")
+                              "relative imports are blocked; use math or re", node.pos, mismatch="import")
         if node.names and node.names[0][0] == "*":
             raise TyphonError(ErrorKind.PYTHON_MISMATCH,
                               "import * is blocked; import names one by one", node.pos, mismatch="import-star")
@@ -1057,21 +1064,42 @@ class Evaluator:
 
     # ───────── коллекции и доступ ─────────
 
+    def _sequence_elements(self, nodes, *, for_call=False):
+        elements = []
+        for node in nodes:
+            if isinstance(node, ast.Starred):
+                self.serotonin.stress(1)
+                values = ops.iter_stream(self.serotonin, self.eval_node(node.value))
+            else:
+                values = (self.eval_node(node),)
+            for value in values:
+                if for_call:
+                    self.serotonin.stress_magnitude(len(elements) + 1, _АРГУМЕНТЫ_БИТ)
+                self.serotonin.stress(1)
+                elements.append(value)
+        return elements
+
+    def _mapping_pairs(self, node):
+        self.serotonin.stress(1)
+        return ops.unpack_mapping(self.serotonin, self.eval_node(node.value))
+
     def _list(self, node):
-        items = [self.eval_node(e) for e in node.elts]
-        return ops.make_list(self.serotonin, items)          # стресс за коллекцию — внутри
+        return ops.make_list(self.serotonin, self._sequence_elements(node.elts))
 
     def _tuple(self, node):
-        items = [self.eval_node(e) for e in node.elts]
-        return ops.make_tuple(self.serotonin, items)
+        return ops.make_tuple(self.serotonin, self._sequence_elements(node.elts))
 
     def _dict(self, node):
         pairs = []
-        for k_node, v_node in zip(node.keys, node.values):
-            key = self.eval_node(k_node)
-            value = self.eval_node(v_node)
-            pairs.append((key, value))
-        return ops.make_dict(self.serotonin, pairs)          # проверка ключей + стресс — внутри
+        for key, value in zip(node.keys, node.values):
+            if key is None:
+                for pair in self._mapping_pairs(value):
+                    self.serotonin.stress(1)
+                    pairs.append(pair)
+            else:
+                self.serotonin.stress(1)
+                pairs.append((self.eval_node(key), self.eval_node(value)))
+        return ops.make_dict(self.serotonin, pairs)
 
     def _subscript(self, node):
         container = self.eval_node(node.value)
@@ -1090,6 +1118,29 @@ class Evaluator:
 
     # ───────── вызовы ─────────
 
+    def _call_arguments(self, arg_nodes, kw_nodes):
+        args = self._sequence_elements(arg_nodes, for_call=True)
+        kwargs = {}
+        for node in kw_nodes:
+            if isinstance(node, ast.MappingUnpack):
+                pairs = self._mapping_pairs(node)
+            else:
+                pairs = ((node.arg, self.eval_node(node.value)),)
+            for name, value in pairs:
+                self.serotonin.stress(1)
+                if not isinstance(name, str):
+                    raise TyphonError(ErrorKind.TYPE, "keywords must be strings",
+                                      node.pos, guest_type="TypeError")
+                self.serotonin.stress(len(name))
+                if name in kwargs:
+                    raise TyphonError(ErrorKind.TYPE,
+                                      "got multiple values for keyword argument %r" % name[:120],
+                                      node.pos, guest_type="TypeError")
+                self.serotonin.stress_magnitude(len(kwargs) + 1, _АРГУМЕНТЫ_БИТ)
+                self.serotonin.stress(1)
+                kwargs[name] = value
+        return args, kwargs
+
     def _call(self, node):
         func = node.func
         if isinstance(func, ast.Attribute):
@@ -1107,18 +1158,7 @@ class Evaluator:
         # метод, не принимающий именованных аргументов, отвергнет их там же чистой ошибкой.
         value = self.eval_node(attr_node.value)
         method = ops.resolve_method(self.serotonin, value, attr_node.attr)   # нет метода → чистая ошибка
-        args = [self.eval_node(a) for a in arg_nodes]
-        kwargs = {}
-        for kw in kw_nodes:
-            kwargs[kw.arg] = self.eval_node(kw.value)
-        # Два слагаемых — два списания. Переменная `extra`, собранная сложением,
-        # была обходом правила: величина складывалась целиком до единственной проверки.
-        #
-        # Гейт по величине не нужен ни там, ни там: число аргументов вызова задано ГРАММАТИКОЙ
-        # разобранного кода, каждый из них уже стоил разбора и вычисления. Длинным числом
-        # стать не может.
-        self.serotonin.stress(len(args))                # стресс за позиционные (база 1 в resolve_method)
-        self.serotonin.stress(len(kwargs))              # и за именованные — отдельно
+        args, kwargs = self._call_arguments(arg_nodes, kw_nodes)
         return method(self.serotonin, args, kwargs)         # value уже привязан внутри (см. resolve_method)
 
     def _call_named(self, name_node, arg_nodes, kw_nodes):
@@ -1129,14 +1169,12 @@ class Evaluator:
         # переменная с тем же именем её не затеняет и наоборот.
         функция = self.функции.get(name)
         if функция is not None:
-            аргументы = [self.eval_node(a) for a in arg_nodes]
-            kwargs = {kw.arg: self.eval_node(kw.value) for kw in kw_nodes}
+            аргументы, kwargs = self._call_arguments(arg_nodes, kw_nodes)
             return self._вызвать_функцию(функция, аргументы, name_node.pos, kwargs)
         if name in self.names or (self._кадры and (name in self._внешние or name in self._кадры[-1]["локальные"])):
             value = self._name(name_node)
             if exceptions.type_name(value) is not None:
-                args = [self.eval_node(a) for a in arg_nodes]
-                kwargs = {kw.arg: self.eval_node(kw.value) for kw in kw_nodes}
+                args, kwargs = self._call_arguments(arg_nodes, kw_nodes)
                 if kwargs:
                     raise TyphonError(ErrorKind.TYPE, "exception constructors take no keyword arguments", guest_type="TypeError")
                 return exceptions.create(self.serotonin, value, args)
@@ -1145,22 +1183,17 @@ class Evaluator:
         if name in self._прозвища:
             module, member = self._прозвища[name]
             method = ops.resolve_method(self.serotonin, module, member)
-            args = [self.eval_node(a) for a in arg_nodes]
-            kwargs = {kw.arg: self.eval_node(kw.value) for kw in kw_nodes}
+            args, kwargs = self._call_arguments(arg_nodes, kw_nodes)
             return method(self.serotonin, args, kwargs)
         exception_type = exceptions.type_by_name(name)
         if exception_type is not None:
-            args = [self.eval_node(a) for a in arg_nodes]
-            kwargs = {kw.arg: self.eval_node(kw.value) for kw in kw_nodes}
+            args, kwargs = self._call_arguments(arg_nodes, kw_nodes)
             if kwargs:
                 raise TyphonError(ErrorKind.TYPE, "exception constructors take no keyword arguments", guest_type="TypeError")
             return exceptions.create(self.serotonin, exception_type, args)
         if not builtins.is_builtin(name):
             raise _имя_не_найдено(name, name_node.pos)
-        args = [self.eval_node(a) for a in arg_nodes]
-        kwargs = {}
-        for kw in kw_nodes:
-            kwargs[kw.arg] = self.eval_node(kw.value)
+        args, kwargs = self._call_arguments(arg_nodes, kw_nodes)
         try:
             return builtins.call(self, name, args, kwargs)
         except TyphonError as error:
@@ -1187,7 +1220,7 @@ class Evaluator:
         return ops.make_dict(self.serotonin, pairs)
 
     def _set(self, node):
-        elements = [self.eval_node(e) for e in node.elements]
+        elements = self._sequence_elements(node.elements)
         return ops.make_set(self.serotonin, elements)            # дедуп + проверка элементов внутри
 
     def _setcomp(self, node):

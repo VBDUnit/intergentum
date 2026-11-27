@@ -22,7 +22,7 @@
 
 import unicodedata
 
-from .tokens import Tok, Token, KEYWORDS, _FStringToken
+from .tokens import Tok, Token, KEYWORDS
 from ..errors import TyphonError, ErrorKind, Position
 from ..values.DANGER_parse_numbers import parse_int_digits, parse_float_text
 
@@ -34,10 +34,10 @@ _DIGITS = "0123456789"
 
 # Операторы и пунктуация. Сортируем по длине (длинные сперва) — жадное совпадение.
 _OPERATORS = sorted([
-    "**=", "//=", ">>=", "<<=",
+    "**=", "//=", ">>=", "<<=", "@=",
     "**", "//", "<<", ">>", "<=", ">=", "==", "!=", ":=",
     "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
-    "+", "-", "*", "/", "%", "&", "|", "^", "~",
+    "+", "-", "*", "/", "@", "%", "&", "|", "^", "~",
     "<", ">", "=", "(", ")", "[", "]", "{", "}",
     ",", ":", ".", ";",
 ], key=len, reverse=True)
@@ -99,11 +99,9 @@ class _Lexer:
             self.col += 1
         return c
 
-    def _emit(self, type_, value, position, *, body_pos=None):
+    def _emit(self, type_, value, position):
         self.serotonin.stress(1)            # стресс за токен
-        token = (Token(type_, value, position) if body_pos is None
-                 else _FStringToken(type_, value, position, body_pos))
-        self.tokens.append(token)
+        self.tokens.append(Token(type_, value, position))
 
     def _error(self, message, position=None):
         raise TyphonError(ErrorKind.SYNTAX, message, position or self._pos(), guest_type="SyntaxError")
@@ -230,23 +228,6 @@ class _Lexer:
                     self.bracket -= 1
                 self._emit(Tok.OP, op, start)
                 return
-        if self._peek() == "@":
-            # Декоратор падал ещё в лексере: `@` не входит в набор операторов, и наружу шло
-            # «неожиданный символ '@'». Формально верно, по смыслу бесполезно — языковая
-            # модель пишет декораторы рефлекторно и должна получить объяснение, а не отчёт
-            # о неизвестном символе. Ловим здесь, потому что до парсера дело не доходит.
-            # Расхождение с Python, а не синтаксическая ошибка: `@dec` — правильный
-            # питоновский код. Вид и признак те же, что у парсера; текст держится единого
-            # устройства (что нет, почему, чем заменить, плюс общая приписка).
-            from .parser import _ЭТО_НЕ_PYTHON, _ДЕКОРАТОР
-            raise TyphonError(
-                ErrorKind.PYTHON_MISMATCH,
-                # `@` в Python — И декоратор, И матричное умножение (PEP 465). Текст
-                # называет оба: сказав только про декораторы, мы сбили бы с толку того, кто
-                # написал `a @ b` над матрицами — он бы не понял, при чём тут обёртки.
-                "`@`: %s. There is also no matrix multiplication operator -- `@` between "
-                "values does not work either. %s" % (_ДЕКОРАТОР[1], _ЭТО_НЕ_PYTHON),
-                start or self._pos(), mismatch=_ДЕКОРАТОР[0])
         self._error("invalid character %r" % self._peek(), start)
 
     # ───────── числа ─────────
@@ -481,7 +462,6 @@ class _Lexer:
         """f-строка: захватываем СЫРОЙ шаблон между кавычками, отслеживая `{…}`, `{{`/`}}`
         и вложенные скобки/строки внутри подстановок, чтобы правильно найти конец. Разбор
         самих выражений `{…}` — задача парсера (слой 4)."""
-        body_pos = self._pos()
         out = []
         while True:
             c = self._peek()
@@ -514,7 +494,7 @@ class _Lexer:
         # Позиция тела нужна для координат ошибок внутри подстановки.
         # Флаг сырой строки определяет, раскрывать ли escape в литеральных
         # кусках, решает парсер (слой 4). Для сырой строки (rf"…") он их НЕ раскрывает.
-        self._emit(Tok.FSTRING, (is_raw, "".join(out)), start, body_pos=body_pos)
+        self._emit(Tok.FSTRING, (is_raw, "".join(out)), start)
 
     def _capture_fstring_expr(self, out, triple, start):
         """Захватить подстановку `{…}` целиком (включая закрывающую `}`), отслеживая

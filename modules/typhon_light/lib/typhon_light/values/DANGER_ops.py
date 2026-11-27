@@ -386,6 +386,14 @@ def _err_value(message):
     raise _err(ErrorKind.VALUE, message)
 
 
+def unpack_mapping(serotonin, value):
+    """Пары словаря для **value. Методы произвольного значения не вызываются."""
+    serotonin.stress(1)
+    if not isinstance(value, ddict.TyphonDict):
+        _type_error("argument after ** must be a dict, not '%s'" % type_name(value))
+    return ddict.iter_pairs(value)
+
+
 def make_dict(serotonin, pairs):
     """Создать словарь из пар (ключ, значение). Ключи проверяются и хэшируются под стресс,
     значения обходятся под стресс. Порядок вставки сохраняется (как в Python 3.7+)."""
@@ -1439,8 +1447,8 @@ def iter_stream(serotonin, value, контекст=None):
     (range/enumerate/zip/reversed) — настоящий поток, стресс поэлементно в момент выдачи. Поэтому
     огромная ленивая последовательность дренит серотонин В ХОДЕ обхода, а не на снимке.
 
-    Распаковке и материализаторам (list/tuple/dict/sum/min/max/sorted/any/all) нужен снимок — они
-    остаются на iter_elements; лениво потребляют только for и включения."""
+    `*value` в вызове или литерале собирает элементы из этого потока. Распаковке в цели
+    присваивания и материализаторам (list/tuple/dict/sum/min/max/sorted/any/all) нужен снимок."""
     serotonin.stress(1)                          # самозаряд слоя (≥1 на вход; поэлементный — в потоке)
     if isinstance(value, _lazy.LazySeq):
         return value.stream(serotonin)

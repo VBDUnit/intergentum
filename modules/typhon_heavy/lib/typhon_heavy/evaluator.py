@@ -21,6 +21,7 @@ from .lang import ast_nodes as ast
 from .lang import tokenize, parse
 from .serotonin import Serotonin
 from .values import DANGER_ops as ops
+from .values.DANGER_argbind import _АРГУМЕНТЫ_БИТ
 from .values import DANGER_render as render
 from .values import DANGER_convert as convert
 from . import output_stream as _вывод_модуль
@@ -35,6 +36,7 @@ from .values import DANGER_exceptions as exceptions
 
 # Двуместная операция: строка из дерева → функция модуля операций.
 _BINOPS = {
+    "@": ops.matmul,
     "+": ops.add, "-": ops.sub, "*": ops.mul,
     "/": ops.truediv, "//": ops.floordiv, "%": ops.mod, "**": ops.power,
     "<<": ops.lshift, ">>": ops.rshift,
@@ -976,12 +978,12 @@ class Evaluator:
     def _модули_прогона(self):
         """Модули, доступные ЭТОМУ прогону: имя → значение (или пространство фасада).
 
-        Встроенные (`math`, `tre`), `os` и `os.path` при файлах скрипта, модули фасадов,
+        Встроенные (`math`, `re`, `tre`), `os` и `os.path` при файлах скрипта, модули фасадов,
         выданных прогону (`python_modules`). Фасад, не выданный прогону, сюда не попадает —
         и неотличим от несуществующего модуля.
         """
         self.serotonin.stress(1)
-        модули = {"math": builtins.get_module("math"), "tre": builtins.get_module("tre")}
+        модули = builtins.import_modules()
         if self.script_fs is not None:
             модули["os"] = self.script_fs.os
             модули["os.path"] = self.script_fs.os_path
@@ -1148,11 +1150,15 @@ class Evaluator:
         тяжёлым телом опаснее рекурсии с лёгким — и теперь это видно.
         """
         from .values.DANGER_argbind import bind_function
-        значения = bind_function(self.serotonin, объявление.name, объявление.params,
-                                  объявление.defaults,
-                                  defaults, аргументы, keywords)
+        значения, rest = bind_function(
+            self.serotonin, объявление.name, объявление.params, объявление.defaults,
+            defaults, аргументы, keywords, variadic=объявление.vararg is not None)
         self.serotonin.stress(len(объявление.params))
         новый_кадр = dict(zip(объявление.params, значения))
+        if объявление.vararg is not None:
+            self.serotonin.stress(1)
+            self.serotonin.stress(len(объявление.vararg))
+            новый_кадр[объявление.vararg] = rest
 
         прежний_кадр, прежние_global = self._frame, self._globals
         прежние_присв = self._присваиваемые
@@ -1383,21 +1389,42 @@ class Evaluator:
 
     # ───────── коллекции и доступ ─────────
 
+    def _sequence_elements(self, nodes, *, for_call=False):
+        elements = []
+        for node in nodes:
+            if isinstance(node, ast.Starred):
+                self.serotonin.stress(1)
+                values = ops.iter_stream(self.serotonin, self.eval_node(node.value))
+            else:
+                values = (self.eval_node(node),)
+            for value in values:
+                if for_call:
+                    self.serotonin.stress_magnitude(len(elements) + 1, _АРГУМЕНТЫ_БИТ)
+                self.serotonin.stress(1)
+                elements.append(value)
+        return elements
+
+    def _mapping_pairs(self, node):
+        self.serotonin.stress(1)
+        return ops.unpack_mapping(self.serotonin, self.eval_node(node.value))
+
     def _list(self, node):
-        items = [self.eval_node(e) for e in node.elts]
-        return ops.make_list(self.serotonin, items)          # стресс за коллекцию — внутри
+        return ops.make_list(self.serotonin, self._sequence_elements(node.elts))
 
     def _tuple(self, node):
-        items = [self.eval_node(e) for e in node.elts]
-        return ops.make_tuple(self.serotonin, items)
+        return ops.make_tuple(self.serotonin, self._sequence_elements(node.elts))
 
     def _dict(self, node):
         pairs = []
-        for k_node, v_node in zip(node.keys, node.values):
-            key = self.eval_node(k_node)
-            value = self.eval_node(v_node)
-            pairs.append((key, value))
-        return ops.make_dict(self.serotonin, pairs)          # проверка ключей + стресс — внутри
+        for key, value in zip(node.keys, node.values):
+            if key is None:
+                for pair in self._mapping_pairs(value):
+                    self.serotonin.stress(1)
+                    pairs.append(pair)
+            else:
+                self.serotonin.stress(1)
+                pairs.append((self.eval_node(key), self.eval_node(value)))
+        return ops.make_dict(self.serotonin, pairs)
 
     def _subscript(self, node):
         container = self.eval_node(node.value)
@@ -1446,6 +1473,29 @@ class Evaluator:
 
     # ───────── вызовы ─────────
 
+    def _call_arguments(self, arg_nodes, kw_nodes):
+        args = self._sequence_elements(arg_nodes, for_call=True)
+        kwargs = {}
+        for node in kw_nodes:
+            if isinstance(node, ast.MappingUnpack):
+                pairs = self._mapping_pairs(node)
+            else:
+                pairs = ((node.arg, self.eval_node(node.value)),)
+            for name, value in pairs:
+                self.serotonin.stress(1)
+                if not isinstance(name, str):
+                    raise TyphonError(ErrorKind.TYPE, "keywords must be strings",
+                                      node.pos, guest_type="TypeError")
+                self.serotonin.stress(len(name))
+                if name in kwargs:
+                    raise TyphonError(ErrorKind.TYPE,
+                                      "got multiple values for keyword argument %r" % name[:120],
+                                      node.pos, guest_type="TypeError")
+                self.serotonin.stress_magnitude(len(kwargs) + 1, _АРГУМЕНТЫ_БИТ)
+                self.serotonin.stress(1)
+                kwargs[name] = value
+        return args, kwargs
+
     def _call(self, node):
         func = node.func
         if isinstance(func, ast.Attribute):
@@ -1464,22 +1514,15 @@ class Evaluator:
         ключ = _типы.ключ_пакета(value) if _типы.это_тип(value) else None
         if exceptions.type_name(value) is not None:
             self.serotonin.stress(1)
-            args = [self.eval_node(a) for a in arg_nodes]
-            for kw in kw_nodes:
-                self.eval_node(kw.value)
-            if kw_nodes:
+            args, kwargs = self._call_arguments(arg_nodes, kw_nodes)
+            if kwargs:
                 raise TyphonError(ErrorKind.TYPE, "exception constructors take no keyword arguments",
                                   guest_type="TypeError")
             return exceptions.create(self.serotonin, value, args)
         if ключ is None:
             raise TyphonError(ErrorKind.TYPE,
                               "'%s' object is not callable" % ops.type_name(value), pos, guest_type='TypeError')
-        args = [self.eval_node(a) for a in arg_nodes]
-        kwargs = {}
-        for kw in kw_nodes:
-            kwargs[kw.arg] = self.eval_node(kw.value)
-        self.serotonin.stress(len(args))                # два слагаемых — два списания
-        self.serotonin.stress(len(kwargs))
+        args, kwargs = self._call_arguments(arg_nodes, kw_nodes)
         from .values import DANGER_calls as _вызовы
         return _вызовы.вызвать_тип(self.serotonin, self.registry, self.type_registry, ключ,
                                    args, kwargs)
@@ -1491,18 +1534,7 @@ class Evaluator:
         value = self.eval_node(attr_node.value)
         method = ops.resolve_method(self.serotonin, value, attr_node.attr,
                                    self.registry, self.type_registry)   # нет метода → чистая ошибка
-        args = [self.eval_node(a) for a in arg_nodes]
-        kwargs = {}
-        for kw in kw_nodes:
-            kwargs[kw.arg] = self.eval_node(kw.value)
-        # Два слагаемых — два списания. Переменная `extra`, собранная сложением,
-        # была обходом правила: величина складывалась целиком до единственной проверки.
-        #
-        # Гейт по величине не нужен ни там, ни там: число аргументов вызова задано ГРАММАТИКОЙ
-        # разобранного кода, каждый из них уже стоил разбора и вычисления. Длинным числом
-        # стать не может.
-        self.serotonin.stress(len(args))                # стресс за позиционные (база 1 в resolve_method)
-        self.serotonin.stress(len(kwargs))              # и за именованные — отдельно
+        args, kwargs = self._call_arguments(arg_nodes, kw_nodes)
         return method(self.serotonin, args, kwargs)         # value уже привязан внутри (см. resolve_method)
 
     def _call_named(self, name_node, arg_nodes, kw_nodes):
@@ -1516,12 +1548,7 @@ class Evaluator:
             # переобъявить имя через exec. Текущий вызов держит своё объявление.
             declaration = self.functions[name]
             defaults = self._function_defaults.get(name)
-            аргументы = [self.eval_node(а) for а in arg_nodes]
-            keywords = {}
-            for kw in kw_nodes:
-                self.serotonin.stress(1)
-                self.serotonin.stress(len(kw.arg))
-                keywords[kw.arg] = self.eval_node(kw.value)
+            аргументы, keywords = self._call_arguments(arg_nodes, kw_nodes)
             return self._вызвать_функцию(declaration, аргументы, name_node.pos,
                                          keywords, defaults)
         if self._frame is not None and name in self._frame:
@@ -1537,30 +1564,17 @@ class Evaluator:
             модуль, член = прозвище
             method = ops.resolve_method(self.serotonin, модуль, член,
                                         self.registry, self.type_registry)
-            args = [self.eval_node(a) for a in arg_nodes]
-            kwargs = {}
-            for kw in kw_nodes:
-                kwargs[kw.arg] = self.eval_node(kw.value)
-            self.serotonin.stress(len(args))
-            self.serotonin.stress(len(kwargs))
+            args, kwargs = self._call_arguments(arg_nodes, kw_nodes)
             return method(self.serotonin, args, kwargs)
         if name == "open" and self.script_fs is not None:
             from .values import DANGER_files as _файлы
-            args = [self.eval_node(a) for a in arg_nodes]
-            kwargs = {}
-            for kw in kw_nodes:
-                kwargs[kw.arg] = self.eval_node(kw.value)
-            self.serotonin.stress(len(args))
-            self.serotonin.stress(len(kwargs))
+            args, kwargs = self._call_arguments(arg_nodes, kw_nodes)
             return _файлы.открыть(self.script_fs, self.serotonin, args, kwargs)
         if exceptions.type_by_name(name) is not None:
             return self._вызвать_значение(self._name(name_node), arg_nodes, kw_nodes, name_node.pos)
         if not builtins.is_builtin(name):
             _имя_не_найдено(name, name_node.pos)
-        args = [self.eval_node(a) for a in arg_nodes]
-        kwargs = {}
-        for kw in kw_nodes:
-            kwargs[kw.arg] = self.eval_node(kw.value)
+        args, kwargs = self._call_arguments(arg_nodes, kw_nodes)
         try:
             return builtins.call(self, name, args, kwargs)
         except TyphonError as error:
@@ -1587,7 +1601,7 @@ class Evaluator:
         return ops.make_dict(self.serotonin, pairs)
 
     def _set(self, node):
-        elements = [self.eval_node(e) for e in node.elements]
+        elements = self._sequence_elements(node.elements)
         return ops.make_set(self.serotonin, elements)            # дедуп + проверка элементов внутри
 
     def _setcomp(self, node):

@@ -165,15 +165,11 @@ async def re_check_syntax(pattern, context=None):
 
 # --- описания ---
 
-#: Пояснение про движок — три уровня детализации (арх §7: с перечнем возможностей / «мощнее обычного» / ничего).
-ENGINE_NOTE = {
-    'ru': '{{#lod}} Движок свой (tre): кроме возможностей re есть атомарные группы (?>…), притяжательные кванторы a*+, '
-          'рекурсия (?R) и условные группы; притяжательные кванторы и атомарные группы дешевле на длинных текстах.'
-          '{{#or}} Движок свой и мощнее обычного re.{{#or}}{{/lod}}',
-    'en': '{{#lod}} Own engine (tre): besides re features it has atomic groups (?>…), possessive quantifiers a*+, '
-          'recursion (?R) and conditional groups; possessive quantifiers and atomic groups are cheaper on long texts.'
-          '{{#or}} Own engine, more powerful than plain re.{{#or}}{{/lod}}',
-}
+ENGINE_NOTE = (
+    '{{#lod}} Text patterns support atomic groups (?>…), possessive quantifiers a*+, recursion (?R) '
+    'and conditional groups. In a Python script, use `import re` for regular expressions.'
+    '{{#or}} In a Python script, use `import re` for regular expressions.{{#or}}{{/lod}}'
+)
 
 PATTERN = argument('pattern', 'шаблон регулярного выражения', 'regular expression pattern')
 TEXT = argument('text', 'текст', 'the text')
@@ -193,7 +189,8 @@ BASIC = (PATTERN, TEXT, FLAGS, CONTEXT_ARGUMENT)
 
 
 def _descriptor(body, ru, en, arguments=BASIC, *, engine_note=True):
-    description = {'ru': ru + (ENGINE_NOTE['ru'] if engine_note else ''), 'en': en + (ENGINE_NOTE['en'] if engine_note else '')}
+    note = ENGINE_NOTE if engine_note else ''
+    description = {'ru': ru + note, 'en': en + note}
     return (dict(name=body.__name__, description=description, arguments=arguments, group='regex', external=True,
                  meta=META, required=False, default_timeout=DEFAULT_TIMEOUT), body)
 

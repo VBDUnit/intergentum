@@ -29,15 +29,6 @@ class Tok:
 Token = namedtuple("Token", ["type", "value", "position"])
 
 
-class _FStringToken(Token):
-    """Токен с координатами первого символа после открывающих кавычек."""
-
-    def __new__(cls, type_, value, position, body_pos=None):
-        token = super().__new__(cls, type_, value, position)
-        token.body_pos = body_pos
-        return token
-
-
 # Ключевые слова Typhon. Лексер выдаёт их как NAME; парсер различает по этому набору.
 # `def`, `return`, `global` сюда не входят: парсер узнаёт их по имени в начале инструкции,
 # поэтому вне этой позиции они остаются обычными именами. Классов и импортов в языке нет.

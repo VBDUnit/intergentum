@@ -33,7 +33,7 @@
 | mcpwire | mcp_tools | 0.1.0 | оригинал — modules/mcp_tools/lib/mcpwire | in_progress | да |  |
 | httpwire | net | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | microbrowsing | net | 1.4.0 | поставка chromewire 2026-11-10 r9 (в системе — microbrowsing) | ready | да |  |
-| facade_kit | python_scripts | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), файл typhon_heavy/facade_kit.py (копия из modules/typhon_heavy/lib, 13.11) | ready | да |  |
+| facade_kit | python_scripts | 0.12.0 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
 | fontgate | python_scripts | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | python_scripts | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да |  |
 | fontgate | safe_shell | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
@@ -43,8 +43,8 @@
 | fontgate | typhon_heavy | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | milieu_fs | typhon_heavy | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да |  |
 | path_access | typhon_heavy | 0.2.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
-| typhon_heavy | typhon_heavy | 0.11.3 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
-| typhon_light | typhon_light | 0.6.13 | https://github.com/VBDUnit/TyphonLight | ready | да |  |
+| typhon_heavy | typhon_heavy | 0.12.0 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
+| typhon_light | typhon_light | 0.7.0 | https://github.com/VBDUnit/TyphonLight | ready | да |  |
 | html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
 | microaudio | video_audio | 1.5.2 | https://github.com/VBDUnit/microaudio | ready | да |  |
 | microimg | video_audio | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |

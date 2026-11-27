@@ -18,7 +18,6 @@ zip, reversed (ленивые — стресс поэлементно при о�
 import struct
 
 from ..errors import TyphonError, ErrorKind
-from ..lang.parser import LITERAL_UNPACKING
 from ..serotonin import stress_square
 from .. import errors as _errors
 from ..values import DANGER_ops as ops
@@ -1015,10 +1014,6 @@ def _run_nested(ev, code, name):
         if ошибка.position is None:
             raise
         message = "in the code passed to %s(), %s" % (name, ошибка.message)
-        if ошибка.kind == ErrorKind.PYTHON_MISMATCH and ошибка.mismatch == LITERAL_UNPACKING:
-            line, column = ошибка.position
-            detail = ошибка.message.removeprefix("line %d: " % line)
-            message = "in the code passed to %s() at line %d, column %d: %s" % (name, line, column, detail)
         raise TyphonError(ошибка.kind, message,
                           None, mismatch=ошибка.mismatch, debug=ошибка.debug,
                           guest_type=ошибка.guest_type)
@@ -1163,6 +1158,9 @@ from ..values.DANGER_statics import TABLE as _STATICS
 # Имя резолвится в значение-модуль, на котором зовут методы: tre.search(...), tre.compile(...) и т.д.
 # `probe` сюда НЕ входит — он гейтится флагом config.EXPOSE_PROBE (по умолчанию выключен), см. is_module/get_module.
 _MODULES = {"tre": _regex_api.RE_MODULE, "math": _math_api.MATH_MODULE}
+# `re` связывается импортом. `tre` сохраняет прежнее имя без импорта.
+def import_modules():
+    return dict(_MODULES, re=_regex_api.RE_MODULE)
 
 def is_module(name):
     if name in _MODULES:

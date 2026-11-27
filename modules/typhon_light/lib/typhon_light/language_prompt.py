@@ -69,7 +69,7 @@ def _члены_модуля(имя):
     есть, а мы увидим пометку в тексте и допишем разбор."""
     if имя == "math":
         return sorted(set(_math._DISPATCH) | set(_math._CONSTS))
-    if имя == "tre":
+    if имя == "re":
         return sorted(_regex._RE_DISPATCH)
     return None
 
@@ -80,7 +80,7 @@ def get_language_prompt():
     Списки имён собираются из белых списков при каждом вызове, поэтому текст не может
     отстать от кода: добавленный модуль или встроенная функция появляются здесь сами."""
     встроенные = _столбцами(_builtins._REGISTRY)
-    модули = sorted(_builtins._MODULES)
+    модули = sorted(имя for имя in _builtins.import_modules() if имя != "tre")
 
     статики = []
     for тип in sorted(_builtins._STATICS):
@@ -99,7 +99,7 @@ def get_language_prompt():
 
     # ── модули ──
     заголовок = " AND ".join("`%s`" % м for м in модули)
-    блок = ["## \u26a0 MODULES: %s \u2014 ALREADY HERE, NO IMPORT NEEDED\n" % заголовок]
+    блок = ["## \u26a0 MODULES: %s \u2014 AVAILABLE TO THE SCRIPT\n" % заголовок]
     for модуль in модули:
         члены = _члены_модуля(модуль)
         описание = _ОПИСАНИЕ_МОДУЛЯ.get(модуль, "")
@@ -113,7 +113,7 @@ def get_language_prompt():
     блок.append(_ВРЕЗКА_ПРО_МОДУЛИ)
     куски.append("\n".join(блок))
 
-    куски.append(_TRE_СВЕРХ_RE)
+    куски.append(_РЕГУЛЯРНЫЕ_ВЫРАЖЕНИЯ)
     куски.append(_ЧЕГО_НЕТ)
     куски.append(_ЦЕНА % _decimal.CAP)
     куски.append(_ОШИБКИ)
@@ -157,11 +157,11 @@ Identifiers may be in any language, including Cyrillic: `счёт = 5` works.
 
 _ОПИСАНИЕ_МОДУЛЯ = {
     "math": " \u2014 the full module:",
-    "tre": " \u2014 regular expressions. `tre.search(\"a+\", \"bbaaa\")` finds `\"aaa\"`:",
+    "re": " \u2014 regular expressions, available with `import re`:",
 }
 
-_ВРЕЗКА_ПРО_МОДУЛИ = """> The built-in virtual modules math and tre are always present.
-> You may use import/from for these two modules, including in module-level try/if/loops.
+_ВРЕЗКА_ПРО_МОДУЛИ = """> Use `math` directly and `import re` for regular expressions.
+> `tre` remains available for existing scripts. Imports are allowed in module-level blocks.
 > Import inside def (including eval/exec called there), relative import and import * are blocked.
 > No external code is loaded. An unavailable module raises ModuleNotFoundError;
 > a missing public imported member raises ImportError.
@@ -169,28 +169,13 @@ _ВРЕЗКА_ПРО_МОДУЛИ = """> The built-in virtual modules math and t
 
 # ⚠ Каждая конструкция ниже ПРОВЕРЕНА ЗАПУСКОМ на этом дереве. Обещать несуществующее хуже,
 # чем промолчать: читатель напишет по обещанию и получит отказ на середине скрипта.
-_TRE_СВЕРХ_RE = """## `tre` IS MORE THAN THE STANDARD `re`
+_РЕГУЛЯРНЫЕ_ВЫРАЖЕНИЯ = """## REGULAR EXPRESSIONS
 
-Everything from `re` works \u2014 groups, named groups `(?P<x>...)`, backreferences, lazy
-quantifiers `a+?`, intervals `a{2,3}`, character classes, anchors, inline flags `(?i)`,
-lookahead `(?=...)` / `(?!...)`, lookbehind `(?<=...)`.
-
-**And these, which `re` does not have at all:**
-
-```
-(?>...)          atomic group      tre.findall("(?>a+)b", "aaab")
-a*+  a++  a?+    possessive        tre.findall("a++b", "aaab")
-(?(1)yes|no)     conditional       tre.findall("(a)?(?(1)b|c)", "ab")
-(?R)             whole-pattern recursion    tre.match("a(?R)?z", "aazz")
-(?1)             subroutine call            tre.match("(a)(?1)", "aa")
-```
-
-This is PCRE-level, not `re`-level.
-
-**Why it matters for you:** atomic groups and possessive quantifiers are the standard defence
-against catastrophic backtracking. A pattern like `(a+)+b` can explode on a long input;
-`(?>a+)+b` and `a++b` cannot. If you write a regex over data you did not produce yourself,
-prefer the possessive form \u2014 it is available here, and in plain `re` it is not.
+Use `re.search("a+", "bbaaa").group()` to get `"aaa"`. Compiled patterns have their
+own search and match methods. Supported constructs include named groups `(?P<x>...)`,
+lookahead, lookbehind, conditional groups, recursion `(?R)`, and numbered group
+calls `(?1)`. Use atomic groups `(?>...)` or possessive quantifiers such as `a++`
+to avoid reconsidering matched text when that suits the pattern.
 """
 
 _ЧЕГО_НЕТ = """## SUBROUTINES
@@ -205,7 +190,12 @@ def other():
 global counter         inside a function: write to an outer variable
 ```
 
-Named subroutines support default values and named arguments; no decorators; no `*args`, `**kwargs`, nested definitions or closures.
+Named subroutines support defaults, named arguments, and a final `*rest` that
+collects extra positional arguments as a tuple. For calls, use
+`f(*items, **options)`. Named argument keys are strings and each name may occur once.
+Build collections with `[*items]`, `(*items,)`, `{*items}` and `{**options}`.
+A later dictionary entry replaces an earlier value for the same key.
+Matrix multiplication with `@` is unavailable here.
 Defaults are evaluated once when def executes; a forward call must supply any defaults not yet initialized.
 `dict(color="red", width=2)` also accepts named items.
 A function is **not a value**: you cannot store it in a variable, pass it, or return it --

@@ -435,20 +435,17 @@ def _description(ru, en):
     return {'ru': ru + HOW['ru'], 'en': en + HOW['en']}
 
 
+_SIMPLE_SCRIPT = ('A graph node with a Python program for calculations and text processing. The script follows '
+                  'the rules of `calculate`. Use `import re` for regular expressions.')
 NODE_SIMPLE = dict(
     name='script_node_python_simple',
-    description=_description('Узел графа с программой на Python для расчётов и разбора текста: запрещено всё, кроме '
-                             'значений, if/for/while, включений, f-строк, def верхнего уровня, встроенных функций, '
-                             'math и регулярок tre без импорта.',
-                             'A graph node with a Python program for calculations and text parsing: everything is '
-                             'forbidden except values, if/for/while, comprehensions, f-strings, top-level def, the '
-                             'built-in functions, math and tre regular expressions without import.'),
+    description=_description(_SIMPLE_SCRIPT, _SIMPLE_SCRIPT),
     arguments=(SCRIPT, DESCRIPTION_ARGUMENT), **COMMON)
+_PACKAGE_SCRIPT = ('A graph node that passes a Python script and the letter inputs to `run_python`. '
+                   'Use `import re` for regular expressions.')
 NODE_PYTHON = dict(
     name='script_node_python',
-    description=_description('Узел графа с программой на Python с пакетами из каталога, без доступа к машине.',
-                             'A graph node with a Python program with packages from the catalogue, without access to '
-                             'the machine.'),
+    description=_description(_PACKAGE_SCRIPT, _PACKAGE_SCRIPT),
     arguments=(SCRIPT, DESCRIPTION_ARGUMENT), **COMMON)
 NODE_PYTHON_FULL = dict(
     name='script_node_python_full',

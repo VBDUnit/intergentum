@@ -77,6 +77,61 @@ class FacadeStand(HeavyStandCase):
         self.assertEqual(text.casefold().count('omit both for the active camera'), 3, text)
         self.assertIn('The native active camera remains available to m3d', text)
 
+    async def test_describe_package_documents_matrix_products(self):
+        await self.catalog_ready()
+        _, answer = await self.call('describe_package', package='ThreeD', section='bpy_edit')
+        text = self.text_of(answer)
+        self.assertIn('`obj @ x`', text)
+        self.assertIn('obj.matrix_world @ mathutils.Vector(coords)', text)
+        self.assertIn('m.matmul(other) computes the same result as m @ other', text)
+        self.assertIn('return the 4×4 product', text)
+
+    async def test_matrix_operator_uses_the_facade_point_and_matrix_products(self):
+        await self.catalog_ready()
+        script = '''import bpy, mathutils
+bpy.ops.mesh.primitive_cube_add(location=(5, 0, 0))
+obj = bpy.context.object
+world = obj.matrix_world
+point = mathutils.Vector((1, 2, 3))
+assert (world @ point).to_tuple() == world.matmul(point).to_tuple() == (6.0, 2.0, 3.0)
+point4 = mathutils.Vector((1, 2, 3, 0))
+assert (world @ point4).to_tuple() == (6.0, 2.0, 3.0)
+
+rotation = mathutils.Matrix(((0, -1, 0), (1, 0, 0), (0, 0, 1)))
+scale = mathutils.Matrix(((2, 0, 0), (0, 3, 0), (0, 0, 4)))
+linear = rotation @ scale
+assert len(rotation) == len(scale) == 3
+assert len(linear) == 4
+assert linear.to_list() == rotation.matmul(scale).to_list()
+assert (linear @ point).to_tuple() == (-6.0, 2.0, 12.0)
+assert ((world @ linear) @ point).to_tuple() == (-1.0, 2.0, 12.0)
+assert obj.matrix_world.to_list() == world.to_list()
+
+try:
+    world @ (1, 2, 3)
+except TypeError:
+    pass
+else:
+    raise AssertionError("expected an operand type error")
+point2 = mathutils.Vector((1, 2))
+try:
+    world @ point2
+except ValueError:
+    pass
+else:
+    raise AssertionError("expected a vector dimension error")
+try:
+    world.matmul(point2)
+except ValueError:
+    pass
+else:
+    raise AssertionError("expected the same error from matmul")
+"matrix products verified"
+'''
+        _, answer = await self.call(script=script, packages='ThreeD')
+        self.assertEqual(self.script_output(answer, 'value'), ['matrix products verified'], self.text_of(answer))
+        self.assert_no_warnings(self.kernel)
+
     async def test_script_builds_a_part_and_reads_the_scene(self):
         await self.catalog_ready()
         script = 'import cadquery as cq\npart = cq.Workplane("XY").box(2, 1, 0.5)\nm3d.text()'   # как пишет модель

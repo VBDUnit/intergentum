@@ -123,12 +123,15 @@ DESCRIPTION_HEAD = (
     'while, comprehensions, f-strings, top-level `def` with defaults and keyword arguments, `dict(name=value)`, '
     '`dir(obj)`, `hasattr(obj, name)`, `getattr(obj, name[, default])` for declared readable members, '
     '`try/except/else/finally`, `raise`, `assert`, `del`, the built-in functions, '
-    '`math` and `tre` with optional import at module level, `print` and `exit(value)`. '
+    '`math`, `re` (regular expressions), `tre` (compatibility), `import` of what is here, `print` and `exit(value)`. '
     'The result is the value of the last expression or exit(value); '
     '`print` output is shown in the answer. In long scripts, use `print` for brief progress updates and '
     'important intermediate results. Print at the end of a stage or before a long operation. '
     'Avoid printing on every iteration of a hot loop. If you need to process many independent items, '
     'split them into small batches and pass each batch through `inputs` in a separate `calculate` call. '
+    'Use `import re` at module level for regular expressions. In calls, `f(*items, **options)` expands positional '
+    'arguments and named arguments from a dict with string keys. You can unpack items and dicts into collection '
+    'literals. A top-level `def f(*rest)` collects extra positional arguments in a tuple. '
     'Use `dir(obj)` to list declared members and `hasattr(obj, name)` to check a declaration. '
     'Read a declared value with `getattr(obj, name, default)`. Call methods with `obj.method(...)`. '
     'Input data — the inputs argument: its keys arrive as variables, for example `x: 21` for `x * 2`.'
@@ -136,9 +139,9 @@ DESCRIPTION_HEAD = (
 DESCRIPTION_MEDIUM = (
     'Available: arbitrary-length int, float, Decimal, str, bytes, list, dict, set, tuple; if/while/for, list '
     'comprehensions, top-level def with defaults and keywords, try/except/else/finally, raise, assert, '
-    'dir/hasattr/getattr over the allowed interface; math and tre are available without import.'
+    'dir/hasattr/getattr over the allowed interface. `math` is already available and `import re` is allowed.'
 )
-DESCRIPTION_SHORT = 'The basic built-in functions are available.'
+DESCRIPTION_SHORT = 'Built-in functions and `import re` are available.'
 #: Конструкции рендерера, которые испортили бы промпт языка внутри описания (арх 040: блоки `{{…}}` и группы
 #: вариативности); новая версия библиотеки с ними — отказ загрузки, а не молча испорченное описание.
 RENDER_MARKS = ('{{', '}}')

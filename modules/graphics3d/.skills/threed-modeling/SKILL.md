@@ -1277,6 +1277,16 @@ section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
   and has nonzero area before submitting the buffers. `modifier_apply` applies the whole stack.
 - The bundled `blender` command provides `--help` and `--version`. Use the ThreeD facade for Blender-style editing.
 
+With an active object selected, use its world matrix to convert a point from local to world coordinates.
+
+```python
+import bpy, mathutils
+
+obj = bpy.context.object
+point = mathutils.Vector((1, 2, 3))
+print((obj.matrix_world @ point).to_tuple())
+```
+
 To render from a camera already in the scene, select it in `bpy` and omit `view`:
 
 ```python

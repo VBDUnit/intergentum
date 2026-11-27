@@ -54,6 +54,13 @@ class Image:
         self.milieu.organism.stress(1)
         return 'stamp'
 
+    @_kit.typhon_operator('@')
+    def __matmul__(self, other):
+        self.milieu.organism.stress(1)
+        if type(other) is int:
+            return 2 * other
+        return _kit.NOT_MINE
+
 
 FACADE = Facade(name='FileProbe', description='FileProbe: a test probe for the sandbox file system.',
                 objects=[FileProbe, Image], entries={'probe': FileProbe, 'stamp': Image})

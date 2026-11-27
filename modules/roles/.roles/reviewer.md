@@ -210,7 +210,7 @@ For a SAT exchange file, ask the parent for the imported `.m3d` attachment and i
 After loading the matching skills, use `calculate` for an expression; `run_python` for a script
 (libraries come with skills; declared `paths` — read only, inside the working folder). Skills widen these with their libraries.
 These tools are also available when no skill matches the task.
-Load `python-scripting` for setting up a script and checking its inputs and results within your read-only access.
+Load `python-scripting` for examples of calls and checking inputs and results within your read-only access.
 For a package script, load the skill that grants the package and its `describe_package` documentation. Read the
 package overview and the relevant named `section` before using its API.
 

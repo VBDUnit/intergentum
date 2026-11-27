@@ -55,12 +55,22 @@ except AttributeError:
                          ['[True, 9, True, True]'], self.text_of(final))
         self.assert_no_warnings(self.kernel)
 
-    async def test_literal_unpacking_reports_nested_coordinates_through_the_worker(self):
-        script = 'rgb = (1, 0, 0)\neval("(*rgb, 1.0)")'
+    async def test_regex_and_unpacking_through_the_worker(self):
+        script = '''import re
+def collect(head, *tail):
+    return [head, *tail]
+rgb = (1, 0, 0)
+[eval("(*rgb, 1.0)"), collect(*[1, 2]), collect(**{"head": 3}), re.search("a+", "baaa").group()]
+'''
         final = await self.answer('calculate', expression=script)
-        text = self.text_of(final)
-        self.assertIn('line 2, column 1: in the code passed to eval() at line 1, column 2', text)
-        self.assertIn('(rgb[0], rgb[1], rgb[2], 1.0)', text)
+        self.assertEqual([c.text for c in self.script_output(final, 'value')],
+                         ["[(1, 0, 0, 1.0), [1, 2], [3], 'aaa']"], self.text_of(final))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_matrix_operator_reports_its_context(self):
+        final = await self.answer('calculate', expression='1 @ 2')
+        self.assertIn('matrix multiplication', self.text_of(final).lower())
+        self.assertNotIn('decorator', self.text_of(final).lower())
         self.assert_no_warnings(self.kernel)
 
     async def test_description_and_reminder_allow_new_constructs(self):
@@ -68,9 +78,11 @@ except AttributeError:
         for language in ('ru', 'en'):
             head = description[language].split('{{#lod}}')[0]
             for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)',
-                            'getattr(obj, name[, default])', 'dict(name=value)'):
+                            'getattr(obj, name[, default])', 'dict(name=value)', '`import re`',
+                            'f(*items, **options)', 'def f(*rest)'):
                 self.assertIn(feature, head)
         final = await self.answer('calculate', expression='1')
-        for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)', 'getattr(obj, name[, default])'):
+        for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)', 'getattr(obj, name[, default])',
+                        '`import re`', '`*rest`'):
             self.assertIn(feature, self.text_of(final))
         self.assert_no_warnings(self.kernel)

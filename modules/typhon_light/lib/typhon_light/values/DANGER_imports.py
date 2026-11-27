@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Импорт только двух встроенных виртуальных пространств Light; загрузчика кода нет."""
+"""Импорт встроенных виртуальных пространств Light без загрузки кода."""
 from ..errors import TyphonError, ErrorKind
 from .DANGER_member_names import check
 
@@ -12,10 +12,13 @@ def module(serotonin, name, pos=None):
         serotonin.stress(1)
         check(component)
     from .. import builtins
-    value = builtins.get_module(name) if name in ("math", "tre") else None
+    imports = builtins.import_modules()
+    value = imports.get(name)
     if value is None:
+        available = ", ".join(sorted(imports))
         raise TyphonError(ErrorKind.NAME,
-                          "module %r is not available here; available: math, tre. Use these, or write code without the module" % name[:120],
+                          "module %r is not available here; available: %s. "
+                          "Use these, or write code without the module" % (name[:120], available),
                           pos, guest_type="ModuleNotFoundError")
     return value
 

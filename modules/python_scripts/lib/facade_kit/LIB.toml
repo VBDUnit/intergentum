@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "facade_kit"
-version = "0.11.1"
-source_repo = "поставка TyphonHeavy 0.11.1 (12.11.2026), файл typhon_heavy/facade_kit.py (копия из modules/typhon_heavy/lib, 13.11)"
-source_commit = ""
+version = "0.12.0"
+source_repo = "https://github.com/VBDUnit/TyphonHeavy"
+source_commit = "5e79867fa7a14e7680b85b03f6eb1afa890f96e2"
 status = "ready"
 mirrors = []
 binary_paths = []

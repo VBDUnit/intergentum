@@ -84,12 +84,40 @@ except AttributeError:
         self.assertEqual(self.script_output(final, 'value'), ['[7, 5, 9, True, True]'], self.text_of(final))
         self.assert_no_warnings(self.kernel)
 
-    async def test_literal_unpacking_reports_the_star_through_the_worker(self):
-        script = 'rgb = (1, 0, 0)\nf"{(*rgb, 1.0)}"'
+    async def test_regex_and_unpacking_through_the_worker(self):
+        script = '''import re
+def collect(head, *tail):
+    return [head, *tail]
+rgb = (1, 0, 0)
+[f"{(*rgb, 1.0)}", collect(*[1, 2]), collect(**{"head": 3}), re.search("a+", "baaa").group()]
+'''
         _, final = await self.call(script=script)
-        text = self.text_of(final)
-        self.assertIn('Error while running `*` (line 2, column 5)', text)
-        self.assertIn('(rgb[0], rgb[1], rgb[2], 1.0)', text)
+        self.assertEqual(self.script_output(final, 'value'),
+                         ["['(1, 0, 0, 1.0)', [1, 2], [3], 'aaa']"], self.text_of(final))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_newline_still_uses_the_declared_file_path(self):
+        self.put('source.txt', b'first\r\nlast\r')
+        root = self.work.replace('\\', '/')
+        script = '''with open(source, **{"newline": ""}) as reader:
+    parts = reader.readlines()
+with open(target, "w", newline="\\r\\n") as writer:
+    writer.write("one\\ntwo\\n")
+parts
+'''
+        _, final = await self.call(script=script, paths=f'{root} rw',
+                                   inputs=f'source: "{root}/source.txt"\ntarget: "{root}/target.txt"')
+        self.assertEqual(self.script_output(final, 'value'), [r"['first\r\n', 'last\r']"], self.text_of(final))
+        self.assertEqual(self.read('target.txt'), b'one\r\ntwo\r\n')
+        self.assert_no_warnings(self.kernel)
+
+    async def test_matrix_operator_uses_only_the_declared_package_protocol(self):
+        await self.catalog_ready()
+        _, final = await self.call(script='stamp @ 21', packages='FileProbe')
+        self.assertEqual(self.script_output(final, 'value'), ['42'], self.text_of(final))
+        _, final = await self.call(script='1 @ 2')
+        self.assertIn('unsupported operand type(s) for @', self.text_of(final))
+        self.assertNotIn('decorator', self.text_of(final))
         self.assert_no_warnings(self.kernel)
 
     async def test_all_description_levels_and_reminder(self):
@@ -106,11 +134,13 @@ except AttributeError:
                 self.assertFalse(values['feed_files'])
                 self.assertNotIn('Save deliverables under', text)
                 for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)',
-                                'getattr(obj, name[, default])', 'dict(name=value)'):
+                                'getattr(obj, name[, default])', 'dict(name=value)', '`import re`',
+                                'f(*items, **options)', 'def f(*rest)'):
                     self.assertIn(feature, text)
                 for obsolete in ('No try/except', 'Нет try/except', 'no dir()', 'there is no exception handling'):
                     self.assertNotIn(obsolete, text)
         _, final = await self.call(script='1')
-        for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)', 'getattr(obj, name[, default])'):
+        for feature in ('try/except/else/finally', 'dir(obj)', 'hasattr(obj, name)', 'getattr(obj, name[, default])',
+                        '`import re`', '`*rest`'):
             self.assertIn(feature, self.text_of(final))
         self.assert_no_warnings(self.kernel)

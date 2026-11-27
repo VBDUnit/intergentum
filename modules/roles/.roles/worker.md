@@ -343,7 +343,7 @@ After loading the matching skills, use `calculate` for an expression; `run_pytho
 (libraries come with skills; declared `paths` only inside the working folder); `run_shell_command` with the `patch` command. Skills
 widen these doors with their libraries (`packages`) and commands (`commands`) — everything else is refused.
 These tools are also available when no skill matches the task.
-Load `python-scripting` for script setup, file paths, diagnostics and work split into checkpoints.
+Load `python-scripting` for examples of calls, file paths, and continuing from checkpoints.
 For a package script, load the skill that grants the package and its `describe_package` documentation. Read the
 package overview and the relevant named `section` before using its API.
 
@@ -355,7 +355,6 @@ The concierge can ask the human when the decision needs their approval.
 
 For heavy 3D ray tracing or path tracing, load `threed-rendering`. Save the prepared scene as an `.m3d`
 attachment, then call `render_scene` separately. Follow progress in that call's feed through completion.
-A heavy frame inside `run_python` can run out of time or work budget before returning an image.
 
 For ACIS SAT 7.0, load `threed-modeling` to import or convert files. For building a dimensioned part and
 exporting it as SAT, load `threed-cad`. Check the import or export report for skipped bodies and keep `.m3d`

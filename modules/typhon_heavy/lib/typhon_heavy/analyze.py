@@ -21,7 +21,7 @@
 from .serotonin import Serotonin
 from .errors import TyphonError, ErrorKind
 from .lang.lexer import tokenize
-from .lang.parser import LITERAL_UNPACKING, parse
+from .lang.parser import parse
 from .lang import ast_nodes as ast
 from .config import depth_cost
 
@@ -269,6 +269,9 @@ class _NameWalker:
         вложенный.walk(node.body, False, level)
         глобальные = вложенный.globals
         локальные = set(node.params) | (вложенный.assigns - глобальные)
+        if node.vararg is not None:
+            self.serotonin.stress(len(node.vararg))
+            локальные.add(node.vararg)
         self.locals |= локальные
         self.locals |= (вложенный.locals - глобальные)
         self.functions.update(вложенный.functions)
@@ -329,8 +332,14 @@ class _NameWalker:
                 self.member_calls.setdefault(call.args[0].id, set()).add(call.args[1].value)
             else:
                 self.dynamic_members = True
-        elif func.id in ("eval", "exec") and call.args:
-            arg = call.args[0]
+        elif func.id in ("eval", "exec") and (call.args or call.keywords):
+            self.serotonin.stress(len(call.args))
+            self.serotonin.stress(len(call.keywords))
+            if (any(isinstance(arg, ast.Starred) for arg in call.args)
+                    or any(isinstance(kw, ast.MappingUnpack) for kw in call.keywords)):
+                self.uses_dynamic = True
+                return
+            arg = call.args[0] if call.args else None
             if isinstance(arg, ast.Str):
                 try:
                     sub = parse(self.serotonin, tokenize(self.serotonin, arg.value),
@@ -343,8 +352,7 @@ class _NameWalker:
                     # запрещённого, — сознательно: при появлении нового вида ошибки он по
                     # умолчанию полетит наружу, а не будет тихо съеден (INTERNAL — тоже
                     # наружу: неожиданная ошибка библиотеки не есть «непрозрачный код»).
-                    if not (e.kind == ErrorKind.SYNTAX
-                            or (e.kind == ErrorKind.PYTHON_MISMATCH and e.mismatch == LITERAL_UNPACKING)):
+                    if e.kind != ErrorKind.SYNTAX:
                         raise
                     self.uses_dynamic = True      # отказ во вложенном исходнике виден только при запуске
                     return

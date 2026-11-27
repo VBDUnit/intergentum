@@ -5702,7 +5702,8 @@ class Matrix:
     TYPHON_DESCRIPTION = (
         "mathutils.Matrix(rows) — 4×4 (or 3×3) matrix: m[0] is a row Vector, m[0][3] a "
         "number, len(m), for row in m; to_translation(), to_euler(), to_list(). "
-        "obj.matrix_world is one.")
+        "Use obj.matrix_world @ mathutils.Vector(coords) to transform a local point to world "
+        "coordinates. Use a @ b for the product of two matrices.")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -5796,12 +5797,15 @@ class Matrix:
                      for i in range(3))
 
     @typhon_visible(
-        "+::m.matmul(v) — what m @ v means in Blender: the @ operator is not part of the "
-        "language, so the product is a call. With a Vector — the transformed point; with "
-        "a Matrix — the product matrix.")
+        "+::m.matmul(other) computes the same result as m @ other. With a Vector of three "
+        "or four components, transform its first three coordinates as a point and return a "
+        "three-component Vector. With a Matrix, return the 4×4 product, extending every 3×3 "
+        "operand with a fourth identity axis.")
     def matmul(self, other: object) -> Union["Vector", "Matrix"]:
         self.milieu.organism.stress(1)
         if isinstance(other, Vector):
+            if len(other._p) < 3:
+                _отказ("matmul requires a Vector with three or four components")
             return Vector._из(self.milieu, self._на_точку(tuple(other._p[:3])))
         if not isinstance(other, Matrix):
             _не_тот_тип("matmul takes a Matrix or a Vector")
@@ -5809,6 +5813,7 @@ class Matrix:
         return Matrix._из(self.milieu, [[sum(a[i][k] * b[k][j] for k in range(4))
                                              for j in range(4)] for i in range(4)])
 
+    @typhon_operator("@")
     def __matmul__(self, o):
         return self.matmul(o)
 
@@ -7513,7 +7518,8 @@ class Object:
         self.milieu.organism.stress(1)
         return [_объект(self.milieu, c) for c in self._живой().children]
 
-    @typhon_visible("World matrix (read only here) as a Matrix.")
+    @typhon_visible("The object's world Matrix (read-only property). Use "
+                    "obj.matrix_world @ mathutils.Vector(coords) to transform a local point.")
     @property
     def matrix_world(self) -> "Matrix":
         self.milieu.organism.stress(1)

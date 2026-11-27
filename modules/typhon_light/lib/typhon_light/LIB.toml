@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name = "typhon_light"
-version = "0.6.13"
+version = "0.7.0"
 source_repo = "https://github.com/VBDUnit/TyphonLight"
-source_commit = "ccd3e8f8263de1215615df02b5a1033b76d6c179"
+source_commit = "21a4f962877de887703e93d28b1022d7c768ce2c"
 status = "ready"
 mirrors = []
 binary_paths = []

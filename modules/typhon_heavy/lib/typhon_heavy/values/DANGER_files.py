@@ -60,6 +60,7 @@ import codecs as _codecs
 import errno as _errno
 import ntpath as _ntpath
 import posixpath as _posixpath
+import re as _re
 import sys as _sys
 
 from ..errors import TyphonError, ErrorKind
@@ -85,6 +86,10 @@ _ИМЕНА_БИТ = 20
 # Порции чтения: от 4 КиБ вдвое до 1 МиБ (см. шапку).
 _ПОРЦИЯ_ПЕРВАЯ = 4096
 _ПОРЦИЯ_ПРЕДЕЛ = 1024 * 1024
+_SYSTEM_NEWLINE = "\r\n" if _sys.platform == "win32" else "\n"
+
+# Постоянный шаблон. Одним проходом ищет CRLF, одиночный CR или LF.
+_КОНЕЦ_СТРОКИ = _re.compile(r"\r\n|[\r\n]")
 
 # ⚠ ЦЕНА ОБРАЩЕНИЯ К ФАЙЛОВОЙ СИСТЕМЕ — за каждый вызов оболочки, ДО него. Выведена ЗАМЕРОМ
 # плотности горения (отношение стресса в секунду к голому циклу), а не назначена: без неё `open`/`close`, `os.path.exists`, `os.listdir` жгли процессор втрое
@@ -472,9 +477,16 @@ def открыть(ctx, serotonin, args, kwargs):
                                % _путь_для_текста(errors) if isinstance(errors, str)
                                else "open(): errors must be a string")
     if newline is not None:
-        raise _ошибка_значения(
-            "open(): newline is not available here; lines are read with universal newlines "
-            "and written with '\\n'")
+        if not isinstance(newline, str):
+            raise _ошибка_типа("open() argument 'newline' must be str or None, not %s"
+                               % _имя_типа_значения(newline))
+        if двоичный:
+            raise TyphonError(ErrorKind.VALUE, "binary mode doesn't take a newline argument",
+                              guest_type="ValueError")
+        if len(newline) > 2 or newline not in ("", "\n", "\r", "\r\n"):
+            raise TyphonError(ErrorKind.VALUE,
+                              "open(): newline must be None, '', '\\n', '\\r', or '\\r\\n'",
+                              guest_type="ValueError")
     _оплатить_путь(serotonin, путь, "open", "file")
     if not путь:
         raise ошибка_файла("ENOENT", путь)
@@ -489,7 +501,7 @@ def открыть(ctx, serotonin, args, kwargs):
         if _через_оболочку(путь, lambda: sfs.is_dir(путь), serotonin=serotonin):
             raise ошибка_файла("EISDIR", путь)
     fo = _через_оболочку(путь, lambda: sfs.open(путь, действие + "b"), serotonin=serotonin)
-    файл = ScriptFile(ctx, fo, путь, режим, действие, двоичный, кодировка)
+    файл = ScriptFile(ctx, fo, путь, режим, действие, двоичный, кодировка, newline)
     ctx.живые[id(файл)] = файл
     return файл
 
@@ -501,9 +513,9 @@ class ScriptFile:
 
     __slots__ = ("_ctx", "_fo", "_имя", "_режим", "_действие", "_двоичный", "_кодировка",
                  "_закрыт", "_буфер", "_поз", "_декодер", "_хвост_r", "_конец", "_порция",
-                 "_запись", "_в_записи")
+                 "_запись", "_в_записи", "_newline", "_поиск_оплачен")
 
-    def __init__(self, ctx, fo, имя, режим, действие, двоичный, кодировка):
+    def __init__(self, ctx, fo, имя, режим, действие, двоичный, кодировка, newline=None):
         self._ctx = ctx
         self._fo = fo
         self._имя = имя
@@ -517,6 +529,8 @@ class ScriptFile:
         self._декодер = (None if двоичный
                          else _codecs.getincrementaldecoder(кодировка)("strict"))
         self._хвост_r = False
+        self._newline = newline
+        self._поиск_оплачен = False
         self._конец = False
         self._порция = _ПОРЦИЯ_ПЕРВАЯ
         self._запись = []                     # буфер записи: куски байтов, оплаченные
@@ -573,6 +587,7 @@ class ScriptFile:
             raise ValueError("оболочка вернула больше, чем просили")
         if not данные:
             self._конец = True
+        self._поиск_оплачен = False
         if self._двоичный:
             self._буфер, self._поз = данные, 0
             return bool(данные)
@@ -582,18 +597,49 @@ class ScriptFile:
         except UnicodeDecodeError as e:
             raise _ошибка_значения(
                 "UnicodeDecodeError: %s. Open the file with 'rb' to read raw bytes" % e)
-        # Универсальные переводы строк: \r\n и \r → \n. Хвостовой \r придерживается до
-        # следующей порции — вдруг за ним \n на её первом байте.
+        if self._newline in (None, ""):
+            текст = self._универсальная_порция(serotonin, текст)
+        self._буфер, self._поз = текст, 0
+        return bool(текст) or not self._конец
+
+    def _универсальная_порция(self, serotonin, текст):
+        """CR в конце порции ждёт следующий символ, чтобы узнать, входит ли он в CRLF."""
         if self._хвост_r:
+            serotonin.stress(len(текст))
+            serotonin.stress(1)
             текст = "\r" + текст
             self._хвост_r = False
         if текст.endswith("\r") and not self._конец:
+            serotonin.stress(len(текст) - 1)
             текст = текст[:-1]
             self._хвост_r = True
-        if "\r" in текст:
-            текст = текст.replace("\r\n", "\n").replace("\r", "\n")
-        self._буфер, self._поз = текст, 0
-        return bool(текст) or not self._конец
+        if self._newline is None:
+            serotonin.stress(len(текст))
+            if "\r" in текст:
+                serotonin.stress(len(текст))             # поиск пар CRLF
+                serotonin.stress(len(текст))             # результат первой замены
+                текст = текст.replace("\r\n", "\n")
+                serotonin.stress(len(текст))             # поиск одиночных CR
+                serotonin.stress(len(текст))             # результат второй замены
+                текст = текст.replace("\r", "\n")
+        return текст
+
+    def _фрагмент(self, serotonin, конец):
+        serotonin.stress(конец - self._поз)            # копия части буфера
+        serotonin.stress(1)                           # место в списке частей
+        фрагмент = self._буфер[self._поз:конец]
+        self._поз = конец
+        return фрагмент
+
+    def _соединить(self, serotonin, части):
+        пусто = b"" if self._двоичный else ""
+        if not части:
+            return пусто
+        if len(части) == 1:
+            return части[0]
+        serotonin.stress(len(части))                  # обход частей перед оценкой размера
+        serotonin.stress(sum(map(len, части)))        # память для объединённого результата
+        return пусто.join(части)
 
     def прочитать(self, serotonin, n):
         """`read(n)`: n единиц (символов в тексте, байтов в двоичном); None/отрицательное — всё."""
@@ -603,38 +649,51 @@ class ScriptFile:
         while нужно is None or нужно > 0:
             буфер, поз = self._буфер, self._поз
             if поз < len(буфер):
-                if нужно is None:
-                    кусок = буфер[поз:]
-                else:
-                    кусок = буфер[поз:поз + нужно]
-                    нужно -= len(кусок)
-                self._поз = поз + len(кусок)
-                части.append(кусок)
+                взять = len(буфер) - поз
+                if нужно is not None:
+                    взять = min(взять, нужно)
+                    нужно -= взять
+                части.append(self._фрагмент(serotonin, поз + взять))
                 continue
             if not self._налить(serotonin):
                 break
-        пусто = b"" if self._двоичный else ""
-        return пусто.join(части)
+        return self._соединить(serotonin, части)
 
     def строка(self, serotonin):
         """`readline()`: до перевода строки включительно; пустое значение — конец файла."""
         self._читаемый()
-        конец_строки = b"\n" if self._двоичный else "\n"
+        разделитель = b"\n" if self._двоичный else (self._newline or "\n")
         части = []
         while True:
             буфер, поз = self._буфер, self._поз
             if поз < len(буфер):
-                i = буфер.find(конец_строки, поз)
-                if i >= 0:
-                    части.append(буфер[поз:i + 1])
-                    self._поз = i + 1
+                # В явном режиме CRLF read(n) может вернуть CR сразу. Проверяем стык
+                # только с фрагментом, который прочитал ЭТОТ вызов readline().
+                if разделитель == "\r\n" and части and части[-1].endswith("\r") and буфер[поз] == "\n":
+                    serotonin.stress(1)
+                    части.append("\n")
+                    self._поз = поз + 1
                     break
-                части.append(буфер[поз:])
-                self._поз = len(буфер)
+                конец = self._найти_конец(serotonin, буфер, поз, разделитель)
+                if конец is not None:
+                    части.append(self._фрагмент(serotonin, конец))
+                    break
+                части.append(self._фрагмент(serotonin, len(буфер)))
             if not self._налить(serotonin):
                 break
-        пусто = b"" if self._двоичный else ""
-        return пусто.join(части)
+        return self._соединить(serotonin, части)
+
+    def _найти_конец(self, serotonin, буфер, поз, разделитель):
+        # Поиск оплачивается до первого просмотра оставшегося буфера.
+        # Следующие строки продолжают с уже оплаченного монотонно растущего смещения.
+        if not self._поиск_оплачен:
+            serotonin.stress(len(буфер) - поз)
+            self._поиск_оплачен = True
+        if self._newline == "":
+            найдено = _КОНЕЦ_СТРОКИ.search(буфер, поз)
+            return None if найдено is None else найдено.end()
+        начало = буфер.find(разделитель, поз)
+        return None if начало < 0 else начало + len(разделитель)
 
     def строки(self, serotonin):
         """`readlines()` и перебор: список строк. Каждая строка оплачена при чтении."""
@@ -669,12 +728,21 @@ class ScriptFile:
             if not isinstance(данные, str):
                 raise _ошибка_типа("write() argument must be str, not %s"
                                    % _имя_типа_значения(данные))
+            ответ = len(данные)
+            разделитель = _SYSTEM_NEWLINE if self._newline is None else self._newline
+            if разделитель in ("\r", "\r\n"):
+                if разделитель == "\r\n":
+                    serotonin.stress(ответ)               # счёт будущих дополнительных CR
+                    прибавка = данные.count("\n")
+                    serotonin.stress(прибавка)
+                serotonin.stress(ответ)                   # проход замены
+                serotonin.stress(ответ)                   # исходная длина результата
+                данные = данные.replace("\n", разделитель)
             serotonin.stress(len(данные))             # кодирование — до него
             try:
                 байты = данные.encode("utf-8", "strict")
             except UnicodeEncodeError as e:
                 raise _ошибка_значения("UnicodeEncodeError: %s" % e)
-            ответ = len(данные)
         serotonin.stress(len(байты))                  # запись — до неё
         # В буфер; в оболочку — порцией, когда набралось (см. `_БУФЕР_ЗАПИСИ`).
         self._запись.append(байты)

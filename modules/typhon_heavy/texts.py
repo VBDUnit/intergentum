@@ -114,7 +114,7 @@ MISMATCH_TEXTS = {
     'del': 'there is no `del` — build a new list or dict without the unwanted item',
     'nested-def': 'a function cannot be declared inside a function — top level only',
     'func-as-value': 'a function is not a value: it can only be called',
-    'star-args': 'there are no `*args`/`**kwargs`',
+    'star-args': 'a final `*rest` is allowed in a declaration; list the fixed parameters by name before it',
     'decorator': 'there are no decorators',
     'annotation': 'there are no type annotations — drop them',
     'implicit-concat': 'adjacent strings are not joined implicitly — put a `+` between them',

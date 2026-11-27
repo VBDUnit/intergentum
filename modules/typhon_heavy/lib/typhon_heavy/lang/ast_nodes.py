@@ -73,11 +73,11 @@ class FuncDef(Node):
     """Объявление подпрограммы. Только на нулевом уровне.
 
     ⚠ Цель — процедурное программирование в стиле VB6, а не питоновские функции. Нет
-    декораторов, распаковки, вложенных объявлений. Дефолты — выражения defaults,
+    декораторов и вложенных объявлений. Дефолты — выражения defaults,
     выровненные по params; None означает обязательный параметр. Возникает вопрос
     «а делать ли X, ведь в Python оно есть» — сверяемся с VB6, и почти всегда ответ «нет».
     """
-    _fields = ("name", "params", "body", "defaults")
+    _fields = ("name", "params", "body", "defaults", "vararg")
 
 class Return(Node):
     """Возврат из подпрограммы. `value` может быть None — тогда функция вернёт `none`.
@@ -165,12 +165,13 @@ class IfExp(Node):
     _fields = ("body", "test", "orelse")  # body if test else orelse (тернарник)
 
 class Call(Node):
-    _fields = ("func", "args", "keywords")  # args — позиционные; keywords — список Keyword
+    _fields = ("func", "args", "keywords")  # args — позиционные; keywords — Keyword или MappingUnpack
 
 class Keyword(Node):
     _fields = ("arg", "value")            # именованный аргумент: arg=value ; arg — строка-имя
-    # Именованные аргументы принимают только встроенные функции и методы, по своей
-    # спецификации; у своих подпрограмм их нет (отказ в интерпретаторе).
+
+class MappingUnpack(Node):
+    _fields = ("value",)                  # **value в вызове или словаре
 
 class Subscript(Node):
     _fields = ("value", "index")          # value[index]; index — выражение, Slice или Tuple
@@ -210,12 +211,12 @@ class Tuple(Node):
     _fields = ("elts",)
 
 class Starred(Node):
-    _fields = ("value",)                  # *value в распаковке: a, *b = …  (только внутри () или [])
+    _fields = ("value",)                  # *value при сборке или присваивании
     # При присваивании первые цели получают по одному элементу, звёздочка — СПИСОК из
     # остатка, хвостовые цели — последние (Evaluator._unpack).
 
 class Dict(Node):
-    _fields = ("keys", "values")          # параллельные списки
+    _fields = ("keys", "values")          # None в keys обозначает MappingUnpack в values
 
 class NamedExpr(Node):
     _fields = ("target", "value")         # морж: target := value ; target — Name

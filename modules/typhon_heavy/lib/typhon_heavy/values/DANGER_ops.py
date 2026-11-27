@@ -454,6 +454,14 @@ def _err_value(message):
     raise _err(ErrorKind.VALUE, message)
 
 
+def unpack_mapping(serotonin, value):
+    """Пары словаря для **value. Методы произвольного значения не вызываются."""
+    serotonin.stress(1)
+    if not isinstance(value, ddict.TyphonDict):
+        _type_error("argument after ** must be a dict, not '%s'" % type_name(value))
+    return ddict.iter_pairs(value)
+
+
 def make_dict(serotonin, pairs):
     """Создать словарь из пар (ключ, значение). Ключи проверяются и хэшируются под стресс,
     значения обходятся под стресс. Порядок вставки сохраняется (как в Python 3.7+)."""
@@ -868,8 +876,16 @@ def _require_int(v, op):
     _type_error("unsupported operand type for %s: '%s'" % (op, type_name(v)))
 
 
+def matmul(serotonin, a, b):
+    """У базовых значений языка операция не определена."""
+    serotonin.stress(1)
+    _type_error("unsupported operand type(s) for @: '%s' and '%s'" %
+                (type_name(a), type_name(b)))
+
+
 # Знак → операция. Тот же набор, что у разбора; `binary` выше берёт отсюда.
 _БИНАРНЫЕ = {
+    "@": matmul,
     "+": add, "-": sub, "*": mul, "/": truediv, "//": floordiv, "%": mod, "**": power,
     "<<": lshift, ">>": rshift, "&": bit_and, "|": bit_or, "^": bit_xor,
 }
@@ -1710,8 +1726,8 @@ def iter_stream(serotonin, value):
     (range/enumerate/zip/reversed) — настоящий поток, стресс поэлементно в момент выдачи. Поэтому
     огромная ленивая последовательность дренит серотонин В ХОДЕ обхода, а не на снимке.
 
-    Распаковке и материализаторам (list/tuple/dict/sum/min/max/sorted/any/all) нужен снимок — они
-    остаются на iter_elements; лениво потребляют только for и включения."""
+    `*value` в вызове или литерале собирает элементы из этого потока. Распаковке в цели
+    присваивания и материализаторам (list/tuple/dict/sum/min/max/sorted/any/all) нужен снимок."""
     serotonin.stress(1)                          # самозаряд слоя (≥1 на вход; поэлементный — в потоке)
     if isinstance(value, _lazy.LazySeq):
         return value.stream(serotonin)

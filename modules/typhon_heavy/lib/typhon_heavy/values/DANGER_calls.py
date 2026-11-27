@@ -716,9 +716,12 @@ def вызвать_метод(serotonin, registry, type_registry, handle, имя
     # Условие узкое намеренно: молчим только если номер освобождался ЭТИМ реестром. Чужой
     # или подделанный хэндл провалится дальше и получит честный отказ — иначе `close` стал
     # бы способом молча проверять, существует ли номер.
-    if (_освобождающий_ли(type_registry, handle, имя_члена)
-            and registry is not None and registry.was_released(registry.номер_своего(handle))):
-        return None
+    if _освобождающий_ли(type_registry, handle, имя_члена):
+        if args or kwargs:
+            raise TyphonError(ErrorKind.TYPE, "%s() takes no arguments" % имя_члена,
+                              None, guest_type="TypeError")
+        if registry is not None and registry.was_released(registry.номер_своего(handle)):
+            return None
 
     объект, имя_типа = развернуть_цель(serotonin, registry, handle)   # 2. развернуть цель
 
@@ -748,6 +751,7 @@ def вызвать_метод(serotonin, registry, type_registry, handle, имя
     if имя_члена == _имя_освобождения(type_registry, имя_типа):
         return освободить(serotonin, registry, type_registry, handle)
 
+    _связать_аргументы(serotonin, type_registry, имя_типа, имя_члена, член, args, kwargs)
     serotonin.stress(ЦЕНА_ГРАНИЦЫ)                                 # 4. надбавка за границу
 
     # ⚠ Пачка ЦЕЛИ: объекты в аргументах обязаны быть из неё же.
@@ -763,28 +767,26 @@ def вызвать_метод(serotonin, registry, type_registry, handle, имя
         _files.погасить_жетоны(отметка)
 
 
-def _проверить_имена_аргументов(type_registry, имя_типа, имя_члена, член, kwargs):
-    """Лишний именованный аргумент — текст Python ДО вызова фасада (0.11.1).
-
-    Раньше он доходил до функции фасада, та падала `TypeError`, и скрипт читал «failed inside
-    the package… the package has a bug» — неправду о пакете вместо своей опечатки. Сверка по
-    именам параметров, разобранным при регистрации; при `**kwargs` у метода — пропускается."""
-    имена = [имя for имя, _ in член.get("параметры", ())]
-    if any(имя.startswith("**") for имя in имена):
-        return
+def _связать_аргументы(serotonin, type_registry, имя_типа, имя_члена, член, args, kwargs):
+    """Проверить вызов по сигнатуре зарегистрированного метода до исполнения фасада."""
+    подпись = член["сигнатура"]
+    serotonin.stress(len(подпись.parameters))
+    serotonin.stress(len(args))
+    serotonin.stress(len(kwargs))
     for имя in kwargs:
-        if имя not in имена:
-            модуль = type_registry.модуль_типа(имя_типа) if type_registry is not None else None
-            кто = (имя_члена if модуль is not None
-                   else "%s.%s" % (_объект(type_registry, имя_типа), имя_члена))
-            raise TyphonError(ErrorKind.TYPE, "%s() got an unexpected keyword argument '%s'"
-                              % (кто, имя), None, guest_type='TypeError')
+        serotonin.stress(len(имя))
+    try:
+        подпись.bind(None, *args, **kwargs)   # первый параметр — объект фасада
+    except TypeError as ошибка:
+        модуль = type_registry.модуль_типа(имя_типа) if type_registry is not None else None
+        кто = (имя_члена if модуль is not None
+               else "%s.%s" % (_объект(type_registry, имя_типа), имя_члена))
+        raise TyphonError(ErrorKind.TYPE, "%s() %s" % (кто, ошибка),
+                          None, guest_type="TypeError") from None
 
 
 def _вызов_метода(serotonin, registry, type_registry, объект, имя_типа, имя_члена, член, args,
                   kwargs, своя_пачка):
-    serotonin.stress(1)                                            # сверка имён аргументов
-    _проверить_имена_аргументов(type_registry, имя_типа, имя_члена, член, kwargs)
     развёрнутые = []                                               # 5. аргументы, по одному
     for а in args:
         serotonin.stress(1)                                        # за то, что аргумент есть
@@ -925,6 +927,7 @@ def вызвать_тип(serotonin, registry, type_registry, ключ, args, kw
     разрешённые = getattr(registry, "allowed_types", None)
     if разрешённые is not None and ключ not in разрешённые:
         raise TyphonError(ErrorKind.NAME, "name %r is not defined" % видимое, None)
+    _связать_аргументы(serotonin, type_registry, ключ, "__init__", конструктор, args, kwargs)
     from . import DANGER_factory as _factory
     from . import DANGER_protocol as _протокол
     milieu = _протокол.milieu_прогона()

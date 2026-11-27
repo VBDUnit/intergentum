@@ -117,6 +117,8 @@ class PythonScriptingStand(SkillsStandCase):
                             description = rendered['description']
                             self.assertIn('In long scripts, use `print`', description)
                             self.assertIn('Call methods with `obj.method(...)`', description)
+                            self.assertIn('Use `import re` at module level', description)
+                            self.assertIn('f(*items, **options)', description)
                             self.assertIn('Run a Python script.' if tool == 'run_python' else 'Calculate an expression',
                                           description)
                             if tool == 'run_python':

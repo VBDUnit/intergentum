@@ -108,7 +108,7 @@ def bind(serotonin, method_name, spec, args, kwargs, *, fill_defaults=False):
 _PENDING_DEFAULT = object()
 
 
-def bind_function(serotonin, name, params, expressions, defaults, args, kwargs):
+def bind_function(serotonin, name, params, expressions, defaults, args, kwargs, *, variadic=False):
     """Тот же связыватель, но полный кадр и явное состояние ещё не исполненного def."""
     serotonin.stress(1)
     serotonin.stress(len(params))
@@ -120,11 +120,21 @@ def bind_function(serotonin, name, params, expressions, defaults, args, kwargs):
             spec.append(req(parameter))
         else:
             spec.append(opt(parameter, _PENDING_DEFAULT if defaults is None else defaults[i]))
-    result = bind(serotonin, name, spec, args, kwargs, fill_defaults=True)
+    fixed = args
+    if variadic and len(args) > len(params):
+        serotonin.stress(len(params))
+        fixed = args[:len(params)]
+    result = bind(serotonin, name, spec, fixed, kwargs, fill_defaults=True)
     for value in result:
         serotonin.stress(1)
         if value is _PENDING_DEFAULT:
             raise TyphonError(ErrorKind.NAME,
                              "default arguments of %s are not initialized; execute its def first "
                              "or pass every argument explicitly" % name, guest_type='NameError')
-    return result
+    rest = ()
+    if len(fixed) < len(args):
+        serotonin.stress(len(args) - len(fixed))
+        tail = args[len(fixed):]
+        serotonin.stress(len(tail))
+        rest = tuple(tail)
+    return result, rest
