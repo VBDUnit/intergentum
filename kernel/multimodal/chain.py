@@ -166,11 +166,23 @@ class EffectorChain:
             raise EffectorChainError(f'цепочка {self.names} отдаёт один результат — try_run')
         return self._try_sync(input, parameters, preferred_execution)
 
+    def _address_parameters(self, parameters):
+        if parameters is None:
+            return {}
+        names = self.names
+        if not isinstance(parameters, dict):
+            raise EffectorChainError(f'параметры цепочки {names} — словарь по именам звеньев')
+        for name in parameters:
+            if name not in names:
+                raise EffectorChainError(f'неизвестное звено {name!r} в параметрах цепочки {names}')
+        return parameters.copy()
+
     def _try_sync(self, input, parameters, preferred):
+        parameters = self._address_parameters(parameters)
         if not self.can_run_sync(preferred):
             return False, None
         try:
-            return True, list(self._iterate_sync(input, parameters or {}, preferred))
+            return True, list(self._iterate_sync(input, parameters, preferred))
         except SyncAttemptRefusedError:
             return False, None
 
@@ -237,7 +249,7 @@ class EffectorChain:
     async def run_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True):
         if self._output_stream:
             raise EffectorChainError(f'цепочка {self.names} отдаёт поток — iterate_async')
-        async with contextlib.aclosing(self._iterate(input, parameters or {}, preferred_execution, fuse)) as items:
+        async with contextlib.aclosing(self._iterate(input, self._address_parameters(parameters), preferred_execution, fuse)) as items:
             return self._only([item async for item in items])
 
     def iterate_async(self, input=None, parameters=None, *, preferred_execution=None, fuse=True):
@@ -246,7 +258,7 @@ class EffectorChain:
         воркере) жили бы до сборщика мусора."""
         if not self._output_stream:
             raise EffectorChainError(f'цепочка {self.names} отдаёт один результат — run_async')
-        return self._iterate(input, parameters or {}, preferred_execution, fuse)
+        return self._iterate(input, self._address_parameters(parameters), preferred_execution, fuse)
 
     def _segments(self, preferred, fuse):
         """Звенья группами: объединяемый пуловый сегмент (два и больше подряд пуловых звеньев любой мощности) или

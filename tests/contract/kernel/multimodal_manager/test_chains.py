@@ -45,6 +45,24 @@ class ChainTest(MultimodalAsyncCase):
                                                                                     {'suffix': '!'}})],
                          ['КАДР 0!', 'КАДР 1!'])
 
+    async def test_addressing_shared_by_all_execution_doors(self):
+        kernel = self.make_kernel()
+        self.frames(kernel)
+        self.upper(kernel)
+        item = self.chain(kernel, 'processor_text_upper', 'processor_text_upper')
+        stream = self.chain(kernel, 'processor_text_frames', 'processor_text_upper')
+        text = self.text('2')
+        params = {'processor_text_upper': {'suffix': '!'}}
+        self.assertEqual(item.try_run(text, params)[1].text, '2!!')
+        self.assertEqual(item.try_run(text, {})[1].text, '2')
+        for wrong in ({'suffix': '!'}, {'procssor_text_upper': {}}):
+            for method in (item.try_run, stream.try_iterate, stream.iterate_async):
+                with self.assertRaisesRegex(EffectorChainError, next(iter(wrong))):
+                    method(text, wrong)
+        for fuse in (False, True):
+            with self.assertRaisesRegex(EffectorExecutionError, 'sufix'):
+                await item.run_async(text, {'processor_text_upper': {'sufix': '!'}}, fuse=fuse)
+
     async def test_aggregator_makes_a_single_result(self):
         kernel = self.make_kernel()
         self.frames(kernel)
@@ -152,6 +170,17 @@ class FusionTest(MultimodalAsyncCase):
         with as_module('observer'):
             kernel.events.kernel_subscribe_atomic(WORKER_ACQUIRED, handler, FORM_SYNC)
         return seen
+
+    async def test_parameter_addresses_checked_before_acquisition(self):
+        kernel = self.make_kernel()
+        self.pooled(kernel, 'processor_text_upper', samples.Upper, parameters=(Field('suffix', 'str', default=''),))
+        chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_upper',))
+        seen = self.acquisitions(kernel)
+        for wrong in ({'processor_text_upre': {}}, {'quality': 20}, []):
+            for fuse in (True, False):
+                with self.assertRaisesRegex(EffectorChainError, 'processor_text_upper'):
+                    await chain.run_async(self.text('seed'), wrong, fuse=fuse)
+        self.assertEqual(seen, [])
 
     async def test_fused_and_unfused_give_the_same_result(self):
         kernel = self.make_kernel()
