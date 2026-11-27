@@ -21,6 +21,7 @@ import { contributeBarSeparator } from './bar-sep.js';
 import { iconButton } from './icon-button.js';
 import { addSheen } from './icon-sheen.js';
 import { shellTexts as S } from './texts.js';
+import { bindAttr, bindText, T } from '../core/lang/index.js';
 import { Theme } from '../core/theme.js';
 import { Registry } from '../core/registry.js';
 import { createLayout } from '../layout/layout.js';
@@ -63,13 +64,21 @@ export function createShell(root, spec, ctx, keys) {
   }
 
   // вклады в слоты — до сборки раскладки (она рисует слоты при сборке)
-  // название в середине полосы над графом — картинкой (assets/bar/title.svg), без текста и подписей
+  // Логотип и подпись версии занимают общий зазор между кнопками.
   Registry.contribute('bar:' + keys.mainBar + ':middle', { id: 'shell.title', order: 0, render(host) {
-    const t = document.createElement('div');
-    t.className = 'app-bar__title';
-    t.setAttribute('aria-hidden', 'true');
-    host.appendChild(t);
-    addSheen(t);   // блик — той же волной, что значки (icon-sheen.js)
+    const brand = document.createElement('div');
+    brand.className = 'app-bar__brand';
+    brand.lang = 'en';
+    const title = document.createElement('div');
+    title.className = 'app-bar__title';
+    const version = document.createElement('span');
+    version.className = 'app-bar__version';
+    bindText(version, S['brand.version']);
+    brand.setAttribute('role', 'img');
+    bindAttr(brand, 'aria-label', S['brand.label'], { version: T(S['brand.version']) });
+    brand.append(title, version);
+    host.appendChild(brand);
+    addSheen(title);   // блик — той же волной, что значки (icon-sheen.js)
   } });
   Registry.contribute('bar:' + keys.mainBar + ':start', { id: 'shell.left-toggle', order: 0, render(host) {
     leftBtn = iconButton('src/icons/sidebar.svg', '', () => toggle('left'), 'layout');

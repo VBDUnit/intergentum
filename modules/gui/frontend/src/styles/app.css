@@ -128,7 +128,8 @@ body { background: var(--app-bg); }
 /* слоты полосы: слева, зазор, справа (layout.js) */
 .app-bar__slot { display: flex; align-items: center; gap: 2px; align-self: center; padding-right: var(--sp-1); }
 .app-bar__slot:empty { display: none; }
-.app-bar__gap { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.app-bar__gap { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  container: app-bar-gap / inline-size; }
 .window-clock { display: inline-flex; align-items: center; gap: 0.65em; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .window-clock[hidden], .window-clock [hidden] { display: none !important; }
 .window-clock--header { padding: 0 0.45rem; font: 500 18px/1.1 Onest, system-ui, sans-serif; color: var(--bar-title); }
@@ -142,7 +143,12 @@ body { background: var(--app-bg); }
 @media (max-width: 1150px) {
   .window-clock--header[data-dual] { display: inline-grid; gap: 0; font-size: 13px; line-height: 1; }
 }
-/* название в середине полосы над графом (app/shell.js): картинка маской, цвет — от темы, почти прозрачное, мышь не ловит */
+/* Название в середине полосы над графом (app/shell.js): маска логотипа и подпись в цвете темы. */
+.app-bar__brand { display: flex; align-items: flex-end; gap: var(--sp-1); min-width: 0; max-width: 100%;
+  pointer-events: none; user-select: none; }
+.app-bar__version { flex: none; font: 400 var(--sz-sm)/1 var(--font-body); color: var(--bar-title); white-space: nowrap; }
+/* Ширина зазора учитывает текущий набор кнопок и часы. В тесной полосе подпись уступает место логотипу. */
+@container app-bar-gap (width < 260px) { .app-bar__version { display: none; } }
 .app-bar__title { flex: 0 1 auto; height: 18px; aspect-ratio: 1000 / 99; max-width: 100%; background-color: var(--bar-title);
   -webkit-mask: url('../assets/bar/title.svg') center / contain no-repeat; mask: url('../assets/bar/title.svg') center / contain no-repeat;
   pointer-events: none; user-select: none; position: relative; overflow: hidden; }

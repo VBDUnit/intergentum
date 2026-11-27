@@ -4,6 +4,7 @@ import { Lang } from '/static/src/core/lang/index.js';
 import { Bus } from '/static/src/core/bus.js';
 import { Registry } from '/static/src/core/registry.js';
 import { defineLanguages } from '/static/src/lang/index.js';
+import { createShell } from '/static/src/app/shell.js';
 import { createComposerBox } from '/static/src/views/feed/composer-box.js';
 import { createGraphView } from '/static/src/views/graph/graph-view.js';
 import { createLinksLayer } from '/static/src/views/graph/links-layer.js';
@@ -183,6 +184,63 @@ async function clockCases() {
   } finally {
     delete document.hidden;
     header.destroy(); plate.destroy(); clock.destroy(); host.remove();
+  }
+}
+
+function headerTitleCases() {
+  const key = 'release-header-test';
+  const host = document.body.appendChild(document.createElement('div'));
+  host.style.cssText = 'position:fixed;inset:0 auto auto 0;width:840px';
+  Registry.defineView(key, { factory: () => ({ mount() {}, unmount() {} }) });
+  const extra = [];
+  Registry.contribute(`bar:${key}:end`, { id: 'fixture.buttons', order: 10, render(slot) {
+    for (let i = 0; i < 8; i++) {
+      const button = slot.appendChild(document.createElement('button'));
+      button.className = 'shell-btn';
+      if (i >= 6) { button.hidden = true; extra.push(button); }
+    }
+  } });
+  const shell = createShell(host, { type: 'view', view: key, bar: key }, {}, { mainBar: key });
+  const html = document.documentElement, originalTheme = html.getAttribute('data-theme');
+  const originalLanguage = Lang.choice();
+  const bar = host.querySelector('.app-bar'), gap = bar.querySelector('.app-bar__gap');
+  const title = gap.querySelector('.app-bar__title'), version = gap.querySelector('.app-bar__version');
+  const start = bar.querySelector('.app-bar__slot--start'), end = bar.querySelector('.app-bar__slot--end');
+  const rect = element => element.getBoundingClientRect();
+  const reserved = rect(bar).width - rect(gap).width, height = rect(bar).height;
+  const setGap = width => { host.style.width = `${reserved + width}px`; };
+  const hasVersion = () => version.getClientRects().length > 0;
+  try {
+    check(version?.textContent === 'alpha version', 'the heading includes the alpha version label');
+    for (const theme of ['dark', 'light']) {
+      html.dataset.theme = theme;
+      setGap(300);
+      check(hasVersion() && getComputedStyle(version).color === getComputedStyle(title).backgroundColor,
+        `${theme}: the alpha label shares the wordmark color`);
+      const text = document.createRange();
+      text.selectNodeContents(version);
+      const [line] = text.getClientRects();
+      check(text.getClientRects().length === 1 && line.left >= rect(title).right && line.right <= rect(gap).right,
+        `${theme}: the entire alpha label fits on one line beside the wordmark`);
+      for (const width of [210, 80, 0]) {
+        setGap(width);
+        check(!hasVersion() && rect(bar).height === height && rect(title).width <= width + 1 &&
+          rect(start).right <= rect(end).left + 1 && rect(end).right <= rect(bar).right,
+          `${theme}: a ${width}px middle gap leaves the toolbar clear`);
+      }
+      setGap(300);
+      for (const button of extra) button.hidden = false;
+      check(!hasVersion(), `${theme}: extra tools can reclaim the alpha label's space at the same width`);
+      for (const button of extra) button.hidden = true;
+      check(hasVersion(), `${theme}: the full heading returns when space frees up`);
+    }
+    Lang.choose('ru');
+    check(version.textContent === 'alpha version' && version.parentElement.getAttribute('aria-label') === 'Intergentum alpha version',
+      'the release wording and accessible heading stay the same in the Russian interface');
+  } finally {
+    Lang.choose(originalLanguage);
+    if (originalTheme == null) html.removeAttribute('data-theme'); else html.setAttribute('data-theme', originalTheme);
+    shell.destroy(); host.remove();
   }
 }
 
@@ -514,7 +572,7 @@ async function graphControlsCases() {
 
 defineLanguages(); Lang.choose('en');
 globalThis.contentTestDone = (async () => {
-  await composerCases(); await clockCases(); await graphCases(); await linkLifecycleCases(); await graphControlsCases();
+  await composerCases(); await clockCases(); headerTitleCases(); await graphCases(); await linkLifecycleCases(); await graphControlsCases();
 })()
   .then(() => ({ ok: true, results, measurements }), error => ({ ok: false, error: error.stack, results, measurements }))
   .then(value => { document.querySelector('#results').textContent = JSON.stringify(value); return value; });

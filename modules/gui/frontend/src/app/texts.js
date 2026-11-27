@@ -10,6 +10,8 @@ export const windowClockTexts = defineTexts('windowClock', {
 });
 
 export const shellTexts = defineTexts('shell', {
+  'brand.version': { en: 'alpha version', ru: 'alpha version' },
+  'brand.label': { en: 'Intergentum {version}', ru: 'Intergentum {version}' },
   'left.show':    { en: 'Show left panel', ru: 'Показать левую панель' },
   'left.hide':    { en: 'Hide left panel', ru: 'Скрыть левую панель' },
   'console.show': { en: 'Show console', ru: 'Показать консоль' },
