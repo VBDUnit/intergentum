@@ -99,8 +99,7 @@ _DESCRIPTION = (
     '`seg[:1000]`, `a + b`. Catch ordinary errors with try/except; execution stops and forbidden features '
     'cannot be caught. No classes, lambda or globals(). Member names beginning or ending in `_` '
     'are forbidden. Use `getattr(obj, name, default)` to supply a fallback for a missing member. '
-    'To separate paths by commas or semicolons, put `list:` alone on the first line. Put separators after the mode. '
-    'For example, after that header write `"media/clip, final.mp4" r; notes rw`. '
+    'Declare paths like `FLUX3_Klein r; FLUX3_Klein/jpg_512 rw`. Quote a literal name like `"shots r, final" r`. '
     '{{#if script_files}}Files: open() (text utf-8, or binary with "b"), `with open(...) as f`, os.listdir, '
     'os.makedirs, os.remove, os.rename, os.path.exists/isfile/isdir/join/basename/dirname/splitext/getsize — only '
     'in the folders below; catch FileNotFoundError for a missing file or check os.path.exists first. Package methods that take '
@@ -156,15 +155,12 @@ ARGUMENTS = (
               'packages the script uses, separated by `;`', optional=True),
     _argument('attachments', 'chunks', 'вложения своей ленты, нужные скрипту', 'attachments of your feed the script needs',
               optional=True),
-    _argument('paths', 'text', 'Реальные пути для скрипта. По одной записи «путь режим» на строку (r, w или rw). '
-              'Пробелы внутри пути можно писать как есть. С заголовком list: отдельной первой строкой можно '
-              'разделять записи также запятыми или точками с запятой после режима. В списке заключи путь в двойные '
-              'кавычки, если его имя содержит такой разделитель. Относительные пути считаются от рабочей папки.',
-              'Disk paths the script needs. Write one path and its mode per line, for example media/clip 1.mp4 r. '
-              'Keep spaces inside names. Modes are r, w, and rw. For comma or semicolon separation, start with '
-              'list: alone on the first line and put separators after the mode. Example list entry: '
-              '"media/clip, final.mp4" r. '
-              'Relative paths resolve from the working folder.', optional=True),
+    _argument('paths', 'text', 'Декларации от рабочей папки: путь и режим r, w или rw. Разделяй записи переводом строки, '
+              'запятой или точкой с запятой после режима. Пример: project r; project/out rw. '
+              'Для буквального имени: "shots r, final" r. Кавычку внутри удвой.',
+              'Disk paths relative to the working folder or absolute. End each entry with r, w or rw. '
+              'Separate entries with newlines, commas or semicolons after the mode: project r; project/out rw. '
+              'For a literal name use "shots r, final" r. Double a quote inside a quoted name.', optional=True),
     _argument('inputs', 'text', 'входные значения YAML-словарём «имя: значение» (например «x: 21»); каждый ключ — '
                                 'переменная в скрипте; длинный текст — блоком «|»',
               'input values as a YAML mapping "name: value" (e.g. "x: 21"); every key is a variable in the script; '
@@ -495,6 +491,8 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
         _report(script, result)
     _report_files(result)
     segments, stopped = _answer_segments(script, result)
+    if not result.ok and result.error.kind == lib.ErrorKind.FILE:
+        segments += ['\n\n', texts.text('file_paths_hint')]
     if not result.ok and file_effects.possible:
         segments += ['\n\n', texts.text('file_effects')]
     if (not result.ok and result.error.kind in (lib.ErrorKind.FILE, lib.ErrorKind.FACADE, lib.ErrorKind.VALUE)

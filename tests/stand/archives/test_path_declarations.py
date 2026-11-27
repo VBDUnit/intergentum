@@ -101,6 +101,12 @@ class ArchivePathsTest(RecognizerStandCase):
                 ('project/temp w', False),
                 ('list:\n"project/temp\u2003" rw', False),
             )),
+            ('shots r, final r', (
+                ('shots r, final r', False),
+                ('shots r', False),
+                ('final r', False),
+                ('"shots r, final" r', True),
+            )),
             ('project rw', (
                 ('project rw\nproject/tmp rw', True),
                 ('project rw\nproject/temp r\nproject/temp/deep rw', True),
@@ -214,7 +220,7 @@ class ArchivePathsTest(RecognizerStandCase):
         self.with_path_right('project rw')
         root = self.workspace / 'project'
         (root / 'temp/deep').mkdir(parents=True)
-        paths = 'list:\nproject rw, project/temp r; project/temp/deep rw'
+        paths = 'project rw, project/temp r; project/temp/deep rw'
         script = ('with open("project/temp/deep/heavy.txt", "w") as f:\n    f.write("written")\n'
                   'with open("project/temp/denied-heavy.txt", "w") as f:\n    f.write("forbidden")')
         await self.execute(HEAVY, script=script, paths=paths, context='Deep write succeeds and its parent denies writing')
@@ -285,7 +291,7 @@ class ArchivePathsTest(RecognizerStandCase):
         self.assertIn('line 2, column 18', '\n'.join(self.explained))
         self.assertFalse((folder / 'did-run.txt').exists())
 
-    async def test_list_header_keeps_replayed_punctuation_literal(self):
+    async def test_inline_boundaries_and_quoted_literal_names(self):
         for name in ('shots', 'final', 'shots r, final', 'shots r; final'):
             folder = self.workspace / name
             folder.mkdir()
@@ -293,8 +299,9 @@ class ArchivePathsTest(RecognizerStandCase):
         script = ('names = ["shots", "final", "shots r, final", "shots r; final"]\n'
                   'print([os.path.isfile(p + "/file.txt") for p in names])')
         for index, (paths, expected) in enumerate((
-            ('shots r, final r', '[False, False, True, False]'),
-            ('shots r; final r', '[False, False, False, True]'),
+            ('shots r, final r', '[True, True, False, False]'),
+            ('shots r; final r', '[True, True, False, False]'),
+            ('"shots r; final" r', '[False, False, False, True]'),
             ('list:\r\nshots r, final r;', '[True, True, False, False]'),
             ('list:\n"shots r, final" r', '[False, False, True, False]'),
         )):
@@ -303,7 +310,36 @@ class ArchivePathsTest(RecognizerStandCase):
                                             context='Check which path each grammar grants')
                 self.assertIn(expected, answer)
 
+    async def test_unavailable_file_does_not_reveal_existence(self):
+        self.with_path_right('project rw')
+        folder = self.workspace / 'project'
+        folder.mkdir()
+        secret = folder / 'private.txt'
+        paths = 'project/input r; project/out rw'
+        for tool in (HEAVY, SHELL):
+            if tool == HEAVY:
+                source = {'script': 'try:\n    open("project/private.txt").read()\n'
+                                    'except FileNotFoundError as e:\n    print(str(e))'}
+            else:
+                source = {'commands': 'cat', 'line': f'cat "{secret.as_posix()}"'}
+            missing = await self.execute(tool, paths=paths, context='Read an unavailable file', **source)
+            secret.write_text('private content', encoding='utf8')
+            hidden = await self.execute(tool, paths=paths, context='Read the same unavailable file again', **source)
+            secret.unlink()
+            # Heavy varies the language reminder independently for each call.
+            self.assertIn('private.txt', missing)
+            self.assertEqual(missing.split('\n\n')[0], hidden.split('\n\n')[0])
+            self.assertNotIn('private content', hidden)
+
     async def test_malformed_inline_record_reports_its_position(self):
-        await self.execute(SHELL, commands='7z', line='7z', paths='list:\nfirst r; second rx',
-                           context='The second record has an unknown mode')
-        self.assertIn('line 2, column 10', '\n'.join(self.explained))
+        for name in (HEAVY, SHELL):
+            for header, line_number in (('', 1), ('list:\n', 2)):
+                start = len(self.explained)
+                args = ({'script': 'open("control", "w")'} if name == HEAVY
+                        else {'line': '7z', 'commands': '7z'})
+                await self.execute(name, paths=header + 'first r; second rx', context='Check the bad mode', **args)
+                detail = '\n'.join(self.explained[start:])
+                self.assertIn(f'line {line_number}, column 10', detail)
+                self.assertIn("'rx'", detail)
+                self.assertIn("'second'", detail)
+        self.assertFalse((self.workspace / 'control').exists())

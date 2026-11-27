@@ -41,6 +41,8 @@ FIXED = {
                          'от ленты. Если файл в другой ленте, попроси переслать его как вложение',
                    'en': '{path} is an attachment path. Remove it from paths. Attachment access depends on the feed. '
                          'If the file is in another feed, ask for it as an attachment'},
+    'file_paths_hint': {'ru': 'Проверь имя файла и режим доступа в paths для этой операции.',
+                        'en': 'Check the filename and the access mode declared in paths for this operation.'},
     'archives_no_paths': {'ru': 'В этом вызове указан пакет Archives. Пути на диске в paths не объявлены.',
                           'en': 'This call declared Archives. No disk paths were declared in paths.'},
     'too_many_paths': {'ru': 'итоговых файловых правил больше {limit}, включая служебные. Сократи список paths',

@@ -12,16 +12,25 @@ _SEPARATORS = ',;'
 _DOT_SEGMENTS = frozenset(('.', '..'))
 _REASONS = {
     'text': ('ожидается текст', 'expected text'),
-    'control': ('управляющий символ или неразрывный пробел', 'control character or non-breaking space'),
-    'mode': ('после пути укажи режим r, w или rw', 'specify mode r, w or rw after the path'),
+    'control': ('замени управляющий символ или неразрывный пробел обычным пробелом',
+                'use ordinary spaces instead of control characters or non-breaking spaces'),
+    'spacing': ('между закрывающей кавычкой и режимом нужен пробел',
+                'add a space between the closing quote and the mode'),
+    'separator': ('после режима раздели записи переводом строки, запятой или точкой с запятой',
+                  'separate entries after the mode with a newline, comma or semicolon'),
+    'missing_mode': ('после {path} укажи режим r, w или rw', 'add mode r, w or rw after {path}'),
+    'invalid_mode': ('после {path} указан режим {mode}. В конце записи нужен r, w или rw',
+                     'found {mode} after {path}. End the entry with mode r, w or rw'),
     'policy_mode': ('ожидается режим r, w, rw, deny или hide_and_deny',
                     'expected mode r, w, rw, deny or hide_and_deny'),
     'path': ('пустой путь', 'empty path'),
     'length': (f'путь длиннее {MAX_PATH_LENGTH} символов', f'path exceeds {MAX_PATH_LENGTH} characters'),
     'dot': ('сегменты пути «.» и «..» запрещены', 'path segments «.» and «..» are forbidden'),
-    'empty': ('пустая запись между разделителями', 'empty entry between separators'),
-    'quote': ('путь в кавычках не закрыт', 'quoted path is not closed'),
-    'quoting': ('возьми весь путь в двойные кавычки', 'enclose the whole path in double quotes'),
+    'empty': ('пустая запись между разделителями. Убери лишний знак или заключи следующий путь в кавычки',
+              'empty entry between separators. Remove one separator or quote the next path'),
+    'quote': ('закрой двойную кавычку после пути и добавь режим', 'close the double quote after the path and add its mode'),
+    'quoting': ('возьми весь путь в двойные кавычки и удвой внутренние кавычки',
+                'enclose the entire path in double quotes and double any quotes inside'),
     'list': ('после list: нужна хотя бы одна запись', 'list: requires at least one entry'),
 }
 
@@ -34,22 +43,27 @@ class Entry(NamedTuple):
 
 
 class ParseError(ValueError):
-    def __init__(self, line, column, reason):
+    def __init__(self, line, column, reason, **details):
         self.line = line
         self.column = column
         self.reason = reason
+        self.details = {key: repr(value[:80] + ('…' if len(value) > 80 else '')) for key, value in details.items()}
         super().__init__(self.message('en'))
 
     def message(self, language):
         ru, en = _REASONS[self.reason]
         if language == 'en':
-            return f'paths, line {self.line}, column {self.column}: {en}'
-        return f'paths, строка {self.line}, столбец {self.column}: {ru}'
+            return f'paths, line {self.line}, column {self.column}: {en.format(**self.details)}'
+        return f'paths, строка {self.line}, столбец {self.column}: {ru.format(**self.details)}'
 
 
 def _entry(path, mode, line, column, modes):
     if mode not in modes:
-        raise ParseError(line, column, 'policy_mode' if modes is POLICY_MODES else 'mode')
+        if modes is POLICY_MODES:
+            raise ParseError(line, column, 'policy_mode')
+        if not mode:
+            raise ParseError(line, column, 'missing_mode', path=path)
+        raise ParseError(line, column, 'invalid_mode', path=path, mode=mode)
     if not path:
         raise ParseError(line, column, 'path')
     if len(path) > MAX_PATH_LENGTH:
@@ -62,6 +76,8 @@ def _entry(path, mode, line, column, modes):
 def _unquoted(record, line, column, modes):
     path, sep, mode = record.rpartition(' ')
     if not sep:
+        if modes is MODES and mode not in modes:
+            raise ParseError(line, column, 'missing_mode', path=record)
         return _entry('', mode, line, column, modes)
     return _entry(path.rstrip(' '), mode, line, column, modes)
 
@@ -92,18 +108,25 @@ def _unquoted_end(row, line, start, modes):
 def _quoted_entry(row, line, start, modes):
     column = start + 1
     quote = row.find('"', start + 1)
+    # Doubled quotes are literal only in agent input. Stored policies keep their original grammar.
+    if modes is MODES:
+        while quote >= 0 and row.startswith('""', quote):
+            quote = row.find('"', quote + 2)
     if quote < 0:
         raise ParseError(line, column, 'quote')
+    path = row[start + 1:quote]
+    if modes is MODES:
+        path = path.replace('""', '"')
     mode_start = _skip_spaces(row, quote + 1)
-    if mode_start == quote + 1:
-        raise ParseError(line, column, 'policy_mode' if modes is POLICY_MODES else 'mode')
+    if mode_start == quote + 1 and mode_start < len(row) and row[mode_start] not in _SEPARATORS:
+        raise ParseError(line, mode_start + 1, 'spacing')
     mode_end = mode_start
     while mode_end < len(row) and row[mode_end] not in ' ,;':
         mode_end += 1
     stop = _skip_spaces(row, mode_end)
     if stop < len(row) and row[stop] not in _SEPARATORS:
-        raise ParseError(line, column, 'policy_mode' if modes is POLICY_MODES else 'mode')
-    return _entry(row[start + 1:quote], row[mode_start:mode_end], line, column, modes), stop
+        raise ParseError(line, stop + 1, 'separator')
+    return _entry(path, row[mode_start:mode_end], line, column, modes), stop
 
 
 def _list_entries(row, line, start, modes):
@@ -132,7 +155,7 @@ def _lines(text):
 
 
 def parse(text, *, policy=False):
-    """Yield entries with one-based positions. Only an explicit first line `list:` opts into inline separators."""
+    """Yield entries with one-based positions. Saved policies require the original `list:` opt-in for inline separators."""
     if text is None:
         return
     if not isinstance(text, str):
@@ -155,7 +178,7 @@ def parse(text, *, policy=False):
                 header = line, start + 1
                 continue
         found = True
-        if header:
+        if not policy or header:
             yield from _list_entries(row, line, start, modes)
         else:
             yield _unquoted(row[start:], line, start + 1, modes)

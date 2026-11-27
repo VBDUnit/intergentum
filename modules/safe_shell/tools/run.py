@@ -49,6 +49,8 @@ DESCRIPTION = {
     'en': 'Run a line in a command shell. Everything is forbidden except the commands listed below, and in each command '
           'everything is forbidden except what its description says. Returns the output, the diagnostics and the exit '
           'code. List the commands you will need in the commands argument.\n'
+          'Declare disk access in paths, e.g. FLUX3_Klein r; FLUX3_Klein/jpg_512 rw. '
+          'If a file is unavailable, check the name, declared access and command location. '
           'Available commands ({{command_count}}):\n{{commands}}\n'
           '{{#lod}} Syntax rules: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Read the calling agent’s attachments under /mnt/attachments_in_feed_as_files/<agent id>/. '
@@ -65,15 +67,13 @@ ARGUMENTS = (
     _argument('line', 'строка оболочки, можно многострочную', 'the shell line, possibly multi-line'),
     _argument('commands', 'имена команд через запятую — какие понадобятся (пусто — ни одной)',
               'comma-separated command names you will need (empty — none)'),
-    _argument('paths', 'Реальные пути для команд. По одной записи «путь режим» на строку (r, w или rw). '
-              'Пробелы внутри пути можно писать как есть. С заголовком list: отдельной первой строкой можно '
-              'разделять записи также запятыми или точками с запятой после режима. В списке заключи путь в двойные '
-              'кавычки, если его имя содержит такой разделитель. Относительные пути считаются от рабочей папки.',
-              'Disk paths the commands need. Write one path and its mode per line, for example zip sequences r. '
-              'Keep spaces inside names. Modes are r, w, and rw. For comma or semicolon separation, start with '
-              'list: alone on the first line and put separators after the mode. Example list entry: '
-              '"zip sequences, final" r. Quote paths with spaces separately in the shell line. '
-              'Relative paths resolve from the working folder.', optional=True),
+    _argument('paths', 'Декларации от рабочей папки: путь и режим r, w или rw. Разделяй записи переводом строки, '
+              'запятой или точкой с запятой после режима. Пример: project r; project/out rw. '
+              'Для буквального имени: "shots r, final" r. Кавычку внутри удвой.',
+              'Disk paths relative to the working folder or absolute. End each entry with r, w or rw. '
+              'Separate entries with newlines, commas or semicolons after the mode: project r; project/out rw. '
+              'For a literal name use "shots r, final" r. Double a quote inside a quoted name. '
+              'Quote operands with spaces separately in the shell line. Its starting directory can differ.', optional=True),
     _argument('context', 'зачем — что хотим узнать (для сжатия больших ответов)',
               'why — what we want to learn (used to compress large answers)', optional=True),
 )

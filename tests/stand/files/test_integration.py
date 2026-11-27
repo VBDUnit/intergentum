@@ -21,7 +21,7 @@ class ExecutorsIntegration(FmaosTestCase):
         done = world.run_process([sys.executable, '-m', 'unittest', 'tests.stand.files.integration_scenario'],
                                  cwd=ROOT, capture_output=True, text=True, timeout=CHILD_DEADLINE)
         self.assertEqual(done.returncode, 0, done.stderr[-4000:])
-        self.assertIn('Ran 5 tests', done.stderr)
+        self.assertIn('Ran 6 tests', done.stderr)
 
 
 if __name__ == '__main__':
