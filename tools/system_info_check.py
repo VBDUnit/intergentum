@@ -4,6 +4,7 @@
 
 В репозитории: python tools/system_info_check.py
 Сборка одного переносимого файла: python tools/system_info_check.py --bundle PATH.pyz
+Интерактивная проверка режимов вывода: python tools/system_info_check.py --display-check
 """
 import argparse
 import asyncio
@@ -39,6 +40,18 @@ _BASELINE = {
     'get_memory_info': ('total_bytes',),
     'get_system_volume': ('total_bytes', 'available_bytes'),
 }
+_DISPLAY_STEPS = (
+    ('surround_off', 'Turn Surround off.'),
+    ('surround_on', 'Turn Surround on and select the mode without bezel correction.'),
+    ('surround_bezel', 'Select a bezel-corrected Surround mode if available.'),
+    ('hdr_off', 'Use one physical output if possible. Turn desktop HDR off on the display under test.'),
+    ('hdr_on', 'Turn desktop HDR on on the same display.'),
+    ('8_bpc', 'Select an 8 bpc output mode.'),
+    ('10_bpc', 'Select a 10 bpc output mode.'),
+    ('rgb_full', 'Select RGB Full on the output under test.'),
+    ('rgb_limited', 'Select RGB Limited on the same output.'),
+    ('ycbcr', 'Select an available YCbCr mode on the same output.'),
+)
 _LAUNCHER = '''\
 import sys
 import tempfile
@@ -161,7 +174,7 @@ def _verdict(name, reply, native_arm_mac, guest):
     return 'CHECK'
 
 
-async def _run_checks(report):
+async def _run_checks(report, display_mode=None):
     from kernel.action_context import ActionFrame, frame_scope
     from kernel.kernel import Kernel
     from kernel.modules.context import ModuleContext
@@ -184,8 +197,11 @@ async def _run_checks(report):
                 raise RuntimeError('test owner module did not load')
             ctx = ModuleContext(kernel, kernel.modules, OWNER)
             with frame_scope(ActionFrame(kind='module_function', module=OWNER)):
-                await _check_inventory(report, session, ctx, kernel.acts.quarantine_for_kernel())
-                await _check_timeout(report, session, ctx)
+                if display_mode is not None:
+                    await _check_display(report, session, ctx, interactive=display_mode == 'guided')
+                else:
+                    await _check_inventory(report, session, ctx, kernel.acts.quarantine_for_kernel())
+                    await _check_timeout(report, session, ctx)
         finally:
             await kernel.kernel_shutdown_async()
 
@@ -243,6 +259,49 @@ async def _check_selected(report, collector):
         report['selected_fields'] = {'verdict': 'FAIL', **_diagnostic(error)}
 
 
+async def _check_display(report, session, ctx, *, interactive):
+    from modules.hardware.lib.system_info.fields import FIELDS
+
+    names = tuple(name for name, (group, _, _) in FIELDS.items() if group == 'display_info')
+    collector = session.CollectorSession(ctx, str(ROOT))
+    snapshots = {}
+    first_pid = None
+    reused = True
+    steps = _DISPLAY_STEPS if interactive else (('current', 'Reading current display settings.'),)
+    if interactive:
+        print('Check each captured mode against Windows Advanced Display and the NVIDIA Control Panel.')
+    try:
+        for step, instruction in steps:
+            print(f'\n{instruction}')
+            action = _display_action() if interactive else ''
+            if action == 'q':
+                break
+            if action == 's':
+                continue
+            sample = await collector.collect_async(lambda: names, timeout=15)
+            snapshots[step] = sample
+            first_pid = collector.pid if first_pid is None else first_pid
+            reused &= collector.pid is not None and collector.pid == first_pid
+            print(pprint.pformat(sample, width=110, sort_dicts=False))
+        verdict = 'FAIL' if not reused else 'PASS' if len(snapshots) >= 2 else 'CHECK'
+        report['display_session_reuse'] = {'verdict': verdict, 'samples': len(snapshots)}
+    except Exception as error:
+        report['display_session_reuse'] = {'verdict': 'FAIL', **_diagnostic(error)}
+    finally:
+        report['display_samples'] = {step: snapshots.get(step, 'not checked') for step, _ in steps}
+        await collector.close_async()
+
+
+def _display_action():
+    while True:
+        try:
+            action = input('Enter to capture, S to skip, Q to finish: ').strip().casefold()
+        except EOFError:
+            return 'q'
+        if action in ('', 's', 'q'):
+            return action
+
+
 async def _check_timeout(report, session, ctx):
     collector = session.CollectorSession(ctx, str(ROOT))
     try:
@@ -287,7 +346,12 @@ def _write_report(report, directory):
 
 def main(argv=None, *, report_directory=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--bundle', type=Path, help='build a self-contained Python archive')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--bundle', type=Path, help='build a self-contained Python archive')
+    mode.add_argument('--display-check', dest='display_mode', action='store_const', const='guided',
+                      help='capture display modes in one interactive session')
+    mode.add_argument('--display-snapshot', dest='display_mode', action='store_const', const='current',
+                      help='capture current display settings once')
     args = parser.parse_args(argv)
     if args.bundle:
         _bundle(args.bundle)
@@ -302,7 +366,7 @@ def main(argv=None, *, report_directory=None):
               'platform': sys.platform, 'python': platform.python_version(), 'python_architecture': platform.machine(),
               'python_bits': struct.calcsize('P') * 8}
     try:
-        asyncio.run(_run_checks(report))
+        asyncio.run(_run_checks(report, display_mode=args.display_mode))
     except Exception as error:
         report['harness'] = {'verdict': 'FAIL', **_diagnostic(error)}
     _write_report(report, report_directory or Path.cwd())

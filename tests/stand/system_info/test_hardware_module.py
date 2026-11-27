@@ -72,10 +72,20 @@ class HardwareModuleTests(ToolsAsyncContractCase):
             else:
                 self.assertNotEqual(finished.outcome, 'result')
 
+        self.assertTrue(state.SETTINGS.collect.cpu_vendor)
+        self.assertTrue(state.SETTINGS.collect.gpu_vendor)
+        self.assertTrue(state.SETTINGS.collect.display_surround)
+        for name in ('os_architecture', 'cpu_logical_count', 'cpu_frequency', 'ram_type'):
+            self.assertTrue(getattr(state.SETTINGS.collect, name))
+        for name in ('display_hdr_active', 'display_bits_per_channel', 'display_color_encoding',
+                     'display_quantization_range'):
+            self.assertFalse(getattr(state.SETTINGS.collect, name))
         outcome = await self.run_tool(kernel, inspector, 'get_hardware_info',
-                                      (('fields', 'cpu_vendor'),))
+                                      (('fields', 'ram_available_bytes,display_hdr_active'),))
         self.assertEqual(outcome.outcome, 'result')
         self.assertIsNone(state.SESSION.pid)
+        self.assertTrue(await self.wait_for(lambda: any('display_hdr_active: disabled' in text
+                                                       for text in self.texts(kernel, inspector))))
         arguments = (('fields', 'os_name,ram_total_bytes'),)
         outcome = await self.run_tool(kernel, inspector, 'get_hardware_info', arguments)
         self.assertEqual(outcome.outcome, 'result')
@@ -84,7 +94,19 @@ class HardwareModuleTests(ToolsAsyncContractCase):
                             for text in self.texts(kernel, inspector)))
         pid = state.SESSION.pid
         self.assertIsNotNone(pid)
-        await self.run_tool(kernel, inspector, 'get_hardware_info', arguments)
+        outcome = await self.run_tool(kernel, inspector, 'get_hardware_info', (('fields', 'display_surround'),))
+        self.assertEqual(outcome.outcome, 'result')
+        self.assertTrue(await self.wait_for(lambda: any('\ndisplay_surround' in text
+                                                       for text in self.texts(kernel, inspector))))
+        self.assertEqual(state.SESSION.pid, pid)
+        outcome = await self.run_tool(kernel, inspector, 'get_hardware_info', ())
+        self.assertEqual(outcome.outcome, 'result')
+        expected_defaults = ('cpu_vendor', 'gpu_vendor', 'display_surround', 'os_architecture',
+                             'cpu_logical_count', 'cpu_frequency', 'ram_type')
+        self.assertTrue(await self.wait_for(lambda: any(
+            all('\n' + name in text for name in expected_defaults) and '\ndisplay_hdr_active' not in text
+            for text in self.texts(kernel, inspector)
+        )))
         self.assertEqual(state.SESSION.pid, pid)
 
         exchange = state.SESSION._exchange

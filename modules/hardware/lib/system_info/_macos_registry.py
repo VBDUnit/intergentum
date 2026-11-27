@@ -58,8 +58,20 @@ def read_text(value):
     return buffer.value.decode('utf-8', 'replace').strip() or None if read(value, buffer, len(buffer), _UTF8) else None
 
 
-def board_model():
+@contextmanager
+def _entry_property(entry, key):
     # hardware-data-source
+    read = io('IORegistryEntryCreateCFProperty', _POINTER, C.c_uint32, _POINTER, _POINTER, C.c_uint32)
+    release = cf('CFRelease', None, _POINTER)
+    value = read(entry, key, None, 0)
+    try:
+        yield value
+    finally:
+        if value:
+            release(value)
+
+
+def board_model():
     release = cf('CFRelease', None, _POINTER)
     key = string_ref(b'board-id')
     if not key:
@@ -67,19 +79,36 @@ def board_model():
     try:
         with service_iterator(b'IOPlatformExpertDevice') as services:
             for service in services:
-                read = io('IORegistryEntryCreateCFProperty', _POINTER, C.c_uint32, _POINTER, _POINTER, C.c_uint32)
-                value = read(service, key, None, 0)
-                if value:
-                    try:
-                        return _board_value(value)
-                    finally:
-                        release(value)
+                with _entry_property(service, key) as value:
+                    if value:
+                        return _firmware_text(value)
     finally:
         release(key)
     return None
 
 
-def _board_value(value):
+def dram_type():
+    # hardware-data-source
+    entry_from_path = io('IORegistryEntryFromPath', C.c_uint32, C.c_uint32, C.c_char_p)
+    release_entry = io('IOObjectRelease', C.c_int, C.c_uint32)
+    release_key = cf('CFRelease', None, _POINTER)
+    entry = entry_from_path(0, b'IODeviceTree:/chosen')
+    if not entry:
+        return None
+    key = None
+    try:
+        key = string_ref(b'dram-type')
+        if not key:
+            return None
+        with _entry_property(entry, key) as value:
+            return _firmware_text(value) if value else None
+    finally:
+        if key:
+            release_key(key)
+        release_entry(entry)
+
+
+def _firmware_text(value):
     if cf('CFGetTypeID', C.c_ulong, _POINTER)(value) != cf('CFDataGetTypeID', C.c_ulong)():
         return read_text(value)
     length = cf('CFDataGetLength', _INDEX, _POINTER)(value)

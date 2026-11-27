@@ -9,7 +9,7 @@
 import sys
 
 from ._common import result, unavailable
-from .fields import FIELDS, project_field, valid_names
+from .fields import FIELDS, WINDOWS_DISPLAY_FIELDS, project_field, valid_names
 
 __all__ = ('get_os_info', 'get_cpu_info', 'get_memory_info', 'get_gpu_info',
            'get_system_volume', 'get_storage_devices', 'get_environment')
@@ -65,10 +65,14 @@ def collect(fields):
     """Прочитать выбранные поля и вернуть только их безопасное представление."""
     if not valid_names(fields):
         raise ValueError('invalid hardware fields')
+    unsupported = WINDOWS_DISPLAY_FIELDS if sys.platform != 'win32' else ()
     groups = {}
     for name in fields:
+        if name in unsupported:
+            continue
         group, prop, _kind = FIELDS[name]
         groups.setdefault(group, set()).add(prop)
     reports = {group: _read(group, props) for group, props in groups.items()}
     return {'scope': 'visible_os',
-            'fields': {name: project_field(name, reports[FIELDS[name][0]]) for name in fields}}
+            'fields': {name: {'status': 'unsupported', 'value': None} if name in unsupported
+                       else project_field(name, reports[FIELDS[name][0]]) for name in fields}}

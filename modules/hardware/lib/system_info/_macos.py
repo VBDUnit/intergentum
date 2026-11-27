@@ -8,6 +8,7 @@ import os
 import platform
 
 from ._common import arch, disk, environment, gpu, inventory, layer, record, unavailable, vm_model
+from ._memory_types import memory_inventory, memory_type
 
 _POINTER = C.c_void_p
 _INDEX = C.c_long
@@ -86,6 +87,11 @@ def memory_info(fields=None):
     # Свободные страницы Mach имеют другой смысл, чем MemAvailable и ullAvailPhys.
     return record(total_bytes=_integer(b'hw.memsize') if fields is None or 'total_bytes' in fields else None,
                   available_bytes=None)
+
+
+def memory_types(fields):
+    from ._macos_registry import dram_type
+    return memory_inventory((memory_type(dram_type()),))
 
 
 def display_info(fields):

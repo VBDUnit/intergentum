@@ -7,7 +7,9 @@ import platform
 import re
 from pathlib import Path
 
+from . import _smbios
 from ._common import arch, disk, environment, gpu, gpu_vendor, inventory, layer, record, unavailable, vm_model
+from ._memory_types import memory_inventory, memory_type
 
 #: Файловые системы с локальным интерфейсом, включая корни контейнеров.
 _LOCAL_ROOT_TYPES = frozenset(('ext2', 'ext3', 'ext4', 'btrfs', 'xfs', 'f2fs', 'zfs', 'bcachefs', 'ntfs3', 'vfat',
@@ -17,15 +19,25 @@ _DRM_CARD = re.compile(r'^card[0-9]+$')
 _DOCKER_SCOPE = re.compile(r'(?:^|/)(?:docker/[0-9a-f]{12,64}|docker-[0-9a-f]{12,64}\.scope)(?:/|$)')
 _PODMAN_SCOPE = re.compile(r'(?:^|/)libpod-[0-9a-f]{12,64}\.scope(?:/|$)')
 _LIMIT = 4 * 1024 * 1024
+_EDAC_ROOT = '/sys/devices/system/edac/mc'
+_EDAC_CONTROLLER = re.compile(r'mc[0-9]+')
+_EDAC_DIMM = re.compile(r'(?:dimm|rank)[0-9]+')
+# Обозначения из edac_mem_types, которые уточняют поколение или используют другой вариант имени.
+_EDAC_ALIASES = {'SDR': 'SDRAM', 'RMBS': 'RDRAM', 'Low-Power-DDR3-RAM': 'LPDDR3', 'Low-Power-DDR4-RAM': 'LPDDR4',
+                 'High-bandwidth-memory-Gen2': 'HBM2', 'High-bandwidth-memory-Gen3': 'HBM3'}
 
 
-def _text(path, limit=4096):
+def _bytes(path, limit):
     # hardware-data-source
     with open(path, 'rb') as stream:
         raw = stream.read(limit + 1)
     if len(raw) > limit:
         raise OSError('system source exceeds the read limit')
-    return raw.decode('utf-8', errors='replace').strip()
+    return raw
+
+
+def _text(path, limit=4096):
+    return _bytes(path, limit).decode('utf-8', errors='replace').strip()
 
 
 def _optional(path, limit=4096):
@@ -143,6 +155,41 @@ def memory_info(fields=None):
             if number is not None:
                 fields[name] = number * 1024
     return record(total_bytes=fields.get('MemTotal'), available_bytes=fields.get('MemAvailable'))
+
+
+def memory_types(fields):
+    # hardware-data-source
+    try:
+        table = _bytes('/sys/firmware/dmi/tables/DMI', _LIMIT)
+    except OSError:
+        table = b''
+    firmware = _smbios.memory_devices(table)
+    return firmware if firmware['status'] != 'unavailable' else _edac_memory_types()
+
+
+def _edac_type(label):
+    for prefix in ('Unbuffered-', 'Registered-', 'FullyBuffered-', 'Load-Reduced-'):
+        if label.startswith(prefix):
+            label = label[len(prefix):].removesuffix('-RAM')
+            break
+    return memory_type(_EDAC_ALIASES.get(label, label))
+
+
+def _edac_memory_types():
+    # hardware-data-source
+    controllers, incomplete = _entries(_EDAC_ROOT)
+    types = set()
+    for controller in controllers:
+        if not _EDAC_CONTROLLER.fullmatch(controller.name):
+            continue
+        entries, limited = _entries(controller)
+        incomplete |= limited
+        for entry in entries:
+            if _EDAC_DIMM.fullmatch(entry.name):
+                label = _optional(entry / 'dimm_mem_type')
+                if label != 'Empty':
+                    types.add(_edac_type(label) if label else None)
+    return memory_inventory(types, incomplete)
 
 
 def _entries(path):

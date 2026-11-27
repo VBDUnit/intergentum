@@ -13,11 +13,21 @@ _STATUS = {
     'ru': {'ok': 'получено', 'partial': 'частично', 'unavailable': 'недоступно',
            'unsupported': 'не поддерживается', 'disabled': 'выключено', 'true': 'да', 'false': 'нет',
            'detected': 'обнаружено', 'not_detected': 'не обнаружено', 'unknown': 'неизвестно',
-           'base': 'базовая', 'nominal': 'номинальная', 'reported_max': 'заявленный максимум'},
+           'base': 'базовая', 'nominal': 'номинальная', 'reported_max': 'заявленный максимум',
+           'active': 'включён', 'inactive': 'выключен', 'nvapi': 'NVAPI', 'windows_label': 'имя выхода Windows',
+           'non_nvidia_output': 'выход другого производителя', 'default': 'признаков Surround нет',
+           'panels': 'число панелей', 'horizontal': 'горизонтальный ряд', 'vertical': 'вертикальный ряд',
+           'driver': 'данные драйвера', 'estimate': 'оценка', 'bezel_correction': 'компенсация рамок',
+           'full': 'полный', 'limited': 'ограниченный', 'bits': 'бита'},
     'en': {'ok': 'available', 'partial': 'partial', 'unavailable': 'unavailable',
            'unsupported': 'unsupported', 'disabled': 'disabled', 'true': 'yes', 'false': 'no',
            'detected': 'detected', 'not_detected': 'not detected', 'unknown': 'unknown',
-           'base': 'base', 'nominal': 'nominal', 'reported_max': 'reported maximum'},
+           'base': 'base', 'nominal': 'nominal', 'reported_max': 'reported maximum',
+           'active': 'active', 'inactive': 'inactive', 'nvapi': 'NVAPI', 'windows_label': 'Windows output name',
+           'non_nvidia_output': 'non-NVIDIA output', 'default': 'no Surround evidence',
+           'panels': 'panel count', 'horizontal': 'horizontal row', 'vertical': 'vertical row',
+           'driver': 'driver data', 'estimate': 'estimate', 'bezel_correction': 'bezel correction',
+           'full': 'full', 'limited': 'limited', 'bits': 'bits'},
 }
 
 

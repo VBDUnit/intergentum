@@ -9,6 +9,7 @@ import sys
 import uuid
 from ctypes import wintypes as W
 
+from . import _smbios
 from ._common import arch, disk, environment, gpu, gpu_vendor, inventory, layer, record, unavailable, vm_model
 
 _POINTER = C.c_void_p
@@ -176,6 +177,10 @@ def memory_info(fields=None):
     return record(total_bytes=status.total, available_bytes=status.available)
 
 
+def memory_types(fields):
+    return _smbios.memory_devices(_smbios_table(_firmware_table()))
+
+
 def _method(obj, index, returns, *args):
     table = C.cast(obj, C.POINTER(C.POINTER(_POINTER))).contents
     return C.WINFUNCTYPE(returns, _POINTER, *args)(table[index])
@@ -332,29 +337,35 @@ def storage_devices(fields=None):
     return inventory(items, limited)
 
 
-def _smbios_model(raw):
+def _smbios_table(raw):
     if len(raw) < 8:
-        return None, None
+        return b''
     total = 8 + int.from_bytes(raw[4:8], 'little')
-    if not 8 <= total <= len(raw):
+    return raw[8:total] if total <= len(raw) else b''
+
+
+def _smbios_model(raw):
+    try:
+        for kind, data, string_area in _smbios.structures(_smbios_table(raw)):
+            if kind == 1 and len(data) >= 6:
+                strings = string_area.split(b'\0')
+                return tuple(strings[index - 1].decode('utf-8', 'replace') if 0 < index <= len(strings) else None
+                             for index in data[4:6])
+    except ValueError:
         return None, None
-    start = 8
-    while start + 4 <= total:
-        kind, size = raw[start:start + 2]
-        end = start + size
-        if size < 4 or end >= total:
-            break
-        finish = raw.find(b'\0\0', end, total)
-        if finish < 0:
-            break
-        if kind == 1 and size >= 6:
-            strings = raw[end:finish].split(b'\0')
-            return tuple(strings[index - 1].decode('utf-8', 'replace') if 0 < index <= len(strings) else None
-                         for index in raw[start + 4:start + 6])
-        if kind == 127:
-            break
-        start = finish + 2
     return None, None
+
+
+def _firmware_table():
+    # hardware-data-source
+    read = _win('GetSystemFirmwareTable', W.UINT, W.DWORD, W.DWORD, _POINTER, W.DWORD)
+    provider = int.from_bytes(b'RSMB', 'big')
+    count = read(provider, 0, None, 0)
+    if not 8 <= count <= _LIMIT:
+        return b''
+    buffer = C.create_string_buffer(count)
+    written = read(provider, 0, buffer, count)
+    return buffer.raw[:written] if 8 <= written <= count else b''
 
 
 def execution_environment(fields=None):
@@ -363,12 +374,5 @@ def execution_environment(fields=None):
         vm = (vm_model(_registry(_BIOS, 'SystemManufacturer'), _registry(_BIOS, 'SystemProductName'), 'bios_model')
               if 'vm' in fields else layer())
         return environment(vm)
-    read = _win('GetSystemFirmwareTable', W.UINT, W.DWORD, W.DWORD, _POINTER, W.DWORD)
-    provider = int.from_bytes(b'RSMB', 'big')
-    count = read(provider, 0, None, 0)
-    if not 8 <= count <= _LIMIT:
-        return environment(vm_model(None, None, 'smbios_model'))
-    buffer = C.create_string_buffer(count)
-    written = read(provider, 0, buffer, count)
-    maker, model = _smbios_model(buffer.raw[:written]) if 8 <= written <= count else (None, None)
+    maker, model = _smbios_model(_firmware_table())
     return environment(vm_model(maker, model, 'smbios_model'))

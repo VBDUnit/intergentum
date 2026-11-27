@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 
+#@ help = { ru = "Модуль позволяет агентам получать информацию об аппаратном обеспечении, на котором работает система.", en = "Lets agents get information about the hardware on which the system is running." }
+
 [module]
 name = "hardware"
 requires_modules = ["roles", "skills", "recognizer", "inference", "forwarding"]
@@ -21,6 +23,29 @@ display_refresh_hz = true
 #@ title = { ru = "Аппаратная модель каждого экрана", en = "Display model" }
 #@ default = true
 display_model = true
+
+#@ title = { ru = "NVIDIA Surround", en = "NVIDIA Surround" }
+#@ help = { ru = "Активность и раскладка NVIDIA Surround на Windows.", en = "NVIDIA Surround status and layout on Windows." }
+#@ default = true
+display_surround = true
+
+#@ title = { ru = "Активный HDR рабочего стола", en = "Active desktop HDR" }
+#@ default = false
+display_hdr_active = false
+
+#@ title = { ru = "Бит на канал в сигнале дисплея", en = "Display signal bits per channel" }
+#@ default = false
+display_bits_per_channel = false
+
+#@ title = { ru = "Цветовое кодирование сигнала дисплея", en = "Display signal color encoding" }
+#@ help = { ru = "RGB или YCbCr с указанием субдискретизации.", en = "RGB or YCbCr with the chroma subsampling mode." }
+#@ default = false
+display_color_encoding = false
+
+#@ title = { ru = "Полный или ограниченный диапазон сигнала", en = "Full or limited output range" }
+#@ help = { ru = "Поддерживаемые выходы NVIDIA на Windows.", en = "Supported NVIDIA outputs on Windows." }
+#@ default = false
+display_quantization_range = false
 
 #@ title = { ru = "Модель CPU", en = "Cpu model" }
 #@ default = true
@@ -70,6 +95,11 @@ system_volume_available_bytes = true
 #@ default = true
 ram_total_bytes = true
 
+#@ title = { ru = "Тип оперативной памяти", en = "RAM type" }
+#@ help = { ru = "Подтверждённые типы памяти, например DDR5 или LPDDR5.", en = "Reported memory types, such as DDR5 or LPDDR5." }
+#@ default = true
+ram_type = true
+
 #@ title = { ru = "Название ОС", en = "Os name" }
 #@ default = true
 os_name = true
@@ -83,16 +113,16 @@ os_version = true
 os_build = true
 
 #@ title = { ru = "Производитель CPU", en = "Cpu vendor" }
-#@ default = false
-cpu_vendor = false
+#@ default = true
+cpu_vendor = true
 
 #@ title = { ru = "Число логических процессоров, видимых ОС", en = "Cpu logical count" }
-#@ default = false
-cpu_logical_count = false
+#@ default = true
+cpu_logical_count = true
 
 #@ title = { ru = "Производитель каждого GPU", en = "Gpu vendor" }
-#@ default = false
-gpu_vendor = false
+#@ default = true
+gpu_vendor = true
 
 #@ title = { ru = "Неуникальный идентификатор производителя GPU", en = "Gpu vendor id" }
 #@ default = false
@@ -114,9 +144,9 @@ storage_kind = false
 #@ default = false
 ram_available_bytes = false
 
-#@ title = { ru = "Архитектура видимой ОС", en = "Os architecture" }
-#@ default = false
-os_architecture = false
+#@ title = { ru = "Архитектура и разрядность видимой ОС", en = "OS architecture and bitness" }
+#@ default = true
+os_architecture = true
 
 #@ title = { ru = "Имя дистрибутива Linux", en = "Os distribution" }
 #@ default = false
