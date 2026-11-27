@@ -133,6 +133,8 @@ class FilesIoTest(ActionsCase):
                 stream.write(b'x')
         listing = await self.result_of('fs_list', id=self.root_id())
         self.assertEqual(listing['status'], 'done', listing)
+        call = self.kernel.kernel_load_yaml_non_atomic(self.calls_of('list_dir')[-1].chunks[0].text)
+        self.assertEqual(str(call.get('max_depth')), '1', 'GUI явно запрашивает только один уровень')
         rows = {row[3]: row for row in listing['value']['entries']}
         self.assertIn('a.txt', rows)
         self.assertTrue(all(f'many-{index:03}.txt' in rows for index in range(130)),

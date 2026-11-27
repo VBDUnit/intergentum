@@ -14,7 +14,7 @@
 - **`fs_write_text { id, text | upload, expect }`** → `write_file(path, text | content, expect, mode=text, format=yaml)` →
   `{mtime, size, expect}`; штамп не совпал — `changed` со свежими `{mtime, size, expect}` в значении. Большой текст —
   чанком из мешка загрузок (аргумент `content`).
-- **`fs_list { id }`** → `list_dir(path, max_lines=1000000, max_line_length=1000000)` (`format=yaml`, один уровень) → `{entries, total}`; запись —
+- **`fs_list { id }`** → `list_dir(path, max_depth=1, max_lines=1000000, max_line_length=1000000)` (`format=yaml`) → `{entries, total}`; запись —
   кортеж той же формы, что запись дерева в кадре: `[id, родитель, вид, имя, размер, создан (мкс), изменён (мкс),
   флаги]`. Строка без номера записи дерева (модель её ещё не держит) отдаётся с `id = None`: окно её показывает, но не
   открывает.
@@ -202,8 +202,8 @@ class FilesIoIntents:
         entry_id, path = self._path(args, DIR_KINDS)
 
         async def job():
-            data, failed = await self._data(LIST_TOOL, (('path', path), ('max_lines', LIST_ALL),
-                                                       ('max_line_length', LIST_ALL)))
+            arguments = (('path', path), ('max_depth', '1'), ('max_lines', LIST_ALL), ('max_line_length', LIST_ALL))
+            data, failed = await self._data(LIST_TOOL, arguments)
             if failed:
                 return failed
             if 'refused' in data:
