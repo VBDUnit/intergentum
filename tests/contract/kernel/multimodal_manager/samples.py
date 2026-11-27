@@ -268,3 +268,21 @@ class MetaText(SingleShotSession):
         chunk = TextChunk(input.text.upper(), type_hint='text/plain')
         chunk.meta.set(AREA_SEMILOCAL, 'demo.mark', 1)
         return chunk
+
+
+class UnexpectedItem(SingleShotSession):
+    def process(self, input, parameters):
+        raise AssertionError('тело получило элемент с отвергнутым паспортом')
+
+
+class Identity(SingleShotSession):
+    def process(self, input, parameters):
+        return input
+
+
+class BrokenTail(EffectorSession):
+    def feed(self, item):
+        return [item]
+
+    def finish(self):
+        return [TextChunk('ошибочный хвост', type_hint='text/unexpected')]

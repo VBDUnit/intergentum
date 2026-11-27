@@ -4,6 +4,7 @@
 поток), мощность цепочки как в LINQ; исполнение ленивое; синхронно — только если все звенья могут; подряд идущие
 пуловые звенья объединяются в одном воркере, и результат байт-в-байт тот же; ошибка называет звено; ручная сборка
 проверяет совместимость."""
+from decimal import Decimal
 import contextlib
 import os
 import re
@@ -44,6 +45,24 @@ class ChainTest(MultimodalAsyncCase):
         self.assertEqual([c.text async for c in chain.iterate_async(self.text('2'), {'processor_text_upper':
                                                                                     {'suffix': '!'}})],
                          ['КАДР 0!', 'КАДР 1!'])
+
+    async def test_addressing_shared_by_all_execution_doors(self):
+        kernel = self.make_kernel()
+        self.frames(kernel)
+        self.upper(kernel)
+        item = self.chain(kernel, 'processor_text_upper', 'processor_text_upper')
+        stream = self.chain(kernel, 'processor_text_frames', 'processor_text_upper')
+        text = self.text('2')
+        params = {'processor_text_upper': {'suffix': '!'}}
+        self.assertEqual(item.try_run(text, params)[1].text, '2!!')
+        self.assertEqual(item.try_run(text, {})[1].text, '2')
+        for wrong in ({'suffix': '!'}, {'procssor_text_upper': {}}):
+            for method in (item.try_run, stream.try_iterate, stream.iterate_async):
+                with self.assertRaisesRegex(EffectorChainError, next(iter(wrong))):
+                    method(text, wrong)
+        for fuse in (False, True):
+            with self.assertRaisesRegex(EffectorExecutionError, 'sufix'):
+                await item.run_async(text, {'processor_text_upper': {'sufix': '!'}}, fuse=fuse)
 
     async def test_aggregator_makes_a_single_result(self):
         kernel = self.make_kernel()
@@ -152,6 +171,67 @@ class FusionTest(MultimodalAsyncCase):
         with as_module('observer'):
             kernel.events.kernel_subscribe_atomic(WORKER_ACQUIRED, handler, FORM_SYNC)
         return seen
+
+    async def test_parameter_addresses_checked_before_acquisition(self):
+        kernel = self.make_kernel()
+        self.pooled(kernel, 'processor_text_upper', samples.Upper, parameters=(Field('suffix', 'str', default=''),))
+        chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_upper',))
+        seen = self.acquisitions(kernel)
+        for wrong in ({'processor_text_upre': {}}, {'quality': 20}, []):
+            for fuse in (True, False):
+                with self.assertRaisesRegex(EffectorChainError, 'processor_text_upper'):
+                    await chain.run_async(self.text('seed'), wrong, fuse=fuse)
+        self.assertEqual(seen, [])
+
+    async def check_intermediate(self, outputs, culprit):
+        kernel = self.make_kernel()
+        params = (Field('suffix', 'str', default=''),)
+        self.register(kernel, Converter(name='converter_audit_first', session=samples.Upper,
+                                       pairs=[('text/plain', target) for target in outputs], parameters=params,
+                                       execution=EXECUTION_POOL_ONLY, max_duration=5))
+        self.register(kernel, Converter(name='converter_audit_second', session=samples.UnexpectedItem,
+                                       pairs=[('text/intermediate', 'text/plain')], parameters=params,
+                                       execution=EXECUTION_POOL_ONLY, max_duration=5))
+        chain = kernel.multimodal.kernel_build_chain_atomic(('converter_audit_first', 'converter_audit_second'))
+        for fuse in (False, True):
+            with self.assertRaisesRegex(EffectorExecutionError, culprit) as caught:
+                await chain.run_async(self.text('seed'), fuse=fuse)
+            self.assertIn('тип', str(caught.exception))
+            self.assertNotIn('AssertionError', str(caught.exception))
+            self.assertIn(culprit, ' '.join(caught.exception.__notes__))
+            self.assertFalse(any(entry.code == 'errors.reported' for entry in kernel.notifications.ring_snapshot()))
+
+    async def test_intermediate_output_outside_passport(self):
+        await self.check_intermediate(('text/intermediate',), 'converter_audit_first')
+
+    async def test_intermediate_input_outside_passport(self):
+        await self.check_intermediate(('text/intermediate', 'text/plain'), 'converter_audit_second')
+
+    async def test_analyzer_output_checked_and_generator_receives_coerced_structure(self):
+        kernel = self.make_kernel()
+        for name, session in (('analyzer_text_describe', samples.Describe), ('analyzer_text_liar', samples.Liar)):
+            self.register(kernel, Analyzer(name=name, session=session, input_types=TEXT, execution=EXECUTION_POOL_ONLY,
+                                           output_schema=Schema((Field('width', 'int'),)), max_duration=5))
+        self.register(kernel, Generator(name='generator_text_painter', session=samples.Painter, output_types=TEXT,
+                                        input_schema=Schema((Field('title', 'str', 'untitled'), Field('width', 'float', Decimal('1.5')))),
+                                        execution=EXECUTION_POOL_ONLY, max_duration=5))
+        for fuse in (False, True):
+            good = kernel.multimodal.kernel_build_chain_atomic(('analyzer_text_describe', 'generator_text_painter'))
+            self.assertEqual((await good.run_async(self.text('seed'), fuse=fuse)).text, 'seed:4.0')
+            bad = kernel.multimodal.kernel_build_chain_atomic(('analyzer_text_liar', 'generator_text_painter'))
+            with self.assertRaisesRegex(EffectorExecutionError, 'analyzer_text_liar'):
+                await bad.run_async(self.text('seed'), fuse=fuse)
+
+    async def test_finish_checked_after_valid_feed(self):
+        kernel = self.make_kernel()
+        self.pooled(kernel, 'processor_text_tail', samples.BrokenTail, input_stream=True, output_stream=True)
+        self.pooled(kernel, 'processor_text_identity', samples.Identity)
+        chain = kernel.multimodal.kernel_build_chain_atomic(('processor_text_tail', 'processor_text_identity'))
+        for fuse in (True, False):
+            async with contextlib.aclosing(chain.iterate_async(self.text('first'), fuse=fuse)) as stream:
+                self.assertEqual((await anext(stream)).text, 'first')
+                with self.assertRaisesRegex(EffectorExecutionError, 'processor_text_tail'):
+                    await anext(stream)
 
     async def test_fused_and_unfused_give_the_same_result(self):
         kernel = self.make_kernel()

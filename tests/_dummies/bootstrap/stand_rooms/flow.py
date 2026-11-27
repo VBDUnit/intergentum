@@ -226,6 +226,30 @@ async def _answer(room_id, root_id, text):
         return
     if text == 'стоп':
         ctx.kernel_delete_room_long_atomic(room_id)
+    elif text == 'последние слова':
+        from kernel.notifications import SEVERITY_ERROR
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'stand_rooms.last_words', 'последние слова комнаты')
+    elif text == 'заполнить stderr':
+        # Внешний конец трубы держит стенд. Заполняем до подтверждения ОС и возвращаем
+        # блокирующий режим до вызова настоящего оповещения.
+        from tests._support.world import fill_pipe
+        from kernel.notifications import SEVERITY_ERROR
+        fill_pipe(2)
+        from kernel.channels import BROADCAST_ARRIVED
+        from kernel.events import FORM_SYNC
+
+        def query(event):
+            if event.kind == 'stand.query_pause':
+                ctx.kernel_broadcast_atomic('stand.pause_seen', ctx.kernel_is_world_paused_atomic())
+
+        async def echo(request):
+            return request.payload
+
+        ctx.kernel_register_request_handler_atomic('stand_rooms.echo', echo)
+        ctx.kernel_subscribe_atomic(BROADCAST_ARRIVED, query, FORM_SYNC)
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'stand_rooms.pipe_full', 'ошибка ребёнка')
+        ctx.kernel_global_set_atomic('stand_pipe_full', True)
+        ctx.kernel_add_message_atomic(root_id, Message((TextChunk('труба заполнена'),), author=root_id))
     elif text.startswith('привет'):
         ctx.kernel_add_message_atomic(root_id, Message((TextChunk(f'эхо: {text}'),), author=root_id))
     elif text.startswith('тул+ '):

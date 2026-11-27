@@ -24,7 +24,7 @@ from kernel.errors.boundary import report_boundary
 from kernel.errors.kinds import ErrorKind
 from kernel.multimodal.effectors import accepts_input, is_recognizer, is_refusal
 from kernel.multimodal.errors import EffectorInputError
-from kernel.multimodal.execution import chunk_type
+from kernel.multimodal.contracts import chunk_type
 from kernel.notifications import SEVERITY_WARNING
 
 CACHE_PREFIX = 'multimodal.content_type'

@@ -1,11 +1,12 @@
 # Белый список «мимо актов» (генерируется `tools/registries/outside_world_whitelist.py`; руками не править)
 
-Контрольная сумма: `35e36ec44f0f431aa9ddeaeca4cff31078b35ece48b7f0381f3aeb4b5b63f255`
+Контрольная сумма: `77673dff19e949d3ffd1ac52f5c118544d89c1e5ca2db606f5fd55fdaa71b5b4`
 
 | Файл | Функция | Зачем мимо актов | Основание |
 |---|---|---|---|
 | `kernel/bootlog.py` | `BootLogger._write_direct` | прямая запись boot-лога до старта актов | вердикт A-02 |
-| `kernel/notifications.py` | `KernelNotifications.kernel_notify_atomic` | дубль агонии ERROR/CRITICAL в stderr — тропа, которой ядро сообщает о баге самих актов | вердикт A-01 |
+| `kernel/stderr.py` | `_open_sink` | собственная копия stderr процесса для писателя | 040; 080 |
+| `kernel/stderr.py` | `StderrWriter._write` | запись дубля ERROR/CRITICAL мимо актов | 040; 080 |
 | `kernel/serialization/structural/detached.py` | `FileBody._fingerprint` | отпечаток файла тела у стороны без ядра (воркер) до и после чтения | 041 п.1; записка структурной сериализации §3.7 |
 | `kernel/serialization/structural/detached.py` | `FileBody._read` | чтение файла тела стороной без ядра (воркер пула) | 041 п.1; записка структурной сериализации §3.7 |
 | `kernel/transport/channel.py` | `DescriptorChannel.close_async` | канал байт стороны без ядра: закрыть дескриптор | 075 §1 |

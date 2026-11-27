@@ -150,6 +150,9 @@ class Field:
     def required(self):
         return self.default is REQUIRED
 
+    def missing_value(self):
+        return self.default
+
 
 class Schema:
     """Упорядоченный неизменяемый набор полей."""
@@ -204,7 +207,7 @@ class Schema:
             elif field.required:
                 raise StructureError(f'{where}: нет обязательного ключа «{field.name}»')
             else:
-                out[field.name] = field.default
+                out[field.name] = field.missing_value()
         return out
 
     def check(self, mapping, where='структура'):
