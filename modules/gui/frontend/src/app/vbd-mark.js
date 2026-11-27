@@ -6,7 +6,7 @@ import { bindAttr, bindText, defineTexts } from '../core/lang/index.js';
 
 const AT = defineTexts('vbdAbout', {
   title: { en: 'About Intergentum', ru: 'Об Intergentum' },
-  subtitle: { en: 'Multimodal fractal\nsystem for agent swarms', ru: 'Мультимодальная фрактальная\nсистема для роёв агентов' },
+  subtitle: { en: 'Multimodal fractal\nsystem for agent swarms', ru: 'Роевая мультимодальная\nфрактальная агентная система' },
 });
 
 const NS = 'http://www.w3.org/2000/svg';
