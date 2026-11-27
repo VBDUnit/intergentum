@@ -18,15 +18,12 @@ import contextlib
 import functools
 
 from kernel.action_context import FRAME_EFFECTOR, ActionFrame, current_module, frame_scope
-from kernel.entities.chunks import BinaryChunk, Chunk, TextChunk
-from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
-from kernel.lib.type_hints import OCTET_STREAM, TEXT_PLAIN
+from kernel.multimodal.contracts import ElementContracts
 from kernel.multimodal.effectors import (EXECUTION_BOTH, EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY,
-                                         KIND_ANALYZER, KIND_GENERATOR, NOT_UNIVERSAL, PREFER_IN_PROCESS, PREFER_POOL,
-                                         PREFERENCES, ExternalClass, accepts_input, is_recognizer)
+                                         PREFER_IN_PROCESS, PREFER_POOL,
+                                         PREFERENCES, ExternalClass)
 from kernel.multimodal.errors import (EffectorExecutionError, EffectorInputError, EffectorRouteError, StructureError,
                                       SyncAttemptRefusedError, cleanup_failed, input_error, is_input_error)
-from kernel.multimodal.schema import check_structure
 from kernel.multimodal.session import (drive, invoke_session, session_close, session_feed, session_finish,
                                        session_open, session_setup, session_step)
 from kernel.errors.boundary import report_boundary
@@ -45,18 +42,17 @@ def _closed(effectors):
     return None
 
 
-def chunk_type(chunk):
-    """Тип чанка для менеджера: подсказка (без учёта регистра), без неё — умолчание по классу чанка."""
-    if chunk.type_hint:
-        return chunk.type_hint.casefold()
-    return TEXT_PLAIN if isinstance(chunk, TextChunk) else OCTET_STREAM
-
-
-class EffectorExecution:
+class EffectorExecution(ElementContracts):
     """Исполнитель эффекторов менеджера: место, вход, выход, сеансы. Живёт у менеджера (`manager.execution`)."""
 
     def __init__(self, manager):
+        super().__init__(manager.structure_limits)
         self._manager = manager
+
+    def _detached_result(self, effector, chunk):
+        if chunk.temperature != 'hot':
+            raise EffectorExecutionError(f'эффектор «{effector.name}»: тело результата — байты, не файл')
+        return self._manager.make_binary_chunk(chunk, effector.owner)
 
     # --- место исполнения ---
 
@@ -78,37 +74,6 @@ class EffectorExecution:
 
     # --- вход, параметры, выход ---
 
-    def _check_chunk(self, effector, chunk):
-        if not isinstance(chunk, Chunk):
-            raise EffectorExecutionError(f'эффектор «{effector.name}»: вход — чанк или набор чанков, получено '
-                                         f'{type(chunk).__name__}')
-        if not accepts_input(effector, chunk_type(chunk), isinstance(chunk, TextChunk)):
-            raise EffectorExecutionError(f'эффектор «{effector.name}»: тип входа «{chunk_type(chunk)}» вне '
-                                         f'объявленных {effector.input_types}; эффектор сам не конвертирует — '
-                                         f'маршрут строит вызывающий явно (kernel_find_route_non_atomic)')
-
-    def check_element(self, effector, value):
-        """Проверить один элемент входа по виду звена — одинаково для входа при открытии и для каждого элемента
-        входного потока: генератору — структура (лояльно по схеме, в потолках), остальным — чанк или непустой набор
-        чанков объявленных типов. Мощность (элемент или поток) — отдельная ось и правил элемента не меняет."""
-        if effector.KIND == KIND_GENERATOR:
-            if value is None and effector.input_schema is None:
-                return None
-            try:
-                if effector.input_schema is not None:
-                    value = effector.input_schema.coerce(value, where=f'вход генератора «{effector.name}»')
-                return check_structure(value, **self._manager.structure_limits())
-            except StructureError as error:
-                raise EffectorExecutionError(f'эффектор «{effector.name}»: {error}') from error
-        if isinstance(value, (list, tuple)):
-            if not value:
-                raise EffectorExecutionError(f'эффектор «{effector.name}»: пустой набор чанков на входе')
-            for chunk in value:
-                self._check_chunk(effector, chunk)
-            return list(value)
-        self._check_chunk(effector, value)
-        return value
-
     def check_input(self, effector, value):
         """Вход при открытии сеанса: у звена, принимающего поток, входа нет — элементы подаются `feed`."""
         if effector.input_stream:
@@ -124,38 +89,6 @@ class EffectorExecution:
                                               where=f'параметры эффектора «{effector.name}»')
         except StructureError as error:
             raise EffectorExecutionError(str(error)) from error
-
-    def _chunk_out(self, effector, chunk):
-        if isinstance(chunk, DetachedBinaryChunk):
-            if chunk.temperature != 'hot':
-                raise EffectorExecutionError(f'эффектор «{effector.name}»: тело результата — байты, не файл')
-            chunk = self._manager.make_binary_chunk(chunk, effector.owner)
-        elif isinstance(chunk, (TextChunk, BinaryChunk)):
-            chunk = self._manager.adopt_result_chunk(chunk, effector.owner)
-        if not isinstance(chunk, (TextChunk, BinaryChunk)):
-            raise EffectorExecutionError(f'эффектор «{effector.name}»: результат — чанк, набор чанков или структура, '
-                                         f'получено {type(chunk).__name__}')
-        declared = effector.output_types or (effector.input_types if effector.universality == NOT_UNIVERSAL else ())
-        if declared and chunk_type(chunk) not in declared:
-            raise EffectorExecutionError(f'эффектор «{effector.name}»: тип результата «{chunk_type(chunk)}» вне '
-                                         f'объявленных {declared} — паспорт не должен врать')
-        return chunk
-
-    def finish_result(self, effector, value):
-        """Сверить результат шага с паспортом и превратить в чанки ядра."""
-        if effector.KIND == KIND_ANALYZER:
-            if (value is False or value is None) and is_recognizer(effector):
-                return value                      # голый отказ анализатора распознавания (арх 043 §7а)
-            try:
-                check_structure(value, **self._manager.structure_limits())
-                if effector.output_schema is not None:
-                    effector.output_schema.check(value, where=f'выход анализатора «{effector.name}»')
-            except StructureError as error:
-                raise EffectorExecutionError(f'эффектор «{effector.name}»: {error}') from error
-            return value
-        if isinstance(value, (list, tuple)):
-            return [self._chunk_out(effector, chunk) for chunk in value]
-        return self._chunk_out(effector, value)
 
     # --- путь класса сеанса для воркера ---
 

@@ -3,7 +3,7 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "d5f37c40483503a6a25e5e90ed4e0bcb"
+kernel_hash = "da39ed16b9132339c9e006e826380c54"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -194,16 +194,17 @@ kernel_hash = "d5f37c40483503a6a25e5e90ed4e0bcb"
 "kernel/modules/settings_store.py" = "f4dfb260a748b1cd201e7c155cb300ed"
 "kernel/modules/settings_watch.py" = "b5678d0dc50105e27b5e156cfb53ba82"
 "kernel/multimodal/__init__.py" = "60c4a9587c588f2f42f8e2d06c1aa59b"
-"kernel/multimodal/chain.py" = "86f5987494f5ab064b0296e0c40a9180"
-"kernel/multimodal/detection.py" = "ac3369d5cdf209cc180baa5eb9df35c0"
+"kernel/multimodal/chain.py" = "1ff4ec6f5b273d267a807d5e67a33316"
+"kernel/multimodal/contracts.py" = "07caaf791e0dede61d9453975c5e4b27"
+"kernel/multimodal/detection.py" = "c82042122072c747676e90cefea139d8"
 "kernel/multimodal/effectors.py" = "084cc417cbe29216e91ad8808dd1abd2"
 "kernel/multimodal/errors.py" = "e00bc29601b2cfd256360f2fc94929e1"
-"kernel/multimodal/execution.py" = "31179c95488959a0415fc53d0203e735"
+"kernel/multimodal/execution.py" = "09d6e9dd4e349541778e0b826a6a3be9"
 "kernel/multimodal/gates.py" = "4764766f0669bc90d4b9de85b93c781b"
-"kernel/multimodal/manager.py" = "46228e677afddbf8b86d7e7723229e5d"
+"kernel/multimodal/manager.py" = "c2d0edd20783827e1a53e9a297efe372"
 "kernel/multimodal/router.py" = "d86ef25e62861a7c5ea0584b0ad5e938"
-"kernel/multimodal/schema.py" = "8ecfd8897423c3f077a87001eebd9e0f"
-"kernel/multimodal/session.py" = "a15fde4d3fd152f73159958a32944f66"
+"kernel/multimodal/schema.py" = "c8b1a6ceaf31e1db13cb68fca24f3c6a"
+"kernel/multimodal/session.py" = "130b2466deea3049dd8a1f0ea5a4c12a"
 "kernel/multimodal/stock.py" = "05588f1228a29b2d9dc97428ef566c87"
 "kernel/multimodal/tokens.py" = "441297b474d30882d53e0aebead9f0f3"
 "kernel/notifications.py" = "caed41a8730a3d5e90849541808c912e"

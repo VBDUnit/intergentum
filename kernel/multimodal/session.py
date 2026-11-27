@@ -22,7 +22,7 @@ import collections
 import inspect
 
 from kernel.entities.chunks import TextChunk
-from kernel.multimodal.errors import EffectorExecutionError, SyncAttemptRefusedError
+from kernel.multimodal.errors import EffectorExecutionError, SyncAttemptRefusedError, cleanup_failed
 from kernel.workers.executor import mark_progress
 
 __all__ = ('END_OF_STREAM', 'EffectorSession', 'AsyncEffectorSession', 'SingleShotSession', 'AsyncSingleShotSession',
@@ -235,7 +235,7 @@ class _Stage:
             return await self._pull()
         except Exception:
             if not self._failure:
-                self._failure.append(self.name)
+                self._failure.append((self.name, False))
             raise
 
 
@@ -316,28 +316,53 @@ class _StreamStage(_Stage):
             await self._run(session.close)
 
 
+class _CheckedBoundary:
+    def __init__(self, upstream, producer, consumer, contracts, failure):
+        self.upstream = upstream
+        self.producer = producer
+        self.consumer = consumer
+        self.contracts = contracts
+        self.failure = failure
+
+    async def pull(self):
+        state, item = await self.upstream.pull()
+        if state != SEGMENT_ITEM:
+            return state, item
+        link = self.producer
+        try:
+            item = self.contracts.finish_result(link, item)
+            link = self.consumer
+            return state, self.contracts.check_element(link, item)
+        except EffectorExecutionError:
+            self.failure.append((link.name, True))
+            raise
+
+
 class ChainSession(AsyncEffectorSession):
     """Объединённый сегмент цепочки на стороне воркера (ТЗ 1.11г §1 п.24; записка §5.2): сеанс над сеансами подряд
     идущих пуловых звеньев любой мощности. Сегмент — сам звено «поток → поток»: хозяин подаёт входные элементы
     (`segment_push`), закрывает вход (`segment_close_input`) и тянет результаты (`segment_pull`) по одному. Звенья —
     стадии, каждая тянет следующий элемент у предыдущей по запросу: промежуточные результаты остаются в воркере,
     ленивость та же, что у цепочки; звено, принимающее поток, видит весь входной поток сегмента, а не по элементу.
-    Аргументы: классы звеньев (приехали путями и стали классами), затем список `(имя, параметры, принимает_поток,
-    отдаёт_поток)` по звеньям. Упавшее звено сегмент запоминает (`failed_link`): исключение уезжает к хозяину
+    Аргументы: классы звеньев (приехали путями и стали классами), затем список `(паспорт, параметры, принимает_поток,
+    отдаёт_поток)` по звеньям и лимиты структур. Сегмент запоминает место отказа (`failure_site`): исключение уезжает к хозяину
     текстом, а назвать звено хозяин должен так же, как в остальных режимах."""
 
     def __init__(self, *arguments):
-        *classes, specs = arguments
+        from kernel.multimodal.contracts import ElementContracts, Passport
+        *classes, specs, limits = arguments
+        self._contracts = ElementContracts(lambda: limits)
         if len(classes) != len(specs) or not classes:
             raise ValueError('сегмент цепочки: по одному описанию на класс звена')
-        self._links = [(session_class, *spec) for session_class, spec in zip(classes, specs)]
+        self._links = [(session_class, Passport.unpack(data), *flags)
+                       for session_class, (data, *flags) in zip(classes, specs)]
         self._source = None
         self._stages = []
         self._failure = []
 
     @property
-    def failed_link(self):
-        """Имя звена, в котором родилось исключение, или `None`."""
+    def failure_site(self):
+        """Имя звена и признак ошибки контракта. Устанавливает исполнитель границы."""
         return self._failure[0] if self._failure else None
 
     async def open(self, input=None):
@@ -345,7 +370,12 @@ class ChainSession(AsyncEffectorSession):
         self._source = stage = _Source()
         self._stages = []
         self._failure = []
-        for session_class, name, parameters, input_stream, output_stream in self._links:
+        previous = None
+        for session_class, passport, parameters, input_stream, output_stream in self._links:
+            name = passport.name
+            if previous is not None:
+                stage = _CheckedBoundary(stage, previous, passport, self._contracts, self._failure)
+            previous = passport
             if input_stream:
                 stage = _StreamStage(name, self._failure, session_class, parameters, stage)
             else:
@@ -366,8 +396,17 @@ class ChainSession(AsyncEffectorSession):
 
     async def close(self):
         stages, self._stages = self._stages, []
-        for stage in stages:
-            await stage.close()
+        failure = None
+        for stage in reversed(stages):
+            try:
+                await stage.close()
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+                else:
+                    cleanup_failed(failure, error)
+        if failure is not None:
+            raise failure
 
 
 async def segment_push(session, item):

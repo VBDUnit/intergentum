@@ -22,6 +22,7 @@ import functools
 from kernel import system_acts
 from kernel.errors.boundary import report_boundary
 from kernel.errors.kinds import ErrorKind
+from kernel.multimodal.contracts import passport_data
 from kernel.multimodal.effectors import EXECUTION_POOL_ONLY, KIND_ANALYZER, KIND_GENERATOR, NOT_UNIVERSAL
 from kernel.multimodal.errors import (EffectorChainError, EffectorExecutionError, EffectorInputError,
                                       SyncAttemptRefusedError, cleanup_failed, input_error, is_input_error)
@@ -359,15 +360,19 @@ class EffectorChain:
         execution = self._manager.execution
         async with _AsyncClosing(upstream):                                 # источник — закрыть при любом выходе
             classes = [execution.session_path(link) for link in links]
-            specs = [(link.name, execution.check_parameters(link, parameters.get(link.name)), link.input_stream,
-                      link.output_stream) for link in links]
+            limits = self._manager.structure_limits()
+            specs = []
+            for index, link in enumerate(links):
+                passport = passport_data(link, limits, check_input=index > 0, check_output=index < len(links) - 1)
+                params = execution.check_parameters(link, parameters.get(link.name))
+                specs.append((passport, params, link.input_stream, link.output_stream))
             first, last = links[0], links[-1]
             ref = None
             # Граница шага на паузе мира — перед каждым шагом сегмента (ТЗ 1.15з §2.5; вердикт 4).
             boundary = functools.partial(execution.step_boundary_async, *links)
             try:
                 await boundary()
-                ref = await lease.create_async(CallablePath.of(ChainSession), (*classes, specs))
+                ref = await lease.create_async(CallablePath.of(ChainSession), (*classes, specs, limits))
                 await lease.run_async(session_open, (ref, None, None))
                 ended = False
                 async for item in upstream:
@@ -388,9 +393,13 @@ class EffectorChain:
                         await boundary()
                         state, value = await lease.run_async(segment_pull, (ref,))
             except RemoteWorkerError as error:
-                failed = await self._failed_link(lease, ref, links)
+                failed, contract_error = await self._failed_link(lease, ref, links)
                 if failed is None:
                     failed = self._marked_link(links, getattr(error, 'last_mark', None))
+                if failed is not None and contract_error:
+                    failure = _note(EffectorExecutionError(error.text), failed)
+                    await self._close_segment(lease, ref, failure)
+                    raise failure from error
                 if failed is not None and getattr(error, 'type_name', None) == SyncAttemptRefusedError.__name__:
                     failure = execution._refused_async(failed, error)
                 elif failed is not None and is_input_error(error):
@@ -442,12 +451,15 @@ class EffectorChain:
         """Звено сегмента, в котором родилось исключение (свойство объекта сегмента в воркере), или `None`, если
         спросить не у кого (объект не создан, аренда сломана)."""
         if ref is None or lease.broken is not None or lease.expired:
-            return None
+            return None, False
         try:
-            name = await lease.get_async(ref, 'failed_link')
+            site = await lease.get_async(ref, 'failure_site')
         except RemoteWorkerError:
-            return None
-        return next((link for link in links if link.name == name), None)
+            return None, False
+        if site is None:
+            return None, False
+        name, contract_error = site
+        return next((link for link in links if link.name == name), None), contract_error
 
 
 class _Closing:

@@ -710,7 +710,7 @@ RULE_DETACHED_VACUUM = Rule(
 DETACHED_ALLOWED_FILES = (
     'kernel/serialization/structural/detached_chunk.py', 'kernel/serialization/structural/context.py',
     'kernel/serialization/structural/kinds.py', 'kernel/transport/protocol.py', 'kernel/transport/text_protocol.py',
-    'kernel/multimodal/execution.py', 'kernel/multimodal/manager.py',
+    'kernel/multimodal/contracts.py', 'kernel/multimodal/manager.py',
 )
 DETACHED_CLASS = 'DetachedBinaryChunk'
 DETACHED_MODULE = 'kernel.serialization.structural.detached_chunk'

@@ -3,7 +3,7 @@
 """Мета результата эффектора (решение владельца 26.10): чанк, рождённый телом эффектора, приезжает в процесс системы со
 своей метой — сырьё несёт в ней размеры (навык effectors §5). Писатель ключей модульных областей — модуль-владелец
 эффектора: тело в воркере пишет под ядром, в процессе — под кадром вызывающего, ни то ни другое не писатель."""
-from kernel.multimodal import Field, Processor
+from kernel.multimodal import EXECUTION_POOL_ONLY, Field, Processor
 from tests.contract.kernel.multimodal_manager import samples
 from tests.contract.kernel.multimodal_manager._support import MultimodalAsyncCase, as_module, within
 
@@ -21,6 +21,19 @@ class ResultMetaTest(MultimodalAsyncCase):
             result = await within(decoder.invoke_async(packed))
         self.assertEqual(bytes(result.try_read(0, 3)), b'abc')
         self.assertEqual(_raw(result), {('semilocal', 'demo.width', 'demo'): 3, ('global', 'demo_tag', None): 'raw'})
+
+    async def test_intermediate_binary_retains_producer_ownership(self):
+        kernel = self.make_kernel()
+        self.register(kernel, self.decoder('decoder_test_meta', session=samples.MetaDecoder))
+        self.register(kernel, Processor(name='processor_test_identity', session=samples.Identity, types=('test/raw',),
+                                        execution=EXECUTION_POOL_ONLY, max_duration=5), module='consumer')
+        packed = kernel.activities.kernel_create_binary_chunk_from_bytes_atomic(b'abc', type_hint='test/packed')
+        chain = kernel.multimodal.kernel_build_chain_atomic(('decoder_test_meta', 'processor_test_identity'))
+        with as_module('caller'):
+            for fuse in (False, True):
+                result = await within(chain.run_async(packed, fuse=fuse))
+                self.assertEqual(bytes(result.try_read(0, 3)), b'abc')
+                self.assertEqual(_raw(result), {('semilocal', 'demo.width', 'demo'): 3, ('global', 'demo_tag', None): 'raw'})
 
     async def test_meta_of_an_in_process_text_result_gets_the_effector_owner(self):
         kernel = self.make_kernel()
