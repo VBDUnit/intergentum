@@ -6,7 +6,8 @@
 
 - **`settings_list`** (функция): файлы настроек — ядро и загруженные модули; `read` / `write` — есть ли у
   GUI-активности право на тулы `read_settings` / `write_settings` (`recognizer_is_tool_allowed`; нет распознавателя
-  или тула — нет); `icon` / `icon_type` — иконка настроек модуля из его `.gui/settings_icon.svg|png`.
+  или тула — нет); `title` — название модуля на всех языках из `.gui/about.toml`;
+  `icon` / `icon_type` — иконка настроек модуля из его `.gui/settings_icon.svg|png`.
 - **`read_settings`** (команда-тул): тул `read_settings(target, full = true)` — копия настроек YAML-ом со всей
   разметкой на всех языках (канон v26.133). Ответ тула разбирается дверью ядра и уходит фронтенду списками в порядке
   файла: ключ строкой (как в ответе тула), путь частями, разметка, значение, умолчание, «изменено», класс применения
@@ -25,7 +26,7 @@
 известно» (`None`)."""
 from kernel.modules import STATE_LOADED
 
-from modules.gui import state
+from modules.gui.contributions.contracts import contributions
 from modules.gui.server.calls import DONE, REFUSED
 from modules.gui.server.commands import FUNCTION, TOOL, Refused
 from modules.gui.server.channel import notice
@@ -205,11 +206,13 @@ class SettingsWindow:
         return bool(isinstance(verdict, dict) and verdict.get('allowed'))
 
     async def settings_list(self, args, command):
-        icons = state.CONTRIBUTIONS.settings_icons if state.CONTRIBUTIONS is not None else {}
+        catalog = contributions()
+        titles = {item.module: item.title for item in catalog.about}
         files = [{'name': KERNEL, 'kind': KERNEL, 'pending': None, 'icon': None, 'icon_type': None}]
         for info in sorted(self._ctx.kernel_get_modules_atomic(STATE_LOADED), key=lambda item: item.name):
-            icon_type, icon = icons.get(info.name, (None, None))
-            files.append({'name': info.name, 'kind': 'module', 'pending': None, 'icon': icon, 'icon_type': icon_type})
+            icon_type, icon = catalog.settings_icons.get(info.name, (None, None))
+            files.append({'name': info.name, 'kind': 'module', 'title': titles.get(info.name),
+                          'pending': None, 'icon': icon, 'icon_type': icon_type})
         return {'files': files, 'read': self._allowed(READ_TOOL), 'write': self._allowed(WRITE_TOOL)}
 
     # --- команды-тулы ---

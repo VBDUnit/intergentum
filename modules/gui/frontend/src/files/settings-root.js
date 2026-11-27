@@ -26,10 +26,9 @@ const pick = (title, fallback) => {
 };
 const collator = () => new Intl.Collator(Lang.current() || undefined, { numeric: true, sensitivity: 'base' });
 
-/* Ответ settings_list модуля gui (протокол, §5): { files: [{ name, kind: 'kernel' | 'module', pending, icon, icon_type }],
-   read, write } — корня и записей дерева в нём нет: собираются здесь. id файла — «settings:<имя>», подпись — имя
-   (подписи модулей на языках придут вместе с чтением настроек), доступ — право на чтение настроек у GUI-активности,
-   writable — право на запись.
+/* Ответ settings_list модуля gui (протокол, §5): { files: [{ name, kind: 'kernel' | 'module', title, pending, icon, icon_type }],
+   read, write }. Здесь собираются корень и записи дерева. id файла — «settings:<имя>», подпись — перевод из title
+   или имя. access и writable — права GUI-активности на чтение и запись настроек.
    Ответ уже в форме дерева ({ root, files: [записи] }) — как есть. */
 const ROOT_ID = 'settings';
 function normalize(v) {
@@ -57,7 +56,7 @@ export function createSettingsRoot({ commands, onChange }) {
     const v = normalize(r.value);
     const nroot = { id: v.root.id, parent: null, kind: 's', name: v.root.name || 'settings', size: 0, mtime: 0, flags: 0, dir: true, more: 0 };
     const nlist = (v.files || []).map((f) => ({ ...f, dir: false, more: 0 }));
-    const nsig = nroot.id + '|' + nlist.map((f) => `${f.id}:${f.mtime}:${f.size}:${f.pending ? 1 : 0}:${f.access ? 1 : 0}:${f.writable ? 1 : 0}`).join(',');
+    const nsig = JSON.stringify([nroot.id, nlist.map((f) => [f.id, f.mtime, f.size, f.pending, f.access, f.writable, f.title])]);
     if (nsig === sig) return;
     sig = nsig; root = nroot; list = nlist;
     onChange();

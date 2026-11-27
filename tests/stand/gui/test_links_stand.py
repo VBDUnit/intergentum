@@ -231,6 +231,10 @@ class SettingsListTest(ReachCase):
         self.assertEqual(icons['gui_probe'][0], 'image/svg+xml', 'иконка настроек модуля из его .gui')
         self.assertTrue(icons['gui_probe'][1].startswith(b'<svg'))
         self.assertEqual(icons['basic_tools'], (None, None), 'нет иконки — окно рисует обычную шестерёнку')
+        titles = {item['name']: item.get('title') for item in value['files']}
+        self.assertEqual(titles['gui'], {'ru': 'Интерфейс', 'en': 'Interface'})
+        self.assertEqual(titles['gui_probe'], {'ru': 'Пробник', 'en': 'Probe'})
+        self.assertIsNone(titles['basic_tools'])
 
 
 class LinkIntentsTest(ReachCase):
