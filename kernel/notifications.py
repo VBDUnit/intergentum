@@ -7,7 +7,7 @@
 поток, ядро дублирует в него каждое оповещение и вехи сборки построчно с `flush` после строки, чтобы при
 смерти в фазе сборки последняя строка была на диске; после «boot complete» поток закрывается (флаг «весь
 запуск» держит открытым). Ядро файл не открывает — только пишет в переданный поток. Последний рубеж
-(концепт 040): ERROR/CRITICAL дублируются прямым `sys.stderr.write` минуя всё — защита агонии.
+(концепт 040): ERROR/CRITICAL дублируются выделенным писателем мимо актов — защита агонии.
 
 Глобальное событие оповещения — менеджер событий (заход 1.4). Redaction конфиденциального — дисциплина
 источника; заглушка-интерфейс `redact()` здесь (модуль безопасности — фаза 3).
@@ -15,7 +15,6 @@
 import collections
 import dataclasses
 import datetime
-import sys
 
 from kernel import system_acts
 from kernel.action_context import action_context_snapshot, current_identity
@@ -91,7 +90,7 @@ class KernelNotifications(KernelSubsystem):
         text = payload_text(payload)
         self._kernel.bootlog_writer.write(source, severity, code, text)
         if SEVERITIES.index(severity) >= SEVERITIES.index(STDERR_FROM):
-            sys.stderr.write(f'[{severity}] {source} {code}: {text}\n')
+            self._kernel.stderr_writer.submit(severity, str(source), code, text)
         return entry
 
     def ring_snapshot(self):
@@ -100,6 +99,7 @@ class KernelNotifications(KernelSubsystem):
 
     def debug_snapshot(self):
         snapshot = super().debug_snapshot()
+        snapshot['stderr'] = self._kernel.stderr_writer.debug_snapshot()
         snapshot['ring'] = len(self._ring)
         snapshot['bootlog_open'] = self._kernel.bootlog_path is not None
         return snapshot

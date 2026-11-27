@@ -15,7 +15,7 @@
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "a1c365be6ee8c9196f2791f97d7c994a"
 "docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "cef4a4dcf6b95b081b892608537a12a6"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "a6e54cd67532d9919b60b19782463865"
-"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "0693d152795fbe43b760c7820caf2a0b"
+"docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "eebb0d904ef8e3f4f71ba8f8f687190d"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "b177e058a49f6c599ad4eddac0260829"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "9811127e1427611cf7b2fe3a28a59142"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "74f169751ed661421cf5466f022a6376"
@@ -26,7 +26,7 @@
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "f08ee2267a6d978706e704176684415f"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "d9a0c9b9be043d3e1041a2bd7a3f05e7"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "2289a06af00f7d6a0d3738069542f7c6"
-"docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "9be444a08a45bee222a15a1dbbb34610"
+"docs_ru/canon/architecture/kernel/architecture_080_errors.md" = "cb9a3984f5fc5a3ef03c3a0594dac416"
 "docs_ru/canon/architecture/kernel/architecture_085_generation_sync.md" = "5b5f9003a43b0417ba98eeeec9887ada"
 "docs_ru/canon/architecture/kernel/architecture_090_snapshots.md" = "f8d1a49d0e81078540f91531b1dee9a2"
 "docs_ru/canon/architecture/kernel/architecture_stack_overview.md" = "0ccb498f49b194178134ee790b86e64b"
@@ -97,8 +97,8 @@
 "docs_ru/canon/concept/kernel/concept_010_message.md" = "8ddd15f408defd48bae9206fbb5899e7"
 "docs_ru/canon/concept/kernel/concept_020_activity.md" = "9674af7ba95998939c1d30215a65557b"
 "docs_ru/canon/concept/kernel/concept_030_room.md" = "98fccdb57a9c26dc1b3dc562c1a9f6c2"
-"docs_ru/canon/concept/kernel/concept_040_kernel.md" = "a331d5a81b83f08282b15f806c925fe5"
-"docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "5b2a0b55f91fcfd732f8b1cd5f40a825"
+"docs_ru/canon/concept/kernel/concept_040_kernel.md" = "9df2cd2ee25063bef6eb08cc9a46bf60"
+"docs_ru/canon/concept/kernel/concept_041_external_acts.md" = "4772115470938303a002e462ab576cd3"
 "docs_ru/canon/concept/kernel/concept_042_kernel_rules_engine.md" = "688d23a6337d76d3fd85aae38b9385d3"
 "docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "037f0bd725cdbf230e6558d38b371231"
 "docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "8dc6ce57e04c64447e7ddeca2598fdbf"
@@ -1483,4 +1483,9 @@ files = 160
 [[history]]
 date = "2026-11-27"
 verdict = "owner-2026-11-27: document localized module names in GUI settings"
+files = 160
+
+[[history]]
+date = "2026-11-27"
+verdict = "Доставка оповещений в stderr и контракты EffectorChain, этап 1 (27.11.2026)"
 files = 160

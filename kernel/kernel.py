@@ -52,6 +52,7 @@ from kernel.integrity import IntegrityChecker, KernelIntegrityError, check_table
 from kernel.lib import module_hash
 from kernel.lock import KernelLock
 from kernel.bootlog import BootLogger
+from kernel.stderr import DEFAULT_STDERR, StderrWriter
 from kernel.notifications import KernelNotifications, SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from kernel.settings import KernelSettings
 from kernel.tasks import schedule_kernel_task
@@ -119,7 +120,7 @@ class Kernel:
     _alive_flag = Atomic(0)
 
     def __init__(self, settings=None, bootlog_path=None, subsystems=None, uplink=None, launch=None, boot_reads=(),
-                 kernel_table=None, error_policies=None):
+                 kernel_table=None, error_policies=None, *, stderr=DEFAULT_STDERR):
         self._settings = settings if settings is not None else KernelSettings()
         if not isinstance(self._settings, KernelSettings):
             raise TypeError('settings — KernelSettings')
@@ -178,7 +179,9 @@ class Kernel:
         if Kernel._alive_flag.compare_exchange(0, 1) != 0:
             raise KernelAlreadyAliveError('в процессе уже живёт Kernel: один экземпляр на процесс (арх 040 §1.1)')
         Kernel._alive_kernel = self
+        self._stderr = None
         try:
+            self._stderr = StderrWriter(stderr)
             for name, factory in (subsystems if subsystems is not None else self.SUBSYSTEMS):
                 self._constructing = name
                 self._subsystems[name] = factory(self)
@@ -220,6 +223,8 @@ class Kernel:
             except BaseException as secondary:
                 error.add_note(f'при откате сборки упало ещё: {type(secondary).__name__}: {secondary}')
             finally:
+                if self._stderr is not None:
+                    self._stderr.close()
                 self._bootlog.close()
                 Kernel._release_alive(self)
             raise
@@ -452,6 +457,10 @@ class Kernel:
         return self._bootlog.path
 
     @property
+    def stderr_writer(self):
+        return self._stderr
+
+    @property
     def bootlog_writer(self):
         return self._bootlog
 
@@ -484,6 +493,7 @@ class Kernel:
         finally:
             self._alive = False
             self._phase = 'stopped'
+            self._stderr.close()
             self._bootlog.close()
             Kernel._release_alive(self)
 
@@ -538,7 +548,10 @@ class Kernel:
                 self.shutdown()
             raise
         finally:
-            completed.set()
+            try:
+                await self._stderr.wait_closed_async()
+            finally:
+                completed.set()
         return exit_code
 
     @classmethod
