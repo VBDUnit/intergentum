@@ -603,45 +603,48 @@
   // Связь между предком и потомком одной комнаты, на пути между ними только узелки (или никого), — дуга не рисуется,
   // наконечники ставит цикл рёбер (dom._edges) на концах рёбер пути. Здесь: путь каждой связи и пометки рёбрам —
   // каждый кадр оверлея при включённом режиме: индекс рёбер общий с укладкой, до 16 шагов на направление.
-  P._lineagePrep = function (u, dom, cam) {
-    const CFG = this.cfg, E = u.edgeCount;
-    this._lgWasOn = true;
-    if (!dom._ehBits || dom._ehBits.length < E) { const c = Math.max(E * 2, 256); const nb = new Uint8Array(c); if (dom._ehBits) nb.set(dom._ehBits); dom._ehBits = nb; dom._ehH = dom._ehH || []; dom._ehList = dom._ehList || new Int32Array(64); }
-    const EB = dom._ehBits, EH = dom._ehH;
-    for (let k = 0; k < (dom._ehN | 0); k++) { const e = dom._ehList[k]; EB[e] = 0; EH[2 * e] = EH[2 * e + 1] = null; }
+  function clearLineageMarks(dom) {
+    for (let k = 0; k < (dom._ehN | 0); k++) dom._ehBits[dom._ehList[k]] = 0;
     dom._ehN = 0;
-    const hideThin = CFG.edgeThick * cam.scale < CFG.edgeMinThick;
-    const lgE = this.lgE;
-    const mark = (e, side, H) => { if (!EB[e]) { if (dom._ehN >= dom._ehList.length) { const l = new Int32Array(dom._ehList.length * 2); l.set(dom._ehList); dom._ehList = l; } dom._ehList[dom._ehN++] = e; } EB[e] |= side ? 2 : 1; EH[2 * e + side] = H; };
-    for (let n = 0; n < this.liveN; n++) {
-      const s = this.live[n]; this.lgN[s] = 0;
-      if (this.kind[s] !== 1 || hideThin || !this.arrow[s]) continue;
-      const a = this.bA[s], b = this.bB[s];
-      if (a < 0 || b < 0 || !(u.flags[a] & 1) || !(u.flags[b] & 1) || (u.gen[a] | 0) !== this.gA[s] || (u.gen[b] | 0) !== this.gB[s]) continue;
-      const A = this.assets[this.asset[s]]; if (!A || !A.ready || A.type !== 'dash') continue;
-      const hA = this._headOf(A, this.headA[s]), hB = this._headOf(A, this.headB[s]);
-      if ((this.headA[s] >= 0 && !hA) || (this.headB[s] >= 0 && !hB)) continue;   // наконечник ещё не загружен — дуга
-      const path = u.lineagePath(a, b, lgE, s * 16);
-      if (!path) continue;
-      const k = Math.abs(path), up = path > 0 ? 1 : 0;
-      this.lgN[s] = k; this.lgUp[s] = up;
-      // бит 4 — ребро на пути связи (своя непрозрачность lineageLinkOpacity); наконечники — биты 1/2
-      for (let q = 0; q < k; q++) { const e = lgE[s * 16 + q]; if (!EB[e]) { if (dom._ehN >= dom._ehList.length) { const l = new Int32Array(dom._ehList.length * 2); l.set(dom._ehList); dom._ehList = l; } dom._ehList[dom._ehN++] = e; } EB[e] |= 4; }
-      // получатель — конец с наконечником. Потомок: бит 2 его входящего ребра; предок: бит 1 выходящего ребра пути
-      const desc = up ? b : a;
-      for (let side = 0; side < 2; side++) {
-        const H = side ? hB : hA; if (!H) continue;
-        const end = side ? b : a;
-        if (end === desc) mark(lgE[s * 16], 1, H); else mark(lgE[s * 16 + k - 1], 0, H);
-        if (H !== A.arrow) this._dashWarm(H);
+  }
+  function markLineageEdge(dom, e, bits) {
+    if (!dom._ehBits[e]) {
+      if (dom._ehN >= dom._ehList.length) {
+        const list = new Int32Array(dom._ehList.length * 2);
+        list.set(dom._ehList);
+        dom._ehList = list;
       }
-      this._dashWarm(A);
+      dom._ehList[dom._ehN++] = e;
     }
+    dom._ehBits[e] |= bits;
+  }
+  P._lineageBegin = function (u, dom) {
+    this._lgWasOn = true;
+    clearLineageMarks(dom);
+    if (!dom._ehBits || dom._ehBits.length < u.edgeCount) dom._ehBits = new Uint8Array(Math.max(u.edgeCount * 2, 256));
+    if (!dom._ehList) dom._ehList = new Int32Array(64);
+  };
+  P._lineageLink = function (s, A, u, dom) {
+    const a = this.bA[s], b = this.bB[s];
+    if (b < 0 || !this._linkEndAlive(a, this.gA[s]) || !this._linkEndAlive(b, this.gB[s])) return;
+    const hA = this._headOf(A, this.headA[s]), hB = this._headOf(A, this.headB[s]);
+    if ((this.headA[s] >= 0 && !hA) || (this.headB[s] >= 0 && !hB)) return;   // наконечник ещё не загружен — дуга
+    const edges = this.lgE, at = s * 16;
+    const path = u.lineagePath(a, b, edges, at);
+    if (!path) return;
+    const k = Math.abs(path), up = path > 0 ? 1 : 0;
+    this.lgN[s] = k; this.lgUp[s] = up;
+    // Бит 4 — ребро на пути связи (lineageLinkOpacity). Наконечники: бит 1 у предка, бит 2 у потомка.
+    for (let q = 0; q < k; q++) markLineageEdge(dom, edges[at + q], 4);
+    if (up ? hA : hB) markLineageEdge(dom, edges[at + k - 1], 1);
+    if (up ? hB : hA) markLineageEdge(dom, edges[at], 2);
+    if (hA && hA !== A.arrow) this._dashWarm(hA);
+    if (hB && hB !== A.arrow) this._dashWarm(hB);
+    this._dashWarm(A);
   };
   P._lineageOff = function (dom) {
     this._lgWasOn = false;
-    if (dom._ehBits) for (let k = 0; k < (dom._ehN | 0); k++) { const e = dom._ehList[k]; dom._ehBits[e] = 0; dom._ehH[2 * e] = dom._ehH[2 * e + 1] = null; }
-    dom._ehN = 0;
+    clearLineageMarks(dom);
     for (let n = 0; n < this.liveN; n++) this.lgN[this.live[n]] = 0;
     if (this._lgPulses) { for (const P0 of this._lgPulses) if (P0.rec && P0.rec.el.parentNode) P0.rec.el.parentNode.removeChild(P0.rec.el); this._lgPulses.length = 0; }
   };

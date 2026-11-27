@@ -6,9 +6,10 @@ import { Registry } from '/static/src/core/registry.js';
 import { defineLanguages } from '/static/src/lang/index.js';
 import { createComposerBox } from '/static/src/views/feed/composer-box.js';
 import { createGraphView } from '/static/src/views/graph/graph-view.js';
+import { createLinksLayer } from '/static/src/views/graph/links-layer.js';
 import { createNodeHighlight } from '/static/src/views/graph/node-highlight.js';
 import { clockDigits, contributeHeaderClock, createWindowClock } from '/static/src/app/window-clock.js';
-import { KIND } from '/static/src/world/world.js';
+import { AF, KIND } from '/static/src/world/world.js';
 
 const results = [], measurements = [];
 const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
@@ -295,6 +296,102 @@ async function graphCases() {
   } finally { engine.detach(); host.remove(); }
 }
 
+async function linkLifecycleCases() {
+  const host = document.body.appendChild(document.createElement('div'));
+  host.style.cssText = 'position:fixed;inset:0';
+  const graph = createGraphView({ config: { assetsBase: '/static/vendor/engine/assets/' } }, {});
+  graph.mount(host);
+  const { engine } = graph, { universe: u, demiurge: d, overlay: ov, dom } = engine;
+  const step = (count = 1) => { for (let n = 0; n < count; n++) engine.step(1 / 60); };
+  const ids = ['parent', 'child', 'peer', 'tool', 'grandchild'];
+  const byId = new Map(ids.map((id, i) => [id, i]));
+  const A = { id: ids, room: ids.map(() => 0), present: ids.map(() => 1), flags: ids.map(() => AF.ALIVE),
+    kind: [KIND.AGENT, KIND.AGENT, KIND.AGENT, KIND.TOOL, KIND.AGENT] };
+  const room = d.spawnRoom({ activityId: 'links-room', instant: true });
+  function spawn(id, emitter, preset = 'agent') {
+    const body = d.spawn({ preset, roomId: room, parentId: emitter, activityId: id, instant: true });
+    if (emitter >= 0) d.addEdge(emitter, body, 0);
+    return body;
+  }
+  const parent = spawn('parent', -1), child = spawn('child', parent), peer = spawn('peer', parent);
+  const tool = spawn('tool', parent, 'tool'), grandchild = spawn('grandchild', child);
+  const pairs = [['parent', ['child']], ['child', ['parent', 'peer']]];
+  const rights = new Map(pairs.map(([id, targets]) => [id, { targets, cross: [] }]));
+  let pulse, changed;
+  const layer = createLinksLayer(engine, { nodeOfActivity: id => d.bodyOfActivity(id) }, {
+    A, byId, watch(fn) { changed = fn; return () => {}; },
+  }, {
+    rights, waits: new Map([['tool', { target: 'parent' }]]), canWrite: () => false,
+    watch: () => () => {}, onPulse(fn) { pulse = fn; return () => {}; },
+  }, host, () => {}, { has: () => true, watch: () => () => {} });
+  function kill(id, body) {
+    A.flags[byId.get(id)] &= ~AF.ALIVE;
+    changed();
+    d.kill(body);
+    step();
+    layer.tick(performance.now());
+  }
+  try {
+    step(20);
+    engine.flyTo([parent, child, peer, tool], 0);
+    layer.tick(performance.now());
+    const solid = layer.handleOf('parent', 'child'), dashed = layer.handleOf('child', 'peer');
+    const waiting = layer.waitLines()[0].h;
+    const route = new Int32Array(16);
+    u.lineagePath(parent, child, route);
+    const edge = route[0];
+    const hasHead = side => !!dom._ehEls?.[2 * edge + side]?.el.parentNode;
+    const visible = h => !!(ov.flags[ov._slot(h)] & R26.Overlay.F.VIS);
+    await until(() => { step(); return hasHead(0) && hasHead(1) && visible(dashed) && visible(waiting); },
+      'living parent/child heads, sibling arc and tool wait are painted');
+    pulse({ from: 'child', to: 'parent' });
+    await until(() => { step(); return ov._lgPulses?.some(p => p.rec?.el.parentNode); }, 'active pulse is painted');
+    const pulseSprite = ov._lgPulses.find(p => p.rec?.el.parentNode).rec.el;
+    ov.hover({ h: solid }, { sx: (dom._eHX1[edge] + dom._eHX2[edge]) / 2, sy: (dom._eHY1[edge] + dom._eHY2[edge]) / 2 });
+    check(ov._ctip.visible(), 'a living communication line can show a tooltip');
+    kill('child', child);
+    check((u.flags[child] & R26.Universe.F_ALIVE) && dom.edgeEls[edge]?.parentNode === dom.edgesLayer,
+      'a dead child retains its ordinary genealogical edge');
+    const stillShown = { heads: hasHead(0) || hasHead(1), arc: visible(dashed), pulse: !!pulseSprite.parentNode,
+      liveHandle: ov.isLive(solid) };
+    check(!Object.values(stillShown).some(Boolean), 'a dead child loses both kinds of communication edges in the same frame ' + JSON.stringify(stillShown));
+    check(!ov._ctip.visible(), 'a removed communication line loses its tooltip');
+    kill('tool', tool);
+    check(!ov.isLive(waiting), 'a completed wait tool loses its link in the same frame');
+
+    const count = ov.liveN;
+    pulse({ from: 'peer', to: 'child' });
+    pulse({ from: 'tool', to: 'parent' });
+    step();
+    check(ov.liveN === count, 'late notices cannot recreate connections to dead endpoints');
+
+    layer.setPending('parent', 'grandchild', true);
+    layer.tick(performance.now());
+    const overBead = layer.handleOf('parent', 'grandchild');
+    step();
+    check(ov.lgN[ov._slot(overBead)] === 2 && (dom._ehBits[edge] & 7) === 5,
+      'the line between living endpoints still passes through a dead intermediate bead');
+
+    const draw = engine.draw;
+    engine.flyTo([grandchild, peer], 0); step(10);
+    engine.startDrawLinks({ allow: [grandchild, peer] });
+    const center = body => { const { x, y, w, h } = engine.screenRectOf(body); return [x + w / 2, y + h / 2]; };
+    const target = center(peer);
+    let completed = 0;
+    engine.onLinkDrawn = () => { completed++; };
+    check(draw.down(1, ...center(grandchild)), 'drag can start at a living agent');
+    draw.move(...target);
+    check(draw.ses?.tgt === peer, 'drag can snap to a living peer');
+    const preview = draw.ses.h;
+    kill('peer', peer);
+    draw.up(...target);
+    check(!draw.ses && !ov.isLive(preview) && completed === 0, 'death of a snapped target cancels the drag without creating a link');
+    engine.stopDrawLinks();
+  } finally {
+    layer.destroy(); graph.unmount(); host.remove();
+  }
+}
+
 async function graphControlsCases() {
   let inset = 120, panelChanged;
   const host = document.body.appendChild(document.createElement('div'));
@@ -416,6 +513,8 @@ async function graphControlsCases() {
 }
 
 defineLanguages(); Lang.choose('en');
-globalThis.contentTestDone = (async () => { await composerCases(); await clockCases(); await graphCases(); await graphControlsCases(); })()
+globalThis.contentTestDone = (async () => {
+  await composerCases(); await clockCases(); await graphCases(); await linkLifecycleCases(); await graphControlsCases();
+})()
   .then(() => ({ ok: true, results, measurements }), error => ({ ok: false, error: error.stack, results, measurements }))
   .then(value => { document.querySelector('#results').textContent = JSON.stringify(value); return value; });

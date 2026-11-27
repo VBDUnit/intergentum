@@ -23,7 +23,7 @@
      комнаты движок рисует наконечниками на линии родословной вместо отдельной дуги; слой линию заводит как обычно.
 
    Сверка — по флагу «что-то поменялось», в такте графа после engine.frame (тела уже родились). Нет тела у конца —
-   пропускаем и пробуем снова через RETRY_MS. Тело умерло — движок сам снимает линию (onOverlayOrphan не задан),
+   пропускаем и пробуем снова через RETRY_MS. Активность умерла — движок снимает её линии, даже если тело осталось бусиной,
    здесь это видно как !isLive. Владеем только своими линиями. */
 
 import { KIND, AF } from '../../world/world.js';
@@ -157,6 +157,7 @@ export function createLinksLayer(engine, binding, mirror, links, host, fly, inVi
   }
 
   function pulse({ from, to, tool }) {
+    if (!alive(from) || !alive(to)) return;
     const bf = binding.nodeOfActivity(from), bt = binding.nodeOfActivity(to);
     if (bf < 0 || bt < 0) return;
     const cur = lines.get('p:' + pairKey(from, to));

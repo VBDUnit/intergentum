@@ -85,7 +85,8 @@ export function createGraphView(params, ctx) {
         // жизнью тел управляет модель (патч 3): движок не растворяет бусины, не каскадит смерти комнат, пин-бессмертия нет
         hostLifecycle: true,
         // debugMode — модальное окно-«сирена» движка на перенос начала координат: в приложении не нужно
-        config: Object.assign({ debugHud: false, debugMode: false, accessValidator: false, assetsBase: ASSETS }, params.config || {}),
+        config: Object.assign({ debugHud: false, debugMode: false, accessValidator: false, assetsBase: ASSETS,
+          overlayLiveActivityLinks: true }, params.config || {}),
       });
       engine.onThemeApplied = (name, palette) => applyPalette(palette);
       engine.attach(host);

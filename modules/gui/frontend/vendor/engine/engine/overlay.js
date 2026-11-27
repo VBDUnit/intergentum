@@ -99,6 +99,8 @@
   function Overlay(engine) {
     this.e = engine;
     this.cfg = engine.cfg;
+    const U = R26.Universe;
+    this._linkBodyFlags = U.F_ALIVE | (this.cfg.overlayLiveActivityLinks ? U.F_ACT_LIVE : 0);
     this.assets = [];
     this.assetByName = new Map();
     this.cap = 0;
@@ -251,13 +253,19 @@
   // ~0.5 с), команда ставила t0 по старому времени, после пробуждения такт прыгал вперёд — волна/затухание/импульс
   // теряли начало. Отметка команды и кадр читают одни и те же часы, актуальные в момент вызова.
   Overlay.prototype._now = function () { return performance.now() / 1000; };
+  function bodyMatches(u, i, g, flags) {
+    return (u.flags[i] & flags) === flags && (u.gen[i] | 0) === g;
+  }
+  Overlay.prototype._linkEndAlive = function (i, g = this.e.universe.gen[i] | 0) {
+    return bodyMatches(this.e.universe, i, g, this._linkBodyFlags);
+  };
   // ссылка на ноду: индекс тела (берётся текущее поколение) или id ноды контракта «i.gen»
-  Overlay.prototype._ref = function (ref, out2) {
+  Overlay.prototype._ref = function (ref, out2, flags = R26.Universe.F_ALIVE) {
     const u = this.e.universe;
     let i = -1, g = -1;
     if (typeof ref === 'number') { i = ref | 0; g = i >= 0 && i < u.count ? u.gen[i] | 0 : -1; }
     else if (typeof ref === 'string') { const p = ref.split('.'); i = +p[0] | 0; g = +p[1] | 0; }
-    if (!(i >= 0 && i < u.count) || !(u.flags[i] & 1) || (u.gen[i] | 0) !== g) return false;
+    if (!(i >= 0 && i < u.count) || !bodyMatches(u, i, g, flags)) return false;
     out2[0] = i; out2[1] = g; return true;
   };
   Overlay.prototype._alloc = function () {
@@ -295,11 +303,13 @@
     const ra = this._s2, rb = this._s2b;
     if (!this._ref(o.from, ra)) { console.warn('[R26] оверлей.addLink: нет ноды from', o.from); return -1; }
     const ia = ra[0], ga = ra[1];
+    if (!this._linkEndAlive(ia, ga)) return -1;
     // to: { at: [x, y] } — КОНЕЦ-ТОЧКА в мире (режим рисования стрелок: хвост за курсором); перецепить — setLinkTo
     // конец-точка — только объект { at } (у СТРОКИ id «i.gen» тоже есть .at — метод String.prototype.at: строка принималась
     // за точку, линия к ноде по id-строке становилась линией в мировой ноль; найдено 10.11.2026 на стенде Д-43)
     const toPt = o.to && typeof o.to === 'object' && o.to.at;
     if (!toPt && !this._ref(o.to, rb)) { console.warn('[R26] оверлей.addLink: нет ноды to', o.to); return -1; }
+    if (!toPt && !this._linkEndAlive(rb[0], rb[1])) return -1;
     const s = this._alloc();
     this.kind[s] = KIND.LINK;
     this.bA[s] = ia; this.gA[s] = ga;
@@ -316,7 +326,7 @@
   Overlay.prototype.setLinkTo = function (h, to) {
     const s = this._slot(h); if (s < 0 || this.kind[s] !== KIND.LINK) return false;
     if (to && typeof to === 'object' && to.at) { this.bB[s] = -1; this.gB[s] = 0; this.wx[s] = +to.at[0]; this.wy[s] = +to.at[1]; }
-    else { const rb = this._s2b; if (!this._ref(to, rb)) return false; if (this.bB[s] !== rb[0]) this.farOn[s] = 0; this.bB[s] = rb[0]; this.gB[s] = rb[1]; }
+    else { const rb = this._s2b; if (!this._ref(to, rb, this._linkBodyFlags)) return false; if (this.bB[s] !== rb[0]) this.farOn[s] = 0; this.bB[s] = rb[0]; this.gB[s] = rb[1]; }
     if (this.e.wakeUpDude) this.e.wakeUpDude();
     return true;
   };
@@ -456,7 +466,7 @@
     this.live[at] = last; this.liveAt[last] = at;
     this.free.push(s);
     this.stats.экземпляров = this.liveN;
-    if (this._hoverH === h) this._hoverH = -1;
+    if (this._hoverH === h) { this._hoverH = -1; this._linkTipSync(-1); }
   };
   Overlay.prototype.clear = function () {
     for (let k = this.liveN - 1; k >= 0; k--) this._free(this.live[k]);
@@ -555,11 +565,28 @@
     this._budgetBegin();
     for (const T of TYPE_LIST) if (T.prepare) T.prepare(this, ctx);
     for (const T of TYPE_LIST) if (T.begin) T.begin(this, ctx);
-    // Д-43: наконечники на родословной — пути связей и пометки рёбрам (до кадра экземпляров: дуга решает по lgN)
-    if (this.cfg.lineageHeads && this._lineagePrep) this._lineagePrep(u, dom, cam);
+    // Д-43: пометки рёбрам обновляются при обходе допущенных линий, до отрисовки родословной.
+    const lineage = this.cfg.lineageHeads && this._lineageBegin;
+    if (lineage) this._lineageBegin(u, dom);
     else if (this._lgWasOn && this._lineageOff) this._lineageOff(dom);
+    const lineageVisible = lineage && !(this.cfg.edgeThick * cam.scale < this.cfg.edgeMinThick);
+    const liveActivityLinks = (this._linkBodyFlags & R26.Universe.F_ACT_LIVE) !== 0;
     for (let n = this.liveN - 1; n >= 0; n--) {
       const s = this.live[n];
+      if (liveActivityLinks && this.kind[s] === KIND.LINK) {
+        const a = this.bA[s], b = this.bB[s];
+        if (!this._linkEndAlive(a, this.gA[s]) || (b >= 0 && !this._linkEndAlive(b, this.gB[s]))) {
+          this._free(s);
+          continue;
+        }
+      }
+      const A = this.assets[this.asset[s]];
+      if (lineage) {
+        this.lgN[s] = 0;
+        if (lineageVisible && this.kind[s] === KIND.LINK && this.arrow[s] && A?.ready && A.type === 'dash') {
+          this._lineageLink(s, A, u, dom);
+        }
+      }
       // 1. прозрачность экземпляра: твин, огибающая импульса
       let op = this.op[s];
       if (this.opDur[s] > 0) {
@@ -572,7 +599,6 @@
         if (t >= 1) { this._free(s); continue; }
         op *= t < 0.5 ? 2 * t : 2 - 2 * t; anim = true;
       }
-      const A = this.assets[this.asset[s]];
       if (!A || !A.ready || !(op > 0.002)) { this._hide(s); continue; }
       const T = TYPES[A.type];
       if (!T) { this._hide(s); continue; }

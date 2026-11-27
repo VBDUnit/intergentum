@@ -56,8 +56,9 @@
   };
   // род тела для правил: 'agents' | 'tools' | 'beads' | 'gui' | null (комната, мёртвое — никогда)
   P._cat = function (i) {
-    const u = this.e.universe, C = CLS();
+    const u = this.e.universe, C = CLS(), ov = this.e.overlay;
     if (!(i >= 0 && i < u.count) || !(u.flags[i] & 1) || u.cls[i] === C.ROOM) return null;
+    if (ov && !ov._linkEndAlive(i)) return null;
     if (u.get_target_morph(i) < 0.5) return 'beads';
     if (u.cls[i] === C.GUI) return 'gui';
     return u.subcls[i] === 1 || u.cls[i] === C.TOOL ? 'tools' : 'agents';
@@ -174,13 +175,13 @@
   };
   // Д-24: отменить протяжку по просьбе хозяина (Esc посреди протяжки), режим остаётся. Пара SnapEnter/Leave закрывается,
   // приходит onLinkDrawCancelled с reason 'host'. Без протяжки — false.
-  P.cancelDraw = function () {
+  P.cancelDraw = function (reason = 'host') {
     const S = this.ses; if (!S) return false;
     if (S.tgt >= 0) this._snapEvt('onLinkDrawSnapLeave', S, S.tgt);
     const e = this.e, u = e.universe, fromLive = (u.flags[S.from] & 1) && (u.gen[S.from] | 0) === S.gen;
     this.ses = null; this._rings(); this._tipSync();
     if (e.overlay) e.overlay.remove(S.h);
-    if (fromLive) { const w = this._world(S.sx, S.sy); this._emit('onLinkDrawCancelled', { fromId: e.nodeIdOf(S.from), from: S.from, x: w[0], y: w[1], sx: S.sx, sy: S.sy, over: null, room: null, reason: 'host', event: null }); }
+    if (fromLive) { const w = this._world(S.sx, S.sy); this._emit('onLinkDrawCancelled', { fromId: e.nodeIdOf(S.from), from: S.from, x: w[0], y: w[1], sx: S.sx, sy: S.sy, over: null, room: null, reason, event: null }); }
     this._askSources();
     this._refresh();
     return true;
@@ -245,6 +246,7 @@
   P.up = function (sx, sy, ev) {
     const S = this.ses; if (!S || S.wait) return;
     if (sx != null) { S.sx = sx; S.sy = sy; this._track(); }
+    if (this.ses !== S) return;
     // Д-24: отпустили до ответа «к кому» — ждём ответа (потолок askTimeoutMs) и решаем по точке отпускания (в МИРЕ: камеру
     // за время ожидания можно двигать); конец линии стоит там, где отпустили
     if (this.o.ask && !(S.ask && S.ask.ready) && (this.e.universe.flags[S.from] & 1)) {
@@ -266,12 +268,15 @@
     this._finishUp(S, W.ev, reason);
   };
   P._finishUp = function (S, ev, reason) {
+    if (this.ses !== S) return;
+    const ov = this.e.overlay;
+    if (!ov.isLive(S.h)) { this.cancelDraw('endpoint_gone'); return; }
     if (S.tgt >= 0) this._snapEvt('onLinkDrawSnapLeave', S, S.tgt);   // уход с цели — до «нарисована» (пара enter/leave всегда закрыта)
     this.ses = null; this._rings(); this._tipSync();
     this._dimGen++; this.e.dom._dimDirty = true;
-    const e = this.e, ov = e.overlay, u = e.universe;
-    const fromLive = (u.flags[S.from] & 1) && (u.gen[S.from] | 0) === S.gen;
-    const tgt = S.tgt >= 0 && (u.flags[S.tgt] & 1) && (u.gen[S.tgt] | 0) === S.tgtGen ? S.tgt : -1;
+    const e = this.e, u = e.universe;
+    const fromLive = ov._linkEndAlive(S.from, S.gen);
+    const tgt = S.tgt >= 0 && ov._linkEndAlive(S.tgt, S.tgtGen) ? S.tgt : -1;
     if (!fromLive || tgt < 0) {
       if (ov) ov.remove(S.h);
       if (fromLive) {
@@ -329,8 +334,8 @@
   // конец линии под курсором; рядом с допустимой целью — прилип (внутри зоны), отлип — только снаружи зоны + snapPx
   P._track = function () {
     const S = this.ses, ov = this.e.overlay, u = this.e.universe; if (!S || !ov) return;
+    if (!ov.isLive(S.h) || !ov._linkEndAlive(S.from, S.gen)) { this.cancelDraw('endpoint_gone'); return; }
     if (S.wait && !(S.ask && S.ask.ready)) return;
-    if (!(u.flags[S.from] & 1) || (u.gen[S.from] | 0) !== S.gen) { this.cancel(); return; }
     let t = S.tgt;
     if (t >= 0 && (!(u.flags[t] & 1) || (u.gen[t] | 0) !== S.tgtGen || !this.canTo(t) || this.pickAt(S.sx, S.sy, (j) => j === t, this.o.snapPx) !== t)) t = -1;
     if (t < 0) t = this.pickAt(S.sx, S.sy, (j) => this.canTo(j), 0);
