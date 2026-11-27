@@ -58,7 +58,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "13d8287ae3f82e13ccd3384a29623344"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "e27070eea71da06745b3a8ce7b3ab19c"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "d0b38485818f53447a0d1a26cbbe6b7a"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8355b5afedf82a23c77ed4f2b15585b2"
@@ -1478,4 +1478,9 @@ files = 160
 [[history]]
 date = "2026-11-26"
 verdict = "owner-2026-11-26: document empty apply_diff stamps and the stock files grant"
+files = 160
+
+[[history]]
+date = "2026-11-27"
+verdict = "owner-2026-11-27: document localized module names in GUI settings"
 files = 160
