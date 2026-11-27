@@ -42,7 +42,7 @@ __all__ = (
     'open_file', 'read_bytes', 'read_text', 'read_toml', 'write_bytes', 'write_text', 'append_bytes',
     'exists', 'isdir', 'isfile', 'getsize', 'abspath', 'listdir', 'stat', 'utime', 'makedirs', 'remove', 'walk',
     'make_temp_dir', 'temp_root', 'TemporaryDirectory', 'remove_tree', 'copy_tree',
-    'pipe', 'close_fd', 'write_fd', 'read_fd', 'flush_stdout', 'posix_fallocate_or_none', 'replace_posix_fallocate',
+    'pipe', 'fill_pipe', 'close_fd', 'write_fd', 'read_fd', 'flush_stdout', 'posix_fallocate_or_none', 'replace_posix_fallocate',
     'which', 'run_process', 'start_process', 'seeded_random', 'token_hex', 'evaluate',
 )
 
@@ -307,6 +307,21 @@ def ignore_patterns(*patterns):
 
 
 # --- дескрипторы ------------------------------------------------------------------------------------------------
+
+def fill_pipe(fd):
+    """Заполнить трубу до отказа ОС и восстановить исходный режим до проверяемой записи."""
+    blocking = os.get_blocking(fd)
+    os.set_blocking(fd, False)
+    try:
+        for block in (b'x' * 4096, b'x'):
+            try:
+                while os.write(fd, block):
+                    pass
+            except BlockingIOError:
+                pass
+    finally:
+        os.set_blocking(fd, blocking)
+
 
 def pipe():
     """Пара дескрипторов трубы (`os.pipe`)."""

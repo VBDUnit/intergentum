@@ -101,12 +101,101 @@ class ProcessRoomStandTest(ProcessRoomStandCase):
         with as_module('tester'):
             room_id = kernel.activities.kernel_create_tool_room_atomic(None, ToolLaunchParams('stand_hang'), 'process')
         self.assertTrue(await wait_until_async(lambda: kernel.rooms.child_process_of(room_id) is not None, CHILD_DEADLINE))
-        await kernel.rooms.child_process_of(room_id).kill_async(tree=True)
+        child = kernel.rooms.child_process_of(room_id)
+        with as_module('tester'):
+            kernel.activities.kernel_add_message_atomic(room_id, text('последние слова'))
+        self.assertTrue(await wait_until_async(lambda: b'stand_rooms.last_words' in child.stderr_tail, CHILD_DEADLINE))
+        await child.kill_async(tree=True)
         await self.gone(kernel, room_id)
         outcome, error_text = outcomes[room_id]
         self.assertEqual(outcome, OUTCOME_ERROR)
         self.assertIn('код выхода', error_text)
+        self.assertIn('последние слова комнаты', error_text)
         self.assertTrue([n for n in self.notifications(kernel, 'errors.reported') if n.payload['kind'] == 'tool_body_error'])
+
+    async def check_full_stderr(self, separate):
+        import asyncio
+        import contextlib
+        import os
+        import sys
+        from unittest.mock import patch
+        from kernel.channels import BROADCAST_ARRIVED
+        from kernel.events import FORM_SYNC
+        from kernel.rooms import launch
+        from kernel.transport.child_process import ChildProcess
+        if os.name == 'nt' and sys.version_info < (3, 12):
+            self.skipTest('неблокирующая труба Windows с Python 3.12')
+        kernel = await self.parent_kernel()
+        logs = self.mirror_log(kernel)
+        release = asyncio.Event()
+        pump = ChildProcess._pump_stderr
+
+        async def delayed(child):
+            await release.wait()
+            await pump(child)
+
+        seen = []
+
+        def observe(event):
+            if event.kind == 'stand.pause_seen':
+                seen.append(event.payload)
+
+        async def observe_pause(expected):
+            seen.clear()
+            while True:
+                kernel.channels.kernel_broadcast_atomic('stand.query_pause', None)
+                self.assertTrue(await wait_until_async(lambda: bool(seen), CHILD_DEADLINE))
+                if seen.pop() is expected:
+                    return
+
+        with as_module('observer'):
+            kernel.events.kernel_subscribe_atomic(BROADCAST_ARRIVED, observe, FORM_SYNC)
+        with contextlib.ExitStack() as overrides:
+            overrides.enter_context(patch.object(ChildProcess, '_pump_stderr', delayed))
+            if separate:
+                # Настоящие процессы на одной машине с отдельными сегментами, тот же обмен волнами.
+                argv = launch.child_argv(kernel)
+                overrides.enter_context(patch.object(launch, 'child_argv',
+                                                     return_value=[a for a in argv if not a.startswith('--globals_segment=')]))
+            with as_module('tester'):
+                room = kernel.activities.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'process')
+
+            def send(line):
+                with as_module('tester'):
+                    kernel.activities.kernel_add_message_atomic(room, text(line))
+
+            try:
+                if separate:
+                    self.assertTrue(await wait_until_async(lambda: kernel.rooms.channel_of(room) is not None, CHILD_DEADLINE))
+                    kernel.channels.kernel_send_globals_snapshot_atomic(kernel.rooms.channel_of(room))
+                send('заполнить stderr')
+                self.assertTrue(await wait_until_async(lambda: 'труба заполнена' in logs[room], CHILD_DEADLINE))
+                self.assertTrue(await wait_until_async(lambda: kernel.globals.kernel_global_exists_atomic('stand_pipe_full'),
+                                                       CHILD_DEADLINE))
+                peer = kernel.rooms.channel_of(room).peer_identity
+                response = await kernel.channels.kernel_request_async('stand_rooms.echo', 'проверка', scope='world', target=peer)
+                self.assertEqual(response.replies, {peer: 'проверка'})
+                send('привет с заполненной трубой')
+                self.assertTrue(await wait_until_async(lambda: 'эхо: привет с заполненной трубой' in logs[room], CHILD_DEADLINE))
+                for paused in (True, False):
+                    if paused:
+                        kernel.globals.kernel_pause_world_atomic()
+                    else:
+                        kernel.globals.kernel_resume_world_atomic()
+                    await asyncio.wait_for(observe_pause(paused), CHILD_DEADLINE)
+                send('стоп')
+                await self.gone(kernel, room)
+                self.assertEqual(kernel.rooms.exit_code_of(room), 0)
+            finally:
+                release.set()
+                if kernel.globals.kernel_is_world_paused_atomic():
+                    kernel.globals.kernel_resume_world_atomic()
+
+    async def test_full_stderr_shared_globals(self):
+        await self.check_full_stderr(False)
+
+    async def test_full_stderr_mirrored_globals(self):
+        await self.check_full_stderr(True)
 
     async def test_orphan_child_destroys_itself_on_end_of_input(self):
         kernel = await self.parent_kernel()

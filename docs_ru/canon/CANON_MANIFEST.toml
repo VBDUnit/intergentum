@@ -18,7 +18,7 @@
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "eebb0d904ef8e3f4f71ba8f8f687190d"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "b177e058a49f6c599ad4eddac0260829"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "9811127e1427611cf7b2fe3a28a59142"
-"docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "74f169751ed661421cf5466f022a6376"
+"docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "af19d5c63f1767835e2f1c4ee55a19af"
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "36e14ba0769b61e711496866cfa4820f"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "96f76efbe6c5f103f1d31e97bf0a963e"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
@@ -1488,4 +1488,9 @@ files = 160
 [[history]]
 date = "2026-11-27"
 verdict = "Доставка оповещений в stderr и контракты EffectorChain, этап 1 (27.11.2026)"
+files = 160
+
+[[history]]
+date = "2026-11-27"
+verdict = "ТЗ EffectorChain, этапы 2–3, контракт исполнения §5а (27.11.2026)"
 files = 160

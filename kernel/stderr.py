@@ -83,11 +83,16 @@ class StderrWriter:
                 count = os.write(self._sink.fileno(), data)
             else:
                 count = self._sink.write(data)
-            if count is None or count <= 0 or count > len(data):
+            if count is None and self._encoding is None:
+                # У простого текстового приёмника хоста write может быть процедурой.
+                break
+            if not isinstance(count, int) or count <= 0 or count > len(data):
                 raise OSError('приёмник stderr не подтвердил запись')
             data = data[count:]
         if self._encoding is None:
-            self._sink.flush()
+            flush = getattr(self._sink, 'flush', None)
+            if flush is not None:
+                flush()
 
     def _pump(self):
         try:
