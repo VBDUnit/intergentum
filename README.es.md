@@ -2,11 +2,11 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Intergentum harness
 
+<p align="center"><sub><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.zh-CN.md">简体中文</a> · <b>Español</b> · <a href="README.hi.md">हिन्दी</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.pl.md">Polski</a></sub></p>
+
 **Intergentum es un sistema modular para trabajar con un enjambre de agentes de IA.** Conecta un modelo y trabaja con los agentes en la interfaz web integrada, o incorpora Intergentum a tu aplicación. Para ejecutarlo basta con la biblioteca estándar de Python.
 
 **Versión alfa**
-
-<p align="center"><sub><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.zh-CN.md">简体中文</a> · <b>Español</b> · <a href="README.hi.md">हिन्दी</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.pl.md">Polski</a></sub></p>
 
 [**Inicio rápido**](#inicio-rápido) · [Trabajo con el enjambre](#trabajo-con-el-enjambre) · [Multimodalidad](#multimodalidad) · [Seguridad](#seguridad) · [Depuración](#pausa-depuración-y-rebobinado) · [Integración](#módulos-e-integración)
 

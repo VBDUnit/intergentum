@@ -2,11 +2,11 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Intergentum harness
 
+<p align="center"><sub><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <b>हिन्दी</b> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.pl.md">Polski</a></sub></p>
+
 **Intergentum एआई एजेंटों के समूह के साथ काम करने के लिए एक मॉड्यूलर सिस्टम है।** किसी मॉडल को जोड़ें और अंतर्निहित वेब इंटरफ़ेस में एजेंटों के साथ काम करें, या Intergentum को अपने ऐप्लिकेशन में शामिल करें। Intergentum चलाने के लिए Python की स्टैंडर्ड लाइब्रेरी पर्याप्त है।
 
 **अल्फ़ा संस्करण**
-
-<p align="center"><sub><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <b>हिन्दी</b> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.pl.md">Polski</a></sub></p>
 
 [**जल्दी शुरू करें**](#जल्दी-शुरू-करें) · [एजेंट समूह के साथ काम](#एजेंट-समूह-के-साथ-काम) · [मल्टीमोडैलिटी](#मल्टीमोडैलिटी) · [सुरक्षा](#सुरक्षा) · [डीबगिंग](#रोकना-डीबग-करना-और-पीछे-जाना) · [एकीकरण](#मॉड्यूल-और-एकीकरण)
 

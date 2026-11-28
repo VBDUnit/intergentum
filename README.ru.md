@@ -2,11 +2,11 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Intergentum harness
 
+<p align="center"><sub><a href="README.md">English</a> · <b>Русский</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <a href="README.hi.md">हिन्दी</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.pl.md">Polski</a></sub></p>
+
 **Intergentum — роевая модульная агентная система.** Подключите модель и работайте с ИИ-агентами во встроенном веб-интерфейсе или встройте систему в своё приложение. Для запуска достаточно стандартной библиотеки Python.
 
 **Альфа-версия**
-
-<p align="center"><sub><a href="README.md">English</a> · <b>Русский</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <a href="README.hi.md">हिन्दी</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.pl.md">Polski</a></sub></p>
 
 [**Быстрый старт**](#быстрый-старт) · [Работа с роем](#работа-с-роем) · [Мультимодальность](#мультимодальность) · [Безопасность](#безопасность) · [Отладка](#пауза-отладка-и-перемотка) · [Встраивание](#модули-и-встраивание)
 

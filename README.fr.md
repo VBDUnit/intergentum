@@ -2,11 +2,11 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Intergentum harness
 
+<p align="center"><sub><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <a href="README.hi.md">हिन्दी</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <b>Français</b> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.pl.md">Polski</a></sub></p>
+
 **Intergentum est un système modulaire pour travailler avec un essaim d’agents IA.** Connectez un modèle et utilisez les agents dans l’interface web intégrée, ou intégrez Intergentum à votre propre application. La bibliothèque standard de Python suffit pour le lancer.
 
 **Version alpha**
-
-<p align="center"><sub><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <a href="README.hi.md">हिन्दी</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <b>Français</b> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.pl.md">Polski</a></sub></p>
 
 [**Démarrage rapide**](#démarrage-rapide) · [Travailler avec l’essaim](#travailler-avec-lessaim) · [Multimodalité](#multimodalité) · [Sécurité](#sécurité) · [Débogage](#pause-débogage-et-retour-en-arrière) · [Intégration](#modules-et-intégration)
 

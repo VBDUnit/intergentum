@@ -2,11 +2,11 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Intergentum harness
 
+<p align="center"><sub><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <a href="README.hi.md">हिन्दी</a> · <a href="README.ja.md">日本語</a> · <b>Deutsch</b> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.pl.md">Polski</a></sub></p>
+
 **Intergentum ist ein modulares System für die Arbeit mit einem Schwarm von KI-Agenten.** Binden Sie ein Modell an und arbeiten Sie mit den Agenten in der integrierten Weboberfläche. Sie können Intergentum auch in Ihre eigene Anwendung einbetten. Zum Starten genügt die Python-Standardbibliothek.
 
 **Alpha-Version**
-
-<p align="center"><sub><a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.es.md">Español</a> · <a href="README.hi.md">हिन्दी</a> · <a href="README.ja.md">日本語</a> · <b>Deutsch</b> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.pl.md">Polski</a></sub></p>
 
 [**Schnellstart**](#schnellstart) · [Mit dem Schwarm arbeiten](#mit-dem-schwarm-arbeiten) · [Multimodalität](#multimodalität) · [Sicherheit](#sicherheit) · [Debugging](#pausieren-debuggen-und-zurückspulen) · [Einbettung](#module-und-einbettung)
 
