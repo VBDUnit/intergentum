@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1152" height="728" viewBox="0 0 1152 728">
+<title>Security in Intergentum</title>
+<defs>
+<pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><rect width="40" height="40" fill="#eee8da"/><path d="M40 0H0V40" fill="none" stroke="#d7cebb"/></pattern>
+<path id="label0" d="M199.288 484.500 A241 241 0 0 1 287.500 155.288"/>
+<path id="label1" d="M287.500 155.288 A241 241 0 0 1 616.712 243.500"/>
+<path id="label2" d="M539.500 591.765 A263 263 0 0 0 635.765 232.500"/>
+<path id="label3" d="M180.235 495.500 A263 263 0 0 0 539.500 591.765"/>
+<g id="base" font-family="DejaVu Sans,sans-serif">
+<rect width="1152" height="728" fill="url(#grid)"/>
+<circle cx="408" cy="364" r="297" fill="#fffcf3" stroke="#ab8a53" stroke-width="4"/>
+<g fill="none" stroke-width="84" transform="rotate(150 408 364)">
+<circle cx="408" cy="364" r="252" stroke="#e5c5ae"/>
+<circle cx="408" cy="364" r="252" stroke="#b9cad8" stroke-dasharray="396 1584" transform="rotate(90 408 364)"/>
+<circle cx="408" cy="364" r="252" stroke="#b1cfc3" stroke-dasharray="396 1584" transform="rotate(180 408 364)"/>
+<circle cx="408" cy="364" r="252" stroke="#bbc5a6" stroke-dasharray="396 1584" transform="rotate(270 408 364)"/>
+</g>
+<g fill="#184342" font-size="31" text-anchor="middle">
+<text><textPath xlink:href="#label0" startOffset="50%">Virtual Typhon</textPath></text>
+<text><textPath xlink:href="#label1" startOffset="50%">Virtual shell</textPath></text>
+<text><textPath xlink:href="#label2" startOffset="50%">Acts</textPath></text>
+<text><textPath xlink:href="#label3" startOffset="50%">Tool permissions</textPath></text>
+<text transform="translate(280 364) rotate(-90)">Agent in</text><text transform="translate(553 364) rotate(-90)">Intergentum</text>
+</g>
+<rect x="298" y="205" width="219" height="306" rx="8" fill="#c6daba" stroke="#9eae93"/>
+<g fill="#334636" font-size="11"><text x="309" y="223">● Agent bat</text><text x="309" y="251">Where shall we start?</text>
+<rect x="305" y="269" width="205" height="26" rx="3" fill="#d8e4e8"/><text x="311" y="286">You are inside this picture.</text>
+<text x="309" y="457">The Droste effect. This picture</text><text x="309" y="474">contains this very chat.</text>
+<rect x="304" y="487" width="207" height="18" rx="3" fill="white"/><text x="310" y="501" fill="#85877b">Message…</text></g>
+<rect x="814" y="146" width="291" height="367" rx="20" fill="#faf8f0"/>
+<path d="M834 146H1085Q1105 146 1105 166V241H814V166Q814 146 834 146" fill="#c9d8c4"/>
+<g fill="#465247" font-size="28" text-anchor="middle"><text x="960" y="187">The harsh</text><text x="960" y="222">outside world</text></g>
+<path d="M702 364H836 M768 364C795 364 773 285 815 285H836 M768 364C795 364 773 442 815 442H836" fill="none" stroke="#6d8775" stroke-width="2"/>
+<g fill="#e4ece3"><rect x="836" y="262" width="245" height="47" rx="9"/><rect x="836" y="340" width="245" height="47" rx="9"/><rect x="836" y="418" width="245" height="47" rx="9"/></g>
+<g fill="#415849" font-size="22"><text x="848" y="294">• Files</text><text x="848" y="372">• Network</text><text x="848" y="450">• Other processes</text></g>
+</g>
+<g id="nested"><use xlink:href="#base"/><use xlink:href="#base" transform="translate(307 300) scale(.174)"/></g>
+</defs><use xlink:href="#base"/><use xlink:href="#nested" transform="translate(307 300) scale(.174)"/>
+<text x="1135" y="712" text-anchor="end" fill="#887f6d" font-family="sans-serif" font-size="12">Intergentum by VBDUnit 2026</text></svg>
