@@ -9,6 +9,7 @@ plain = "visible"
 name = "stand_secrets"
 
 #@ type = "entities"
+#@ template.url = { default = "" }
 #@ template.token = { type = "secret", default = "" }
 [providers]
 

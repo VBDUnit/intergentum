@@ -20,8 +20,58 @@ class UploadsCase(ActionsCase):
         feed = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(activity_id).messages
         return [chunk for message in feed for chunk in message.chunks if isinstance(chunk, BinaryChunk)]
 
+    async def last_body(self, activity_id):
+        message = self.kernel.activities.kernel_get_feed_snapshot_non_atomic(activity_id).messages[-1]
+        return [bytes(await chunk.read_all_async()) if isinstance(chunk, BinaryChunk) else chunk.text
+                for chunk in message.chunks]
+
 
 class PartsTest(UploadsCase):
+    async def test_images_keep_their_places_between_text_parts(self):
+        previous = self.state.SETTINGS.actions.send_message
+        try:
+            for mode in ('plain', 'interroom'):
+                self.state.SETTINGS.actions.send_message = mode
+                for position in (0, 1, 2):
+                    with self.subTest(mode=mode, image_at=position):
+                        data = b'\x89PNG' + bytes([position])
+                        upload = await self.upload(data)
+                        parts = [{'kind': 'text', 'text': 'Абзац один'}, {'kind': 'text', 'text': 'Абзац два'}]
+                        parts.insert(position, {'kind': 'upload', 'upload': upload})
+                        result = await self.result_of('send_message', activity=self.agent_id.value, chunks=parts)
+                        self.assertEqual((result['status'], result['reason']), ('done', None), result)
+                        expected = [part.get('text', data) for part in parts]
+                        self.assertEqual(await self.last_body(self.agent_id), expected)
+        finally:
+            self.state.SETTINGS.actions.send_message = previous
+
+    async def test_broadcast_preserves_order_and_rotates_imported_parts_with_the_call(self):
+        other = self.agent()
+        targets = [self.agent_id, other]
+        upload = await self.upload(b'\x89PNG')
+        parts = [{'kind': 'text', 'text': 'до'}, {'kind': 'upload', 'upload': upload},
+                 {'kind': 'text', 'text': 'после'}]
+        keep = self.state.SETTINGS.feed.keep_last
+        self.state.SETTINGS.feed.keep_last = 1
+        try:
+            result = await self.result_of('message_all', targets=[target.value for target in targets], chunks=parts)
+            self.assertEqual(result['value'], {'sent': [target.value for target in targets], 'refused': {}}, result)
+            for target in targets:
+                self.assertEqual(await self.last_body(target), ['до', b'\x89PNG', 'после'])
+
+            imported, = [message for message in self.gui_feed() if self.meta(message).get('import') == 'gui']
+            self.assertIs(self.meta(imported).get('no_forward'), True)
+            call, = self.calls()
+            self.assertEqual(len(call.chunks), 1)
+            self.assertIn(imported.chunks[-1].visible_name, call.chunks[0].text)
+            result = await self.result_of('send_message', activity=self.agent_id.value,
+                                          chunks=[{'kind': 'text', 'text': 'готово'}])
+            self.assertEqual(result['status'], 'done', result)
+            self.assertFalse(any(self.meta(message).get('import') == 'gui' for message in self.gui_feed()))
+            self.assertEqual(await self.last_body(other), ['до', b'\x89PNG', 'после'])
+        finally:
+            self.state.SETTINGS.feed.keep_last = keep
+
     async def test_parts_in_order_become_one_attachment_for_the_agent(self):
         data = b'\x89PNG' + bytes(range(256)) * 40
         upload = await self.upload(data, parts=3)

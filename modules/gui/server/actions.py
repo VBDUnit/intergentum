@@ -16,6 +16,7 @@ gui делает сам (`ActionClosedError`); с декоратором его 
 межкомнатным тулам нужно прямое сильное)."""
 import asyncio
 
+from kernel.entities.chunks import TextChunk
 from kernel.notifications import SEVERITY_WARNING
 from kernel.render import TextRenderOptions
 
@@ -125,26 +126,41 @@ class ToolIntents:
         return plain
 
     def _parts_of(self, args, command):
-        """Части сообщения окна → (текст, id загрузок). Загрузки проверяются сразу: нет или чужая — отказ до приёма
-        команды; дождаться их конца — уже в работе команды (`_attachments`)."""
-        texts_, uploads = [], []
+        """Части сообщения окна по порядку. Загрузки проверяются до приёма команды, ожидание — в её задаче."""
+        parts = []
         for chunk in args.get('chunks') or ():
             if not isinstance(chunk, dict):
                 continue
             if chunk.get('kind') == 'text':
-                texts_.append(str(chunk.get('text', '')))
+                text = str(chunk.get('text', ''))
+                if text:
+                    parts.append(('text', text))
             elif chunk.get('kind') == 'upload':
-                self._server.uploads.check(chunk.get('upload'), command.session)
-                uploads.append(chunk.get('upload'))
-        return '\n'.join(part for part in texts_ if part), tuple(uploads)
+                upload = chunk.get('upload')
+                self._server.uploads.check(upload, command.session)
+                parts.append(('upload', upload))
+        return tuple(parts)
+
+    async def _message_parts(self, parts, command):
+        """Первый текст можно передать аргументом `text`. Остальные части идут по порядку в `chunks`."""
+        text = ''
+        if parts[0][0] == 'text':
+            text = parts[0][1]
+            parts = parts[1:]
+        chunks = []
+        for kind, value in parts:
+            if kind == 'text':
+                chunks.append(TextChunk(value))
+            else:
+                chunks.append(await self._server.uploads.take(value, command.session))
+        return text, tuple(chunks)
 
     async def _attachments(self, uploads, command):
         """Чанки загрузок (дождаться конца каждой) → кортеж чанков; отказ — `Refused`."""
         return tuple([await self._server.uploads.take(upload, command.session) for upload in uploads])
 
     async def _call_with(self, tool, arguments, uploads, argument, command):
-        """Работа команды-тула с вложениями: дождаться загрузок → вызов с чанками за текстом; имена чанков — значением
-        аргумента-вложений (видимая форма, по одной на строку — канон подстановки чанков распознавателя)."""
+        """Дождаться загрузок и вызвать тул с двоичными вложениями."""
         try:
             chunks = await self._attachments(uploads, command)
         except Refused as refusal:
@@ -152,27 +168,41 @@ class ToolIntents:
         outcome = await self._run(tool, arguments, chunks, argument)
         return outcome.status, outcome.reason, outcome.text, outcome_value(outcome)
 
-    async def _run(self, tool, arguments, chunks, argument):
+    async def _run(self, tool, arguments, chunks, argument, *, import_chunks=False):
         if chunks:
-            arguments = tuple(arguments) + ((argument, '\n'.join(chunk.visible_name for chunk in chunks)),)
-        return await self._server.calls.run(tool, tuple(arguments), chunks)
+            arguments += ((argument, chunks),)
+        return await self._server.calls.run(tool, arguments, chunks, import_chunks=import_chunks)
+
+    async def _send(self, tool, target, text, chunks):
+        arguments = (('target_activity_id', target.value),)
+        if text:
+            arguments += (('text', text),)
+        return await self._run(tool, arguments, chunks, 'chunks',
+                               import_chunks=any(isinstance(chunk, TextChunk) for chunk in chunks))
 
     # --- намерения ---
 
     async def send_message(self, args, command):
         target = self._contracts.activity(args.get('activity'))
-        text, uploads = self._parts_of(args, command)
-        if not text and not uploads:
+        parts = self._parts_of(args, command)
+        if not parts:
             raise Refused('empty_message')
         tool = self._tool_for('send_message', 'send_message', target)
-        arguments = (('target_activity_id', target.value),) + ((('text', text),) if text else ())
-        return self._accept(command, lambda: self._call_with(tool, arguments, uploads, 'chunks', command))
+
+        async def job():
+            try:
+                text, chunks = await self._message_parts(parts, command)
+            except Refused as refusal:
+                return REFUSED, refusal.reason, refusal.text or '', None
+            outcome = await self._send(tool, target, text, chunks)
+            return outcome.status, outcome.reason, outcome.text, outcome_value(outcome)
+        return self._accept(command, job)
 
     async def message_all(self, args, command):
         """Каждому адресату — свой тул отправки, лентой GUI-активности; каждого перепроверяет распознаватель при
         вызове. Итог — `{sent: [id], refused: {id: причина}}`."""
-        text, uploads = self._parts_of(args, command)
-        if not text and not uploads:
+        parts = self._parts_of(args, command)
+        if not parts:
             raise Refused('empty_message')
         targets, refused = [], {}
         for value in args.get('targets') or ():
@@ -186,12 +216,10 @@ class ToolIntents:
 
         async def job():
             try:
-                chunks = await self._attachments(uploads, command)
+                text, chunks = await self._message_parts(parts, command)
             except Refused as refusal:
                 return REFUSED, refusal.reason, refusal.text or '', None
-            text_args = (('text', text),) if text else ()
-            outcomes = await asyncio.gather(*(self._run(tool, (('target_activity_id', target.value),) + text_args,
-                                                        chunks, 'chunks') for target, tool in targets))
+            outcomes = await asyncio.gather(*(self._send(tool, target, text, chunks) for target, tool in targets))
             sent = []
             for (target, _), outcome in zip(targets, outcomes):
                 if outcome.status == DONE:
@@ -203,7 +231,7 @@ class ToolIntents:
 
     async def create_agent(self, args, command):
         task = str(args.get('task') or '').strip()
-        _, uploads = self._parts_of(args, command)
+        uploads = tuple(value for kind, value in self._parts_of(args, command) if kind == 'upload')
         if not task:
             settings = state.SETTINGS.create_agent
             if self._server.agents_in_zone() > settings.empty_max:

@@ -143,7 +143,7 @@ async def graph_io(graph, task=None):
             sender = common.parse_id(letter['from'])[0] if letter.get('from') else None
             if sender in created.values():
                 # При восстановлении до записи результата корень снова прочитает итоговое письмо.
-                return router.result(message, letter['text'])
+                return letter['chunks'] or (letter['text'],)
             router.forward_outside(letter['text'], _targets_of_root(me_activity, created), message.id)
     finally:
         state.forget_node(me_activity.id)

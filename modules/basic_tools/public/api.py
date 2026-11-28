@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Публичные функции модуля: защищённые ключи монтажа, смысл тула для связей, разбор письма и цель ожидания."""
+from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_SEMILOCAL
 from modules.basic_tools import state
 from modules.basic_tools.common import MODULE
@@ -40,11 +41,12 @@ def get_active_wait_target(execution_id):
     return waiting.target_id
 
 
-def basic_tools_read_letter(message):
+def basic_tools_read_letter(message, *, with_chunks=False):
     """Письмо почтового тула (`send_message`, `send_message_interroom`) → `{from, text, variants}` либо `None`: по мете
     `letter`, которую пишет только этот модуль (чужой полулокальный ключ с тем же именем — не письмо; текст, похожий на
-    письмо, — тоже). Годится и живое сообщение, и снимок ленты. `text` — без списка вариантов (и без строки «от:» у писем
-    до 03.11, где поля `sender_line` нет); вложения — в самом сообщении."""
+    письмо, — тоже). Годится и живое сообщение, и снимок ленты. `text` собирается из всех текстовых частей по порядку.
+    `with_chunks=True` добавляет к результату `chunks` в порядке сообщения. Список вариантов и старая строка «от:»
+    убираются из первого текста в обеих проекциях."""
     meta = message.meta
     pairs = meta.pairs() if hasattr(meta, 'pairs') else meta          # живое сообщение — `Meta`; снимок — пары
     letter = next((value for key, value in pairs
@@ -53,10 +55,24 @@ def basic_tools_read_letter(message):
         return None
     variants = list(letter.get('variants') or ())
     chunks = message.chunks if not callable(getattr(message, 'chunks', None)) else message.chunks_non_atomic()
-    first = next((chunk for chunk in chunks if hasattr(chunk, 'text')), None)
-    lines = first.text.split('\n') if first is not None else []
-    if letter.get(SENDER_LINE_FIELD, True):            # письмо до 03.11: первая строка — «от:» (ТЗ контракта вызова §3.2)
-        lines = lines[1:]
-    if variants:
-        lines = lines[:-(len(variants) + 2)]           # пустая строка, «варианты ответа:», список; без текста — короче
-    return {'from': letter.get('from'), 'text': '\n'.join(lines), 'variants': variants}
+    sender_line = letter.get(SENDER_LINE_FIELD, True)  # письма до 03.11
+    parts = []
+    body = chunks
+    for index, chunk in enumerate(chunks):
+        if not isinstance(chunk, TextChunk):
+            continue
+        text = chunk.text
+        if not parts and (sender_line or variants):
+            lines = text.split('\n')
+            if sender_line:
+                lines = lines[1:]
+            if variants:
+                lines = lines[:-(len(variants) + 2)]   # пустая строка, заголовок и список
+            text = '\n'.join(lines)
+            if with_chunks and text != chunk.text:
+                body = chunks[:index] + ((TextChunk(text),) if text else ()) + chunks[index + 1:]
+        parts.append(text)
+    result = {'from': letter.get('from'), 'text': '\n'.join(part for part in parts if part), 'variants': variants}
+    if with_chunks:
+        result['chunks'] = body
+    return result

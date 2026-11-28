@@ -21,7 +21,7 @@
 from kernel.activities.errors import ActivityNotFoundError
 from kernel.channels import RequestError
 from kernel.entities.activity import ToolActivity
-from kernel.entities.chunks import TextChunk
+from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_INFO
@@ -50,9 +50,10 @@ RECEIPT_EDGE = 40
 #: Чем квитанция показывает перевод строки внутри цитаты.
 RECEIPT_NEWLINE = '⏎'
 
-TEXT_ARGUMENT = argument('text', 'текст сообщения', 'message text', optional=True)
-CHUNKS_ARGUMENT = argument('chunks', 'вложения — чанки из ленты и родословной внутри комнаты',
-                           'attachments — chunks from the feed and lineage inside the room', kind='chunks', optional=True)
+TEXT_ARGUMENT = argument('text', 'текст в начале сообщения', 'text at the start of the message', optional=True)
+CHUNKS_ARGUMENT = argument(
+    'chunks', 'текстовые и двоичные части сообщения по порядку, из ленты и родословной внутри комнаты',
+    'ordered text and binary parts of the message from the feed and lineage inside the room', kind='chunks', optional=True)
 VARIANTS_ARGUMENT = argument('variants', 'варианты ответа, по одному на строку — адресат увидит их списком',
                              'answer options, one per line — the recipient sees them as a list', optional=True)
 
@@ -100,7 +101,10 @@ def _quoted(part):
 
 
 def receipt(text, chunks):
-    """Хвост ответа о доставке: знаки и строки текста, сам текст (короткий) либо его начало и конец, число вложений."""
+    """Квитанция по всему письму: текстовые части по порядку, число двоичных вложений."""
+    parts = [text] if text else []
+    parts.extend(chunk.text for chunk in chunks if isinstance(chunk, TextChunk) and chunk.text)
+    text = '\n'.join(parts)
     out = ''
     if text:
         if len(text) <= 2 * RECEIPT_EDGE:
@@ -108,8 +112,9 @@ def receipt(text, chunks):
         else:
             shown = texts.text('receipt_edges', head=_quoted(text[:RECEIPT_EDGE]), tail=_quoted(text[-RECEIPT_EDGE:]))
         out += texts.text('receipt_size', chars=len(text), lines=text.count('\n') + 1) + shown
-    if chunks:
-        out += texts.text('receipt_chunks', count=len(tuple(chunks)))
+    attachments = sum(isinstance(chunk, BinaryChunk) for chunk in chunks)
+    if attachments:
+        out += texts.text('receipt_chunks', count=attachments)
     return out
 
 

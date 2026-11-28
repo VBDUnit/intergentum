@@ -72,7 +72,7 @@ def _text(message):
     return ''.join(chunk.text for chunk in chunks if hasattr(chunk, 'text'))
 
 
-def _read_letter(message):
+def _read_letter(message, *, with_chunks=False):
     """Письмо почтового тула → `{from, text, variants}` либо `None` (обязательная процедура 060 §9)."""
     ctx = state.CTX
     if not ctx.kernel_module_exists_atomic(BASIC):
@@ -80,7 +80,7 @@ def _read_letter(message):
     if not any(info.name == READ_LETTER and info.function_class == FUNCTION_ATOMIC
                for info in ctx.kernel_get_module_public_functions_atomic(BASIC)):
         return None
-    return ctx.kernel_call_module_function_atomic(BASIC, READ_LETTER, message)
+    return ctx.kernel_call_module_function_atomic(BASIC, READ_LETTER, message, with_chunks=with_chunks)
 
 
 async def grant_self(me_activity, tool):
@@ -185,12 +185,12 @@ class _Node:
                 if letter is not None and letter['text'].lstrip().startswith(SCRIPT_COMMAND):
                     self.program = letter['text'].lstrip()[len(SCRIPT_COMMAND):].lstrip('\r\n ')
 
-    def next_letter(self):
+    def next_letter(self, *, with_chunks=False):
         done = self.handled()
         for message in self.snapshot():
             if message.id.value in done or message.author == self.me.id:
                 continue
-            letter = _read_letter(message)
+            letter = _read_letter(message, with_chunks=with_chunks)
             if letter is not None:
                 return message, letter
         return None, None
@@ -269,7 +269,11 @@ class Router(_Node):
         return self.TASK in self.handled()
 
     async def next_letter(self):
-        return await _wait(self, lambda: (lambda pair: pair if pair[0] is not None else None)(_Node.next_letter(self)))
+        def read():
+            message, letter = _Node.next_letter(self, with_chunks=True)
+            return (message, letter) if message is not None else None
+
+        return await _wait(self, read)
 
     def forward_outside(self, text, targets, letter_id=None):
         composition.mark_handled(self.me.id, letter_id.value if letter_id is not None else self.TASK)
@@ -279,19 +283,6 @@ class Router(_Node):
         for target in targets:
             self.print(state.CTX.kernel_generate_tool_call_text_atomic(SEND, (('target_activity_id', target.value),
                                                                               ('text', text))))
-
-    @staticmethod
-    def result(message, text):
-        """Результат тула состоит из разобранного текста письма и его вложений по ссылке."""
-        chunks = message.chunks
-        for index, chunk in enumerate(chunks):
-            if isinstance(chunk, TextChunk):
-                # Первый текстовый чанк прочитан как текст письма. Разбор убирает строку отправителя и варианты.
-                if chunk.text != text:
-                    body = (text,) if text else ()
-                    chunks = chunks[:index] + body + chunks[index + 1:]
-                break
-        return chunks or (text,)
 
 
 async def _wait(node, predicate):

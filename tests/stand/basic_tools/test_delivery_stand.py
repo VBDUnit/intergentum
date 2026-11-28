@@ -31,10 +31,17 @@ class DeliveryTest(BasicToolsStandCase):
     async def test_chunks_travel_by_reference_next_to_the_text(self):
         target = self.agent()
         chunk = TextChunk('attachment')
-        await self.ok(self.root, 'send_message', (('target_activity_id', target.value), ('text', 'see'), ('chunks', (chunk,))))
+        await self.ok(self.root, 'send_message', (('target_activity_id', target.value), ('text', 'see'),
+                                                 ('chunks', (chunk,)), ('variants', 'ok')))
         letter = [item for item in self.feed(target) if self.letter(item) is not None][-1]
-        self.assertEqual(self.letter(letter)['text'], 'see')
+        self.assertEqual(self.letter(letter)['text'], 'see\nattachment')
         self.assertIs(letter.chunks[-1], chunk, 'вложение — по ссылке, после текста письма')
+        with as_module(TESTER):
+            reply = self.kernel.modules.kernel_call_module_function_atomic(MODULE, 'basic_tools_read_letter', letter,
+                                                                           with_chunks=True)
+        self.assertEqual(reply['variants'], ['ok'])
+        self.assertEqual(reply['chunks'][0].text, 'see')
+        self.assertIs(reply['chunks'][1], chunk)
 
     async def test_outside_the_room_and_dead_target_are_refused_without_a_trace(self):
         other_room, other_root = self.room(self.kernel)
@@ -165,11 +172,16 @@ class ReceiptTest(BasicToolsStandCase):
 
     async def test_attachments_are_counted_and_the_interroom_local_answer_has_the_receipt(self):
         _, other_root = self.room(self.kernel)
-        chunk = TextChunk('attachment')
+        with as_module(TESTER):
+            picture = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'\x89PNG', extension='png')
+        caption = TextChunk('caption')
         text = await self.ok(self.root, 'send_message_interroom', (('target_activity_id', other_root.value),
-                                                                   ('text', 'far'), ('chunks', (chunk,))))
+                                                                   ('text', 'far'), ('chunks', (picture, caption))))
         self.assertIn('delivered locally', text)
-        self.assertIn('characters: 3, lines: 1; text «far»; attachments: 1', text)
+        self.assertIn('characters: 11, lines: 2; text «far⏎caption»; attachments: 1', text)
+        received = self.feed(other_root)[-1].chunks
+        self.assertEqual(received[0].text, 'far')
+        self.assertEqual(received[1:], (picture, caption))
 
 
 class AliveParentTest(BasicToolsStandCase):
@@ -288,14 +300,18 @@ class InterroomTest(BasicToolsStandCase):
     async def test_deliver_request_handler_answers_found_or_not(self):
         from modules.basic_tools.handlers import deliver
         target = self.agent()
-        payload = {'target': target.value, 'author': self.root.value, 'text': 'from afar', 'chunks': (),
+        with as_module(TESTER):
+            picture = self.acts.kernel_create_binary_chunk_from_bytes_atomic(b'\x89PNG', extension='png')
+        parts = (picture, TextChunk('caption'))
+        payload = {'target': target.value, 'author': self.root.value, 'text': 'from afar', 'chunks': parts,
                    'variants': ['yes', 'no']}
         with as_module(MODULE):                              # обработчик запроса ядро зовёт от имени модуля
             reply = await deliver.on_deliver_request(_Request(payload))
         self.assertTrue(reply['found'])
         self.assertEqual(self.letter(self.feed(target)[-1])['variants'], ['yes', 'no'], 'письмо собрано и в дальнем мире')
-        delivered = self.delivered(target, 'from afar')
+        delivered = self.delivered(target, 'from afar\ncaption')
         self.assertEqual((len(delivered), delivered[0].author, delivered[0].id.value), (1, self.root, reply['message']))
+        self.assertEqual(delivered[0].chunks[1:], parts)
         self.delete(target)
         with as_module(MODULE):
             self.assertEqual(await deliver.on_deliver_request(_Request(payload)), {'found': False})
