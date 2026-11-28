@@ -316,6 +316,7 @@ export function createCore(post) {
     const avgP = st.pFrames ? st.applyMs / st.pFrames : 0;
     const pack = {
       type: 'pack', world: worldSeq, epoch: ch.epoch, resets: ch.resets, rows, gone, feeds, fs,
+      mainRoom: w.frame?.mainRoom ?? null,
       // время последнего кадра (мкс эпохи) — когда случилось то, что в пакете (смерти — для «завершил работу в …»)
       time: frameUs(w.frame && w.frame.time),
       notifications: ch.notifications.map(plainNotification),

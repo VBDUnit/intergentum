@@ -26,7 +26,7 @@
 
 import { Theme } from '../core/theme.js';
 import { KIND, AF } from '../world/world.js';
-import { pickColor, readStored, screen, hslHue, oklchToHex, L_THEME, L_MID } from './color-pick.js';
+import { pickColor, topAgentHues, readStored, screen, hslHue, oklchToHex, L_THEME, L_MID } from './color-pick.js';
 
 export { META_COLOR } from './color-pick.js';
 
@@ -42,6 +42,8 @@ export function createActivityColors(mirror) {
   const parentOf = new Map();             // id → id предка
   const subs = new Set();
   let theme = Theme.get();
+  let mainRoom = mirror.mainRoom;
+  let topHues = topAgentHues(mainRoom);
 
   const natureOf = (a) => (A.kind[a] === KIND_TOOL ? 'tool' : 'agent');
   // предок для цвета: эмиттер; у корневой комнаты — эмиттер комнаты; GUI и комнаты не в счёт (у них свои цвета)
@@ -83,7 +85,7 @@ export function createActivityColors(mirror) {
       const taken = [];
       const sib = kids.get(pid);
       if (sib) for (const s of sib) { const x = cols.get(s); if (x && x.nature === nature) taken.push(x.auto.h); }
-      auto = pickColor(id, nature, pc ? { h: pc.h, nature: pc.nature } : null, taken);
+      auto = pickColor(id, nature, pc ? { h: pc.h, nature: pc.nature } : null, taken, topHues);
       autos.set(id, auto);
     }
     const stored = readStored(A.meta[a]);
@@ -118,9 +120,15 @@ export function createActivityColors(mirror) {
   const emit = (ids) => { for (const fn of subs) { try { fn(ids); } catch (e) { console.error('[colors] подписчик упал:', e); } } };
 
   const offMirror = mirror.watch((ch) => {
-    if (ch.world) { cols.clear(); autos.clear(); kids.clear(); parentOf.clear(); ghosts.clear(); }
+    const roomChanged = mainRoom !== mirror.mainRoom;
+    if (roomChanged) {
+      mainRoom = mirror.mainRoom;
+      topHues = topAgentHues(mainRoom);
+    }
+    const reset = ch.world || roomChanged;
+    if (reset) { cols.clear(); autos.clear(); kids.clear(); parentOf.clear(); ghosts.clear(); }
     for (const g of ch.gone) { const c = cols.get(g.id); if (c) keepGhost(g.id, c); forget(g.id); }
-    for (const a of byBirth(ch.created)) compute(a, 0);
+    for (const a of byBirth(reset ? [...mirror.byId.values()] : ch.created)) compute(a, 0);
     const changed = [];
     for (const a of ch.attr) {
       if (!A.present[a]) continue;
@@ -134,7 +142,7 @@ export function createActivityColors(mirror) {
       for (const id of changed) { const a = mirror.byId.get(id); if (a !== undefined) compute(a, 0); }
       emit(changed);
     }
-    if (ch.world) emit(null);
+    if (reset) emit(null);
   });
   const offTheme = Theme.watch((name) => {
     theme = name;

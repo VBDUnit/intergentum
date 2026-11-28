@@ -8,7 +8,7 @@
 globalThis.document = { documentElement: { dataset: {} } };
 const { createActivityColors } = await import('../../modules/gui/frontend/src/views/activity-color.js');
 const { KIND, AF } = await import('../../modules/gui/frontend/src/world/world.js');
-const { RAINBOW, hexToOklch } = await import('../../modules/gui/frontend/src/views/color-pick.js');
+const { hexToOklch } = await import('../../modules/gui/frontend/src/views/color-pick.js');
 
 let failed = 0;
 const check = (cond, what, detail) => { if (!cond) { failed++; console.log('FAIL', what, detail ?? ''); } else console.log('ok  ', what); };
@@ -17,7 +17,7 @@ const check = (cond, what, detail) => { if (!cond) { failed++; console.log('FAIL
 const A = { id: [], kind: [], emitter: [], room: [], root: [], present: [], flags: [], meta: [], toolName: [], owner: [], created: [] };
 const byId = new Map();
 let watcher = null;
-const mirror = { A, byId, watch(fn) { watcher = fn; return () => {}; } };
+const mirror = { A, byId, mainRoom: 'room_gamma', watch(fn) { watcher = fn; return () => {}; } };
 function add(id, kind, emitter, toolName = '', owner = '') {
   const s = A.id.length;
   A.id.push(id); A.kind.push(kind); A.emitter.push(emitter); A.room.push(-1); A.root.push(-1); A.present.push(1); A.flags.push(AF.ALIVE);
@@ -31,7 +31,7 @@ const colors = createActivityColors(mirror);
 const gui = add('tool_gui', KIND.TOOL, -1, 'launch_gui', 'gui');
 born(gui);
 const tops = [];
-for (let i = 0; i < 4; i++) {
+for (let i = 0; i < 6; i++) {
   const spawn = add('tool_create' + i, KIND.TOOL, gui, 'create_agent', 'basic_tools');
   const agent = add('agent_' + i, KIND.AGENT, spawn);
   born(spawn, agent);
@@ -39,7 +39,8 @@ for (let i = 0; i < 4; i++) {
 }
 const hueOf = (slot) => hexToOklch(colors.auto(A.id[slot])).h;
 const near = (x, y) => { const d = Math.abs(x - y) % 360; return Math.min(d, 360 - d) < 4; };
-check(tops.every((slot, i) => near(hueOf(slot), RAINBOW[i])), 'агенты из окна — братья, цвета по ряду радуги',
+const expected = [100, 145, 305, 25, 55, 40];
+check(tops.every((slot, i) => near(hueOf(slot), expected[i])), 'верхние агенты проходят основные цвета от жёлтого, затем промежуточные',
   JSON.stringify(tops.map((s) => Math.round(hueOf(s)))));
 
 // агент, созданный агентом через тул: в тонах родителя-агента, а не тула
@@ -56,6 +57,12 @@ const late = add('agent_late', KIND.AGENT, gone);
 born(late);
 const d2 = Math.abs(hueOf(late) - hueOf(tops[0])) % 360;
 check(Math.min(d2, 360 - d2) <= 22, 'через ушедший тул — к агенту-предку', JSON.stringify([hueOf(late), hueOf(tops[0])]));
+
+watcher({ world: true, gone: [], created: [...byId.values()], attr: [] });
+check(tops.every((slot, i) => near(hueOf(slot), expected[i])), 'повторная загрузка мира сохраняет порядок цветов');
+mirror.mainRoom = 'room_beta';
+born();
+check(near(hueOf(tops[0]), 305), 'другая главная комната меняет стартовый оттенок');
 
 if (failed) { console.log(`\n${failed} провал(ов)`); process.exit(1); }
 console.log('\nвсе проверки прошли');

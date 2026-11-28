@@ -59,7 +59,7 @@ export function createMirror() {
 
   const m = {
     A, byId, link,
-    stats: null, log: [], notifications: [], packsApplied: 0, world: 0, lastApplyMs: 0, epoch: 0, resets: 0,
+    stats: null, log: [], notifications: [], packsApplied: 0, world: 0, mainRoom: null, lastApplyMs: 0, epoch: 0, resets: 0,
     liveCount: 0,
     messageEditorRich: true,
     look: null,   // последние настройки вида для представлений, смонтированных после уведомления
@@ -175,6 +175,7 @@ export function createMirror() {
       // world — источник перезапущен, мир новый; diedUs — время смерти по кадру (параллельно died; null — неизвестно:
       // смерть пришла в I-кадре или перезагрузке — когда умерла на самом деле, не знаем)
       const changes = { created: [], died: [], diedUs: [], attr: [], feed: [], gone: [], resets: false, world: false, fs: null };
+      const mainRoom = m.mainRoom;
       const received = packs.splice(0), accepted = [];
       for (const p of received) {
         const ok = (p.intent == null || p.intent === viewIntent) && (p.scope == null || p.scope === viewScope) &&
@@ -183,7 +184,8 @@ export function createMirror() {
         else link.send({ type: 'ack', seq: p.seq, accepted: false });
       }
       m.lastApplyMs = performance.now() - t0;
-      if (changes.created.length || changes.died.length || changes.attr.length || changes.feed.length || changes.gone.length || changes.resets || changes.fs) {
+      if (changes.created.length || changes.died.length || changes.attr.length || changes.feed.length || changes.gone.length ||
+          changes.resets || changes.fs || mainRoom !== m.mainRoom) {
         for (const fn of watchers) fn(changes);
       }
       for (const p of accepted) {
@@ -209,6 +211,7 @@ export function createMirror() {
 
   function applyPack(p, changes) {
     m.packsApplied++;
+    m.mainRoom = p.mainRoom ?? null;
     const newWorld = p.world !== m.world;
     if (newWorld) {
       // Источник перезапущен: у ядра новый мир со слотами с нуля — всё старое уходит.

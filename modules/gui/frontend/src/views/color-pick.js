@@ -44,6 +44,15 @@ const RING = (() => {
 })();
 // ряд агентов без исключённой дуги: красный, оранжевый, жёлтый, зелёный, фиолетовый, затем середины…
 export const AGENT_HUES = RING.filter((h) => !excluded(h));
+const PRIMARY_COUNT = RAINBOW.filter((h) => !excluded(h)).length;
+
+export function topAgentHues(mainRoom) {
+  // Один случайный старт на мир: идентификатор главной комнаты одинаков во всех окнах и в кадрах записи.
+  const start = mainRoom ? seedOf(mainRoom) % PRIMARY_COUNT : 0;
+  if (!start) return AGENT_HUES;
+  return [...AGENT_HUES.slice(start, PRIMARY_COUNT), ...AGENT_HUES.slice(0, start), ...AGENT_HUES.slice(PRIMARY_COUNT)];
+}
+
 // поворот ряда к родителю: первый ребёнок — на этом отступе от оттенка родителя (не сливается с ним)
 const CHILD_SHIFT = 18;
 export const L_THEME = { dark: 0.72, light: 0.6 }, L_MID = 0.66;
@@ -120,17 +129,17 @@ const into = (h, nature) => (nature === 'tool' ? fold(h, COLD) : ((h % 360) + 36
 /* Подобрать { h, c } для активности: nature — 'agent' | 'tool'; parent — { h, nature } предка или null; taken —
    оттенки уже раскрашенных соседей той же природы. Предок задаёт место на круге: агент — возле оттенка предка; тул —
    оттенок предка, сдвинутый в ближайшую точку холодного ряда (у тула от тула — возле оттенка предка). */
-export function pickColor(id, nature, parent, taken) {
+export function pickColor(id, nature, parent, taken, topHues = AGENT_HUES) {
   const hh = hash(id);
   const c = (nature === 'tool' ? C_TOOL : C_AGENT) + (frac(hh, 13) - 0.5) * 0.02;
-  return { h: nature === 'tool' ? toolHue(hh, parent, taken) : agentHue(hh, parent, taken), c };
+  return { h: nature === 'tool' ? toolHue(hh, parent, taken) : agentHue(hh, parent, taken, topHues), c };
 }
 
 // агент: первый свободный оттенок ряда (у ребёнка — ряд, повёрнутый к родителю; попавший в исключённую дугу — к её
 // ближнему краю, чтобы первый ребёнок остался в тонах родителя)
-function agentHue(hh, parent, taken) {
+function agentHue(hh, parent, taken, topHues) {
   const turn = parent ? parent.h + CHILD_SHIFT - RAINBOW[0] : 0;
-  for (const base of parent ? RING : AGENT_HUES) {
+  for (const base of parent ? RING : topHues) {
     let cand = into(base + turn, 'agent');
     if (excluded(cand)) cand = gap(cand, AGENT_EXCLUDED[0]) <= gap(cand, AGENT_EXCLUDED[1]) ? AGENT_EXCLUDED[0] : AGENT_EXCLUDED[1];
     if (taken.every((x) => gap(x, cand) >= AGENT_GAP)) return cand;
