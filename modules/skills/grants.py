@@ -66,10 +66,19 @@ def _tree(ctx, constraint):
     return documents[0]
 
 
+def folder_supports_context(ctx, restricted):
+    settings = state.SETTINGS.grant
+    if restricted or (settings.folder_tool, settings.folder_argument) != ('read_file', 'path'):
+        return False
+    found = ctx.kernel_find_tool_atomic(settings.folder_tool, True)
+    return found is not None and any(arg.name == 'context' for arg in found[0].arguments)
+
+
 class Granting:
     """Выдача прав одного навыка одной цели: копит строки ответа."""
 
-    def __init__(self, ctx, entry, target_id):
+    def __init__(self, ctx, entry, target_id, *, folder_context):
+        self.folder_context = folder_context
         self.ctx = ctx
         self.entry = entry
         self.target_id = target_id
@@ -118,15 +127,12 @@ class Granting:
         if not self.ctx.kernel_tool_exists_atomic(tool):
             self.lines.append(texts.text('no_folder_tool', tool=tool))
             return
-        tree = {'assert': 'path.inside', 'dir': self.entry.folder}
-        if self._has_right(tool):
-            await self.ctx.kernel_call_module_function_async(ROLES, 'roles_extend_tool_argument_limit', self.target_id,
-                                                             tool, argument, tree, None)
-        else:
-            constraint = self.ctx.kernel_dump_strict_yaml_non_atomic(tree)
-            await self.ctx.kernel_call_module_function_async(
-                ROLES, 'roles_set_tool_grant', self.target_id, tool,
-                {'tool': tool, 'arguments': {argument: {'constraint': constraint}}}, 'upsert', False, self.markers)
+        trees = {argument: {'assert': 'path.inside', 'dir': self.entry.folder}}
+        if self.folder_context:
+            trees['context'] = {'assert': 'str.length_in_range', 'min': 1, 'max': 1992}
+        arguments = {name: {'constraint': self.ctx.kernel_dump_strict_yaml_non_atomic(tree)}
+                     for name, tree in trees.items()}
+        await self._right({'tool': tool, 'arguments': arguments})
 
     async def _attempt(self, tool, step):
         try:

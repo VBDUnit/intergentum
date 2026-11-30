@@ -63,8 +63,9 @@ class HardwareModuleTests(ToolsAsyncContractCase):
             verdict = machine.decide(recognizer.CTX, read_tool, rights, False)
             self.assertTrue(verdict.allowed)
         skill_file = Path(ROOT) / 'modules' / 'hardware' / '.skills' / _SKILL / 'SKILL.md'
-        for path, outcome in ((skill_file, 'result'), (Path(ROOT) / 'README.md', 'error')):
-            args = (('path', str(path)),)
+        for args, outcome in (((('path', str(skill_file)),), 'result'),
+                              ((('path', str(skill_file)), ('context', 'device details')), 'error'),
+                              ((('path', str(Path(ROOT) / 'README.md')),), 'error')):
             links = check.links_of(recognizer.CTX, ToolLaunchParams('read_file', args), lambda _: check.refs_of(verdict.rights))
             finished = await self.run_tool(kernel, inspector, 'read_file', args, launch_check=check.make(recognizer.CTX, links))
             if outcome == 'result':

@@ -71,10 +71,17 @@ class CadSkillStand(SkillsStandCase):
         self.assertTrue({'cad_create_part', 'cad_sketch', 'cad_extrude', 'cad_hole'} <= names)
         self.assertFalse(self.allowed(worker, 'create_object', {'scene': 'plate.m3d', 'type': 'CUBE'}))
 
-        reference = await self.call_from_feed(worker, 'read_file', path=str(Path(skill.folder) / 'references' / 'inputs.md'))
-        text = ''.join(chunk.text for chunk in reference.chunks if isinstance(chunk, TextChunk))
-        self.assertIn('## Specify the bevel in a section', text)
-        self.assertIn('## Read a Boolean refusal', text)
+        reference_path = str(Path(skill.folder) / 'references' / 'inputs.md')
+        context = 'arc entity fields for cad_sketch and line syntax'
+        for args in ({'path': reference_path}, {'path': reference_path, 'context': context}):
+            reference = await self.call_from_feed(worker, 'read_file', **args)
+            text = ''.join(chunk.text for chunk in reference.chunks if isinstance(chunk, TextChunk))
+            self.assertIn('## Specify the bevel in a section', text)
+            self.assertIn('## Read a Boolean refusal', text)
+        for args in ({'path': reference_path, 'context': 'a' * 1993},
+                     {'path': str(Path(skill.folder).parent / 'other.md'), 'context': context}):
+            refusal = await self.call_from_feed(worker, 'read_file', **args)
+            self.assertIn('Argument check', ''.join(c.text for c in refusal.chunks if isinstance(c, TextChunk)))
 
         started = await self.call_from_feed(worker, 'scene_new', name='plate', unit='0.001')
         scene, = [chunk for chunk in started.chunks if isinstance(chunk, BinaryChunk)]
