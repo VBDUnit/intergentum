@@ -19766,11 +19766,11 @@ class Package:
         b.stress(len(self._parts) // 8)
         exts = sorted({n.rsplit(".", 1)[-1].lower()
                        for n in self._parts if "." in n} | {"rels", "xml"})
-        # Override — каждой XML-части со своим типом (не application/xml)
+        # Каждой части нужен Default по расширению или собственный Override.
         return _types_xml(
             [(e, DEFAULT_CT[e]) for e in exts if DEFAULT_CT.get(e)],
             [(name, self._parts[name][0]) for name in sorted(self._parts)
-             if name.endswith(".xml") and self._parts[name][0] != "application/xml"])
+             if self._parts[name][0] != DEFAULT_CT.get(name.rsplit(".", 1)[-1].lower())])
 
     def _rels_xml(self, owner):
         b = self._budget

@@ -129,6 +129,11 @@ class MediaStand(DocumentsStandCase):
                 ref = chart.find('{*}externalData').attrib[f'{{{R}}}id']
                 role, workbook = relationships(package, target)[ref]
                 self.assertEqual(role, R + '/package')
+                types = ET.fromstring(package.read('[Content_Types].xml'))
+                by_part = {t.attrib['PartName']: t.attrib['ContentType'] for t in types.findall('{*}Override')}
+                by_ext = {t.attrib['Extension']: t.attrib['ContentType'] for t in types.findall('{*}Default')}
+                self.assertEqual(by_part.get('/' + workbook, by_ext.get('xlsx')),
+                                 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
                 with zipfile.ZipFile(io.BytesIO(package.read(workbook))) as book:
                     sheet = ET.fromstring(book.read('xl/worksheets/sheet1.xml'))
                     self.assertEqual(int(sheet.findtext('.//{*}c[@r="B2"]/{*}v')), value)
