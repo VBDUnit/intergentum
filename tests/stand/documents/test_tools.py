@@ -717,29 +717,47 @@ class MakingStand(DocumentsStandCase):
         self.assertEqual(created[0].text, classed[0].text)
         self.assertEqual(created[0].text, converted[0].text)
 
-    async def test_powerpoint_checks_paragraph_style_by_its_destination(self):
+    async def test_powerpoint_writes_properties_on_each_destination_paragraph(self):
         markup = (
             '<presentation><style>.spaced {line-height:2;text-align:center}</style>'
             '<slide><h1 class="spaced">Title</h1><p class="spaced">Body</p>'
-            '<table><tr><td><p class="spaced">Cell</p></td></tr></table></slide></presentation>')
-        note, pptx = await self.answer('create_document', content=markup, format='pptx')
-        self.assertIn('[IGNORED] pptx <h1>: style line-height: not expressible in pptx slide title', note.text)
-        self.assertIn('[IGNORED] pptx <p>: style line-height: not expressible in pptx table cell paragraph', note.text)
-        found, warnings = pptx.meta.find_visible('documents.warnings')
-        self.assertTrue(found)
-        self.assertEqual(len(warnings), 2)
-        with zipfile.ZipFile(io.BytesIO(await self.body(pptx))) as package:
+            '<shape style="position:absolute;left:40pt;top:80pt;width:80pt;height:60pt"><p class="spaced">Shape</p></shape>'
+            '<table><tr><th><p class="spaced">Cell</p>'
+            '<p style="text-align:right;text-indent:6pt;font-weight:normal;font-style:normal;'
+            'text-decoration:none;letter-spacing:0pt">Next<br/>line</p>'
+            '</th></tr></table></slide></presentation>')
+        pptx, = await self.answer('create_document', content=markup, format='pptx')
+        data = await self.body(pptx)
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
             slide = ET.fromstring(package.read('ppt/slides/slide1.xml'))
         ns = {'a': 'http://schemas.openxmlformats.org/drawingml/2006/main'}
-        for paragraph in slide.findall('.//a:p', ns):
-            text = paragraph.findtext('.//a:t', namespaces=ns)
-            props = paragraph.find('a:pPr', ns)
+        paragraphs = {p.findtext('.//a:t', namespaces=ns): p for p in slide.findall('.//a:p', ns)}
+        for text in ('Title', 'Body', 'Shape', 'Cell'):
+            props = paragraphs[text].find('a:pPr', ns)
             self.assertEqual(props.get('algn'), 'ctr', text)
-            spacing = props.find('a:lnSpc/a:spcPct', ns)
-            if text == 'Body':
-                self.assertEqual(spacing.get('val'), '200000')
-            else:
-                self.assertIsNone(spacing, text)
+            self.assertEqual(props.find('a:lnSpc/a:spcPct', ns).get('val'), '200000', text)
+        first, second = slide.findall('.//a:tc/a:txBody/a:p', ns)
+        self.assertEqual(first.find('a:r/a:rPr', ns).get('b'), '1')
+        reset = second.find('a:r/a:rPr', ns)
+        self.assertEqual([reset.get(key) for key in ('b', 'i', 'u', 'strike', 'spc')],
+                         ['0', '0', 'none', 'noStrike', '0'])
+        self.assertEqual(second.find('a:pPr', ns).get('algn'), 'r')
+        self.assertEqual(second.find('a:pPr', ns).get('indent'), '76200')
+        self.assertIsNotNone(second.find('a:br', ns))
+
+        view = self.engine.libs()[4]
+        items = list(self.engine.open_viz(data).pages[0].scene().items)
+        runs = {}
+        while items:
+            item = items.pop()
+            if isinstance(item, view.Group):
+                items.extend(item.children)
+            elif isinstance(item, view.TextRun):
+                runs[item.text] = item
+        self.assertTrue(runs['Cell'].font.bold)
+        self.assertFalse(runs['Next'].font.bold)
+        self.assertLess(runs['Cell'].baseline, runs['Next'].baseline)
+        self.assertLess(runs['Next'].baseline, runs['line'].baseline)
 
     async def test_required_image_loss_refuses_both_creation_routes(self):
         markdown = '![Photo](missing.png)'

@@ -7091,16 +7091,12 @@ def text_body(paragraphs, anchor="middle", wrap=True, *, budget):
             except (TypeError, ValueError):
                 raise MalformedError("bad font size: %r" % run.get("size"))
             rpr = ['lang="ru-RU"', 'sz="%d"' % int(round(size_pt * 100))]
-            if run.get("bold"):
-                rpr.append('b="1"')
-            if run.get("italic"):
-                rpr.append('i="1"')
-            if run.get("underline"):
-                rpr.append('u="sng"')
-            if run.get("strike"):
-                rpr.append('strike="sngStrike"')
+            for key, attr, on, off in (("bold", "b", "1", "0"), ("italic", "i", "1", "0"),
+                                       ("underline", "u", "sng", "none"), ("strike", "strike", "sngStrike", "noStrike")):
+                if key in run:
+                    rpr.append('%s="%s"' % (attr, on if run[key] else off))
             spc = run.get("spacing")
-            if spc:
+            if spc is not None:
                 rpr.append('spc="%d"' % int(round(float(spc) * 100)))
             body = ""
             if run.get("color") is not None:
@@ -7277,11 +7273,10 @@ def _table_cell(cell, *, budget):
         span += ' gridSpan="%d"' % cell["colspan"]
     if cell.get("rowspan", 1) > 1:
         span += ' rowSpan="%d"' % cell["rowspan"]
-    runs = cell.get("text") or []
-    paras = text_body([{"align": cell.get("align", "left"), "runs": runs}],
-                      anchor=cell.get("anchor", "middle"), budget=budget)
-    # a:tc держит только тело абзацев (без bodyPr слайда) — берём из text_body
-    body = paras
+    paragraphs = cell.get("paragraphs")
+    if paragraphs is None:
+        paragraphs = [{"align": cell.get("align", "left"), "runs": cell.get("text") or []}]
+    body = text_body(paragraphs, anchor=cell.get("anchor", "middle"), budget=budget)
     fill = ""
     if cell.get("fill"):
         fill = fill_solid(cell["fill"])
@@ -8884,10 +8879,6 @@ def _text_of(node):
 # документа (core_warn): прежде оформление абзацев и прогонов слайда
 # выбрасывалось молча, даже неизвестное свойство.
 _P_FILL = frozenset(("background", "background-color"))
-#: Заголовок и текст ячейки используют выравнивание и строчные прогоны.
-_P_TITLE_PARAGRAPH = "slide title"
-_P_CELL_PARAGRAPH = "table cell paragraph"
-_P_PLACED_TEXT = frozenset(("text-align", "white-space"))
 _P_CAPS = {
     "run": RUN_PROPS,
     "inline": frozenset(),
@@ -8895,8 +8886,6 @@ _P_CAPS = {
                        "white-space", "margin-left", "margin-right",
                        "margin-top", "margin-bottom", "padding-left",
                        "padding-right", "padding-top", "padding-bottom")),
-    _P_TITLE_PARAGRAPH: _P_PLACED_TEXT,
-    _P_CELL_PARAGRAPH: _P_PLACED_TEXT,
     "cell": _P_FILL,
     "row": _P_FILL,
     "table": frozenset(),
@@ -8935,10 +8924,10 @@ def _p_flow(root, budget):
     return Flow(root, budget, "pptx", _P_CAPS, atoms=_P_ATOM_CAPS.keys(),
                 atom_caps=_P_ATOM_CAPS,
                 skip=("notes", "theme", "blob"), base={"font-size": _P_BASE},
-                atom_of=_p_atom_of, cell_paragraph=_P_CELL_PARAGRAPH)
+                atom_of=_p_atom_of)
 
 
-def _p_run(run, flow, size):
+def _p_run(run, flow, size, bold_default=False):
     """InlineRun (ir_boxes) -> прогон text_body; size — кегль роли, если
     свой не задан."""
     if run.kind == "br":
@@ -8947,11 +8936,16 @@ def _p_run(run, flow, size):
     own = st.get("font-size")
     if own is not None and "font-size" in st.origins and not own.is_relative():
         size = own.to_pt()
-    out = {"text": run.text, "size": size,
-           "bold": st.get("font-weight") == "bold",
-           "italic": st.get("font-style") == "italic",
-           "underline": st.get("text-decoration") == "underline",
-           "strike": st.get("text-decoration") == "line-through"}
+    out = {"text": run.text, "size": size}
+    if "font-weight" in st:
+        out["bold"] = st["font-weight"] == "bold"
+    elif bold_default:
+        out["bold"] = True
+    if "font-style" in st:
+        out["italic"] = st["font-style"] == "italic"
+    if "text-decoration" in st:
+        out["underline"] = st["text-decoration"] == "underline"
+        out["strike"] = st["text-decoration"] == "line-through"
     colour = css_hex(st.get("color"))
     if colour:
         out["color"] = colour
@@ -8959,12 +8953,12 @@ def _p_run(run, flow, size):
     if font:
         out["font"] = font
     spacing = st.get("letter-spacing")
-    if spacing is not None and not spacing.is_relative() and spacing.to_pt():
+    if spacing is not None and not spacing.is_relative():
         out["spacing"] = spacing.to_pt()
     return out
 
 
-def _p_runs(runs, flow, size):
+def _p_runs(runs, flow, size, bold_default=False):
     """Прогоны потока -> прогоны text_body. Картинка и <page/> внутри
     текста слайда не выражаются — UNSUPPORTED (прежде пропадали молча)."""
     out = []
@@ -8980,11 +8974,11 @@ def _p_runs(runs, flow, size):
                 UNSUPPORTED, "pptx", "<%s>" % run.kind,
                 "inside slide text: not supported, skipped")
             continue
-        out.append(_p_run(run, flow, size))
+        out.append(_p_run(run, flow, size, bold_default))
     return out
 
 
-def _p_para(para, flow, size, align_default="left"):
+def _p_para(para, flow, size, align_default="left", bold_default=False):
     """Para (ir_boxes) -> абзац text_body: выравнивание, интервал, поля,
     отступ первой строки, интервалы до/после; пункт списка — уровень и
     маркер мастера (нумерованный — a:buAutoNum), продолжение пункта и
@@ -8992,7 +8986,7 @@ def _p_para(para, flow, size, align_default="left"):
     st, box, mark = para.style, para.box, para.list
     if mark is not None:
         size = _BODY_SIZES[min(mark.level, len(_BODY_SIZES) - 1)]
-    out = {"runs": _p_runs(para.runs, flow, size),
+    out = {"runs": _p_runs(para.runs, flow, size, bold_default),
            "align": st.get("text-align") or align_default}
     lh = st.get("line-height")
     if lh is not None:
@@ -9340,14 +9334,14 @@ def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
     if layout in ("title", "title-content") and heading is not None:
         sid += 1
         ph = "ctrTitle" if layout == "title" else "title"
-        flow.check(heading, "para", _P_TITLE_PARAGRAPH)
-        title = _p_runs(flow.runs(heading, flow.style(heading)), flow,
-                        _P_TITLE_SIZE)
-        shapes.append(_ph_text_shape(
-            sid, ph, None,
-            [{"align": flow.style(heading).get("text-align") or "left",
-              "runs": title}],
-            anchor="middle" if layout == "title" else "top", budget=budget))
+        paragraphs = []
+        for item in flow._block(heading, "para"):
+            if hasattr(item, "runs"):
+                paragraphs.append(_p_para(item, flow, _P_TITLE_SIZE))
+            else:
+                flow.ignored(item.node, "a block inside a slide title is not supported")
+        shapes.append(_ph_text_shape(sid, ph, None, paragraphs,
+                                     anchor="middle" if layout == "title" else "top", budget=budget))
     else:
         heading = None
 
@@ -9449,22 +9443,12 @@ def _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget, flow):
                      "c": "center"}.get(cell.align, "left")
             fill = "E7E6E6" if head else None
             if cell.paras is not None:
-                # HTML-ячейка: абзацы потока (оформление span, списки),
-                # абзацы — через перевод строки; фон — ячейки или строки
-                runs = []
-                for p in cell.paras:
-                    if not hasattr(p, "runs"):
-                        flow.ignored(p.node, "a block inside a pptx table "
-                                             "cell is not supported")
-                        continue
-                    if runs:
-                        runs.append({"break": True})
-                    runs.extend(_p_runs(p.runs, flow, _P_CELL_SIZE))
-                    align = p.style.get("text-align") or align
-                if head:
-                    for r in runs:
-                        if "text" in r:
-                            r["bold"] = True
+                paragraphs = []
+                for para in cell.paras:
+                    if hasattr(para, "runs"):
+                        paragraphs.append(_p_para(para, flow, _P_CELL_SIZE, align, bold_default=head))
+                    else:
+                        flow.ignored(para.node, "a block inside a pptx table cell is not supported")
                 own = cell.style.get("background",
                                      cell.style.get("background-color"))
                 if own is None and cell.row is not None:
@@ -9472,8 +9456,8 @@ def _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget, flow):
                     own = rs.get("background", rs.get("background-color"))
                 fill = css_hex(own) or fill
             else:
-                runs = cell.runs(size=_P_CELL_SIZE, base_bold=head)
-            cells.append({"text": runs, "colspan": cell.colspan,
+                paragraphs = [{"align": align, "runs": cell.runs(size=_P_CELL_SIZE, base_bold=head)}]
+            cells.append({"paragraphs": paragraphs, "colspan": cell.colspan,
                           "rowspan": cell.rowspan, "align": align,
                           "fill": fill})
         rows.append(cells)
