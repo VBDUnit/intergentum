@@ -36,8 +36,8 @@
    его тика, а не в любой точке. Прямые вызовы spawn/kill снаружи тика — второй вход, так нельзя (testfeed.js). */
 
 import { isGuiActivity, activityLook, roomTone, guiMeta, shortId } from '../activity-look.js';
-import { t, Lang } from '../../core/lang/index.js';
-import { graphTexts } from './texts.js';
+import { Lang } from '../../core/lang/index.js';
+import { baseActivityCaption } from '../activity-caption.js';
 
 /* Сколько держится погашенная анимация после последней просьбы (api.graph.holdAnimation вкладки модуля; просьба
    записки рекордера и владельца, 30.10: не дольше секунды). */
@@ -152,7 +152,7 @@ export function createGraphBinding(engine, mirror, colors = null) {
       // подпись — данные (activity-look.js): у тула заголовка нет, вид = имя тула; у агента — короткое имя
       // (первое слово id)
       label: A.kind[a] === KIND_TOOL && !gui ? '' : look.title,
-      kind: kindOf(a, null, look),
+      kind: baseActivityCaption(A, a, null, look),
       activityId: A.id[a],
       // цвет ноды — цвет активности (activity-color.js); у GUI — свой золотой движка
       tone: !gui && colors ? colors.tone(A.id[a]) || undefined : undefined,
@@ -356,16 +356,8 @@ export function createGraphBinding(engine, mirror, colors = null) {
     instant = false;
   }
 
-  // Базовый заголовок ноды. Должность приходит из сборщика заголовков (caption.js).
-  function kindOf(a, functionTitle, look = activityLook(A, a)) {
-    if (A.kind[a] === KIND.AGENT) {
-      const id = shortId(A.id[a]);
-      return functionTitle ? `${functionTitle} ${id}` : t(graphTexts.agentKind, { id });
-    }
-    return functionTitle ? `${functionTitle} · ${A.toolName[a] || look.kind}` : look.kind;
-  }
   const offLang = Lang.watch(() => {
-    for (let a = 0; a < nodeOf.length; a++) if (A.kind[a] === KIND.AGENT) { const i = node(a); if (i >= 0) engine.setNodeLook(i, { kind: kindOf(a) }); }
+    for (let a = 0; a < nodeOf.length; a++) if (A.kind[a] === KIND.AGENT) { const i = node(a); if (i >= 0) engine.setNodeLook(i, { kind: baseActivityCaption(A, a) }); }
   });
 
   // Цвет активности поменялся (мета gui.color, тема) — вид ноды на лету. ids null — все тела.
@@ -390,11 +382,6 @@ export function createGraphBinding(engine, mirror, colors = null) {
     birthOfBody(i) { return bornOf[i]; },
     /* Активность тела (или null): своё тело — по записи рождения. */
     activityOfNode(i) { const id = actOf[i]; return ours(i, id) ? id : null; },
-    /* Исходное название для заголовка по мете (caption.js). */
-    kindOfActivity(id, functionTitle) {
-      const a = mirror.byId.get(id);
-      return a !== undefined ? kindOf(a, functionTitle) : null;
-    },
     destroy() { off(); offLook(); offLang(); if (offColors) offColors(); engine.onNodeFreed = null; },
   };
 }

@@ -3,6 +3,9 @@
 // Оснастка: настоящий движок, его такты и DOM; кадры 078, привязка и оформление GUI.
 import { createGraphBinding } from '../../modules/gui/frontend/src/views/graph/graph-binding.js';
 import { createCaptions } from '../../modules/gui/frontend/src/views/graph/caption.js';
+import { buildSnapshot } from '../../modules/gui/frontend/src/views/activities/activity-tree-view.js';
+import { Lang } from '../../modules/gui/frontend/src/core/lang/index.js';
+import { defineLanguages } from '../../modules/gui/frontend/src/lang/index.js';
 import { createWorld, takeChanges } from '../../modules/gui/frontend/src/world/world.js';
 import { applyFrameBytes } from '../../modules/gui/frontend/src/world/apply.js';
 import { encodeBlock } from '../../modules/gui/frontend/src/stream/codec078/writer.js';
@@ -10,6 +13,8 @@ import * as B from '../../modules/gui/frontend/src/stream/frame/build.js';
 import { NOTICE } from '../../modules/gui/frontend/src/stream/command/schema.js';
 
 export async function testGraphReplacement(check) {
+  defineLanguages();
+  const initialLanguage = Lang.choice();
   const host = document.createElement('div');
   host.style.cssText = 'width:1000px;height:700px;position:relative'; document.body.append(host);
   const engine = R26.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
@@ -103,6 +108,8 @@ export async function testGraphReplacement(check) {
       B.activity({ id: toolId, kind: 'tool', room: 'room', emitter: agentId, toolName: 'run_python', createdUs: 1 })]);
     const kind = (id) => d.meta[binding.nodeOfActivity(id)].kind;
     const defaultAgent = kind(agentId);
+    const treeLabel = (id = agentId) => buildSnapshot(A, new Set()).items.find(item => item.id === id)?.data.label;
+    check(treeLabel() === defaultAgent, 'the tree and node use the same default agent caption');
     const setMeta = (id, meta, resets = false) => {
       const slot = w.byId.get(id);
       A.meta[slot] = meta;
@@ -113,6 +120,22 @@ export async function testGraphReplacement(check) {
     setMeta(agentId, [title('Редактор сказок'), ['global', 'gui.caption_override', null, '{{original}} 25k/(~128k?)'],
       ['semilocal', 'gui.caption', 'gui', '⟦original⟧ 25k/(~128k?)']]);
     check(kind(agentId) === 'Редактор сказок valley 25k/(~128k?)', 'job title composes with the token caption');
+    check(treeLabel() === kind(agentId), 'the tree shows the job title and token caption together');
+    const override = ['global', 'gui.caption_override', null, '{{original}}'];
+    const rendered = text => ['semilocal', 'gui.caption', 'gui', text];
+    setMeta(agentId, [override, rendered('')]);
+    check(kind(agentId) === '' && treeLabel() === '', 'an intentionally empty caption stays empty');
+    const long = '<агент> |\n' + 'длинный заголовок '.repeat(30);
+    setMeta(agentId, [override, rendered(long)]);
+    check(kind(agentId) === long && treeLabel() === long, 'long captions and markup-like text stay literal');
+    setMeta(agentId, [rendered(long)]);
+    check(kind(agentId) === defaultAgent && treeLabel() === defaultAgent, 'removing the override ignores stale rendered metadata');
+    setMeta(agentId, [override, rendered('⟦original⟧ 1k/8k')]);
+    const language = Lang.current() === 'ru' ? 'en' : 'ru';
+    Lang.choose(language);
+    const translated = language === 'ru' ? 'Агент valley 1k/8k' : 'Agent valley 1k/8k';
+    check(treeLabel() === translated && kind(agentId) === translated, 'translated original updates in both captions');
+    Lang.choose(initialLanguage);
     setMeta(toolId, [['global', 'gui.function', 'other', 'Чужая должность']]);
     check(kind(toolId) === 'run_python', 'only GUI semilocal title is accepted');
     setMeta(toolId, [title('Проверка расчётов')]);
@@ -123,6 +146,7 @@ export async function testGraphReplacement(check) {
     check(kind(toolId) === 'run_python', 'a full frame in the same world can remove the title');
     setMeta(agentId, []);
     check(kind(agentId) === defaultAgent, 'removing title and caption restores the default');
+    check(treeLabel(toolId) === 'run_python', 'tool rows keep their own label');
 
     // Функциональная проверка ёмкости, без аппаратно-зависимых порогов времени.
     for (const count of [1000, 10000]) {
@@ -132,5 +156,5 @@ export async function testGraphReplacement(check) {
     }
     await replace([]);
     check(!engine.dom.edgeEls.some((el) => el?.parentNode), 'edges after empty scene');
-  } finally { captions.destroy(); binding.destroy(); engine.detach(); host.remove(); }
+  } finally { Lang.choose(initialLanguage); captions.destroy(); binding.destroy(); engine.detach(); host.remove(); }
 }

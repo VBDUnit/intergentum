@@ -29,6 +29,7 @@ import { TreeView } from '../../../vendor/controls/l4/tree.js';
 import { Clock } from '../../core/clock.js';
 import { Bus } from '../../core/bus.js';
 import { activityLook, roomTone, isGuiActivity } from '../activity-look.js';
+import { activityCaption } from '../activity-caption.js';
 import { KIND, AF } from '../../world/world.js';
 import { bindText, t, Lang } from '../../core/lang/index.js';
 import { activitiesTexts } from './texts.js';
@@ -131,7 +132,7 @@ export function createActivityTreeView(params, ctx) {
 
       // Строки зависят только от состава и связей (рождения, смерти, уход, атрибуты); лента сообщений дереву не
       // нужна — на ней не пересобираемся.
-      offs.push(Lang.watch(() => { dirty = true; Clock.wake(); }));   // подпись GUI — на языке интерфейса
+      offs.push(Lang.watch(() => { dirty = true; Clock.wake(); }));   // подписи GUI и агентов зависят от языка
       offs.push(mirror.watch((ch) => {
         if (ch.created.length || ch.died.length || ch.gone.length || ch.attr.length || ch.resets) dirty = true;
       }));
@@ -247,8 +248,7 @@ export function buildSnapshot(A, collapsed) {
       id: A.id[a],
       kind: alive ? 'activity' : 'node',
       level,
-      // GUI-активность — «Приветствие» на языке интерфейса (владелец, 13.10.2026); остальные — подпись-данные
-      data: { label: isGuiActivity(A, a) ? t(activitiesTexts.gui) : activityLook(A, a).title, sprite: A.kind[a] === KIND_TOOL ? 'tool' : 'agent', hasChildren, expanded: open },
+      data: { label: rowLabel(A, a), sprite: A.kind[a] === KIND_TOOL ? 'tool' : 'agent', hasChildren, expanded: open },
     });
     if (!hasChildren || !open) return idx;
     const firstChild = items.length;
@@ -272,12 +272,17 @@ export function buildSnapshot(A, collapsed) {
   return { items, rooms, guides };
 }
 
+function rowLabel(A, a) {
+  if (A.kind[a] === KIND.AGENT) return activityCaption(A, a);
+  return isGuiActivity(A, a) ? t(activitiesTexts.gui) : activityLook(A, a).title;
+}
+
 /* Подпись снимка: всё, что дерево рисует (строки, рамки, направляющие). Строка, а не хэш, — сравнение точное. */
 function signature(snap) {
   let s = '';
   for (const it of snap.items) {
     const d = it.data;
-    s += it.id + '|' + it.kind + '|' + (it.level ?? '') + (d ? '|' + d.label + '|' + d.sprite + '|' + (d.hasChildren ? 1 : 0) + (d.expanded ? 1 : 0) : '') + '\n';
+    s += it.id + '|' + it.kind + '|' + (it.level ?? '') + (d ? '|' + d.label.length + ':' + d.label + '|' + d.sprite + '|' + (d.hasChildren ? 1 : 0) + (d.expanded ? 1 : 0) : '') + '\n';
   }
   for (const r of snap.rooms) s += 'R' + r.id + '|' + r.from + '|' + r.to + '|' + r.spacerTop + '|' + r.spacerBot + '|' + r.leftLevel + '|' + r.depth + '|' + r.color + '\n';
   for (const g of snap.guides) s += 'G' + g.id + '|' + g.from + '|' + g.to + '|' + g.parentLevel + '\n';

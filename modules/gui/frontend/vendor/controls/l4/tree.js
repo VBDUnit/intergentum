@@ -1022,14 +1022,14 @@ export class TreeView {
   // атрибуты: хендл переиспользуется под ту же строку с новыми данными.
   _fillActivityDom(h, it) {
     const d = it.data || {};
-    h.label.textContent = d.label || it.id;
+    h.label.textContent = d.label ?? it.id;
     h.node.dataset.sprite = d.sprite || 'agent';
     h.chev.style.visibility = d.hasChildren ? 'visible' : 'hidden';
     setFlag(h.node, 'expanded', !!d.expanded);
   }
   _fillNodeDom(h, it) {
     const d = it.data || {};
-    h.label.textContent = d.label || it.id;
+    h.label.textContent = d.label ?? it.id;
     if (d.sprite) h.node.dataset.sprite = d.sprite; else delete h.node.dataset.sprite;
   }
   _fillFileDom(h, it) {
