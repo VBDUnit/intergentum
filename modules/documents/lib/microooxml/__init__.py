@@ -5377,9 +5377,16 @@ class Package:
         b.stress(1)
         if rel_type not in REL_TYPES and "://" not in rel_type:
             raise MalformedError("unknown relationship type: %r" % rel_type)
-        self._relation_ids.setdefault(owner, set()).add(rid)
+        taken = self._relation_ids.setdefault(owner, set())
+        if rid in taken:
+            raise MalformedError("duplicate relationship id %r in %r" % (rid, owner))
+        taken.add(rid)
         self._rels.setdefault(owner, []).append((rid, rel_type, target, mode))
         return rid
+
+    def link_part(self, owner, role, part):
+        """Связать две части пакета и вернуть локальный идентификатор связи."""
+        return self.add_rel(owner, self.next_rid(owner), role, part_target(owner, part))
 
     def next_rid(self, owner):
         """Следующий свободный rId для владельца."""
@@ -8369,14 +8376,30 @@ def _fmt_num(v):
     return repr(v)
 
 
-def _series_tx(name, idx):
-    """Имя серии как c:tx (строковый литерал)."""
+_DATA_SHEET = "Data"
+
+
+def _category_columns(series):
+    """Индексы столбцов категорий. B и далее зарезервированы под значения."""
+    by_categories = {}
+    columns = []
+    for ser in series:
+        categories = tuple(map(str, ser.cats))
+        if categories not in by_categories:
+            by_categories[categories] = len(series) + len(by_categories) if by_categories else 0
+        columns.append(by_categories[categories])
+    return columns
+
+
+def _series_tx(name, col, use_ref):
     if not name:
         return ""
-    return ('<c:tx><c:strRef><c:f>Sheet1!$%s$1</c:f><c:strCache>'
+    if not use_ref:
+        return '<c:tx><c:v>%s</c:v></c:tx>' % xml_escape(name)
+    return ('<c:tx><c:strRef><c:f>%s!$%s$1</c:f><c:strCache>'
             '<c:ptCount val="1"/><c:pt idx="0"><c:v>%s</c:v></c:pt>'
             '</c:strCache></c:strRef></c:tx>'
-            % (chr(66 + idx), xml_escape(name)))
+            % (_DATA_SHEET, col, xml_escape(name)))
 
 
 def _series_color(color):
@@ -8395,9 +8418,9 @@ def _str_ref(cats, col="A"):
     n = len(cats)
     pts = "".join('<c:pt idx="%d"><c:v>%s</c:v></c:pt>' % (i, xml_escape(str(c)))
                   for i, c in enumerate(cats))
-    return ('<c:cat><c:strRef><c:f>Data!$%s$2:$%s$%d</c:f>'
+    return ('<c:cat><c:strRef><c:f>%s!$%s$2:$%s$%d</c:f>'
             '<c:strCache><c:ptCount val="%d"/>%s</c:strCache>'
-            '</c:strRef></c:cat>' % (col, col, n + 1, n, pts))
+            '</c:strRef></c:cat>' % (_DATA_SHEET, col, col, n + 1, n, pts))
 
 
 def _num_ref(vals, col):
@@ -8405,10 +8428,10 @@ def _num_ref(vals, col):
     n = len(vals)
     pts = "".join('<c:pt idx="%d"><c:v>%s</c:v></c:pt>' % (i, _fmt_num(v))
                   for i, v in enumerate(vals))
-    return ('<c:val><c:numRef><c:f>Data!$%s$2:$%s$%d</c:f>'
+    return ('<c:val><c:numRef><c:f>%s!$%s$2:$%s$%d</c:f>'
             '<c:numCache><c:formatCode>General</c:formatCode>'
             '<c:ptCount val="%d"/>%s</c:numCache>'
-            '</c:numRef></c:val>' % (col, col, n + 1, n, pts))
+            '</c:numRef></c:val>' % (_DATA_SHEET, col, col, n + 1, n, pts))
 
 
 def _legend_xml(pos, default="b"):
@@ -8420,24 +8443,25 @@ def _legend_xml(pos, default="b"):
     return '<c:legend><c:legendPos val="%s"/></c:legend>' % slot
 
 
-def _ser_xml(ser, idx, use_ref=False):
+def _ser_xml(ser, idx, category_col, use_ref):
     """Одна c:ser. Порядок по XSD: idx -> order -> tx -> spPr -> cat -> val.
     use_ref=True — cat/val ссылаются на встроенный лист Data (редактируемо);
     иначе литералы (обратная совместимость, данные зашиты в chart)."""
+    col = _col_letter(idx + 1)
     if use_ref:
-        col = _col_letter(idx + 1)          # серия idx -> столбец B, C…
-        cat = _str_ref(ser.cats, "A")
+        cat = _str_ref(ser.cats, _col_letter(category_col))
         val = _num_ref(ser.vals, col)
     else:
         cat = _str_lit(ser.cats)
         val = _num_lit(ser.vals)
     return ('<c:ser><c:idx val="%d"/><c:order val="%d"/>%s%s%s%s</c:ser>'
-            % (idx, idx, _series_tx(ser.name, idx), _series_color(ser.color),
+            % (idx, idx, _series_tx(ser.name, col, use_ref), _series_color(ser.color),
                cat, val))
 
 
 def _bar_plot(series, use_ref=False, stacked=False, bar_dir="col"):
-    sers = "".join(_ser_xml(s, i, use_ref) for i, s in enumerate(series))
+    sers = "".join(_ser_xml(s, i, cat, use_ref)
+                   for i, (s, cat) in enumerate(zip(series, _category_columns(series))))
     grouping = "stacked" if stacked else "clustered"
     overlap = '<c:overlap val="100"/>' if stacked else ""
     return ('<c:barChart><c:barDir val="%s"/><c:grouping val="%s"/>'
@@ -8447,7 +8471,8 @@ def _bar_plot(series, use_ref=False, stacked=False, bar_dir="col"):
 
 
 def _line_plot(series, use_ref=False, smooth=False):
-    sers = "".join(_ser_xml(s, i, use_ref) for i, s in enumerate(series))
+    sers = "".join(_ser_xml(s, i, cat, use_ref)
+                   for i, (s, cat) in enumerate(zip(series, _category_columns(series))))
     sm = '<c:smooth val="1"/>' if smooth else '<c:smooth val="0"/>'
     return ('<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>%s'
             '<c:marker val="1"/>%s'
@@ -8457,11 +8482,8 @@ def _line_plot(series, use_ref=False, smooth=False):
 
 def _pie_plot(series, use_ref=False):
     # круг: одна серия; порядок idx->order->tx->cat->val, без осей
-    ser = series[0]
-    return ('<c:pieChart><c:varyColors val="1"/>'
-            '<c:ser><c:idx val="0"/><c:order val="0"/>%s%s%s</c:ser>'
-            '</c:pieChart>'
-            % (_series_tx(ser.name, 0), _str_lit(ser.cats), _num_lit(ser.vals)))
+    return ('<c:pieChart><c:varyColors val="1"/>%s</c:pieChart>'
+            % _ser_xml(series[0], 0, 0, use_ref))
 
 
 def _axes():
@@ -8537,8 +8559,8 @@ def _col_letter(idx0):
 def chart_embedded_xlsx(chart_type, title, series, budget):
     """Минимальный самодостаточный .xlsx с данными диаграммы (байты).
 
-    Раскладка: A2..A(N+1) — категории; столбцы B, C… — серии (имя в строке 1,
-    значения ниже). Office открывает его по «Изменить данные», правка чисел
+    Колонка A хранит категории первой серии, B и далее — значения серий.
+    Другие наборы категорий занимают отдельные колонки после значений. Office открывает его по «Изменить данные», правка чисел
     перерисовывает график. Пакет собирается напрямую (zipfile) без зависимости
     от sml — чтобы не плодить циклы импорта.
     """
@@ -8547,33 +8569,29 @@ def chart_embedded_xlsx(chart_type, title, series, budget):
     import io as _io
     budget.stress(1)
 
-    # категории берём из первой серии (у всех серий общая ось категорий)
-    cats = series[0].cats if series else []
-    nrows = len(cats)
-    ncols = len(series)
-
-    # sheet1.xml: строки данных
-    rows_xml = []
-    # строка 1: заголовки серий (A1 пусто, B1.. имена)
-    cells = ['<c r="A1" t="inlineStr"><is><t></t></is></c>']
-    for ci, ser in enumerate(series):
-        col = _col_letter(ci + 1)
-        nm = xml_escape(ser.name or ("Series %d" % (ci + 1)))
-        cells.append('<c r="%s1" t="inlineStr"><is><t>%s</t></is></c>'
-                     % (col, nm))
-    rows_xml.append('<row r="1">%s</row>' % "".join(cells))
-    # строки данных
-    for ri in range(nrows):
-        r = ri + 2
-        cells = ['<c r="A%d" t="inlineStr"><is><t>%s</t></is></c>'
-                 % (r, xml_escape(str(cats[ri])))]
-        for ci, ser in enumerate(series):
-            col = _col_letter(ci + 1)
-            val = ser.vals[ri] if ri < len(ser.vals) else 0
-            cells.append('<c r="%s%d"><v>%s</v></c>' % (col, r, _fmt_num(val)))
-        rows_xml.append('<row r="%d">%s</row>' % (r, "".join(cells)))
-
-    last_col = _col_letter(ncols)
+    categories = _category_columns(series)
+    columns = {}
+    for i, ser in enumerate(series):
+        columns.setdefault(categories[i], (False, "", ser.cats))
+        columns[i + 1] = (True, ser.name or "Series %d" % (i + 1), ser.vals)
+    nrows = max((len(values) for _, _, values in columns.values()), default=0)
+    rows = [[] for _ in range(nrows + 1)]
+    for index in sorted(columns):
+        numeric, header, values = columns[index]
+        col = _col_letter(index)
+        rows[0].append('<c r="%s1" t="inlineStr"><is><t>%s</t></is></c>'
+                       % (col, xml_escape(header)))
+        for row, value in enumerate(values, 2):
+            budget.stress(1)
+            if numeric:
+                cell = '<c r="%s%d"><v>%s</v></c>' % (col, row, _fmt_num(value))
+            else:
+                cell = '<c r="%s%d" t="inlineStr"><is><t>%s</t></is></c>' % (
+                    col, row, xml_escape(str(value)))
+            rows[row - 1].append(cell)
+    rows_xml = ['<row r="%d">%s</row>' % (i, "".join(cells))
+                for i, cells in enumerate(rows, 1)]
+    last_col = _col_letter(max(columns, default=0))
     dim = "A1:%s%d" % (last_col, nrows + 1)
     sheet = (_DECL + '<worksheet xmlns="%s" xmlns:r="%s">'
              '<dimension ref="%s"/><sheetData>%s</sheetData></worksheet>'
@@ -8581,9 +8599,9 @@ def chart_embedded_xlsx(chart_type, title, series, budget):
                 _R, dim, "".join(rows_xml)))
 
     workbook = (_DECL + '<workbook xmlns="%s" xmlns:r="%s"><sheets>'
-                '<sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>'
+                '<sheet name="%s" sheetId="1" r:id="rId1"/></sheets></workbook>'
                 % ("http://schemas.openxmlformats.org/spreadsheetml/2006/main",
-                   _R))
+                   _R, _DATA_SHEET))
 
     wb_rels = (_DECL + '<Relationships xmlns="%s">'
                '<Relationship Id="rId1" Type="%s/worksheet" '
@@ -8643,9 +8661,7 @@ def register_chart(pkg, fmt, n, chart_type, title, series, budget):
     pkg.add_part(xpart, xct, chart_embedded_xlsx(chart_type, title, series,
                                                  budget))
     # 2. связь chart -> xlsx (в rels самого chart part; отсюда externalData)
-    data_rid = "rId1"
-    pkg.add_rel(cpart, data_rid, "package",
-                "../embeddings/" + xpart.rsplit("/", 1)[-1])
+    data_rid = pkg.link_part(cpart, "package", xpart)
     # 3. chart part со ссылкой на данные (strRef/numRef + externalData)
     pkg.add_part(cpart, cct, chart_xml(chart_type, title, series, budget,
                                        data_rid=data_rid))
@@ -8733,9 +8749,7 @@ def _register_chart_obj(pkg, fmt, n, chart, budget):
     cpart, cct, _crt = part_spec(fmt + ".chart", n=n)
     xpart, xct, _xrt = part_spec(fmt + ".chartData", n=n)
     pkg.add_part(xpart, xct, chart.embedded_xlsx(budget))
-    data_rid = "rId1"
-    pkg.add_rel(cpart, data_rid, "package",
-                "../embeddings/" + xpart.rsplit("/", 1)[-1])
+    data_rid = pkg.link_part(cpart, "package", xpart)
     pkg.add_part(cpart, cct, chart.to_xml(budget, data_rid=data_rid))
     return cpart
 
@@ -9251,7 +9265,7 @@ def _ph_text_shape(sid, ph_type, idx, paragraphs, anchor="top", *, budget):
                ' idx="%d"' % idx if idx is not None else "", body))
 
 
-def _free_shape(node, sid, flow, images, blobs, pkg, rels, strict, budget):
+def _free_shape(node, sid, flow, images, blobs, pkg, owner, strict, budget):
     """Свободный объект слайда: <shape> или <img> с position:absolute.
     Оформление — вычисленный стиль (ir_boxes), текст — абзацы потока."""
     budget.stress(1)
@@ -9276,9 +9290,7 @@ def _free_shape(node, sid, flow, images, blobs, pkg, rels, strict, budget):
 
         def picture_ref(blob, ext):
             part = pkg.add_blob(blob, ext, root="ppt")
-            rid = "rId%d" % (100 + len(rels))
-            rels.append((rid, "image", "../media/" + part.rsplit("/", 1)[-1]))
-            return rid
+            return pkg.link_part(owner, "image", part)
 
         rid = picture_ref(data, kind)
         svg_rid = picture_ref(svg, "svg") if svg is not None else None
@@ -9310,7 +9322,7 @@ def _free_shape(node, sid, flow, images, blobs, pkg, rels, strict, budget):
 
 
 
-def _chart_frame(node, sid, pkg, rels, chart_ids, strict, budget,
+def _chart_frame(node, sid, pkg, owner, chart_ids, strict, budget,
                  objects=None):
     """<chart> на слайде -> graphicFrame + chart part в ppt/charts."""
     budget.stress(1)
@@ -9325,18 +9337,17 @@ def _chart_frame(node, sid, pkg, rels, chart_ids, strict, budget,
     # единая регистрация: chart part + встроенный xlsx + связь (редактируемо).
     # Для Chart-объекта — его настройки (legend/stacked/…) через _register_obj.
     if obj is not None:
-        _register_chart_obj(pkg, "pptx", n, obj, budget)
+        part = _register_chart_obj(pkg, "pptx", n, obj, budget)
     else:
-        register_chart(pkg, "pptx", n, ctype, title, series, budget)
-    rid = "rId%d" % (200 + len(rels))
-    rels.append((rid, "chart", "../charts/chart%d.xml" % n))
+        part = register_chart(pkg, "pptx", n, ctype, title, series, budget)
+    rid = pkg.link_part(owner, "chart", part)
     # позиция диаграммы: основная область слайда
     return graphic_frame("p", sid, "chart",
                          xfrm(48, 120, 864, 360), "chart",
                          chart_reference("p", rid), budget=budget)
 
 
-def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
+def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
                objects=None, flow=None, *, slide_size):
     budget.stress(1)
     layout = slide.attrs.get("layout", "title-content")
@@ -9384,7 +9395,7 @@ def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
         node, kind = item.node, item.tag
         if kind in ("shape", "img"):
             sid += 1
-            frag = _free_shape(node, sid, flow, images, blobs, pkg, rels,
+            frag = _free_shape(node, sid, flow, images, blobs, pkg, owner,
                                strict, budget)
             if frag:
                 shapes.append(frag)
@@ -9394,7 +9405,7 @@ def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
             shapes.append(_md_table_frame(node, sid, slide_size, budget, flow))
         elif kind == "chart":
             sid += 1
-            frag = _chart_frame(node, sid, pkg, rels, chart_ids, strict,
+            frag = _chart_frame(node, sid, pkg, owner, chart_ids, strict,
                                 budget, objects)
             if frag:
                 shapes.append(frag)
@@ -9668,22 +9679,17 @@ def _write_pptx(html, serotonin=None, images=None, strict=False,
     for n, slide in enumerate(slides, 1):
         budget.stress(1)
         sld_part, sld_ct, sld_rt = part_spec("pptx.slide", n=n)
-        rels = []
-        xml, layout = _slide_xml(slide, images, blobs, pkg, rels, chart_ids,
+        xml, layout = _slide_xml(slide, images, blobs, pkg, sld_part, chart_ids,
                                  strict, budget, objects, flow, slide_size=(w, h))
         pkg.add_part(sld_part, sld_ct, xml)
-        pkg.add_rel(sld_part, "rId1", "slideLayout",
-                    "../slideLayouts/slideLayout%d.xml" % (LAYOUTS.index(layout) + 1))
+        pkg.link_part(sld_part, "slideLayout", part_spec("pptx.slideLayout", n=LAYOUTS.index(layout) + 1)[0])
 
         note = _first(slide, "notes")
         if note is not None:
             nt_part, nt_ct, nt_rt = part_spec("pptx.notesSlide", n=n)
             pkg.add_part(nt_part, nt_ct, _notes_xml(_text_of(note), budget))
-            pkg.add_rel(sld_part, "rId2", nt_rt,
-                        "../notesSlides/notesSlide%d.xml" % n)
-            pkg.add_rel(nt_part, "rId1", "slide", "../slides/slide%d.xml" % n)
-        for rid, rtype, target in rels:
-            pkg.add_rel(sld_part, rid, rtype, target)
+            pkg.link_part(sld_part, nt_rt, nt_part)
+            pkg.link_part(nt_part, sld_rt, sld_part)
 
     pkg.add_rel(pres_part, "rId1", mast_rt, "slideMasters/slideMaster1.xml")
     sld_rids = {}

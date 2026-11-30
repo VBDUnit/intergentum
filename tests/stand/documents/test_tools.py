@@ -12,18 +12,9 @@ import zipfile
 from base64 import b64decode
 
 from kernel.entities.meta import AREA_SEMILOCAL
-from tests.stand.documents._support import DOCX, PDF, PPTX, XLSX, DocumentsStandCase
+from tests.stand.documents._support import DOCX, PDF, PPTX, XLSX, DocumentsStandCase, rewrite_ooxml
 
 WML = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
-
-
-def _rewrite_ooxml(data, part, transform):
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(buffer, 'w') as destination:
-        for member in source.infolist():
-            contents = source.read(member)
-            destination.writestr(member, transform(contents) if member.filename == part else contents)
-    return buffer.getvalue()
 
 
 def _positioned_pdf(contents=None):
@@ -119,7 +110,7 @@ class ReadingStand(DocumentsStandCase):
             '<workbook><sheet name="Скрытый"><table><tr><td>Private</td></tr></table></sheet>'
             '<sheet name="Отчёт"><table><tr><td>Visible</td></tr></table></sheet></workbook>',
             to='xlsx', markup='html')
-        hidden = _rewrite_ooxml(xlsx, 'xl/workbook.xml',
+        hidden = rewrite_ooxml(xlsx, 'xl/workbook.xml',
                                 lambda xml: xml.replace('name="Скрытый"'.encode(), 'name="Скрытый" state="hidden"'.encode()))
         name, chain = self._content_chain(XLSX)
         sections = await chain.run_async(self.chunk(hidden, XLSX, 'xlsx'),
@@ -254,7 +245,7 @@ class ReadingStand(DocumentsStandCase):
         source = (self.chunk(pptx, PPTX, 'pptx'),)
         self.assertEqual(await self.text('read_document', file_path=source, pages='1'), '')
         self.assertIn('Second slide', await self.text('read_document', file_path=source, pages='2'))
-        hidden = _rewrite_ooxml(pptx, 'ppt/slides/slide1.xml', lambda xml: xml.replace(b'<p:sld ', b'<p:sld show="0" '))
+        hidden = rewrite_ooxml(pptx, 'ppt/slides/slide1.xml', lambda xml: xml.replace(b'<p:sld ', b'<p:sld show="0" '))
         self.assertEqual(self.engine.view_info(hidden)['source_units'], [{'number': 2, 'name': ''}])
 
 
@@ -271,7 +262,7 @@ class ReadingStand(DocumentsStandCase):
             return re.sub(rb'<w:pgMar[^>]*/>',
                           b'<w:pgMar w:top="600" w:bottom="600" w:left="600" w:right="600" '
                           b'w:header="240" w:footer="240" w:gutter="0"/>', xml)
-        data = _rewrite_ooxml(raw, 'word/document.xml', shorten_page)
+        data = rewrite_ooxml(raw, 'word/document.xml', shorten_page)
         source = (self.chunk(data, DOCX, 'docx'),)
         count = self.engine.page_count(data)
         self.assertGreaterEqual(count, 4)
@@ -308,7 +299,7 @@ class ReadingStand(DocumentsStandCase):
 
     async def test_docx_hidden_finding_has_a_physical_page(self):
         raw = self.engine.create('<p>Before</p><p>After secret</p>', to='docx', markup='html')
-        data = _rewrite_ooxml(raw, 'word/document.xml', lambda xml: xml.replace(
+        data = rewrite_ooxml(raw, 'word/document.xml', lambda xml: xml.replace(
             b'<w:t xml:space="preserve">After secret</w:t>',
             b'<w:br w:type="page"/><w:t>After</w:t></w:r>'
             b'<w:r><w:rPr><w:vanish/></w:rPr><w:t>secret</w:t>'))
@@ -393,14 +384,14 @@ class MakingStand(DocumentsStandCase):
                                     '<md at="A3">| =SUM(Values!A1:B1) |</md></sheet></workbook>',
                                     to='xlsx', markup='html')
         # Независимый XML-сериализатор назначит префиксы, объявленные на корне SST.
-        source = _rewrite_ooxml(source, 'xl/sharedStrings.xml', lambda b: ET.tostring(ET.fromstring(b)))
+        source = rewrite_ooxml(source, 'xl/sharedStrings.xml', lambda b: ET.tostring(ET.fromstring(b)))
         ns = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
         def with_sheet_extent(xml):
             sheet = ET.fromstring(xml)
             sheet.find(ns + 'dimension').set('ref', 'A1:F9')
             return ET.tostring(sheet)
 
-        source = _rewrite_ooxml(source, 'xl/worksheets/sheet1.xml', with_sheet_extent)
+        source = rewrite_ooxml(source, 'xl/worksheets/sheet1.xml', with_sheet_extent)
         for limit, expected in ((1, ['X Alpha', 'Alpha Alpha', 'Alpha Alpha', 'Alpha Alpha']),
                                 (3, ['X X', 'X Alpha', 'Alpha Alpha', 'Alpha Alpha']),
                                 (0, ['X X'] * 4)):
@@ -760,9 +751,9 @@ class MakingStand(DocumentsStandCase):
                     ET.SubElement(level, '{%s}defRPr' % ns['a'], sz='2200')
             return ET.tostring(root)
 
-        data = _rewrite_ooxml(data, 'ppt/slideMasters/slideMaster1.xml', restyle_master)
-        data = _rewrite_ooxml(data, 'ppt/slideLayouts/slideLayout2.xml', restyle_layout)
-        data = _rewrite_ooxml(data, 'ppt/slides/slide1.xml',
+        data = rewrite_ooxml(data, 'ppt/slideMasters/slideMaster1.xml', restyle_master)
+        data = rewrite_ooxml(data, 'ppt/slideLayouts/slideLayout2.xml', restyle_layout)
+        data = rewrite_ooxml(data, 'ppt/slides/slide1.xml',
                               lambda xml: ET.tostring(ET.fromstring(xml)))
         runs = {run.text: run for run in self._slide_runs(data)}
         self.assertEqual([runs[t].size for t in ('Inherited title', 'Inherited body', 'Direct')], [31, 22, 13])
@@ -791,12 +782,12 @@ class MakingStand(DocumentsStandCase):
                 root.insert(list(root).index(styles) if styles is not None else len(root), hf)
             return ET.tostring(root)
 
-        data = _rewrite_ooxml(data, 'ppt/slides/slide1.xml', lambda xml: footer_part(xml, 12))
-        data = _rewrite_ooxml(data, 'ppt/slideMasters/slideMaster1.xml',
+        data = rewrite_ooxml(data, 'ppt/slides/slide1.xml', lambda xml: footer_part(xml, 12))
+        data = rewrite_ooxml(data, 'ppt/slideMasters/slideMaster1.xml',
                               lambda xml: footer_part(xml, 3, visible=False, template=True))
         for setting, count in ((None, 0), (False, 0), (True, 1)):
             with self.subTest(layout_footer=setting):
-                deck = _rewrite_ooxml(data, 'ppt/slideLayouts/slideLayout2.xml',
+                deck = rewrite_ooxml(data, 'ppt/slideLayouts/slideLayout2.xml',
                                       lambda xml: footer_part(xml, 12, setting, template=True))
                 text = [run.text for run in self._slide_runs(deck)]
                 self.assertIn('Title', text)
@@ -948,7 +939,7 @@ class MakingStand(DocumentsStandCase):
     async def test_office_to_pdf_reports_existing_source_defects(self):
         pixel = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAQyuF2kAAAAASUVORK5CYII=')
         docx = self.engine.create('Caption.\n\n![](pixel.png)', to='docx', images={'pixel.png': pixel})
-        modified = _rewrite_ooxml(docx, 'word/document.xml', lambda xml: re.sub(
+        modified = rewrite_ooxml(docx, 'word/document.xml', lambda xml: re.sub(
             br'r:embed="[^"]+"', b'r:embed="missingRelation"', xml))
         chunks = (self.chunk(modified, DOCX, 'docx'),)
         message, pdf = await self.answer('convert_document', file_path=chunks, to='pdf')
