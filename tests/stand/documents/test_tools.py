@@ -200,6 +200,39 @@ class ReadingStand(DocumentsStandCase):
             self.assertEqual('Private label' in result['text'], hidden == 'extract')
             self.assertEqual(result['hidden_found'], hidden != 'ignore')
 
+    async def test_word_math_order_structure_visibility_and_source_page(self):
+        raw = self.engine.create('<p>before|after</p><p>second</p>'
+                                 '<table><tr><td>cell|end</td></tr></table>', to='docx', markup='html')
+        def insert_math(xml):
+            fraction = (b'<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">'
+                        b'<m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>y</m:t></m:r>'
+                        b'<m:r><w:rPr><w:vanish/></w:rPr><m:t>secret</m:t></m:r>'
+                        b'<w:del><m:r><m:t>deleted</m:t></m:r></w:del></m:den></m:f></m:oMath>')
+            return xml.replace(b'|', b'</w:t></w:r>' + fraction + b'<w:r><w:t>').replace(
+                b'>second</w:t>', b'></w:t><w:br w:type="page"/><w:t>second</w:t>')
+        data = rewrite_ooxml(raw, 'word/document.xml', insert_math)
+        source = (self.chunk(data, DOCX, 'docx'),)
+        whole = await self.text('read_document', file_path=source, format='html')
+        first, second = ET.fromstring('<root>' + whole + '</root>')
+        for section, path, expected, number in ((first, 'p', r'before\frac{x}{y}after', '1'),
+                                                (second, './/td', r'cell\frac{x}{y}end', '2')):
+            self.assertEqual(section.get('data-page'), number)
+            self.assertEqual(''.join(section.find(path).itertext()), expected)
+            self.assertEqual(section.find('.//code[@class="math"]').text, r'\frac{x}{y}')
+            self.assertEqual(self.engine.read(data, fmt='html', pages=number)['text'], ET.tostring(
+                section, encoding='unicode').rstrip())
+        self.assertNotIn('secret', whole)
+        self.assertNotIn('deleted', whole)
+        report = self.engine.read(data, fmt='html', hidden='report')
+        self.assertTrue(report['hidden_found'])
+        self.assertNotIn('secret', report['text'])
+        self.assertIn('kind="vanish"', report['text'])
+        extracted = self.engine.read(data, fmt='html', pages='2', hidden='extract')
+        self.assertTrue(extracted['hidden_found'])
+        self.assertEqual(ET.fromstring(extracted['text']).find('hidden').text, 'secret')
+        self.assertNotIn('deleted', extracted['text'])
+        self.assertIn(r'cell\frac{x}{y}end', await self.text('extract_tables', file_path=source, format='csv'))
+
     async def test_a_member_out_of_an_archive_opens_by_bytes(self):
         """Вынутое из архива приходит с подсказкой «двоичные данные»: тул ставит подсказку по байтам копией на том же
         блоке (`kernel_copy_chunk_atomic`) — эффекторы принимают вход по подсказке."""

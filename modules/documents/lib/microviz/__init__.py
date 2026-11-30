@@ -16,6 +16,7 @@ from collections import OrderedDict
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
+from dataclasses import replace
 from itertools import groupby
 import array
 import array as _array
@@ -29869,7 +29870,20 @@ def resolve_source_run_props(run, paragraph, context):
     if context.capture_page_text:
         emphasis = resolve_run_props(run.props, context)
         props.source_info = (run.hyperlink, paragraph.shading, bool(emphasis.bold), bool(emphasis.italic))
+        if len(run.content) == 1 and getattr(run.content[0], "kind", None) == "math":
+            props.source_math = (run.content[0].node, paragraph, context, run.hyperlink)
     return props
+
+
+def simple_run_parts(block, para, context):
+    """Обычные части абзаца областей без пересчёта полей."""
+    for run in block.runs:
+        if run.is_deleted:
+            continue
+        props = resolve_source_run_props(run, para, context)
+        text = run.text()
+        if text or props.source_math:
+            yield text, props
 
 
 class ResolvedParaProps(object):
@@ -29916,11 +29930,12 @@ class ResolvedRunProps(object):
         "color_from_style", "underline_from_style", "style_name",
         "highlight_from_style",
         # §17.3.2.43: горизонтальный масштаб знаков.
-        "scale", "specVanish", "dstrike", "em_mark", "source_info",
+        "scale", "specVanish", "dstrike", "em_mark", "source_info", "source_math",
     )
 
     def __init__(self):
         self.source_info = None
+        self.source_math = None
 
 
 # --------------------------------------------------------------------------
@@ -30453,6 +30468,7 @@ def parse_settings(source, budget):
 
 # ---- docx_model ----
 _W_MODEL = NS["w"]
+_M_MODEL = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 _R_MODEL = NS.get(
     "r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships")
 
@@ -30519,7 +30535,7 @@ class InlineObject(DocxRunContent):
     __slots__ = ("kind", "node")
 
     def __init__(self, kind, node):
-        self.kind = kind              # drawing | object | pict
+        self.kind = kind              # drawing | object | pict | math
         self.node = node
 
 
@@ -30623,6 +30639,8 @@ class DocxParagraph(DocxBlock):
         self.props = props
         self.runs = runs
         self.formulas = list(formulas)
+        self.formulas.extend(part.node for run in runs if not run.is_deleted for part in run.content
+                             if isinstance(part, InlineObject) and part.kind == "math")
         #: Имена закладок, начинающихся в этом абзаце (§17.13.6). Нужны
         #: полю `PAGEREF`: оно показывает страницу, где закладка стоит,
         #: а это известно только после разбиения на страницы.
@@ -30733,6 +30751,8 @@ def _blocks_of_level(node, *, budget):
         name = child.local()
         if name == "p":
             out.append(_parse_paragraph(child, budget=budget))
+        elif name in ("oMath", "oMathPara") and child.ns() == _M_MODEL:
+            out.append(DocxParagraph(parse_para_props(None), [_math_run(child, None, False)]))
         elif name == "tbl":
             out.append(_parse_table(child, budget=budget))
         elif name == "sdt":
@@ -30751,13 +30771,11 @@ def _parse_paragraph(node, *, budget):
     ppr = node.first_ns(_W_MODEL, "pPr")
     props = parse_para_props(ppr)
     runs = []
-    formulas = []
     bookmarks = []
-    _collect_runs(node, runs, formulas,
+    _collect_runs(node, runs,
                   hyperlink=None, deleted=False, inserted=False,
                   bookmarks=bookmarks, budget=budget)
-    return DocxParagraph(props, runs, formulas, _anchors_of(runs),
-                         bookmarks)
+    return DocxParagraph(props, runs, anchors=_anchors_of(runs), bookmarks=bookmarks)
 
 
 _WP_MODEL = NS.get(
@@ -30815,15 +30833,19 @@ def _anchors_of(runs):
     return out
 
 
-def _collect_runs(node, runs, formulas, hyperlink, deleted, inserted,
+def _math_run(node, hyperlink, inserted):
+    return DocxRun(parse_run_props(None), [InlineObject("math", node)], hyperlink, False, inserted)
+
+
+def _collect_runs(node, runs, hyperlink, deleted, inserted,
                   bookmarks=None, *, budget):
     """Раны узла уровнем глубже (общий счётчик существа, канон §15)."""
     with DescendScope(budget):
-        return _collect_runs_level(node, runs, formulas, hyperlink, deleted,
+        return _collect_runs_level(node, runs, hyperlink, deleted,
                                    inserted, bookmarks, budget=budget)
 
 
-def _collect_runs_level(node, runs, formulas, hyperlink, deleted,
+def _collect_runs_level(node, runs, hyperlink, deleted,
                   inserted, bookmarks=None, *, budget):
     """Раны абзаца, включая лежащие внутри обёрток.
 
@@ -30846,13 +30868,13 @@ def _collect_runs_level(node, runs, formulas, hyperlink, deleted,
             rid = child.get_ns(_R_MODEL, "id") or child.get("r:id")
             anchor = child.get_ns(NS["w"], "anchor")
             reference = rid or ("#" + anchor if anchor else hyperlink)
-            _collect_runs(child, runs, formulas,
+            _collect_runs(child, runs,
                           reference, deleted, inserted, budget=budget)
         elif name == "ins":
-            _collect_runs(child, runs, formulas,
+            _collect_runs(child, runs,
                           hyperlink, deleted, True, budget=budget)
         elif name == "del":
-            _collect_runs(child, runs, formulas,
+            _collect_runs(child, runs,
                           hyperlink, True, inserted, budget=budget)
         elif name == "fldSimple":
             # §17.16.19: простое поле — то же поле, что составное, записанное
@@ -30861,7 +30883,7 @@ def _collect_runs_level(node, runs, formulas, hyperlink, deleted,
             # Прежде показывался только кэш: PAGE в колонтитуле давал
             # запасённое число на всех страницах.
             inner = []
-            _collect_runs(child, inner, formulas,
+            _collect_runs(child, inner,
                           hyperlink, deleted, inserted, budget=budget)
             props = inner[0].props if inner else parse_run_props(None)
             instr = w_attr(child, "instr") or ""
@@ -30872,16 +30894,17 @@ def _collect_runs_level(node, runs, formulas, hyperlink, deleted,
             runs.extend(inner)
             runs.append(DocxRun(props, [FieldPart("end")], hyperlink,
                                 deleted, inserted))
-        elif name in ("oMath", "oMathPara"):
-            formulas.append(child)
+        elif name in ("oMath", "oMathPara") and child.ns() == _M_MODEL:
+            if not deleted:
+                runs.append(_math_run(child, hyperlink, inserted))
         elif name == "sdt":
             content = child.first_ns(_W_MODEL, "sdtContent")
             if content is not None:
-                _collect_runs(content, runs, formulas,
+                _collect_runs(content, runs,
                               hyperlink, deleted, inserted, budget=budget)
         elif name in _TRANSPARENT or name in ("moveFrom", "moveTo"):
             skip = deleted or name == "moveFrom"
-            _collect_runs(child, runs, formulas,
+            _collect_runs(child, runs,
                           hyperlink, skip, inserted, bookmarks,
                           budget=budget)
         elif name == "bookmarkStart":
@@ -30897,7 +30920,7 @@ def _collect_runs_level(node, runs, formulas, hyperlink, deleted,
             # Незнакомый элемент не должен съедать содержимое: если внутри
             # есть раны, они попадут в дерево.
             if any(el.local() == "r" for el in child.elements()):
-                _collect_runs(child, runs, formulas,
+                _collect_runs(child, runs,
                               hyperlink, deleted, inserted, budget=budget)
 
 
@@ -36466,7 +36489,7 @@ def _run_parts(block, context, para, notes=None, column=0.0):
                 out.append((_BREAK_TEXT.get(content.kind, "\n"), props))
                 continue
             text = content.text()
-            if text:
+            if text or props.source_math:
                 out.append((text, props))
     return out
 
@@ -36854,6 +36877,7 @@ class DocxSourceSpan:
     italic: bool = False
     hidden: str = ""
     style: DocxSourceRunStyle = None
+    math: bool = False
 
 
 @dataclass(frozen=True)
@@ -36877,22 +36901,72 @@ def _docx_source_spans(lines, links, background, org):
         yield from _docx_run_spans(line.source_spans, links, background, org)
 
 
+def _docx_span(text, props, links, background, org):
+    org.stress(1)
+    ref, paragraph_bg, bold, italic = getattr(props, "source_info", None) or ("", None, False, False)
+    vanish = getattr(props, "vanish", False) or getattr(props, "specVanish", False)
+    size = getattr(props, "size_half_points", None)
+    fill = getattr(props, "shading", None) or paragraph_bg or background
+    hidden = docx_hidden_kind(
+        vanish, size / 2 if size else None, getattr(props, "color", None),
+        fill)
+    link = ref if ref and ref.startswith("#") else links.get(ref, "")
+    underline = getattr(props, "underline", None)
+    style = DocxSourceRunStyle(getattr(props, "color", None), size, bool(getattr(props, "bold", False)),
+                               bool(getattr(props, "italic", False)), bool(underline and underline != "none"),
+                               bool(getattr(props, "strike", False) or getattr(props, "dstrike", False)), fill)
+    return DocxSourceSpan(text, link, bold, italic, hidden or "", style)
+
+
+def _docx_math_spans(source, outer, links, background, org):
+    formula, paragraph, context, hyperlink = source
+    hidden = []
+    visible = []
+
+    def project(node):
+        # Сохранить дерево операторов для общего конвертера OMML. Копируются
+        # только пути, на которых исключён удалённый или скрытый фрагмент.
+        org.stress(1)
+        if node.ns() == NS["w"] and node.local() in ("del", "moveFrom"):
+            return None
+        if node.local() == "r" and node.ns() in (_M_MODEL, NS["w"]):
+            run = _parse_run(node, hyperlink, False, False)
+            props = resolve_source_run_props(run, paragraph, context)
+            span = _docx_span(run.text(), props, links, background, org)
+            if span.hidden:
+                hidden.append(span)
+                return None
+            if span.text and not visible:
+                visible.append(span)
+            return node
+        children = []
+        with org.descend():
+            for child in node.children:
+                kept = project(child) if child.is_element() else child
+                if kept is not None:
+                    children.append(kept)
+        if children == node.children:
+            return node
+        projected = copy.copy(node)
+        projected.children = children
+        return projected
+
+    tree = project(formula)
+    yield from hidden
+    if visible or not hidden:
+        latex = omml_to_latex(tree, org=org)
+        if latex:
+            style = visible[0] if visible else _docx_span("", outer, links, background, org)
+            yield replace(style, text=latex, math=True)
+
+
 def _docx_run_spans(parts, links, background, org):
     for text, props in parts:
-        org.stress(1)
-        ref, paragraph_bg, bold, italic = getattr(props, "source_info", None) or ("", None, False, False)
-        vanish = getattr(props, "vanish", False) or getattr(props, "specVanish", False)
-        size = getattr(props, "size_half_points", None)
-        fill = getattr(props, "shading", None) or paragraph_bg or background
-        hidden = docx_hidden_kind(
-            vanish, size / 2 if size else None, getattr(props, "color", None),
-            fill)
-        link = ref if ref and ref.startswith("#") else links.get(ref, "")
-        underline = getattr(props, "underline", None)
-        style = DocxSourceRunStyle(getattr(props, "color", None), size, bool(getattr(props, "bold", False)),
-                                   bool(getattr(props, "italic", False)), bool(underline and underline != "none"),
-                                   bool(getattr(props, "strike", False) or getattr(props, "dstrike", False)), fill)
-        yield DocxSourceSpan(text, link, bold, italic, hidden or "", style)
+        source = getattr(props, "source_math", None)
+        if source is not None and not text:
+            yield from _docx_math_spans(source, props, links, background, org)
+        else:
+            yield _docx_span(text, props, links, background, org)
 
 
 def _docx_source_paragraph(lines, links, background, org, prefix=()):
@@ -37986,18 +38060,22 @@ def paragraph_to_engine(para, parts, tab_stops=None, default_tab_pt=36.0,
     # Прописные и капитель (§17.3.2.5, §17.3.2.33) — поле рана caps
     # (run_to_engine); разворачивает движок строк, не мост.
     runs = []
-    hidden = []
+    pending_source = []
     capture = source_context is not None and source_context.capture_page_text
     for text, props in parts:
+        if not text and getattr(props, "source_math", None):
+            if capture:
+                pending_source.append((text, props))
+            continue
         if getattr(props, "vanish", False) or getattr(props, "specVanish", False):
             if capture and text.strip():
-                hidden.append((text, props))
+                pending_source.append((text, props))
             continue
         run = run_to_engine(text, props)
         if capture and text:
             run.source = props
-            run.source_before = tuple(hidden)
-            hidden.clear()
+            run.source_before = tuple(pending_source)
+            pending_source.clear()
         runs.append(run)
     if not runs:
         runs = [Run("", size=12)]
@@ -38016,7 +38094,7 @@ def paragraph_to_engine(para, parts, tab_stops=None, default_tab_pt=36.0,
     if capture:
         heading = docx_heading_level(para, source_context.styles)
         engine.source_label = (heading, bullet[0].strip() if bullet else "")
-        engine.source_tail = tuple(hidden)
+        engine.source_tail = tuple(pending_source)
     return engine
 
 
@@ -39424,12 +39502,7 @@ def layout_footnote(note, context, settings, width_pt, *, org):
         if not hasattr(block, "runs"):
             continue
         para = resolve_para_props(block.props, context)
-        parts = []
-        for run in block.runs:
-            text = run.text()
-            if run.is_deleted or not text:
-                continue
-            parts.append((text, resolve_source_run_props(run, para, context)))
+        parts = list(simple_run_parts(block, para, context))
         if not parts:
             continue
         step = (settings.default_tab_stop / TWIPS_PER_PT) if settings else 36.0
@@ -41836,8 +41909,7 @@ def shape_text_paragraphs(holder, context, org):
         if not hasattr(block, "runs"):
             continue
         para = resolve_para_props(block.props, context)
-        parts = [(text, resolve_source_run_props(run, para, context))
-                 for run in block.runs if not run.is_deleted and (text := run.text())]
+        parts = list(simple_run_parts(block, para, context))
         if parts:
             yield para, parts
 

@@ -97,7 +97,11 @@ def page_tables(blocks, *, markdown):
 def _html_runs(spans):
     pieces = []
     for style, group in groupby(spans, key=lambda span: span.style):
-        value = escape(''.join(span.text for span in group), quote=False).replace('\n', '<br>')
+        runs = []
+        for span in group:
+            value = escape(span.text, quote=False).replace('\n', '<br>')
+            runs.append(f'<code class="math">{value}</code>' if span.math else value)
+        value = ''.join(runs)
         css = []
         if style.size_half_points:
             css.append(f'font-size:{style.size_half_points / 2:g}pt')

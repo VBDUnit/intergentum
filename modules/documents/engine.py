@@ -238,7 +238,7 @@ def _open_content(data, fmt, hidden, show_uncertain, password):
 
 def _text_sections(doc, pages, hidden, indexed, *, fmt, addressed=False):
     if doc.format == 'docx':
-        if pages or indexed or addressed:
+        if fmt == 'html' or pages or indexed or addressed:
             return _docx_texts(doc, pages, hidden, indexed, fmt)
         return [_flat_docx_text(doc)]
     return _source_texts(doc, pages)
