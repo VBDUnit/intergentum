@@ -22,7 +22,7 @@
 "docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "36e14ba0769b61e711496866cfa4820f"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "96f76efbe6c5f103f1d31e97bf0a963e"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
-"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "f8106d1a6ec2b51ca41ac5cc6f1a6be1"
+"docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "c16e121041669218610b955deec84a39"
 "docs_ru/canon/architecture/kernel/architecture_070_lifecycle.md" = "f08ee2267a6d978706e704176684415f"
 "docs_ru/canon/architecture/kernel/architecture_075_stdio_protocol.md" = "d9a0c9b9be043d3e1041a2bd7a3f05e7"
 "docs_ru/canon/architecture/kernel/architecture_078_binary_serialization.md" = "2289a06af00f7d6a0d3738069542f7c6"
@@ -58,12 +58,12 @@
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "57d8358f0a3ee6e04579a89ff12781c4"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "d0b38485818f53447a0d1a26cbbe6b7a"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "12c468713023436ed96d2b7e4a13b88d"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8355b5afedf82a23c77ed4f2b15585b2"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "8b18ee2391ddc68bd41c81c3f4c68aa7"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "37d97dca3adbbb5231a8323f821032af"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "c57be1eaa77f26f05702687e2f15988d"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "2a367bcb7e9777766ad5a2ab687fee7c"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
@@ -103,7 +103,7 @@
 "docs_ru/canon/concept/kernel/concept_043_kernel_multimodal.md" = "037f0bd725cdbf230e6558d38b371231"
 "docs_ru/canon/concept/kernel/concept_044_kernel_tools.md" = "8dc6ce57e04c64447e7ddeca2598fdbf"
 "docs_ru/canon/concept/kernel/concept_050_events.md" = "baa9e623c804ef4c9c80cf6d0c3e5e26"
-"docs_ru/canon/concept/kernel/concept_060_modules.md" = "6b20e6f1391252c0521c66fe3eb88ecd"
+"docs_ru/canon/concept/kernel/concept_060_modules.md" = "02f082c2ec94744020888244bcbbbaf8"
 "docs_ru/canon/concept/kernel/concept_070_lifecycle.md" = "53ec09db6c30a25035deb0b33c21800e"
 "docs_ru/canon/concept/kernel/concept_075_stdio_protocol.md" = "86f43cfe7176d6f602a1171f93d8f773"
 "docs_ru/canon/concept/kernel/concept_078_binary_serialization.md" = "06ba69e3d50ac8733d323284f7daaba8"
@@ -1493,4 +1493,9 @@ files = 160
 [[history]]
 date = "2026-12-01"
 verdict = "owner-2026-12-01: align file tool grants, skill references and recursive directory creation"
+files = 160
+
+[[history]]
+date = "2026-12-01"
+verdict = "owner-2026-12-01: document provider credential bindings and connection settings"
 files = 160
