@@ -7,7 +7,6 @@
 не крадёт рамки; `sfs` — закрыт без путей, работает с путями, держит потолок; пакеты из `.facades` (точка входа и
 модуль под именем пакета, трасса фасада); защиту файла хешем; отпечаток окружения; снятие по отмене (процесс
 убит), смерть процесса вне протокола, стену памяти; резолвер описания; обрыв по снимку."""
-import hashlib
 import importlib
 from pathlib import Path
 import sys
@@ -241,16 +240,11 @@ class PackagesTest(PythonStandCase):
         self.assertIn('utf-8', values['encoding_hint'])
 
 
-class HashTest(PythonStandCase):
-    async def test_file_runs_only_with_matching_hash(self):
-        body = b'print("from file")\n6 * 7'
-        self.put('job.py', body)
-        path = f'{self.work}/job.py'
-        _, answer = await self.call(script=path, file_hash=hashlib.sha256(body).hexdigest())
-        self.assertIn('42', self.text_of(answer))
-        _, answer = await self.call(script=path, file_hash='0' * 64)
-        self.assertIn('does not match', self.text_of(answer))
-        self.assertTrue(self.notifications(self.kernel, code='python_scripts.hash_mismatch'))
+class SourceInputTest(PythonStandCase):
+    async def test_inline_path_is_evaluated_as_source(self):
+        self.put('job.py', b'6 * 7')
+        _, answer = await self.call(script=repr(f'{self.work}/job.py'))
+        self.assertIn('job.py', self.text_of(answer))
 
 
 class EnvironmentTest(PythonStandCase):

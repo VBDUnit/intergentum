@@ -188,6 +188,59 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 1992
+  - tool: run_python_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+            - assert: path.on_virtual
+      packages:
+        constraint: |
+          assert: const.false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      paths:
+        constraint: |
+          assert: path.each_access
+          inner:
+            assert: bool.all
+            inners:
+              - assert: dict.value_asserts
+                key: mode
+                inner:
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "."
+                    - assert: path.on_virtual
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: describe_package
     arguments:
       package:
@@ -343,6 +396,7 @@ After loading the matching skills, use `calculate` for an expression; `run_pytho
 (libraries come with skills; declared `paths` only inside the working folder); `run_shell_command` with the `patch` command. Skills
 widen these doors with their libraries (`packages`) and commands (`commands`) — everything else is refused.
 These tools are also available when no skill matches the task.
+For longer scripts, save a .py file in a writable temporary folder and use `run_python_file`. On an error, inspect the relevant lines with `read_file_lines`, fix them with `apply_diff`, and rerun the same path.
 Load `python-scripting` for examples of calls, file paths, and continuing from checkpoints.
 Use `files` to check the input paths. In `run_python.paths`, give each disk path its read or write mode.
 For a package script, load the skill that grants the package and its `describe_package` documentation. Read the

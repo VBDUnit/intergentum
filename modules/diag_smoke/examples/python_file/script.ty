@@ -1,0 +1,23 @@
+def agent(request):
+    step = request.count("FILE-RUN-STEP ")
+    prefix = "FILE-RUN-STEP " + str(step) + "\n"
+    if step == 0:
+        return prefix + "tool: load_skill\nskill_name: files"
+    if step == 1:
+        return prefix + 'tool: write_file\npath: probe.py\ntext: |\n  value = 40\n  print("PROBE-" + str(value + 2))'
+    if step == 2 or step == 5:
+        return prefix + "tool: run_python_file\npath: probe.py"
+    if step == 3:
+        return prefix + "tool: read_file_lines\npath: probe.py\nfrom_line: 1\nto_line: 1\nline_numbers: false"
+    if step == 4:
+        return prefix + "tool: apply_diff\npath: probe.py\ndiff: |\n  <<<<<<< SEARCH\n  value = 40\n  =======\n  value = 41\n  >>>>>>> REPLACE"
+    if "PROBE-42" in request and "PROBE-43" in request:
+        return "TYPHON SMOKE PASS."
+    return "TYPHON SMOKE FAIL."
+
+def human(conversation):
+    if conversation == "":
+        return "Create a script, run it, edit its first line and repeat the file call."
+    if "TYPHON SMOKE" in conversation:
+        return "CLOSE"
+    return "WAIT"

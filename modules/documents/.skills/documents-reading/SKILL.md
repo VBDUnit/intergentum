@@ -22,6 +22,8 @@ print the selected range and the match count per batch so an empty result can be
 
 ## Tools you get and their limits
 
+For a longer script, pass its saved path to `run_python_file` with `packages: Documents` and the same inputs, attachments and paths you would use inline. For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+
 - `describe_package` — documentation for the same packages allowed in `run_python.packages`. Use its overview and named sections
   to choose supported imports and methods. The current tool description lists the available built-ins and file helpers.
 
@@ -1021,7 +1023,7 @@ tools:
       format:
         constraint: |
           assert: str.value_in
-          values: ["text"]
+          values: ["text", "yaml"]
           case_sensitive: false
   - tool: read_file_lines
     arguments:
@@ -1392,6 +1394,66 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 60000
+      packages:
+        constraint: |
+          assert: str.split_each
+          separators: [";"]
+          inner:
+            assert: str.norm.trimmed
+            inner:
+              assert: str.value_in
+              values: ["", "Documents", "Codes"]
+              case_sensitive: false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      paths:
+        constraint: |
+          assert: path.each_access
+          inner:
+            assert: bool.all
+            inners:
+              - assert: dict.value_asserts
+                key: mode
+                inner:
+                  assert: str.value_in
+                  values: ["r"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "."
+                    - assert: path.on_virtual
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: run_python_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+            - assert: path.on_virtual
       packages:
         constraint: |
           assert: str.split_each

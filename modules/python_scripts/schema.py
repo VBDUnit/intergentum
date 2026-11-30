@@ -85,7 +85,7 @@ class LinksSettings:
 
 @dataclasses.dataclass
 class HashSettings:
-    # Защита файла-скрипта хешем (концепт «Защита запускаемого файла хэшем»): потоковый расчёт, файл до 1 ГиБ.
+    # Compatibility with previously saved operator settings for the retired file_hash argument.
     algorithm: str = 'sha256'
     max_file_bytes: int = 1_073_741_824
 

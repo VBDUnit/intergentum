@@ -2,8 +2,8 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # Synthesis blocks for run_python
 
-Paste the whole block below at the top of your script (run_python, packages "Pydub"), then write the recipe under
-it. Every function is plain Python that the run_python language accepts. A signal is a list of floats from -1 to 1
+Save the block once at the top of your .py file, then add the recipe below it. Use `run_python_file` with
+`packages: Pydub` and revise the recipe with `apply_diff`. Every function is plain Python that the run_python language accepts. A signal is a list of floats from -1 to 1
 at 48 kHz; a stereo sound is two such lists of the same length.
 
 Language rules that bite here:

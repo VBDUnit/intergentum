@@ -126,3 +126,10 @@ report the blocked operation and the path or package needed.
 
 Give the checked result, the visible names or paths of deliverables and the checkpoint to resume from.
 If a step is blocked, include the last completed stage and its output.
+
+## Revise and rerun a saved script
+
+Use `calculate` for short computations on supplied values. Short Typhon scripts can run inline with `run_python`.
+For a longer script that you expect to revise, save a .py file in your writable temporary folder and call
+`run_python_file` with its path. Supply the packages, paths and attachments that the script uses. Read the relevant
+lines with `read_file_lines`, edit them with `apply_diff`, then run the same path again.

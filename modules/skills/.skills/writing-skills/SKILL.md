@@ -69,3 +69,7 @@ Do not retry with altered arguments and do not try other tools to get around it.
 - The rights the skill grants, one line each, or "no rights".
 - Assumptions you made.
 - This instruction for the person: "To install, copy the folder into the .skills folder of a module (for example modules/skills/.skills/). Read the rights block first: the skill grants these rights to every agent that loads it."
+
+## Rights for saved scripts
+
+When a file runner declares the optional policy argument `hidden_script`, put the filename restriction on `path` and the program text restriction on `hidden_script`. Omit the policy argument from call examples. For example, a 10,000-character limit on `run_python_file_full.hidden_script` applies to the text read from disk alongside the caller’s existing restrictions on `run_python_full.script`. The inner call is made by the file runner. A caller-dependent assertion sees that activity, and argument references in `uses` refer to the inner tool’s arguments.

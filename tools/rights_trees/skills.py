@@ -200,6 +200,13 @@ def door_python(facades, modes):
                            'context': length(1, CONTEXT_CHARS)})
 
 
+def door_python_file(facades, modes):
+    _, direct = door_python(facades, modes)
+    args = {'path': any_('assert: path.inside\ndir: "{{global.working_dir}}"', 'assert: path.on_virtual')}
+    args.update((key, value) for key, value in direct.items() if key != 'script')
+    return 'run_python_file', args
+
+
 def door_package_docs(facades):
     """Справка к тем же пакетам, что у run_python (решение владельца 17.11): обзор и каждый раздел.
 
@@ -417,6 +424,7 @@ def skill_block(skill):
     modes = ('r',) if skill == 'documents-reading' else ('r', 'w', 'rw')
     if facades:
         parts.append(_render(*door_python(facades, modes)))
+        parts.append(_render(*door_python_file(facades, modes)))
         parts.append(_render(*door_package_docs(facades)))
     if commands:
         parts.append(_render(*door_shell(commands, modes)))
@@ -425,7 +433,8 @@ def skill_block(skill):
 
 def role_doors(role):
     modes = ('r', 'w', 'rw') if role == 'worker' else ('r',)
-    parts = [_render(*door_calculate()), _render(*door_python((), modes)), _render(*door_package_docs(()))]
+    parts = [_render(*door_calculate()), _render(*door_python((), modes)),
+             _render(*door_python_file((), modes)), _render(*door_package_docs(()))]
     if role == 'worker':
         parts.append(_render(*door_shell(COMMANDS['safe_shell'], modes)))
     return '\n'.join(parts) + '\n'

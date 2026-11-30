@@ -47,9 +47,9 @@ def _public_functions(ctx):
 
 
 def _tools(ctx):
-    from modules.typhon_heavy.tools import packages, run_python
+    from modules.typhon_heavy.tools import packages, run_python, run_python_file
     names = []
-    for build, body in run_python.TOOLS + packages.TOOLS:
+    for build, body in run_python.TOOLS + run_python_file.TOOLS + packages.TOOLS:
         descriptor = build()
         ctx.kernel_register_tool_atomic(body=body, **descriptor)
         names.append(descriptor['name'])

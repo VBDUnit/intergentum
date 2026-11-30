@@ -22,6 +22,8 @@ Compare the last accepted attachment with the suspect revision under the same vi
 
 ## Tools
 
+For a longer script, pass its saved path to `run_python_file` with `packages: ThreeD` and the same inputs, attachments and paths you would use inline. For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+
 Use `threed-looking` for `analyze_model`, `get_object_info`, labelled views and ASCII. An existing render can be inspected as an image. For a quick plain view of a saved camera, use `get_viewport_screenshot(scene="part.m3d", camera="Cam1", markup="false", max_size="480")`. If you have the rendering tools, use a small test with the intended engine for issues involving reflections, glass or shadows. Load `threed-camera` or `threed-lighting` when the task calls for changing the scene.
 
 ```tool-grants
@@ -33,6 +35,66 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 60000
+      packages:
+        constraint: |
+          assert: str.split_each
+          separators: [";"]
+          inner:
+            assert: str.norm.trimmed
+            inner:
+              assert: str.value_in
+              values: ["", "ThreeD"]
+              case_sensitive: false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      paths:
+        constraint: |
+          assert: path.each_access
+          inner:
+            assert: bool.all
+            inners:
+              - assert: dict.value_asserts
+                key: mode
+                inner:
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "."
+                    - assert: path.on_virtual
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: run_python_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+            - assert: path.on_virtual
       packages:
         constraint: |
           assert: str.split_each

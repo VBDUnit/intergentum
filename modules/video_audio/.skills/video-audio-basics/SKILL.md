@@ -9,6 +9,8 @@ description: How to work with audio and video here — facts first, then a story
 
 ## Tools you get and their limits
 
+For a longer script, pass its saved path to `run_python_file` with `packages: OpenCV` and the same inputs, attachments and paths you would use inline. For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+
 - `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
 
@@ -2014,6 +2016,66 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 60000
+      packages:
+        constraint: |
+          assert: str.split_each
+          separators: [";"]
+          inner:
+            assert: str.norm.trimmed
+            inner:
+              assert: str.value_in
+              values: ["", "PyAV", "OpenCV", "Pydub"]
+              case_sensitive: false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      paths:
+        constraint: |
+          assert: path.each_access
+          inner:
+            assert: bool.all
+            inners:
+              - assert: dict.value_asserts
+                key: mode
+                inner:
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "."
+                    - assert: path.on_virtual
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: run_python_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+            - assert: path.on_virtual
       packages:
         constraint: |
           assert: str.split_each

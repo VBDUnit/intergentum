@@ -18,6 +18,7 @@ OR = 'bool.at_least_n'
 _DECLARED_TRIM_CHARS = ' \t'
 DECLARED_LISTS = {
     ('run_python', 'packages'): (';', False),
+    ('run_python_file', 'packages'): (';', False),
     ('run_shell_command', 'commands'): (',', True),
 }
 
@@ -97,7 +98,7 @@ def _declared_inner(tree, separator, case_sensitive):
 
 
 def edit_condition(tree, condition, tool, argument, *, remove=False):
-    """Расширить или отозвать условие. Две двери принимают списки с общей грамматикой."""
+    """Расширить или отозвать условие с учётом грамматики объявленного списка."""
     ordinary = remove_branch if remove else add_branch
     grammar = DECLARED_LISTS.get((tool.casefold(), argument.casefold()))
     if grammar is None:

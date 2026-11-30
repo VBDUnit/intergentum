@@ -55,7 +55,8 @@ class RightsDeclarationTest(_FeedBuilder):
         return self.add(agent, text, author=self.root, meta=((AREA_GLOBAL, TYPE, 'tool'),))
 
     async def test_texts_come_from_the_right_and_the_rest_from_the_registry(self):
-        self.register_tool('read_file', arguments=(A('path'), A('files', 'chunks', optional=True)))
+        self.register_tool('read_file', arguments=(A('hidden_script', optional=True), A('path'),
+                                                   A('files', 'chunks', optional=True), A('hidden_required')))
         agent = self.quiet_agent()
         self.right(agent, RIGHT)
         request = await self.wake(agent)
@@ -63,7 +64,9 @@ class RightsDeclarationTest(_FeedBuilder):
             'name': 'read_file', 'description': 'Reads a file from disk.',
             'parameters': {'type': 'object', 'properties': {
                 'path': {'type': 'string', 'description': 'Where to read: a path inside /data.'},
-                'files': {'type': 'string', 'description': 'argument files'}}, 'required': ['path']}}])
+                'files': {'type': 'string', 'description': 'argument files'},
+                'hidden_required': {'type': 'string', 'description': 'argument hidden_required'}},
+                'required': ['path', 'hidden_required']}}])
         self.assertNotIn(FORMAT_MARK, request['system'], 'тулы полем провайдера — формат вызова задаёт шаблон модели')
 
     async def test_without_texts_in_the_right_the_registry_speaks(self):
@@ -139,13 +142,16 @@ class SystemTextDeclarationTest(_FeedBuilder):
         load_modules(self.kernel, _module_set(), TABLE)
 
     async def test_the_call_format_follows_the_tools_list(self):
-        self.register_tool('read_file', arguments=(A('path'), A('files', 'chunks', optional=True)))
+        self.register_tool('read_file', arguments=(A('hidden_script', optional=True), A('path'),
+                                                   A('files', 'chunks', optional=True), A('hidden_required')))
         agent = self.quiet_agent()
         self.add(agent, RIGHT, author=self.root, meta=((AREA_GLOBAL, TYPE, 'tool'),))
         request = await self.wake(agent)
         self.assertNotIn('tools', request)
         system = request['system']
         self.assertIn('Available tools:', system)
+        self.assertNotIn('hidden_script', system)
+        self.assertIn('hidden_required', system)
         self.assertIn(FORMAT_MARK, system)
         example = self.call_text('read_file', (('path', '<value>'), ('files', '<line 1>\n<line 2>')))
         self.assertIn(example, system, 'пример — эталонной печатью ядра по первому тулу')

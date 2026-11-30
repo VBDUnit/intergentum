@@ -214,7 +214,7 @@ tools:
       format:
         constraint: |
           assert: str.value_in
-          values: ["text"]
+          values: ["text", "yaml"]
           case_sensitive: false
   - tool: read_file_lines
     arguments:

@@ -29,9 +29,9 @@ def _public_functions(ctx):
 def _tools(ctx):
     if state.RUNTIME is None:
         return                                  # интерпретатора нет — тул не регистрируется (арх §14а)
-    from modules.python_scripts.tools import run
+    from modules.python_scripts.tools import run, run_python_file_full
     names = []
-    for build, body in run.TOOLS:
+    for build, body in run.TOOLS + run_python_file_full.TOOLS:
         descriptor = build()
         ctx.kernel_register_tool_atomic(body=body, **descriptor)
         names.append(descriptor['name'])

@@ -7,7 +7,7 @@
 в обе стороны (скрипт — чужой код; `sfs` — наши файловые акты), а сужают тул роли утверждениями над аргументами.
 
 Порядок тела (арх II.8): развернуть пакеты по каталогу (неизвестное имя — отказ с перечнем) → правила путей `sfs`
-→ (при `file_hash`) прочитать файл-скрипт и сверить хеш тех самых байт, что уйдут на исполнение → поднять процесс →
+→ поднять процесс →
 отдать задание → **читать рамки по мере поступления**: вывод — в ленту тула сообщениями с меткой `import` (stdout как
 есть, stderr с пометкой), запрос `sfs` — исполнить файловыми актами и ответить, итог — конец → дождаться выхода →
 ответ. Монтировать и удерживать нечего: лентовые папки — затенённые файловые акты модуля работы с файлами, они видны
@@ -32,7 +32,6 @@ import codecs
 import hashlib
 import keyword
 
-from kernel.acts import names as act_names
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
@@ -71,7 +70,7 @@ DESCRIPTION = {
           'lists:\n{{package_list}}\n{{/if}}'
           'Environment: {{environment}}. Libraries are installed with an ordinary console tool; what is installed '
           'persists between runs but may change — check in the script rather than rely on memory.\n'
-          'Pass file_hash to run a file: then script is a path to a .py file, its hash is checked before the run.\n'
+          'For a saved .py file, use run_python_file_full.\n'
           'Input data — the inputs argument (a YAML mapping): its keys arrive as variables.\n'
           '{{encoding_hint}}',
     'ru': 'Выполнить скрипт на Python в отдельном процессе на {{os}}. Изоляция: {{isolation}}. Разрешён весь язык '
@@ -86,7 +85,7 @@ DESCRIPTION = {
           'пакете запрещено всё, кроме перечисленного в его описании:\n{{package_list}}\n{{/if}}'
           'Окружение: {{environment}}. Библиотеки ставятся обычной консольной утилитой; установленное живёт между '
           'запусками, но может измениться — проверяй в скрипте, а не полагайся на память.\n'
-          'Передай file_hash, чтобы запустить файл: тогда script — путь к .py-файлу, его хеш сверяется до запуска.\n'
+          'Для сохранённого файла .py используй run_python_file_full.\n'
           'Входные данные — аргументом inputs (YAML-словарь): ключи приходят переменными.\n'
           '{{encoding_hint}}',
 }
@@ -107,16 +106,14 @@ def _argument(name, kind, ru, en, *, optional=False):
 
 
 ARGUMENTS = (
-    _argument('script', 'text', 'код на Python (или путь к .py-файлу, если задан file_hash)',
-              'Python code (or a path to a .py file if file_hash is given)'),
+    _argument('script', 'text', 'код на Python',
+              'Python source code'),
     _argument('packages', 'text', 'пакеты, которые использует скрипт, через `;`',
               'packages the script uses, separated by `;`', optional=True),
     _argument('attachments', 'chunks', 'вложения своей ленты, нужные скрипту', 'attachments of your feed the script needs',
               optional=True),
     _argument('paths', 'text', 'реальные пути для sfs: по строке «путь режим», режим r, w или rw',
               'real paths for sfs: one «path mode» per line, mode r, w or rw', optional=True),
-    _argument('file_hash', 'text', 'хеш файла-скрипта: сверить до запуска; script тогда — путь к файлу',
-              'hash of the script file: verify before the run; script is then a path to the file', optional=True),
     _argument('inputs', 'text', 'входные значения YAML-словарём «имя: значение» (например «x: 21»); каждый ключ — '
                                 'переменная в скрипте; длинный текст — блоком «|»',
               'input values as a YAML mapping "name: value" (e.g. "x: 21"); every key is a variable in the script; '
@@ -276,25 +273,6 @@ def _packages(text):
     return tuple(found), None
 
 
-async def _script_from_file(path, file_hash):
-    """Файл-скрипт под защитой хеша (концепт «Защита запускаемого файла хэшем») → `(текст, None)` либо `(None,
-    отказ)`. Хеш считается по тем самым байтам, что уйдут на исполнение: подменить файл между сверкой и запуском
-    нельзя. Размер проверяется до чтения."""
-    settings = state.SETTINGS.hash
-    act = state.CTX.kernel_get_act_atomic
-    try:
-        details = (await act(act_names.async_twin(act_names.FS_FILE_INFO_ACT_NAME)).run_async(path)).value
-    except FileNotFoundError:
-        return None, texts.text('hash_file_missing', path=path)
-    if details.size > settings.max_file_bytes:
-        return None, texts.text('hash_too_big', path=path, limit=settings.max_file_bytes)
-    data = (await act(act_names.async_twin(act_names.FS_FILE_READ_ACT_NAME)).run_async(path)).value
-    if hashlib.new(settings.algorithm, data).hexdigest().lower() != file_hash.strip().lower():
-        state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'python_scripts.hash_mismatch', {'path': path})
-        return None, texts.text('hash_mismatch', path=path)
-    return data.decode('utf-8', 'replace'), None
-
-
 def _job(script, declared, rules, base, inputs):
     settings = state.SETTINGS
     limits, mounts = settings.limits, settings.mounts
@@ -395,7 +373,7 @@ def _outcome_blocks(script, run, worker, declared):
     return [[texts.text('error_header') + '\n' + result['error']]], []
 
 
-async def run_python_full(script, packages=None, attachments=None, paths=None, file_hash=None, inputs=None,
+async def run_python_full(script, packages=None, attachments=None, paths=None, inputs=None,
                           context=None):
     limits = state.SETTINGS.limits
     values, refusal = parse_inputs(inputs)
@@ -415,10 +393,6 @@ async def run_python_full(script, packages=None, attachments=None, paths=None, f
     except access.PathsError as error:
         return _refused(texts.text('bad_paths', line=error.line) if error.line is not None
                         else texts.text('paths_rejected', reason=error.reason))
-    if file_hash:
-        script, refusal = await _script_from_file(script.strip(), file_hash)
-        if refusal is not None:
-            return _refused(refusal)
     if len(directories) > 1:
         if any(
                 name == 'output_dir' for package in declared for name in package.entries):

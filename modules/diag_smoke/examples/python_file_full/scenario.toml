@@ -1,0 +1,8 @@
+name = "file_run_full"
+title = "Saved Python script"
+timeout_sec = 90
+[root]
+kind = "agent"
+role = "coder"
+[expect]
+last_answer_contains = "TYPHON SMOKE PASS."

@@ -70,12 +70,6 @@ FIXED = {
     'launch_failed': {'ru': 'процесс Python не запустился: {reason}', 'en': 'the Python process did not start: {reason}'},
     'facade_failed': {'ru': 'пакет «{name}» не загрузился в процессе Python: {reason}',
                       'en': 'package «{name}» failed to load in the Python process: {reason}'},
-    'hash_file_missing': {'ru': 'файла {path} нет', 'en': 'there is no file {path}'},
-    'hash_too_big': {'ru': 'файл {path} больше {limit} байт — защита хешем для него недоступна',
-                     'en': 'file {path} is larger than {limit} bytes — hash protection is not available for it'},
-    'hash_mismatch': {'ru': 'хеш файла {path} не совпал с переданным — файл изменён, запуск отменён',
-                      'en': 'the hash of file {path} does not match the given one — the file was changed, the run is '
-                            'cancelled'},
     'package_line': {'ru': '- {name}: {description}', 'en': '- {name}: {description}'},
     'package_name_line': {'ru': '- {name}', 'en': '- {name}'},
     'isolation_process': {'ru': 'отдельный процесс без контейнера: у скрипта права и сеть агентной системы',

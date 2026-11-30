@@ -5,7 +5,7 @@
 Contents: 1. Roles and character · 2. Against the artificial · 3. Recipes (click, hover, notify, success, error,
 typing stream, signal, bird, sparkle, whoosh).
 
-Every recipe goes under the blocks of `references/blocks.md` in one run_python script (packages "Pydub"). It renders,
+Every recipe goes under the blocks of `references/blocks.md` in the same .py file. Run it with `run_python_file` and `packages: Pydub`. It renders,
 measures itself with the same library as audio_measure and writes the WAV under `output_dir`. The `check:` line is what
 to compare with the expected numbers; when they differ, change one knob and render again.
 

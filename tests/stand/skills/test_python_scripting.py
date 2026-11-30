@@ -238,6 +238,32 @@ class PythonScriptingStand(SkillsStandCase):
         verdict = await self.allowed_async(agent, 'load_skill', {'skill_name': SKILL})
         self.assertFalse(verdict['allowed'])
 
+    async def test_saved_script_combines_packages_and_returns_the_result_file(self):
+        worker = await self.role('worker')
+        await self.load_skill(worker, 'files')
+        for skill in ('images-basics', 'archives-basics', 'video-audio-basics', 'threed-looking', 'documents-reading'):
+            await self.load_skill(worker, skill)
+        source = """from PIL import Image
+import zipfile, cv2, bpy, openpyxl, os
+with open(os.path.join(output_dir, "palette.bin"), "rb") as palette:
+    color = tuple(palette.read())
+image = Image.new("RGB", (2, 1), color)
+image.save(os.path.join(output_dir, "saved-result.png"))
+print("saved-result", image.size)
+"""
+        script = Path(self.workspace, 'saved-facades.py')
+        script.write_text(source, encoding='utf-8')
+        self.addCleanup(script.unlink, missing_ok=True)
+        self.attach(worker, 'palette', 'bin', bytes((200, 30, 80)))
+        answer = await self.call_from_feed(worker, 'run_python_file', path=script.name,
+                                           packages='Pillow; Archives; OpenCV; ThreeD; Documents',
+                                           attachments='palette.bin')
+        self.assertIn('saved-result (2, 1)', self.text(answer))
+        png, = [c for c in answer.chunks if isinstance(c, BinaryChunk) and c.visible_name == 'saved-result.png']
+        microimg = importlib.import_module('modules.images.lib.microimg')
+        pixels = microimg.decode_png(bytes(await png.read_all_async()), want_format='bgr8').frames[0]
+        self.assertEqual(bytes(pixels.data), bytes((80, 30, 200)) * 2)
+
     async def test_worker_moves_files_and_extracts_zip_parts_through_stock_grants(self):
         worker = await self.role('worker')
         staged = Path(self.workspace) / 'Sequence staging'
@@ -336,7 +362,13 @@ book.save("tables/status 1.xlsx")
         await self.load_skill(reviewer, 'documents-reading')
         help_text = await self.call_from_feed(reviewer, 'describe_package', package='Documents', section='xlsx_more')
         self.assertIn('fgColor', self.text(help_text))
-        read, = examples('documents', 'documents-reading', "### Read a cell's fill and link")
-        answer = await self.run_example(reviewer, read)
+        script = Path(self.workspace, 'review-sheet.py')
+        script.write_text('from openpyxl import load_workbook\n'
+                          'cell = load_workbook(source).active["A1"]\n'
+                          '[cell.value, cell.fill.fgColor.rgb, getattr(cell, "hyperlink", None)]', encoding='utf-8')
+        self.addCleanup(script.unlink, missing_ok=True)
+        answer = await self.call_from_feed(reviewer, 'run_python_file', path=script.name,
+                                           packages='Documents', paths='tables/status 1.xlsx r',
+                                           inputs='source: tables/status 1.xlsx')
         for sample in ('ready', 'FF286050', 'https://example.com/'):
             self.assertIn(sample, self.text(answer))

@@ -96,14 +96,6 @@ mode = "deny_except"
 #@ type = "list"
 exceptions = ["system_fonts"]
 
-[hash]
-#@ title = { ru = "Алгоритм хеша файла-скрипта", en = "Script file hash algorithm" }
-#@ default = "sha256"
-algorithm = "sha256"
-#@ title = { ru = "Файл-скрипт с проверкой хеша, байт, не больше", en = "Script file with hash check, bytes, at most" }
-#@ default = 1073741824
-max_file_bytes = 1073741824
-
 [prompt]
 #@ title = { ru = "Порог сворачивания описаний пакетов, токенов", en = "Package description folding threshold, tokens" }
 #@ default = 2000

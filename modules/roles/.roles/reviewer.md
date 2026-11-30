@@ -133,6 +133,59 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 1992
+  - tool: run_python_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+            - assert: path.on_virtual
+      packages:
+        constraint: |
+          assert: const.false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      paths:
+        constraint: |
+          assert: path.each_access
+          inner:
+            assert: bool.all
+            inners:
+              - assert: dict.value_asserts
+                key: mode
+                inner:
+                  assert: str.value_in
+                  values: ["r"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "."
+                    - assert: path.on_virtual
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
   - tool: describe_package
     arguments:
       package:
@@ -196,7 +249,7 @@ and the matching content skill for work on the contents. Pass the original attac
 needs the attachment type or metadata.
 
 Use the ready-made tool or documented facade for an operation it covers. Use a script for the part that needs
-custom logic.
+custom logic. Use `run_python_file` and `files-read` to run a saved .py script you can read. Inspect its source with `read_file_lines`.
 
 For a SAT exchange file, ask the parent for the imported `.m3d` attachment and its import report. Load
 `threed-looking` to inspect the bodies it contains and use the report to account for any skipped bodies.

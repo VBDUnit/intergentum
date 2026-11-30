@@ -22,6 +22,8 @@ Choose one projection that answers the question. For a planar CAD face, pass its
 
 ## Tools you get and their limits
 
+For a longer script, pass its saved path to `run_python_file` with `packages: ThreeD` and the same inputs, attachments and paths you would use inline. For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+
 - `get_scene_info` — the object tree with types, poses, materials; with `faces="true"` surfaces and faces under
   short names. `get_object_info` — one object: type and parameters, pose, size, material, modifiers, faces.
 - `analyze_model` — measures of every body (closed, volume, area, size), every contact, intersection and nesting
@@ -384,6 +386,66 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 60000
+      packages:
+        constraint: |
+          assert: str.split_each
+          separators: [";"]
+          inner:
+            assert: str.norm.trimmed
+            inner:
+              assert: str.value_in
+              values: ["", "ThreeD"]
+              case_sensitive: false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      paths:
+        constraint: |
+          assert: path.each_access
+          inner:
+            assert: bool.all
+            inners:
+              - assert: dict.value_asserts
+                key: mode
+                inner:
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "."
+                    - assert: path.on_virtual
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: run_python_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+            - assert: path.on_virtual
       packages:
         constraint: |
           assert: str.split_each

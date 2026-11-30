@@ -176,6 +176,16 @@ reason = "свои процессы"
 confidential_probe = ["paths"]
 reason = "песочница TyphonHeavy без доступа к машине и сети; файлы — только переданные paths (метка process — про воркер пула, не про процессы машины)"
 
+[tools.run_python_file]
+confidential_probe = ["path", "paths"]
+reason = "чтение исходника через Files и запуск в песочнице TyphonHeavy"
+
+[tools.run_python_file_full]
+untrusted = true
+confidential = true
+external = true
+reason = "чтение исходника через Files и запуск настоящего Python с прямым правом вызывающего"
+
 [tools.run_python_full]
 untrusted = true
 confidential = true

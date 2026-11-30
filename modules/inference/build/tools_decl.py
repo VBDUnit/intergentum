@@ -47,6 +47,8 @@ def declaration(ctx, right):
     properties = {}
     required = []
     for argument in info.arguments:
+        if argument.optional and argument.name.startswith('hidden_'):
+            continue
         properties[argument.name] = {'type': 'string',
                                      'description': texts.get(argument.name) or info.describe_argument(argument.name,
                                                                                                         LANGUAGE)}
