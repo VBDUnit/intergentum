@@ -7788,6 +7788,8 @@ class Slides:
         self.milieu.organism.stress(1)
         if not isinstance(slide_layout, SlideLayout):
             _не_тот_тип("add_slide() takes a slide layout from prs.slide_layouts")
+        if slide_layout._пр is not self._пр:
+            _отказ("layout belongs to another presentation; choose a layout from this presentation")
         return self._пр._новый_слайд(slide_layout._часть)
 
     @typhon_getitem
@@ -7889,8 +7891,8 @@ class Presentation:
         пакет.новая_часть(часть, _ПРОЛОГ + '<p:sld %s><p:cSld><p:spTree>%s%s</p:spTree>'
                           '</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>'
                           % (_NS_P, _ДЕРЕВО_ПУСТОЕ, "".join(заполнители)), _CT_SLIDE)
-        пакет.новое_отношение(часть, "slideLayout", "../slideLayouts/" + макет.rsplit("/", 1)[1])
-        rid = пакет.новое_отношение(self._главная, "slide", "slides/" + часть.rsplit("/", 1)[1])
+        пакет.новое_отношение(часть, "slideLayout", _ooxml.part_target(часть, макет))
+        rid = пакет.новое_отношение(self._главная, "slide", _ooxml.part_target(self._главная, часть))
         корень = self._корень()
         список = корень.first("p:sldIdLst")
         if список is None:

@@ -217,6 +217,42 @@ class FacadeDoorTest(HeavyStandCase):
         answer = await self.run_script(script, 'Documents')
         self.assertIn("['Body', 'https://example.org/?a=1&b=2#part', 'Header', 'https://example.org/header']", answer)
 
+    async def test_add_slide_uses_the_selected_layout_in_the_open_package(self):
+        engine = importlib.import_module('modules.documents.engine')
+        data = engine.create('<presentation><slide><h1>Original</h1><notes>Original notes</notes>'
+                             '</slide></presentation>', to='pptx', markup='html')
+        relocated = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(data)) as original, zipfile.ZipFile(relocated, 'w') as new:
+            for part in original.namelist():
+                new.writestr(part.replace('slideLayouts/', 'layouts-custom/'),
+                             original.read(part).replace(b'slideLayouts/', b'layouts-custom/'))
+        self.put('existing.pptx', relocated.getvalue())
+        source, output = (f'{self.work}/{name}.pptx' for name in ('existing', 'result'))
+        answer = await self.run_script(
+            f'p = pptx.Presentation("{source}")\n'
+            'slide = p.slides.add_slide(p.slide_layouts[1])\n'
+            'slide.shapes.title.text = "Added"\n'
+            'slide.shapes.add_textbox(100, 200, 300000, 300000).text = "Box"\n'
+            'slide.shapes.add_table(1, 1, 100, 200, 300000, 300000).table.cell(0, 0).text = "Cell"\n'
+            f'p.save("{output}")\n'
+            f'q = pptx.Presentation("{output}")\n'
+            's = q.slides[1]\n'
+            '[len(q.slides), s.slide_layout.name == q.slide_layouts[1].name, '
+            's.shapes.title.text, s.shapes[2].text, s.shapes[3].table.cell(0, 0).text]',
+            'Documents')
+        self.assertIn("[2, True, 'Added', 'Box', 'Cell']", answer)
+        with zipfile.ZipFile(relocated) as old, zipfile.ZipFile(io.BytesIO(self.read('result.pptx'))) as new:
+            for part in old.namelist():
+                if part.startswith(('ppt/slides/', 'ppt/notesSlides/', 'ppt/theme/',
+                                    'ppt/layouts-custom/', 'ppt/slideMasters/')):
+                    self.assertEqual(new.read(part), old.read(part), part)
+
+        answer = await self.run_script(
+            f'p = pptx.Presentation("{source}")\n'
+            f'other = pptx.Presentation("{source}")\n'
+            'p.slides.add_slide(other.slide_layouts[1])', 'Documents')
+        self.assertIn('layout belongs to another presentation', answer)
+
     async def test_documents_read_and_edit_the_way_a_model_writes(self):
         """Скрипт так, как его пишет модель (фасад под TyphonHeavy 0.11, трасса `obsidian` 09.11): `from … import`,
         ячейки по адресу, правка открытого файла, docx → pdf и чтение pdf, сборка и чтение pptx."""
