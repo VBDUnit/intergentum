@@ -16,6 +16,7 @@
 microread) даёт документу сразу содержимое, вид и правку."""
 import csv
 import io
+from html import escape
 from contextlib import closing
 from dataclasses import dataclass, replace
 
@@ -149,25 +150,31 @@ def _read_limits(hidden, marks, show_uncertain):
                             block_mode='page', finding_notices=True, pdf_media=False, pdf_show_uncertain=show_uncertain)
 
 
-def _source_texts(doc, pages):
+def _source_groups(doc, pages, accepted):
     microread = libs()[0]
     count = doc.source_unit_count() if pages else None
     picked = None if count is None else [index + 1 for index in page_indexes(pages, count)]
     doc.limits = replace(doc.limits, source_numbers=picked, source_boundaries=True)
     units = {}
-    masked = set()
     with closing(doc.iter_blocks()) as blocks:
         for block in blocks:
             if isinstance(block, microread.SourceUnit):
-                number = block.number
                 current = []
-                units[number] = (block, current)
-            elif isinstance(block, microread.TextBlock):
-                current.append(block.markdown)
-            elif isinstance(block, microread.FindingNotice) and block.category is microread.Category.MASKED:
-                masked.add(number)
-    order = units.values() if picked is None else (units[number] for number in picked)
-    return [_TextSection(unit, '\n\n'.join(texts), unit.number in masked) for unit, texts in order]
+                units[block.number] = (block, current)
+            elif isinstance(block, accepted):
+                current.append(block)
+    return units.values() if picked is None else (units[number] for number in picked)
+
+
+def _source_texts(doc, pages):
+    microread = libs()[0]
+    sections = []
+    for unit, blocks in _source_groups(doc, pages, (microread.TextBlock, microread.FindingNotice)):
+        texts = (block.markdown for block in blocks if isinstance(block, microread.TextBlock))
+        masked = any(isinstance(block, microread.FindingNotice) and block.category is microread.Category.MASKED
+                     for block in blocks)
+        sections.append(_TextSection(unit, '\n\n'.join(texts), masked))
+    return sections
 
 
 def _docx_units(doc, pages):
@@ -294,25 +301,38 @@ def markdown_tables(text):
 def tables(data, *, pages='', table_format='markdown', show_uncertain=True, password=None):
     """Таблицы и исходная единица каждой таблицы."""
     doc = _open_content(data, 'markdown', 'ignore', show_uncertain, password)
-    if doc.format == 'docx':
+    literal = doc.format in ('xlsx', 'pptx')
+    if literal:
+        microread = libs()[0]
+        doc.limits = replace(doc.limits, source_tables=True)
+        sections = ((f'{_section_label(unit)} · {table.address}', table.rows)
+                    for unit, found in _source_groups(doc, pages, microread.SourceTable) for table in found)
+    elif doc.format == 'docx':
         from modules.documents import docx_text
-        sections = ((unit, docx_text.page_tables(blocks, markdown=table_format == 'markdown'))
-                    for unit, blocks in _docx_units(doc, pages))
+        sections = ((_section_label(unit), rows) for unit, blocks in _docx_units(doc, pages)
+                    for rows in docx_text.page_tables(blocks, markdown=table_format == 'markdown'))
     else:
-        sections = ((section.unit, markdown_tables(section.markdown)) for section in _source_texts(doc, pages))
+        sections = ((_section_label(section.unit), rows) for section in _source_texts(doc, pages)
+                    for rows in markdown_tables(section.markdown))
     made, locations = [], []
-    for unit, tables in sections:
-        for rows in tables:
-            locations.append(_section_label(unit))
-            made.append(_format_table(rows, table_format))
+    for location, rows in sections:
+        locations.append(location)
+        made.append(_format_table(rows, table_format, literal=literal))
     return {'tables': made, 'locations': locations, 'format': doc.format}
 
 
-def _format_table(rows, table_format):
+def _format_table(rows, table_format, *, literal=False):
     if table_format == 'csv':
         buffer = io.StringIO()
-        csv.writer(buffer, lineterminator='\n').writerows(rows)
+        csv.writer(buffer, lineterminator='\r\n' if literal else '\n').writerows(rows)
         return buffer.getvalue()
+    if literal:
+        md_escape = libs()[0].md_escape
+        def cell_text(value):
+            text = value.replace('\r\n', '\n').replace('\r', '\n')
+            return md_escape(escape(text, quote=False)).replace('\n', '<br>')
+
+        rows = [[cell_text(value) for value in row] for row in rows]
     lines = ['| ' + ' | '.join(rows[0]) + ' |', '|' + ' --- |' * len(rows[0])]
     lines += ['| ' + ' | '.join(row) + ' |' for row in rows[1:]]
     return '\n'.join(lines)
@@ -361,9 +381,15 @@ def info(data, password=None, *, brief=False):
         return {'format': doc.format, 'pages': count, 'encrypted': encrypted, 'has_media': doc.info.has_media,
                 'has_tables': None}
     view = open_viz(doc.bytes if doc.format != 'pdf' else data, password=password if doc.format == 'pdf' else None)
-    text = doc.markdown()
+    if doc.format in ('xlsx', 'pptx'):
+        table_doc = _open_content(data, 'markdown', 'ignore', True, password)
+        table_doc.limits = replace(table_doc.limits, source_tables=True)
+        with closing(table_doc.iter_blocks()) as blocks:
+            has_tables = any(isinstance(block, microread.SourceTable) for block in blocks)
+    else:
+        has_tables = bool(markdown_tables(doc.markdown()))
     return {'format': doc.format, 'pages': len(view.pages), 'encrypted': encrypted,
-            'has_media': bool(doc.images), 'has_tables': bool(markdown_tables(text))}
+            'has_media': bool(doc.images), 'has_tables': has_tables}
 
 
 def _looks_encrypted(data):

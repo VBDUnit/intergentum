@@ -9510,6 +9510,22 @@ def _collapse(s):
     return " ".join(s.split())
 
 
+def adopt_xml_nodes(parent, nodes, at=None):
+    """Вставить готовые узлы с объявлениями нужных префиксов у границы."""
+    known = parent.ns_map()
+    for node in nodes:
+        if node.is_element():
+            for prefix, uri in node.ns_map().items():
+                if known.get(prefix) != uri:
+                    node.set("xmlns:" + prefix if prefix else "xmlns", uri)
+        node._nsc = None
+        node.parent = parent
+    index = len(parent.children) if at is None else at
+    if nodes:
+        parent.self_closing = False
+    parent.children[index:index] = nodes
+
+
 def text_of(el, collapse=None):
     """Текст элемента с учётом сущностей, CDATA и xml:space.
 
@@ -14425,6 +14441,8 @@ class Limits(_CoreLimits):
     # формат пометок в выводе: "markdown" | "html"
     hidden_marks: str = "markdown"
 
+    source_tables: bool = False  # Поток таблиц с адресами в исходных листах и слайдах.
+
 
 DEFAULT = Limits()
 
@@ -14890,6 +14908,16 @@ class SourceUnit:
     kind: str
     name: str = ""
     hidden: bool = False
+
+
+@dataclass(frozen=True)
+class SourceTable:
+    """Прямоугольные строки отображаемых значений и адрес внутри SourceUnit."""
+    rows: tuple
+    address: str
+
+    def memory_cost(self):
+        return sum(1 + len(value) for row in self.rows for value in row)
 
 
 @dataclass(frozen=True)
@@ -16758,8 +16786,17 @@ def _render(cells, min_c, max_c, min_r, max_r, budget, cfg, state):
         grid = {}
         for c in cells:
             grid[(c[0], c[1])] = c
-        lines = []
         rng = "%s%d:%s%d" % (col_label(min_c), min_r, col_label(max_c), max_r)
+        if cfg.source_tables:
+            rows = []
+            for r in range(min_r, max_r + 1):
+                budget.stress(1 + max_c - min_c)
+                rows.append(tuple(grid[c, r][2] if (c, r) in grid else ""
+                                  for c in range(min_c, max_c + 1)))
+            table = SourceTable(tuple(rows), rng)
+            budget.charge(table.memory_cost())
+            return table
+        lines = []
         lines.append("### %s · %s" % (state["sheet"], rng))
         header = ["", ] + [col_label(c) for c in range(start_c, max_c + 1)]
         lines.append("| " + " | ".join(header) + " |")
@@ -17145,7 +17182,7 @@ def produce_xlsx(budget, data, cfg):
             if sheet_state in ("hidden", "veryHidden"):
                 smode = resolve_mode("hidden_sheet", cfg.hidden,
                                           cfg.secondary)
-                if smode is Mode.IGNORE:
+                if smode is Mode.IGNORE or cfg.source_tables:
                     continue     # лист как будто нет (ЛЛМ не видит скрытое)
                 # REPORT/EXTRACT: разберём лист, но пометим находкой
                 state["sheet"] = nm
@@ -17186,7 +17223,12 @@ def produce_xlsx(budget, data, cfg):
                 if cells:
                     for cl in cluster(cells, cfg.xlsx_radius, budget):
                         for chunk in emit_region(cl, cfg.xlsx_radius, budget, cfg, state):
-                            yield (TextBlock(chunk), len(chunk))
+                            if isinstance(chunk, SourceTable):
+                                yield chunk, chunk.memory_cost()
+                            else:
+                                yield TextBlock(chunk), len(chunk)
+                if cfg.source_tables:
+                    continue
                 # скрытые строки листа -> находки по режиму
                 if hidden_rows:
                     rmode = resolve_mode("hidden_row", cfg.hidden,
@@ -18647,10 +18689,14 @@ class _PptxSlide:
         "text": "событие разбора: оплачено разборщиком (по длине куска)",
     }
 
-    def __init__(self, budget, theme=None):
+    def __init__(self, budget, theme=None, source_tables=False):
         self.b = budget
         self.theme = theme or {}
         self.seq = []
+        self.source_tables = source_tables
+        self.table_number = 0
+        self._in_text = False
+        self._cell_paragraphs = 0
         self.charged = 0
         # состояние
         self._is_title = False
@@ -18688,11 +18734,13 @@ class _PptxSlide:
 
     def start(self, name, attrs):
         ln = _ln(name)
+        if ln == "t":
+            self._in_text = True
         if ln == "sp":
             self._shape_is_vec = True
         elif ln in ("pic", "cxnSp"):
             self._shape_is_vec = False
-        if ln == "spPr" and self._shape_is_vec:
+        if ln == "spPr" and self._shape_is_vec and not self.source_tables:
             if self._in_sppr == 0:
                 self._sink = _DrawingmlShape(self.b, self.theme)
                 self._shape_n += 1
@@ -18707,6 +18755,10 @@ class _PptxSlide:
         elif ln == "txBody":
             self._txt_depth += 1
         elif ln == "p":
+            if self._cell is not None:
+                if self._cell_paragraphs:
+                    self._cell.append("\n")
+                self._cell_paragraphs += 1
             self._para_open = True
             self._lvl = 0
             self._para_buf = []
@@ -18732,20 +18784,24 @@ class _PptxSlide:
             # цвет текста внутри rPr (первый srgbClr = цвет заливки прогона)
             if self._run_color is None:
                 self._run_color = _attr(attrs, "val")
-        elif ln == "blip":
+        elif ln == "blip" and not self.source_tables:
             e = _attr(attrs, "embed") or _attr(attrs, "link")
             if e:
                 self.seq.append((_IMG_REF, e))
         elif ln == "tbl":
             self._in_tbl += 1
             if self._in_tbl == 1:
+                self.table_number += 1
                 self._rows = []
+        elif ln == "br" and self._cell is not None:
+            self._cell.append("\n")
         elif ln == "tr":
             if self._in_tbl == 1:
                 self._row = []
         elif ln == "tc":
             if self._in_tbl == 1:
                 self._cell = []
+                self._cell_paragraphs = 0
 
     def _classify_run(self):
         """Тип скрытия текущего прогона pptx или None (видимый)."""
@@ -18764,7 +18820,7 @@ class _PptxSlide:
         return None
 
     def text(self, s):
-        if not s:
+        if not s or not self._in_text or (self.source_tables and self._cell is None):
             return
         kind = self._classify_run()
         if kind is not None and self._cell is None and self._para_open:
@@ -18790,6 +18846,8 @@ class _PptxSlide:
 
     def end(self, name):
         ln = _ln(name)
+        if ln == "t":
+            self._in_text = False
         if self._in_sppr > 0 and self._sink is not None:
             self._sink.end(name)
         if ln == "spPr" and self._in_sppr > 0:
@@ -18845,6 +18903,15 @@ class _PptxSlide:
         if ncol == 0:
             return
 
+        if self.source_tables:
+            size = len(rows) * ncol + sum(len(value) for row in rows for value in row)
+            self.b.charge(size)
+            self.charged += size
+            table = SourceTable(tuple(tuple(row + [""] * (ncol - len(row))) for row in rows),
+                                "Table %d" % self.table_number)
+            self.seq.append(table)
+            return
+
         def fc(c):
             c = c.replace("|", "\\|").replace("\n", " ").strip()
             return c if c else " "
@@ -18858,9 +18925,9 @@ class _PptxSlide:
         self._emit("\n".join(lines) + "\n\n")
 
 
-def _parse_slide(budget, xml, theme=None):
+def _parse_slide(budget, xml, theme=None, source_tables=False):
     budget.stress(1)
-    sl = _PptxSlide(budget, theme)
+    sl = _PptxSlide(budget, theme, source_tables)
     _safe_xml(budget, xml, sl.start, sl.end, sl.text)
     return sl.seq, sl.charged, sl._hidden_findings
 
@@ -18937,11 +19004,16 @@ def produce_pptx(budget, data, cfg):
                 continue
             xml = _read_member(budget, zf, spath)
             try:
-                seq, charged, hidden_findings = _parse_slide(budget, xml, theme)
+                seq, charged, hidden_findings = _parse_slide(budget, xml, theme, cfg.source_tables)
             finally:
                 budget.release(len(xml))
-            srels = _load_rels(budget, zf, spath, names)
             try:
+                if cfg.source_tables:
+                    for item in seq:
+                        if isinstance(item, SourceTable):
+                            yield item, 0  # хранится и оплачена в seq до конца слайда
+                    continue
+                srels = _load_rels(budget, zf, spath, names)
                 builder = _BlockBuilder(budget, cfg)
                 for item in seq:
                     if isinstance(item, tuple) and item[0] is _IMG_REF:
@@ -19078,7 +19150,9 @@ def _read_blocks(data, limits=DEFAULT, serotonin_mult=None, password=None,
     blocks = list(_drive(data, limits, False, serotonin_mult, password, b))
     keep = 0
     for blk in blocks:
-        if hasattr(blk, "markdown"):
+        if isinstance(blk, SourceTable):
+            keep += blk.memory_cost()
+        elif hasattr(blk, "markdown"):
             keep += len(blk.markdown)
         elif hasattr(blk, "data"):
             keep += len(blk.data)
@@ -19688,5 +19762,5 @@ REGISTRY.register("content", "docx", ReadContent())
 REGISTRY.register("content", "pptx", ReadContent())
 REGISTRY.register("content", "xlsx", ReadContent())
 
-__all__ = ["create", "open", "Document", "Page", "Pages", "Raster", "Limits", "HostMethods", "set_host", "get_host", "MicroError", "MalformedError", "UnsupportedError", "LimitExceededError", "ExtractionError", "ImageError", "ImageMalformedError", "ImageUnsupportedError", "ImageLimitExceededError", "detect_media", "TextBlock", "ImageBlock", "AudioBlock", "DocInfo", "SourceUnit", "FindingNotice", "findings_markdown", "findings_html", "pdf_metadata", "Mode", "Category", "Finding", "HiddenConfig", "SecondaryConfig"]
+__all__ = ["create", "open", "Document", "Page", "Pages", "Raster", "Limits", "HostMethods", "set_host", "get_host", "MicroError", "MalformedError", "UnsupportedError", "LimitExceededError", "ExtractionError", "ImageError", "ImageMalformedError", "ImageUnsupportedError", "ImageLimitExceededError", "detect_media", "TextBlock", "ImageBlock", "AudioBlock", "DocInfo", "SourceUnit", "SourceTable", "FindingNotice", "findings_markdown", "findings_html", "pdf_metadata", "Mode", "Category", "Finding", "HiddenConfig", "SecondaryConfig"]
 

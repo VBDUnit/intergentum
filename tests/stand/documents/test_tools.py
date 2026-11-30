@@ -5,6 +5,7 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import csv
 import io
 import re
 import xml.etree.ElementTree as ET
@@ -247,6 +248,44 @@ class ReadingStand(DocumentsStandCase):
         self.assertIn('Second slide', await self.text('read_document', file_path=source, pages='2'))
         hidden = rewrite_ooxml(pptx, 'ppt/slides/slide1.xml', lambda xml: xml.replace(b'<p:sld ', b'<p:sld show="0" '))
         self.assertEqual(self.engine.view_info(hidden)['source_units'], [{'number': 2, 'name': ''}])
+
+
+    async def test_native_table_cells_and_addresses(self):
+        table = '<table at="D5"><tr><td>A|B</td><td>**x**</td></tr><tr><td>---</td><td>line1</td></tr></table>'
+        for fmt, mime, body, part, address in (
+                ('xlsx', XLSX, f'<workbook><sheet name="Data">{table}</sheet></workbook>',
+                 'xl/sharedStrings.xml', 'Sheet 1 — Data · D5:E6'),
+                ('pptx', PPTX, f'<presentation><slide>{table}</slide></presentation>',
+                 'ppt/slides/slide1.xml', 'Slide 1 · Table 1')):
+            with self.subTest(fmt=fmt):
+                data = self.engine.create(body, to=fmt, markup='html')
+                data = rewrite_ooxml(data, part, lambda xml: xml.replace(b'line1', b'line1&#10;line2'))
+                source = (self.chunk(data, mime, fmt),)
+                result = await self.text('extract_tables', file_path=source, format='csv')
+                title, body = result.split('\n', 1)
+                self.assertIn(address, title)
+                self.assertEqual(list(csv.reader(io.StringIO(body))), [['A|B', '**x**'], ['---', 'line1\nline2']])
+                markdown = await self.text('extract_tables', file_path=source)
+                self.assertIn(r'| A\|B | \*\*x\*\* |', markdown)
+                self.assertIn('line1<br>line2', markdown)
+
+        # Разрыв строки DrawingML и новый абзац внутри той же ячейки.
+        data = self.engine.create(f'<presentation><slide>{table}</slide></presentation>', to='pptx', markup='html')
+        data = rewrite_ooxml(data, 'ppt/slides/slide1.xml', lambda xml: xml.replace(
+            b'line1</a:t>', b'line1</a:t></a:r><a:br/><a:r><a:t>line2</a:t></a:r></a:p><a:p><a:r><a:t>line3</a:t>'))
+        rendered = self.engine.tables(data, table_format='csv')['tables'][0]
+        self.assertEqual(list(csv.reader(io.StringIO(rendered)))[1][1], 'line1\nline2\nline3')
+
+        data = self.engine.create('<workbook><sheet name="Costs"><table at="C5"><tr>'
+                                  '<td style="-x-number-format:&quot;0.00&quot;">42</td>'
+                                  '</tr></table></sheet></workbook>', to='xlsx', markup='html')
+        parsed = self.engine.tables(data, table_format='csv')
+        self.assertEqual(parsed['locations'], ['Sheet 1 — Costs · C5:C5'])
+        self.assertEqual(parsed['tables'][0].strip(), '42.00')
+
+        data = self.engine.create(f'<presentation><slide>{table}{table}</slide></presentation>',
+                                  to='pptx', markup='html')
+        self.assertEqual(self.engine.tables(data)['locations'], ['Slide 1 · Table 1', 'Slide 1 · Table 2'])
 
 
     async def test_docx_ranges_follow_the_laid_out_lines_and_table_rows(self):

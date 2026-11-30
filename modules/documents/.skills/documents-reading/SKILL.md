@@ -35,6 +35,9 @@ print the selected range and the match count per batch so an empty result can be
 - Document tools accept the name of a visible attachment or a file path. A file in the working directory is read
   automatically through `read_binary_file`. For example, `read_document(file_path="reports/summary.docx")`.
 - `extract_tables` — table data; `extract_images` — the pictures inside. For PDF, `pages` selects the source pages.
+  For Excel, select a sheet by name. Each result names the sheet and its cell range. For PowerPoint,
+  select slides with `pages`. Each result names the slide and the table number on it. Use `format: csv`
+  for cell values, including punctuation and embedded line breaks. Location labels precede the CSV.
 - `render_page`, `render_pages`, `render_pages_overview` — pages as pictures, to see the layout.
 - `read_qr` — read QR codes and barcodes on a page or a picture.
 - `run_python` with `packages:` from Documents, Codes — reading in a script, written as with pypdf, python-docx,
