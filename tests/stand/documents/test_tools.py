@@ -708,9 +708,57 @@ class MakingStand(DocumentsStandCase):
         self.assertEqual(created[0].text, classed[0].text)
         self.assertEqual(created[0].text, converted[0].text)
 
-    def _slide_runs(self, data):
+    async def test_append_slide_uses_original_layout_and_preserves_package(self):
+        chart = '<chart><series name="Revenue"><point cat="A" val="5"/></series></chart>'
+        source = self.engine.create('<presentation size="4:3"><slide><h1>Original</h1>' + chart
+                                    + '<notes>Previous notes</notes></slide></presentation>', to='pptx', markup='html')
+        def rename_layout(xml):
+            return xml.replace(b'Zagolovok i obekt', b'Custom &amp; Sales').replace(b'idx="1"', b'idx="17"')
+        source = rewrite_ooxml(source, 'ppt/slideLayouts/slideLayout2.xml', rename_layout)
+        original = self.chunk(source, PPTX, 'pptx')
+        fragment = ('<h1>New title</h1><p>New body</p><table><tr><td><p><b>One</b></p>'
+                    '<p>Two</p></td></tr></table><shape style="position:absolute;left:1pt;top:2pt;'
+                    'width:120pt;height:24pt">Shape text</shape><notes>New notes</notes>' + chart)
+        answer = await self.answer('edit_document', file_path=(original,), at='add-slide:Custom & Sales',
+                                   content=fragment)
+        data = await self.body(answer[-1])
+        with zipfile.ZipFile(io.BytesIO(source)) as old, zipfile.ZipFile(io.BytesIO(data)) as new:
+            for part in set(old.namelist()) - {'[Content_Types].xml', 'ppt/presentation.xml',
+                                               'ppt/_rels/presentation.xml.rels'}:
+                self.assertEqual(old.read(part), new.read(part), part)
+            slide = ET.fromstring(new.read('ppt/slides/slide2.xml'))
+            self.assertEqual(slide.find('.//{*}ph[@type="body"]').get('idx'), '17')
+            cell = slide.find('.//{*}tc')
+            self.assertEqual([p.findtext('.//{*}t') for p in cell.findall('.//{*}p')], ['One', 'Two'])
+            self.assertEqual(cell.find('.//{*}rPr').get('b'), '1')
+            self.assertIn(b'Shape text', new.read('ppt/slides/slide2.xml'))
+            self.assertIn(b'New notes', new.read('ppt/notesSlides/notesSlide2.xml'))
+            self.assertIn(b'../charts/chart2.xml', new.read('ppt/slides/_rels/slide2.xml.rels'))
+            self.assertIn(b'../slideLayouts/slideLayout2.xml', new.read('ppt/slides/_rels/slide2.xml.rels'))
+        self.assertIn('New title', [r.text for r in self._slide_runs(data, page=1)])
+        duplicate = rewrite_ooxml(source, 'ppt/slideLayouts/slideLayout1.xml',
+                                  lambda xml: xml.replace(b'Titulnyi', b'Custom &amp; Sales'))
+        chunk = self.chunk(duplicate, PPTX, 'pptx')
+        for layout, message in [('missing', 'unknown'), ('Custom & Sales', 'ambiguous')]:
+            refusal = await self.text('edit_document', file_path=(chunk,), at='add-slide:' + layout, content=fragment)
+            self.assertIn(message, refusal)
+            self.assertIn('#2 Custom & Sales', refusal)
+        by_number = await self.answer('edit_document', file_path=(chunk,), at='add-slide:#2', content='<h1>OK</h1>')
+        self.assertIn('OK', [r.text for r in self._slide_runs(await self.body(by_number[-1]), page=1)])
+        pixel = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAQyuF2kAAAAASUVORK5CYII=')
+        image = self.chunk(pixel, 'image/png', 'png')
+        blank = await self.answer('edit_document', file_path=(by_number[-1],), at='add-slide:#3',
+                                  content=('<slide><h1>Blank layout</h1><p>Body</p><img src="'
+                                           + image.visible_name + '" style="position:absolute;left:2pt;top:3pt;'
+                                           'width:12pt;height:12pt"/></slide>'), objects=(image,))
+        data = await self.body(blank[-1])
+        self.assertCountEqual([r.text for r in self._slide_runs(data, page=2)], ['Body', 'Blank layout'])
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            self.assertEqual(package.read('ppt/media/image1.png'), pixel)
+
+    def _slide_runs(self, data, page=0):
         view = self.engine.libs()[4]
-        pending = list(self.engine.open_viz(data).pages[0].scene().items)
+        pending = list(self.engine.open_viz(data).pages[page].scene().items)
         runs = []
         while pending:
             item = pending.pop()

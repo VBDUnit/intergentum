@@ -114,17 +114,44 @@ async def is_text_source_async(argument, ctx=None):
     return True
 
 
+def _pdf_head(chunk):
+    if isinstance(chunk, TextChunk):
+        return b""
+    return chunk.try_read(0, min(chunk.size, formats.PDF_WINDOW))
+
+
+def _pdf_ready(argument, **params):
+    return all(_pdf_head(chunk) is not None for chunk in (_chunks(argument) or ()))
+
+
+def _pdf_verdict(chunk, head, ctx):
+    if formats.is_pdf(bytes(head)):
+        return True
+    return fail(ctx, f'{chunk.visible_name} — не PDF', f'{chunk.visible_name} is not PDF')
+
+
 def is_pdf(argument, ctx=None):
     chunks = _chunks(argument)
     if chunks is None:
         return _not_chunk(argument, ctx)
     for chunk in chunks:
-        fmt = _head_format(chunk)
-        if fmt is not formats.PDF:
-            if fmt == formats.UNDECIDED:            # zip — не PDF; чем именно он окажется, PDF-у не важно
-                return fail(ctx, f'{chunk.visible_name} — не PDF', f'{chunk.visible_name} is not PDF')
-            found, found_en = _what(fmt)
-            return fail(ctx, f'{chunk.visible_name} — не PDF, а {found}', f'{chunk.visible_name} is not PDF but {found_en}')
+        result = _pdf_verdict(chunk, _pdf_head(chunk), ctx)
+        if result is not True:
+            return result
+    return True
+
+
+async def is_pdf_async(argument, ctx=None):
+    chunks = _chunks(argument)
+    if chunks is None:
+        return _not_chunk(argument, ctx)
+    for chunk in chunks:
+        head = _pdf_head(chunk)
+        if head is None:
+            head = await chunk.read_async(0, min(chunk.size, formats.PDF_WINDOW))
+        result = _pdf_verdict(chunk, head, ctx)
+        if result is not True:
+            return result
     return True
 
 
@@ -230,10 +257,6 @@ def measure_body(argument, measure, inner, ctx=None):
     return True
 
 
-def _sync(name, body, ru, en, description):
-    return dict(name=name, body=body, schema=(), sync_allowed=True, description=description, prose=_prose(ru, en))
-
-
 def _async(name, body_async, schema, ru, en, description):
     return dict(name=name, body=_unreachable, schema=schema, sync_allowed=False, description=description,
                 can_run_sync=_never, body_async=body_async, prose=_prose(ru, en))
@@ -246,7 +269,9 @@ def assertions():
                              'типов [Content_Types].xml',
                  can_run_sync=_decided_by_head, body_async=is_content_async,
                  prose=_prose('это документ', 'is a document')),
-            _sync('document.is_pdf', is_pdf, 'это документ PDF', 'is a PDF document', 'чанк хранит pdf — по сигнатуре')]
+            dict(name='document.is_pdf', body=is_pdf, schema=(), sync_allowed=False,
+                 description='чанк хранит pdf — по сигнатуре', can_run_sync=_pdf_ready,
+                 body_async=is_pdf_async, prose=_prose('это документ PDF', 'is a PDF document'))]
     for fmt in formats.OFFICE:
         body, can_run_sync, body_async = _office(fmt.name)
         made.append(dict(name=f'document.is_{fmt.name}', body=body, schema=(), sync_allowed=False,

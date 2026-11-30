@@ -284,7 +284,9 @@ def edit_at():
     replace = all_of(node('str.starts_with', prefix='text:', case_sensitive=False), length(6, NOTE_CHARS))
     return all_of(length(2, NOTE_CHARS),
                   any_of(all_of(node('str.starts_with', prefix='add-sheet:', case_sensitive=False),
-                                length(11, 41)), replace, numbered(('paragraph', 'slide'), PAGE_MAX), word, xlsx))
+                                length(11, 41)),
+                         all_of(node('str.starts_with', prefix='add-slide:', case_sensitive=False),
+                                length(11, NOTE_CHARS)), replace, numbered(('paragraph', 'slide'), PAGE_MAX), word, xlsx))
 
 
 def shape_style():

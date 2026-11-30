@@ -102,24 +102,22 @@ TEXTS = {
     'pages_count': {'ru': 'аргумент pages: диапазонов через «;» больше, чем файлов ({count}).',
                     'en': 'argument pages: more ranges separated by ";" than files ({count}).'},
     'same_format': {'ru': '{name} уже в формате {format}.', 'en': '{name} is already {format}.'},
-    'edit_format': {'ru': 'править на месте можно docx и xlsx (и порядок слайдов pptx); {format} собирайте заново '
-                          'create_document.',
-                    'en': 'only docx and xlsx (and slide order in pptx) are edited in place; rebuild {format} with '
-                          'create_document.'},
+    'edit_format': {'ru': 'Для {format} эта правка недоступна. edit_document принимает DOCX, XLSX и PPTX. Новый документ из разметки создаёт create_document.',
+                    'en': 'This edit is unavailable for {format}. edit_document accepts DOCX, XLSX and PPTX. Use create_document to create a new document from markup.'},
     'edit_at': {'ru': 'Не распознан адрес правки {value!r}. Для Word используйте «paragraph:3», «after-paragraph:3», '
                       '«after-heading:Название», «append», «footer:2:default», «page-number:footer:2:default» или '
                       '«paragraph-border:3». Для Excel доступны «Лист1!B2», «Лист1!append», «Лист1!row:5». '
-                      'Для PowerPoint используйте «slide:2». Для замены текста укажите «text:Старая фраза».',
+                      'Для PowerPoint используйте «add-slide:#2» или «slide:2». Для замены текста укажите «text:Старая фраза».',
                 'en': 'Unknown edit address {value!r}. For Word use "paragraph:3", "after-paragraph:3", '
                       '"after-heading:Name", "append", "footer:2:default", "page-number:footer:2:default" or '
                       '"paragraph-border:3". For Excel use "Sheet1!B2", "Sheet1!append" or "Sheet1!row:5". '
-                      'For PowerPoint use "slide:2". For text replacement use "text:Old phrase".'},
+                      'For PowerPoint use "add-slide:#2" or "slide:2". For text replacement use "text:Old phrase".'},
     'edit_not_found': {'ru': 'текст «{text}» в документе не найден.',
                        'en': 'text "{text}" is not in the document.'},
     'edit_input': {'ru': 'Не удалось выполнить правку по адресу {at!r}. {error}',
                    'en': 'Could not edit the document at {at!r}. {error}'},
-    'edit_images': {'ru': 'Передайте картинки при вставке оформленного фрагмента или колонтитула Word либо при добавлении листа Excel.',
-                    'en': 'Attach pictures when inserting a formatted Word fragment, setting a Word header/footer, or adding an Excel sheet.'},
+    'edit_images': {'ru': 'Передайте картинки при вставке оформленного фрагмента или колонтитула Word либо при добавлении листа Excel или слайда PowerPoint.',
+                    'en': 'Attach pictures when inserting a formatted Word fragment, setting a Word header/footer, or adding an Excel sheet or PowerPoint slide.'},
     'edit_sheet': {'ru': 'не понять, какой лист: укажите его в адресе — «Лист1!B2».',
                    'en': 'which sheet is meant is unclear: name it in the address — "Sheet1!B2".'},
     'images_too_big': {'ru': 'суммарный размер картинок превышает {limit} байт. Уменьшите изображения и повторите.',

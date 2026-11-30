@@ -6,6 +6,11 @@ Use `create_document(format="pptx", content=…)` with a `<presentation>` contai
 heading and body for a text slide. For custom placement in markup, use a blank slide and give each positioned
 shape `left`, `top`, `width` and `height`. Quote attributes and close each tag. Check the returned markup warnings.
 
+For an existing presentation, use `edit_document(file_path="report.pptx", at="add-slide:#2", content=…)`.
+Pass the slide body as HTML. The number selects an existing layout starting at 1. You can also use its name.
+Headings and body text use the first matching placeholders of that layout. On a blank layout they become text
+boxes. For pictures, include the image attachments in `objects` and use their names in `src`.
+
 ## Editable tables
 
 Place the native table on the slide and give it a width and position. Percentages on the frame use the slide size.

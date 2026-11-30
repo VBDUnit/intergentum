@@ -235,6 +235,8 @@ def _steps(at, content, fmt, formulas=False):
         step = _word_step(spot, content)
         if step is not None:
             return [step]
+    if fmt is formats.PPTX and lowered.startswith('add-slide:'):
+        return [{'op': 'append_slide', 'layout': spot[len('add-slide:'):].strip(), 'content': content}]
     if fmt is formats.PPTX and lowered.startswith('slide:'):
         index = int(spot.split(':', 1)[1]) - 1
         if content.strip().casefold().startswith('to:'):
@@ -263,7 +265,7 @@ async def edit_document(file_path, at, content='', formulas='false', objects=())
     if fmt is formats.PDF:
         raise Refusal(texts.text('edit_format', format='pdf'))
     steps = _steps(at, content, fmt, allow)
-    if objects and steps[0]['op'] not in ('insert_markup', 'set_header_footer', 'append_sheet'):
+    if objects and steps[0]['op'] not in ('insert_markup', 'set_header_footer', 'append_sheet', 'append_slide'):
         raise Refusal(texts.text('edit_images'))
     attachments = _attachments(objects)
     try:
@@ -398,7 +400,7 @@ def tools(settings):
                   '«footer:2:default» задаёт обычный нижний колонтитул секции 2, пустой content отключает этот вариант. '
                   'Выбор header/footer и default/first/even. «page-number:footer:2:default» форматирует поле PAGE, '
                   '«paragraph-border:3» — границу абзаца по CSS из content. pptx: «slide:2» — удалить слайд, content «to:5» — '
-                  'переставить. pdf и вёрстку pptx не правят: соберите документ заново create_document.',
+                  'переставить. «add-slide:Имя» или «add-slide:#2» добавляет слайд из HTML на макете по имени или номеру с 1.',
             'en': 'Return an edited copy of a docx, xlsx or pptx. at says what to edit: '
                   '"text:<old text>" — replace it with content (also in pptx); xlsx: "Sheet1!B2" or "B2" — put content '
                   'into the cell (formulas require formulas=true), "add-sheet:Name" — append a sheet from a markup fragment, "Sheet1!append" — add a row (values separated by ;), '
@@ -408,15 +410,15 @@ def tools(settings):
                   '"footer:2:default" sets the ordinary footer of section 2; empty content blanks that variant. '
                   'Choose header/footer and default/first/even. "page-number:footer:2:default" formats PAGE, '
                   '"paragraph-border:3" styles the paragraph border. Give CSS in content for those formatting edits. '
-                  'pptx: "slide:2" deletes a slide and content "to:5" moves it. pdf and '
-                  'pptx layout are not edited: rebuild the document with create_document.'},
+                  'pptx: "slide:2" deletes a slide and content "to:5" moves it. '
+                  'Use "add-slide:Name" or "add-slide:#2" to append an HTML slide body using a layout name or 1-based number.'},
             (ToolArgument('file_path', 'chunks', argument_text('документ docx, xlsx или pptx',
                                                                'a docx, xlsx or pptx document')),
              ToolArgument('at', 'text', argument_text('что править (см. описание)', 'what to edit (see the description)')),
              ToolArgument('content', 'text', argument_text('новый текст или значение', 'the new text or value'),
                           optional=True, default=''), EDIT_FORMULAS,
-             ToolArgument('objects', 'chunks', argument_text('картинки для фрагмента Word или нового листа Excel',
-                                                             'pictures for a Word fragment or a new Excel sheet'),
+             ToolArgument('objects', 'chunks', argument_text('картинки для фрагмента Word, листа Excel или слайда PowerPoint',
+                                                             'pictures for a Word fragment, Excel sheet or PowerPoint slide'),
                           optional=True))), edit_document),
         (descriptor('add_office_chart', {
             'ru': 'Новый документ с родной диаграммой Office (bar, line, pie): в Word, Excel и PowerPoint у неё '

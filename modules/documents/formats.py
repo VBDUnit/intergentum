@@ -200,7 +200,7 @@ async def office_format(chunk):
 
 
 def head_of(chunk):
-    """Шапка чанка синхронно (она всегда в памяти); нет — `None`."""
+    """Шапка чанка, если доступна в памяти для синхронного чтения; иначе `None`."""
     head = chunk.try_read(0, min(chunk.size, HEAD))
     return None if head is None else bytes(head)
 

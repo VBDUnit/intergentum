@@ -5165,6 +5165,7 @@ REL_TYPES = {
     "slide": _OFFICE + "/slide",
     "slideMaster": _OFFICE + "/slideMaster",
     "slideLayout": _OFFICE + "/slideLayout",
+    "notesMaster": _OFFICE + "/notesMaster",
     "notesSlide": _OFFICE + "/notesSlide",
     # xlsx
     "vmlDrawing": _OFFICE + "/vmlDrawing",
@@ -9253,6 +9254,21 @@ def _notes_xml(text, budget):
 # --------------------------------------------------------------------------
 # Слайд
 # --------------------------------------------------------------------------
+def _add_slide_notes(pkg, owner, n, slide, budget, master=None):
+    note = _first(slide, "notes")
+    if note is None:
+        return
+    while pkg.has_part(part_spec("pptx.notesSlide", n=n)[0]):
+        budget.stress(1)
+        n += 1
+    part, ct, role = part_spec("pptx.notesSlide", n=n)
+    pkg.add_part(part, ct, _notes_xml(_text_of(note), budget))
+    pkg.link_part(owner, role, part)
+    pkg.link_part(part, "slide", owner)
+    if master is not None:
+        pkg.link_part(part, "notesMaster", master)
+
+
 def _ph_text_shape(sid, ph_type, idx, paragraphs, anchor="top", *, budget):
     """Плейсхолдер с текстом: кегль и маркеры наследуются от мастера."""
     budget.stress(1)
@@ -9333,6 +9349,10 @@ def _chart_frame(node, sid, pkg, owner, chart_ids, strict, budget,
     else:                               # inline <chart> в разметке
         ctype, title, series = parse_chart(node, budget, strict)
     chart_ids[0] += 1
+    while any(pkg.has_part(part_spec(role, n=chart_ids[0])[0])
+              for role in ("pptx.chart", "pptx.chartData")):
+        budget.stress(1)
+        chart_ids[0] += 1
     n = chart_ids[0]
     # единая регистрация: chart part + встроенный xlsx + связь (редактируемо).
     # Для Chart-объекта — его настройки (legend/stacked/…) через _register_obj.
@@ -9347,8 +9367,18 @@ def _chart_frame(node, sid, pkg, owner, chart_ids, strict, budget,
                          chart_reference("p", rid), budget=budget)
 
 
+def _slide_text(sid, slot, role, paragraphs, slide_size, budget):
+    if slot is not None:
+        return _ph_text_shape(sid, *slot, paragraphs, anchor=None, budget=budget)
+    box = [ratio * slide_size[i % 2] / EMU_PER_PT
+           for i, ratio in enumerate(_PH_BOX[role])]
+    return shape("p", sid, role, prst_geom("rect"), xfrm(*box), fill_none(),
+                 line_none(), body=text_body(paragraphs, anchor="top", budget=budget),
+                 budget=budget)
+
+
 def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
-               objects=None, flow=None, *, slide_size):
+               objects=None, flow=None, *, slide_size, slots=None):
     budget.stress(1)
     layout = slide.attrs.get("layout", "title-content")
     if layout not in LAYOUTS:
@@ -9356,20 +9386,26 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
             raise UnsupportedError("unknown layout: %r" % layout)
         layout = "title-content"
 
+    if slots is None:
+        title = ("ctrTitle" if layout == "title" else "title", None)
+        body_slot = ("subTitle" if layout == "title" else "body", 1)
+        if layout == "blank":
+            title = body_slot = None
+    else:
+        title, body_slot = slots
+
     shapes, sid = [], 1
     heading = _first(slide, "h1", "h2", "h3")
 
-    if layout in ("title", "title-content") and heading is not None:
+    if heading is not None:
         sid += 1
-        ph = "ctrTitle" if layout == "title" else "title"
         paragraphs = []
         for item in flow._block(heading, "para"):
             if hasattr(item, "runs"):
-                paragraphs.append(_p_para(item, flow, None, align_default=None))
+                paragraphs.append(_p_para(item, flow, None if title else 40, align_default=None))
             else:
                 flow.ignored(item.node, "a block inside a slide title is not supported")
-        shapes.append(_ph_text_shape(sid, ph, None, paragraphs,
-                                     anchor=None, budget=budget))
+        shapes.append(_slide_text(sid, title, "title", paragraphs, slide_size, budget))
     else:
         heading = None
 
@@ -9385,7 +9421,7 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
     for item in items:
         budget.stress(1)
         if hasattr(item, "runs"):
-            if layout == "blank":
+            if body_slot is None:
                 para = _p_para(item, flow, _P_PARA_SIZE)
             else:
                 para = _p_para(item, flow, None, align_default=None)
@@ -9412,9 +9448,7 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
 
     if body_paras:
         sid += 1
-        ph = "subTitle" if layout == "title" else "body"
-        shapes.append(_ph_text_shape(sid, ph, 1, body_paras, anchor="top" if layout == "blank" else None,
-                                     budget=budget))
+        shapes.append(_slide_text(sid, body_slot, "body", body_paras, slide_size, budget))
 
     return (_DECL + '<p:sld %s><p:cSld>%s</p:cSld>'
             '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>'
@@ -9684,12 +9718,7 @@ def _write_pptx(html, serotonin=None, images=None, strict=False,
         pkg.add_part(sld_part, sld_ct, xml)
         pkg.link_part(sld_part, "slideLayout", part_spec("pptx.slideLayout", n=LAYOUTS.index(layout) + 1)[0])
 
-        note = _first(slide, "notes")
-        if note is not None:
-            nt_part, nt_ct, nt_rt = part_spec("pptx.notesSlide", n=n)
-            pkg.add_part(nt_part, nt_ct, _notes_xml(_text_of(note), budget))
-            pkg.link_part(sld_part, nt_rt, nt_part)
-            pkg.link_part(nt_part, sld_rt, sld_part)
+        _add_slide_notes(pkg, sld_part, n, slide, budget)
 
     pkg.add_rel(pres_part, "rId1", mast_rt, "slideMasters/slideMaster1.xml")
     sld_rids = {}
@@ -13026,7 +13055,9 @@ class OoxmlEditor:
 
     # -- xlsx: sharedStrings ----------------------------------------------
     def _workbook_parts(self, kind):
-        owner = self._pkg.main_document()
+        return self._related_parts(self._pkg.main_document(), kind)
+
+    def _related_parts(self, owner, kind):
         relations = self._pkg.rels_of(owner)
         self._budget.stress(1 + len(relations))
         return {rid: resolve_part_target(owner, target)
@@ -13660,23 +13691,125 @@ class _StructMixin:
         return self
 
     # -- pptx: слайды -----------------------------------------------------
+    def _presentation_refs(self, owner, role, list_tag, item_tag):
+        root = self._read_tree(owner).first_element()
+        listing = root.first_ns(NS["p"], list_tag)
+        if listing is None:
+            return []
+        links = self._related_parts(owner, role)
+        parts = []
+        for element in listing.elements():
+            self._budget.stress(1)
+            if element.matches(NS["p"], item_tag):
+                part = links.get(element.get_ns(NS["r"], "id"))
+                if not part or not self._pkg.has_part(part):
+                    raise MalformedError("missing %s referenced by %s" % (role, owner))
+                parts.append(part)
+        return parts
+
+    def _slide_layout(self, owner, selector):
+        layouts = []
+        for master in self._presentation_refs(owner, "slideMaster", "sldMasterIdLst", "sldMasterId"):
+            for part in self._presentation_refs(master, "slideLayout", "sldLayoutIdLst", "sldLayoutId"):
+                common = self._read_tree(part).first_element().first_ns(NS["p"], "cSld")
+                if common is None:
+                    raise MalformedError("layout has no cSld: %s" % part)
+                layouts.append((unescape(common.get("name", "")), part))
+        for index, (_, part) in enumerate(layouts, 1):
+            if selector == "#%d" % index:
+                return part
+        matches = [part for name, part in layouts if name and name.casefold() == selector.casefold()]
+        if len(matches) == 1:
+            return matches[0]
+        choices = ", ".join("#%d %s" % (i, name) for i, (name, _) in enumerate(layouts, 1))
+        raise MalformedError("%s slide layout %r; choose a layout by number: %s" % (
+            "ambiguous" if matches else "unknown", selector, choices or "(no layouts)"))
+
+    def _slide_text_slots(self, layout):
+        slots = {}
+        tree = self._read_tree(layout).find_ns(NS["p"], "spTree")
+        if tree is None:
+            raise MalformedError("layout has no shape tree: %s" % layout)
+        for sp in tree.elements():
+            self._budget.stress(1)
+            if not sp.matches(NS["p"], "sp"):
+                continue
+            ph = sp.find_ns(NS["p"], "ph")
+            if ph is None:
+                continue
+            kind = ph.get("type", "obj")
+            if kind in ("ctrTitle", "title", "subTitle", "obj", "body"):
+                role = "title" if kind in ("ctrTitle", "title") else "body"
+                idx = ph.get("idx")
+                slots.setdefault(role, (kind, short_int(idx) if idx is not None else None))
+        return slots.get("title"), slots.get("body")
+
+    def append_slide(self, selector, html, *, images=None):
+        """Добавить слайд из разметки по имени или номеру макета исходного пакета."""
+        if self.format != "pptx":
+            raise UnsupportedError("append_slide requires a PowerPoint presentation")
+        pkg, budget = self._pkg, self._budget
+        budget.stress(1)
+        owner = pkg.main_document()
+        layout = self._slide_layout(owner, selector)
+        presentation = self._read_tree(owner)
+        root = presentation.first_element()
+        size = root.first_ns(NS["p"], "sldSz")
+        dims = ((short_int(size.get("cx")), short_int(size.get("cy"))) if size is not None
+                else (9144000, 6858000))
+        staged = pkg.new_fragment()
+        n = 1
+        while staged.has_part(part_spec("pptx.slide", n=n)[0]):
+            budget.stress(1)
+            n += 1
+        part, ct, role = part_spec("pptx.slide", n=n)
+        markup = parse_tree(html, budget)
+        elements = [c for c in markup.children if c.is_element() or (c.text or "").strip()]
+        if any(c.tag in ("slide", "presentation") for c in elements):
+            if len(elements) != 1 or elements[0].tag != "slide":
+                raise MalformedError("append_slide expects one slide body")
+            slide = elements[0]
+            if "layout" in slide.attrs:
+                raise MalformedError("choose the slide layout in the add-slide address")
+        else:
+            slide = type(markup)("element", tag="slide", children=markup.children)
+            markup.children = [slide]
+        xml, _ = _slide_xml(slide, images, collect_blobs(markup, budget, True), staged,
+                            part, [0], True, budget, flow=_p_flow(markup, budget),
+                            slide_size=dims, slots=self._slide_text_slots(layout))
+        staged.add_part(part, ct, xml)
+        staged.link_part(part, "slideLayout", layout)
+        notes_masters = self._presentation_refs(owner, "notesMaster", "notesMasterIdLst", "notesMasterId")
+        _add_slide_notes(staged, part, n, slide, budget, next(iter(notes_masters), None))
+        rid = staged.link_part(owner, role, part)
+        listing = root.first_ns(NS["p"], "sldIdLst")
+        ids = [short_int(el.get("id")) for el in listing.elements()
+               if el.matches(NS["p"], "sldId")] if listing is not None else []
+        slide_id = max([255] + ids) + 1
+        if slide_id >= 2147483648:
+            occupied = set(ids)
+            slide_id = 256
+            while slide_id in occupied:
+                budget.stress(1)
+                slide_id += 1
+        entry = parse('<p:sldId xmlns:p="%s" xmlns:r="%s" id="%d" r:id="%s"/>'
+                      % (NS["p"], NS["r"], slide_id, rid), budget).first_element()
+        pkg.attach_fragment(staged)
+        if listing is None:
+            listing = parse('<p:sldIdLst xmlns:p="%s"/>' % NS["p"], budget).first_element()
+            before = next((i for i, child in enumerate(root.children) if child.is_element()
+                           and child.local() not in ("sldMasterIdLst", "notesMasterIdLst", "handoutMasterIdLst")), None)
+            adopt_xml_nodes(root, [listing], before)
+        adopt_xml_nodes(listing, [entry])
+        self._trees[owner] = presentation
+        return len(ids) + 1
+
     def slides(self):
         """Имена частей слайдов в порядке presentation.xml (pptx)."""
         self._budget.stress(1)
         if self.format != "pptx":
             raise UnsupportedError("slides only for pptx")
-        pres = self._tree("ppt/presentation.xml")
-        self._budget.stress(len(self._pkg.rels_of("ppt/presentation.xml")) // 8)
-        order = []
-        rels = {rid: tgt for rid, rt, tgt, mode
-                in self._pkg.rels_of("ppt/presentation.xml")}
-        for sld in pres.find_all("p:sldId"):
-            rid = sld.get("r:id")
-            tgt = rels.get(rid)
-            if tgt:
-                order.append("ppt/" + tgt.lstrip("/")
-                             if not tgt.startswith("ppt/") else tgt)
-        return order
+        return self._presentation_refs(self._pkg.main_document(), "slide", "sldIdLst", "sldId")
 
     def delete_slide(self, index):
         """Удалить слайд по индексу (0-based). Убирает p:sldId из presentation.xml.

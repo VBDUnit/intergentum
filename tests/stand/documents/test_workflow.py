@@ -126,6 +126,20 @@ class DocumentWorkflowTest(SkillsStandCase):
                 self.assertIn('Текст с диска.', xml.decode())
                 self.assertNotIn('\ufeff', xml.decode())
 
+    async def test_making_skill_appends_slide_by_path(self):
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        engine = importlib.import_module('modules.documents.engine')
+        source = engine.create('<presentation><slide><h1>Original</h1></slide></presentation>',
+                               to='pptx', markup='html')
+        world.write_bytes(os.path.join(self.workspace, 'deck.pptx'), source)
+        _, result = await self._say(agent, 'tool: edit_document\nfile_path: deck.pptx\n'
+                                    'at: add-slide:#2\ncontent: <h1>New title</h1>',
+                                    'read_binary_file', 'edit_document')
+        self.assertIsInstance(result[-1], BinaryChunk, result)
+        with zipfile.ZipFile(io.BytesIO(await result[-1].read_all_async())) as package:
+            self.assertIn(b'New title', package.read('ppt/slides/slide2.xml'))
+
     async def test_making_skill_appends_sheet_to_file_by_path(self):
         agent = await self._role('worker')
         await self._load(agent, 'documents-making')

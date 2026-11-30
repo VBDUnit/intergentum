@@ -51,7 +51,7 @@ content when the task requires it.
   (research report) or `standard="gost-r-7.0.97"` (administrative document). PDF is the default and includes the
   ESKD frame and title block when you choose `standard="gost-2.105-eskd"`.
 - `edit_document` — return an edited copy. Use it to insert formatted content in Word, change values in Excel,
-  change the order of slides in PowerPoint, or replace text in any of the three formats.
+  add slides from an existing layout or change their order in PowerPoint, or replace text in any of the three formats.
 - `convert_document` — convert an Office document or build one from a Markdown, HTML or plain text file. For a
   source on disk, use `convert_document(file_path="draft.md", to="docx")`. The working-directory path is read
   automatically through `read_binary_file`. The `content` argument of `create_document` takes the markup itself.
@@ -408,6 +408,14 @@ tools:
                     - assert: str.length_in_range
                       min: 11
                       max: 41
+                - assert: bool.all
+                  inners:
+                    - assert: str.starts_with
+                      prefix: "add-slide:"
+                      case_sensitive: false
+                    - assert: str.length_in_range
+                      min: 11
+                      max: 1992
                 - assert: bool.all
                   inners:
                     - assert: str.starts_with
@@ -2322,6 +2330,13 @@ for the bottom border of body paragraph 8.
 For a text edit such as `at="text:original phrase"`, the replacement takes the formatting of the first
 character. A replacement wholly inside a link keeps the destination. Choose an address suited to the
 object when the change needs to cross a hyperlink or a field.
+
+### Append a PowerPoint slide
+
+Append a slide to the current PPTX with `edit_document`. Choose its existing layout by name
+(`at="add-slide:Title and Content"`) or number (`at="add-slide:#2"`, starting at 1).
+Pass the slide body in `content`, e.g. `<h1>Results</h1><p>Revenue increased.</p>`.
+An unknown or ambiguous name returns the numbered choices. Use the resulting attachment for the next edit.
 
 ### Edit an existing Excel workbook
 
