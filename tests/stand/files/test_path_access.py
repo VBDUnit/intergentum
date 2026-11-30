@@ -34,6 +34,18 @@ class DeclarationSyntaxTest(FilesStandCase):
             quoted = ['"' + name.replace('"', '""') + '"' for name in (left, right)]
             self.assertEqual(self.pairs(quoted[0] + ' r' + separator + quoted[1] + ' w'), [(left, 'r'), (right, 'w')])
 
+    def test_access_aliases_and_record_boundaries(self):
+        for read, write, separator in product(('r', 'read'), ('w', 'write'), (',', ', ', ';', '; ')):
+            for first, second in ((read, write), (write, read)):
+                self.assertEqual(self.pairs('a ' + first + separator + second + '; b r'), [('a', 'rw'), ('b', 'r')])
+                self.assertEqual(self.pairs('a ' + first + separator + second + ' r'),
+                                 [('a', first[0]), (second, 'r')])
+        for path in ('a', '"a"'):
+            for mode in ('wr', 'read write', 'write read', 'readwrite', 'writeread'):
+                self.assertEqual(self.pairs(path + ' ' + mode), [('a', 'rw')])
+            self.assertEqual(self.pairs(path + ' read only; b write only'), [('a', 'r'), ('b', 'w')])
+        self.assertEqual(self.pairs('a r, w r', policy=True), [('a r, w', 'r')])
+
     def test_saved_policy_grammar(self):
         self.assertEqual(self.pairs('shots r, final r', policy=True), [('shots r, final', 'r')])
         self.assertEqual(self.pairs('list:\nshots deny; final hide_and_deny', policy=True),

@@ -4,6 +4,13 @@
 from typing import NamedTuple
 
 MODES = {'r': 'ro', 'w': 'wo', 'rw': 'rw'}
+# Values leaving the request parser always use the three canonical spellings.
+_REQUEST_MODES = {
+    **{mode: mode for mode in MODES}, 'wr': 'rw', 'read': 'r', 'write': 'w',
+    'read only': 'r', 'write only': 'w', 'read write': 'rw', 'write read': 'rw',
+    'readwrite': 'rw', 'writeread': 'rw',
+}
+_MODE_WORDS = frozenset(word for spelling in _REQUEST_MODES for word in spelling.split())
 POLICY_MODES = (*MODES, 'deny', 'hide_and_deny')
 BASE_KEY = 'path_access.working_dir'
 MAX_PATH_LENGTH = 4096
@@ -58,6 +65,8 @@ class ParseError(ValueError):
 
 
 def _entry(path, mode, line, column, modes):
+    if modes is MODES:
+        mode = _REQUEST_MODES.get(mode, mode)
     if mode not in modes:
         if modes is POLICY_MODES:
             raise ParseError(line, column, 'policy_mode')
@@ -75,6 +84,11 @@ def _entry(path, mode, line, column, modes):
 
 def _unquoted(record, line, column, modes):
     path, sep, mode = record.rpartition(' ')
+    if modes is MODES and mode in ('only', 'read', 'write'):
+        prefix, space, first = path.rstrip(' ').rpartition(' ')
+        pair = first + ' ' + mode
+        if space and pair in _REQUEST_MODES:
+            path, mode = prefix, pair
     if not sep:
         if modes is MODES and mode not in modes:
             raise ParseError(line, column, 'missing_mode', path=record)
@@ -89,7 +103,8 @@ def _skip_spaces(row, start):
 
 
 def _unquoted_end(row, line, start, modes):
-    longest = max(map(len, modes))
+    endings = _MODE_WORDS if modes is MODES else modes
+    longest = max(map(len, endings))
     for end in range(start, len(row)):
         char = row[end]
         if char == '"':
@@ -100,7 +115,13 @@ def _unquoted_end(row, line, start, modes):
         while last >= start and row[last] == ' ':
             last -= 1
         boundary = row.rfind(' ', max(start, last - longest), last + 1)
-        if boundary >= start and row[boundary + 1:last + 1] in modes:
+        if boundary >= start and row[boundary + 1:last + 1] in endings:
+            if modes is MODES and row[boundary + 1:last + 1] == 'only':
+                prev = boundary
+                while prev > start and row[prev - 1] == ' ':
+                    prev -= 1
+                if not row.endswith((' read', ' write'), start, prev):
+                    continue
             return end
     return len(row)
 
@@ -123,10 +144,19 @@ def _quoted_entry(row, line, start, modes):
     mode_end = mode_start
     while mode_end < len(row) and row[mode_end] not in ' ,;':
         mode_end += 1
+    mode = row[mode_start:mode_end]
     stop = _skip_spaces(row, mode_end)
+    if modes is MODES and mode in ('read', 'write') and stop > mode_end:
+        second_end = stop
+        while second_end < len(row) and row[second_end] not in ' ,;':
+            second_end += 1
+        pair = mode + ' ' + row[stop:second_end]
+        if pair in _REQUEST_MODES:
+            mode = pair
+            stop = _skip_spaces(row, second_end)
     if stop < len(row) and row[stop] not in _SEPARATORS:
         raise ParseError(line, stop + 1, 'separator')
-    return _entry(path, row[mode_start:mode_end], line, column, modes), stop
+    return _entry(path, mode, line, column, modes), stop
 
 
 def _list_entries(row, line, start, modes):
@@ -136,8 +166,17 @@ def _list_entries(row, line, start, modes):
         else:
             end = _unquoted_end(row, line, start, modes)
             entry = _unquoted(row[start:end].rstrip(' '), line, start + 1, modes)
-        yield entry
         start = _skip_spaces(row, end + 1)
+        if modes is MODES and entry.mode in ('r', 'w') and start < len(row):
+            token_end = start
+            while token_end < len(row) and row[token_end] not in ' ,;':
+                token_end += 1
+            stop = _skip_spaces(row, token_end)
+            opposite = 'w' if entry.mode == 'r' else 'r'
+            if (stop == len(row) or row[stop] in _SEPARATORS) and _REQUEST_MODES.get(row[start:token_end]) == opposite:
+                entry = entry._replace(mode='rw')
+                start = _skip_spaces(row, stop + 1)
+        yield entry
         if start < len(row) and row[start] in _SEPARATORS:
             raise ParseError(line, start + 1, 'empty')
 

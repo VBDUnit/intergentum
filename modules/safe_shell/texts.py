@@ -31,10 +31,6 @@ FIXED = {
     'diagnostic_header': {'ru': '[диагностика]', 'en': '[stderr]'},
     'binary_output': {'ru': '[вывод двоичный — приложен файлом]', 'en': '[binary output — attached as a file]'},
     'refused': {'ru': 'строка не выполнена: {text}', 'en': 'the line was not run: {text}'},
-    'paths_feed': {'ru': 'путь {path} относится к папкам вложений. Убери его из paths. Доступ к вложениям зависит '
-                         'от ленты. Если файл в другой ленте, попроси переслать его как вложение.',
-                   'en': '{path} is an attachment path. Remove it from paths. Attachment access depends on the feed. '
-                         'If the file is in another feed, ask for it as an attachment.'},
     'paths_rejected': {'ru': 'перечень путей не принят: {reason}', 'en': 'the path list was not accepted: {reason}'},
     'path_rules_rejected': {'ru': 'Не удалось подготовить файловые правила запуска.',
                             'en': 'The file rules for this run could not be prepared.'},

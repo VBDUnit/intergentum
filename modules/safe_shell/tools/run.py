@@ -151,9 +151,8 @@ async def run_shell_command(line, commands, paths=None, context=None):
         rules, place = shell.rules_for(paths, directories)
     except (ParseError, DeclarationError) as error:
         return _answer([texts.text('paths_rejected', reason=error.message(texts.language()))], None, used)
-    except shell.PathsError as error:
-        refusal = (texts.text('paths_feed', path=error.feed_path) if error.feed_path is not None
-                   else texts.text('path_rules_rejected'))
+    except shell.PathsError:
+        refusal = texts.text('path_rules_rejected')
         return _answer([refusal], None, used)
     try:
         progress = RunProgress(state.CTX, used)

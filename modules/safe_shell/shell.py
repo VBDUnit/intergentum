@@ -21,7 +21,7 @@ from kernel.notifications import SEVERITY_WARNING
 from kernel.tools import NotInToolBodyError
 from modules.safe_shell import catalog, state
 from modules.safe_shell.lib.path_access import BASE_KEY
-from modules.safe_shell.lib.path_access.tree import DeclarationError, declarations, effective_rules, path_key, spell_absolute
+from modules.safe_shell.lib.path_access.tree import DeclarationError, declarations, effective_rules, outside_projection, path_key, spell_absolute
 from modules.safe_shell.schema import SYSTEM_FONTS
 from modules.safe_shell.lib.safeshell.guarded import GuardSetupError, build_rules, normalize
 from modules.safe_shell.lib.safeshell.host import Host
@@ -37,11 +37,7 @@ KILL_WAIT = 20.0
 
 
 class PathsError(ValueError):
-    """Ошибочная строка `paths`, объявление пути вложения, конфликт режимов или отказ библиотеки."""
-
-    def __init__(self, *, feed_path=None):
-        super().__init__(feed_path)
-        self.feed_path = feed_path
+    """Исполнитель отклонил набор правил."""
 
 
 def working_dir():
@@ -114,10 +110,7 @@ def rules_for(paths_text, directories=None):
     if len(directories) > 1:
         root, output_dir, *_ = directories
         mounts = [(root, 'ro'), (output_dir, 'rw')]
-        feed = path_key(root, style.windows)
-        for key, entry in declared.items():
-            if key[:len(feed)] == feed:
-                raise PathsError(feed_path=entry.source.path)
+        declared = outside_projection(declared, root, fold=style.windows)
     rules = effective_rules(declared, mounts + font_rule(declared, style), fold=style.windows)
     try:
         built = build_rules(rules, style=style)

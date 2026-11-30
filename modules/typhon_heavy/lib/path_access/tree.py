@@ -127,6 +127,12 @@ def excess(request, allowed):
     return None
 
 
+def outside_projection(declared, root, *, fold):
+    """Files supplies the projection's access rules for this activity."""
+    prefix = path_key(root, fold)
+    return {key: entry for key, entry in declared.items() if key[:len(prefix)] != prefix}
+
+
 def effective_rules(declared, service, *, fold):
     """Remove redundant literal declarations before handing rules to the strict consumer."""
     rules = [(item.path, item.mode) for item in declared.values()]

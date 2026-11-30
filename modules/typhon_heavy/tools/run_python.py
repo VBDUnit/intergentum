@@ -444,9 +444,8 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
         rules, base = access.rules_for(paths, directories)
     except (ParseError, DeclarationError) as error:
         return _imported([texts.text('refused', reason=error.message(texts.language()))])
-    except access.PathsError as error:
-        reason = (texts.text('paths_feed', path=error.feed_path) if error.feed_path is not None
-                  else texts.text('too_many_paths', limit=access.MAX_EFFECTIVE_RULES))
+    except access.PathsError:
+        reason = texts.text('too_many_paths', limit=access.MAX_EFFECTIVE_RULES)
         return _imported([texts.text('refused', reason=reason)])
     # Тип называется парой «пакет/класс» (библиотека 0.11): классы одного имени бывают у двух пакетов одного прогона
     # (`Font` у Pillow и у Documents), и без имени пакета это ошибка настройки до старта.

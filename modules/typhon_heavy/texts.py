@@ -37,10 +37,6 @@ FIXED = {
                      'en': 'File changes may have persisted. Before retrying, check what was already written, moved or deleted.'},
     'unknown_package': {'ru': 'нет пакета «{name}»; доступны: {known}', 'en': 'there is no package «{name}»; available: {known}'},
     'no_packages_known': {'ru': 'пакетов нет', 'en': 'no packages'},
-    'paths_feed': {'ru': 'путь {path} относится к папкам вложений. Убери его из paths. Доступ к вложениям зависит '
-                         'от ленты. Если файл в другой ленте, попроси переслать его как вложение',
-                   'en': '{path} is an attachment path. Remove it from paths. Attachment access depends on the feed. '
-                         'If the file is in another feed, ask for it as an attachment'},
     'file_paths_hint': {'ru': 'Проверь имя файла и режим доступа в paths для этой операции.',
                         'en': 'Check the filename and the access mode declared in paths for this operation.'},
     'archives_no_paths': {'ru': 'В этом вызове указан пакет Archives. Пути на диске в paths не объявлены.',

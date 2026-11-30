@@ -23,7 +23,7 @@ from kernel.tools import NotInToolBodyError
 from modules.typhon_heavy import state
 from modules.typhon_heavy.host import WINDOWS
 from modules.typhon_heavy.lib.path_access import BASE_KEY
-from modules.typhon_heavy.lib.path_access.tree import declarations, effective_rules, path_key, spell_absolute
+from modules.typhon_heavy.lib.path_access.tree import declarations, effective_rules, outside_projection, path_key, spell_absolute
 from modules.typhon_heavy.schema import SYSTEM_FONTS
 
 FILES_MODULE = 'files'
@@ -36,11 +36,7 @@ MAX_EFFECTIVE_RULES = 256
 
 
 class PathsError(ValueError):
-    """Объявление лентового пути или превышение предела правил кадра."""
-
-    def __init__(self, *, feed_path=None):
-        super().__init__(feed_path)
-        self.feed_path = feed_path
+    """Превышен предел правил файловой системы."""
 
 
 def working_dir():
@@ -115,10 +111,7 @@ def rules_for(paths_text, directories=None):
     if len(directories) > 1:
         root, output_dir, *_ = directories
         mounts = [(root, 'ro'), (output_dir, 'rw')]
-        feed = path_key(root, fold)
-        for key, entry in declared.items():
-            if key[:len(feed)] == feed:
-                raise PathsError(feed_path=entry.source.path)
+        declared = outside_projection(declared, root, fold=fold)
     rules = effective_rules(declared, mounts + font_rule(declared, fold), fold=fold)
     if len(rules) > MAX_EFFECTIVE_RULES:
         raise PathsError()

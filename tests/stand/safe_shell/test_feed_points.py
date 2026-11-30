@@ -85,10 +85,10 @@ class FeedPointsTest(ShellStandCase):
             text = await self.call_as(self.root, f'cat /mnt/attachments_in_feed_as_files/{self.root.value}/note.txt', 'cat')
             self.assertIn('hello', text, f'прогон {attempt + 1}: {text}')
 
-    async def test_feed_path_in_paths_is_refused_as_a_feed_path(self):
+    async def test_redundant_feed_declaration_allows_execution(self):
         path = f'/mnt/attachments_in_feed_as_files/{self.root.value}'
         answer = await self.call('echo x', 'echo', paths=f'{path} rw')
-        self.assertIn(f'{path} is an attachment path. Remove it from paths.', self.text_of(answer))
+        self.assertIn('[exit code: 0]', self.text_of(answer))
 
     async def test_agents_do_not_see_each_others_feeds(self):
         other = self.agent(self.kernel, self.room_id)
