@@ -13,8 +13,9 @@ from modules.files.public import binary
 from modules.files.schema import HASH_ALGORITHMS
 from modules.files.tools import paths as pathing
 from modules.files.tools import textfile
-from modules.files.tools.common import (FORMAT_YAML, GROUP_READING, RESTART, TIMEOUT_HEAVY, Refusal, argument, as_bool,
-                                        as_choice, as_format, as_int, context_argument, data_answer, format_argument,
+from modules.files.tools.common import (FORMAT_TEXT, FORMAT_YAML, GROUP_READING, RESTART, TIMEOUT_HEAVY, Refusal,
+                                        argument, as_bool,
+                                        as_choice, as_format, as_int, context_argument, data_answer,
                                         joined, refuse, tool, world_text)
 
 COMPRESS = 'Из содержимого {{path}} оставь только то, что нужно для: {{context}}'
@@ -23,8 +24,8 @@ COMPRESS_MANY = 'Из содержимого файлов {{paths}} оставь
 #: Способ доставки файла; format определяет оформление только текстовой ветки.
 READ_MODES = ('auto', 'text', 'attachment')
 MODE_AUTO, MODE_TEXT, MODE_ATTACHMENT = READ_MODES
-#: Разделители путей `read_multiple_files`: `;` по канону и перевод строки (модели пишут столбиком).
-PATH_SEPARATORS = (';', '\n')
+BATCH_FILE_LIMIT = 10_000
+BATCH_ANSWER_LIMIT = 16_384
 #: Строк контекста `diff_files` по умолчанию (арх §7: деф. 3, без настройки).
 DIFF_CONTEXT_LINES = 3
 
@@ -85,6 +86,8 @@ async def _read_auto(path, limit, numbers, encoding, with_stamp, form, mode):
     found = await textfile.info(located.path)
     if found is None:
         raise FileNotFoundError(2, 'No such file or directory', located.path)
+    if found.is_dir:
+        raise refuse('not_a_file', path=located.path)
     chunk = await binary.read_chunk(located.path, found)
     cap = min(state.SETTINGS.tools.read_auto_text_max_size, state.SETTINGS.tools.text_max_size)
     if mode == MODE_ATTACHMENT or chunk.size > cap:
@@ -160,7 +163,7 @@ async def read_file_lines(path, from_line=None, to_line=None, offset=None, limit
     `offset`/`limit` (с нуля, как у Claude и Gemini). Номера в ответе — всегда с единицы."""
     first_text = from_line if from_line is not None else start_line
     last_text = to_line if to_line is not None else end_line
-    if first_text is not None and (offset is not None or limit is not None):
+    if (first_text is not None or last_text is not None) and (offset is not None or limit is not None):
         raise refuse('lines_pair')
     if (last_text is not None and first_text is None and offset is None):
         first_text = '1'
@@ -248,29 +251,40 @@ async def read_markdown_section(path, section, line_numbers=None, context=None, 
     return joined(note, textfile.numbered(lines[first:end], first + 1, _numbers(line_numbers)))
 
 
-def _split_paths(text):
-    pieces = [text]
-    for separator in PATH_SEPARATORS:
-        pieces = [part for piece in pieces for part in piece.split(separator)]
-    return [piece.strip() for piece in pieces if piece.strip()]
-
-
 async def read_multiple_files(paths, max_len_each=None, context=None, encoding=None):
     """Несколько файлов одним ответом: блок на файл с шапкой пути; сбой одного (нет, папка, бинарный) — его блок
     текстом отказа, остальные читаются."""
-    limit = as_int('max_len_each', max_len_each if max_len_each is not None else state.SETTINGS.tools.read_max_len,
-                   low=1)
+    paths = pathing.batch_paths(paths)
+    limit = as_int('max_len_each', max_len_each if max_len_each is not None else _batch_default(),
+                   low=1, high=BATCH_FILE_LIMIT)
     numbers = state.SETTINGS.tools.read_line_numbers
     blocks = []
-    for path_text in _split_paths(paths):
+    remaining = BATCH_ANSWER_LIMIT
+    for index, path_text in enumerate(paths, 1):
+        header = texts.text('multiple_header', path=path_text)
+        cut = texts.text('multiple_cut', index=index)
+        # Резерв для предупреждения и пустой строки перед ним.
+        room = remaining - len(cut) - 2
+        if room <= len(header) + 1:
+            blocks.append(cut)
+            break
         try:
             body = await _read_one(path_text, limit, numbers, encoding)
         except Refusal as refusal:
             body = refusal.text
         except OSError as error:
             body = world_text(error)
-        blocks.append(joined(texts.text('multiple_header', path=path_text), body))
+        block = joined(header, body)
+        if len(block) > room:
+            blocks.extend((block[:room], cut))
+            break
+        blocks.append(block)
+        remaining -= len(block) + 2
     return '\n\n'.join(blocks)
+
+
+def _batch_default():
+    return min(state.SETTINGS.tools.read_max_len, BATCH_FILE_LIMIT)
 
 
 async def diff_files(path, other_path=None, text=None, context_lines=None, context=None, encoding=None):
@@ -331,43 +345,41 @@ def _encoding():
 
 
 def _line_numbers():
-    return argument('line_numbers', 'показать номера строк: true или false', 'show line numbers: true or false',
+    return argument('line_numbers', 'показать номера строк: true или false.' + NUMBERS_NOTE['ru'],
+                    'show line numbers: true or false.' + NUMBERS_NOTE['en'],
                     optional=True, default=state.SETTINGS.tools.read_line_numbers)
 
 
 def descriptors():
     settings = state.SETTINGS
     path = argument('path', PATH_RU, PATH_EN)
-    numbers_ru, numbers_en = NUMBERS_NOTE['ru'], NUMBERS_NOTE['en']
     return (
-        tool(read_file, GROUP_READING, 'Прочитать файл: auto — небольшой текст непосредственно, остальные файлы '
-             'вложением; text — текст с ограничением длины; attachment — исходный файл вложением. '
-             'max_len и format относятся только к тексту.' + numbers_ru,
-             'Read a file: auto returns small text directly and other files as attachments; text reads text within '
-             'a length limit; attachment returns the original file as an attachment. max_len and format affect '
-             'only text.' + numbers_en,
-             (path, argument('max_len', 'лимит знаков', 'character limit', optional=True,
+        tool(read_file, GROUP_READING, 'Прочитать один доступный файл по пути.', 'Read one accessible file by path.',
+             (path, argument('max_len', 'лимит знаков текста', 'character limit for text', optional=True,
                              default=settings.tools.read_max_len),
-              argument('mode', 'auto, text или attachment', 'auto, text or attachment', optional=True,
+              argument('mode', 'auto — небольшой текст сразу, прочие файлы вложением; text — принудительно текст; '
+                       'attachment — исходное вложение.', 'auto returns small text directly and other files as '
+                       'attachments; text forces text; attachment returns the original file.', optional=True,
                        default=MODE_AUTO),
               _line_numbers(), context_argument(),
               argument('stamp', 'true — шапкой ответа кодировка, переводы строк, BOM и штамп для expect',
                        'true — the answer starts with the encoding, line breaks, BOM and the stamp for expect',
                        optional=True, default=False),
-              _encoding(), format_argument()), reading=True, contract=RESTART),
+              _encoding(), argument('format', 'оформление текстового результата: text или yaml',
+                                    'text answer form: text or yaml', optional=True, default=FORMAT_TEXT)),
+             reading=True, contract=RESTART),
         tool(read_file_part, GROUP_READING, 'Прочитать примерный кусок файла по процентам длины: быстро, но '
              'неточно — для больших файлов.', 'Read an approximate piece of a file by percent of its length: fast '
              'but inexact — for big files.',
              (path, argument('from_percent', 'начало, % длины (0–100)', 'start, % of the length (0–100)'),
               argument('len_percent', 'длина, % длины (1–100)', 'length, % of the length (1–100)'),
               context_argument(), _encoding()), reading=True, contract=RESTART, compress=COMPRESS),
-        tool(read_file_lines, GROUP_READING, 'Прочитать строки с такой-то по такую-то: from_line[+to_line] (с '
-             'единицы; отрицательный from_line — от конца, -50 — последние 50) или offset[+limit] (с нуля).'
-             + numbers_ru, 'Read lines from one to another: from_line[+to_line] (from one; a negative from_line '
-             'counts from the end, -50 is the last 50) or offset[+limit] (from zero).' + numbers_en,
-             (path, argument('from_line', 'первая строка', 'first line', optional=True),
-              argument('to_line', 'последняя строка', 'last line', optional=True),
-              argument('offset', 'первая строка с нуля', 'first line from zero', optional=True),
+        tool(read_file_lines, GROUP_READING, 'Прочитать диапазон строк файла.', 'Read a range of lines in a file.',
+             (path, argument('from_line', 'первая строка с единицы, отрицательное — от конца',
+                             'first line from one, negative counts from the end', optional=True),
+              argument('to_line', 'последняя строка включительно', 'last line, inclusive', optional=True),
+              argument('offset', 'первая строка с нуля. Используй с limit',
+                       'first line from zero. Use with limit', optional=True),
               argument('limit', 'сколько строк', 'how many lines', optional=True),
               _line_numbers(), context_argument(), _encoding(),
               argument('start_line', 'то же, что from_line', 'same as from_line', optional=True),
@@ -379,17 +391,18 @@ def descriptors():
                              default=settings.tools.get_markdown_toc_level),
               context_argument(), _encoding()), reading=True, contract=RESTART, compress=COMPRESS),
         tool(read_markdown_section, GROUP_READING, 'Прочитать раздел markdown со всеми подразделами; заголовок '
-             'можно без # и номера, путь — через « > », похожий заголовок найдётся и будет назван.' + numbers_ru,
+             'можно без # и номера, путь — через « > », похожий заголовок найдётся и будет назван.',
              'Read a markdown section with all its subsections; the heading may go without # and numbering, a path '
-             'goes through « > », a similar heading is found and named.' + numbers_en,
+             'goes through « > », a similar heading is found and named.',
              (path, argument('section', 'заголовок раздела', 'section heading'), _line_numbers(),
               context_argument(), _encoding()), reading=True, contract=RESTART, compress=COMPRESS_SECTION),
-        tool(read_multiple_files, GROUP_READING, 'Прочитать несколько файлов одним вызовом: каждый под шапкой-путём, '
-             'сбой одного не мешает остальным.', 'Read several files in one call: each under a path header, a '
-             'failure of one does not stop the others.',
+        tool(read_multiple_files, GROUP_READING, 'Прочитать до восьми текстовых файлов. У каждого файла свой заголовок '
+             'с путём или сообщение об ошибке чтения. Общий предел ответа — 16384 знака.',
+             'Read up to eight text files. Each file has a path header or a reading error. The whole answer is '
+             'limited to 16384 characters.',
              (argument('paths', 'пути через «;» или по одному на строку', 'paths separated by «;» or one per line'),
-              argument('max_len_each', 'лимит знаков на файл', 'character limit per file', optional=True,
-                       default=settings.tools.read_max_len),
+              argument('max_len_each', 'лимит знаков на файл (1–10000)', 'character limit per file (1–10000)',
+                       optional=True, default=_batch_default()),
               context_argument(), _encoding()), reading=True, contract=RESTART, compress=COMPRESS_MANY),
         tool(diff_files, GROUP_READING, 'Различия двух файлов или файла и данного текста — unified diff: проверить '
              'правку, сравнить версии, подготовить патч для apply_patch. Ровно одно из other_path и text.',

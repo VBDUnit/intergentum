@@ -68,7 +68,7 @@ class AudioReadingSkillsTest(SkillsStandCase):
         folders = {}
         for name in (GRAPH, TEXT):
             body, _ = await self.run_tool(agent, 'load_skill', skill_name=name)
-            found = re.search(r'Folder: ([^\n]+)', body)
+            found = re.search(r'^Skill materials folder: ([^\n]+)', body, re.M)
             self.assertIsNotNone(found, body)
             folders[name] = Path(found[1].strip().strip('`'))
             reference, _ = await self.run_tool(agent, 'read_file',

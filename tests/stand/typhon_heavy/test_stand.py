@@ -272,6 +272,34 @@ class ScriptFilesTest(HeavyStandCase):
         with open(os.path.join(self.work, 'a.txt'), encoding='utf-8') as stream:
             self.assertEqual(stream.read(), 'строка один\n')
 
+    async def test_makedirs_creates_a_missing_declared_root(self):
+        with as_module('tester'):
+            self.kernel.globals.kernel_global_set_atomic('working_dir', self.work)
+        script = ('import os\n'
+                  'os.makedirs("drafts/word/_rels", exist_ok=True)\n'
+                  'os.makedirs("drafts/word/_rels", exist_ok=True)\n'
+                  'os.path.isdir("drafts/word/_rels")')
+        _, answer = await self.call(script=script, paths='drafts rw')
+        self.assertEqual(self.script_output(answer, 'value'), ['True'])
+        self.assertTrue(os.path.isdir(os.path.join(self.work, 'drafts', 'word', '_rels')))
+        _, answer = await self.call(script='os.makedirs("drafts/word/_rels")', paths='drafts rw')
+        self.assertIn('FileExistsError', self.text_of(answer))
+
+    async def test_makedirs_keeps_parent_and_target_checks(self):
+        with as_module('tester'):
+            self.kernel.globals.kernel_global_set_atomic('working_dir', self.work)
+        self.put('occupied', b'preserve')
+        cases = (('missing/child', 'missing/child rw', 'FileNotFoundError'),
+                 ('read-only', 'read-only r', 'PermissionError'),
+                 ('occupied', 'occupied rw', 'NotADirectoryError'))
+        for path, paths, outcome in cases:
+            with self.subTest(path=path):
+                _, answer = await self.call(script=f'os.makedirs({path!r}, exist_ok=True)', paths=paths)
+                self.assertIn(outcome, self.text_of(answer))
+        self.assertFalse(os.path.exists(os.path.join(self.work, 'missing')))
+        self.assertFalse(os.path.exists(os.path.join(self.work, 'read-only')))
+        self.assertEqual(self.read('occupied'), b'preserve')
+
     async def test_missing_file_is_a_python_error_with_the_script_path(self):
         missing = self.work.replace('\\', '/') + '/нет.txt'
         _, answer = await self.call(script=f'open("{missing}").read()', paths=f'{self.work} r')

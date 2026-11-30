@@ -23,7 +23,9 @@ SCRIPT_TOOLS = {'calculate', 'run_python', 'describe_package', 'run_shell_comman
 
 def examples(module, skill, heading):
     source = Path(ROOT, 'modules', module, '.skills', skill, 'SKILL.md').read_text(encoding='utf-8')
-    section = source.split(heading, 1)[1]
+    section = re.split(rf'^{re.escape(heading)}[^\n]*\n', source, maxsplit=1, flags=re.M)[1]
+    depth = len(heading.split(' ', 1)[0])
+    section = re.split(rf'^#{{1,{depth}}} ', section, maxsplit=1, flags=re.M)[0]
     return [load(block) for block in re.findall(r'~~~yaml\n(.*?)\n~~~', section, re.S)]
 
 

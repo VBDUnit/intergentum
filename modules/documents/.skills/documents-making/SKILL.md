@@ -1559,6 +1559,20 @@ tools:
           assert: str.value_in
           values: [text, yaml]
           case_sensitive: false
+      max_lines:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 1992
   - tool: get_file_info
     arguments:
       path:
@@ -1659,6 +1673,11 @@ tools:
           values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
                    cp1252, utf-16, utf-16-le, utf-16-be, ascii]
           case_sensitive: false
+      format:
+        constraint: |
+          assert: str.value_in
+          values: ["text"]
+          case_sensitive: false
   - tool: read_file_lines
     arguments:
       path:
@@ -1712,6 +1731,34 @@ tools:
           values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
                    cp1252, utf-16, utf-16-le, utf-16-be, ascii]
           case_sensitive: false
+      offset:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 2147483647
+      limit:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 1024
   - tool: read_binary_file
     arguments:
       path:
@@ -1951,6 +1998,47 @@ tools:
         constraint: |
           assert: str.value_in
           values: ["true", "false"]
+          case_sensitive: false
+  - tool: read_multiple_files
+    arguments:
+      paths:
+        constraint: |
+          assert: path.each_in_list
+          inner:
+            assert: bool.all
+            inners:
+              - assert: path.is_plain_text
+                max_length: 4096
+              - assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: path.inside
+                    dir: "{{global.working_dir}}"
+                  - assert: path.on_virtual
+      max_len_each:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 5
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 10000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
           case_sensitive: false
   - tool: apply_diff
     arguments:

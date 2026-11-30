@@ -170,6 +170,7 @@ CASES = {
     ('*', 'context'): (['что нужно для отчёта', 'x' * 1992, 'why', 'а\nб', '?'],
                        ['', 'x' * 1993, 'x' * 19920, LONG, 'y' * 3000]),
     ('*', 'format'): (['text', 'yaml', 'TEXT', 'Yaml', 'YAML'], ['json', '', 'txt', ' yaml', 'xml']),
+    ('skill_author', 'format'): (['text', 'TEXT', 'Text', 'teXt', 'tExT'], ['yaml', '', 'txt', 'json', ' text']),
     ('*', 'filter'): (['*', '*.py;*.md', 'report_??.txt', '[a-c]*', '*.PNG'], ['', '../*', '/etc/*', 'a\\b', 'x' * 206]),
     ('*', 'content'): (['@chunk', '@chunk_empty', '@chunk_binary', '@chunk_text_big', '@chunk'],
                        ['@chunks2', '@chunks16', '', 'abc', '@chunks0']),

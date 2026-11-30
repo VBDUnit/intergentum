@@ -41,6 +41,9 @@ Rights are the dangerous part: the agent keeps them until its role changes. Ask 
 3. Build the right: `build_tool_grant("write_file", "path:\n  assert: path.inside\n  dir: '{{global.working_dir}}/reports'\ntext:\n  assert: str.length_in_range\n  min: 0\n  max: 199205\nmode:\n  assert: str.value_in\n  values: [auto, text]\n")`. Fix what it lists.
 4. Put all rights into one block in the body, right under "Tools and their limits": a fenced code block whose info string is `tool-grants`, with the sections `tools:` (the rights) and `deny:` (tool names to forbid). Format and examples: `references/rights.md`.
 5. Repeat every limit in prose next to the block: the model reads prose, the system enforces the block. They must say the same.
+Give every output limit used in an example a bounded grant. If the skill relies on the tool's default, omit
+that field from the example. Test both a valid explicit limit and a number outside the allowed range.
+
 Never ask for: role changes, the full tool list, creating agents, teaching skills to others — a skill cannot grant them. Reading the skill's own folder is given automatically; do not add it.
 
 ## Verify

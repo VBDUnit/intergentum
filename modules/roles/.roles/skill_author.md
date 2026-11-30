@@ -232,6 +232,11 @@ tools:
           assert: str.value_in
           values: [utf-8, utf8, utf-8-sig, utf8_bom]
           case_sensitive: false
+      format:
+        constraint: |
+          assert: str.value_in
+          values: ["text"]
+          case_sensitive: false
   - tool: create_directory
     arguments:
       path:

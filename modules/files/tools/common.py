@@ -47,9 +47,9 @@ VIRTUAL_NOTE = {
     'en': ' Works with feed attachments and virtual drives.',
 }
 FEED_NOTE = {
-    'ru': ' Вложения твоей ленты можно читать как файлы в /mnt/attachments_in_feed_as_files/<твой id>/. '
+    'ru': ' Доступные по твоим правам вложения своей ленты читай в /mnt/attachments_in_feed_as_files/<твой id>/. '
           'Относительный путь отсчитывается от рабочей папки.',
-    'en': ' Read your feed attachments as files in /mnt/attachments_in_feed_as_files/<your id>/. '
+    'en': ' If your rights allow it, read your feed attachments as files in /mnt/attachments_in_feed_as_files/<your id>/. '
           'Relative paths start in the working folder.',
 }
 

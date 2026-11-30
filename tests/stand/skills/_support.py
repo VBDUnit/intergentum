@@ -15,6 +15,8 @@ import shutil
 import tempfile
 
 from kernel.entities.activity import AgentActivityParams
+from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
 from kernel.launch_config import LaunchConfiguration
 from tests._support.frames import as_module
 from tests._support.module_packages import load_modules
@@ -205,6 +207,16 @@ class SkillsStandCase(ToolsAsyncContractCase):
         message = self._last.get(activity_id)
         text = ''.join(chunk.text for chunk in message.chunks_non_atomic() if hasattr(chunk, 'text')) if message else ''
         return Outcome(activity_id, payload.outcome, payload.error_text, text, message)
+
+    async def recognize(self, agent, text):
+        before = set(self._finished)
+        with as_module(TESTER):
+            self.acts.kernel_add_message_atomic(agent, Message((TextChunk(text),), author=agent))
+        self.assertTrue(await self.wait_for(lambda: self._finished.keys() - before), text)
+        [activity] = self._finished.keys() - before
+        await self.wait_gone(self.kernel, activity)
+        return ''.join(chunk.text for chunk in self._last[activity].chunks_non_atomic()
+                       if isinstance(chunk, TextChunk))
 
     def call_module(self, module, function, *args):
         with as_module(TESTER):

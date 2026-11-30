@@ -190,7 +190,7 @@ class LoadTest(SkillsStandCase):
                                 files=(('references/more.md', 'MORE TEXT'),))
         await self.wait_skill('guide')
         answer = await self.load('guide')
-        self.assertIn(f'Skill guide loaded. Folder: {folder}', answer.text)
+        self.assertIn(f'Skill guide loaded.\nSkill materials folder: {folder}', answer.text)
         self.assertIn('Intro.', answer.text)
         self.assertIn('MORE TEXT', answer.text)
         found, _ = answer.message.meta.try_get(AREA_GLOBAL, 'import')
@@ -269,6 +269,38 @@ class LoadTest(SkillsStandCase):
         self.assertIs(await tree.check_async(os.path.join(folder, 'SKILL.md')), True)
         self.assertIsNot(await tree.check_async(os.path.join(self.workspace, 'other.md')), True)
 
+    async def test_reference_limits_in_a_loaded_skill(self):
+        folders = []
+        for name in ('guide-one', 'guide-two'):
+            folder = self.put_skill(name, files=(('reference.txt', f'Material {name}'),))
+            folders.append(Path(folder).as_posix())
+            await self.wait_skill(name)
+            await self.load(name)
+        for folder, name in zip(folders, ('guide-one', 'guide-two')):
+            for limit in ('1', '500', '19920', '19921', '0', '1e3', '-1', '12.5'):
+                call = f'tool: read_file\npath: "{folder}/reference.txt"\nformat: text\nmax_len: {limit}'
+                answer = await self.recognize(self.agent_id, call)
+                if limit in ('1', '500', '19920'):
+                    self.assertIn('M' if limit == '1' else f'Material {name}', answer)
+                else:
+                    self.assertIn('refused by the pre-launch check', answer)
+        outside = Path(self.workspace, 'outside-reference.txt')
+        outside.write_text('Workspace content', encoding='utf-8')
+        answer = await self.recognize(self.agent_id, 'tool: read_file\npath: outside-reference.txt\nmax_len: 500')
+        self.assertIn('refused by the pre-launch check', answer)
+
+    async def test_reference_loading_keeps_an_existing_length_constraint(self):
+        folder = self.put_skill('guide', files=(('reference.txt', 'Material'),))
+        await self.wait_skill('guide')
+        await self.grant(self.agent_id, {'tool': 'read_file', 'arguments': {
+            'path': {'constraint': 'assert: str.starts_with\nprefix: /data\n'},
+            'max_len': {'constraint': 'assert: str.value_in\nvalues: ["10", "10000"]\n'},
+        }})
+        await self.load('guide')
+        call = f'tool: read_file\npath: "{Path(folder).as_posix()}/reference.txt"\nmax_len: '
+        self.assertIn('Material', await self.recognize(self.agent_id, call + '10'))
+        self.assertIn('refused by the pre-launch check', await self.recognize(self.agent_id, call + '500'))
+
     async def test_the_folder_right_is_not_narrowed_by_an_ancestor(self):
         """Ограничения предков — только для слабых прав (решение владельца 05.11–06.11): право навыка на папку у
         потомка — своё сильное, узкое право предка на `read_file` его не режет (туннели не нужны)."""
@@ -320,6 +352,35 @@ class LoadTest(SkillsStandCase):
 
 
 class FilesSkillTest(SkillsStandCase):
+    async def test_listing_text_and_batch_limits_through_file_skill_rights(self):
+        Path(self.workspace, 'right sample.md').write_text('one\ntwo\n', encoding='utf-8')
+        Path(self.workspace, 'right-second.md').write_text('second file\n', encoding='utf-8')
+        outside = Path(self.tmp_dir(), 'outside-batch.md')
+        outside.write_text('outside file', encoding='utf-8')
+        settings = importlib.import_module('modules.files.state').SETTINGS.tools
+        settings.list_max_lines = 2000
+        for skill in ('files', 'files-read'):
+            agent = self.agent()
+            await self.tool(agent, 'load_skill', (('skill_name', skill),))
+            for option in ('', '\nmax_lines: 200', '\nmax_lines: 1992'):
+                answer = await self.recognize(agent, 'tool: list_dir\npath: .' + option)
+                self.assertIn('right sample.md', answer)
+            for limit in ('0', '1993', '1e3'):
+                answer = await self.recognize(agent, f'tool: list_dir\npath: .\nmax_lines: {limit}')
+                self.assertIn('refused by the pre-launch check', answer)
+            answer = await self.recognize(agent, 'tool: read_file\npath: right sample.md\nformat: text\nmax_len: 500')
+            self.assertIn('one', answer)
+            answer = await self.recognize(agent, 'tool: read_file_lines\npath: right sample.md\noffset: 0\nlimit: 1')
+            self.assertIn('one', answer)
+            self.assertNotIn('two', answer)
+            batch = 'tool: read_multiple_files\nmax_len_each: 500\npaths: |-\n  right sample.md\n  '
+            answer = await self.recognize(agent, batch + 'right-second.md')
+            self.assertIn('one', answer)
+            self.assertIn('second file', answer)
+            answer = await self.recognize(agent, batch + outside.as_posix())
+            self.assertIn('refused by the pre-launch check', answer)
+            self.assertNotIn('second file', answer)
+
     async def test_apply_diff_expect_with_stock_grant(self):
         agent = self.agent()
         loaded = await self.tool(agent, 'load_skill', (('skill_name', 'files'),))
@@ -341,14 +402,7 @@ class FilesSkillTest(SkillsStandCase):
                         '  <<<<<<< SEARCH\n  old\n  =======\n  new\n  >>>>>>> REPLACE\n')
                 if expect is not None:
                     text += f'expect: {expect}\n'
-                before = set(self._finished)
-                with as_module(TESTER):
-                    self.acts.kernel_add_message_atomic(agent, Message((TextChunk(text),), author=agent))
-                self.assertTrue(await self.wait_for(lambda: self._finished.keys() - before))
-                [activity] = self._finished.keys() - before
-                await self.wait_gone(self.kernel, activity)
-                reply = ''.join(chunk.text for chunk in self._last[activity].chunks_non_atomic()
-                                if isinstance(chunk, TextChunk))
+                reply = await self.recognize(agent, text)
                 self.assertEqual(target.read_text(encoding='utf-8'), content, reply)
                 if diagnostic:
                     self.assertIn(diagnostic, reply)

@@ -392,6 +392,7 @@ class Core:
     ═══ НЕОБЯЗАТЕЛЬНЫЕ ═══
 
         scandir(path) -> [dict]                имя+kind+size одним проходом
+        is_implicitly_hidden(path) -> bool    закрыт по умолчанию, без явного правила
         symlink(target, path)
         readlink(path) -> str
         link(target, path)
@@ -1608,19 +1609,21 @@ class SafeFileSystem:
         Скрипт не мог создать вложенную папку даже там, где ему разрешено. В тестах слоя это
         не было видно: каталоги стенда создаются в обход слоя, через `os.makedirs`.
 
-        ⚠ Уровни ВЫШЕ первого существующего не трогаются вовсе — ни `stat`, ни `mkdir`. Так
-        же ведёт себя `os.makedirs`: он не спрашивает у корня разрешения, чтобы создать
-        каталог в своей папке.
+        Подъём заканчивается на существующем каталоге или на границе объявленного пути.
+        При закрытом по умолчанию родителе создать корень правила можно обычным `mkdir`.
+        Явно скрытого родителя и остальные запреты по-прежнему проверяет слой правил.
         """
         p = self._n(path)
         anchor, comps = self._core.split(p)
 
-        # Снизу вверх ищем, докуда создавать: останавливаемся на первом существующем.
+        implicitly_hidden = getattr(self._core, 'is_implicitly_hidden', None)
         создать = []
         уровень = len(comps)
         while уровень > 0:
             self._stress(COST_NAMESPACE * _depth_penalty(уровень))
             cur = self._core.join(anchor, comps[:уровень])
+            if создать and implicitly_hidden is not None and implicitly_hidden(cur):
+                break
             st = self._core.stat(cur)
             if st is not None:
                 if st["kind"] != "dir":
@@ -1638,7 +1641,15 @@ class SafeFileSystem:
         # ⚠ Создаём СВЕРХУ ВНИЗ: родитель раньше ребёнка. Каждый `mkdir` идёт через слой
         # правил, как и прежде — мимо правил каталоги не создаются.
         for cur in reversed(создать):
-            self._core.mkdir(cur)
+            try:
+                self._core.mkdir(cur)
+            except FileExistsError:
+                # Параллельный вызов уже создал этот уровень. Проверяем тип через те же правила.
+                if cur == p and not exist_ok:
+                    raise
+                st = self._core.stat(cur)
+                if st is None or st['kind'] != 'dir':
+                    raise
 
     def rmdir(self, path):
         p = self._n(path)

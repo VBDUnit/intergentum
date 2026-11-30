@@ -133,3 +133,12 @@ class SymbolicLinksTest(LinksCase):
         text = await self.read_text(f'{self.excepted}/away.txt', f'{self.excepted} r')
         self.assertNotIn('secret', text, text)
         self.assertIn('Error while running', text, text)
+
+    async def test_makedirs_creates_declared_subtree_in_a_virtual_volume(self):
+        volume = '/heavy-makedirs'
+        _, created = await self.call('create_global_disk', name=volume, size='64MB')
+        self.assertIn(volume, self.text_of(created))
+        path = f'{volume}/drafts/word/_rels'
+        script = f'import os\nos.makedirs({path!r}, exist_ok=True)\nos.path.isdir({path!r})'
+        _, answer = await self.call(script=script, paths=f'{volume}/drafts rw')
+        self.assertEqual(self.script_output(answer, 'value'), ['True'], self.text_of(answer))

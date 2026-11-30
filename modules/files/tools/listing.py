@@ -365,9 +365,9 @@ def descriptors():
                        default=settings.list_filter),
               argument('max_depth', 'сколько уровней показать, 1–64', 'how many levels to show, 1–64', optional=True,
                        default=settings.list_depth),
-              argument('max_lines', 'предел строк всего текстового ответа; для YAML — числа записей (1–1000000)',
-                       'whole text answer line ceiling; for YAML — entry count (1–1000000)', optional=True,
-                       default=settings.list_max_lines),
+              argument('max_lines', 'предел строк ответа, для YAML — числа записей (1–1000000). При пропуске '
+                       'действует настройка модуля.', 'Answer line limit, or entry count for YAML (1–1000000). '
+                       'Omit to use the module setting.', optional=True),
               argument('max_line_length', 'предел длины строки с маркером сокращения (64–1000000); YAML учитывает '
                        'также отступы и экранирование', 'line length ceiling including the clamp marker (64–1000000); '
                        'YAML also accounts for indentation and escaping', optional=True,

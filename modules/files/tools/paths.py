@@ -30,12 +30,26 @@ EXISTING = 'existing'
 #: (ТЗ `TZ_files_one_door.md` §3.4, решение владельца 09.11).
 NEW = 'new'
 SETTINGS_FILE = 'settings.toml'
+BATCH_PATH_LIMIT = 8
+BATCH_INPUT_LIMIT = BATCH_PATH_LIMIT * (4096 + 2)
 
 
 @dataclasses.dataclass(frozen=True)
 class Located:
     """Путь цели."""
     path: str
+
+
+def batch_paths(text):
+    """Один разбор списка путей у тула чтения и у его утверждения."""
+    if not isinstance(text, str) or len(text) > BATCH_INPUT_LIMIT:
+        raise refuse('multiple_paths_length', limit=BATCH_INPUT_LIMIT)
+    paths = [path for part in text.replace(';', '\n').split('\n') if (path := part.strip())]
+    if not paths:
+        raise refuse('path_empty')
+    if len(paths) > BATCH_PATH_LIMIT:
+        raise refuse('multiple_paths_count', limit=BATCH_PATH_LIMIT)
+    return paths
 
 
 def _act(name):

@@ -362,6 +362,8 @@ class ReadingTest(ToolsCase):
         self.assertIn('  10→line10', alias)
         both = await self.call('read_file_lines', path=self.rel('l.txt'), from_line='1', offset='2')
         self.assertIn('offset', both)
+        both = await self.call('read_file_lines', path=self.rel('l.txt'), to_line='3', limit='2')
+        self.assertIn('offset', both)
         beyond = await self.call('read_file_lines', path=self.rel('l.txt'), from_line='50')
         self.assertIn('10', beyond)
 
@@ -403,6 +405,21 @@ class ReadingTest(ToolsCase):
         self.assertIn('AAA', answer)
         self.assertIn('BBB', answer)
         self.assertEqual(answer.count('==='), 6)
+
+    async def test_read_multiple_files_stops_at_the_total_answer_limit(self):
+        self.put('first big.txt', 'A' * 12000)
+        self.put('second big.txt', 'B' * 12000)
+        self.put('last.txt', 'Not reached')
+        paths = '\r\n'.join(map(self.rel, ('first big.txt', 'second big.txt', 'last.txt')))
+        answer = await self.call('read_multiple_files', paths=paths, max_len_each='10000')
+        self.assertLessEqual(len(answer), 16384)
+        self.assertIn('first big.txt', answer)
+        self.assertIn('second big.txt', answer)
+        self.assertNotIn('last.txt', answer)
+        self.assertIn('file #2', answer)
+        answer = await self.call('read_multiple_files', paths=';'.join(['first big.txt'] * 9))
+        self.assertIn('8', answer)
+        self.assertNotIn('AAAA', answer)
 
     async def test_diff_files(self):
         self.put('x.txt', 'a\nb\nc\n')

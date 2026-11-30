@@ -127,6 +127,12 @@ FIXED = {
     'diff_one_of': {'ru': 'укажи ровно одно: other_path или text', 'en': 'give exactly one: other_path or text'},
     # --- несколько файлов ---
     'multiple_header': {'ru': '=== {path} ===', 'en': '=== {path} ==='},
+    'multiple_paths_length': {'ru': 'Перечень путей должен быть текстом не длиннее {limit} знаков.',
+                              'en': 'The path list must be text of at most {limit} characters.'},
+    'multiple_paths_count': {'ru': 'За один вызов можно передать до {limit} путей.',
+                             'en': 'Supply at most {limit} paths in one call.'},
+    'multiple_cut': {'ru': '… достигнут общий лимит ответа. Продолжи с файла №{index} из списка.',
+                     'en': '… total answer limit reached. Continue with file #{index} in the list.'},
     # --- запись ---
     'unencodable': {'ru': 'строка {line}: знака «{char}» нет в кодировке {codec} — файл не тронут; укажи encoding '
                           '(например utf-8) или замени знак',

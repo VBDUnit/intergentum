@@ -110,14 +110,15 @@ COUNT_TOKENS = ('count_tokens', {'text': length(1, COUNT_TEXT_MAX), 'context': C
 CALCULATE = ('calculate', {'expression': length(1, EXPRESSION_MAX), 'inputs': or_empty(length(1, EXPRESSION_MAX)),
                            'context': CONTEXT})
 LIST_DIR = ('list_dir', {
-    'path': research_path(), 'files': FLAG, 'folders': FLAG,
-    'max_depth': integer(1, 16), 'max_entries': integer(1, 5000),
-    'filter': all_(length(1, CONTEXT_MAX), LINE_CLEAN), 'format': values(['text', 'yaml'], case_sensitive=False),
-    'context': CONTEXT})
+    'path': research_path(), 'max_depth': integer(1, 16), 'max_lines': integer(1, 1992),
+    'filter': all_(length(1, CONTEXT_MAX), LINE_CLEAN), 'format': values(['text', 'yaml'], case_sensitive=False)})
 READ_FILE = ('read_file', {
-    'path': research_path(), 'max_len': integer(1, FILE_TEXT_MAX), 'line_numbers': FLAG, 'context': CONTEXT,
+    'mode': values(['auto', 'text', 'attachment'], case_sensitive=False),
+    'path': research_path(), 'max_len': integer(1, FILE_TEXT_MAX), 'format': values(['text'], case_sensitive=False),
+    'line_numbers': FLAG, 'context': CONTEXT,
     'stamp': FLAG, 'encoding': values(ENCODINGS, case_sensitive=False)})
 WRITE_FILE = ('write_file', {
+    'mode': node('str.value_in', values=['auto', 'text']),
     'path': research_path(), 'text': length(0, FILE_TEXT_MAX), 'encoding': values(ENCODINGS, case_sensitive=False)})
 PARENT = ('get_alive_parent_id', {'agents': FLAG, 'tools': FLAG})
 

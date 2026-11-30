@@ -148,6 +148,16 @@ def _access_items(entries, inner, ctx):
         yield label, inner, {'path': path, 'mode': mode}
 
 
+def each_in_list_body(argument, inner, ctx):
+    try:
+        paths = pathing.batch_paths(argument)
+    except Refusal as refusal:
+        return kit.fail(ctx, refusal.text, refusal.text)
+    items = ((ctx.text(f'путь №{index}', f'path #{index}'), inner, path)
+             for index, path in enumerate(paths, 1))
+    return (yield from kit.quantify(items, inner, kit.EACH, 0, ctx, ('путей', 'paths')))
+
+
 def each_access_body(argument, inner, ctx):
     if argument is NOT_PROVIDED:
         return True
@@ -537,6 +547,9 @@ def _sync(name, body, schema, ru, en, description):
 VALUE_DIR = AssertionParameter('dir', 'str')
 SIGNATURE = AssertionParameter('signature', 'bytes')
 ASSERTIONS = (
+    dict(name='path.each_in_list', body=each_in_list_body, schema=(AssertionParameter('inner', 'assertion'),),
+         sync_allowed=True, description='каждый путь из списка чтения проверяется вложенным деревом',
+         prose=_prose('для каждого пути в списке верно: {inner}', 'every path in the list satisfies: {inner}')),
     _sync('path.access_within', access_within, (AssertionParameter('allowed', 'str'),),
           'декларации доступа в пределах установленного дерева', 'path access within the configured rule tree',
           'итоговые операции каждой области заявки входят в предел, заданный деревом доступа'),

@@ -9,6 +9,7 @@
 убит), смерть процесса вне протокола, стену памяти; резолвер описания; обрыв по снимку."""
 import hashlib
 import importlib
+from pathlib import Path
 import sys
 import unittest
 
@@ -164,6 +165,13 @@ class FileSystemTest(PythonStandCase):
         self.assertEqual(self.read('out.txt'), b'payload!')
         self.assertIn("['in.txt', 'out.txt']", self.text_of(answer))
         self.assert_no_warnings(self.kernel)
+
+    async def test_sfs_creates_a_missing_declared_directory(self):
+        root = Path(self.work, 'new-drafts').as_posix()
+        nested = f'{root}/word/_rels'
+        script = f'sfs.makedirs({nested!r}, exist_ok=True)\nsfs.is_dir({nested!r})'
+        _, answer = await self.call(script=script, paths=f'{root} rw')
+        self.assertTrue(Path(nested).is_dir(), self.text_of(answer))
 
     async def test_large_file_is_read_in_windows(self):
         data = bytes(range(256)) * (3 * 1024 * 1024 // 256 + 7)

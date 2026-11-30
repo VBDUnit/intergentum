@@ -244,6 +244,20 @@ tools:
                 assert: num.in_range
                 min: 1
                 max: 16
+      max_lines:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 5
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 1992
       filter:
         constraint: |
           assert: bool.all
@@ -298,6 +312,11 @@ tools:
                 assert: num.in_range
                 min: 1
                 max: 199205
+      format:
+        constraint: |
+          assert: str.value_in
+          values: [text]
+          case_sensitive: false
       line_numbers:
         constraint: |
           assert: str.value_in

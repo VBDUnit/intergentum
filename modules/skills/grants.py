@@ -39,6 +39,7 @@ NEEDED = {'roles_identify': FUNCTION_ATOMIC, 'roles_get_tool_grants_list': FUNCT
 CHECK_CALL = 'recognizer_check_tool_call'
 CHECK_RIGHTS = 'roles_check_rights'
 REPLACE_GRANTS = 'roles_replace_skill_grants'
+REFERENCE_MAX_LEN = 19_920
 
 
 def _functions(ctx, module):
@@ -74,6 +75,28 @@ def folder_supports_context(ctx, restricted):
     return found is not None and any(arg.name == 'context' for arg in found[0].arguments)
 
 
+def _reference_arguments(tool):
+    """Параметры, которые получает новое автоправо на чтение материалов."""
+    arguments = {arg.name: arg for arg in tool.arguments if arg.optional}
+    trees = {}
+    if 'max_len' in arguments:
+        limit = {'assert': 'bool.all', 'inners': [
+            {'assert': 'str.length_in_range', 'min': 1, 'max': len(str(REFERENCE_MAX_LEN))},
+            {'assert': 'str.chars_only_from', 'chars': '0123456789'},
+            {'assert': 'str.as_number', 'inner': {'assert': 'num.in_range', 'min': 1, 'max': REFERENCE_MAX_LEN}},
+        ]}
+        default = arguments['max_len'].default
+        if default is not None and int(default) > REFERENCE_MAX_LEN:
+            # Распознаватель проверяет и это значение, когда агент пропускает max_len.
+            limit = {'assert': 'bool.at_least_n', 'n': 1, 'inners': [limit, {
+                'assert': 'str.value_in', 'values': [default], 'case_sensitive': True,
+            }]}
+        trees['max_len'] = limit
+    if 'format' in arguments:
+        trees['format'] = {'assert': 'str.value_in', 'values': ['text'], 'case_sensitive': False}
+    return trees
+
+
 class Granting:
     """Выдача прав одного навыка одной цели: копит строки ответа."""
 
@@ -94,7 +117,7 @@ class Granting:
         grants = self.ctx.kernel_call_module_function_non_atomic(ROLES, 'roles_get_tool_grants_list', self.target_id)
         return any(not grant.deny and grant.tool.casefold() == tool.casefold() for grant in grants)
 
-    async def _right(self, spec):
+    async def _right(self, spec, *, extra_on_create=None):
         tool = spec['tool']
         found = self.ctx.kernel_find_tool_atomic(tool, True)
         if found is not None and dict(found[0].meta).get(ONLY_DIRECT):
@@ -107,6 +130,8 @@ class Granting:
                                                              self.markers + ((NARROWING_MARKER, True),))
             return
         if not self._has_right(tool):
+            if extra_on_create:
+                spec = {**spec, 'arguments': {**spec['arguments'], **extra_on_create}}
             await self.ctx.kernel_call_module_function_async(ROLES, 'roles_set_tool_grant', self.target_id, tool,
                                                              dict(spec), 'upsert', False, self.markers)
             return
@@ -124,7 +149,8 @@ class Granting:
     async def _folder(self):
         settings = state.SETTINGS.grant
         tool, argument = settings.folder_tool, settings.folder_argument
-        if not self.ctx.kernel_tool_exists_atomic(tool):
+        found = self.ctx.kernel_find_tool_atomic(tool, False)
+        if found is None:
             self.lines.append(texts.text('no_folder_tool', tool=tool))
             return
         trees = {argument: {'assert': 'path.inside', 'dir': self.entry.folder}}
@@ -132,7 +158,10 @@ class Granting:
             trees['context'] = {'assert': 'str.length_in_range', 'min': 1, 'max': 1992}
         arguments = {name: {'constraint': self.ctx.kernel_dump_strict_yaml_non_atomic(tree)}
                      for name, tree in trees.items()}
-        await self._right({'tool': tool, 'arguments': arguments})
+        extra = ({name: {'constraint': self.ctx.kernel_dump_strict_yaml_non_atomic(tree)}
+                  for name, tree in _reference_arguments(found[0]).items()}
+                 if self.folder_context and found[0].owner == 'files' else None)
+        await self._right({'tool': tool, 'arguments': arguments}, extra_on_create=extra)
 
     async def _attempt(self, tool, step):
         try:

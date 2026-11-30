@@ -11,16 +11,17 @@ the working folder and on virtual media only; anything outside is refused.
 
 ## Tools you get and their limits
 
-- `list_dir`, `get_file_info` — what is where; up to 16 levels deep. Listing defaults to 128 lines and 512
-  characters per line (YAML counts entries). These rights do not allow overriding the output limits.
+- `list_dir`, `get_file_info` — inspect a directory or file. Use up to 16 levels and set `max_lines` to 1–1992
+  (YAML counts entries). Omit `max_lines` to use the installation setting, normally 128 lines.
   Use `filter="*.md;??only_files??"` for files or `filter="seq_*;??only_dirs??"` for folders.
   For a partial listing narrow the folder or mask. Never copy paths marked `...[*path_was_clamped*]...` into
   another tool: they are abbreviated. Choose a narrower listing to obtain the complete path.
-- `read_file` — auto: small text directly, other files as attachments; `mode: text` forces text (up to 199205
-  characters per call), `mode: attachment` returns the original file. `read_binary_file` always returns an attachment.
-- `read_file_lines` — read a text excerpt using positive `from_line` and `to_line` (`1` is the first line,
-  both ends included). Use `line_numbers: false` to copy an excerpt into a patch. If the answer reports truncation,
-  continue at the next line it gives you.
+- `read_file` takes one path. Use `mode: text` and `max_len` up to 199205 to read text, or `mode: attachment`
+  to attach the original. `format: text` is optional. `read_binary_file` attaches one file per call.
+- `read_file_lines` reads a text excerpt. Give positive `from_line` and `to_line`, or use `offset` from zero
+  and `limit` up to 1024. When the result is truncated, continue at the next line it gives you.
+- `read_multiple_files` reads up to eight text files. Put one path per line in `paths`. `max_len_each` accepts
+  1–10000 characters within a combined answer limit of 16384. To attach several originals, read each separately.
 - `search_files` — by name or by content (text, word, glob, regex); up to 1000 results. A file as `path` — the
   lines of that file (like grep).
 - `apply_diff` — make local edits to one existing text file using `SEARCH`/`REPLACE` blocks (up to 199205
@@ -96,6 +97,20 @@ tools:
           assert: str.value_in
           values: [text, yaml]
           case_sensitive: false
+      max_lines:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 1992
   - tool: get_file_info
     arguments:
       path:
@@ -196,6 +211,11 @@ tools:
           values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
                    cp1252, utf-16, utf-16-le, utf-16-be, ascii]
           case_sensitive: false
+      format:
+        constraint: |
+          assert: str.value_in
+          values: ["text"]
+          case_sensitive: false
   - tool: read_file_lines
     arguments:
       path:
@@ -249,6 +269,34 @@ tools:
           values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
                    cp1252, utf-16, utf-16-le, utf-16-be, ascii]
           case_sensitive: false
+      offset:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 2147483647
+      limit:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 1024
   - tool: read_binary_file
     arguments:
       path:
@@ -892,6 +940,47 @@ tools:
           assert: str.value_in
           values: ["true", "false"]
           case_sensitive: false
+  - tool: read_multiple_files
+    arguments:
+      paths:
+        constraint: |
+          assert: path.each_in_list
+          inner:
+            assert: bool.all
+            inners:
+              - assert: path.is_plain_text
+                max_length: 4096
+              - assert: bool.at_least_n
+                n: 1
+                inners:
+                  - assert: path.inside
+                    dir: "{{global.working_dir}}"
+                  - assert: path.on_virtual
+      max_len_each:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 5
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 10000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
 deny: []
 ```
 
@@ -924,14 +1013,23 @@ Copy this checklist and tick items as you go:
 
 ## Edit part of an existing text file
 
-1. Find the section with `search_files` if needed. Read the selected range with `read_file_lines`, setting
-   `line_numbers: false` so you can copy the old text directly.
-2. Put the old lines verbatim in `SEARCH`. Include enough surrounding lines to identify a unique place, and keep
-   those surrounding lines in `REPLACE`. Send the patch as one `diff` argument.
+Find the section with `search_files` if needed. Read the text and get its stamp in the same call.
+
+```yaml
+tool: read_file
+path: notes.md
+mode: text
+stamp: true
+line_numbers: false
+```
+
+Put the old lines verbatim in `SEARCH`. Include enough surrounding lines to identify a unique place. Keep
+that context in `REPLACE`. Copy the stamp from the read result into `expect`.
 
 ```yaml
 tool: apply_diff
 path: notes.md
+expect: "<stamp copied from read_file>"
 diff: |
   <<<<<<< SEARCH
   ## Friday handoff
@@ -942,8 +1040,8 @@ diff: |
   >>>>>>> REPLACE
 ```
 
-3. Check the reported location and changed lines. If the tool cannot find a unique match, read the area again and
-   add more context to `SEARCH`. If it reports a close match, check the location before treating the edit as done.
+Check the result for every block. If the stamp has changed, read the file again and prepare the patch from
+its current contents. For a long text, use `read_file_lines` for the excerpt and `get_file_info` for the stamp.
 
 ## Verify
 

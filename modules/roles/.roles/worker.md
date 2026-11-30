@@ -344,6 +344,7 @@ After loading the matching skills, use `calculate` for an expression; `run_pytho
 widen these doors with their libraries (`packages`) and commands (`commands`) — everything else is refused.
 These tools are also available when no skill matches the task.
 Load `python-scripting` for examples of calls, file paths, and continuing from checkpoints.
+Use `files` to check the input paths. In `run_python.paths`, give each disk path its read or write mode.
 For a package script, load the skill that grants the package and its `describe_package` documentation. Read the
 package overview and the relevant named `section` before using its API.
 

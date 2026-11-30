@@ -5,7 +5,7 @@
 Вариативности нет намеренно: ответы `load_skill` редки и несут методичку, повтор формулировки здесь не петля."""
 
 TEXTS = {
-    'loaded': 'Skill {name} loaded. Folder: {folder}',
+    'loaded': 'Skill {name} loaded.\nSkill materials folder: {folder}',
     'no_skill': 'There is no skill named «{name}». The skills you can load are listed in the description of '
                 'load_skill.',
     'not_granted': 'Right on {tool} was not granted: {reason}',

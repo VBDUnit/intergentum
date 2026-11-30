@@ -204,7 +204,7 @@ class ListingLimitsTest(FilesStandCase):
         self.assertEqual([argument.name for argument in info.arguments],
                          ['path', 'filter', 'max_depth', 'max_lines', 'max_line_length', 'format'])
         defaults = {argument.name: argument.default for argument in info.arguments}
-        self.assertEqual((defaults['max_lines'], defaults['max_line_length']), ('128', '512'))
+        self.assertEqual((defaults['max_lines'], defaults['max_line_length']), (None, '512'))
         self.populate(1)
         refused = await self.call('list_dir', path=self.folder, max_depth='64', max_line_length='64', format='yaml')
         self.assertIn('max_line_length', refused)

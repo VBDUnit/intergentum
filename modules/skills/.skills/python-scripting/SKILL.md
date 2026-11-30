@@ -91,6 +91,17 @@ script: |
 
 ## Edge cases
 
+Create a new directory inside the working folder when the tool allows writes there. Here the declaration
+covers the new directory and its descendants. To make a directory directly, use `create_directory` if available.
+
+~~~yaml
+tool: run_python
+paths: temp_docx rw
+script: |
+  import os
+  os.makedirs("temp_docx/word/_rels", exist_ok=True)
+~~~
+
 - Disk path with spaces. Write one entry per line, for example `media/clip 1.mp4 r`. Relative disk
   paths start at the working folder. Use `w` for write access and `rw` when both are required and allowed.
 - For an optional declared value, use `getattr(obj, name, default)`. Use `dir(obj)` for the declared

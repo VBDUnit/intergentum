@@ -632,6 +632,11 @@ class RuledCore:
 
     # ── пространство имён ──
 
+    def is_implicitly_hidden(self, path):
+        """У пути нет правила. Не запрашивает ни одного свойства самого объекта."""
+        self._заплатить()
+        return self._rules.explicit(path) is None
+
     def listdir(self, path):
         self._проверить_чтение(path)
         имена = self._core.listdir(path)
