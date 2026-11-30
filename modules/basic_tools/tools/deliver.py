@@ -176,14 +176,20 @@ async def send_message(target_activity_id, text=None, chunks=(), variants=None):
 
 SEND_MESSAGE = dict(
     name='send_message',
-    description={'ru': 'Написать сообщение в ленту другой активности своей комнаты от твоего имени: родителю, потомку, '
-                       'кому разрешено. Адресат увидит, от кого письмо; можно дать варианты ответа. Ответ — такой же '
-                       'отправкой обратно. Адресат вне комнаты — отказ (это территория тулов _interroom).',
-                 'en': 'Write a message into the feed of another activity of your room on your behalf: to the parent, a '
-                       'descendant, whoever is allowed. The recipient sees who it is from; you may give answer options. '
-                       'A reply is the same kind of send back. A target outside the room is refused (that is the '
-                       'territory of the _interroom tools).'},
-    arguments=(argument('target_activity_id', 'id живой активности своей комнаты', 'id of a live activity of your room'),
+    description={'ru': 'Чтобы ответить другому агенту или отправить ему вопрос, статус либо результат, вызови '
+                       'send_message. При ответе агенту из строки «От:» / «From:» передай его точный ID в '
+                       'target_activity_id, если право разрешает этого адресата. Обычная реплика остаётся в твоей ленте. '
+                       'Тул пишет от твоего имени в ленту разрешённой активности своей комнаты и возвращает квитанцию '
+                       'при доставке. Можно дать варианты ответа. Для другой комнаты нужен тул _interroom.',
+                 'en': 'Call send_message to reply to another agent or send them a question, status update, or result. '
+                       'When replying to an agent named on the "From:" or "От:" line, pass their exact ID as '
+                       'target_activity_id if your permissions allow that recipient. A plain reply stays in your own '
+                       'feed. This tool writes to an allowed activity in your room on your behalf and returns a delivery '
+                       'receipt on success. '
+                       'You can offer answer options. For another room, use an _interroom tool.'},
+    arguments=(argument('target_activity_id',
+                        'точный ID разрешённой живой активности своей комнаты. Укажи известный ID напрямую',
+                        'exact ID of an allowed live activity in your room. Pass the known ID directly'),
                TEXT_ARGUMENT, CHUNKS_ARGUMENT, VARIANTS_ARGUMENT),
     required=True, default_timeout=95)
 
