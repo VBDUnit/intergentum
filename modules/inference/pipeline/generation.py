@@ -105,6 +105,7 @@ async def _generate(ctx, agent_id, failed_at, control):
     phase.set_phase(ctx, agent_id, phase.PREPARING)      # генерация решена: с этого момента её можно остановить
     regs = regulations.of(ctx, agent_id)
     now = bank.now(ctx)
+    await state.PROVIDERS.refresh_remote(ctx)
     fresh = await selection.discover(ctx, selection.lists_to_refresh(ctx, regs, now), now)
     again = selection.lists_to_ask_again(ctx, regs, fresh, now)
     if again:
@@ -196,7 +197,10 @@ def _refused(ctx, agent_id, provider, model, kind, error):
     selection.forget(provider)
     body = getattr(error, 'body', '')
     who = f'агент {agent_id.value}'
-    if kind == retry.KIND_TEMPLATE:
+    if kind == retry.KIND_CONFIGURATION:
+        ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.provider_configuration_error',
+                                 f'настройки провайдера «{provider.name}»: {error} ({who})')
+    elif kind == retry.KIND_TEMPLATE:
         ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.template_error',
                                  f'ошибка рендера шаблона на стороне движка: {provider.name}/{model}; {body} ({who})')
     elif kind == retry.KIND_BODY:
@@ -299,9 +303,8 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
     options = {'chunk_tokens': generation.chunk_tokens, 'streaming': provider.streaming, 'extra': provider.extra,
                'attempt': attempt, 'connect_timeout': generation.connect_timeout_sec,
                'read_timeout': generation.read_timeout_sec, 'wire': family.wire_options(quirks),
-               'headers': dict(provider.extra.get('headers') or {}), 'transport': state.SETTINGS.transport.options()}
+               'transport': state.SETTINGS.transport.options()}
     source = sources.source_of(ctx, family, agent_id)
-    phase.set_phase(ctx, agent_id, phase.SENDING)
     body = family.serialize(request, quirks)
     talon, failure = await _open(ctx, agent_id, provider, model, source, body, options, control)
     if failure is not None:
@@ -376,6 +379,12 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
                                                              'usage': passport,
                                                              'output_limit_reached': _output_limit_reached(
                                                                  family.name, passport['finish'])})
+        if meter.blocked:
+            message = (f'Провайдер {provider.name} заблокировал ответ: {meter.finish}'
+                       if regulations.language(ctx) == 'ru' else
+                       f'Provider {provider.name} blocked the response: {meter.finish}')
+            ctx.kernel_notify_atomic(SEVERITY_WARNING, 'inference.response_blocked', message)
+            return None
         if received:
             phase.clear_failure(ctx, agent_id)           # удалась — следа прошлого провала нет
             return None
@@ -429,6 +438,7 @@ async def _open(ctx, agent_id, provider, model, source, body, options, control):
     talon = failure = None
     control.protect()                                    # без ожиданий до входа в акт
     try:
+        phase.set_phase(ctx, agent_id, phase.SENDING)
         talon = await source.begin(provider, model, body, options, secret)
     except OSError as error:
         failure = error
@@ -456,7 +466,7 @@ async def _forms_async(ctx, messages, regs, provider, info, activity_id):
     if not found:
         economy = regulations.provider_economy(provider)
     forms = await prepare.prepare_async(ctx, messages, provider, info, economy, activity_id=activity_id)
-    if not info.modalities_known and any(form.converted for form in forms.values()):
+    if not info.modalities_source and any(form.converted for form in forms.values()):
         ctx.kernel_notify_atomic(SEVERITY_INFO, 'inference.model_modalities_unknown',
                                  f'«{provider.name}/{info.name}»: модальности модели неизвестны, '
                                  'вложения подготовлены по консервативной политике')

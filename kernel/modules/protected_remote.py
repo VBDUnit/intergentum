@@ -33,7 +33,7 @@ _LABEL = b'protected-settings/container/'
 #: Отказы хранилища, которые едут к ребёнку своим классом; иное — «недоступно» с текстом.
 _REFUSALS = {cls.__name__: cls for cls in (errors.ProtectedSettingsLimitError, errors.ProtectedSettingsCorruptedError,
                                            errors.ProtectedSettingsKeyError, errors.ProtectedSettingsUnavailableError,
-                                           errors.ModuleNotLoadedError)}
+                                           errors.ModuleNotLoadedError, errors.ModuleSettingsError, errors.SettingsValueError)}
 
 
 def get_body(module, path, *, listing=False):

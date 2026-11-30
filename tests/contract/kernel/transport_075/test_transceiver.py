@@ -41,6 +41,18 @@ class TransceiverQueuesTest(TransportAsyncContractCase):
         self.assertFalse(a.is_closed)
         self.assertIs(a.capabilities, a.protocol.capabilities)
 
+    async def test_peer_closing_its_input_before_eof_is_a_transport_error(self):
+        class ClosedInput(MemoryChannel):
+            async def push_bytes_async(self, data):
+                raise BrokenPipeError()
+
+        kernel = self.make_transport_kernel()
+        link = self.transceiver(ClosedInput('closed-input'), self.native_protocol(kernel), kernel=kernel)
+        with self.assertRaises(TransportClosedError) as failed:
+            await link.send_object_async(17)
+        self.assertEqual(failed.exception.reason, CLOSE_CLOSED)
+        self.assertIsInstance(failed.exception.__cause__, BrokenPipeError)
+
     async def test_pop_waits_by_quanta_and_wakes_on_unit(self):
         kernel = self.make_transport_kernel()
         a, b = await self._pair(kernel)

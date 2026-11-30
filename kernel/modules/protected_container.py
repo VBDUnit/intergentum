@@ -22,7 +22,7 @@ from kernel.channels.errors import ReplyError
 from kernel.launch_config import ROOT_ROOM_CHANNEL
 from kernel.lib.cipher import suite, x25519
 from kernel.modules import protected_remote as remote
-from kernel.modules.errors import ModuleNotLoadedError, ProtectedSettingsError, ProtectedSettingsUnavailableError
+from kernel.modules.errors import ModuleNotLoadedError, ModuleSettingsError, ProtectedSettingsError, ProtectedSettingsUnavailableError
 from sync.atomic import Atomic
 from sync.base import deadline_sanity
 from sync.threads import run_blocking
@@ -145,7 +145,7 @@ class ProtectedContainerBridge:
                                        sanity=self._kernel.is_alive)
         try:
             outcome = remote.ok(await self._execute_async(request.kind, body))
-        except (ProtectedSettingsError, ModuleNotLoadedError) as error:   # отказ хранилища — ребёнку своим классом
+        except (ProtectedSettingsError, ModuleNotLoadedError, ModuleSettingsError) as error:   # отказ хранилища — ребёнку своим классом
             outcome = remote.refusal(error)
         fresh = self._kernel.kernel_random_bytes_atomic(suite.FRESH_BYTES)
         return await run_blocking(remote.seal_reply, key, outcome, fresh, sanity=self._kernel.is_alive)
@@ -153,12 +153,20 @@ class ProtectedContainerBridge:
     async def _execute_async(self, kind, body):
         doors, module, path = self._doors, body['module'], body['path']
         if kind == remote.KIND_GET:
+            if body.get('settings_status'):
+                return await doors.secret_status_async(module)
+            if body.get('settings_field'):
+                return await doors.kernel_get_settings_secret_async(module, path, describe=body.get('describe', False),
+                                                                   expected=body.get('expected'), destination=body.get('destination'))
             if body.get('listing'):
                 return await doors.kernel_list_protected_settings_async(module, path)
             return await doors.kernel_get_protected_setting_async(module, path)
         if kind == remote.KIND_SET:
             if 'value' not in body:
                 raise ProtectedSettingsUnavailableError('тело «положить» без значения')
+            if body.get('settings_field'):
+                return await doors.set_bound_secret_async(module, path, body['value'], body.get('expected'),
+                                                          body.get('origin_guard'))
             return await doors.kernel_set_protected_setting_async(module, path, body['value'])
         if kind == remote.KIND_DELETE:
             return await doors.kernel_delete_protected_setting_async(module, path)

@@ -242,6 +242,10 @@ class Transceiver:
         try:
             self._check_open()
             await self._channel.push_bytes_async(data)
+        except BrokenPipeError as error:
+            # Собеседник закрыл сторону чтения. Его последние ответы ещё могут быть в пути.
+            raise TransportClosedError(CLOSE_CLOSED, f'приёмопередатчик «{self._name}»: собеседник закрыл '
+                                       'сторону чтения') from error
         finally:
             self._write_lock.release()
 

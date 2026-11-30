@@ -18,8 +18,19 @@ class ActionsCase(ContributionsCase):
     GUI_ROOT = True
 
     def results(self):
-        return {r.fields[3]['request']: r.fields[3] for r in records(bytes(self.stream.body), NOTICE)
-                if r.fields[2] == 'command_result'}
+        # Как браузер, читаем только новые порции. Разбор всех предыдущих полных форм при каждом опросе
+        # иначе сам занимает целый квант ожидания и не отдаёт цикл задаче команды.
+        if getattr(self, '_result_stream', None) is not self.stream:
+            self._result_stream = self.stream
+            self._result_offset = 0
+            self._results = {}
+        tail = bytes(self.stream.body[self._result_offset:])
+        self._result_offset += len(tail)
+        for record in records(tail, NOTICE):
+            if record.fields[2] == 'command_result':
+                value = record.fields[3]
+                self._results[value['request']] = value
+        return self._results
 
     async def result_of(self, name, /, **args):
         """Команда-тул → `accepted` сразу → итог уведомлением (такты гонит тест)."""

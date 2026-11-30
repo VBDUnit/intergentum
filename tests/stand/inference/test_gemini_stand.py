@@ -32,6 +32,18 @@ class GeminiCase(OpenAIChatCase):
 
 
 class ParserTest(GeminiCase):
+    async def test_blocked_prompt_is_terminal_in_both_modes(self):
+        for body in ({'promptFeedback': {'blockReason': 'SAFETY'}},
+                     {'candidates': [{'finishReason': 'SAFETY'}]}):
+            parser = self.adapter.parser({})
+            line = json.dumps(body)
+            parser.feed('data: ' + line)
+            parser.feed('')
+            for events in (parser.close(), self.adapter.parse_whole(line)):
+                self.assertEqual(len(events), 1)
+                self.assertEqual(events[0]['reason'], 'SAFETY')
+                self.assertTrue(events[0]['blocked'])
+
     async def test_text_parts_finish_and_cumulative_usage(self):
         events = self.parse('gemini_content.sse')
         self.assertEqual(self.texts(events, 'content'), 'Hello, мир')

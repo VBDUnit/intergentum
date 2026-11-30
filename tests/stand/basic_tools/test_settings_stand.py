@@ -183,7 +183,7 @@ class SecretSettingTest(_SettingsCase):
         tool = found[0]
         self.assertTrue(dict(tool.meta).get('only_direct_resolution'))
         secrets = {argument.name: argument.secret for argument in tool.arguments}
-        self.assertEqual(secrets, {'target': False, 'field': False, 'value': True})
+        self.assertEqual(secrets, {'target': False, 'field': False, 'value': True, 'binding': False})
 
     async def test_writes_one_field_value_never_in_the_answer_or_the_files(self):
         answer = await self.ok(self.root, 'write_secret_setting',
@@ -196,6 +196,18 @@ class SecretSettingTest(_SettingsCase):
                                (('target', SECRET_OWNER), ('field', 'providers.beta.token'), ('value', '')))
         self.assertIn('erased', erased)
         self.assertEqual(self.secret(('providers', 'beta', 'token')), (False, None))
+
+    async def test_first_key_for_new_provider_with_dotted_name(self):
+        await self.write(SECRET_OWNER, 'providers:\n  team.dev:\n    url: https://example.invalid\n')
+        field = 'providers."team.dev".token'
+        text = await self.ok(self.root, 'write_secret_setting',
+                             (('target', SECRET_OWNER), ('field', field), ('value', SECRET)))
+        self.assertIn('written', text)
+        self.assertEqual(self.secret(('providers', 'team.dev', 'token')), (True, SECRET))
+        result = await self.ok(self.root, 'read_settings', (('target', SECRET_OWNER),))
+        self.assertEqual(self.yaml(result)['settings']['providers']['secrets']['"team.dev".token'], 'set')
+        self.assertNotIn(SECRET, result)
+        self.assertNotIn(SECRET, self.files())
 
     async def test_refusals(self):
         for target, field in ((SECRET_OWNER, 'plain'), (SECRET_OWNER, 'providers..token'), (SECRET_OWNER, ''),

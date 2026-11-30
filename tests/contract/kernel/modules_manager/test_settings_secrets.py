@@ -66,6 +66,7 @@ class HarvestAtLoadTest(_SecretsCase):
     async def test_hand_entered_secret_in_the_current_file_moves_into_the_store(self):
         self.assertEqual(self.secret('providers', 'alpha', 'token'), (True, 'typed-at-load'))
         self.assertNotIn('typed-at-load', self.current())
+        self.assertFalse(world.exists(self.path + '.1'), 'открытый ключ не копируется в резервный TOML')
         self.assertIn('# вписан руками', self.current(), 'комментарий цел')
         self.assertEqual(tomllib.loads(self.current()), {'providers': {'alpha': {'token': ''}}})
         self.assertNotIn(b'typed-at-load', world.read_bytes(os.path.join(self.store_dir, 'settings.bin')))
@@ -116,6 +117,20 @@ class SetSecretDoorTest(_SecretsCase):
         await self.set(('providers', 'beta', 'token'), 'beta-1992')
         self.assertEqual(self.secret('providers', 'beta', 'token'), (True, 'beta-1992'))
         self.assertIsNone(self.current(), 'текущий файл не нужен')
+
+    async def test_readonly_secret_field_checks_the_same_rule_for_setting_and_clearing(self):
+        defaults = world.read_text(self.defaults_path)
+        self.addCleanup(world.write_text, self.defaults_path, defaults)
+        world.write_text(self.defaults_path, defaults.replace('template.token = { type = "secret"',
+            'template.token = { readonly = true, type = "secret"'))
+        path = ('providers', 'beta', 'token')
+        settings = await self.kernel.modules.kernel_read_settings_async(OWNER)
+        for value in ('sample', ''):
+            with self.assertRaisesRegex(ModuleSettingsError, 'только для чтения'):
+                await self.set(path, value)
+        with self.assertRaisesRegex(ModuleSettingsError, 'только для чтения'):
+            settings.clear_secret(path)
+        self.assertEqual(self.secret(*path), (False, None))
 
     async def test_empty_clears(self):
         await self.set(('api_token',), 'x-1992')
@@ -195,6 +210,16 @@ class EntityWriteTest(_SecretsCase):
     """Набор сущностей (`[providers]`): поле сущности, которой нет в умолчаниях — заведённой в этой же копии или
     раньше, в текущем файле, — пишется так же, как поле сущности поставки (ТЗ `TZ_kernel_settings_storage_and_timers`
     §3.2: набор сущностей хранится целиком)."""
+
+    async def test_rename_cannot_displace_an_existing_secret_owner(self):
+        path = ('providers', 'beta', 'token')
+        await self.kernel.modules.kernel_set_settings_secret_async(OWNER, path, 'existing-example')
+        settings = await self.kernel.modules.kernel_read_settings_async(OWNER)
+        before = settings.get('providers')
+        with self.assertRaisesRegex(ModuleSettingsError, 'уже занято'):
+            settings.set_entities('providers', before, {'beta': before['alpha']}, {'beta': 'alpha'})
+        self.assertEqual(self.secret(*path), (True, 'existing-example'))
+        self.assertEqual(settings.get('providers'), before)
 
     async def test_new_entity_and_its_field_in_one_copy(self):
         settings = await self.kernel.modules.kernel_read_settings_async(OWNER)
@@ -303,3 +328,25 @@ class SecretEventTest(_SecretsCase):
         settings.clear_secret('api_token')
         await self.kernel.modules.kernel_write_settings_async(settings)
         self.assertEqual([event.changed for event in self.mine()], [('api_token',), ('api_token',)])
+
+class BindingRecoveryTest(_SecretsCase):
+    async def test_reread_recovers_each_side_of_atomic_toml_replace(self):
+        from kernel.modules import settings_bindings as bindings
+        from kernel.modules import protected, settings_secrets
+        alpha = ('providers', 'alpha', 'token')
+        beta = ('providers', 'beta', 'token')
+        pristine = protected.set_at({}, settings_secrets.store_path(alpha), 'original-example')
+        staged, _ = bindings.prepare(pristine, {alpha: (None, None), beta: (alpha, None)}, 'before', 'after', 'new')
+        self.assertNotIn('original-example', repr(staged.get(settings_secrets.SECRETS_ROOT, {})))
+        modules = self.kernel.modules
+        for actual, wanted in [('before', alpha), ('after', beta), ('manual', None)]:
+            text = self.current()
+            previous = bindings.fingerprint(text)
+            version, _, _, records = staged[bindings.PENDING]
+            ledger = {**staged, bindings.PENDING: (version, previous if actual == 'before' else 'before',
+                                                   previous if actual == 'after' else 'after', records)}
+            modules._protected.update(OWNER, self.store_dir, lambda tree: (ledger, None), sync=False)
+            await modules.kernel_read_settings_async(OWNER)
+            for path in (alpha, beta):
+                self.assertEqual(self.secret(*path), (True, 'original-example') if path == wanted else (False, None))
+            self.assertNotIn(bindings.PENDING, modules._protected.load(OWNER, self.store_dir, sync=False))

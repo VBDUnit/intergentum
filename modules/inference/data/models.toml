@@ -125,3 +125,18 @@ match = ["*glm-4.6*"]
 source = "https://huggingface.co/zai-org/GLM-4.6"
 note = "для кода производитель добавляет top_p 0.95, top_k 40"
 sampling = { temperature = 1.0 }
+
+[[cards]]
+match = ["gpt-4o", "gpt-4o-2024-08-06"]
+source = "https://platform.openai.com/docs/models/gpt-4o"
+modalities = ["text", "image"]
+
+[[cards]]
+match = ["claude-sonnet-4-5", "claude-sonnet-4-5-20250929"]
+source = "https://platform.claude.com/docs/en/about-claude/models/overview"
+modalities = ["text", "image"]
+
+[[cards]]
+match = ["gemini-2.5-flash"]
+source = "https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash"
+modalities = ["text", "image", "audio", "video"]

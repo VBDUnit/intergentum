@@ -23,7 +23,7 @@ import { t, T, bindText, Lang } from '../../core/lang/index.js';
 import { filesTexts as FT } from '../../views/files/texts.js';
 import { reasonText } from '../../views/files/files-view.js';
 import { settingsTexts as ST } from './texts.js';
-import { ENTITY_EDIT, RESET } from './object-model.js';
+import { ENTITY_EDIT, ENTITY_ROWS, RESET } from './object-model.js';
 import { sameValue } from './model.js';
 
 const FLASH_MS = 1800;
@@ -137,6 +137,25 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     if (sameAsSaved(k, v)) next.delete(k); else next.set(k, v);
     commit(next, step ? null : k);
   }
+  function setRows(setInfo, value, movedFrom, movedTo, step) {
+    const k = setInfo.k;
+    if (readOnly) return;
+    const saved = entryOf(k);
+    if (setInfo.aot || !saved?.bindings) {
+      set(k, value, step);
+      return;
+    }
+    const previous = draft.get(k);
+    const ids = new Map(previous?.[ENTITY_ROWS] ? previous.ids : Object.keys(saved.value || {}).map(n => [n, n]));
+    if (movedFrom != null && movedTo != null) ids.set(movedTo, ids.get(movedFrom));
+    for (const n of ids.keys()) if (!Object.hasOwn(value, n)) ids.delete(n);
+    for (const n of Object.keys(value)) if (!ids.has(n)) ids.set(n, Symbol());
+    const next = new Map(draft);
+    if (!saving && sameAsSaved(k, value) && [...ids].every(([name, id]) => name === id)) next.delete(k);
+    else next.set(k, { [ENTITY_ROWS]: true, path: setInfo.path, before: previous?.before ?? saved.value ?? {},
+      bindings: previous?.bindings ?? saved.bindings, value, ids });
+    commit(next, step ? null : k);
+  }
   function setEntity(field, value, step) {
     if (readOnly) return;
     const next = new Map(draft);
@@ -176,7 +195,12 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     const sent = new Map(draft);
     const changes = [], entityChanges = [];
     for (const [k, v] of sent) {
-      if (v?.[ENTITY_EDIT]) entityChanges.push({ path: v.path, before: v.before, value: v.value });
+      if (v?.[ENTITY_ROWS]) {
+        const sources = Object.fromEntries([...v.ids].filter(([n, id]) => n !== id)
+          .map(([n, id]) => [n, typeof id === 'string' ? id : null]));
+        entityChanges.push({ path: v.path, before: v.before, value: v.value, sources,
+          bindings: v.bindings });
+      } else if (v?.[ENTITY_EDIT]) entityChanges.push({ path: v.path, before: v.before, value: v.value });
       else changes.push([k, v === RESET ? null : v]);
     }
     let r;
@@ -189,7 +213,12 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
       for (const [k, v] of draft) {
         const written = sent.get(k);
         if (written === v) continue;
-        if (written?.[ENTITY_EDIT] && v?.[ENTITY_EDIT]) {
+        if (written?.[ENTITY_ROWS] && v?.[ENTITY_ROWS]) {
+          const names = new Map([...written.ids].map(([n, id]) => [id, n]));
+          const ids = new Map([...v.ids].map(([n, id]) => [n, names.get(id) ?? Symbol()]));
+          const saved = r.value.settings.settings.find((e) => e.key === k);
+          rest.set(k, { ...v, before: written.value, bindings: saved?.bindings ?? {}, ids });
+        } else if (written?.[ENTITY_EDIT] && v?.[ENTITY_EDIT]) {
           if (!sameValue(written.value, v.value)) rest.set(k, { ...v, before: written.value });
         } else rest.set(k, v);
       }
@@ -208,11 +237,11 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
   }
 
   // --- секрет: сразу, своим тулом ---
-  async function writeSecret(k, value) {
+  async function writeSecret(k, value, binding) {
     if (readOnly) return false;
     writingSecrets++;
     let r;
-    try { r = await files.writeSecret(id, k, value); } catch (err) { r = { status: 'error', reason: (err && err.reason) || 'other' }; }
+    try { r = await files.writeSecret(id, k, value, binding); } catch (err) { r = { status: 'error', reason: (err && err.reason) || 'other' }; }
     writingSecrets--;
     if (!alive) return false;
     if (r.status === 'done' && r.value && r.value.settings) {
@@ -263,7 +292,7 @@ export function createSettingsDoc({ id, first, els, files, panel, writable = tru
     get draft() { return draft; },
     get dirty() { return dirty; },
     get readOnly() { return readOnly; },
-    set, setEntity, reset: (k) => set(k, RESET), revert, undo, redo, save, writeSecret, reload, banner, clearBanner,
+    set, setRows, setEntity, reset: (k) => set(k, RESET), revert, undo, redo, save, writeSecret, reload, banner, clearBanner,
     setShown(value) { shown = value; if (shown) reload(); },
     onChange(fn) { watchers.add(fn); return () => watchers.delete(fn); },
     onReadOnly(fn) { roWatchers.add(fn); return () => roWatchers.delete(fn); },

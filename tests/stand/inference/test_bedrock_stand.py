@@ -194,6 +194,8 @@ class WireTest(BedrockCase):
         catalogs = importlib.import_module('modules.inference.providers.families.catalogs')
         source = catalogs.sources_of(self.quirks('bedrock').models_sources)[0]
         self.assertEqual(source.url(self.BASE), 'https://bedrock.us-east-1.amazonaws.com/foundation-models')
+        gateway = 'https://bedrock-runtime.gateway.example:8443/v1'
+        self.assertEqual(source.url(gateway), gateway + '/foundation-models')
         listed = json.dumps({'modelSummaries': [
             {'modelId': 'anthropic.claude-opus-5-5', 'outputModalities': ['TEXT'], 'inputModalities': ['TEXT', 'IMAGE'],
              'responseStreamingSupported': True},

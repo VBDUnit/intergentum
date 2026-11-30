@@ -49,6 +49,17 @@ class OpenAIChatCase(InferenceStandCase):
 
 
 class ParserTest(OpenAIChatCase):
+    async def test_refusal_in_chat_and_stream(self):
+        message = {'refusal': 'Cannot comply.'}
+        choice = {'message': message, 'finish_reason': 'stop'}
+        whole = self.family.parse_whole(json.dumps({'choices': [choice]}))
+        parser = self.family.StreamParser({})
+        parser.feed('data: ' + json.dumps({'choices': [{'delta': message, 'finish_reason': 'stop'}]}))
+        streamed = parser.feed('') + parser.close()
+        for events in (whole, streamed):
+            self.assertEqual(self.texts(events, 'content'), 'Cannot comply.')
+
+
     async def test_content_deltas_finish_and_usage(self):
         events = self.parse('content.sse')
         self.assertEqual(self.texts(events, 'content'), 'Hello, мир')

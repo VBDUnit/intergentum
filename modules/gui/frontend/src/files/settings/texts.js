@@ -53,6 +53,7 @@ export const settingsTexts = defineTexts('settingsForm', {
   catalogUnavailable: { en: 'The settings catalog is currently unavailable.', ru: 'Каталог настроек пока недоступен.' },
   insertPreset: { en: 'Insert template', ru: 'Вставить шаблон' },
   // секрет
+  saveBeforeSecret: { en: 'Save this entry before setting its secret.', ru: 'Сохраните карточку, затем задайте секрет.' },
   secretSet: { en: 'set', ru: 'задан' },
   secretEmpty: { en: 'not set', ru: 'не задан' },
   secretReplace: { en: 'Replace', ru: 'Заменить' },

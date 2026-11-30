@@ -105,7 +105,8 @@ class TokenTest(OpenAIStandCase):
     def current_text(self):
         # Токен вписывает человек в свой текущий файл (в умолчаниях поставки секрет ядро не использует); набор
         # сущностей текущий файл задаёт целиком — строка провайдера туда же, с токеном.
-        return lab_section(self.base_url(), dialect='openai', token='sk-1992').lstrip()
+        return lab_section(self.base_url(), dialect='openai', token='sk-1992',
+                           extra={'headers': {'X-Gateway-Route': 'lab'}}).lstrip()
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -117,6 +118,10 @@ class TokenTest(OpenAIStandCase):
         await self.settle(agent)
         _path, headers, body = self.posted()
         self.assertEqual(headers.get('Authorization'), 'Bearer sk-1992')
+        self.assertEqual(headers.get('X-Gateway-Route'), 'lab')
+        catalogue = [item for item in self.stub.requests if item[:2] == ('GET', '/v1/models')]
+        self.assertTrue(catalogue)
+        self.assertEqual(catalogue[-1][2].get('X-Gateway-Route'), 'lab')
         self.assertEqual(body['stream_options'], {'include_usage': True})
 
     async def test_the_token_lives_in_the_protected_store_not_in_the_file(self):
@@ -135,6 +140,66 @@ class TokenTest(OpenAIStandCase):
         self.add(agent, 'hi')
         await self.settle(agent)
         self.assertEqual(self.posted()[1].get('Authorization'), 'Bearer sk-1992')
+
+
+class HeaderCollisionTest(OpenAIStandCase):
+    LAB = {'dialect': 'openai', 'extra': {'headers': {'aUtHoRiZaTiOn': 'private-example'}}}
+
+    async def test_reserved_header_stops_before_transmission(self):
+        agent = self.lab_agent()
+        self.add(agent, 'hello')
+        code = 'inference.provider_configuration_error'
+        self.assertTrue(await self.wait_for(lambda: self.notifications(self.kernel, code)))
+        notice, = self.notifications(self.kernel, code)
+        self.assertIn('aUtHoRiZaTiOn', notice.payload)
+        self.assertNotIn('private-example', notice.payload)
+        self.assertFalse(self.stub.requests)
+
+
+class CredentialLifecycleTest(OpenAIStandCase):
+    LAB = {'dialect': 'openai', 'placement': 'cloud'}
+    SLOT = ('providers', 'lab', 'token')
+
+    def current_text(self):
+        return lab_section(self.base_url(), **self.LAB).lstrip() + '\nmax_parallel = 1\n'
+
+    async def test_first_key_replacement_and_clear_apply_to_live_provider(self):
+        providers = importlib.import_module('modules.inference.state').PROVIDERS
+        self.assertFalse(providers.get('lab').usable)
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse'))))
+        for value in ('first-example', 'next-example'):
+            await self.kernel.modules.kernel_set_settings_secret_async(MODULE, self.SLOT, value)
+            agent = self.lab_agent()
+            self.add(agent, 'hello')
+            await self.settle(agent)
+            self.assertEqual(self.posted()[1]['Authorization'], 'Bearer ' + value)
+        await self.kernel.modules.kernel_set_settings_secret_async(MODULE, self.SLOT, '')
+        self.assertFalse(providers.get('lab').usable)
+
+    async def test_queued_request_cannot_use_recreated_provider_key(self):
+        manager = self.kernel.modules
+        replacement = HttpStub()
+        self.addCleanup(replacement.close)
+        self.stub.on('/v1/chat/completions', Reply(200, sse_parts(fixture('content.sse')), pause=0.25))
+        await manager.kernel_set_settings_secret_async(MODULE, self.SLOT, 'first-example')
+        first, queued = self.lab_agent(), self.lab_agent()
+        self.add(first, 'first')
+        self.assertTrue(await self.wait_for(lambda: any(r[0] == 'POST' for r in self.stub.requests)))
+        self.add(queued, 'queued')
+        meta = self.acts.kernel_find_activity_atomic(queued).meta
+        self.assertTrue(await self.wait_for(lambda: meta.find_visible('inference.phase')[1] == 'queued'))
+        settings = await manager.kernel_read_settings_async(MODULE)
+        before = settings.get('providers')
+        rows = {**before, 'lab': {**before['lab'], 'base_url': replacement.base_url}}
+        settings.set_entities('providers', before, rows, {'lab': None})
+        await manager.kernel_write_settings_async(settings)
+        await manager.kernel_set_settings_secret_async(MODULE, self.SLOT, 'second-example')
+        await self.settle(first)
+        self.assertTrue(await self.wait_for(lambda: self.notifications(self.kernel, 'inference.retry_exhausted')
+                                            or self.notifications(self.kernel, 'inference.provider_unavailable')))
+        self.assertEqual([r[2].get('Authorization') for r in self.stub.requests if r[0] == 'POST'],
+                         ['Bearer first-example'])
+        self.assertFalse(replacement.requests)
 
 
 class NativeCallsTest(OpenAIStandCase):

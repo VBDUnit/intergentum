@@ -209,8 +209,9 @@ class StreamParser:
         for key in REASONING_KEYS:
             if isinstance(delta.get(key), str) and delta[key]:
                 events.append({'kind': 'text', 'field': FIELD_THINKING, 'text': delta[key]})
-        if isinstance(delta.get('content'), str) and delta['content']:
-            events.append({'kind': 'text', 'field': FIELD_CONTENT, 'text': delta['content']})
+        for key in ('content', 'refusal'):
+            if isinstance(delta.get(key), str) and delta[key]:
+                events.append({'kind': 'text', 'field': FIELD_CONTENT, 'text': delta[key]})
         for part in delta.get('tool_calls') or ():
             index = part.get('index', 0)
             entry = self._calls.setdefault(index, ['', '', ''])
@@ -256,8 +257,9 @@ def parse_whole(text):
     for key in REASONING_KEYS:
         if isinstance(message.get(key), str) and message[key]:
             events.append({'kind': 'text', 'field': FIELD_THINKING, 'text': message[key]})
-    if isinstance(message.get('content'), str) and message['content']:
-        events.append({'kind': 'text', 'field': FIELD_CONTENT, 'text': message['content']})
+    for key in ('content', 'refusal'):
+        if isinstance(message.get(key), str) and message[key]:
+            events.append({'kind': 'text', 'field': FIELD_CONTENT, 'text': message[key]})
     for call in message.get('tool_calls') or ():
         function = call.get('function') or {}
         events.append(call_event(call.get('id', ''), function.get('name', ''), function.get('arguments') or ''))

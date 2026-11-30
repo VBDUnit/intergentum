@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Действующий режим редактора читается через публичную функцию модуля."""
+from kernel.modules.errors import SettingsValueError
 from tests._support.frames import as_module
 from tests._support.settings import write_settings_async
 from tests.stand.inference._support import InferenceStandCase
@@ -30,3 +31,10 @@ class EditorSettingsTest(InferenceStandCase):
         self.assertEqual(saved.keys(), providers.keys())
         self.assertEqual(saved['lmstudio']['models'], original)
         self.assertEqual(saved['lmstudio']['max_parallel'], 2)
+
+    async def test_case_collision_is_refused_before_saving(self):
+        settings = await self.kernel.modules.kernel_read_settings_async('inference')
+        providers = settings.get('providers')
+        providers['LMSTUDIO'] = dict(providers['lmstudio'])
+        with self.assertRaisesRegex(SettingsValueError, 'lmstudio.*LMSTUDIO'):
+            settings.set('providers', providers)

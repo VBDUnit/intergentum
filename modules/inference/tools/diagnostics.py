@@ -68,7 +68,7 @@ async def get_inference_info(context=None):
         f'model: {found["model"] or "the one loaded by the provider"}',
         f'context window: {found["context_window"]} tokens; answer limit: {found["max_output"] or "unknown"} tokens',
         f'tools placement: {found["tools_placement"]}',
-        'modalities: text',
+        f'modalities: {", ".join(found["modalities"])} ({found["modalities_source"] or "unconfirmed"})',
         f'economy level: {economy}'))
 
 

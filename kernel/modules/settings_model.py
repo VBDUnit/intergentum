@@ -18,6 +18,7 @@ from collections import namedtuple
 
 from kernel.lib.settings_markup import MarkupSyntaxError, blocks, matches_secret, scan, secret_patterns
 from kernel.lib.settings_merge import merge_settings
+from kernel.lib.settings_path import dotted_key, split_key
 from kernel.lib.settings_text import parse_toml
 from kernel.modules.errors import ModuleSettingsError, SettingsValueError
 from kernel.settings import SETTINGS_STORAGE_CHANGES, SETTINGS_STORAGE_FULL_COPY
@@ -38,7 +39,7 @@ MODULE_DISABLED_PATH = (KERNEL_SECTION_MODULE, 'disabled')
 #: Что изменено в копии: значения по путям, сброшенные к умолчанию пути, стёртые секреты.
 #: Изменения копии: `values` — заданные значения, `resets`, `cleared`; `origins` — значение каждого заданного пути на
 #: момент чтения (для трёхстороннего слияния при `rebase`, ТЗ §10 п.3).
-PendingChanges = namedtuple('PendingChanges', 'values resets cleared origins')
+PendingChanges = namedtuple('PendingChanges', 'values resets cleared origins sources')
 
 _MISSING = object()
 _NUMBER_TYPES = ('int', 'float', 'percent', 'size', 'duration')
@@ -80,9 +81,13 @@ class SettingsSection:
 class Settings:
     """Копия настроек одной цели (`target` — имя модуля либо `None` — ядро)."""
 
+    # Строковая запись пути для команд, событий и полей форм.
+    format_path = staticmethod(dotted_key)
+    parse_path = staticmethod(split_key)
+
     __slots__ = ('_target', '_stamp', '_defaults_path', '_current_path', '_changed_since_start', '_storage', '_header',
                  '_defaults', '_values', '_present', '_markup', '_sections', '_entities', '_spares', '_secret_patterns',
-                 '_secrets_set', '_apply_class', '_caller', '_set', '_resets', '_cleared', '_origins')
+                 '_secrets_set', '_bindings', '_apply_class', '_caller', '_set', '_resets', '_cleared', '_origins', '_sources')
 
     # --- только чтение ---
 
@@ -142,8 +147,9 @@ class Settings:
 
     def node(self, path):
         path = _path(path)
-        value = self.get(path)
-        return self._node(path, value)
+        if self.has_secret_field(path):
+            return self._node(path, '')
+        return self._node(path, self.get(path))
 
     def nodes(self):
         """Листья и наборы сущностей в порядке файла; ключи «про запас» (без значения по умолчанию) — в конце."""
@@ -166,6 +172,23 @@ class Settings:
     def is_secret(self, path):
         """Ключ размечен секретом в умолчаниях (сам ключ, поле сущности или поле варианта)."""
         return self._is_secret(_path(path))
+
+    def has_secret_field(self, path):
+        """Секрет существует у сохранённой сущности и при отсутствии пустого поля в TOML."""
+        path = _path(path)
+        if not self._is_secret(path):
+            return False
+        if _lookup(self._values, path) is not _MISSING:
+            return True
+        root = self._entity_root(path)
+        if root is None or len(path) != len(root) + 2:
+            return False
+        spec = (self._entity_template(root) or {}).get(path[-1], {})
+        return spec.get('type') == 'secret' and isinstance(_lookup(self._values, path[:-1]), dict)
+
+    def secret_binding(self, path):
+        """Версия привязки без значения секрета для условной записи и использования."""
+        return self._bindings.get(_path(path), 'initial')
 
     def entity_root(self, path):
         """Путь набора сущностей, внутри которого лежит `path` (сам набор — тоже), либо `None`."""
@@ -194,6 +217,49 @@ class Settings:
         self._set[path] = copy.deepcopy(value)
         self._resets.discard(path)
 
+    def set_entities(self, path, before, value, sources, bindings=None):
+        """Сохранить именованные строки, указав исходное имя изменивших привязку строк (None — новая)."""
+        path = _path(path)
+        if self.entity_root(path) != path or not all(isinstance(item, dict) for item in (before, value, sources)):
+            raise SettingsValueError('ожидался именованный набор сущностей', path)
+        current = self.get(path, {})
+        touched = {name for name in set(before) | set(value)
+                   if not _unchanged(before.get(name, _MISSING), value.get(name, _MISSING))}
+        touched.update(sources)
+        if any(not isinstance(name, str) or not name or name not in value or
+               (source is not None and (not isinstance(source, str) or source not in before))
+               for name, source in sources.items()):
+            raise SettingsValueError('неверное исходное имя сущности', path)
+        used = [sources.get(name, name) for name in value if sources.get(name, name) is not None]
+        if len(used) != len(set(used)):
+            raise SettingsValueError('переименование использует одну сущность дважды', path)
+        for name, source in sources.items():
+            if source is not None and name != source and name in before and name not in used:
+                raise SettingsValueError(f'имя «{name}» уже занято другой сущностью', path)
+        touched.update(source for source in sources.values() if source is not None)
+        if any(not _unchanged(current.get(name, _MISSING), before.get(name, _MISSING)) for name in touched):
+            raise SettingsValueError('сущность изменилась с момента чтения; обновите настройки', path)
+        if bindings and any(self.secret_binding((*path, *field)) != version for field, version in bindings.items()
+                            if field[0] in touched):
+            raise SettingsValueError('привязка сущности изменилась; обновите настройки', path)
+        merged = dict(current)
+        for name in touched:
+            if name in value:
+                merged[name] = value[name]
+            else:
+                merged.pop(name, None)
+        self.set(path, merged)
+        if sources:
+            self._origins.setdefault(path, copy.deepcopy(current))
+            self._set[path] = copy.deepcopy(merged)
+            self._sources[path] = dict(sources)
+
+    def entity_secret_fields(self, root, name, row):
+        """Секретные поля сохранённой строки, включая пустые поля из шаблона."""
+        template = self._entity_template(root) or {}
+        return {key: template.get(key, {}) for key in row.keys() | template.keys()
+                if self.is_secret((*root, name, key))}
+
     def reset(self, path):
         """Вернуть умолчание: в режиме «только изменённое» ключ уходит из текущего файла."""
         path = _path(path)
@@ -206,18 +272,27 @@ class Settings:
             raise SettingsValueError(f'настройки {_name(self._target)}: у «{_dotted(path)}» нет умолчания', path)
         _assign(self._values, path, copy.deepcopy(default))
         self._set.pop(path, None)
+        self._sources.pop(path, None)
         self._resets.add(path)
+
+    def check_secret_write(self, path):
+        path = _path(path)
+        if not self.has_secret_field(path):
+            raise SettingsValueError(f'настройки {_name(self._target)}: поля «{_dotted(path)}» нет в настройках '
+                                     'либо оно не размечено секретом (#@ type = "secret")', path)
+        self._writable(path)
+        root = self._entity_root(path)
+        if root is not None:
+            self._check_entities(root, path, '', f'настройки {_name(self._target)}: «{_dotted(path)}»')
 
     def clear_secret(self, path):
         path = _path(path)
-        if not self._is_secret(path):
-            raise SettingsValueError(f'настройки {_name(self._target)}: «{_dotted(path)}» не секрет', path)
-        self._writable(path)
+        self.check_secret_write(path)
         self._cleared.add(path)
 
     def pending_changes(self):
         return PendingChanges(copy.deepcopy(self._set), frozenset(self._resets), frozenset(self._cleared),
-                              copy.deepcopy(self._origins))
+                              copy.deepcopy(self._origins), copy.deepcopy(self._sources))
 
     def copy(self):
         twin = object.__new__(Settings)
@@ -298,6 +373,16 @@ class Settings:
         if not rest:
             if not isinstance(value, dict):
                 raise SettingsValueError(f'{where} — набор сущностей: значение — таблица «имя → поля»', path)
+            if self._markup_of(root).get('name_casefold') is True:
+                names = {}
+                for name in value:
+                    if not isinstance(name, str) or not name.strip():
+                        raise SettingsValueError(f'{where}: имя сущности — непустая строка', path)
+                    folded = name.casefold()
+                    if folded in names:
+                        raise SettingsValueError(f'{where}: имена «{names[folded]}» и «{name}» совпадают '
+                                                 f'без учёта регистра', path)
+                    names[folded] = name
             for name, fields in value.items():
                 if not isinstance(fields, dict):
                     raise SettingsValueError(f'{where}: сущность «{name}» — таблица полей', path)
@@ -393,7 +478,7 @@ class Settings:
 
 
 def build_settings(*, target, defaults_text, current_values, storage, defaults_path, current_path, stamp,
-                   changed_since_start, secrets_set=frozenset(), apply_class=None, caller=None):
+                   changed_since_start, secrets_set=frozenset(), bindings=None, apply_class=None, caller=None):
     """Собрать копию: умолчания (текст с разметкой) + текущие значения (разобранный текущий файл, `{}` — файла нет).
     `secrets_set` — пути секретов (части строками), у которых значение задано; `apply_class(имя)` — класс применения ключа ядра;
     `caller` — кто читает (поле «только для чтения» пишет только сам модуль). Вернуть `(Settings, MergeResult)`."""
@@ -443,8 +528,8 @@ def build_settings(*, target, defaults_text, current_values, storage, defaults_p
                        ('_present', copy.deepcopy(current_values)), ('_markup', markup), ('_sections', sections),
                        ('_entities', frozenset(entities)), ('_spares', frozenset(spares)),
                        ('_secret_patterns', frozenset(patterns)),
-                       ('_secrets_set', frozenset(secrets_set)), ('_apply_class', apply_class), ('_caller', caller),
-                       ('_set', {}), ('_resets', set()), ('_cleared', set()), ('_origins', {})):
+                       ('_secrets_set', frozenset(secrets_set)), ('_bindings', bindings or {}), ('_apply_class', apply_class), ('_caller', caller),
+                       ('_set', {}), ('_resets', set()), ('_cleared', set()), ('_origins', {}), ('_sources', {})):
         object.__setattr__(settings, name, item)
     return settings, result
 

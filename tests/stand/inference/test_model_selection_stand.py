@@ -3,8 +3,11 @@
 """Выбор назначения запроса через настоящий HTTP и акт каталога."""
 import importlib
 import json
+import os
 
 from kernel.entities.chunks import TextChunk
+from tests._support import world
+from tests._support.settings import current_settings_path
 from tests._support.module_packages import load_modules
 from tests._support.waiting import within
 from tests.stand.graphics3d.test_inference_overview import MODULES, module_set
@@ -72,6 +75,10 @@ class SwitchWithAttachmentsTest(SwitchModelTest):
 
     def load_modules(self):
         self.addAsyncCleanup(self._shutdown_pool)
+        # Проверяем выбор экземпляра и доставку обоих PNG. Семь видов STL рендерятся штатным конвертером.
+        path = current_settings_path(self.settings_dir, 'graphics3d')
+        world.makedirs(os.path.dirname(path), exist_ok=True)
+        world.write_text(path, '[views]\nsize = 64\n')
         load_modules(self.kernel, module_set(), {name: {'critical': True} for name in MODULES})
 
     async def _shutdown_pool(self):

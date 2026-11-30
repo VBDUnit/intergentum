@@ -9,6 +9,10 @@
 BODY_HEAD = 192
 
 
+class ProviderConfigurationError(OSError):
+    """Параметры подключения требуют исправления до отправки запроса."""
+
+
 class ProviderHTTPError(OSError):
     """Сервер ответил кодом ошибки."""
 

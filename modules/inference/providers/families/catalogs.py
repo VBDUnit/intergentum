@@ -13,6 +13,8 @@
 JSON здесь — чужой протокол (граница линтера `modules/inference/providers/`)."""
 import dataclasses
 import json
+import re
+from urllib.parse import urlsplit
 
 TEXT_PLAIN = 'text/plain'
 MODALITY_TEXT = 'text'
@@ -305,8 +307,14 @@ class BedrockModels(ModelSource):
     id_key = 'modelId'
 
     def url(self, base_url):
-        root = base_url.rstrip('/').replace('://bedrock-runtime.', '://bedrock.', 1)
-        return root + '/foundation-models'
+        url = urlsplit(base_url.rstrip('/'))
+        host = url.hostname or ''
+        # Только штатные адреса AWS имеют парный управляющий хост. Шлюз обслуживает оба маршрута сам.
+        if url.scheme == 'https' and url.username is None and re.fullmatch(
+                r'bedrock-runtime(?:-fips)?\.[a-z0-9-]+\.(?:amazonaws\.com(?:\.cn)?|api\.aws)', host):
+            control = host.replace('bedrock-runtime', 'bedrock', 1)
+            url = url._replace(netloc=control if url.port is None else f'{control}:{url.port}')
+        return url.geturl() + '/foundation-models'
 
     def parse(self, text):
         out = []

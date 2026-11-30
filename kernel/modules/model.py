@@ -105,6 +105,7 @@ class ModuleSettingsChangedPayload(EventPayload):
     module: str = ''
     values: dict = dataclasses.field(default_factory=dict)
     changed: tuple = ()
+    secret_status: dict = dataclasses.field(default_factory=dict)
 
     def validated(self, schema):
         from kernel.lib.validation import validate

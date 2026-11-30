@@ -24,51 +24,26 @@
 Как узнать «задан ли» у секрета: ответ тула пишет признак словом на языке системы («задан» / «set»). Пока у ответа
 `full` нет признака значением (вопрос к сессии базовых тулов), слово сверяется с обоими языками; незнакомое — «не
 известно» (`None`)."""
-from kernel.modules import STATE_LOADED
+from kernel.modules import STATE_LOADED, Settings
 
 from modules.gui.contributions.contracts import contributions
 from modules.gui.server.calls import DONE, REFUSED
 from modules.gui.server.commands import FUNCTION, TOOL, Refused
 from modules.gui.server.channel import notice
 
+split_key = Settings.parse_path
+
 KERNEL = 'kernel'
 READ_TOOL = 'read_settings'
 WRITE_TOOL = 'write_settings'
 SECRET_TOOL = 'write_secret_setting'
 IS_ALLOWED = 'recognizer_is_tool_allowed'
-QUOTE = '"'
 #: Поля, которые окно показывает только для чтения: выключатель модуля тул настроек не пишет (письмо головной 02.11 —
 #: выключенный модуль пропадает из системы, вернуть его из окна было бы нечем; включают и выключают правкой файла).
 READ_ONLY = frozenset({('module', 'disabled')})
 #: Признак «секрет задан» в ответе тула чтения — словом языка системы (банк текстов модуля базовых тулов).
 SECRET_SET_WORDS = frozenset(('set', 'задан'))
 SECRET_UNSET_WORDS = frozenset(('not set', 'не задан'))
-
-
-def split_key(key):
-    """Ключ ответа тула («части через точку; часть с точкой — в двойных кавычках») → кортеж частей. Неверный ключ —
-    `ValueError`."""
-    parts, current, quoted, closed = [], [], False, False
-    for char in key:
-        if char == QUOTE:
-            if quoted:
-                closed = True
-            elif current:
-                raise ValueError(f'кавычка посреди части ключа «{key}»')
-            quoted = not quoted
-        elif char == '.' and not quoted:
-            parts.append(''.join(current))
-            current, closed = [], False
-        elif closed:
-            raise ValueError(f'после закрывающей кавычки в ключе «{key}» — не точка')
-        else:
-            current.append(char)
-    if quoted:
-        raise ValueError(f'незакрытая кавычка в ключе «{key}»')
-    parts.append(''.join(current))
-    if not all(parts):
-        raise ValueError(f'пустая часть ключа «{key}»')
-    return tuple(parts)
 
 
 def secret_flag(word):
@@ -111,6 +86,8 @@ def window_shape(answer):
                 item['apply'] = str(entry['apply'])
             if isinstance(entry.get('secrets'), dict):
                 item['secrets'] = {str(name): secret_flag(word) for name, word in entry['secrets'].items()}
+            if isinstance(entry.get('bindings'), dict):
+                item['bindings'] = _plain(entry['bindings'])
             if isinstance(entry.get('entity_write'), dict):
                 item['entity_write'] = _plain(entry['entity_write'])
         settings.append(item)
@@ -170,6 +147,20 @@ def _entity_value(shape, path, value):
                 if isinstance(row, dict):
                     return _same(row.get(path[-1], spec['default']), spec['default'] if value is None else value)
     return False
+
+
+def _edit_applied(shape, edit):
+    path = edit['path']
+    if 'sources' not in edit:
+        return _entity_value(shape, path, edit['value'])
+    missing = object()
+    before, wanted = edit['before'], edit['value']
+    current = next((e.get('value') for e in shape['settings'] if e['path'] == list(path)), None)
+    if not all(isinstance(item, dict) for item in (current, before, wanted, edit['sources'])):
+        return False
+    return all(_same(current.get(n, missing), wanted.get(n, missing))
+               for n in before.keys() | wanted.keys() if n in edit['sources'] or
+               not _same(before.get(n, missing), wanted.get(n, missing)))
 
 
 def secret_state(shape, key):
@@ -274,10 +265,12 @@ class SettingsWindow:
             changes[pair[0]] = coerced(self._last.get(target), pair[0], _plain(pair[1]))
         sparse = []
         for edit in edits:
-            if not isinstance(edit, dict) or set(edit) != {'path', 'before', 'value'}:
+            if not isinstance(edit, dict) or set(edit) not in (
+                    {'path', 'before', 'value'}, {'path', 'before', 'value', 'sources'},
+                    {'path', 'before', 'value', 'sources', 'bindings'}):
                 raise Refused('bad_changes')
             path = edit['path']
-            if not isinstance(path, (list, tuple)) or len(path) < 3 or not all(
+            if not isinstance(path, (list, tuple)) or len(path) < (1 if 'sources' in edit else 3) or not all(
                     isinstance(part, str) and part for part in path):
                 raise Refused('bad_changes')
             sparse.append(_plain(edit))
@@ -285,15 +278,27 @@ class SettingsWindow:
         text = self._ctx.kernel_dump_yaml_non_atomic(operations)
 
         async def job():
-            outcome = await self._server.calls.run(WRITE_TOOL, (('target', target), ('changes', text)))
+            receipt = any('sources' in edit for edit in sparse)
+            arguments = [('target', target), ('changes', text)]
+            if receipt:
+                arguments.append(('receipt', 'true'))
+            outcome = await self._server.calls.run(WRITE_TOOL, tuple(arguments))
             if outcome.status != DONE:
                 return outcome.status, outcome.reason, outcome.text, None
             shape, _ = await self._read(target)
+            if receipt and not self._confirmed(outcome, {'written': True}):
+                return REFUSED, 'not_applied', outcome.text, {'settings': shape}
             if shape is not None and all(applied(shape, key, value) for key, value in changes.items()) and all(
-                    _entity_value(shape, edit['path'], edit['value']) for edit in sparse):
+                    _edit_applied(shape, edit) for edit in sparse):
                 return DONE, None, outcome.text, {'settings': shape}
             return REFUSED, 'not_applied', outcome.text, {'settings': shape}
         return self._accept(command, job)
+
+    def _confirmed(self, outcome, expected):
+        try:
+            return self._ctx.kernel_load_yaml_non_atomic(outcome.text) == expected
+        except ValueError:
+            return False
 
     async def write_secret_setting(self, args, command):
         target = self._target(args)
@@ -306,10 +311,16 @@ class SettingsWindow:
             raise Refused('bad_changes', str(error)) from None
 
         async def job():
-            outcome = await self._server.calls.run(SECRET_TOOL, (('target', target), ('field', field), ('value', value)))
+            arguments = [('target', target), ('field', field), ('value', value)]
+            binding = args.get('binding')
+            if binding is not None:
+                arguments.append(('binding', binding))
+            outcome = await self._server.calls.run(SECRET_TOOL, tuple(arguments))
             if outcome.status != DONE:
                 return outcome.status, outcome.reason, outcome.text, None
             shape, _ = await self._read(target)
+            if binding is not None and not self._confirmed(outcome, {'written': True, 'binding': binding}):
+                return REFUSED, 'not_applied', outcome.text, {'settings': shape}
             if shape is not None and secret_state(shape, field) is bool(value):
                 return DONE, None, outcome.text, {'settings': shape}
             return REFUSED, 'not_applied', outcome.text, {'settings': shape}

@@ -71,7 +71,7 @@ class ModelInfo:
     prices: dict = dataclasses.field(default_factory=dict)      # с ключом `source`: адрес карточки или `model`
     #: Окно сказали оператор или поставщик; `False` — `context_window` лишь консервативное умолчание (решение 03.11).
     context_window_known: bool = False
-    modalities_known: bool = False
+    modalities_source: str = ''
     base_name: str = ''
 
 
@@ -112,7 +112,7 @@ def load_sampling(ctx, folder):
 
 
 CARDS_FILE = os.path.join('data', 'models.toml')
-CARD_FIELDS = frozenset({'match', 'source', 'note', 'sampling', 'prices'})
+CARD_FIELDS = frozenset({'match', 'source', 'note', 'sampling', 'prices', 'modalities'})
 #: Цены модели за 1 млн токенов (заявка бюджетов 02.11 — «автоденьги»): вход, выход, чтение и запись кеша; у цены —
 #: валюта и дата (цены устаревают — дата обязательна, чтобы видеть, насколько).
 PRICE_RATES = ('input', 'output', 'cached_read', 'cache_write')
@@ -132,6 +132,8 @@ class Card:
     sampling: dict
     trees: tuple
     prices: dict = dataclasses.field(default_factory=dict)
+
+    modalities: tuple = ()
 
     def fits(self, name):
         return any(tree.check(name) is True for tree in self.trees)
@@ -196,11 +198,14 @@ def _cards_of(ctx, path, where, ranges):
         source = card.get('source')
         if not isinstance(source, str) or not source:
             raise ValueError(f'{label}: нет source — адреса карточки производителя')
+        modalities = card.get('modalities', [])
+        if not isinstance(modalities, list) or not all(isinstance(kind, str) and kind for kind in modalities):
+            raise ValueError(f'{label}: modalities — список имён входных модальностей')
         trees = tuple(ctx.kernel_parse_assertion_tree_non_atomic(
             {'assert': 'str.matches_wildcard', 'pattern': pattern.lower()}, 'structure') for pattern in match)
         out.append(Card(match=tuple(match), source=source, note=str(card.get('note', '')),
                         sampling=check_sampling(label, card.get('sampling', {}), ranges), trees=trees,
-                        prices=check_prices(label, card.get('prices', {}))))
+                        prices=check_prices(label, card.get('prices', {})), modalities=tuple(modalities)))
     return out
 
 
@@ -247,8 +252,11 @@ def model_info(settings, quirks, model, cards=(), live=None, *, placement=''):
     known = bool(override and override.context_window) or bool(live is not None and live.context_window)
     window = (override.context_window if override and override.context_window
               else live.context_window if live is not None and live.context_window else DEFAULT_CONTEXT_WINDOW)
-    modalities = (tuple(override.modalities) if override and override.modalities
-                  else tuple(live.modalities) if live is not None and live.modalities else DEFAULT_MODALITIES)
+    modalities, modalities_source = DEFAULT_MODALITIES, ''
+    for record, source in ((override, SOURCE_MODEL), (live, 'provider'), (card, SOURCE_CARD)):
+        if record is not None and record.modalities:
+            modalities, modalities_source = tuple(record.modalities), source
+            break
     return ModelInfo(name=model, context_window=window,
                      max_output=override.max_output if override else 0,
                      tools_placement=(override.tools_placement if override and override.tools_placement
@@ -259,7 +267,7 @@ def model_info(settings, quirks, model, cards=(), live=None, *, placement=''):
                      modalities=modalities,
                      limits=dict(override.limits) if override else {},
                      prices=_prices(override, card), context_window_known=known, base_name=base_name,
-                     modalities_known=bool((override and override.modalities) or (live and live.modalities)))
+                     modalities_source=modalities_source)
 
 
 def _prices(override, card):

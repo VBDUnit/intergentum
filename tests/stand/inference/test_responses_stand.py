@@ -33,6 +33,22 @@ class ResponsesCase(OpenAIChatCase):
 
 
 class ParserTest(ResponsesCase):
+    async def test_refusal_survives_snapshots_without_repeated_text(self):
+        item = {'type': 'message', 'content': [{'type': 'refusal', 'refusal': 'Cannot comply.'}]}
+        final = {'type': 'response.completed', 'response': {'status': 'completed', 'output': [item]}}
+        delta = [{'type': 'response.refusal.delta', 'delta': text} for text in ('Cannot ', 'comply.')]
+        done = {'type': 'response.output_item.done', 'item': item}
+        for records in ([*delta, done, final], [done, final], [final]):
+            parser = self.adapter.parser({})
+            events = []
+            for record in records:
+                parser.feed('data: ' + json.dumps(record))
+                events.extend(parser.feed(''))
+            events.extend(parser.close())
+            self.assertEqual(self.texts(events, 'content'), 'Cannot comply.')
+        whole = self.adapter.parse_whole(json.dumps(final['response']))
+        self.assertEqual(self.texts(whole, 'content'), 'Cannot comply.')
+
     async def test_text_finish_and_usage(self):
         events = self.parse('responses_content.sse')
         self.assertEqual(self.texts(events, 'content'), 'Hello, мир')

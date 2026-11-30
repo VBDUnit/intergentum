@@ -177,6 +177,7 @@ class Meter:
         self.output = 0                 # порционные инкременты: обрыв не теряет счёт
         self.reported = {}              # что сказал провайдер в финале
         self.finish = None
+        self.blocked = False
         self.sent_input = None          # вход по сборке при отправке (токены ядра) — оценка, если провайдер промолчит
 
     def portion(self, events, at):
@@ -192,6 +193,7 @@ class Meter:
                 if isinstance(reported, str) and reported:
                     self.reported_model = reported
                 self.finish = event.get('reason')
+                self.blocked = event.get('blocked') is True
                 self.reported = dict(event.get('usage') or {})
         self.series.portion(self.output - previous_output, at)
 

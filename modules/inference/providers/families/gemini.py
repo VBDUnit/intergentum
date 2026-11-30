@@ -137,6 +137,7 @@ class _Reader:
 
     def __init__(self):
         self.calls = 0
+        self.blocked = False
 
     def events(self, response):
         if 'error' in response:
@@ -163,7 +164,15 @@ class _Reader:
                 else:
                     out.append({'kind': 'tool_call', 'id': call_id, 'name': call.get('name', ''),
                                 'arguments': arguments})
-        return out, candidate.get('finishReason')
+        reason = candidate.get('finishReason')
+        feedback = response.get('promptFeedback') or {}
+        if feedback.get('blockReason'):
+            self.blocked = True
+            reason = feedback['blockReason']
+        elif reason in ('SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'IMAGE_SAFETY',
+                        'IMAGE_PROHIBITED_CONTENT', 'IMAGE_RECITATION'):
+            self.blocked = True
+        return out, reason
 
 
 class StreamParser:
@@ -194,7 +203,8 @@ class StreamParser:
         self._closed = True
         if self._finish is None:
             raise ConnectionResetError('поток провайдера оборвался до finishReason')
-        return events + [{'kind': 'finish', 'reason': self._finish, 'usage': self._usage}]
+        return events + [{'kind': 'finish', 'reason': self._finish, 'usage': self._usage,
+                          'blocked': self._reader.blocked}]
 
     def _dispatch(self):
         if not self._data:
@@ -223,10 +233,11 @@ def parse_whole(text):
         raise ConnectionResetError(f'ответ провайдера — не JSON ({text[:92]!r})') from None
     if not isinstance(response, dict):
         raise ConnectionResetError('ответ провайдера — не объект')
-    events, finish = _Reader().events(response)
+    reader = _Reader()
+    events, finish = reader.events(response)
     usage = usage_rows(response['usageMetadata']) if isinstance(response.get('usageMetadata'), dict) else None
     return events + [{'kind': 'finish', 'reported_model': response.get('modelVersion'),
-                      'reason': finish or 'STOP', 'usage': usage}]
+                      'reason': finish or 'STOP', 'usage': usage, 'blocked': reader.blocked}]
 
 
 class GeminiFamily(family.Family):

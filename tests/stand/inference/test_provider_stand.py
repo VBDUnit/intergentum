@@ -473,7 +473,10 @@ class DiscoveryFailureTest(ProviderStandCase):
 
     async def test_a_silent_provider_is_asked_once_per_term(self):
         selector = {'provider': 'lab', 'model': {'name': 'lab-big'}}
-        await self.wait_for(lambda: self.notifications(self.kernel, 'inference.models_warm_failed'), 5.0)
+        def warm_finished():
+            return any('«lab»' in str(notice.payload)
+                       for notice in self.notifications(self.kernel, 'inference.models_warm_failed'))
+        self.assertTrue(await self.wait_for(warm_finished, 5.0), 'завершился стартовый опрос lab')
         warm = len(self.lab_listings())                 # предзагрузка при старте: неудача без памяти (решение 03.11)
         agent = self.agent(adjust={'provider': [selector, 'dummy']})
         for turn in range(3):
@@ -506,7 +509,10 @@ class AcceptedTypesTest(ProviderStandCase):
                                                                              agent)
 
     async def test_a_seeing_model_accepts_images(self):
-        types = self.provider_for(self.agent())['accepted_types']
+        selected = self.provider_for(self.agent())
+        self.assertEqual(selected['modalities_source'], 'model')
+        self.assertEqual(selected['modalities'], ['text', 'image'])
+        types = selected['accepted_types']
         self.assertIn('text/plain', types)
         self.assertIn('image/png', types)
 

@@ -193,6 +193,19 @@ class BuiltinBaseTest(CardsStandCase):
 
 
 class BuiltinMatchTest(CardsStandCase):
+    def test_explicit_live_modalities_win_over_builtin_vision_card(self):
+        from modules.inference import state
+        from modules.inference.providers.knowledge import model_info
+        from modules.inference.providers.families.catalogs import ModelFacts
+
+        def info(name, live=None):
+            return model_info(state.SETTINGS, state.DIALECTS['openai'], name, state.CARDS, live)
+
+        self.assertIn('image', info('gpt-4o').modalities)
+        self.assertEqual(info('gpt-4o').modalities_source, 'card')
+        self.assertEqual(info('gpt-4o', ModelFacts('gpt-4o', modalities=('text',))).modalities, ('text',))
+        self.assertEqual(info('unknown-model').modalities_source, '')
+
     MODEL = 'Qwen/Qwen3-Coder-30B-A3B-Instruct'      # так модель называют поставщики (LM Studio, OpenRouter)
 
     async def test_local_defaults_override_two_parameters_of_the_builtin_card(self):

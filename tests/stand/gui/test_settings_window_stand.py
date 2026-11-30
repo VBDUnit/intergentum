@@ -180,3 +180,58 @@ class EntitiesTest(SettingsWindowCase):
         peers = self.entry(written['value']['settings'], 'peers')
         self.assertEqual((peers['value']['one']['url'], peers['value']['two']['url']), ('b', 'c'))
         self.assertTrue(peers['secrets'].get('one.token'), 'секрет сущности пережил запись набора')
+
+class ProviderSetupTest(SettingsWindowCase):
+    WITH_INFERENCE = True
+    TABLE = {**SettingsWindowCase.TABLE, 'inference': {'critical': True}}
+
+    async def test_first_key_for_provider_added_through_settings(self):
+        target = 'inference'
+        shape = (await self.result_of('read_settings', target=target))['value']
+        providers = self.entry(shape, 'providers')['value']
+        providers['team.cloud'] = {'family': 'OPENAI_CHAT', 'dialect': 'openai', 'placement': 'cloud',
+                                   'base_url': 'https://example.invalid/v1', 'default_model': 'example'}
+        saved = await self.result_of('write_settings', target=target, changes=[['providers', providers]])
+        self.assertEqual(saved['status'], 'done', saved['text'])
+        saved = await self.result_of('write_secret_setting', target=target, field='providers."team.cloud".token',
+                                     value='offline-example')
+        self.assertEqual(saved['status'], 'done', saved['text'])
+        flags = self.entry(saved['value']['settings'], 'providers')['secrets']
+        self.assertTrue(flags['"team.cloud".token'])
+        self.assertNotIn('offline-example', repr(saved))
+        self.assertNotIn('offline-example', repr(self.current(target)))
+
+    async def test_rename_copy_and_stale_secret_replacement(self):
+        target = 'inference'
+        shape = (await self.result_of('read_settings', target=target))['value']
+        entry = self.entry(shape, 'providers')
+        rows = {**entry['value'], 'team.dev': {'family': 'OPENAI_CHAT', 'base_url': 'https://test.invalid/v1'}}
+        saved = await self.result_of('write_settings', target=target, changes=[['providers', rows]])
+        self.assertEqual(saved['status'], 'done', saved['text'])
+        entry = self.entry(saved['value']['settings'], 'providers')
+        key = '"team.dev".token'
+        old = entry['bindings'][key]
+        async def token(name, binding, value):
+            return await self.result_of('write_secret_setting', target=target, field=name,
+                                        binding=binding, value=value)
+        async def edit(before, after, sources):
+            result = await self.result_of('write_settings', target=target, entity_changes=[
+                {'path': ['providers'], 'before': before, 'value': after, 'sources': sources}])
+            self.assertEqual(result['status'], 'done', result['text'])
+            return self.entry(result['value']['settings'], 'providers')
+
+        written = await token('providers.' + key, old, 'first-example')
+        self.assertEqual(written['status'], 'done', written['text'])
+        moved = dict(rows)
+        moved['renamed'] = moved.pop('team.dev')
+        moved['duplicate'] = dict(moved['renamed'])
+        entry = await edit(rows, moved, {'renamed': 'team.dev', 'duplicate': None})
+        self.assertTrue(entry['secrets']['renamed.token'])
+        self.assertFalse(entry['secrets']['duplicate.token'])
+        new = {**moved, 'team.dev': dict(moved['renamed'])}
+        entry = await edit(moved, new, {'team.dev': None})
+        self.assertFalse(entry['secrets'][key])
+        self.assertEqual((await token('providers.' + key, entry['bindings'][key], 'next-example'))['status'], 'done')
+        stale = await token('providers.' + key, old, 'stale-example')
+        self.assertEqual(stale['status'], 'refused')
+        self.assertNotIn('stale-example', repr(stale))

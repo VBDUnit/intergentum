@@ -21,13 +21,15 @@ priority = 199
 
 #@ type = "entities"
 #@ title = { ru = "Провайдеры", en = "Providers" }
+#@ help = { ru = "После изменения карточек рекомендуем перезапустить систему. Если вы переименовали провайдера, укажите новое имя у агентов, которые выбирали его явно.", en = "We recommend restarting after editing provider entries. If you rename a provider, update agents that select it by name." }
 #@ item = { ru = "провайдер", en = "provider" }
 #@ label = "base_url"
+#@ name_casefold = true
 #@ template.family = { default = "OPENAI_CHAT", values = ["OPENAI_CHAT", "ANTHROPIC", "GEMINI", "OLLAMA_NATIVE", "OPENAI_RESPONSES", "COHERE", "BEDROCK"] }
 #@ template.dialect = { default = "generic", values = ["lmstudio", "llamacpp", "openrouter", "openai", "generic", "anthropic", "gemini", "ollama", "deepseek", "vllm", "groq", "mistral", "azure_openai", "xai", "together", "fireworks", "cerebras", "perplexity", "ollama_openai", "gemini_openai", "openai_responses", "azure_responses", "cohere", "bedrock"] }
 #@ template.placement = { default = "local", values = ["local", "cloud"] }
-#@ template.base_url = { default = "" }
-#@ template.token = { type = "secret", default = "" }
+#@ template.base_url = { default = "", help = { ru = "Смена сервера, порта или схемы сбрасывает ключ. При изменении пути на том же сервере ключ сохраняется.", en = "Changing the host, port or scheme clears the key. Editing the path on the same origin keeps it." } }
+#@ template.token = { type = "secret", default = "", bind_origin = "base_url", help = { ru = "Сначала сохраните карточку. Для уже работающего подключения установка, замена и очистка ключа действуют со следующего запроса.", en = "Save the entry first. For an active connection, setting, replacing or clearing the key takes effect on the next request." } }
 #@ template.enabled = { default = true }
 #@ template.models = { default = ["*"] }
 #@ template.default_model = { default = "", title = { ru = "Модель по умолчанию", en = "Default model" }, help = { ru = "Оставьте пустым для автоматического выбора, когда подходит ровно одна модель. Если подходят несколько, укажите ID.", en = "Leave empty to select a model automatically when exactly one matches. If several match, enter an ID." } }

@@ -16,7 +16,7 @@ from kernel.channels.kinds import SCOPE_WORLD
 from kernel.launch_config import LaunchConfiguration
 from kernel.lib.cipher import suite, x25519
 from kernel.modules import protected_remote as remote
-from kernel.modules.errors import ProtectedSettingsLimitError, ProtectedSettingsUnavailableError
+from kernel.modules.errors import ModuleSettingsError, ProtectedSettingsLimitError, ProtectedSettingsUnavailableError
 from kernel.serialization import kernel_serialize_value_non_atomic
 from tests._support import world
 from tests.contract.kernel.modules_manager._support import set_dir, writable_set_folder
@@ -130,6 +130,28 @@ class ParentServesContainerTest(_ContainerCase):
         self.assertIs(remote.open_reply(key, answer.result), True)
         self.assertFalse(world.exists(os.path.join(self.module_dir, 'settings.bin')), 'сброс снёс файл родителя')
 
+    async def test_owner_checks_the_destination_on_secret_reads_and_writes(self):
+        settings_file = os.path.join(self.module_dir, 'settings.toml')
+        self.addCleanup(world.remove, settings_file)
+        world.write_text(settings_file,
+            '[module]\nname = "store_owner"\n#@ type = "entities"\n'
+            '#@ template.token = {type = "secret", default = "", bind_origin = "url"}\n'
+            '#@ template.url = {default = ""}\n[peers]\n[peers.old]\nurl = "https://a.example/v1"\n')
+        path = ('peers', 'old', 'token')
+        body = {**remote.set_body(OWNER, path, TOKEN), 'settings_field': True, 'expected': 'initial',
+                'origin_guard': ('https', 'a.example', 443)}
+        answer, key = await self.call(remote.KIND_SET, body)
+        self.assertIsNone(remote.open_reply(key, answer.result))
+        answer, key = await self.call(remote.KIND_SET, {**body, 'value': '', 'origin_guard': ('https', 'b.example', 443)})
+        with self.assertRaisesRegex(ModuleSettingsError, 'адрес'):
+            remote.open_reply(key, answer.result)
+        read = {'module': OWNER, 'path': path, 'settings_field': True, 'expected': 'initial'}
+        answer, key = await self.call(remote.KIND_GET, {**read, 'destination': 'https://b.example/v1'})
+        with self.assertRaisesRegex(ProtectedSettingsUnavailableError, 'адрес'):
+            remote.open_reply(key, answer.result)
+        answer, key = await self.call(remote.KIND_GET, {**read, 'destination': 'https://a.example/v2'})
+        self.assertEqual(remote.open_reply(key, answer.result), (True, TOKEN))
+
     async def test_nothing_in_clear_text_on_the_wire(self):
         body = remote.set_body(OWNER, ('very_visible_key_name',), TOKEN)
         payload, _key = remote.seal_request(remote.KIND_SET, body, await self.parent_public(), EPHEMERAL, FRESH)
@@ -188,9 +210,9 @@ class ParentWithContainersOffTest(_ContainerCase):
 class _ChildCase(_ContainerCase):
     """Ядро ребёнка в контейнере; родитель — собеседник на канале вверх, отвечает разметкой ядра."""
 
-    def child_kernel(self, *, same_machine=False, announce=True):
-        kernel, up, path = self.store_kernel(uplink=PROTOCOL_NATIVE,
-                                             launch=LaunchConfiguration.parse(['--root_room=channel']))
+    def child_kernel(self, *, same_machine=False, announce=True, settings_dir=None):
+        launch = LaunchConfiguration(root_room='channel', settings_dir=settings_dir)
+        kernel, up, path = self.store_kernel(uplink=PROTOCOL_NATIVE, launch=launch)
         if announce:
             up.send_object(report(PARENT, same_machine=same_machine))
         return kernel, up, path
@@ -215,6 +237,54 @@ class _ChildCase(_ContainerCase):
 
 
 class ChildInContainerTest(_ChildCase):
+    async def test_parent_owns_the_binding_and_child_owns_ordinary_settings(self):
+        folder = self.tmp_dir()
+        kernel, up, path = self.child_kernel(settings_dir=folder)
+        current = os.path.join(folder, 'modules', OWNER, 'settings.toml')
+        # Разметка изменяется в копии фикстуры, дверь настроек перечитывает поставку.
+        settings_file = os.path.join(path, 'settings.toml')
+        self.addCleanup(world.remove, settings_file)
+        world.write_text(settings_file, '[module]\nname = "store_owner"\n'
+            '#@ type = "entities"\n#@ template.token = {type = "secret", default = ""}\n'
+            '#@ template.limit = {default = 1}\n[peers]\n[peers.old]\nlimit = 1\ntoken = ""\n')
+        async def status_reply():
+            unit = await up.next_unit_async(ours, seconds=WAIT)
+            asked = unit.value
+            body, key = remote.open_request(asked.kind, asked.payload, PEER_PRIVATE)
+            self.assertTrue(body['settings_status'])
+            up.send_object(reply_to(asked, PARENT, result=remote.seal_reply(
+                key, remote.ok(((('peers', 'old', 'token'), True, 'parent-version'),)), FRESH)))
+
+
+        async def read():
+            task = asyncio.create_task(kernel.modules.kernel_read_settings_async(OWNER))
+            await status_reply()
+            return await asyncio.wait_for(task, WAIT)
+
+        first = asyncio.create_task(kernel.modules.kernel_read_settings_async(OWNER))
+        await self.serve(up)
+        await status_reply()
+        settings = await asyncio.wait_for(first, WAIT)
+        self.assertTrue(settings.node(('peers', 'old', 'token')).secret_set)
+        before = settings.get('peers')
+        for after, sources in (({'new': before['old']}, {'new': 'old'}), ({}, {})):
+            settings = await read()
+            settings.set_entities('peers', before, after, sources)
+            task = asyncio.create_task(kernel.modules.kernel_write_settings_async(settings))
+            await status_reply()
+            with self.assertRaisesRegex(ModuleSettingsError, 'мир-владелец'):
+                await asyncio.wait_for(task, WAIT)
+            self.assertFalse(world.exists(current))
+        settings = await read()
+        settings.set(('peers', 'old', 'limit'), 2)
+        task = asyncio.create_task(kernel.modules.kernel_write_settings_async(settings))
+        await status_reply()                         # проверка изменений
+        await status_reply()                         # снимок для события после записи
+        await asyncio.wait_for(task, WAIT)
+        self.assertEqual((await read()).get(('peers', 'old', 'limit')), 2)
+        self.assertTrue(world.exists(current))
+        self.assertFalse(world.exists(os.path.join(os.path.dirname(current), 'settings.bin')))
+
     async def test_async_get_goes_to_the_parent(self):
         kernel, up, path = self.child_kernel()
         task = asyncio.ensure_future(self.ctx().kernel_get_protected_setting_async(('providers', 'claude')))

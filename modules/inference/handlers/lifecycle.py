@@ -50,6 +50,7 @@ async def warm_model_lists(ctx):
     """Списки моделей поставщиков — сразу после загрузки (решение владельца 03.11): окно модели нужно роли уже при
     рождении первого агента. Неответ — WARNING опроса и память неудачи, как у опроса генерации."""
     now = bank.now(ctx)
+    await state.PROVIDERS.refresh_remote(ctx)
     await selection.discover(ctx, selection.lists_to_warm(now), now, warm=True)
 
 

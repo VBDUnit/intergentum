@@ -8,21 +8,24 @@
 не запущен), прочие сетевые обрывы и 5xx, событие ошибки в теле без такого признака — сбой движка (`terminated`,
 `fetch failed`, выгрузка модели: решение владельца 10.11, трасса `stable`). Зря повторить плохой запрос — несколько
 лишних попыток в пределах `retry_max`; зря не повторить сбой движка — агент (узел графа) стоит молча."""
-from modules.inference.providers.errors import ProviderHTTPError, StreamBodyError
+from modules.inference.providers.errors import ProviderConfigurationError, ProviderHTTPError, StreamBodyError
 
+KIND_CONFIGURATION = 'configuration'
 KIND_REJECTED = 'rejected'
 KIND_TEMPLATE = 'template'
 KIND_BODY = 'body'
 KIND_THROTTLED = 'throttled'
 KIND_UNREACHABLE = 'unreachable'
 KIND_NETWORK = 'network'
-FINAL = (KIND_REJECTED, KIND_TEMPLATE, KIND_BODY)
+FINAL = (KIND_CONFIGURATION, KIND_REJECTED, KIND_TEMPLATE, KIND_BODY)
 #: Признаки ошибки рендера шаблона в теле 500 (арх §8.2).
 TEMPLATE_SIGNS = ('Jinja Exception', 'must be at the beginning', 'roles must alternate', 'jinja template')
 RETRIABLE_4XX = (408, 429)
 
 
 def classify(error, quirks):
+    if isinstance(error, ProviderConfigurationError):
+        return KIND_CONFIGURATION
     if isinstance(error, StreamBodyError):
         body = error.body.casefold()
         final = quirks.stream_error_in_body and any(sign.casefold() in body for sign in quirks.body_error_final_signs)

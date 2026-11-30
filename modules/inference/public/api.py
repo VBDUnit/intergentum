@@ -59,6 +59,8 @@ def _picked(regs):
             'context_window_known': info.context_window_known if info else False,
             'max_output': info.max_output if info else 0,
             'tools_placement': info.tools_placement if info else None, 'continuation': _continuation(provider, info),
+            'modalities': list(info.modalities if info else knowledge.DEFAULT_MODALITIES),
+            'modalities_source': info.modalities_source if info else '',
             'accepted_types': list(families.family_of(provider.family).accepted_types(
                 info.modalities if info else knowledge.DEFAULT_MODALITIES)),
             'reason': None}

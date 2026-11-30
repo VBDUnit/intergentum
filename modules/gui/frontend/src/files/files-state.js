@@ -247,7 +247,7 @@ export function createFilesState(mirror, commands) {
         if (kind === NOTICE.SETTINGS_CHANGED && value?.target === settingsTarget(id)) fn();
       });
     },
-    writeSecret(id, field, value) { return commands.send(INTENT.WRITE_SECRET_SETTING, { target: settingsTarget(id), field, value }); },
+    writeSecret(id, field, value, binding) { return commands.send(INTENT.WRITE_SECRET_SETTING, { target: settingsTarget(id), field, value, binding }); },
     // Файлы настроек (корень «Настройки»): все и файл модуля по имени
     settingsFiles() { return extra.entries().filter((e) => !e.dir); },
     settingsFileOf(module) { return extra.entries().find((e) => e.role && e.role.of === 'module' && e.role.name === module) || null; },

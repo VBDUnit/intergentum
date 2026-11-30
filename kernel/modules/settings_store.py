@@ -15,6 +15,7 @@
 временный файл со сбросом на диск, прошлая версия — в `settings.toml.1`, атомарная подмена, сброс папки. Это тот же
 акт, что пишет файлы защищённых настроек: процедура «записать файл без порчи» в ядре одна.
 """
+from contextlib import contextmanager
 import os
 import tomllib
 
@@ -133,10 +134,9 @@ class SettingsStore:
 
     # --- запись ---
 
-    def commit(self, target, defaults_path, defaults_text, render, expect):
-        """Записать текущий файл цели: под межпроцессным замком сверить штамп `expect`, отложить битый файл, собрать
-        новый текст `render(текущий текст или None)` и положить без порчи. Синхронно — зовётся в пуле потоков.
-        Вернуть штамп записанного."""
+    @contextmanager
+    def locked(self, target):
+        """Общий межпроцессный замок текущего файла и операций привязки секретов."""
         path = self.current_path(target)
         if path is None:
             raise ModuleSettingsError(f'настройки {_name(target)} не записаны: у ядра нет папки настроек (встроенное ядро '
@@ -148,26 +148,40 @@ class SettingsStore:
         talon = self._act(act_names.PROTECTED_LOCK_ACT_NAME).run(path + LOCK_SUFFIX,
                                                                  settings.protected_settings_lock_deadline_sec).value
         try:
-            now = SettingsStamp(self.file_mark(path), self.file_mark(defaults_path))
-            if expect is not None and not expect.same(now):
-                raise SettingsChangedError(f'настройки {_name(target)} изменились с момента чтения — запись отменена; '
-                                           f'прочитайте заново', now)
-            try:
-                current = self.read_text(path)
-            except UnicodeDecodeError:
-                current = None
-                self._set_aside(path)
-            if current is not None and parse_toml(current)[1] is not None:
-                self._set_aside(path)
-                current = None
-            text = render(current)
-            if self.file_mark(path) != now.current and current is not None:
-                # Человек в редакторе замка не берёт: файл сменился, пока собирался новый текст, — собрать поверх нового.
-                current = self.read_text(path)
-                text = render(current)
-            self._act(act_names.PROTECTED_COMMIT_ACT_NAME).run(path, text.encode('utf-8'), BACKUP_GENERATIONS)
+            yield path
         finally:
             self._act(act_names.PROTECTED_UNLOCK_ACT_NAME).run(talon)
+
+    def commit(self, target, defaults_path, defaults_text, render, expect):
+        """Записать текущий файл цели: под межпроцессным замком сверить штамп `expect`, отложить битый файл, собрать
+        новый текст `render(текущий текст или None)` и положить без порчи. Синхронно — зовётся в пуле потоков.
+        Вернуть штамп записанного."""
+        with self.locked(target) as path:
+            return self.commit_locked(path, target, defaults_path, render, expect)
+
+    def commit_locked(self, path, target, defaults_path, render, expect, stage=None, *, generations=BACKUP_GENERATIONS):
+        now = SettingsStamp(self.file_mark(path), self.file_mark(defaults_path))
+        if expect is not None and not expect.same(now):
+            raise SettingsChangedError(f'настройки {_name(target)} изменились с момента чтения — запись отменена; '
+                                       f'прочитайте заново', now)
+        try:
+            current = self.read_text(path)
+        except UnicodeDecodeError:
+            current = None
+            self._set_aside(path)
+        if current is not None and parse_toml(current)[1] is not None:
+            self._set_aside(path)
+            current = None
+        text = render(current)
+        if self.file_mark(path) != now.current and current is not None:
+            # Человек в редакторе замка не берёт: файл сменился, пока собирался новый текст, — собрать поверх нового.
+            if expect is not None:
+                raise SettingsChangedError('файл настроек изменился во время записи', self.stamp(target, defaults_path))
+            current = self.read_text(path)
+            text = render(current)
+        if stage is not None:
+            text = stage(current, text)
+        self._act(act_names.PROTECTED_COMMIT_ACT_NAME).run(path, text.encode('utf-8'), generations)
         self._written.set(path, True)
         return SettingsStamp(self.file_mark(path), self.file_mark(defaults_path))
 

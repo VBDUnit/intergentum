@@ -7,12 +7,11 @@
 
 Токен провайдера — секретное поле `settings.toml` (`#@ type = "secret"`): ядро держит его в защищённых настройках модуля
 (ТЗ ядра `TZ_kernel_protected_settings` §2.8), в копии настроек — `""`. Задан ли он — узнаётся при сборке провайдеров
-(как и прочие настройки — к старту модуля: впервые заданный токен вступает после перезапуска); значение заданного
-берётся в момент запроса (`token_async`) — заменённый токен действует сразу. Поле без разметки секрета — обычная
-настройка: непустое значение копии и есть токен."""
+и обновляется при изменении настроек. При открытии запроса ядро сверяет версию привязки и адрес подключения."""
 import dataclasses
 
-from kernel.modules import ProtectedSettingsUnavailableError
+from kernel.modules import ProtectedSettingsUnavailableError, Settings
+from sync.collections_concurrent import ConcurrentDict
 
 PLACEMENT_CLOUD = 'cloud'
 
@@ -29,6 +28,8 @@ class Provider:
     #: Токен — значение неразмеченного поля; размеченное — `""` (берётся `token_async`).
     plain_token: str
     token_set: bool
+    binding: str | None
+    binding_valid: bool
     enabled: bool
     advertise: bool
     models: tuple
@@ -42,7 +43,7 @@ class Provider:
 
     @property
     def usable(self):
-        return self.enabled and (self.placement != PLACEMENT_CLOUD or self.token_set)
+        return self.enabled and self.binding_valid and (self.placement != PLACEMENT_CLOUD or self.token_set)
 
     def stamp(self, model):
         """Штамп провайдера и модели для меты чанков (`inference.provider_stamp`)."""
@@ -53,24 +54,27 @@ def token_path(section):
     return ('providers', section, 'token')
 
 
-def token_set(ctx, section, plain):
-    """Задан ли токен провайдера: неразмеченное непустое поле — да; иначе — есть ли секрет. Мир в контейнере
-    синхронно секрет не видит (он у мира-родителя) — считается заданным, значение придёт асинхронно."""
-    if plain:
-        return True
+def token_status(ctx, section):
     try:
-        return ctx.kernel_get_settings_secret_non_atomic(token_path(section))[0]
+        return ctx.kernel_get_settings_secret_non_atomic(token_path(section), describe=True)
     except ProtectedSettingsUnavailableError:
-        return True
+        # Статус у родителя. Получаем его асинхронно до выбора подключения.
+        return False, None
 
 
 async def token_async(ctx, provider):
-    """Токен провайдера для запроса (секретным аргументом акта); не задан — `""` сразу, без похода в хранилище."""
+    """Значение и версия привязки читаются из одной версии защищённого хранилища."""
     if provider.plain_token:
         return provider.plain_token
-    if not provider.token_set:
-        return ''
-    found, value = await ctx.kernel_get_settings_secret_async(token_path(provider.section))
+    if not provider.binding_valid or provider.binding is None:
+        raise OSError(f'провайдер «{provider.name}»: привязка подключения недоступна')
+    try:
+        found, value = await ctx.kernel_get_settings_secret_async(token_path(provider.section),
+            expected=provider.binding, destination=provider.base_url)
+    except ProtectedSettingsUnavailableError as error:
+        raise OSError(str(error)) from error
+    if not found and provider.placement == PLACEMENT_CLOUD:
+        raise OSError(f'провайдер «{provider.name}»: ключ подключения очищен')
     return value if found and isinstance(value, str) else ''
 
 
@@ -91,22 +95,47 @@ def _max_parallel(name, section):
 
 class ProviderManager:
     def __init__(self, settings, ctx):
-        self._providers = {}
+        self._providers = ConcurrentDict('inference.providers')
+        remote = []
         for name, section in settings.providers.items():
             key = name.casefold()
-            if key in self._providers:
+            if self._providers.contains(key):
                 raise ValueError(f'провайдер «{name}» описан дважды (имена — без учёта регистра)')
-            self._providers[key] = Provider(
+            present, version = token_status(ctx, name)
+            if version is None:
+                remote.append(key)
+            self._providers.set(key, Provider(
                 name=key, family=section.family, dialect=section.dialect, placement=section.placement,
                 base_url=section.base_url, section=name, plain_token=section.token,
-                token_set=token_set(ctx, name, section.token), enabled=section.enabled, advertise=section.advertise,
+                token_set=bool(section.token) or present, binding=version, binding_valid=version is not None, enabled=section.enabled, advertise=section.advertise,
                 models=tuple(section.models), default_model=section.default_model, streaming=section.streaming,
                 economy=section.economy, max_parallel=_max_parallel(name, section),
-                sampling=dict(section.sampling), extra=dict(section.extra))
+                sampling=dict(section.sampling), extra=dict(section.extra)))
+        self._remote = tuple(remote)
         self.default = settings.default_provider.casefold() if settings.default_provider else ''
 
     def get(self, name):
-        return self._providers.get(name.casefold()) if isinstance(name, str) else None
+        return self._providers.try_get(name.casefold())[1] if isinstance(name, str) else None
 
     def names(self):
-        return tuple(self._providers)
+        return self._providers.keys_snapshot()
+
+    def update_status(self, changes):
+        for key, provider in self._providers.snapshot():
+            status = changes.get(Settings.format_path(token_path(provider.section)))
+            if status is not None and key not in self._remote:
+                present, version = status
+                self._providers.try_update(key, dataclasses.replace(provider, token_set=present,
+                    binding_valid=provider.binding == version), provider)
+
+    async def refresh_remote(self, ctx):
+        for key in self._remote:
+            provider = self.get(key)
+            try:
+                present, version = await ctx.kernel_get_settings_secret_async(token_path(provider.section),
+                    describe=True, destination=provider.base_url)
+            except ProtectedSettingsUnavailableError:
+                present, version = False, None
+            expected = provider.binding or version
+            self._providers.try_update(key, dataclasses.replace(provider, token_set=present, binding=expected,
+                binding_valid=version is not None and expected == version), provider)

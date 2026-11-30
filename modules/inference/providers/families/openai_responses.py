@@ -129,6 +129,7 @@ class StreamParser:
 
     def __init__(self, wire):
         self._data = []
+        self._refusal_parts = set()
         self.reported_model = None
         self._finish = None
         self._usage = None
@@ -155,6 +156,22 @@ class StreamParser:
             raise ConnectionResetError('поток провайдера оборвался до финального события')
         return events + [{'kind': 'finish', 'reason': self._finish, 'usage': self._usage}]
 
+    def _refusal(self, position, text, *, snapshot):
+        if not isinstance(text, str) or not text:
+            return []
+        if snapshot and position in self._refusal_parts:
+            return []
+        self._refusal_parts.add(position)
+        return [{'kind': 'text', 'field': FIELD_CONTENT, 'text': text}]
+
+    def _refusals_in(self, item, output_index):
+        events = []
+        if isinstance(item, dict) and item.get('type') == 'message':
+            for index, part in enumerate(item.get('content') or ()):
+                if isinstance(part, dict) and part.get('type') == 'refusal':
+                    events.extend(self._refusal((output_index, index), part.get('refusal'), snapshot=True))
+        return events
+
     def _dispatch(self):
         if not self._data:
             return []
@@ -174,8 +191,13 @@ class StreamParser:
             self.reported_model = response['model']
         if kind in TEXT_EVENTS and isinstance(event.get('delta'), str) and event['delta']:
             return [{'kind': 'text', 'field': TEXT_EVENTS[kind], 'text': event['delta']}]
+        if kind in ('response.refusal.delta', 'response.refusal.done'):
+            delta = kind == 'response.refusal.delta'
+            return self._refusal((event.get('output_index', 0), event.get('content_index', 0)),
+                                 event.get('delta' if delta else 'refusal'), snapshot=not delta)
         if kind == 'response.output_item.done':
-            return _item_events(event.get('item'))
+            item = event.get('item')
+            return self._refusals_in(item, event.get('output_index', 0)) + _item_events(item)
         if kind in FINAL_EVENTS:
             response = event.get('response') or {}
             reason = FINAL_EVENTS[kind] or (response.get('incomplete_details') or {}).get('reason') or 'incomplete'
@@ -183,6 +205,8 @@ class StreamParser:
             if isinstance(response.get('usage'), dict):
                 self._usage = usage_rows(response['usage'])
             self.done = True
+            return [event for index, item in enumerate(response.get('output') or ())
+                    for event in self._refusals_in(item, index)]
         return []
 
 
@@ -205,8 +229,10 @@ def parse_whole(text):
                     events.append({'kind': 'text', 'field': FIELD_THINKING, 'text': summary['text']})
         elif item.get('type') == 'message':
             for part in item.get('content') or ():
-                if isinstance(part, dict) and part.get('type') == 'output_text' and part.get('text'):
-                    events.append({'kind': 'text', 'field': FIELD_CONTENT, 'text': part['text']})
+                if isinstance(part, dict) and part.get('type') in ('refusal', 'output_text'):
+                    text = part.get('refusal' if part['type'] == 'refusal' else 'text')
+                    if isinstance(text, str) and text:
+                        events.append({'kind': 'text', 'field': FIELD_CONTENT, 'text': text})
         events.extend(_item_events(item))
     reason = 'completed' if response.get('status') == 'completed' else (
         (response.get('incomplete_details') or {}).get('reason') or response.get('status') or 'completed')

@@ -15,10 +15,11 @@ import collections
 import dataclasses
 import random
 import time
+import urllib.parse
 
 from kernel.acts.errors import ActRefusedValueError
 from modules.inference.acts import transport
-from modules.inference.providers.errors import ProviderHTTPError, StreamBodyError
+from modules.inference.providers.errors import ProviderConfigurationError, ProviderHTTPError, StreamBodyError
 from modules.inference.providers.families import base as families
 from modules.inference.providers.families import catalogs
 from modules.inference.providers.families.family import DRIVER_HTTP, DRIVER_INTERNAL, DRIVER_LOCAL, READ_BYTES
@@ -59,6 +60,30 @@ def _step_sanity(seconds, numbers):
 def _proxy(options):
     """Прокси провайдера (`extra.proxy`); нет — транспорт возьмёт окружение процесса."""
     return (options.get('extra') or {}).get('proxy') or None
+
+
+def _origin(url):
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme, parts.hostname, parts.port or transport.SCHEMES.get(parts.scheme)
+
+
+def _with_extra_headers(headers, options, base_url, url):
+    """Дополнительные заголовки подключения следуют только на его сервер."""
+    extra = options.get('headers', (options.get('extra') or {}).get('headers')) or {}
+    if not extra or _origin(base_url) != _origin(url):
+        return headers
+    if not isinstance(extra, dict):
+        raise ProviderConfigurationError('extra.headers: ожидается таблица заголовков')
+    reserved = {'host', 'authorization', 'proxy-authorization', 'api-key', 'x-api-key', 'x-goog-api-key',
+                'content-length', 'transfer-encoding', 'connection'}
+    reserved.update(name.lower() for name in headers)
+    for name, value in extra.items():
+        key = name.lower()
+        if key in reserved or key.startswith('x-amz-'):
+            raise ProviderConfigurationError(f'extra.headers: заголовок «{name}» уже задан или служебный')
+        headers[name] = str(value)
+        reserved.add(key)
+    return headers
 
 
 def _family(name, where):
@@ -104,7 +129,7 @@ async def _http_begin(family, base_url, model, request, options, token, quaranti
     wire = dict(options.get('wire') or {})
     url = family.chat_url(base_url, model, streaming)
     headers = family.request_headers(streaming, token, wire, url=url, body=request, now=time.time())
-    headers.update({str(name): str(value) for name, value in (options.get('headers') or {}).items()})
+    headers = _with_extra_headers(headers, options, base_url, url)
     opened = await run_blocking_acquire(transport.open_response, 'POST', url,
                                         headers, request.encode('utf-8'), connect, read, _proxy(options),
                                         transport.pool_of(quarantine), release=transport.close_quietly,
@@ -224,6 +249,7 @@ async def models_list(family, dialect, base_url, options, token, *, quarantine):
     async def read(source):
         url = source.url(base_url)
         headers = family.catalog_headers(token, wire, url=url, now=time.time())
+        headers = _with_extra_headers(headers, options, base_url, url)
         text, response_headers = await _catalogue_response(url, headers, options, quarantine)
         return source.read(text, response_headers)
 
@@ -271,6 +297,7 @@ async def _running_model_details(source, model, family, base_url, wire, token, o
     url, body = source.detail_request(base_url, model)
     headers = family.catalog_headers(token, wire, url=url, now=time.time())
     headers['Content-Type'] = 'application/json'
+    headers = _with_extra_headers(headers, options, base_url, url)
     try:
         text, _ = await _catalogue_response(url, headers, options, quarantine, body=body)
         return source.details(model, text)

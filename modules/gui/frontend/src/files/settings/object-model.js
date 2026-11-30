@@ -19,6 +19,7 @@ import { inferType, sameValue, KERNEL_SECTIONS, KERNEL_MK } from './model.js';
 import { literal } from './edit.js';
 
 export const RESET = Symbol('settings.reset');
+export const ENTITY_ROWS = Symbol('settings.entity_rows');
 export const ENTITY_EDIT = Symbol('settings.entity_edit');
 const SECRET_SHOWN = '•';          // «задан» для контрола секрета (значение не показывается никогда)
 
@@ -28,7 +29,8 @@ const childrenOf = (mk) => Array.isArray(mk?.children) ? mk.children : [];
 
 // ключ строкой по пути (часть с точкой — в двойных кавычках), как в ответе тула
 export function dottedKey(path) {
-  return path.map((p) => (String(p).includes('.') ? `"${p}"` : String(p))).join('.');
+  return path.map(String).map((part) => /[."]/.test(part) || part.trim() !== part
+    ? '"' + part.replaceAll('"', '""') + '"' : part).join('.');
 }
 
 const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
@@ -40,7 +42,8 @@ export function effectiveOf(entry, draft) {
   if (draft && draft.has(entry.key)) {
     const d = draft.get(entry.key);
     if (d === RESET) return { value: clone(entry.default), changed: false, drafted: true };
-    return { value: d, changed: entry.default === undefined || entry.default === null ? true : !sameValue(d, entry.default), drafted: true };
+    const value = d?.[ENTITY_ROWS] ? d.value : d;
+    return { value, changed: entry.default == null || !sameValue(value, entry.default), drafted: true };
   }
   return { value: entry.value, changed: !!entry.changed, drafted: false };
 }
@@ -182,7 +185,9 @@ export function buildObjectModel(answer, draft = new Map()) {
         let f;
         if (tmk.type === 'secret' || Object.hasOwn(secrets, secretKey)) {
           const isSet = secrets[secretKey];
-          f = makeField(null, path, tmk, isSet ? SECRET_SHOWN : '', '', !!isSet, true, null, { secretSet: isSet ?? null });
+          f = makeField(null, path, tmk, isSet ? SECRET_SHOWN : '', '', !!isSet, true, null, { secretSet: isSet ?? null, binding: entry.bindings?.[secretKey],
+            unsavedEntity: !Object.hasOwn(entry.value || {}, name) ||
+              (draft.get(entry.key)?.[ENTITY_ROWS] && draft.get(entry.key).ids.get(name) !== name) });
           f.type = 'secret';
         } else {
           const present = Object.hasOwn(own, fname);
@@ -288,7 +293,8 @@ export function setValueWithField(set, entity, fname, v) {
 }
 export function setValueWithAdded(set, name) {
   const value = clone(set.value) ?? (set.aot ? [] : {});
-  if (set.aot) value.push(templateDefaults(set)); else value[name] = templateDefaults(set);
+  if (!set.aot) return { ...value, [name]: templateDefaults(set) };
+  value.push(templateDefaults(set));
   return value;
 }
 export function setValueWithout(set, entity) {
@@ -298,13 +304,11 @@ export function setValueWithout(set, entity) {
 }
 export function setValueRenamed(set, entity, name) {
   const value = clone(set.value) || {};
-  const out = {};
-  for (const [k, v] of Object.entries(value)) out[k === entity.name ? name : k] = v;
-  return out;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k === entity.name ? name : k, v]));
 }
 export function setValueDuplicated(set, entity, name) {
   const value = clone(set.value) ?? (set.aot ? [] : {});
-  if (set.aot) value.splice(entity.index + 1, 0, withoutSecrets(set, value[entity.index] || {}));
-  else value[name] = withoutSecrets(set, value[entity.name] || {});
+  if (!set.aot) return { ...value, [name]: withoutSecrets(set, value[entity.name] || {}) };
+  value.splice(entity.index + 1, 0, withoutSecrets(set, value[entity.index] || {}));
   return value;
 }

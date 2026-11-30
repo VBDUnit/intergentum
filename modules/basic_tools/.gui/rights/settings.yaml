@@ -21,6 +21,9 @@
     changes:
       constraint: |
         assert: const.true
+    receipt:
+      constraint: |
+        assert: const.true
 - tool: write_secret_setting
   arguments:
     target:
@@ -30,5 +33,8 @@
       constraint: |
         assert: const.true
     value:
+      constraint: |
+        assert: const.true
+    binding:
       constraint: |
         assert: const.true

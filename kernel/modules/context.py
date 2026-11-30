@@ -275,9 +275,9 @@ class ModuleContext:
         return await self._invoke_async(self._manager.kernel_write_settings_async, settings, rebase=rebase)
 
     @async_door
-    async def kernel_set_settings_secret_async(self, target, path, value):
+    async def kernel_set_settings_secret_async(self, target, path, value, *, expected=None):
         """Задать одно секретное поле настроек модуля `target`; `""` — стереть (решение 27.10)."""
-        return await self._invoke_async(self._manager.kernel_set_settings_secret_async, target, path, value)
+        return await self._invoke_async(self._manager.kernel_set_settings_secret_async, target, path, value, expected=expected)
 
     @atomic_door
     def kernel_get_settings_dir_atomic(self):
@@ -325,13 +325,13 @@ class ModuleContext:
         return await self._invoke_async(self._manager.kernel_reset_protected_settings_async, self._name)
 
     @non_atomic_door
-    def kernel_get_settings_secret_non_atomic(self, path):
+    def kernel_get_settings_secret_non_atomic(self, path, *, describe=False):
         """Секрет своего `settings.toml` по пути ключа → `(задан, значение)` (ТЗ `TZ_kernel_protected_settings` §2.8)."""
-        return self._invoke(self._manager.kernel_get_settings_secret_non_atomic, self._name, path)
+        return self._invoke(self._manager.kernel_get_settings_secret_non_atomic, self._name, path, describe=describe)
 
     @async_door
-    async def kernel_get_settings_secret_async(self, path):
-        return await self._invoke_async(self._manager.kernel_get_settings_secret_async, self._name, path)
+    async def kernel_get_settings_secret_async(self, path, *, describe=False, expected=None, destination=None):
+        return await self._invoke_async(self._manager.kernel_get_settings_secret_async, self._name, path, describe=describe, expected=expected, destination=destination)
 
     @non_atomic_door
     def kernel_spawn_task_non_atomic(self, fn, *args, name, awaited=False):

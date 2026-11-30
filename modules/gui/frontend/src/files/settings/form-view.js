@@ -42,9 +42,9 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   // --- правка: в черновик ---
   function setField(f, v, step) {
     if (sdoc.readOnly) return;
-    if (f.type === 'secret') { sdoc.writeSecret(f.k, v); return; }
+    if (f.type === 'secret') { sdoc.writeSecret(f.k, v, f.binding); return; }
     if (f.sparse) { sdoc.setEntity(f, v, step); return; }
-    if (f.set) { sdoc.set(f.set.k, setValueWithField(f.set, f.entity, f.fieldName, v), step); return; }
+    if (f.set) { sdoc.setRows(f.set, setValueWithField(f.set, f.entity, f.fieldName, v), null, null, step); return; }
     sdoc.set(f.k, v, step);
   }
   function resetField(f) {
@@ -130,15 +130,18 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
     },
     reset: resetField,
     entities: {
-      add(set, name) { sdoc.set(set.k, setValueWithAdded(set, name)); },
-      remove(set, e) { sdoc.set(set.k, setValueWithout(set, e)); },
-      rename(set, e, n) { sdoc.set(set.k, setValueRenamed(set, e, n)); },
-      duplicate(set, e, n) { sdoc.set(set.k, setValueDuplicated(set, e, n)); },
+      add(set, name) { sdoc.setRows(set, setValueWithAdded(set, name)); },
+      remove(set, e) { sdoc.setRows(set, setValueWithout(set, e)); },
+      rename(set, e, n) { sdoc.setRows(set, setValueRenamed(set, e, n), e.name, n); },
+      duplicate(set, e, n) { sdoc.setRows(set, setValueDuplicated(set, e, n)); },
     },
     // состояние поля: как у файла; у настроек ядра «вступит после перезапуска» — пояснением, пока значение не своё
     state(f) {
       const st = fileFieldState(f);
-      if (f.type === 'secret') return { ...st, changed: false, canReset: false };
+      if (f.type === 'secret') {
+        if (f.unsavedEntity) return { ...st, readonly: true, changed: false, canReset: false, note: t(ST.saveBeforeSecret) };
+        return { ...st, changed: false, canReset: false };
+      }
       if ((f.changed || f.drafted) && (f.apply === 'restart' || f.apply === 'fixed')) st.note = t(f.apply === 'fixed' ? ST.applyFixed : ST.applyRestart);
       return st;
     },

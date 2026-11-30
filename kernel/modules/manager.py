@@ -14,6 +14,7 @@
 """
 import asyncio
 import copy
+from contextlib import nullcontext
 import dataclasses
 import functools
 import inspect
@@ -34,13 +35,14 @@ from kernel.events.errors import EventKindError, SubscriptionError
 from kernel.lib.names import check_identifier, check_not_kernel_name
 from kernel.settings import KERNEL_DEFAULTS_PATH
 from kernel.lib.settings_markup import blocks, matches_secret, scan, secret_patterns
+from kernel.lib.settings_path import dotted_key
 from kernel.lib.settings_text import parse_toml
 from kernel.lib.toml_update import update_values
 from kernel.lib.validation import ValidationError, validate
 from kernel.integrity import IntegrityChecker, digest
 from kernel.acts import names as act_names
 from kernel.modules import discovery, loader, protected, remote
-from kernel.modules import protected_remote, settings_secrets
+from kernel.modules import protected_remote, settings_bindings, settings_secrets
 from kernel.modules.protected_container import ProtectedContainerBridge
 from kernel.modules.settings_model import KERNEL_SECTION_MODULE, Settings, build_settings
 from kernel.modules.settings_store import SettingsStore, render_current, settings_section
@@ -49,7 +51,7 @@ from kernel.modules.context import (JOURNAL_ACT, JOURNAL_ASSERTION, JOURNAL_CAPT
                                     JOURNAL_FS_WATCHER, JOURNAL_REQUEST_HANDLER, JOURNAL_RUN_HOLD, JOURNAL_ACT_BLOCK, JOURNAL_STDIO_HANDLE,
                                     JOURNAL_PUBLIC_FUNCTION, JOURNAL_SHADOW, JOURNAL_SUBSCRIPTION, JOURNAL_TOOL,
                                     ModuleContext)
-from kernel.modules.errors import (ProtectedSettingsError, ProtectedSettingsFileError, ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError,
+from kernel.modules.errors import (ProtectedSettingsError, ProtectedSettingsUnavailableError, ProtectedSettingsFileError, ModuleContextTransferError, ModuleLoadError, ModuleNotLoadedError,
                                    ModuleSettingsError, ModuleUnloadingError, ModulesAlreadyLoadedError,
                                    PublicFunctionClassError, PublicFunctionNotFoundError,
                                    PublicFunctionRegistrationError, SettingsChangedError)
@@ -133,15 +135,15 @@ def _leaves(tree, path=()):
     return out
 
 
-def _changed_keys(before, after):
+def _changed_keys(before, after, prefix=()):
     """Ключи `секция.ключ` (верхний уровень — просто `ключ`), чьё значение изменилось, появилось или пропало."""
     out = []
     for name in set(before) | set(after):
         old, new = before.get(name), after.get(name)
         if isinstance(old, dict) and isinstance(new, dict):
-            out.extend(f'{name}.{key}' for key in _changed_keys(old, new))
+            out.extend(_changed_keys(old, new, (*prefix, name)))
         elif old != new:
-            out.append(name)
+            out.append(dotted_key((*prefix, name)))
     return out
 
 
@@ -408,8 +410,7 @@ class KernelModuleManager(KernelSubsystem):
                 return
             await self._harvest_current_secrets_async(target)
         secrets = self._secret_changes.try_remove(target)[1] or frozenset() if target is not None else frozenset()
-        settings = (await run_blocking(functools.partial(self._build_settings, target, with_current=True, caller=KERNEL_IDENTITY,
-                                       report=True), sanity=self._settings_sanity()))[0]
+        settings = (await self._build_settings_async(target, with_current=True, caller=KERNEL_IDENTITY, report=True))[0]
         values = settings.values()
         found, previous = self._settings_seen.try_get(key)
         previous = previous if found else {}
@@ -422,12 +423,14 @@ class KernelModuleManager(KernelSubsystem):
             await self._kernel.config.apply_file_values_async(changed)
             self._kernel_settings_changed_atomic(values, previous)
         else:
-            self._module_settings_changed_atomic(target, values, previous, secrets)
+            status = {dotted_key(path): (settings.has_secret_field(path) and settings.node(path).secret_set,
+                                         settings.secret_binding(path)) for path in secrets}
+            self._module_settings_changed_atomic(target, values, previous, status)
 
     def _note_secret_changes(self, name, paths):
-        dotted = frozenset('.'.join(str(part) for part in path) for path in paths)
-        if dotted:
-            self._secret_changes.add_or_update(name, dotted, lambda before: before | dotted)
+        paths = frozenset(paths)
+        if paths:
+            self._secret_changes.add_or_update(name, paths, lambda before: before | paths)
 
     @atomic_operation('modules.kernel_settings_changed')
     def _kernel_settings_changed_atomic(self, values, previous):
@@ -463,7 +466,7 @@ class KernelModuleManager(KernelSubsystem):
         changed = tuple(sorted(set(_changed_keys(own_before, own_after)) | set(secrets)))
         if changed:
             self._kernel.events.kernel_emit_atomic(MODULE_SETTINGS_CHANGED, ModuleSettingsChangedPayload(
-                module=name, values=copy.deepcopy(own_after), changed=changed))
+                module=name, values=copy.deepcopy(own_after), changed=changed, secret_status=dict(secrets)))
 
     @atomic_operation('modules.accept_settings')
     def kernel_accept_module_settings_atomic(self, name, values):
@@ -1191,31 +1194,61 @@ class KernelModuleManager(KernelSubsystem):
             return ''                                    # модуль без настроек: умолчаний нет
         return text
 
-    def _secrets_set(self, target):
+    def _secret_state(self, target):
         """Пути заданных секретов модуля (строками) — из его защищённых настроек; у ядра секретов нет."""
         if target is None:
-            return frozenset()
+            return frozenset(), {}
         tree = self._protected.load(target, self._protected_folder(target), sync=False)
         found, secrets = protected.get_at(tree, (settings_secrets.SECRETS_ROOT,))
-        return frozenset(_leaf_paths(secrets)) if found and isinstance(secrets, dict) else frozenset()
+        versions = {path: value[0] for path, value in _leaves(tree.get(settings_bindings.BINDINGS, {}))}
+        return (frozenset(_leaf_paths(secrets)) if found and isinstance(secrets, dict) else frozenset()), versions
 
     def _storage(self):
         return self._kernel.settings.settings_storage
 
-    def _build_settings(self, target, *, with_current, caller, report=False):
+    async def secret_status_async(self, target):
+        """Снимок признаков и версий без значений секретов для защищённого канала миров."""
+        target = self._record(target).name
+        if await self._protected_bridge.in_container_async():
+            return await self._protected_bridge.call_async(protected_remote.KIND_GET, {
+                'module': target, 'path': (), 'settings_status': True})
+        present, versions = await run_blocking(self._secret_state, target, sanity=self._settings_sanity())
+        return tuple((path, path in present, versions.get(path, settings_bindings.INITIAL))
+                     for path in present | versions.keys())
+
+    async def _build_settings_async(self, target, **options):
+        remote = None
+        if target is not None and await self._protected_bridge.in_container_async():
+            status = await self.secret_status_async(target)
+            remote = ({tuple(path) for path, present, version in status if present},
+                      {tuple(path): version for path, present, version in status})
+        return await run_blocking(functools.partial(self._build_settings, target, remote=remote, **options),
+                                  sanity=self._settings_sanity())
+
+    def _build_settings(self, target, *, with_current, caller, report=False, remote=None):
         """Собрать копию настроек цели синхронно (акты; зовётся в пуле потоков): умолчания, текущий файл, секреты."""
         from kernel.config import config_class_of       # конфиг ядра стоит на менеджере модулей — импорт здесь
         if target is not None:
             self._record(target)
         store = self._settings_store
         defaults_path = self._defaults_path(target)
-        defaults_text = self._defaults_text(target, defaults_path)
-        current = self._current_values(target) if with_current else {}
+        within_deadline = self._settings_sanity()
+        stamp = store.stamp(target, defaults_path)
+        while True:
+            defaults_text = self._defaults_text(target, defaults_path)
+            current = self._current_values(target) if with_current else {}
+            secrets, bindings = self._secret_state(target) if remote is None else remote
+            observed = store.stamp(target, defaults_path)
+            if stamp.same(observed):
+                break
+            if not within_deadline():
+                raise SettingsChangedError('файл настроек продолжает меняться во время чтения', observed)
+            stamp = observed
         settings, merged = build_settings(
             target=target, defaults_text=defaults_text, current_values=current, storage=self._storage(),
             defaults_path=defaults_path, current_path=store.current_path(target),
-            stamp=store.stamp(target, defaults_path), changed_since_start=store.was_written(store.current_path(target)),
-            secrets_set=self._secrets_set(target), apply_class=config_class_of if target is None else None,
+            stamp=stamp, changed_since_start=store.was_written(store.current_path(target)),
+            secrets_set=secrets, bindings=bindings, apply_class=config_class_of if target is None else None,
             caller=caller)
         if report:
             self._report_merge(target, merged)
@@ -1259,12 +1292,12 @@ class KernelModuleManager(KernelSubsystem):
         только держателю, вступают — дверью записи. Вписанные руками в текущий файл секреты ядро сперва забирает."""
         await self._harvest_current_secrets_async(target)
         caller = current_identity()
-        return (await run_blocking(functools.partial(self._build_settings, target, with_current=True, caller=caller), sanity=self._settings_sanity()))[0]
+        return (await self._build_settings_async(target, with_current=True, caller=caller))[0]
 
     async def kernel_read_default_settings_async(self, target):
         """Копия умолчаний цели — файла поставки, без текущего файла (штамп — общий: копию можно записать)."""
         caller = current_identity()
-        return (await run_blocking(functools.partial(self._build_settings, target, with_current=False, caller=caller), sanity=self._settings_sanity()))[0]
+        return (await self._build_settings_async(target, with_current=False, caller=caller))[0]
 
     async def kernel_write_settings_async(self, settings, *, rebase=False):
         """Записать изменённую копию: только изменённые в ней ключи, всегда в папку пользователя. Копия снимается на
@@ -1297,6 +1330,9 @@ class KernelModuleManager(KernelSubsystem):
         changes = copy_.pending_changes()
         fresh = await self.kernel_read_settings_async(copy_.target)
         for path, value in changes.values.items():
+            if path in changes.sources:
+                fresh.set_entities(path, changes.origins[path], value, changes.sources[path])
+                continue
             if fresh.entity_root(path) == path and isinstance(value, dict):
                 value = _merge_entities(changes.origins.get(path) or {}, value, fresh.get(path, {}))
             fresh.set(path, value)
@@ -1319,14 +1355,13 @@ class KernelModuleManager(KernelSubsystem):
                 values[path] = value
         if not values and not changes.resets and not changes.cleared:
             return SettingsWriteOutcome(target, copy_.stamp, (), (), ())
-        fresh, defaults_text = await run_blocking(
-            functools.partial(self._build_settings, target, with_current=True, caller=caller),
-            sanity=self._settings_sanity())
+        fresh, defaults_text = await self._build_settings_async(target, with_current=True, caller=caller)
         if copy_.stamp is not None and not copy_.stamp.same(fresh.stamp):
             raise SettingsChangedError('файл настроек изменился с момента чтения — прочитайте его заново', fresh.stamp)
         # Проверка изменений целого набора использует тот же текущий файл, что и формирование копии.
         for path, value in values.items():
             fresh.check_value(path, value)
+        original_rows = {path: fresh.get(path, {}) for path in changes.resets if fresh.entity_root(path) == path}
         for path in changes.resets:
             fresh.reset(path)
             resets.add(path)
@@ -1341,11 +1376,53 @@ class KernelModuleManager(KernelSubsystem):
             defaults = parse_toml(defaults_text)[0] or {}
             return await self._kernel.config.write_settings_async(values, resets, defaults, commit)
         render = self._commit_render(target, defaults_text, fresh, values, resets)
-        stamp = await run_blocking(self._settings_store.commit, target, fresh.defaults_path, defaults_text, render,
-                                   copy_.stamp, sanity=self._settings_sanity())
+        moves = {}
+        for root in (*values, *resets):
+            if fresh.entity_root(root) != root:
+                continue
+            before = original_rows[root] if root in resets else fresh.get(root, {})
+            after = values[root] if root in values else fresh.get(root)
+            if isinstance(before, dict) and isinstance(after, dict):
+                moves.update(settings_bindings.transitions(fresh, root, before, after, changes.sources.get(root, {})))
+        cleared_in_place = changes.cleared - moves.keys()
         for path in changes.cleared:
-            await self._put_secret_async(target, path, '')
+            moves[path] = (None, moves.get(path, (None, None))[1])
+        if moves and await self._protected_bridge.in_container_async():
+            raise ModuleSettingsError('привязки секретов и настройки подключения меняет мир-владелец хранилища')
+        if moves:
+            stamp = await run_blocking(self._commit_bindings, target, fresh, render, moves, cleared_in_place,
+                                       sanity=self._settings_sanity())
+        else:
+            stamp = await run_blocking(self._settings_store.commit, target, fresh.defaults_path, defaults_text, render,
+                                       copy_.stamp, sanity=self._settings_sanity())
         return SettingsWriteOutcome(target, stamp, (), names, ())
+
+    def _recover_bindings(self, name, folder, text):
+        changed = self._protected.update(name, folder, lambda tree: settings_bindings.recover(
+            tree, settings_bindings.fingerprint(text)), sync=False)
+        self._note_secret_changes(name, changed)
+
+    def _commit_bindings(self, name, fresh, render, moves, cleared_in_place):
+        store = self._settings_store
+        folder = self._protected_folder(name)
+        with store.locked(name) as path:
+            current = store.read_text(path)
+            self._recover_bindings(name, folder, current)
+            version = self._kernel.kernel_random_bytes_atomic(16).hex()
+
+            def stage(before, after):
+                if before == after:
+                    # Удаление и новое создание с теми же полями различимы и после потери питания.
+                    after += f'\n# settings revision {version}\n'
+                previous, following = map(settings_bindings.fingerprint, (before, after))
+                self._protected.update(name, folder, lambda tree: settings_bindings.prepare(
+                    tree, moves, previous, following, version, cleared_in_place), sync=False)
+                return after
+
+            try:
+                return store.commit_locked(path, name, fresh.defaults_path, render, fresh.stamp, stage)
+            finally:
+                self._recover_bindings(name, folder, store.read_text(path))
 
     def _commit_render(self, target, defaults_text, fresh, values, resets):
         defaults = parse_toml(defaults_text)[0] or {}
@@ -1408,50 +1485,76 @@ class KernelModuleManager(KernelSubsystem):
         """Секреты, вписанные руками в текущий файл модуля: в защищённые настройки, в файле — `""`. Синхронно. `note` —
         отметить сменённые (значение не то, что в хранилище) для события изменения настроек; при загрузке — нет."""
         path = self._settings_store.current_path(name)
-        try:
-            text = self._settings_store.read_text(path)
-        except UnicodeDecodeError:
-            return
-        if not text or parse_toml(text)[1] is not None:
+        if path is None or self._protected_bridge.child_of_kernel():
             return
         patterns = secret_patterns(blocks(scan(defaults_text))) if defaults_text else set()
-        typed = [(leaf_path, value) for leaf_path, value in _leaves(parse_toml(text)[0])
-                 if isinstance(value, str) and value != '' and matches_secret(leaf_path, patterns)]
-        if not typed or self._protected_bridge.child_of_kernel():
+        if not patterns:
             return
         folder = self._protected_folder(name, module_path)
-
-        changed = []
-
-        def change(tree):
-            changed.clear()
-            for leaf_path, value in typed:
-                store_path = settings_secrets.store_path(leaf_path)
-                if protected.get_at(tree, store_path) != (True, value):
-                    changed.append(leaf_path)
-                tree = protected.set_at(tree, store_path, value)
-            return tree, None
-        try:
-            self._protected.update(name, folder, change, sync=False)
-        except ProtectedSettingsError as error:      # хранилище не принимает — значение в файле не теряем
-            self._notify(SEVERITY_ERROR, 'modules.settings_secret_not_harvested',
-                         f'модуль «{name}»: секреты из текущих настроек не убраны в защищённые настройки ({error}) — '
-                         f'остаются в файле, модулю не видны')
+        store = self._settings_store
+        initial = self._protected.load(name, folder, sync=False)
+        if not initial and not store.file_mark(path):
             return
-        blanks = {leaf_path: '' for leaf_path, _value in typed}
+        with store.locked(name):
+            try:
+                text = store.read_text(path)
+            except UnicodeDecodeError:
+                return
+            if settings_bindings.PENDING in self._protected.load(name, folder, sync=False):
+                self._recover_bindings(name, folder, text)
+            current, failure = parse_toml(text or '')
+            if failure is not None:
+                return
+            typed = {key: value for key, value in _leaves(current)
+                     if isinstance(value, str) and value and matches_secret(key, patterns)}
+            settings = build_settings(target=name, defaults_text=defaults_text, current_values=current,
+                storage=self._storage(), defaults_path=defaults_path, current_path=path,
+                stamp=store.stamp(name, defaults_path), changed_since_start=False)[0]
 
-        def render(current_text):
-            if current_text is None:
-                return ''
-            return update_values(current_text, {(settings_section(leaf_path), leaf_path[-1]): ''
-                                                for leaf_path in blanks})
-        self._settings_store.commit(name, defaults_path, defaults_text, render, None)
-        if note:
-            self._note_secret_changes(name, changed)
-        keys = ', '.join('.'.join(str(part) for part in leaf_path) for leaf_path, _value in typed)
-        self._notify(SEVERITY_INFO, 'modules.settings_secret_harvested',
-                     f'модуль «{name}»: секреты, вписанные в текущие настройки ({keys}), убраны в защищённые настройки '
-                     f'модуля, в файле — пусто')
+            def reconcile(tree):
+                updated = tree
+                changed = set()
+                bindings = dict(_leaves(tree.get(settings_bindings.BINDINGS, {})))
+                stored = dict(_leaves(tree.get(settings_secrets.SECRETS_ROOT, {})))
+                for key in stored.keys() | typed.keys() | bindings.keys():
+                    root = settings.entity_root(key)
+                    if root and len(key) == len(root) + 2:
+                        row = settings.get(key[:-1], None)
+                        present = row is not None and settings.has_secret_field(key)
+                        endpoint = settings_bindings.fields(settings, root, {key[-2]: row}).get(key) if present else None
+                        version, old_endpoint = settings_bindings.binding(tree, key)
+                        # Первая встреча действительного старого ключа привязывает его к текущему адресу.
+                        if (not present and (key in stored or old_endpoint is not None)) or (
+                                key in bindings and endpoint != old_endpoint):
+                            updated = protected.delete_at(updated, settings_secrets.store_path(key))[0]
+                            version = self._kernel.kernel_random_bytes_atomic(16).hex()
+                            changed.add(key)
+                        if key not in bindings or old_endpoint != endpoint or key in changed:
+                            updated = protected.set_at(updated, (settings_bindings.BINDINGS, *key), (version, endpoint))
+                    if key in typed and settings.has_secret_field(key) and protected.get_at(
+                            updated, settings_secrets.store_path(key)) != (True, typed[key]):
+                        updated = protected.set_at(updated, settings_secrets.store_path(key), typed[key])
+                        changed.add(key)
+                return updated, changed
+
+            try:
+                changed = self._protected.update(name, folder, reconcile, sync=False)
+            except ProtectedSettingsError as error:
+                if not typed:
+                    raise
+                self._notify(SEVERITY_ERROR, 'modules.settings_secret_not_harvested',
+                             f'модуль «{name}»: хранилище не приняло секреты из текущих настроек ({error})')
+                return
+            if note:
+                self._note_secret_changes(name, changed)
+            if typed:
+                # Здесь прежняя версия содержит открытый ключ. Обычная ротация сохранила бы его в settings.toml.1.
+                store.commit_locked(path, name, defaults_path,
+                    lambda current_text: update_values(current_text, {(settings_section(key), key[-1]): '' for key in typed}),
+                    settings.stamp, generations=0)
+                self._notify(SEVERITY_INFO, 'modules.settings_secret_harvested',
+                             f'модуль «{name}»: секреты из файла перенесены в защищённые настройки '
+                             f'({", ".join(dotted_key(key) for key in typed)})')
 
     async def _harvest_current_secrets_async(self, target):
         if target is None:
@@ -1462,46 +1565,94 @@ class KernelModuleManager(KernelSubsystem):
         await run_blocking(self._harvest_current_secrets, target, defaults_text, defaults_path, record.path,
                            sanity=self._settings_sanity())
 
-    async def _secrets_tree_async(self, name):
-        found, tree = await self.kernel_get_protected_setting_async(name, (settings_secrets.SECRETS_ROOT,))
-        return tree if found and isinstance(tree, dict) else {}
+    def _settings_secret(self, name, key_path, sync, describe, expected, destination=None):
+        name = self._record(name).name
+        path = settings_secrets.secret_path(key_path)
+        protected.check_path(path, self._kernel.settings.protected_settings_max_name_chars)
+        tree = self._protected.load(name, self._protected_folder(name), sync=sync)
+        version, endpoint = settings_bindings.binding(tree, key_path)
+        found, value = protected.get_at(tree, path)
+        if destination is not None and found and settings_bindings.origin(destination) != endpoint:
+            raise ProtectedSettingsUnavailableError('адрес подключения отличается от адреса привязки секрета')
+        if describe:
+            return found, version
+        if version == 'pending' or (expected is not None and version != expected):
+            raise ProtectedSettingsUnavailableError('привязка секрета изменилась с момента выбора подключения')
+        if found and sync:
+            protected.check_sync_value(value, self._kernel.settings)
+        return found, value
 
-    async def _put_secret_async(self, name, key_path, value):
-        """Секрет в хранилище: строка — положить, `""` — стереть. То же, что уже там, — ничего; сменённый отмечается для
-        события изменения настроек (ТЗ §10 п.5)."""
-        path = settings_secrets.store_path(key_path)
-        found, stored = await self.kernel_get_protected_setting_async(name, path)
-        if (found and stored == value) or (not found and value == ''):
-            return
-        self._note_secret_changes(name, (key_path,))
-        if value == '':
-            await self.kernel_delete_protected_setting_async(name, path)
-        else:
-            await self.kernel_set_protected_setting_async(name, path, value)
+    def kernel_get_settings_secret_non_atomic(self, name, path, *, describe=False):
+        self._protected_bridge.refuse_sync()
+        return self._settings_secret(name, path, True, describe, None)
 
-    def kernel_get_settings_secret_non_atomic(self, name, path):
-        """Секрет настроек модуля по пути ключа → `(задан, значение)`; синхронно — мелочь (как у защищённых
-        настроек), в контейнере — отказ «зовите `_async`»."""
-        return self.kernel_get_protected_setting_non_atomic(name, settings_secrets.secret_path(path))
+    async def kernel_get_settings_secret_async(self, name, path, *, describe=False, expected=None, destination=None):
+        if await self._protected_bridge.in_container_async():
+            return await self._protected_bridge.call_async(protected_remote.KIND_GET, {
+                'module': name, 'path': path, 'settings_field': True, 'describe': describe, 'expected': expected, 'destination': destination})
+        return await run_blocking(self._settings_secret, name, path, False, describe, expected, destination,
+                                  sanity=self._protected_step_sanity())
 
-    async def kernel_get_settings_secret_async(self, name, path):
-        return await self.kernel_get_protected_setting_async(name, settings_secrets.secret_path(path))
+    @staticmethod
+    def _secret_endpoint(settings, path):
+        settings.check_secret_write(path)
+        root = settings.entity_root(path)
+        if root is not None and len(path) == len(root) + 2:
+            return settings_bindings.fields(settings, root, {path[-2]: settings.get(path[:-1])}).get(path)
+        return None
 
-    async def kernel_set_settings_secret_async(self, target, path, value):
-        """Задать одно секретное поле настроек модуля `target` (решение архитектора 27.10, вариант (а)): `path` — путь
-        ключа; `value` — строка, `""` — стереть. Поле обязано быть размечено секретом в умолчаниях. Значение — в
-        защищённые настройки; в текущем файле не бывает. Действует сразу, без перезапуска. Значение в тексте ошибок не
-        повторяется."""
+    def _write_secret(self, target, key_path, value, expected, caller, origin_guard):
+        store = self._settings_store
+        folder = self._protected_folder(target)
+        with store.locked(target) if store.current_path(target) else nullcontext() as path:
+            if path:
+                self._recover_bindings(target, folder, store.read_text(path))
+            settings = self._build_settings(target, with_current=True, caller=caller)[0]
+            endpoint = self._secret_endpoint(settings, key_path)
+            if origin_guard is not _ABSENT and endpoint != origin_guard:
+                raise ModuleSettingsError('адрес подключения в дочернем мире отличается от адреса у владельца ключа')
+
+            def change(tree):
+                version, old_endpoint = settings_bindings.binding(tree, key_path)
+                if version == 'pending' or (expected is not None and expected != version):
+                    raise ModuleSettingsError('привязка секрета изменилась; обновите настройки')
+                slot = settings_secrets.store_path(key_path)
+                stored = protected.get_at(tree, slot)[1]
+                updated = tree
+                if value and settings.entity_root(key_path) is not None:
+                    updated = protected.set_at(tree, (settings_bindings.BINDINGS, *key_path), (version, endpoint))
+                if (stored or '') == value and old_endpoint == endpoint:
+                    return tree, False
+                updated = protected.set_at(updated, slot, value) if value else protected.delete_at(updated, slot)[0]
+                return updated, True
+
+            return self._protected.update(target, folder, change, sync=False)
+
+    async def kernel_set_settings_secret_async(self, target, path, value, *, expected=None):
+        await self.set_bound_secret_async(target, path, value, expected, _ABSENT)
+
+    async def set_bound_secret_async(self, target, path, value, expected, origin_guard):
+        target = self._record(target).name
         key_path = settings_secrets.secret_path(path)[1:]
+        protected.check_path(key_path, self._kernel.settings.protected_settings_max_name_chars)
         if not isinstance(value, str):
             raise TypeError(f'значение секрета настроек — строка, получено {type(value).__name__}')
-        dotted = '.'.join(key_path)
-        await self._harvest_current_secrets_async(target)
-        settings = await self.kernel_read_settings_async(target)
-        if not settings.is_secret(key_path) or settings.get(key_path, None) is None:
-            raise ModuleSettingsError(f'настройки модуля «{target}»: поля «{dotted}» нет в настройках либо оно не '
-                                      f'размечено секретом (#@ type = "secret")')
-        await self._put_secret_async(target, key_path, value)
+        if await self._protected_bridge.in_container_async():
+            local, _ = await run_blocking(functools.partial(self._build_settings, target, with_current=True,
+                caller=current_identity(), remote=(set(), {})), sanity=self._settings_sanity())
+            endpoint = self._secret_endpoint(local, key_path)
+            if origin_guard is not _ABSENT and endpoint != origin_guard:
+                raise ModuleSettingsError('адрес подключения отличается между мирами')
+            await self._protected_bridge.call_async(protected_remote.KIND_SET, {
+                'module': target, 'path': key_path, 'value': value, 'settings_field': True,
+                'expected': expected, 'origin_guard': endpoint})
+        else:
+            await self._harvest_current_secrets_async(target)
+            changed = await run_blocking(self._write_secret, target, key_path, value, expected, current_identity(), origin_guard,
+                                         sanity=self._settings_sanity())
+            if not changed:
+                return
+        self._note_secret_changes(target, (key_path,))
         await self._settings_file_changed_async(target)
 
     # --- публичные функции (арх 060 «Публичные функции модуля») ---
