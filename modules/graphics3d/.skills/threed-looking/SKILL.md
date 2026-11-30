@@ -16,8 +16,7 @@ Print the relevant measurements. If a correction is requested, group 2–5 linke
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
 Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
-Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
-pass the exact name of the last suitable version to the next tool or load that attachment in the script.
+When reporting a defect, identify the exact attachment that still meets the requirement and what you checked there. For example, if the opening is visible in `scene (2).m3d` and the camera clips it in `scene (3).m3d`, report both names and identify (2) as the input for correcting the camera. Use the actual names from the feed. If a summary leaves the version uncertain, inspect that camera view.
 
 Choose one projection that answers the question. For a planar CAD face, pass its tag or selector to get_object_info and compare the part-local frame and UV ranges. Compare two named versions to locate the first change.
 

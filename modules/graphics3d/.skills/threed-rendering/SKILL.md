@@ -18,8 +18,9 @@ Stop the script where a measurement, a visual check or a tool report determines 
 Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 For pixel processing, load images-basics and use a separate run_python call with packages="Pillow" on the saved frame.
-Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
-pass the exact name of the last suitable version to the next tool or load that attachment in the script.
+Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — the camera and key light are approved”.
+If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new finish hides the engraving, repeat the corrected material edit with `scene="scene (2).m3d"`, the input to that batch. In `run_python`, attach that same file and load it before editing.
+Use the actual names in your feed. If the defect predates this batch, trace it to the last suitable revision. If a summary leaves the contents uncertain, inspect the relevant object or setting in that revision. Start over only when you can identify why the available work cannot be reused.
 
 Prepare materials and environment in bounded groups. Inspect the intended camera after each meaningful look change. Run heavy RAYTRACE, CYCLES and PROGRESSIVE frames with render_scene for its dedicated deadline and progress.
 

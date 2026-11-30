@@ -16,8 +16,9 @@ Count edits inside loops too. Load the named input attachment in each fresh call
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
 Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
-Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
-pass the exact name of the last suitable version to the next tool or load that attachment in the script.
+Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — the opening is visible”.
+If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the revised crop cuts off its rim, repeat the corrected camera adjustment with `scene="scene (2).m3d"`, the input to that batch. In `run_python`, attach that same file and load it before editing.
+Use the actual names in your feed. If the defect predates this batch, trace it to the last suitable revision. If a summary leaves the contents uncertain, inspect the relevant object or setting in that revision. Start over only when you can identify why the available work cannot be reused.
 
 Compare camera alternatives from the same accepted scene. Group position, aim and lens for one candidate, then inspect its camera frame.
 
