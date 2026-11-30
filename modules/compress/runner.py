@@ -19,10 +19,12 @@
 как был (анализатор — неизмеримое значение, верхний край диапазона): один битый чанк не ломает сжатие всей ленты."""
 import dataclasses
 import decimal
+import itertools
 
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_NON_ATOMIC
+from kernel.multimodal.effectors import accepts_input
 from kernel.multimodal.errors import EffectorExecutionError, EffectorNotRegisteredError, StructureError
 from kernel.notifications import SEVERITY_INFO, SEVERITY_WARNING
 from kernel.render import TextRenderOptions
@@ -40,6 +42,8 @@ _TEMPLATE_OPTIONS = TextRenderOptions(substitute_globals=True, substitute_varian
 #: `{{chunk.meta.*}}` — так промпт ответа тула доходит до LLM); фигурные скобки текста промпта не трогаются.
 _PARAMETER_OPTIONS = TextRenderOptions(substitute_globals=False, substitute_variants=False, missing_policy='empty')
 TEMPLATE_MARK = '{{'
+RESULT_BUDGET_PATH = 'compression.targets.'
+CONTEXT_OVERFLOW = 'context_window'
 #: Имя двери ядра «токены чанка» в отчёте и оповещениях — когда цель или триплет мерит `tokens: true`.
 TOKENS_DOOR = 'kernel_get_chunk_tokens_non_atomic'
 _EFFECTOR_ERRORS = (EffectorExecutionError, StructureError)
@@ -131,7 +135,7 @@ class CompressionRun:
         self._target_activity_id = target_activity_id
         self._track_originals = track_originals
         self._flat = None                   # публичная функция инференса «куски с меткой»: есть ли — раз на прогон
-        self._limits = None                 # числа целей прогона: доля окна раскрывается в начале run_async
+        self._limits = None                 # числа целей фиксируются по исходному состоянию прогона
         self._entries = []
         for message in messages:
             protected = message.id in excluded if excluded is not None else is_disabled(message)
@@ -150,21 +154,23 @@ class CompressionRun:
 
     async def run_async(self):
         watch = self._ctx.kernel_create_stopwatch_atomic(None)
-        self._limits = self._target_limits()
         try:
-            self.report.metrics_before = await self._metrics_async()
-            outcome = await self._phases_async()
+            initial = await self._target_values_async()
+            self._limits = self._target_limits(initial)
+            self.report.metrics_before = self._metrics(initial)
+            outcome = await self._phases_async(initial)
         except PolicyFailed as error:
             self.report.outcome, self.report.reason = reports.FAILED, str(error)
         else:
             self.report.outcome = outcome
-        self.report.metrics_after = await self._metrics_async() if self.report.success else self.report.metrics_before
+        self.report.metrics_after = (self._metrics(await self._target_values_async()) if self.report.success
+                                     else self.report.metrics_before)
         self.report.duration = watch.elapsed
         self.report.messages_out = len(self._entries)
         return RunResult(tuple(self._entries), self.report)
 
-    async def _phases_async(self):
-        if await self._reached_async():
+    async def _phases_async(self, initial):
+        if self._reached(initial):
             return reports.DONE
         for index, phase in enumerate(self._policy.phases):
             stat = reports.PhaseStat(name=str(phase.meta.get('name', index + 1)))
@@ -181,10 +187,12 @@ class CompressionRun:
 
     async def _phase_async(self, phase, stat):
         """Фаза: до `max_iterations` повторений набора действий; `True` — цели достигнуты (выход из всей процедуры)."""
-        for _ in range(phase.max_iterations):
+        for iteration in range(phase.max_iterations):
             before = await self._values_async()
             stat.iterations += 1
             for action in phase.actions:
+                if iteration and action.once_per_phase:
+                    continue
                 if await self._reached_async():
                     stat.outcome = reports.DONE
                     return True
@@ -341,19 +349,57 @@ class CompressionRun:
     async def _merge_async(self, batch, action, tree, where):
         # Пары «исходные куски сообщения → куски для эффектора» (слова владельца 04.11): эффектору — расширенные (с
         # меткой говорящего от инференса), в учёт съеденного — исходные: куска-метки в ленте нет.
-        pairs = []
+        effector = self._ctx.kernel_get_effector_atomic(action.effector)
+        accepts_text = effector is not None and accepts_input(effector, 'text/plain', is_text=True)
+        sources = []
         for entry in batch:
             matching = await self._matching(entry, tree)
-            pairs.append((matching, self._expanded(entry, matching)))
-        taken = [chunk for matching, _shown in pairs for chunk in matching]
-        shown = [chunk for _matching, expanded in pairs for chunk in expanded]
+            shown = self._expanded(entry, matching) if accepts_text else matching
+            if accepts_text and action.input_caption_template is not None and matching:
+                shown = shown[:-len(matching)]
+                for chunk in matching:
+                    caption = (await self._render_async(action.input_caption_template, chunk)).strip()
+                    if caption:
+                        shown.append(TextChunk(caption))
+                    shown.append(chunk)
+            sources.append((entry, matching, shown))
+        budgets = await self._result_budgets_async(action, sources)
+        try:
+            await self._merge_batch_async(sources, action, where, budgets,
+                                          split_on_overflow=action.on_context_overflow == model.SPLIT_ONCE)
+        except EffectorExecutionError as error:
+            if getattr(error, 'reason', None) != CONTEXT_OVERFLOW:
+                raise
+            await self._split_merge_async(sources, action, where, budgets)
+
+    async def _split_merge_async(self, sources, action, where, budgets):
+        """Один раздел по границе сообщений; оценка определяет только место раздела и доли бюджета."""
+        if any(budget < 2 for budget in budgets.values()):
+            return
+        counts = [sum(max(1, self._ctx.kernel_get_chunk_tokens_non_atomic(chunk)) for chunk in matching)
+                  for _entry, matching, _shown in sources]
+        total = sum(counts)
+        boundaries = ((index, prefix) for index, prefix in enumerate(itertools.accumulate(counts), 1)
+                      if 0 < prefix < total)
+        boundary = min(boundaries, key=lambda item: abs(total - 2 * item[1]), default=None)
+        if boundary is None:
+            return
+        index, prefix = boundary
+        left = {key: max(1, min(value - 1, value * prefix // total)) for key, value in budgets.items()}
+        right = {key: value - left[key] for key, value in budgets.items()}
+        await self._merge_batch_async(sources[:index], action, where, left)
+        await self._merge_batch_async(sources[index:], action, where, right)
+
+    async def _merge_batch_async(self, sources, action, where, budgets, *, split_on_overflow=False):
+        taken = [chunk for _entry, matching, _shown in sources for chunk in matching]
         if not taken:
             return
-        result = await self._process_async(action, shown, where)
+        shown = [chunk for _entry, _matching, expanded in sources for chunk in expanded]
+        result = await self._process_async(action, shown, where, budgets=budgets, split_on_overflow=split_on_overflow)
         if result is None:
             return
         absorbed = {id(chunk) for chunk in taken}
-        for entry in batch:
+        for entry, _matching, _shown in sources:
             out = []
             for chunk in entry.chunks:
                 if id(chunk) in absorbed:
@@ -364,7 +410,7 @@ class CompressionRun:
                     out.append(chunk)
             entry.chunks = out
         source = originals.common_attachment(self._attachment_source(entry, chunk)
-                                             for entry, (matching, _) in zip(batch, pairs) for chunk in matching)
+                                             for entry, matching, _shown in sources for chunk in matching)
         caption = originals.attachment_value(taken[0], originals.CAPTION) if len(taken) == 1 else None
         items = result if isinstance(result, (list, tuple)) else (result,)
         chunks = [self._mark_result(action, item, source, absorbed, caption) for item in items]
@@ -372,7 +418,7 @@ class CompressionRun:
             names = ', '.join(chunk.visible_name for chunk in taken)
             chunks.append(TextChunk(await self._render_async(action.result_caption_template, chunks[0], names=names)))
         made = Entry(origin=None, chunks=chunks, appending=True, changed=True)
-        self._entries.insert(self._entries.index(batch[0]), made)
+        self._entries.insert(self._entries.index(sources[0][0]), made)
 
     async def _delete_async(self, batch, action, tree):
         for entry in batch:
@@ -461,12 +507,17 @@ class CompressionRun:
 
     # --- эффекторы, утверждения, шаблоны ---
 
-    async def _parameters_async(self, action, chunk):
+    async def _parameters_async(self, action, chunk, budgets):
         parameters = {}
+        data = None
         for key, value in action.parameters.items():
             if isinstance(value, str) and TEMPLATE_MARK in value:
-                value = await self._ctx.kernel_render_text_async(value, {'chunk': self._chunk_data(chunk, None)},
-                                                                 _PARAMETER_OPTIONS)
+                if data is None:
+                    data = {'chunk': self._chunk_data(chunk, None)}
+                    if budgets:
+                        data['compression'] = {
+                            'targets': {index: {'result_budget': budget} for index, budget in budgets.items()}}
+                value = await self._ctx.kernel_render_text_async(value, data, _PARAMETER_OPTIONS)
             parameters[key] = value
         selector = self._model_selector if self._model_selector is not None else action.model_selector
         if action.model_selector is not None and selector is not None:
@@ -475,17 +526,22 @@ class CompressionRun:
                 parameters['target_activity_id'] = self._target_activity_id.value
         return parameters
 
-    async def _process_async(self, action, chunks, where):
+    async def _process_async(self, action, chunks, where, *, budgets=None, split_on_overflow=False):
         """Обработчик над чанком (замена) или набором (слияние); сбой — `None` (чанки остаются как были)."""
         try:
             first = chunks[0] if isinstance(chunks, (list, tuple)) else chunks
-            return await self._ctx.kernel_get_effector_atomic(action.effector).invoke_async(
-                chunks, await self._parameters_async(action, first))
+            effector = self._ctx.kernel_get_effector_atomic(action.effector)
+            if effector is None:
+                raise EffectorNotRegisteredError(action.effector)
+            return await effector.invoke_async(chunks, await self._parameters_async(action, first, budgets))
         except EffectorNotRegisteredError:
             self._missing('processor', action.effector, where, 'снят посреди прогона — чанки как были')
             return None
         except _EFFECTOR_ERRORS as error:
             self._effector_failed(action.effector, where, error)
+            if split_on_overflow and isinstance(error, EffectorExecutionError) \
+                    and getattr(error, 'reason', None) == CONTEXT_OVERFLOW:
+                raise
             return None
 
     async def _measure_async(self, source, chunk, behavior, where):
@@ -591,46 +647,63 @@ class CompressionRun:
 
     # --- метрики ---
 
-    async def _target_values_async(self):
+    async def _target_value_async(self, target, chunks):
         behavior = self._policy.on_missing
-        values = []
-        for target in self._policy.targets:
-            tree = self._tree(target.chunk_assertion, behavior, 'targets')
-            accumulated = None
-            for entry in self._entries:
-                if entry.excluded:
-                    continue
-                for chunk in entry.chunks:
-                    if await self._check_async(tree, chunk, behavior):
-                        value = await self._measure_async(target, chunk, behavior, 'targets')
-                        accumulated = target.aggregator.fold(accumulated, value)
-            values.append(target.aggregator.result(accumulated))
-        return values
+        tree = self._tree(target.chunk_assertion, behavior, 'targets')
+        accumulated = None
+        for chunk in chunks:
+            if await self._check_async(tree, chunk, behavior):
+                value = await self._measure_async(target, chunk, behavior, 'targets')
+                accumulated = target.aggregator.fold(accumulated, value)
+        return target.aggregator.result(accumulated)
+
+    async def _target_values_async(self):
+        return [await self._target_value_async(target, (chunk for entry in self._entries if not entry.excluded
+                                                       for chunk in entry.chunks))
+                for target in self._policy.targets]
+
+    async def _result_budgets_async(self, action, sources):
+        if not any(isinstance(value, str) and RESULT_BUDGET_PATH in value for value in action.parameters.values()):
+            return {}
+        absorbed = {(id(entry), id(chunk)) for entry, matching, _shown in sources for chunk in matching}
+        retained = [chunk for entry in self._entries if not entry.excluded for chunk in entry.chunks
+                    if (id(entry), id(chunk)) not in absorbed]
+        budgets = {}
+        for index, (target, limit) in enumerate(zip(self._policy.targets, self._limits)):
+            if isinstance(target.target_value, model.InputTokensShare):
+                remaining = limit - await self._target_value_async(target, retained)
+                budgets[str(index)] = remaining if remaining > 0 else limit
+        return budgets
 
     async def _values_async(self):
         return await self._target_values_async()
 
     async def _reached_async(self):
-        values = await self._target_values_async()
+        return self._reached(await self._target_values_async())
+
+    def _reached(self, values):
         return all(value <= limit for value, limit in zip(values, self._limits))
 
-    async def _metrics_async(self):
-        values = await self._target_values_async()
+    def _metrics(self, values):
         return tuple((str(target.meta.get('name', index + 1)), value, limit)
                      for index, (value, target, limit) in enumerate(zip(values, self._policy.targets, self._limits)))
 
-    def _target_limits(self):
-        """Числа целей прогона: число — как есть; доля окна — от окна агента, чью ленту жмут, иначе от условного окна
-        `[limits].default_context_window` (решение архитектора 29.10; `window.py`). Окно — один раз на прогон."""
+    def _target_limits(self, initial):
+        """Зафиксировать абсолютные цели по окну и исходным метрикам."""
         window = None
         limits = []
-        for target in self._policy.targets:
-            if not isinstance(target.target_value, model.ContextShare):
-                limits.append(target.target_value)
-                continue
-            if window is None:
-                window = context_window(self._ctx, self._target_activity_id)[0]
-            limits.append(aggregators.coerce(window * target.target_value.share, target.aggregator.type))
+        for target, value in zip(self._policy.targets, initial):
+            specification = target.target_value
+            if isinstance(specification, model.ContextShare):
+                if window is None:
+                    window = context_window(self._ctx, self._target_activity_id)[0]
+                limit = aggregators.coerce(window * specification.share, target.aggregator.type)
+            elif isinstance(specification, model.InputTokensShare):
+                limit = min(specification.max_tokens, max(specification.min_tokens, int(value * specification.share)))
+                limit = aggregators.coerce(limit, target.aggregator.type)
+            else:
+                limit = specification
+            limits.append(limit)
         return tuple(limits)
 
     # --- отчёт ---

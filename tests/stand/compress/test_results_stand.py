@@ -10,7 +10,7 @@ from tests.stand.compress import samples
 from tests.stand.compress._support import CompressStandCase, as_module, code
 
 BEFORE_DELETE = 'before_kernel_delete_activity_atomic'
-#: Ответ больше цели стоковой политики (20 000 токенов текста) — фаза выжимки его берёт.
+#: Ответ выше верхней границы стоковой цели.
 BIG = ' '.join(f'line{index}' for index in range(60000))
 
 
@@ -25,6 +25,7 @@ class ResultsStandCase(CompressStandCase):
         await super().asyncSetUp()
         samples.CALLS.clear()
         samples.PARAMETERS.clear()
+        samples.INPUTS.clear()
         samples.GATE.clear()
         samples.GATE['open'] = AsyncManualResetEvent(name='test.compress.gate')
         samples.GATE['open'].set()
@@ -56,10 +57,11 @@ class ResultsTest(ResultsStandCase):
     async def test_marked_answer_is_compressed_with_the_rendered_prompt(self):
         self.tool('search_big', 'Keep what answers: {{query}}; token {{token}}')
         text = await self.answer('search_big', query='where is main', token='s3cr3t')
-        self.assertTrue(text.startswith('summary of 1 chunk(s)'), text[:80])
-        prompt = samples.PARAMETERS[0]['system_prompt']
-        self.assertIn('Keep what answers: where is main', prompt, 'промпт ответа дошёл до LLM')
-        self.assertNotIn('s3cr3t', prompt, 'секретный аргумент — заглушкой')
+        self.assertTrue(text.startswith('summary of 2 chunk(s)'), text[:80])
+        caption, source = samples.INPUTS[0]
+        self.assertIn('Keep what answers: where is main', caption)
+        self.assertEqual(source, BIG)
+        self.assertNotIn('s3cr3t', caption + samples.PARAMETERS[0]['system_prompt'])
 
     async def test_unmarked_answer_is_left_as_is(self):
         self.tool('plain')
@@ -69,7 +71,7 @@ class ResultsTest(ResultsStandCase):
     async def test_empty_mark_takes_the_default_prompt(self):
         self.tool('defaulted', '')
         await self.answer('defaulted', query='x')
-        self.assertIn('Keep what is needed for: the purpose of the call', samples.PARAMETERS[0]['system_prompt'])
+        self.assertIn('Keep what is needed for: the purpose of the call', samples.INPUTS[0][0])
 
     async def test_bad_own_template_warns_once_and_answers_as_is(self):
         self.tool('broken', 'Keep {{no_such_argument}}')
@@ -113,7 +115,7 @@ class ResultsTest(ResultsStandCase):
         self.register(self.kernel, 'fetch_like', self._message_answer(**{'import': 'url;file', 'source': 'a;b'}),
                       (_argument('query'),), meta=(('compress.result_prompt', 'Keep {{query}}'),))
         found = await self._last('fetch_like', query='x')
-        self.assertTrue(found['text'].startswith('summary of 1 chunk(s)'), found['text'][:80])
+        self.assertTrue(found['text'].startswith('summary of 2 chunk(s)'), found['text'][:80])
         self.assertEqual(found['meta'].get('import'), 'url;file')
         self.assertEqual(found['meta'].get('source'), 'a;b')
 
@@ -138,8 +140,8 @@ class ResultsTest(ResultsStandCase):
         result = code('handlers.results').on_tool_restoring(Restoring('restored_big', body, (('query', 'q'),)))
         wrapped = result.substitutions['body']
         answer = await wrapped()
-        self.assertEqual(answer[0].text, 'summary of 1 chunk(s)')
-        self.assertIn('Keep what answers: q', samples.PARAMETERS[0]['system_prompt'])
+        self.assertEqual(answer[0].text, 'summary of 2 chunk(s)')
+        self.assertIn('Keep what answers: q', samples.INPUTS[0][0])
 
     async def test_creation_event_of_a_restored_activity_is_skipped(self):
         """Вливание снимка (перемотка) выпускает «перед созданием тула» нагрузкой `ActivityPayload` с `restored=True`,

@@ -16,6 +16,8 @@ import os
 import unittest
 
 from kernel.entities.chunks import TextChunk
+from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.multimodal import EffectorExecutionError
 from tests._support import world
 from tests.base import ROOT
@@ -47,6 +49,7 @@ def _settings_path():
 
 
 class EffectorsCase(InferenceStandCase):
+    SETTINGS_TAIL = '[models.dummy-model]\ncontext_window = 128000\nmax_output = 32000'
     #: Замены в настройках копии модуля эффекторов: «строка → строка» (читаются в `init`).
     EFFECTOR_SETTINGS = {}
     #: Таблица загрузки модулей класса.
@@ -127,7 +130,7 @@ class ConverterTest(EffectorsCase):
         self.assertEqual(self.codes(), [])
 
     async def test_room_is_marked_service_at_creation(self):
-        from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+        from kernel.entities.meta import AREA_SEMILOCAL
         marks = []
 
         def keep(payload):
@@ -149,15 +152,38 @@ class ConverterTest(EffectorsCase):
         self.assertEqual(positions, sorted(positions), 'чанки в запросе — по порядку входа')
         self.assertEqual(len(self.requests), 1, 'одна генерация: все сообщения легли разом')
 
-    async def test_guarded_converter_trims_the_oversized_single_input(self):
-        text = 'START ' + ('word ' * 170000) + ' END'
+    async def test_guarded_converter_transmits_input_and_uses_model_budget(self):
+        text = 'START ' + ('word ' * 30000) + ' END'
         result = await self.invoke(CONVERTER, [TextChunk(text)], fit_context_window=True)
-        request = self.text_of_request()
         self.assertEqual(result.text, 'the short version')
-        self.assertIn('START', request)
-        self.assertIn(' END', request)
-        self.assertIn('text omitted to fit context', request)
-        self.assertLess(len(request), len(text))
+        self.assertIn(text, self.text_of_request())
+        self.assertEqual(self.request()['max_tokens'], 32000)
+
+    async def test_guarded_converter_honors_an_explicit_budget(self):
+        await self.invoke(CONVERTER, [TextChunk('Input')], fit_context_window=True,
+                          model_selector={'max_tokens_per_answer': 9000})
+        self.assertEqual(self.request()['max_tokens'], 9000)
+
+    async def test_guarded_converter_counts_the_assembled_prompt_and_content(self):
+        await self.invoke(CONVERTER, [TextChunk('word ' * 90000)], fit_context_window=True,
+                          system_prompt='instructions ' * 4000)
+        request = self.request()
+        parts = (request['system'], *(item['content'] for item in request['messages']))
+        with as_module('tester'):
+            count = sum(self.kernel.multimodal.kernel_get_chunk_tokens_non_atomic(TextChunk(part), upper_bound=True)
+                        for part in parts)
+        remainder = 128000 - count - 512 - 8 * len(request['messages'])
+        self.assertGreater(remainder, 0)
+        self.assertLess(remainder, 32000)
+        self.assertEqual(request['max_tokens'], remainder)
+
+    async def test_guarded_converter_refuses_oversized_single_input(self):
+        text = 'START ' + ('word ' * 170000) + ' END'
+        with self.assertRaises(EffectorExecutionError) as error:
+            await self.invoke(CONVERTER, [TextChunk(text)], fit_context_window=True)
+        self.assertEqual(error.exception.reason, 'context_window')
+        self.assertEqual(self.requests, [])
+        self.assert_rooms_gone()
 
     async def test_guarded_converter_does_not_send_overflowing_batch(self):
         chunks = [TextChunk('word ' * 85000) for _ in range(2)]
@@ -268,7 +294,7 @@ class SameAsTargetTest(EffectorsCase):
 class OrphansTest(EffectorsCase):
     async def test_restored_service_room_is_dropped_after_load(self):
         from kernel.entities.activity import AgentActivityParams
-        from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
+        from kernel.entities.meta import AREA_SEMILOCAL
         ctx = importlib.import_module(f'modules.{MODULE}.state').CTX
         orphan = ctx.kernel_create_agent_room_atomic(None, AgentActivityParams(), 'local',
                                                      ((AREA_GLOBAL, 'service_room', True),
@@ -285,20 +311,71 @@ class OrphansTest(EffectorsCase):
 
 
 class StockCompressionTest(EffectorsCase):
-    """Сквозной: стоковая политика сжатия с настоящим `converter_any_llm` — выжимка длинного текста моделью."""
-    SCRIPT = ([{'content': '## Point\nthe short version'}],)
+    SCRIPT = ([{'content': 'The short version'}],)
     TABLE = {**TABLE, COMPRESS: {'critical': True}}
 
-    async def test_long_text_is_extracted_by_the_model(self):
+    async def test_texts_above_the_old_batch_limit_reach_the_model_together(self):
         api = importlib.import_module(f'modules.{COMPRESS}.public.api')
-        text, report = await api.compress_text('word ' * 30000)
+        first = TextChunk('FIRST ' + ('word ' * 30000))
+        second = TextChunk('SECOND ' + ('word ' * 10000) + ' END')
+        with as_module('tester'):
+            second.meta.set(AREA_GLOBAL, 'result_prompt', 'Keep the point')
+        out, report = await api.compress_messages((Message((first,)), Message((second,))))
         self.assertTrue(report['success'], report)
-        self.assertIn('the short version', text)
-        self.assertGreaterEqual(len(self.requests), 1)
-        self.assertIn('text compressor', self.request(0)['system'], 'системный промпт выжимки стоковой политики')
+        self.assertEqual(out[0].chunks_non_atomic()[0].text, 'The short version')
+        self.assertEqual(len(self.requests), 1)
+        request = self.text_of_request()
+        positions = [request.index(text) for text in ('FIRST', 'Keep the point', 'SECOND', ' END')]
+        self.assertEqual(positions, sorted(positions))
+        _name, _before, limit = report['metrics_before'][0]
+        self.assertIn(f'within {limit} tokens', self.request()['system'])
         self.assertNotIn('compress.missing_entity', self.codes())
         self.assert_rooms_gone()
 
+
+class StockOverflowTest(EffectorsCase):
+    SETTINGS_TAIL = '[models.dummy-model]\ncontext_window = 65536\nmax_output = 32000'
+    SCRIPT = ([{'content': 'Digest'}],)
+    TABLE = {**TABLE, COMPRESS: {'critical': True}}
+
+    async def test_stock_policy_splits_overflow_once_at_message_boundaries(self):
+        api = importlib.import_module(f'modules.{COMPRESS}.public.api')
+        messages = tuple(Message((TextChunk(f'{label} ' + ('word ' * 38000)),)) for label in ('FIRST', 'SECOND'))
+        out, report = await api.compress_messages(messages)
+        self.assertTrue(report['success'], report)
+        self.assertEqual([message.chunks_non_atomic()[0].text for message in out], ['Digest', 'Digest'])
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(len(self.rooms), 3, 'одна проверка полной пачки и две отправки')
+        self.assertIn('FIRST', self.text_of_request(0))
+        self.assertNotIn('SECOND', self.text_of_request(0))
+        self.assertIn('SECOND', self.text_of_request(1))
+        self.assertNotIn('FIRST', self.text_of_request(1))
+        _name, _before, limit = report['metrics_before'][0]
+        self.assertIn(f'within {limit // 2} tokens', self.request(0)['system'])
+        self.assertIn(f'within {limit - limit // 2} tokens', self.request(1)['system'])
+        self.assert_rooms_gone()
+
+
+class GuardedOutputLimitTest(EffectorsCase):
+    SCRIPT = ([{'content': 'Partial digest'}, {'finish': 'length'}],)
+
+    async def test_partial_response_is_rejected_and_room_is_removed(self):
+        with self.assertRaises(EffectorExecutionError) as error:
+            await self.invoke(CONVERTER, [TextChunk('Input')], fit_context_window=True)
+        self.assertEqual(error.exception.reason, 'output_limit_reached')
+        self.assertEqual(len(self.requests), 1)
+        self.assert_rooms_gone()
+
+
+class UnknownWindowTest(EffectorsCase):
+    SETTINGS_TAIL = ''
+
+    async def test_unconfigured_window_has_its_own_refusal(self):
+        with self.assertRaises(EffectorExecutionError) as error:
+            await self.invoke(CONVERTER, [TextChunk('Input')], fit_context_window=True)
+        self.assertEqual(error.exception.reason, 'context_window_unknown')
+        self.assertEqual(self.requests, [])
+        self.assert_rooms_gone()
 
 
 class CompressFromToolTest(EffectorsCase):

@@ -14,7 +14,6 @@ from tests._support.waiting import within
 from tests.stand.compress import samples
 from tests.stand.compress._support import CompressStandCase, code
 
-TARGET = 20000                       # цель стоковой политики, токенов
 WORDS = 'слово '                     # ≈1,35 токена на слово по линейке текста ядра
 
 
@@ -50,7 +49,7 @@ class ScenarioCase(CompressStandCase):
         out, report = await code('public.api').compress_messages(messages, None)
         self.assertTrue(report['success'], report)
         self.assertEqual(report['effector_errors'], [])
-        self.assertLessEqual(self.tokens(out), TARGET)
+        self.assertLessEqual(self.tokens(out), report['metrics_before'][0][2])
         return out, report
 
     def assert_quiet(self):
@@ -87,16 +86,16 @@ class TextOnlyTest(ScenarioCase):
 
 class ImagesOnlyTest(ScenarioCase):
     async def test_images_over_the_target_shrink(self):
-        messages = tuple(Message((self.png(800, 600, shade),)) for shade in range(40))
-        self.assertGreater(self.tokens(messages), TARGET)
-        out, _report = await self.compress(messages)
-        self.assertEqual(len(self.images(out)), 40, 'фазы 1 хватает: каждая уменьшена, слияния нет')
+        messages = tuple(Message((self.png(320, 240, shade),)) for shade in range(24))
+        out, report = await self.compress(messages)
+        self.assertLess(report['metrics_before'][0][2], self.tokens(messages))
+        self.assertEqual(len(self.images(out)), len(messages), 'фазы уменьшения хватает для цели')
         self.assert_quiet()
 
 
 class MixedTest(ScenarioCase):
     async def test_text_and_images(self):
-        messages = tuple(Message((TextChunk(WORDS * 3000), self.png(800, 600, shade))) for shade in range(12))
+        messages = tuple(Message((TextChunk(WORDS * 3000), self.png(256, 192, shade))) for shade in range(12))
         out, _report = await self.compress(messages)
         if not self.LLM:
             self.assertEqual(len(self.images(out)), 1, 'без LLM картинки слиты в один коллаж')

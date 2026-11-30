@@ -17,17 +17,16 @@
 import asyncio
 import dataclasses
 
-from kernel.entities.chunks import TextChunk
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.notifications import SEVERITY_DEBUG, SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING
 from modules.inference import state
 from modules.inference.agents import regulations, self_info
 from modules.inference.build import request as request_builder
-from modules.inference.build import sampling, view
+from modules.inference.build import sampling
 from modules.inference.conversion import prepare
 from modules.inference.metrics import bank
 from modules.inference.metrics.speed import SpeedSampler
-from modules.inference.pipeline import gate, phase, reasoning_tags, retry, slots, sources, stop
+from modules.inference.pipeline import gate, phase, reasoning_tags, retry, slots, sources, stop, window
 from modules.inference.pipeline.answer import AnswerWriter
 from modules.inference.providers import manager, selection
 from modules.inference.providers.families import base as families
@@ -37,7 +36,7 @@ MODE_COMPLETED = 'completed'
 MODE_ABORT = 'abort'
 FINISH_LENGTH = 'length'
 FIT_CONTEXT_WINDOW = 'inference.fit_context_window'
-REASON_CONTEXT_WINDOW = 'context_window'
+REASON_CONTEXT_INPUT_POLICY = 'context_input_policy'
 #: Причины обрыва в событии `after_receive_interrupted` (арх §8а): сеть, сторож, отмена, смерть движка.
 REASON_NETWORK = 'network'
 REASON_WATCHDOG = 'watchdog'
@@ -226,18 +225,6 @@ def _exhausted(ctx, agent_id, provider, kind, attempts):
                                  f'(агент {agent_id.value})')
 
 
-def _fits_context(ctx, request, messages, info, limit):
-    """Перепроверка на фактической модели, в том числе на следующем провайдере при ретрае."""
-    if info is None or limit is None or (info.max_output and limit > info.max_output):
-        return False
-    tokens = ctx.kernel_get_chunk_tokens_non_atomic(TextChunk(request.get('system') or ''), upper_bound=True)
-    visible = [message for message in request_builder.in_range(messages)
-               if view.meta(message).get(view.TYPE_KEY) != request_builder.TYPE_SYSTEM]
-    count, uncounted = ctx.kernel_get_chunks_tokens_non_atomic(
-        (chunk for message in visible for chunk in message.chunks), upper_bound=True)
-    return not uncounted and tokens + count + 512 + 8 * len(request['messages']) + limit <= info.context_window
-
-
 async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, control):
     """Одна попытка генерации: `None` — дело сделано или делать нечего; иначе `(вид сбоя, ошибка, id полуответа,
     якорь)`. `failed_at` — якорь прошлой провалившейся серии: лента не сдвинулась — делать нечего."""
@@ -252,6 +239,15 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
     if info is not None and info.tools_placement == PLACEMENT_FIELD \
             and state.NATIVE_TOOLS_REFUSED.try_get((provider.name, model))[0]:
         info = dataclasses.replace(info, tools_placement=PLACEMENT_TEXT)    # сервер поле `tools` отверг (§5)
+    activity = ctx.kernel_find_activity_atomic(agent_id)
+    if activity is None:
+        return None
+    guarded = activity.meta.try_get(AREA_GLOBAL, FIT_CONTEXT_WINDOW)[1] is True
+    common = {'activity_id': agent_id, 'provider': provider.name, 'model': model}
+    if guarded and (info is None or not info.context_window_known):
+        events.publish(ctx, events.AFTER_RECEIVE_INTERRUPTED,
+                       {**common, 'message_id': None, 'usage': {}, 'reason': window.UNKNOWN_WINDOW})
+        return None
     epoch = state.EPOCH.get()
     phase.set_phase(ctx, agent_id, phase.PREPARING)
     if state.SETTINGS.agents.tell_self:
@@ -260,6 +256,9 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
         request, reason, anchor, messages = await _build_async(ctx, agent_id, regs, provider, model, quirks, info,
                                                                failed_at)
     except prepare.PolicyChunkError:
+        if guarded:
+            events.publish(ctx, events.AFTER_RECEIVE_INTERRUPTED,
+                           {**common, 'message_id': None, 'usage': {}, 'reason': REASON_CONTEXT_INPUT_POLICY})
         return None                                      # чанк диапазона — ошибка политики: громко уже сказано
     if request is None and reason == request_builder.REASON_CONTINUATION_UNAVAILABLE:
         return KIND_EMPTY, None, None, anchor            # как пустой ответ: по тому же полуответу — не повторять
@@ -273,7 +272,14 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
     if effective:
         request['sampling'] = effective
     limit = sampling.max_tokens(regs)
-    if limit is None and family.requires_max_tokens:
+    if guarded:
+        protocol_default = quirks.default_max_tokens if family.requires_max_tokens else None
+        limit, reason, estimate = window.generation_limit(ctx, request, info, limit, protocol_default)
+        if reason is not None:
+            events.publish(ctx, events.AFTER_RECEIVE_INTERRUPTED,
+                           {**common, 'message_id': None, 'usage': {}, 'reason': reason, 'context_fit': estimate})
+            return None
+    elif limit is None and family.requires_max_tokens:
         limit = info.max_output or quirks.default_max_tokens   # протокол требует предел: модель, затем диалект
         if not limit:
             ctx.kernel_notify_atomic(SEVERITY_ERROR, 'inference.max_tokens_required',
@@ -284,15 +290,6 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
     if limit is not None:
         request['max_tokens'] = limit
     stamp = provider.stamp(model)
-    common = {'activity_id': agent_id, 'provider': provider.name, 'model': model}
-    activity = ctx.kernel_find_activity_atomic(agent_id)
-    if activity is None:
-        return None
-    found, guarded = activity.meta.try_get(AREA_GLOBAL, FIT_CONTEXT_WINDOW)
-    if found and guarded is True and not _fits_context(ctx, request, messages, info, limit):
-        events.publish(ctx, events.AFTER_RECEIVE_INTERRUPTED, {**common, 'message_id': None, 'usage': {},
-                                                              'reason': REASON_CONTEXT_WINDOW})
-        return None
     send = _sent(ctx, agent_id, stamp, request, messages, anchor, common)
     if send is None:
         return None
@@ -376,7 +373,9 @@ async def _attempt(ctx, agent_id, regs, provider, model, attempt, failed_at, con
         writer.finish(passport)                          # без единой порции — пустое сообщение удаляется
         _closed(ctx, agent_id, stamp, passport, context_tokens, interrupted=False)
         events.publish(ctx, events.AFTER_RECEIVE_COMPLETED, {**common, 'message_id': writer.message_id,
-                                                             'usage': passport})
+                                                             'usage': passport,
+                                                             'output_limit_reached': _output_limit_reached(
+                                                                 family.name, passport['finish'])})
         if received:
             phase.clear_failure(ctx, agent_id)           # удалась — следа прошлого провала нет
             return None
@@ -592,6 +591,14 @@ def _closed(ctx, agent_id, stamp, passport, context_tokens, *, interrupted):
     state.BANKS.update_or_remove(agent_id, lambda found, old: (
         (True, bank.with_generation(old, stamp, passport, context_tokens, interrupted=interrupted,
                                     length_hit=length_hit, ring_size=ring)) if found else (False, None)))
+
+
+def _output_limit_reached(family, finish):
+    if finish == FINISH_LENGTH:
+        return True
+    reasons = {'OPENAI_RESPONSES': 'max_output_tokens', 'ANTHROPIC': 'max_tokens', 'BEDROCK': 'max_tokens',
+               'GEMINI': 'MAX_TOKENS', 'COHERE': 'MAX_TOKENS'}
+    return finish is not None and reasons.get(family) == finish
 
 
 def _interrupted(ctx, agent_id, stamp, meter, writer, common, context_tokens, reason):

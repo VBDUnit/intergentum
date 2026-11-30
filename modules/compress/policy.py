@@ -40,6 +40,8 @@ ACTION_KINDS = (REPLACE_EACH, MERGE_TO_ONE, DELETE)
 SAME_AS_TARGET = 'same_as_target'
 #: Цель долей окна контекста (решение архитектора 29.10).
 OF_CONTEXT_WINDOW = 'of_context_window'
+OF_INPUT_TOKENS = 'of_input_tokens'
+SPLIT_ONCE = 'split_once'
 DEFAULT_PRIORITY = 100.0
 DEFAULT_MAX_USELESS = 5
 DEFAULT_KEEP_IF_META = '{[текст выгружен сжатием контекста]|[содержимое выгружено при сжатии]}'
@@ -77,6 +79,14 @@ class ContextShare:
     модели агента, чью ленту жмут, а без агента или без ответа инференса — доля условного окна
     `[limits].default_context_window`."""
     share: float
+
+
+@dataclasses.dataclass(frozen=True)
+class InputTokensShare:
+    """Доля начального значения токенной метрики с абсолютными границами."""
+    share: float
+    min_tokens: int
+    max_tokens: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -124,6 +134,7 @@ class CompressionAction:
     placeholder_template: str | None = None
     per_chunk_caption_template: str | None = None
     attachment_caption_template: str | None = None
+    input_caption_template: str | None = None
     result_caption_template: str | None = None
     result_meta_pairs: dict = dataclasses.field(default_factory=dict)
     keep_if_meta: bool = False
@@ -132,6 +143,8 @@ class CompressionAction:
     meta: dict = dataclasses.field(default_factory=dict)
     #: Вторая ступень отбора: из отобранных утверждением — кроме последнего в каждой группе (`None` — все отобранные).
     except_latest_by: GroupKey | None = None
+    on_context_overflow: str | None = None
+    once_per_phase: bool = False
     #: Откуда действие: `None` — сама политика, иначе — модуль, чьё дополнение его вложило (отчёт, порядок).
     source: str | None = None
 
@@ -312,9 +325,19 @@ def _measure(table, path):
     return (_text(table['analyzer'], _join(path, 'analyzer')), _dict_field(table, 'parameters', path), False)
 
 
-def _target_value(raw, aggregator, path):
-    """Число либо доля окна контекста `{ of_context_window: доля }` (доля — больше 0)."""
+def _target_value(raw, aggregator, tokens, path):
+    """Число, доля окна или доля исходной суммы токенов."""
     if isinstance(raw, dict):
+        if OF_INPUT_TOKENS in raw:
+            _known(raw, path, (OF_INPUT_TOKENS, 'min_tokens', 'max_tokens'))
+            if not tokens or aggregator.kind != aggregators.SUM or aggregator.type != aggregators.INT:
+                raise PolicyError(path, f'{OF_INPUT_TOKENS} требует tokens: true, SUM и тип int')
+            share = _required(raw, OF_INPUT_TOKENS, path)
+            if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share <= 1:
+                raise PolicyError(_join(path, OF_INPUT_TOKENS), 'доля должна быть больше 0 и не больше 1')
+            lower = _integer(_required(raw, 'min_tokens', path), _join(path, 'min_tokens'), 1)
+            upper = _integer(_required(raw, 'max_tokens', path), _join(path, 'max_tokens'), lower)
+            return InputTokensShare(float(share), lower, upper)
         _known(raw, path, (OF_CONTEXT_WINDOW,))
         share = _required(raw, OF_CONTEXT_WINDOW, path)
         if isinstance(share, bool) or not isinstance(share, (int, float)) or not share > 0:
@@ -331,7 +354,7 @@ def _target(value, path):
     _known(table, path, ('meta', 'chunk_assertion', 'analyzer', 'tokens', 'parameters', 'aggregator', 'target_value'))
     aggregator = _aggregator(_required(table, 'aggregator', path), _join(path, 'aggregator'))
     analyzer, parameters, tokens = _measure(table, path)
-    target_value = _target_value(_required(table, 'target_value', path), aggregator, _join(path, 'target_value'))
+    target_value = _target_value(_required(table, 'target_value', path), aggregator, tokens, _join(path, 'target_value'))
     return TargetMetric(chunk_assertion=_assertion(_required(table, 'chunk_assertion', path),
                                                    _join(path, 'chunk_assertion')),
                         analyzer=analyzer, aggregator=aggregator, target_value=target_value,
@@ -352,7 +375,7 @@ def _triplet(value, path):
 _ACTION_FIELDS = ('meta', 'on_missing', 'chunk_assertion', 'batch_limits', 'kind', 'effector', 'parameters', 'priority',
                   'placeholder_template', 'per_chunk_caption_template', 'result_caption_template', 'result_meta_pairs',
                   'keep_if_meta', 'keep_if_meta_template', 'model_selector', 'except_latest_by',
-                  'attachment_caption_template')
+                  'attachment_caption_template', 'input_caption_template', 'on_context_overflow', 'once_per_phase')
 
 
 def _group_key(value, path):
@@ -370,6 +393,12 @@ def _action(value, path):
         raise PolicyError(_join(path, 'kind'), f'одно из {ACTION_KINDS}, получено {table["kind"]!r}')
     if 'attachment_caption_template' in table and kind != REPLACE_EACH:
         raise PolicyError(_join(path, 'attachment_caption_template'), 'подпись вложения допустима только при замене')
+    input_caption = _optional_text(table, 'input_caption_template', path)
+    overflow = _optional_text(table, 'on_context_overflow', path)
+    if input_caption is not None and kind != MERGE_TO_ONE:
+        raise PolicyError(_join(path, 'input_caption_template'), 'подпись входа допустима только при слиянии')
+    if overflow is not None and (overflow != SPLIT_ONCE or kind != MERGE_TO_ONE):
+        raise PolicyError(_join(path, 'on_context_overflow'), f'{SPLIT_ONCE} допустим только при слиянии')
     effector = table.get('effector')
     if effector is not None:
         effector = _text(effector, _join(path, 'effector'))
@@ -396,6 +425,8 @@ def _action(value, path):
         placeholder_template=_optional_text(table, 'placeholder_template', path),
         per_chunk_caption_template=_optional_text(table, 'per_chunk_caption_template', path),
         attachment_caption_template=_optional_text(table, 'attachment_caption_template', path),
+        input_caption_template=input_caption, on_context_overflow=overflow,
+        once_per_phase=_flag(table.get('once_per_phase', False), _join(path, 'once_per_phase')),
         result_caption_template=_optional_text(table, 'result_caption_template', path),
         result_meta_pairs=_dict_field(table, 'result_meta_pairs', path),
         keep_if_meta=_flag(table.get('keep_if_meta', False), _join(path, 'keep_if_meta')),

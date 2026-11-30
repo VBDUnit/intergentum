@@ -15,7 +15,7 @@ from kernel.entities.identifiers import AgentActivityId, Identifier, IdentifierE
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
-from kernel.multimodal import EffectorExecutionError
+from kernel.multimodal import EffectorExecutionError, EffectorInputError
 from modules.inference_effectors import state
 from sync.async_floor import AsyncManualResetEvent
 from sync.collections_concurrent import ConcurrentQueue
@@ -26,12 +26,6 @@ PROVIDER_FOR = 'inference_get_provider_for'
 CAN_SERVE = 'inference_can_serve'
 SAME_AS_TARGET = 'same_as_target'
 FIT_CONTEXT_WINDOW = 'inference.fit_context_window'
-MAX_TOKENS = 'max_tokens_per_answer'
-OUTPUT_RESERVE = 2048
-PROMPT_MARGIN = 512
-MESSAGE_MARGIN = 8
-TRIM_TEXT = 'processor_text_trim'
-OMITTED = '\n[... text omitted to fit context ...]\n'
 #: Мета комнаты (реестр 120, арх §15).
 SERVICE_ROOM_KEY = 'service_room'
 EFFECTOR_SERVICE_KEY = 'effector_service'
@@ -61,6 +55,20 @@ class Waiter:
     def put(self, outcome):
         self.outcomes.enqueue(outcome)
         self.event.set()
+
+
+class CallFailure(EffectorExecutionError):
+    """Причина публичного события инференса доступна вызывающему как значение."""
+
+    def __init__(self, message, reason):
+        super().__init__(message)
+        self.reason = reason
+
+
+class ContextOverflow(EffectorInputError):
+    """Вход превышает окно; вызывающий может повторить запрос с меньшей пачкой."""
+
+    reason = 'context_window'
 
 
 def failure(text):
@@ -119,32 +127,6 @@ def _chunks_of(input):
     if not chunks:
         raise failure('вход пуст: модели нечего показать')
     return chunks
-
-
-async def _fit_chunks_async(ctx, chunks, system_prompt, window, output_limit):
-    """Оценка входа с запасом. Одиночный переполняющий текст урезаем штатным эффектором."""
-    budget = window - output_limit - PROMPT_MARGIN - MESSAGE_MARGIN * len(chunks)
-    budget -= ctx.kernel_get_chunk_tokens_non_atomic(TextChunk(system_prompt), upper_bound=True)
-    sizes = [ctx.kernel_get_chunk_tokens_non_atomic(chunk, upper_bound=True) for chunk in chunks]
-    if budget <= 0 or any(size < 0 for size in sizes):
-        raise failure('вход не поддаётся оценке или промпт не оставил места в окне модели')
-    total = sum(sizes)
-    if total <= budget:
-        return chunks
-    index = max(range(len(sizes)), key=sizes.__getitem__)
-    original = chunks[index]
-    size = sizes[index]
-    remaining = budget - (total - size)
-    if size <= budget or remaining <= 0 or not isinstance(original, TextChunk):
-        raise failure(f'вход не помещается в окно модели: {total} токенов при бюджете {budget}')
-    trim = ctx.kernel_get_effector_atomic(TRIM_TEXT)
-    chars = min(len(original.text) - 1, len(original.text) * remaining // size)
-    while chars > len(OMITTED):
-        trimmed = await trim.invoke_async(original, {'max_chars': chars, 'mode': 'middle', 'placeholder': OMITTED})
-        if ctx.kernel_get_chunk_tokens_non_atomic(trimmed, upper_bound=True) <= remaining:
-            return [*chunks[:index], trimmed, *chunks[index + 1:]]
-        chars //= 2
-    raise failure('сокращённый текст не помещается в окно модели')
 
 
 def _messages(ctx, room_id, system_prompt, chunks):
@@ -234,29 +216,12 @@ class Call:
         if not ok:
             raise failure(f'инференс не может ответить: {reason}')
         if fit_context_window:
-            _function(ctx, PROVIDER_FOR, FUNCTION_NON_ATOMIC)
-            picked = ctx.kernel_call_module_function_non_atomic(INFERENCE, PROVIDER_FOR, self.agent_id)
-            window = picked.get('context_window')
-            if not window:
-                raise failure('не удалось определить окно модели')
-            requested = (changes or {}).get(MAX_TOKENS)
-            if isinstance(requested, str):
-                try:
-                    requested = int(requested)
-                except ValueError:
-                    requested = None
-            output_limit = min(OUTPUT_RESERVE, picked.get('max_output') or OUTPUT_RESERVE,
-                               max(1, window // 8))
-            if isinstance(requested, int) and not isinstance(requested, bool) and requested > 0:
-                output_limit = min(output_limit, requested)
-            chunks = await _fit_chunks_async(ctx, chunks, system_prompt, window, output_limit)
-            ctx.kernel_call_module_function_atomic(INFERENCE, ADJUST, self.agent_id, {MAX_TOKENS: output_limit})
             agent = ctx.kernel_get_activity_atomic(self.agent_id)
             agent.meta.set(AREA_GLOBAL, FIT_CONTEXT_WINDOW, True)
         messages = _messages(ctx, self.room_id, system_prompt, chunks)
-        ctx.kernel_add_multi_messages_atomic(tuple((self.agent_id, message) for message in messages))
         self.waiter.after = messages[-1].id
-        return await self._wait_async()
+        ctx.kernel_add_multi_messages_atomic(tuple((self.agent_id, message) for message in messages))
+        return await self._wait_async(require_complete=fit_context_window)
 
     async def reask_async(self, text):
         """Переспрос в ту же ленту того же агента (автор — комната, без подписи отправителя) → текст ответа (`None` —
@@ -268,7 +233,7 @@ class Call:
         self.ctx.kernel_add_message_atomic(self.agent_id, message)
         return await self._wait_async()
 
-    async def _wait_async(self):
+    async def _wait_async(self, *, require_complete=False):
         ctx = self.ctx
         waiter = self.waiter
         timeout = state.SETTINGS.limits.answer_timeout_sec
@@ -287,11 +252,19 @@ class Call:
                 found, outcome = waiter.outcomes.try_dequeue()
                 if not found:
                     break
-                kind, message_id, reason = outcome
+                kind, message_id, details = outcome
                 if kind == INTERRUPTED:
-                    raise failure(f'ответ модели оборван: {reason}')
+                    reason = details.get('reason')
+                    estimate = details.get('context_fit')
+                    message = f'ответ модели оборван: {reason}'
+                    if estimate:
+                        message += f' ({estimate})'
+                    if reason == ContextOverflow.reason:
+                        raise ContextOverflow(message)
+                    raise CallFailure(message, reason)
                 message = _message(ctx, agent_id, message_id)
-                if message is None:
-                    return None                  # инференс удалил пустой ответ
-                if _below(ctx, agent_id, waiter.after, message_id):
-                    return _answer_text(message)
+                if message is not None and not _below(ctx, agent_id, waiter.after, message_id):
+                    continue
+                if require_complete and details:
+                    raise CallFailure('модель исчерпала лимит генерации', 'output_limit_reached')
+                return _answer_text(message) if message is not None else None

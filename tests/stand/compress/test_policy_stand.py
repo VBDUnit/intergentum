@@ -168,6 +168,18 @@ class ParseTest(CompressStandCase):
                  'незнакомые поля')
         self.bad({**POLICY, 'targets': [{**target, 'target_value': {}}]}, 'обязательное поле')
 
+    async def test_input_share_checks_metric_and_bounds(self):
+        model = code('policy')
+        bounds = {'of_input_tokens': 0.125, 'min_tokens': 2048, 'max_tokens': 16384}
+        target = {'chunk_assertion': 'const.true', 'tokens': True, 'aggregator': {'kind': 'SUM'},
+                  'target_value': bounds}
+        policy = model.parse_policy({**POLICY, 'targets': [target]})
+        self.assertEqual(policy.targets[0].target_value, model.InputTokensShare(0.125, 2048, 16384))
+        for field, invalid in (('of_input_tokens', float('nan')), ('of_input_tokens', 1.5),
+                               ('min_tokens', True), ('max_tokens', 1024)):
+            self.bad({**POLICY, 'targets': [{**target, 'target_value': {**bounds, field: invalid}}]}, field)
+        self.bad({**POLICY, 'targets': [{**target, 'aggregator': {'kind': 'MAX'}}]}, 'of_input_tokens')
+
     async def test_missing_behavior_overrides_field_by_field(self):
         model = code('policy')
         action = _action(on_missing={'processor': 'skip_action'})

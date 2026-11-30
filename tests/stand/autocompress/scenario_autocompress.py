@@ -304,7 +304,7 @@ class ImageTailTest(AutocompressCase):
         self.assertEqual([chunk.id for message in messages for key, value in message.meta
                           if key.owner == 'compress' and key.name == 'compress.old_chunks' and value is True
                           for chunk in message.chunks], original[:-2])
-        self.assertLessEqual(tokens(), 18000)   # цель 12 800 для диапазона плюс две исходные картинки по 2600
+        self.assertLessEqual(tokens(), 11050)   # 46 800 / 8 для диапазона плюс две исходные картинки по 2600
 
 
 class PercentThresholdTest(AutocompressCase):

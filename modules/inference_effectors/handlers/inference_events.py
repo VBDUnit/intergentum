@@ -22,14 +22,14 @@ def _waiter(payload):
 def on_completed(payload):
     waiter = _waiter(payload)
     if waiter is not None:
-        waiter.put((room.COMPLETED, payload.get('message_id'), None))
+        waiter.put((room.COMPLETED, payload.get('message_id'), payload.get('output_limit_reached', False)))
     return None
 
 
 def on_interrupted(payload):
     waiter = _waiter(payload)
     if waiter is not None:
-        waiter.put((room.INTERRUPTED, payload.get('message_id'), payload.get('reason')))
+        waiter.put((room.INTERRUPTED, payload.get('message_id'), payload))
     return None
 
 

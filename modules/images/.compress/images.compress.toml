@@ -525,7 +525,8 @@ chunk_assertion = { assert = "image.is_raw" }
 priority = 200.0
 result_caption_template = "[collage of earlier images: {{chunk.names}}]"
 placeholder_template = "[image moved into a collage]"
-parameters = { canvas_pixels = 1000000, shrink_factor = 2 }
+# Подписи поверх плиток: длинные имена под плитками могут сделать полотно дороже исходных картинок.
+parameters = { canvas_pixels = 1000000, shrink_factor = 2, caption_pos = "bottom-left" }
 
 [[contributions.action.batch_limits]]
 analyzer = "analyzer_any_constant"

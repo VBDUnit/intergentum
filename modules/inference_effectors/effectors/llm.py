@@ -70,7 +70,7 @@ def effectors(settings):
     return (
         Converter(name=CONVERTER, session=ConverterSession, output_types=(TEXT_PLAIN,), max_duration=answer + SPARE_SEC,
                   parameters=(*PARAMETERS, Field('fit_context_window', 'bool', default=False,
-                                                 description='проверять вход и сокращать переполняющий текст')),
+                                                 description='проверять запрос с бюджетом ответа на фактической модели')),
                   prose='отдаёт чанки модели с системным промптом и возвращает её ответ текстом', **common),
         Analyzer(name=ANALYZER, session=JudgeSession, output_schema=VALUE_SCHEMA, parameters=PARAMETERS,
                  max_duration=answer * (1 + settings.analyzer.max_reasks) + SPARE_SEC,

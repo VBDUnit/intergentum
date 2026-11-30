@@ -132,6 +132,15 @@ class PhasesTest(RunnerStandCase):
         self.assertEqual(report['phases'][0]['outcome'], 'failed')
         self.assertIs(out[0], messages[0], 'провал — исходный набор как был')
 
+    async def test_once_per_phase_action_does_not_retry_when_other_actions_can_repeat(self):
+        action = _action('MERGE_TO_ONE', 'converter_any_llm', once_per_phase=True)
+        messages = (self.message('word ' * 200),)
+        out, report = await self.compress(messages, _policy([action], limit=1, max_iterations=2))
+        self.assertEqual(report['outcome'], 'phases_exhausted')
+        self.assertEqual(report['phases'][0]['iterations'], 2)
+        self.assertEqual(samples.CALLS, [(1, None)])
+        self.assertIs(out[0], messages[0])
+
     async def test_model_selector_of_the_call_overrides_the_policy(self):
         policy = _policy([_action('MERGE_TO_ONE', 'converter_any_llm', model_selector='same_as_target')], limit=10)
         await self.compress((self.message('q' * 40),), policy, model_selector={'model': 'cheap'})
@@ -257,12 +266,28 @@ class PublicFunctionsTest(RunnerStandCase):
         out, _report = await code('public.api').compress_chunk(TextChunk('q' * 100), policy, {'purpose': 'найти ошибку'})
         self.assertEqual([chunk.text for chunk in out], ['summary of 1 chunk(s)', '[найти ошибку]'])
 
-    async def test_stock_policy_with_llm_extracts_long_texts_first(self):
+    async def test_stock_policy_groups_long_texts_in_one_digest(self):
         text = ' '.join(f'word{index}' for index in range(40000))
-        out, report = await code('public.api').compress_text(text)
+        protected = self.message('protected ' * 10000, disabled=True)
+        messages = (self.message(text), self.message('Second part'), protected)
+        out, report = await self.compress(messages, None)
         self.assertTrue(report['success'], report)
-        self.assertTrue(out.startswith('summary of 1 chunk(s)'))
-        self.assertIn('context', out, 'подпись выжимки (вариативная)')
+        self.assertEqual(samples.CALLS, [(2, 'same_as_target')])
+        self.assertIn('summary of 2 chunk(s)', _texts(out)[0])
+        self.assertIs(out[-1], protected)
+        _name, before, limit = report['metrics_before'][0]
+        self.assertEqual(limit, min(16384, max(2048, before // 8)))
+        self.assertEqual(report['metrics_after'][0][2], limit)
+
+    async def test_input_share_uses_both_bounds_and_skips_already_small_inputs(self):
+        for words, expected_limit in ((100, 2048), (80000, None), (240000, 16384)):
+            with self.subTest(words=words):
+                samples.CALLS.clear()
+                _out, report = await self.compress((self.message('word ' * words),), None)
+                self.assertTrue(report['success'], report)
+                _name, before, limit = report['metrics_before'][0]
+                self.assertEqual(limit, expected_limit if expected_limit is not None else before // 8)
+                self.assertEqual(len(samples.CALLS), int(before > limit))
 
 
 class NoLlmTest(CompressStandCase):
