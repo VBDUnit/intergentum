@@ -10,6 +10,8 @@
 владельца 04.11: новая версия — чанком в сообщении-ответе). Снапшот-контракт — РЕСТАРТ: та же пустая сцена."""
 import math
 
+from modules.graphics3d.tools.cad import FACE, face_selector
+
 from kernel.tools import ToolArgument
 from modules.graphics3d import formats, texts
 from modules.graphics3d.tools.common import (GROUP_OBJECTS, Refusal, descriptor, effector, named, refusing,
@@ -89,21 +91,25 @@ async def get_scene_info(scene, faces):
 OBJECT_DESCRIPTION = {
     'ru': 'Один объект сцены: тип и параметры (словами Blender), поза, родитель и дети, материал, тени, стек '
           'модификаторов; габарит, треугольники и вершины; поверхности и грани с короткими именами и цветами — как в '
-          'отчётах и на тестовом рендере. Только чтение.',
+          'отчётах и на тестовом рендере. С face — базис сверления и диапазоны UV плоской CAD-грани. Только чтение.',
     'en': 'One object of the scene: its type and parameters (in Blender words), pose, parent and children, material, '
           'shadows, modifier stack; size, triangles and vertices; surfaces and faces with short names and colours — '
-          'as in reports and on the test render. Read only.',
+          'as in reports and on the test render. With face, read the planar CAD drilling frame and UV bounds.',
 }
 OBJECT_HELP = {'ru': 'имя объекта в сцене', 'en': 'the name of the object in the scene'}
 
 
 @refusing
-async def get_object_info(scene, object_name):
+async def get_object_info(scene, object_name, face=None):
     name = (object_name or '').strip()
     if not name:
         raise Refusal(texts.text('bad_argument', error='object_name: give the object name'))
     chunk, fmt = await scene_chunk(scene)
-    made = await effector('converter_model_text').invoke_async(chunk, {'faces': True, 'node': name})
+    parameters = {'faces': True, 'node': name}
+    if face is not None:
+        selector = face_selector(face)
+        parameters['face'] = {'name': selector} if isinstance(selector, str) else selector
+    made = await effector('converter_model_text').invoke_async(chunk, parameters)
     return f'{visible(chunk) or scene}\n{made.text}'
 
 
@@ -119,6 +125,7 @@ def tools(settings):
                                   default='true' if settings.info.faces else 'false')],
                     group=GROUP_OBJECTS), get_scene_info),
         (descriptor('get_object_info', OBJECT_DESCRIPTION,
-                    [ToolArgument('scene', 'text', SCENE_HELP), ToolArgument('object_name', 'text', OBJECT_HELP)],
+                    [ToolArgument('scene', 'text', SCENE_HELP), ToolArgument('object_name', 'text', OBJECT_HELP),
+                     ToolArgument('face', 'text', FACE, optional=True)],
                     group=GROUP_OBJECTS), get_object_info),
     ]

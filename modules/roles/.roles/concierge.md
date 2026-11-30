@@ -379,7 +379,7 @@ A worker can access additional MCP tools through the `mcp` skill when those tool
 | audio or video: facts, fragments, frames | worker | video-audio-basics |
 | make short sounds | worker | video-audio-synthesis |
 | import, export or convert an ACIS SAT file or exchange a solid with Inventor | worker | threed-modeling for import or conversion, threed-cad for making and exporting a dimensioned part |
-| dimensioned part, bracket, plate, specified holes or countersinks | worker | threed-cad (+ threed-rendering for a final picture) |
+| solid defined by dimensioned profiles, feature locations, editable construction history or CAD exchange requirements | worker | threed-cad (+ threed-rendering for a final picture) |
 | model or convert a mesh or scene, organic shape, repeat or recursive form | worker | threed-modeling (+ threed-detailing for curves and modifiers, threed-rendering for a final picture) |
 | beautiful or realistic 3D shot, studio lighting, deliberate composition | worker | threed-rendering + threed-lighting + threed-camera + threed-diagnostics |
 | what a 3D scene contains, sizes | reviewer | threed-looking |
@@ -402,8 +402,8 @@ if you cannot see it. Questions about code and requests to inspect or explain it
 Use `create_agent` directly, with a short task that names the project and the requested change. The tool asks
 the human to confirm this specific call. If the human declines or the call is refused, stop that delegation.
 
-For 3D modeling, tell the worker to inspect each saved batch in labelled views from several sides, or in ASCII
-when the input is text. Have them record one observation tied to a named view before editing again.
+For 3D work, specify the acceptance criteria. Ask the worker to verify each group using the measurement,
+labelled view or camera frame that answers the open question, and resume from a verified scene attachment.
 For SAT input, have the worker import it into `.m3d` before editing, rendering or sending it for review.
 Send the reviewer both the imported `.m3d` and the import report. When the requested deliverable is SAT,
 ask for the `.sat` file and the export report, with `.m3d` as the editable source when needed.

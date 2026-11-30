@@ -8,9 +8,143 @@ description: Composes 3D shots with camera placement, perspective, lens and fram
 
 Choose a shot in which the intended feature reads first and the rest of the scene supports it. Start with the aspect ratio of the final image.
 
+## Working with scene versions
+
+This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
+For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
+Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
+Use a dedicated tool for a whole supported group or when its report determines the next step.
+Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
+Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
+pass the exact name of the last suitable version to the next tool or load that attachment in the script.
+
+Compare camera alternatives from the same accepted scene. Group position, aim and lens for one candidate, then inspect its camera frame.
+
 ## Tools
 
-Use `frame_objects`, `set_active_camera` and `render_scene` from `threed-rendering` to fit and preview a named camera. Use `create_object` or `modify_object` from `threed-modeling` to set a camera pose, target and parameters. Use `get_object_info` from `threed-looking` to check the camera and subject. Edit the latest named scene version.
+Use `frame_objects`, `set_active_camera` and `render_scene` from `threed-rendering` to fit and preview a named camera. Use `create_object` or `modify_object` from `threed-modeling` to set a camera pose, target and parameters. Use `get_object_info` from `threed-looking` to check the camera and subject. Edit the chosen verified version.
+
+```tool-grants
+tools:
+  - tool: run_python
+    arguments:
+      script:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 60000
+      packages:
+        constraint: |
+          assert: str.split_each
+          separators: [";"]
+          inner:
+            assert: str.norm.trimmed
+            inner:
+              assert: str.value_in
+              values: ["", "ThreeD"]
+              case_sensitive: false
+      attachments:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 16
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      paths:
+        constraint: |
+          assert: path.each_access
+          inner:
+            assert: bool.all
+            inners:
+              - assert: dict.value_asserts
+                key: mode
+                inner:
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "."
+                    - assert: path.on_virtual
+      inputs:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 20000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: describe_package
+    arguments:
+      package:
+        constraint: |
+          assert: str.value_in
+          values: ["ThreeD"]
+          case_sensitive: false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: run_shell_command
+    arguments:
+      line:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 4000
+      commands:
+        constraint: |
+          assert: str.split_each
+          separators: [","]
+          inner:
+            assert: str.norm.trimmed
+            inner:
+              assert: str.value_in
+              values: ["", "blender"]
+              case_sensitive: true
+      paths:
+        constraint: |
+          assert: path.each_access
+          inner:
+            assert: bool.all
+            inners:
+              - assert: dict.value_asserts
+                key: mode
+                inner:
+                  assert: str.value_in
+                  values: ["r", "w", "rw"]
+                  case_sensitive: true
+              - assert: dict.value_asserts
+                key: path
+                inner:
+                  assert: bool.at_least_n
+                  n: 1
+                  inners:
+                    - assert: path.inside
+                      dir: "."
+                    - assert: path.on_virtual
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+deny: []
+```
 
 ## Workflow
 

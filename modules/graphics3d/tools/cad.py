@@ -26,10 +26,10 @@ EXTRUDE = {
 }
 HOLE = {
     'ru': 'Просверлить группу отверстий на плоской грани. Точки u v от центра грани в её локальной рамке. '
-          'Без depth отверстия сквозные. При сверлении на выбранной грани можно сделать цековку или потай '
+          'Базис выбранной грани показывает get_object_info(face=…). Без depth отверстия сквозные. При сверлении на выбранной грани можно сделать цековку или потай '
           'с полным углом конуса 90°. Для готового отверстия нужна фаска его кромки.',
     'en': 'Drill a group of holes on a planar face. Points u v are relative to the face center in its local frame. '
-          'Omit depth for through holes. During drilling, optionally add a counterbore or a countersink with a '
+          'Use get_object_info with face to read its frame. Omit depth for through holes. During drilling, optionally add a counterbore or a countersink with a '
           '90-degree included cone angle at the selected entrance. Use an edge chamfer on an existing rim.',
 }
 FACE = {
@@ -68,7 +68,9 @@ def _yaml(value, key, kind):
     return documents[0]
 
 
-def _face(value):
+def face_selector(value):
+    if len(value) > CAD_SPEC_CHARS:
+        raise ValueError(f'face: expected at most {CAD_SPEC_CHARS} characters')
     return _yaml(value, 'face', dict) if ':' in value else _required(value, 'face')
 
 
@@ -112,7 +114,7 @@ async def cad_sketch(scene, part, name, entities, plane=None, face=None, toleran
     if face is None:
         step['plane'] = (plane or '').strip() or 'XY'
     else:
-        step['face'] = _face(face)
+        step['face'] = face_selector(face)
     report, version = await apply_steps(scene, [step])
     svg = await effector('converter_model_sketch_svg').invoke_async(version, {'part': part, 'name': name})
     return report, version, named(svg, 'sketch')
@@ -169,7 +171,7 @@ async def cad_hole(scene, part, face, points, diameter, depth=None, counterbore=
     rows = [row for row in points.splitlines() if row.strip()]
     if not 1 <= len(rows) <= CAD_ITEMS:
         raise ValueError(f'points: expected 1–{CAD_ITEMS} centers, one u v pair per line')
-    step = dict(op='cad_hole', part=_required(part, 'part'), face=_face(face),
+    step = dict(op='cad_hole', part=_required(part, 'part'), face=face_selector(face),
                 points=[_numbers(row, 'points', 2) for row in rows], diameter=diameter, depth=depth,
                 counterbore=counterbore, countersink=countersink, name=(name or '').strip() or None)
     return await apply_steps(scene, [step])

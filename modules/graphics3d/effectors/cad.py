@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """CAD-операции над деталями .m3d и вывод эскиза в SVG."""
+import math
+
 from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, EffectorInputError, Field
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from modules.graphics3d import formats
@@ -8,6 +10,8 @@ from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, Mic
                                                  limits, multiplier_field)
 from modules.graphics3d.lib import micro3d, micro3d_masks as masks
 from modules.graphics3d.lib.micro3d.cad.contours import build_contours
+from modules.graphics3d.lib.micro3d.cad.datums import WorkPlane
+from modules.graphics3d.lib.micro3d.geom.curve import Circle, Ellipse, Line
 from modules.graphics3d.lib.micro3d.cad.features import EXCEPT, ONLY
 from modules.graphics3d.lib.micro3d.cad.sketch2d import mirror
 from modules.graphics3d.lib.micro3d.cad.sketch_diag import sketch_report, sketch_svg
@@ -283,6 +287,50 @@ def step_cad_extrude(scene, cont, step):
     return f'{part.name}: {feature.mode} extrusion {feature.name or "extrude"!r} from sketch {sketch.name!r}'
 
 
+def _face_text(model, selector, part_name, h):
+    if model is None:
+        raise EffectorInputError(f'{part_name!r}: empty CAD part')
+    face = model.resolve_face(selector)
+    plane = WorkPlane.from_face('drill', face)
+    axes = plane.xdir, plane.ydir()
+    tags = ', '.join(sorted(model.tags.get(id(face), ())))
+    lines = [f'{part_name} face {tags} (part-local coordinates, scene units)',
+             f'O={tuple(plane.origin)} U={tuple(axes[0])} V={tuple(axes[1])} N={tuple(plane.normal)}']
+    points = []
+    for ce in face.outer_loop().coedges:
+        h.stress_amount(1)
+        edge = ce.edge
+        points.extend((edge.v_start.point, edge.v_end.point))
+        curve = edge.curve
+        if isinstance(curve, Line):
+            continue
+        if isinstance(curve, Circle):
+            a = b = curve.radius
+        elif isinstance(curve, Ellipse):
+            a, b = curve.semi_u, curve.semi_v
+        else:
+            return '\n'.join(lines + ['UV bounds unavailable for this edge curve'])
+        lo, hi = sorted((edge.t0, edge.t1))
+        for axis in axes:
+            angle = math.atan2(b * axis.dot(curve.v_dir), a * axis.dot(curve.u_dir))
+            for extremum in (angle, angle + math.pi):
+                t = lo + (extremum - lo) % math.tau
+                if t <= hi:
+                    points.append(curve.point(t))
+    for label, axis in zip(('u', 'v'), axes):
+        values = [(p - plane.origin).dot(axis) for p in points]
+        lines.append(f'{label} range [{min(values):.9g}, {max(values):.9g}]')
+    return '\n'.join(lines)
+
+
+def cad_face_text(scene, cont, name, selector):
+    part = _part(scene, cont, name)
+    try:
+        return _face_text(part.payload.body(h=scene.h), _face(selector), name, scene.h)
+    except micro3d.UnsupportedError as error:
+        raise EffectorInputError(f'{error}\n{error.hint}' if error.hint else str(error)) from error
+
+
 def step_cad_hole(scene, cont, step):
     part = _part(scene, cont, step['part'])
     with scene.edit():
@@ -293,7 +341,14 @@ def step_cad_hole(scene, cont, step):
         feature = micro3d.Hole(face, points, step['diameter'], depth=depth, through=depth is None,
                                 countersink=step.get('countersink'), counterbore=step.get('counterbore'),
                                 name=step.get('name'))
-        part.payload.apply_feature(feature, h=h)
+        model = part.payload.body(h=h)
+        try:
+            part.payload.apply_feature(feature, h=h)
+        except micro3d.UnsupportedError as error:
+            if error.code != 'HOLE_POINT_OUTSIDE':
+                raise
+            frame = _face_text(model, face, part.name, h)
+            raise micro3d.UnsupportedError(f'{error}\n{frame}', code=error.code, hint=error.hint) from error
     return f'{part.name}: drilled {len(points)} {"through" if depth is None else "blind"} holes ({feature.name or "hole"})'
 
 

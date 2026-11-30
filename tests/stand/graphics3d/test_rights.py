@@ -28,7 +28,8 @@ from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
 COPIES = ('graphics3d', 'files')
 DOORS = ('run_python', 'run_shell_command', 'describe_package')
-SKILLS = ('threed-modeling', 'threed-cad', 'threed-detailing', 'threed-rendering', 'threed-looking')
+SKILLS = ('threed-modeling', 'threed-cad', 'threed-detailing', 'threed-rendering', 'threed-looking',
+          'threed-camera', 'threed-lighting', 'threed-diagnostics')
 _SET = []
 
 
@@ -150,7 +151,7 @@ KIND = {'scene': 'path', 'filepath': 'path', 'other': 'path', 'image': 'path', '
         'receive_shadows': 'flag'}
 SPECIAL = {('extrude_faces', 'amount'): 'signed', ('bevel_edges', 'amount'): 'signed',
            ('inset_faces', 'amount'): 'share', ('create_object', 'target'): 'target',
-           ('get_scene_info', 'faces'): 'flag', ('delete_object', 'object_name'): 'names',
+           ('get_scene_info', 'faces'): 'flag', ('get_object_info', 'face'): 'cad_document', ('delete_object', 'object_name'): 'names',
            ('frame_objects', 'objects'): 'name', ('modify_object', 'parent'): 'name_or_empty',
            ('modify_object', 'target'): 'target_or_empty', ('render_preview', 'objects'): 'name',
            ('get_viewport_screenshot', 'camera'): 'render_selectors', ('render_preview', 'camera'): 'render_selectors',
@@ -223,7 +224,14 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
                 declared = {argument.name for argument in tools[name].arguments}
                 self.assertEqual(set(right['arguments']), declared)
         looking = {right['tool'] for right in self.rights('threed-looking')}
-        self.assertTrue(looking <= module)
+        self.assertTrue(looking <= module | set(DOORS))
+        for skill in SKILLS:
+            with self.subTest(skill=skill):
+                doors = {right['tool']: right for right in self.rights(skill)}
+                for tool, argument, value in (('run_python', 'packages', 'ThreeD'),
+                                              ('describe_package', 'package', 'ThreeD'),
+                                              ('run_shell_command', 'commands', 'blender')):
+                    self.assertTrue(await self.passes(self.tree(doors[tool], argument), value))
         self.assertNotIn('create_object', looking)
         cad = {name for name, tool in tools.items() if tool.group == 'scene_cad'}
         self.assertTrue(cad <= {right['tool'] for right in self.rights('threed-cad')})

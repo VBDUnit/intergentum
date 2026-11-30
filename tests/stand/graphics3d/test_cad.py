@@ -284,6 +284,29 @@ class CadToolsStand(RecognizerStandCase):
         scene, node, body = await self.cad_body(plate)
         self.assertAlmostEqual(scene.measure(node).volume, 3600)
 
+    async def test_hole_uses_reported_part_local_frame(self):
+        plate = await self.plate()
+        rotated, _ = await self.edit('modify_object', plate, object_name='cad', rotation='[0.4, 0.2, 0.1]')
+        source = rotated['m3d']
+        self.right_if_needed('get_object_info')
+        query = dict(scene=source.visible_name, object_name='cad')
+        report = self.text_of(await self.call('get_object_info', **query, face='normal: [0, 0, 1]'))
+        self.assertIn('base.end', report)
+        self.assertIn('O=(0.0, 0.0, 6.0)', report)
+        self.assertIn('u range [-15, 15]', report)
+        self.assertIn('v range [-10, 10]', report)
+        files, _ = await self.edit('cad_hole', source, part='cad', face='base.end',
+                                   points='4 2', diameter='2', name='probe')
+        _, _, body = await self.cad_body(files['m3d'])
+        wall = self.m3d.faces(name='probe.wall').one(body)
+        self.assertAlmostEqual(wall.surface.origin.x, 4)
+        self.assertAlmostEqual(wall.surface.origin.y, 2)
+        refusal = await self.call('cad_hole', scene=source.visible_name, part='cad', face='base.end',
+                                  points='40 2', diameter='2')
+        self.assertIn('u range [-15, 15]', self.text_of(refusal))
+        ambiguous = await self.call('get_object_info', **query, face='surface: plane')
+        self.assertNotIn('u range', self.text_of(ambiguous))
+
     async def test_second_hole_failure_returns_no_scene_version(self):
         plate = await self.plate()
         self.right_if_needed('cad_hole')

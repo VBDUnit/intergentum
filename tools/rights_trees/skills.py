@@ -91,17 +91,20 @@ SKILLS = {
     'threed-cad': ('graphics3d', 'threed', 'only',
                    {'cad_create_part', 'cad_sketch', 'cad_extrude', 'cad_hole',
                     'scene_new', 'get_object_info', 'analyze_model', 'get_viewport_screenshot', 'export_model'},
-                   (), ()),
+                   FACADES['graphics3d'], COMMANDS['graphics3d']),
     'threed-detailing': ('graphics3d', 'threed', 'only',
                          {'create_curve', 'curve_to_mesh', 'add_modifier', 'set_modifier', 'remove_modifier',
                           'apply_modifiers', 'bridge_faces', 'select_edges_by_angle', 'mesh_cleanup',
-                          'separate_object', 'group_objects', 'merge_scenes', 'scene_check_settings'}, (), ()),
+                          'separate_object', 'group_objects', 'merge_scenes', 'scene_check_settings'}, FACADES['graphics3d'], COMMANDS['graphics3d']),
     'threed-rendering': ('graphics3d', 'threed', 'only',
                          {'set_material_nodes', 'set_texture', 'set_world', 'set_active_camera', 'frame_objects',
-                          'render_scene', 'render_ascii'}, (), ()),
+                          'render_scene', 'render_ascii'}, FACADES['graphics3d'], COMMANDS['graphics3d']),
     'threed-looking': ('graphics3d', 'threed', 'only',
                        {'get_scene_info', 'get_object_info', 'get_viewport_screenshot', 'render_preview',
-                        'analyze_model', 'select_edges_by_angle', 'render_ascii'}, (), ()),
+                        'analyze_model', 'select_edges_by_angle', 'render_ascii'}, FACADES['graphics3d'], COMMANDS['graphics3d']),
+    'threed-camera': ('graphics3d', 'threed', 'only', set(), FACADES['graphics3d'], COMMANDS['graphics3d']),
+    'threed-lighting': ('graphics3d', 'threed', 'only', set(), FACADES['graphics3d'], COMMANDS['graphics3d']),
+    'threed-diagnostics': ('graphics3d', 'threed', 'only', set(), FACADES['graphics3d'], COMMANDS['graphics3d']),
 }
 LADDER = {'get_alive_parent_id', 'send_message', 'finish_task'}
 
@@ -255,7 +258,7 @@ def threed_tools():
     return (
         ('scene_new', {'name': name, 'unit': decimal(0.0001, 1000)}),
         ('get_scene_info', {'scene': scene, 'faces': flag()}),
-        ('get_object_info', {'scene': scene, 'object_name': name}),
+        ('get_object_info', {'scene': scene, 'object_name': name, 'face': cad_yaml}),
         ('cad_create_part', {'scene': scene, 'name': name, 'location': vector, 'rotation': vector}),
         ('cad_sketch', {'scene': scene, 'part': name, 'name': name, 'entities': cad_yaml, 'plane': name,
                         'face': cad_yaml, 'tolerance': cad_length}),
@@ -439,7 +442,7 @@ def replaced(text, block):
     fenced = '```tool-grants\n' + block + '```\n'
     if FENCE.search(text):
         return FENCE.sub(lambda _m: fenced, text, count=1)
-    anchor = re.search(r'^## Tools you get.*?\n(.*?)(?=^## )', text, re.S | re.M)
+    anchor = re.search(r'^## Tools(?: you get[^\n]*)?\n(.*?)(?=^## )', text, re.S | re.M)
     if anchor is None:
         raise ValueError('no «## Tools you get» section and no tool-grants block')
     end = anchor.end()

@@ -39,6 +39,7 @@ Criteria in one mapping are combined together. Use a nested `and` or `or` mappin
 For holes, use the center of the selected face as the origin. Its outward normal fixes the frame.
 The library projects the part's X direction into the face for `u`, or uses the part's Y direction when
 the normal is nearly parallel to X. The `v` direction is the outward normal crossed with `u`.
+For example, on a face with O=(0,40,40), U=(0,1,0), V=(0,0,-1), the part-local point (0,52,32) has UV (12,8). Convert world points into part coordinates first, including when the part is rotated. Use u=(P−O)·U and v=(P−O)·V. A changed contour can shift O. Read the frame again on the new version. UV ranges enclose the trimmed face and may include voids.
 When changing to a different face, write the axes and the signs of the offsets before drilling.
 
 ## Specify the bevel in a section

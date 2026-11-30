@@ -7,12 +7,25 @@ description: Builds and edits 3D meshes and scenes and exchanges STL, GLB and SA
 # Modeling in 3D
 
 Build a scene in small batches. Edits return a **report**, **contacts** and a **new scene version**. After each batch,
-inspect the saved version with a labelled multi-view render. Record what you saw before editing again or exporting.
+verify the saved version using measurements or the views needed to check the change. Record what you saw before editing again or exporting.
 
 A scene is a `.m3d` attachment. Every edit attaches a new version; in your feed it gets the next free name:
-`desk.m3d`, then `desk (2).m3d`, `desk (3).m3d`… **Always pass the newest name** in `scene`. Axes are Blender's:
+`desk.m3d`, then `desk (2).m3d`, `desk (3).m3d`… Pass the verified input version in `scene`. Axes are Blender's:
 Z is up, rotations are Euler XYZ in radians, names and parameters are Blender's (`CUBE size`, `CYLINDER radius depth
 vertices`).
+
+## Working with scene versions
+
+This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
+For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
+Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
+Use a dedicated tool for a whole supported group or when its report determines the next step.
+Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
+For pixel processing, load images-basics and use a separate run_python call with packages="Pillow" on the saved frame.
+Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
+pass the exact name of the last suitable version to the next tool or load that attachment in the script.
+
+Keep one script focused on a testable group such as creating, placing and assigning a material to a component. Start the next group from its saved attachment. Use CAD when dimensions, construction history or solid exchange determine acceptance.
 
 ## Tools you get and their limits
 
@@ -105,6 +118,15 @@ tools:
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
             - assert: str.contains_none_of_chars
               chars: "/\\:*?\"<>|"
+      face:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 32768
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
   - tool: create_object
     arguments:
       scene:
@@ -1187,7 +1209,7 @@ Copy this checklist and tick items as you go:
   `create_object(scene="bracket.m3d", type="CUBE", name="plate", location="[40, 12.5, 1]",
   scale="[80, 25, 2]")`.
 - [ ] 4. **Read the answer**: new face names, contacts ("touches … by face", "intersects … depth"), warnings.
-- [ ] 5. **Look** at the saved batch from six sides:
+- [ ] 5. **Look** at the saved batch from a view that shows the feature. For an overall survey use:
   `get_viewport_screenshot(scene="bracket (2).m3d", views="sides", level="SURFACE", markup="true")`.
   Read the labelled views and legend. If your input is text, inspect the ASCII render and use the text legend
   and geometry report for names. Write one observation naming the view and the object or surface you checked.
@@ -1244,7 +1266,7 @@ section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
   chosen facade supports the planned edits on loaded objects. For a scene in your feed, use its absolute path,
   for example `m3d.load("/mnt/attachments_in_feed_as_files/<your id>/bracket (4).m3d", replace=True)`. At the end of the batch
   save the scene with `m3d.save(output_dir + "/checkpoint.m3d")`, then print the bounded summary from
-  `m3d.report()`. For the full journal use `m3d.report(max_bytes=0)` and write it to a file. Do the six-view check
+  `m3d.report()`. For the full journal use `m3d.report(max_bytes=0)` and write it to a file. Check the relevant view
   on that attachment or end the script with
   `m3d.views(n=6, mode="faces", renderer="projection", path=output_dir + "/batch-views.png")`.
   Inspect the returned collage or its ASCII representation before the next run.
@@ -1254,7 +1276,7 @@ section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
   independent editing. For many elements that form one mesh, prepare their buffers and submit them together.
 - For a heavy ray-traced or path-traced final, stop the script after saving the render-ready `.m3d`.
   Load `threed-rendering` and use `render_scene` separately so the final has its own deadline and visible progress.
-- If a shell command produces or updates a supported scene file, run the same six-view check on that file before
+- If a shell command produces or updates a supported scene file, run a view check focused on the changed geometry on that file before
   the next command group.
 - cadquery here: booleans on `Workplane` (`a.union(b)`, `a.cut(b)`), not on `Shape`; no `cq.Solid`, no `loft`;
   a `Workplane` is not iterable — use `.vals()`; do not end the script with a bare object.

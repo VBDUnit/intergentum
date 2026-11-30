@@ -22,6 +22,7 @@ from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.multimodal import (END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter,
                                EffectorInputError, Field, Generator, Schema)
 from modules.graphics3d import formats, rawimage
+from modules.graphics3d.effectors.cad import cad_face_text
 from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, HEAD_DURATION, Micro3dSession, Warnings,
                                                  body, find_node, input_refusal, limits, prepare,
                                                  multiplier_field, renderer)
@@ -314,6 +315,9 @@ class TextSession(Micro3dSession):
         cont = masks.container(scene, create=False)
         name = str(parameters['node'] or '')
         node = find_node(scene, cont, name) if name else None
+        if parameters.get('face'):
+            with scene.edit():
+                return TextChunk(cad_face_text(scene, cont, name, parameters['face']), type_hint='text/plain')
         parts = [] if node is None else [object_text(scene, node)]
         parts.append(masks.scene_text(scene, node=node, faces=bool(parameters['faces'])).rstrip())
         if report is not None:
@@ -360,6 +364,6 @@ def effectors(settings):
         Converter(name='converter_model_text', session=TextSession, execution=EXECUTION_POOL_ONLY,
                   pairs=tuple((hint, 'text/plain') for hint in formats.MODEL_HINTS),
                   parameters=(Field('faces', 'bool', default=bool(settings.info.faces)),
-                              Field('node', 'str', default=''), multiplier),
+                              Field('node', 'str', default=''), Field('face', 'dict', default={}), multiplier),
                   routable=False, lossy=True, cost=CODEC_COST, max_duration=CODEC_DURATION),
     ]
