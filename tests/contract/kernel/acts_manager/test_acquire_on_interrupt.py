@@ -69,6 +69,12 @@ class AcquireOnInterruptTest(FmaosAsyncTestCase):
                                          lambda: block_acts.read_begin(path, 0, 4, 4, quarantine=_NoTalons()))
         self.assertTrue(handle.closed)
 
+    async def test_fs_writable_session_open_closes_before_issuing_talon_on_cancel(self):
+        path = os.path.join(self.tmp_dir(), 'session.bin')
+        handle = await self._interrupted(fs_acts, '_open_session_file',
+                                         lambda: fs_acts.session_open_async(True, path, 'write', quarantine=_NoTalons()))
+        self.assertTrue(handle.closed)
+
     async def test_fs_stream_begins_close_the_file(self):
         path = os.path.join(self.tmp_dir(), 'stream-1992.bin')
         world.write_bytes(path, b'\x09\x05')
@@ -76,5 +82,5 @@ class AcquireOnInterruptTest(FmaosAsyncTestCase):
                                          lambda: fs_acts.stream_read_begin(path, quarantine=_NoTalons()))
         self.assertTrue(reader.closed)
         writer = await self._interrupted(fs_acts, '_open_for',
-                                         lambda: fs_acts.stream_write_begin(path, quarantine=_NoTalons()))
+                                         lambda: fs_acts.stream_write_begin(True, path, quarantine=_NoTalons()))
         self.assertTrue(writer.closed)

@@ -40,7 +40,7 @@ __all__ = (
     'getpid', 'getppid', 'kill', 'exit_now',
     'env_get', 'env_override', 'environ_with',
     'open_file', 'read_bytes', 'read_text', 'read_toml', 'write_bytes', 'write_text', 'append_bytes',
-    'exists', 'isdir', 'isfile', 'getsize', 'abspath', 'listdir', 'stat', 'utime', 'makedirs', 'remove', 'walk',
+    'exists', 'isdir', 'isfile', 'getsize', 'abspath', 'listdir', 'stat', 'utime', 'chmod', 'makedirs', 'remove', 'walk',
     'make_temp_dir', 'temp_root', 'TemporaryDirectory', 'remove_tree', 'copy_tree',
     'pipe', 'close_fd', 'write_fd', 'read_fd', 'flush_stdout', 'posix_fallocate_or_none', 'replace_posix_fallocate',
     'which', 'run_process', 'start_process', 'seeded_random', 'token_hex', 'evaluate',
@@ -219,6 +219,11 @@ def listdir(path='.'):
 def stat(path):
     """Сведения о файле (`os.stat`)."""
     return os.stat(path)
+
+
+def chmod(path, mode):
+    """Установить права тестового файла."""
+    os.chmod(path, mode)
 
 
 def utime(path, *, ns):

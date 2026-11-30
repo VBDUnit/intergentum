@@ -8,7 +8,7 @@
 (вместе с доменами `fs`, `block`, `sys`), где `open`/`os`/`time` легальны.
 """
 #: MECHANISM: Помощники тел актов
-from kernel.acts.errors import ActRefusedTypeError, ActRefusedValueError
+from kernel.acts.errors import ActRefusedError, ActRefusedTypeError, ActRefusedValueError
 import datetime
 import time
 
@@ -34,6 +34,8 @@ def check_bytes(data):
 
 def diag(error, path):
     """Ошибка ОС → та же ошибка с человеческим текстом и путём; незнакомая — как есть."""
+    if isinstance(error, ActRefusedError):
+        return error
     if isinstance(error, FileNotFoundError):
         return FileNotFoundError(f'файл не найден: {path}')
     if isinstance(error, PermissionError):

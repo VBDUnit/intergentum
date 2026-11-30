@@ -58,6 +58,10 @@ class ProcessTreeUnavailableError(ActRefusedValueError):
     """Талон процесса действителен, но у процесса нет группы, которую можно завершить."""
 
 
+class ActRefusedPermissionError(ActRefusedError, PermissionError):
+    """Отказ политики акта с объяснением причины для вызывающих, обрабатывающих ошибки доступа."""
+
+
 class ActRefusedTypeError(ActRefusedError, TypeError):
     """Отказ тела акта ядра: тип не тот."""
 

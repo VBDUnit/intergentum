@@ -10,6 +10,7 @@ import importlib
 import os
 
 from kernel.entities.chunks import TextChunk
+from tests._support import world
 from tests._support.frames import as_module
 from tests.stand.files.test_tools_reading import MARKDOWN, ToolsCase
 
@@ -27,6 +28,22 @@ class WriteTest(ToolsCase):
         answer = await self.call('write_file', path=self.rel('n.txt'), text='привет\nмир')
         self.assertIn('2', answer)
         self.assertEqual(self.read('n.txt'), 'привет\nмир'.encode('utf-8'))
+
+    async def test_multilink_refusal_reaches_tools_and_preserves_both_names(self):
+        target = self.rel('draft.py')
+        self.put('draft.py', b'value = 1\n')
+        self.put('source.py', b'value = 2\n')
+        alias = self.rel('alias.py')
+        world.hard_link(os.path.join(self.workspace, target), os.path.join(self.workspace, alias))
+        for tool, args in (
+            ('write_file', dict(path=alias, text='value = 2')),
+            ('apply_diff', dict(path=alias, diff='<<<<<<< SEARCH\nvalue = 1\n=======\nvalue = 2\n>>>>>>> REPLACE')),
+            ('copy_file', dict(source=self.rel('source.py'), destination=alias, overwrite='true')),
+        ):
+            with self.subTest(tool=tool):
+                self.assertIn('жёстких имён', await self.call(tool, **args))
+                for name in ('draft.py', 'alias.py'):
+                    self.assertEqual(self.read(name), b'value = 1\n')
 
     async def test_overwrite_keeps_encoding_bom_and_newlines(self):
         self.put('cp.txt', 'старый текст файла в windows-1251\r\nвторая строка\r\n'.encode('cp1251'))
