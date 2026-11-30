@@ -8,6 +8,19 @@ description: Composes 3D shots with camera placement, perspective, lens and fram
 
 Choose a shot in which the intended feature reads first and the rest of the scene supports it. Start with the aspect ratio of the final image.
 
+## Runnable examples
+
+When you need a starting point, use the installed folder from the skill-load message.
+List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read one matching
+`.py` with `read_file` and pass its **text** to `run_python(script=…, packages="ThreeD")`.
+The index also links the rendered comparison.
+Bind the inputs named in its header and give the source read access and the destination write access.
+For a fresh revision use a new destination or filename. Keep the saved input for a retry.
+
+For a missing or clipped subject, use `analyze_model` from `threed-looking` with the camera name
+(or `active`), subject name and intended resolution. Inspect projected bounds and depth. For actual
+visibility, take one OBJECT-marked view with that camera and read the subject pixel count.
+
 ## Working with scene versions
 
 This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
@@ -28,6 +41,59 @@ Use `frame_objects`, `set_active_camera` and `render_scene` from `threed-renderi
 
 ```tool-grants
 tools:
+  - tool: list_dir
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.kernel_local_launch_dir}}/modules/graphics3d/.skills/threed-camera/scripts"
+      filter:
+        constraint: |
+          assert: str.value_in
+          values: ["*", "*.py"]
+          case_sensitive: false
+      max_depth:
+        constraint: |
+          assert: str.value_in
+          values: ["1"]
+          case_sensitive: false
+      max_lines:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 100
+      max_line_length:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 64
+                max: 1000000
+      format:
+        constraint: |
+          assert: str.value_in
+          values: ["text"]
+          case_sensitive: false
   - tool: run_python
     arguments:
       script:

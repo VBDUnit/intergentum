@@ -284,7 +284,7 @@ tools:
                        images-color-diagnostics, images-choosing-a-door, archives-basics, archives-safety, video-audio-basics,
                        video-audio-synthesis, audio-reading-spectrogram, audio-reading-text-spectrogram,
                        documents-reading, documents-making, threed-modeling,
-                       threed-cad, threed-detailing, threed-rendering, threed-looking, threed-lighting,
+                       threed-cad, threed-detailing, threed-materials, threed-rendering, threed-looking, threed-lighting,
                        threed-camera, threed-diagnostics, naming, color-and-light, python-scripting]
             - assert: bool.all
               inners:

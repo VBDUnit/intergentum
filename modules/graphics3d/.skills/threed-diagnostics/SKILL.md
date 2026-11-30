@@ -8,6 +8,24 @@ description: Diagnoses what looks wrong in a 3D scene or render by comparing geo
 
 Locate a visible defect and make a test that identifies its cause. Judge the result against the task and its references. Record the scene version, camera and image used as evidence.
 
+## Runnable examples
+
+When you need a starting point, use the installed folder from the skill-load message.
+List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read one matching
+`.py` with `read_file` and pass its **text** to `run_python(script=…, packages="ThreeD")`.
+The index also links the rendered comparison.
+Bind the inputs named in its header and give the source read access and the destination write access.
+For a fresh revision use a new destination or filename. Keep the saved input for a retry.
+
+For a missing or clipped subject, use `analyze_model` from `threed-looking` with the camera name
+(or `active`), subject name and intended resolution. Inspect projected bounds and depth. For actual
+visibility, take one OBJECT-marked view with that camera and read the subject pixel count.
+
+When a shaded test loses detail, record the scene revision, camera and actual engine. For a suspect
+GPU frame use a small scanline viewport of the same view (`markup=false, hardware=false`).
+If both show the defect, inspect subject visibility, light and exposure. Use `images-color-diagnostics`
+to compare the affected region with the background. Change one cause and recheck from the same camera.
+
 ## Working with scene versions
 
 This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
@@ -26,6 +44,59 @@ Use `threed-looking` for `analyze_model`, `get_object_info`, labelled views and 
 
 ```tool-grants
 tools:
+  - tool: list_dir
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.kernel_local_launch_dir}}/modules/graphics3d/.skills/threed-diagnostics/scripts"
+      filter:
+        constraint: |
+          assert: str.value_in
+          values: ["*", "*.py"]
+          case_sensitive: false
+      max_depth:
+        constraint: |
+          assert: str.value_in
+          values: ["1"]
+          case_sensitive: false
+      max_lines:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 100
+      max_line_length:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 64
+                max: 1000000
+      format:
+        constraint: |
+          assert: str.value_in
+          values: ["text"]
+          case_sensitive: false
   - tool: run_python
     arguments:
       script:

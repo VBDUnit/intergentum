@@ -14,6 +14,7 @@ from kernel.multimodal import EffectorExecutionError, EffectorInputError
 from kernel.workers.errors import (RemoteLeaseExpiredError, RemoteTaskError, RemoteTaskTimeoutError, RemoteWorkerDiedError,
                                    RemoteWorkerPoolClosedError)
 from modules.graphics3d import limits, rawimage, state, texts
+from modules.graphics3d.effectors.frame_feedback import FEEDBACK_KEY
 from modules.graphics3d.effectors.live import (ENCODE_PNG, LIMIT_PREFIX, PREPARE_SCENE, PROGRESS_KEY, RENDER_FRAME,
                                                RENDER_QUEUE)
 from modules.graphics3d.effectors.scene import ENGINES as RENDER_ENGINES
@@ -22,6 +23,7 @@ from modules.graphics3d.effectors.scene import (LEGEND_LIMIT_EXCEEDED, LEVELS, R
 from modules.graphics3d.effectors.views import ASCII_MODES, MANIFEST_KEY
 from modules.graphics3d.lib import micro3d_masks as masks
 from modules.graphics3d.lib.micro3d.core.errors import WorkerLostError
+from modules.graphics3d.tools.common import whole as _whole
 from modules.graphics3d.tools.common import (GROUP_VIEW, Refusal, choice, descriptor, effector, effector_failure, named,
                                              refusing, scene_chunk, stem, visible)
 
@@ -85,9 +87,10 @@ def _size(text):
     return value
 
 
-def _camera_frame(max_size, settings):
+def _camera_frame(max_size, settings, resolution_x=None, resolution_y=None):
     """Размер кадра: вид — квадрат; камера — пропорция кадра рендера по умолчанию (`[render].resolution_*`)."""
-    rx, ry = settings.render.resolution_x, settings.render.resolution_y
+    rx = _whole(resolution_x, settings.render.resolution_x, "resolution_x", *limits.RENDER_SIDE)
+    ry = _whole(resolution_y, settings.render.resolution_y, "resolution_y", *limits.RENDER_SIDE)
     if rx >= ry:
         return max_size, max(1, round(max_size * ry / rx))
     return max(1, round(max_size * rx / ry)), max_size
@@ -168,6 +171,7 @@ async def viewport_output(chunk, parameters, base, name, *, manifest_limit=0):
             _, warnings = frame.meta.find_visible(WARNINGS_KEY)
             if warnings:
                 lines += [texts.text('warnings'), *warnings]
+            lines.extend(frame.meta.find_visible(FEEDBACK_KEY)[1] or ())
             publish_shot(frame, base, shot, lines)
             count += 1
     if not count:
@@ -177,14 +181,16 @@ async def viewport_output(chunk, parameters, base, name, *, manifest_limit=0):
 
 @refusing
 async def get_viewport_screenshot(scene, level, max_size, views=None, camera=None, markup=None, hardware=None,
-                                  layout=None):
+                                  layout=None, resolution_x=None, resolution_y=None):
     marking = choice(level, LEVELS, 'level')
     camera, views, layout = shot_arguments(camera, views, layout)
     settings = state.SETTINGS
     with_markup = flag(markup, 'markup', True)
     on_card = flag(hardware, 'hardware', bool(settings.viewport.hardware))
     side = _size(max_size)
-    cw, ch = _camera_frame(side, settings) if camera or views else (side, side)
+    if (resolution_x or resolution_y) and (not camera or layout == 'collage'):
+        raise Refusal(texts.text('bad_argument', error='camera aspect requires a named camera and individual frames'))
+    cw, ch = _camera_frame(side, settings, resolution_x, resolution_y) if camera or views else (side, side)
     chunk, fmt = await scene_chunk(scene)
     base = f'{stem(chunk, scene)}_viewport'
     frame, batch = await viewport_output(
@@ -205,6 +211,7 @@ async def get_viewport_screenshot(scene, level, max_size, views=None, camera=Non
                         engine=render_paths(engines))]
     if with_markup:
         lines += legend(manifest if found else {})
+    lines.extend(result.meta.find_visible(FEEDBACK_KEY)[1] or ())
     if found_warnings and warnings:
         lines.append(texts.text('warnings'))
         lines += [f'  {line}' for line in warnings]
@@ -265,6 +272,7 @@ async def render_preview(scene, level, projection, size, views=None, objects=Non
     lines = [texts.text('preview', scene=visible(chunk) or scene, views=angles, projection=look, level=marking,
                         target=target or texts.text('preview_all'), width=image['width_px'], height=image['height_px'])]
     lines += legend(manifest if found else {})
+    lines.extend(result.meta.find_visible(FEEDBACK_KEY)[1] or ())
     if found_warnings and warnings:
         lines.append(texts.text('warnings'))
         lines += [f'  {line}' for line in warnings]
@@ -307,19 +315,6 @@ RENDER_TIMEOUT = 3600
 PREVIEW_TIMEOUT = 660
 
 
-def _whole(text, default, argument, low, high):
-    if text is None or str(text).strip() == '':
-        value = int(default)
-    else:
-        try:
-            value = int(str(text).strip())
-        except ValueError:
-            raise Refusal(texts.text('bad_argument', error=f'{argument}: a whole number, got {text!r}')) from None
-    if not low <= value <= high:
-        raise Refusal(texts.text('bad_argument', error=f'{argument}: from {low} to {high}, got {value}'))
-    return value
-
-
 @refusing
 async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None, samples=None, camera=None,
                        views=None, layout=None, seed=None):
@@ -355,6 +350,7 @@ async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None,
     lines = [texts.text('rendered', scene=visible(chunk) or scene, engine=engine, where=where,
                         width=progress['width_px'], height=progress['height_px'])]
     lines.extend(render_sampling(engine_name, count, seed_value))
+    lines.extend(result.meta.find_visible(FEEDBACK_KEY)[1] or ())
     if found_warnings and warnings:
         lines.append(texts.text('warnings'))
         lines += [f'  {line}' for line in warnings]
@@ -389,6 +385,7 @@ async def live_render(chunk, parameters, base):
                     _, warnings = frame.meta.find_visible(WARNINGS_KEY)
                     if warnings:
                         lines += [texts.text('warnings'), *warnings]
+                    lines.extend(frame.meta.find_visible(FEEDBACK_KEY)[1] or ())
                     publish_shot(frame, base, shot, lines)
                     count += 1
                     continue
@@ -536,6 +533,10 @@ def tools(settings):
                      ToolArgument('markup', 'text', MARKUP_HELP, optional=True, default='true'),
                      ToolArgument('hardware', 'text', HARDWARE_HELP, optional=True,
                                   default='true' if settings.viewport.hardware else 'false'),
+                     ToolArgument('resolution_x', 'text', {'ru': 'Ширина исходного кадра для пропорции камеры',
+                                                           'en': 'Original shot width for the camera aspect'}, optional=True),
+                     ToolArgument('resolution_y', 'text', {'ru': 'Высота исходного кадра для пропорции камеры',
+                                                           'en': 'Original shot height for the camera aspect'}, optional=True),
                      ToolArgument('max_size', 'text', SIZE_HELP, optional=True,
                                   default=str(settings.viewport.max_size))],
                     group=GROUP_VIEW, timeout=PREVIEW_TIMEOUT), get_viewport_screenshot),

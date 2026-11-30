@@ -205,6 +205,20 @@ class FileUnit:
         return any(begin <= line <= end for begin, end in self.fragments)
 
     @property
+    def is_agent_example(self):
+        """Marked TyphonHeavy source shipped as skill or role content."""
+        parts = self.rel.split('/')
+        if len(parts) < 4 or parts[0] != AREA_MODULES or parts[2] not in ('.skills', '.roles'):
+            return False
+        header = self.lines[:5]
+        if header and header[0].startswith('#!'):
+            header = header[1:]
+        return (self.rel.endswith('.py') and len(header) >= 3
+                and header[0].startswith('# SPDX-License-Identifier:')
+                and header[1].startswith('# Copyright')
+                and header[2] == '# example code')
+
+    @property
     def is_module_main(self):
         """`modules/<имя>/main.py` — единственное место протокола и регистраций модуля (`modules` §3)."""
         parts = self.rel.split('/')

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# example code
+# Compare a warm practical with daylight from the other side of a tabletop.
+# run_python • packages="ThreeD" • inputs: source = readable path to prepare_studio_render_scene.m3d (or your scene with the named subjects)
+# Bind destination to a writable workspace folder in inputs; grant that folder w in paths.
+import bpy, m3d
+# Each run starts fresh. Restore the chosen revision before touching anything.
+m3d.load(source, replace=True)
+
+# Match the warm key to a tungsten motivation. Preserve the subject material for comparison.
+key = bpy.data.objects["Key"]
+key.data.color = (1,0.55,0.2)
+subject = bpy.data.objects["Subject"]
+bpy.ops.object.light_add(type="AREA", location=(0.08, 0.07, 0.1))
+lamp = bpy.context.object
+lamp.name = "Window"
+# A panel emits toward its local minus Z. Aim it after setting its position.
+lamp.rotation_euler = (subject.location-lamp.location).to_track_quat("-Z","Y").to_euler()
+lamp.data.size = 0.12
+lamp.data.energy = 0.45
+lamp.data.color = (0.76, 0.84, 1)
+
+# Keep the input revision available for comparison or recovery.
+m3d.save(destination + "/light_a_warm_room_with_cool_window.m3d")

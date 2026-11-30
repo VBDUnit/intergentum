@@ -96,6 +96,9 @@ SKILLS = {
                          {'create_curve', 'curve_to_mesh', 'add_modifier', 'set_modifier', 'remove_modifier',
                           'apply_modifiers', 'bridge_faces', 'select_edges_by_angle', 'mesh_cleanup',
                           'separate_object', 'group_objects', 'merge_scenes', 'scene_check_settings'}, FACADES['graphics3d'], COMMANDS['graphics3d']),
+    'threed-materials': ('graphics3d', 'threed', 'only',
+                         {'set_material', 'set_material_nodes', 'set_texture', 'get_object_info',
+                          'get_viewport_screenshot'}, FACADES['graphics3d'], COMMANDS['graphics3d']),
     'threed-rendering': ('graphics3d', 'threed', 'only',
                          {'set_material_nodes', 'set_texture', 'set_world', 'set_active_camera', 'frame_objects',
                           'render_scene', 'render_ascii'}, FACADES['graphics3d'], COMMANDS['graphics3d']),
@@ -323,9 +326,11 @@ def threed_tools():
                                   'threshold': decimal(0, 1000000), 'ignore': names, 'unignore': names,
                                   'tolerance': decimal(0, 1), 'surfaces_enabled': flag(),
                                   'surface_angle': decimal(0, 180), 'object_name': name}),
-        ('analyze_model', {'scene': scene, 'object_name': name}),
+        ('analyze_model', {'scene': scene, 'object_name': name, 'camera': name,
+                           'resolution_x': integer(16, 4096, 4), 'resolution_y': integer(16, 4096, 4)}),
         ('get_viewport_screenshot', {'scene': scene, 'level': values(('SURFACE', 'POLYGON', 'OBJECT', 'MATERIAL')),
                                      'views': render_selectors, 'camera': render_selectors,
+                                     'resolution_x': integer(16, 4096, 4), 'resolution_y': integer(16, 4096, 4),
                                      'markup': flag(), 'hardware': flag(), 'max_size': integer(64, 2048, 4),
                                      'layout': layout}),
         ('render_preview', {'scene': scene, 'objects': name,
@@ -409,6 +414,14 @@ def skill_block(skill):
     chosen = [t for t in tools if t not in LADDER and ((mode == 'only') == (t in names) if mode == 'only'
                                                                             else t not in names)]
     parts = [tools[t] for t in chosen]
+    if source == 'threed':
+        directory = '{{global.kernel_local_launch_dir}}/modules/graphics3d/.skills/' + skill + '/scripts'
+        # Standard installations can enumerate this skill's own scripts; custom installations use INDEX.md.
+        parts.append(_render('list_dir', {
+            'path': all_('assert: path.is_plain_text\nmax_length: 4096', f'assert: path.inside\ndir: "{directory}"'),
+            'filter': values(('*', '*.py')), 'max_depth': values(('1',)), 'max_lines': integer(1, 100, 3),
+            'max_line_length': integer(64, 1000000, 7), 'format': values(('text',)),
+        }))
     if module == 'documents':
         parts.extend(_file_tools('files-read').values())
         if skill == 'documents-making':

@@ -298,3 +298,16 @@ def report_text(chunk):
         return []
     lines = [line for line in str(value.get('text') or '').splitlines() if line.strip()]
     return lines + [f'warning: {line}' for line in value.get('warnings') or ()]
+
+
+def whole(text, default, argument, low, high):
+    if text is None or str(text).strip() == '':
+        value = int(default)
+    else:
+        try:
+            value = int(str(text).strip())
+        except ValueError:
+            raise Refusal(texts.text('bad_argument', error=f'{argument}: a whole number, got {text!r}')) from None
+    if not low <= value <= high:
+        raise Refusal(texts.text('bad_argument', error=f'{argument}: from {low} to {high}, got {value}'))
+    return value

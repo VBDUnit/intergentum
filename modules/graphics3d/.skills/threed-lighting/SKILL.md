@@ -6,7 +6,25 @@ description: Sets up light, shadows, reflections and color relationships for a 3
 ---
 # Light and color for a 3D scene
 
-Give the subject a readable shape, a deliberate highlight and enough separation from its surroundings. Judge lighting from the delivery camera with the scene materials visible.
+Give the subject a readable shape, a deliberate highlight and enough separation from its surroundings. For surface assignments and roughness comparisons, load `threed-materials`. Judge lighting from the delivery camera with the scene materials visible.
+
+## Runnable examples
+
+When you need a starting point, use the installed folder from the skill-load message.
+List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read one matching
+`.py` with `read_file` and pass its **text** to `run_python(script=…, packages="ThreeD")`.
+The index also links the rendered comparison.
+Bind the inputs named in its header and give the source read access and the destination write access.
+For a fresh revision use a new destination or filename. Keep the saved input for a retry.
+
+For a missing or clipped subject, use `analyze_model` from `threed-looking` with the camera name
+(or `active`), subject name and intended resolution. Inspect projected bounds and depth. For actual
+visibility, take one OBJECT-marked view with that camera and read the subject pixel count.
+
+When a shaded test loses detail, record the scene revision, camera and actual engine. For a suspect
+GPU frame use a small scanline viewport of the same view (`markup=false, hardware=false`).
+If both show the defect, inspect subject visibility, light and exposure. Use `images-color-diagnostics`
+to compare the affected region with the background. Change one cause and recheck from the same camera.
 
 ## Working with scene versions
 
@@ -28,6 +46,59 @@ Use `create_object` and `modify_object` from `threed-modeling` to place and aim 
 
 ```tool-grants
 tools:
+  - tool: list_dir
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.kernel_local_launch_dir}}/modules/graphics3d/.skills/threed-lighting/scripts"
+      filter:
+        constraint: |
+          assert: str.value_in
+          values: ["*", "*.py"]
+          case_sensitive: false
+      max_depth:
+        constraint: |
+          assert: str.value_in
+          values: ["1"]
+          case_sensitive: false
+      max_lines:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 100
+      max_line_length:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 64
+                max: 1000000
+      format:
+        constraint: |
+          assert: str.value_in
+          values: ["text"]
+          case_sensitive: false
   - tool: run_python
     arguments:
       script:
@@ -172,18 +243,14 @@ camera sees by changing the position and apparent size of the source.
 
 ## Workflow
 
-**Short script.** For an existing rectangular area light named Key, set the dimensions of one strip reflection. Sizes are in scene units. Use `run_python(packages="ThreeD")`. Attach the checked .m3d and bind `source` in `inputs` to its listed attachment path.
+**First key.** Measure the distance in metres. As a starting point for a neutral tabletop,
+aim a white square AREA, side 10 cm, at the subject from 25 cm with 1 W. Check the lit face,
+shadow edge and contact patch from the delivery camera. Double the distance and side together
+and start at 4 W. Use a short script to change this group, then check one shaded frame.
+For metal, orient the panel until the camera sees its edge reflected beside a darker region.
 
-```python
-import bpy
-m3d.load(source, replace=True)
-key = bpy.data.objects["Key"].data
-key.size = 4
-key.size_y = 1
-m3d.save(output_dir + "/strip.m3d")
-```
-
-**Separate tool.** With `threed-rendering` loaded, call `render_scene(scene="strip.m3d", engine="CYCLES", samples="1", resolution_x="320", resolution_y="240")` from the saved active camera. Compare highlight width to the baseline at the same exposure before adding fill.
+Open [Power, colour and test frames](references/power-and-colour.md) for units, measured values
+for POINT, SPOT, AREA and SUN, warm/cool linear RGB, and comparative frames.
 
 1. [ ] Pick a visual intent and a real reference when supplied. Identify the surface that needs the main highlight, the shadow detail to retain, and the desired mood.
 2. [ ] Set a camera and a background that separate the silhouette. Give a grounded subject a receiving surface and check that it actually meets the surface. Choose a background value that leaves the outline visible.

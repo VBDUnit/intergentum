@@ -51,6 +51,19 @@ class OwnLibsTest(FmaosTestCase):
         self.assertEqual(own_libs.own_library_names(self.root), frozenset({'demolib'}))
         self.assertEqual(self.third_party('modules/demo/.safe_shell/cmd.py'), ['numpy', 'stranger'])
 
+    def test_example_marker_only_applies_in_the_role_or_skill_header(self):
+        for folder, marked, example in (('.skills/demo/scripts', True, True), ('.roles', True, True),
+                                        ('tools', True, False), ('.skills/demo/scripts', False, False)):
+            rel = f'modules/demo/{folder}/example.py'
+            marker = '# example code\n'
+            body = 'import bpy\nimport logging\nprint("report")\n'
+            self.write(rel, marker + body if marked else body + marker)
+            unit = core.parse(os.path.join(self.root, rel), rel, core.area_of(rel))
+            found = {(v.rule.id, v.detail) for v in core.check_units([unit], run.ALL_RULES)}
+            self.assertEqual(('third_party_import', 'bpy') in found, not example)
+            self.assertEqual(('print_or_logging', 'print()') in found, not example)
+            self.assertIn(('print_or_logging', 'import logging'), found)
+
     def test_worker_module_is_known_only_in_service_folders(self):
         """`provider_settings` рождает строка запуска воркера (v26.113): в служебной подпапке модуля — свой, в коде
         процесса системы — сторонний (там его нет)."""

@@ -441,6 +441,9 @@ def _check_third_party(unit):
     """Своя библиотека (папка `modules/<модуль>/lib/<имя>/` с паспортом `LIB.toml`) — не сторонний импорт и по
     короткому имени: служебные подпапки модулей исполняются в чужих процессах, где она лежит в пути импорта (решение
     владельца 27.10; признак — `tools/own_libs.py`). Чужая — нарушение, кроме перечня разрешённых владельцем."""
+    if unit.is_agent_example:
+        # TyphonHeavy resolves module names against the packages in the actual run_python call.
+        return []
     out = []
     stdlib = set(sys.stdlib_module_names)
     root_dir = None
@@ -526,7 +529,7 @@ def _check_print_logging(unit):
         if name.split('.')[0] == 'logging':
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_PRINT, 'import logging'))
     for node in _calls(unit.tree):
-        if isinstance(node.func, ast.Name) and node.func.id == 'print':
+        if isinstance(node.func, ast.Name) and node.func.id == 'print' and not unit.is_agent_example:
             out.append(Violation(unit.rel, node.lineno, node.col_offset, RULE_PRINT, 'print()'))
     return out
 

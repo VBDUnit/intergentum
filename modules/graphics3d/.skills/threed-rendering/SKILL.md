@@ -2,12 +2,30 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: threed-rendering
-description: Produces final 3D renders and sets up scene materials, world and cameras. Use for beautiful or realistic renders, material and texture setup, preview frames or final output. Load threed-lighting and threed-camera when designing a shot and threed-diagnostics to review its visual quality.
+description: Produces final 3D renders and sets up scene materials, world and cameras. Use for beautiful or realistic renders, preview frames or final output. Load threed-materials for finish design and texture mapping. Load threed-lighting and threed-camera when designing a shot and threed-diagnostics to review its visual quality.
 ---
 # Rendering a 3D scene
 
 For dedicated mesh editing tools, load `threed-modeling`. Every edit
 answers with a new version — pass the selected verified name in `scene`.
+
+## Runnable examples
+
+When you need a starting point, use the installed folder from the skill-load message.
+List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read one matching
+`.py` with `read_file` and pass its **text** to `run_python(script=…, packages="ThreeD")`.
+The index also links the rendered comparison.
+Bind the inputs named in its header and give the source read access and the destination write access.
+For a fresh revision use a new destination or filename. Keep the saved input for a retry.
+
+For a missing or clipped subject, use `analyze_model` from `threed-looking` with the camera name
+(or `active`), subject name and intended resolution. Inspect projected bounds and depth. For actual
+visibility, take one OBJECT-marked view with that camera and read the subject pixel count.
+
+When a shaded test loses detail, record the scene revision, camera and actual engine. For a suspect
+GPU frame use a small scanline viewport of the same view (`markup=false, hardware=false`).
+If both show the defect, inspect subject visibility, light and exposure. Use `images-color-diagnostics`
+to compare the affected region with the background. Change one cause and recheck from the same camera.
 
 ## Working with scene versions
 
@@ -441,6 +459,59 @@ tools:
               max: 2048
             - assert: str.contains_none_of_chars
               chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0"
+  - tool: list_dir
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.kernel_local_launch_dir}}/modules/graphics3d/.skills/threed-rendering/scripts"
+      filter:
+        constraint: |
+          assert: str.value_in
+          values: ["*", "*.py"]
+          case_sensitive: false
+      max_depth:
+        constraint: |
+          assert: str.value_in
+          values: ["1"]
+          case_sensitive: false
+      max_lines:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 100
+      max_line_length:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 64
+                max: 1000000
+      format:
+        constraint: |
+          assert: str.value_in
+          values: ["text"]
+          case_sensitive: false
   - tool: run_python
     arguments:
       script:

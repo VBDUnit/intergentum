@@ -51,6 +51,11 @@ class ViewportSettings:
     max_size: int = 800
     views: list[str] = dataclasses.field(default_factory=lambda: ['front', 'right', 'top', 'iso'])
     hardware: bool = True
+    color_samples: str = 'auto'
+
+    def __post_init__(self):
+        if self.color_samples not in ('auto', 'always', 'off'):
+            raise ValueError('viewport.color_samples: auto, always or off')
 
 
 @dataclasses.dataclass

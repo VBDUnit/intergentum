@@ -78,6 +78,12 @@ edge_angle = 30.0
 sketch_tolerance = 0.0001
 
 [viewport]
+#@ title = { ru = "Образцы цвета готового вида", en = "Finished view colour samples" }
+#@ help = { ru = "auto — одиночный обычный кадр и подозрительные виды серии; always — все виды; off — скрыть сетку.", en = "auto shows single scene-lit frames and suspect series views; always shows every grid; off hides the grid." }
+#@ type = "choice"
+#@ options = ["auto", "always", "off"]
+#@ default = "auto"
+color_samples = "auto"
 #@ title = { ru = "Сторона тестового рендера, пикселей", en = "Test render side, pixels" }
 #@ default = 800
 max_size = 800
