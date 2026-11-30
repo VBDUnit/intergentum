@@ -31,6 +31,31 @@ Use `<thead>` for repeatable header rows in Word. For a long table, check its he
 around a page break. Keep units with the column headers. For a routine memo with the same data, a short heading and
 two bullets may be enough. Keep the table when the reader needs to compare rows.
 
+## Revise paragraph spacing
+
+If a closing note spills onto another page, inspect the last two pages. Open the latest DOCX in the Documents
+package. Identify the first and last paragraphs of the block you want to tighten by inspecting
+`[(i, p.text) for i, p in enumerate(doc.paragraphs)]`. Paragraph indices in this Python list start at zero.
+
+For example, if the source entries occupy indices 18 through 26, use the following script with the actual
+input and output paths and the indices you found. Declare the input path for reading and the output for writing.
+
+```python
+import docx
+doc = docx.Document(source_path)
+for i in range(18, 27):
+    fmt = doc.paragraphs[i].paragraph_format
+    fmt.line_spacing = 1.3
+    fmt.space_before = docx.shared.Pt(1)
+    fmt.space_after = docx.shared.Pt(1)
+doc.save(output_path)
+```
+
+This changes the paragraph formatting around the existing text and links. Render the edited copy and check that
+where the note lands and whether the references remain legible. If the note still spills over, inspect the
+preceding page for a forced break or a large gap before choosing the next edit. Read the references back
+to verify their labels and destinations.
+
 ## Styles
 
 | Element | Properties |

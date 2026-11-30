@@ -6,8 +6,8 @@ description: Makes and changes documents — docx, xlsx, pptx, pdf, GOST layouts
 ---
 # Making documents
 
-You make the document asked for and look at it before you hand it back. Every tool returns a new file as an
-attachment; the source stays as it was.
+Start a new document with the creation tool. To revise a document you received or a draft you just made, open the
+latest version. Each successful edit produces a new copy. Use that copy for the next edit, preview and delivery.
 
 ## Tools you get and their limits
 
@@ -1527,15 +1527,19 @@ deny: []
 
 For detailed Word and PowerPoint examples, read `references/docx-layout.md` and `references/pptx-layout.md` in the skill folder printed by `load_skill`.
 
-Copy this checklist and tick items as you go:
-- [ ] 1. Make it: `create_document(…)` (or `edit_document` for a docx or xlsx you were given).
-- [ ] 2. Look: `render_pages_overview(file_path="<the new file>")` — layout, page breaks, tables, pictures.
-- [ ] 3. Something is off — fix with one more call and look again.
-- [ ] 4. Verify, then report.
+- [ ] Inspect the current file. For a new document, create the first draft and inspect the returned attachment.
+- [ ] Check layout with `render_pages_overview` and look at the affected page with `render_page`. For an
+  `[IGNORED]` warning, check whether the skipped property affects a requirement. If the result meets the
+  requirement, continue with that file. Report any required effect that is still missing.
+- [ ] For a supported text, insertion, cell or slide edit, pass the latest attachment name to `edit_document`.
+  For formatting an existing Office object, open that version with the Documents package in `run_python`,
+  change the relevant paragraphs, cells or shapes, and save a new copy. For Word paragraph spacing see
+  “Revise paragraph spacing” in `references/docx-layout.md`.
+- [ ] Reopen the edited copy. Verify the affected content and nearby page breaks, then deliver that version.
 
 ## Design: colors, fonts, lines
 
-Design is `create_document` with pseudo-html: `format="docx"`, `content` starts with `<document>`, every attribute
+For the first draft of a designed Word document, use `create_document` with pseudo-HTML: `format="docx"`, `content` starts with `<document>`, every attribute
 value in quotes, every tag closed. Never build an office file by hand from zip and XML: it breaks in Word.
 
 A designed docx that works:
