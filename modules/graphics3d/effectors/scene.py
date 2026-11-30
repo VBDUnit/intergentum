@@ -138,6 +138,7 @@ def check_frame_bytes(size):
 #: сканлайн стандартным светом, EEVEE — видеокарта, CYCLES — трассировка путей) и сверх Blender — RAYCAST, RAYTRACE.
 ENGINES = ('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE')
 SAMPLED_ENGINES = ('CYCLES', 'RAYTRACE')
+TRACING_ENGINES = (*SAMPLED_ENGINES, 'PROGRESSIVE')
 #: Проекция видов коллажа (арх §7.5 `render_preview`).
 PROJECTIONS = ('ORTHO', 'PERSP')
 
@@ -163,6 +164,11 @@ def draw(scene, parameters, observer=None, stopped=lambda: False, guard=None, *,
     samples = int(parameters['samples'])
     if engine_name in SAMPLED_ENGINES:
         light['samples'] = samples
+    seed = parameters.get('seed', 0)
+    if seed:
+        if engine_name not in TRACING_ENGINES:
+            raise EffectorInputError(f'seed requires one of: {", ".join(TRACING_ENGINES)}')
+        light['seed'] = seed
     workers = int(parameters.get('workers') or 1) if guard is not None else 1
     if workers > 1:
         # многопроцессный рендер либы (арх §3.1): процессы — пулом либы, один такой рендер на машину (замок)

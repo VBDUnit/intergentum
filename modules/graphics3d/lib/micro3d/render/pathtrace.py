@@ -20,7 +20,7 @@ from ..materials.envchain import env_distribution
 from ..materials.environment import Environment
 from ..materials.lobes import DELTA, DIFFUSE, GLOSSY, REFLECT, TRANSMIT
 from .hit import Hit
-from .cutout import glass_mode, shadow_seed
+from .cutout import check_render_seed, glass_mode, shadow_seed
 from .trace import SHADOW_EPS, SHADOW_FAR, _raycast_bvh
 from .emissive import EmissiveRecord
 from .elements import SlotLayout
@@ -744,7 +744,7 @@ def _render_pathtrace_impl(scene, camera_node=None, width=400, height=300, bvh=N
                            overlays=(), shadows=None, emission_lights=True,
                            max_depth=8, rr_depth=3, clamp=None, strategy="mis", policy="path", pass_index=0,
                            ao_radius=None, ao_samples=16, glass=None, lighting=None, progress=None,
-                           reflect_environment=True):
+                           reflect_environment=True, seed=0):
     """Кадр паттрейса: пакет и BVH — как у рейкаста (пакет с флагом пути: стекло — граница, не
     стохастическое существование), светящиеся меши — лампой, тени — тем же BVH, интегратор пути —
     в задании. Параметры пути — до работы; абсурдные `samples` и глубина без рулетки выгорают
@@ -755,6 +755,7 @@ def _render_pathtrace_impl(scene, camera_node=None, width=400, height=300, bvh=N
     if policy not in POLICIES:
         raise MalformedError("policy: %s" % "|".join(POLICIES))
     check_path_params(max_depth, rr_depth, clamp, strategy)
+    seed = check_render_seed(seed)
     _check_pass(shading, mesh_pass, edges, image_edges)
     check_shadows(shadows)
     lighting = check_lighting(lighting)
@@ -780,7 +781,7 @@ def _render_pathtrace_impl(scene, camera_node=None, width=400, height=300, bvh=N
                             samples, runner, job_cls=_PathJob, path=True,
                             glass=glass)
         pkg = job.pkg
-        pkg.pass_index = pass_index                    # прогрессивный режим (АРХ_РЕНДЕРЕРЫ §4.1)
+        pkg.set_sampling(pass_index, seed)
         pkg.miss = MissProgram.of(env, bg, h)
         attach_emission_lights(pkg, h, _bvh_build, runner, apply_lighting(pkg, lighting, env, h) and emission_lights)
         if policy != "path":                           # Уиттед: шероховатое — растровой частью (E3), зеркало — лучом

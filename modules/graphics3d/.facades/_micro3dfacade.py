@@ -90,6 +90,7 @@ from micro3d.cad import select as _выбор_либы
 from micro3d.cad import datums as _датумы_либы
 from micro3d.brep import query as _запрос_brep
 from micro3d.render import views as _виды_либы
+from micro3d.render.cutout import check_render_seed as _проверить_зерно
 from micro3d.core import host as _дверь_либы
 from micro3d.scene.modify import boolean as _булеан_узлов
 from micro3d.image import png as _png_либы
@@ -144,6 +145,13 @@ def _целое(значение, что):
             return int(значение)
         _не_тот_тип("%s must be a whole number" % что)
     return значение
+
+
+def _зерно_выборок(значение):
+    try:
+        return _проверить_зерно(значение)
+    except _m.MalformedError as error:
+        _отказ(str(error))
 
 
 def _флаг(значение, что):
@@ -874,7 +882,7 @@ def _наблюдатель(вызов, рендерер, w, h):
 
 def _кадр_сцены(milieu, мир, renderer="projection", view=None, camera=None, size=(640, 480),
                 mode=None, samples=None, post=None, shadows=None, lighting=None, glass=None,
-                background=None, max_depth=None, seconds=None, passes=None, elements=None):
+                background=None, max_depth=None, seconds=None, passes=None, elements=None, seed=None):
     """Один кадр сцены любым рендерером. → (кадр с to_rgba8, словарь элементов или None)."""
     w, h = _размер(size)
     if w.bit_length() > БИТ_СТОРОНЫ or h.bit_length() > БИТ_СТОРОНЫ:
@@ -895,6 +903,12 @@ def _кадр_сцены(milieu, мир, renderer="projection", view=None, camer
                 _отказ("seconds needs a host clock, which is unavailable in this ThreeD session. "
                        "Use passes= instead, e.g. m3d.render(renderer='progressive', passes=4, samples=1)")
     кв = {}
+    if seed is not None:
+        seed = _зерно_выборок(seed)
+    if seed:
+        if renderer not in ("raytrace", "pathtrace", "progressive"):
+            _отказ("seed requires 'raytrace', 'pathtrace' or 'progressive'")
+        кв["seed"] = seed
     if samples is not None:
         s = _целое(samples, "samples")
         if s < 1 or s.bit_length() > БИТ_СЭМПЛОВ:
@@ -961,8 +975,9 @@ def _кадр_сцены(milieu, мир, renderer="projection", view=None, camer
             except _m.WorkerLostError as error:
                 _отказ("%s %dx%d: render process lost (%s)" % (renderer, w, h, error))
             ход = ", %d completed passes" % res.passes if renderer == "progressive" else ""
-            мир.журнал.append("render: %s via %s, %dx%d, %s%s%s" %
-                              (renderer, res.render_engine or рр.name, w, h, кам.name, выбранность, ход))
+            зерно = ", seed %d" % seed if seed else ""
+            мир.журнал.append("render: %s via %s, %dx%d, %s%s%s%s" %
+                              (renderer, res.render_engine or рр.name, w, h, кам.name, выбранность, ход, зерно))
             return res
     try:
         res = _делать(milieu, снять, менять=False)
@@ -1276,7 +1291,8 @@ class M3dModule:
         "Use camera='Cam', view='front', or "
         "omit both for the active camera (iso if absent). size=(w, h); samples per pixel side "
         "(N*N paths/rays per pixel, per pass in progressive); m3d.report() shows the actual "
-        "renderer. mode='faces' or "
+        "renderer. seed=0…2147483647 selects the sample sequence for 'pathtrace', 'raytrace' or "
+        "'progressive'. The default 0 retains the original sequence. mode='faces' or "
         "'materials' for markup; post=[...] effects: denoise, fireflies, ssao, apply_ao, "
         "bloom, glare, fog, white_balance, auto_exposure, vignette, curves, levels, "
         "saturation, contrast, lut, chromatic_aberration, grain, sharpen, resample, fxaa — "
@@ -1286,7 +1302,7 @@ class M3dModule:
                samples: int = None, mode: str = None, post: list = None, path: str = None,
                shadows: object = None, lighting: str = None, glass: str = None,
                background: tuple = None, max_depth: int = None, seconds: float = None,
-               passes: int = None, camera: str = None) -> bytes:
+               passes: int = None, camera: str = None, seed: int = None) -> bytes:
         self.milieu.organism.stress(1)
         мир = self._мир()
         if renderer not in ("projection", "gpu", "raycast", "raytrace", "pathtrace",
@@ -1301,7 +1317,7 @@ class M3dModule:
                 _отказ("mode is 'faces', 'materials' or 'shaded'")
         кадр, _ = _кадр_сцены(self.milieu, мир, renderer, view, camera, size, режим, samples,
                               post, shadows, lighting, glass, background, max_depth,
-                              seconds, passes)
+                              seconds, passes, seed=seed)
         return _сохранить_кадр(self.milieu, кадр, path)
 
     @typhon_visible(
@@ -7102,7 +7118,7 @@ class _СостояниеBpy:
             "engine": "BLENDER_EEVEE_NEXT", "resolution_x": 1920, "resolution_y": 1080,
             "resolution_percentage": 100, "filepath": "/tmp/", "file_format": "PNG",
             "color_mode": "RGBA", "film_transparent": False, "use_freestyle": False,
-            "line_thickness": 1.0, "cycles_samples": 4096, "cycles_time_limit": 0.0,
+            "line_thickness": 1.0, "cycles_samples": 4096, "cycles_seed": 0, "cycles_time_limit": 0.0,
             "cycles_max_bounces": 12, "cycles_denoise": True, "eevee_samples": 64,
             "use_bloom": False, "use_gtao": False, "exposure": 0.0, "gamma": 1.0,
             "view_transform": "AgX", "look": "None", "use_nodes": False, "m3d_mode": "SHADED",
@@ -10042,7 +10058,7 @@ class PropertyGroup:
     TYPHON_DESCRIPTION = (
         "A group of Blender settings with writable fields: scene.render (engine, "
         "resolution_x, resolution_y, resolution_percentage, filepath, film_transparent, "
-        "use_freestyle, line_thickness, image_settings.file_format), scene.cycles (samples, "
+        "use_freestyle, line_thickness, image_settings.file_format), scene.cycles (samples, seed, "
         "time_limit, max_bounces, use_denoising, device), scene.eevee (taa_render_samples, "
         "use_bloom, use_gtao), scene.view_settings (exposure, gamma, view_transform, look), "
         "and, additionally available, scene.m3d (mode 'SHADED'/'FACES'/'MATERIALS', renderer).")
@@ -10055,7 +10071,7 @@ class PropertyGroup:
                    "line_thickness": "line_thickness", "use_file_extension": "use_file_extension",
                    "fps": None, "frame_map_old": None, "use_motion_blur": None,
                    "use_border": None, "dither_intensity": None, "filter_size": None},
-        "cycles": {"samples": "cycles_samples", "time_limit": "cycles_time_limit",
+        "cycles": {"samples": "cycles_samples", "seed": "cycles_seed", "time_limit": "cycles_time_limit",
                    "max_bounces": "cycles_max_bounces", "use_denoising": "cycles_denoise",
                    "device": None, "use_adaptive_sampling": None, "adaptive_threshold": None,
                    "preview_samples": None, "diffuse_bounces": None, "glossy_bounces": None,
@@ -10115,7 +10131,9 @@ def _настройка(имя, группа, тип=None):
         ключ = self._ключ(имя)
         if ключ is None:
             return
-        if тип is int:
+        if ключ == "cycles_seed":
+            значение = _зерно_выборок(значение)
+        elif тип is int:
             значение = _целое(значение, имя)
         elif тип is float:
             значение = _число(значение, имя)
@@ -10214,7 +10232,7 @@ class Scene:
         р._группа = "render"
         return р
 
-    @typhon_visible("Cycles settings: samples, time_limit, max_bounces, use_denoising.")
+    @typhon_visible("Cycles settings: samples, seed (0…2147483647), time_limit, max_bounces, use_denoising.")
     @property
     def cycles(self) -> "PropertyGroup":
         self.milieu.organism.stress(1)
@@ -10664,10 +10682,12 @@ def _рендер_bpy(milieu, путь=None):
     samples = None
     seconds = None
     passes = None
+    seed = None
     пост = list(_цепочка_композитора(с))
     if р["engine"] == "CYCLES" and рендерер in ("pathtrace", "progressive"):
         n = max(1, int(р["cycles_samples"]))
         samples = max(1, min(64, int(math.ceil(math.sqrt(n)))))
+        seed = р["cycles_seed"]
         if р["cycles_time_limit"] and р["cycles_time_limit"] > 0:
             рендерер = "progressive"
             seconds = float(р["cycles_time_limit"])
@@ -10691,7 +10711,7 @@ def _рендер_bpy(milieu, путь=None):
         кадр, _ = _кадр_сцены(milieu, мир, рендерер, None, кам_узел, (w, h), режим, samples,
                               пост or None, None, lighting, стекло, background, р["cycles_max_bounces"]
                               if рендерер in ("pathtrace", "raytrace", "progressive") else None,
-                              seconds, passes)
+                              seconds, passes, seed=seed)
     с.последний_кадр = кадр
     rr = с.картинки.get("Render Result") or _КартинкаBpy("Render Result")
     rr.кадр = кадр
@@ -10733,7 +10753,7 @@ class BpyOpsRender:
         "bpy.ops.render.render(write_still=True) renders the scene camera to "
         "scene.render.filepath with the chosen engine: BLENDER_WORKBENCH — fast "
         "projection, BLENDER_EEVEE(_NEXT) — on the video card (shadows, reflections), CYCLES "
-        "— path tracing (scene.cycles.samples). The result is also "
+        "— path tracing (scene.cycles.samples and scene.cycles.seed). The result is also "
         "bpy.data.images.get('Render Result').")
 
     def __init__(self, milieu):
@@ -14018,7 +14038,7 @@ _ВИД = {
 
 # Ходовые настройки рендера — и в разделы bpy (остальные только в `settings`).
 _ХОДОВЫЕ_НАСТРОЙКИ = {"engine", "resolution_x", "resolution_y", "resolution_percentage",
-                      "filepath", "film_transparent", "samples"}
+                      "filepath", "film_transparent", "samples", "seed"}
 
 
 _ТИПЫ_CQ = {"Workplane", "Shape", "BoundBox", "CqVector", "Color", "Location", "Plane",

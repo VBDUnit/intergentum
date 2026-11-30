@@ -470,7 +470,7 @@ def _ray_visibility(job, ts, h):
     frame = job.view
     lens = frame.lens
     pkg = job.pkg
-    jit = pkg.pass_index != 0                            # прогрессивный проход — джиттер сэмпла
+    jit = pkg.sample_salt is not None                    # зерно или прогрессивный проход — джиттер сэмпла
     cut = job.pkg.cut                                    # прозрачность (АРХ_РЕНДЕРЕРЫ §6.1)
     if cut is not None:
         cut.bind(h, frame)
@@ -482,7 +482,7 @@ def _ray_visibility(job, ts, h):
         lrow = (py - sy0) * TW - sx0
         for px in range(sx0, sx0 + TW):
             ss = sample_seed(pkg, px, py)
-            if jit:                                      # проход k > 0: точка внутри ячейки (АРХ_РЕНДЕРЕРЫ §4.1)
+            if jit:                                      # выбор точки внутри ячейки (АРХ_РЕНДЕРЕРЫ §4.1)
                 ray = frame.ray(px + hash32(ss, _JIT_X) * _INV32, py + hash32(ss, _JIT_Y) * _INV32)
             else:
                 ray = frame.ray(px + 0.5, py + 0.5)

@@ -6,7 +6,7 @@
 name = "scene_viewer"
 types = [
     "model/x-m3d", "model/gltf-binary", "model/gltf+json", "model/obj", "model/stl", "model/ply", "model/3mf",
-    "application/x-3ds", "image/vnd.dxf",
+    "application/x-3ds", "image/vnd.dxf", "model/x-sat",
 ]
 backend = "render_scene_view"
 describe = "render_scene_view"

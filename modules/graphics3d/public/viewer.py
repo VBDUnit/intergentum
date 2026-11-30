@@ -50,7 +50,7 @@ async def render_scene_view(chunk_id, op, args, api=None):
     if memory is not None and chunk.size > memory:
         return STRUCT, {'error': 'preview_memory'}
     fmt = await measure.recognize_async(chunk)
-    if fmt is None or fmt is formats.UNDECIDED or fmt.hint not in formats.MODEL_HINTS:
+    if fmt is None or fmt is formats.UNDECIDED or fmt.hint not in formats.VIEWER_HINTS:
         return STRUCT, {'error': 'not_scene'}
     chunk = _typed(chunk, fmt)
     args = dict(args or {})

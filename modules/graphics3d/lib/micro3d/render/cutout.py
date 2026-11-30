@@ -185,23 +185,37 @@ class Cutout:
         return hash32(seed, tri + _SALT_GLASS) * _INV32 < presence(lobe, mu)
 
 
+#: Максимальное зерно трассировки, совместимое с настройкой Cycles.
+MAX_RENDER_SEED = (1 << 31) - 1
 #: соль зерна прохода прогрессивного режима (АРХ_РЕНДЕРЕРЫ §4.1)
 _PASS_SALT = 0x3C6EF35F
 
 
+def check_render_seed(seed):
+    if type(seed) is not int or not 0 <= seed <= MAX_RENDER_SEED:
+        raise MalformedError("seed must be an integer from 0 to %d" % MAX_RENDER_SEED)
+    return seed
+
+
+def sampling_salt(pass_index, seed):
+    """Соль кадра и прохода. При seed=0 остаётся прежняя последовательность всех проходов."""
+    if seed:
+        return hash32(seed, _PASS_SALT + pass_index)
+    return _PASS_SALT + pass_index if pass_index else None
+
+
 def pass_seed(pkg, s):
-    """Зерно `s` с номером прохода пакета (АРХ_РЕНДЕРЕРЫ §4.1): проход 0 — само `s` (обычный кадр
-    бит-в-бит), проход k > 0 — своё пространство зёрен."""
-    k = pkg.pass_index
-    return s if not k else hash32(s, _PASS_SALT + k)
+    """Зерно `s` с учётом настройки выборок текущего прохода."""
+    salt = pkg.sample_salt
+    return s if salt is None else hash32(s, salt)
 
 
 def sample_seed(pkg, x, y):
-    """Зерно глобального сэмпла (x, y) кадра с номером прохода — ОДНО правило для затенения,
+    """Зерно глобального сэмпла (x, y) текущего прохода — одно правило для затенения,
     прозрачности и линзы во всех ядрах."""
     s = hash32(x, y)
-    k = pkg.pass_index
-    return s if not k else hash32(s, _PASS_SALT + k)
+    salt = pkg.sample_salt
+    return s if salt is None else hash32(s, salt)
 
 
 def shadow_seed(seed, light, ray):

@@ -195,6 +195,45 @@ print(m3d.report())
                      'pathtrace via pathtrace, 32x24, Cam, 2 samples per pixel side (4 initial paths per pixel)'):
             self.assertIn(line, output, self.text_of(answer))
 
+    async def test_bpy_and_m3d_use_the_same_cycles_seed(self):
+        await self.catalog_ready()
+        path = Path(self.work, 'seed.png')
+        script = f'''import bpy, m3d
+scene = bpy.context.scene
+bpy.ops.object.light_add(type="AREA", location=(2, -2, 4))
+bpy.context.object.data.energy = 120
+scene.render.engine = "CYCLES"
+scene.render.resolution_x = 32
+scene.render.resolution_y = 24
+scene.render.filepath = {str(path)!r}
+scene.cycles.samples = 1
+scene.cycles.max_bounces = 4
+scene.cycles.use_denoising = False
+assert scene.cycles.seed == 0
+
+def render(seed):
+    return m3d.render(renderer="pathtrace", size=(32, 24), samples=1, max_depth=4, seed=seed)
+
+scene.cycles.seed = 17
+assert scene.cycles.get("seed") == 17
+expected = render(17)
+assert render(17) == expected
+assert render(18) != expected
+assert render(0) == m3d.render(renderer="pathtrace", size=(32, 24), samples=1, max_depth=4)
+bpy.ops.render.render(write_still=True)
+with open({str(path)!r}, "rb") as file:
+    assert file.read() == expected
+
+try:
+    scene.cycles.seed = -1
+except ValueError as error:
+    assert "seed must be an integer" in str(error)
+assert scene.cycles.seed == 17
+print("seed agreement")
+'''
+        _, answer = await self.call(script=script, packages='ThreeD', paths=f'{self.work} rw')
+        self.assertEqual(self.script_output(answer, 'stdout'), ['seed agreement\n'], self.text_of(answer))
+
     async def test_checkpoint_load_replaces_scene_and_preserves_its_settings(self):
         from modules.graphics3d.lib import micro3d
 

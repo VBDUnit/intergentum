@@ -332,13 +332,14 @@ class ToolsStand(_ToolCalls):
     async def test_render_scene_progressive_goes_by_passes(self):
         self.attach('desk', self.m3d.encode_m3d(self.scene()))
         feed = await self.call('render_scene', scene='desk.m3d', engine='PROGRESSIVE', samples='3',
-                               resolution_x='48', resolution_y='32')
+                               resolution_x='48', resolution_y='32', seed='17')
         progress_of = lambda message: {key.name: value for key, value in message.meta}.get('graphics3d.render_progress')
         shown = [progress_of(message) for message in feed if progress_of(message) is not None]
         self.assertEqual(shown[0]['unit'], 'passes', shown)
         self.assertTrue(all('tile_size_px' not in progress for progress in shown))
         self.assertEqual(feed[-1].chunks[-1].type_hint, 'image/png')
         self.assertIn('Passes with one path per pixel: 3.', feed[-1].chunks[0].text)
+        self.assertIn('Sampling seed: 17.', feed[-1].chunks[0].text)
         text, chunks = await self.answer('render_scene', scene='desk.m3d', engine='PROGRESSIVE', views='top')
         self.assertEqual(chunks, ())
         self.assertIn('one camera frame', text)

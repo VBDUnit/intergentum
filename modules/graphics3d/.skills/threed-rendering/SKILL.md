@@ -346,6 +346,20 @@ tools:
           assert: str.value_in
           values: ["frames", "collage"]
           case_sensitive: false
+      seed:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 2147483647
   - tool: render_ascii
     arguments:
       scene:

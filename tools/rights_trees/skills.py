@@ -337,7 +337,7 @@ def threed_tools():
                           'engine': values(('WORKBENCH', 'EEVEE', 'CYCLES', 'RAYCAST', 'RAYTRACE', 'PROGRESSIVE')),
                           'resolution_x': integer(16, 4096, 4), 'resolution_y': integer(16, 4096, 4),
                           'samples': integer(1, 64, 2), 'camera': render_selectors, 'views': render_selectors,
-                          'layout': layout}),
+                          'layout': layout, 'seed': integer(*L3D.RENDER_SEED, 10)}),
         ('render_ascii', {'scene': scene, 'cols': integer(20, 200, 3), 'rows': integer(10, 100, 3),
                           'mode': values(('BRIGHTNESS', 'BLOCK', 'BLOCK5', 'BLOCK3')),
                           'ramp': all_(length(2, 64), no_ctrl()), 'invert': flag(),

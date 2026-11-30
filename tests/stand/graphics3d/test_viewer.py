@@ -50,9 +50,7 @@ class ViewerStand(Graphics3dStandCase):
                     found = await self.kernel.multimodal.kernel_detect_content_type_or_ambiguity_async(chunk, chunk.extension)
                     self.assertEqual(found.content_type, fmt.hint)
                     kind, value = await self.view(chunk, 'glb')
-                    if fmt.exchange_only:
-                        self.assertEqual((kind, value), ('struct', {'error': 'not_scene'}))
-                    elif kind == 'struct':
+                    if kind == 'struct':
                         self.assertTrue(fmt.files, value)
                         self.assertEqual(value['error'], 'bad_input')
                     else:
@@ -108,12 +106,13 @@ class ViewerStand(Graphics3dStandCase):
         self.assertEqual((kind, data[:4]), ('model/gltf-binary', b'glTF'))
 
     async def test_fallback_picture_without_webgl(self):
-        chunk = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
-        for mode in ('flat', 'hq'):
-            with self.subTest(mode=mode):
-                kind, data = await self.view(chunk, 'png', {'width': 64, 'height': 48, 'mode': mode})
-                self.assertEqual(kind, 'image/png')
-                self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+        for extension, hint in (('m3d', 'model/x-m3d'), ('sat', 'model/x-sat')):
+            chunk = self.chunk(self.encoded(extension), hint, extension)
+            for mode in ('flat', 'hq'):
+                with self.subTest(format=extension, mode=mode):
+                    kind, data = await self.view(chunk, 'png', {'width': 64, 'height': 48, 'mode': mode})
+                    self.assertEqual(kind, 'image/png')
+                    self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
 
     async def test_fallback_markup_uses_surface_default_and_restores_level(self):
         chunk = self.chunk(self.m3d.encode_m3d(self.scene()), 'model/x-m3d', 'm3d')
@@ -143,7 +142,7 @@ class ViewerStand(Graphics3dStandCase):
         formats = importlib.import_module(f'modules.{MODULE}.formats')
         with open(os.path.join(VIEWER_DIR, 'viewer.toml'), 'rb') as stream:
             manifest = tomllib.load(stream)
-        self.assertEqual(sorted(manifest['types']), sorted(formats.MODEL_HINTS))
+        self.assertEqual(sorted(manifest['types']), sorted(formats.VIEWER_HINTS))
         self.assertEqual(manifest['backend'], 'render_scene_view')
         self.assertEqual(manifest['options'], {'interactive': True, 'wants_wheel': False, 'inline': True})
         self.assertTrue(os.path.exists(os.path.join(VIEWER_DIR, 'bridge.js')))

@@ -18,7 +18,7 @@ from modules.graphics3d.effectors.live import (ENCODE_PNG, LIMIT_PREFIX, PREPARE
                                                RENDER_QUEUE)
 from modules.graphics3d.effectors.scene import ENGINES as RENDER_ENGINES
 from modules.graphics3d.effectors.scene import (LEGEND_LIMIT_EXCEEDED, LEVELS, RENDER_ENGINES_KEY, SAMPLED_ENGINES,
-                                               SHOT_KEY, WARNINGS_KEY)
+                                               SHOT_KEY, TRACING_ENGINES, WARNINGS_KEY)
 from modules.graphics3d.effectors.views import ASCII_MODES, MANIFEST_KEY
 from modules.graphics3d.lib import micro3d_masks as masks
 from modules.graphics3d.lib.micro3d.core.errors import WorkerLostError
@@ -293,6 +293,12 @@ ENGINE_HELP = {'ru': 'WORKBENCH, EEVEE, CYCLES, RAYCAST, RAYTRACE или PROGRES
                'en': 'WORKBENCH, EEVEE, CYCLES, RAYCAST, RAYTRACE or PROGRESSIVE'}
 SAMPLES_HELP = {'ru': 'сэмплов на сторону пикселя (CYCLES, RAYTRACE); проходов по одному пути на пиксель (PROGRESSIVE)',
                 'en': 'samples per pixel side (CYCLES, RAYTRACE); passes with one path per pixel (PROGRESSIVE)'}
+SEED_HELP = {
+    'ru': f'целое 0…{limits.RENDER_SEED[1]}, по умолчанию 0. Задаёт последовательность выборок в CYCLES, '
+          'RAYTRACE и PROGRESSIVE. Меняйте зерно для независимых выборок, повторяйте для воспроизводимости',
+    'en': f'integer 0…{limits.RENDER_SEED[1]}, default 0. Sets the sampling sequence in CYCLES, RAYTRACE '
+          'and PROGRESSIVE. Change the seed for independent samples or reuse it to reproduce them',
+}
 WIDTH_HELP = {'ru': 'ширина кадра, пикселей', 'en': 'frame width, pixels'}
 HEIGHT_HELP = {'ru': 'высота кадра, пикселей', 'en': 'frame height, pixels'}
 #: Таймаут финала по умолчанию, секунды: час — как предел времени эффектора рендера по ходу (решение владельца 12.11).
@@ -316,22 +322,26 @@ def _whole(text, default, argument, low, high):
 
 @refusing
 async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None, samples=None, camera=None,
-                       views=None, layout=None):
+                       views=None, layout=None, seed=None):
     settings = state.SETTINGS
     engine_name = choice(engine or settings.render.engine, RENDER_ENGINES, 'engine')
     width = _whole(resolution_x, settings.render.resolution_x, 'resolution_x', *limits.RENDER_SIDE)
     height = _whole(resolution_y, settings.render.resolution_y, 'resolution_y', *limits.RENDER_SIDE)
     count = _whole(samples, settings.render.samples, 'samples', 1, limits.MAX_SAMPLES)
+    seed_value = _whole(seed, 0, 'seed', *limits.RENDER_SEED)
+    if seed_value and engine_name not in TRACING_ENGINES:
+        raise Refusal(texts.text('render_seed_engine', engines=', '.join(TRACING_ENGINES)))
     camera, views, layout = shot_arguments(camera, views, layout)
     chunk, fmt = await scene_chunk(scene)
     base = f'{stem(chunk, scene)}_render'
     frame, batch = await live_render(chunk, {'level': 'SURFACE', 'views': views, 'camera': camera, 'width': width,
                                             'height': height, 'markup': False, 'hardware': engine_name == 'EEVEE',
-                                            'engine': engine_name, 'samples': count, 'layout': layout,
+                                            'engine': engine_name, 'samples': count, 'seed': seed_value,
+                                            'layout': layout,
                                             'progress': bool(settings.render.show_progress),
                                             'progress_every': float(settings.render.progress_every)}, base)
     if batch:
-        return '\n'.join((shots_done(visible(chunk) or scene, batch), *render_sampling(engine_name, count)))
+        return '\n'.join((shots_done(visible(chunk) or scene, batch), *render_sampling(engine_name, count, seed_value)))
     result = named(frame, base)
     found_warnings, warnings = result.meta.find_visible(WARNINGS_KEY)
     _, progress = result.meta.find_visible(PROGRESS_KEY)
@@ -344,7 +354,7 @@ async def render_scene(scene, engine=None, resolution_x=None, resolution_y=None,
         engine = texts.text('engine_with_paths', engine=engine, paths=render_paths(engines))
     lines = [texts.text('rendered', scene=visible(chunk) or scene, engine=engine, where=where,
                         width=progress['width_px'], height=progress['height_px'])]
-    lines.extend(render_sampling(engine_name, count))
+    lines.extend(render_sampling(engine_name, count, seed_value))
     if found_warnings and warnings:
         lines.append(texts.text('warnings'))
         lines += [f'  {line}' for line in warnings]
@@ -401,13 +411,16 @@ async def live_render(chunk, parameters, base):
     raise RuntimeError('converter_model_render_live: the stream ended without the final frame')
 
 
-def render_sampling(engine, count):
+def render_sampling(engine, count, seed=0):
+    lines = []
     if engine in SAMPLED_ENGINES:
         unit = 'render_initial_paths' if engine == 'CYCLES' else 'render_initial_rays'
-        return texts.text('rendered_samples', count=count), texts.text(unit, count=count * count)
-    if engine == 'PROGRESSIVE':
-        return (texts.text('rendered_passes', count=count),)
-    return ()
+        lines.extend((texts.text('rendered_samples', count=count), texts.text(unit, count=count * count)))
+    elif engine == 'PROGRESSIVE':
+        lines.append(texts.text('rendered_passes', count=count))
+    if seed:
+        lines.append(texts.text('rendered_seed', seed=seed))
+    return lines
 
 
 RENDER_PHASES = {
@@ -435,7 +448,7 @@ def render_failure(chunk, parameters, error, last_progress):
         if kind in RENDER_FAILURES:
             reason = texts.text(RENDER_FAILURES[kind], detail=detail)
         if kind == 'work':
-            can_reduce_samples = engine in (*SAMPLED_ENGINES, 'PROGRESSIVE') and count > 1
+            can_reduce_samples = engine in TRACING_ENGINES and count > 1
             hint = 'render_reduce_samples' if can_reduce_samples else 'render_reduce_work'
         elif kind == 'memory':
             hint = 'render_reduce_memory'
@@ -456,7 +469,7 @@ def render_failure(chunk, parameters, error, last_progress):
         return effector_failure(error)
     lines = [texts.text('render_request', scene=visible(chunk), engine=engine, width=parameters['width'],
                         height=parameters['height']), reason or effector_failure(error)]
-    lines.extend(render_sampling(engine, count))
+    lines.extend(render_sampling(engine, count, parameters.get('seed', 0)))
     if phase in RENDER_PHASES:
         lines.append(texts.text('render_last_stage', stage=texts.text(RENDER_PHASES[phase])))
     if last_progress:
@@ -547,7 +560,8 @@ def tools(settings):
              ToolArgument('samples', 'text', SAMPLES_HELP, optional=True, default=str(settings.render.samples)),
              ToolArgument('camera', 'text', CAMERA_HELP, optional=True),
              ToolArgument('views', 'text', VIEWS_HELP, optional=True),
-             ToolArgument('layout', 'text', LAYOUT_HELP, optional=True)],
+             ToolArgument('layout', 'text', LAYOUT_HELP, optional=True),
+             ToolArgument('seed', 'text', SEED_HELP, optional=True)],
             group=GROUP_RENDER, timeout=RENDER_TIMEOUT), timeout_text=RENDER_TIMEOUT_TEXT), render_scene),
         (descriptor('render_ascii', ASCII_DESCRIPTION,
                     [ToolArgument('scene', 'text', SCENE_HELP),

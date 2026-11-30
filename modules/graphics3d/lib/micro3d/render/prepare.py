@@ -19,7 +19,7 @@ from ..core.ident import (UniqueNames)
 from ..core.linalg import (Vec3, _mat4_mul, normal_matrix as _normal_matrix)
 from ..materials.lobes import (EnvTables)
 from .assign import (Assigner)
-from .cutout import (Cutout)
+from .cutout import (Cutout, sampling_salt)
 from .shading import (bake_lights)
 from .parallel import (TileRunner, chunks)
 from ..scene.entity import (is_geometry)
@@ -126,7 +126,8 @@ class RenderPackage:
     __slots__ = ("pv", "cam_pos", "cam_vec", "lights", "light_names", "env", "wp", "wn",
                  "tri_node", "tri_local", "tri_mat", "tri_face", "face_base", "face_counts",
                  "columns", "nodes", "node_names", "materials", "count", "bbox", "miss", "no_cast",
-                 "no_receive", "_cut", "_toward", "path", "glass", "pass_index", "ao", "color_salts", "envchain", "axes")
+                 "no_receive", "_cut", "_toward", "path", "glass", "_pass_index", "sample_salt", "ao", "color_salts",
+                 "envchain", "axes")
 
     def __init__(self):
         self.miss = None                   # программа промахов кладётся рендером после пакета
@@ -134,11 +135,24 @@ class RenderPackage:
         self.axes = None                   # оси сцены (АРХ_ОСИ): небо, лампы по умолчанию, умолчания проекций
         self.path = False                  # интегратор пути (АРХ_РЕНДЕРЕРЫ §2.1): ставит рендерер до `cut`
         self.glass = "presence"            # режим стекла (`render.cutout.GLASS_MODES`) — до `cut`
-        self.pass_index = 0                # номер прохода прогрессивного режима (АРХ_РЕНДЕРЕРЫ §4.1)
+        self.set_sampling(0)
         self.ao = None                     # лучи элемента ao (`render.trace.AOTest`, АРХ_ПОСТПРОЦЕСС §5)
         self.color_salts = None            # соли палитры узлов пакета (ТЗ_ДИАГНОСТИКА Д4) — `attach_color_salts`
         self._cut = _NO_CUT
         self._toward = _NO_CUT
+
+    @property
+    def pass_index(self):
+        return self._pass_index
+
+    @pass_index.setter
+    def pass_index(self, index):
+        self.set_sampling(index)
+
+    def set_sampling(self, pass_index, seed=0):
+        """Задать проход и зерно до передачи пакета воркерам тайлов."""
+        self._pass_index = pass_index
+        self.sample_salt = sampling_salt(pass_index, seed)
 
     @property
     def toward(self):

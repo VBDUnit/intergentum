@@ -70,6 +70,8 @@ NEIGHBOUR_HINTS = {'.bin': 'application/octet-stream', '.mtl': 'model/mtl', '.pn
                    '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}
 BY_NAME = {fmt.name: fmt for fmt in ALL}
 BY_HINT = {fmt.hint: fmt for fmt in ALL}
+#: Просмотр по запросу пользователя включает форматы обмена, для которых нет автоматического обзора.
+VIEWER_HINTS = tuple(fmt.hint for fmt in MODELS if fmt.readable)
 MODEL_HINTS = tuple(fmt.hint for fmt in MODELS if not fmt.exchange_only)
 #: Форматы, которым шапки бывает мало (арх §6: «асинхронно»).
 NEEDS_MORE = (GLTF, THREEMF)

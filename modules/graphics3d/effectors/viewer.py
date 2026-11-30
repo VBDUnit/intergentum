@@ -75,13 +75,13 @@ def effectors(settings):
     size = (Field('width', 'int', default=viewer.width), Field('height', 'int', default=viewer.height))
     return [
         Converter(name='converter_model_view', session=ViewSession, execution=EXECUTION_POOL_ONLY,
-                  pairs=tuple((hint, GLB_HINT) for hint in formats.MODEL_HINTS),
+                  pairs=tuple((hint, GLB_HINT) for hint in formats.VIEWER_HINTS),
                   parameters=size + (Field('bake_size', 'int', default=viewer.bake_size),
                                      Field('markup_level', 'str', default='face'),
                                      Field('memory_bytes', 'int', default=1 << 31), multiplier),
                   routable=False, lossy=True, cost=VIEW_COST, max_duration=CODEC_DURATION),
         Converter(name='converter_model_view_image', session=ViewImageSession, execution=EXECUTION_POOL_ONLY,
-                  pairs=tuple((hint, PNG_HINT) for hint in formats.MODEL_HINTS),
+                  pairs=tuple((hint, PNG_HINT) for hint in formats.VIEWER_HINTS),
                   parameters=size + (Field('mode', 'str', default='hq'),
                                      Field('markup_level', 'str', default='surface'), multiplier),
                   routable=False, lossy=True, cost=VIEW_COST, max_duration=CODEC_DURATION,

@@ -143,6 +143,8 @@ class CadSkillStand(SkillsStandCase):
         scene.add_box(parent=world)
         scene.add_camera(name='Cam', parent=world, translation=(0, 0, 5))
         scene.add_camera(name='Detail, close', parent=world, translation=(0, 0, 3))
+        scene.add_light(micro3d.AreaLight(intensity=12.0), name='area', parent=world,
+                        translation=(2, 2, 4), target=(0, 0, 0))
         with as_module('tester'):
             chunk = self.acts.kernel_create_binary_chunk_from_bytes_atomic(micro3d.encode_m3d(scene),
                                                                             type_hint='model/x-m3d', extension='m3d')
@@ -158,3 +160,15 @@ class CadSkillStand(SkillsStandCase):
         self.assertIn('Completed frames: 6', text)
         for frame in frames:
             self.assertEqual(struct.unpack_from('>II', await frame.read_all_async(), 16), (64, 40))
+
+        async def seeded_frame(seed):
+            rendered = await self.call_from_feed(worker, 'render_scene', scene=chunk.visible_name,
+                                                 engine='CYCLES', samples='1', camera='Cam',
+                                                 resolution_x='32', resolution_y='24', seed=str(seed))
+            image, = [part for part in rendered.chunks if isinstance(part, BinaryChunk)]
+            self.assertIn(f'Sampling seed: {seed}.', rendered.chunks[0].text)
+            return bytes(await image.read_all_async())
+
+        seeded = await seeded_frame(17)
+        self.assertEqual(seeded, await seeded_frame(17))
+        self.assertNotEqual(seeded, await seeded_frame(18))

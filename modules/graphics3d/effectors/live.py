@@ -22,7 +22,7 @@ from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.workers.executor import mark_progress
 from modules.graphics3d import formats, state
 from modules.graphics3d.effectors.common import Warnings, body, input_refusal, limits, multiplier_field, prepare
-from modules.graphics3d.effectors.scene import (MANIFEST_KEY, RENDER_COST, SAMPLED_ENGINES, SHOT_KEY, WARNINGS_KEY,
+from modules.graphics3d.effectors.scene import (MANIFEST_KEY, RENDER_COST, SHOT_KEY, TRACING_ENGINES, WARNINGS_KEY,
                                                check_frame_bytes, draw, draw_plan, manifest_entries, set_render_engines,
                                                shot_info)
 from modules.graphics3d.effectors.views import scene_of
@@ -183,7 +183,7 @@ class LiveRenderSession(AsyncEffectorSession):
         ceiling = limits(parameters)
         render_limits = ceiling
         engine = str(parameters.get('engine') or '').upper()
-        if engine in SAMPLED_ENGINES or engine == 'PROGRESSIVE':
+        if engine in TRACING_ENGINES:
             # CANON-QUESTION: отдельный множитель лог-резерва работы финальной трассировки (арх §7.6, §9, §13).
             factor = parameters['work_budget_multiplier']
             render_limits = limits(parameters)
@@ -298,6 +298,7 @@ def effectors(settings):
                               Field('hardware', 'bool', default=False),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
+                              Field('seed', 'int', default=0),
                               Field('work_budget_multiplier', 'float', default=settings.render.work_budget_multiplier),
                               Field('progress', 'bool', default=bool(settings.render.show_progress)),
                               Field('workers', 'int', default=int(state.RENDER_PROCESSES)),
