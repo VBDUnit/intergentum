@@ -15,7 +15,8 @@ After each batch, inspect the saved version with labelled views before continuin
 This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
-Use a dedicated tool for a whole supported group or when its report determines the next step.
+Stop the script where a measurement, a visual check or a tool report determines the next edit.
+Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
 pass the exact name of the last suitable version to the next tool or load that attachment in the script.
@@ -792,19 +793,21 @@ deny: []
 
 ## Workflow
 
+**Short script.** On a saved mesh named Housing, set up one editable edge treatment. Use `run_python(packages="ThreeD")`. Attach the checked .m3d and bind `source` in `inputs` to its listed attachment path.
+
+```python
+import bpy
+m3d.load(source, replace=True)
+bevel = bpy.data.objects["Housing"].modifiers.new("Edge finish", "BEVEL")
+bevel.width = 0.1
+bevel.segments = 1
+m3d.save(output_dir + "/edges.m3d")
+```
+
+**Separate tool.** Inspect the changed silhouette with `render_preview(scene="edges.m3d", objects="Housing", views="iso", level="SURFACE")`. Use the actual object scale to choose the bevel width. Choose newly created edges only after checking this revision.
+
 To bring a SAT body into the current scene, load `threed-modeling` and use
 `import_model(filepath="part.sat", scene="assembly.m3d")`. Use the returned `.m3d` for detail work.
-
-Copy this checklist and tick items as you go:
-- [ ] 1. From the empty scene `vase.m3d`, create the cross-section of the bottom and walls:
-  `create_curve(scene="vase.m3d", name="profile", closed="false",
-  points="0 0 0\n3 0 0\n2 0 5\n2.5 0 9\n2.1 0 9\n1.6 0 5\n2.5 0 0.5\n0 0 0.5")`.
-  The last four points define the rim and inner wall. Both endpoints lie on the rotation axis.
-- [ ] 2. A body from it: `curve_to_mesh(scene="vase (2).m3d", object_name="profile", operation="REVOLVE",
-  parameters="axis: Z\nsegments: 48", name="vase")`.
-- [ ] 3. Check `analyze_model(scene="vase (3).m3d", object_name="vase")` and inspect the rim and cavity with
-  `render_preview(scene="vase (3).m3d", objects="vase", views="SIDES", level="SURFACE")`. In text input,
-  inspect the ASCII preview and read the legend. Record what the top view shows before keeping the version.
 
 ## Verify
 

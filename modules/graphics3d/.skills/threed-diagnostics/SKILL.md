@@ -11,9 +11,10 @@ Locate a visible defect and make a test that identifies its cause. Judge the res
 ## Working with scene versions
 
 This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
-For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
-Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
-Use a dedicated tool for a whole supported group or when its report determines the next step.
+For a review, load the named attachment and combine related observations in one short script.
+Print the relevant measurements. If a correction is requested, group 2–5 linked edits (at most 10, including loops), save a distinct .m3d and check the result.
+Stop the script where a measurement, a visual check or a tool report determines the next edit.
+Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
 pass the exact name of the last suitable version to the next tool or load that attachment in the script.
@@ -147,6 +148,19 @@ deny: []
 ```
 
 ## Workflow
+
+**Short script.** To investigate a suspect crop, read the active camera and output aspect together. Use `run_python(packages="ThreeD")`. Attach the checked .m3d and bind `source` in `inputs` to its listed attachment path.
+
+```python
+import bpy
+m3d.load(source, replace=True)
+scene = bpy.context.scene
+print(scene.render.resolution_x, scene.render.resolution_y)
+if scene.camera:
+    print(scene.camera.name, scene.camera.data.lens)
+```
+
+**Separate tool.** With `threed-looking` loaded, request `get_viewport_screenshot(scene="part.m3d", camera="Cam", markup="false", max_size="480")` using the reported camera. Compare the cut edge against the delivery frame before prescribing a camera change.
 
 1. [ ] Establish what to check. Identify the subject, expected measurements or proportions, desired material and intended camera. Keep the original scene and a baseline image available for comparison.
 2. [ ] Check shape. Look at two labelled orthographic angles and compare bounds and important dimensions to the brief. Use `analyze_model` to check closure and contacts and `get_object_info` for pose, scale, materials or camera settings. On text input, use separate ASCII views for the silhouette and the reports for dimensions and topology.

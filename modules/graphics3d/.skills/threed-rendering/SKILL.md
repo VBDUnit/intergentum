@@ -14,7 +14,8 @@ answers with a new version — pass the selected verified name in `scene`.
 This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
-Use a dedicated tool for a whole supported group or when its report determines the next step.
+Stop the script where a measurement, a visual check or a tool report determines the next edit.
+Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 For pixel processing, load images-basics and use a separate run_python call with packages="Pillow" on the saved frame.
 Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
@@ -561,24 +562,23 @@ deny: []
 
 ## Workflow
 
+**Short script.** Prepare one output composition from a checked scene with a named camera. Use `run_python(packages="ThreeD")`. Attach the checked .m3d and bind `source` in `inputs` to its listed attachment path.
+
+```python
+import bpy
+m3d.load(source, replace=True)
+scene = bpy.context.scene
+scene.camera = bpy.data.objects["Cam"]
+scene.render.resolution_x = 960
+scene.render.resolution_y = 540
+m3d.save(output_dir + "/render-ready.m3d")
+```
+
+**Separate tool.** Test the crop at the same aspect ratio, then launch the heavy final as its own `render_scene(scene="render-ready.m3d", camera="Cam", engine="CYCLES", resolution_x="960", resolution_y="540", samples="4")`. Follow progress and inspect the delivered PNG.
+
 For a designed render, use `threed-lighting` and `threed-camera` to choose a light setup and shot.
 Use `threed-diagnostics` to check a test frame from the delivery camera before the expensive render.
 For SAT input, use `import_model` from `threed-modeling` and set up materials and lighting in the returned `.m3d`.
-
-Copy this checklist and tick items as you go:
-- [ ] 1. Materials: `set_material_nodes(scene="desk (8).m3d", object_name="top", material_name="oak",
-  nodes=…)` or a simple colour with `set_material` (`threed-modeling`).
-- [ ] 2. Light: `set_world(scene="desk (9).m3d", color="[0.8, 0.85, 1]", strength="1")`.
-- [ ] 3. Camera: `frame_objects(scene="desk (10).m3d", objects="top", margin="1.2")`.
-- [ ] 4. Check form with `get_viewport_screenshot(scene="desk (11).m3d", views="sides", markup="true")`
-  from `threed-looking`, `threed-modeling` or `threed-cad`. The viewport setting selects GPU with scanline fallback.
-  For a direct text view use `render_ascii(scene="desk (11).m3d", views="sides", cols="40", rows="14")`.
-  Check camera framing, lights and materials with
-  `render_scene(scene="desk (11).m3d", engine="EEVEE", resolution_x="480", resolution_y="320")`.
-  EEVEE falls back to scanline if the GPU path fails. WORKBENCH uses standard lighting for form checks.
-- [ ] 5. Once camera and light are set, save the exact scene version and launch the final as a separate
-  `render_scene(scene="desk (11).m3d", camera="Cam", engine="CYCLES", samples="4")` call.
-  Follow its progress through completion and inspect the resulting PNG before delivery.
 
 For a camera and two standard angles in one result, use
 `render_scene(scene="desk (11).m3d", camera="Cam", views="front, iso", resolution_x="480", resolution_y="270")`.

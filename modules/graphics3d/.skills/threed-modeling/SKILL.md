@@ -19,7 +19,8 @@ vertices`).
 This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
-Use a dedicated tool for a whole supported group or when its report determines the next step.
+Stop the script where a measurement, a visual check or a tool report determines the next edit.
+Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 For pixel processing, load images-basics and use a separate run_python call with packages="Pillow" on the saved frame.
 Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
@@ -1201,22 +1202,19 @@ and save PNG. Save RAW only on an explicit user request.
 
 ## Workflow
 
-Copy this checklist and tick items as you go:
-- [ ] 1. **Specification.** Units, Z up, overall sizes, each part and where it stands, what touches what — written
-  as checks: "plate 80×25×2 mm; 3 holes Ø5 on its axis; holes go through".
-- [ ] 2. **Start**: `scene_new(name="bracket", unit="0.001")`.
-- [ ] 3. **One batch**: make a small group of related edits. For example, start the base with
-  `create_object(scene="bracket.m3d", type="CUBE", name="plate", location="[40, 12.5, 1]",
-  scale="[80, 25, 2]")`.
-- [ ] 4. **Read the answer**: new face names, contacts ("touches … by face", "intersects … depth"), warnings.
-- [ ] 5. **Look** at the saved batch from a view that shows the feature. For an overall survey use:
-  `get_viewport_screenshot(scene="bracket (2).m3d", views="sides", level="SURFACE", markup="true")`.
-  Read the labelled views and legend. If your input is text, inspect the ASCII render and use the text legend
-  and geometry report for names. Write one observation naming the view and the object or surface you checked.
-- [ ] 6. Keep the checked attachment. Repeat 3–5 on that version until the checks of step 1 hold.
-- [ ] 7. Check `analyze_model(scene="bracket (9).m3d")` and keep the checked `.m3d` as the editable scene.
-  Choose an export for the destination. Use `export_model(scene="bracket (9).m3d", format="stl")` for a slicer
-  or an explicit STL request. Use GLB when the recipient needs a mesh with its materials in one file.
+
+**Short script.** Block out two supports on a new scene using their specified spacing. Use `run_python(packages="ThreeD")`.
+
+```python
+import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+for x in (-2, 2):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(x, 0, 1))
+    bpy.context.object.scale = (1, 1, 2)
+m3d.save(output_dir + "/supports.m3d")
+```
+
+**Separate tool.** Check the pair in one front view with `get_viewport_screenshot(scene="supports.m3d", views="front", markup="true")`. Check the gap and both feet before building anything that rests on them.
 
 ### SAT exchange
 

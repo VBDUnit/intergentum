@@ -13,7 +13,8 @@ Choose a shot in which the intended feature reads first and the rest of the scen
 This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
-Use a dedicated tool for a whole supported group or when its report determines the next step.
+Stop the script where a measurement, a visual check or a tool report determines the next edit.
+Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
 pass the exact name of the last suitable version to the next tool or load that attachment in the script.
@@ -147,6 +148,21 @@ deny: []
 ```
 
 ## Workflow
+
+**Short script.** For a saved scene with a subject centred at the origin, make a top-view candidate. Use `run_python(packages="ThreeD")`. Attach the checked .m3d and bind `source` in `inputs` to its listed attachment path.
+
+```python
+import bpy
+m3d.load(source, replace=True)
+bpy.ops.object.camera_add(location=(0, 0, 8))
+cam = bpy.context.object
+cam.name = "Top candidate"
+cam.data.lens = 45
+bpy.context.scene.camera = cam
+m3d.save(output_dir + "/top.m3d")
+```
+
+**Separate tool.** With `threed-rendering` loaded, call `render_scene(scene="top.m3d", camera="Top candidate", engine="EEVEE", resolution_x="320", resolution_y="240")`. Decide whether the opening and rim fit before changing the lens again.
 
 1. [ ] Identify the shot's job. A hero image shows the form and one important detail. A dimensional view makes sizes or alignment easy to read. A detail shot isolates one feature. Give each view a reason to exist.
 2. [ ] Start with `frame_objects(scene="part.m3d", camera="Cam1", objects="part", margin="1.2")` if the camera and part already exist. For a hero view, compare a three-quarter angle with one alternative that changes the height or azimuth. An elevated angle can reveal an opening. A lower angle can show a side wall or emphasize height. Keep both versions small and use the same aspect ratio and light.

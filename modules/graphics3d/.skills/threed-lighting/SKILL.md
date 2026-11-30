@@ -13,7 +13,8 @@ Give the subject a readable shape, a deliberate highlight and enough separation 
 This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
-Use a dedicated tool for a whole supported group or when its report determines the next step.
+Stop the script where a measurement, a visual check or a tool report determines the next edit.
+Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
 pass the exact name of the last suitable version to the next tool or load that attachment in the script.
@@ -169,6 +170,19 @@ shadow side and let a small rim or pool of light separate the subject. For metal
 camera sees by changing the position and apparent size of the source.
 
 ## Workflow
+
+**Short script.** For an existing rectangular area light named Key, set the dimensions of one strip reflection. Sizes are in scene units. Use `run_python(packages="ThreeD")`. Attach the checked .m3d and bind `source` in `inputs` to its listed attachment path.
+
+```python
+import bpy
+m3d.load(source, replace=True)
+key = bpy.data.objects["Key"].data
+key.size = 4
+key.size_y = 1
+m3d.save(output_dir + "/strip.m3d")
+```
+
+**Separate tool.** With `threed-rendering` loaded, call `render_scene(scene="strip.m3d", engine="CYCLES", samples="1", resolution_x="320", resolution_y="240")` from the saved active camera. Compare highlight width to the baseline at the same exposure before adding fill.
 
 1. [ ] Pick a visual intent and a real reference when supplied. Identify the surface that needs the main highlight, the shadow detail to retain, and the desired mood.
 2. [ ] Set a camera and a background that separate the silhouette. Give a grounded subject a receiving surface and check that it actually meets the surface. Choose a background value that leaves the outline visible.

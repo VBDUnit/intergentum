@@ -11,9 +11,10 @@ You answer from the scene text, measures and labelled pictures; you change nothi
 ## Working with scene versions
 
 This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
-For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
-Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
-Use a dedicated tool for a whole supported group or when its report determines the next step.
+For a review, load the named attachment and combine related observations in one short script.
+Print the relevant measurements. If a correction is requested, group 2–5 linked edits (at most 10, including loops), save a distinct .m3d and check the result.
+Stop the script where a measurement, a visual check or a tool report determines the next edit.
+Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 Earlier attachments remain in the feed. On refusal retry from the same input. If a returned scene fails inspection,
 pass the exact name of the last suitable version to the next tool or load that attachment in the script.
@@ -499,15 +500,19 @@ deny: []
 
 ## Workflow
 
-Copy this checklist and tick items as you go:
-- [ ] 1. `get_scene_info(scene="<name>.m3d")` — what is there and how big.
-- [ ] 2. `analyze_model(scene="<name>.m3d")` — measures, contacts, problems.
-- [ ] 3. For a visual question, use `get_viewport_screenshot(scene="<name>.m3d", views="sides", markup="true")`.
-  Use `SURFACE` to identify surfaces, `OBJECT` for parts and joints or `MATERIAL` for materials. Hardware is
-  selected by the viewport setting and falls back to scanline when the GPU path fails. On text input, use
-  `render_ascii(scene="<name>.m3d", views="sides", cols="40", rows="14")` for separate ASCII views and use
-  the reports for names and measurements. Request a targeted view for any feature you still need to locate.
-- [ ] 4. Verify, then report.
+**Short script.** For an inventory question, read the existing scene once and report just the relevant objects. Use `run_python(packages="ThreeD")`. Attach the checked .m3d and bind `source` in `inputs` to its listed attachment path.
+
+```python
+import bpy
+m3d.load(source, replace=True)
+for obj in bpy.data.objects:
+    if obj.type == "CAMERA":
+        print(obj.name, obj.data.lens)
+```
+
+**Separate tool.** If the question is which camera shows an opening, use `get_viewport_screenshot(scene="part.m3d", camera="Cam", markup="false")` with the name found above. Use measurements from `analyze_model` for dimensional questions.
+
+For a text-only view, request a targeted ASCII projection and read its legend alongside the geometry report.
 
 ## Verify
 
