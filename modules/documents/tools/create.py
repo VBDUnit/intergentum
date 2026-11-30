@@ -238,9 +238,12 @@ def _steps(at, content, fmt, formulas=False):
     if fmt is formats.PPTX and lowered.startswith('add-slide:'):
         return [{'op': 'append_slide', 'layout': spot[len('add-slide:'):].strip(), 'content': content}]
     if fmt is formats.PPTX and lowered.startswith('slide:'):
-        index = int(spot.split(':', 1)[1]) - 1
-        if content.strip().casefold().startswith('to:'):
-            return [{'op': 'move_slide', 'from': index, 'to': int(content.strip()[3:]) - 1}]
+        index = integer(spot.split(':', 1)[1], 'at') - 1
+        instruction = content.strip()
+        if instruction.casefold().startswith('to:'):
+            return [{'op': 'move_slide', 'from': index, 'to': integer(instruction[3:], 'to') - 1}]
+        if instruction:
+            raise Refusal(texts.text('edit_slide_content'))
         return [{'op': 'delete_slide', 'index': index}]
     if fmt is formats.XLSX:
         if lowered.startswith('add-sheet:'):

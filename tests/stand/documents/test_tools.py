@@ -756,6 +756,102 @@ class MakingStand(DocumentsStandCase):
         with zipfile.ZipFile(io.BytesIO(data)) as package:
             self.assertEqual(package.read('ppt/media/image1.png'), pixel)
 
+    async def test_slide_phrase_replacement_preserves_links_fields_and_runs(self):
+        markup = ('<presentation><slide><h1><b>Net </b><i>income</i> rises</h1>'
+                     '<table><tr><td><b>Net </b><i>income</i></td></tr></table>'
+                     '<p>Linked</p><p>Protected</p><notes>Net income</notes></slide></presentation>')
+        source = self.engine.create(markup, to='pptx', markup='html')
+        a = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
+        r = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+        def add_special_runs(xml):
+            root = ET.fromstring(xml)
+            for paragraph in root.iter(a + 'p'):
+                text = paragraph.findtext('.//' + a + 't')
+                if text not in ('Linked', 'Protected'):
+                    continue
+                paragraph.remove(paragraph.find(a + 'r'))
+                for label in ('Read ', 'Net ', 'income') if text == 'Linked' else ('Net ', '42'):
+                    field = label == '42'
+                    attrs = {'id': '{00000000-0000-0000-0000-000000000001}', 'type': 'slidenum'} if field else {}
+                    run = ET.SubElement(paragraph, a + ('fld' if field else 'r'), attrs)
+                    props = ET.SubElement(run, a + 'rPr')
+                    if text == 'Linked' and label != 'Read ':
+                        ET.SubElement(props, a + 'hlinkClick', {r + 'id': 'rIdSite'})
+                    ET.SubElement(run, a + 't').text = label
+            return ET.tostring(root)
+        source = rewrite_ooxml(source, 'ppt/slides/slide1.xml', add_special_runs)
+        source = rewrite_ooxml(source, 'ppt/slides/_rels/slide1.xml.rels', lambda xml: xml.replace(
+            b'</Relationships>', b'<Relationship Id="rIdSite" Type="http://schemas.openxmlformats.org/'
+            b'officeDocument/2006/relationships/hyperlink" Target="https://example.org/report" '
+            b'TargetMode="External"/></Relationships>'))
+        # Ошибка в последнем абзаце должна оставить и более ранние совпадения целыми.
+        conflict = rewrite_ooxml(source, 'ppt/slides/slide1.xml',
+                                  lambda xml: xml.replace(b'>42<', b'>income<'))
+        editor = self.engine.open_viz(conflict).edit
+        with self.assertRaisesRegex(self.engine.libs()[4].UnsupportedError, 'field'):
+            editor.replace_text('Net income', 'Changed')
+        with zipfile.ZipFile(io.BytesIO(conflict)) as before, zipfile.ZipFile(io.BytesIO(editor.save())) as after:
+            self.assertEqual(before.read('ppt/slides/slide1.xml'), after.read('ppt/slides/slide1.xml'))
+        original = self.chunk(source, PPTX, 'pptx')
+        for phrase in ('Read Net', 'Net 42', '42'):
+            refusal = await self.text('edit_document', file_path=(original,), at='text:' + phrase, content='X')
+            self.assertIn('hyperlink boundary or includes a field', refusal)
+        answer = await self.answer('edit_document', file_path=(original,), at='text:Net income', content='A & B < C')
+        data = await self.body(answer[-1])
+        with zipfile.ZipFile(io.BytesIO(source)) as before, zipfile.ZipFile(io.BytesIO(data)) as after:
+            for part in set(before.namelist()) - {'ppt/slides/slide1.xml'}:
+                self.assertEqual(before.read(part), after.read(part), part)
+            slide = ET.fromstring(after.read('ppt/slides/slide1.xml'))
+            changed = [run for run in slide.iter(a + 'r') if run.findtext(a + 't') == 'A & B < C']
+            self.assertEqual(len(changed), 3)
+            self.assertEqual(sum(run.find(a + 'rPr').get('b') == '1' for run in changed), 2)
+            link = next(run.find('.//' + a + 'hlinkClick') for run in changed
+                        if run.find('.//' + a + 'hlinkClick') is not None)
+            self.assertEqual(link.get(r + 'id'), 'rIdSite')
+            self.assertEqual(slide.findtext('.//' + a + 'fld/' + a + 't'), '42')
+
+    async def test_move_and_remove_slides_preserve_parts_and_replacement_order(self):
+        source = self.engine.create('<presentation>' + ''.join(
+            f'<slide><h1>Shared {n}</h1><notes>Note {n}</notes></slide>' for n in range(1, 4))
+            + '</presentation>', to='pptx', markup='html')
+        part = 'ppt/presentation.xml'
+        source = rewrite_ooxml(source, part, lambda xml: ET.tostring(ET.fromstring(xml)))
+        # Ссылка из третьего слайда ведёт на второй по отношению части.
+        uri = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+        a = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
+        def jump(xml):
+            slide = ET.fromstring(xml)
+            props = slide.find('.//' + a + 'rPr')
+            ET.SubElement(props, a + 'hlinkClick', {'{' + uri + '}id': 'rIdJump',
+                                                    'action': 'ppaction://hlinksldjump'})
+            return ET.tostring(slide)
+        source = rewrite_ooxml(source, 'ppt/slides/slide3.xml', jump)
+        source = rewrite_ooxml(source, 'ppt/slides/_rels/slide3.xml.rels', lambda xml: xml.replace(
+            b'</Relationships>', f'<Relationship Id="rIdJump" Type="{uri}/slide" Target="slide2.xml"/>'
+            '</Relationships>'.encode()))
+        original = self.chunk(source, PPTX, 'pptx')
+        refusal = await self.text('edit_document', file_path=(original,), at='slide:1', content='typo')
+        self.assertIn('to:', refusal)
+        moved = await self.answer('edit_document', file_path=(original,), at='slide:3', content='to:1')
+        removed = await self.answer('edit_document', file_path=(moved[-1],), at='slide:2', content='')
+        final = await self.body(removed[-1])
+        editor = self.engine.open_viz(final).edit
+        self.assertEqual(editor.slides(), ['ppt/slides/slide3.xml', 'ppt/slides/slide2.xml'])
+        with zipfile.ZipFile(io.BytesIO(source)) as before, zipfile.ZipFile(io.BytesIO(final)) as after:
+            for name in set(before.namelist()) - {part}:
+                self.assertEqual(before.read(name), after.read(name), name)
+        self.assertEqual(editor.replace_text('Shared', 'Changed', count=1), 1)
+        with zipfile.ZipFile(io.BytesIO(editor.save())) as package:
+            slide = ET.fromstring(package.read('ppt/slides/slide3.xml'))
+            rid = slide.find('.//' + a + 'hlinkClick').get('{' + uri + '}id')
+            links = ET.fromstring(package.read('ppt/slides/_rels/slide3.xml.rels'))
+            self.assertEqual(next(link.get('Target') for link in links if link.get('Id') == rid), 'slide2.xml')
+            notes = next(link.get('Target') for link in links if link.get('Type') == uri + '/notesSlide')
+            self.assertIn(b'Note 3', package.read('ppt/' + notes.removeprefix('../')))
+            self.assertIn(b'Changed 3', package.read('ppt/slides/slide3.xml'))
+            self.assertIn(b'Shared 1', package.read('ppt/slides/slide1.xml'))
+            self.assertIn(b'Shared 2', package.read('ppt/slides/slide2.xml'))
+
     def _slide_runs(self, data, page=0):
         view = self.engine.libs()[4]
         pending = list(self.engine.open_viz(data).pages[page].scene().items)

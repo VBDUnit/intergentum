@@ -26555,6 +26555,35 @@ def ooxml_apply_text_match(spans, match, new):
         node.children[:] = [txt]
         node.set("xml:space", "preserve")
 
+
+def ooxml_replace_paragraphs(editor, parts, project, old, new, count, boundary_error):
+    """Проверить все диапазоны до первой записи, затем применить в обратном порядке."""
+    budget = editor._budget
+    plans, made = [], 0
+    for name in parts:
+        tree = editor._read_tree(name)
+        edits = []
+        for text, spans, breaks in project(tree, budget):
+            matches = ooxml_text_matches(text, spans, breaks, old, budget,
+                                         count - made if count else None,
+                                         boundary_error=boundary_error)
+            if matches:
+                edits.append((spans, matches))
+                made += len(matches)
+            if count and made >= count:
+                break
+        if edits:
+            plans.append((name, tree, edits))
+        if count and made >= count:
+            break
+    budget.stress(1 + made * (1 + len(new) // 64))
+    for name, tree, edits in plans:
+        for spans, matches in edits:
+            for match in reversed(matches):
+                ooxml_apply_text_match(spans, match, new)
+        editor._trees[name] = tree
+    return made
+
 # ---- ooxml_wml_edit ----
 # Обёртки, внутри которых находится видимый текст уже выбранного абзаца.
 _WORD_INLINE = frozenset(("r", "sdt", "sdtContent", "ins", "moveTo", "smartTag", "customXml"))
@@ -26690,32 +26719,15 @@ def _replace_word_text(editor, old, new, count):
             related = _related_word_part(pkg, owner, role, rid)
             if related and related not in parts:
                 parts.append(related)
-    plans, made = [], 0
-    for name in parts:
-        tree = _word_tree(editor, name)
-        stack = []
-        edits = []
-        for paragraph in tree.iter_ns(NS["w"], "p"):
-            text, spans, broken, _fields = _word_projection(paragraph, budget, stack)
-            matches = ooxml_text_matches(text, spans, broken, old, budget,
-                                           count - made if count else None,
-                                         boundary_error="the match spans or belongs to a hyperlink, field or inline object")
-            if matches:
-                edits.append((spans, matches))
-                made += len(matches)
-            if count and made >= count:
-                break
-        if edits:
-            plans.append((name, tree, edits))
-        if count and made >= count:
-            break
-    budget.stress(1 + made * (1 + len(new) // 64))
-    for name, tree, edits in plans:
-        for spans, matches in edits:
-            for match in reversed(matches):
-                ooxml_apply_text_match(spans, match, new)
-        editor._trees[name] = tree
-    return made
+    return ooxml_replace_paragraphs(editor, parts, _word_paragraphs, old, new, count,
+                                    "the match spans or belongs to a hyperlink, field or inline object")
+
+
+def _word_paragraphs(tree, budget):
+    stack = []
+    for paragraph in tree.iter_ns(NS["w"], "p"):
+        text, spans, breaks, _fields = _word_projection(paragraph, budget, stack)
+        yield text, spans, breaks
 
 
 def _word_number(value, default=0):
@@ -27633,24 +27645,10 @@ class OoxmlEditor:
             return _replace_word_text(self, old, new, count)
         if self.format == "xlsx":
             return self._replace_sheet_text(old, new, count)
-        made = 0
-        text_parts = self._text_parts()
-        for part in text_parts:
-            tree = self._tree(part)
-            nodes = tree.find_all("a:t")
-            self._budget.stress(len(nodes) // 16)
-            for t in nodes:
-                for child in t.children:
-                    if child.kind == "text" and old in child.text:
-                        if count and made >= count:
-                            return made
-                        n = child.text.count(old)
-                        if count:
-                            n = min(n, count - made)
-                        child.text = child.text.replace(old, new, n)
-                        made += n
-                        self._budget.stress(1)
-        return made
+        if not old:
+            raise MalformedError("give the text to replace")
+        return ooxml_replace_paragraphs(self, self.slides(), _slide_paragraphs, old, new, count,
+                                        "the match crosses a hyperlink boundary or includes a field or line break")
 
     def _replace_sheet_text(self, old, new, count):
         self._budget.stress(1)
@@ -27725,15 +27723,6 @@ class OoxmlEditor:
             _sml_apply(spans, matches, new)
             self._trees[part] = tree
         return made
-
-    def _text_parts(self):
-        """Части, где живёт видимый текст данного формата."""
-        self._budget.stress(1)
-        self._budget.stress(len(self._pkg.parts) // 16)
-        if self.format == "pptx":
-            return [n for n in self._pkg.part_names()
-                    if n.startswith("ppt/slides/slide") and n.endswith(".xml")]
-        return []
 
     # -- сохранение --------------------------------------------------------
     def save(self):
@@ -27832,6 +27821,62 @@ def _sml_matches(container, old, budget, remaining):
 def _sml_apply(spans, matches, new):
     for match in reversed(matches):
         ooxml_apply_text_match(spans, match, new)
+
+
+def _check_slide_index(index, size):
+    if not 0 <= index < size:
+        if not size:
+            raise MalformedError("the presentation has no slides")
+        raise MalformedError("slide %d is outside 1..%d" % (index + 1, size))
+
+
+def _slide_link_key(link):
+    # Один переход может повторяться в соседних прогонах с другим префиксом
+    # r:id или порядком атрибутов. Разные действия и всплывающие подсказки
+    # сохраняют отдельные границы.
+    attrs = []
+    for key, value in link.attrs:
+        prefix, _, local = key.rpartition(":")
+        if key != "xmlns" and prefix != "xmlns":
+            attrs.append((link.ns_map().get(prefix, "") if prefix else "", local, unescape(value)))
+    return link.local(), tuple(sorted(attrs)), tuple(serialize(child) for child in link.elements())
+
+
+def _slide_paragraphs(tree, budget):
+    """Абзацы фигур и ячеек DrawingML в порядке слайда."""
+    for paragraph in tree.iter_ns(NS["a"], "p"):
+        if paragraph.parent.local() != "txBody" or paragraph.parent.ns() not in (NS["a"], NS["p"]):
+            continue
+        pieces, spans, breaks = [], [], []
+        pos, previous = 0, ()
+        for run in paragraph.elements():
+            budget.stress(1)
+            if run.matches(NS["a"], "br"):
+                pieces.append("\n")
+                spans.append((pos, pos + 1, None, True))
+                pos += 1
+                continue
+            field = run.matches(NS["a"], "fld")
+            if not field and not run.matches(NS["a"], "r"):
+                breaks.append(pos)
+                continue
+            props = run.first_ns(NS["a"], "rPr")
+            # Для перехода по щелчку и наведению сохраняем и адрес, и действие.
+            links = tuple(_slide_link_key(el) for el in props.elements()
+                          if el.ns() == NS["a"] and el.local() in ("hlinkClick", "hlinkMouseOver")
+                          ) if props is not None else ()
+            if field or links != previous:
+                breaks.append(pos)
+            previous = links
+            node = run.first_ns(NS["a"], "t")
+            value = text_of(node, collapse=False) if node is not None else ""
+            if value:
+                pieces.append(value)
+                spans.append((pos, pos + len(value), node, field))
+                pos += len(value)
+            if field:
+                breaks.append(pos)
+        yield "".join(pieces), spans, breaks
 
 
 def _sml_node(parent, name, attrs=None):
@@ -28179,40 +28224,32 @@ class _StructMixin:
         self._budget.stress(1)
         if self.format != "pptx":
             raise UnsupportedError("delete_slide only for pptx")
-        pres = self._tree("ppt/presentation.xml")
-        root = pres.first("p:presentation") or pres
-        lst = root.first("p:sldIdLst")
-        if lst is None:
-            raise MalformedError("no p:sldIdLst")
-        sld_ids = [c for c in lst.children
-                   if c.is_element() and c.tag == "p:sldId"]
-        if not (0 <= index < len(sld_ids)):
-            raise MalformedError("slide index out of range: %d" % index)
-        _detach(sld_ids[index])
+        _, entries = self._ordered_slide_entries()
+        _check_slide_index(index, len(entries))
+        _detach(entries[index])
         return self
 
+    def _ordered_slide_entries(self):
+        tree = self._tree(self._pkg.main_document())
+        listing = tree.first_element().first_ns(NS["p"], "sldIdLst")
+        entries = ([el for el in listing.elements() if el.matches(NS["p"], "sldId")]
+                   if listing is not None else [])
+        self._budget.stress(1 + len(entries))
+        return listing, entries
+
     def move_slide(self, from_index, to_index):
-        """Переместить слайд (0-based) — переставить p:sldId в списке."""
+        """Переставить ссылку на слайд, сохраняя идентификатор и связи части."""
         self._budget.stress(1)
         if self.format != "pptx":
             raise UnsupportedError("move_slide only for pptx")
-        pres = self._tree("ppt/presentation.xml")
-        root = pres.first("p:presentation") or pres
-        lst = root.first("p:sldIdLst")
-        sld_ids = [c for c in lst.children
-                   if c.is_element() and c.tag == "p:sldId"]
-        n = len(sld_ids)
-        if not (0 <= from_index < n) or not (0 <= to_index < n):
-            raise MalformedError("slide index out of range")
-        node = sld_ids[from_index]
-        _detach(node)
-        remaining = [c for c in lst.children
-                     if c.is_element() and c.tag == "p:sldId"]
-        if to_index >= len(remaining):
-            lst.children.append(node)
-            node.parent = lst
-        else:
-            _insert_child(lst, node, _index_of_element(lst, remaining[to_index]))
+        listing, entries = self._ordered_slide_entries()
+        _check_slide_index(from_index, len(entries))
+        _check_slide_index(to_index, len(entries))
+        if from_index != to_index:
+            node = entries[from_index]
+            _detach(node)
+            target = listing.children.index(entries[to_index]) + (from_index < to_index)
+            _insert_child(listing, node, target)
         return self
 
     # -- xlsx: строки (с честной границей) --------------------------------

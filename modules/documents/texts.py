@@ -114,6 +114,8 @@ TEXTS = {
                       'For PowerPoint use "add-slide:#2" or "slide:2". For text replacement use "text:Old phrase".'},
     'edit_not_found': {'ru': 'текст «{text}» в документе не найден.',
                        'en': 'text "{text}" is not in the document.'},
+    'edit_slide_content': {'ru': 'Для перемещения слайда укажите в content «to:номер». Пустой content удаляет слайд.',
+                           'en': 'To move a slide, set content to "to:number". Empty content deletes the slide.'},
     'edit_input': {'ru': 'Не удалось выполнить правку по адресу {at!r}. {error}',
                    'en': 'Could not edit the document at {at!r}. {error}'},
     'edit_images': {'ru': 'Передайте картинки при вставке оформленного фрагмента или колонтитула Word либо при добавлении листа Excel или слайда PowerPoint.',

@@ -2331,7 +2331,11 @@ For a text edit such as `at="text:original phrase"`, the replacement takes the f
 character. A replacement wholly inside a link keeps the destination. Choose an address suited to the
 object when the change needs to cross a hyperlink or a field.
 
-### Append a PowerPoint slide
+### Edit PowerPoint slides
+
+Use `at="text:Old phrase"` to replace text in a slide paragraph, including table cells and text split by formatting. The replacement takes the formatting of its first character. Keep the match within one hyperlink or ordinary text. Fields and manual line breaks bound the editable range.
+
+Use `at="slide:3"` with `content="to:1"` to move slide 3 to the beginning. An empty `content` removes it from the slide list.
 
 Append a slide to the current PPTX with `edit_document`. Choose its existing layout by name
 (`at="add-slide:Title and Content"`) or number (`at="add-slide:#2"`, starting at 1).
