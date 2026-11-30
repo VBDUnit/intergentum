@@ -27228,7 +27228,7 @@ class OoxmlEditor:
     семейства core_document.Document, а это — его грань правки.)"""
 
     __slots__ = ("_pkg", "format", "_budget", "_strict", "_trees", "_shared",
-                 "_shared_tree", "_shared_part", "_shared_items", "_shared_dirty", "_read_cache")
+                 "_shared_tree", "_shared_part", "_shared_items", "_shared_dirty", "_read_cache", "_resized_sheets")
 
     def __init__(self, pkg, fmt, budget, strict):
         self._pkg = pkg
@@ -27241,6 +27241,7 @@ class OoxmlEditor:
         self._shared_tree = None
         self._shared_part = None
         self._shared_items = []
+        self._resized_sheets = set()
         self._shared_dirty = False
 
     # -- доступ к дереву части с кэшем --------------------------------------
@@ -27283,7 +27284,7 @@ class OoxmlEditor:
         sst = self._shared_tree.first_ns(_S, "sst")
         if sst is None:
             raise MalformedError("shared strings part has no string table")
-        self._shared_items = sst.find_all_ns(_S, "si")
+        self._shared_items = [item for item in sst.elements() if item.matches(_S, "si")]
         plain = {}
         for idx, si in enumerate(self._shared_items):
             self._budget.stress(1)
@@ -27304,13 +27305,19 @@ class OoxmlEditor:
         self._budget.charge(len(text))
         si = _sml_node(sst, "si")
         si.children.append(_sml_value_node(si, "t", text, attrs=[("xml:space", "preserve")]))
+        idx = self._append_shared_item(si)
+        self._shared[text] = idx
+        return idx
+
+    def _append_shared_item(self, si):
+        self._budget.stress(1)
+        sst = self._shared_tree.first_ns(_S, "sst")
         ext = sst.first_ns(_S, "extLst")
         at = sst.children.index(ext) if ext is not None else len(sst.children)
         sst.children.insert(at, si)
         sst.self_closing = False
         idx = len(self._shared_items)
         self._shared_items.append(si)
-        self._shared[text] = idx
         self._shared_dirty = True
         # Счётчики необязательны. count включает ссылки всех листов, а не длину SST.
         sst.attrs = [(key, value) for key, value in sst.attrs if key not in ("count", "uniqueCount")]
@@ -27455,6 +27462,7 @@ class OoxmlEditor:
                     break
         if not inserted:
             target_row.children.append(cell)
+        self._resized_sheets.add(tree)
         return cell
 
     # -- текст: replace_text (все форматы) --------------------------------
@@ -27490,64 +27498,77 @@ class OoxmlEditor:
         return made
 
     def _replace_sheet_text(self, old, new, count):
+        self._budget.stress(1)
         if not old:
             raise MalformedError("give the text to replace")
         budget = self._budget
         self._load_shared()
-        shared_seen, changes = set(), []
+        # Один si может быть виден в нескольких ячейках. Совпадения вычисляются
+        # один раз, но лимит и результат относятся к позициям в книге.
+        shared_matches, shared_edits, retained = {}, {}, set()
+        inline_edits = []
         made = 0
         for _, part in self._sheet_parts():
-            if count and made >= count:
-                break
             tree = self._read_tree(part)
             data = _sml_sheet_data(tree)
             if data is None:
                 continue
             for cell in data.iter_ns(_S, "c"):
                 budget.stress(1)
-                if count and made >= count:
-                    break
-                if cell.first_ns(_S, "f") is not None:
-                    continue
                 kind = cell.get("t")
+                remaining = max(0, count - made) if count else None
                 if kind == "s":
                     value = cell.first_ns(_S, "v")
+                    if value is None:
+                        continue
                     try:
                         index = short_int(text_of(value))
                     except ValueError:
                         continue
-                    if not 0 <= index < len(self._shared_items) or index in shared_seen:
+                    if not 0 <= index < len(self._shared_items):
                         continue
-                    shared_seen.add(index)
-                    container = self._shared_items[index]
-                elif kind == "inlineStr":
-                    container = cell.first_ns(_S, "is")
-                else:
-                    continue
-                if container is None:
-                    continue
-                spans, pieces, offset = [], [], 0
-                for node, _ in sml_text_nodes(container, budget):
-                    text = text_of(node, collapse=False)
-                    if text:
-                        end = offset + len(text)
-                        spans.append((offset, end, node, False))
-                        pieces.append(text)
-                        offset = end
-                matches = ooxml_text_matches("".join(pieces), spans, (), old, budget,
-                                             count - made if count else None)
-                if matches:
-                    changes.append((part, tree, kind, spans, matches))
-                    made += len(matches)
+                    if remaining == 0 or cell.first_ns(_S, "f") is not None:
+                        retained.add(index)
+                        continue
+                    if index not in shared_matches:
+                        shared_matches[index] = _sml_matches(self._shared_items[index], old, budget, remaining)
+                    spans, matches = shared_matches[index]
+                    taken = len(matches) if remaining is None else min(remaining, len(matches))
+                    if taken:
+                        variants = shared_edits.setdefault(index, {})
+                        variants.setdefault(taken, []).append((part, tree, cell, value))
+                        made += taken
+                elif kind == "inlineStr" and remaining != 0 and cell.first_ns(_S, "f") is None:
+                    inline = cell.first_ns(_S, "is")
+                    if inline is not None:
+                        spans, matches = _sml_matches(inline, old, budget, remaining)
+                        if matches:
+                            inline_edits.append((part, tree, spans, matches))
+                            made += len(matches)
         budget.stress(1 + made * (1 + len(new) // 64))
-        for part, tree, kind, spans, matches in changes:
-            for match in reversed(matches):
-                ooxml_apply_text_match(spans, match, new)
-            if kind == "s":
-                self._shared = None         # индекс простых строк пересоберётся при следующей записи
-                self._shared_dirty = True
-            else:
-                self._trees[part] = tree
+        for index, variants in shared_edits.items():
+            spans, matches = shared_matches[index]
+            original = self._shared_items[index]
+            # Если все ссылки меняются одинаково, правим только si.
+            # При частичной замене отдельный si нужен каждому отличному результату.
+            for taken, refs in variants.items():
+                if len(variants) == 1 and index not in retained:
+                    _sml_apply(spans, matches[:taken], new)
+                else:
+                    clone = parse(serialize(original), budget).first_element()
+                    clone.parent = original.parent
+                    clone_spans = _sml_spans(clone, budget)[0]
+                    _sml_apply(clone_spans, matches[:taken], new)
+                    target = str(self._append_shared_item(clone))
+                    for part, tree, cell, value in refs:
+                        budget.stress(1)
+                        cell.children[cell.children.index(value)] = _sml_value_node(cell, "v", target)
+                        self._trees[part] = tree
+            self._shared_dirty = True
+            self._shared = None
+        for part, tree, spans, matches in inline_edits:
+            _sml_apply(spans, matches, new)
+            self._trees[part] = tree
         return made
 
     def _text_parts(self):
@@ -27569,7 +27590,7 @@ class OoxmlEditor:
         for name, tree in self._trees.items():
             if name == self._shared_part and self._shared_dirty:
                 continue  # уже записан выше
-            if self.format == "xlsx" and tree.first_ns(_S, "worksheet") is not None:
+            if tree in self._resized_sheets:
                 self._fix_dimension(tree)     # dimension по занятым ячейкам
             self._pkg.set_tree(name, tree)
         return self._pkg.to_bytes()
@@ -27632,6 +27653,30 @@ class OoxmlEditor:
 def _sml_sheet_data(tree):
     sheet = tree.first_ns(_S, "worksheet")
     return sheet.first_ns(_S, "sheetData") if sheet is not None else None
+
+
+def _sml_spans(container, budget):
+    budget.stress(1)
+    spans, pieces, offset = [], [], 0
+    for node, _ in sml_text_nodes(container, budget):
+        text = text_of(node, collapse=False)
+        if text:
+            end = offset + len(text)
+            spans.append((offset, end, node, False))
+            pieces.append(text)
+            offset = end
+    return spans, pieces
+
+
+def _sml_matches(container, old, budget, remaining):
+    budget.stress(1)
+    spans, pieces = _sml_spans(container, budget)
+    return spans, ooxml_text_matches("".join(pieces), spans, (), old, budget, remaining)
+
+
+def _sml_apply(spans, matches, new):
+    for match in reversed(matches):
+        ooxml_apply_text_match(spans, match, new)
 
 
 def _sml_node(parent, name, attrs=None):
@@ -28002,6 +28047,7 @@ class _StructMixin:
         for r in list(sd.children):
             if r.matches(_S, "row") and r.get("r") == str(row):
                 _detach(r)
+                self._resized_sheets.add(tree)
                 return self
         raise MalformedError("row not found: %d" % row)
 

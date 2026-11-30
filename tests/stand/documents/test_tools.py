@@ -385,6 +385,42 @@ class MakingStand(DocumentsStandCase):
         self.assertEqual(first_run.findtext(ns + 't'), 'Gamma < Delta')
         self.assertEqual(b1.findtext(ns + 'v'), 'Alpha & Beta')
 
+    async def test_excel_text_limit_counts_visible_occurrences_and_preserves_range_references(self):
+        rich = '<td><b>Al</b><i>pha Alpha</i></td>'
+        rows = '<table><tr>' + rich + rich + '</tr></table>'
+        source = self.engine.create('<workbook><sheet name="Values">' + rows +
+                                    '</sheet><sheet name="Totals">' + rows +
+                                    '<md at="A3">| =SUM(Values!A1:B1) |</md></sheet></workbook>',
+                                    to='xlsx', markup='html')
+        # Независимый XML-сериализатор назначит префиксы, объявленные на корне SST.
+        source = _rewrite_ooxml(source, 'xl/sharedStrings.xml', lambda b: ET.tostring(ET.fromstring(b)))
+        ns = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+        def with_sheet_extent(xml):
+            sheet = ET.fromstring(xml)
+            sheet.find(ns + 'dimension').set('ref', 'A1:F9')
+            return ET.tostring(sheet)
+
+        source = _rewrite_ooxml(source, 'xl/worksheets/sheet1.xml', with_sheet_extent)
+        for limit, expected in ((1, ['X Alpha', 'Alpha Alpha', 'Alpha Alpha', 'Alpha Alpha']),
+                                (3, ['X X', 'X Alpha', 'Alpha Alpha', 'Alpha Alpha']),
+                                (0, ['X X'] * 4)):
+            with self.subTest(limit=limit):
+                result, _, counts, _ = self.engine.edit(source, [{'op': 'replace_text', 'old': 'Alpha',
+                                                                   'new': 'X', 'count': limit}])
+                self.assertEqual(counts, [limit or 8])
+                book = self.engine.open_viz(result).edit
+                self.assertEqual([book.get_cell(sheet, cell) for sheet in ('Values', 'Totals')
+                                  for cell in ('A1', 'B1')], expected)
+                self.assertEqual(book.get_cell('Totals', 'A3'), '=SUM(Values!A1:B1)')
+                with zipfile.ZipFile(io.BytesIO(source)) as before, zipfile.ZipFile(io.BytesIO(result)) as after:
+                    self.assertEqual(before.read('xl/workbook.xml'), after.read('xl/workbook.xml'))
+                    self.assertEqual(before.read('xl/worksheets/sheet2.xml'), after.read('xl/worksheets/sheet2.xml'))
+                    sheet = ET.fromstring(after.read('xl/worksheets/sheet1.xml'))
+                    self.assertEqual(sheet.find(ns + 'dimension').get('ref'), 'A1:F9')
+                    index = int(next(sheet.iter(ns + 'c')).findtext(ns + 'v'))
+                    entry = ET.fromstring(after.read('xl/sharedStrings.xml'))[index]
+                    self.assertIsNotNone(entry.find(f'{ns}r/{ns}rPr/{ns}b'))
+
     async def test_append_excel_sheet_preserves_original_parts_and_cell_types(self):
         source = self.engine.create('<workbook><sheet name="Base"><table><tr>'
                                     '<td style="color:blue;-x-number-format:&quot;0.00&quot;">18</td><td><b>One</b><i>Two</i></td>'
