@@ -6,6 +6,22 @@ Use `create_document(format="pptx", content=…)` with a `<presentation>` contai
 heading and body for a text slide. For custom placement in markup, use a blank slide and give each positioned
 shape `left`, `top`, `width` and `height`. Quote attributes and close each tag. Check the returned markup warnings.
 
+## Editable tables
+
+Place the native table on the slide and give it a width and position. Percentages on the frame use the slide size.
+Inside it, use a column group for column widths and a row style for height. For example:
+
+```html
+<table style="left:36pt;top:80pt;width:80%;height:100pt">
+  <colgroup><col style="width:25%"/><col/></colgroup>
+  <tr style="height:28pt"><th>Area</th><th>Observation</th></tr>
+  <tr><td>North</td><td>Demand increased</td></tr>
+</table>
+```
+
+A width on a merged cell applies to its entire span. Unspecified columns and rows share the remaining space.
+When sizes conflict with an explicit table width or height, the writer fits the grid to the frame and reports the adjustment.
+
 ## Slide with an image
 
 Use `run_python` with `packages="Documents"` to insert an attached PNG. Call `describe_package(package="Documents")`

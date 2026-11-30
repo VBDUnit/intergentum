@@ -717,6 +717,95 @@ class MakingStand(DocumentsStandCase):
         self.assertEqual(created[0].text, classed[0].text)
         self.assertEqual(created[0].text, converted[0].text)
 
+    async def test_powerpoint_table_grid_and_frame_follow_slide_dimensions(self):
+        markup = ('<presentation size="4:3"><style>.first {width:25%} .tall {height:48pt}</style>'
+                  '<slide><table style="position:absolute;left:10%;top:20pt;width:50%;height:100pt">'
+                  '<colgroup><col class="first"/><col span="2"/></colgroup>'
+                  '<tr style="height:16pt"><td colspan="2" style="width:60%">Merged</td><td>Top</td></tr>'
+                  '<tr class="tall"><td>A</td><td>B</td><td>C</td></tr>'
+                  '<tr><td>D</td><td>E</td><td>F</td></tr></table></slide>'
+                  '<slide><table><tr><td rowspan="2" style="width:80pt">Only</td></tr>'
+                  '<tr style="height:30pt"></tr></table></slide></presentation>')
+        made, = await self.answer('create_document', content=markup, format='pptx')
+        data = await self.body(made)
+        ns = {'p': 'http://schemas.openxmlformats.org/presentationml/2006/main',
+              'a': 'http://schemas.openxmlformats.org/drawingml/2006/main'}
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            first, second = [ET.fromstring(package.read(f'ppt/slides/slide{i}.xml'))
+                             for i in (1, 2)]
+        frame = first.find('.//p:graphicFrame', ns)
+        self.assertEqual(frame.find('p:xfrm/a:off', ns).attrib, {'x': str(72 * 12700), 'y': str(20 * 12700)})
+        widths = [int(c.get('w')) for c in frame.findall('.//a:gridCol', ns)]
+        heights = [int(r.get('h')) for r in frame.findall('.//a:tr', ns)]
+        self.assertEqual(widths, [w * 12700 for w in (90, 126, 144)])
+        self.assertEqual(heights, [h * 12700 for h in (16, 48, 36)])
+        self.assertEqual(frame.find('p:xfrm/a:ext', ns).attrib, {'cx': str(sum(widths)), 'cy': str(sum(heights))})
+        self.assertEqual(second.findall('.//a:tr', ns)[1].get('h'), str(30 * 12700))
+        self.assertEqual(second.find('.//a:gridCol', ns).get('w'), str(80 * 12700))
+
+        view = self.engine.libs()[4]
+        pages = self.engine.open_viz(data).pages
+        pending = list(pages[0].scene().items)
+        runs = {}
+        while pending:
+            item = pending.pop()
+            if isinstance(item, view.Group):
+                pending.extend(item.children)
+            elif isinstance(item, view.TextRun):
+                runs[item.text] = item
+        self.assertAlmostEqual(runs['Top'].x, runs['C'].x, places=2)
+        pending = list(pages[1].scene().items)
+        while pending:
+            item = pending.pop()
+            if isinstance(item, view.Group):
+                pending.extend(item.children)
+            elif isinstance(item, view.TextRun) and item.text == 'Only':
+                self.assertAlmostEqual(item.clip.h, 360, places=2)
+                break
+        else:
+            self.fail('missing vertically merged cell in the preview')
+        self.assertAlmostEqual(runs['B'].x - runs['A'].x, 90, places=2)
+        self.assertAlmostEqual(runs['C'].x - runs['B'].x, 126, places=2)
+        self.assertGreater(runs['D'].baseline, runs['A'].baseline)
+
+    async def test_powerpoint_rectangular_merge_retains_neighbors_in_both_rows(self):
+        src = ('<presentation><slide><table style="width:300pt;height:100pt">'
+               '<tr><td rowspan="2" colspan="2">Area</td><td>Upper</td></tr>'
+               '<tr><td>Lower</td></tr></table></slide></presentation>')
+        made, = await self.answer('create_document', content=src, format='pptx')
+        data = await self.body(made)
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            root = ET.fromstring(package.read('ppt/slides/slide1.xml'))
+        upper, lower = [r.findall('{*}tc') for r in root.findall('.//{*}tbl/{*}tr')]
+        self.assertEqual(upper[0].attrib, {'gridSpan': '2', 'rowSpan': '2'})
+        self.assertEqual(upper[1].attrib, {'rowSpan': '2', 'hMerge': '1'})
+        self.assertEqual(lower[0].attrib, {'gridSpan': '2', 'vMerge': '1'})
+        self.assertEqual(lower[1].attrib, {'hMerge': '1', 'vMerge': '1'})
+        items = list(self.engine.open_viz(data).pages[0].scene().items)
+        view = self.engine.libs()[4]
+        runs = {}
+        while items:
+            item = items.pop()
+            if isinstance(item, view.Group):
+                items.extend(item.children)
+            elif isinstance(item, view.TextRun):
+                runs[item.text] = item
+        self.assertEqual(set(runs), {'Area', 'Upper', 'Lower'})
+        self.assertEqual((runs['Area'].clip.w, runs['Area'].clip.h), (200, 100))
+        self.assertAlmostEqual(runs['Upper'].x, runs['Lower'].x)
+        self.assertLess(runs['Upper'].baseline, runs['Lower'].baseline)
+
+    async def test_powerpoint_reports_conflicting_column_widths(self):
+        src = ('<presentation><slide><table style="width:100pt"><tr>'
+               '<td style="width:90pt">A</td><td style="width:60pt">B</td>'
+               '</tr></table></slide></presentation>')
+        note, made = await self.answer('create_document', content=src, format='pptx')
+        self.assertIn('preferred track sizes adjusted to fit table width', note.text)
+        with zipfile.ZipFile(io.BytesIO(await self.body(made))) as package:
+            slide = ET.fromstring(package.read('ppt/slides/slide1.xml'))
+        self.assertEqual([int(el.get('w')) for el in slide.findall('.//{*}gridCol')],
+                         [60 * 12700, 40 * 12700])
+
     async def test_powerpoint_writes_properties_on_each_destination_paragraph(self):
         markup = (
             '<presentation><style>.spaced {line-height:2;text-align:center}</style>'

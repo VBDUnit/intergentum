@@ -3580,9 +3580,10 @@ class TableGrid:
     charged — байты кортизола, которые держит сетка; владелец сетки
     отпускает их, когда она умирает (`budget.release(grid.charged)`)."""
 
-    __slots__ = ("slots", "width", "height", "charged")
+    __slots__ = ("slots", "width", "height", "charged", "row_nodes")
 
-    def __init__(self):
+    def __init__(self, keep_rows=False):
+        self.row_nodes = {} if keep_rows else None
         self.slots = []
         self.width = 0
         self.height = 0
@@ -3685,6 +3686,10 @@ class _Former:
         b.stress(1)
         if self.g.height == self.ycur:
             self._add_rows(1)
+        if self.g.row_nodes is not None:
+            b.charge(SLOT_BYTES * 4)
+            self.g.charged += SLOT_BYTES * 4
+            self.g.row_nodes[self.ycur] = tr
         self._grow_downward()
         x = 0
         cells = [c for c in tr.children
@@ -3725,13 +3730,13 @@ class _Former:
         self.ycur += 1
 
 
-def form_table(node, budget):
+def form_table(node, budget, *, keep_rows=False):
     """<table> -> TableGrid по «forming a table» (WHATWG HTML §4.9.12).
 
     Кортизол сетки (grid.charged) остаётся заряженным: его отпускает
     владелец сетки, когда она больше не нужна."""
     budget.stress(1)
-    grid = TableGrid()
+    grid = TableGrid(keep_rows)
     former = _Former(grid, budget)
     pending_tfoot = []
     for child in node.children:
@@ -21619,9 +21624,14 @@ def table_grid(rows, col_widths_emu, row_heights_emu, budget):
 
 def _table_cell(cell, *, budget):
     budget.stress(1)
+    span = ""
+    if cell.get("colspan", 1) > 1:
+        span += ' gridSpan="%d"' % cell["colspan"]
+    if cell.get("rowspan", 1) > 1:
+        span += ' rowSpan="%d"' % cell["rowspan"]
     if cell.get("merged"):
         # продолжение слияния: горизонтальное/вертикальное
-        attr = ""
+        attr = span
         if cell.get("hmerge"):
             attr += ' hMerge="1"'
         if cell.get("vmerge"):
@@ -21629,11 +21639,6 @@ def _table_cell(cell, *, budget):
         return ('<a:tc%s><a:txBody><a:bodyPr/><a:lstStyle/>'
                 '<a:p><a:endParaRPr/></a:p></a:txBody>'
                 '<a:tcPr/></a:tc>' % attr)
-    span = ""
-    if cell.get("colspan", 1) > 1:
-        span += ' gridSpan="%d"' % cell["colspan"]
-    if cell.get("rowspan", 1) > 1:
-        span += ' rowSpan="%d"' % cell["rowspan"]
     paragraphs = cell.get("paragraphs")
     if paragraphs is None:
         paragraphs = [{"align": cell.get("align", "left"), "runs": cell.get("text") or []}]
@@ -21985,9 +21990,10 @@ class Table:
     отпускает его, когда таблица записана. У <md> — 0 (сетка не больше
     текста)."""
 
-    __slots__ = ("rows", "aligns", "has_header", "charged")
+    __slots__ = ("rows", "aligns", "has_header", "charged", "row_nodes")
 
-    def __init__(self, rows, aligns, has_header=True, charged=0):
+    def __init__(self, rows, aligns, has_header=True, charged=0, row_nodes=None):
+        self.row_nodes = row_nodes or {}
         self.rows = rows
         self.aligns = aligns
         self.has_header = has_header
@@ -22280,7 +22286,7 @@ def parse_md_element(node, budget, strict=False):
     return parse_md_table(text, budget, strict)
 
 
-def parse_html_table(node, budget, flow):
+def parse_html_table(node, budget, flow, *, keep_rows=False):
     """HTML <table> -> Table (для office-экспорта) по ОБЩЕЙ модели таблицы
     HTML (ir_table.form_table: свободные места, colspan/rowspan, неявные
     строки, thead/tbody/tfoot). Место, покрытое чужим слиянием, — MERGED;
@@ -22295,7 +22301,7 @@ def parse_html_table(node, budget, flow):
     Кортизол сетки отпускается здесь (она умирает), строки Table — в
     table.charged, их отпускает потребитель."""
     budget.stress(1)
-    grid = form_table(node, budget)
+    grid = form_table(node, budget, keep_rows=keep_rows)
     try:
         return _table_of_grid(node, grid, budget, flow)
     finally:
@@ -22348,7 +22354,10 @@ def _table_of_grid(node, grid, budget, flow):
     has_header = bool(anchors) and (
         any(c.group == "thead" for c in anchors[0])
         or (bool(anchors[0]) and all(c.header for c in anchors[0])))
-    return Table(rows, aligns, has_header, charged)
+    # Владение ссылками на tr переходит от временной сетки к таблице писателя.
+    row_bytes = len(grid.row_nodes or ()) * SLOT_BYTES * 4
+    grid.charged -= row_bytes
+    return Table(rows, aligns, has_header, charged + row_bytes, grid.row_nodes)
 
 # ---- ooxml_grid ----
 # Границы адресного пространства Excel.
@@ -23240,6 +23249,7 @@ def _text_of(node):
 # документа (core_warn): прежде оформление абзацев и прогонов слайда
 # выбрасывалось молча, даже неизвестное свойство.
 _P_FILL = frozenset(("background", "background-color"))
+_P_TABLE_BOX = frozenset(("left", "top", "width", "height", "position"))
 _P_CAPS = {
     "run": RUN_PROPS,
     "inline": frozenset(),
@@ -23247,9 +23257,10 @@ _P_CAPS = {
                        "white-space", "margin-left", "margin-right",
                        "margin-top", "margin-bottom", "padding-left",
                        "padding-right", "padding-top", "padding-bottom")),
-    "cell": _P_FILL,
-    "row": _P_FILL,
-    "table": frozenset(),
+    "column": frozenset(("width",)),
+    "cell": _P_FILL | {"width", "height"},
+    "row": _P_FILL | {"height"},
+    "table": _P_TABLE_BOX,
 }
 _P_SHAPE_CSS = frozenset(("position", "left", "top", "width", "height",
                           "background", "background-color", "opacity",
@@ -23260,8 +23271,8 @@ _P_ATOM_CAPS = {
     "img": frozenset(("position", "left", "top", "width", "height",
                       "transform")),
     "chart": frozenset(),
-    "table": frozenset(),
-    "md": frozenset(),
+    "table": _P_TABLE_BOX,
+    "md": _P_TABLE_BOX,
 }
 #: Кегль по умолчанию: заголовок, абзац, уровни списка (как у мастера),
 #: текст фигуры, ячейка.
@@ -23274,7 +23285,7 @@ _P_BASE = Length(18.0, "pt")
 
 def _p_atom_of(node, style):
     """position:absolute у блока или картинки — свободный объект слайда."""
-    if node.tag != "shape" and style.get("position") == "absolute":
+    if node.tag not in ("shape", "table", "md") and style.get("position") == "absolute":
         return "shape" if node.tag != "img" else "img"
     return None
 
@@ -23681,7 +23692,7 @@ def _chart_frame(node, sid, pkg, rels, chart_ids, strict, budget,
 
 
 def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
-               objects=None, flow=None):
+               objects=None, flow=None, *, slide_size):
     budget.stress(1)
     layout = slide.attrs.get("layout", "title-content")
     if layout not in LAYOUTS:
@@ -23732,8 +23743,7 @@ def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
         elif kind in ("md", "table"):
             sid += 1
             # таблица занимает основную область слайда
-            shapes.append(_md_table_frame(node, sid, 0, 0, 48, 120, 864, 360,
-                                          budget, flow))
+            shapes.append(_md_table_frame(node, sid, slide_size, budget, flow))
         elif kind == "chart":
             sid += 1
             frag = _chart_frame(node, sid, pkg, rels, chart_ids, strict,
@@ -23753,8 +23763,7 @@ def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
 
 
 
-def _md_table_frame(node, sid, w_emu, h_emu, x_pt, y_pt, w_pt, h_pt, budget,
-                    flow):
+def _md_table_frame(node, sid, slide_size, budget, flow):
     """<md>/<table> -> p:graphicFrame с a:tbl. Слияния -> gridSpan/rowSpan.
 
     Тип продолжения слияния (hMerge/vMerge) определяем геометрически: строим
@@ -23762,21 +23771,134 @@ def _md_table_frame(node, sid, w_emu, h_emu, x_pt, y_pt, w_pt, h_pt, budget,
     строку/столбец с якорем."""
     budget.stress(1)
     if node.tag == "table":
-        table = parse_html_table(node, budget, flow)   # HTML <table><tr><td>
+        table = parse_html_table(node, budget, flow, keep_rows=True)   # HTML <table><tr><td>
     else:
         table = parse_md_element(node, budget)    # <md> markdown-таблица
     try:
-        return _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget, flow)
+        return _table_frame(table, node, sid, slide_size, budget, flow)
     finally:
         budget.release(table.charged)            # сетка таблицы умирает
 
 
-def _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget, flow):
+def _p_table_length(style, prop, reference, fallback=None):
+    value = style.get(prop)
+    if value is None:
+        return fallback
+    font = style.get("font-size", _P_BASE)
+    pt = value.to_pt({"ref": reference, "em": font.to_pt({"em": _P_CELL_SIZE})})
+    if not math.isfinite(pt):
+        raise MalformedError("pptx table %s must be finite" % prop)
+    if prop in ("width", "height") and pt <= 0:
+        raise MalformedError("pptx table %s must be positive" % prop)
+    return pt
+
+
+def _p_tracks(count, hints, available, prop, node, flow):
+    """Одноклеточные ограничения первыми; объединение задаёт размер всего диапазона."""
+    budget = flow.budget
+    budget.stress(1)
+    if not count:
+        raise MalformedError("a PowerPoint table needs at least one row and column")
+    sizes = [0.0] * count
+    for (start, span), requested in sorted(hints.items(), key=lambda pair: pair[0][1]):
+        budget.stress(span)
+        stop = start + span
+        deficit = requested - sum(sizes[start:stop])
+        if deficit > 0:
+            free = [i for i in range(start, stop) if not sizes[i]] or range(start, stop)
+            share = deficit / len(free)
+            for i in free:
+                sizes[i] += share
+    free = sizes.count(0.0)
+    used = sum(sizes)
+    if free:
+        # Если заданные треки заняли всю рамку, оставшимся всё равно нужен размер.
+        auto = (available - used) / free if available > used else available / count
+        sizes = [val or auto for val in sizes]
+    if prop in flow.style(node):
+        total = sum(sizes)
+        if abs(total - available) * EMU_PER_PT > 1:
+            flow.ignored(node, "preferred track sizes adjusted to fit table " + prop)
+        scale = available / total
+        sizes = [val * scale for val in sizes]
+    # Округление границ сохраняет суммарный размер рамки в EMU.
+    result, edge, previous = [], 0.0, 0
+    for size in sizes:
+        edge += size
+        boundary = emu(edge)
+        if boundary <= previous:
+            raise MalformedError("pptx table track is smaller than one EMU")
+        result.append(boundary - previous)
+        previous = boundary
+    return result
+
+
+def _p_column_hints(node, count, width, flow):
+    """Колонки задают предпочтения для существующих столбцов сетки HTML."""
+    flow.budget.stress(1)
+    hints = {}
+    index = 0
+    for group in node.children:
+        if not group.is_element() or group.tag not in ("col", "colgroup"):
+            continue
+        elements = [c for c in group.children if c.is_element() and c.tag == "col"]
+        flow.check(group, "column")
+        group_width = _p_table_length(flow.style(group), "width", width)
+        for col in elements or [group]:
+            flow.budget.stress(1)
+            flow.check(col, "column")
+            value = _p_table_length(flow.style(col), "width", width, group_width)
+            try:
+                span = short_int(col.attrs.get("span", "1"))
+            except ValueError as exc:
+                raise MalformedError("column span must be a positive integer") from exc
+            if span < 1 or span > count - index:
+                raise MalformedError("column span exceeds the PowerPoint table grid")
+            if value is not None:
+                flow.budget.stress(span)
+                for ci in range(index, index + span):
+                    hints[ci, 1] = value
+            index += span
+    return hints
+
+
+def _p_table_geometry(table, node, slide_size, flow):
+    flow.budget.stress(1)
+    sw, sh = (v / EMU_PER_PT for v in slide_size)
+    style = flow.style(node)
+    x = _p_table_length(style, "left", sw, sw * .05)
+    y = _p_table_length(style, "top", sh, sh * 2 / 9)
+    width = _p_table_length(style, "width", sw, sw * .9)
+    height = _p_table_length(style, "height", sh, sh * 2 / 3)
+    widths = _p_column_hints(node, table.ncols, width, flow)
+    heights = {}
+    for ri, row in enumerate(table.rows):
+        flow.budget.stress(1 + len(row))
+        tr = table.row_nodes.get(ri)
+        if tr is not None:
+            flow.check(tr, "row", flow.cell_paragraph)
+            h = _p_table_length(flow.style(tr), "height", height)
+            if h is not None:
+                heights[ri, 1] = h
+        for ci, cell in enumerate(row):
+            if cell is MERGED:
+                continue
+            for prop, hints, key, reference in (
+                    ("width", widths, (ci, cell.colspan), width),
+                    ("height", heights, (ri, cell.rowspan), height)):
+                value = _p_table_length(cell.style, prop, reference)
+                if value is not None:
+                    hints[key] = max(value, hints.get(key, 0))
+    return (x, y, _p_tracks(table.ncols, widths, width, "width", node, flow),
+            _p_tracks(table.nrows, heights, height, "height", node, flow))
+
+
+def _table_frame(table, node, sid, slide_size, budget, flow):
     """Table -> p:graphicFrame с a:tbl (см. _md_table_frame)."""
     budget.stress(1)
     ncols, nrows = table.ncols, table.nrows
-    col_w = [int(w_pt * 12700 / ncols)] * ncols
-    row_h = [370840] * nrows
+    x_pt, y_pt, col_w, row_h = _p_table_geometry(table, node, slide_size, flow)
+    w_pt, h_pt = sum(col_w) / EMU_PER_PT, sum(row_h) / EMU_PER_PT
 
     # карта принадлежности: (ri,ci) -> (ar,ac) якорь. Одиночные -> сами себе.
     owner = {}
@@ -23795,9 +23917,12 @@ def _table_frame(table, sid, x_pt, y_pt, w_pt, h_pt, budget, flow):
             cell = table.rows[ri][ci]
             if cell is MERGED:
                 ar, ac = owner.get((ri, ci), (ri, ci))
+                anchor = table.rows[ar][ac]
                 cells.append({"merged": True,
+                              "colspan": anchor.colspan if ci == ac else 1,
+                              "rowspan": anchor.rowspan if ri == ar else 1,
                               "hmerge": ci > ac,      # правее якоря в его строках
-                              "vmerge": ri > ar and ci == ac})
+                              "vmerge": ri > ar})
                 continue
             head = table.has_header and ri == 0
             align = {"l": "left", "r": "right",
@@ -23897,7 +24022,7 @@ def _write_pptx(html, serotonin=None, images=None, strict=False,
         sld_part, sld_ct, sld_rt = part_spec("pptx.slide", n=n)
         rels = []
         xml, layout = _slide_xml(slide, images, blobs, pkg, rels, chart_ids,
-                                 strict, budget, objects, flow)
+                                 strict, budget, objects, flow, slide_size=(w, h))
         pkg.add_part(sld_part, sld_ct, xml)
         pkg.add_rel(sld_part, "rId1", "slideLayout",
                     "../slideLayouts/slideLayout%d.xml" % (LAYOUTS.index(layout) + 1))
@@ -53359,18 +53484,23 @@ def table_to_drawables(tbl_xml, w, h, ctx, *, org):
                                    budget=org.budget)
         return None if rgb == "none" else SolidPaint(rgb, alpha)
 
-    y = 0.0
+    x_edges, y_edges = [0.0], [0.0]
+    for width in cols:
+        x_edges.append(x_edges[-1] + width)
+    for height in heights:
+        y_edges.append(y_edges[-1] + height)
     for ri, row in enumerate(rows):
-        rh = heights[ri] if ri < len(heights) else 0.0
-        x = 0.0
+        y = y_edges[ri]
         ci = 0
-        for cell in row.find_all_ns(_DA, "tc"):
+        cells = row.find_all_ns(_DA, "tc")
+        for idx, cell in enumerate(cells):
             if ci >= len(cols):
                 break
-            cw = cols[ci]
-            span = attr_int(cell, "gridSpan") or 1
-            if span > 1:
-                cw = sum(cols[ci:ci + span])
+            x = x_edges[ci]
+            end_col = min(len(cols), ci + max(1, attr_int(cell, "gridSpan") or 1))
+            end_row = min(len(rows), ri + max(1, attr_int(cell, "rowSpan") or 1))
+            cw = x_edges[end_col] - x
+            rh = y_edges[end_row] - y
             # Объединённые ячейки помечаются булевыми атрибутами: `1`,
             # `true` и `on` равнозначны (§17.17.4).
             merged = bool(xml_bool(cell.get("hMerge"))) or \
@@ -53413,10 +53543,10 @@ def table_to_drawables(tbl_xml, w, h, ctx, *, org):
                 own = _cell_borders(cell, ctx, budget=org.budget)
                 top_s = own.get("top") or _side("insideH" if ri else "top")
                 bot_s = own.get("bottom") or _side(
-                    "bottom" if ri == nrows_total - 1 else "insideH")
+                    "bottom" if end_row == nrows_total else "insideH")
                 left_s = own.get("left") or _side("insideV" if ci else "left")
                 right_s = own.get("right") or _side(
-                    "right" if ci == ncols_total - 1 else "insideV")
+                    "right" if end_col == ncols_total else "insideV")
                 if top_s:
                     out.append(Line(x, y, x + cw, y, top_s))
                 if bot_s:
@@ -53466,9 +53596,10 @@ def table_to_drawables(tbl_xml, w, h, ctx, *, org):
                         if formula.clip is None:
                             formula.clip = cell_clip
                         out.append(formula)
-            x += cw
-            ci += span
-        y += rh
+            # В DrawingML покрытые позиции представлены собственными tc.
+            # Для компактной строки без продолжений пропускаем весь диапазон.
+            continuation = idx + 1 < len(cells) and xml_bool(cells[idx + 1].get("hMerge"))
+            ci = ci + 1 if continuation else end_col
     return out
 
 def _cell_body_pr(cell, txbody, budget):
