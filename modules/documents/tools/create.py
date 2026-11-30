@@ -241,6 +241,9 @@ def _steps(at, content, fmt, formulas=False):
             return [{'op': 'move_slide', 'from': index, 'to': int(content.strip()[3:]) - 1}]
         return [{'op': 'delete_slide', 'index': index}]
     if fmt is formats.XLSX:
+        if lowered.startswith('add-sheet:'):
+            return [{'op': 'append_sheet', 'name': spot[len('add-sheet:'):],
+                     'content': formula_rules.workbook(content, formulas), 'formulas': formulas}]
         sheet, _, cell = spot.rpartition('!')
         if cell.casefold() == 'append':
             return [{'op': 'append_row', 'sheet': sheet,
@@ -260,7 +263,7 @@ async def edit_document(file_path, at, content='', formulas='false', objects=())
     if fmt is formats.PDF:
         raise Refusal(texts.text('edit_format', format='pdf'))
     steps = _steps(at, content, fmt, allow)
-    if objects and steps[0]['op'] not in ('insert_markup', 'set_header_footer'):
+    if objects and steps[0]['op'] not in ('insert_markup', 'set_header_footer', 'append_sheet'):
         raise Refusal(texts.text('edit_images'))
     attachments = _attachments(objects)
     try:
@@ -388,7 +391,7 @@ def tools(settings):
         (descriptor('edit_document', {
             'ru': 'Создать исправленную копию готового docx, xlsx или pptx. at — что '
                   'править: «text:<старый текст>» — заменить его на content (и в pptx); xlsx: «Лист1!B2» или «B2» — '
-                  'вписать content в ячейку (число, текст или =формула — только с formulas=true), «Лист1!append» — дописать строку (значения '
+                  'вписать content в ячейку (формула требует formulas=true), «add-sheet:Имя» — добавить в конец лист из разметки, «Лист1!append» — дописать строку (значения '
                   'через ;), «Лист1!row:5» — удалить строку; docx: «paragraph:3» — вставить абзац content перед '
                   'третьим (пустой content — удалить его). Для оформленного Markdown или HTML в Word используйте '
                   'at="append", "after-heading:Название" или "after-paragraph:3". Картинки передаются в objects. '
@@ -398,7 +401,7 @@ def tools(settings):
                   'переставить. pdf и вёрстку pptx не правят: соберите документ заново create_document.',
             'en': 'Return an edited copy of a docx, xlsx or pptx. at says what to edit: '
                   '"text:<old text>" — replace it with content (also in pptx); xlsx: "Sheet1!B2" or "B2" — put content '
-                  'into the cell (number, text or =formula — only with formulas=true), "Sheet1!append" — add a row (values separated by ;), '
+                  'into the cell (formulas require formulas=true), "add-sheet:Name" — append a sheet from a markup fragment, "Sheet1!append" — add a row (values separated by ;), '
                   '"Sheet1!row:5" — delete a row; docx: "paragraph:3" — insert the content paragraph before the third '
                   '(empty content deletes it). Insert formatted Markdown or HTML in Word with "append", '
                   '"after-heading:Title" or "after-paragraph:3". Attach images in objects. '
@@ -412,8 +415,8 @@ def tools(settings):
              ToolArgument('at', 'text', argument_text('что править (см. описание)', 'what to edit (see the description)')),
              ToolArgument('content', 'text', argument_text('новый текст или значение', 'the new text or value'),
                           optional=True, default=''), EDIT_FORMULAS,
-             ToolArgument('objects', 'chunks', argument_text('картинки в новом фрагменте Word',
-                                                             'images for the new Word fragment'),
+             ToolArgument('objects', 'chunks', argument_text('картинки для фрагмента Word или нового листа Excel',
+                                                             'pictures for a Word fragment or a new Excel sheet'),
                           optional=True))), edit_document),
         (descriptor('add_office_chart', {
             'ru': 'Новый документ с родной диаграммой Office (bar, line, pie): в Word, Excel и PowerPoint у неё '

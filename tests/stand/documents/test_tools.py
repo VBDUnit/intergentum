@@ -385,6 +385,95 @@ class MakingStand(DocumentsStandCase):
         self.assertEqual(first_run.findtext(ns + 't'), 'Gamma < Delta')
         self.assertEqual(b1.findtext(ns + 'v'), 'Alpha & Beta')
 
+    async def test_append_excel_sheet_preserves_original_parts_and_cell_types(self):
+        source = self.engine.create('<workbook><sheet name="Base"><table><tr>'
+                                    '<td style="color:blue;-x-number-format:&quot;0.00&quot;">18</td><td><b>One</b><i>Two</i></td>'
+                                    '</tr></table></sheet><sheet name="Totals"><md>| =Base!A1 |</md></sheet></workbook>', to='xlsx', markup='html')
+        original = self.chunk(source, XLSX, 'xlsx')
+        fragment = ('<table at="B2"><tr><td style="color:red;-x-number-format:&quot;0.000&quot;">42</td><td><b>A</b><i>B</i></td>'
+                    '</tr><tr><td colspan="2">Merged</td></tr></table><md at="A5">| =SUM(B2) |</md>')
+        answer = await self.answer('edit_document', file_path=(original,), at='add-sheet:R&D',
+                                   content=fragment, formulas='true')
+        edited = await self.body(answer[-1])
+        ns = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+        with zipfile.ZipFile(io.BytesIO(source)) as before, zipfile.ZipFile(io.BytesIO(edited)) as after:
+            for name in set(before.namelist()) - {'[Content_Types].xml', 'xl/styles.xml', 'xl/workbook.xml',
+                                                   'xl/_rels/workbook.xml.rels'}:
+                self.assertEqual(before.read(name), after.read(name), name)
+            sheet = ET.fromstring(after.read('xl/worksheets/sheet3.xml'))
+            cells = {c.get('r'): c for c in sheet.iter(ns + 'c')}
+            self.assertEqual(cells['B2'].findtext(ns + 'v'), '42')
+            self.assertEqual(cells['A5'].findtext(ns + 'f'), 'SUM(B2)')
+            self.assertEqual(len(list(cells['C2'].iter(ns + 'r'))), 2)
+            self.assertEqual(sheet.find('.//' + ns + 'mergeCell').get('ref'), 'B3:C3')
+            styles = ET.fromstring(after.read('xl/styles.xml'))
+            xf = styles.find(ns + 'cellXfs')[int(cells['B2'].get('s'))]
+            formats = {item.get('numFmtId'): item.get('formatCode') for item in styles.find(ns + 'numFmts')}
+            self.assertEqual(formats[xf.get('numFmtId')], '0.000')
+            font = styles.find(ns + 'fonts')[int(xf.get('fontId'))]
+            self.assertEqual(font.find(ns + 'color').get('rgb'), 'FFFF0000')
+        editor = self.engine.open_viz(edited).edit
+        self.assertEqual(editor.get_cell('R&D', 'C2'), 'AB')
+        self.assertEqual(editor.get_cell('Base', 'B1'), 'OneTwo')
+        self.assertEqual(editor.get_cell('Totals', 'A1'), '=Base!A1')
+        again = await self.answer('edit_document', file_path=(answer[-1],), at='add-sheet:Repeat',
+                                  content=fragment, formulas='true')
+        with zipfile.ZipFile(io.BytesIO(await self.body(again[-1]))) as repeated:
+            reused = ET.fromstring(repeated.read('xl/styles.xml'))
+            for part in ('numFmts', 'fonts', 'fills', 'borders', 'cellXfs'):
+                self.assertEqual(len(reused.find(ns + part)), len(styles.find(ns + part)), part)
+        literal = await self.answer('edit_document', file_path=(original,), at='add-sheet:Literal',
+                                    content='<md>| =SUM(B2) |</md>')
+        sheet = self.engine.open_viz(await self.body(literal[-1])).edit
+        self.assertEqual(sheet.get_cell('Literal', 'A1'), '=SUM(B2)')
+        with zipfile.ZipFile(io.BytesIO(await self.body(literal[-1]))) as package:
+            self.assertIsNone(ET.fromstring(package.read('xl/worksheets/sheet3.xml')).find('.//' + ns + 'f'))
+        conflict = await self.text('edit_document', file_path=(answer[-1],), at='add-sheet:r&d', content='x')
+        self.assertIn('already exists', conflict)
+
+    async def test_appended_excel_table_print_fields_and_picture_ownership(self):
+        pixel = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAQyuF2kAAAAASUVORK5CYII=')
+        body = ('<table name="Sales" at="C2" table-style="TableStyleLight3"><tr><td>Item</td><td>Stock</td>'
+                '</tr><tr><td>Desk</td><td>12</td></tr></table><img src="pixel.png"/>'
+                '<print-footer variant="first">Page &amp;P</print-footer>'
+                '<print-header><img position="left" src="pixel.png"/></print-header>')
+        source = self.engine.create('<workbook><sheet name="Base">' + body + '</sheet></workbook>',
+                                    to='xlsx', markup='html', images={'pixel.png': pixel})
+        original = self.chunk(source, XLSX, 'xlsx')
+        pic = self.chunk(pixel, 'image/png', 'png')
+        fragment = body.replace('name="Sales"', 'name="Items"').replace('pixel.png', pic.visible_name)
+        answer = await self.answer('edit_document', file_path=(original,), at='add-sheet:Summary',
+                                   content=fragment, objects=(pic,))
+        data = await self.body(answer[-1])
+        ns = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+        with zipfile.ZipFile(io.BytesIO(source)) as before, zipfile.ZipFile(io.BytesIO(data)) as after:
+            for path in before.namelist():
+                if path.startswith(('xl/worksheets/', 'xl/tables/', 'xl/drawings/', 'xl/media/')):
+                    self.assertEqual(after.read(path), before.read(path), path)
+            table = ET.fromstring(after.read('xl/tables/table2.xml'))
+            self.assertEqual((table.get('displayName'), table.get('ref')), ('Items', 'C2:D3'))
+            self.assertEqual(table.find(ns + 'tableStyleInfo').get('name'), 'TableStyleLight3')
+            self.assertEqual([c.get('name') for c in table.iter(ns + 'tableColumn')], ['Item', 'Stock'])
+            sheet = ET.fromstring(after.read('xl/worksheets/sheet2.xml'))
+            self.assertEqual(sheet.findtext(f'{ns}headerFooter/{ns}firstFooter'), 'Page &P')
+            self.assertEqual(sheet.find(ns + 'headerFooter').get('differentFirst'), '1')
+            rels = ET.fromstring(after.read('xl/worksheets/_rels/sheet2.xml.rels'))
+            self.assertEqual({rel.get('Target') for rel in rels}, {'../tables/table2.xml', '../drawings/drawing2.xml',
+                                                                   '../drawings/vmlDrawing2.vml'})
+            self.assertEqual(sheet.findtext(f'{ns}headerFooter/{ns}oddHeader'), '&L&G')
+            vml = ET.fromstring(after.read('xl/drawings/vmlDrawing2.vml'))
+            shape = vml.find('{urn:schemas-microsoft-com:vml}shape')
+            self.assertEqual(shape.get('id'), 'LH')
+            rel = ET.fromstring(after.read('xl/drawings/_rels/vmlDrawing2.vml.rels'))[0]
+            self.assertEqual(shape[0].get('{urn:schemas-microsoft-com:office:office}relid'), rel.get('Id'))
+            self.assertEqual(after.read('xl/' + rel.get('Target').removeprefix('../')), pixel)
+            drawing = ET.fromstring(after.read('xl/drawings/drawing2.xml'))
+            self.assertTrue(drawing[0].tag.endswith('}oneCellAnchor'))
+        for fragment, message in [(body.split('<img')[0], 'already exists'),
+                                  ('<md at="A1">| first |</md><md at="A1">| second |</md>', 'overlapping')]:
+            refusal = await self.text('edit_document', file_path=(original,), at='add-sheet:Next', content=fragment)
+            self.assertIn(message, refusal)
+
     async def test_excel_cell_font_keeps_numeric_values_and_reports_mixed_fragments(self):
         markup = ('<workbook><sheet name="Data"><table><tr>'
                   '<td style=\'-x-number-format:"0.00"\'><span style="color:#176044;font-weight:bold">42</span></td>'

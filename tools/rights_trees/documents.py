@@ -283,7 +283,8 @@ def edit_at():
              inner=any_of(values(('append',)), numbered(('row',), 1048576), cell)))
     replace = all_of(node('str.starts_with', prefix='text:', case_sensitive=False), length(6, NOTE_CHARS))
     return all_of(length(2, NOTE_CHARS),
-                  any_of(replace, numbered(('paragraph', 'slide'), PAGE_MAX), word, xlsx))
+                  any_of(all_of(node('str.starts_with', prefix='add-sheet:', case_sensitive=False),
+                                length(11, 41)), replace, numbered(('paragraph', 'slide'), PAGE_MAX), word, xlsx))
 
 
 def shape_style():

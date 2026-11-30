@@ -509,6 +509,10 @@ def edit(data, steps, password=None, *, images=None):
         elif op == 'set_cell':
             commands.set_cell(step['sheet'] or _first_sheet(data, password), step['cell'], step['value'])
             done.append(step['cell'])
+        elif op == 'append_sheet':
+            from modules.documents import formulas
+            done.append(commands.append_sheet(step['name'], step['content'], images=images,
+                                               formula_check=lambda f: formulas.cell_value(f, step['formulas'])))
         elif op == 'append_row':
             commands.append_row(step['sheet'] or _first_sheet(data, password), list(step['values']))
             done.append(len(step['values']))

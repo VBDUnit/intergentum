@@ -5162,6 +5162,8 @@ REL_TYPES = {
     "slideLayout": _OFFICE + "/slideLayout",
     "notesSlide": _OFFICE + "/notesSlide",
     # xlsx
+    "vmlDrawing": _OFFICE + "/vmlDrawing",
+    "table": _OFFICE + "/table",
     "worksheet": _OFFICE + "/worksheet",
     "sharedStrings": _OFFICE + "/sharedStrings",
     "drawing": _OFFICE + "/drawing",
@@ -5230,6 +5232,8 @@ PARTS = {
     # xlsx
     "xlsx.workbook": ("xl/workbook.xml", _SML + ".sheet.main+xml",
                       "officeDocument"),
+    "xlsx.printDrawing": ("xl/drawings/vmlDrawing{n}.vml", "application/vnd.openxmlformats-officedocument.vmlDrawing", "vmlDrawing"),
+    "xlsx.table": ("xl/tables/table{n}.xml", _SML + ".table+xml", "table"),
     "xlsx.worksheet": ("xl/worksheets/sheet{n}.xml", _SML + ".worksheet+xml",
                        "worksheet"),
     # ВНИМАНИЕ №1: styles.xml формально необязателен, ПРАКТИЧЕСКИ обязателен.
@@ -5320,6 +5324,15 @@ class Package:
         b.charge(len(data))              # часть остаётся живой в пакете
         self._parts[name] = (content_type, data)
         return name
+
+    def has_part(self, name):
+        self._budget.stress(1)
+        return name in self._parts or name in self._occupied
+
+    def part(self, name):
+        """Сырые данные уже подготовленной части."""
+        self._budget.stress(1)
+        return self._parts[name][1]
 
     def add_blob(self, data, ext, content_type=None, root=""):
         """Положить блоб картинки в media КАК ЕСТЬ (ноль кодирования).
@@ -6376,6 +6389,22 @@ def _collapse(s):
     """Схлопнуть пробельные последовательности и обрезать края (поведение по
     умолчанию, когда xml:space не 'preserve')."""
     return " ".join(s.split())
+
+
+def adopt_xml_nodes(parent, nodes, at=None):
+    """Вставить готовые узлы с объявлениями нужных префиксов у границы."""
+    known = parent.ns_map()
+    for node in nodes:
+        if node.is_element():
+            for prefix, uri in node.ns_map().items():
+                if known.get(prefix) != uri:
+                    node.set("xmlns:" + prefix if prefix else "xmlns", uri)
+        node._nsc = None
+        node.parent = parent
+    index = len(parent.children) if at is None else at
+    if nodes:
+        parent.self_closing = False
+    parent.children[index:index] = nodes
 
 
 def text_of(el, collapse=None):
@@ -9593,9 +9622,10 @@ def _looks_number(s):
 class SharedStrings:
     """Таблица общих строк с дедупликацией. Кортизол растёт на РЕАЛЬНОМ объёме."""
 
-    __slots__ = ("_index", "_list", "_budget")
+    __slots__ = ("_index", "_list", "_budget", "inline")
 
-    def __init__(self, budget):
+    def __init__(self, budget, *, inline=False):
+        self.inline = inline
         self._index = {}
         self._list = []
         self._budget = budget
@@ -9624,16 +9654,24 @@ class SharedStrings:
         total = len(self._list)
         parts = [_DECL, '<sst xmlns="%s" count="%d" uniqueCount="%d">'
                  % (_S, total, total)]
-        for s in self._list:
-            if isinstance(s, tuple):
-                parts.append("<si>%s</si>" % "".join(
-                    '<r>%s<t xml:space="preserve">%s</t></r>'
-                    % ("<rPr>%s</rPr>" % rpr if rpr else "", xml_escape(t))
-                    for t, rpr in s))
-                continue
-            parts.append('<si><t xml:space="preserve">%s</t></si>' % xml_escape(s))
+        for index in range(total):
+            parts.append("<si>%s</si>" % self.item_xml(index))
         parts.append("</sst>")
         return "".join(parts)
+
+    def plain(self, index):
+        self._budget.stress(1)
+        entry = self._list[index]
+        return "".join(text for text, _ in entry) if isinstance(entry, tuple) else entry
+
+    def item_xml(self, index):
+        self._budget.stress(1)
+        entry = self._list[index]
+        if isinstance(entry, tuple):
+            return "".join('<r>%s<t xml:space="preserve">%s</t></r>'
+                           % ("<rPr>%s</rPr>" % props if props else "", xml_escape(text))
+                           for text, props in entry)
+        return '<t xml:space="preserve">%s</t>' % xml_escape(entry)
 
     def __len__(self):
         return len(self._list)
@@ -9729,6 +9767,10 @@ class StyleTable:
         fmt_id = 164 + len(self._numfmts)
         self._numfmts[code] = fmt_id
         return fmt_id
+
+    def has_cell_formats(self):
+        self._budget.stress(1)
+        return len(self._xfs) > 1
 
     def cell_xf(self, style):
         """dict CSS-стиля ячейки -> индекс cellXf. Дедуплицируется."""
@@ -9997,7 +10039,7 @@ def _x_flow(root, budget):
     листа — сетка ячеек (ooxml_grid), в каскад по тегам не идёт."""
     budget.stress(1)
     return Flow(root, budget, "xlsx", _X_CAPS, atoms=_X_ATOM_CAPS.keys(),
-                atom_caps=_X_ATOM_CAPS, skip=("theme", "blob"),
+                atom_caps=_X_ATOM_CAPS, skip=("theme", "blob", "print-header", "print-footer"),
                 tag_defaults=_X_TAG_DEFAULTS, base={"font-size": _X_BASE},
                 sheet=({}, {}))
 
@@ -10148,7 +10190,7 @@ def _resolve_kind(cell, css):
     return "text", value
 
 
-def _cell_xml(col, row, cell):
+def _cell_xml(col, row, cell, shared):
     """Одна ячейка -> <c>. text -> t="s" (индекс), number -> t="n", formula -> f."""
     ref = "%s%d" % (num_to_col(col), row)
     s_attr = ' s="%d"' % cell.xf if cell.xf else ""
@@ -10161,7 +10203,9 @@ def _cell_xml(col, row, cell):
     # text: значение уже заменено на индекс sharedStrings
     if cell.value == "":
         return '<c r="%s"%s/>' % (ref, s_attr)
-    return '<c r="%s"%s t="s"><v>%s</v></c>' % (ref, s_attr, cell.value)
+    if shared.inline:
+        return '<c r="%s"%s t="inlineStr"><is>%s</is></c>' % (ref, s_attr, shared.item_xml(int(cell.value)))
+    return '<c r="%s"%s t="s"><v>%s</v></c>'  % (ref, s_attr, cell.value)
 
 
 # --------------------------------------------------------------------------
@@ -10196,7 +10240,7 @@ def _cols_xml(grid, styles):
     return "<cols>%s</cols>" % "".join(out) if out else ""
 
 
-def _rows_xml(cells, max_col, max_row, grid, styles, budget):
+def _rows_xml(cells, max_col, max_row, grid, styles, budget, shared):
     """Строки листа. Ячейки по строкам, пустые строки пропускаем."""
     budget.stress(1)
     by_row = {}
@@ -10216,12 +10260,12 @@ def _rows_xml(cells, max_col, max_row, grid, styles, budget):
                     pt = ht.to_pt() if hasattr(ht, "to_pt") else None
                     if pt:
                         h_attr = ' ht="%g" customHeight="1"' % pt
-        cells_xml = "".join(_cell_xml(c, row, cols[c]) for c in sorted(cols))
+        cells_xml = "".join(_cell_xml(c, row, cols[c], shared) for c in sorted(cols))
         out.append('<row r="%d"%s>%s</row>' % (row, h_attr, cells_xml))
     return "".join(out)
 
 
-def _sheet_xml(cells, merges, max_col, max_row, freeze, grid, styles, budget, draw_rid=None):
+def _sheet_xml(cells, merges, max_col, max_row, freeze, grid, styles, budget, shared, tail):
     budget.stress(1)
     dim = "A1" if not cells else "A1:%s%d" % (num_to_col(max(1, max_col)), max(1, max_row))
     views = '<sheetView workbookViewId="0"'
@@ -10239,7 +10283,7 @@ def _sheet_xml(cells, merges, max_col, max_row, freeze, grid, styles, budget, dr
     views += ">%s</sheetView>" % pane
 
     cols = _cols_xml(grid, styles)
-    rows = _rows_xml(cells, max_col, max_row, grid, styles, budget)
+    rows = _rows_xml(cells, max_col, max_row, grid, styles, budget, shared)
     merge_xml = ""
     if merges:
         items = "".join('<mergeCell ref="%s%d:%s%d"/>'
@@ -10253,7 +10297,7 @@ def _sheet_xml(cells, merges, max_col, max_row, freeze, grid, styles, budget, dr
             '<sheetFormatPr defaultRowHeight="14.5"/>'
             '%s<sheetData>%s</sheetData>%s%s</worksheet>'
             % (_S, _R, dim, views, cols, rows, merge_xml,
-               ('<drawing r:id="%s"/>' % draw_rid) if draw_rid else ''))
+               tail))
 
 
 # --------------------------------------------------------------------------
@@ -10291,6 +10335,7 @@ def _write_xlsx(html, serotonin=None, images=None, strict=False,
 
     shared = SharedStrings(budget)
     styles = StyleTable(budget)
+    tables = _ExcelTables()
     chart_seq = [0]   # сквозной номер chart-частей
     blobs = collect_blobs(root, budget, strict)
     sheet_meta = []
@@ -10306,7 +10351,7 @@ def _write_xlsx(html, serotonin=None, images=None, strict=False,
         name = sheet.attrs.get("name", "Лист%d" % n)
         part, role = _write_sheet_part(sheet, n, pkg, flow, shared, styles,
                                        wb_grid_css=wb_grid_css, images=images, objects=objects,
-                                       blobs=blobs, chart_seq=chart_seq, strict=strict)
+                                       blobs=blobs, chart_seq=chart_seq, strict=strict, tables=tables)
         pkg.add_rel(wbk_part, "rId%d" % n, role, part_target(wbk_part, part))
         sheet_meta.append((name, n))
 
@@ -10331,8 +10376,128 @@ def _write_xlsx(html, serotonin=None, images=None, strict=False,
     return _result
 
 
+class _ExcelTables:
+    """Имена и идентификаторы таблиц уникальны во всей книге."""
+    def __init__(self):
+        self.names = set()
+        self.last_id = 0
+
+    def write(self, node, bounds, cells, shared, pkg, owner, budget):
+        budget.stress(1)
+        name = node.attrs["name"]
+        if (not name or len(name) > 255 or not (name[0].isalpha() or name[0] == "_")
+                or not all(c.isalnum() or c in "_." for c in name)
+                or re.fullmatch(r"(?:[A-Za-z]{1,3}[1-9][0-9]*|R[0-9]*C[0-9]*|R|C)", name, re.I)):
+            raise MalformedError("invalid Excel table name: %r" % name)
+        if name.casefold() in self.names:
+            raise MalformedError("Excel table or defined name already exists: %r" % name)
+        self.names.add(name.casefold())
+        left, top, right, bottom = bounds
+        headers, used = [], set()
+        for col in range(left, right + 1):
+            budget.stress(1)
+            cell = cells.get((col, top))
+            title = shared.plain(int(cell.value)) if cell and cell.kind == "text" and cell.value != "" else ""
+            if not title.strip() or len(title) > 255 or title.casefold() in used:
+                raise MalformedError("Excel table %r needs unique text column headings" % name)
+            used.add(title.casefold())
+            headers.append('<tableColumn id="%d" name="%s"/>' % (len(headers) + 1, xml_attr(title)))
+        self.last_id += 1
+        part, ct, role = part_spec("xlsx.table", n=self.last_id)
+        while pkg.has_part(part):
+            budget.stress(1)
+            self.last_id += 1
+            part, ct, role = part_spec("xlsx.table", n=self.last_id)
+        ref = "%s%d:%s%d" % (num_to_col(left), top, num_to_col(right), bottom)
+        style = node.attrs.get("table-style", "TableStyleMedium2")
+        pkg.add_part(part, ct, _DECL + '<table xmlns="%s" id="%d" name="%s" displayName="%s" ref="%s" '
+                     'totalsRowShown="0"><autoFilter ref="%s"/><tableColumns count="%d">%s</tableColumns>'
+                     '<tableStyleInfo name="%s" showRowStripes="1"/></table>'
+                     % (_S, self.last_id, xml_attr(name), xml_attr(name), ref, ref, len(headers),
+                        "".join(headers), xml_attr(style)))
+        return pkg.add_rel(owner, pkg.next_rid(owner), role, part_target(owner, part))
+
+
+def _sheet_bands(sheet, owner, pkg, flow, blobs, images):
+    flow.budget.stress(1)
+    bands, shapes = {}, {}
+    vml = None
+    for node in sheet.children:
+        if not node.is_element() or node.tag not in ("print-header", "print-footer"):
+            continue
+        variant = node.attrs.get("variant", "odd")
+        if variant not in ("odd", "even", "first"):
+            raise MalformedError("print header/footer variant must be odd, even or first")
+        tag = variant + ("Header" if node.tag == "print-header" else "Footer")
+        if tag in bands:
+            raise MalformedError("duplicate print header/footer: " + tag)
+        parts = []
+        for child in node.children:
+            flow.budget.stress(1)
+            if child.kind == "text":
+                if "&G" in child.text:
+                    raise MalformedError("use an img element for a print header/footer picture")
+                parts.append(xml_escape(child.text))
+                continue
+            if not child.is_element():
+                continue
+            if child.tag != "img":
+                raise UnsupportedError("print header/footer supports text, Excel fields and img")
+            if variant != "odd":
+                raise UnsupportedError("print images are supported in the ordinary (odd) header/footer")
+            position = child.attrs.get("position", "center")
+            code = {"left": "L", "center": "C", "right": "R"}.get(position)
+            if not code:
+                raise MalformedError("print image position must be left, center or right")
+            shape_id = code + ("H" if node.tag == "print-header" else "F")
+            if shape_id in shapes:
+                raise MalformedError("two print images occupy " + shape_id)
+            if vml is None:
+                number = 1
+                vml, ct, role = part_spec("xlsx.printDrawing", n=number)
+                while pkg.has_part(vml):
+                    flow.budget.stress(1)
+                    number += 1
+                    vml, ct, role = part_spec("xlsx.printDrawing", n=number)
+            spec = resolve_image_ref(child.attrs.get("src"), blobs, images, budget=flow.budget)
+            if spec is None:
+                raise MalformedError("print image not found: %r" % child.attrs.get("src"))
+            size = _sheet_image_size(flow.style(child), flow.budget)
+            kind, data, vector = prepare_office_picture(child, spec, size, flow.budget)
+            if vector is not None:
+                raise UnsupportedError("use the raster SVG mode for an Excel print header/footer")
+            media = pkg.add_blob(data, kind, root="xl")
+            rid = pkg.add_rel(vml, pkg.next_rid(vml), "image", part_target(vml, media))
+            shapes[shape_id] = ('<v:shape id="%s" o:spid="_x0000_s%d" type="#_x0000_t75" '
+                                'style="position:absolute;width:%gpt;height:%gpt;z-index:%d">'
+                                '<v:imagedata o:relid="%s" o:title="%s"/><o:lock v:ext="edit" rotation="t"/>'
+                                '</v:shape>' % (shape_id, 1025 + len(shapes), *size, len(shapes) + 1,
+                                                rid, xml_attr(child.attrs.get("alt", ""))))
+            parts.append("&amp;%s&amp;G" % code)
+        bands[tag] = "".join(parts)
+    if not bands:
+        return "", ""
+    drawing = ""
+    if shapes:
+        pkg.add_part(vml, ct, '<xml xmlns:v="urn:schemas-microsoft-com:vml" '
+                     'xmlns:o="urn:schemas-microsoft-com:office:office">'
+                     '<o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1"/></o:shapelayout>'
+                     '<v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" '
+                     'path="m0,0l0,21600,21600,21600,21600,0xe" filled="f" stroked="f"><v:stroke joinstyle="miter"/>'
+                     '<v:path o:connecttype="rect"/><o:lock v:ext="edit" aspectratio="t"/></v:shapetype>'
+                     + "".join(shapes.values()) + "</xml>")
+        rid = pkg.add_rel(owner, pkg.next_rid(owner), role, part_target(owner, vml))
+        drawing = '<legacyDrawingHF r:id="%s"/>' % rid
+    attrs = (' differentFirst="1"' if any(t.startswith("first") for t in bands) else "")
+    if any(t.startswith("even") for t in bands):
+        attrs += ' differentOddEven="1"'
+    order = ("oddHeader", "oddFooter", "evenHeader", "evenFooter", "firstHeader", "firstFooter")
+    return "<headerFooter%s>%s</headerFooter>" % (attrs, "".join(
+        "<%s>%s</%s>" % (tag, bands[tag], tag) for tag in order if tag in bands)), drawing
+
+
 def _write_sheet_part(sheet, n, pkg, flow, shared, styles, *,
-                      wb_grid_css, images, objects, blobs, chart_seq, strict):
+                      wb_grid_css, images, objects, blobs, chart_seq, strict, tables):
     """Собрать часть одного листа и её собственные рисунки и отношения."""
     budget = flow.budget
     budget.stress(1)
@@ -10344,6 +10509,8 @@ def _write_sheet_part(sheet, n, pkg, flow, shared, styles, *,
     grid = parse_grid_style(css, budget, strict) if css.strip() else None
 
     cells, merges = {}, []
+    placed_ranges = []
+    named_tables = []
     max_col = max_row = 1
     charts = []               # диаграммы этого листа: (chart_type, title, series)
     imgs = []                 # картинки этого листа: узлы <img>
@@ -10356,10 +10523,9 @@ def _write_sheet_part(sheet, n, pkg, flow, shared, styles, *,
     cursor = 1
     for item in items:
         budget.stress(1)
-        while (1, cursor) in cells:
-            cursor += 1
         if hasattr(item, "runs"):
             _place_para(item, cursor, cells, styles, shared, flow)
+            placed_ranges.append((1, cursor, 1, cursor))
             max_row = max(max_row, cursor)
             cursor += 1
             continue
@@ -10367,8 +10533,22 @@ def _write_sheet_part(sheet, n, pkg, flow, shared, styles, *,
         if item.tag in ("md", "table"):
             at = block.attrs.get("at")
             oc, orow = parse_cell(at) if at else (1, cursor)
+            old_merges = len(merges)
             mc, mr = _place_md(block, oc, orow, cells, merges, grid,
                                styles, shared, budget, flow)
+            if mc > 16384 or mr > 1048576:
+                raise MalformedError("table exceeds Excel worksheet bounds")
+            if orow < cursor:
+                for left, top, right, bottom in placed_ranges:
+                    budget.stress(1)
+                    if oc <= right and left <= mc and orow <= bottom and top <= mr:
+                        raise MalformedError("overlapping Excel cells at %s%d"
+                                             % (num_to_col(max(oc, left)), max(orow, top)))
+            placed_ranges.append((oc, orow, mc, mr))
+            if "name" in block.attrs:
+                if len(merges) != old_merges:
+                    raise MalformedError("named Excel tables cannot contain merged cells")
+                named_tables.append((block, (oc, orow, mc, mr)))
             max_col = max(max_col, mc)
             max_row = max(max_row, mr)
             cursor = max(cursor, mr + 1)
@@ -10386,9 +10566,17 @@ def _write_sheet_part(sheet, n, pkg, flow, shared, styles, *,
     # если есть диаграммы ИЛИ картинки — лист ссылается на drawing part
     draw_rid = None
     if charts or imgs:
-        draw_rid = "rId1"
+        draw_rid = pkg.add_rel(sml_part, pkg.next_rid(sml_part), "drawing", part_target(sml_part, _draw_part_path(n)))
+    table_ids = [tables.write(node, bounds, cells, shared, pkg, sml_part, budget)
+                 for node, bounds in named_tables]
+    tail = ('<drawing r:id="%s"/>' % draw_rid) if draw_rid else ""
+    bands, print_drawing = _sheet_bands(sheet, sml_part, pkg, flow, blobs, images)
+    tail = bands + tail + print_drawing
+    if table_ids:
+        tail += '<tableParts count="%d">%s</tableParts>' % (len(table_ids), "".join(
+            '<tablePart r:id="%s"/>' % rid for rid in table_ids))
     xml = _sheet_xml(cells, merges, max_col, max_row, freeze, grid, styles,
-                     budget, draw_rid)
+                     budget, shared, tail)
     pkg.add_part(sml_part, sml_ct, xml)
 
     # drawing part: диаграммы + картинки в одном xdr:wsDr
@@ -10430,7 +10618,6 @@ def _write_sheet_part(sheet, n, pkg, flow, shared, styles, *,
                                        img.attrs.get("alt"), budget))
         dpart, dct, drt = part_spec("xlsx.drawing", n=n)
         pkg.add_part(dpart, dct, _drawing_xml(anchors))
-        pkg.add_rel(sml_part, draw_rid, drt, "../drawings/drawing%d.xml" % n)
     return sml_part, sml_rt
 
 
@@ -12183,22 +12370,6 @@ def _word_text_width(section):
     return max(1.0, (width - left - right - gutter) / 20.0)
 
 
-def _word_adopt(parent, nodes, at=None):
-    """Вставить готовые узлы с объявлениями нужных префиксов у границы."""
-    known = parent.ns_map()
-    for node in nodes:
-        if node.is_element():
-            for prefix, uri in node.ns_map().items():
-                if known.get(prefix) != uri:
-                    node.set("xmlns:" + prefix if prefix else "xmlns", uri)
-        node._nsc = None
-        node.parent = parent
-    index = len(parent.children) if at is None else at
-    if nodes:
-        parent.self_closing = False
-    parent.children[index:index] = nodes
-
-
 def _word_nodes(xml, budget):
     return parse("<fragment%s>%s</fragment>" % (_w_ns_attrs(), xml),
                  budget).first_element().elements()
@@ -12307,9 +12478,9 @@ def _insert_word_markup(editor, *, html=None, markdown=None, after_heading=None,
     if transfer_break is not None:
         transfer_break.parent.children.remove(transfer_break)
         ppr = separator.first("w:pPr")
-        _word_adopt(ppr, [transfer_break])
+        adopt_xml_nodes(ppr, [transfer_break])
         nodes.append(separator)
-    _word_adopt(body, nodes, at)
+    adopt_xml_nodes(body, nodes, at)
     editor._trees[owner] = tree
     _word_store_numbering(editor, num_part, num_tree, num_nodes)
     return len(nodes) - bool(transfer_break)
@@ -12378,14 +12549,14 @@ def _word_set_ref(section, kind, variant, rid, budget):
                       if child.local() not in ("headerReference", "footerReference")
                       or kind == "header" and child.local() == "footerReference"), None)
         index = section.children.index(other) if other is not None else None
-    _word_adopt(section, [node], index)
+    adopt_xml_nodes(section, [node], index)
 
 
 def _word_require_section(body, sections, index, budget):
     section = sections[index]
     if section is None:
         section = _word_nodes("<w:sectPr/>", budget)[0]
-        _word_adopt(body, [section])
+        adopt_xml_nodes(body, [section])
         sections[index] = section
     return section
 
@@ -12416,7 +12587,7 @@ def _word_change_band(editor, body, sections, index, kind, variant, ctx, rid):
             later = next((child for child in section.elements()
                           if child.local() in ("textDirection", "bidi", "rtlGutter", "docGrid", "sectPrChange",
                                                "printerSettings", "footnoteColumns")), None)
-            _word_adopt(section, [node], section.children.index(later) if later is not None else None)
+            adopt_xml_nodes(section, [node], section.children.index(later) if later is not None else None)
 
 
 def _word_empty_band(kind):
@@ -12444,7 +12615,7 @@ def _word_even_setting(editor, ctx):
     at = root.children.index(reference) if reference is not None else None
     if old is not None:
         root.children.pop(at)
-    _word_adopt(root, [node], at)
+    adopt_xml_nodes(root, [node], at)
     return part, tree, True
 
 
@@ -12476,10 +12647,10 @@ def _word_store_numbering(editor, num_part, num_tree, num_nodes):
         root = num_tree.first_element()
         first = root.first_ns(NS["w"], "num")
         index = root.children.index(first) if first is not None else None
-        _word_adopt(root, [n for n in num_nodes if n.local() == "abstractNum"], index)
+        adopt_xml_nodes(root, [n for n in num_nodes if n.local() == "abstractNum"], index)
         cleanup = root.first_ns(NS["w"], "numIdMacAtCleanup")
         index = root.children.index(cleanup) if cleanup is not None else None
-        _word_adopt(root, [n for n in num_nodes if n.local() == "num"], index)
+        adopt_xml_nodes(root, [n for n in num_nodes if n.local() == "num"], index)
         editor._trees[num_part] = num_tree
 
 
@@ -12559,7 +12730,7 @@ def _word_upsert(parent, child, order):
         successor = next((n for n in parent.elements()
                           if n.ns() == NS["w"] and n.local() in later), None)
         at = parent.children.index(successor) if successor is not None else None
-    _word_adopt(parent, [child], at)
+    adopt_xml_nodes(parent, [child], at)
 
 
 def _word_get_props(node, local, budget):
@@ -12567,7 +12738,7 @@ def _word_get_props(node, local, budget):
     if current is None:
         current = _word_nodes("<w:%s/>" % local, budget)[0]
         current.self_closing = False
-        _word_adopt(node, [current], 0)
+        adopt_xml_nodes(node, [current], 0)
     return current
 
 
@@ -12589,11 +12760,11 @@ def _word_expand_simple_field(field, instruction, budget):
             source = "<fragment%s>%s</fragment>" % (decl, serialize(old_props))
             for marker in markers:
                 cloned = parse(source, budget).first_element().first_element()
-                _word_adopt(marker, [cloned], 0)
+                adopt_xml_nodes(marker, [cloned], 0)
     parent = node.parent
     index = parent.children.index(node)
     parent.children.pop(index)
-    _word_adopt(parent, markers[:-1] + node.children + markers[-1:], index)
+    adopt_xml_nodes(parent, markers[:-1] + node.children + markers[-1:], index)
     return markers
 
 
@@ -13154,6 +13325,71 @@ def _index_of_element(parent, target):
     return parent.children.index(target)
 
 
+def _sml_merge_styles(target, source, sheet, budget):
+    """Перенести используемые новым листом стили, сохраняя физические индексы исходной книги."""
+    budget.stress(1)
+    order = ("numFmts", "fonts", "fills", "borders", "cellStyleXfs", "cellXfs",
+             "cellStyles", "dxfs", "tableStyles", "colors", "extLst")
+    maps = {}
+    for kind, field, reserved in (("numFmts", "numFmtId", 0), ("fonts", "fontId", 1),
+                                  ("fills", "fillId", 2), ("borders", "borderId", 1),
+                                  ("cellXfs", "s", 1)):
+        origin = source.first_ns(_S, kind)
+        if origin is None:
+            continue
+        dest = target.first_ns(_S, kind)
+        if dest is None:
+            dest = _sml_node(target, kind)
+            at = next((target.children.index(el) for el in target.elements()
+                       if el.local() in order[order.index(kind)+1:]), len(target.children))
+            adopt_xml_nodes(target, [dest], at)
+        existing = dest.elements()
+        known = {}
+        next_id = 164
+        for pos, entry in enumerate(existing):
+            budget.stress(1)
+            if kind == "numFmts":
+                fmt_id = short_int(entry.get(field))
+                next_id = max(next_id, fmt_id + 1)
+                known.setdefault(entry.get("formatCode"), fmt_id)
+            else:
+                known.setdefault((serialize(entry), tuple(sorted(entry.ns_map().items()))), pos)
+        index = maps[field] = {}
+        for pos, node in enumerate(origin.elements()):
+            budget.stress(1)
+            if pos < reserved and pos < len(existing):
+                index[pos] = pos
+                continue
+            if kind == "numFmts":
+                old_id = short_int(node.get(field))
+                key = node.get("formatCode")
+                if key in known:
+                    index[old_id] = known[key]
+                    continue
+                index[old_id] = known[key] = next_id
+                node.set(field, str(next_id))
+                next_id += 1
+            else:
+                if kind == "cellXfs":
+                    for attr in ("fontId", "fillId", "borderId", "numFmtId"):
+                        value = short_int(node.get(attr, "0"))
+                        node.set(attr, str(maps.get(attr, {}).get(value, value)))
+                    if target.first_ns(_S, "cellStyleXfs") is None:
+                        node.attrs = [(k, v) for k, v in node.attrs if k != "xfId"]
+                key = (serialize(node), tuple(sorted(node.ns_map().items())))
+                if key in known:
+                    index[pos] = known[key]
+                    continue
+                index[pos] = known[key] = len(existing)
+            adopt_xml_nodes(dest, [node])
+            existing.append(node)
+        dest.set("count", str(len(existing)))
+    for cell in sheet.iter_ns(_S, "c"):
+        budget.stress(1)
+        if cell.get("s") is not None:
+            cell.set("s", str(maps["s"][short_int(cell.get("s"))]))
+
+
 class _StructMixin:
     """Структурные правки Document. Подмешивается в Document ниже."""
 
@@ -13227,7 +13463,7 @@ class _StructMixin:
                 % (ppr, xml_escape(text)))
         target = paras[index] if index < len(paras) else body.first_ns(NS["w"], "sectPr")
         at = _index_of_element(body, target) if target is not None else None
-        _word_adopt(body, _word_nodes(frag, self._budget), at)
+        adopt_xml_nodes(body, _word_nodes(frag, self._budget), at)
         return self
 
     def move_paragraph(self, from_index, to_index):
@@ -13317,6 +13553,78 @@ class _StructMixin:
         return self
 
     # -- xlsx: строки (с честной границей) --------------------------------
+    def append_sheet(self, name, html, *, images=None, formula_check=None):
+        """Добавить в конец книги лист из фрагмента разметки с отдельными связями."""
+        self._budget.stress(1)
+        budget, pkg = self._budget, self._pkg
+        if self.format != "xlsx":
+            raise UnsupportedError("append_sheet requires an Excel workbook")
+        if (not name.strip() or len(name.encode("utf-16-le")) > 62 or
+                name.startswith("'") or name.endswith("'") or
+                any(c in "[]:*?/\\" or ord(c) < 32 for c in name)):
+            raise MalformedError("invalid worksheet name: %r" % name)
+        owner = pkg.main_document()
+        workbook = self._read_tree(owner)
+        sheets = workbook.first_ns(_S, "workbook").first_ns(_S, "sheets")
+        if sheets is None:
+            raise MalformedError("workbook has no sheets element")
+        ids = []
+        for current in sheets.elements():
+            budget.stress(1)
+            if current.matches(_S, "sheet"):
+                if current.get("name", "").casefold() == name.casefold():
+                    raise MalformedError("sheet name already exists: %r" % name)
+                ids.append(short_int(current.get("sheetId")))
+        root = parse_tree(html, budget)
+        staged = pkg.new_fragment()
+        shared, styles = SharedStrings(budget, inline=True), StyleTable(budget)
+        # Имена частей независимы от видимых sheetId и порядка листов.
+        n = 1
+        while pkg.has_part(part_spec("xlsx.worksheet", n=n)[0]) or pkg.has_part(_draw_part_path(n)):
+            budget.stress(1)
+            n += 1
+        tables = _ExcelTables()
+        tables.names.update(el.get("name", "").casefold() for el in workbook.iter_ns(_S, "definedName"))
+        table_ct = part_spec("xlsx.table")[1]
+        chart_seq = [0]
+        for part in pkg.part_names():
+            budget.stress(1)
+            if pkg.content_type_of(part) == table_ct:
+                table = self._read_tree(part).first_element()
+                tables.names.update(table.get(attr, "").casefold() for attr in ("name", "displayName"))
+                tables.last_id = max(tables.last_id, short_int(table.get("id")))
+            match = re.fullmatch(r"xl/(?:charts/chart|embeddings/Microsoft_Excel_Sheet)([0-9]+)\.(?:xml|xlsx)", part)
+            if match:
+                chart_seq[0] = max(chart_seq[0], short_int(match.group(1)))
+        part, role = _write_sheet_part(root, n, staged, _x_flow(root, budget), shared, styles,
+                                       wb_grid_css="", images=images, objects=None,
+                                       blobs=collect_blobs(root, budget, True), chart_seq=chart_seq, strict=True, tables=tables)
+        sheet_tree = parse(staged.part(part), budget)
+        for formula in sheet_tree.iter_ns(_S, "f"):
+            if formula_check is not None:
+                formula_check("=" + text_of(formula, collapse=False))
+        style_part = next(iter(self._workbook_parts("styles").values()), None)
+        merged = None
+        if style_part is None:
+            style_part, ct, rel = part_spec("xlsx.styles")
+            staged.add_part(style_part, ct, styles.xml())
+            staged.add_rel(owner, staged.next_rid(owner), rel, part_target(owner, style_part))
+        elif styles.has_cell_formats():
+            merged = parse(serialize(self._read_tree(style_part)), budget)
+            _sml_merge_styles(merged.first_element(), parse(styles.xml(), budget).first_element(), sheet_tree, budget)
+        rid = staged.next_rid(owner)
+        staged.add_rel(owner, rid, role, part_target(owner, part))
+        node = _sml_node(sheets, "sheet", [("name", xml_attr(name)), ("sheetId", str(max(ids, default=0)+1)),
+                                           ("xmlns:r", NS["r"]), ("r:id", rid)])
+        node.self_closing = True
+        pkg.attach_fragment(staged)
+        self._trees[part] = sheet_tree
+        if merged is not None:
+            self._trees[style_part] = merged
+        adopt_xml_nodes(sheets, [node])
+        self._trees[owner] = workbook
+        return name
+
     def delete_row(self, sheet, row):
         """Удалить строку листа (1-based r). ВНИМАНИЕ: формулы, ссылающиеся на
         удалённую/сдвинутые строки, НЕ пересчитываются — это честная граница

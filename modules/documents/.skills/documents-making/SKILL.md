@@ -403,6 +403,14 @@ tools:
                 - assert: bool.all
                   inners:
                     - assert: str.starts_with
+                      prefix: "add-sheet:"
+                      case_sensitive: false
+                    - assert: str.length_in_range
+                      min: 11
+                      max: 41
+                - assert: bool.all
+                  inners:
+                    - assert: str.starts_with
                       prefix: "text:"
                       case_sensitive: false
                     - assert: str.length_in_range
@@ -2316,6 +2324,14 @@ character. A replacement wholly inside a link keeps the destination. Choose an a
 object when the change needs to cross a hyperlink or a field.
 
 ### Edit an existing Excel workbook
+
+Use `at="add-sheet:Sales"` with a sheet body such as `<table><tr><td>Revenue</td><td>125</td></tr></table>`
+to append a worksheet to the current workbook. Use a fresh sheet name. A plain table fills cells.
+For a native Excel table, use `<table name="SalesData" at="C2" table-style="TableStyleLight3">`
+with unique text column headings. Its range follows the data. Use `<print-footer>Page &amp;P</print-footer>`
+for a printed page number. A print logo goes in `<print-header><img src="logo.png" position="left"/></print-header>`
+with the actual image in `objects`. Ordinary headers and footers accept pictures at left, center or right.
+The first-page and even-page variants accept text and fields (`variant="first"` or `"even"`).
 
 Use `at="Sales!B7"` to set one cell on the Sales sheet. Other cells using the same text retain their values.
 Use `at="text:Old label"` to replace a phrase across the workbook, including phrases split across formatted

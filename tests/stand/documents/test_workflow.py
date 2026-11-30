@@ -126,6 +126,21 @@ class DocumentWorkflowTest(SkillsStandCase):
                 self.assertIn('Текст с диска.', xml.decode())
                 self.assertNotIn('\ufeff', xml.decode())
 
+    async def test_making_skill_appends_sheet_to_file_by_path(self):
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        engine = importlib.import_module('modules.documents.engine')
+        source = engine.create('<workbook><sheet name="Base"><p>Original</p></sheet></workbook>',
+                               to='xlsx', markup='html')
+        world.write_bytes(os.path.join(self.workspace, 'inventory.xlsx'), source)
+        _, result = await self._say(agent, 'tool: edit_document\nfile_path: inventory.xlsx\n'
+                                    'at: add-sheet:Stock\ncontent: <p>New label</p>',
+                                    'read_binary_file', 'edit_document')
+        self.assertIsInstance(result[-1], BinaryChunk, result)
+        workbook = engine.open_viz(await result[-1].read_all_async()).edit
+        self.assertEqual(workbook.get_cell('Base', 'A1'), 'Original')
+        self.assertEqual(workbook.get_cell('Stock', 'A1'), 'New label')
+
     async def test_worker_can_attach_svg_by_its_file_name(self):
         agent = await self._role('worker')
         await self._load(agent, 'documents-making')
