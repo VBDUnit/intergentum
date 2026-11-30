@@ -16,10 +16,14 @@ Choose the shortest route to the evidence:
 - For a standard file operation use `run_shell_command`. For example, declare `commands: pdftotext` and
   `paths: report.pdf r`, then run `pdftotext -layout -f 3 -l 5 report.pdf -` to read columns on those pages.
 
+For an unfamiliar scripted extraction, check the package section for the needed method and try it on one
+representative page, sheet or table. Inspect its result before extending the range. For a longer scan,
+print the selected range and the match count per batch so an empty result can be traced to its source.
+
 ## Tools you get and their limits
 
-- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
-  package, request its overview, then the relevant named `section` for full API details.
+- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Use its overview and named sections
+  to choose supported imports and methods. The current tool description lists the available built-ins and file helpers.
 
 - `get_metadata` — the format and the number of pages: look before reading.
 - `search_document` — find a phrase; `read_document` — read pages, or the parts that answer a question (`context`).

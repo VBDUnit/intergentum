@@ -22,10 +22,28 @@ Keep the exact visible name of each checked attachment. To undo an unsuccessful 
 to the next edit or deliver that earlier attachment. In a script save a checkpoint to a fresh name under
 `output_dir`. A draft under `output_dir + "/temp/"` or a file overwritten on disk can lose its previous contents.
 
+If the checked attachment only needs a name in the working folder, save it directly. Substitute the exact
+attachment name from the tool reply:
+
+```yaml
+tool: write_file
+path: report.docx
+mode: attachment
+content: <visible attachment name>
+```
+
+For a multi-step script, identify the input, target objects and output before writing. If an unfamiliar API
+determines the rest of the work, check its documented signature or inspect one object first. Print a short
+observation after each meaningful stage, such as the sheet found, the number changed, or the name just saved.
+Use counts for loops. Keep prints simple: a filesystem query inside a print is another operation with its own
+access requirements. If a later line fails, use the error location and last completed stage. Check the output
+attachment or use `get_file_info` for a working file before repeating a write. Reopen the result to verify
+content when the task requires it.
+
 ## Tools you get and their limits
 
-- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
-  package, request its overview, then the relevant named `section` for full API details.
+- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Use its overview and named sections
+  to choose supported imports and methods. The current tool description lists the available built-ins and file helpers.
 
 - `create_document` — make Word or PDF from Markdown or pseudo-HTML. Word uses the ordinary layout.
   Use pseudo-HTML for Excel and PowerPoint.
@@ -2248,9 +2266,12 @@ that same visible name in the input path, and choose the sheet and addresses fro
 from openpyxl import load_workbook
 book = load_workbook("/mnt/attachments_in_feed_as_files/<agent id>/<visible name>")
 sheet = book["Sales"]
+print("Opened Sales")
 sheet["B7"] = 125
 sheet["B8"] = 140
+print("Updated B7 and B8")
 book.save(output_dir + "/sales-revised.xlsx")
+print("Saved sales-revised.xlsx")
 ```
 
 Use the new visible attachment name from the feed in `read_document` to verify both values on Sales.
