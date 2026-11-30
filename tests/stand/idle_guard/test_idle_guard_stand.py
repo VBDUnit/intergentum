@@ -7,6 +7,7 @@ from importlib import import_module
 
 from kernel.entities.meta import AREA_GLOBAL
 from kernel.entities.activity import AgentActivityParams
+from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import AgentActivityId
 from kernel.modules.model import FUNCTION_ASYNC
 from tests._support import world
@@ -14,7 +15,7 @@ from tests._support.module_packages import load_modules
 from tests._support.settings import current_settings_path
 from tests.base import ROOT
 from tests.e2e.recognizer.scenario_traces import TABLE, _module_set, right_text
-from tests.stand.inference._support import InferenceStandCase, as_module
+from tests.stand.inference._support import InferenceStandCase, as_activity, as_module
 
 _COPIED = set()
 WAIT_RIGHT = ('tool: wait_agent\narguments:\n  target_activity_id:\n    constraint: |\n'
@@ -169,6 +170,11 @@ class WaitReplyTest(_IdleGuardStand):
             (f'WAIT ALL: `{first}`, "two words"\nПричина: нужен результат', (first, second), True, True, 'нужен'),
             (f'WAIT ALL: {first}\n## Result\nA real result.', (first,), True, False, ''),
             (f'> WAIT ANY: {first}\n\nWAIT ANY: {second}', (second,), False, False, ''),
+            (f'WAIT ANY: {first}\nПричина: нужен черновик\n## Result\nГотовый отчёт', (first,), False, False, 'черновик'),
+            (f'WAIT ANY: {first} (нужен черновик) Готовый отчёт', (first,), False, False, 'черновик'),
+            (f'WAIT ANY: {first} (WAIT ALL: {second})', (first,), False, True, str(second)),
+            (f'WAIT ANY: {first} Reason: WAIT ALL: {second}', (first,), False, True, str(second)),
+            (f'WAIT ANY: {first}、{second}，{first}', (first, second), False, True, ''),
         )
         for content, targets, require_all, diagnostic, reason in cases:
             with self.subTest(content=content):
@@ -178,12 +184,32 @@ class WaitReplyTest(_IdleGuardStand):
                 self.assertEqual(reply.dependency.require_all, require_all)
                 self.assertEqual(reply.diagnostic, diagnostic)
                 self.assertIn(reason, reply.reason)
+                self.assertNotIn('Готовый отчёт', reply.reason)
         for content in (f'```\nWAIT ANY: {first}\n```', f'Example: "WAIT ANY: {first}"',
-                        f'WAIT ANY: {first}\nWAIT ALL: {second}', f'WAIT ANY: {first}, typo',
-                        f'WAIT ANY: {first}x'):
+                        f'~~~text\nWAIT ANY: {first}\n~~~', f'Пример «WAIT ANY: {first}»',
+                        f'Example: “WAIT ANY: {first}”', f"Example: 'WAIT ANY: {first}'", f'示例「WAIT ANY: {first}」',
+                        f'WAIT ANY: {first}\nWAIT ALL: {second}', f'WAIT ANY: {first}; WAIT ALL: {second}',
+                        f'WAIT ANY: {first}\nПричина: черновик\nWAIT ALL: {second}',
+                        f'WAIT EXTERNAL\nWAIT ANY: {first}', f'WAIT ANY: {first}, typo',
+                        f'WAIT ANY: {first}x', f'WAIT ANY: {first},', f'WAIT EXTERNAL: {first}'):
             with self.subTest(content=content):
-                self.assertEqual(probe.parse(content, aliases.get).kind, 'unknown')
+                reply = probe.parse(content, aliases.get)
+                self.assertEqual(reply.kind, 'unknown')
+                self.assertFalse(reply.allow_llm)
+        repeated = probe.parse(f'WAIT ANY: {first}\nWAIT_ANY: {first} (why)', aliases.get)
+        self.assertEqual(repeated.dependency.targets, (first,))
+        self.assertEqual(repeated.reason, 'why')
+        self.assertFalse(repeated.diagnostic)
+        self.assertTrue(repeated.protocol_only)
+        self.assertTrue(probe.parse('I need clarification before proceeding.', aliases.get).allow_llm)
+        self.assertFalse(probe.parse('a' * (probe.MAX_REPLY_CHARS + 1), aliases.get).allow_llm)
         self.assertEqual(probe.parse(f'WAIT ANY: {first} (not strict)', aliases.get, strict=True).kind, 'unknown')
+        self.assertEqual(probe.parse(f'WAIT ANY: {first}', aliases.get, strict=True).dependency.targets, (first,))
+        for content in ('WAIT EXTERNAL (reason)', 'WAIT_NONE', 'Жду человека', 'WAIT NONE\nReason: wait ended'):
+            with self.subTest(content=content):
+                self.assertEqual(probe.parse(content, aliases.get, strict=True).kind, 'unknown')
+        for content, kind in (('WAIT EXTERNAL', 'external'), ('WAIT NONE', 'done')):
+            self.assertEqual(probe.parse(content, aliases.get, strict=True).kind, kind)
 
     def tracker(self, *agents):
         state = import_module('modules.idle_guard.state')
@@ -205,6 +231,125 @@ class WaitReplyTest(_IdleGuardStand):
         tracker.signal('turn', agent, answer, question.question_id, 0)
         tracker.queue_probe_replies()
         return work, answer
+
+    async def test_terminal_commands_accept_reasons_and_reset_on_new_input(self):
+        for text, kind, reason in (
+            ('WAIT EXTERNAL (жdu вашего следующего вопроса или задачи)', 'external', 'жdu'),
+            ('WAIT EXTERNAL (жду сообщения от пользователя)', 'external', 'жду'),
+            ('wait_external\nПричина: жду сообщения', 'external', 'жду'),
+            ('WAIT NONE (проверяю итог)', 'done', 'проверяю'),
+            ('wait_none Reason: могу продолжить', 'done', 'могу продолжить'),
+        ):
+            with self.subTest(text=text):
+                agent = self.agent()
+                tracker = self.tracker(agent)
+                self.ask_and_answer(tracker, agent, text)
+                tracker.advance_investigations()
+                record = tracker.agents[agent]
+                parsed = import_module('modules.idle_guard.probe').parse(text, {}.get)
+                self.assertEqual(parsed.kind, kind)
+                self.assertIn(reason, parsed.reason)
+                self.assertEqual(record.settled, kind == 'done')
+                self.assertEqual(record.diagnosis, 'WAITING_LEGIT' if kind == 'external' else 'WAITING')
+                self.assertFalse(tracker.questions)
+                self.assertFalse(tracker.dependencies)
+                self.assertTrue(self.meta_of(self.feed(agent)[-1]).get('no_forward'))
+                incoming = self.add(agent, 'Please continue with the next step.', author=self.root)
+                tracker.signal('foreign', agent, incoming, None, 0)
+                self.assertFalse(record.settled)
+                self.assertIsNone(record.diagnosis)
+
+    async def test_mixed_report_reaches_the_emitter(self):
+        target = self.agent()
+        report = f'WAIT ANY: {target}\nПричина: проверил данные\n## Result\nГотовый отчёт'
+        parent = self.acts.kernel_find_activity_atomic(self.root)
+        with as_module('tester'), parent.meta.scope(AREA_GLOBAL, 'inference.disable'):
+            with as_activity('tester', self.root, self.room_id):
+                agent = self.acts.kernel_create_agent_activity_atomic(self.room_id, AgentActivityParams())
+            self.put_slot(self.root, agent, tool='create_agent')
+            tracker = self.tracker(agent, target)
+            self.ask_and_answer(tracker, agent, report)
+            self.assertIsNone(self.meta_of(self.feed(agent)[-1]).get('no_forward'))
+            await self.acts.kernel_delete_activity_async(agent)
+            self.assertIn(report, [self.text_of(message) for message in self.feed(self.root)])
+
+    async def test_conflicting_commands_have_one_clarification(self):
+        waiting, target = self.agent(), self.agent()
+        tracker = self.tracker(waiting, target)
+        answer = f'WAIT EXTERNAL; WAIT ANY: {target}'
+        self.ask_and_answer(tracker, waiting, answer)
+        tracker.advance_investigations()
+        question = tracker.questions[waiting]
+        self.assertTrue(question.clarification)
+        repeated = self.add(waiting, answer, author=waiting)
+        tracker.signal('turn', waiting, repeated, question.question_id, 0)
+        tracker.queue_probe_replies()
+        tracker.advance_investigations()
+        self.assertFalse(tracker.questions)
+        self.assertFalse(tracker.dependencies)
+        notices = [message for message in self.feed(waiting)
+                   if self.text_of(message).startswith('I could not parse your answer.')]
+        self.assertEqual(len(notices), 1)
+
+    async def test_only_mixed_wait_reply_counts_as_progress_after_a_nudge(self):
+        waiting, target = self.agent(), self.agent()
+        tracker = self.tracker(waiting, target)
+        record = tracker.agents[waiting]
+        work = self.add(waiting, 'Task is complete. The result is ready.', author=waiting)
+        tracker.signal('turn', waiting, work, None, 0)
+        record.prompted = True
+        record.diagnosis = 'SILENT_FINISH'
+        record.step = 1
+        observe = import_module('modules.idle_guard.observe')
+        policy = import_module('modules.idle_guard.policy')
+        activity = self.acts.kernel_get_activity_atomic(waiting)
+        for text in (f'WAIT ALL: {target}', f'WAIT_ALL: {target}', 'WAIT EXTERNAL', 'WAIT NONE', 'WAIT ANY: typo'):
+            with self.subTest(text=text):
+                message = self.add(waiting, text, author=waiting)
+                tracker.signal('turn', waiting, message, None, 0)
+                self.assertEqual(record.step, 1)
+                self.assertEqual(record.work_turn, work)
+                self.assertEqual(observe.classify(tracker.ctx, activity, record, policy.for_activity(activity))[0],
+                                 'SILENT_FINISH')
+        message = self.add(waiting, f'WAIT ALL: {target}\n## Result\nГотовый отчёт', author=waiting)
+        tracker.signal('turn', waiting, message, None, 0)
+        self.assertEqual(record.step, 0)
+        self.assertEqual(record.work_turn, message)
+
+    async def test_conversion_is_bound_to_question_message_version_and_deadline(self):
+        probe = import_module('modules.idle_guard.probe')
+        for condition in ('current', 'edited', 'late', 'other question', 'old epoch'):
+            with self.subTest(condition=condition):
+                agent = self.agent()
+                tracker = self.tracker(agent)
+                original = self.add(agent, 'I am waiting.', author=agent)
+                tracker.drain()
+                self.assertTrue(tracker.start_probe(self.acts.kernel_get_activity_atomic(agent), consume_probe=True))
+                tracker.advance_investigations()
+                question = tracker.questions[agent]
+                answer = self.add(agent, 'It is complicated.', author=agent)
+                tracker.drain()
+                self.assertEqual(question.answer, answer)
+                generation = self.acts.kernel_get_message_atomic(agent, answer).generation_atomic()
+                conversion = probe.Conversion(question.question_id, answer, generation)
+                question.conversion = conversion
+                epoch = tracker.epoch
+                if condition == 'edited':
+                    with as_module('tester'):
+                        self.acts.kernel_exchange_message_content_atomic(agent, answer, (TextChunk('New content.'),))
+                elif condition == 'late':
+                    question.deadline = tracker.ctx.kernel_create_stopwatch_atomic(0.05)
+                    self.assertTrue(await self.wait_for(lambda: question.deadline.expired, 3))
+                elif condition == 'other question':
+                    conversion = replace(conversion, question_id=original)
+                elif condition == 'old epoch':
+                    epoch -= 1
+                state = import_module('modules.idle_guard.state')
+                state.EVENTS.enqueue((epoch, 'parsed', agent, conversion, 'WAIT EXTERNAL', 0.0))
+                tracker.drain()
+                tracker.queue_probe_replies()
+                self.assertEqual(tracker.agents[agent].diagnosis == 'WAITING_LEGIT', condition == 'current')
+                self.assertIsNone(self.meta_of(self.feed(agent)[-1]).get('no_forward'))
 
     async def test_confirmed_departure_is_announced_once_without_idle_threshold(self):
         waiting, departed = self.agent(), self.agent()

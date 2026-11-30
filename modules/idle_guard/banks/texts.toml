@@ -26,24 +26,24 @@ ru = "{Предыдущая попытка не удалась.|Прошлый �
 zh = "上一步没有得到可用结果。如果仍需要，请重试。"
 
 [probe]
-en = "What are you waiting for? Use WAIT ALL: id1, id2 if you need all of them, WAIT ANY: id1, id2 if any one is enough, or WAIT EXTERNAL for a person or event. Use exact activity IDs and optionally add a short reason in parentheses. If there is nothing to wait for, continue the task."
-ru = "Кого или чего ты ждёшь? Напиши WAIT ALL: id1, id2, если нужны все, WAIT ANY: id1, id2, если достаточно любого, или WAIT EXTERNAL, если ждёшь человека или событие. Укажи точные ID и при желании добавь краткую причину в скобках. Если ожидание кончилось, продолжи задачу."
-zh = "你正在等待什么？如果必须等所有活动，请回复 WAIT ALL: id1, id2；如果只需等待任意一个，请回复 WAIT ANY: id1, id2；如果等待人或事件，请回复 WAIT EXTERNAL。请使用准确的活动 ID，可在括号内简述原因。如果无需等待，请继续工作。"
+en = "What are you waiting for? Use WAIT ALL: id1, id2 if you need all of them, WAIT ANY: id1, id2 if any one is enough, or WAIT EXTERNAL for a person or event. If you are ready to continue, use WAIT NONE or take the next step. Use exact activity IDs and optionally add a short reason in parentheses."
+ru = "Кого или чего ты ждёшь? Напиши WAIT ALL: id1, id2, если нужны все, WAIT ANY: id1, id2, если достаточно любого, или WAIT EXTERNAL, если ждёшь человека или событие. Если можешь продолжить, напиши WAIT NONE или сделай следующий шаг. Укажи точные ID и при желании добавь причину в скобках."
+zh = "你正在等待什么？如果必须等所有活动，请回复 WAIT ALL: id1, id2；如果只需等待任意一个，请回复 WAIT ANY: id1, id2；如果等待人或事件，请回复 WAIT EXTERNAL；如果可以继续，请回复 WAIT NONE 或执行下一步。请使用准确的活动 ID，可在括号内简述原因。"
 
 [probe_context]
-en = "{sender} said they are waiting for your response. See their message {message} in your feed. Can you continue, or are you waiting for someone? Reply with WAIT ALL or WAIT ANY and the exact activity IDs, WAIT EXTERNAL, or WAIT NONE."
-ru = "{sender} сообщил, что ждёт твоего ответа. Посмотри его сообщение {message} в своей ленте. Ты можешь продолжить или тоже ждёшь? Ответь WAIT ALL или WAIT ANY с точными ID, WAIT EXTERNAL или WAIT NONE."
-zh = "{sender} 表示正在等你的回复。请查看你消息流中的消息 {message}。你能继续工作，还是也在等待？请回复 WAIT ALL 或 WAIT ANY 并给出准确的活动 ID，或回复 WAIT EXTERNAL 或 WAIT NONE。"
+en = "{sender} said they are waiting for your response. See their message {message} in your feed. Use WAIT ALL: id1, id2 or WAIT ANY: id1, id2 with exact IDs, WAIT EXTERNAL for a person or event, or WAIT NONE if you can continue. You can add a reason in parentheses."
+ru = "{sender} сообщил, что ждёт твоего ответа. Посмотри его сообщение {message} в своей ленте. Напиши WAIT ALL: id1, id2 или WAIT ANY: id1, id2 с точными ID, WAIT EXTERNAL для человека или события или WAIT NONE, если можешь продолжить. Можешь добавить причину в скобках."
+zh = "{sender} 表示正在等你的回复。请查看你消息流中的消息 {message}。请使用 WAIT ALL: id1, id2 或 WAIT ANY: id1, id2，并填写准确的活动 ID。等待人或事件时回复 WAIT EXTERNAL，可以继续时回复 WAIT NONE。可在括号内简述原因。"
 
 [clarify]
-en = "I could not identify the activity you meant. Confirm what you are waiting for using WAIT ALL: or WAIT ANY: and the exact activity IDs, or use WAIT EXTERNAL."
-ru = "Я не смог однозначно найти того, кого ты ждёшь. Подтверди цель точным ID в строке WAIT ALL: или WAIT ANY:. Для человека или события напиши WAIT EXTERNAL."
-zh = "无法确定等待对象。请使用 WAIT ALL: 或 WAIT ANY: 并给出准确的活动 ID，或回复 WAIT EXTERNAL。"
+en = "I could not parse your answer. Use WAIT ALL: id1, id2 or WAIT ANY: id1, id2 with exact IDs, WAIT EXTERNAL for a person or event, or WAIT NONE if you can continue."
+ru = "Не удалось разобрать ответ. Напиши WAIT ALL: id1, id2 или WAIT ANY: id1, id2 с точными ID, WAIT EXTERNAL для человека или события или WAIT NONE, если можешь продолжить."
+zh = "无法解析你的回复。请使用 WAIT ALL: id1, id2 或 WAIT ANY: id1, id2，并填写准确的活动 ID。等待人或事件时回复 WAIT EXTERNAL，可以继续时回复 WAIT NONE。"
 
 [clarify_missing]
-en = "These activities were not found in your room: {targets}. Check the IDs and reply with WAIT ALL or WAIT ANY, or continue with what you have."
-ru = "Сейчас в твоей комнате не найдены активности {targets}. Проверь ID и ответь в формате WAIT ALL или WAIT ANY либо продолжи с тем, что есть."
-zh = "在你的房间中未找到这些活动：{targets}。请检查 ID 后用 WAIT ALL 或 WAIT ANY 回复，或用已有信息继续。"
+en = "These activities were not found in your room: {targets}. Check the IDs and use WAIT ALL: id1, id2 or WAIT ANY: id1, id2, or continue with what you have."
+ru = "Сейчас в твоей комнате не найдены активности {targets}. Проверь ID и напиши WAIT ALL: id1, id2 или WAIT ANY: id1, id2 либо продолжи с тем, что есть."
+zh = "在你的房间中未找到这些活动：{targets}。请检查 ID 后回复 WAIT ALL: id1, id2 或 WAIT ANY: id1, id2，或用已有信息继续。"
 
 [orphan]
 en = "The activity you confirmed is no longer available. Continue with what you have or report what is missing."

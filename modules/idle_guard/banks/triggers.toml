@@ -14,7 +14,5 @@ any = [
 [ack]
 any = [
     { assert = "str.value_in", case_sensitive = false, values = ["yes", "yes.", "ok", "ok.", "да", "да.", "ок", "ок.", "是", "好的"] },
-    { assert = "str.starts_with", case_sensitive = false, prefix = "wait all:" },
-    { assert = "str.starts_with", case_sensitive = false, prefix = "wait any:" },
     { assert = "str.contains_any_of", case_sensitive = false, fragments = ["yes, i'm working", "да, я работаю", "да, работаю", "正在工作"] },
 ]

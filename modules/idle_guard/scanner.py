@@ -203,10 +203,9 @@ class Tracker:
         record = self.agents[agent]
         question = self.questions.get(agent)
         if kind == 'parsed':
-            if question is not None and question.answer == message and question.parsing:
-                question.parsing = False
-                # Строка, даже пустая, отличает завершившийся разбор от ещё не начатого.
-                question.answer = (message, anchor)
+            if (question is not None and question.conversion is not None and question.conversion == message
+                    and question.answer == message.answer_id and question.converted is None):
+                question.converted = anchor
         elif kind == 'stream':
             record.stream = message, anchor
         elif kind in ('turn', 'broken_turn'):
@@ -221,21 +220,25 @@ class Tracker:
             elif self.protocol_turn(agent, message, anchor):
                 self.dependencies.pop(agent, None)
             else:
-                record.work_turn = message
                 self.invalidate(agent)
                 had_prompt = record.prompted
                 if record.sample is not None and kind == 'turn' and not had_prompt:
                     record.samples.append(record.sample)
                 record.sample = None
                 if had_prompt:
-                    progress = kind == 'turn' and self.new_progress(agent, message, previous_turn)
                     record.watch.restart()
                     record.quiet_since = None
-                    if progress:
-                        record.progress()
-                        record.prompted = False
+                    if kind == 'turn':
+                        reply, content = probe.own_reply(self.ctx, agent, message)
+                        if (reply is not None
+                                and probe.parse(content, lambda word: self.resolve(record.room, word)).protocol_only):
+                            return
+                        if self.new_progress(agent, message, previous_turn):
+                            record.progress()
+                            record.prompted = False
                 else:
                     record.progress()
+                record.work_turn = message
         elif kind == 'foreign':
             if record.probed or record.settled:
                 arrival = observe.message_snapshot(self.ctx, agent, message)
@@ -378,16 +381,17 @@ class Tracker:
             if not observe.active(activity) or record is None or self.descendant_count[agent]:
                 self.questions.pop(agent, None)
                 continue
-            if question.answer is not None and not question.parsing:
-                self.reply(agent, activity, question)
-            elif question.deadline.expired:
+            needs_answer = question.answer is None or question.conversion is not None
+            if needs_answer and question.deadline.expired:
                 self.questions.pop(agent, None)
                 if record.diagnosis == 'WAITING':
                     record.since_action = None
+            elif question.answer is not None and (question.conversion is None or question.converted is not None):
+                self.reply(agent, activity, question)
 
     def reply(self, agent, activity, question):
         investigation = question.investigation
-        answer_id = question.answer[0] if isinstance(question.answer, tuple) else question.answer
+        answer_id = question.answer
         answer, content = probe.own_reply(self.ctx, agent, answer_id)
         if answer is None or answer_id != self.agents[agent].last_turn:
             self.questions.pop(agent, None)
@@ -397,17 +401,25 @@ class Tracker:
         except (ActivityNotFoundError, observe.MessageNotFoundError):
             self.questions.pop(agent, None)
             return
-        via_llm = isinstance(question.answer, tuple)
-        parsed_text = question.answer[1] if via_llm else content
+        conversion = question.conversion
+        via_llm = conversion is not None
+        if via_llm and (conversion.answer_id != answer_id or conversion.generation != answer.generation):
+            self.questions.pop(agent, None)
+            return
+        parsed_text = question.converted if via_llm else content
         parsed = probe.parse(parsed_text, lambda word: self.resolve(activity.room_id, word), strict=via_llm)
-        if parsed.kind == 'unknown' and content and self.settings.deadlock.llm_parse and not via_llm:
-            question.parsing = True
-            self.ctx.kernel_spawn_task_non_atomic(probe.parse_with_llm, self.ctx, self.epoch, agent, answer.id, content,
+        if parsed.allow_llm and self.settings.deadlock.llm_parse and not via_llm and not question.deadline.expired:
+            question.conversion = probe.Conversion(question.question_id, answer.id, answer.generation)
+            self.ctx.kernel_spawn_task_non_atomic(probe.parse_with_llm, self.ctx, self.epoch, agent,
+                                                  question.conversion, content,
                                                   name='idle_guard.parse_wait')
             return
         self.questions.pop(agent, None)
         generation = observe.mark_probe_reply(self.ctx, agent, answer) if parsed.diagnostic and not via_llm else answer.generation
         if generation is None:
+            return
+        source = observe.reply_source(self.ctx, agent, answer.id, generation, question.question_id)
+        if source is None:
             return
         record = self.agents[agent]
         if parsed.kind == 'done':
@@ -419,9 +431,7 @@ class Tracker:
             record.orphan = None
             record.since_action = self.ctx.kernel_create_stopwatch_atomic()
             return
-        source = observe.reply_source(self.ctx, agent, answer.id, generation, question.question_id)
-        if source is not None:
-            self.accept_wait(activity, question, parsed, source)
+        self.accept_wait(activity, question, parsed, source)
 
     def accept_wait(self, activity, question, parsed, source):
         agent, room = activity.id, activity.room_id
