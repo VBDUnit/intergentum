@@ -717,6 +717,92 @@ class MakingStand(DocumentsStandCase):
         self.assertEqual(created[0].text, classed[0].text)
         self.assertEqual(created[0].text, converted[0].text)
 
+    def _slide_runs(self, data):
+        view = self.engine.libs()[4]
+        pending = list(self.engine.open_viz(data).pages[0].scene().items)
+        runs = []
+        while pending:
+            item = pending.pop()
+            if isinstance(item, view.Group):
+                pending.extend(item.children)
+            elif isinstance(item, view.TextRun):
+                runs.append(item)
+        return runs
+
+    async def test_powerpoint_placeholder_inherits_layout_and_master_after_reopening(self):
+        markup = ('<presentation><slide><h1>Inherited title</h1><p>Inherited body</p>'
+                  '<p style="font-size:13pt;text-align:left">Direct</p></slide></presentation>')
+        made, = await self.answer('create_document', content=markup, format='pptx')
+        data = await self.body(made)
+        ns = {'a': 'http://schemas.openxmlformats.org/drawingml/2006/main',
+              'p': 'http://schemas.openxmlformats.org/presentationml/2006/main'}
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            slide = ET.fromstring(package.read('ppt/slides/slide1.xml'))
+        paras = {p.findtext('.//a:t', namespaces=ns): p for p in slide.findall('.//a:p', ns)}
+        for text in ('Inherited title', 'Inherited body'):
+            self.assertIsNone(paras[text].find('a:r/a:rPr', ns).get('sz'))
+            self.assertIsNone(paras[text].find('a:pPr', ns).get('algn'))
+        self.assertEqual(paras['Direct'].find('a:r/a:rPr', ns).get('sz'), '1300')
+        self.assertEqual(paras['Direct'].find('a:pPr', ns).get('algn'), 'l')
+
+        def restyle_master(xml):
+            root = ET.fromstring(xml)
+            root.find('.//p:titleStyle/a:lvl1pPr/a:defRPr', ns).set('sz', '3100')
+            root.find('.//p:bodyStyle/a:lvl1pPr/a:defRPr', ns).set('sz', '2600')
+            return ET.tostring(root)
+
+        def restyle_layout(xml):
+            root = ET.fromstring(xml)
+            for shape in root.findall('.//p:sp', ns):
+                if shape.find('.//p:ph', ns).get('type') == 'body':
+                    level = ET.SubElement(shape.find('p:txBody/a:lstStyle', ns),
+                                          '{%s}lvl1pPr' % ns['a'], algn='r')
+                    ET.SubElement(level, '{%s}defRPr' % ns['a'], sz='2200')
+            return ET.tostring(root)
+
+        data = _rewrite_ooxml(data, 'ppt/slideMasters/slideMaster1.xml', restyle_master)
+        data = _rewrite_ooxml(data, 'ppt/slideLayouts/slideLayout2.xml', restyle_layout)
+        data = _rewrite_ooxml(data, 'ppt/slides/slide1.xml',
+                              lambda xml: ET.tostring(ET.fromstring(xml)))
+        runs = {run.text: run for run in self._slide_runs(data)}
+        self.assertEqual([runs[t].size for t in ('Inherited title', 'Inherited body', 'Direct')], [31, 22, 13])
+        self.assertGreater(runs['Inherited body'].x, runs['Direct'].x)
+
+    async def test_powerpoint_footer_visibility_after_reopening(self):
+        made, = await self.answer('create_document', format='pptx', content=(
+            '<presentation><slide><h1>Title</h1><p>Slide footer</p></slide></presentation>'))
+        data = await self.body(made)
+        ns = {'a': 'http://schemas.openxmlformats.org/drawingml/2006/main',
+              'p': 'http://schemas.openxmlformats.org/presentationml/2006/main'}
+
+        def footer_part(xml, index, visible=None, template=False):
+            root = ET.fromstring(xml)
+            shape = next(s for s in root.findall('.//p:sp', ns)
+                         if s.find('.//p:ph', ns).get('type') == 'body')
+            shape.find('.//p:ph', ns).attrib.update(type='ftr', idx=str(index))
+            if template:
+                para = shape.find('p:txBody/a:p', ns)
+                run = ET.Element('{%s}r' % ns['a'])
+                ET.SubElement(run, '{%s}t' % ns['a']).text = 'Template footer'
+                para.insert(0, run)
+            if visible is not None:
+                hf = ET.Element('{%s}hf' % ns['p'], ftr=str(int(visible)))
+                styles = root.find('p:txStyles', ns)
+                root.insert(list(root).index(styles) if styles is not None else len(root), hf)
+            return ET.tostring(root)
+
+        data = _rewrite_ooxml(data, 'ppt/slides/slide1.xml', lambda xml: footer_part(xml, 12))
+        data = _rewrite_ooxml(data, 'ppt/slideMasters/slideMaster1.xml',
+                              lambda xml: footer_part(xml, 3, visible=False, template=True))
+        for setting, count in ((None, 0), (False, 0), (True, 1)):
+            with self.subTest(layout_footer=setting):
+                deck = _rewrite_ooxml(data, 'ppt/slideLayouts/slideLayout2.xml',
+                                      lambda xml: footer_part(xml, 12, setting, template=True))
+                text = [run.text for run in self._slide_runs(deck)]
+                self.assertIn('Title', text)
+                self.assertEqual(text.count('Slide footer'), count)
+                self.assertNotIn('Template footer', text)
+
     async def test_powerpoint_table_grid_and_frame_follow_slide_dimensions(self):
         markup = ('<presentation size="4:3"><style>.first {width:25%} .tall {height:48pt}</style>'
                   '<slide><table style="position:absolute;left:10%;top:20pt;width:50%;height:100pt">'

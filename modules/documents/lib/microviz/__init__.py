@@ -21399,11 +21399,15 @@ def text_body(paragraphs, anchor="middle", wrap=True, *, budget):
          список: a:buAutoNum), "bullet": False (не пункт: a:buNone)}
     """
     budget.stress(1)
-    if anchor not in _ANCHOR:
-        raise MalformedError("bad vertical-align: %r" % anchor)
-    head = ('<a:bodyPr anchor="%s" wrap="%s" rtlCol="0"><a:normAutofit/>'
-            '</a:bodyPr><a:lstStyle/>'
-            % (_ANCHOR[anchor], "square" if wrap else "none"))
+    if anchor is None:
+        # Геометрию текста заполнителя определяют макет и образец.
+        head = '<a:bodyPr/><a:lstStyle/>'
+    else:
+        if anchor not in _ANCHOR:
+            raise MalformedError("bad vertical-align: %r" % anchor)
+        head = ('<a:bodyPr anchor="%s" wrap="%s" rtlCol="0"><a:normAutofit/>'
+                '</a:bodyPr><a:lstStyle/>'
+                % (_ANCHOR[anchor], "square" if wrap else "none"))
     if not paragraphs:
         # PowerPoint отвергает пустой <a:p/> без свойств конца абзаца и УДАЛЯЕТ
         # фигуру при открытии. endParaRPr делает пустой абзац валидным для Office
@@ -21452,11 +21456,14 @@ def text_body(paragraphs, anchor="middle", wrap=True, *, budget):
             text = run.get("text", "")
             budget.stress(1)
             budget.stress(len(text) >> 6)    # объём текста не бесплатен
-            try:
-                size_pt = float(run.get("size", 18))
-            except (TypeError, ValueError):
-                raise MalformedError("bad font size: %r" % run.get("size"))
-            rpr = ['lang="ru-RU"', 'sz="%d"' % int(round(size_pt * 100))]
+            rpr = ['lang="ru-RU"']
+            size = run.get("size", 18)
+            if size is not None:
+                try:
+                    size_pt = float(size)
+                except (TypeError, ValueError):
+                    raise MalformedError("bad font size: %r" % size)
+                rpr.append('sz="%d"' % int(round(size_pt * 100)))
             for key, attr, on, off in (("bold", "b", "1", "0"), ("italic", "i", "1", "0"),
                                        ("underline", "u", "sng", "none"), ("strike", "strike", "sngStrike", "noStrike")):
                 if key in run:
@@ -23274,9 +23281,7 @@ _P_ATOM_CAPS = {
     "table": _P_TABLE_BOX,
     "md": _P_TABLE_BOX,
 }
-#: Кегль по умолчанию: заголовок, абзац, уровни списка (как у мастера),
-#: текст фигуры, ячейка.
-_P_TITLE_SIZE = 40
+#: Кегль для текста вне наследования от образца.
 _P_PARA_SIZE = 24
 _P_SHAPE_SIZE = 18
 _P_CELL_SIZE = 14
@@ -23356,7 +23361,7 @@ def _p_para(para, flow, size, align_default="left", bold_default=False):
     маркер мастера (нумерованный — a:buAutoNum), продолжение пункта и
     обычный абзац — без маркера."""
     st, box, mark = para.style, para.box, para.list
-    if mark is not None:
+    if mark is not None and size is not None:
         size = _BODY_SIZES[min(mark.level, len(_BODY_SIZES) - 1)]
     out = {"runs": _p_runs(para.runs, flow, size, bold_default),
            "align": st.get("text-align") or align_default}
@@ -23521,11 +23526,12 @@ def _ph_shape(sid, ph_type, idx, box, w, h):
             '<p:nvPr><p:ph type="%s"%s/></p:nvPr></p:nvSpPr>'
             '<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>'
             '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
-            '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="ru-RU"/></a:p>'
+            '<p:txBody><a:bodyPr%s/><a:lstStyle/><a:p><a:endParaRPr lang="ru-RU"/></a:p>'
             '</p:txBody></p:sp>'
             % (sid, ph_type, ph_type,
                ' idx="%d"' % idx if idx is not None else "",
-               int(x * w), int(y * h), int(cx * w), int(cy * h)))
+               int(x * w), int(y * h), int(cx * w), int(cy * h),
+               ' anchor="ctr"' if ph_type == "ctrTitle" else ""))
 
 
 def _master_xml(w, h, *, budget):
@@ -23709,11 +23715,11 @@ def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
         paragraphs = []
         for item in flow._block(heading, "para"):
             if hasattr(item, "runs"):
-                paragraphs.append(_p_para(item, flow, _P_TITLE_SIZE))
+                paragraphs.append(_p_para(item, flow, None, align_default=None))
             else:
                 flow.ignored(item.node, "a block inside a slide title is not supported")
         shapes.append(_ph_text_shape(sid, ph, None, paragraphs,
-                                     anchor="middle" if layout == "title" else "top", budget=budget))
+                                     anchor=None, budget=budget))
     else:
         heading = None
 
@@ -23729,7 +23735,10 @@ def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
     for item in items:
         budget.stress(1)
         if hasattr(item, "runs"):
-            para = _p_para(item, flow, _P_PARA_SIZE)
+            if layout == "blank":
+                para = _p_para(item, flow, _P_PARA_SIZE)
+            else:
+                para = _p_para(item, flow, None, align_default=None)
             if para["runs"]:
                 body_paras.append(para)
             continue
@@ -23754,7 +23763,7 @@ def _slide_xml(slide, images, blobs, pkg, rels, chart_ids, strict, budget,
     if body_paras:
         sid += 1
         ph = "subTitle" if layout == "title" else "body"
-        shapes.append(_ph_text_shape(sid, ph, 1, body_paras, anchor="top",
+        shapes.append(_ph_text_shape(sid, ph, 1, body_paras, anchor="top" if layout == "blank" else None,
                                      budget=budget))
 
     return (_DECL + '<p:sld %s><p:cSld>%s</p:cSld>'
@@ -52448,15 +52457,12 @@ def _preset_geometry(sppr_xml, *, budget):
         else _dml_node(sppr_xml or "", budget=budget)
     if node is None:
         return (None, {})
-    prst = next((el for el in node.iter_ns("*", "prstGeom")
-                 if el.tag == "a:prstGeom"), None)
+    prst = next(node.iter_ns(_DA, "prstGeom"), None)
     if prst is None:
         return (None, {})
     name = prst.get("prst")
     adj = {}
-    for gd in node.iter_ns("*", "gd"):
-        if gd.tag != "a:gd":
-            continue
+    for gd in node.iter_ns(_DA, "gd"):
         gname = gd.get("name")
         vm = re.match(r"\s*val\s+(-?\d+)", gd.get("fmla") or "")
         if gname and vm:
@@ -55149,21 +55155,18 @@ def parse_placeholders(root_el):
     tree = root_el.find_ns(_PP, "spTree")
     if tree is None:
         return []
-    out = []
-    for sp in tree.elements():
-        if sp.local() not in ("sp", "pic", "graphicFrame"):
-            continue
-        ph = sp.find_ns(_PP, "ph")
-        if ph is None:
-            continue
-        out.append(Placeholder(
-            ph.get("type") or PH_DEFAULT_TYPE,
-            attr_int(ph, "idx"),
-            _rect_of(sp),
-            sp,
-            ph.get("sz"),
-            ph.get("orient")))
-    return out
+    return [ph for sp in tree.elements()
+            if (ph := placeholder_of_shape(sp)) is not None]
+
+
+def placeholder_of_shape(sp):
+    if sp.local() not in ("sp", "pic", "graphicFrame"):
+        return None
+    ph = sp.find_ns(_PP, "ph")
+    if ph is None:
+        return None
+    return Placeholder(ph.get("type") or PH_DEFAULT_TYPE, attr_int(ph, "idx"),
+                       _rect_of(sp), sp, ph.get("sz"), ph.get("orient"))
 
 
 def match_placeholder(own, candidates, by_idx=True):
@@ -55394,7 +55397,7 @@ def _shape_props(ph):
             out["body_pr"] = dict(bp.attrs)
         lst = tx.first_ns(_PA, "lstStyle")
         if lst is not None and list(lst.elements()):
-            out["lst_style"] = serialize(lst)
+            out["lst_style"] = _standalone_fragment(lst)
     return out
 
 
@@ -55468,7 +55471,7 @@ def apply_inherited_shape(sp_el, shape, budget):
     if spPr.first_ns(_PA, "prstGeom") is None and \
             spPr.first_ns(_PA, "custGeom") is None:
         if shape.get("custom") is not None:
-            node = _clone(shape["custom"], budget)
+            node = clone_shape_node(shape["custom"], budget)
             node.parent = spPr
             spPr.children.append(node)
         elif shape.get("prst"):
@@ -55484,17 +55487,17 @@ def apply_inherited_shape(sp_el, shape, budget):
     has_fill = any(spPr.first_ns(_PA, t) is not None
                    for t in _SHAPE_FILL_TAGS)
     if not has_fill and shape.get("fill") is not None:
-        node = _clone(shape["fill"], budget)
+        node = clone_shape_node(shape["fill"], budget)
         node.parent = spPr
         spPr.children.append(node)
 
     if spPr.first_ns(_PA, "ln") is None and shape.get("line") is not None:
-        node = _clone(shape["line"], budget)
+        node = clone_shape_node(shape["line"], budget)
         node.parent = spPr
         spPr.children.append(node)
 
     if sp_el.first_ns(_PP, "style") is None and shape.get("style") is not None:
-        node = _clone(shape["style"], budget)
+        node = clone_shape_node(shape["style"], budget)
         node.parent = sp_el
         sp_el.children.append(node)
 
@@ -55518,11 +55521,19 @@ def apply_inherited_shape(sp_el, shape, budget):
     return sp_el
 
 
-def _clone(node, budget):
-    """Копия узла: вставляем в другое дерево, исходное не трогаем.
-    Копирование через разбор — оплаченный разбор (1 + длина)."""
+def _standalone_fragment(node):
+    """Сериализовать ветвь с пространствами имён, объявленными у предков."""
+    root = XmlNode(node.kind, node.tag, list(node.attrs), node.text, node.self_closing)
+    root.children = node.children
+    for prefix, uri in node.ns_map().items():
+        root.set("xmlns:" + prefix if prefix else "xmlns", uri)
+    return serialize(root)
+
+
+def clone_shape_node(node, budget):
+    """Отдельная копия ветви для применения наследуемых свойств."""
     budget.stress(1)
-    return _paid_parse(serialize(node), budget)
+    return _paid_parse(_standalone_fragment(node), budget)
 
 # ---- viz_pptx ----
 # Пространства имён, которые мы умеем читать: из mc:Choice с
@@ -55592,7 +55603,7 @@ def _iter_elements(node):
 
 
 #: Элементы-фигуры spTree (с префиксом, как их искала прежняя регулярка).
-_TOP_SHAPE_TAGS = ("p:sp", "p:pic", "p:graphicFrame", "p:grpSp", "p:cxnSp")
+_TOP_SHAPE_TAGS = ("sp", "pic", "graphicFrame", "grpSp", "cxnSp")
 
 
 def _top_shape_elements(node, org):
@@ -55611,7 +55622,7 @@ def _top_shape_elements(node, org):
     found = []
     for child in node.elements():
         org.stress(1)
-        if child.tag in _TOP_SHAPE_TAGS:
+        if child.ns() == NS["p"] and child.local() in _TOP_SHAPE_TAGS:
             found.append(child)
         else:
             with org.descend():
@@ -56189,16 +56200,10 @@ class PptxSceneBuilder:
                 # Наследование ПРАВИТ элемент, а слайд из памяти разборов
                 # общий: правится КОПИЯ (один разбор одного плейсхолдера,
                 # под бюджетом), дерево слайда остаётся нетронутым.
-                holder = parse('<p:cSld xmlns:p="%s" xmlns:a="%s" xmlns:r="%s">'
-                               "<p:spTree>%s</p:spTree></p:cSld>"
-                               % (NS["p"], NS["a"], NS["r"], serialize(el)),
-                               org.budget).first_element()
-                own = parse_placeholders(holder)
-                if own:
-                    shape = resolve_placeholder_shape(own[0], ph_chains)
-                    apply_inherited_shape(own[0].element, shape,
-                                          org.budget)
-                    frag = own[0].element
+                frag = clone_shape_node(el, org.budget)
+                own = placeholder_of_shape(frag)
+                shape = resolve_placeholder_shape(own, ph_chains)
+                apply_inherited_shape(frag, shape, org.budget)
             if tag == "sp":
                 out.extend(shape_to_drawables(frag, ctx, "p", org=org))
             elif tag == "pic":
