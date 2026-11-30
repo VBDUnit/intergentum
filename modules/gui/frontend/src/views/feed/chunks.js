@@ -40,11 +40,11 @@
 import { AUTHOR } from '../../world/world.js';
 import { moduleViewers } from '../../viewers/module-viewers.js';
 
-export const THINK_OPEN = '\uE000fmaos-think\uE001';
-export const THINK_CLOSE = '\uE000/fmaos-think\uE001';
+export const THINK_OPEN = '\uE000intergentum-think\uE001';
+export const THINK_CLOSE = '\uE000/intergentum-think\uE001';
 // спойлер служебного: захват — «код|имя» (right | deny | call); заголовок по нему — chunk-types.js
-export const FOLD_OPEN = '\uE000fmaos-fold:*\uE001';
-export const FOLD_CLOSE = '\uE000/fmaos-fold\uE001';
+export const FOLD_OPEN = '\uE000intergentum-fold:*\uE001';
+export const FOLD_CLOSE = '\uE000/intergentum-fold\uE001';
 const foldOpen = (code, name) => FOLD_OPEN.replace('*', `${code}|${String(name || '').replace(/[\uE000\uE001|]/g, '')}`);
 
 const metaValue = (m, name, owner) => {

@@ -23,7 +23,7 @@
 
 import { THINK_OPEN, THINK_CLOSE, FOLD_CLOSE } from './chunks.js';
 
-const FOLD_OPEN_RE = /fmaos-fold:[^]*/g;
+const FOLD_OPEN_RE = /intergentum-fold:[^]*/g;
 const stripFolds = (text) => text.replace(FOLD_OPEN_RE, '').split(FOLD_CLOSE).join('');
 
 /* Текст редактора → участки [{ thinking, text }] по маркерам размышления. */

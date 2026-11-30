@@ -51,7 +51,7 @@ check(same(splitThinking(THINK_OPEN + 'идёт'), [{ thinking: true, text: 'и�
 check(same(splitThinking(THINK_OPEN + THINK_CLOSE + '\n'), []), 'пустое размышление и разделитель — ничего');
 
 // складка служебного — оформление окна
-parts = editParts([{ type: 'text', text: 'fmaos-fold:right|tool: x' + FOLD_CLOSE }], { count: 1, thinkingFrom: null, textFrom: 0, calls: [] });
+parts = editParts([{ type: 'text', text: 'intergentum-fold:right|tool: x' + FOLD_CLOSE }], { count: 1, thinkingFrom: null, textFrom: 0, calls: [] });
 check(same(parts, [{ kind: 'text', text: 'tool: x', from: 0 }]), 'маркеры складки сняты', JSON.stringify(parts));
 
 // без исходного текста — новый текстовый чанк
