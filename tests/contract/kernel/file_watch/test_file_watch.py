@@ -233,6 +233,24 @@ class WatcherEchoTest(_Base):
         change = [c for c in self.changes if c.path == target][0]
         self.assertEqual(change.author_module, 'alpha')
 
+    async def test_refused_multilink_write_leaves_no_internal_change(self):
+        target = self.path('draft.py')
+        alias = self.path('shared.py')
+        world.write_bytes(target, b'original')
+        world.hard_link(target, alias)
+        watcher = self.watcher()
+        await self.settle(watcher)
+        self.changes.clear()
+        with self.assertRaisesRegex(PermissionError, 'жёстк'):
+            self.act(act_names.FS_FILE_WRITE_ACT_NAME, target, b'')
+        await self.settle(watcher, 10)
+        self.assertFalse(self.of(target))
+        self.assertFalse(self.of(alias))
+        world.remove(alias)
+        self.act(act_names.FS_FILE_APPEND_ACT_NAME, target, b' ours')
+        await self.settle(watcher, 10)
+        self.assertEqual(self.of(target), [(WATCH_MODIFIED, ORIGIN_INTERNAL)])
+
     async def test_external_write_is_reported_once_as_external(self):
         watcher = self.watcher()
         await self.settle(watcher)

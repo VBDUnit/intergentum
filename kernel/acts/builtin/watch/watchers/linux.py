@@ -57,7 +57,7 @@ IN_CLOEXEC = 0o2000000
 #: Маска приватного наблюдателя файла: изменён / атрибуты / закрыт после записи / удалён / перемещён.
 WATCH_MASK = IN_MODIFY | IN_ATTRIB | IN_CLOSE_WRITE | IN_DELETE_SELF | IN_MOVE_SELF
 #: Маска папки публичного наблюдателя: всё, что меняет её содержимое, и судьба самой папки.
-DIR_MASK = (IN_MODIFY | IN_ATTRIB | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE
+DIR_MASK = (IN_MODIFY | IN_ATTRIB | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE
             | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR | IN_DONT_FOLLOW)
 #: Заголовок события: wd (int32), mask (uint32), cookie (uint32), len (uint32); дальше имя длиной len.
 _EVENT_HEADER = struct.Struct('iIII')
@@ -394,7 +394,8 @@ class InotifyTreeWatcher(TreeWatcherBase):
                 self._emit(WatchEvent(path, WATCH_RENAMED, is_dir, moved[0]))
                 if is_dir and self._recursive:
                     self._rename_dirs(moved[0], path)
-        elif not is_dir:
+        elif not is_dir and mask & (IN_MODIFY | IN_ATTRIB):
+            # Закрытие пишущего дескриптора без записи не меняет файл. Один wd может обслуживать разные подписки.
             self._emit(WatchEvent(path, WATCH_MODIFIED, False))
 
     def _flush_moves(self):
