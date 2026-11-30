@@ -9,6 +9,19 @@ description: Makes and changes documents — docx, xlsx, pptx, pdf, GOST layouts
 Start a new document with the creation tool. To revise a document you received or a draft you just made, open the
 latest version. Each successful edit produces a new copy. Use that copy for the next edit, preview and delivery.
 
+Choose how to work:
+- Use one document tool for one supported operation. Locate text with `search_document` and edit the matching
+  section with `edit_document`. For Markdown, TXT and other plain-text files use the file tools below.
+- Use `run_python` with `packages: Documents` for related edits. Aim for up to ten small changes you can verify
+  together. Open the current version once, apply the changes and save one copy. A loop can cover a whole range.
+  If the next change depends on how the previous one looks, render the intermediate copy first.
+- Use `run_shell_command` for standard conversions or PDF assembly. Declare the commands you use, for example
+  `soffice` or `pdfunite`. Write a version to a fresh name under `"$OUTPUT_DIR"`.
+
+Keep the exact visible name of each checked attachment. To undo an unsuccessful batch, pass the earlier name
+to the next edit or deliver that earlier attachment. In a script save a checkpoint to a fresh name under
+`output_dir`. A draft under `output_dir + "/temp/"` or a file overwritten on disk can lose its previous contents.
+
 ## Tools you get and their limits
 
 - `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
@@ -32,11 +45,12 @@ latest version. Each successful edit produces a new copy. Use that copy for the 
 - `render_formula` — a TeX formula as a picture; `generate_qr`, `generate_barcode`.
 - `render_pages_overview` — all pages small, to check what you made.
 - `get_metadata`, `read_document`, `render_page` — verify the page count, exact text and individual pages of the result.
-- `run_python` with `packages:` from Documents, Matplotlib, Codes — a script for what the tools do not cover, written
-  as with python-docx, openpyxl, python-pptx, pypdf, matplotlib, qrcode: `import docx`, `doc = docx.Document()`,
-  `doc.add_heading("Title", level=1)`, `doc.save("/mnt/results/report.docx")`; `from openpyxl import load_workbook`,
-  `ws["B2"] = 15`. In a package everything is forbidden except what its description lists (`describe_package`).
-  Declared `paths` — the working folder or virtual media.
+- For text files use `search_files`, `read_file`, `read_file_lines`, `read_file_part`, `get_markdown_toc` and
+  `read_markdown_section`. To revise a working file, get its stamp with `get_file_info`, read the relevant lines
+  with `line_numbers: false`, then pass the stamp as `expect` to `apply_diff`. Its `diff` contains
+  `<<<<<<< SEARCH`, the exact old lines, `=======`, the new lines and `>>>>>>> REPLACE`, each on separate lines.
+  Read the changed range back. For a new text file use `write_file` with `mode: text`.
+- In scripts use Documents for Office or PDF, Matplotlib for plots and Codes for QR and barcodes.
 - `run_shell_command` with `commands: qrencode` — a QR code in one line.
 - SafeShell has `pandoc` for Markdown and HTML conversion, including `--standard gost-7.32` for DOCX and PDF,
   `soffice --headless --convert-to pdf` for Office files,
@@ -133,6 +147,107 @@ tools:
                 min: 1
                 max: 134217728
               - assert: document.is_content
+  - tool: search_document
+    arguments:
+      file_path:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: bool.all
+            inners:
+              - assert: chunk.is_binary_with_size_in_range
+                min: 1
+                max: 134217728
+              - assert: document.is_content
+      query:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 205
+            - assert: str.norm.trimmed
+              chars: "\x09\x0a\x0b\x0c\x0d\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+              inner:
+                assert: str.length_in_range
+                min: 1
+                max: 205
+      pages:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 0
+            - assert: str.value_in
+              values: [all]
+              case_sensitive: false
+            - assert: bool.all
+              inners:
+                - assert: str.length_in_range
+                  min: 1
+                  max: 205
+                - assert: str.chars_only_from
+                  chars: "0123456789,- "
+                - assert: str.contains_any_of_chars
+                  chars: "0123456789"
+                - assert: str.split_each
+                  separators: [","]
+                  inner:
+                    assert: bool.not
+                    inner:
+                      assert: str.split_at_least_n
+                      separators: ["-"]
+                      n: 3
+                      inner:
+                        assert: any.is_provided
+                - assert: str.numbers_as_list
+                  kind: int
+                  inner:
+                    assert: list.each
+                    inner:
+                      assert: num.abs_greater_or_equal
+                      value: 1
+      sheet:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 0
+              max: 31
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"
+      snippet:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 5
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 1000
+      limit:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 100
   - tool: create_document
     arguments:
       content:
@@ -1373,6 +1488,212 @@ tools:
                     inner:
                       assert: num.abs_greater_or_equal
                       value: 1
+  - tool: list_dir
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      max_depth:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 2
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 16
+      filter:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1992
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+      format:
+        constraint: |
+          assert: str.value_in
+          values: [text, yaml]
+          case_sensitive: false
+  - tool: get_file_info
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      format:
+        constraint: |
+          assert: str.value_in
+          values: [text, yaml]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: read_file
+    arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text, attachment]
+          case_sensitive: false
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      max_len:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 199205
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      stamp:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
+  - tool: read_file_lines
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      from_line:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 2147483647
+      to_line:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 2147483647
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
   - tool: read_binary_file
     arguments:
       path:
@@ -1403,6 +1724,386 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 1992
+  - tool: search_files
+    arguments:
+      query:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1992
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      scope:
+        constraint: |
+          assert: str.value_in
+          values: [names, files, folders, content, content_files]
+          case_sensitive: false
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [text, word, glob, regex]
+          case_sensitive: false
+      include:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 400
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+      max_results:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 1000
+      context_lines:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 2
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 10
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: read_file_part
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: ["utf-8", "utf8", "utf-8-sig", "utf8_bom", "cp1251", "cp866", "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", "cp1252", "utf-16", "utf-16-le", "utf-16-be", "ascii"]
+          case_sensitive: false
+      from_percent:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 100
+      len_percent:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 100
+  - tool: get_markdown_toc
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: ["utf-8", "utf8", "utf-8-sig", "utf8_bom", "cp1251", "cp866", "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", "cp1252", "utf-16", "utf-16-le", "utf-16-be", "ascii"]
+          case_sensitive: false
+      max_level:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 6
+  - tool: read_markdown_section
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: ["utf-8", "utf8", "utf-8-sig", "utf8_bom", "cp1251", "cp866", "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", "cp1252", "utf-16", "utf-16-le", "utf-16-be", "ascii"]
+          case_sensitive: false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+  - tool: apply_diff
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      diff:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 199205
+      dry_run:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      expect:
+        constraint: |
+          assert: bool.at_least_n
+          n: 1
+          inners:
+            - assert: str.value_in
+              values: [""]
+            - assert: bool.all
+              inners:
+                - assert: str.length_in_range
+                  min: 3
+                  max: 64
+                - assert: str.chars_only_from
+                  chars: "0123456789abcdef:"
+                - assert: str.split_at_least_n
+                  separators: [":"]
+                  n: 2
+                  inner:
+                    assert: any.is_provided
+                - assert: bool.not
+                  inner:
+                    assert: str.split_at_least_n
+                    separators: [":"]
+                    n: 4
+                    inner:
+                      assert: any.is_provided
+                - assert: str.split_nth_asserts
+                  separators: [":"]
+                  n: 1
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: str.length_in_range
+                        min: 1
+                        max: 20
+                      - assert: str.chars_only_from
+                        chars: "0123456789"
+                - assert: str.split_nth_asserts
+                  separators: [":"]
+                  n: 2
+                  inner:
+                    assert: bool.all
+                    inners:
+                      - assert: str.length_in_range
+                        min: 1
+                        max: 20
+                      - assert: str.chars_only_from
+                        chars: "0123456789"
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
+  - tool: write_file
+    arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text, attachment]
+      content:
+        constraint: |
+          assert: chunk.each_asserts
+          min: 1
+          max: 1
+          inner:
+            assert: chunk.size_in_range
+            min: 0
+            max: 2147483647
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      text:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 199205
+      expect:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 3
+              max: 64
+            - assert: str.chars_only_from
+              chars: "0123456789abcdef:"
+            - assert: str.split_at_least_n
+              separators: [":"]
+              n: 2
+              inner:
+                assert: any.is_provided
+            - assert: bool.not
+              inner:
+                assert: str.split_at_least_n
+                separators: [":"]
+                n: 4
+                inner:
+                  assert: any.is_provided
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 1
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+            - assert: str.split_nth_asserts
+              separators: [":"]
+              n: 2
+              inner:
+                assert: bool.all
+                inners:
+                  - assert: str.length_in_range
+                    min: 1
+                    max: 20
+                  - assert: str.chars_only_from
+                    chars: "0123456789"
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
   - tool: run_python
     arguments:
       script:
@@ -1537,66 +2238,28 @@ For detailed Word and PowerPoint examples, read `references/docx-layout.md` and 
   “Revise paragraph spacing” in `references/docx-layout.md`.
 - [ ] Reopen the edited copy. Verify the affected content and nearby page breaks, then deliver that version.
 
-## Design: colors, fonts, lines
+## Revise a saved version
 
-For the first draft of a designed Word document, use `create_document` with pseudo-HTML: `format="docx"`, `content` starts with `<document>`, every attribute
-value in quotes, every tag closed. Never build an office file by hand from zip and XML: it breaks in Word.
+For example, to update two cells in an existing workbook, pass its actual visible name in `attachments` and
+`Documents` in `packages` on your `run_python` call. In the script substitute the calling agent's ID and
+that same visible name in the input path, and choose the sheet and addresses from the workbook:
 
-A designed docx that works:
-
-```
-<document>
-<theme accent1="#1B2A4A" accent2="#C8963E" major-font="Georgia" minor-font="Calibri"/>
-<header style="color:#1B2A4A">Vienna · news · 6 November 2026</header>
-<footer>Page <page/></footer>
-<shape style="width:480pt; height:60pt; background:#1B2A4A; color:#FFFFFF; font-size:24pt; border-radius:8pt">Vienna news</shape>
-<h1 style="border-bottom:1.5pt solid #C8963E">The main news</h1>
-<p>Text with <span style="color:#C00000">a red word</span> and <span style="background:#FFF2CC">a marked one</span>.</p>
-<p style="background:#E7F0FA; text-indent:1.25cm; line-height:1.5">A paragraph with a fill.</p>
-<table style="width:100%">
-<tr style="background:#1B2A4A; color:#FFFFFF"><th>Topic</th><th>Source</th></tr>
-<tr><td>Transport</td><td style="background:#E2EFDA">ORF</td></tr>
-</table>
-<hr/>
-<p style="page-break-before:always">From a new page.</p>
-</document>
+```python
+from openpyxl import load_workbook
+book = load_workbook("/mnt/attachments_in_feed_as_files/<agent id>/<visible name>")
+sheet = book["Sales"]
+sheet["B7"] = 125
+sheet["B8"] = 140
+book.save(output_dir + "/sales-revised.xlsx")
 ```
 
-Which `style` each element takes in docx:
-
-| element | properties |
-|---|---|
-| `span`, `b`, `i` … (a piece of text) | `color`, `background` (a mark behind the text), `font-family`, `font-size`, `font-weight`, `font-style`, `text-decoration`, `letter-spacing` |
-| `p`, `div`, `h1`–`h6`, `li` | the text ones (they pass down to the text); `background` (paragraph fill); `border`, `border-bottom` (a line under it) and other sides; `margin-*`; `text-indent`; `line-height` (a factor: `1.5`); `text-align`; `page-break-before` / `page-break-after: always` |
-| `table` | the text ones; `width` (pt or %); `border` (the whole grid) |
-| `tr` | the text ones; `background` (fill of the row) |
-| `td`, `th` | the text ones; `background`; `border`, `border-*`; `padding-*`; `vertical-align`; `text-align` |
-| `img` | `width`, `height` |
-| `header`, `footer` | the text ones; `text-align`; `<page/>` inside — the page number |
-| `shape` | `width`, `height` (required), `background` (a gradient `linear-gradient(…)` too), `border`, `border-radius`, `box-shadow`, `color`, `font-size`, `font-family`, `font-weight`, `text-align`; `position:absolute` with `left`, `top` — over the text from the page corner |
-
-- Text properties pass down as in CSS: `table` → `tr` → `td` → `span`.
-- `<theme>` — palette and fonts of the whole document: headings take `accent1`; slots `accent1` … `accent6`, `dk1`,
-  `dk2`, `lt1`, `lt2`; `major-font` — headings, `minor-font` — text.
-- A `<shape>` without `position:absolute` stands at its paragraph, text goes above and below it — a title block or a
-  colored plate. With `position:absolute` it covers the text: avoid it.
-- `<hr/>` — a line; `<page/>` — a page break; `<section size="A4-landscape"/>` — a section with its own page size;
-  `<chart>` — a native Office chart; `<img src="file.png"/>` with the attachment in `objects` — a picture.
-- In a Word header or footer, `<page/>` is a page number. For example,
-  `<footer><span style="font-size:12pt;color:#1B2A4A"><page/></span></footer>` styles the number.
-  Paragraphs and tables in a header or footer follow the order in the markup. Use `<thead>` for table rows
-  that should repeat across pages.
-- Put a header or footer inside a `<section>` to give that section its own version. The variants are
-  `type="default"`, `type="first"` and `type="even"`. Later sections inherit the corresponding version.
-  An empty tag such as `<footer type="first"/>` gives that slot an empty footer. Use `first-page="true"`
-  on the section to activate the first-page variants explicitly. Supplying a first variant also activates them.
-  When even variants are enabled in a new file, an even slot without a version is blank.
-- Colors: `#RRGGBB`, `#RGB`, `rgb()`, names (`navy`, `teal`, `orange` …). Lengths: `pt`, `mm`, `cm`, `in`, `px`.
-- Properties on a container (`ul`, `ol`, `div`, `table`, `tr`) pass to its paragraphs. Set shared declarations in
-  `<style>` and apply them with `class=`. Check the tool's warnings for properties the output format cannot express.
-- A property the format cannot express does not stop the document: the file is made, and the tool lists under it
-  what did not apply (`[IGNORED] docx <span>: style text-align: …`). Read the list: move that property to where it
-  works (here — to the `<p>`) or drop it; do not drop the rest of the design.
+Use the new visible attachment name from the feed in `read_document` to verify both values on Sales.
+For styles and merged cells see `describe_package` section `xlsx_more`.
+For Word, open the checked DOCX with `docx.Document(path)`, adjust the selected paragraphs and save a copy
+(see `docx_more` and the spacing example in `references/docx-layout.md`).
+For PowerPoint, open `pptx.Presentation(path)`, update the relevant shapes on the selected slides, save to
+a fresh output name and render those slides (see `pptx_more` and `references/pptx-layout.md`).
+For PDF page operations consult `pdf_more`.
 
 ### Insert a picture
 

@@ -190,3 +190,16 @@ class DocumentWorkflowTest(SkillsStandCase):
         self.assertIn('readable', ''.join(chunk.text for chunk in answer))
         refused = await self._checked(agent, 'run_python', args + (('paths', path + ' rw'),))
         self.assertIn('refused by the pre-launch check', ''.join(chunk.text for chunk in refused))
+
+    async def test_worker_revises_markdown_with_documents_making_alone(self):
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        path = os.path.join(self.workspace, 'minutes.md')
+        world.write_bytes(path, b'# Meeting\nDraft\n')
+        await self._say(agent, 'tool: apply_diff\npath: minutes.md\ndiff: |\n  <<<<<<< SEARCH\n'
+                               '  Draft\n  =======\n  Reviewed\n  >>>>>>> REPLACE', 'apply_diff')
+        [excerpt] = await self._say(agent, 'tool: read_file_lines\npath: minutes.md\nfrom_line: 2\n'
+                                          'to_line: 2\nline_numbers: false', 'read_file_lines')
+        self.assertIn('Reviewed', ''.join(chunk.text for chunk in excerpt))
+        with open(path, 'rb') as source:
+            self.assertEqual(source.read(), b'# Meeting\nReviewed\n')

@@ -78,7 +78,7 @@ SKILLS = {
                          {'create_document', 'create_document_gost', 'convert_document', 'edit_document',
                           'add_office_chart', 'add_office_shape', 'plot_chart', 'plot_3d', 'plot_stat',
                           'render_formula', 'generate_qr', 'generate_barcode', 'merge_pdf', 'split_pdf',
-                          'get_metadata', 'read_document', 'render_page', 'render_pages_overview'},
+                          'get_metadata', 'read_document', 'search_document', 'render_page', 'render_pages_overview'},
                          FACADES['documents'], DOCUMENT_MAKE_COMMANDS),
     # решение владельца 13.11: навык моделирования — ядро тулов (описания тулов — десятки тысяч токенов контекста
     # агента), прочее — соседними навыками по намерению
@@ -383,8 +383,8 @@ def _blocks(section):
     return out
 
 
-def _file_read_tools():
-    path = os.path.join(ROOT, 'modules', 'files', '.skills', 'files-read', 'SKILL.md')
+def _file_tools(skill):
+    path = os.path.join(ROOT, 'modules', 'files', '.skills', skill, 'SKILL.md')
     with open(path, encoding='utf-8') as stream:
         match = FENCE.search(stream.read())
     if match is None:
@@ -410,8 +410,10 @@ def skill_block(skill):
                                                                             else t not in names)]
     parts = [tools[t] for t in chosen]
     if module == 'documents':
-        file_tools = _file_read_tools()
-        parts.extend(file_tools.values() if skill == 'documents-reading' else (file_tools['read_binary_file'],))
+        parts.extend(_file_tools('files-read').values())
+        if skill == 'documents-making':
+            writable = _file_tools('files')
+            parts.extend(writable[name] for name in ('apply_diff', 'write_file'))
     modes = ('r',) if skill == 'documents-reading' else ('r', 'w', 'rw')
     if facades:
         parts.append(_render(*door_python(facades, modes)))

@@ -83,3 +83,18 @@ to verify their labels and destinations.
   `docx.Document(source_path)`, append the picture with `doc.add_picture(image_path)` and give it a caption in the
   next paragraph. Save the result to `output_dir + "/report.docx"`. Use a native `<chart>` if the data must be
   editable in Word.
+
+## Sections and inherited formatting
+
+- In a Word header or footer, `<page/>` is a page number. For example,
+  `<footer><span style="font-size:12pt;color:#1B2A4A"><page/></span></footer>` styles the number.
+  Paragraphs and tables in a header or footer follow the order in the markup. Use `<thead>` for table rows
+  that should repeat across pages.
+- Put a header or footer inside a `<section>` to give that section its own version. The variants are
+  `type="default"`, `type="first"` and `type="even"`. Later sections inherit the corresponding version.
+  An empty tag such as `<footer type="first"/>` gives that slot an empty footer. Use `first-page="true"`
+  on the section to activate the first-page variants explicitly. Supplying a first variant also activates them.
+  When even variants are enabled in a new file, an even slot without a version is blank.
+- Colors: `#RRGGBB`, `#RGB`, `rgb()`, names (`navy`, `teal`, `orange` …). Lengths: `pt`, `mm`, `cm`, `in`, `px`.
+- Properties on a container (`ul`, `ol`, `div`, `table`, `tr`) pass to its paragraphs. Set shared declarations in
+  `<style>` and apply them with `class=`. Check the tool's warnings for properties the output format cannot express.

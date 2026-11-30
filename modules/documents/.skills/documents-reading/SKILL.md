@@ -8,6 +8,14 @@ description: Reads and searches PDF, DOCX, XLSX, PPTX, Markdown and plain text. 
 
 You find what the task asks for in documents and quote it with its place. You change nothing.
 
+Choose the shortest route to the evidence:
+- For one question use a tool: search the document, read the matching page or sheet and quote its location.
+  For Markdown or plain text use the file readers directly.
+- For repeated checks across sheets, slides or tables use a short `run_python` script with `packages: Documents`.
+  Inspect a section through `describe_package`: `docx_more`, `xlsx_more`, `pptx_more` or `pdf_more`.
+- For a standard file operation use `run_shell_command`. For example, declare `commands: pdftotext` and
+  `paths: report.pdf r`, then run `pdftotext -layout -f 3 -l 5 report.pdf -` to read columns on those pages.
+
 ## Tools you get and their limits
 
 - `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
@@ -1420,9 +1428,8 @@ Use physical page numbers in `pages` for PDF and the Intergentum page layout for
 number for PPTX. For XLSX pass the exact `sheet` name or the sheet's original workbook number in `pages`.
 
 In SafeShell, `pdfinfo` gives the page count and available metadata. `pdftotext -f 3 -l 5 input.pdf -` sends a page range
-to the next command. Add `-layout` to keep the spacing between columns. `markitdown input.pdf -o output.md` writes
-Markdown. `pdftoppm -png`, `pdftocairo -svg` and `pdfimages -png` handle page rendering and embedded images. Use `--help`
-on the applicable command for its supported flags. Declare a writable path when a command writes files.
+to the next command. Add `-layout` to keep the spacing between columns. `pdftoppm -png`, `pdftocairo -svg` and `pdfimages -png` handle page rendering and embedded images. Use `--help`
+on the applicable command for its supported flags. Use stdout for text or get a Markdown attachment with `convert_document`. This skill grants read access to declared paths.
 
 ## Verify
 
