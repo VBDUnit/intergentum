@@ -132,6 +132,30 @@ class ReadingStand(DocumentsStandCase):
         refused = await self.text('read_document', file_path=(two,), pages='5')
         self.assertIn('5', refused)
 
+    async def test_docx_page_and_html_attachment_keep_style_links_and_merged_cells(self):
+        raw = self.engine.create(
+            '<document><h1>Title</h1><p><a href="https://example.org/a?x=1&amp;y=2">'
+            '<span style="font-size:20pt;color:#bc1234;text-decoration:underline">A &amp; B</span></a></p>'
+            '<table><tr><td rowspan="2" colspan="2">Merged</td><td>Top</td></tr>'
+            '<tr><td>Bottom</td></tr></table></document>', to='docx', markup='html')
+        source = (self.chunk(raw, DOCX, 'docx'),)
+        page = await self.text('read_document', file_path=source, format='html', pages='1')
+        attachment = (await self.answer('convert_document', file_path=source, to='html'))[0]
+        exported = (await self.body(attachment)).decode()
+        for content, heading in ((page, 'h1'), (exported, 'h2')):
+            root = ET.fromstring(content)
+            self.assertEqual(root.get('data-page'), '1')
+            self.assertEqual(''.join(root.find(heading).itertext()), 'Title')
+            link = root.find('.//a')
+            self.assertEqual(link.get('href'), 'https://example.org/a?x=1&y=2')
+            self.assertEqual(''.join(link.itertext()), 'A & B')
+            style = link.find('span').get('style').split(';')
+            self.assertCountEqual(style, ['color:#bc1234', 'font-size:20pt', 'text-decoration:underline'])
+            first, second = root.findall('.//table/tr')
+            self.assertEqual([len(first), len(second)], [2, 1])
+            self.assertEqual(first[0].attrib, {'rowspan': '2', 'colspan': '2'})
+            self.assertEqual([''.join(cell.itertext()) for cell in [*first, *second]], ['Merged', 'Top', 'Bottom'])
+
     async def test_a_member_out_of_an_archive_opens_by_bytes(self):
         """Вынутое из архива приходит с подсказкой «двоичные данные»: тул ставит подсказку по байтам копией на том же
         блоке (`kernel_copy_chunk_atomic`) — эффекторы принимают вход по подсказке."""
@@ -351,6 +375,14 @@ class ReadingStand(DocumentsStandCase):
         self.assertIn('After', quiet)
         self.assertIn('secret', marked)
         self.assertIn('Page 2', marked)
+        for mode in ('ignore', 'report', 'extract'):
+            result = self.engine.read(data, fmt='html', pages='2', hidden=mode)
+            section = ET.fromstring(result['text'])
+            finding = section.find('hidden')
+            self.assertEqual('secret' in ''.join(section.itertext()), mode == 'extract')
+            self.assertEqual(result['hidden_found'], mode != 'ignore')
+            if mode != 'ignore':
+                self.assertEqual(finding.get('location'), 'Page 2')
 
     async def test_not_a_document_is_refused_by_bytes(self):
         fake = self.chunk(b'plain text pretending', PDF, 'pdf')

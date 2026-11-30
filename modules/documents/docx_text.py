@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Текстовые представления размещённых блоков DOCX."""
 import re
+from html import escape
 from itertools import groupby
 from urllib.parse import quote
 
@@ -91,6 +92,86 @@ def page_tables(blocks, *, markdown):
             rows = _table_rows(block, markdown)
             if rows and rows[0]:
                 yield rows
+
+
+def _html_runs(spans):
+    pieces = []
+    for style, group in groupby(spans, key=lambda span: span.style):
+        value = escape(''.join(span.text for span in group), quote=False).replace('\n', '<br>')
+        css = []
+        if style.size_half_points:
+            css.append(f'font-size:{style.size_half_points / 2:g}pt')
+        if isinstance(style.color, tuple):
+            css.append('color:#%02x%02x%02x' % style.color)
+        if style.bold:
+            value = f'<strong>{value}</strong>'
+        if style.italic:
+            value = f'<em>{value}</em>'
+        decorations = [name for name, enabled in (('underline', style.underline), ('line-through', style.strike))
+                       if enabled]
+        if decorations:
+            css.append('text-decoration:' + ' '.join(decorations))
+        if css:
+            value = f'<span style="{";".join(css)}">{value}</span>'
+        pieces.append(value)
+    return ''.join(pieces)
+
+
+def _html_inline(block):
+    pieces = []
+    for target, group in groupby((span for span in block.spans if not span.hidden), key=lambda span: span.link):
+        value = _html_runs(group)
+        # Only document anchors and ordinary navigable addresses become active links.
+        if target:
+            attr = 'href' if re.match(r'^(?:https?://|mailto:|#)', target, re.I) else 'data-href'
+            value = f'<a {attr}="{escape(target, quote=True)}">{value}</a>'
+        pieces.append(value)
+    return ''.join(pieces)
+
+
+def _html_table(table):
+    spans = {(r, c): (h, w) for r, c, h, w in table.merges}
+    covered = {(r, c) for top, left, h, w in table.merges
+               for r in range(top, top + h) for c in range(left, left + w) if (r, c) != (top, left)}
+    rows = []
+    for r, row in enumerate(table.rows):
+        tag = 'th' if r in table.headers else 'td'
+        cells = []
+        for c, blocks in enumerate(row):
+            if (r, c) in covered:
+                continue
+            h, w = spans.get((r, c), (1, 1))
+            extent = (f' rowspan="{h}"' if h > 1 else '') + (f' colspan="{w}"' if w > 1 else '')
+            cells.append(f'<{tag}{extent}>{page_html(blocks)}</{tag}>')
+        rows.append('<tr>' + ''.join(cells) + '</tr>')
+    return '<table>' + ''.join(rows) + '</table>'
+
+
+def _list_tag(block):
+    if isinstance(block, microviz.DocxSourceParagraph) and block.marker:
+        return 'ol' if re.fullmatch(r'\d+[.)]', block.marker) else 'ul'
+    return ''
+
+
+def page_html(blocks, heading_offset=0):
+    parts = []
+    for list_tag, group in groupby(blocks, key=_list_tag):
+        if list_tag:
+            items = []
+            for block in group:
+                number = f' value="{block.marker[:-1]}"' if list_tag == 'ol' else ''
+                items.append(f'<li{number}>{_html_inline(block)}</li>')
+            parts.append(f'<{list_tag}>' + ''.join(items) + f'</{list_tag}>')
+            continue
+        for block in group:
+            if isinstance(block, microviz.DocxSourceTable):
+                parts.append(_html_table(block))
+            else:
+                value = _html_inline(block)
+                if value:
+                    tag = f'h{min(6, block.heading + heading_offset)}' if block.heading else 'p'
+                    parts.append(f'<{tag}>{value}</{tag}>')
+    return '\n'.join(parts)
 
 
 def page_findings(blocks):

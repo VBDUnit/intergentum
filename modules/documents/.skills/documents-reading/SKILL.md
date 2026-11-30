@@ -28,7 +28,9 @@ print the selected range and the match count per batch so an empty result can be
 - `get_metadata` — the format and the number of pages: look before reading.
 - `search_document` — find a phrase; `read_document` — read pages, or the parts that answer a question (`context`).
 - `find_documents` — search documents and supported archive members in a working-directory folder. Use `extensions` to narrow the search and check any skipped files.
-- `convert_document` — export one document to a Markdown or HTML attachment.
+- `convert_document` — export one document to a Markdown or HTML attachment. For Word, use HTML export
+  to inspect hyperlinks, visible character formatting and merged table cells by page. To inspect just
+  one Word page, use `read_document(format="html", pages="2", file_path="<name>")`.
 - `read_file`, `read_file_lines`, `read_file_part` — read Markdown and plain text from the working directory or a
   virtual file. `get_markdown_toc` lists headings. `read_markdown_section` reads a named section. `search_files`
   searches files by name or content. Use these on original files or an exported attachment in the feed.

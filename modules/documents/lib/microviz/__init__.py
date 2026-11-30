@@ -36846,12 +36846,23 @@ def _table_slice(placed, box):
 
 # ---- docx_source ----
 @dataclass(frozen=True)
+class DocxSourceRunStyle:
+    color: tuple
+    size_half_points: int
+    bold: bool
+    italic: bool
+    underline: bool
+    strike: bool
+
+
+@dataclass(frozen=True)
 class DocxSourceSpan:
     text: str
     link: str = ""
     bold: bool = False
     italic: bool = False
     hidden: str = ""
+    style: DocxSourceRunStyle = None
 
 
 @dataclass(frozen=True)
@@ -36865,6 +36876,8 @@ class DocxSourceParagraph:
 class DocxSourceTable:
     """Строки таблицы, ячейки содержат блоки, в том числе вложенные таблицы."""
     rows: tuple
+    merges: tuple = ()  # (row, column, rowspan, colspan) within this page
+    headers: tuple = ()
 
 
 def _docx_source_spans(lines, links, background, org):
@@ -36879,7 +36892,11 @@ def _docx_source_spans(lines, links, background, org):
                 vanish, size / 2 if size else None, getattr(props, "color", None),
                 getattr(props, "shading", None) or paragraph_bg or background)
             link = ref if ref and ref.startswith("#") else links.get(ref, "")
-            yield DocxSourceSpan(text, link, bold, italic, hidden or "")
+            underline = getattr(props, "underline", None)
+            style = DocxSourceRunStyle(getattr(props, "color", None), size, bool(getattr(props, "bold", False)),
+                                       bool(getattr(props, "italic", False)), bool(underline and underline != "none"),
+                                       bool(getattr(props, "strike", False) or getattr(props, "dstrike", False)))
+            yield DocxSourceSpan(text, link, bold, italic, hidden or "", style)
 
 
 def _docx_source_paragraph(lines, links, background, org, prefix=()):
@@ -36894,12 +36911,28 @@ def _docx_source_paragraph(lines, links, background, org, prefix=()):
 def _docx_source_table(table, links, background, org):
     org.stress(1)
     rows = []
-    for row in table.rows:
+    merges = {}
+    headers = []
+    active = {}
+    for index, row in enumerate(table.rows):
+        following = {}
+        if row.is_header:
+            headers.append(index)
         org.stress(1)
         cells = [()] * len(table.widths)
         for cell in row.cells:
             org.stress(1)
-            if cell.merge_continue or cell.column >= len(cells):
+            if cell.column >= len(cells):
+                continue
+            width = min(cell.grid_span, len(cells) - cell.column)
+            key = (cell.column, width)
+            anchor = active.get(key, (index, cell.column)) if cell.merge_continue else (index, cell.column)
+            if cell.merge_start or cell.merge_continue:
+                following[key] = anchor
+            height = index - anchor[0] + 1
+            if height > 1 or width > 1:
+                merges[anchor] = (height, width)
+            if cell.merge_continue:
                 continue
             cell_bg = cell.shading or background
             blocks = []
@@ -36914,7 +36947,9 @@ def _docx_source_table(table, links, background, org):
                     blocks.append(block)
             cells[cell.column] = tuple(blocks)
         rows.append(tuple(cells))
-    return DocxSourceTable(tuple(rows)) if rows else None
+        active = following
+    spans = tuple((*anchor, *extent) for anchor, extent in merges.items())
+    return DocxSourceTable(tuple(rows), spans, tuple(headers)) if rows else None
 
 
 def _docx_source_paragraphs(laid, links, background, org):

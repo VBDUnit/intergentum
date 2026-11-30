@@ -140,8 +140,9 @@ def page_indexes(spec, count):
 @dataclass(frozen=True)
 class _TextSection:
     unit: object
-    markdown: str
+    text: str
     hidden_found: bool = False
+    format: str = 'markdown'
 
 
 def _read_limits(hidden, marks, show_uncertain):
@@ -185,21 +186,23 @@ def _docx_units(doc, pages):
         yield microread.SourceUnit(index + 1, 'page'), microviz.docx_page_source(view, index)
 
 
-def _docx_texts(doc, pages, hidden, indexed):
+def _docx_texts(doc, pages, hidden, indexed, fmt):
     from modules.documents import docx_text
     microread = libs()[0]
     sections = []
     mode = microread.Mode(hidden)
     mark = microread.findings_html if doc.limits.hidden_marks == 'html' else microread.findings_markdown
     for unit, blocks in _docx_units(doc, pages):
-        pieces = [docx_text.page_text(blocks, markdown=True, heading_offset=int(indexed))]
+        body = (docx_text.page_html(blocks, heading_offset=int(indexed)) if fmt == 'html' else
+                docx_text.page_text(blocks, markdown=True, heading_offset=int(indexed)))
+        pieces = [body]
         masked = False
         if mode is not microread.Mode.IGNORE:
             for kind, content in docx_text.page_findings(blocks):
                 finding = microread.Finding(kind, content, _section_label(unit))
                 masked |= finding.category is microread.Category.MASKED
                 pieces.append(mark(finding, mode, doc.organism))
-        sections.append(_TextSection(unit, '\n\n'.join(piece for piece in pieces if piece), masked))
+        sections.append(_TextSection(unit, '\n\n'.join(piece for piece in pieces if piece), masked, fmt))
     return sections
 
 
@@ -233,42 +236,47 @@ def _open_content(data, fmt, hidden, show_uncertain, password):
         raise
 
 
-def _text_sections(doc, pages, hidden, indexed, *, addressed=False):
+def _text_sections(doc, pages, hidden, indexed, *, fmt, addressed=False):
     if doc.format == 'docx':
         if pages or indexed or addressed:
-            return _docx_texts(doc, pages, hidden, indexed)
+            return _docx_texts(doc, pages, hidden, indexed, fmt)
         return [_flat_docx_text(doc)]
     return _source_texts(doc, pages)
 
 
-def _section_markdown(section, indexed):
+def _section_text(section, indexed, native_html):
+    if native_html:
+        heading = f'<h1>{escape(_section_label(section.unit))}</h1>' if indexed else ''
+        content = heading + section.text
+        return f'<section data-page="{section.unit.number}">{content}</section>' if content else ''
     if indexed and section.unit is not None:
-        return f'# {_text(_section_label(section.unit))}\n\n{section.markdown}'
-    return section.markdown
+        return f'# {_text(_section_label(section.unit))}\n\n{section.text}'
+    return section.text
 
 
-def _serialize_text(doc, fmt, markdown):
-    if fmt == 'html':
-        return registry().need('markup', 'markdown').to_html(markdown, None, doc.organism)
-    return markdown
+def _serialize_text(doc, fmt, sections, indexed):
+    native_html = fmt == 'html' and all(section.format == 'html' for section in sections)
+    text = '\n\n'.join(_section_text(section, indexed, native_html) for section in sections)
+    if fmt == 'html' and not native_html:
+        return registry().need('markup', 'markdown').to_html(text, None, doc.organism)
+    return text
 
 
 def read(data, *, fmt='markdown', pages='', hidden='ignore', indexed=False, show_uncertain=True, password=None):
     """Текст документа и число выбранных исходных единиц."""
     doc = _open_content(data, fmt, hidden, show_uncertain, password)
-    sections = _text_sections(doc, pages, hidden, indexed)
-    pieces = [_section_markdown(section, indexed) for section in sections if indexed or section.markdown]
-    return {'text': _serialize_text(doc, fmt, '\n\n'.join(pieces)), 'format': doc.format, 'blocks': len(pieces),
+    sections = _text_sections(doc, pages, hidden, indexed, fmt=fmt)
+    pieces = [section for section in sections if indexed or section.text]
+    return {'text': _serialize_text(doc, fmt, pieces, indexed), 'format': doc.format, 'blocks': len(pieces),
             'hidden_found': any(section.hidden_found for section in sections)}
 
 
 def read_sections(data, *, fmt='markdown', pages='', hidden='ignore', indexed=False, show_uncertain=True):
     """Текст и адрес каждой исходной единицы, включая пустые страницы, слайды и листы."""
     doc = _open_content(data, fmt, hidden, show_uncertain, None)
-    for section in _text_sections(doc, pages, hidden, indexed, addressed=True):
+    for section in _text_sections(doc, pages, hidden, indexed, fmt=fmt, addressed=True):
         unit = section.unit
-        yield {'text': _serialize_text(doc, fmt, _section_markdown(section, indexed)),
-               'source': _section_label(unit),
+        yield {'text': _serialize_text(doc, fmt, [section], indexed), 'source': _section_label(unit),
                'source_unit': {'kind': unit.kind, 'number': unit.number, 'name': unit.name},
                'hidden_found': section.hidden_found}
 
@@ -313,7 +321,7 @@ def tables(data, *, pages='', table_format='markdown', show_uncertain=True, pass
                     for rows in docx_text.page_tables(blocks, markdown=table_format == 'markdown'))
     else:
         sections = ((_section_label(section.unit), rows) for section in _source_texts(doc, pages)
-                    for rows in markdown_tables(section.markdown))
+                    for rows in markdown_tables(section.text))
     made, locations = [], []
     for location, rows in sections:
         locations.append(location)
@@ -437,7 +445,7 @@ def search_document(data, query, *, pages='', snippet=160, limit=50, show_uncert
         from modules.documents import docx_text
         units = ((unit, docx_text.page_text(blocks, markdown=False)) for unit, blocks in _docx_units(doc, pages))
     else:
-        units = ((section.unit, section.markdown) for section in _source_texts(doc, pages))
+        units = ((section.unit, section.text) for section in _source_texts(doc, pages))
     matches = []
     for unit, text in units:
         remaining = limit - len(matches)
