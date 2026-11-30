@@ -75,6 +75,7 @@ class HardwareModuleTests(ToolsAsyncContractCase):
 
         self.assertTrue(state.SETTINGS.collect.cpu_vendor)
         self.assertTrue(state.SETTINGS.collect.gpu_vendor)
+        self.assertTrue(state.SETTINGS.collect.gpu_board_vendor)
         self.assertTrue(state.SETTINGS.collect.display_surround)
         for name in ('os_architecture', 'cpu_logical_count', 'cpu_frequency', 'ram_type'):
             self.assertTrue(getattr(state.SETTINGS.collect, name))
@@ -102,7 +103,7 @@ class HardwareModuleTests(ToolsAsyncContractCase):
         self.assertEqual(state.SESSION.pid, pid)
         outcome = await self.run_tool(kernel, inspector, 'get_hardware_info', ())
         self.assertEqual(outcome.outcome, 'result')
-        expected_defaults = ('cpu_vendor', 'gpu_vendor', 'display_surround', 'os_architecture',
+        expected_defaults = ('cpu_vendor', 'gpu_vendor', 'gpu_board_vendor', 'display_surround', 'os_architecture',
                              'cpu_logical_count', 'cpu_frequency', 'ram_type')
         self.assertTrue(await self.wait_for(lambda: any(
             all('\n' + name in text for name in expected_defaults) and '\ndisplay_hdr_active' not in text

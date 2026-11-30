@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 from . import _smbios
-from ._common import arch, disk, environment, gpu, gpu_vendor, inventory, layer, record, unavailable, vm_model
+from ._common import arch, disk, environment, gpu, gpu_board_vendor, gpu_vendor, inventory, layer, record, unavailable, vm_model
 from ._memory_types import memory_inventory, memory_type
 
 #: Файловые системы с локальным интерфейсом, включая корни контейнеров.
@@ -231,6 +231,8 @@ def gpu_info(fields=None):
         item = gpu(name, vendor_id, device_id, dedicated)
         if 'vendor' in fields:
             item['vendor'] = gpu_vendor(vendor_id)
+        if 'board_vendor' in fields:
+            item['board_vendor'] = gpu_board_vendor(_number(_optional(device / 'subsystem_vendor'), 16))
         items.append(item)
     return inventory(items, pci_limited or drm_limited)
 

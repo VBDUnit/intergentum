@@ -10,7 +10,7 @@ import uuid
 from ctypes import wintypes as W
 
 from . import _smbios
-from ._common import arch, disk, environment, gpu, gpu_vendor, inventory, layer, record, unavailable, vm_model
+from ._common import arch, disk, environment, gpu, gpu_board_vendor, gpu_vendor, inventory, layer, record, unavailable, vm_model
 
 _POINTER = C.c_void_p
 _INVALID_HANDLE = _POINTER(-1).value
@@ -192,6 +192,7 @@ def _release(obj):
 
 def gpu_info(fields=None):
     # hardware-data-source
+    fields = fields or ()
     create = _function('dxgi', 'CreateDXGIFactory1', W.LONG, C.POINTER(_Guid), C.POINTER(_POINTER))
     factory = _POINTER()
     if create(C.byref(_Guid.parse(_FACTORY1)), C.byref(factory)) < 0 or not factory:
@@ -216,8 +217,11 @@ def gpu_info(fields=None):
                 elif not description.flags & 2:           # DXGI_ADAPTER_FLAG_SOFTWARE
                     item = gpu(description.name.strip() or None, description.vendor or None,
                                description.device or None, description.dedicated)
-                    if fields is not None and 'vendor' in fields:
+                    if 'vendor' in fields:
                         item['vendor'] = gpu_vendor(description.vendor)
+                    if 'board_vendor' in fields:
+                        # DXGI SubSysId: идентификатор производителя подсистемы в младших 16 битах.
+                        item['board_vendor'] = gpu_board_vendor(description.subsystem & 0xffff)
                     adapters.append(item)
             finally:
                 _release(adapter)

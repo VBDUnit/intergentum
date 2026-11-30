@@ -82,3 +82,17 @@ def environment(vm, container=None, wsl=None):
 def gpu_vendor(vendor_id):
     return {0x1002: 'AMD', 0x10DE: 'NVIDIA', 0x8086: 'Intel', 0x106B: 'Apple',
             0x13B5: 'Arm', 0x5143: 'Qualcomm'}.get(vendor_id)
+
+
+# PCI vendor IDs, применяемые как идентификаторы производителя подсистемы.
+_GPU_BOARD_VENDORS = {
+    0x1002: 'AMD', 0x1025: 'Acer', 0x1028: 'Dell', 0x103C: 'HP', 0x1043: 'ASUS',
+    0x10DE: 'NVIDIA', 0x1458: 'Gigabyte', 0x1462: 'MSI', 0x1569: 'Palit', 0x1682: 'XFX',
+    0x17AA: 'Lenovo', 0x1849: 'ASRock', 0x196E: 'PNY', 0x19DA: 'Zotac', 0x1DA2: 'Sapphire',
+    0x3842: 'EVGA', 0x8086: 'Intel',
+}
+GPU_BOARD_VENDOR_NAMES = frozenset(_GPU_BOARD_VENDORS.values())
+
+
+def gpu_board_vendor(subsystem_vendor_id):
+    return _GPU_BOARD_VENDORS.get(subsystem_vendor_id)

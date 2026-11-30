@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Закрытый перечень выбираемых характеристик и форма ответа."""
+from ._common import GPU_BOARD_VENDOR_NAMES
 from ._memory_types import RAM_TYPES
 
 # Ручка адаптера, свойство, вид значения. count использует результат перечисления.
@@ -33,6 +34,7 @@ FIELDS = {
     'cpu_vendor': ('cpu_info', 'vendor', 'str'),
     'cpu_logical_count': ('cpu_info', 'logical_count', 'int'),
     'gpu_vendor': ('gpu_info', 'vendor', 'str'),
+    'gpu_board_vendor': ('gpu_info', 'board_vendor', 'gpu_board_vendor'),
     'gpu_vendor_id': ('gpu_info', 'vendor_id', 'int'),
     'gpu_device_id': ('gpu_info', 'device_id', 'int'),
     'gpu_unified_memory': ('gpu_info', 'unified_memory', 'bool'),
@@ -97,6 +99,8 @@ def normalize(kind, value):
         if isinstance(value, str):
             return ''.join(char for char in value if char.isprintable())[:MAX_LABEL].strip() or None
     elif kind == 'memory_type' and isinstance(value, str) and value in RAM_TYPES:
+        return value
+    elif kind == 'gpu_board_vendor' and isinstance(value, str) and value in GPU_BOARD_VENDOR_NAMES:
         return value
     elif kind in ('bytes', 'int') and _integer(value):
         return value

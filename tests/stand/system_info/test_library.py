@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Проверки автономных ручек на текущей ОС и признаки среды из синтетических данных."""
+import ctypes as C
 import platform
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import call, patch
 
 from modules.hardware.lib import system_info
 from modules.hardware.lib.system_info import _linux, _windows
 from modules.hardware.lib.system_info._common import vm_model
+from modules.hardware.lib.system_info.fields import valid_result
 
 
 @unittest.skipUnless(platform.system() in ('Linux', 'Windows', 'Darwin'), 'supported operating systems only')
@@ -70,3 +74,63 @@ class EnvironmentTests(unittest.TestCase):
         with patch.object(_linux, '_text', return_value=mountinfo), patch.object(_linux, 'os') as operating_system:
             self.assertEqual(_linux.system_volume()['status'], 'unavailable')
             operating_system.statvfs.assert_not_called()
+
+
+class GpuBoardVendorTests(unittest.TestCase):
+    def test_windows_uses_low_word_of_subsystem_id_for_each_adapter(self):
+        names = ('gpu_vendor', 'gpu_board_vendor')
+        subsystems = (0xABCD1569, 0x1569FFFF)
+
+        def create(_guid, address):
+            C.cast(address, C.POINTER(C.c_void_p))[0] = 1
+            return 0
+
+        def enumerate_adapter(_factory, index, address):
+            if index == len(subsystems):
+                return 0x887A0002  # DXGI_ERROR_NOT_FOUND
+            C.cast(address, C.POINTER(C.c_void_p))[0] = index + 2
+            return 0
+
+        def describe(adapter, address):
+            value = C.cast(address, C.POINTER(_windows._AdapterDesc)).contents
+            value.vendor = 0x10DE
+            value.subsystem = subsystems[adapter.value - 2]
+            return 0
+
+        methods = {12: enumerate_adapter, 10: describe}
+        with (patch.object(system_info.sys, 'platform', 'win32'),
+              patch.object(_windows, '_function', return_value=create),
+              patch.object(_windows, '_method', side_effect=lambda _, index, *_types: methods[index]),
+              patch.object(_windows, '_release')):
+            report = system_info.collect(names)
+        self.assertTrue(valid_result(report, names))
+        self.assertEqual(report['fields']['gpu_vendor'], {'status': 'ok', 'value': ('NVIDIA', 'NVIDIA')})
+        self.assertEqual(report['fields']['gpu_board_vendor'], {'status': 'partial', 'value': ('Palit', None)})
+
+    def test_linux_reads_subsystem_vendor_only_for_board_vendor(self):
+        with TemporaryDirectory() as directory:
+            device = Path(directory).resolve()
+            for name, value in (('class', '0x030000'), ('vendor', '0x10de'), ('subsystem_vendor', '0x1569')):
+                (device / name).write_text(value, encoding='ascii')
+            directories = {'/sys/bus/pci/devices': ([device], False), '/sys/class/drm': ([], False)}
+            with (patch.object(system_info.sys, 'platform', 'linux'),
+                  patch.object(_linux, '_entries', side_effect=directories.__getitem__),
+                  patch.object(_linux, '_optional', wraps=_linux._optional) as read):
+                chipset = system_info.collect(('gpu_vendor',))
+                self.assertNotIn(call(device / 'subsystem_vendor'), read.call_args_list)
+                read.reset_mock()
+                board = system_info.collect(('gpu_board_vendor',))
+                self.assertIn(call(device / 'subsystem_vendor'), read.call_args_list)
+                self.assertNotIn(call(device / 'vendor'), read.call_args_list)
+        self.assertEqual(chipset['fields'], {'gpu_vendor': {'status': 'ok', 'value': ('NVIDIA',)}})
+        self.assertEqual(board['fields'], {'gpu_board_vendor': {'status': 'ok', 'value': ('Palit',)}})
+
+    def test_macos_board_vendor_is_unsupported_without_probing_gpu(self):
+        with patch.object(system_info.sys, 'platform', 'darwin'), patch.object(system_info, '_read') as read:
+            report = system_info.collect(('gpu_board_vendor',))
+        read.assert_not_called()
+        self.assertEqual(report['fields'], {'gpu_board_vendor': {'status': 'unsupported', 'value': None}})
+
+    def test_board_vendor_wire_value_must_be_a_known_name(self):
+        report = {'scope': 'visible_os', 'fields': {'gpu_board_vendor': {'status': 'ok', 'value': ('0x1569',)}}}
+        self.assertFalse(valid_result(report, ('gpu_board_vendor',)))

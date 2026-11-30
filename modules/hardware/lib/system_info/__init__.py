@@ -65,7 +65,9 @@ def collect(fields):
     """Прочитать выбранные поля и вернуть только их безопасное представление."""
     if not valid_names(fields):
         raise ValueError('invalid hardware fields')
-    unsupported = WINDOWS_DISPLAY_FIELDS if sys.platform != 'win32' else ()
+    unsupported = WINDOWS_DISPLAY_FIELDS if sys.platform != 'win32' else frozenset()
+    if sys.platform != 'win32' and not sys.platform.startswith('linux'):
+        unsupported = unsupported | {'gpu_board_vendor'}
     groups = {}
     for name in fields:
         if name in unsupported:

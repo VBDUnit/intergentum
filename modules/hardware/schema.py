@@ -34,6 +34,7 @@ class CollectSettings:
     cpu_vendor: bool = True
     cpu_logical_count: bool = True
     gpu_vendor: bool = True
+    gpu_board_vendor: bool = True
     gpu_vendor_id: bool = False
     gpu_device_id: bool = False
     gpu_unified_memory: bool = False

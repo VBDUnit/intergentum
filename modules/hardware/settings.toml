@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 
+#@ title = { ru = "Железный модуль", en = "Hardware" }
 #@ help = { ru = "Модуль позволяет агентам получать информацию об аппаратном обеспечении, на котором работает система.", en = "Lets agents get information about the hardware on which the system is running." }
 
 [module]
@@ -123,6 +124,11 @@ cpu_logical_count = true
 #@ title = { ru = "Производитель каждого GPU", en = "Gpu vendor" }
 #@ default = true
 gpu_vendor = true
+
+#@ title = { ru = "Производитель видеокарты", en = "Graphics card manufacturer" }
+#@ help = { ru = "Название производителя платы по идентификатору подсистемы PCI в Windows и Linux.", en = "Board manufacturer name from the PCI subsystem vendor ID on Windows and Linux." }
+#@ default = true
+gpu_board_vendor = true
 
 #@ title = { ru = "Неуникальный идентификатор производителя GPU", en = "Gpu vendor id" }
 #@ default = false

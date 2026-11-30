@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Железный модуль", en = "Hardware" }
+summary = { ru = "Модуль позволяет агентам получать информацию об аппаратном обеспечении, на котором работает система.", en = "Lets agents get information about the hardware on which the system is running." }
