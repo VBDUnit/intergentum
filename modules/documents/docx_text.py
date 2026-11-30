@@ -103,6 +103,8 @@ def _html_runs(spans):
             css.append(f'font-size:{style.size_half_points / 2:g}pt')
         if isinstance(style.color, tuple):
             css.append('color:#%02x%02x%02x' % style.color)
+        if isinstance(style.background, tuple):
+            css.append('background-color:#%02x%02x%02x' % style.background)
         if style.bold:
             value = f'<strong>{value}</strong>'
         if style.italic:

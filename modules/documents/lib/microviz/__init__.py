@@ -25439,6 +25439,9 @@ def _w_run_xml(run, flow, ctx, page_field=False):
                                "has no text to format")
         return '<w:r><w:br w:type="page"/></w:r>'
     if run.kind == "img":
+        if ctx.get("shape_text"):
+            skip_office_picture(run.node, "docx", "place the picture in a paragraph outside the shape", flow.budget)
+            return ""
         return _img_run_xml(run.node, ctx, flow.budget) or ""
     rpr = _w_rpr(run.style, run.bg, flow, run.node, bg_origin=run.bg_origin)
     if run.kind == "br":
@@ -25558,8 +25561,14 @@ def _floating_shape(node, sid, flow, ctx):
                         (css_hex(b[3]) if len(b) > 3 else None) or "000000", 0.4)
 
     # текст фигуры — прогоны потока (вычисленный стиль, CSS-наследование)
-    runs = flow.runs(node, style)
+    paragraphs = []
+    shape_ctx = dict(ctx, shape_text=True)
     align = str(style.get("text-align", "center"))
+
+    for block in flow.blocks(node):
+        if not isinstance(block, Para):
+            raise UnsupportedError("docx: <%s> inside a shape needs a separate document block" % block.node.tag)
+        paragraphs.append(_w_para_xml(block, flow, shape_ctx, ctx.get("page_field", False), align))
 
     sp_pr = (prst_geom(geom, adjust) + fill + stroke + (effect or ""))
     wsp = ('<wps:wsp><wps:cNvSpPr/><wps:spPr>'
@@ -25568,7 +25577,7 @@ def _floating_shape(node, sid, flow, ctx):
            '<wps:bodyPr rot="0" anchor="ctr" lIns="0" tIns="0" rIns="0" '
            'bIns="0" anchorCtr="0"/></wps:wsp>'
            % (_emu(w), _emu(h), sp_pr,
-              _para_from_body(runs, flow, ctx, node, align)))
+              "".join(paragraphs) or "<w:p/>"))
 
     if absolute:
         frame_h, frame_v, wrap = "page", "page", "<wp:wrapNone/>"
@@ -25594,29 +25603,6 @@ def _floating_shape(node, sid, flow, ctx):
             '<mc:Choice Requires="wps"><w:drawing>%s</w:drawing></mc:Choice>'
             '<mc:Fallback><w:pict/></mc:Fallback>'
             '</mc:AlternateContent></w:r></w:p>' % anchor)
-
-
-def _para_from_body(runs, flow, ctx, node, align="center"):
-    """Абзац внутри txbxContent (в фигуре нужен именно w:p, не a:p).
-
-    Важно обнулить интервалы: docDefaults задаёт w:after=160 для всех абзацев,
-    и без сброса текст в боксе уезжает вверх от центра. spacing after/before=0
-    и line=auto возвращают текст в вертикальный центр."""
-    jc = {"justify": "both"}.get(align, align)
-    if jc not in ("left", "center", "right", "both"):
-        jc = "center"
-    ppr = ('<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" '
-           'w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="%s"/></w:pPr>'
-           % jc)
-    body = []
-    for run in runs:
-        if run.kind == "img":
-            skip_office_picture(run.node, "docx",
-                                "place the picture in a paragraph outside the shape",
-                                flow.budget)
-            continue
-        body.append(run)
-    return "<w:p>%s%s</w:p>" % (ppr, _w_runs_xml(body, flow, ctx))
 
 
 # --------------------------------------------------------------------------
@@ -25746,10 +25732,12 @@ def _w_para_xml(para, flow, ctx, page_field=False, jc_default=None):
         ppr.append(shading)
     spacing = []
     for value, attr in ((box.before, "before"), (box.after, "after")):
+        if value is None and ctx.get("shape_text"):
+            value = 0
         if value is not None:
             spacing.append('w:%s="%d"' % (attr, int(round(max(0.0, value)
                                                            * 20))))
-    lh = st.get("line-height")
+    lh = st.get("line-height", 1 if ctx.get("shape_text") else None)
     if lh is not None:
         if lh <= 0:
             _w_style_issue(st, "line-height", flow, node, "paragraph",
@@ -25760,6 +25748,8 @@ def _w_para_xml(para, flow, ctx, page_field=False, jc_default=None):
     if spacing:
         ppr.append("<w:spacing %s/>" % " ".join(spacing))
     ind = _w_ind(para, flow)
+    if ctx.get("shape_text") and mark is None and "w:firstLine=" not in ind and "w:hanging=" not in ind:
+        ind = (ind + ' w:firstLine="0"').strip()
     if ind:
         ppr.append("<w:ind %s/>" % ind)
     align = st.get("text-align") or jc_default
@@ -36853,6 +36843,7 @@ class DocxSourceRunStyle:
     italic: bool
     underline: bool
     strike: bool
+    background: tuple = None
 
 
 @dataclass(frozen=True)
@@ -36883,20 +36874,25 @@ class DocxSourceTable:
 def _docx_source_spans(lines, links, background, org):
     org.stress(1)
     for line in lines:
-        for text, props in line.source_spans:
-            org.stress(1)
-            ref, paragraph_bg, bold, italic = getattr(props, "source_info", None) or ("", None, False, False)
-            vanish = getattr(props, "vanish", False) or getattr(props, "specVanish", False)
-            size = getattr(props, "size_half_points", None)
-            hidden = docx_hidden_kind(
-                vanish, size / 2 if size else None, getattr(props, "color", None),
-                getattr(props, "shading", None) or paragraph_bg or background)
-            link = ref if ref and ref.startswith("#") else links.get(ref, "")
-            underline = getattr(props, "underline", None)
-            style = DocxSourceRunStyle(getattr(props, "color", None), size, bool(getattr(props, "bold", False)),
-                                       bool(getattr(props, "italic", False)), bool(underline and underline != "none"),
-                                       bool(getattr(props, "strike", False) or getattr(props, "dstrike", False)))
-            yield DocxSourceSpan(text, link, bold, italic, hidden or "", style)
+        yield from _docx_run_spans(line.source_spans, links, background, org)
+
+
+def _docx_run_spans(parts, links, background, org):
+    for text, props in parts:
+        org.stress(1)
+        ref, paragraph_bg, bold, italic = getattr(props, "source_info", None) or ("", None, False, False)
+        vanish = getattr(props, "vanish", False) or getattr(props, "specVanish", False)
+        size = getattr(props, "size_half_points", None)
+        fill = getattr(props, "shading", None) or paragraph_bg or background
+        hidden = docx_hidden_kind(
+            vanish, size / 2 if size else None, getattr(props, "color", None),
+            fill)
+        link = ref if ref and ref.startswith("#") else links.get(ref, "")
+        underline = getattr(props, "underline", None)
+        style = DocxSourceRunStyle(getattr(props, "color", None), size, bool(getattr(props, "bold", False)),
+                                   bool(getattr(props, "italic", False)), bool(underline and underline != "none"),
+                                   bool(getattr(props, "strike", False) or getattr(props, "dstrike", False)), fill)
+        yield DocxSourceSpan(text, link, bold, italic, hidden or "", style)
 
 
 def _docx_source_paragraph(lines, links, background, org, prefix=()):
@@ -36908,7 +36904,40 @@ def _docx_source_paragraph(lines, links, background, org, prefix=()):
     return DocxSourceParagraph(spans, heading, marker) if spans else None
 
 
-def _docx_source_table(table, links, background, org):
+def _textbox_background(holder, inherited, context, org):
+    org.stress(1)
+    shape = holder.parent.parent
+    if shape.ns() == "urn:schemas-microsoft-com:vml":
+        return parse_hex_rgb(shape.get("fillcolor")) or inherited
+    props = shape.first_ns(NS["wps"], "spPr")
+    fill = props.first_ns(NS["a"], "solidFill") if props is not None else None
+    if fill is not None:
+        rgb, alpha = resolve_color(fill, context.theme or {}, budget=org.budget)
+        if isinstance(rgb, tuple):
+            base = inherited or (255, 255, 255)
+            return tuple(round(f * alpha + b * (1 - alpha)) for f, b in zip(rgb, base))
+    return inherited
+
+
+def _docx_graphic_paragraphs(graphics, context, links, background, org):
+    """Текст привязанных к этому фрагменту фигур в области связей их части."""
+    org.stress(1)
+    for graphic in graphics:
+        if graphic.kind == "vml":
+            holders = graphic.node.iter_ns(NS["w"], "txbxContent")
+        elif graphic.kind in ("shape", "group", "canvas"):
+            holders = (item[0] for item in shape_text_holders(graphic.node, graphic.width, org,
+                                                        default_height=graphic.height))
+        else:
+            continue
+        for holder in holders:
+            fill = _textbox_background(holder, background, context, org)
+            for para, parts in shape_text_paragraphs(holder, context, org):
+                spans = tuple(_docx_run_spans(parts, links, fill, org))
+                yield DocxSourceParagraph(spans, docx_heading_level(para, context.styles))
+
+
+def _docx_source_table(table, links, background, org, context):
     org.stress(1)
     rows = []
     merges = {}
@@ -36939,12 +36968,13 @@ def _docx_source_table(table, links, background, org):
             for content in cell.items:
                 if content.table is not None:
                     with org.descend():
-                        block = _docx_source_table(content.table, links, cell_bg, org)
+                        block = _docx_source_table(content.table, links, cell_bg, org, context)
                 else:
                     lines = content.laid.lines if content.laid is not None else ()
                     block = _docx_source_paragraph(lines, links, cell_bg, org)
                 if block is not None:
                     blocks.append(block)
+                blocks.extend(_docx_graphic_paragraphs(content.graphics, context, links, cell_bg, org))
             cells[cell.column] = tuple(blocks)
         rows.append(tuple(cells))
         active = following
@@ -36962,23 +36992,24 @@ def _docx_source_paragraphs(laid, links, background, org):
             yield block
 
 
-def _docx_source_decoration(part, scopes, background, org):
+def _docx_source_decoration(part, scopes, background, org, context):
     org.stress(1)
     if part is None:
         return
     links = scopes.get(part.source_part, {})
-    yield from _docx_source_items(part.items, links, background, org)
+    yield from _docx_source_items(part.items, links, background, org, context)
 
 
-def _docx_source_items(items, links, background, org):
+def _docx_source_items(items, links, background, org, context):
     for item in items:
         if item.table is not None:
-            block = _docx_source_table(item.table, links, background, org)
+            block = _docx_source_table(item.table, links, background, org, context)
         else:
             block = _docx_source_paragraph(item.source_lines, links, background, org,
                                            item.source_prefix)
         if block is not None:
             yield block
+        yield from _docx_graphic_paragraphs(item.graphics, context, links, background, org)
 
 
 def docx_source_of_page(laid, index, org):
@@ -36987,12 +37018,12 @@ def docx_source_of_page(laid, index, org):
     page = laid.pages[index]
     links = laid.source_links.get("word/document.xml", {})
     background = getattr(page.background, "color", None)
-    yield from _docx_source_decoration(page.header, laid.source_links, background, org)
-    yield from _docx_source_items(page.items, links, background, org)
+    yield from _docx_source_decoration(page.header, laid.source_links, background, org, page.resolve_context)
+    yield from _docx_source_items(page.items, links, background, org, page.resolve_context)
     note_links = laid.source_links.get("word/footnotes.xml", {})
     for note in page.footnotes:
         yield from _docx_source_paragraphs(note.laid, note_links, background, org)
-    yield from _docx_source_decoration(page.footer, laid.source_links, background, org)
+    yield from _docx_source_decoration(page.footer, laid.source_links, background, org, page.resolve_context)
 
 # ---- docx_watermark ----
 _VML_NS = "urn:schemas-microsoft-com:vml"
@@ -41278,104 +41309,11 @@ def _paint_shape_text(graphic, x, y, page, org):
     """
     org.stress(1)
     out = []
-    for holder, box, dx, dy, box_height, body in _text_holders(
+    for holder, box, dx, dy, box_height, body in shape_text_holders(
             graphic.node, graphic.width, org, default_height=graphic.height):
         out.extend(_one_shape_text(holder, box, x + dx, y + dy, page,
                                    box_height, body, org=org))
     return out
-
-
-def _text_holders(node, default_width, org, offset=(0.0, 0.0),
-                  default_height=0.0):
-    """Все `w:txbxContent` внутри узла: (текст, ширина, сдвиг x, сдвиг y).
-
-    У каждой фигуры группы СВОЁ место, заданное в `a:xfrm/a:off`. Без
-    него весь текст группы печатается в одной точке — так подписи
-    диаграммы, собранной из фигур, сливались в чёрную кашу.
-
-    Вложенная группа — уровень глубже ОБЩИМ счётчиком существа (канон
-    §15); прежде стена «глубже 8» молча теряла текст фигур.
-    """
-    org.stress(1)
-    if node is None:
-        return []
-    out = []
-    width = _shape_width(node) or default_width
-    height = _shape_height(node) or default_height
-    shift = _shape_offset(node) or offset
-    for child in node.elements():
-        local = child.local()
-        if local == "txbx":
-            holder = child.first_ns(NS["w"], "txbxContent")
-            if holder is not None:
-                # `wps:bodyPr` — СОСЕД `wps:txbx` внутри фигуры, а не
-                # родитель текста. Ищем его здесь, где видны оба.
-                out.append((holder, width, shift[0], shift[1], height,
-                            _body_props(node)))
-        elif local in ("wsp", "wgp", "grpSp", "sp"):
-            with org.descend():
-                out.extend(_text_holders(child, width, org, shift, height))
-    return out
-
-
-def _shape_offset(node):
-    """Смещение фигуры из `a:xfrm/a:off`, в пунктах, или None.
-
-    В группе координаты дочерних фигур заданы в системе группы
-    (`a:chOff`/`a:chExt`), но для размещения текста достаточно
-    собственного `a:off`: он уже в нужных единицах.
-    """
-    for child in node.elements():
-        if child.local() not in ("spPr", "grpSpPr"):
-            continue
-        xfrm = next((el for el in child.elements()
-                     if el.local() == "xfrm"), None)
-        if xfrm is None:
-            continue
-        off = next((el for el in xfrm.elements() if el.local() == "off"),
-                   None)
-        if off is None:
-            continue
-        try:
-            return (float(off.get("x")) / 12700.0,
-                    float(off.get("y")) / 12700.0)
-        except (TypeError, ValueError):
-            return None
-    return None
-
-
-def _shape_height(node):
-    """Высота фигуры из `a:xfrm/a:ext`, в пунктах.
-
-    Нужна для вертикального выравнивания текста: без неё нельзя
-    посчитать, сколько места остаётся над и под ним.
-    """
-    return _shape_extent(node, "cy")
-
-
-def _shape_width(node):
-    """Ширина фигуры из `a:xfrm/a:ext`, в пунктах."""
-    return _shape_extent(node, "cx")
-
-
-def _shape_extent(node, attribute):
-    """Размер фигуры по одной оси: `cx` или `cy`."""
-    for child in node.elements():
-        if child.local() not in ("spPr", "grpSpPr"):
-            continue
-        xfrm = next((el for el in child.elements()
-                     if el.local() in ("xfrm", "grpSpPr")), None)
-        if xfrm is None:
-            continue
-        ext = next((el for el in xfrm.elements() if el.local() == "ext"),
-                   None)
-        if ext is None:
-            continue
-        try:
-            return float(ext.get(attribute)) / EMU_PER_PT
-        except (TypeError, ValueError):
-            return None
-    return None
 
 
 def _one_shape_text(holder, width, x, y, page, box_height=0.0,
@@ -41386,27 +41324,8 @@ def _one_shape_text(holder, width, x, y, page, box_height=0.0,
     context = getattr(page, "resolve_context", None)
     if context is None:
         return []
-    # Фрагмент вырван из документа, и объявления пространств имён
-    # остались снаружи. Без них разбор не узнаёт `w:jc`, `w:spacing` и
-    # прочие свойства абзаца: текст фигуры выходил всегда слева, хотя
-    # в разметке стоит выравнивание по центру.
-    fragment = serialize(holder)
-    if "xmlns:w=" not in fragment:
-        fragment = fragment.replace(
-            "<w:txbxContent>",
-            '<w:txbxContent xmlns:w="%s">' % NS["w"], 1)
-
-    paragraphs = []
-    for block in parse_body(fragment, budget=org.budget):
-        if not hasattr(block, "runs"):
-            continue
-        para = resolve_para_props(block.props, context)
-        parts = [(run.text(),
-                  resolve_run_props(run.props, context,
-                                    para_style_id=para.style_id))
-                 for run in block.runs if not run.is_deleted and run.text()]
-        if parts:
-            paragraphs.append(paragraph_to_engine(para, parts))
+    paragraphs = [paragraph_to_engine(para, parts)
+                  for para, parts in shape_text_paragraphs(holder, context, org)]
     if not paragraphs:
         return []
 
@@ -41425,28 +41344,6 @@ def _one_shape_text(holder, width, x, y, page, box_height=0.0,
     dy = vertical_offset(anchor, inner_height, laid.height) \
         if box_height else 0.0
     return _shift_items(laid.items, x + left, y + top + dy)
-
-
-def _body_props(node):
-    """`wps:bodyPr` фигуры: (anchor, поля) или None.
-
-    Свойства текста — СОСЕД элемента с текстом внутри фигуры, а не его
-    родитель: искать их от текста вверх нельзя.
-    """
-    for child in node.elements():
-        if child.local() != "bodyPr":
-            continue
-        anchor = child.get("anchor")
-        names = ("lIns", "tIns", "rIns", "bIns")
-        insets = []
-        for index, name in enumerate(names):
-            raw = child.get(name)
-            try:
-                insets.append(EMU_PER_PT and finite_float(raw) / EMU_PER_PT)
-            except (TypeError, ValueError):
-                insets.append(DEFAULT_INSETS[index])
-        return (anchor, tuple(insets))
-    return None
 
 
 def _paint_flow_item(out, overlays, item, left, top, page, org, *,
@@ -41837,6 +41734,134 @@ def vertical_offset(anchor, box_height, text_height):
     if anchor in _BOTTOM_ANCHORS:
         return free
     return free / 2.0
+
+
+def shape_text_holders(node, default_width, org, offset=(0.0, 0.0),
+                  default_height=0.0):
+    """Все `w:txbxContent` внутри узла: (текст, ширина, сдвиг x, сдвиг y).
+
+    У каждой фигуры группы СВОЁ место, заданное в `a:xfrm/a:off`. Без
+    него весь текст группы печатается в одной точке — так подписи
+    диаграммы, собранной из фигур, сливались в чёрную кашу.
+
+    Вложенная группа — уровень глубже ОБЩИМ счётчиком существа (канон
+    §15); прежде стена «глубже 8» молча теряла текст фигур.
+    """
+    org.stress(1)
+    if node is None:
+        return []
+    out = []
+    width = _shape_width(node) or default_width
+    height = _shape_height(node) or default_height
+    shift = _shape_offset(node) or offset
+    for child in node.elements():
+        local = child.local()
+        if local == "txbx":
+            holder = child.first_ns(NS["w"], "txbxContent")
+            if holder is not None:
+                # `wps:bodyPr` — СОСЕД `wps:txbx` внутри фигуры, а не
+                # родитель текста. Ищем его здесь, где видны оба.
+                out.append((holder, width, shift[0], shift[1], height,
+                            _body_props(node)))
+        elif local in ("wsp", "wgp", "grpSp", "sp"):
+            with org.descend():
+                out.extend(shape_text_holders(child, width, org, shift, height))
+    return out
+
+
+def _shape_offset(node):
+    """Смещение фигуры из `a:xfrm/a:off`, в пунктах, или None.
+
+    В группе координаты дочерних фигур заданы в системе группы
+    (`a:chOff`/`a:chExt`), но для размещения текста достаточно
+    собственного `a:off`: он уже в нужных единицах.
+    """
+    for child in node.elements():
+        if child.local() not in ("spPr", "grpSpPr"):
+            continue
+        xfrm = next((el for el in child.elements()
+                     if el.local() == "xfrm"), None)
+        if xfrm is None:
+            continue
+        off = next((el for el in xfrm.elements() if el.local() == "off"),
+                   None)
+        if off is None:
+            continue
+        try:
+            return (float(off.get("x")) / 12700.0,
+                    float(off.get("y")) / 12700.0)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _shape_height(node):
+    """Высота фигуры из `a:xfrm/a:ext`, в пунктах.
+
+    Нужна для вертикального выравнивания текста: без неё нельзя
+    посчитать, сколько места остаётся над и под ним.
+    """
+    return _shape_extent(node, "cy")
+
+
+def _shape_width(node):
+    """Ширина фигуры из `a:xfrm/a:ext`, в пунктах."""
+    return _shape_extent(node, "cx")
+
+
+def _shape_extent(node, attribute):
+    """Размер фигуры по одной оси: `cx` или `cy`."""
+    for child in node.elements():
+        if child.local() not in ("spPr", "grpSpPr"):
+            continue
+        xfrm = next((el for el in child.elements()
+                     if el.local() in ("xfrm", "grpSpPr")), None)
+        if xfrm is None:
+            continue
+        ext = next((el for el in xfrm.elements() if el.local() == "ext"),
+                   None)
+        if ext is None:
+            continue
+        try:
+            return float(ext.get(attribute)) / EMU_PER_PT
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def shape_text_paragraphs(holder, context, org):
+    """Абзацы надписи с каскадом и связями исходной части Word."""
+    org.stress(1)
+    for block in parse_body(holder, budget=org.budget):
+        if not hasattr(block, "runs"):
+            continue
+        para = resolve_para_props(block.props, context)
+        parts = [(text, resolve_source_run_props(run, para, context))
+                 for run in block.runs if not run.is_deleted and (text := run.text())]
+        if parts:
+            yield para, parts
+
+
+def _body_props(node):
+    """`wps:bodyPr` фигуры: (anchor, поля) или None.
+
+    Свойства текста — СОСЕД элемента с текстом внутри фигуры, а не его
+    родитель: искать их от текста вверх нельзя.
+    """
+    for child in node.elements():
+        if child.local() != "bodyPr":
+            continue
+        anchor = child.get("anchor")
+        names = ("lIns", "tIns", "rIns", "bIns")
+        insets = []
+        for index, name in enumerate(names):
+            raw = child.get(name)
+            try:
+                insets.append(finite_float(raw) / EMU_PER_PT)
+            except (TypeError, ValueError):
+                insets.append(DEFAULT_INSETS[index])
+        return (anchor, tuple(insets))
+    return None
 
 # ---- viz_cache ----
 class ImageCache:

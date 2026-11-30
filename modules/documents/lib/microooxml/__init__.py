@@ -11078,6 +11078,9 @@ def _w_run_xml(run, flow, ctx, page_field=False):
                                "has no text to format")
         return '<w:r><w:br w:type="page"/></w:r>'
     if run.kind == "img":
+        if ctx.get("shape_text"):
+            skip_office_picture(run.node, "docx", "place the picture in a paragraph outside the shape", flow.budget)
+            return ""
         return _img_run_xml(run.node, ctx, flow.budget) or ""
     rpr = _w_rpr(run.style, run.bg, flow, run.node, bg_origin=run.bg_origin)
     if run.kind == "br":
@@ -11197,8 +11200,14 @@ def _floating_shape(node, sid, flow, ctx):
                         (css_hex(b[3]) if len(b) > 3 else None) or "000000", 0.4)
 
     # текст фигуры — прогоны потока (вычисленный стиль, CSS-наследование)
-    runs = flow.runs(node, style)
+    paragraphs = []
+    shape_ctx = dict(ctx, shape_text=True)
     align = str(style.get("text-align", "center"))
+
+    for block in flow.blocks(node):
+        if not isinstance(block, Para):
+            raise UnsupportedError("docx: <%s> inside a shape needs a separate document block" % block.node.tag)
+        paragraphs.append(_w_para_xml(block, flow, shape_ctx, ctx.get("page_field", False), align))
 
     sp_pr = (prst_geom(geom, adjust) + fill + stroke + (effect or ""))
     wsp = ('<wps:wsp><wps:cNvSpPr/><wps:spPr>'
@@ -11207,7 +11216,7 @@ def _floating_shape(node, sid, flow, ctx):
            '<wps:bodyPr rot="0" anchor="ctr" lIns="0" tIns="0" rIns="0" '
            'bIns="0" anchorCtr="0"/></wps:wsp>'
            % (_emu(w), _emu(h), sp_pr,
-              _para_from_body(runs, flow, ctx, node, align)))
+              "".join(paragraphs) or "<w:p/>"))
 
     if absolute:
         frame_h, frame_v, wrap = "page", "page", "<wp:wrapNone/>"
@@ -11233,29 +11242,6 @@ def _floating_shape(node, sid, flow, ctx):
             '<mc:Choice Requires="wps"><w:drawing>%s</w:drawing></mc:Choice>'
             '<mc:Fallback><w:pict/></mc:Fallback>'
             '</mc:AlternateContent></w:r></w:p>' % anchor)
-
-
-def _para_from_body(runs, flow, ctx, node, align="center"):
-    """Абзац внутри txbxContent (в фигуре нужен именно w:p, не a:p).
-
-    Важно обнулить интервалы: docDefaults задаёт w:after=160 для всех абзацев,
-    и без сброса текст в боксе уезжает вверх от центра. spacing after/before=0
-    и line=auto возвращают текст в вертикальный центр."""
-    jc = {"justify": "both"}.get(align, align)
-    if jc not in ("left", "center", "right", "both"):
-        jc = "center"
-    ppr = ('<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" '
-           'w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="%s"/></w:pPr>'
-           % jc)
-    body = []
-    for run in runs:
-        if run.kind == "img":
-            skip_office_picture(run.node, "docx",
-                                "place the picture in a paragraph outside the shape",
-                                flow.budget)
-            continue
-        body.append(run)
-    return "<w:p>%s%s</w:p>" % (ppr, _w_runs_xml(body, flow, ctx))
 
 
 # --------------------------------------------------------------------------
@@ -11385,10 +11371,12 @@ def _w_para_xml(para, flow, ctx, page_field=False, jc_default=None):
         ppr.append(shading)
     spacing = []
     for value, attr in ((box.before, "before"), (box.after, "after")):
+        if value is None and ctx.get("shape_text"):
+            value = 0
         if value is not None:
             spacing.append('w:%s="%d"' % (attr, int(round(max(0.0, value)
                                                            * 20))))
-    lh = st.get("line-height")
+    lh = st.get("line-height", 1 if ctx.get("shape_text") else None)
     if lh is not None:
         if lh <= 0:
             _w_style_issue(st, "line-height", flow, node, "paragraph",
@@ -11399,6 +11387,8 @@ def _w_para_xml(para, flow, ctx, page_field=False, jc_default=None):
     if spacing:
         ppr.append("<w:spacing %s/>" % " ".join(spacing))
     ind = _w_ind(para, flow)
+    if ctx.get("shape_text") and mark is None and "w:firstLine=" not in ind and "w:hanging=" not in ind:
+        ind = (ind + ' w:firstLine="0"').strip()
     if ind:
         ppr.append("<w:ind %s/>" % ind)
     align = st.get("text-align") or jc_default

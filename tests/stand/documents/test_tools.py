@@ -156,6 +156,50 @@ class ReadingStand(DocumentsStandCase):
             self.assertEqual(first[0].attrib, {'rowspan': '2', 'colspan': '2'})
             self.assertEqual([''.join(cell.itertext()) for cell in [*first, *second]], ['Merged', 'Top', 'Bottom'])
 
+    async def test_word_shape_paragraphs_survive_creation_export_and_reading(self):
+        shape = ('<shape style="position:absolute;left:40pt;top:80pt;width:80pt;height:60pt;background:#123456">'
+                 '<p style="color:#ffffff">First label</p><p style="text-align:right">'
+                 '<a href="https://example.org/label"><b>Linked label</b></a></p></shape>')
+        header = ('<header><shape style="position:absolute;left:1pt;top:2pt;width:80pt;height:24pt">'
+                  '<a href="https://example.org/header">Header label</a></shape></header>')
+        result = await self.answer('create_document', content='<document>' + header + '<p>Body</p>'
+                                   + shape + '</document>', format='docx')
+        source = result[-1]
+        with zipfile.ZipFile(io.BytesIO(await self.body(source))) as package:
+            root = ET.fromstring(package.read('word/document.xml'))
+            first, second = root.findall('.//w:txbxContent/w:p', WML)
+            self.assertEqual(''.join(first.itertext()), 'First label')
+            self.assertEqual(second.find('w:pPr/w:jc', WML).get('{%s}val' % WML['w']), 'right')
+            self.assertIsNotNone(second.find('w:hyperlink/w:r/w:rPr/w:b', WML))
+        html = await self.text('read_document', file_path=(source,), pages='1', format='html')
+        root = ET.fromstring(html)
+        self.assertIn('background-color:#123456', next(
+            span.get('style') for span in root.iter('span') if span.text == 'First label'))
+        self.assertEqual([(link.get('href'), ''.join(link.itertext())) for link in root.iter('a')],
+                         [('https://example.org/header', 'Header label'), ('https://example.org/label', 'Linked label')])
+
+    async def test_legacy_word_textbox_in_table_obeys_visibility(self):
+        raw = self.engine.create('<p>Before</p><table><tr><td>ANCHOR</td></tr></table>', to='docx', markup='html')
+        def add_textbox(xml):
+            start = xml.rindex(b'<w:r>', 0, xml.index(b'ANCHOR'))
+            end = xml.index(b'</w:r>', xml.index(b'ANCHOR')) + len(b'</w:r>')
+            shape = (b'<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" '
+                     b'style="width:80pt;height:20pt"><v:textbox><w:txbxContent><w:p>'
+                     b'<w:r><w:t>Legacy label</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr>'
+                     b'<w:t>Private label</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>')
+            return xml[:start] + shape + xml[end:]
+        data = rewrite_ooxml(raw, 'word/document.xml', add_textbox)
+        src = (self.chunk(data, DOCX, 'docx'),)
+        csv = await self.text('extract_tables', file_path=src, format='csv')
+        self.assertIn('Legacy label', csv)
+        self.assertNotIn('Private label', csv)
+        for hidden in ('ignore', 'report', 'extract'):
+            result = self.engine.read(data, fmt='html', pages='1', hidden=hidden)
+            root = ET.fromstring(result['text'])
+            self.assertEqual(''.join(root.find('.//td').itertext()), 'Legacy label')
+            self.assertEqual('Private label' in result['text'], hidden == 'extract')
+            self.assertEqual(result['hidden_found'], hidden != 'ignore')
+
     async def test_a_member_out_of_an_archive_opens_by_bytes(self):
         """Вынутое из архива приходит с подсказкой «двоичные данные»: тул ставит подсказку по байтам копией на том же
         блоке (`kernel_copy_chunk_atomic`) — эффекторы принимают вход по подсказке."""
