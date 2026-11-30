@@ -166,7 +166,7 @@ def _own_edit(ctx, plan):
     def edit(tree):
         if plan.mode == MODE_VALUE:
             return trees.add_value(tree, plan.value)
-        return trees.add_branch(tree, plan.ours)
+        return trees.edit_condition(tree, plan.ours, plan.tool.name, plan.argument)
     return edit
 
 
@@ -383,7 +383,7 @@ def retract(activity_id, tool, argument_name, additional_allow):
     def own_edit(tree):
         if plan.mode == MODE_VALUE:
             return trees.remove_value(tree, plan.value)
-        return trees.remove_branch(tree, plan.ours)
+        return trees.edit_condition(tree, plan.ours, plan.tool.name, plan.argument, remove=True)
     found = [right for right in plan.own if right.tree is not None and own_edit(right.tree) is not trees.UNCHANGED]
     if not found:
         return RetractOutcome(REFUSED, 'разрешение существует, но не в моей форме — реверсить не умею')

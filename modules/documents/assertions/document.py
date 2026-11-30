@@ -12,7 +12,7 @@
 from kernel.entities.chunks import TextChunk
 from kernel.rules import AssertionParameter
 from kernel.rules.kit import NOT_READY, fail, fetch
-from modules.documents import formats, state
+from modules.documents import engine, formats, source_text, state, texts
 
 P = AssertionParameter
 LOW, HIGH = 0, 2 ** 31 - 1
@@ -98,6 +98,19 @@ async def is_content_async(argument, ctx=None):
         result = _content_verdict(chunk, fmt, ctx)
         if result is not True:
             return result
+    return True
+
+
+async def is_text_source_async(argument, ctx=None):
+    chunks = _chunks(argument)
+    if chunks is None:
+        return _not_chunk(argument, ctx)
+    for chunk in chunks:
+        try:
+            await source_text.read_async(chunk)
+        except engine.Refusal as refusal:
+            messages = texts.TEXTS[refusal.key]
+            return fail(ctx, messages['ru'].format(**refusal.values), messages['en'].format(**refusal.values))
     return True
 
 
@@ -242,6 +255,8 @@ def assertions():
                          can_run_sync=can_run_sync, body_async=body_async,
                          prose=_prose(f'это документ {fmt.title}', f'is a {fmt.title} document')))
     made += [
+        _async('document.is_text_source', is_text_source_async, (), 'источник Markdown, HTML или обычного текста',
+               'a Markdown, HTML or plain text source', 'вложение содержит текстовый источник конвертации'),
         _async('document.is_encrypted', is_encrypted_async, (), 'документ зашифрован', 'the document is encrypted',
                'документ зашифрован (открыть его без пароля нельзя)'),
         _async('document.page_count_in_range', page_count_in_range_async, (P('min', 'int', LOW), P('max', 'int', HIGH)),

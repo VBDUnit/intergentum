@@ -5,11 +5,131 @@
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
+import io
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+from base64 import b64decode
+
 from kernel.entities.meta import AREA_SEMILOCAL
 from tests.stand.documents._support import DOCX, PDF, PPTX, XLSX, DocumentsStandCase
 
+WML = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
+
+
+def _rewrite_ooxml(data, part, transform):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(buffer, 'w') as destination:
+        for member in source.infolist():
+            contents = source.read(member)
+            destination.writestr(member, transform(contents) if member.filename == part else contents)
+    return buffer.getvalue()
+
+
+def _positioned_pdf(contents=None):
+    """Три физические страницы, средняя пуста. Координаты в пунктах."""
+    if contents is None:
+        contents = (
+            b'q 0.12 g 0 0 320 240 re f Q\n'
+            b'0.87 g BT /F1 12 Tf 30 190 Td (CON) Tj 21.6 0 Td (TRACT IS ACTIVE) Tj ET\n'
+            b'BT /F1 12 Tf 30 155 Td (LIGHT NOTE) Tj ET\n'
+            b'BT /F1 12 Tf 3 Tr 30 120 Td (Invisible control) Tj ET\n'
+            b'0 g 0 0 m 320 0 l 160 99 l h f\n'
+            b'1 g BT /F1 12 Tf 0 Tr 30 60 Td (Uncertain control) Tj ET\n',
+            b'',
+            b'BT /F1 12 Tf 30 190 Td (Third page) Tj ET\n',
+        )
+    kids = b' '.join(b'%d 0 R' % (4 + number * 2) for number in range(len(contents)))
+    objects = [b'<< /Type /Catalog /Pages 2 0 R >>',
+               b'<< /Type /Pages /Kids [%s] /Count %d >>' % (kids, len(contents)),
+               b'<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>']
+    for number, stream in enumerate(contents):
+        objects.append((b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 240] '
+                        b'/Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>') % (5 + number * 2))
+        objects.append(b'<< /Length %d >>\nstream\n%s\nendstream' % (len(stream), stream))
+    pdf = bytearray(b'%PDF-1.4\n')
+    offsets = []
+    for number, obj in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf.extend(b'%d 0 obj\n%s\nendobj\n' % (number, obj))
+    xref = len(pdf)
+    pdf.extend(b'xref\n0 %d\n0000000000 65535 f \n' % (len(objects) + 1))
+    for offset in offsets:
+        pdf.extend(b'%010d 00000 n \n' % offset)
+    pdf.extend(b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objects) + 1, xref))
+    return bytes(pdf)
+
+
+def _two_columns_pdf():
+    return _positioned_pdf((
+        b'BT /F1 12 Tf 1 0 0 1 30 200 Tm (Left first) Tj '
+        b'1 0 0 1 180 200 Tm (Right first) Tj '
+        b'1 0 0 1 30 185 Tm (Left second) Tj '
+        b'1 0 0 1 180 185 Tm (Right second) Tj ET',
+    ))
+
 
 class ReadingStand(DocumentsStandCase):
+    def _content_chain(self, hint):
+        normalize = self.kernel.multimodal.kernel_normalize_type_hint_atomic
+        name = f'converter_{normalize(hint)}_extract'
+        return name, self.kernel.multimodal.kernel_build_chain_atomic([name])
+
+    async def test_extract_source_sections_preserves_addresses_across_worker_transport(self):
+        examples = (
+            (self.chunk(_positioned_pdf(), PDF, 'pdf'), 'page', ['', '', ''], 'Third page'),
+            (self.docx('# Page 999\n\nСрок договора — один год.'), 'page', [''], 'Срок договора'),
+            (self.pptx(('', 'Содержание')), 'slide', ['', ''], 'Содержание'),
+            (self.xlsx(), 'sheet', ['Продажи'], 'май'),
+        )
+        for chunk, kind, names, text in examples:
+            with self.subTest(kind=kind, hint=chunk.type_hint):
+                name, chain = self._content_chain(chunk.type_hint)
+                ordinary = await chain.run_async(chunk)
+                self.assertEqual(len(ordinary), 1)
+                self.assertEqual(ordinary[0].meta.find_visible('documents.source_unit'), (False, None))
+                sections = await chain.run_async(chunk, {name: {'source_sections': True}})
+                self.assertEqual(
+                    [item.meta.find_visible('documents.source_unit') for item in sections],
+                    [(True, {'kind': kind, 'number': number, 'name': title})
+                     for number, title in enumerate(names, 1)])
+                self.assertTrue(all(item.type_hint == 'text/markdown' for item in sections))
+                self.assertIn(text, sections[-1].text)
+                self.assertEqual('\n\n'.join(item.text for item in sections if item.text), ordinary[0].text)
+
+    async def test_extract_source_sections_keeps_empty_pages_and_localizes_hidden_findings(self):
+        chunk = self.chunk(_positioned_pdf(), PDF, 'pdf')
+        name, chain = self._content_chain(PDF)
+        sections = await chain.run_async(chunk, {name: {'source_sections': True, 'pages': '3,2,1,3', 'hidden': 'report'}})
+        self.assertEqual([item.meta.find_visible('documents.source')[1] for item in sections],
+                         ['Page 3', 'Page 2', 'Page 1'])
+        self.assertEqual([item.meta.find_visible('documents.hidden_found') for item in sections],
+                         [(False, None), (False, None), (True, True)])
+        self.assertEqual(sections[1].text, '')
+        self.assertNotIn('Invisible control', sections[2].text)
+        refused = await chain.run_async(chunk, {name: {'source_sections': True, 'pages': '4'}})
+        self.assertEqual(len(refused), 1)
+        found, refusal = refused[0].meta.find_visible('documents.refusal')
+        self.assertTrue(found)
+        self.assertEqual(refusal[0], 'pages_out')
+        self.assertEqual(refusal[1], {'spec': '4', 'count': 3})
+
+    async def test_extract_xlsx_source_sections_keeps_hidden_sheet_address(self):
+        xlsx = self.engine.create(
+            '<workbook><sheet name="Скрытый"><table><tr><td>Private</td></tr></table></sheet>'
+            '<sheet name="Отчёт"><table><tr><td>Visible</td></tr></table></sheet></workbook>',
+            to='xlsx', markup='html')
+        hidden = _rewrite_ooxml(xlsx, 'xl/workbook.xml',
+                                lambda xml: xml.replace('name="Скрытый"'.encode(), 'name="Скрытый" state="hidden"'.encode()))
+        name, chain = self._content_chain(XLSX)
+        sections = await chain.run_async(self.chunk(hidden, XLSX, 'xlsx'),
+                                         {name: {'source_sections': True, 'hidden': 'ignore'}})
+        self.assertEqual([section.meta.find_visible('documents.source_unit')[1] for section in sections],
+                         [{'kind': 'sheet', 'number': 1, 'name': 'Скрытый'},
+                          {'kind': 'sheet', 'number': 2, 'name': 'Отчёт'}])
+        self.assertEqual(sections[0].text, '')
+        self.assertIn('Visible', sections[1].text)
+
     async def test_read_document_markdown_html_and_pages(self):
         text = await self.text('read_document', file_path=(self.docx(),))
         self.assertIn('Срок договора — один год.', text)
@@ -66,12 +186,291 @@ class ReadingStand(DocumentsStandCase):
         self.assertIn('no matches', nothing)
         self.assertIn('no images', await self.text('extract_images', file_path=(self.docx(),)))
 
+    async def test_extract_pdf_images_by_page_and_with_a_limit(self):
+        pixel = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAQyuF2kAAAAASUVORK5CYII=')
+        plain = self.engine.create('Plain page', to='pdf')
+        pictured = self.engine.create('<img src="pixel.png"/>', to='pdf', markup='html', images={'pixel.png': pixel})
+        merged = self.engine.libs()[3].merge_pdf([(plain, None), (pictured, None), (pictured, None)])
+        source = (self.chunk(merged, PDF, 'pdf'),)
+        self.assertIn('no images', await self.text('extract_images', file_path=source, pages='1'))
+        images = await self.answer('extract_images', file_path=source, pages='2')
+        self.assertEqual([image.type_hint for image in images], ['application/octet-stream'])
+        self.assertEqual(await self.body(images[0]), b'\0\0\0')
+        capped = await self.answer('extract_images', file_path=source, pages='2-3', limit='1')
+        self.assertIn('2+', capped[0].text)
+        self.assertEqual([image.type_hint for image in capped[1:]], ['application/octet-stream'])
+        self.assertIn('outside the document', await self.text('extract_images', file_path=source, pages='4'))
+        self.assertIn('available for PDF', await self.text('extract_images', file_path=(self.docx(),), pages='1'))
+
+    async def test_pdf_text_uses_geometry_and_source_pages(self):
+        data = _positioned_pdf()
+        source = (self.chunk(data, PDF, 'pdf'),)
+        text = await self.text('read_document', file_path=source, pages='1')
+        self.assertIn('CONTRACT IS ACTIVE\nLIGHT NOTE', text)
+        self.assertIn('Uncertain control', text)
+        self.assertIn('стр. 1', text)
+        self.assertNotIn('Invisible control', text)
+        self.assertEqual(await self.text('read_document', file_path=source, pages='2'), '')
+        self.assertEqual(await self.text('read_document', file_path=source, pages='3'), 'Third page')
+        pick = await self.text('read_document', file_path=source, pages='3,1,3')
+        self.assertTrue(pick.startswith('Third page\n\nCONTRACT IS ACTIVE'), pick)
+        hidden = self.engine.read(data, pages='1', show_uncertain=False, hidden='extract')
+        self.assertNotIn('Uncertain control', hidden['text'])
+        self.assertIn('Invisible control', hidden['text'])
+        self.assertTrue(hidden['hidden_found'])
+        found = await self.text('search_document', file_path=source, query='Third page')
+        self.assertIn('Page 3', found)
+        markdown = (await self.answer('convert_document', file_path=source, to='markdown'))[0]
+        self.assertIn('\n# Page 2\n', (await self.body(markdown)).decode())
+
+    async def test_pdf_columns_read_in_order(self):
+        source = (self.chunk(_two_columns_pdf(), PDF, 'pdf'),)
+        text = await self.text('read_document', file_path=source, pages='1')
+        self.assertEqual(text, 'Left first\nLeft second\n\nRight first\nRight second')
+
+
+    async def test_office_ranges_use_original_slides_and_sheet_names(self):
+        xlsx = self.engine.create(
+            '<workbook><sheet name="Первый"><table><tr><td>Early</td></tr></table></sheet>'
+            '<sheet name="Пустой"><table></table></sheet>'
+            '<sheet name="2026"><table><tr><td>Last sheet</td></tr></table></sheet></workbook>',
+            to='xlsx', markup='html')
+        shown = self.engine.view_info(xlsx)
+        self.assertEqual(shown['pages'], 2)
+        self.assertEqual(shown['source_units'], [{'number': 1, 'name': 'Первый'}, {'number': 3, 'name': '2026'}])
+        source = (self.chunk(xlsx, XLSX, 'xlsx'),)
+        self.assertEqual(await self.text('read_document', file_path=source, pages='2'), '')
+        self.assertIn('Last sheet', await self.text('read_document', file_path=source, sheet='2026'))
+        self.assertIn('takes the place of pages', await self.text('read_document', file_path=source,
+                                                                 pages='1', sheet='2026'))
+        result = await self.text('search_document', file_path=source, query='Last sheet')
+        self.assertIn('Sheet 3 — 2026', result)
+        tables = await self.text('extract_tables', file_path=source, sheet='2026', format='csv')
+        self.assertIn('Sheet 3 — 2026', tables)
+        self.assertIn('Last sheet', tables)
+
+        pptx = self.engine.create(
+            '<presentation><slide/><slide><h1>Second slide</h1></slide></presentation>', to='pptx', markup='html')
+        source = (self.chunk(pptx, PPTX, 'pptx'),)
+        self.assertEqual(await self.text('read_document', file_path=source, pages='1'), '')
+        self.assertIn('Second slide', await self.text('read_document', file_path=source, pages='2'))
+        hidden = _rewrite_ooxml(pptx, 'ppt/slides/slide1.xml', lambda xml: xml.replace(b'<p:sld ', b'<p:sld show="0" '))
+        self.assertEqual(self.engine.view_info(hidden)['source_units'], [{'number': 2, 'name': ''}])
+
+
+    async def test_docx_ranges_follow_the_laid_out_lines_and_table_rows(self):
+        words = ' '.join(f'LineWord{i:03}' for i in range(95))
+        rows = ''.join(f'<tr><td>TableRow{i:03}</td><td>val</td></tr>' for i in range(24))
+        raw = self.engine.create(
+            '<document><header><p><a href="https://example.org/head">Page header</a></p></header>'
+            f'<h1>Title</h1><p>{words}</p><table><tr><th>Key</th><th>Value</th></tr>{rows}</table>'
+            '<footer><p>Footer <page/></p></footer></document>', to='docx', markup='html')
+
+        def shorten_page(xml):
+            xml = re.sub(rb'<w:pgSz[^>]*/>', b'<w:pgSz w:w="6000" w:h="6000"/>', xml)
+            return re.sub(rb'<w:pgMar[^>]*/>',
+                          b'<w:pgMar w:top="600" w:bottom="600" w:left="600" w:right="600" '
+                          b'w:header="240" w:footer="240" w:gutter="0"/>', xml)
+        data = _rewrite_ooxml(raw, 'word/document.xml', shorten_page)
+        source = (self.chunk(data, DOCX, 'docx'),)
+        count = self.engine.page_count(data)
+        self.assertGreaterEqual(count, 4)
+        first = await self.text('read_document', file_path=source, pages='1')
+        second = await self.text('read_document', file_path=source, pages='2')
+        name, chain = self._content_chain(DOCX)
+        section, = await chain.run_async(source[0], {name: {'source_sections': True, 'pages': '2'}})
+        self.assertEqual(section.text, second)
+        self.assertEqual(section.meta.find_visible('documents.source_unit')[1],
+                         {'kind': 'page', 'number': 2, 'name': ''})
+        self.assertIn('[Page header](https://example.org/head)', first)
+        self.assertIn('Footer 2', second)
+        self.assertIn('LineWord000', first)
+        self.assertNotIn('LineWord000', second)
+        self.assertNotIn('LineWord094', first)
+        self.assertIn('Page 2', await self.text('search_document', file_path=source, query='LineWord070'))
+
+        last_row = await self.text('search_document', file_path=source, query='TableRow023')
+        self.assertIn(f'Page {count}', last_row)
+        csv = await self.text('extract_tables', file_path=source, pages=str(count), format='csv')
+        self.assertIn(f'Page {count}', csv)
+        self.assertIn('TableRow023,val', csv)
+        self.assertNotIn('TableRow000,val', csv)
+        refused = await self.text('search_document', file_path=source, pages=str(count + 1), query='Title')
+        self.assertIn(str(count + 1), refused)
+
+        export = (await self.answer('convert_document', file_path=source, to='markdown'))[0]
+        markdown = (await self.body(export)).decode()
+        self.assertEqual(re.findall(r'^# Page (\d+)$', markdown, re.MULTILINE),
+                         [str(i) for i in range(1, count + 1)])
+        self.assertIn('## Title', markdown)
+        self.assertEqual(re.findall(r'LineWord\d+', markdown), words.split())
+        self.assertEqual(re.findall(r'TableRow\d+', markdown), [f'TableRow{i:03}' for i in range(24)])
+
+    async def test_docx_hidden_finding_has_a_physical_page(self):
+        raw = self.engine.create('<p>Before</p><p>After secret</p>', to='docx', markup='html')
+        data = _rewrite_ooxml(raw, 'word/document.xml', lambda xml: xml.replace(
+            b'<w:t xml:space="preserve">After secret</w:t>',
+            b'<w:br w:type="page"/><w:t>After</w:t></w:r>'
+            b'<w:r><w:rPr><w:vanish/></w:rPr><w:t>secret</w:t>'))
+        source = (self.chunk(data, DOCX, 'docx'),)
+        self.assertEqual(self.engine.page_count(data), 2)
+        first = await self.text('read_document', file_path=source, pages='1', hidden='extract')
+        quiet = await self.text('read_document', file_path=source, pages='2')
+        marked = await self.text('read_document', file_path=source, pages='2', hidden='extract')
+        self.assertNotIn('secret', first + quiet)
+        self.assertIn('After', quiet)
+        self.assertIn('secret', marked)
+        self.assertIn('Page 2', marked)
+
     async def test_not_a_document_is_refused_by_bytes(self):
         fake = self.chunk(b'plain text pretending', PDF, 'pdf')
         self.assertIn('pdf, docx, pptx', await self.text('read_document', file_path=(fake,)))
 
 
 class MakingStand(DocumentsStandCase):
+    async def test_excel_edits_shared_and_inline_text_without_changing_formulas(self):
+        markup = ('<workbook><sheet name="Values"><table><tr>'
+                  '<td><b>Alpha &amp; </b><i>Beta</i></td><td><b>Alpha &amp; </b><i>Beta</i></td>'
+                  '<td>Alpha &amp; Beta</td></tr></table></sheet>'
+                  '<sheet name="Totals"><table><tr><td>Temporary</td><td>0</td></tr></table></sheet></workbook>')
+        original = self.engine.create(markup, to='xlsx', markup='html')
+        with zipfile.ZipFile(io.BytesIO(original)) as package:
+            parts = {name: package.read(name) for name in package.namelist()}
+        ns = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+        path = 'xl/worksheets/sheet2.xml'
+        sheet = ET.fromstring(parts[path])
+        a1, b1 = list(sheet.iter(ns + 'c'))
+        a1.remove(a1.find(ns + 'v'))
+        a1.set('t', 'inlineStr')
+        shared = ET.fromstring(parts['xl/sharedStrings.xml'])
+        rich = next(item for item in shared if item.find(ns + 'r') is not None)
+        ET.SubElement(a1, ns + 'is').extend(rich)
+        b1.set('t', 'str')
+        b1.find(ns + 'v').text = 'Alpha & Beta'
+        b1.insert(0, ET.Element(ns + 'f'))
+        b1.find(ns + 'f').text = 'Values!B1'
+        parts[path] = ET.tostring(sheet)
+        prepared = io.BytesIO()
+        with zipfile.ZipFile(prepared, 'w', zipfile.ZIP_DEFLATED) as package:
+            for name, content in parts.items():
+                package.writestr(name, content)
+
+        def editor(data):
+            return self.engine.open_viz(data).edit
+
+        original = self.chunk(prepared.getvalue(), XLSX, 'xlsx')
+        edited = await self.answer('edit_document', file_path=(original,), at='Values!A1', content='New & value')
+        local = await self.body(edited[-1])
+        self.assertEqual(editor(local).get_cell('Values', 'A1'), 'New & value')
+        self.assertEqual(editor(local).get_cell('Values', 'B1'), 'Alpha & Beta')
+        self.assertEqual(editor(local).get_cell('Values', 'C1'), 'Alpha & Beta')
+        with zipfile.ZipFile(io.BytesIO(local)) as package:
+            self.assertEqual(package.read(path), parts[path])
+
+        changed = await self.answer('edit_document', file_path=(edited[-1],),
+                                    at='text:Alpha & Beta', content='Gamma < Delta')
+        result = await self.body(changed[-1])
+        reopened = editor(result)
+        self.assertEqual(reopened.get_cell('Values', 'A1'), 'New & value')
+        self.assertEqual(reopened.get_cell('Values', 'B1'), 'Gamma < Delta')
+        self.assertEqual(reopened.get_cell('Values', 'C1'), 'Gamma < Delta')
+        self.assertEqual(reopened.get_cell('Totals', 'A1'), 'Gamma < Delta')
+        self.assertEqual(reopened.get_cell('Totals', 'B1'), '=Values!B1')
+        with zipfile.ZipFile(io.BytesIO(result)) as package:
+            sheet = ET.fromstring(package.read(path))
+        a1, b1 = list(sheet.iter(ns + 'c'))
+        first_run, second_run = list(a1.find(ns + 'is'))
+        self.assertIsNotNone(first_run.find(f'{ns}rPr/{ns}b'))
+        self.assertIsNotNone(second_run.find(f'{ns}rPr/{ns}i'))
+        self.assertEqual(first_run.findtext(ns + 't'), 'Gamma < Delta')
+        self.assertEqual(b1.findtext(ns + 'v'), 'Alpha & Beta')
+
+    async def test_excel_cell_font_keeps_numeric_values_and_reports_mixed_fragments(self):
+        markup = ('<workbook><sheet name="Data"><table><tr>'
+                  '<td style=\'-x-number-format:"0.00"\'><span style="color:#176044;font-weight:bold">42</span></td>'
+                  '<td style="color:blue"><span style="color:red">1</span><span>2</span></td>'
+                  '</tr></table></sheet></workbook>')
+        note, made = await self.answer('create_document', content=markup, format='xlsx')
+        self.assertIn('xlsx B1', note.text)
+        self.assertIn('different font styles within a number value', note.text)
+        data = await self.body(made)
+        ns = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            sheet = ET.fromstring(package.read('xl/worksheets/sheet1.xml'))
+        cells = list(sheet.iter(ns + 'c'))
+        self.assertEqual([(cell.get('t', 'n'), cell.findtext(ns + 'v')) for cell in cells],
+                         [('n', '42'), ('n', '12')])
+        view = self.engine.libs()[4]
+        scene = view.open(data).pages[0].scene()
+        runs = {run.text: run for run in scene.items if isinstance(run, view.TextRun)}
+        self.assertTrue(runs['42.00'].font.bold)
+        self.assertEqual(runs['42.00'].color, (23, 96, 68))
+        self.assertEqual(runs['12'].color, (0, 0, 255))
+
+    async def test_excel_renders_single_and_multiple_formatted_fragments(self):
+        markup = ('<workbook><sheet name="Data"><table><tr>'
+                  '<td style="font-size:13pt;color:#225588">Plain</td>'
+                  '<td><span style="font-size:18pt;color:#176044;font-weight:bold">Single</span></td>'
+                  '<td><span style="color:red">Red</span><span style="color:blue">Blue</span></td>'
+                  '</tr></table></sheet></workbook>')
+        made, = await self.answer('create_document', content=markup, format='xlsx')
+        data = await self.body(made)
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            parts = {name: package.read(name) for name in package.namelist()}
+        ns = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+        sheet_name = 'xl/worksheets/sheet1.xml'
+        sheet = ET.fromstring(parts[sheet_name])
+        shared = ET.fromstring(parts['xl/sharedStrings.xml'])
+        for cell in sheet.iter(ns + 'c'):
+            value = cell.find(ns + 'v')
+            index = int(value.text)
+            cell.remove(value)
+            cell.set('t', 'inlineStr')
+            ET.SubElement(cell, ns + 'is').extend(shared[index])
+        parts[sheet_name] = ET.tostring(sheet)
+        inline = io.BytesIO()
+        with zipfile.ZipFile(inline, 'w', zipfile.ZIP_DEFLATED) as package:
+            for name, content in parts.items():
+                package.writestr(name, content)
+        view = self.engine.libs()[4]
+        for kind, specimen in (('shared', data), ('inline', inline.getvalue())):
+            with self.subTest(kind=kind):
+                scene = view.open(specimen).pages[0].scene()
+                runs = {run.text: run for run in scene.items if isinstance(run, view.TextRun)}
+                self.assertEqual(runs['Plain'].size, 13)
+                self.assertEqual(runs['Plain'].color, (34, 85, 136))
+                self.assertEqual(runs['Single'].size, 18)
+                self.assertEqual(runs['Single'].color, (23, 96, 68))
+                self.assertTrue(runs['Single'].font.bold)
+                self.assertEqual(runs['Red'].color, (255, 0, 0))
+                self.assertEqual(runs['Blue'].color, (0, 0, 255))
+
+    async def test_native_docx_hyperlinks_round_trip_from_markdown_and_html(self):
+        target = 'https://example.org/test?x=1&y=2#details'
+        sources = (
+            f'Before [**Report** code]({target}) after.\n\n| Item |\n| --- |\n| [Details]({target}) |',
+            f'<p>Before <a href="{target.replace("&", "&amp;")}"><b>Report</b> code</a> after.</p>'
+            f'<table><tr><td><a href="{target.replace("&", "&amp;")}">Details</a></td></tr></table>',
+        )
+        word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+        rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+        for source in sources:
+            with self.subTest(source=source[:16]):
+                made = await self.answer('create_document', content=source, format='docx')
+                self.assertEqual(len(made), 1)
+                with zipfile.ZipFile(io.BytesIO(await self.body(made[0]))) as archive:
+                    doc = ET.fromstring(archive.read('word/document.xml'))
+                    rels = ET.fromstring(archive.read('word/_rels/document.xml.rels'))
+                links = doc.findall(f'.//{{{word}}}hyperlink')
+                self.assertEqual(len(links), 2)
+                self.assertEqual(doc.findall(f'.//{{{word}}}tc//{{{word}}}hyperlink'), links[1:])
+                targets = {r.attrib['Id']: r.attrib['Target'] for r in rels
+                           if r.attrib['Type'] == f'{rel}/hyperlink' and r.attrib['TargetMode'] == 'External'}
+                self.assertEqual([targets[link.attrib[f'{{{rel}}}id']] for link in links], [target, target])
+                self.assertIsNotNone(links[0].find(f'.//{{{word}}}b'))
+                text = await self.text('read_document', file_path=(made[0],))
+                self.assertEqual(text.count(target), 2)
+
     async def test_create_documents_in_four_formats(self):
         for fmt, content, hint in (('docx', '# Отчёт\n\nТекст.', DOCX), ('pdf', '# Отчёт\n\nТекст.', PDF),
                                    ('pptx', '<presentation><slide><h1>Слайд</h1></slide></presentation>', PPTX),
@@ -82,8 +481,77 @@ class MakingStand(DocumentsStandCase):
         refused = await self.text('create_document', content='# только markdown', format='pptx')
         self.assertIn('pptx', refused)
 
+    async def test_word_layout_does_not_depend_on_image_resources(self):
+        pixel = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAQyuF2kAAAAASUVORK5CYII=')
+        markdown = '# Heading\n\nBody.'
+        made, = await self.answer('create_document', content=markdown, format='docx')
+        with zipfile.ZipFile(io.BytesIO(await self.body(made))) as plain:
+            styles = plain.read('word/styles.xml')
+            margins = ET.fromstring(plain.read('word/document.xml')).find('.//w:pgMar', WML)
+            self.assertEqual(margins.attrib[f'{{{WML["w"]}}}left'], '1134')
+            self.assertNotIn('word/footer1.xml', plain.namelist())
+        # Сам писатель получает разрешённые ресурсы по имени. Маршрут передачи чанков проверяется отдельно.
+        for content in (markdown, markdown + '\n\n![](pixel.png)'):
+            with self.subTest(content=content):
+                with zipfile.ZipFile(io.BytesIO(self.engine.create(content, to='docx', images={'pixel.png': pixel}))) as doc:
+                    self.assertEqual(doc.read('word/styles.xml'), styles)
+                    self.assertEqual(ET.fromstring(doc.read('word/document.xml')).find('.//w:pgMar', WML).attrib,
+                                     margins.attrib)
+                    if content != markdown:
+                        self.assertTrue(any(name.startswith('word/media/') for name in doc.namelist()))
+
+    async def test_word_writes_explicit_heading_style_even_at_the_document_size(self):
+        markup = (
+            '<document><style>.plain {font-weight:normal;font-size:100%}'
+            '.body {font-size:12pt;color:#a22;text-align:right;border-bottom:1pt solid #a22}</style>'
+            '<h1>Default</h1><h1 style="font-weight:normal;font-size:11pt">Inline</h1>'
+            '<h1 class="plain"><span>Class</span></h1>'
+            '<p class="body">Body</p></document>')
+        attachment, = await self.answer('create_document', content=markup, format='docx')
+        data = await self.body(attachment)
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            root = ET.fromstring(package.read('word/document.xml'))
+        paragraphs = {p.findtext('.//w:t', namespaces=WML): p for p in root.findall('.//w:p', WML)}
+        attr = f'{{{WML["w"]}}}val'
+        for label in ('Inline', 'Class'):
+            paragraph = paragraphs[label]
+            self.assertEqual(paragraph.find('w:pPr/w:pStyle', WML).get(attr), 'Heading1')
+            self.assertEqual(paragraph.find('w:r/w:rPr/w:b', WML).get(attr), '0')
+            self.assertEqual(paragraph.find('w:r/w:rPr/w:sz', WML).get(attr), '22')
+        self.assertIsNone(paragraphs['Default'].find('w:r/w:rPr', WML))
+        self.assertEqual(paragraphs['Body'].find('w:pPr/w:jc', WML).get(attr), 'right')
+        self.assertEqual(paragraphs['Body'].find('w:pPr/w:pBdr/w:bottom', WML).get(attr), 'single')
+
+        view = self.engine.libs()[4]
+        scene = view.open(data).pages[0].scene()
+        runs = {run.text: run for run in scene.items if isinstance(run, view.TextRun)}
+        self.assertEqual({text: (run.size, run.font.bold) for text, run in runs.items()},
+                         {'Default': (16, True), 'Inline': (11, False),
+                          'Class': (11, False), 'Body': (12, False)})
+        self.assertEqual(runs['Body'].color, (170, 34, 34))
+
+    async def test_word_reports_the_container_that_supplied_a_background(self):
+        markup = ('<style>.box {background:linear-gradient(90deg, #f00 0%, #00f 100%)}</style>'
+                  '<div class="box"><p>In the container</p></div>')
+        note, docx = await self.answer('create_document', content=markup, format='docx')
+        self.assertEqual(docx.type_hint, DOCX)
+        self.assertIn('[IGNORED] docx <div>', note.text)
+        self.assertIn('gradient background', note.text)
+
+    async def test_bad_declaration_keeps_the_other_properties_in_a_rule(self):
+        markup = ('<style>.note {color:#00f}</style>'
+                  '<style>.note {color:#a22; font-style:oblique}</style>'
+                  '<p class="note">Body</p>')
+        note, docx = await self.answer('create_document', content=markup, format='docx')
+        self.assertIn('[IGNORED] docx <style>', note.text)
+        self.assertIn('style font-style', note.text)
+        self.assertIn('.note', note.text)
+        with zipfile.ZipFile(io.BytesIO(await self.body(docx))) as package:
+            xml = package.read('word/document.xml')
+        self.assertIn(b'<w:color w:val="AA2222"/>', xml)
+
     async def test_style_the_format_does_not_express_is_a_warning_not_a_failure(self):
-        """Трасса obsidian 09.11: `line-height` на `<ul>` ронял docx целиком («файл документа повреждён»). С microdoc
+        """Трасса obsidian 09.11: `line-height` на `<ul>` ронял создание docx целиком. С microdoc
         1.4.0 наследуемое свойство контейнера работает, невыразимое — предупреждение канала `Document.warnings`;
         тул отдаёт документ и строки предупреждений рядом, разметку не исправляет."""
         markup = ('<h1>Список</h1><ul style="font-size:11pt; line-height:1.4"><li>один</li><li>два</li></ul>'
@@ -102,6 +570,114 @@ class MakingStand(DocumentsStandCase):
         self.assertNotIn('broken', refused)
         self.assertNotIn('повреждён', refused)
         self.assertIn('workbook', refused)
+
+    async def test_create_and_convert_show_the_same_warning_at_its_location(self):
+        paragraph = '<p style="border-bottom:1pt solid red">Takeaway</p>'
+        markup = f'<presentation><slide>{paragraph}{paragraph}</slide></presentation>'
+        by_class = ('<presentation><style>.line {border-bottom:1pt solid red}</style>'
+                    '<slide><p class="line">Takeaway</p><p class="line">Takeaway</p></slide></presentation>')
+        source = self.chunk(by_class.encode(), 'text/html', 'html')
+        created = await self.answer('create_document', content=markup, format='pptx')
+        classed = await self.answer('create_document', content=by_class, format='pptx')
+        converted = await self.answer('convert_document', file_path=(source,), to='pptx')
+        for note, document in (created, classed, converted):
+            self.assertIn('[IGNORED] pptx <p>', note.text)
+            self.assertIn('border-bottom', note.text)
+            self.assertEqual(document.type_hint, PPTX)
+            found, warnings = document.meta.find_visible('documents.warnings')
+            self.assertTrue(found)
+            self.assertEqual(len(warnings), 1)
+            self.assertEqual(warnings[0], {'code': 'IGNORED', 'part': 'pptx', 'ref': '<p>', 'count': 2,
+                                           'message': 'style border-bottom: not supported on <p> in pptx'})
+        self.assertEqual(created[0].text, classed[0].text)
+        self.assertEqual(created[0].text, converted[0].text)
+
+    async def test_powerpoint_checks_paragraph_style_by_its_destination(self):
+        markup = (
+            '<presentation><style>.spaced {line-height:2;text-align:center}</style>'
+            '<slide><h1 class="spaced">Title</h1><p class="spaced">Body</p>'
+            '<table><tr><td><p class="spaced">Cell</p></td></tr></table></slide></presentation>')
+        note, pptx = await self.answer('create_document', content=markup, format='pptx')
+        self.assertIn('[IGNORED] pptx <h1>: style line-height: not expressible in pptx slide title', note.text)
+        self.assertIn('[IGNORED] pptx <p>: style line-height: not expressible in pptx table cell paragraph', note.text)
+        found, warnings = pptx.meta.find_visible('documents.warnings')
+        self.assertTrue(found)
+        self.assertEqual(len(warnings), 2)
+        with zipfile.ZipFile(io.BytesIO(await self.body(pptx))) as package:
+            slide = ET.fromstring(package.read('ppt/slides/slide1.xml'))
+        ns = {'a': 'http://schemas.openxmlformats.org/drawingml/2006/main'}
+        for paragraph in slide.findall('.//a:p', ns):
+            text = paragraph.findtext('.//a:t', namespaces=ns)
+            props = paragraph.find('a:pPr', ns)
+            self.assertEqual(props.get('algn'), 'ctr', text)
+            spacing = props.find('a:lnSpc/a:spcPct', ns)
+            if text == 'Body':
+                self.assertEqual(spacing.get('val'), '200000')
+            else:
+                self.assertIsNone(spacing, text)
+
+    async def test_required_image_loss_refuses_both_creation_routes(self):
+        markdown = '![Photo](missing.png)'
+        source = self.chunk(markdown.encode(), 'text/markdown', 'md')
+        for target in ('docx', 'pdf'):
+            with self.subTest(target=target):
+                created, = await self.answer('create_document', content=markdown, format=target)
+                converted, = await self.answer('convert_document', file_path=(source,), to=target)
+                self.assertIn('[MISSING_PART]', created.text)
+                self.assertIn('missing.png', created.text)
+                self.assertEqual(created.text, converted.text)
+
+    async def test_office_to_pdf_reports_existing_source_defects(self):
+        pixel = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAQyuF2kAAAAASUVORK5CYII=')
+        docx = self.engine.create('Caption.\n\n![](pixel.png)', to='docx', images={'pixel.png': pixel})
+        modified = _rewrite_ooxml(docx, 'word/document.xml', lambda xml: re.sub(
+            br'r:embed="[^"]+"', b'r:embed="missingRelation"', xml))
+        chunks = (self.chunk(modified, DOCX, 'docx'),)
+        message, pdf = await self.answer('convert_document', file_path=chunks, to='pdf')
+        self.assertIn('[MISSING_PART] word/document.xml missingRelation', message.text)
+        self.assertEqual(pdf.type_hint, PDF)
+        self.assertIn('Caption.', self.engine.read(await self.body(pdf))['text'])
+
+    async def test_gost_word_applies_page_style_heading_and_numbering(self):
+        ns = f'{{{WML["w"]}}}'
+        for standard, right, font, spacing, part in (
+            ('gost-7.32', '850', 'Times New Roman', None, 'word/footer1.xml'),
+            ('gost-r-7.0.97', '567', 'Arial', '-8', 'word/header1.xml'),
+        ):
+            with self.subTest(standard=standard):
+                made, = await self.answer('create_document_gost', content='# Heading\n\nBody.', format='docx',
+                                          standard=standard)
+                with zipfile.ZipFile(io.BytesIO(await self.body(made))) as document:
+                    body = ET.fromstring(document.read('word/document.xml'))
+                    styles = ET.fromstring(document.read('word/styles.xml'))
+                    margins = body.find('.//w:pgMar', WML).attrib
+                    self.assertEqual([margins[ns + side] for side in ('top', 'right', 'bottom', 'left')],
+                                     ['1134', right, '1134', '1701'])
+                    self.assertEqual(body.find('.//w:pgSz', WML).attrib, {ns + 'w': '11906', ns + 'h': '16838'})
+                    self.assertIsNotNone(body.find('.//w:sectPr/w:titlePg', WML))
+                    self.assertIn(b'PAGE', document.read(part))
+                    self.assertEqual(body.find('.//w:pStyle', WML).get(ns + 'val'), 'Heading1')
+                    defaults = styles.find('.//w:rPrDefault/w:rPr', WML)
+                    self.assertEqual(defaults.find('w:rFonts', WML).get(ns + 'ascii'), font)
+                    self.assertEqual(defaults.find('w:sz', WML).get(ns + 'val'), '28')
+                    tracking = defaults.find('w:spacing', WML)
+                    self.assertEqual(tracking.get(ns + 'val') if tracking is not None else None, spacing)
+                    heading = styles.find("w:style[@w:styleId='Heading1']/w:rPr", WML)
+                    self.assertEqual(heading.find('w:sz', WML).get(ns + 'val'), '28')
+                    self.assertEqual(heading.find('w:color', WML).get(ns + 'val'), '000000')
+
+    async def test_requested_standard_is_never_silently_ignored(self):
+        content = '# Отчёт\n\nТекст.'
+        source = self.chunk(content.encode(), 'text/markdown', 'md')
+        style = 'gost-2.105-eskd'
+        refused, = await self.answer('create_document_gost', content=content, standard=style, format='docx')
+        converted, = await self.answer('convert_document', file_path=(source,), to='docx', standard=style)
+        self.assertIn('[MISSING_PART] docx gost-2.105-eskd', refused.text)
+        self.assertIn('title block', refused.text)
+        self.assertEqual(refused.text, converted.text)
+        for chunk, to in ((source, 'xlsx'), (self.docx(), 'pdf')):
+            answer, = await self.answer('convert_document', file_path=(chunk,), to=to, standard='gost-7.32')
+            self.assertIn('standard applies', answer.text)
 
     async def test_gost_pdf_and_conversion(self):
         made = await self.answer('create_document_gost', content='# Введение\n\nТекст.', standard='gost-2.105-eskd')

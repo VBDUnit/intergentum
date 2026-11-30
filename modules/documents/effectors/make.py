@@ -2,10 +2,11 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Создание и правка (арх §9): генераторы документов, графиков, формул и кодов, обработчик правки.
 
-- `generator_document_office` — разметка → docx / pptx / xlsx (с вёрсткой — microooxml, лёгкий docx из markdown —
-  microdocx; родная диаграмма или автофигура Office — в новом документе, решение владельца 27.10), пул;
+- `generator_document_office` — разметка → docx / pptx / xlsx (microooxml; родная диаграмма или автофигура Office
+  — в новом документе, решение владельца 27.10), пул;
 - `generator_document_pdf` — markdown или разметка → pdf (в т. ч. ГОСТ: профиль `gost-7.32`, `gost-2.105-eskd`,
   `gost-r-7.0.97`), пул;
+- `converter_document_from_markup` — текст разметки и чанки картинок → документ, пул;
 - `generator_document_chart` и `generator_document_formula` — график и формула → svg или png (растр — своя копия
   microimg), пул (решение владельца 27.10: честный тяжёлый график считается секунды);
 - `generator_document_code` — QR и штрихкод → svg, в процессе (миллисекунды, чужих форматов не разбирает);
@@ -14,11 +15,12 @@
 - `processor_document_pdf_split` — pdf → набор pdf (`ranges`; пусто — по странице), пул;
 - `converter_document_to_pdf` — docx, pptx, xlsx → pdf (текст текстом, шрифты встроены), пул.
 
-Картинки для вставки приходят во входе генератора байтами (`images`: ссылка → байты) — в пределах потолка структуры
-менеджера мультимодальности. Имена рядов и столбцов задаёт агент на любом языке, а ключи структуры менеджера — только
-`snake_case` латиницей: такие данные едут списком пар «имя — значения» (`columns`, `series`), ключи словарей — свои."""
-from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, Converter, Field, Generator, Processor,
-                               Schema, SingleShotSession)
+Конвертер читает тела вложений в воркере и передаёт библиотеке словарь с видимыми именами.
+Имена рядов и столбцов едут списком пар «имя — значения» (`columns`, `series`)."""
+from kernel.entities.chunks import TextChunk
+from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, Converter, EffectorInputError,
+                               Field, Generator, Processor, Schema, SingleShotSession, UNIVERSAL_BINARY,
+                               UNIVERSAL_BINARY_AND_TEXT)
 from kernel.entities.meta import AREA_SEMILOCAL
 from modules.documents import formats
 from modules.documents.effectors.common import (CODE_DURATION, DRAW_DURATION, PARSE_DURATION, DocumentSession, binary,
@@ -41,39 +43,72 @@ CODE_INPUT = Schema((Field('data', 'str'), Field('symbology', 'str', default='qr
                      Field('eye_shape', 'str', default=''), Field('gradient', 'str', default=''),
                      Field('logo', 'any', default=None), Field('frame', 'str', default='')))
 PICTURES = ('image/svg+xml', 'image/png')
-#: Предупреждения создания (канал `Document.warnings` семейства microdoc 1.4.0) — в мете чанка, агенту в ответе тула.
+MARKUP_HINTS = {'html': 'text/html', 'markdown': 'text/markdown'}
+MARKUP_BY_HINT = {hint: markup for markup, hint in MARKUP_HINTS.items()}
+#: Записи `Document.warnings` — в мете чанка, агенту в ответе тула.
 WARNINGS_KEY = 'documents.warnings'
 
 
-def _created(document, hint, extension):
-    """Документ либы → чанк; что из разметки не подействовало — словами в мету (документ при этом создан)."""
-    from modules.documents import engine
-    chunk = binary(document.bytes, hint, extension)
-    warnings = engine.warnings_of(document)
-    if warnings:
-        chunk.meta.set(AREA_SEMILOCAL, WARNINGS_KEY, warnings)
+def _document_result(data, extension, warnings):
+    chunk = binary(data, formats.BY_NAME[extension].hint, extension)
+    records = [
+        {'code': w.code, 'part': w.part, 'ref': w.ref, 'message': w.message, 'count': w.count}
+        for w in warnings
+    ]
+    if records:
+        chunk.meta.set(AREA_SEMILOCAL, WARNINGS_KEY, records)
     return chunk
 
 
-class OfficeSession(DocumentSession):
-    async def run(self, input, parameters):
-        from modules.documents import engine
-        to = input['format']
-        if input.get('chart'):
-            data = engine.office_with_chart(input['chart'], to)
-        elif input.get('shape'):
-            data = engine.office_with_shape(input['shape'], to)
+def _create(source, to):
+    from modules.documents import engine
+    _read, ooxml, _docx, pdf, _viz = engine.libs()
+    try:
+        if source.get('chart'):
+            document = engine.office_with_chart(source['chart'], to)
+        elif source.get('shape'):
+            document = engine.office_with_shape(source['shape'], to)
         else:
-            return _created(engine.made(input['content'], to=to, markup=input['markup'], profile=input.get('profile'),
-                                        images=input.get('images') or None), formats.BY_NAME[to].hint, to)
-        return binary(data, formats.BY_NAME[to].hint, to)
+            document = engine.made(source['content'], to=to, markup=source['markup'], profile=source['profile'],
+                                   images=source['images'])
+    except (ooxml.MalformedError, ooxml.UnsupportedError, pdf.MalformedError, pdf.UnsupportedError) as error:
+        raise EffectorInputError(str(error)) from error
+    return _document_result(document.bytes, to, document.warnings)
 
 
-class PdfSession(DocumentSession):
+class CreateSession(DocumentSession):
     async def run(self, input, parameters):
-        from modules.documents import engine
-        return _created(engine.made(input['content'], to='pdf', markup=input['markup'], profile=input.get('profile'),
-                                    images=input.get('images') or None), formats.PDF.hint, 'pdf')
+        return _create(input, input.get('format', 'pdf'))
+
+
+async def _image_bodies(objects):
+    named = {}
+    for chunk in objects:
+        name = chunk.visible_name
+        if isinstance(chunk, TextChunk):
+            raise EffectorInputError(f'provide {name!r} as an image attachment')
+        other = named.setdefault(name, chunk)
+        if other.id != chunk.id:
+            raise EffectorInputError(f'two different attachments are named {name!r}; rename one and update its reference')
+    return {name: await body(chunk) for name, chunk in named.items()}
+
+
+class MarkupSession(DocumentSession):
+    async def run(self, input, parameters):
+        chunks = input if isinstance(input, (list, tuple)) else [input]
+        source, *objects = chunks
+        to = parameters['format']
+        if to not in formats.BY_NAME:
+            raise EffectorInputError(f'unsupported output format {to!r}')
+        if not isinstance(source, TextChunk) or source.type_hint not in MARKUP_BY_HINT:
+            raise EffectorInputError('the first input must be a Markdown or HTML text chunk')
+        markup = MARKUP_BY_HINT[source.type_hint]
+        if to in ('pptx', 'xlsx') and markup != 'html':
+            raise EffectorInputError(f'{to} requires HTML markup')
+
+        images = await _image_bodies(objects)
+        return _create(dict(content=source.text, markup=markup,
+                            profile=parameters['profile'], images=images), to)
 
 
 def _picture(svg, parameters):
@@ -106,8 +141,17 @@ class CodeSession(SingleShotSession):
 class ApplySession(DocumentSession):
     async def run(self, input, parameters):
         from modules.documents import engine
-        data, fmt, _done = engine.edit(await body(input), list(parameters['steps']))
-        return binary(data, formats.BY_NAME[fmt].hint, fmt)
+        chunks = input if isinstance(input, (list, tuple)) else [input]
+        source, *objects = chunks
+        if isinstance(source, TextChunk) or source.type_hint not in formats.OFFICE_HINTS:
+            raise EffectorInputError('the first input must be an Office document')
+        images = await _image_bodies(objects)
+        viz = engine.libs()[-1]
+        try:
+            data, fmt, _done, warnings = engine.edit(await body(source), list(parameters['steps']), images=images)
+        except (viz.MalformedError, viz.UnsupportedError) as error:
+            raise EffectorInputError(str(error)) from error
+        return _document_result(data, fmt, warnings)
 
 
 class MergeSession(DocumentSession):
@@ -129,7 +173,8 @@ class SplitSession(DocumentSession):
 class ToPdfSession(DocumentSession):
     async def run(self, input, parameters):
         from modules.documents import engine
-        return binary(engine.office_to_pdf(await body(input)), formats.PDF.hint, 'pdf')
+        data, warnings = engine.office_to_pdf(await body(input))
+        return _document_result(data, 'pdf', warnings)
 
 
 def effectors(settings):
@@ -138,9 +183,13 @@ def effectors(settings):
     plot = settings.plot
     picture = (Field('format', 'str', default=plot.default_format), Field('width', 'int', default=plot.chart_width))
     return [
-        Generator(name='generator_document_office', session=OfficeSession, output_types=formats.OFFICE_HINTS,
+        Converter(name='converter_document_from_markup', session=MarkupSession, lossy=True,
+                  universality=UNIVERSAL_BINARY_AND_TEXT, output_types=(*formats.OFFICE_HINTS, formats.PDF.hint),
+                  parameters=(Field('format', 'str'), Field('profile', 'any', default=None)),
+                  max_duration=PARSE_DURATION, **pool),
+        Generator(name='generator_document_office', session=CreateSession, output_types=formats.OFFICE_HINTS,
                   input_schema=OFFICE_INPUT, max_duration=PARSE_DURATION, **pool),
-        Generator(name='generator_document_pdf', session=PdfSession, output_types=(formats.PDF.hint,),
+        Generator(name='generator_document_pdf', session=CreateSession, output_types=(formats.PDF.hint,),
                   input_schema=PDF_INPUT, max_duration=PARSE_DURATION, **pool),
         Generator(name='generator_document_chart', session=ChartSession, output_types=PICTURES,
                   input_schema=CHART_INPUT, parameters=picture, max_duration=DRAW_DURATION, **pool),
@@ -150,7 +199,8 @@ def effectors(settings):
                   input_schema=CODE_INPUT, execution=EXECUTION_IN_PROCESS_ONLY, routable=False,
                   max_duration=CODE_DURATION),
         Processor(name='processor_document_apply', session=ApplySession, types=formats.OFFICE_HINTS,
-                  parameters=(Field('steps', 'list'),), max_duration=PARSE_DURATION, **pool),
+                  parameters=(Field('steps', 'list'),), max_duration=PARSE_DURATION, universality=UNIVERSAL_BINARY,
+                  **pool),
         Processor(name='processor_document_pdf_merge', session=MergeSession, types=(formats.PDF.hint,),
                   parameters=(Field('pages', 'list', default=[]),), max_duration=PARSE_DURATION, **pool),
         Processor(name='processor_document_pdf_split', session=SplitSession, types=(formats.PDF.hint,),

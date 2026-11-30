@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+"""Работа с документом из роли через навыки и распознаватель."""
+import importlib
+import io
+import os
+import zipfile
+
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.entities.message import Message
+from tests._support import world
+from tests.stand.documents.test_tools import _positioned_pdf
+from tests.stand.skills._support import COPIES, SkillsStandCase, as_module, module_set
+
+
+class DocumentWorkflowTest(SkillsStandCase):
+    COPIES = COPIES + ('documents', 'typhon_heavy', 'safe_shell', 'images', 'forwarding')
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        packages = importlib.import_module('modules.typhon_heavy.state')
+        self.assertTrue(await self.wait_for(lambda: packages.CATALOG is not None, seconds=60))
+
+    async def _role(self, name):
+        self.allow_loud('roles.unknown_tool_in_role', 'roles.grouping_overflow')
+        agent = self.agent()
+        folder, _ = module_set(self.COPIES)
+        role = os.path.join(folder, 'roles', '.roles', f'{name}.md')
+        await self.call_module_async('roles', 'roles_set', agent, role)
+        return agent
+
+    async def _load(self, agent, name):
+        out = await self.tool(agent, 'load_skill', (('skill_name', name),))
+        self.assertIn(f'Skill {name} loaded', out.text)
+
+    def _post(self, agent, *chunks, author):
+        with as_module('tester'):
+            self.acts.kernel_add_message_atomic(agent, Message(chunks, author=author))
+
+    def _answers(self, agent):
+        feed = self.acts.kernel_get_feed_snapshot_non_atomic(agent).messages
+        answers = []
+        for message in feed:
+            meta = {key.name: value for key, value in message.meta}
+            if meta.get('answer') and message.chunks:
+                answers.append((meta.get('recognizer.tool'), message.chunks))
+        return answers
+
+    async def _say(self, agent, call, *expected_tools):
+        before = len(self._answers(agent))
+        self._post(agent, TextChunk(call), author=agent)
+        self.assertTrue(await self.wait_for(lambda: len(self._answers(agent)) >= before + len(expected_tools)))
+        answers = self._answers(agent)[before:]
+        self.assertEqual(tuple(tool for tool, _chunks in answers), expected_tools, answers)
+        return [chunks for _tool, chunks in answers]
+
+    async def _checked(self, agent, name, arguments):
+        check = importlib.import_module('modules.recognizer.launch.check')
+        api = importlib.import_module('modules.recognizer.public.api')
+        context = importlib.import_module('modules.recognizer.state').CTX
+        with as_module('recognizer'):
+            _, verdict = api._verdict(context, agent, name)
+            self.assertTrue(verdict.allowed, verdict)
+            link = check.CheckLink(name, arguments, check.refs_of(verdict.rights),
+                                   check.defaults_of(context, name, arguments))
+            launch_check = check.make(context, (link,))
+        activity = self.launch(self.kernel, agent, name, arguments, launch_check=launch_check)
+        await self.wait_gone(self.kernel, activity)
+        message = self._last.get(activity)
+        return () if message is None else message.chunks_non_atomic()
+
+    async def test_reviewer_exports_an_attachment_and_reads_its_section(self):
+        agent = await self._role('reviewer')
+        await self._load(agent, 'documents-reading')
+        with as_module('tester'):
+            original = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                _positioned_pdf(), extension='pdf', type_hint='application/pdf')
+        self._post(agent, original, author=self.root)
+        self.assertFalse(self.allowed(agent, 'convert_document', {'to': 'docx'}))
+        attachments = await self._checked(agent, 'convert_document', (('file_path', (original,)), ('to', 'markdown')))
+        self.assertEqual(len(attachments), 1, attachments)
+        exported = attachments[0]
+        self.assertTrue(exported.visible_name.endswith('.md'), exported.visible_name)
+        self._post(agent, exported, author=self.root)
+
+        path = f'/mnt/attachments_in_feed_as_files/{agent.value}/{exported.visible_name}'
+        toc = await self._checked(agent, 'get_markdown_toc', (('path', path),))
+        self.assertIn('# Page 2', ''.join(chunk.text for chunk in toc))
+        section = await self._checked(agent, 'read_markdown_section', (('path', path), ('section', 'Page 3')))
+        self.assertIn('Third page', ''.join(chunk.text for chunk in section))
+
+    async def test_reviewer_reads_markdown_and_docx_by_path_with_one_skill(self):
+        agent = await self._role('reviewer')
+        await self._load(agent, 'documents-reading')
+        markdown = '# Review notes\n\nThe balance is unchanged.\n'
+        world.write_bytes(os.path.join(self.workspace, 'notes.md'), markdown.encode())
+        text, = await self._say(agent, 'tool: read_file\npath: notes.md\nmode: text', 'read_file')
+        self.assertIn('The balance is unchanged.', ''.join(chunk.text for chunk in text))
+
+        docx = importlib.import_module('modules.documents.engine').create(markdown, to='docx')
+        path = os.path.join(self.workspace, 'Записка к отчёту.docx')
+        world.write_bytes(path, docx)
+        binary, answer = await self._say(agent, f'tool: read_document\nfile_path: {path}',
+                                         'read_binary_file', 'read_document')
+        self.assertIsInstance(binary[0], BinaryChunk)
+        self.assertIn('The balance is unchanged.', ''.join(chunk.text for chunk in answer))
+
+    async def test_worker_converts_untyped_markdown_by_path_with_one_skill(self):
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        for name, encoding, standard, margin in (
+            ('Деловая записка.md', 'utf-8-sig', '', b'w:left="1134"'),
+            ('Отчёт.txt', 'cp1251', '\nstandard: gost-7.32', b'w:left="1701"'),
+        ):
+            with self.subTest(encoding=encoding):
+                world.write_bytes(os.path.join(self.workspace, name), '# Заголовок\n\nТекст с диска.'.encode(encoding))
+                binary, result = await self._say(agent, f'tool: convert_document\nfile_path: {name}\nto: docx{standard}',
+                                                 'read_binary_file', 'convert_document')
+                self.assertIsInstance(binary[0], BinaryChunk)
+                self.assertIsNone(binary[0].type_hint)
+                self.assertIsInstance(result[0], BinaryChunk)
+                with zipfile.ZipFile(io.BytesIO(await result[0].read_all_async())) as package:
+                    xml = package.read('word/document.xml')
+                    self.assertEqual('word/footer1.xml' in package.namelist(), bool(standard))
+                self.assertIn(margin, xml)
+                self.assertIn('Текст с диска.', xml.decode())
+                self.assertNotIn('\ufeff', xml.decode())
+
+    async def test_worker_can_attach_svg_by_its_file_name(self):
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        name = 'Схема цеха.svg'
+        source = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 8">'
+                  b'<rect width="16" height="8" fill="#ba3300"/></svg>')
+        world.write_bytes(os.path.join(self.workspace, name), source)
+        imported, made = await self._say(
+            agent, f'tool: create_document\nformat: docx\nobjects: {name}\ncontent: |\n  ![]({name})',
+            'read_binary_file', 'create_document')
+        self.assertEqual(imported[0].visible_name, name)
+        self.assertIsInstance(made[0], BinaryChunk, made)
+        with zipfile.ZipFile(io.BytesIO(await made[0].read_all_async())) as archive:
+            self.assertTrue(archive.read('word/media/image1.png').startswith(b'\x89PNG'))
+            self.assertIn(b'<w:drawing>', archive.read('word/document.xml'))
+
+    async def test_worker_convert_checks_source_and_file_permission_separately(self):
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        world.write_bytes(os.path.join(self.workspace, 'bad.md'), b'# text\x00with binary payload')
+        outside = os.path.join(self.tmp_dir(), 'outside.md')
+        world.write_bytes(outside, b'# Content outside the working directory\n')
+        call = 'tool: convert_document\nfile_path: {}\nto: docx'
+        binary, answer = await self._say(agent, call.format('bad.md'), 'read_binary_file', 'convert_document')
+        self.assertIsInstance(binary[0], BinaryChunk)
+        self.assertIn('contains non-text bytes', ''.join(chunk.text for chunk in answer))
+
+        refused, = await self._say(agent, call.format(outside), 'read_binary_file')
+        self.assertTrue(all(isinstance(chunk, TextChunk) for chunk in refused))
+        self.assertIn('constraint', ''.join(chunk.text for chunk in refused).casefold())
+
+        settings = importlib.import_module('modules.recognizer.state').SETTINGS.attachments
+        settings.allow_paths_instead_of_chunks = False
+        world.write_bytes(os.path.join(self.workspace, 'unopened.md'), b'# A valid text source\n')
+        refused, = await self._say(agent, call.format('unopened.md'), 'convert_document')
+        self.assertTrue(all(isinstance(chunk, TextChunk) for chunk in refused))
+
+    async def test_worker_can_combine_document_and_image_packages(self):
+        for skills in (('documents-reading', 'images-basics'), ('images-basics', 'documents-reading')):
+            agent = await self._role('worker')
+            for name in skills:
+                await self._load(agent, name)
+            arguments = {'script': '1', 'context': 'Check declared packages', 'packages': 'Documents ;  Pillow'}
+            verdict = await self.allowed_async(agent, 'run_python', arguments)
+            self.assertTrue(verdict['allowed'], verdict)
+            arguments['packages'] = 'Documents; NoSuchPackage'
+            self.assertFalse(self.allowed(agent, 'run_python', arguments))
+
+        await self._load(agent, 'documents-making')
+        shell = {'line': 'zbarimg --help', 'commands': 'qrencode, zbarimg', 'context': 'Read help'}
+        self.assertTrue(self.allowed(agent, 'run_shell_command', shell))
+        shell['commands'] = 'qrencode, ZBARIMG'
+        self.assertFalse(self.allowed(agent, 'run_shell_command', shell))
+
+    async def test_reviewer_reads_a_declared_path_with_spaces_and_cannot_write_it(self):
+        agent = await self._role('reviewer')
+        await self._load(agent, 'documents-reading')
+        path = os.path.join(self.workspace, 'Файл с пробелом.txt')
+        world.write_bytes(path, b'readable')
+        args = (('script', f'print(open({path!r}).read())'), ('context', 'Read the file'), ('packages', 'Documents'))
+        answer = await self._checked(agent, 'run_python', args + (('paths', path + ' r\r\n'),))
+        self.assertIn('readable', ''.join(chunk.text for chunk in answer))
+        refused = await self._checked(agent, 'run_python', args + (('paths', path + ' rw'),))
+        self.assertIn('refused by the pre-launch check', ''.join(chunk.text for chunk in refused))

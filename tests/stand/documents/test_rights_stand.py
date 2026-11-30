@@ -47,11 +47,11 @@ CASES = {
     'pdfs': (['@pdf', '@pdf_set', '@two_pdfs', '@pdfs16', '@pdf_twice'],
              ['@pdfs17', '@pdf_docx', '@docx', '@text', '@empty_set', '@png']),
     'convert_source': (['@docx', '@pdf', '@xlsx', '@markdown_text', '@markdown_binary', '@html_binary',
-                        '@text_250k'],
+                        '@markdown_untyped', '@html_untyped', '@markdown_octet', '@text_250k'],
                        ['@png', '@zip', '@two_docs', '@empty_text', '@text_250k1', '@markdown_big', '@octet_text',
-                        '@empty_set']),
-    'pictures': (['@png', '@jpeg', '@gif', '@bmp', '@svg', '@pngs16', '@png_900k', '@two_pictures'],
-                 ['@text', '@pdf', '@svg_text', '@zip', '@pngs17', '@png_900k1', '@empty_binary', '@empty_set']),
+                        '@markdown_binary_noise', '@markdown_bad_encoding', '@empty_set']),
+    'pictures': (['@png', '@jpeg', '@gif', '@bmp', '@svg', '@pngs16', '@png_32m', '@two_pictures'],
+                 ['@text', '@pdf', '@svg_text', '@zip', '@pngs17', '@png_32m1', '@empty_binary', '@empty_set']),
     'photo': (['@png', '@jpeg', '@gif', '@bmp', '@tiff', '@webp'],
               ['@pdf', '@svg', '@text', '@two_pictures', '@empty_binary', '@zip', '@empty_set']),
     'pages_a': (['', '1', '1-3,5', 'ALL', 'all', '-3', '10-', '2, 4, 6', '1-3,5,7-9,12', '99999'],
@@ -70,6 +70,8 @@ CASES = {
     'extensions': (['', 'pdf', '.txt, md', 'DOCX,pptx', 'a-b,c_1'],
                    ['*', 'a/b', '%txt', 'a;b', 'x' * 257]),
     'table_format': (['markdown', 'csv', 'CSV', 'Markdown', 'cSv'], ['xlsx', 'html', 'tsv', '', 'csv ', 'json']),
+    'sheet': (['', 'Report', 'Сводка', '2026', 'Month 1', 'x' * 31],
+              ['x' * 32, 'line\nbreak', 'carriage\rreturn', '\x00', '\x01', 'tab\tname']),
     'context': (['', 'срок действия договора', 'Какие штрафы предусмотрены?', 'What is the term?', 'x' * 1992, '?'],
                 ['x' * 1993, 'x' * 19920, 'x' * 199205, LONG, 'y' * 5000]),
     'query': (['неустойка', 'срок поставки', 'Article 5', 'ё', 'q' * 205, 'е'],
@@ -83,11 +85,18 @@ CASES = {
     'create_format': (['docx', 'pptx', 'xlsx', 'pdf', 'PDF'], ['doc', 'odt', 'markdown', 'html', '', 'docx ']),
     'gost': (['gost-7.32', 'gost-2.105-eskd', 'gost-r-7.0.97', 'GOST-7.32', 'Gost-R-7.0.97'],
              ['7.32', 'gost 7.32', 'гост-7.32', 'gost-7.32-2017', '', 'eskd']),
+    'gost_format': (['pdf', 'docx', 'PDF', 'DOCX', 'Docx'], ['pptx', 'xlsx', 'odt', 'doc', '', 'pdf ']),
+    'convert_standard': (['', 'gost-7.32', 'gost-2.105-eskd', 'gost-r-7.0.97', 'GOST-7.32'],
+                         ['7.32', 'gost 7.32', 'гост-7.32', 'gost-7.32-2017', 'eskd', ' gost-7.32']),
     'convert_to': (['pdf', 'docx', 'markdown', 'html', 'XLSX', 'pptx'], ['md', 'txt', 'odt', 'png', '', 'pdf/a']),
     'at': (['text:ООО «Ромашка»', 'paragraph:3', 'Slide:2', 'B7', 'Лист1!C12', 'append', 'Data!append', 'row:5',
-            'XFD1048576', 'Sheet 1!row:2', 'TEXT:a'],
+            'XFD1048576', 'Sheet 1!row:2', 'TEXT:a', 'after-heading:Итоги', 'after-paragraph:12',
+            'header:1:first', 'footer:3:even', 'footer:2:default', 'page-number:header:1:first',
+            'paragraph-border:3'],
            ['', 'text:', 'paragraph:0', 'paragraph:-1', 'paragraph:3:4', 'slide:abc', 'A1B2', '1A', 'AAAA1', 'A0',
-            'A1048577', 'B7.5', 'Лист[1]!A1', 'a!b!C1', 'row:0', 'cell:A1', ' B7', 'x' * 1993]),
+            'A1048577', 'B7.5', 'Лист[1]!A1', 'a!b!C1', 'row:0', 'cell:A1', ' B7', 'x' * 1993,
+            'after-heading: ', 'after-paragraph:0', 'header:0:default', 'footer:1:odd',
+            'page-number:body:1:default', 'page-number:footer:2', 'paragraph-border:٣']),
     # Формулу режет тело (режим `formulas` и белый список функций модуля), не право: право держит объём.
     'edit_content': (['', '12500', '=SUM(A1:A10)', '=Лист2!B3*2', 'Новый абзац текста.', 'Иванов;Петров;300', 'to:3',
                       'see hyperlink docs', 'a|b', 'x' * 19920],
@@ -171,8 +180,10 @@ KIND = {
     ('read_document', 'format'): 'read_format', ('extract_tables', 'format'): 'table_format',
     ('create_document', 'format'): 'create_format', ('create_document', 'objects'): 'pictures',
     ('create_document_gost', 'standard'): 'gost', ('convert_document', 'file_path'): 'convert_source',
+    ('create_document_gost', 'format'): 'gost_format', ('convert_document', 'standard'): 'convert_standard',
     ('convert_document', 'to'): 'convert_to', ('edit_document', 'file_path'): 'editable',
     ('edit_document', 'content'): 'edit_content', ('add_office_chart', 'type'): 'chart_type',
+    ('edit_document', 'objects'): 'pictures',
     ('create_document', 'formulas'): 'flag', ('convert_document', 'formulas'): 'flag',
     ('edit_document', 'formulas'): 'flag',
     ('add_office_chart', 'format'): 'chart_format', ('add_office_chart', 'stacked'): 'flag',
@@ -198,7 +209,7 @@ KIND = {
     ('create_document', 'content'): 'content', ('create_document_gost', 'content'): 'content',
     ('finish_task', 'attachments'): 'result_files',
 }
-PAGES_A = {'read_document', 'extract_tables', 'search_document', 'render_pages', 'render_pages_overview'}
+PAGES_A = {'read_document', 'extract_tables', 'search_document', 'extract_images', 'render_pages', 'render_pages_overview'}
 DOCUMENT = PAGES_A | {'get_metadata', 'extract_images', 'render_page'}
 
 
@@ -263,12 +274,17 @@ class RightsStand(DocumentsStandCase):
             'text_pdf': lambda: TextChunk('%PDF-1.7 not a binary'),
             'empty_binary': lambda: self.binary(b''),
             'zip': lambda: self.binary(b'PK\x03\x04' + b'\0' * 200, 'application/zip', 'zip'),
-            'png_900k': lambda: self.binary(PNG + b'0' * (921600 - len(PNG)), 'image/png', 'png'),
-            'png_900k1': lambda: self.binary(PNG + b'0' * (921601 - len(PNG)), 'image/png', 'png'),
+            'png_32m': lambda: self.binary(PNG.ljust(32 * 1024 * 1024, b'0'), 'image/png', 'png'),
+            'png_32m1': lambda: self.binary(PNG.ljust(32 * 1024 * 1024 + 1, b'0'), 'image/png', 'png'),
             'markdown_text': lambda: TextChunk('# Заголовок\n\nТекст.', type_hint='text/markdown'),
             'markdown_binary': lambda: self.binary('# Заголовок'.encode(), 'text/markdown', 'md'),
             'html_binary': lambda: self.binary(b'<p>a</p>', 'text/html', 'html'),
+            'markdown_untyped': lambda: self.binary('# Заголовок'.encode('utf-8-sig'), extension='md'),
+            'html_untyped': lambda: self.binary('<p>Текст</p>'.encode('utf-16'), extension='html'),
+            'markdown_octet': lambda: self.binary(b'# Exported', 'application/octet-stream', 'md'),
             'markdown_big': lambda: self.binary(b'x' * 1000001, 'text/plain', 'txt'),
+            'markdown_binary_noise': lambda: self.binary(b'# markdown\x00binary', 'text/plain', 'md'),
+            'markdown_bad_encoding': lambda: self.binary(b'\xef\xbb\xbf\xff', extension='md'),
             'octet_text': lambda: self.binary(b'# not a doc', 'application/octet-stream', 'bin'),
             'text_250k': lambda: TextChunk('x' * 250000),
             'text_250k1': lambda: TextChunk('x' * 250001),
@@ -315,6 +331,25 @@ class RightsStand(DocumentsStandCase):
         self.assertIs(await self.check(tree, default), True)
         for mode in ('extract', 'Extract'):
             self.assertIsNot(await self.check(tree, mode), True, mode)
+
+    async def test_documents_reading_can_export_markdown_but_not_create_office_files(self):
+        generator = importlib.import_module('tools.rights_trees.skills')
+        rights = loads(generator.skill_block('documents-reading'))[0]['tools']
+        grant = next(right for right in rights if right['tool'] == 'convert_document')
+        samples = {
+            'file_path': (('@pdf', '@docx', '@xlsx', '@pptx'), ('@markdown_binary', '@text', '@two_docs')),
+            'to': (('markdown', 'html'), ('pdf', 'docx', 'xlsx', 'pptx')),
+            'formulas': (('false',), ('true',)),
+            'standard': (('',), ('gost-7.32', 'gost-2.105-eskd', 'gost-r-7.0.97')),
+        }
+        for argument, (allowed, refused) in samples.items():
+            spec = grant['arguments'][argument]['constraint']
+            with as_module('tester'):
+                tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(spec, 'yaml', strict=True)
+            for value in allowed:
+                self.assertIs(await self.check(tree, self.value(value)), True, (argument, value))
+            for value in refused:
+                self.assertIsNot(await self.check(tree, self.value(value)), True, (argument, value))
 
     async def test_every_argument_has_a_real_constraint(self):
         _text, rights = role_rights()

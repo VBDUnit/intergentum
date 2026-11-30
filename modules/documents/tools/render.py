@@ -45,7 +45,7 @@ async def _render(chunk, pages, dpi, format, glyphs, background):
         chunk, {'pages': pages, 'dpi': resolution, 'glyphs': glyph_mode, 'background': background.strip()})
 
 
-@refusing
+@refusing('render_failed')
 async def render_page(file_path, page='1', dpi='150', format='png', glyphs='text', background=''):
     chunk, _fmt = await document(file_path)
     number = integer(page, 'page', 1)
@@ -54,7 +54,7 @@ async def render_page(file_path, page='1', dpi='150', format='png', glyphs='text
     return made[0]
 
 
-@refusing
+@refusing('render_failed')
 async def render_pages(file_path, pages='', dpi='150', format='png', glyphs='text', background=''):
     from modules.documents import state
     chunk, _fmt = await document(file_path)
@@ -65,7 +65,7 @@ async def render_pages(file_path, pages='', dpi='150', format='png', glyphs='tex
     return tuple(await _render(chunk, pages, dpi, format, glyphs, background))
 
 
-@refusing
+@refusing('render_failed')
 async def render_pages_overview(file_path, pages='', columns='0', thumb_width='160'):
     from modules.documents import state
     chunk, _fmt = await document(file_path)

@@ -49,7 +49,7 @@ async def _chart(spec, format):
     return await effector('generator_document_chart').invoke_async(spec, {'format': out})
 
 
-@refusing
+@refusing('plot_failed')
 async def plot_chart(data, type, projection='rect', format='png', theme='', title='', xlabel='', ylabel=''):
     kind = choice(type, 'type', engine.PLOT_2D)
     where = choice(projection, 'projection', PROJECTIONS_2D)
@@ -62,7 +62,7 @@ async def plot_chart(data, type, projection='rect', format='png', theme='', titl
     return await _chart(spec, format)
 
 
-@refusing
+@refusing('plot_failed')
 async def plot_3d(data, type, projection='cartesian', format='png', title=''):
     kind = choice(type, 'type', engine.PLOT_3D)
     where = choice(projection, 'projection', PROJECTIONS_3D)
@@ -71,7 +71,7 @@ async def plot_3d(data, type, projection='cartesian', format='png', title=''):
     return await _chart(spec, format)
 
 
-@refusing
+@refusing('plot_failed')
 async def plot_stat(data, kind, x='', y='', hue='', ci='', format='png', title=''):
     chart = choice(kind, 'kind', engine.PLOT_STAT)
     columns = parse_yaml(data, 'data')
@@ -82,7 +82,7 @@ async def plot_stat(data, kind, x='', y='', hue='', ci='', format='png', title='
     return await _chart(spec, format)
 
 
-@refusing
+@refusing('formula_failed')
 async def render_formula(formula, format='png', dpi='200'):
     out = choice(format, 'format', FORMAT)
     size = max(8, round(16 * integer(dpi, 'dpi', 36, 1200) / 72))
@@ -90,7 +90,7 @@ async def render_formula(formula, format='png', dpi='200'):
                                                                       {'format': out, 'width': 0})
 
 
-@refusing
+@refusing('code_failed')
 async def generate_qr(data, error_correction='M', version='', module_shape='square', eye_shape='', gradient='',
                       logo='', frame=''):
     ecc = choice(error_correction, 'error_correction', ECC_LEVELS).upper()
@@ -102,7 +102,7 @@ async def generate_qr(data, error_correction='M', version='', module_shape='squa
     return await effector('generator_document_code').invoke_async(spec)
 
 
-@refusing
+@refusing('code_failed')
 async def generate_barcode(data, type='code128'):
     symbology = choice(type, 'type', BARCODES)
     _length(data, 'data', BARCODE_MAX_CHARS)
@@ -134,7 +134,7 @@ async def _photo(chunk):
     return ctx.kernel_copy_chunk_atomic(chunk, type_hint=found) if found in PHOTO_HINTS else chunk
 
 
-@refusing
+@refusing('qr_read_failed')
 async def read_qr(image, region='', max_pixels='1000000', max_version='20', all='false'):
     chunk = await _photo(single(image, 'image'))
     if chunk.type_hint not in PHOTO_HINTS:

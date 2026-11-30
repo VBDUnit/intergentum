@@ -16,11 +16,11 @@
 
   const TEXTS = {
     ru: { not_document: "Это не документ.", no_page: "Нет такой страницы.", encrypted: "Документ зашифрован.",
-          broken: "Документ повреждён или не поддерживается.", failed: "Не удалось показать документ.",
+          broken: "Не удалось прочитать документ.", failed: "Не удалось показать документ.",
           "too-large": "Страница не поместилась в лимит предпросмотра.", busy: "Просмотрщик временно занят.",
           page: "стр. {n} из {count}" },
     en: { not_document: "This is not a document.", no_page: "No such page.", encrypted: "The document is encrypted.",
-          broken: "The document is broken or not supported.", failed: "The document could not be shown.",
+          broken: "Could not read the document.", failed: "The document could not be shown.",
           "too-large": "The page exceeds the preview limit.", busy: "The viewer is temporarily busy.",
           page: "page {n} of {count}" },
   };
@@ -116,9 +116,11 @@
   async function start() {
     if (started) return;
     started = true;
+    let sources = [];
     try {
       const info = (await ViewerBridge.call("info", {})).payload || {};
       count = Number(info.page_count) || 0;
+      sources = Array.isArray(info.source_units) ? info.source_units : [];
     } catch (error) {
       say(error && error.code);
       return;
@@ -128,7 +130,9 @@
       box.className = "page";
       const number = document.createElement("span");
       number.className = "number";
-      number.textContent = String(index + 1);
+      const source = sources[index];
+      number.textContent = source?.name ? `${source.number} · ${source.name}` : String(source?.number ?? index + 1);
+      if (source?.name) number.title = source.name;
       box.append(number);
       pagesBox.append(box);
       slots.push({ index, box, aspect: A4, loading: false });

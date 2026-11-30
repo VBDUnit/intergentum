@@ -454,6 +454,18 @@ class _Пакет:
     def отношения(self, владелец):
         return self.пакет.rels_of(владелец)
 
+    def владелец(self, узел):
+        """Имя загруженной части, в дереве которой находится узел."""
+        корни = {id(дерево.first_element()): имя for имя, дерево in self.деревья.items()}
+        self.мост.stress(1 + len(корни))
+        while узел is not None:
+            self.мост.stress(1)
+            имя = корни.get(id(узел))
+            if имя is not None:
+                return имя
+            узел = узел.parent
+        _отказ("the paragraph does not belong to a part of this document")
+
     def цель(self, владелец, rid):
         """Имя части по rId владельца (путь цели — относительно папки владельца)."""
         for r, _т, цель, режим in self.отношения(владелец):
@@ -1323,6 +1335,32 @@ class Paragraph:
         self.milieu.organism.stress(1)
         return [Run(self.milieu, self._д, р) for р in дети(self._у, "w:r")]
 
+    @typhon_visible("Hyperlinks of this paragraph in order. Each has text, address, fragment and url.")
+    @property
+    def hyperlinks(self) -> list:
+        self.milieu.organism.stress(1)
+        return [DocxHyperlink(self.milieu, self._д, узел) for узел in дети(self._у, "w:hyperlink")]
+
+    @typhon_visible("Add a link at the end: add_hyperlink(text, address, fragment=''). "
+                    "An empty address with a fragment links to a Word bookmark.")
+    def add_hyperlink(self, text: str, address: str, fragment: str = "") -> "DocxHyperlink":
+        self.milieu.organism.stress(1)
+        if not all(isinstance(значение, str) for значение in (text, address, fragment)):
+            _не_тот_тип("text, address and fragment must be strings")
+        if not text or not (address or fragment):
+            _отказ("a hyperlink needs visible text and an address or bookmark")
+        _оплатить_текст(self.milieu.organism, text + address + fragment)
+        пакет = self._д._живой()
+        владелец = пакет.владелец(self._у)
+        атрибуты = {"w:anchor": fragment} if fragment else {}
+        if address:
+            атрибуты["r:id"] = пакет.новое_отношение(владелец, "hyperlink", address, внешнее=True)
+        узел = эл("w:hyperlink", атрибуты)
+        прогон = добавить(узел, эл("w:r"))
+        _положить_текст(прогон, text)
+        добавить(self._у, узел)
+        return DocxHyperlink(self.milieu, self._д, узел)
+
     @typhon_visible(
         "Add a run at the end: add_run(text=None, style=None). Returns the Run; set "
         "run.bold, run.italic, run.font.size and so on.")
@@ -1401,6 +1439,50 @@ class Paragraph:
     def paragraph_format(self) -> "ParagraphFormat":
         self.milieu.organism.stress(1)
         return ParagraphFormat(self.milieu, lambda создать=True: self._ppr(создать))
+
+
+@typhon_type
+class DocxHyperlink:
+    TYPHON_QUALNAME = "docx.text.hyperlink.DocxHyperlink"
+    TYPHON_DESCRIPTION = "A Word hyperlink in a paragraph."
+
+    def __init__(self, milieu, документ=None, узел=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._д = документ
+        self._у = узел
+
+    @typhon_visible("The visible text of the hyperlink.")
+    @property
+    def text(self) -> str:
+        self.milieu.organism.stress(1)
+        return "".join(_текст_прогона(р) for р in _прогоны(self._у))
+
+    @typhon_visible("The external address. In-document bookmarks have an empty address.")
+    @property
+    def address(self) -> str:
+        self.milieu.organism.stress(1)
+        rid = атр(self._у, "r:id")
+        if not rid:
+            return ""
+        пакет = self._д._живой()
+        for r, вид, цель, режим in пакет.отношения(пакет.владелец(self._у)):
+            self.milieu.organism.stress(1)
+            if r == rid and вид.endswith("/hyperlink") and режим == "External":
+                return цель
+        return ""
+
+    @typhon_visible("The fragment or in-document bookmark name, without a leading #.")
+    @property
+    def fragment(self) -> str:
+        self.milieu.organism.stress(1)
+        return атр(self._у, "w:anchor", "")
+
+    @typhon_visible("The external address with any separate fragment appended.")
+    @property
+    def url(self) -> str:
+        address, fragment = self.address, self.fragment
+        return address + "#" + fragment if address and fragment else address
 
 
 @typhon_type
@@ -5066,7 +5148,7 @@ class Cell:
         if not isinstance(значение, str):
             _не_тот_тип("hyperlink must be a URL string")
         rid = self._лист._книга._живой().новое_отношение(self._лист._часть, "hyperlink",
-                                                          _экр(значение), внешнее=True)
+                                                          значение, внешнее=True)
         добавить(ссылки, _сэл(корень, "hyperlink", {"ref": self.coordinate, "r:id": rid}))
         if self.value is None:
             self.value = значение
@@ -5971,7 +6053,7 @@ class Hyperlink:
             return None
         for r, _т, цель, _м in self._р._пр._живой().отношения(self._р._часть):
             if r == атр(с, "r:id"):
-                return _снять_экр(цель)
+                return цель
         return None
 
     @address.setter
@@ -5983,7 +6065,7 @@ class Hyperlink:
         if значение is None:
             return
         rid = self._р._пр._живой().новое_отношение(self._р._часть, "hyperlink",
-                                                    _экр(значение), внешнее=True)
+                                                    значение, внешнее=True)
         задать(по_порядку(rpr, "a:hlinkClick", _ПОРЯДОК_RPR_A), "r:id", rid)
 
 
@@ -8273,19 +8355,24 @@ class PageObject:
         self.milieu.organism.stress(1)
         return self._номер
 
-    @typhon_visible("Text of the page: extract_text(). Lines are joined with newlines.")
+    @typhon_visible("Text of the page. extraction_mode='layout' keeps the physical line and column spacing.")
     def extract_text(self, extraction_mode: str = "plain", **kwargs) -> str:
         self.milieu.organism.stress(1)
         if self._пустая is not None:
             return ""
-        if self._текст is None:
-            байты = self._чит._страницы_в_pdf([self._исх])
+        раскладка = extraction_mode == "layout"
+        if self._текст is None or раскладка:
             мост = _Мост(self.milieu.organism)
             try:
-                док = _viz.Document(байты, "pdf", мост, _РЕЕСТР)
+                пределы = _read.Limits(source_numbers=(self._исх + 1,), pdf_media=False,
+                                       pdf_text_layout=раскладка)
+                док = _viz.Document(self._чит._данные, "pdf", мост, _РЕЕСТР, limits=пределы)
+                док.cache["password"] = self._чит._пароль
                 md = _либа(док.markdown)
             finally:
                 мост.вернуть_всё()
+            if раскладка:
+                return md
             self._текст = _md_в_текст(md)
         return self._текст
 
@@ -8880,15 +8967,16 @@ _РЕЖИМЫ = {"ignore": _read.Mode.IGNORE, "report": _read.Mode.REPORT,
            "extract": _read.Mode.EXTRACT}
 
 
-def _открыть_документ(milieu, данные, пароль=None, скрытое=None, вторичное=None):
+def _открыть_документ(milieu, данные, пароль=None, скрытое=None, вторичное=None, спорное=True):
     """Документ семейства с общим реестром и мостом существа (create/open ядра — своё
     существо, поэтому сборка здесь, публичными классами)."""
     мост = _Мост(milieu.organism)
     пределы = None
-    if скрытое is not None or вторичное is not None:
+    if скрытое is not None or вторичное is not None or not спорное:
         пределы = _read.Limits(
             hidden=_read.HiddenConfig.all(_РЕЖИМЫ[скрытое]) if скрытое else None,
-            secondary=_read.SecondaryConfig.all(_РЕЖИМЫ[вторичное]) if вторичное else None)
+            secondary=_read.SecondaryConfig.all(_РЕЖИМЫ[вторичное]) if вторичное else None,
+            pdf_show_uncertain=спорное, pdf_media=False)
     plain = данные
     for расшифровщик in _РЕЕСТР.decryptors:
         открытое = _либа(расшифровщик, данные, пароль, мост)
@@ -9115,7 +9203,7 @@ class DocTools:
     @typhon_visible(
         "GOST styles for create(): 'gost-7.32' (research reports: serif 14 pt, 1.5 lines, "
         "margins 30/15/20/20 mm, page numbers), 'gost-2.105-eskd' (engineering documents, "
-        "ESKD), 'gost-r-7.0.97' (office papers: sans). As a list of names.")
+        "ESKD frame and title block in PDF), 'gost-r-7.0.97' (office papers: sans). As a list of names.")
     @property
     def styles(self) -> list:
         self.milieu.organism.stress(1)
@@ -9126,15 +9214,15 @@ class DocTools:
         "follows the extension (.docx, .pdf, .pptx, .xlsx). Markdown works for DOCX and "
         "PDF; PPTX takes HTML with <presentation><slide>…</slide></presentation>, XLSX "
         "takes <workbook><sheet name='…'>…</sheet></workbook>. style is one of the GOST "
-        "styles (DOCX and PDF). <img src='pic.png'> takes pictures from files; SVG stays "
-        "vector in Office files. Inline style=\"…\" attributes of the HTML work as in CSS "
-        "in every format: on text (color, background, font-size, font-weight…), "
+        "styles (DOCX and PDF). The ESKD frame and title block require PDF. "
+        "<img src='pic.png'> takes pictures from files. Use inline CSS in HTML to format "
+        "text (color, background, font-size, font-weight…), "
         "paragraphs and their containers (border, background, margin-*, text-indent, "
         "line-height, text-align, page-break-before/after) and table cells (background, "
-        "borders, padding-*, vertical-align). Returns a list of warnings — what the format "
-        "could not express or what was missing, such as '[IGNORED] xlsx <td>: style "
-        "line-height: not expressible in xlsx'; an empty list means everything took "
-        "effect.")
+        "borders, padding-*, vertical-align). Support depends on the format and the element. "
+        "Returns warnings reported by the writer, "
+        "such as '[IGNORED] xlsx <td>: style line-height: not expressible in xlsx'. "
+        "A missing image or required profile feature reported by the writer stops creation.")
     def create(self, path: str, markdown: str = None, html: str = None,
                style: str = None) -> list:
         self.milieu.organism.stress(1)
@@ -9164,7 +9252,7 @@ class DocTools:
                 разметка = _либа(конв.to_html, markdown, style, мост)
             картинки = _картинки_разметки(self.milieu, разметка, формат)
             писатель = _либа(_РЕЕСТР.need, "writers", формат)
-            данные = _либа(писатель.write, разметка, style, картинки or None, None, мост)
+            данные = _либа(писатель.write_complete, разметка, style, картинки or None, None, мост)
             предупреждения = _тексты_предупреждений(мост)
         finally:
             мост.вернуть_всё()
@@ -9173,12 +9261,13 @@ class DocTools:
 
     @typhon_visible(
         "Read a document: read(path, as_='markdown', hidden='ignore', secondary='report', "
-        "password=None). as_ is 'markdown', 'html' or 'text'. hidden is what to do with "
+        "password=None, show_uncertain=True). as_ is 'markdown', 'html' or 'text'. hidden is what to do with "
         "text a reader cannot see (white on white, tiny font, hidden rows, off-page): "
         "'ignore', 'report' (say it is there) or 'extract' (include it, marked). "
-        "secondary is the same for notes, comments, metadata, alt text.")
+        "secondary is the same for notes, comments, metadata, alt text. "
+        "show_uncertain controls PDF text whose visibility cannot be established.")
     def read(self, path: str, as_: str = "markdown", hidden: str = "ignore",
-             secondary: str = "report", password: str = None) -> str:
+             secondary: str = "report", password: str = None, show_uncertain: bool = True) -> str:
         self.milieu.organism.stress(1)
         if as_ not in ("markdown", "html", "text"):
             _отказ("as_ must be 'markdown', 'html' or 'text'")
@@ -9186,7 +9275,7 @@ class DocTools:
             if з not in _РЕЖИМЫ:
                 _отказ("%s must be 'ignore', 'report' or 'extract'" % что)
         док, мост = _открыть_документ(self.milieu, _прочитать(self.milieu, path), password,
-                                      hidden, secondary)
+                                      hidden, secondary, спорное=show_uncertain)
         try:
             if as_ == "html":
                 return _либа(док.html)
@@ -9402,7 +9491,8 @@ _ГРУППЫ = {
         "RunFont": ["double_strike", "all_caps", "small_caps", "hidden", "superscript",
                     "subscript", "highlight_color", "strike"],
         "Run": ["add_tab", "add_text", "style"],
-        "Paragraph": ["clear", "insert_paragraph_before"],
+        "Paragraph": ["clear", "insert_paragraph_before", "hyperlinks", "add_hyperlink"],
+        "DocxHyperlink": None,
         "Style": ["style_id", "base_style", "type", "paragraph_format"],
         "ColorFormat": ["type"],
         "Table": ["columns", "add_column", "autofit", "alignment"],
@@ -9514,7 +9604,7 @@ _в_группы()
         "`doctools` makes DOCX/PDF/PPTX/XLSX from Markdown or HTML (with GOST styles), "
         "reads documents with control over hidden content, converts to PDF and draws pages "
         "to PNG/SVG. Files are given by name or as a file opened with 'rb'/'wb'."),
-    objects=[DocxModule, Document, Paragraph, ParagraphFormat, Run, RunFont, ColorFormat,
+    objects=[DocxModule, Document, Paragraph, DocxHyperlink, ParagraphFormat, Run, RunFont, ColorFormat,
              Style, Table, Row, Column, TableCell, Section, HeaderFooter, InlineShape,
              CoreProperties, Styles,
              OpenpyxlModule, Workbook, Worksheet, Cell, Color, Font, PatternFill, Side,

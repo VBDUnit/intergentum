@@ -12,6 +12,14 @@ from tests.stand.documents._support import PPTX, DocumentsStandCase
 
 
 class TextRefusalsStand(DocumentsStandCase):
+    async def test_library_failure_names_the_requested_operation(self):
+        word = self.docx('One.\n\nTwo.')
+        self.assertEqual(await self.text('edit_document', file_path=(word,), at='paragraph:90'),
+                         "Could not edit the document at 'paragraph:90'. paragraph 90 is outside 1..2")
+        pdf = self.pdf('One page.')
+        self.assertEqual(await self.text('split_pdf', file_path=(pdf,), pages='90'),
+                         'Could not split the PDF.')
+
     async def test_unknown_autoshape_is_refused_not_written_into_markup(self):
         for shape in ('rect"/><p:sp a="', 'Rect', 'upArrow', ''):
             answer = await self.answer('add_office_shape', shape=shape)

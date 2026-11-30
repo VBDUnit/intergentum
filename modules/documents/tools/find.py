@@ -165,7 +165,7 @@ def _status(chunks):
     return (chunks[0].meta.find_visible('universal_access.result')[1] if chunks else None)
 
 
-@refusing
+@refusing('read_failed')
 async def find_documents(query, dir, extensions='', whole_word='false', match_case='false', fold_yo='true',
                          regex='false', context=''):
     if not query.strip():

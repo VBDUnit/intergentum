@@ -30,7 +30,8 @@ class ModuleStand(DocumentsStandCase):
         for name in ('get_application_pdf_tokens',
                      'get_application_vnd_openxmlformats_officedocument_wordprocessingml_document_tokens',
                      'converter_application_pdf_extract', 'analyzer_document_is_content', 'analyzer_application_pdf_is_content',
-                     'generator_document_office', 'generator_document_pdf', 'generator_document_chart',
+                     'converter_document_from_markup', 'generator_document_office', 'generator_document_pdf',
+                     'generator_document_chart',
                      'generator_document_formula', 'generator_document_code', 'converter_document_render_png',
                      'converter_document_qr_read', 'processor_document_apply', 'processor_document_pdf_merge',
                      'processor_document_pdf_split', 'converter_document_to_pdf'):

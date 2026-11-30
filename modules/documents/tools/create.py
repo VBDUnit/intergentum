@@ -4,20 +4,20 @@
 `add_office_chart`, `add_office_shape`, `merge_pdf`, `split_pdf`. Порождают файл — снапшот-контракт «обрыв»: повтор после загрузки снимка сделал
 бы его второй раз.
 
-Решения владельца 27.10: в готовый документ библиотеки умеют только текст (замена, ячейки, абзацы, порядок слайдов) —
-диаграмма и автофигура Office кладутся в новый документ, `insert_svg` и вложения правки не регистрируются. Склейка,
-разбивка pdf и перевод office → pdf — с семейства microdoc 1.2.0 (решение владельца 28.10). Адрес правки `at` (арх §18 TODO — форма выбрана здесь, в отчёт архитектору):
-`text:<что заменить>` — во всех форматах; xlsx — `<лист>!<ячейка>`, `<ячейка>`, `<лист>!append`, `<лист>!row:<N>`;
-docx — `paragraph:<N>`; pptx — `slide:<N>`.
+Правка возвращает новый пакет Office. Замена текста доступна в docx, xlsx и pptx. Адресные операции Word
+добавляют оформленные блоки и правят колонтитулы, поля номера и границы абзацев. В Excel адресуются ячейки
+и строки, в PowerPoint — слайды.
 
 Формулы Excel (решение владельца 03.11) — только явным режимом `formulas=true` и по белому списку функций
 (`modules/documents/formulas.py`): без режима ячейка xlsx с «=» в начале при создании книги пишется текстом, правка
 такой ячейки — отказ."""
+from kernel.entities.chunks import BinaryChunk, TextChunk
+from kernel.multimodal import EffectorInputError
 from kernel.tools import ToolArgument
-from modules.documents import engine, formats, formulas as formula_rules, state, texts
-from modules.documents.effectors.make import WARNINGS_KEY
-from modules.documents.tools.common import (Refusal, argument_text, choice, descriptor, document, effector, extractor,
-                                            flag, page_count, parse_yaml, refusing, single, typed)
+from modules.documents import engine, formats, formulas as formula_rules, source_text, state, texts
+from modules.documents.effectors.make import MARKUP_HINTS, WARNINGS_KEY
+from modules.documents.tools.common import (Refusal, argument_text, choice, descriptor, document, effector, extract,
+                                            flag, integer, page_count, parse_yaml, refusing, single, typed)
 
 TARGETS = ('docx', 'pptx', 'xlsx', 'pdf')
 CONVERT_TARGETS = ('markdown', 'html', 'docx', 'pptx', 'xlsx', 'pdf')
@@ -27,9 +27,9 @@ CHART_FORMATS = ('docx', 'pptx', 'xlsx')
 LEGENDS = ('none', 'top', 'bottom', 'left', 'right')
 SHAPE_FORMATS = ('pptx', 'docx')
 GOST = ('gost-7.32', 'gost-2.105-eskd', 'gost-r-7.0.97')
-#: Картинки для вставки едут во входе генератора — в пределах потолка структуры менеджера (1 МиБ по умолчанию).
-IMAGES_LIMIT = 900 * 1024
-TEXT_HINTS = ('text/markdown', 'text/html', 'text/plain', 'text/x-markdown')
+GOST_TARGETS = ('docx', 'pdf')
+#: Формат прежних вызовов закреплён договором тула.
+GOST_DEFAULT_FORMAT = 'pdf'
 #: Сколько предупреждений создания показать агенту строками; остальные — числом.
 WARNINGS_SHOWN = 20
 
@@ -38,53 +38,77 @@ def _markup(content):
     return 'html' if content.lstrip().startswith('<') else 'markdown'
 
 
-async def _images(objects):
-    found, total = {}, 0
+def _attachments(objects):
+    distinct = {}
     for chunk in objects or ():
-        data = bytes(await chunk.read_all_async()) if hasattr(chunk, 'read_all_async') else chunk.text.encode()
-        total += len(data)
-        found[chunk.visible_name] = data
-    if total > IMAGES_LIMIT:
-        raise Refusal(texts.text('images_too_big', limit=IMAGES_LIMIT // 1024))
-    return found
+        if not isinstance(chunk, BinaryChunk):
+            raise Refusal(texts.text('image_attachment_required', name=chunk.visible_name))
+        distinct.setdefault(chunk.id, chunk)
+    limit = state.SETTINGS.create.max_attachment_bytes
+    if sum(chunk.size for chunk in distinct.values()) > limit:
+        raise Refusal(texts.text('images_too_big', limit=limit))
+    return list(distinct.values())
 
 
-async def _office(to, content, markup, images=None, profile=None, formulas=False):
+async def _generate(to, **source):
+    if to == 'pdf':
+        generator = 'generator_document_pdf'
+    else:
+        generator = 'generator_document_office'
+        source['format'] = to
+    try:
+        chunk = await effector(generator).invoke_async(source)
+    except EffectorInputError as refusal:
+        raise Refusal(texts.text('bad_markup', error=refusal.text)) from refusal
+    return _with_warnings(chunk)
+
+
+async def _from_markup(to, content, markup, objects=(), profile=None, formulas=False):
     if to == 'xlsx':
         content = formula_rules.workbook(content, formulas)
-    if to == 'pdf':
-        return await effector('generator_document_pdf').invoke_async(
-            {'content': content, 'markup': markup, 'profile': profile, 'images': images or {}})
     if to in ('pptx', 'xlsx') and markup != 'html':
         raise Refusal(texts.text('markdown_office', format=to))
-    return await effector('generator_document_office').invoke_async(
-        {'content': content, 'markup': markup, 'format': to, 'profile': profile, 'images': images or {}})
+    source = TextChunk(content, type_hint=MARKUP_HINTS[markup])
+    try:
+        chunk = await effector('converter_document_from_markup').invoke_async(
+            [source, *_attachments(objects)], {'format': to, 'profile': profile})
+    except EffectorInputError as refusal:
+        raise Refusal(texts.text('bad_markup', error=refusal.text)) from refusal
+    return _with_warnings(chunk)
+
+
+def _warning_line(warning):
+    where = ' '.join(str(spot) for spot in (warning['part'], warning['ref']) if spot)
+    message = f'{where}: {warning["message"]}' if where else warning['message']
+    count = warning['count']
+    repeat = texts.text('warning_repeat', count=count) if count > 1 else ''
+    return f'  [{warning["code"]}] {message}{repeat}'
 
 
 def _with_warnings(chunk):
-    """Документ создан; что из разметки не подействовало (канал предупреждений microdoc 1.4.0) — агенту строками
-    рядом с файлом: это подсказка, как писать разметку (письмо автора microdoc 10.11). Без предупреждений — файл."""
+    """Показать предупреждения рядом с файлом. Полные записи остаются в метаданных."""
     found, warnings = chunk.meta.find_visible(WARNINGS_KEY)
     if not found or not warnings:
         return chunk
     lines = [texts.text('created_with_warnings', count=len(warnings))]
-    lines += [f'  {line}' for line in warnings[:WARNINGS_SHOWN]]
+    lines.extend(_warning_line(warning) for warning in warnings[:WARNINGS_SHOWN])
     if len(warnings) > WARNINGS_SHOWN:
         lines.append(texts.text('more_warnings', count=len(warnings) - WARNINGS_SHOWN))
     return '\n'.join(lines), chunk
 
 
-@refusing(broken='bad_markup')
+@refusing('create_failed')
 async def create_document(content, format, objects=(), formulas='false'):
     to = choice(format, 'format', TARGETS)
     allow = flag(formulas, 'formulas')
-    return _with_warnings(await _office(to, content, _markup(content), await _images(objects), formulas=allow))
+    return await _from_markup(to, content, _markup(content), objects, formulas=allow)
 
 
-@refusing(broken='bad_markup')
-async def create_document_gost(content, standard='gost-7.32'):
+@refusing('create_failed')
+async def create_document_gost(content, standard='gost-7.32', format=GOST_DEFAULT_FORMAT):
     style = choice(standard, 'standard', GOST)
-    return _with_warnings(await _office('pdf', content, _markup(content), profile=style))
+    target = choice(format, 'format', GOST_TARGETS)
+    return await _from_markup(target, content, _markup(content), profile=style)
 
 
 def _text_file(text, to):
@@ -93,36 +117,31 @@ def _text_file(text, to):
                                                                   extension=extension)
 
 
-async def _source_text(chunk):
-    """Текстовый источник перевода: текстовый чанк или бинарный текст (`.md`, `.html`)."""
-    if not hasattr(chunk, 'read_all_async'):
-        return chunk.text
-    return bytes(await chunk.read_all_async()).decode('utf-8')
-
-
-@refusing
-async def convert_document(file_path, to, formulas='false'):
+@refusing('convert_failed')
+async def convert_document(file_path, to, formulas='false', standard=''):
     target = choice(to, 'to', CONVERT_TARGETS)
     allow = flag(formulas, 'formulas')
+    profile = choice(standard, 'standard', ('', *GOST)) or None
     chunk = single(file_path)
     fmt = await formats.recognize_chunk(chunk) if hasattr(chunk, 'try_read') else None
+    if profile and (fmt is not None or target not in GOST_TARGETS):
+        raise Refusal(texts.text('standard_conversion'))
     if fmt is None:
-        if chunk.type_hint not in TEXT_HINTS and hasattr(chunk, 'try_read'):
-            raise Refusal(texts.text('not_document', name=chunk.visible_name))
-        text = await _source_text(chunk)
+        text = await source_text.read_async(chunk)
         if target in ('markdown', 'html'):
             raise Refusal(texts.text('same_format', name=chunk.visible_name, format='text'))
-        return await _office(target, text, _markup(text), formulas=allow)
+        return await _from_markup(target, text, _markup(text), profile=profile, formulas=allow)
     if fmt.name == target:
         raise Refusal(texts.text('same_format', name=chunk.visible_name, format=fmt.name))
     chunk = typed(chunk, fmt)
     if target == 'pdf':
-        return await effector('converter_document_to_pdf').invoke_async(chunk)
+        return _with_warnings(await effector('converter_document_to_pdf').invoke_async(chunk))
     markup = 'html' if target in ('html', 'pptx', 'xlsx') else 'markdown'
-    made = await extractor(fmt).invoke_async(chunk, {'part': 'content', 'format': markup, 'hidden': 'ignore'})
+    made = await extract(
+        fmt, chunk, {'part': 'content', 'format': markup, 'hidden': 'ignore', 'indexed': target in ('markdown', 'html')})
     if target in ('markdown', 'html'):
         return _text_file(made[0].text, target)
-    return await _office(target, made[0].text, markup, formulas=allow)
+    return await _from_markup(target, made[0].text, markup, formulas=allow)
 
 
 async def _pdf(chunk):
@@ -136,7 +155,7 @@ def _ranges(value):
     return [part.strip() for part in value.split(';')] if value.strip() else []
 
 
-@refusing
+@refusing('merge_failed')
 async def merge_pdf(inputs, pages=''):
     if not inputs:
         raise Refusal(texts.text('one_file', argument='inputs', count=0))
@@ -147,7 +166,7 @@ async def merge_pdf(inputs, pages=''):
     return await effector('processor_document_pdf_merge').invoke_async(chunks, {'pages': picks})
 
 
-@refusing
+@refusing('split_failed')
 async def split_pdf(file_path, pages=''):
     chunk = await _pdf(single(file_path))
     ranges = _ranges(pages)
@@ -170,6 +189,34 @@ def _number(value):
     return value
 
 
+def _word_step(spot, content):
+    operation, _, address = spot.partition(':')
+    operation = operation.casefold()
+    if operation in ('append', 'after-heading', 'after-paragraph'):
+        step = {'op': 'insert_markup', 'markup': _markup(content), 'content': content}
+        if operation == 'after-heading' and address.strip():
+            step['heading'] = address.strip()
+        elif operation == 'after-paragraph':
+            step['paragraph'] = integer(address, 'at')
+        elif operation != 'append' or address:
+            raise Refusal(texts.text('edit_at', value=spot))
+        return step
+    if operation == 'paragraph-border':
+        return {'op': 'format_paragraph_border', 'paragraph': integer(address, 'at'), 'content': content}
+    if operation in ('header', 'footer', 'page-number'):
+        if operation == 'page-number':
+            kind, _, location = address.partition(':')
+        else:
+            kind, location = operation, address
+        number, _, variant = location.partition(':')
+        kind, variant = kind.casefold(), variant.casefold()
+        if kind not in ('header', 'footer') or variant not in ('default', 'first', 'even') or not number.isdecimal():
+            raise Refusal(texts.text('edit_at', value=spot))
+        return {'op': 'format_page_number' if operation == 'page-number' else 'set_header_footer',
+                'kind': kind, 'section': int(number), 'variant': variant, 'content': content, 'markup': _markup(content)}
+    return None
+
+
 def _steps(at, content, fmt, formulas=False):
     """Адрес правки → шаги обработчика `processor_document_apply`; значения ячеек xlsx — через правила формул."""
     spot = at.strip()
@@ -179,11 +226,15 @@ def _steps(at, content, fmt, formulas=False):
             raise Refusal(texts.text('edit_at', value=at))
         return [{'op': 'replace_text', 'old': old, 'new': content}]
     lowered = spot.casefold()
-    if fmt is formats.DOCX and lowered.startswith('paragraph:'):
-        index = int(spot.split(':', 1)[1]) - 1
-        if content:
-            return [{'op': 'insert_paragraph', 'index': index, 'text': content}]
-        return [{'op': 'delete_paragraph', 'index': index}]
+    if fmt is formats.DOCX:
+        if lowered.startswith('paragraph:'):
+            index = integer(spot.split(':', 1)[1], 'at') - 1
+            if content:
+                return [{'op': 'insert_paragraph', 'index': index, 'text': content}]
+            return [{'op': 'delete_paragraph', 'index': index}]
+        step = _word_step(spot, content)
+        if step is not None:
+            return [step]
     if fmt is formats.PPTX and lowered.startswith('slide:'):
         index = int(spot.split(':', 1)[1]) - 1
         if content.strip().casefold().startswith('to:'):
@@ -202,18 +253,26 @@ def _steps(at, content, fmt, formulas=False):
     raise Refusal(texts.text('edit_at', value=at))
 
 
-@refusing
-async def edit_document(file_path, at, content='', formulas='false'):
+@refusing('edit_failed')
+async def edit_document(file_path, at, content='', formulas='false', objects=()):
     allow = flag(formulas, 'formulas')
     chunk, fmt = await document(file_path)
     if fmt is formats.PDF:
         raise Refusal(texts.text('edit_format', format='pdf'))
     steps = _steps(at, content, fmt, allow)
-    made = await effector('processor_document_apply').invoke_async(chunk, {'steps': steps})
-    return (texts.text('edited', what=at), made)
+    if objects and steps[0]['op'] not in ('insert_markup', 'set_header_footer'):
+        raise Refusal(texts.text('edit_images'))
+    attachments = _attachments(objects)
+    try:
+        made = await effector('processor_document_apply').invoke_async(
+            [chunk, *attachments] if attachments else chunk, {'steps': steps})
+    except EffectorInputError as error:
+        raise Refusal(texts.text('edit_input', at=at, error=error.text)) from error
+    result = _with_warnings(made)
+    return (texts.text('edited', what=at), *(result if isinstance(result, tuple) else (result,)))
 
 
-@refusing
+@refusing('create_failed')
 async def add_office_chart(type, series, format='docx', title='', legend='', stacked='false'):
     kind = type.strip().casefold()
     if kind not in CHART_TYPES:
@@ -228,21 +287,22 @@ async def add_office_chart(type, series, format='docx', title='', legend='', sta
     series = [[str(name), list(values.items()) if isinstance(values, dict) else values]
               for name, values in data.items()]
     chart = {'type': kind, 'series': series, 'title': title, 'legend': where, 'stacked': flag(stacked, 'stacked')}
-    return await effector('generator_document_office').invoke_async({'format': to, 'chart': chart})
+    return await _generate(to, chart=chart)
 
 
-@refusing
+@refusing('create_failed')
 async def add_office_shape(shape, format='pptx', text='', style=''):
     to = choice(format, 'format', SHAPE_FORMATS)
     name = shape.strip()
     if name not in engine.SHAPES:
         # Имя уходит в атрибут разметки документа как есть: вне перечня — отказ, а не вставка в XML.
         raise Refusal(texts.text('shape_name', value=shape))
-    return await effector('generator_document_office').invoke_async(
-        {'format': to, 'shape': {'shape': name, 'text': text, 'style': style}})
+    return await _generate(to, shape={'shape': name, 'text': text, 'style': style})
 
 
 FORMAT = ToolArgument('format', 'text', argument_text('docx, pptx, xlsx или pdf', 'docx, pptx, xlsx or pdf'))
+STANDARD = argument_text('gost-7.32, gost-2.105-eskd или gost-r-7.0.97',
+                         'gost-7.32, gost-2.105-eskd or gost-r-7.0.97')
 #: Режим формул Excel: умолчание — выключен, всегда (решение владельца 03.11: формула — только явным режимом), поэтому
 #: оно не настройка оператора, а свойство тула.
 FORMULAS_OFF = 'false'
@@ -263,39 +323,47 @@ def tools(settings):
         (descriptor('create_document', {
             'ru': 'Создать документ docx, pptx, xlsx или pdf из markdown или псевдо-html. markdown — для текста '
                   '(docx, pdf); псевдо-html — когда нужна вёрстка, и обязательно для pptx (<presentation><slide>…) '
-                  'и xlsx (<workbook><sheet name="…">…). Картинки — вложениями в objects, в тексте — по имени '
-                  'файла: ![](схема.png) или <img src="схема.png"/>. Родная диаграмма Office — <chart>. В xlsx ячейка '
+                  'и xlsx (<workbook><sheet name="…">…). Картинки — в objects, в разметке — точное видимое имя '
+                  'вложения, например ![](Схема цеха.png) или <img src="Схема цеха.png"/>. В Office SVG по умолчанию '
+                  'вставляется как PNG, атрибут svg="vector" сохраняет также вектор. Родная диаграмма Office — '
+                  '<chart>. В xlsx ячейка '
                   'таблицы с «=» в начале пишется текстом; формулой Excel она станет только с formulas=true.',
             'en': 'Create a docx, pptx, xlsx or pdf document from markdown or pseudo-html. Markdown is for text (docx, '
                   'pdf); pseudo-html is for layout and required for pptx (<presentation><slide>…) and xlsx '
-                  '(<workbook><sheet name="…">…). Images go as attachments in objects and are referenced by file name: '
-                  '![](diagram.png) or <img src="diagram.png"/>. A native Office chart is <chart>. In xlsx a table '
+                  '(<workbook><sheet name="…">…). Put images in objects and use the exact visible attachment name, '
+                  'for example ![](Floor plan.png) or <img src="Floor plan.png"/>. Office uses PNG for SVG by default. '
+                  'The svg="vector" attribute also keeps the vector. A native Office chart is <chart>. In xlsx a table '
                   'cell starting with "=" is written as text; it becomes an Excel formula only with formulas=true.'},
             (ToolArgument('content', 'text', argument_text('markdown или псевдо-html', 'markdown or pseudo-html')),
              FORMAT,
              ToolArgument('objects', 'chunks', argument_text('картинки для вставки', 'images to insert'),
                           optional=True), FORMULAS)), create_document),
         (descriptor('create_document_gost', {
-            'ru': 'PDF по ГОСТ из markdown, шрифты встроены. standard: gost-7.32 — отчёт о НИР (по умолчанию), '
-                  'gost-2.105-eskd — текстовый документ ЕСКД с рамкой, gost-r-7.0.97 — организационно-распорядительный '
-                  'документ (приказ, письмо).',
-            'en': 'A GOST-styled PDF from markdown, fonts embedded. standard: gost-7.32 — a research report (default), '
-                  'gost-2.105-eskd — an ESKD text document with a frame, gost-r-7.0.97 — an administrative document '
-                  '(order, letter).'},
-            (ToolArgument('content', 'text', argument_text('markdown', 'markdown')),
-             ToolArgument('standard', 'text', argument_text('gost-7.32, gost-2.105-eskd или gost-r-7.0.97',
-                                                            'gost-7.32, gost-2.105-eskd or gost-r-7.0.97'),
-                          optional=True, default=settings.gost.default_style))), create_document_gost),
+            'ru': 'Документ по ГОСТ из Markdown или псевдо-HTML. PDF по умолчанию, format=docx для Word. '
+                  'gost-7.32 — отчёт о НИР, gost-r-7.0.97 — организационно-распорядительный документ. '
+                  'Рамка и основная надпись gost-2.105-eskd доступны в PDF.',
+            'en': 'Create a GOST document from Markdown or pseudo-HTML. Defaults to PDF, use format=docx for Word. '
+                  'gost-7.32 is for research reports and gost-r-7.0.97 for administrative documents. '
+                  'The gost-2.105-eskd page frame and title block are available in PDF.'},
+            (ToolArgument('content', 'text', argument_text('markdown или псевдо-html', 'markdown or pseudo-html')),
+             ToolArgument('standard', 'text', STANDARD, optional=True, default=settings.gost.default_style),
+             ToolArgument('format', 'text', argument_text('pdf или docx', 'pdf or docx'),
+                          optional=True, default=GOST_DEFAULT_FORMAT))), create_document_gost),
         (descriptor('convert_document', {
-            'ru': 'Перевести документ в другой формат: в markdown или html (файлом), pdf → docx, текст markdown или '
-                  'html → docx, pptx, xlsx, pdf. Вёрстка при переводе упрощается — кроме docx, pptx и xlsx → pdf: '
-                  'там страницы как в документе, текст остаётся текстом (ищется и копируется).',
-            'en': 'Convert a document to another format: to markdown or html (as a file), pdf → docx, markdown or '
-                  'html text → docx, pptx, xlsx, pdf. Layout is simplified on the way — except docx, pptx and xlsx → '
-                  'pdf: pages stay as in the document and text stays text (searchable and copyable).'},
-            (ToolArgument('file_path', 'chunks', argument_text('документ или текстовый файл', 'a document or a text file')),
+            'ru': 'Перевести документ в другой формат или выгрузить его в файл Markdown или HTML. Из Markdown и '
+                  'TXT можно создать DOCX или PDF. Псевдо-HTML подходит также для XLSX и PPTX. Для источника '
+                  'укажите имя вложения или путь в рабочей папке, например draft.md. При переводе Office в PDF '
+                  'сохраняется вид страницы и доступен поиск по тексту. При других переводах вёрстка упрощается. '
+                  'Задайте standard для создания DOCX или PDF по ГОСТ из текстового файла.',
+            'en': 'Convert a document or export it to a Markdown or HTML file. Make DOCX or PDF from Markdown '
+                  'or plain text. Pseudo-HTML also supports XLSX and PPTX. Give an attachment name or a '
+                  'working-directory path such as draft.md. Office to PDF preserves the page layout and searchable '
+                  'text. Other conversions simplify the layout. Set standard to make GOST DOCX or PDF from a text file.'},
+            (ToolArgument('file_path', 'chunks', argument_text('имя вложения или путь к документу или текстовому файлу',
+                                                              'an attachment name or path to a document or text file')),
              ToolArgument('to', 'text', argument_text('markdown, html, docx, pptx, xlsx или pdf',
-                                                      'markdown, html, docx, pptx, xlsx or pdf')), FORMULAS)),
+                                                      'markdown, html, docx, pptx, xlsx or pdf')),
+             FORMULAS, ToolArgument('standard', 'text', STANDARD, optional=True))),
          convert_document),
         (descriptor('merge_pdf', {
             'ru': 'Склеить несколько pdf в один по порядку файлов. pages — какие страницы брать из каждого, через «;» '
@@ -318,23 +386,35 @@ def tools(settings):
              ToolArgument('pages', 'text', argument_text('части через «;»', 'parts separated by ;'), optional=True,
                           default=''))), split_pdf),
         (descriptor('edit_document', {
-            'ru': 'Поправить готовый docx или xlsx на месте — всё прочее оформление остаётся как было. at — что '
+            'ru': 'Создать исправленную копию готового docx, xlsx или pptx. at — что '
                   'править: «text:<старый текст>» — заменить его на content (и в pptx); xlsx: «Лист1!B2» или «B2» — '
                   'вписать content в ячейку (число, текст или =формула — только с formulas=true), «Лист1!append» — дописать строку (значения '
                   'через ;), «Лист1!row:5» — удалить строку; docx: «paragraph:3» — вставить абзац content перед '
-                  'третьим (пустой content — удалить его); pptx: «slide:2» — удалить слайд, content «to:5» — '
+                  'третьим (пустой content — удалить его). Для оформленного Markdown или HTML в Word используйте '
+                  'at="append", "after-heading:Название" или "after-paragraph:3". Картинки передаются в objects. '
+                  '«footer:2:default» задаёт обычный нижний колонтитул секции 2, пустой content отключает этот вариант. '
+                  'Выбор header/footer и default/first/even. «page-number:footer:2:default» форматирует поле PAGE, '
+                  '«paragraph-border:3» — границу абзаца по CSS из content. pptx: «slide:2» — удалить слайд, content «to:5» — '
                   'переставить. pdf и вёрстку pptx не правят: соберите документ заново create_document.',
-            'en': 'Edit a docx or xlsx in place — all other formatting stays as it was. at says what to edit: '
+            'en': 'Return an edited copy of a docx, xlsx or pptx. at says what to edit: '
                   '"text:<old text>" — replace it with content (also in pptx); xlsx: "Sheet1!B2" or "B2" — put content '
                   'into the cell (number, text or =formula — only with formulas=true), "Sheet1!append" — add a row (values separated by ;), '
                   '"Sheet1!row:5" — delete a row; docx: "paragraph:3" — insert the content paragraph before the third '
-                  '(empty content deletes it); pptx: "slide:2" — delete the slide, content "to:5" moves it. pdf and '
+                  '(empty content deletes it). Insert formatted Markdown or HTML in Word with "append", '
+                  '"after-heading:Title" or "after-paragraph:3". Attach images in objects. '
+                  '"footer:2:default" sets the ordinary footer of section 2; empty content blanks that variant. '
+                  'Choose header/footer and default/first/even. "page-number:footer:2:default" formats PAGE, '
+                  '"paragraph-border:3" styles the paragraph border. Give CSS in content for those formatting edits. '
+                  'pptx: "slide:2" deletes a slide and content "to:5" moves it. pdf and '
                   'pptx layout are not edited: rebuild the document with create_document.'},
             (ToolArgument('file_path', 'chunks', argument_text('документ docx, xlsx или pptx',
                                                                'a docx, xlsx or pptx document')),
              ToolArgument('at', 'text', argument_text('что править (см. описание)', 'what to edit (see the description)')),
              ToolArgument('content', 'text', argument_text('новый текст или значение', 'the new text or value'),
-                          optional=True, default=''), EDIT_FORMULAS)), edit_document),
+                          optional=True, default=''), EDIT_FORMULAS,
+             ToolArgument('objects', 'chunks', argument_text('картинки в новом фрагменте Word',
+                                                             'images for the new Word fragment'),
+                          optional=True))), edit_document),
         (descriptor('add_office_chart', {
             'ru': 'Новый документ с родной диаграммой Office (bar, line, pie): в Word, Excel и PowerPoint у неё '
                   'работает «Изменить данные». Это не картинка, в отличие от plot_chart. series — YAML: ряд на '

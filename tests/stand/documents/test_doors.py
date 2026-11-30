@@ -7,12 +7,16 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
+import io
 import os
 import shutil
 import tempfile
+import zipfile
+from base64 import b64decode
 
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
+from tests.stand.documents.test_tools import _positioned_pdf, _two_columns_pdf
 from tests.stand.safe_shell import _support as shell_support
 from tests.stand.safe_shell._support import ShellStandCase
 from tests.stand.typhon_heavy import _support as heavy_support
@@ -57,6 +61,99 @@ class ShellDoorTest(ShellStandCase):
         self.assertIn('QR-Code:https://example.com/doc', text, text)
         self.assertEqual(self.read('code.png')[:8], b'\x89PNG\r\n\x1a\n')
 
+    async def test_pdf_text_commands_preserve_source_ranges(self):
+        self.put('input.pdf', _positioned_pdf())
+        path = f'{self.work}/input.pdf'
+        result = await self.call(f'pdfinfo "{path}"', 'pdfinfo', paths=f'{self.work} r')
+        self.assertIn('Pages:           3', self.text_of(result))
+        result = await self.call(f'pdftotext -f 3 -l 3 "{path}" - | grep Third',
+                                 'pdftotext, grep', paths=f'{self.work} r')
+        self.assertIn('Third page', self.text_of(result))
+        output = f'{self.work}/output.md'
+        result = await self.call(f'markitdown "{path}" -o "{output}"', 'markitdown', paths=f'{self.work} rw')
+        self.assertIn('[exit code: 0]', self.text_of(result))
+        self.assertIn('CONTRACT IS ACTIVE', self.read('output.md').decode())
+
+    async def test_pdf_layout_retains_physical_columns(self):
+        self.put('columns.pdf', _two_columns_pdf())
+        path = f'{self.work}/columns.pdf'
+        output = f'{self.work}/columns.txt'
+        result = await self.call(f'pdftotext -layout "{path}" "{output}"',
+                                 'pdftotext', paths=f'{self.work} rw')
+        self.assertIn('[exit code: 0]', self.text_of(result))
+        layout = self.read('columns.txt').decode()
+        self.assertRegex(layout, r'Left first {5,}Right first\nLeft second {5,}Right second')
+
+
+    async def test_pdf_drawing_commands_select_and_encode_one_page(self):
+        self.put('input.pdf', _positioned_pdf())
+        work = self.work
+        line = (f'pdftoppm -png -r 30 -f 3 -l 3 "{work}/input.pdf" "{work}/page" && '
+                f'pdftocairo -svg --text-to-path -f 3 -l 3 "{work}/input.pdf" "{work}/page.svg"')
+        result = await self.call(line, 'pdftoppm, pdftocairo', paths=f'{work} rw')
+        self.assertIn('[exit code: 0]', self.text_of(result))
+        self.assertEqual(self.read('page-3.png')[:8], b'\x89PNG\r\n\x1a\n')
+        self.assertIn(b'<svg', self.read('page.svg'))
+
+    async def test_pdfimages_decodes_embedded_samples_on_selected_pages(self):
+        from modules.documents import engine
+
+        pixel = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAQyuF2kAAAAASUVORK5CYII=')
+        pictured = engine.create('<img src="pixel.png"/>', to='pdf', markup='html', images={'pixel.png': pixel})
+        plain = engine.create('Plain page', to='pdf')
+        merged = engine.libs()[3].merge_pdf([(plain, None), (pictured, None)])
+        self.put('input.pdf', merged)
+        work = self.work
+        result = await self.call(f'pdfimages -png -f 2 -l 2 "{work}/input.pdf" "{work}/image"',
+                                 'pdfimages', paths=f'{work} rw')
+        self.assertIn('[exit code: 0]', self.text_of(result))
+        self.assertEqual(self.read('image-000.png')[:8], b'\x89PNG\r\n\x1a\n')
+
+    async def test_shell_office_and_pdf_conversion_round_trip(self):
+        self.put('Исходный файл.md', '# Отчёт\n\nДанные контрольной проверки.'.encode())
+        work = self.work
+        line = (f'pandoc "{work}/Исходный файл.md" -o "{work}/Проверка.docx" && '
+                f'soffice --headless --convert-to pdf --outdir "{work}" "{work}/Проверка.docx" && '
+                f'qpdf "{work}/Проверка.pdf" --pages . 1 -- "{work}/chosen.pdf" && '
+                f'pdfinfo "{work}/chosen.pdf"')
+        result = await self.call(line, 'pandoc, soffice, qpdf, pdfinfo', paths=f'{work} rw')
+        self.assertIn('[exit code: 0]', self.text_of(result))
+        self.assertIn('Pages:           1', self.text_of(result))
+        self.assertEqual(self.read('Проверка.docx')[:2], b'PK')
+        self.assertEqual(self.read('chosen.pdf')[:5], b'%PDF-')
+
+    async def test_pandoc_word_profile_and_writer_diagnostics(self):
+        work = self.work
+        self.put('source.md', b'# Heading\n\nBody.')
+        for flags, margin in (('', b'w:left="1134"'), ('--standard gost-7.32', b'w:left="1701"')):
+            result = await self.call(f'pandoc "{work}/source.md" {flags} -o "{work}/result.docx"',
+                                     'pandoc', paths=f'{work} rw')
+            self.assertIn('[exit code: 0]', self.text_of(result))
+            with zipfile.ZipFile(io.BytesIO(self.read('result.docx'))) as package:
+                self.assertIn(margin, package.read('word/document.xml'))
+
+        self.put('warn.html', b'<presentation><slide><p style="border-bottom:1pt solid red">A</p></slide></presentation>')
+        result = await self.call(f'pandoc "{work}/warn.html" -o "{work}/warn.pptx"', 'pandoc', paths=f'{work} rw')
+        self.assertIn('[exit code: 0]', self.text_of(result))
+        self.assertIn('[IGNORED] pptx <p>', self.text_of(result))
+        self.assertTrue(self.read('warn.pptx').startswith(b'PK'))
+
+        result = await self.call(f'pandoc "{work}/source.md" --standard gost-2.105-eskd -o "{work}/eskd.docx"',
+                                 'pandoc', paths=f'{work} rw')
+        self.assertIn('[exit code: 1]', self.text_of(result))
+        self.assertIn('ESKD frame and title block', self.text_of(result))
+        self.assertFalse(os.path.exists(os.path.join(work, 'eskd.docx')))
+
+    async def test_pdf_package_commands_use_valid_single_page_documents(self):
+        self.put('input.pdf', _positioned_pdf())
+        work = self.work
+        line = (f'pdfseparate -f 2 -l 3 "{work}/input.pdf" "{work}/part-%d.pdf" && '
+                f'pdfunite "{work}/part-3.pdf" "{work}/part-2.pdf" "{work}/result.pdf" && '
+                f'pdftotext -f 1 -l 1 "{work}/result.pdf" -')
+        result = await self.call(line, 'pdfseparate, pdfunite, pdftotext', paths=f'{work} rw')
+        self.assertIn('[exit code: 0]', self.text_of(result))
+        self.assertIn('Third page', self.text_of(result))
+
 
 class FacadeDoorTest(HeavyStandCase):
     async def asyncSetUp(self):
@@ -80,6 +177,45 @@ class FacadeDoorTest(HeavyStandCase):
                                      'Documents')
         self.assertIn('Срок договора — год', text, text)
         self.assertEqual(self.read('note.docx')[:2], b'PK')
+
+    async def test_doctools_create_uses_word_profiles_and_refuses_incomplete_profile(self):
+        work = self.work
+        pixel = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAQyuF2kAAAAASUVORK5CYII=')
+        self.put('pixel.png', pixel)
+        for profile, margin in (('', b'w:left="1134"'), (', style="gost-7.32"', b'w:left="1701"')):
+            markdown = f'# Heading\n\nBody.\n\n![]({work}/pixel.png)'
+            answer = await self.run_script(f'doctools.create("{work}/out.docx", markdown={markdown!r}{profile})',
+                                           'Documents')
+            self.assertIn('[]', answer)
+            with zipfile.ZipFile(io.BytesIO(self.read('out.docx'))) as package:
+                self.assertIn(margin, package.read('word/document.xml'))
+                self.assertTrue(any(name.startswith('word/media/') for name in package.namelist()))
+
+        markup = '<presentation><slide><p style="border-bottom:1pt solid red">A</p></slide></presentation>'
+        answer = await self.run_script(f'doctools.create("{work}/out.pptx", html={markup!r})', 'Documents')
+        self.assertIn('[IGNORED] pptx <p>', answer)
+
+        answer = await self.run_script(
+            f'doctools.create("{work}/eskd.docx", markdown="Body", style="gost-2.105-eskd")', 'Documents')
+        self.assertIn('ESKD frame and title block', answer)
+        self.assertFalse(os.path.exists(os.path.join(work, 'eskd.docx')))
+
+    async def test_documents_facade_adds_relationships_to_the_owner_part(self):
+        path = f'{self.work}/links.docx'
+        script = (
+            'doc = docx.Document()\n'
+            'paragraph = doc.add_paragraph("Before ")\n'
+            'paragraph.add_hyperlink("Body", "https://example.org/?a=1&b=2", "part")\n'
+            'header = doc.sections[0].header\n'
+            'header.paragraphs[0].add_hyperlink("Header", "https://example.org/header")\n'
+            f'doc.save("{path}")\n'
+            f'reopened = docx.Document("{path}")\n'
+            'body = reopened.paragraphs[0].hyperlinks[0]\n'
+            'head = reopened.sections[0].header.paragraphs[0].hyperlinks[0]\n'
+            '[body.text, body.url, head.text, head.url]'
+        )
+        answer = await self.run_script(script, 'Documents')
+        self.assertIn("['Body', 'https://example.org/?a=1&b=2#part', 'Header', 'https://example.org/header']", answer)
 
     async def test_documents_read_and_edit_the_way_a_model_writes(self):
         """Скрипт так, как его пишет модель (фасад под TyphonHeavy 0.11, трасса `obsidian` 09.11): `from … import`,

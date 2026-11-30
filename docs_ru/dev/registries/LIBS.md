@@ -8,14 +8,14 @@
 | archivelib | archives | 2.2.1 |  | ready | да |  |
 | fontgate | documents | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microbarcode | documents | 1.0.0 | поставка microbarcode 1.0.0 (чистка), 27.10 | ready | да |  |
-| microdocx | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
+| microdocx | documents | 1.4.2 | microdoc 1.4.2 (из исходников поставки 10.11.2026) | ready | да |  |
 | microimg | documents | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
-| microooxml | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
-| micropdf | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
+| microooxml | documents | 1.4.2 | microdoc 1.4.2 (из исходников поставки 10.11.2026) | ready | да |  |
+| micropdf | documents | 1.4.2 | microdoc 1.4.2 (из исходников поставки 10.11.2026) | ready | да |  |
 | microplotlib | documents | 1.0.0 | поставка microplotlib 1.0.0, 27.10 | ready | да |  |
 | microqrdetect | documents | 1.1.0 | поставка microqrdetect 1.1.0, 28.10 | ready | да |  |
-| microread | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
-| microviz | documents | 1.4.0 | поставка семейства microdoc 1.4.0 (разметка по CSS, канал предупреждений), 10.11 | ready | да |  |
+| microread | documents | 1.4.2 | microdoc 1.4.2 (из исходников поставки 10.11.2026) | ready | да |  |
+| microviz | documents | 1.4.2 | microdoc 1.4.2 (из исходников поставки 10.11.2026) | ready | да |  |
 | microbrowsing | download | 1.4.0 | поставка chromewire 2026-11-10 r9 (в системе — microbrowsing) | ready | да |  |
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
 | path_access | files | 0.2.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |

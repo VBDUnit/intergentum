@@ -15,10 +15,10 @@
 |---|---|---|
 | документ-вложение | 128 МиБ | разбор ограничен 239 с, живая память библиотеки рисования — 512 МиБ |
 | pdf на склейку | 64 МиБ × 16 | 16 входов по 64 МиБ — до 1 ГиБ в памяти воркера |
-| картинка в документ (`objects`) | 900 КиБ × 16 | весь вход генератора — 1 МиБ (потолок структуры ядра), тело само режет сумму 900 КиБ |
+| картинка в документ (`objects`) | 32 МиБ × 16 | суммарный размер проверяется по `[create].max_attachment_bytes`; изображения передаются чанками |
 | снимок для QR | 32 МиБ | фото смартфона — единицы МиБ; кадр декодируется целиком |
-| текст документа (`content`, текстовый источник) | 250 000 символов / 1 000 000 байт | вход генератора ≤ 1 МиБ UTF-8, до 4 байт на символ |
-| правка (`edit_document.content`) | 19 920 символов | ячейка, абзац, строка таблицы — не документ; формулу проверяет тело (режим `formulas`, белый список функций модуля) |
+| текст документа (`content`, текстовый источник) | 250 000 символов / 1 000 000 байт | до 4 байт UTF-8 на символ |
+| правка (`edit_document.content`) | 19 920 символов | адресный фрагмент документа; формулу проверяет тело в режиме `formulas` |
 | ряды Office (`series`) | 65 536 символов | диаграмма, которую правят руками, — сотни точек |
 | данные графика | 262 144 символа | десятки тысяч точек; вход генератора ≤ 1 МиБ |
 | формула TeX | 4 096 символов | большая матрица укладывается |
@@ -55,7 +55,6 @@ MERGE_INPUTS = 16
 OBJECTS = 16
 QR_IMAGE_BYTES = 32 * MIB
 SOURCE_CHARS = 250000
-SOURCE_BYTES = 1000000
 EDIT_CHARS = 19920
 SERIES_CHARS = 65536
 PLOT_CHARS = 262144
@@ -94,14 +93,17 @@ def module_lists():
     render = importlib.import_module('modules.documents.tools.render')
     engine = importlib.import_module('modules.documents.engine')
     schema = importlib.import_module('modules.documents.schema')
+    source_text = importlib.import_module('modules.documents.source_text')
     codes = importlib.import_module('modules.documents.lib.microbarcode')
     return {
         'read_formats': read.READ_FORMATS,
         'hidden': tuple(mode for mode in read.HIDDEN_MODES if mode not in HIDDEN_DENIED),
         'table_formats': read.TABLE_FORMATS, 'split_parts': schema.PdfSettings().split_max_parts,
         'targets': create.TARGETS, 'convert_targets': create.CONVERT_TARGETS, 'gost': create.GOST,
+        'gost_targets': create.GOST_TARGETS,
         'chart_types': create.CHART_TYPES, 'chart_formats': create.CHART_FORMATS, 'legends': create.LEGENDS,
-        'shape_formats': create.SHAPE_FORMATS, 'text_hints': create.TEXT_HINTS, 'picture_bytes': create.IMAGES_LIMIT,
+        'shape_formats': create.SHAPE_FORMATS, 'source_bytes': source_text.MAX_SOURCE_BYTES,
+        'picture_bytes': schema.IMAGE_ATTACHMENT_BYTES,
         'outputs': render.OUTPUTS, 'glyphs': render.GLYPHS, 'backgrounds': tuple(engine.NAMED_COLORS),
         'plot_2d': engine.PLOT_2D, 'plot_3d': engine.PLOT_3D, 'plot_stat': engine.PLOT_STAT, 'themes': engine.THEMES,
         'shapes': engine.SHAPES, 'plot_formats': draw.FORMAT, 'projections_2d': draw.PROJECTIONS_2D,
@@ -245,12 +247,25 @@ def pages_b(parts):
 # --- адрес правки ---
 
 def edit_at():
-    """`text:<что>` | `paragraph:N` (docx) | `slide:N` (pptx) | xlsx: `[лист!]append`, `[лист!]row:N`, `[лист!]ЯЧЕЙКА`
-    (`modules/documents/tools/create.py::_steps`)."""
+    """Адрес из `modules/documents/tools/create.py::_steps`."""
     def numbered(names, high):
         return all_of(node('str.prefix_until_in', marker=':', values=list(names), case_sensitive=False),
                       parts_at_most([':'], 2),
                       node('str.split_nth_asserts', separators=[':'], n=2, inner=integer(1, high)))
+
+    def field(index, constraint):
+        return node('str.split_nth_asserts', separators=[':'], n=index, inner=constraint)
+
+    kinds = values(('header', 'footer'))
+    variants = values(('default', 'first', 'even'))
+    word = any_of(
+        all_of(node('str.starts_with', prefix='after-heading:', case_sensitive=False),
+               node('str.norm.trimmed', inner=length(15, NOTE_CHARS))),
+        numbered(('after-paragraph', 'paragraph-border'), PAGE_MAX),
+        all_of(parts_at_most([':'], 3), field(1, kinds),
+               field(2, integer(1, PAGE_MAX)), field(3, variants)),
+        all_of(parts_at_most([':'], 4), field(1, values(('page-number',))), field(2, kinds),
+               field(3, integer(1, PAGE_MAX)), field(4, variants)))
     letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
     cell = all_of(length(2, 10), node('str.chars_only_from', chars=letters + letters.lower() + '0123456789'),
                   node('str.alternation_as_list', inner=all_of(
@@ -267,8 +282,8 @@ def edit_at():
         node('str.split_nth_asserts', separators=['!'], n=1, from_end=True,
              inner=any_of(values(('append',)), numbered(('row',), 1048576), cell)))
     replace = all_of(node('str.starts_with', prefix='text:', case_sensitive=False), length(6, NOTE_CHARS))
-    return all_of(length(2, NOTE_CHARS), any_of(replace, all_of(length(3, 16), numbered(('paragraph', 'slide'), PAGE_MAX)),
-                                                xlsx))
+    return all_of(length(2, NOTE_CHARS),
+                  any_of(replace, numbered(('paragraph', 'slide'), PAGE_MAX), word, xlsx))
 
 
 def shape_style():
@@ -317,7 +332,7 @@ def convert_source(lists):
     return attachments(1, 1, any_of(
         all_of(binary(DOC_BYTES), node('document.is_content')),
         node('chunk.is_text_with_length_in_range', min=1, max=SOURCE_CHARS),
-        all_of(binary(SOURCE_BYTES), node('chunk.hint_asserts', inner=values(lists['text_hints'])))))
+        all_of(binary(lists['source_bytes']), node('document.is_text_source'))))
 
 
 # --- конвенция ролей: узнать родителя, спросить его, вернуть итог (навык roles §5) ---
@@ -336,31 +351,40 @@ def convention():
     ]
 
 
-def rights(lists):
+def rights(lists, *, text_exports=False):
     """Тул → аргумент → дерево, в порядке регистрации тулов модуля."""
     pages = pages_a()
     doc = document()
+    if text_exports:
+        convert = {'file_path': doc, 'to': values(('markdown', 'html')), 'formulas': values(('false',)),
+                   'standard': EMPTY}
+    else:
+        convert = {'file_path': convert_source(lists), 'to': values(lists['convert_targets']), 'formulas': FLAG,
+                   'standard': values(('', *lists['gost']))}
     render = {'file_path': doc, 'dpi': integer(36, 600), 'format': values(lists['outputs']),
               'glyphs': values(lists['glyphs']),
               'background': optional(any_of(values(lists['backgrounds']), hex_colour(6, 8)))}
     plot_format = values(lists['plot_formats'])
     title = text(0, LINE_CHARS)
+    sheet = all_of(length(0, 31), node('str.contains_none_of_chars', chars=CONTROL))
     table = [
         ('read_document', {'file_path': doc, 'format': values(lists['read_formats']), 'pages': pages,
-                           'context': text(0, NOTE_CHARS), 'hidden': values(lists['hidden'])}),
-        ('extract_tables', {'file_path': doc, 'pages': pages, 'format': values(lists['table_formats'])}),
+                           'sheet': sheet, 'context': text(0, NOTE_CHARS), 'hidden': values(lists['hidden'])}),
+        ('extract_tables', {'file_path': doc, 'pages': pages, 'sheet': sheet,
+                            'format': values(lists['table_formats'])}),
         ('get_metadata', {'file_path': doc}),
-        ('search_document', {'file_path': doc, 'query': nonblank(1, LINE_CHARS), 'pages': pages,
+        ('search_document', {'file_path': doc, 'query': nonblank(1, LINE_CHARS), 'pages': pages, 'sheet': sheet,
                              'snippet': integer(0, 1000), 'limit': integer(1, 100)}),
-        ('extract_images', {'file_path': doc, 'limit': integer(1, 100)}),
+        ('extract_images', {'file_path': doc, 'limit': integer(1, 100), 'pages': pages}),
         ('create_document', {'content': nonblank(1, SOURCE_CHARS), 'format': values(lists['targets']),
                              'objects': pictures(lists['picture_bytes']), 'formulas': FLAG}),
-        ('create_document_gost', {'content': nonblank(1, SOURCE_CHARS), 'standard': values(lists['gost'])}),
-        ('convert_document', {'file_path': convert_source(lists), 'to': values(lists['convert_targets']),
-                              'formulas': FLAG}),
+        ('create_document_gost', {'content': nonblank(1, SOURCE_CHARS), 'standard': values(lists['gost']),
+                                  'format': values(lists['gost_targets'])}),
+        ('convert_document', convert),
         ('edit_document', {'file_path': attachments(1, 1, all_of(binary(DOC_BYTES), node('document.is_content'),
                                                                  not_(node('document.is_pdf')))),
-                           'at': edit_at(), 'content': text(0, EDIT_CHARS), 'formulas': FLAG}),
+                           'at': edit_at(), 'content': text(0, EDIT_CHARS), 'formulas': FLAG,
+                           'objects': pictures(lists['picture_bytes'])}),
         ('add_office_chart', {'type': values(lists['chart_types']), 'series': yaml_data(SERIES_CHARS),
                               'format': values(lists['chart_formats']), 'title': title,
                               'legend': optional(values(lists['legends'])), 'stacked': FLAG}),
@@ -462,10 +486,10 @@ def tree_text(tree):
     return made
 
 
-def block(lists=None):
+def block(lists=None, *, text_exports=False):
     """Блок `tools:` (лестницу и итог генератор навыков отбрасывает)."""
     lines = ['tools:']
-    for tool, arguments in rights(lists or module_lists()):
+    for tool, arguments in rights(lists or module_lists(), text_exports=text_exports):
         lines += [f'  - tool: {tool}', '    arguments:']
         for name, tree in arguments.items():
             lines += [f'      {name}:', '        constraint: |']

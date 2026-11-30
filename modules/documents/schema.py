@@ -1,20 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Схема настроек модуля документов (арх §13) — валидирует ядро (`kernel_get_module_settings_atomic(schema)`).
-
-Потолков на вредный вход нет (арх §13): этим занимаются библиотеки. Кэпы — про объём ответа агенту."""
+"""Схема настроек модуля документов (арх §13); проверяется ядром."""
 import dataclasses
+
+IMAGE_ATTACHMENT_BYTES = 32 * 1024 * 1024
 
 
 @dataclasses.dataclass
 class ReadSettings:
     default_format: str = 'markdown'
     hidden_mode: str = 'ignore'
+    pdf_show_uncertain: bool = True
 
 
 @dataclasses.dataclass
 class GostSettings:
     default_style: str = 'gost-7.32'
+
+
+@dataclasses.dataclass
+class CreateSettings:
+    max_attachment_bytes: int = IMAGE_ATTACHMENT_BYTES
 
 
 @dataclasses.dataclass
@@ -71,6 +77,7 @@ class TokensSettings:
 class DocumentsSettings:
     read: ReadSettings = dataclasses.field(default_factory=ReadSettings)
     gost: GostSettings = dataclasses.field(default_factory=GostSettings)
+    create: CreateSettings = dataclasses.field(default_factory=CreateSettings)
     render: RenderSettings = dataclasses.field(default_factory=RenderSettings)
     pdf: PdfSettings = dataclasses.field(default_factory=PdfSettings)
     plot: PlotSettings = dataclasses.field(default_factory=PlotSettings)

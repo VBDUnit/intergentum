@@ -15,6 +15,11 @@ import copy
 
 VALUE_IN = 'any.value_in'
 OR = 'bool.at_least_n'
+_DECLARED_TRIM_CHARS = ' \t'
+DECLARED_LISTS = {
+    ('run_python', 'packages'): (';', False),
+    ('run_shell_command', 'commands'): (',', True),
+}
 
 
 class _Unchanged:
@@ -67,6 +72,58 @@ def add_branch(tree, condition):
     if condition in parts:
         return UNCHANGED
     return rebuild(parts + [copy.deepcopy(condition)])
+
+
+def _declared_inner(tree, separator, case_sensitive):
+    """Варианты закрытого перечня. Проверяем всю форму, включая нормализацию."""
+    if (tree.get('assert') != 'str.split_each' or tree.get('separators') != [separator]
+            or set(tree) != {'assert', 'separators', 'inner'} or not isinstance(tree['inner'], dict)):
+        return ()
+    parts = branches(tree['inner'])
+    for part in parts:
+        if (part.get('assert') != 'str.norm.trimmed' or set(part) - {'assert', 'inner', 'mode', 'chars'}
+                or part.get('mode', 'both') != 'both' or part.get('chars', _DECLARED_TRIM_CHARS) != _DECLARED_TRIM_CHARS):
+            return ()
+        values = part['inner']
+        if not isinstance(values, dict) or values.get('assert') != 'str.value_in':
+            return ()
+        names = values.get('values')
+        if (set(values) - {'assert', 'values', 'case_sensitive', 'yo_equals_ye'}
+                or values.get('case_sensitive', True) is not case_sensitive
+                or values.get('yo_equals_ye', False) or not isinstance(names, list)
+                or not all(isinstance(name, str) and name == name.strip() and separator not in name for name in names)):
+            return ()
+    return tuple(parts)
+
+
+def edit_condition(tree, condition, tool, argument, *, remove=False):
+    """Расширить или отозвать условие. Две двери принимают списки с общей грамматикой."""
+    ordinary = remove_branch if remove else add_branch
+    grammar = DECLARED_LISTS.get((tool.casefold(), argument.casefold()))
+    if grammar is None:
+        return ordinary(tree, condition)
+    incoming = _declared_inner(condition, *grammar)
+    if len(incoming) != 1:
+        return ordinary(tree, condition)
+    parts = branches(tree)
+    for index, part in enumerate(parts):
+        prior = _declared_inner(part, *grammar)
+        if not prior:
+            continue
+        if remove:
+            if incoming[0] not in prior:
+                continue
+            kept = [item for item in prior if item != incoming[0]]
+        else:
+            if incoming[0] in prior:
+                return UNCHANGED
+            kept = [*prior, incoming[0]]
+        if kept:
+            parts[index]['inner'] = rebuild(kept)
+        else:
+            del parts[index]
+        return rebuild(parts)
+    return ordinary(tree, condition)
 
 
 # --- отзыв ---

@@ -351,6 +351,130 @@ tools:
           assert: str.length_in_range
           min: 1
           max: 1992
+  - tool: read_file_part
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: ["utf-8", "utf8", "utf-8-sig", "utf8_bom", "cp1251", "cp866", "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", "cp1252", "utf-16", "utf-16-le", "utf-16-be", "ascii"]
+          case_sensitive: false
+      from_percent:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 100
+      len_percent:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 100
+  - tool: get_markdown_toc
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: ["utf-8", "utf8", "utf-8-sig", "utf8_bom", "cp1251", "cp866", "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", "cp1252", "utf-16", "utf-16-le", "utf-16-be", "ascii"]
+          case_sensitive: false
+      max_level:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 6
+  - tool: read_markdown_section
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: bool.at_least_n
+              n: 1
+              inners:
+                - assert: path.inside
+                  dir: "{{global.working_dir}}"
+                - assert: path.on_virtual
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: ["utf-8", "utf8", "utf-8-sig", "utf8_bom", "cp1251", "cp866", "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", "cp1252", "utf-16", "utf-16-le", "utf-16-be", "ascii"]
+          case_sensitive: false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
 deny: []
 ```
 

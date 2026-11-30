@@ -42,11 +42,14 @@ FACADES = {
     'archives': ('Archives',),
     'graphics3d': ('ThreeD',),
 }
+DOCUMENT_READ_COMMANDS = ('pdftotext', 'pdfinfo', 'markitdown', 'pdftoppm', 'pdftocairo', 'pdfimages',
+                          'zbarimg', 'cat', 'head', 'tail', 'grep', 'wc')
+DOCUMENT_MAKE_COMMANDS = ('qrencode', 'pdfunite', 'pdfseparate', 'qpdf', 'pandoc', 'libreoffice', 'soffice')
 COMMANDS = {
     'images': ('convert', 'identify', 'compare', 'composite', 'apngasm', 'apngdis', 'jp2a', 'montage', 'rsvg-convert',
                'image-scopes'),
     'video_audio': ('ffmpeg', 'ffprobe', 'sox', 'soxi'),
-    'documents': ('qrencode', 'zbarimg'),
+    'documents': (*DOCUMENT_MAKE_COMMANDS, *DOCUMENT_READ_COMMANDS),
     'archives': ('zip', 'unzip', 'tar', '7z', 'unrar'),
     'graphics3d': ('blender',),
     'safe_shell': ('patch',),
@@ -67,16 +70,16 @@ SKILLS = {
                            COMMANDS['video_audio']),
     'video-audio-synthesis': ('video_audio', 'video_audio', 'only',
                               {'audio_generate', 'audio_measure', 'audio_compare', 'audio_summarize'}, ('Pydub',), ()),
-    'documents-reading': ('documents', 'documents', 'only',
+    'documents-reading': ('documents', 'documents:reading', 'only',
                           {'read_document', 'extract_tables', 'get_metadata', 'search_document', 'extract_images',
-                           'render_page', 'render_pages', 'render_pages_overview', 'read_qr', 'find_documents'},
-                          ('Documents', 'Codes'), ('zbarimg',)),
+                           'render_page', 'render_pages', 'render_pages_overview', 'read_qr', 'convert_document', 'find_documents'},
+                          ('Documents', 'Codes'), DOCUMENT_READ_COMMANDS),
     'documents-making': ('documents', 'documents', 'only',
                          {'create_document', 'create_document_gost', 'convert_document', 'edit_document',
                           'add_office_chart', 'add_office_shape', 'plot_chart', 'plot_3d', 'plot_stat',
                           'render_formula', 'generate_qr', 'generate_barcode', 'merge_pdf', 'split_pdf',
-                          'render_pages_overview'},
-                         FACADES['documents'], ('qrencode',)),
+                          'get_metadata', 'read_document', 'render_page', 'render_pages_overview'},
+                         FACADES['documents'], DOCUMENT_MAKE_COMMANDS),
     # решение владельца 13.11: навык моделирования — ядро тулов (описания тулов — десятки тысяч токенов контекста
     # агента), прочее — соседними навыками по намерению
     'threed-modeling': ('graphics3d', 'threed', 'only',
@@ -159,13 +162,10 @@ def decimal(lo, hi, digits=12):
                 f'assert: str.as_number\ninner:\n  assert: num.is_finite_in_range\n  min: {lo}\n  max: {hi}')
 
 
-def listed(separator, spaced, items):
-    """Перечень через `separator` (с пробелом после — тоже: значения с ведущим пробелом в списке), каждый элемент —
-    из `items` (без учёта регистра); пустая часть (хвостовой разделитель) — допустима. `str.with_replacements` здесь
-    нельзя: его `pairs` — список списков, а строгий YAML ядра их не выражает (Grant-API переписать право не сможет)."""
-    both = tuple(items) + tuple(' ' + item for item in items)
+def listed(separator, items, *, case_sensitive):
+    """Грамматика вызова: края каждой части срезаются, пустые части пропускаются."""
     return (f'assert: str.split_each\nseparators: ["{separator}"]\ninner:\n'
-            + ind(any_(length(0, 0), values(both)), 2))
+            + ind('assert: str.norm.trimmed\ninner:\n' + ind(values(('', *items), case_sensitive), 2), 2))
 
 
 def access_pair(modes, where):
@@ -189,7 +189,7 @@ def door_calculate():
 
 
 def door_python(facades, modes):
-    packages = listed(';', '; ', facades) if facades else 'assert: const.false'
+    packages = listed(';', facades, case_sensitive=False) if facades else 'assert: const.false'
     return ('run_python', {'script': length(1, SCRIPT_CHARS), 'packages': packages,
                            'attachments': 'assert: chunk.each_asserts\nmin: 1\nmax: 16\ninner:\n'
                                           '  assert: chunk.size_in_range\n  min: 0\n  max: 2147483647',
@@ -208,7 +208,7 @@ def door_package_docs(facades):
 
 
 def door_shell(commands, modes):
-    names = any_(length(0, 0), listed(',', ', ', commands)) if commands else length(0, 0)
+    names = listed(',', commands, case_sensitive=True)
     return ('run_shell_command', {'line': length(1, LINE_CHARS), 'commands': names, 'paths': paths_lines(modes),
                                   'context': length(1, CONTEXT_CHARS)})
 
@@ -367,8 +367,8 @@ def _section(source):
         return archives.render(archives.TREES['change'])
     if source == 'video_audio':
         return _load('video_audio').section()
-    if source == 'documents':
-        return _load('documents').block()
+    if source in ('documents', 'documents:reading'):
+        return _load('documents').block(text_exports=source == 'documents:reading')
     raise ValueError(source)
 
 
@@ -378,6 +378,16 @@ def _blocks(section):
     for chunk in re.split(r'\n(?=  - tool: )', section.split('tools:\n', 1)[1].rstrip('\n')):
         out[re.match(r'  - tool: (\S+)', chunk).group(1)] = chunk.rstrip('\n')
     return out
+
+
+def _file_read_tools():
+    path = os.path.join(ROOT, 'modules', 'files', '.skills', 'files-read', 'SKILL.md')
+    with open(path, encoding='utf-8') as stream:
+        match = FENCE.search(stream.read())
+    if match is None:
+        raise ValueError(f'no tool-grants block in {path}')
+    section = match.group().removesuffix('```\n').split('\ndeny:', 1)[0]
+    return _blocks(section)
 
 
 def _render(tool, arguments):
@@ -396,11 +406,15 @@ def skill_block(skill):
     chosen = [t for t in tools if t not in LADDER and ((mode == 'only') == (t in names) if mode == 'only'
                                                                             else t not in names)]
     parts = [tools[t] for t in chosen]
+    if module == 'documents':
+        file_tools = _file_read_tools()
+        parts.extend(file_tools.values() if skill == 'documents-reading' else (file_tools['read_binary_file'],))
+    modes = ('r',) if skill == 'documents-reading' else ('r', 'w', 'rw')
     if facades:
-        parts.append(_render(*door_python(facades, ('r', 'w', 'rw'))))
+        parts.append(_render(*door_python(facades, modes)))
         parts.append(_render(*door_package_docs(facades)))
     if commands:
-        parts.append(_render(*door_shell(commands, ('r', 'w', 'rw'))))
+        parts.append(_render(*door_shell(commands, modes)))
     return 'tools:\n' + '\n'.join(parts) + '\ndeny: []\n'
 
 

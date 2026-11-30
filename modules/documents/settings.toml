@@ -19,6 +19,10 @@ default_format = "markdown"
 #@ options = ["ignore", "report", "extract"]
 #@ default = "ignore"
 hidden_mode = "ignore"
+#@ title = { ru = "PDF — текст с неустановленной видимостью", en = "PDF text of uncertain visibility" }
+#@ help = { ru = "Показывать такой текст с пометкой страницы. При выключении остаётся пометка.", en = "Include the text and a note with its page number. The note remains when disabled." }
+#@ default = true
+pdf_show_uncertain = true
 
 [gost]
 #@ title = { ru = "Стиль ГОСТ по умолчанию", en = "Default GOST style" }
@@ -26,6 +30,11 @@ hidden_mode = "ignore"
 #@ options = ["gost-7.32", "gost-2.105-eskd", "gost-r-7.0.97"]
 #@ default = "gost-7.32"
 default_style = "gost-7.32"
+
+[create]
+#@ title = { ru = "Суммарный объём картинок для вставки, байты", en = "Combined size of images to insert, bytes" }
+#@ default = 33554432
+max_attachment_bytes = 33554432
 
 [render]
 #@ title = { ru = "Разрешение рендера страниц, dpi", en = "Page rendering resolution, dpi" }

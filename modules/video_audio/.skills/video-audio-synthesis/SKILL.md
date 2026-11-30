@@ -446,15 +446,11 @@ tools:
           assert: str.split_each
           separators: [";"]
           inner:
-            assert: bool.at_least_n
-            n: 1
-            inners:
-              - assert: str.length_in_range
-                min: 0
-                max: 0
-              - assert: str.value_in
-                values: ["Pydub", " Pydub"]
-                case_sensitive: false
+            assert: str.norm.trimmed
+            inner:
+              assert: str.value_in
+              values: ["", "Pydub"]
+              case_sensitive: false
       attachments:
         constraint: |
           assert: chunk.each_asserts

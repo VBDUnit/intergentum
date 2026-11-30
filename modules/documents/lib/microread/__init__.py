@@ -25,7 +25,9 @@ from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import dataclass, field
+from statistics import median
 import array
+import array as _array
 import base64
 import binascii
 import colorsys
@@ -701,18 +703,48 @@ def percent_decode(text):
     return out.decode("utf-8", "replace")
 
 
-def wml_page_field(cached="1"):
+def wml_linked_runs(runs, relationship):
+    """Пары (узел ссылки, XML прогона) -> строчное содержимое абзаца."""
+    out = []
+    active = None
+    rid = None
+    for link, fragment in runs:
+        if link is not active:
+            if rid is not None:
+                out.append("</w:hyperlink>")
+            active = link
+            rid = relationship(link) if link is not None else None
+            if rid is not None:
+                out.append('<w:hyperlink r:id="%s">' % xml_attr(rid))
+        out.append(fragment)
+    if rid is not None:
+        out.append("</w:hyperlink>")
+    return "".join(out)
+
+
+def wml_field_markers(instruction, rpr="", *, flags=()):
+    """Открывающие прогоны и конец составного поля WordprocessingML."""
+    begin_flags = "".join(' w:%s="%s"' % (key, xml_attr(value))
+                          for key, value in flags if value is not None)
+    payloads = (
+        '<w:fldChar w:fldCharType="begin"%s/>' % begin_flags,
+        '<w:instrText xml:space="preserve">%s</w:instrText>' % xml_escape(instruction),
+        '<w:fldChar w:fldCharType="separate"/>',
+        '<w:fldChar w:fldCharType="end"/>',
+    )
+    return tuple("<w:r>%s%s</w:r>" % (rpr, payload) for payload in payloads)
+
+
+def wml_page_field(cached="1", rpr=""):
     """Поле номера страницы WordprocessingML (§17.16.18) — прогоны абзаца:
     begin, инструкция PAGE, separate, ЗАПАСЁННОЕ значение, end. Без
     separate и значения Word показывает код поля «{ PAGE }», пока его не
     обновят; запасённое значение — то, что Word видит до пересчёта (свой
     номер он ставит сам на каждой странице, отрисовка — тоже). Одно
     представление на семейство: microooxml и microdocx."""
-    return ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
-            '<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
-            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
-            '<w:r><w:t>%s</w:t></w:r>'
-            '<w:r><w:fldChar w:fldCharType="end"/></w:r>' % xml_escape(cached))
+    *opening, end = wml_field_markers(" PAGE ", rpr)
+    result = "<w:r>%s<w:t>%s</w:t></w:r>" % (rpr, xml_escape(cached))
+    return "".join((*opening, result, end))
 
 
 def short_int(raw, maxlen=20):
@@ -1303,6 +1335,8 @@ class MicroimgOrganism(object):
         self._budget = budget
         self._mi = mi
         self._note = note
+        self._op_num = 0
+        self._totals = {}
 
     def __getattr__(self, name):
         if name.startswith("__") or name in ("_budget", "_mi", "_note"):
@@ -1311,6 +1345,8 @@ class MicroimgOrganism(object):
         if home is None:
             raise AttributeError(name)
         attr = getattr(home, name)             # AttributeError — как есть
+        if isinstance(attr, types.MemberDescriptorType):
+            raise AttributeError(name)
         if callable(attr) and not isinstance(attr, type):
             return types.MethodType(attr, self)
         return attr
@@ -1395,7 +1431,8 @@ class MicroimgOrganism(object):
 
     @property
     def _cort_cap(self):
-        return max(self._budget.memory_ceiling - self._budget.memory_live, 0)
+        # Нативное ядро получает одновременно живую память и абсолютный потолок.
+        return self._budget.memory_ceiling
 
     @property
     def cortisol(self):
@@ -1404,6 +1441,15 @@ class MicroimgOrganism(object):
     @property
     def cortisol_peak(self):
         return self._budget.memory_peak
+
+    @cortisol_peak.setter
+    def cortisol_peak(self, value):
+        # Эту память ядро уже освободило. Учесть пик через тот же бюджет,
+        # сохраняя текущий объём и проверку потолка.
+        if value > self._budget.memory_peak:
+            extra = value - self._budget.memory_live
+            self._budget.charge(extra)
+            self._budget.release(extra)
 
     max_pixels = None
 
@@ -1441,26 +1487,25 @@ def microimg_call(budget, mi, fn, *args, **kwargs):
 # ---- core_svgsize ----
 _SVGSIZE_ROOT = re.compile(r"<svg\b[^>]*", re.I)
 _SVGSIZE_ATTR = re.compile(r"""\b(width|height|viewBox)\s*=\s*["']([^"']*)["']""")
-_SVGSIZE_NUM = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+_SVG_VIEWPORT_ROOT = re.compile(r"<svg\b[^>]*>", re.I)
+_SVG_VIEWPORT_SIZE = re.compile(r"""\s(width|height)\s*=\s*("[^"]*"|'[^']*')""", re.I)
+_SVGSIZE_LENGTH = re.compile(r"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)(px|pt|pc|mm|cm|in)?",
+                             re.I)
+_SVGSIZE_PX = {"px": 1, "pt": 96 / 72, "pc": 16,
+               "mm": 96 / 25.4, "cm": 96 / 2.54, "in": 96}
+SVG_RASTER_DPI = 200
 
 #: Размер по умолчанию, если SVG о нём ничего не сказал.
 _SVGSIZE_DEFAULT = (300, 200)
 
 
-def _svgsize_positive(text):
-    """Первое число строки, если оно конечно и > 0; иначе None. Единицы
-    (px, pt, mm…) отбрасываются: для натурального размера достаточно числа.
-    Проверка конечности: width="1e400" -> inf, а int(inf) — OverflowError."""
-    m = _SVGSIZE_NUM.search(text or "")
-    if not m:
+def _svgsize_positive(text, length=False):
+    """Конечное положительное число, для размеров — в пикселях."""
+    match = _SVGSIZE_LENGTH.fullmatch((text or "").strip())
+    if not match or (not length and match.group(2) is not None):
         return None
-    try:
-        value = float(m.group(0))
-    except ValueError:
-        return None
-    if value != value or value in (float("inf"), float("-inf")) or value <= 0:
-        return None
-    return value
+    value = float(match.group(1)) * _SVGSIZE_PX[(match.group(2) or "px").lower()]
+    return value if math.isfinite(value) and value > 0 else None
 
 
 def svg_pixel_size(svg):
@@ -1470,8 +1515,8 @@ def svg_pixel_size(svg):
         svg = bytes(svg).decode("utf-8", "replace")
     m = _SVGSIZE_ROOT.search(svg or "")
     attrs = dict(_SVGSIZE_ATTR.findall(m.group(0))) if m else {}
-    w = _svgsize_positive(attrs.get("width"))
-    h = _svgsize_positive(attrs.get("height"))
+    w = _svgsize_positive(attrs.get("width"), length=True)
+    h = _svgsize_positive(attrs.get("height"), length=True)
     if w and h:
         return (max(1, int(math.ceil(w))), max(1, int(math.ceil(h))))
     parts = [_svgsize_positive(p) for p in
@@ -1480,6 +1525,24 @@ def svg_pixel_size(svg):
         return (max(1, int(math.ceil(parts[2]))),
                 max(1, int(math.ceil(parts[3]))))
     return _SVGSIZE_DEFAULT
+
+
+def svg_fit_viewport(svg, target, budget):
+    """Пиксельные размеры корня для целевой рамки при прежнем viewBox."""
+    budget.stress(1)
+    if target is None:
+        return svg
+    budget.stress(len(svg) // 4096)
+    root = _SVG_VIEWPORT_ROOT.search(svg)
+    if root is None:
+        return svg
+    w, h = (max(1, int(round(side))) for side in target)
+    head = _SVG_VIEWPORT_SIZE.sub("", root.group(0))
+    if not re.search(r"\sviewBox\s*=", head, re.I):
+        nw, nh = svg_pixel_size(svg)
+        head = head[:4] + ' viewBox="0 0 %g %g"' % (nw, nh) + head[4:]
+    head = head[:4] + ' width="%d" height="%d"' % (w, h) + head[4:]
+    return svg[:root.start()] + head + svg[root.end():]
 
 # ---- core_units ----
 #: ECMA-376 §20.1.2.1 (ST_Coordinate): 1 pt = 12 700 EMU — целое, точное.
@@ -1747,6 +1810,15 @@ class Writer(Provider):
     def write(self, html, profile, images, objects, organism):
         raise NotImplementedError
 
+    def write_complete(self, html, profile, images, objects, organism):
+        """Как write, с отказом при отсутствии запрошенной части документа."""
+        data = self.write(html, profile, images, objects, organism)
+        for warning in organism.warnings:
+            organism.stress(1)
+            if warning.code == MISSING_PART:
+                raise UnsupportedError(str(warning))
+        return data
+
     def refuse_objects(self, objects, fmt):
         """Общее для писателей, не понимающих objects: ошибка, не пропуск."""
         if objects:
@@ -1789,6 +1861,14 @@ class ContentProvider(Provider):
 
     def info(self, document):
         """Дешёвые сведения без полного извлечения; по умолчанию — нет."""
+        return None
+
+    def source_unit_count(self, document):
+        """Число единиц, заданных контейнером, если у формата они есть."""
+        return None
+
+    def sheet_number(self, document, name):
+        """Исходный номер листа книги по точному имени."""
         return None
 
     # html поставщику не нужен: HTML документа = его markdown через ТОТ ЖЕ
@@ -2069,6 +2149,15 @@ class Document(object):
         self.organism.stress(1)
         return self._content().iter_blocks(self)
 
+    def source_unit_count(self):
+        """Физические страницы PDF, слайды или листы в порядке файла."""
+        self.organism.stress(1)
+        return self._content().source_unit_count(self)
+
+    def sheet_number(self, name):
+        self.organism.stress(1)
+        return self._content().sheet_number(self, name)
+
     @property
     def warnings(self):
         """Предупреждения документа (core_warn.Warnings: итерация по Warn с
@@ -2143,12 +2232,13 @@ def _organism(limits):
 
 
 def create(to, html=None, markdown=None, profile=None, images=None,
-           objects=None, limits=None, registry=None):
+           objects=None, limits=None, registry=None, *, require_complete=False):
     """Создать документ формата `to` из псевдо-HTML или markdown.
 
     profile — оформление: имя ("gost-7.32") или словарь поправок;
     images — {ref: blob} (строятся jpeg_image / png_image / svg_image…);
-    objects — {ref: объект} (диаграммы Chart для <chart ref="…"/>)."""
+    objects — {ref: объект} (диаграммы Chart для <chart ref="…"/>);
+    require_complete — отказ при предупреждении MISSING_PART от писателя."""
     registry = registry or REGISTRY
     if (html is None) == (markdown is None):
         raise MalformedError("create: нужен ровно один источник — html= "
@@ -2171,7 +2261,8 @@ def create(to, html=None, markdown=None, profile=None, images=None,
         html = registry.need("markup", "markdown").to_html(markdown, profile,
                                                            organism)
     writer = registry.need("writers", to)
-    data = writer.write(html, profile, images, objects, organism)
+    write = writer.write_complete if require_complete else writer.write
+    data = write(html, profile, images, objects, organism)
     return Document(data, to, organism, registry, source_html=html,
                     limits=limits)
 
@@ -6228,6 +6319,2600 @@ def annotation_texts(doc, budget, annot, oc):
             out.append(("alt_text", contents))
     return out
 
+# ---- render_affine ----
+def _matmul(m1, m2):
+    """Композиция: сначала m1, потом m2."""
+    a1, b1, c1, d1, e1, f1 = m1
+    a2, b2, c2, d2, e2, f2 = m2
+    return (a1 * a2 + b1 * c2, a1 * b2 + b1 * d2, c1 * a2 + d1 * c2,
+            c1 * b2 + d1 * d2, e1 * a2 + f1 * c2 + e2, e1 * b2 + f1 * d2 + f2)
+
+
+def _apply(m, x, y):
+    """Применить матрицу к точке."""
+    a, b, c, d, e, f = m
+    return (a * x + c * y + e, b * x + d * y + f)
+
+
+
+def _invert(m):
+    """Обратная аффинная матрица (a, b, c, d, e, f) или None — вырожденная."""
+    a, b, c, d, e, f = m
+    det = a * d - b * c
+    if abs(det) < 1e-12:
+        return None
+    return (d / det, -b / det, -c / det, a / det,
+            (c * f - d * e) / det, (b * e - a * f) / det)
+
+
+#: Дуга Безье, приближающая четверть окружности: контрольные точки на
+#: 4/3·(√2 − 1) радиуса от концов.
+BEZIER_QUARTER = 0.5522847498
+
+
+def ellipse_beziers(x0, y0, x1, y1):
+    """Эллипс, вписанный в рамку, -> (начало, [четыре кубические дуги
+    (c1x, c1y, c2x, c2y, x, y)]) — от правой точки против часовой (в осях
+    y вверх)."""
+    cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+    kx, ky = rx * BEZIER_QUARTER, ry * BEZIER_QUARTER
+    return ((cx + rx, cy), [
+        (cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry),
+        (cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy),
+        (cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry),
+        (cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy)])
+
+# ---- render_gamma ----
+def _srgb_to_linear(c):  # c in [0,1] -> linear [0,1]
+    if c <= 0.04045:
+        return c / 12.92
+    return ((c + 0.055) / 1.055) ** 2.4
+
+
+def _linear_to_srgb(l):  # linear [0,1] -> sRGB [0,1]
+    if l <= 0.0031308:
+        return l * 12.92
+    return 1.055 * (l ** (1.0 / 2.4)) - 0.055
+
+
+# --------------------------------------------------------------------------
+# Lookup tables (built once, lazily -- keeps import cheap for decode-only users)
+# --------------------------------------------------------------------------
+#
+# Work space is 16-bit "linear-ish": a transfer LUT maps each colour sample to
+# 0..65535, the block is summed there, and a delin table maps the averaged work
+# value back to an output sample. The (transfer, delin) pair is chosen by
+# (gamma, bits); for gamma="off" both are the identity scaled to the depth.
+
+_R_TABLES_READY = False
+
+
+def _ensure_tables():
+    global _R_TABLES_READY
+    global LIN8_16, LO8, HI8, DELIN16_8, DELIN_RAW8
+    global LUT16_LIN, DELIN16_16
+    global PM8, PM8_RAW, PM8_LO, PM8_HI, PM8R_LO, PM8R_HI, _T_NOT255
+    if _R_TABLES_READY:
+        return
+    # 8-bit colour -> linear scaled to 16-bit
+    LIN8_16 = [min(65535, round(_srgb_to_linear(s / 255) * 65535)) for s in range(256)]
+    LO8 = bytes(v & 0xFF for v in LIN8_16)
+    HI8 = bytes(v >> 8 for v in LIN8_16)
+    # work(16-bit) -> 8-bit sample
+    DELIN16_8 = bytes(max(0, min(255, round(_linear_to_srgb(i / 65535) * 255)))
+                      for i in range(65536))
+    DELIN_RAW8 = bytes(max(0, min(255, round(i * 255 / 65535))) for i in range(65536))
+    # 16-bit colour -> linear (16-bit); work(16-bit) -> srgb(16-bit)
+    LUT16_LIN = [min(65535, round(_srgb_to_linear(v / 65535) * 65535))
+                 for v in range(65536)]
+    DELIN16_16 = _array.array(
+        "H", (max(0, min(65535, round(_linear_to_srgb(i / 65535) * 65535)))
+              for i in range(65536)))
+    # premult tables: PM[colour*256+alpha] = round(transfer(colour)*alpha_n*65535)
+    PM8 = _array.array("H")        # gamma full (linear)
+    PM8_RAW = _array.array("H")    # gamma off  (raw)
+    for color in range(256):
+        lc = _srgb_to_linear(color / 255)
+        rc = color / 255.0
+        for a in range(256):
+            an = a / 255.0
+            PM8.append(min(65535, round(lc * an * 65535)))
+            PM8_RAW.append(min(65535, round(rc * an * 65535)))
+    PM8_LO = bytes(PM8[i] & 0xFF for i in range(65536))
+    PM8_HI = bytes(PM8[i] >> 8 for i in range(65536))
+    PM8R_LO = bytes(PM8_RAW[i] & 0xFF for i in range(65536))
+    PM8R_HI = bytes(PM8_RAW[i] >> 8 for i in range(65536))
+    # byte -> 1 unless byte==255 (detects 16-bit alpha==65535: both bytes 255)
+    _T_NOT255 = bytes(0 if i == 255 else 1 for i in range(256))
+    _R_TABLES_READY = True
+
+
+# --------------------------------------------------------------------------
+# factor selection
+# --------------------------------------------------------------------------
+
+# ---- pdf_cie ----
+def cie_matrix(xr, yr, xg, yg, xb, yb, xw, yw):
+    """§8.6.5.3: цветности первичных и белой (R = G = B = 1) -> Matrix
+    [XA YA ZA XB YB ZB XC YC ZC] (столбцы — первичные)."""
+    z = yw * ((xg - xb) * yr - (xr - xb) * yg + (xr - xg) * yb)
+    ya = yr / 1.0 * ((xg - xb) * yw - (xw - xb) * yg + (xw - xg) * yb) / z
+    yb_ = -yg / 1.0 * ((xr - xb) * yw - (xw - xb) * yr + (xw - xr) * yb) / z
+    yc = yb / 1.0 * ((xr - xg) * yw - (xw - xg) * yr + (xw - xr) * yg) / z
+    col = []
+    for y, (x, yy) in ((ya, (xr, yr)), (yb_, (xg, yg)), (yc, (xb, yb))):
+        col.extend([y * x / yy, y, y * ((1.0 - x) / yy - 1.0)])
+    return col
+
+
+def _columns(m):
+    """[XA YA ZA XB YB ZB XC YC ZC] (столбцы) -> строки 3×3."""
+    return [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]]
+
+
+def _mul(rows, vec):
+    return [r[0] * vec[0] + r[1] * vec[1] + r[2] * vec[2] for r in rows]
+
+
+def _inverse3(rows):
+    """Обратная к 3×3 (строки)."""
+    (a, b, c), (d, e, f), (g, h, k) = rows
+    det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g)
+    return [[(e * k - f * h) / det, (c * h - b * k) / det, (b * f - c * e) / det],
+            [(f * g - d * k) / det, (a * k - c * g) / det, (c * d - a * f) / det],
+            [(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det]]
+
+
+_SRGB = cie_matrix(0.64, 0.33, 0.30, 0.60, 0.15, 0.06, 0.3127, 0.3290)
+_XYZ_TO_SRGB = _inverse3(_columns(_SRGB))
+#: Брэдфорд: XYZ -> отклики «колбочек» (ICC v4 §E.1.2)
+_BRADFORD = [[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367],
+             [0.0389, -0.0685, 1.0296]]
+_BRADFORD_INV = _inverse3(_BRADFORD)
+#: белая D65 в XYZ (Y = 1) — сумма столбцов матрицы sRGB
+D65 = (_SRGB[0] + _SRGB[3] + _SRGB[6], 1.0, _SRGB[2] + _SRGB[5] + _SRGB[8])
+
+
+def _numbers(value, n, resolve):
+    """Массив из n конечных чисел или None."""
+    if not isinstance(value, list) or len(value) != n:
+        return None
+    out = []
+    for v in value:
+        v = resolve(v)
+        if not isinstance(v, (int, float)) or not -1e9 < v < 1e9:
+            return None
+        out.append(float(v))
+    return out
+
+
+def _pdf_clamp(v, lo, hi):
+    """Зажим в [lo, hi] — один на чтение PDF (интерпретатор берёт отсюда)."""
+    return lo if v < lo else hi if v > hi else v
+
+
+class CieSpace(object):
+    """[/CalGray|/CalRGB|/Lab словарь] -> to_rgb(компоненты) (r, g, b) 0..1."""
+
+    __slots__ = ("kind", "white", "gamma", "matrix", "range")
+
+    def __init__(self, kind, params, resolve):
+        self.kind = kind
+        params = params if isinstance(params, dict) else {}
+        white = _numbers(resolve(params.get("WhitePoint")), 3, resolve)
+        # табл. 63–65: XW, ZW > 0, YW = 1; иначе — D65. Плюс отклики
+        # Брэдфорда белой положительны: на них делит адаптация (to_rgb), а
+        # подобранные XW/ZW дали бы ноль — деление вместо битого входа
+        ok = white and white[0] > 0 and white[2] > 0 and \
+            abs(white[1] - 1.0) < 1e-3 and min(_mul(_BRADFORD, white)) > 1e-6
+        self.white = tuple(white) if ok else D65
+        if kind == "CalGray":
+            g = resolve(params.get("Gamma"))
+            self.gamma = (float(g),) if isinstance(g, (int, float)) and 0 < g < 1e3 \
+                else (1.0,)
+        else:
+            g = _numbers(resolve(params.get("Gamma")), 3, resolve)
+            self.gamma = tuple(g) if g and all(0 < x < 1e3 for x in g) else (1.0,) * 3
+        m = _numbers(resolve(params.get("Matrix")), 9, resolve)
+        self.matrix = m or [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        rng = _numbers(resolve(params.get("Range")), 4, resolve)
+        self.range = rng if rng and rng[0] <= rng[1] and rng[2] <= rng[3] \
+            else [-100.0, 100.0, -100.0, 100.0]
+
+    def ncomps(self):
+        return 1 if self.kind == "CalGray" else 3
+
+    def default_decode(self):
+        """Decode по умолчанию для картинок (табл. 90)."""
+        if self.kind == "Lab":
+            return [0.0, 100.0] + self.range
+        return [0.0, 1.0] * self.ncomps()
+
+    def xyz(self, comps):
+        comps = list(comps) + [0.0] * 3
+        if self.kind == "CalGray":
+            a = _pdf_clamp(comps[0], 0.0, 1.0) ** self.gamma[0]
+            return tuple(w * a for w in self.white)
+        if self.kind == "CalRGB":
+            abc = [_pdf_clamp(c, 0.0, 1.0) ** g for c, g in zip(comps[:3], self.gamma)]
+            m = self.matrix
+            return (m[0] * abc[0] + m[3] * abc[1] + m[6] * abc[2],
+                    m[1] * abc[0] + m[4] * abc[1] + m[7] * abc[2],
+                    m[2] * abc[0] + m[5] * abc[1] + m[8] * abc[2])
+        # Lab (§8.6.5.4)
+        lstar = _pdf_clamp(comps[0], 0.0, 100.0)
+        astar = _pdf_clamp(comps[1], self.range[0], self.range[1])
+        bstar = _pdf_clamp(comps[2], self.range[2], self.range[3])
+        m = (lstar + 16.0) / 116.0
+        lmn = (m + astar / 500.0, m, m - bstar / 200.0)
+        return tuple(w * (x ** 3 if x >= 6.0 / 29.0 else 108.0 / 841.0 * (x - 4.0 / 29.0))
+                     for w, x in zip(self.white, lmn))
+
+    def to_rgb(self, comps):
+        xyz = self.xyz(comps)
+        if self.white != D65:
+            # белая точка пространства -> D65: отклики делятся на отклики
+            # своей белой и умножаются на отклики D65 (Брэдфорд)
+            cone = _mul(_BRADFORD, xyz)
+            src, dst = _mul(_BRADFORD, self.white), _mul(_BRADFORD, D65)
+            xyz = _mul(_BRADFORD_INV, [c * d / s for c, s, d in zip(cone, src, dst)])
+        return tuple(_linear_to_srgb(_pdf_clamp(lin, 0.0, 1.0))
+                     for lin in _mul(_XYZ_TO_SRGB, xyz))
+
+# ---- pdf_image ----
+#: Строк картинки 1/2/4 бит до лавины (канон §10): честно-тяжёлое — скан
+#: плаката 600 dpi, ~20 тыс. строк; ×10. Дальше строка стоит 1,0003^(y−порог)
+#: — запас выгорает ~37 тыс. строк спустя (ширина 1 и миллионы строк — не
+#: картинка, а «слишком долго»: прежде платили лишь отсчёты /4096).
+_UNPACK_ROWS_SOFT = 200000
+
+
+def _unpack(budget, data, w, h, bpc, ncomp):
+    """Отсчёты -> по байту на компонент (строки выравнены на байт, §8.9.3;
+    16 бит — старший байт; за концом данных — 0). Глубина — из табл. 89
+    (1, 2, 4, 8, 16), иная — битый вход. Отсчёты 1/2/4 бит не пересекают
+    байт: строка разворачивается таблицей «байт -> 8/bpc отсчётов» — линейно
+    (прежде сдвиг длинного целого ВСЕЙ строки на каждый отсчёт: квадрат по
+    ширине). Выход и строки — кортизол ДО выделения (оседает у вызывающего)."""
+    budget.stress(1)
+    if bpc not in (1, 2, 4, 8, 16):
+        raise MalformedError("PDF: BitsPerComponent %r (table 89)" % (bpc,))
+    n = w * h * ncomp
+    budget.stress(n // 4096)
+    budget.charge(2 * n)                       # выход + строки до склейки
+    if bpc == 8:
+        return bytes(data[:n])
+    if bpc == 16:
+        return bytes(data[0:n * 2:2])
+    maxv = (1 << bpc) - 1
+    k = 8 // bpc
+    table = [bytes(((b >> (8 - bpc * (j + 1))) & maxv) * 255 // maxv
+                   for j in range(k)) for b in range(256)]
+    per = w * ncomp
+    stride = (per * bpc + 7) // 8
+    rows = []
+    for y in range(h):
+        _excess_stress(budget, y, _UNPACK_ROWS_SOFT)   # строка — шаг цикла
+        got = b"".join([table[b] for b in data[y * stride:(y + 1) * stride]])
+        rows.append(got[:per] + bytes(per - min(per, len(got))))
+    return b"".join(rows)
+
+
+def _colorspace(doc, budget, cs, resource):
+    """-> (семейство, число компонент, палитра|None, альтернатива).
+    Имя из ресурсов и база Indexed — уровнем глубже (общий счётчик глубины,
+    канон §15): пространство, ссылающееся на себя, гаснет экспонентой
+    глубины, а не стеком Python."""
+    budget.stress(1)
+    r = doc.resolve
+    cs = r(cs)
+    if isinstance(cs, str) or (cs is not None and not isinstance(cs, list)):
+        name = str(cs)
+        if name in ("DeviceGray", "G", "CalGray"):
+            return "gray", 1, None
+        if name in ("DeviceRGB", "RGB", "CalRGB"):
+            return "rgb", 3, None
+        if name in ("DeviceCMYK", "CMYK"):
+            return "cmyk", 4, None
+        res = resource("ColorSpace", name)
+        if res is not None:
+            return nested(budget, _colorspace, doc, budget, res, resource)
+        return "rgb", 3, None
+    if isinstance(cs, list) and cs:
+        fam = str(r(cs[0]))
+        if fam == "ICCBased":
+            stm = r(cs[1]) if len(cs) > 1 else None
+            n = r(stm.dict.get("N")) if isinstance(stm, Stream) else 3
+            return {1: ("gray", 1, None), 4: ("cmyk", 4, None)}.get(n, ("rgb", 3, None))
+        if fam in ("CalRGB", "CalGray", "Lab"):          # §8.6.5.2–8.6.5.4
+            space = CieSpace(fam, r(cs[1]) if len(cs) > 1 else None, r)
+            return "cie", space.ncomps(), space
+        if fam in ("Indexed", "I") and len(cs) >= 4:
+            base = nested(budget, _colorspace, doc, budget, cs[1], resource)
+            hival = r(cs[2])
+            # §8.6.6.3: hival — целое 0…255 (ширина поля по стандарту); иное —
+            # битый вход (прежде int() — и цикл палитры на hival+1 шагов)
+            if not isinstance(hival, int) or isinstance(hival, bool) \
+                    or not 0 <= hival <= 255:
+                raise MalformedError("PDF: Indexed hival %r (§8.6.6.3)" % (hival,))
+            look = r(cs[3])
+            # таблица — строкой или ПОТОКОМ (поток раскодирует image_to_device)
+            lut = bytes(look) if isinstance(look, (bytes, bytearray)) else None
+            return "indexed", 1, (base, hival, lut, cs[3])
+        if fam in ("Separation", "DeviceN"):
+            return "tint", (len(r(cs[1])) if fam == "DeviceN" and isinstance(r(cs[1]), list) else 1), None
+    return "rgb", 3, None
+
+
+#: Кеш пересчёта CIE: 65 536 цветов (размер устройства, не входа); ~250
+#: байт на запись (ключ, кортеж, место в словаре) — заряжается заранее.
+_CIE_CACHE = 65536
+_CIE_CACHE_BYTES = _CIE_CACHE * 256
+
+
+def _to_bgra(samples, w, h, cs, budget):
+    budget.stress(1)
+    fam, n, extra = cs
+    npx = w * h
+    out = bytearray(npx * 4)
+    if fam == "gray":
+        g = samples[:npx]
+        out[0::4] = g; out[1::4] = g; out[2::4] = g
+    elif fam == "rgb":
+        out[0::4] = samples[2::3][:npx]; out[1::4] = samples[1::3][:npx]
+        out[2::4] = samples[0::3][:npx]
+    elif fam == "cmyk":
+        budget.stress(1)
+        budget.stress(npx // 1024)
+        budget.charge(7 * npx)           # четыре канала + три результата
+        c, m, y, k = samples[0::4], samples[1::4], samples[2::4], samples[3::4]
+        out[2::4] = bytes(255 - min(255, a + b) for a, b in zip(c, k))
+        out[1::4] = bytes(255 - min(255, a + b) for a, b in zip(m, k))
+        out[0::4] = bytes(255 - min(255, a + b) for a, b in zip(y, k))
+    elif fam == "indexed":
+        base, hival, lut, _ = extra
+        bfam, bn = base[0], base[1]
+        if lut is None:
+            return None
+        pal = []
+        for i in range(hival + 1):
+            e = lut[i * bn:(i + 1) * bn]
+            if len(e) < bn:
+                e = bytes(bn)
+            if bfam == "gray":
+                pal.append(bytes((e[0], e[0], e[0], 255)))
+            elif bfam == "cmyk":
+                kk = e[3]
+                pal.append(bytes((255 - min(255, e[2] + kk), 255 - min(255, e[1] + kk),
+                                  255 - min(255, e[0] + kk), 255)))
+            else:
+                pal.append(bytes((e[2], e[1], e[0], 255)))
+        black = bytes((0, 0, 0, 255))
+        budget.stress(1)
+        budget.stress(npx // 1024)
+        # склейка: список ссылок на точку (8 байт), байты и их копия (по 4)
+        budget.charge(16 * npx)
+        out = bytearray(b"".join(pal[v] if v <= hival else black for v in samples[:npx]))
+        return out
+    elif fam == "cie":
+        # отсчёт -> компонента по Decode (табл. 90; по умолчанию — диапазон
+        # пространства), затем XYZ -> sRGB; одинаковые отсчёты — один расчёт
+        space, decode = extra
+        budget.stress(1)
+        budget.stress(npx // 1024)
+        # Кеш пересчёта — ограничен УСТРОЙСТВОМ (не входом): при заполнении
+        # очищается, его память заряжена целиком заранее (канон §16).
+        # Прежде рос с числом различных цветов картинки и не заряжался.
+        budget.charge(_CIE_CACHE_BYTES)
+        try:
+            cache = {}
+            o = 0
+            for i in range(npx):
+                key = bytes(samples[i * n:(i + 1) * n])
+                px = cache.get(key)
+                if px is None:
+                    if len(cache) >= _CIE_CACHE:
+                        cache.clear()
+                    if len(cache) & 255 == 0:
+                        budget.stress(1)             # новые цвета — пачкой
+                    budget.stress(1)                 # пересчёт цвета — работа
+                    comps = [decode[2 * k] + v / 255.0 * (decode[2 * k + 1] - decode[2 * k])
+                             for k, v in enumerate(key)]
+                    c = space.to_rgb(comps)
+                    px = cache[key] = (int(c[2] * 255 + 0.5), int(c[1] * 255 + 0.5),
+                                       int(c[0] * 255 + 0.5))
+                out[o], out[o + 1], out[o + 2] = px
+                o += 4
+        finally:
+            budget.release(_CIE_CACHE_BYTES)
+    else:                                        # tint: 1.0 — полная краска
+        budget.stress(1)
+        budget.stress(npx // 1024)
+        t = samples[0::n][:npx]
+        inv = bytes(255 - v for v in t)
+        out[0::4] = inv; out[1::4] = inv; out[2::4] = inv
+    out[3::4] = b"\xff" * npx
+    return out
+
+
+def _apply_decode(samples, n, arr, resolve, budget):
+    """Decode картинки (§8.9.5.2, табл. 89): отсчёт v (0..255) компоненты k
+    -> Dmin + v/255·(Dmax − Dmin), зажим 0..1. Нет массива или умолчание
+    [0 1 …] — как есть. Компонента — своей таблицей через translate
+    (без цикла по точкам)."""
+    budget.stress(1)
+    if not isinstance(arr, list) or len(arr) != 2 * n:
+        return samples
+    vals = [resolve(v) for v in arr]
+    if not all(isinstance(v, (int, float)) and -1e9 < v < 1e9 for v in vals):
+        return samples
+    if all(vals[2 * k] == 0 and vals[2 * k + 1] == 1 for k in range(n)):
+        return samples
+    budget.stress(len(samples) // 4096)
+    budget.charge(3 * len(samples))      # копия, срезы компонент, результат
+    out = bytearray(samples)
+    for k in range(n):
+        lo, hi = vals[2 * k], vals[2 * k + 1]
+        lut = bytes(int(max(0.0, min(1.0, lo + v / 255.0 * (hi - lo))) * 255 + 0.5)
+                    for v in range(256))
+        out[k::n] = bytes(samples[k::n]).translate(lut)
+    return bytes(out)
+
+
+def _decode_image_stream(doc, budget, stm, expect_size):
+    budget.stress(1)
+    dec, imgf, owns = _decode_stream(budget, stm, expect_size, resolve=doc.resolve)
+    return dec, imgf, owns
+
+
+def image_to_device(doc, budget, xo, fill_rgb, resource, expect_size):
+    """Картинка-XObject -> ("raw", (w, h, BGRA), заметка) | ("jpeg", байты,
+    заметка) | (None, None, заметка); заметка — (код core_warn, текст) | None."""
+    budget.stress(1)
+    r = doc.resolve
+    d = xo.dict
+    w, h = r(d.get("Width")), r(d.get("Height"))
+    if not isinstance(w, int) or not isinstance(h, int) or w <= 0 or h <= 0:
+        return None, None, (MALFORMED, "PDF: картинка без размера — пропущена")
+    budget.stress(max(w.bit_length() - 16, 0))       # §14: биты ДО арифметики
+    budget.stress(max(h.bit_length() - 16, 0))
+    budget.stress((w * h) // 4096)
+    nbytes = w * h * 4
+    # картинка — единица работы (как страница в _page_scene): временное
+    # (отсчёты, копии Decode, каналы, итоговая копия) заряжено ДО выделения и
+    # оседает здесь; живым остаётся прирост кеша документа, а байты
+    # результата заряжает сцена, которая их держит (SceneDevice.draw_image)
+    start, cache0 = budget.memory_live, doc.cache_charge()
+    budget.charge(nbytes)
+    try:
+        dec, imgf, owns = _decode_image_stream(doc, budget, xo, expect_size)
+        try:
+            if imgf is not None:
+                if "DCT" in str(imgf):
+                    note = None
+                    if d.get("SMask") is not None:
+                        note = (UNSUPPORTED, "PDF: JPEG с мягкой маской — маска пока не применяется")
+                    budget.charge(len(dec))           # копия результата
+                    return "jpeg", bytes(dec), note
+                return None, None, (UNSUPPORTED, "PDF: картинка %s пока не рисуется" % imgf)
+            bpc = r(d.get("BitsPerComponent"))
+            bpc = int(bpc) if isinstance(bpc, int) else 8
+            if r(d.get("ImageMask")) is True:
+                samples = _unpack(budget, dec, w, h, 1, 1)
+                dec_arr = r(d.get("Decode"))
+                paint_on = 255 if (isinstance(dec_arr, list) and r(dec_arr[0]) == 1) else 0
+                col = bytes((int(fill_rgb[2] * 255), int(fill_rgb[1] * 255),
+                             int(fill_rgb[0] * 255)))
+                # каналы цвета и альфы по точке + итоговая копия — до них
+                budget.charge(4 * w * h + nbytes)
+                out = bytearray(nbytes)
+                out[0::4] = col[0:1] * (w * h); out[1::4] = col[1:2] * (w * h)
+                out[2::4] = col[2:3] * (w * h)
+                out[3::4] = bytes(255 if v == paint_on else 0 for v in samples)
+                return "raw", (w, h, bytes(out)), None
+            cs = _colorspace(doc, budget, d.get("ColorSpace"), resource)
+            if cs[0] == "indexed":
+                look = r(cs[2][3])
+                if isinstance(look, Stream):
+                    ldec, limgf, lowns = _decode_stream(budget, look, expect_size, resolve=r)
+                    try:
+                        cs = (cs[0], cs[1], (cs[2][0], cs[2][1], bytes(ldec), None))
+                    finally:
+                        if lowns:                 # кортизол палитры — отпустить
+                            budget.release(len(ldec))
+            samples = _unpack(budget, dec, w, h, bpc, cs[1])
+            if cs[0] in ("gray", "rgb", "cmyk", "tint"):
+                samples = _apply_decode(samples, cs[1], r(d.get("Decode")), r,
+                                        budget)
+            if cs[0] == "cie":
+                space = cs[2]
+                arr = r(d.get("Decode"))
+                vals = [r(v) for v in arr] if isinstance(arr, list) else []
+                decode = [float(v) for v in vals] if len(vals) == 2 * cs[1] and all(
+                    isinstance(v, (int, float)) and -1e9 < v < 1e9 for v in vals) \
+                    else space.default_decode()
+                cs = (cs[0], cs[1], (space, decode))
+            out = _to_bgra(samples, w, h, cs, budget)
+            if out is None:
+                return None, None, (MALFORMED, "PDF: палитра картинки не прочитана")
+            note = None
+            if cs[0] == "tint":
+                note = (APPROXIMATED, "PDF: Separation/DeviceN — приближённо (оттенок серого)")
+            sm = d.get("SMask")
+            if sm is not None:
+                with doc.load(sm) as smx:
+                    if isinstance(smx, Stream):
+                        sw, sh = r(smx.dict.get("Width")), r(smx.dict.get("Height"))
+                        sdec, simgf, sowns = _decode_stream(budget, smx, expect_size, resolve=r)
+                        try:
+                            if simgf is None and isinstance(sw, int) and isinstance(sh, int) \
+                                    and sw > 0 and sh > 0:
+                                # §14: биты размеров маски ДО их произведения
+                                budget.stress(max(sw.bit_length() - 16, 0))
+                                budget.stress(max(sh.bit_length() - 16, 0))
+                                sbpc = r(smx.dict.get("BitsPerComponent")) or 8
+                                alpha = _unpack(budget, sdec, sw, sh,
+                                                sbpc if isinstance(sbpc, int) else 8, 1)
+                                if (sw, sh) != (w, h):          # ближайший сосед
+                                    budget.stress((w * h) // 1024)
+                                    budget.charge(w * h)
+                                    alpha = bytes(alpha[(y * sh // h) * sw + (x * sw // w)]
+                                                  for y in range(h) for x in range(w))
+                                out[3::4] = alpha[:w * h]
+                        finally:
+                            if sowns:             # кортизол маски — отпустить
+                                budget.release(len(sdec))
+            budget.charge(nbytes)                 # итоговая копия
+            return "raw", (w, h, bytes(out)), note
+        finally:
+            if owns:
+                budget.release(len(dec))
+    finally:
+        budget.settle(start, keep=doc.cache_charge() - cache0)
+
+# ---- pdf_func ----
+def _clip(v, lo, hi):
+    return lo if v < lo else hi if v > hi else v
+
+
+def _interp(x, x0, x1, y0, y1):
+    return y0 + (x - x0) * (y1 - y0) / (x1 - x0) if x1 != x0 else y0
+
+
+class PdfFunction(object):
+    """Скомпилированная функция: __call__(список чисел) -> список чисел."""
+
+    _VEG_EXEMPT = {"_sample": "доступ к отсчёту внутри оплаченного __call__"}
+
+    def __init__(self, doc, budget, obj):
+        budget.stress(1)                             # компиляция — работа
+        self.doc, self.budget = doc, budget
+        r = doc.resolve
+        obj = r(obj)
+        if isinstance(obj, list):                    # массив: по компоненту
+            self.kind = "array"
+            self.parts = [nested(budget, PdfFunction, doc, budget, f) for f in obj]
+            return
+        d = obj.dict if isinstance(obj, Stream) else obj
+        if not isinstance(d, dict):
+            raise MalformedError("PDF: function is not a dictionary")
+        self.kind = r(d.get("FunctionType"))
+        self.domain = [float(r(v)) for v in (r(d.get("Domain")) or [0, 1])]
+        rng = r(d.get("Range"))
+        self.range = [float(r(v)) for v in rng] if isinstance(rng, list) else None
+        budget.stress(1)
+        if self.kind == 2:
+            self.c0 = [float(r(v)) for v in (r(d.get("C0")) or [0.0])]
+            self.c1 = [float(r(v)) for v in (r(d.get("C1")) or [1.0])]
+            self.n = float(r(d.get("N")) or 1.0)
+        elif self.kind == 3:
+            self.funcs = [nested(budget, PdfFunction, doc, budget, f)
+                          for f in (r(d.get("Functions")) or [])]
+            self.bounds = [float(r(v)) for v in (r(d.get("Bounds")) or [])]
+            self.encode = [float(r(v)) for v in (r(d.get("Encode")) or [])]
+        elif self.kind in (0, 4):
+            if not isinstance(obj, Stream):
+                raise MalformedError("PDF: type %s function is not a stream" % self.kind)
+            dec, imgf, owns = _decode_stream(budget, obj, 1 << 24, resolve=r)
+            try:
+                data = bytes(dec)
+            finally:
+                if owns:
+                    budget.release(len(dec))
+            if self.kind == 0:
+                self.size = [int(r(v)) for v in r(d.get("Size"))]
+                self.bps = int(r(d.get("BitsPerSample")))
+                m = len(self.domain) // 2
+                enc = r(d.get("Encode"))
+                self.enc = ([float(r(v)) for v in enc] if isinstance(enc, list)
+                            else sum(([0.0, s - 1.0] for s in self.size), []))
+                dec_arr = r(d.get("Decode"))
+                self.dec = [float(r(v)) for v in dec_arr] if isinstance(dec_arr, list) else self.range
+                self.nout = len(self.range) // 2
+                self.samples = self._unpack(data)
+            else:
+                self.prog = _ps_parse(data, budget)
+        else:
+            raise MalformedError("PDF: function of type %r" % self.kind)
+
+    def _unpack(self, data):
+        """Отсчёты таблицы (§7.10.2): BitsPerSample из табл. 39; читается
+        столько, сколько есть в потоке (недостающие — 0, см. _sample), и
+        оплачивается ПО ЧИСЛУ прочитанных до чтения. Отсчёт — по позиции
+        бита, без сдвигов длинного целого всего потока (прежде — квадрат)."""
+        self.budget.stress(1)
+        bps = self.bps
+        if bps not in (1, 2, 4, 8, 12, 16, 24, 32):
+            raise MalformedError("PDF: type 0 function, BitsPerSample %r" % bps)
+        total = 1
+        for s in self.size:
+            total *= max(0, s)
+        n = min(total * self.nout, len(data) * 8 // bps)
+        self.budget.stress(n // 8)
+        # таблица живёт с функцией (до оседания страницы у интерпретатора):
+        # кортизол ДО неё — 1 бит на отсчёт в потоке даёт float 32 байта
+        # (tracemalloc), т. е. 256-кратное раздувание мимо учёта (§16)
+        self.budget.charge(n * 40)
+        maxv = float((1 << bps) - 1)
+        if bps == 8:
+            return [v / maxv for v in data[:n]]
+        return [read_bits(data, i * bps, bps) / maxv for i in range(n)]
+
+    def _sample(self, i):
+        """Отсчёт i; за концом данных потока — 0 (как у программ просмотра)."""
+        return self.samples[i] if 0 <= i < len(self.samples) else 0.0
+
+    def __call__(self, xs):
+        self.budget.stress(1)
+        if self.kind == "array":
+            return [p(xs)[0] for p in self.parts]
+        xs = [_clip(float(x), self.domain[2 * i], self.domain[2 * i + 1])
+              for i, x in enumerate(xs[:len(self.domain) // 2])]
+        if self.kind == 2:
+            x = xs[0]
+            xn = x ** self.n if x >= 0 or self.n == int(self.n) else 0.0
+            out = [a + xn * (b - a) for a, b in zip(self.c0, self.c1)]
+        elif self.kind == 3:
+            x = xs[0]
+            k = 0
+            while k < len(self.bounds) and x >= self.bounds[k]:
+                k += 1
+            lo = self.domain[0] if k == 0 else self.bounds[k - 1]
+            hi = self.domain[1] if k == len(self.bounds) else self.bounds[k]
+            e0, e1 = self.encode[2 * k], self.encode[2 * k + 1]
+            out = self.funcs[k]([_interp(x, lo, hi, e0, e1)]) if k < len(self.funcs) else [0.0]
+        elif self.kind == 0:
+            e = _interp(xs[0], self.domain[0], self.domain[1], self.enc[0], self.enc[1])
+            e = _clip(e, 0.0, self.size[0] - 1.0)
+            i0 = int(math.floor(e)); i1 = min(i0 + 1, self.size[0] - 1); t = e - i0
+            out = []
+            for j in range(self.nout):
+                a = self._sample(i0 * self.nout + j)
+                b = self._sample(i1 * self.nout + j)
+                v = a + (b - a) * t
+                out.append(_interp(v, 0.0, 1.0, self.dec[2 * j], self.dec[2 * j + 1]))
+        else:
+            out = _ps_run(self.prog, list(xs), self.budget)
+        if self.range:
+            out = [_clip(v, self.range[2 * i], self.range[2 * i + 1])
+                   for i, v in enumerate(out[:len(self.range) // 2])]
+        return out
+
+
+# ---------------------------------------------------------------------------
+# Тип 4: калькулятор PostScript (§7.10.5)
+# ---------------------------------------------------------------------------
+def _ps_parse(data, budget):
+    """Текст программы { … } -> вложенный список (числа, операторы, блоки)."""
+    budget.stress(1)
+    budget.stress(len(data) // 64)                   # за текст — до разбивки
+    toks = data.replace(b"{", b" { ").replace(b"}", b" } ").split()
+    budget.stress(len(toks) // 16)
+    stack = [[]]
+    for t in toks:
+        if t == b"{":
+            stack.append([])
+        elif t == b"}":
+            if len(stack) < 2:
+                raise MalformedError("PDF: type 4 function, unbalanced }")
+            blk = stack.pop()
+            stack[-1].append(blk)
+        else:
+            budget.stress(max(0, len(t) - 12))       # §14: длина числа ДО разбора
+            try:
+                stack[-1].append(float(t) if (b"." in t or b"e" in t.lower()) else int(t))
+            except ValueError:
+                stack[-1].append(t.decode("latin-1"))
+    prog = stack[0]
+    return prog[0] if len(prog) == 1 and isinstance(prog[0], list) else prog
+
+
+_PS_BIN = {
+    "add": lambda a, b: a + b, "sub": lambda a, b: a - b,
+    "mul": lambda a, b: a * b,
+    "div": lambda a, b: a / b if b else 0.0,
+    "idiv": lambda a, b: int(a) // int(b) if int(b) else 0,
+    "mod": lambda a, b: int(a) % int(b) if int(b) else 0,
+    "exp": lambda a, b: (a ** b) if not (a < 0 and b != int(b)) else 0.0,
+    "atan": lambda a, b: math.degrees(math.atan2(a, b)) % 360.0,
+    "eq": lambda a, b: a == b, "ne": lambda a, b: a != b,
+    "gt": lambda a, b: a > b, "ge": lambda a, b: a >= b,
+    "lt": lambda a, b: a < b, "le": lambda a, b: a <= b,
+    "and": lambda a, b: (a and b) if isinstance(a, bool) else int(a) & int(b),
+    "or": lambda a, b: (a or b) if isinstance(a, bool) else int(a) | int(b),
+    "xor": lambda a, b: (a != b) if isinstance(a, bool) else int(a) ^ int(b),
+    "bitshift": lambda a, b: int(a) << int(b) if b >= 0 else int(a) >> -int(b),
+}
+_PS_UN = {
+    "abs": abs, "neg": lambda a: -a, "ceiling": math.ceil, "floor": math.floor,
+    "round": lambda a: math.floor(a + 0.5), "truncate": math.trunc,
+    "sqrt": lambda a: math.sqrt(a) if a >= 0 else 0.0,
+    "sin": lambda a: math.sin(math.radians(a)),
+    "cos": lambda a: math.cos(math.radians(a)),
+    "ln": lambda a: math.log(a) if a > 0 else 0.0,
+    "log": lambda a: math.log10(a) if a > 0 else 0.0,
+    "cvi": int, "cvr": float,
+    "not": lambda a: (not a) if isinstance(a, bool) else ~int(a),
+}
+
+
+def _ps_run(prog, st, budget):
+    budget.stress(1)
+    budget.stress(len(prog) // 8)
+    for op in prog:
+        if isinstance(op, (int, float)) or isinstance(op, list):
+            st.append(op)
+            continue
+        if op in _PS_BIN:
+            b, a = st.pop(), st.pop()
+            st.append(_PS_BIN[op](a, b))
+        elif op in _PS_UN:
+            st.append(_PS_UN[op](st.pop()))
+        elif op == "true":
+            st.append(True)
+        elif op == "false":
+            st.append(False)
+        elif op == "dup":
+            st.append(st[-1])
+        elif op == "pop":
+            st.pop()
+        elif op == "exch":
+            st[-1], st[-2] = st[-2], st[-1]
+        elif op == "copy":
+            n = int(st.pop())
+            st.extend(st[-n:] if n > 0 else [])
+        elif op == "index":
+            n = int(st.pop())
+            st.append(st[-1 - n])
+        elif op == "roll":
+            j, n = int(st.pop()), int(st.pop())
+            if n > 0:
+                part = st[-n:]
+                j %= n
+                st[-n:] = part[-j:] + part[:-j] if j else part
+        elif op == "if":
+            blk, cond = st.pop(), st.pop()
+            if cond:
+                nested(budget, _ps_run, blk, st, budget)        # блок — уровень глубже (§15)
+        elif op == "ifelse":
+            b2, b1, cond = st.pop(), st.pop(), st.pop()
+            nested(budget, _ps_run, b1 if cond else b2, st, budget)
+        else:
+            raise MalformedError("PDF: type 4 function, operator %r" % op)
+    return [float(v) if not isinstance(v, bool) else float(v) for v in st]
+
+# ---- pdf_mesh ----
+#: Предел делений участка по стороне (u и v).
+_PATCH_MAX = 32
+
+
+class _Bits(object):
+    __slots__ = ("data", "pos", "n")
+
+    def __init__(self, data):
+        self.data, self.pos, self.n = data, 0, len(data) * 8
+
+    def left(self):
+        return self.n - self.pos
+
+    def read(self, bits):
+        if self.pos + bits > self.n:
+            raise EOFError
+        v = read_bits(self.data, self.pos, bits)
+        self.pos += bits
+        return v
+
+    def align(self):
+        self.pos = (self.pos + 7) & ~7
+
+
+def _dec(x, bits, lo, hi):
+    """§8.9.5.2: y = Dmin + x·(Dmax − Dmin)/(2^n − 1)."""
+    return lo + x * (hi - lo) / float((1 << bits) - 1)
+
+
+class MeshSpec(object):
+    """Поля словаря сеточной заливки, общие для 4–7."""
+
+    def __init__(self, typ, d, resolve, ncomp):
+        r = resolve
+        self.typ = typ
+        self.bpc = int(r(d.get("BitsPerCoordinate")) or 0)
+        self.bpcomp = int(r(d.get("BitsPerComponent")) or 0)
+        self.bpf = int(r(d.get("BitsPerFlag")) or 0)
+        self.vpr = int(r(d.get("VerticesPerRow")) or 0)
+        dec = [float(r(v)) for v in (r(d.get("Decode")) or [])]
+        self.has_fn = d.get("Function") is not None
+        self.ncomp = 1 if self.has_fn else ncomp
+        need = 4 + 2 * self.ncomp
+        if self.bpc not in (1, 2, 4, 8, 12, 16, 24, 32) or \
+                self.bpcomp not in (1, 2, 4, 8, 12, 16) or len(dec) < need:
+            raise ValueError("mesh shading: malformed fields")
+        if typ in (4, 6, 7) and self.bpf not in (2, 4, 8):
+            raise ValueError("mesh shading: BitsPerFlag")
+        if typ == 5 and self.vpr < 2:
+            raise ValueError("mesh shading: VerticesPerRow")
+        self.decode = dec
+
+    def point(self, b):
+        x = _dec(b.read(self.bpc), self.bpc, self.decode[0], self.decode[1])
+        y = _dec(b.read(self.bpc), self.bpc, self.decode[2], self.decode[3])
+        return (x, y)
+
+    def colour(self, b):
+        out = []
+        for k in range(self.ncomp):
+            lo, hi = self.decode[4 + 2 * k], self.decode[5 + 2 * k]
+            out.append(_dec(b.read(self.bpcomp), self.bpcomp, lo, hi))
+        return tuple(out)
+
+
+def triangles(spec, data, budget):
+    """Типы 4/5 -> [((x, y, c), (x, y, c), (x, y, c))]."""
+    budget.stress(1)
+    b = _Bits(data)
+    out = []
+    if spec.typ == 4:
+        va = vb = vc = None
+        try:
+            while b.left() > 0:
+                budget.stress(1)
+                f = b.read(spec.bpf) & 3
+                p = spec.point(b)
+                c = spec.colour(b)
+                b.align()
+                v = (p[0], p[1], c)
+                if f == 0 or va is None:
+                    # новый треугольник: эта и ещё две вершины (их флаги — мимо)
+                    vs = [v]
+                    for _ in range(2):
+                        b.read(spec.bpf)
+                        p2 = spec.point(b)
+                        c2 = spec.colour(b)
+                        b.align()
+                        vs.append((p2[0], p2[1], c2))
+                    va, vb, vc = vs
+                elif f == 1:
+                    va, vb, vc = vb, vc, v
+                else:
+                    va, vb, vc = va, vc, v
+                out.append((va, vb, vc))
+        except EOFError:
+            pass
+        return out
+    rows, row = [], []
+    try:
+        while b.left() > 0:
+            budget.stress(1)
+            p = spec.point(b)
+            c = spec.colour(b)
+            b.align()
+            row.append((p[0], p[1], c))
+            if len(row) == spec.vpr:
+                rows.append(row)
+                row = []
+    except EOFError:
+        pass
+    for i in range(len(rows) - 1):
+        r0, r1 = rows[i], rows[i + 1]
+        for j in range(spec.vpr - 1):
+            out.append((r0[j], r0[j + 1], r1[j]))
+            out.append((r0[j + 1], r1[j], r1[j + 1]))
+    return out
+
+
+def _coons_inner(bnd):
+    """Внутренние точки участка Кунса (§8.7.4.5.8) по обходу границы."""
+    p00, p01, p02, p03, p13, p23, p33, p32, p31, p30, p20, p10 = bnd
+
+    def comb(*terms):
+        return (sum(k * p[0] for k, p in terms) / 9.0,
+                sum(k * p[1] for k, p in terms) / 9.0)
+    p11 = comb((-4, p00), (6, p01), (6, p10), (-2, p03), (-2, p30),
+               (3, p31), (3, p13), (-1, p33))
+    p12 = comb((-4, p03), (6, p02), (6, p13), (-2, p00), (-2, p33),
+               (3, p32), (3, p10), (-1, p30))
+    p21 = comb((-4, p30), (6, p31), (6, p20), (-2, p33), (-2, p00),
+               (3, p01), (3, p23), (-1, p03))
+    p22 = comb((-4, p33), (6, p32), (6, p23), (-2, p30), (-2, p03),
+               (3, p02), (3, p20), (-1, p00))
+    return p11, p12, p22, p21
+
+
+def patches(spec, data, budget):
+    """Типы 6/7 -> [(сетка 4×4 точек p[i][j], (c00, c03, c33, c30))]."""
+    budget.stress(1)
+    b = _Bits(data)
+    out = []
+    prev = None                                   # (обход 12, цвета 4)
+    n_bnd = 12
+    try:
+        while b.left() > 0:
+            budget.stress(2)
+            f = b.read(spec.bpf) & 3
+            if f != 0 and prev is None:
+                f = 0
+            if f == 0:
+                bnd = [spec.point(b) for _ in range(n_bnd)]
+            else:
+                pb = prev[0]
+                start = {1: (3, 4, 5, 6), 2: (6, 7, 8, 9), 3: (9, 10, 11, 0)}[f]
+                bnd = [pb[k] for k in start] + [spec.point(b) for _ in range(8)]
+            inner = [spec.point(b) for _ in range(4)] if spec.typ == 7 else None
+            if f == 0:
+                cols = [spec.colour(b) for _ in range(4)]
+            else:
+                pc = prev[1]
+                keep = {1: (1, 2), 2: (2, 3), 3: (3, 0)}[f]
+                cols = [pc[keep[0]], pc[keep[1]], spec.colour(b), spec.colour(b)]
+            b.align()
+            if inner is None:
+                inner = _coons_inner(bnd)
+            p00, p01, p02, p03, p13, p23, p33, p32, p31, p30, p20, p10 = bnd
+            p11, p12, p22, p21 = inner
+            grid = [[p00, p01, p02, p03], [p10, p11, p12, p13],
+                    [p20, p21, p22, p23], [p30, p31, p32, p33]]
+            out.append((grid, tuple(cols)))
+            prev = (bnd, cols)
+    except EOFError:
+        pass
+    return out
+
+
+def _bern(t):
+    s = 1.0 - t
+    return (s * s * s, 3 * t * s * s, 3 * t * t * s, t * t * t)
+
+
+def _surface(grid, u, v):
+    bu, bv = _bern(u), _bern(v)
+    x = y = 0.0
+    for i in range(4):
+        for j in range(4):
+            w = bu[i] * bv[j]
+            x += grid[i][j][0] * w
+            y += grid[i][j][1] * w
+    return (x, y)
+
+
+def _lerp_c(a, b, t):
+    return tuple(p + (q - p) * t for p, q in zip(a, b))
+
+
+def patch_triangles(grid, cols, to_dev, budget):
+    """Участок -> треугольники в координатах устройства (сетка u×v по
+    размеру участка, не больше _PATCH_MAX)."""
+    budget.stress(1)
+    corners = [to_dev(*grid[i][j]) for i in (0, 3) for j in (0, 3)]
+    span = max(math.hypot(a[0] - b[0], a[1] - b[1])
+               for a in corners for b in corners)
+    hull = max(math.hypot(to_dev(*grid[i][j])[0] - corners[0][0],
+                          to_dev(*grid[i][j])[1] - corners[0][1])
+               for i in range(4) for j in range(4))
+    n = int(max(2, min(_PATCH_MAX, math.ceil(max(span, hull) / 3.0))))
+    budget.stress(1)
+    budget.stress(n * n // 16)
+    c00, c03, c33, c30 = cols
+    pts = {}
+    for jv in range(n + 1):
+        v = jv / float(n)
+        for iu in range(n + 1):
+            u = iu / float(n)
+            x, y = to_dev(*_surface(grid, u, v))
+            # u — вдоль i (столбцы), v — вдоль j (строки): c00 (0,0), c30 (1,0)
+            c = _lerp_c(_lerp_c(c00, c30, u), _lerp_c(c03, c33, u), v)
+            pts[iu, jv] = (x, y, c)
+    out = []
+    for jv in range(n):
+        for iu in range(n):
+            a, b = pts[iu, jv], pts[iu + 1, jv]
+            c, d = pts[iu, jv + 1], pts[iu + 1, jv + 1]
+            out.append((a, b, c))
+            out.append((b, d, c))
+    return out
+
+
+class MeshCanvas(object):
+    """Накопитель сетки отсчётов: цвет и ПОКРЫТИЕ (0..1) на отсчёт.
+
+    Отсчёт у ребра треугольника получает долю покрытия (4×4 подотсчёта);
+    доли соседних треугольников складываются — общие рёбра внутри сетки без
+    шва, внешняя граница сглажена. Полностью покрытый отсчёт ЗАМЕЩАЕТСЯ —
+    «поздний поверх раннего» (§8.7.4.5.7)."""
+
+    __slots__ = ("cols", "rows", "cov", "rgb")
+
+    def __init__(self, cols, rows):
+        self.cols, self.rows = cols, rows
+        self.cov = [0.0] * (cols * rows)
+        self.rgb = [None] * (cols * rows)
+
+    def put(self, i, c, rgb):
+        old = self.rgb[i]
+        if old is None or c >= 0.999:            # пусто / полное — замещение
+            self.rgb[i], self.cov[i] = rgb, (c if old is None else 1.0)
+            return
+        oc = self.cov[i]                         # доли складываются
+        w = c / (oc + c)
+        self.rgb[i] = tuple(o + (n - o) * w for o, n in zip(old, rgb))
+        self.cov[i] = min(1.0, oc + c)
+
+    def bgra(self):
+        out = bytearray(self.cols * self.rows * 4)
+        for i, rgb in enumerate(self.rgb):
+            if rgb is None:
+                continue
+            o = i * 4
+            out[o] = int(rgb[2] * 255 + 0.5)
+            out[o + 1] = int(rgb[1] * 255 + 0.5)
+            out[o + 2] = int(rgb[0] * 255 + 0.5)
+            out[o + 3] = int(self.cov[i] * 255 + 0.5)
+        return bytes(out)
+
+
+#: Подотсчёты пограничного отсчёта (4×4).
+_SUB = [((i + 0.5) / 4.0 - 0.5, (j + 0.5) / 4.0 - 0.5)
+        for i in range(4) for j in range(4)]
+
+
+def raster_triangles(tris, canvas, colour, budget):
+    """Треугольники в координатах СЕТКИ (x — столбец, y — строка, центр
+    отсчёта i+0.5) -> canvas. colour(компоненты) -> (r, g, b) 0..1; цвет —
+    интерполяция компонент в центре отсчёта (Гуро)."""
+    budget.stress(1)
+    budget.stress(len(tris) // 16)                # за число треугольников — до
+    cols, rows = canvas.cols, canvas.rows
+    cache = {}
+    for (x0, y0, c0), (x1, y1, c1), (x2, y2, c2) in tris:
+        den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+        if abs(den) < 1e-12:
+            continue
+        # высоты треугольника к рёбрам: вес w_k · h_k — расстояние до ребра
+        area2 = abs(den)
+        hs = []
+        for (ax, ay), (bx, by) in (((x1, y1), (x2, y2)), ((x2, y2), (x0, y0)),
+                                   ((x0, y0), (x1, y1))):
+            hs.append(area2 / (math.hypot(bx - ax, by - ay) or 1e-12))
+        ix0 = max(0, int(math.floor(min(x0, x1, x2) - 1)))
+        ix1 = min(cols - 1, int(math.ceil(max(x0, x1, x2))))
+        iy0 = max(0, int(math.floor(min(y0, y1, y2) - 1)))
+        iy1 = min(rows - 1, int(math.ceil(max(y0, y1, y2))))
+        if ix1 < ix0 or iy1 < iy0:
+            continue
+        budget.stress(1)
+        budget.stress((ix1 - ix0 + 1) * (iy1 - iy0 + 1) // 256)
+
+        def weights(qx, qy):
+            w0 = ((y1 - y2) * (qx - x2) + (x2 - x1) * (qy - y2)) / den
+            w1 = ((y2 - y0) * (qx - x2) + (x0 - x2) * (qy - y2)) / den
+            return w0, w1, 1.0 - w0 - w1
+
+        for iy in range(iy0, iy1 + 1):
+            py = iy + 0.5
+            for ix in range(ix0, ix1 + 1):
+                qx = ix + 0.5
+                w = weights(qx, py)
+                d = min(w[0] * hs[0], w[1] * hs[1], w[2] * hs[2])
+                if d < -0.75:
+                    continue
+                if d >= 0.75:
+                    cov = 1.0
+                else:
+                    inside = 0
+                    for sx, sy in _SUB:
+                        u = weights(qx + sx, py + sy)
+                        if u[0] >= -1e-9 and u[1] >= -1e-9 and u[2] >= -1e-9:
+                            inside += 1
+                    if not inside:
+                        continue
+                    cov = inside / 16.0
+                    # цвет — в ближайшей точке треугольника (веса >= 0)
+                    w = tuple(max(0.0, v) for v in w)
+                    tw = sum(w) or 1.0
+                    w = tuple(v / tw for v in w)
+                comps = tuple(round(a * w[0] + b * w[1] + c * w[2], 3)
+                              for a, b, c in zip(c0, c1, c2))
+                rgb = cache.get(comps)
+                if rgb is None:
+                    if len(cache) > 65536:
+                        cache.clear()
+                    rgb = colour(comps)
+                    cache[comps] = rgb
+                canvas.put(iy * cols + ix, cov, rgb)
+    return canvas
+
+# ---- pdf_interp ----
+mesh_triangles = triangles
+mesh_patches = patches
+
+_IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+#: Кортизол знака, копящегося в show_text до рана (tracemalloc: кортеж
+#: (юникод, x) + код в списках ~188 байт) — на байт строки, с запасом.
+_GLYPH_ACC_BYTES = 192
+
+
+def mat_mul(m, n):
+    """m затем n (PDF: строка-вектор, [x y 1]·m·n)."""
+    a, b, c, d, e, f = m
+    A, B, C, D, E, F = n
+    return (a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D,
+            e * A + f * C + E, e * B + f * D + F)
+
+
+def apply(m, x, y):
+    return (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+
+
+def _radial_t(px, py, co):
+    """Радиальная заливка (§8.7.4.5.4): наибольший s, при котором точка на
+    окружности c(s) радиуса r(s) >= 0; None — точка вне всех окружностей."""
+    x0, y0, r0, x1, y1, r1 = co[:6]
+    dx, dy, dr = x1 - x0, y1 - y0, r1 - r0
+    pdx, pdy = px - x0, py - y0
+    a = dx * dx + dy * dy - dr * dr
+    b = pdx * dx + pdy * dy + r0 * dr
+    c = pdx * pdx + pdy * pdy - r0 * r0
+    if abs(a) < 1e-12:
+        if abs(b) < 1e-12:
+            return None
+        s = c / (2 * b)
+        return s if r0 + s * dr >= 0 else None
+    disc = b * b - a * c
+    if disc < 0:
+        return None
+    sq = math.sqrt(disc)
+    for s in sorted(((b + sq) / a, (b - sq) / a), reverse=True):
+        if r0 + s * dr >= 0:
+            return s
+    return None
+
+
+def page_matrix(page):
+    """Пространство страницы PDF (Y вверх, от MediaBox) -> координаты сцены
+    (pt, начало слева вверху, Y вниз) по CropBox с Rotate (по часовой) и
+    UserUnit (ISO 32000-1 §8.3.2.3, §14.11.2)."""
+    x0, y0, x1, y1 = page.crop
+    u = page.user_unit
+    w, h = (x1 - x0) * u, (y1 - y0) * u
+    m = (u, 0.0, 0.0, -u, -x0 * u, y1 * u)          # сдвиг к CropBox, Y вниз
+    r = page.rotate
+    if r == 90:
+        m = mat_mul(m, (0.0, 1.0, -1.0, 0.0, h, 0.0))
+    elif r == 180:
+        m = mat_mul(m, (-1.0, 0.0, 0.0, -1.0, w, h))
+    elif r == 270:
+        m = mat_mul(m, (0.0, -1.0, 1.0, 0.0, 0.0, w))
+    return m
+
+
+# ---------------------------------------------------------------------------
+# Устройство: узкий интерфейс (L4 реализует; координаты — СТРАНИЦЫ)
+# ---------------------------------------------------------------------------
+class PdfDevice(object):
+    """Путь — [subpath]; subpath — [("M",x,y) | ("L",x,y) |
+    ("C",x1,y1,x2,y2,x3,y3) | ("Z",)] в координатах страницы. color —
+    (r, g, b) 0..1; clips — стек обрезки [(путь, правило)]."""
+
+    def fill_path(self, path, rule, color, alpha, clips):
+        raise NotImplementedError
+
+    def stroke_path(self, path, stroke, color, alpha, clips):
+        raise NotImplementedError
+
+    def draw_text(self, run, clips):
+        """run — TextRunSpec: матрица (локальные -> страница, Y вверх),
+        знаки [(юникод, x)], end — перо после последнего знака (его ширина
+        с Tc/Tw, без хвостовой поправки TJ), кегль, шрифт, цвет, альфа."""
+        raise NotImplementedError
+
+    def draw_image(self, matrix, kind, data, alpha, clips, smooth=True):
+        """Единичный квадрат картинки (0..1, строка 0 — ВЕРХ) -> страница
+        матрицей matrix. kind "raw": data = (w, h, BGRA8); "jpeg": байты.
+        smooth — сглаживать при увеличении (картинки PDF — по Interpolate,
+        §8.9.5.3; наши растры заливок — да)."""
+        raise NotImplementedError
+
+    def composite(self, blend, soft_mask):
+        """Наложение дальнейшего рисования (§11.3.5, §11.6.5): режим
+        (имя табл. 136–137 или None) и мягкая маска — кортеж
+        (вид "luminosity"|"alpha", снимок устройства end_capture, фон RGB
+        0..1, таблица переноса 256 или None) либо None. Устройство без
+        прозрачности его не знает."""
+
+    def begin_capture(self):
+        """Начать отдельный снимок рисования (содержимое мягкой маски)."""
+
+    def end_capture(self):
+        """Закончить снимок -> непрозрачный для интерпретатора объект."""
+        return None
+
+    def glyph_width(self, font, char):
+        """Ширина знака /1000 по метрикам гарнитуры — когда в PDF её нет
+        (14 стандартных шрифтов без /Widths)."""
+        return 500.0
+
+    def note(self, code, text):
+        """Предупреждение страницы: код core_warn и текст."""
+
+
+class _LayerGate(PdfDevice):
+    """Устройство за «воротами» слоёв: рисование внутри скрытого
+    необязательного содержимого не доходит до устройства, а состояние
+    (матрицы, цвет, обрезка, позиция текста) интерпретатор ведёт как обычно
+    (§8.11.3.1). Одно место вместо проверки у каждого оператора."""
+
+    __slots__ = ("dev", "mc", "state", "last")
+
+    def __init__(self, dev, mc, state=None):
+        self.dev, self.mc = dev, mc
+        #: функция -> (режим, маска) текущего состояния интерпретатора
+        self.state = state
+        self.last = (None, None)
+
+    def _sync(self):
+        if self.state is not None:
+            self.sync(self.state())
+
+    def fill_path(self, *a):
+        if not self.mc.hidden:
+            self._sync()
+            self.dev.fill_path(*a)
+
+    def stroke_path(self, *a):
+        if not self.mc.hidden:
+            self._sync()
+            self.dev.stroke_path(*a)
+
+    def draw_text(self, *a):
+        if not self.mc.hidden:
+            self._sync()
+            self.dev.draw_text(*a)
+
+    def draw_image(self, *a):
+        if not self.mc.hidden:
+            self._sync()
+            self.dev.draw_image(*a)
+
+    def glyph_width(self, font, char):
+        return self.dev.glyph_width(font, char)
+
+    def note(self, code, text):
+        self.dev.note(code, text)
+
+    # Наложение — тоже через ворота: интерпретатор кладёт текущее состояние
+    # (gs.bm, gs.smask) перед каждым рисованием (_sync), устройство узнаёт о
+    # смене один раз. Одно место вместо вызова у каждого оператора.
+    def sync(self, state):
+        if state != self.last:
+            self.last = state
+            self.dev.composite(*state)
+
+    def composite(self, blend, soft_mask):
+        self.sync((blend, soft_mask))
+
+    def begin_capture(self):
+        self.dev.begin_capture()
+        self.last = None
+
+    def end_capture(self):
+        self.last = None
+        return self.dev.end_capture()
+
+
+class TextRunSpec(object):
+    __slots__ = ("matrix", "glyphs", "end", "size", "family", "bold",
+                 "italic", "color", "alpha", "mode", "font", "ids")
+
+
+class StrokeStyle(object):
+    """Обводка в координатах СТРАНИЦЫ: ширина и штрих уже масштабированы."""
+    __slots__ = ("width", "cap", "join", "miter", "dash", "phase")
+
+
+# ---------------------------------------------------------------------------
+# Графическое состояние (ISO 32000-1 §8.4.1, табл. 52; текст — §9.3)
+# ---------------------------------------------------------------------------
+class GState(object):
+    __slots__ = ("ctm", "clips", "fill_cs", "stroke_cs", "fill", "stroke",
+                 "lw", "lc", "lj", "ml", "dash", "phase", "ca", "CA",
+                 "tc", "tw", "tz", "tl", "font", "fsize", "tr", "ts", "pattern",
+                 "bm", "smask")
+
+    def __init__(self, base):
+        self.ctm = base
+        self.clips = ()                      # кортеж: дёшево копировать
+        self.fill_cs = self.stroke_cs = "DeviceGray"
+        self.fill = self.stroke = (0.0, 0.0, 0.0)
+        self.lw, self.lc, self.lj, self.ml = 1.0, 0, 0, 10.0
+        self.dash, self.phase = (), 0.0
+        self.ca = self.CA = 1.0
+        self.tc = self.tw = 0.0
+        self.tz = 1.0
+        self.tl = self.ts = 0.0
+        self.font, self.fsize, self.tr = None, 0.0, 0
+        self.pattern = None                  # узор заливки (§8.7), часть состояния
+        self.bm = None                       # режим наложения (§11.3.5)
+        self.smask = None                    # мягкая маска (§11.6.5.2)
+
+    def copy(self):
+        g = GState.__new__(GState)
+        for k in GState.__slots__:
+            setattr(g, k, getattr(self, k))
+        return g
+
+
+#: Цветовое пространство -> число компонент (Device*, §8.6.4).
+_CS_N = {"DeviceGray": 1, "G": 1, "DeviceRGB": 3, "RGB": 3,
+         "DeviceCMYK": 4, "CMYK": 4}
+
+
+#: §11.3.5 табл. 136–137: известные режимы; Normal/Compatible — обычный.
+_BLEND_NAMES = ("Multiply", "Screen", "Overlay", "Darken", "Lighten",
+                "ColorDodge", "ColorBurn", "HardLight", "SoftLight",
+                "Difference", "Exclusion", "Hue", "Saturation", "Color",
+                "Luminosity")
+
+
+def _blend_mode(value, resolve):
+    """BM (имя или массив — первый известный, §11.6.3) -> имя или None."""
+    names = value if isinstance(value, list) else [value]
+    for name in names:
+        name = str(resolve(name)).lstrip("/")
+        if name in _BLEND_NAMES:
+            return name
+        if name in ("Normal", "Compatible"):
+            return None
+    return None
+
+
+def _transfer_table(interp, obj):
+    """TR мягкой маски (функция 1 -> 1 или /Identity) -> таблица 256 или
+    None; выход зажат в 0..1 (табл. 144)."""
+    if obj is None or str(obj).lstrip("/") == "Identity":
+        return None
+    func = interp._func(obj)
+    if func is None:
+        return None
+    interp.budget.stress(1)
+    interp.budget.stress(256 // 16)          # 256 отсчётов — пачкой
+    out = []
+    for i in range(256):
+        try:
+            got = func([i / 255.0])
+            v = float(got[0]) if got else 0.0
+        except INPUT_ERRORS:
+            v = 0.0
+        out.append(int(round(_pdf_clamp(v, 0.0, 1.0) * 255)))
+    return out
+
+
+def device_rgb(comps):
+    """Компоненты Device* -> (r, g, b) 0..1 (CMYK — §10.3.5, наивно)."""
+    n = len(comps)
+    c = [min(1.0, max(0.0, float(v))) for v in comps]
+    if n == 1:
+        return (c[0], c[0], c[0])
+    if n == 3:
+        return (c[0], c[1], c[2])
+    if n == 4:
+        k = c[3]
+        return tuple(1.0 - min(1.0, v + k) for v in c[:3])
+    return (0.0, 0.0, 0.0)
+
+
+# ---------------------------------------------------------------------------
+# Интерпретатор
+# ---------------------------------------------------------------------------
+class PdfInterpreter(object):
+    observes_text = False
+    #: Вегетативка (канон §22, ярус C): оператор потока оплачен ЦИКЛОМ
+    #: операторов — лексер списывает stress(2) за каждую лексему
+    #: (_iter_content_ops), _run_ops раздаёт уже оплаченное. Помощники ниже
+    #: зовутся из оператора и работают над его операндами — та же оплата.
+    #: Работа сверх операнда платит сама (пол первым): страница, поток,
+    #: формы, картинки, заливки, узоры, глифы Type3, аннотации.
+    _VEG_EXEMPT = {
+        "op_*": "оператор потока: оплачен лексемами цикла операторов",
+        "_run_ops": "цикл операторов: платит лексер на каждой лексеме",
+        "_resource": "поиск ресурса для операнда оператора",
+        "_pt": "точка операнда через CTM",
+        "_close_all": "замыкание текущего пути (оплачено _paint)",
+        "_stroke_style": "перо из состояния (оплачено _paint)",
+        "_end_path": "сброс пути / обрезка — часть оператора",
+        "_set_color": "цвет оператора g/rg/k",
+        "_scn": "цвет оператора sc/scn",
+        "_cs": "пространство оператора cs/CS",
+        "_initial": "начальный цвет пространства оператора cs/CS",
+        "_func": "функция: PdfFunction платит сама при создании",
+        "_font": "шрифт: PdfFont платит сам при создании",
+        "_text_font": "поиск шрифта оплачен ресурсом и конструктором",
+        "_region": "рамка обрезок (оплачено заливкой/узором)",
+        "color_rgb": "цвет операнда; в заливке — отсчёт сетки, оплаченной "
+                     "пачкой (_paint_shading); вложенность — descend",
+        "cs_ncomp": "число компонент пространства операнда; вложенность — descend",
+        "show_text": "строка операнда Tj/TJ: PdfFont.decode платит по длине",
+        "_glyph_w": "ширина одного знака (атом, ярус C): оплачено строкой",
+    }
+
+    def __init__(self, doc, budget, device, expect_size=1 << 28):
+        self.doc, self.budget, self.expect_size = doc, budget, expect_size
+        self.mc = MarkedContent(optional_content(doc, budget))
+        self.dev = _LayerGate(device, self.mc,
+                              lambda: (self.gs.bm, self.gs.smask))
+
+    # --- вход: страница ---
+    def run_page(self, page, annotations=True):
+        self.budget.stress(1)
+        base = page_matrix(page)
+        self.base = base
+        self.page_rotate = page.rotate
+        self.page_size = page.size
+        self.gs = GState(base)
+        self.stack = []
+        self.path, self.cur, self.start = [], None, None
+        self.pending_clip = None
+        # матрица текста до первого BT: показ текста вне текстового объекта
+        # (§9.4 его не допускает, но он встречается) — от единичной, как
+        # после BT, а не падение
+        self.tm = self.tlm = _IDENTITY
+        self.resources = page.resources if isinstance(page.resources, dict) else {}
+        data = _load_content(self.doc, self.budget, page.contents, self.expect_size)
+        try:
+            self.run_stream(data)
+        finally:
+            # поток пришёл ЗАРЯЖЕННЫМ (take_charged) — отпустить: прежде его
+            # кортизол оставался навсегда, по потоку на каждую страницу
+            self.budget.release(len(data))
+        if annotations:
+            self._annotations(page)
+
+    # --- аннотации (§12.5): поверх содержимого, по порядку /Annots ---
+    def _annotations(self, page):
+        self.budget.stress(1)
+        annots = getattr(page, "annots", None)
+        if annots is None:
+            return
+        page_res = self.resources
+        for annot in page_annotations(self.doc, self.budget, annots):
+            self.budget.stress(1)
+            if hidden_reason(self.doc, annot, self.mc.oc) is not None:
+                continue
+            rect = rect_of(self.doc, annot.get("Rect"))
+            if rect is None:
+                continue
+            ap = normal_appearance(self.doc, annot)
+            if ap is not None:
+                with self.doc.load(ap) as xo:
+                    if isinstance(xo, Stream):
+                        a = appearance_matrix(self.doc, xo.dict, rect)
+                        if a is not None:
+                            self._annotation_form(annot, xo, a, rect, page_res)
+                continue
+            # синтез вида — единица работы (как страница в _page_scene): его
+            # временное (точки, строки, копии текста) заряжено заранее и
+            # умирает здесь; живым остаётся поток вида — до конца формы —
+            # и прирост кеша документа
+            start, cache0 = self.budget.memory_live, self.doc.cache_charge()
+            synth = synthesize_appearance(self.doc, self.budget, annot, rect,
+                                          self._glyph_widths)
+            kept = len(synth.raw) if synth is not None else 0
+            self.budget.settle(start,
+                               keep=kept + self.doc.cache_charge() - cache0)
+            if synth is not None:
+                try:
+                    self._annotation_form(annot, synth, _IDENTITY, rect,
+                                          page_res)
+                finally:
+                    self.budget.release(kept)
+            elif annot.get("AP") is None:
+                self.dev.note(UNSUPPORTED, "PDF: аннотация %s без внешнего вида — не "
+                              "рисуется" % subtype_of(self.doc, annot))
+
+    def _annotation_form(self, annot, xo, a, rect, page_res):
+        """Форма внешнего вида: AA = Matrix·A (Matrix прикладывает _form), в
+        исходном графическом состоянии страницы. NoRotate (и всегда Text,
+        §12.5.6.4): поворот страницы снимается вокруг левого верхнего угла
+        Rect (§12.5.3)."""
+        self.budget.stress(1)
+        m = a
+        rot = getattr(self, "page_rotate", 0)
+        if rot and (flags_of(self.doc, annot) & F_NOROTATE or
+                    subtype_of(self.doc, annot) == "Text"):
+            x0, y1 = rect[0], rect[3]
+            r = math.radians(rot)
+            c, s = math.cos(r), math.sin(r)
+            pivot = mat_mul(mat_mul((1.0, 0.0, 0.0, 1.0, -x0, -y1),
+                                    (c, s, -s, c, 0.0, 0.0)),
+                            (1.0, 0.0, 0.0, 1.0, x0, y1))
+            m = mat_mul(a, pivot)
+        self.gs = GState(mat_mul(m, self.base))
+        self.stack, self.path, self.cur, self.start = [], [], None, None
+        self.pending_clip = None
+        self.resources = page_res
+        self._form(xo)
+
+    def run_stream(self, data):
+        self.budget.stress(1)
+        ops = _OPS
+        depth = self.mc.depth()
+        try:
+            self._run_ops(data, ops)
+        finally:
+            self.mc.truncate(depth)          # незакрытое не переживает поток
+
+    def _run_ops(self, data, ops):
+        for op, operands in _iter_content_ops(data, self.budget):
+            name = op.decode("latin-1") if isinstance(op, bytes) else op
+            if name in _COLOUR_OPS and getattr(self, "colour_lock", 0):
+                continue                         # глиф d1: цвет — не его
+            fn = ops.get(name)
+            if fn is None:
+                self.dev.note(UNSUPPORTED, "PDF: оператор %r не поддержан" % name)
+                continue
+            try:
+                if self.observes_text:
+                    self._observe_operator(name, operands)
+                fn(self, operands)
+            except LimitExceededError:
+                raise
+            except (IndexError, TypeError, ValueError, ArithmeticError,
+                    MalformedError):
+                # битые операнды — оператор пропускается (как у программ
+                # просмотра), но не молча. ArithmeticError: лексер отдаёт
+                # 1e999 как inf, и int(inf) у «1e999 J» ронял страницу
+                # OverflowError — вместо различимого «битый вход» (§28)
+                self.dev.note(MALFORMED, "PDF: битые операнды у %r" % name)
+
+    # --- отмеченное содержимое и слои (§14.6, §8.11.3.2) ---
+    def op_BMC(self, a):
+        self.mc.begin(a[-1] if a else "", None, self.resources, self.doc.resolve)
+
+    def op_BDC(self, a):
+        tag = a[-2] if len(a) >= 2 else ""
+        self.mc.begin(tag, a[-1] if a else None, self.resources, self.doc.resolve)
+
+    def op_EMC(self, a):
+        self.mc.end()
+
+    # --- состояние ---
+    def op_q(self, a):
+        self.budget.descend()
+        self.stack.append(self.gs.copy())
+
+    def op_Q(self, a):
+        if self.stack:
+            self.gs = self.stack.pop()
+            self.budget.ascend()
+
+    def op_cm(self, a):
+        self.gs.ctm = mat_mul(tuple(float(v) for v in a[-6:]), self.gs.ctm)
+
+    def op_w(self, a): self.gs.lw = float(a[-1])
+    def op_J(self, a): self.gs.lc = int(a[-1])
+    def op_j(self, a): self.gs.lj = int(a[-1])
+    def op_M(self, a): self.gs.ml = float(a[-1])
+
+    def op_d(self, a):
+        arr = self.doc.resolve(a[-2])
+        self.gs.dash = tuple(float(v) for v in arr) if isinstance(arr, list) else ()
+        self.gs.phase = float(a[-1])
+
+    def op_noop(self, a):
+        pass
+
+    def op_gs(self, a):
+        ext = self._resource("ExtGState", a[-1])
+        if not isinstance(ext, dict):
+            return
+        g = self.gs
+        for key, attr in (("LW", "lw"), ("ML", "ml")):
+            if key in ext:
+                setattr(g, attr, float(self.doc.resolve(ext[key])))
+        for key, attr in (("LC", "lc"), ("LJ", "lj")):
+            if key in ext:
+                setattr(g, attr, int(self.doc.resolve(ext[key])))
+        for key, attr in (("ca", "ca"), ("CA", "CA")):
+            if key in ext:
+                setattr(g, attr, min(1.0, max(0.0, float(self.doc.resolve(ext[key])))))
+        if "BM" in ext:
+            g.bm = _blend_mode(self.doc.resolve(ext["BM"]), self.doc.resolve)
+        if "SMask" in ext:
+            g.smask = self._soft_mask(self.doc.resolve(ext["SMask"]))
+
+    def _soft_mask(self, spec):
+        """Словарь мягкой маски (§11.6.5.2, табл. 144) -> кортеж для
+        устройства или None (/None, битое). Группа G рисуется ОТДЕЛЬНЫМ
+        снимком устройства с CTM момента `gs` (её Matrix добавляет _form),
+        без обрезок, прозрачности и маски (состояние группы — исходное)."""
+        self.budget.stress(1)
+        r = self.doc.resolve
+        if not isinstance(spec, dict):
+            return None                      # /None — маска снята
+        kind = "alpha" if str(r(spec.get("S"))) == "Alpha" else "luminosity"
+        group = r(spec.get("G"))
+        if not isinstance(group, Stream):
+            return None
+        backdrop = (0.0, 0.0, 0.0)
+        bc = r(spec.get("BC"))
+        if kind == "luminosity" and isinstance(bc, list) and bc:
+            attrs = r(group.dict.get("Group"))
+            cs = r(attrs.get("CS")) if isinstance(attrs, dict) else None
+            try:
+                backdrop = self.color_rgb(cs if cs is not None else
+                                          {1: "DeviceGray", 3: "DeviceRGB",
+                                           4: "DeviceCMYK"}.get(len(bc),
+                                                               "DeviceGray"),
+                                          [float(r(v)) for v in bc])
+            except INPUT_ERRORS:
+                backdrop = (0.0, 0.0, 0.0)
+        table = _transfer_table(self, r(spec.get("TR")))
+        self.budget.descend()
+        saved = self.gs
+        clean = GState(saved.ctm)
+        self.gs = clean
+        self.dev.begin_capture()
+        try:
+            self._form(group)
+        finally:
+            items = self.dev.end_capture()
+            self.gs = saved
+            self.budget.ascend()
+        return (kind, items, backdrop, table)
+
+    def _resource(self, kind, name):
+        return self.doc.resolve(self._resource_ref(kind, name))
+
+    def _resource_ref(self, kind, name):
+        """Значение ресурса как записано (ссылка не развёрнута) — ключ
+        памяти _memo: ссылка устойчива, развёрнутое — копия на каждый вызов."""
+        self.budget.stress(1)
+        res = self.doc.resolve(self.resources.get(kind))
+        if not isinstance(res, dict):
+            return None
+        return res.get(str(name))
+
+    #: Память пространств CIE, функций и шрифтов на интерпретатор (страницу).
+    #: Ключ устойчив: ссылка — по номеру (resolve отдаёт КОПИЮ массива и
+    #: словаря на каждый вызов: ключ id(копии) рос на каждый оператор цвета,
+    #: а id умершей копии доставался другому объекту — чужая функция, чужой
+    #: шрифт); прямой объект — по id, и он удерживается в памяти (id живого
+    #: не переиспользуется). Размер — устройства, не входа: при заполнении
+    #: очищается (пересчёт, не потеря), как кеш пересчёта цвета картинок;
+    #: заряды таблиц живут до оседания страницы.
+    _MEMO_SIZE = 64
+
+    def _memo(self, slot, obj, make, key=None):
+        """make() один раз на объект obj (или на явный key; тогда obj —
+        то, что удерживается ради устойчивости key)."""
+        self.budget.stress(1)
+        cache = self.__dict__.setdefault(slot, {})
+        if key is None:
+            key = ("ref", obj.num, obj.gen) if isinstance(obj, Ref) else id(obj)
+        hit = cache.get(key)
+        if hit is not None:
+            return hit[1]
+        if len(cache) >= self._MEMO_SIZE:
+            cache.clear()
+        value = make()
+        cache[key] = (obj, value)
+        return value
+
+    # --- построение пути (§8.5.2) ---
+    def _pt(self, x, y):
+        return apply(self.gs.ctm, float(x), float(y))
+
+    def op_m(self, a):
+        p = self._pt(a[-2], a[-1])
+        self.path.append([("M",) + p])
+        self.cur = self.start = p
+
+    def op_l(self, a):
+        if not self.path:
+            return
+        p = self._pt(a[-2], a[-1])
+        self.path[-1].append(("L",) + p)
+        self.cur = p
+
+    def op_c(self, a):
+        if not self.path:
+            return
+        p1, p2, p3 = (self._pt(a[-6], a[-5]), self._pt(a[-4], a[-3]),
+                      self._pt(a[-2], a[-1]))
+        self.path[-1].append(("C",) + p1 + p2 + p3)
+        self.cur = p3
+
+    def op_v(self, a):                       # первая контрольная = текущая
+        if not self.path or self.cur is None:
+            return
+        p2, p3 = self._pt(a[-4], a[-3]), self._pt(a[-2], a[-1])
+        self.path[-1].append(("C",) + self.cur + p2 + p3)
+        self.cur = p3
+
+    def op_y(self, a):                       # вторая контрольная = конечная
+        if not self.path:
+            return
+        p1, p3 = self._pt(a[-4], a[-3]), self._pt(a[-2], a[-1])
+        self.path[-1].append(("C",) + p1 + p3 + p3)
+        self.cur = p3
+
+    def op_h(self, a):
+        if self.path:
+            self.path[-1].append(("Z",))
+            self.cur = self.start
+
+    def op_re(self, a):
+        x, y, w, h = (float(v) for v in a[-4:])
+        pts = [self._pt(x, y), self._pt(x + w, y), self._pt(x + w, y + h),
+               self._pt(x, y + h)]
+        self.path.append([("M",) + pts[0], ("L",) + pts[1], ("L",) + pts[2],
+                          ("L",) + pts[3], ("Z",)])
+        self.cur = self.start = pts[0]
+        self.budget.stress(1)
+
+    # --- рисование пути (§8.5.3) и обрезка (§8.5.4) ---
+    def _close_all(self):
+        return [sp if sp and sp[-1] == ("Z",) else sp + [("Z",)] for sp in self.path]
+
+    def _stroke_style(self):
+        g = self.gs
+        # ширина в пространстве страницы: масштаб CTM (корень |det|) —
+        # для неоднородного масштаба приближение (перо-эллипс — позже)
+        k = math.sqrt(abs(g.ctm[0] * g.ctm[3] - g.ctm[1] * g.ctm[2])) or 1.0
+        s = StrokeStyle()
+        s.width = (g.lw * k) if g.lw > 0 else k * 0.0 + 0.0
+        s.cap, s.join, s.miter = g.lc, g.lj, g.ml
+        s.dash = tuple(v * k for v in g.dash)
+        s.phase = g.phase * k
+        return s
+
+    def _paint(self, fill=None, stroke=False, close=False):
+        self.budget.stress(1)
+        if self.path:
+            self.budget.stress(sum(len(sp) for sp in self.path) // 16)
+            g = self.gs
+            if fill is not None and g.pattern is not None:
+                self._fill_pattern(g.pattern, self._close_all(), fill)
+            elif fill is not None:
+                self.dev.fill_path(self._close_all(), fill, g.fill, g.ca, g.clips)
+            if stroke:
+                path = self._close_all() if close else self.path
+                self.dev.stroke_path(path, self._stroke_style(), g.stroke,
+                                     g.CA, g.clips)
+        self._end_path()
+
+    def _end_path(self):
+        # обрезка применяется ПОСЛЕ операции рисования пути (§8.5.4)
+        if self.pending_clip is not None and self.path:
+            self.gs.clips = self.gs.clips + ((self._close_all(),
+                                              self.pending_clip),)
+        self.pending_clip = None
+        self.path, self.cur, self.start = [], None, None
+
+    def op_S(self, a): self._paint(stroke=True)
+    def op_s(self, a): self._paint(stroke=True, close=True)
+    def op_f(self, a): self._paint(fill="nonzero")
+    def op_fstar(self, a): self._paint(fill="evenodd")
+    def op_B(self, a): self._paint(fill="nonzero", stroke=True)
+    def op_Bstar(self, a): self._paint(fill="evenodd", stroke=True)
+    def op_b(self, a): self._paint(fill="nonzero", stroke=True, close=True)
+    def op_bstar(self, a): self._paint(fill="evenodd", stroke=True, close=True)
+    def op_n(self, a): self._end_path()
+    def op_W(self, a): self.pending_clip = "nonzero"
+    def op_Wstar(self, a): self.pending_clip = "evenodd"
+
+    # --- цвет (§8.6): пространство — ОБЪЕКТОМ, перевод — ОДНОЙ функцией ---
+    def _set_color(self, comps, stroke, cs=None):
+        nums = [float(v) for v in comps if isinstance(v, (int, float))]
+        cs = cs if cs is not None else (self.gs.stroke_cs if stroke else self.gs.fill_cs)
+        rgb = self.color_rgb(cs, nums)
+        if rgb is None:                          # краска «None» (§8.6.6.4)
+            return
+        if stroke:
+            self.gs.stroke = rgb
+        else:
+            self.gs.fill = rgb
+
+    def color_rgb(self, cs, comps):
+        """Компоненты в пространстве cs -> (r, g, b) 0..1 (§8.6.4–8.6.6):
+        Device*, CalGray/CalRGB/Lab (pdf_cie), ICCBased (по N / Alternate), Indexed
+        (палитра), Separation/DeviceN (оттенок -> функция -> альтернатива).
+        Вложенное пространство (имя ресурса, база, альтернатива) — уровнем
+        глубже (nested, канон §15): кольцо гаснет экспонентой, без стены."""
+        r = self.doc.resolve
+        raw, cs = cs, r(cs)
+        if not isinstance(cs, list):
+            name = str(cs)
+            if name in ("DeviceGray", "G", "CalGray"):
+                return device_rgb(comps[:1] or [0.0])
+            if name in ("DeviceRGB", "RGB", "CalRGB"):
+                return device_rgb((comps + [0.0, 0.0, 0.0])[:3])
+            if name in ("DeviceCMYK", "CMYK"):
+                return device_rgb((comps + [0.0] * 4)[:4])
+            res = self._resource_ref("ColorSpace", name)
+            if res is not None and res is not cs:
+                return nested(self.budget, self.color_rgb, res, comps)
+            return device_rgb(comps if len(comps) in (1, 3, 4) else [0.0])
+        fam = str(r(cs[0])) if cs else ""
+        if fam in ("CalGray", "CalRGB", "Lab"):
+            return self._cie(raw, cs).to_rgb(comps)     # §8.6.5.2–8.6.5.4
+        if fam == "ICCBased":
+            stm = r(cs[1]) if len(cs) > 1 else None
+            alt = r(stm.dict.get("Alternate")) if isinstance(stm, Stream) else None
+            if alt is not None:
+                return nested(self.budget, self.color_rgb, alt, comps)
+            n = r(stm.dict.get("N")) if isinstance(stm, Stream) else len(comps)
+            return device_rgb((comps + [0.0] * 4)[:n if n in (1, 3, 4) else 3])
+        if fam in ("Indexed", "I") and len(cs) >= 4:
+            base, hival, look = cs[1], int(r(cs[2])), r(cs[3])
+            if isinstance(look, Stream):
+                dec, imgf, owns = _decode_stream(self.budget, look, 1 << 20, resolve=r)
+                try:
+                    look = bytes(dec)
+                finally:
+                    if owns:                         # кортизол палитры — отпустить
+                        self.budget.release(len(dec))
+            look = bytes(look) if isinstance(look, (bytes, bytearray)) else b""
+            nb = {"DeviceGray": 1, "DeviceRGB": 3, "DeviceCMYK": 4}.get(str(r(base)), 3)
+            i = int(_pdf_clamp(comps[0] if comps else 0, 0, hival))
+            entry = [v / 255.0 for v in look[i * nb:(i + 1) * nb]]
+            return nested(self.budget, self.color_rgb, base, entry or [0.0] * nb)
+        if fam in ("Separation", "DeviceN") and len(cs) >= 4:
+            if fam == "Separation" and str(r(cs[1])) == "None":
+                return None                            # краска «None» — не рисуется
+            fn = self._func(cs[3])
+            try:
+                alt_comps = fn(comps or [1.0]) if fn is not None else []
+            except (MalformedError, IndexError, ZeroDivisionError, ValueError):
+                alt_comps = []
+            if not alt_comps:                        # без функции: оттенок -> серый
+                t = comps[0] if comps else 1.0
+                return (1.0 - t,) * 3
+            return nested(self.budget, self.color_rgb, cs[2], alt_comps)
+        if fam == "Pattern":
+            return (0.0, 0.0, 0.0)
+        return device_rgb(comps if len(comps) in (1, 3, 4) else [0.0])
+
+    def _cie(self, raw, cs):
+        """CIE-пространство (raw — как записано, cs — развёрнутый массив)."""
+        self.budget.stress(1)
+        r = self.doc.resolve
+        return self._memo("_cies", raw, lambda: CieSpace(
+            str(r(cs[0])), r(cs[1]) if len(cs) > 1 else None, r))
+
+    def _func(self, obj):
+        def make():
+            try:
+                return PdfFunction(self.doc, self.budget, obj)
+            except MalformedError:
+                return None
+        return self._memo("_funcs", obj, make)
+
+    def op_g(self, a): self.gs.fill_cs = "DeviceGray"; self.gs.pattern = None; self._set_color(a[-1:], False)
+    def op_G(self, a): self.gs.stroke_cs = "DeviceGray"; self._set_color(a[-1:], True)
+    def op_rg(self, a): self.gs.fill_cs = "DeviceRGB"; self.gs.pattern = None; self._set_color(a[-3:], False)
+    def op_RG(self, a): self.gs.stroke_cs = "DeviceRGB"; self._set_color(a[-3:], True)
+    def op_k(self, a): self.gs.fill_cs = "DeviceCMYK"; self.gs.pattern = None; self._set_color(a[-4:], False)
+    def op_K(self, a): self.gs.stroke_cs = "DeviceCMYK"; self._set_color(a[-4:], True)
+
+    def _cs(self, name):
+        """Пространство -> ОБЪЕКТ (имя Device* или массив из ресурсов)."""
+        name = str(name)
+        if name in _CS_N or name == "Pattern":
+            return name
+        res = self._resource("ColorSpace", name)
+        return res if res is not None else name
+
+    def _initial(self, cs):
+        """Начальный цвет пространства (§8.6.8): чёрный; Separation/DeviceN
+        — оттенок 1; Indexed — индекс 0."""
+        r = self.doc.resolve
+        fam = str(r(cs[0])) if isinstance(cs, list) and cs else str(cs)
+        if fam in ("Separation",):
+            return self.color_rgb(cs, [1.0])
+        if fam == "DeviceN":
+            n = len(r(cs[1])) if isinstance(r(cs[1]), list) else 1
+            return self.color_rgb(cs, [1.0] * n)
+        if fam in ("Indexed", "I"):
+            return self.color_rgb(cs, [0.0])
+        return (0.0, 0.0, 0.0)
+
+    def op_cs(self, a):
+        self.gs.fill_cs = self._cs(a[-1])
+        self.gs.fill = self._initial(self.gs.fill_cs) or (0.0, 0.0, 0.0)
+        self.gs.pattern = None
+
+    def op_CS(self, a):
+        self.gs.stroke_cs = self._cs(a[-1])
+        self.gs.stroke = self._initial(self.gs.stroke_cs) or (0.0, 0.0, 0.0)
+
+    def _scn(self, a, stroke):
+        nums = [v for v in a if isinstance(v, (int, float))]
+        names = [v for v in a if not isinstance(v, (int, float))]
+        if names and not stroke:
+            # узор (§8.7): имя ресурса Pattern; у неокрашенного — и цвет
+            self.gs.pattern = self._resource("Pattern", names[-1])
+            under = self.doc.resolve(self.gs.fill_cs)
+            if nums and isinstance(under, list) and len(under) > 1:
+                self.gs.fill = self.color_rgb(under[1], nums) or self.gs.fill
+            return
+        if nums:
+            rgb = self.color_rgb(self.gs.stroke_cs if stroke else self.gs.fill_cs, nums)
+            if rgb is None:                          # краска «None»
+                return
+            if stroke:
+                self.gs.stroke = rgb
+            else:
+                self.gs.fill = rgb
+                self.gs.pattern = None
+
+    def op_sc(self, a): self._scn(a, False)
+    def op_SC(self, a): self._scn(a, True)
+
+    # --- заливки (§8.7.4) и узоры (§8.7.3) ---
+    def op_sh(self, a):
+        sh = self._resource("Shading", a[-1])
+        if sh is not None:
+            self._paint_shading(sh, self.gs.ctm, self.gs.clips)
+
+    def _fill_pattern(self, pat, path, rule):
+        """Заливка контура узором: обрезка контуром + рисование узора."""
+        self.budget.stress(1)
+        r = self.doc.resolve
+        d = pat.dict if isinstance(pat, Stream) else pat
+        if not isinstance(d, dict):
+            return
+        m = r(d.get("Matrix"))
+        pm = tuple(float(r(v)) for v in m) if isinstance(m, list) and len(m) == 6 else _IDENTITY
+        to_page = mat_mul(pm, self.base)     # пространство узора -> страница (§8.7.3.1)
+        clips = self.gs.clips + ((path, rule),)
+        if r(d.get("PatternType")) == 2:
+            sh = r(d.get("Shading"))
+            if sh is not None:
+                self._paint_shading(sh, to_page, clips)
+        elif isinstance(pat, Stream):
+            self._tiling(pat, to_page, clips)
+
+    def _region(self, clips):
+        """Область рисования на странице: рамка пересечения обрезок."""
+        x0, y0 = 0.0, 0.0
+        x1, y1 = self.page_size
+        for path, _rule in clips:
+            pts = [(seg[k], seg[k + 1]) for sp in path for seg in sp
+                   for k in range(1, len(seg) - 1, 2)]
+            if pts:
+                x0 = max(x0, min(p[0] for p in pts)); y0 = max(y0, min(p[1] for p in pts))
+                x1 = min(x1, max(p[0] for p in pts)); y1 = min(y1, max(p[1] for p in pts))
+        return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
+
+    def _paint_shading(self, sh, to_page, clips):
+        """Градиентная заливка (типы 1–3) -> картинка raw по области,
+        обрезанная clips. Цвет вдоль параметра — ТАБЛИЦЕЙ на 256 значений
+        (функция зовётся 256 раз, не на каждый отсчёт); сетка — до 1 отсчёта
+        на pt (не более 400×400), плавность даёт билинейное увеличение.
+        Сеточные (типы 4–7) — pdf_mesh, в ту же сетку (_mesh)."""
+        self.budget.stress(1)
+        r = self.doc.resolve
+        sh = r(sh)
+        d = sh.dict if isinstance(sh, Stream) else sh
+        if not isinstance(d, dict):
+            return
+        typ = r(d.get("ShadingType"))
+        cs = d.get("ColorSpace")
+        fn = self._func(d.get("Function")) if d.get("Function") is not None else None
+        region = self._region(clips)
+        if region is None:
+            return
+        x0, y0, x1, y1 = region
+        cols = max(2, min(400, int(x1 - x0) + 1))
+        rows = max(2, min(400, int(y1 - y0) + 1))
+        inv = _invert(to_page)
+        if inv is None:
+            return
+        self.budget.stress(cols * rows // 256)
+        dom =[float(r(v)) for v in (r(d.get("Domain")) or [0.0, 1.0])]
+        ext = r(d.get("Extend")) or [False, False]
+        ext0, ext1 = bool(r(ext[0])), bool(r(ext[1])) if len(ext) > 1 else False
+
+        def colour(t):
+            out = fn([t]) if fn is not None else [t]
+            return self.color_rgb(cs, out) or (0.0, 0.0, 0.0)
+
+        if typ in (2, 3):
+            t0, t1 = dom[0], dom[1]
+            lut = []
+            for i in range(256):
+                c = colour(t0 + (t1 - t0) * i / 255.0)
+                lut.append(bytes((int(c[2] * 255), int(c[1] * 255), int(c[0] * 255), 255)))
+            co = [float(r(v)) for v in r(d.get("Coords"))]
+        elif typ == 1:
+            dm = [float(r(v)) for v in (r(d.get("Domain")) or [0, 1, 0, 1])]
+            mm = r(d.get("Matrix"))
+            fm = tuple(float(r(v)) for v in mm) if isinstance(mm, list) else _IDENTITY
+            finv = _invert(fm) or _IDENTITY
+            cols, rows = min(cols, 120), min(rows, 120)
+        elif typ in (4, 5, 6, 7):
+            self._mesh(sh, d, typ, cs, fn, to_page, region, cols, rows, clips)
+            return
+        else:
+            self.dev.note(UNSUPPORTED, "PDF: заливка неизвестного типа %r — пропущена" % typ)
+            return
+        clear = b"\x00\x00\x00\x00"
+        px = bytearray()
+        for j in range(rows):
+            py = y0 + (y1 - y0) * (j + 0.5) / rows
+            for i in range(cols):
+                qx = x0 + (x1 - x0) * (i + 0.5) / cols
+                sx, sy = apply(inv, qx, py)
+                if typ == 2:
+                    ax, ay, bx, by = co[:4]
+                    dx, dy = bx - ax, by - ay
+                    den = dx * dx + dy * dy
+                    t = ((sx - ax) * dx + (sy - ay) * dy) / den if den else 0.0
+                elif typ == 3:
+                    t = _radial_t(sx, sy, co)
+                else:
+                    ux, uy = apply(finv, sx, sy)
+                    if not (dm[0] <= ux <= dm[1] and dm[2] <= uy <= dm[3]):
+                        px += clear
+                        continue
+                    out = fn([ux, uy]) if fn is not None else [0.0]
+                    c = self.color_rgb(cs, out) or (0.0, 0.0, 0.0)
+                    px += bytes((int(c[2] * 255), int(c[1] * 255), int(c[0] * 255), 255))
+                    continue
+                if t is None or (t < 0 and not ext0) or (t > 1 and not ext1):
+                    px += clear
+                    continue
+                px += lut[int(_pdf_clamp(t, 0.0, 1.0) * 255)]
+        m = (x1 - x0, 0.0, 0.0, y1 - y0, x0, y0)    # единичный квадрат -> область
+        self.dev.draw_image(m, "raw", (cols, rows, bytes(px)), self.gs.ca, clips)
+
+    def cs_ncomp(self, cs):
+        """Число компонент цветового пространства (§8.6)."""
+        r = self.doc.resolve
+        cs = r(cs)
+        if not isinstance(cs, list):
+            name = str(cs)
+            if name in _CS_N:
+                return _CS_N[name]
+            if name in ("CalGray",):
+                return 1
+            if name in ("CalRGB", "Lab"):
+                return 3
+            res = self._resource("ColorSpace", name)
+            if res is None:
+                return 1
+            return nested(self.budget, self.cs_ncomp, res)   # уровнем глубже (§15)
+        fam = str(r(cs[0])) if cs else ""
+        if fam in ("CalRGB", "Lab"):
+            return 3
+        if fam == "ICCBased" and len(cs) > 1:
+            stm = r(cs[1])
+            n = r(stm.dict.get("N")) if isinstance(stm, Stream) else None
+            return int(n) if isinstance(n, int) and 0 < n <= 32 else 3
+        if fam == "DeviceN" and len(cs) > 1:
+            names = r(cs[1])
+            return len(names) if isinstance(names, list) and names else 1
+        return 1                          # CalGray, Indexed, Separation
+
+    def _mesh(self, sh, d, typ, cs, fn, to_page, region, cols, rows, clips):
+        """Сеточная заливка 4–7 (pdf_mesh) -> та же сетка отсчётов области
+        и та же картинка raw, что у заливок 1–3."""
+        self.budget.stress(1)
+        if not isinstance(sh, Stream):
+            return
+        r = self.doc.resolve
+        try:
+            spec = MeshSpec(typ, d, r, self.cs_ncomp(cs))
+        except (TypeError, ValueError) as e:
+            self.dev.note(MALFORMED, "PDF: %s" % e)
+            return
+        x0, y0, x1, y1 = region
+        sx, sy = cols / (x1 - x0), rows / (y1 - y0)
+
+        def to_grid(x, y):
+            px_, py_ = apply(to_page, x, y)
+            return ((px_ - x0) * sx, (py_ - y0) * sy)
+
+        lo = spec.decode[4] if spec.has_fn else 0.0
+        hi = spec.decode[5] if spec.has_fn else 0.0
+
+        def colour(comps):
+            if fn is not None:
+                t = _pdf_clamp(comps[0], min(lo, hi), max(lo, hi))
+                try:
+                    comps = fn([t])
+                except (MalformedError, IndexError, ZeroDivisionError, ValueError):
+                    return (0.0, 0.0, 0.0)
+            return self.color_rgb(cs, list(comps)) or (0.0, 0.0, 0.0)
+
+        dec, imgf, owns = _decode_stream(self.budget, sh, self.expect_size, resolve=r)
+        try:
+            data = bytes(dec) if imgf is None else b""
+        finally:
+            if owns:
+                self.budget.release(len(dec))
+        # кортизол — ДО выделения (§16): холст сетки (~100 байт на отсчёт в
+        # объектах Python) и разобранная сетка (вершина в потоке — от 5 байт,
+        # в кортежах — ~150: грубо ×32 к длине потока); отпуск — по выходу
+        mem = cols * rows * 100 + len(data) * 32
+        self.budget.stress(cols * rows // 1024)
+        self.budget.charge(mem)
+        try:
+            canvas = MeshCanvas(cols, rows)
+            if typ in (4, 5):
+                tris = [tuple((gx, gy, c) for (gx, gy), c in
+                              ((to_grid(v[0], v[1]), v[2]) for v in t))
+                        for t in mesh_triangles(spec, data, self.budget)]
+                raster_triangles(tris, canvas, colour, self.budget)
+            else:
+                for grid, corner_cols in mesh_patches(spec, data, self.budget):
+                    tris = patch_triangles(grid, corner_cols, to_grid, self.budget)
+                    raster_triangles(tris, canvas, colour, self.budget)
+            px = canvas.bgra()
+        finally:
+            self.budget.release(mem)
+        m = (x1 - x0, 0.0, 0.0, y1 - y0, x0, y0)
+        self.dev.draw_image(m, "raw", (cols, rows, px), self.gs.ca, clips)
+
+    def _tiling(self, pat, to_page, clips):
+        """Плиточный узор (§8.7.3.2): ячейка — содержимое потока, повторяется
+        с шагом XStep/YStep по области. Число плиток оплачивается ЦЕЛИКОМ до
+        первой плитки (канон §16: плата по величине, без своей стены)."""
+        self.budget.stress(1)
+        r = self.doc.resolve
+        d = pat.dict
+        bbox = [float(r(v)) for v in (r(d.get("BBox")) or [0, 0, 1, 1])]
+        xs, ys = float(r(d.get("XStep")) or 1), float(r(d.get("YStep")) or 1)
+        region = self._region(clips)
+        inv = _invert(to_page)
+        if region is None or inv is None or xs == 0 or ys == 0:
+            return
+        corners = [apply(inv, x, y) for x in (region[0], region[2]) for y in (region[1], region[3])]
+        ux0, ux1 = min(c[0] for c in corners), max(c[0] for c in corners)
+        uy0, uy1 = min(c[1] for c in corners), max(c[1] for c in corners)
+        i0, i1 = int(math.floor((ux0 - bbox[2]) / abs(xs))), int(math.ceil((ux1 - bbox[0]) / abs(xs)))
+        j0, j1 = int(math.floor((uy0 - bbox[3]) / abs(ys))), int(math.ceil((uy1 - bbox[1]) / abs(ys)))
+        self.budget.stress(max(0, i1 - i0 + 1) * max(0, j1 - j0 + 1))
+        saved =(self.gs.copy(), self.resources, self.path, self.cur, self.start)
+        self.budget.descend()
+        try:
+            res = r(d.get("Resources"))
+            if isinstance(res, dict):
+                self.resources = res
+            dec, imgf, owns = _decode_stream(self.budget, pat, self.expect_size, resolve=r)
+            try:
+                for i in range(i0, i1 + 1):
+                    for j in range(j0, j1 + 1):
+                        self.gs = saved[0].copy()
+                        self.gs.pattern = None
+                        self.gs.clips = clips
+                        self.gs.ctm = mat_mul((1.0, 0.0, 0.0, 1.0, i * xs, j * ys), to_page)
+                        self.path = []
+                        self.run_stream(dec)
+            finally:
+                if owns:
+                    self.budget.release(len(dec))
+        finally:
+            self.gs, self.resources, self.path, self.cur, self.start = saved
+            self.budget.ascend()
+
+    # --- текстовое состояние (§9.3–9.4); вывод знаков — шаг B ---
+    def op_BT(self, a):
+        self.tm = self.tlm = _IDENTITY
+
+    def op_ET(self, a):
+        pass
+
+    def op_Tc(self, a): self.gs.tc = float(a[-1])
+    def op_Tw(self, a): self.gs.tw = float(a[-1])
+    def op_Tz(self, a): self.gs.tz = float(a[-1]) / 100.0
+    def op_TL(self, a): self.gs.tl = float(a[-1])
+    def op_Tr(self, a): self.gs.tr = int(a[-1])
+    def op_Ts(self, a): self.gs.ts = float(a[-1])
+
+    def op_Tf(self, a):
+        self.gs.font = a[-2]
+        self.gs.fsize = float(a[-1])
+
+    def op_Td(self, a):
+        self.tlm = mat_mul((1.0, 0.0, 0.0, 1.0, float(a[-2]), float(a[-1])), self.tlm)
+        self.tm = self.tlm
+
+    def op_TD(self, a):
+        self.gs.tl = -float(a[-1])
+        self.op_Td(a)
+
+    def op_Tm(self, a):
+        self.tm = self.tlm = tuple(float(v) for v in a[-6:])
+
+    def op_Tstar(self, a):
+        self.op_Td([0.0, -self.gs.tl])
+
+    def op_Tj(self, a):
+        self.show_text([a[-1]])
+
+    def op_TJ(self, a):
+        arr = self.doc.resolve(a[-1])
+        self.show_text(arr if isinstance(arr, list) else [])
+
+    def op_quote(self, a):
+        self.op_Tstar(a)
+        self.show_text([a[-1]])
+
+    def op_dquote(self, a):
+        self.gs.tw, self.gs.tc = float(a[-3]), float(a[-2])
+        self.op_Tstar(a)
+        self.show_text([a[-1]])
+
+    def _font(self, name):
+        raw = self._resource_ref("Font", name)
+
+        def make():
+            fd = self.doc.resolve(raw)
+            return (PdfFont(self.doc, self.budget, fd, self.expect_size)
+                    if isinstance(fd, dict) else None)
+        if isinstance(raw, Ref):
+            return self._memo("_fonts", raw, make)
+        # прямой словарь шрифта: разбор контейнера даёт новый объект на каждый
+        # вызов — ключ «ресурсы + имя», ресурсы удерживаются (id не уйдёт)
+        return self._memo("_fonts", self.resources, make,
+                          key=("res", id(self.resources), str(name)))
+
+    def _glyph_w(self, font, uni, w):
+        """Ширина знака /1000: из шрифта PDF, иначе — по метрикам гарнитуры
+        устройства (14 стандартных шрифтов без /Widths)."""
+        return w if w is not None else self.dev.glyph_width(font, uni[:1] or " ")
+
+    def _text_font(self):
+        return self._font(self.gs.font) if self.gs.font is not None else None
+
+    def _glyph_widths(self, fdict, raw):
+        """Ширины знаков строки байт в шрифте fdict, в долях кегля (без
+        Tc/Tw) — для раскладки вида поля формы (§12.7.3.3: перенос, Q)."""
+        self.budget.stress(1)
+        font = PdfFont(self.doc, self.budget, fdict, self.expect_size)
+        return [self._glyph_w(font, uni, w) / 1000.0
+                for _code, uni, w, _space in font.decode(bytes(raw))]
+
+    def show_text(self, items):
+        """Вывод строки (§9.4.4): смещение знака tx = ((w0·Tfs) + Tc + Tw)·Th,
+        поправка TJ — −(n/1000)·Tfs·Th; позиции — в пространстве текста.
+        Устройству — один ран на вызов: матрица [1 0 0 1 0 Ts]·Tm·CTM и
+        знаки с x (в единицах текста ДО Th — Th входит в матрицу)."""
+        g = self.gs
+        font = self._text_font()
+        if font is None or g.fsize == 0:
+            self.dev.note(MALFORMED, "PDF: текст без шрифта (Tf) — пропущен")
+            return
+        if font.wmode == 1:
+            self._show_vertical(font, items)
+            return
+        fs, th = g.fsize, g.tz
+        glyphs, x = [], 0.0
+        end = 0.0
+        codes = []
+        ids = []                    # (код, CID) знака — выбор глифа программы
+        advances = [] if self.observes_text else None
+        held = 0
+        try:
+            for item in items:
+                item = self.doc.resolve(item)
+                if isinstance(item, (int, float)):
+                    x -= item / 1000.0 * fs         # поправка TJ (без Th)
+                    continue
+                if not isinstance(item, (bytes, bytearray)):
+                    continue
+                # знаки строки копятся до рана: кортизол ДО них (знаков не
+                # больше байт строки; лексер заряжал лишь сами байты)
+                self.budget.charge(len(item) * _GLYPH_ACC_BYTES)
+                held += len(item) * _GLYPH_ACC_BYTES
+                for code, uni, w, is_space, cid in font.decode_ids(bytes(item)):
+                    glyphs.append((uni, x))
+                    codes.append(code)
+                    ids.append((code, cid))
+                    width = self._glyph_w(font, uni, w)
+                    x += width / 1000.0 * fs + g.tc + (g.tw if is_space else 0.0)
+                    end = x
+                    if advances is not None:
+                        advances.append((x, w))
+            base = mat_mul((th, 0.0, 0.0, 1.0, 0.0, g.ts), self.tm)
+            if glyphs and self.observes_text:
+                self._emit_run(font, glyphs, end, base, ids, advances)
+            elif glyphs and g.tr not in (3, 7) and font.charprocs is not None:
+                self._type3_glyphs(font, codes, glyphs, base)
+            elif glyphs and g.tr not in (3, 7):     # 3 — невидимый (OCR-слой)
+                self._emit_run(font, glyphs, end, base, ids)
+        finally:
+            self.budget.release(held)
+        # продвинуть Tm на ширину строки (с учётом Th)
+        self.tm = mat_mul((1.0, 0.0, 0.0, 1.0, x * th, 0.0), self.tm)
+
+    def _emit_run(self, font, glyphs, end, base, ids=None):
+        """Ран устройству: знаки [(юникод, x)] в пространстве base (до CTM);
+        ids — [(код, CID)] тех же знаков и font — шрифт PDF: по ним
+        устройство рисования выбирает глиф встроенной программы."""
+        self.budget.stress(1)
+        g = self.gs
+        run = TextRunSpec()
+        run.matrix = mat_mul(base, g.ctm)
+        run.glyphs, run.end, run.size = glyphs, end, g.fsize
+        run.family, run.bold, run.italic = font.family, font.bold, font.italic
+        run.color = g.stroke if g.tr in (1, 5) else g.fill
+        run.alpha, run.mode = g.ca, g.tr
+        run.font, run.ids = font, ids
+        self.dev.draw_text(run, g.clips)
+
+    def _show_vertical(self, font, items):
+        """Вертикальное письмо (§9.2.4, §9.4.4, §9.7.4.3): текущая точка —
+        начало 1 знака, его горизонтальное начало = точка − v (v_x по
+        умолчанию — половина ширины w0); после знака
+        ty = (w1 − Tj/1000)·Tfs + Tc + Tw (Th не участвует); поправка TJ
+        вычитается из вертикали. Каждый знак — свой ран на своей высоте."""
+        self.budget.stress(1)
+        g = self.gs
+        fs = g.fsize
+        base = mat_mul((g.tz, 0.0, 0.0, 1.0, 0.0, g.ts), self.tm)
+        y = 0.0
+        for item in items:
+            item = self.doc.resolve(item)
+            if isinstance(item, (int, float)):
+                y -= item / 1000.0 * fs
+                continue
+            if not isinstance(item, (bytes, bytearray)):
+                continue
+            for _code, uni, w0, is_space, w1y, vx, vy in \
+                    font.decode_vertical(bytes(item)):
+                self.budget.stress(1)                 # знак — свой ран
+                w0 = self._glyph_w(font, uni, w0)
+                vx = w0 / 2.0 if vx is None else vx
+                if self.observes_text or g.tr not in (3, 7):
+                    ox, oy = -vx / 1000.0 * fs, y - vy / 1000.0 * fs
+                    self._emit_run(font, [(uni, ox)], ox + w0 / 1000.0 * fs,
+                                   mat_mul((1.0, 0.0, 0.0, 1.0, 0.0, oy), base))
+                y += w1y / 1000.0 * fs + g.tc + (g.tw if is_space else 0.0)
+        self.tm = mat_mul((1.0, 0.0, 0.0, 1.0, 0.0, y), self.tm)
+
+    def _type3_glyphs(self, font, codes, glyphs, base):
+        """Знаки шрифта Type3 (§9.6.5): код -> имя (Encoding) -> поток
+        CharProcs (нет имени — ничего); поток исполняется с CTM =
+        FontMatrix · [Tfs 0 0 Tfs x 0] · [Th 0 0 1 0 Ts]·Tm · CTM, состояние
+        сохраняется и восстанавливается. d1 — только форма: операторы цвета
+        внутри игнорируются (цвет — текущий), d0 — глиф задаёт цвет сам."""
+        self.budget.stress(1)
+        g = self.gs
+        fs = g.fsize
+        saved = (self.gs, self.resources, self.path, self.cur, self.start,
+                 self.pending_clip, getattr(self, "colour_lock", 0),
+                 self.tm, self.tlm)       # глиф может иметь свой BT…ET
+        res = font.glyph_resources if font.glyph_resources is not None \
+            else self.resources                  # табл. 112: нет — ресурсы страницы
+        self.budget.descend()
+        try:
+            for code, (_uni, x) in zip(codes, glyphs):
+                name = font.glyph_names.get(code)
+                ref = font.charprocs.get(name) if name else None
+                if ref is None:
+                    continue
+                self.budget.stress(1)
+                with self.doc.load(ref) as stm:
+                    if not isinstance(stm, Stream):
+                        continue
+                    dec, imgf, owns = _decode_stream(self.budget, stm, self.expect_size,
+                                                     resolve=self.doc.resolve)
+                    try:
+                        if imgf is not None:
+                            continue
+                        m = mat_mul(mat_mul(font.font_matrix,
+                                            (fs, 0.0, 0.0, fs, x, 0.0)), base)
+                        self.gs = saved[0].copy()
+                        self.gs.ctm = mat_mul(m, saved[0].ctm)
+                        self.resources = res
+                        self.path, self.cur, self.start = [], None, None
+                        self.pending_clip = None
+                        self.colour_lock = saved[6]
+                        self.run_stream(dec)
+                    finally:
+                        if owns:
+                            self.budget.release(len(dec))
+        finally:
+            (self.gs, self.resources, self.path, self.cur, self.start,
+             self.pending_clip, self.colour_lock, self.tm, self.tlm) = saved
+            self.budget.ascend()
+
+    def op_d0(self, a):
+        pass                                     # ширина — из Widths
+
+    def op_d1(self, a):
+        self.colour_lock = 1                     # §9.6.5 табл. 113
+
+    # --- XObject: картинки и формы (§8.9, §8.10) ---
+    def op_Do(self, a):
+        xo_ref = None
+        res = self.doc.resolve(self.resources.get("XObject"))
+        if isinstance(res, dict):
+            xo_ref = res.get(str(a[-1]))
+        if xo_ref is None:
+            return
+        with self.doc.load(xo_ref) as xo:
+            if not isinstance(xo, Stream):
+                return
+            sub = str(self.doc.resolve(xo.dict.get("Subtype")) or "")
+            oc = xo.dict.get("OC")
+            if oc is not None and self.mc.oc is not None and \
+                    not self.mc.oc.visible(oc):
+                return                       # §8.11.3.3: объект целиком скрыт
+            if sub == "Image":
+                self._image(xo)
+            elif sub == "Form":
+                self._form(xo)
+
+    def _form(self, xo):
+        """Форма: своя матрица и ресурсы, обрезка по BBox, содержимое — тем
+        же интерпретатором (рекурсия под существом)."""
+        self.budget.stress(1)
+        r = self.doc.resolve
+        self.budget.descend()
+        saved = (self.gs.copy(), self.resources, self.path, self.cur, self.start,
+                 self.pending_clip, self.stack, self.tm, self.tlm)
+        self.stack, self.pending_clip = [], None
+        try:
+            m = r(xo.dict.get("Matrix"))
+            if isinstance(m, list) and len(m) == 6:
+                self.gs.ctm = mat_mul(tuple(float(r(v)) for v in m), self.gs.ctm)
+            bbox = r(xo.dict.get("BBox"))
+            if isinstance(bbox, list) and len(bbox) == 4:
+                x0, y0, x1, y1 = (float(r(v)) for v in bbox)
+                self.path = []
+                self.op_re([x0, y0, x1 - x0, y1 - y0])
+                self.pending_clip = "nonzero"
+                self._end_path()
+            res = r(xo.dict.get("Resources"))
+            if isinstance(res, dict):
+                self.resources = res
+            dec, imgf, owns = _decode_stream(self.budget, xo, self.expect_size,
+                                             resolve=r)
+            try:
+                if imgf is None:
+                    self.run_stream(dec)
+            finally:
+                if owns:
+                    self.budget.release(len(dec))
+        finally:
+            for _ in self.stack:
+                self.budget.ascend()
+            (self.gs, self.resources, self.path, self.cur, self.start,
+             self.pending_clip, self.stack, self.tm, self.tlm) = saved
+            self.budget.ascend()
+
+    def _image(self, xo):
+        """Картинка: распакованные отсчёты -> BGRA (raw); DCT -> jpeg как
+        есть. Единичный квадрат (строка 0 — верх) -> страница: матрица
+        [1 0 0 −1 0 1]·CTM."""
+        self.budget.stress(1)
+        m = mat_mul((1.0, 0.0, 0.0, -1.0, 0.0, 1.0), self.gs.ctm)
+        got = image_to_device(self.doc, self.budget, xo, self.gs.fill,
+                              self._resource, self.expect_size)
+        if got is None:
+            return
+        kind, data, note = got
+        if note:
+            self.dev.note(*note)
+        if kind is not None:
+            # §8.9.5.3: сглаживание — только при Interpolate true
+            smooth = self.doc.resolve(xo.dict.get("Interpolate")) is True
+            self.dev.draw_image(m, kind, data, self.gs.ca, self.gs.clips,
+                                smooth)
+
+    #: Сокращения встроенной картинки (ISO 32000-1 §8.9.7, табл. 92–93).
+    _INLINE_KEYS = {"W": "Width", "H": "Height", "BPC": "BitsPerComponent",
+                    "CS": "ColorSpace", "D": "Decode", "DP": "DecodeParms",
+                    "F": "Filter", "IM": "ImageMask", "I": "Interpolate"}
+    _INLINE_VALUES = {"G": "DeviceGray", "RGB": "DeviceRGB", "CMYK": "DeviceCMYK",
+                      "I": "Indexed", "AHx": "ASCIIHexDecode",
+                      "A85": "ASCII85Decode", "LZW": "LZWDecode",
+                      "Fl": "FlateDecode", "RL": "RunLengthDecode",
+                      "CCF": "CCITTFaxDecode", "DCT": "DCTDecode"}
+
+    def op_inline_raw(self, a):
+        """Встроенная картинка с сырыми отсчётами: словарь BI разворачивается
+        из сокращений, картинка становится потоком — и идёт ТЕМ ЖЕ путём, что
+        картинка-объект (image_to_device)."""
+        _tag, d, raw, dlen = a[-1]
+        full = {}
+        for k, v in d.items():
+            key = self._INLINE_KEYS.get(k, k)
+            if isinstance(v, list):
+                v = [self._INLINE_VALUES.get(str(x), x) if not isinstance(x, (int, float, list)) else x
+                     for x in v]
+            elif not isinstance(v, (int, float, bool, bytes, dict)) and v is not None:
+                v = self._INLINE_VALUES.get(str(v), str(v))
+            full[key] = v
+        full["Length"] = len(raw)
+        self._inline_image(Stream(full, raw))
+
+    def _inline_image(self, stream):
+        self._image(stream)
+
+    def op_inline(self, a):
+        img = a[-1] if a else None
+        if isinstance(img, tuple) and img and img[1] == "image/jpeg":
+            m = mat_mul((1.0, 0.0, 0.0, -1.0, 0.0, 1.0), self.gs.ctm)
+            self.dev.draw_image(m, "jpeg", img[0], self.gs.ca, self.gs.clips,
+                                False)              # §8.9.5.3: умолчание
+        else:
+            self.dev.note(UNSUPPORTED, "PDF: встроенная картинка (BI…EI) не в JPEG — пока не "
+                          "рисуется")
+
+
+#: Операторы цвета: в глифе Type3 с d1 игнорируются (§9.6.5, табл. 113).
+_COLOUR_OPS = frozenset(("g", "G", "rg", "RG", "k", "K", "cs", "CS", "sc",
+                         "SC", "scn", "SCN"))
+
+_OPS = {
+    "d0": PdfInterpreter.op_d0, "d1": PdfInterpreter.op_d1,
+    "q": PdfInterpreter.op_q, "Q": PdfInterpreter.op_Q,
+    "cm": PdfInterpreter.op_cm, "w": PdfInterpreter.op_w,
+    "J": PdfInterpreter.op_J, "j": PdfInterpreter.op_j,
+    "M": PdfInterpreter.op_M, "d": PdfInterpreter.op_d,
+    "ri": PdfInterpreter.op_noop, "i": PdfInterpreter.op_noop,
+    "gs": PdfInterpreter.op_gs,
+    "m": PdfInterpreter.op_m, "l": PdfInterpreter.op_l,
+    "c": PdfInterpreter.op_c, "v": PdfInterpreter.op_v,
+    "y": PdfInterpreter.op_y, "h": PdfInterpreter.op_h,
+    "re": PdfInterpreter.op_re,
+    "S": PdfInterpreter.op_S, "s": PdfInterpreter.op_s,
+    "f": PdfInterpreter.op_f, "F": PdfInterpreter.op_f,
+    "f*": PdfInterpreter.op_fstar, "B": PdfInterpreter.op_B,
+    "B*": PdfInterpreter.op_Bstar, "b": PdfInterpreter.op_b,
+    "b*": PdfInterpreter.op_bstar, "n": PdfInterpreter.op_n,
+    "W": PdfInterpreter.op_W, "W*": PdfInterpreter.op_Wstar,
+    "g": PdfInterpreter.op_g, "G": PdfInterpreter.op_G,
+    "rg": PdfInterpreter.op_rg, "RG": PdfInterpreter.op_RG,
+    "k": PdfInterpreter.op_k, "K": PdfInterpreter.op_K,
+    "cs": PdfInterpreter.op_cs, "CS": PdfInterpreter.op_CS,
+    "sc": PdfInterpreter.op_sc, "SC": PdfInterpreter.op_SC,
+    "scn": PdfInterpreter.op_sc, "SCN": PdfInterpreter.op_SC,
+    "BT": PdfInterpreter.op_BT, "ET": PdfInterpreter.op_ET,
+    "Tc": PdfInterpreter.op_Tc, "Tw": PdfInterpreter.op_Tw,
+    "Tz": PdfInterpreter.op_Tz, "TL": PdfInterpreter.op_TL,
+    "Tf": PdfInterpreter.op_Tf, "Tr": PdfInterpreter.op_Tr,
+    "Ts": PdfInterpreter.op_Ts, "Td": PdfInterpreter.op_Td,
+    "TD": PdfInterpreter.op_TD, "Tm": PdfInterpreter.op_Tm,
+    "T*": PdfInterpreter.op_Tstar, "Tj": PdfInterpreter.op_Tj,
+    "TJ": PdfInterpreter.op_TJ, "'": PdfInterpreter.op_quote,
+    '"': PdfInterpreter.op_dquote,
+    # отмеченное содержимое: слои OC (§8.11.3.2); точки MP/DP и
+    # совместимость BX/EX на вид не влияют (§14.6, §8.2)
+    "BMC": PdfInterpreter.op_BMC, "BDC": PdfInterpreter.op_BDC,
+    "EMC": PdfInterpreter.op_EMC, "MP": PdfInterpreter.op_noop,
+    "DP": PdfInterpreter.op_noop, "BX": PdfInterpreter.op_noop,
+    "EX": PdfInterpreter.op_noop,
+    "Do": PdfInterpreter.op_Do,
+    "sh": PdfInterpreter.op_sh,
+    "__INLINE_IMG__": PdfInterpreter.op_inline,
+    "__INLINE_RAW__": PdfInterpreter.op_inline_raw,
+}
+
 # ---- ooxml_xml ----
 # Зарезервированное пространство имён xml: (XML Namespaces §3): префикс xml
 # связан с этим URI всегда и не требует объявления.
@@ -6252,6 +8937,7 @@ NS = {
     "wps":  "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
     "wpg":  "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
     "a14":  "http://schemas.microsoft.com/office/drawing/2010/main",
+    "asvg": "http://schemas.microsoft.com/office/drawing/2016/SVG/main",
     "p14":  "http://schemas.microsoft.com/office/powerpoint/2010/main",
     "c14":  "http://schemas.microsoft.com/office/drawing/2007/8/2/chart",
     "x14":  "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main",
@@ -6863,6 +9549,18 @@ def text_of(el, collapse=None):
     return s if preserve else _collapse(s)
 
 
+def sml_text_nodes(container, budget):
+    """Текст и его внешняя разметка. Фонетические подсказки исключены."""
+    for node in container.elements():
+        budget.stress(1)
+        if node.matches(NS["x"], "t"):
+            yield node, None
+        elif node.matches(NS["x"], "r"):
+            text = node.first_ns(NS["x"], "t")
+            if text is not None:
+                yield text, node
+
+
 def resolve_mc(root, understood, budget):
     """Разрешить mc:AlternateContent на месте (Part 3 §10).
 
@@ -6949,6 +9647,27 @@ def ensure_ns_declared(fragment):
 # `xml_escape` перенесена в ЯДРО (core_helpers): ею пользуются слои ниже
 # ooxml (HTML-IR). Импорт оставлен, чтобы модули, берущие её отсюда, не
 # менялись.
+
+# ---- ooxml_wml_roles ----
+_WML_HEADING_NAME = re.compile(r"heading\s*([1-9])$", re.IGNORECASE)
+
+
+def wml_outline_level(value):
+    """Явный уровень w:outlineLvl. Уровень 9 означает основной текст."""
+    try:
+        level = short_int(value)
+    except (ValueError, TypeError):
+        return None
+    return level if 0 <= level <= 9 else None
+
+
+def wml_heading_name(name):
+    """Номер заголовка по встроенному имени, если нет явного уровня."""
+    name = (name or "").strip()
+    match = _WML_HEADING_NAME.fullmatch(name)
+    if match:
+        return int(match.group(1))
+    return 1 if name.casefold() == "title" else 0
 
 # ---- render_org ----
 class _CortisolScope:
@@ -9464,7 +12183,7 @@ def _THEME_REF(name):
 class ResolveContext(object):
     """Всё, что нужно каскаду помимо самих свойств."""
 
-    __slots__ = ("known_bookmarks", "flow_state", "styles", "defaults", "numbering", "table_style_id",
+    __slots__ = ("known_bookmarks", "flow_state", "capture_page_text", "styles", "defaults", "numbering", "table_style_id",
                  "table_conditions", "theme", "theme_fonts", "budget")
 
     def __init__(self, styles=None, defaults=None, numbering=None,
@@ -9477,6 +12196,7 @@ class ResolveContext(object):
         #: счётчики нумерации идут по документу через ячейки, как у Word.
         #: Ставит layout_flow области тела.
         self.flow_state = None
+        self.capture_page_text = False
         #: {закладка: страница} из первого прохода — для PAGEREF во втором.
         self.known_bookmarks = None
         self.styles = styles
@@ -9488,6 +12208,40 @@ class ResolveContext(object):
         #: шрифтовая схема темы {(major|minor, latin|ea|cs): имя} — для
         #: ссылок rFonts на тему (asciiTheme…, §17.3.2.26)
         self.theme_fonts = theme_fonts or {}
+
+
+def docx_heading_level(para, word_styles):
+    """Уровень заголовка абзаца (1..6) или 0 — по РАЗРЕШЁННЫМ свойствам.
+
+    §17.3.1.20 outlineLvl (0..8; 9 — основной текст) — из абзаца или его
+    стиля по basedOn. Нет — встроенное ИМЯ стиля по цепочке («heading N»,
+    «Title»: имена встроенных стилей Word не локализуются в w:name, в
+    отличие от styleId «Заголовок1»). Прежде — сравнение styleId со строкой
+    «Heading1»: русский Word и стили, наследующие заголовок, терялись."""
+    level = wml_outline_level(para.outline_level)
+    if level is not None:
+        return min(6, level + 1) if level < 9 else 0
+    styles = getattr(word_styles, "styles", None) or {}
+    style_id, seen = para.style_id, set()
+    while style_id and style_id not in seen:
+        seen.add(style_id)
+        style = styles.get(style_id)
+        name = (getattr(style, "name", None) or style_id) if style else style_id
+        level = wml_heading_name(name)
+        if level:
+            return min(6, level)
+        style_id = getattr(style, "based_on", None) if style else None
+    return 0
+
+
+
+def resolve_source_run_props(run, paragraph, context):
+    """Свойства рана для раскладки и, по запросу, его исходная семантика."""
+    props = resolve_run_props(run.props, context, para_style_id=paragraph.style_id)
+    if context.capture_page_text:
+        emphasis = resolve_run_props(run.props, context)
+        props.source_info = (run.hyperlink, paragraph.shading, bool(emphasis.bold), bool(emphasis.italic))
+    return props
 
 
 class ResolvedParaProps(object):
@@ -9534,8 +12288,11 @@ class ResolvedRunProps(object):
         "color_from_style", "underline_from_style", "style_name",
         "highlight_from_style",
         # §17.3.2.43: горизонтальный масштаб знаков.
-        "scale", "specVanish", "dstrike", "em_mark",
+        "scale", "specVanish", "dstrike", "em_mark", "source_info",
     )
+
+    def __init__(self):
+        self.source_info = None
 
 
 # --------------------------------------------------------------------------
@@ -11641,7 +14398,15 @@ class Limits(_CoreLimits):
     block_char_limit: int = 64 * 1024
     # слово такой длины и короче при нарезке не дробим (небольшой перебор ок).
     max_word_keep: int = 128
-    source_sections: bool = False
+
+    # Номера исходных страниц, слайдов и листов — с единицы. None — весь файл.
+    source_numbers: object = None
+    source_boundaries: bool = False
+    finding_notices: bool = False
+    pdf_media: bool = True
+    pdf_image_bitmaps: bool = False   # отсчёты PDF через декодер цвета и маски
+    pdf_show_uncertain: bool = True
+    pdf_text_layout: bool = False   # плоская координатная сетка для совместимых дверей
 
     # --- xlsx: кластеризация заполненных ячеек листа в md-таблицы ---
     xlsx_radius: int = 8            # радиус склейки соседних ячеек (Чебышёв)
@@ -11662,6 +14427,59 @@ class Limits(_CoreLimits):
 
 
 DEFAULT = Limits()
+
+# ---- read_visibility ----
+def _srgb_lin(c):
+    """Канал sRGB 0..255 -> линейный 0..1 (для относительной яркости WCAG)."""
+    x = c / 255.0
+    return x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4
+
+
+def relative_luminance(rgb):
+    """Относительная яркость по WCAG. rgb — (r,g,b) 0..255."""
+    r, g, b = rgb
+    return 0.2126 * _srgb_lin(r) + 0.7152 * _srgb_lin(g) + 0.0722 * _srgb_lin(b)
+
+
+def contrast_ratio(fg, bg):
+    """Контраст WCAG между цветом текста fg и фоном bg (оба (r,g,b)). 1..21.
+    1.0 = идентичны (невидимо), 21 = чёрное на белом."""
+    l1 = relative_luminance(fg)
+    l2 = relative_luminance(bg)
+    hi, lo = (l1, l2) if l1 >= l2 else (l2, l1)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+# порог контраста, ниже которого текст практически не читается человеком.
+# WCAG требует >= 4.5 для обычного текста; ниже ~1.5 — почти невидимо.
+CONTRAST_INVISIBLE = 1.5
+
+
+def is_low_contrast(fg, bg, threshold=CONTRAST_INVISIBLE):
+    """Текст практически невидим на фоне? fg/bg — (r,g,b) 0..255."""
+    return contrast_ratio(fg, bg) < threshold
+
+
+# --------------------------------------------------------------------------
+# Пороги (эмпирические, см. открытые вопросы плана)
+# --------------------------------------------------------------------------
+TINY_FONT_PT = 3.0        # шрифт мельче — микрошрифт
+HUGE_FONT_PT = 200.0      # крупнее — аномалия
+
+
+def docx_hidden_kind(vanish, point_size, fg, bg):
+    """Классификация текстового рана по разрешённым свойствам DOCX."""
+    if vanish:
+        return "vanish"
+    if point_size and point_size < TINY_FONT_PT:
+        return "tiny_font"
+    if point_size and point_size > HUGE_FONT_PT:
+        return "huge_font"
+    if isinstance(fg, tuple) and len(fg) >= 3:
+        bg = bg if isinstance(bg, tuple) else (255, 255, 255)
+        if is_low_contrast(tuple(fg[:3]), tuple(bg[:3])):
+            return "white_on_white"
+    return None
 
 # ---- read_hidden ----
 class Mode(enum.Enum):
@@ -11686,6 +14504,7 @@ _TYPE_CATEGORY = {
     "tiny_font": Category.MASKED,
     "huge_font": Category.MASKED,
     "offpage": Category.MASKED,
+    "occluded": Category.MASKED,
     "invisible_render": Category.MASKED,   # PDF Tr 3
     "actualtext": Category.MASKED,         # PDF ActualText/Alt
     "transparent": Category.MASKED,
@@ -11709,6 +14528,7 @@ _TYPE_LABEL = {
     "tiny_font": "микрошрифт",
     "huge_font": "гигантский шрифт",
     "offpage": "за пределами страницы",
+    "occluded": "перекрытый текст",
     "invisible_render": "невидимый режим рендеринга",
     "actualtext": "замещающий текст (ActualText)",
     "transparent": "прозрачный текст",
@@ -11766,6 +14586,7 @@ class HiddenConfig:
     tiny_font: Mode = Mode.IGNORE
     huge_font: Mode = Mode.IGNORE
     offpage: Mode = Mode.IGNORE
+    occluded: Mode = Mode.IGNORE
     invisible_render: Mode = Mode.IGNORE
     actualtext: Mode = Mode.IGNORE
     transparent: Mode = Mode.IGNORE
@@ -11817,57 +14638,6 @@ def resolve_mode(finding_type, hidden=None, secondary=None):
 # --------------------------------------------------------------------------
 # Оценка контраста (WCAG) — «белый по белому» без растеризации
 # --------------------------------------------------------------------------
-def _srgb_lin(c):
-    """Канал sRGB 0..255 -> линейный 0..1 (для относительной яркости WCAG)."""
-    x = c / 255.0
-    return x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4
-
-
-def relative_luminance(rgb):
-    """Относительная яркость по WCAG. rgb — (r,g,b) 0..255."""
-    r, g, b = rgb
-    return 0.2126 * _srgb_lin(r) + 0.7152 * _srgb_lin(g) + 0.0722 * _srgb_lin(b)
-
-
-def contrast_ratio(fg, bg):
-    """Контраст WCAG между цветом текста fg и фоном bg (оба (r,g,b)). 1..21.
-    1.0 = идентичны (невидимо), 21 = чёрное на белом."""
-    l1 = relative_luminance(fg)
-    l2 = relative_luminance(bg)
-    hi, lo = (l1, l2) if l1 >= l2 else (l2, l1)
-    return (hi + 0.05) / (lo + 0.05)
-
-
-# порог контраста, ниже которого текст практически не читается человеком.
-# WCAG требует >= 4.5 для обычного текста; ниже ~1.5 — почти невидимо.
-CONTRAST_INVISIBLE = 1.5
-
-
-def is_low_contrast(fg, bg, threshold=CONTRAST_INVISIBLE):
-    """Текст практически невидим на фоне? fg/bg — (r,g,b) 0..255."""
-    return contrast_ratio(fg, bg) < threshold
-
-
-# --------------------------------------------------------------------------
-# Пороги (эмпирические, см. открытые вопросы плана)
-# --------------------------------------------------------------------------
-TINY_FONT_PT = 3.0        # шрифт мельче — микрошрифт
-HUGE_FONT_PT = 200.0      # крупнее — аномалия
-
-
-def docx_run_visibility(vanish, pt, fg, bg):
-    """Код скрытия рана DOCX по разрешённым свойствам."""
-    if vanish:
-        return "vanish"
-    if pt and pt < TINY_FONT_PT:
-        return "tiny_font"
-    if pt and pt > HUGE_FONT_PT:
-        return "huge_font"
-    if isinstance(fg, tuple) and len(fg) >= 3:
-        background = bg if isinstance(bg, tuple) else (255, 255, 255)
-        if is_low_contrast(tuple(fg[:3]), tuple(background[:3])):
-            return "white_on_white"
-    return None
 ACTUALTEXT_MIN_CHARS = 8  # ActualText короче — вероятно лигатура, не инъекция
 
 
@@ -11953,6 +14723,134 @@ def findings_html(finding, mode, serotonin=None):
     # EXTRACT
     return "<hidden %s>%s</hidden>" % (attrs, _esc_text(finding.text))
 
+# ---- pdf_textlayout ----
+def _pdf_baseline_rows(runs, budget):
+    budget.stress(1)
+    rows = []
+    for run in sorted(runs, key=lambda item: item.start[1]):
+        budget.stress(1)
+        if not rows or abs(rows[-1][0].start[1] - run.start[1]) > min(
+                rows[-1][0].height, run.height) * 0.42:
+            rows.append([])
+        rows[-1].append(run)
+    for row in rows:
+        row.sort(key=lambda item: item.start[0])
+    return rows
+
+
+def _pdf_column_cut(rows, budget):
+    """Общая вертикальная полоса зазора двух и более строк."""
+    budget.stress(1)
+    edges = []
+    for row in rows:
+        for left, right in zip(row, row[1:]):
+            budget.stress(1)
+            gap = right.start[0] - left.end[0]
+            if gap >= max(2.5 * max(left.height, right.height), 6 * max(left.space, right.space)):
+                edges.append((left.end[0], 1))
+                edges.append((right.start[0], -1))
+    best_width, best_count, cut = 0.0, 1, None
+    count = 0
+    previous = 0.0
+    for x, delta in sorted(edges):
+        budget.stress(1)
+        width = x - previous
+        if width > 0 and (count > best_count or (count == best_count and count >= 2 and width > best_width)):
+            best_width, best_count, cut = width, count, previous + width / 2
+        count += delta
+        previous = x
+    return cut
+
+
+def _pdf_columns(rows, cut, budget):
+    """Цельная строка поперёк зазора разделяет соседние блоки колонок."""
+    budget.stress(1)
+    left, right = [], []
+    for row in rows:
+        budget.stress(len(row))
+        if any(run.start[0] < cut < run.end[0] for run in row):
+            yield from left
+            yield from right
+            left.clear()
+            right.clear()
+            yield []
+            yield row
+            continue
+        left_line = [run for run in row if run.start[0] < cut]
+        right_line = [run for run in row if run.start[0] >= cut]
+        if left_line:
+            left.append(left_line)
+        if right_line:
+            right.append(right_line)
+    yield from left
+    if left and right:
+        yield []
+    yield from right
+
+
+def _pdf_textline(row):
+    previous = None
+    for run in row:
+        yield run.separator(previous).replace("\n", " ") + run.text
+        previous = run
+
+
+def _pdf_layout_line(row, origin, pitch, budget):
+    budget.stress(1)
+    column = 0
+    previous = None
+    for run in row:
+        offset = max(0, round((run.start[0] - origin) / pitch))
+        if previous is not None and run.separator(previous).isspace():
+            offset = max(offset, column + 1)
+        gap = max(0, offset - column)
+        budget.stress(1 + gap // 16)
+        budget.charge(gap)
+        try:
+            yield " " * gap + run.text
+        finally:
+            budget.release(gap)
+        column += gap + len(run.text)
+        previous = run
+
+
+def pdf_text_fragments(runs, budget, *, layout=False):
+    """Из одного графического наблюдения — порядок чтения или сетка текста."""
+    budget.stress(1)
+    if not runs:
+        return
+    budget.stress(len(runs))
+    if not all(run.direction[0] > 0.96 and abs(run.direction[1]) < 0.2
+               and all(math.isfinite(value) for value in (*run.start, *run.end, run.height))
+               for run in runs):
+        # Наклонный, вертикальный, встречный текст: порядок операторов
+        # остаётся единственным общим порядком этих фрагментов.
+        previous = None
+        for run in runs:
+            yield run.separator(previous) + run.text
+            previous = run
+        return
+    memory = 192 * len(runs)
+    budget.charge(memory)
+    try:
+        rows = _pdf_baseline_rows(runs, budget)
+        if layout:
+            origin = min(run.start[0] for run in runs)
+            pitch = max(1.0, median(run.space or run.height / 2 for run in runs))
+        else:
+            cut = _pdf_column_cut(rows, budget)
+            if cut is not None:
+                rows = _pdf_columns(rows, cut, budget)
+        for row in rows:
+            budget.stress(1)
+            if layout:
+                yield from _pdf_layout_line(row, origin, pitch, budget)
+            else:
+                yield from _pdf_textline(row)
+            yield "\n"
+    finally:
+        budget.release(memory)
+
 # ---- read_body ----
 # Детектор скрытого/вторичного контента. from-import кладёт имена в общий
 # namespace: в dev-режиме — из модуля read_hidden, в собранной либе — они уже
@@ -11986,10 +14884,25 @@ class TextBlock:
 
 
 @dataclass(frozen=True)
-class SourceSection:
-    kind: str
+class SourceUnit:
+    """Начало исходной единицы. Может предшествовать нулю блоков."""
     number: int
+    kind: str
     name: str = ""
+    hidden: bool = False
+
+
+@dataclass(frozen=True)
+class FindingNotice:
+    """Диагностика извлечения без содержимого находки."""
+    type: str
+    category: Category
+    location: str
+    confidence: int
+
+    @classmethod
+    def from_finding(cls, finding):
+        return cls(finding.type, finding.category, finding.location, finding.confidence)
 
 
 @dataclass(frozen=True)
@@ -12516,38 +15429,6 @@ def _safe_xml(budget, data, on_start, on_end, on_text):
 # ==========================================================================
 # DOCX: потоковый обход word/document.xml с рендером в Markdown.
 # ==========================================================================
-def _docx_heading_level(para, ctx):
-    """Уровень заголовка абзаца (1..6) или 0 — по РАЗРЕШЁННЫМ свойствам.
-
-    §17.3.1.20 outlineLvl (0..8; 9 — основной текст) — из абзаца или его
-    стиля по basedOn. Нет — встроенное ИМЯ стиля по цепочке («heading N»,
-    «Title»: имена встроенных стилей Word не локализуются в w:name, в
-    отличие от styleId «Заголовок1»). Прежде — сравнение styleId со строкой
-    «Heading1»: русский Word и стили, наследующие заголовок, терялись."""
-    level = para.outline_level
-    if level is not None:
-        try:
-            level = int(level)
-        except (TypeError, ValueError):
-            level = None
-    if level is not None and 0 <= level <= 8:
-        return min(6, level + 1)
-    styles = getattr(ctx.styles, "styles", None) or {}
-    style_id, seen = para.style_id, set()
-    while style_id and style_id not in seen:
-        seen.add(style_id)
-        style = styles.get(style_id)
-        name = ((getattr(style, "name", None) or style_id) if style
-                else style_id).strip().lower()
-        m = re.match(r"heading\s*([1-9])$", name)
-        if m:
-            return min(6, int(m.group(1)))
-        if name == "title":
-            return 1
-        style_id = getattr(style, "based_on", None) if style else None
-    return 0
-
-
 def _docx_list_marker(para, numbering):
     """Метка markdown для абзаца-пункта или None: ссылка numPr — разрешённая
     (прямо ИЛИ из стиля абзаца, ListBullet), numId=0 — нет списка (§17.9.18);
@@ -12692,7 +15573,7 @@ class _DocxRenderer:
         emph = resolve_run_props(props, ctx, para_style_id=None)
         self._bold = bool(emph.bold)
         self._italic = bool(emph.italic)
-        self._vanish = bool(run.vanish)
+        self._vanish = bool(run.vanish or getattr(run, "specVanish", False))
         self._run_color = run.color
         size = run.size_half_points
         self._run_pt = size / 2.0 if isinstance(size, (int, float)) else None
@@ -12745,7 +15626,7 @@ class _DocxRenderer:
             return
         self._para_prefixed = True
         para = self._para_props()
-        lvl = _docx_heading_level(para, self.ctx)
+        lvl = docx_heading_level(para, self.ctx.styles)
         if lvl > 0:
             self.ready.extend(self.builder.on_heading(lvl))
             self._emit_text("#" * lvl + " ")
@@ -12961,7 +15842,8 @@ class _DocxRenderer:
         """Тип скрытия текущего прогона docx или None (видимый) — по
         РАЗРЕШЁННЫМ свойствам (прямые + стиль знака + стиль абзаца)."""
         self.b.stress(1)
-        return docx_run_visibility(self._vanish, self._run_pt, self._run_color, self._run_bg)
+        return docx_hidden_kind(self._vanish, self._run_pt,
+                                self._run_color, self._run_bg)
 
     def text(self, s):
         # Видимый текст рана — ТОЛЬКО содержимое w:t (§17.3.3.31; так же m:t
@@ -13113,6 +15995,8 @@ class _DocxRenderer:
                                      self.cfg.secondary)
             if mode is Mode.IGNORE:
                 continue
+            if self.cfg.finding_notices:
+                yield FindingNotice.from_finding(finding), 0
             for bs in self.builder.flush():
                 yield bs
             mark = finding_mark(finding, mode, self.cfg)
@@ -13184,304 +16068,431 @@ def _produce_docx(budget, data, cfg):
         zf.close()
 
 
-def _load_resources(doc, budget, res_ref, expect_size):
+def _pdf_image_payload(doc, budget, xo, expect_size):
     budget.stress(1)
-    fonts = {}
-    xobjects = {}
-    if res_ref is None:
-        return fonts, xobjects
-    with doc.load(res_ref) as res:
-        if not isinstance(res, dict):
-            return fonts, xobjects
-        font_dict = doc.resolve(res.get("Font"))
-        xobj_dict = doc.resolve(res.get("XObject"))
-    if isinstance(font_dict, dict):
-        # ОДИН декодер шрифтов на семейство (pdf_font): ToUnicode, кодировки и
-        # Differences, длина кода Type0. Прежде чтение знало ТОЛЬКО ToUnicode,
-        # без неё — latin-1 (кодировки, Differences, Type0 без ToUnicode — мимо).
-        for name, fref in font_dict.items():
-            budget.stress(1)
-            fd = doc.resolve(fref)
-            if not isinstance(fd, dict):
-                continue
-            try:
-                fonts[name] = PdfFont(doc, budget, fd, expect_size)
-            except MalformedError:
-                pass
-    if isinstance(xobj_dict, dict):
-        for name, xref in xobj_dict.items():
-            xobjects[name] = xref
-    return fonts, xobjects
+    d = xo.dict
+    details = {}
+    for key, field in (("Width", "width"), ("Height", "height"),
+                       ("BitsPerComponent", "bits_per_component")):
+        value = doc.resolve(d.get(key))
+        if isinstance(value, int):
+            details[field] = value
+    cs = d.get("ColorSpace")
+    if isinstance(cs, str):
+        details["color_space"] = str(cs)
+    data, image_filter, owns = _decode_stream(budget, xo, expect_size, resolve=doc.resolve)
+    if not owns:
+        budget.charge(len(data))
+    hint = {"DCTDecode": "image/jpeg", "DCT": "image/jpeg", "JPXDecode": "image/jp2"}.get(
+        image_filter, "raw")
+    if hint == "raw" and image_filter is not None:
+        details["image_filter"] = image_filter
+    return ImageBlock(data, hint, details)
 
 
-def _decode_text(s, font):
-    """Строка PDF -> текст шрифтом (pdf_font.PdfFont); без шрифта — latin-1."""
-    if font is None:
-        return s.decode("latin-1", "replace")
-    return "".join(u for _code, u, _w, _sp in font.decode(s))
+def _pdf_bounds(points):
+    points = iter(points)
+    first = next(points, None)
+    if first is None or not all(math.isfinite(v) for v in first):
+        return None
+    x0, y0 = x1, y1 = first
+    for x, y in points:
+        if not math.isfinite(x) or not math.isfinite(y):
+            return None
+        x0, y0 = min(x0, x), min(y0, y)
+        x1, y1 = max(x1, x), max(y1, y)
+    return x0, y0, x1, y1
 
 
-def _make_image_block(doc, budget, xref, expect_size, oc=None):
+def _pdf_intersection(a, b):
+    box = (max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3]))
+    return box if box[0] < box[2] and box[1] < box[3] else None
+
+
+def _pdf_path_bounds(path, budget):
     budget.stress(1)
-    with doc.load(xref) as xo:
-        if not isinstance(xo, Stream):
-            return None
-        d = xo.dict
-        if str(d.get("Subtype") or "") != "Image":
-            return None
-        if oc is not None and d.get("OC") is not None and \
-                not oc.visible(d.get("OC")):
-            return None                         # картинка выключенного слоя
-        width = doc.resolve(d.get("Width"))
-        height = doc.resolve(d.get("Height"))
-        bpc = doc.resolve(d.get("BitsPerComponent"))
-        details = {}
-        if isinstance(width, int):
-            details["width"] = width
-        if isinstance(height, int):
-            details["height"] = height
-        if isinstance(bpc, int):
-            details["bits_per_component"] = bpc
-        cs = d.get("ColorSpace")
-        if isinstance(cs, str):
-            details["color_space"] = str(cs)
-        dec, imgf, owns = _decode_stream(budget, xo, expect_size, resolve=doc.resolve)
-        # dec - полезные байты; imgf - имя фильтра-образа (если остановились на нём)
-        budget.charge(len(dec))                 # заряд под полезную нагрузку блока
-        if owns:
-            budget.release(len(dec))            # отдаём двойной заряд, остаётся один
-        size = len(dec)
-        if imgf in ("DCTDecode", "DCT"):
-            hint = "image/jpeg"
-        elif imgf in ("JPXDecode",):
-            hint = "image/jp2"
-        elif imgf is not None:
-            hint = "raw"
-            details["image_filter"] = imgf
-        else:
-            hint = "raw"
-        block = ImageBlock(dec, hint, details)
-    return (block, size)
+    budget.stress(sum(len(subpath) for subpath in path) // 16)
+    bounds = _pdf_bounds((op[i], op[i + 1]) for subpath in path for op in subpath
+                         for i in range(1, len(op), 2))
+    rect = False
+    if bounds and len(path) == 1 and len(path[0]) == 5:
+        commands = path[0]
+        if tuple(op[0] for op in commands) == ("M", "L", "L", "L", "Z"):
+            corners = [op[1:] for op in commands[:-1]]
+            rect = len(set(corners)) == 4 and all(
+                a[0] == b[0] or a[1] == b[1] for a, b in zip(corners, corners[1:] + corners[:1]))
+    return bounds, rect
 
 
-class _PdfHiddenState:
-    """Трекинг графического состояния PDF для детекции скрытого текста.
+def _pdf_text_rgb(color):
+    return tuple(round(v * 255) for v in color)
 
-    Отслеживает то, что делает текст невидимым для человека:
-      Tr 3      — режим рендеринга «невидимый» (invisible_render)
-      Tf размер — микрошрифт (tiny_font) / гигант (huge_font)
-      rg/g/k    — цвет заливки близкий к белому (white_on_white; фон=белый)
 
-    Не полный интерпретатор PDF: берём дешёвые сильные сигналы из операторов,
-    без матриц координат. Находки классифицируются, режим берётся из cfg.hidden."""
+@dataclass(frozen=True)
+class _ReadPdfRun:
+    text: str
+    start: tuple
+    end: tuple
+    direction: tuple
+    height: float
+    space: float
+    bounds: tuple
+    visibility: object
+    colors: tuple
+    paint_index: int
 
-    __slots__ = ("cfg", "budget", "size", "render_mode", "fill_rgb",
-                 "findings", "page_label", "mc")
+    def separator(self, previous):
+        if previous is None:
+            return ""
+        ux, uy = self.direction
+        dx, dy = self.start[0] - previous.end[0], self.start[1] - previous.end[1]
+        if (abs(dx * uy - dy * ux) > max(self.height, previous.height) * 0.45
+                or ux * previous.direction[0] + uy * previous.direction[1] < 0.9):
+            return "\n"
+        if self.text[:1].isspace() or previous.text[-1:].isspace():
+            return ""
+        gap = dx * ux + dy * uy
+        space = max(self.space, previous.space)
+        if gap < -max(space, self.height) * 0.9:
+            return "\n"
+        return " " if space and gap > space * 0.45 else ""
 
-    #: Вегетативка: op/classify зовутся на каждый оператор потока — оплачены
-    #: лексемами цикла операторов (§22); note копит находку — платит сама.
-    _VEG_EXEMPT = {"op": "оператор потока: оплачен лексемами",
-                   "classify": "тип скрытия текущего состояния — атом оператора"}
 
-    def __init__(self, cfg, budget, page_label):
-        self.cfg = cfg
+class _ReadPdfDevice(PdfDevice):
+    """Последовательность рисования и семантических событий страницы."""
+
+    _VEG_EXEMPT = {
+        "composite": "состояние наложения уже оплачено оператором потока",
+        "draw_text": "чтение получает текст до фильтра устройства",
+        "glyph_width": "метрика одного глифа оплачена декодированием",
+    }
+
+    def __init__(self, budget, size):
         self.budget = budget
-        self.size = 12.0            # текущий размер шрифта (Tf)
-        self.render_mode = 0        # текущий Tr (0=норма, 3=невидимый)
-        self.fill_rgb = (0, 0, 0)   # текущий цвет заливки текста
-        self.findings = []          # накопленные Finding
-        self.page_label = page_label
-        self.mc = None              # MarkedContent: слои OCG (pdf_oc)
+        self.canvas = (0.0, 0.0, *size)
+        self.paint = []
+        self.events = []
+        self.charged = 0
+        self.composition = False
 
-    def op(self, op, operands):
-        """Обновить состояние по оператору графики."""
-        if op == b"Tf":
-            if operands and isinstance(operands[-1], (int, float)):
-                self.size = float(operands[-1])
-        elif op == b"Tr":
-            if operands and isinstance(operands[-1], (int, float)):
-                self.render_mode = int(operands[-1])
-        elif op == b"rg":                       # RGB заливка 0..1
-            if len(operands) >= 3:
-                self.fill_rgb = tuple(
-                    int(_clamp01(operands[-3 + i]) * 255) for i in range(3))
-        elif op == b"g":                        # серый 0..1
-            if operands and isinstance(operands[-1], (int, float)):
-                v = int(_clamp01(operands[-1]) * 255)
-                self.fill_rgb = (v, v, v)
-        elif op == b"k":                        # CMYK -> грубо в RGB
-            if len(operands) >= 4:
-                c, m, y, kk = (_clamp01(operands[-4 + i]) for i in range(4))
-                self.fill_rgb = (int(255 * (1 - c) * (1 - kk)),
-                                 int(255 * (1 - m) * (1 - kk)),
-                                 int(255 * (1 - y) * (1 - kk)))
+    def hold(self, size):
+        self.budget.stress(1)
+        self.budget.charge(size)
+        self.charged += size
 
-    def classify(self):
-        """Тип скрытия для текущего состояния или None (текст видимый)."""
-        if self.mc is not None and self.mc.hidden:
-            return "hidden_layer"
-        if self.render_mode == 3:
-            return "invisible_render"
-        if self.size and self.size < TINY_FONT_PT:
-            return "tiny_font"
-        if self.size and self.size > HUGE_FONT_PT:
-            return "huge_font"
-        if is_low_contrast(self.fill_rgb, (255, 255, 255)):
+    def event(self, item):
+        self.budget.stress(1)
+        self.hold(128)
+        self.events.append(item)
+
+    def clip(self, bounds, clips):
+        self.budget.stress(1)
+        known = True
+        bounds = _pdf_intersection(bounds, self.canvas)
+        for path, _rule in clips:
+            if bounds is None:
+                break
+            extent, is_rect = _pdf_path_bounds(path, self.budget)
+            if extent is not None:
+                clipped = _pdf_intersection(bounds, extent)
+                known = known and is_rect and clipped == bounds
+                bounds = clipped
+            else:
+                known = False
+        return bounds, known
+
+    def painted(self, bounds, clips, color=None):
+        self.budget.stress(1)
+        if bounds is None:
+            return
+        box, fully_inside = self.clip(bounds, clips)
+        if box is not None:
+            self.hold(256)
+            self.paint.append((box, color if fully_inside else None))
+
+    def composite(self, blend, soft_mask):
+        self.composition = blend is not None or soft_mask is not None
+
+    def fill_path(self, path, rule, color, alpha, clips):
+        self.budget.stress(1)
+        if not alpha:
+            return
+        bounds, is_rect = _pdf_path_bounds(path, self.budget)
+        solid = _pdf_text_rgb(color) if is_rect and alpha == 1 and not self.composition else None
+        self.painted(bounds, clips, solid)
+
+    def stroke_path(self, path, stroke, color, alpha, clips):
+        self.budget.stress(1)
+        if not alpha:
+            return
+        bounds, _ = _pdf_path_bounds(path, self.budget)
+        if bounds is not None:
+            x0, y0, x1, y1 = bounds
+            d = max(0.5, stroke.width / 2) * max(1, stroke.miter)
+            self.painted((x0 - d, y0 - d, x1 + d, y1 + d), clips)
+
+    def draw_text(self, run, clips):
+        pass
+
+    def draw_image(self, matrix, kind, data, alpha, clips, smooth=True):
+        self.budget.stress(1)
+        if alpha:
+            self.painted(_pdf_bounds(apply(matrix, x, y) for x in (0, 1) for y in (0, 1)), clips)
+
+    def glyph_width(self, font, char):
+        return 600.0 if font.base_font.startswith("Courier") else super().glyph_width(font, char)
+
+    def visibility(self, run):
+        self.budget.stress(1)
+        if run.visibility:
+            return run.visibility
+        bounds = run.bounds
+        if bounds is None:
+            return "uncertain"
+        # Сплошное покрытие может установить фон или перекрыть весь текст.
+        # Пересечение с частью области оставляет видимость неопределённой.
+        background = (255, 255, 255)
+        uncertain_overlay = False
+        for index in range(len(self.paint) - 1, -1, -1):
+            self.budget.stress(1)
+            box, color = self.paint[index]
+            overlap = _pdf_intersection(bounds, box)
+            if overlap is None:
+                continue
+            fully_covers = overlap == bounds and color is not None
+            if index >= run.paint_index:
+                if fully_covers:
+                    return "occluded"
+                uncertain_overlay = True
+            else:
+                background = color if fully_covers else None
+                break
+        if background is None or uncertain_overlay:
+            return "uncertain"
+        if all(is_low_contrast(fg, background) for fg in run.colors):
             return "white_on_white"
         return None
 
-    def note(self, finding_type, text):
-        """Записать находку скрытого текста."""
+
+class _ReadPdfInterpreter(PdfInterpreter):
+    observes_text = True
+    _VEG_EXEMPT = dict(PdfInterpreter._VEG_EXEMPT,
+                       _observe_operator="проверка операнда оплачена лексером",
+                       _soft_mask="атом оператора gs без исполнения маски",
+                       _text_font="поиск шрифта оплачен ресурсом и конструктором")
+
+    def __init__(self, doc, budget, observer, cfg):
+        super().__init__(doc, budget, observer, cfg.max_memory)
+        self.observer = observer
+        self.include_media = cfg.pdf_media
+        self.image_bitmaps = cfg.pdf_image_bitmaps
+        self.fallback_font = None
+
+    def _text_font(self):
+        font = super()._text_font()
+        if font is None:
+            if self.gs.font is None and self.gs.fsize == 0:
+                self.gs.fsize = 12.0
+            if self.fallback_font is None:
+                self.fallback_font = PdfFont(self.doc, self.budget, {"Encoding": "WinAnsiEncoding"})
+            font = self.fallback_font
+        return font
+
+    def _observe_operator(self, name, operands):
+        if name == "BDC" and len(operands) >= 2:
+            props = self.doc.resolve(operands[-1])
+            if isinstance(props, dict):
+                actual = self.doc.resolve(props.get("ActualText"))
+                if isinstance(actual, bytes):
+                    text = text_string(actual).strip()
+                    if len(text) >= ACTUALTEXT_MIN_CHARS:
+                        self.observer.hold(len(text) * 4)
+                        self.observer.event(Finding("actualtext", text))
+        if name == "__INLINE_IMG__" and not self.mc.hidden and self.include_media:
+            data, mime, details, _ = operands[0]
+            self.observer.hold(len(data))
+            self.observer.event(ImageBlock(data, mime, details))
+
+    def _soft_mask(self, spec):
+        # В слое чтения не интерпретируем отдельную сцену мягкой маски.
+        return True if isinstance(spec, dict) else None
+
+    def _paint_shading(self, sh, to_page, clips):
         self.budget.stress(1)
-        if not text.strip():
+        if not self.mc.hidden:
+            self.observer.painted(self.observer.canvas, clips)
+
+    def _fill_pattern(self, pat, path, rule):
+        self.budget.stress(1)
+        if not self.mc.hidden:
+            self.observer.painted(_pdf_path_bounds(path, self.budget)[0], self.gs.clips)
+
+    def _image(self, xo):
+        self.budget.stress(1)
+        if self.mc.hidden:
             return
-        self.budget.charge(len(text) + 64)      # находка живёт в результате (§16)
-        self.findings.append(
-            Finding(finding_type, text, self.page_label))
+        g = self.gs
+        self.observer.draw_image(g.ctm, None, None, g.ca, g.clips)
+        if self.include_media:
+            if self.image_bitmaps:
+                block = self._image_bitmap(xo)
+            else:
+                block = _pdf_image_payload(self.doc, self.budget, xo, self.expect_size)
+            self.observer.charged += len(block.data)
+            self.observer.event(block)
+
+    def _image_bitmap(self, xo):
+        self.budget.stress(1)
+        kind, payload, note = image_to_device(self.doc, self.budget, xo, self.gs.fill,
+                                              self._resource, self.expect_size)
+        if note:
+            self.dev.note(*note)
+        if kind == "raw":
+            width, height, data = payload
+            self.budget.charge(len(data))
+            return ImageBlock(data, "raw-bgra", {"width": width, "height": height})
+        if kind == "jpeg":
+            self.budget.charge(len(payload))
+            return ImageBlock(payload, "image/jpeg")
+        return _pdf_image_payload(self.doc, self.budget, xo, self.expect_size)
+
+    def _inline_image(self, stream):
+        self.budget.stress(1)
+        if self.image_bitmaps:
+            self._image(stream)
+        elif not self.mc.hidden:
+            g = self.gs
+            self.observer.draw_image(g.ctm, None, None, g.ca, g.clips)
+
+    def _emit_run(self, font, glyphs, end, base, ids=None, advances=None):
+        self.budget.stress(1)
+        self.budget.stress(len(glyphs) // 8)
+        g = self.gs
+        matrix = mat_mul(base, g.ctm)
+        if not all(math.isfinite(v) for v in matrix):
+            return
+        fs = g.fsize
+        horizontal = not font.wmode
+        along = matrix[:2] if horizontal else (-matrix[2], -matrix[3])
+        scale = math.hypot(*along)
+        height = abs(fs) * math.hypot(*(matrix[2:4] if horizontal else matrix[:2]))
+        ux, uy = (along[0] / scale, along[1] / scale) if scale else (1.0, 0.0)
+        courier = font.base_font.startswith("Courier")
+        sp = font.widths.get(32)
+        if sp is None and courier:
+            sp = 600.0
+        chars = []
+        previous = None
+        for number, (char, pos) in enumerate(glyphs):
+            if previous is not None and char:
+                prev_char, expected, width = previous
+                gap = pos - expected
+                if ((width is not None or courier) and gap > abs(fs) * (sp or abs(width or 0) / 2) * 0.00045
+                        and not prev_char[-1:].isspace() and not char[:1].isspace()):
+                    chars.append(" ")
+            if advances is not None:
+                expected, width = advances[number]
+                previous = char, expected, width
+            chars.append(char)
+        text = "".join(chars)
+        if not text:
+            return
+        x0 = min(pos for _, pos in glyphs)
+        x1 = max(end, max(pos for _, pos in glyphs))
+        corners = (apply(matrix, x, y) for x in (x0, x1) for y in (-fs * 0.24, fs * 0.84))
+        bounds = _pdf_bounds(corners)
+        clip, full = self.observer.clip(bounds, g.clips) if bounds is not None else (None, False)
+        fill = g.tr in (0, 2, 4, 6)
+        stroke = g.tr in (1, 2, 5, 6)
+        colors = tuple(_pdf_text_rgb(color) for applies, color, alpha in
+                       ((fill, g.fill, g.ca), (stroke, g.stroke, g.CA)) if applies and alpha > 0)
+        visibility = None
+        if self.mc.hidden:
+            visibility = "hidden_layer"
+        elif g.tr in (3, 7):
+            visibility = "invisible_render"
+        elif scale == 0.0 or height == 0.0:
+            visibility = "zero_scale"
+        elif not colors:
+            visibility = "transparent"
+        elif bounds is not None and clip is None:
+            visibility = "offpage"
+        elif (not full or g.bm is not None or g.smask is not None or g.pattern is not None
+              or not TINY_FONT_PT <= height <= HUGE_FONT_PT
+              or (fill and 0 < g.ca < 1) or (stroke and 0 < g.CA < 1)):
+            visibility = "uncertain"
+        start_pt = apply(matrix, glyphs[0][1], 0)
+        end_pt = apply(matrix, end, 0) if horizontal else start_pt
+        # 600-метрики Courier известны даже без /Widths. Для прочих
+        # неполных шрифтов низкий порог требует реальных метрик знака.
+        if sp is None and previous is not None and previous[2] is not None:
+            sp = abs(previous[2]) / 2
+        space = abs(fs) * (sp or 0.0) / 1000 * scale if horizontal else 0.0
+        self.observer.hold(len(text) * 4 + 256)
+        self.observer.event(_ReadPdfRun(text, start_pt, end_pt, (ux, uy), height, space,
+                                       bounds, visibility, colors, len(self.observer.paint)))
 
 
-def _clamp01(x):
-    try:
-        x = float(x)
-    except (TypeError, ValueError):
-        return 0.0
-    return 0.0 if x < 0 else (1.0 if x > 1 else x)
-
-
-def _extract_page(doc, budget, cfg, builder, page_ref, inherited_res, expect_size,
-                  page_label=""):
+def _extract_page(doc, budget, cfg, builder, page, page_label):
     budget.stress(1)
-    with doc.load(page_ref) as page:
-        if not isinstance(page, dict):
-            return
-        res_ref = page.get("Resources")
-        res_ref = _copy_val(res_ref) if res_ref is not None else inherited_res
-        contents = _copy_val(page.get("Contents"))
-        annots = _copy_val(page.get("Annots"))
-    fonts, xobjects = _load_resources(doc, budget, res_ref, expect_size)
-    resources = doc.resolve(res_ref) if res_ref is not None else None
-    # слои (§8.11): та же реализация, что у отрисовки; текст выключенного
-    # слоя человек не видит -> находка hidden_layer, не основной поток
-    oc = optional_content(doc, budget)
-    mc = MarkedContent(oc)
-    decoded = _load_content(doc, budget, contents, expect_size)
-    hid = _PdfHiddenState(cfg, budget, page_label)
-    hid.mc = mc
+    start, cache0 = budget.memory_live, doc.cache_charge()
+    observer = _ReadPdfDevice(budget, page.size)
+    interpreter = _ReadPdfInterpreter(doc, budget, observer, cfg)
     try:
-        cur_map = None
-        for op, operands in _iter_content_ops(decoded, budget):
-            hid.op(op, operands)                # обновить graphics state
-            if op == b"BMC":
-                mc.begin(operands[-1] if operands else "", None, resources,
-                         doc.resolve)
-            elif op == b"EMC":
-                mc.end()
-            if op == b"BDC":
-                mc.begin(operands[-2] if len(operands) >= 2 else "",
-                         operands[-1] if operands else None, resources,
-                         doc.resolve)
-                # marked content с property dict: ActualText — замещающий текст,
-                # который экстракторы читают вместо глифов. Главный вектор
-                # инъекций «для ботов» (см. статью). Короткий — вероятно
-                # лигатура (fi/fl), длинный — подозрительно.
-                if len(operands) >= 2 and isinstance(operands[-1], dict):
-                    at = operands[-1].get("ActualText")
-                    if isinstance(at, (bytes, bytearray)):
-                        atext = text_string(at).strip()   # §7.9.2.2
-                        if len(atext) >= ACTUALTEXT_MIN_CHARS:
-                            hid.note("actualtext", atext)
-            elif op == b"Tf":
-                if len(operands) >= 2 and isinstance(operands[-2], str):
-                    cur_map = fonts.get(str(operands[-2]))
-            elif op == b"Tj" and operands:
-                s = operands[-1]
-                if isinstance(s, bytes):
-                    text = _decode_text(s, cur_map)
-                    kind = hid.classify()
-                    if kind is not None:
-                        hid.note(kind, text)     # скрытый -> в находки (не в поток)
-                    else:
-                        for bs in builder.add_text(text):
-                            yield bs
-            elif op == b"TJ" and operands:
-                arr = operands[-1]
-                if isinstance(arr, list):
-                    parts = []
-                    for el in arr:
-                        if isinstance(el, bytes):
-                            parts.append(_decode_text(el, cur_map))
-                        elif isinstance(el, (int, float)) and el < -150:
-                            parts.append(" ")
-                    text = "".join(parts)
-                    kind = hid.classify()
-                    if kind is not None:
-                        hid.note(kind, text)
-                    else:
-                        for bs in builder.add_text(text):
-                            yield bs
-            elif op == b"Td" or op == b"TD":
-                ty = operands[-1] if operands else 0
-                nl = "\n" if (isinstance(ty, (int, float)) and ty != 0) else " "
-                for bs in builder.add_text(nl):
-                    yield bs
-            elif op == b"T*":
-                for bs in builder.add_text("\n"):
-                    yield bs
-            elif op == b"'" or op == b'"':
-                for bs in builder.add_text("\n"):
-                    yield bs
-                if operands and isinstance(operands[-1], bytes):
-                    # тот же разбор скрытого, что у Tj/TJ (прежде ' и "
-                    # отдавали текст мимо проверки)
-                    text = _decode_text(operands[-1], cur_map)
-                    kind = hid.classify()
-                    if kind is not None:
-                        hid.note(kind, text)
-                    else:
-                        for bs in builder.add_text(text):
-                            yield bs
-            elif op == b"__INLINE_IMG__" and operands and not mc.hidden:
-                raw, mime, details, dlen = operands[0]
-                for bs in builder.flush():
-                    yield bs
-                yield (ImageBlock(raw, mime, details), dlen)
-            elif op == b"Do" and operands and not mc.hidden:
-                name = operands[-1]
-                xref = xobjects.get(str(name))
-                if xref is not None:
-                    for bs in builder.flush():
-                        yield bs
-                    try:
-                        res = _make_image_block(doc, budget, xref, expect_size, oc)
-                    except (MalformedError, UnsupportedError):
-                        res = None
-                    if res is not None:
-                        yield res
-        # аннотации (§12.5): видимый текст (FreeText, значения полей формы) —
-        # в основной поток; записки, описания и текст скрытых аннотаций —
-        # находками (режим — по типу, как у прочего скрытого/вторичного)
-        for annot in page_annotations(doc, budget, annots):
-            for kind, text in annotation_texts(doc, budget, annot, oc):
-                if kind == "main":
-                    for bs in builder.add_text("\n" + text + "\n"):
-                        yield bs
-                else:
-                    hid.note(kind, text)
-        # скрытый текст, накопленный на странице: пометки в поток по режиму
-        for finding in hid.findings:
-            mode = resolve_mode(finding.type, cfg.hidden, cfg.secondary)
-            if mode is Mode.IGNORE:
+        interpreter.run_page(page, annotations=False)
+    finally:
+        budget.settle(start, keep=observer.charged + doc.cache_charge() - cache0)
+    findings = []
+    runs = []
+    uncertain = 0
+    for item in observer.events:
+        if isinstance(item, ImageBlock):
+            for text in pdf_text_fragments(runs, budget, layout=cfg.pdf_text_layout):
+                yield from builder.add_text(text)
+            runs.clear()
+            yield from builder.flush()
+            # На время выдачи блок получает отдельный заряд; хранилище
+            # наблюдений держит ссылку до конца обхода страницы.
+            budget.charge(len(item.data))
+            yield item, len(item.data)
+            continue
+        if isinstance(item, Finding):
+            findings.append(item)
+            continue
+        visibility = observer.visibility(item)
+        if visibility == "uncertain":
+            uncertain += 1
+            if not cfg.pdf_show_uncertain:
                 continue
-            for bs in builder.flush():
-                yield bs
+        elif visibility is not None:
+            if item.text.strip():
+                findings.append(Finding(visibility, item.text))
+            continue
+        runs.append(item)
+
+    for text in pdf_text_fragments(runs, budget, layout=cfg.pdf_text_layout):
+        yield from builder.add_text(text)
+    for annot in page_annotations(doc, budget, page.annots):
+        for kind, text in annotation_texts(doc, budget, annot, interpreter.mc.oc):
+            if kind == "main":
+                yield from builder.add_text("\n" + text + "\n")
+            else:
+                findings.append(Finding(kind, text))
+    if uncertain:
+        message = "PDF: видимость %d фрагментов не установлена" % uncertain
+        budget.warnings.add(APPROXIMATED, "pdf", page_label, message)
+        yield from builder.add_text("\n\n> " + page_label + ": " + message + "\n")
+    for finding in findings:
+        mode = resolve_mode(finding.type, cfg.hidden, cfg.secondary)
+        if mode is not Mode.IGNORE:
+            finding = Finding(finding.type, finding.text, page_label)
+            if cfg.finding_notices:
+                yield FindingNotice.from_finding(finding), 0
             mark = finding_mark(finding, mode, cfg)
             if mark:
-                for bs in builder.add_text("\n" + mark + "\n"):
-                    yield bs
-    finally:
-        budget.release(len(decoded))
-        # шрифты страницы умирают с ней: их таблицы (кортизол шрифта) — тоже
-        budget.release(sum(f.charged for f in fonts.values()))
+                yield from builder.flush()
+                yield from builder.add_text("\n" + mark + "\n")
+    budget.release(observer.charged)
 
 
 def _produce_pdf_impl(budget, data, cfg, password=None):
@@ -13490,15 +16501,18 @@ def _produce_pdf_impl(budget, data, cfg, password=None):
     doc = _open_pdf(data, budget, expect_size, password)
     try:
         builder = _BlockBuilder(budget, cfg)
-        pages = _collect_pages(doc, budget)
-        for pi, (page_ref, res) in enumerate(pages, 1):
-            if cfg.source_sections:
-                yield (SourceSection("page", pi), 0)
+        pages = page_models(doc, budget)
+        selected = None if cfg.source_numbers is None else frozenset(cfg.source_numbers)
+        for pi, page in enumerate(pages, 1):
+            if selected is not None and pi not in selected:
+                continue
+            if cfg.source_boundaries:
+                yield SourceUnit(pi, "page"), 0
             label = "стр. %d" % pi
-            for bs in _extract_page(doc, budget, cfg, builder, page_ref, res,
-                                    expect_size, label):
+            for bs in _extract_page(doc, budget, cfg, builder, page, label):
                 yield bs
-            for bs in builder.on_page_break():
+            blocks = builder.flush() if cfg.source_boundaries else builder.on_page_break()
+            for bs in blocks:
                 yield bs
         for bs in builder.flush():
             yield bs
@@ -14118,9 +17132,12 @@ def produce_xlsx(budget, data, cfg):
         sheets = _load_workbook_sheets(budget, zf, names)
         xtheme = _load_theme(budget, zf, "xl")     # тема книги (раз на пакет)
         state = {"pen": 1000, "base": cfg.xlsx_cluster_base, "sheet": ""}
+        selected = None if cfg.source_numbers is None else frozenset(cfg.source_numbers)
         for number, (nm, path, sheet_state) in enumerate(sheets, 1):
-            if cfg.source_sections:
-                yield (SourceSection("sheet", number, nm), 0)
+            if selected is not None and number not in selected:
+                continue
+            if cfg.source_boundaries:
+                yield SourceUnit(number, "sheet", nm, sheet_state in ("hidden", "veryHidden")), 0
             if not path or path not in names:
                 continue
             budget.stress(2)
@@ -14149,6 +17166,8 @@ def produce_xlsx(budget, data, cfg):
                     body = "".join(parts)
                     finding = Finding("hidden_sheet", body,
                                            "лист '%s'" % nm)
+                    if cfg.finding_notices:
+                        yield FindingNotice.from_finding(finding), 0
                     mark = finding_mark(finding, smode, cfg)
                     if mark:
                         yield (TextBlock("\n" + mark + "\n"), len(mark))
@@ -14178,6 +17197,8 @@ def produce_xlsx(budget, data, cfg):
                             finding = Finding(
                                 "hidden_row", body,
                                 "лист '%s', строка %d" % (nm, rownum))
+                            if cfg.finding_notices:
+                                yield FindingNotice.from_finding(finding), 0
                             mark = finding_mark(finding, rmode, cfg)
                             if mark:
                                 yield (TextBlock("\n" + mark + "\n"), len(mark))
@@ -15877,6 +18898,19 @@ def _slide_notes(budget, zf, slide_path, names):
         budget.release(len(xml))
 
 
+def _pptx_slide_ids(budget, zf):
+    pxml = _read_member(budget, zf, "ppt/presentation.xml")
+    slide_rids = []
+    try:
+        def on_start(n, a):
+            if _ln(n) == "sldId":
+                slide_rids.append(_rel_id(a))
+        _safe_xml(budget, pxml, on_start, None, None)
+    finally:
+        budget.release(len(pxml))
+    return slide_rids
+
+
 def produce_pptx(budget, data, cfg):
     budget.stress(1)
     zf = _open_zip(data)
@@ -15886,23 +18920,15 @@ def produce_pptx(budget, data, cfg):
         budget.stress(len(names))
         if "ppt/presentation.xml" not in names:
             raise MalformedError("not a pptx: no ppt/presentation.xml")
-        # порядок слайдов
-        pxml = _read_member(budget, zf, "ppt/presentation.xml")
-        slide_rids = []
-        try:
-            def on_start(n, a):
-                if _ln(n) == "sldId":
-                    rid = _rel_id(a)
-                    if rid:
-                        slide_rids.append(rid)
-            _safe_xml(budget, pxml, on_start, None, None)
-        finally:
-            budget.release(len(pxml))
+        slide_rids = _pptx_slide_ids(budget, zf)
         prels = _load_rels(budget, zf, "ppt/presentation.xml", names)
         theme = _load_theme(budget, zf, "ppt")     # тема презентации (раз на пакет)
+        selected = None if cfg.source_numbers is None else frozenset(cfg.source_numbers)
         for number, rid in enumerate(slide_rids, 1):
-            if cfg.source_sections:
-                yield (SourceSection("slide", number), 0)
+            if selected is not None and number not in selected:
+                continue
+            if cfg.source_boundaries:
+                yield SourceUnit(number, "slide"), 0
             budget.stress(2)
             if rid not in prels or prels[rid][0] != "int":
                 continue
@@ -15949,6 +18975,8 @@ def produce_pptx(budget, data, cfg):
                                              cfg.secondary)
                     if mode is Mode.IGNORE:
                         continue
+                    if cfg.finding_notices:
+                        yield FindingNotice.from_finding(finding), 0
                     for bs in builder.flush():
                         yield bs
                     mark = finding_mark(finding, mode, cfg)
@@ -16008,10 +19036,18 @@ def _drive(data, cfg, release_on_emit, serotonin_mult=None, password=None,
     budget = serotonin           # внутри зовём budget (локально), снаружи serotonin
     if budget is None:
         budget = Budget(cfg, serotonin_mult)
-    for block, size in _produce(budget, data, cfg, password):
-        yield block
+    start = budget.memory_live
+    try:
+        with contextlib.closing(_produce(budget, data, cfg, password)) as blocks:
+            for block, size in blocks:
+                try:
+                    yield block
+                finally:
+                    if release_on_emit:
+                        budget.release(size)
+    finally:
         if release_on_emit:
-            budget.release(size)
+            budget.settle(start, keep=0)
 
 
 def _iter_read_blocks(data, limits=DEFAULT, serotonin_mult=None,
@@ -16077,19 +19113,77 @@ def _read_info(data, limits=DEFAULT, serotonin=None):
     serotonin.stress(1)                     # правило 1: внимание к запросу
     fmt = _read_sniff(data)
     info = DocInfo(fmt=fmt)
-    if fmt == "docx":
+    folders = {"docx": "word/media/", "pptx": "ppt/media/", "xlsx": "xl/media/"}
+    if fmt in folders:
         try:
             zf = _open_zip(data)
             try:
                 names = zf.namelist()
                 info.has_media = any(
-                    nm.startswith("word/media/") and not nm.endswith("/")
+                    nm.startswith(folders[fmt]) and not nm.endswith("/")
                     for nm in names)
             finally:
                 zf.close()
         except MicroError:
             pass
     return info
+
+
+def _source_sheet_number(data, name, budget):
+    budget.stress(1)
+    with _open_zip(data) as zf:
+        names = zf.namelist()
+        budget.stress(len(names))
+        sheets = _load_workbook_sheets(budget, zf, names)
+        return next((number for number, sheet in enumerate(sheets, 1) if sheet[0] == name), None)
+
+
+def pdf_metadata(document):
+    """Структурные сведения PDF, без декодирования потока страниц."""
+    if document.format != "pdf":
+        raise MalformedError("pdf_metadata: not a PDF")
+    budget = document.organism
+    start = budget.memory_live
+    source = None
+    try:
+        source = _open_pdf(document.bytes, budget, document.limits.max_memory,
+                           document.cache.get("password"))
+        metadata = {
+            "pages": len(_collect_pages(source, budget)),
+            "encrypted": "Encrypt" in source.trailer,
+            "file_size": len(document.bytes),
+            "version": bytes(document.bytes[5:8]).decode("ascii", "replace"),
+        }
+        info = source.resolve(source.trailer.get("Info"))
+        if isinstance(info, dict):
+            for key in ("Title", "Author", "Subject", "Creator", "Producer"):
+                value = source.resolve(info.get(key))
+                if isinstance(value, bytes):
+                    metadata[key.lower()] = text_string(value)
+        return metadata
+    finally:
+        if source is not None:
+            source.close()
+        budget.settle(start)
+
+
+def _source_unit_count(data, fmt, password, budget, limits):
+    """Число исходных единиц из оглавления контейнера, без разбора тела."""
+    budget.stress(1)
+    if fmt == "pdf":
+        doc = _open_pdf(data, budget, limits.max_memory, password)
+        try:
+            return len(_collect_pages(doc, budget))
+        finally:
+            doc.close()
+    if fmt in ("xlsx", "pptx"):
+        with _open_zip(data) as zf:
+            if fmt == "xlsx":
+                names = zf.namelist()
+                budget.stress(len(names))
+                return len(_load_workbook_sheets(budget, zf, names))
+            return len(_pptx_slide_ids(budget, zf))
+    return None
 
 
 # ==========================================================================
@@ -16552,6 +19646,26 @@ class ReadContent(ContentProvider):
         не кэшируется — в этом его смысл."""
         return _iter_read_blocks(document.bytes, **self._args(document))
 
+    def source_unit_count(self, document):
+        budget = document.organism
+        start = budget.memory_live
+        try:
+            return _source_unit_count(document.bytes, document.format,
+                                      document.cache.get("password"), budget,
+                                      document.limits or DEFAULT)
+        finally:
+            budget.settle(start, keep=0)
+
+    def sheet_number(self, document, name):
+        if document.format != "xlsx":
+            return None
+        budget = document.organism
+        start = budget.memory_live
+        try:
+            return _source_sheet_number(document.bytes, name, budget)
+        finally:
+            budget.settle(start, keep=0)
+
     def info(self, document):
         """probe: дешёвые сведения без полного извлечения."""
         args = self._args(document)
@@ -16574,5 +19688,5 @@ REGISTRY.register("content", "docx", ReadContent())
 REGISTRY.register("content", "pptx", ReadContent())
 REGISTRY.register("content", "xlsx", ReadContent())
 
-__all__ = ["create", "open", "Document", "Page", "Pages", "Raster", "Limits", "HostMethods", "set_host", "get_host", "MicroError", "MalformedError", "UnsupportedError", "LimitExceededError", "ExtractionError", "ImageError", "ImageMalformedError", "ImageUnsupportedError", "ImageLimitExceededError", "detect_media", "TextBlock", "ImageBlock", "AudioBlock", "DocInfo", "findings_markdown", "findings_html", "Mode", "Category", "Finding", "HiddenConfig", "SecondaryConfig"]
+__all__ = ["create", "open", "Document", "Page", "Pages", "Raster", "Limits", "HostMethods", "set_host", "get_host", "MicroError", "MalformedError", "UnsupportedError", "LimitExceededError", "ExtractionError", "ImageError", "ImageMalformedError", "ImageUnsupportedError", "ImageLimitExceededError", "detect_media", "TextBlock", "ImageBlock", "AudioBlock", "DocInfo", "SourceUnit", "FindingNotice", "findings_markdown", "findings_html", "pdf_metadata", "Mode", "Category", "Finding", "HiddenConfig", "SecondaryConfig"]
 

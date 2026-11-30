@@ -45,12 +45,12 @@ async def _render(op, args, api):
     if fmt is None:
         raise _Refused(NOT_DOCUMENT)
     chunk = typed(api.chunk, fmt)
-    found = await _effector('analyzer_document_info').invoke_async(chunk)
+    found = await _effector('analyzer_document_view_info').invoke_async(chunk)
     count = found['pages']
     if count is None:
         raise _Refused(ENCRYPTED)
     if op == 'info':
-        return STRUCT, {'page_count': count, 'format': found['format']}
+        return STRUCT, {'page_count': count, 'format': found['format'], 'source_units': found['source_units']}
     render = _effector('converter_document_render_png')
     if op == 'page':
         index = int(args.get('page', 0))

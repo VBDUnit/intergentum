@@ -27,11 +27,10 @@ def package(document):
 
 
 class HostileStand(DocumentsStandCase):
-    async def test_broken_package_is_a_text_refusal(self):
-        broken = self.chunk(package(lambda part: part.write(b'<w:document><w:body><w:p>')), DOCX, 'docx')
-        answer = await self.text('read_document', file_path=(broken,))
-        self.assertTrue(answer, answer)
-        self.assertNotIn('Traceback', answer)
+    async def test_unreadable_package_reports_read_failure(self):
+        unreadable = self.chunk(package(lambda part: part.write(b'<w:document><w:body><w:p>')), DOCX, 'docx')
+        answer = await self.text('read_document', file_path=(unreadable,))
+        self.assertEqual(answer, 'Could not read the document.')
 
     async def test_zip_bomb_is_refused_without_naming_the_guard(self):
         def zeros(part):

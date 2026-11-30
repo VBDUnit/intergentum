@@ -28,43 +28,35 @@ META = (('auto_export_mark', ('filesystem',)), ('auto_import_mark', ('filesystem
 #: Сжатие большого ответа под аргумент `context` — шаблоном модуля сжатия по умолчанию (навык tools §10).
 COMPRESS = (('compress.result_prompt', ''),)
 _HEAVY = ('LimitExceededError', 'Burnout', 'Exhausted', 'Overload', 'VegetativeError')
-_BROKEN = ('MalformedError', 'InputError', 'CodeError', 'ImageError', 'UnsupportedError', 'ExtractionError')
+_LIBRARY_FAILURES = ('MalformedError', 'InputError', 'CodeError', 'ImageError', 'UnsupportedError', 'ExtractionError')
 
 
 class Refusal(Exception):
     """Отказ по вине вызвавшего: текст для агента."""
 
 
-def refusing(body=None, *, broken='broken'):
-    """Обёртка тела тула: отказы и ошибки входа — текстом ответа. `broken` — ключ текста для входа, который либа не
-    приняла: у тулов, читающих файл, — «файл повреждён»; у создающих из разметки — `bad_markup` (входа-файла у них
-    нет; письмо автору microdoc 10.11 — прежняя формулировка вводила агента в заблуждение)."""
-    if body is None:
-        return functools.partial(refusing, broken=broken)
-
-    @functools.wraps(body)
-    async def wrapped(**arguments):
-        try:
-            return await body(**arguments)
-        except Refusal as refusal:
-            return str(refusal)
-        except engine.Refusal as refusal:
-            return texts.text(refusal.key, **refusal.values)
-        except EffectorExecutionError as error:
-            message = str(error)
-            if any(marker in message for marker in _HEAVY):
-                return texts.text('too_heavy')
-            if any(marker in message for marker in _BROKEN):
-                return texts.text(broken, error=_last_line(message))
-            raise
-        except ValueError as error:
-            return texts.text('bad_argument', error=error)
-    return wrapped
-
-
-def _last_line(message):
-    lines = [line for line in message.splitlines() if line.strip()]
-    return lines[-1] if lines else message
+def refusing(failure):
+    """Штатные отказы — текстом ответа. `failure` называет операцию при общей ошибке библиотеки из пула."""
+    def decorate(body):
+        @functools.wraps(body)
+        async def wrapped(**arguments):
+            try:
+                return await body(**arguments)
+            except Refusal as refusal:
+                return str(refusal)
+            except engine.Refusal as refusal:
+                return texts.text(refusal.key, **refusal.values)
+            except EffectorExecutionError as error:
+                message = str(error)
+                if any(marker in message for marker in _HEAVY):
+                    return texts.text('too_heavy')
+                if any(marker in message for marker in _LIBRARY_FAILURES):
+                    return texts.text(failure, **arguments)
+                raise
+            except ValueError as error:
+                return texts.text('bad_argument', error=error)
+        return wrapped
+    return decorate
 
 
 def single(chunks, argument='file_path'):
@@ -95,16 +87,39 @@ def effector(name):
     return state.CTX.kernel_get_effector_atomic(name)
 
 
-def extractor(fmt):
-    return effector(f'converter_{state.CTX.kernel_normalize_type_hint_atomic(fmt.hint)}_extract')
+def raise_read_refusal(payload, chunk):
+    if payload is None:
+        return
+    key, values = payload
+    if key == 'encrypted':
+        values = {'name': chunk.visible_name}
+    raise engine.Refusal(key, **values)
 
 
-async def info(chunk):
-    return await effector('analyzer_document_info').invoke_async(chunk)
+async def extract(fmt, chunk, parameters):
+    hint = state.CTX.kernel_normalize_type_hint_atomic(fmt.hint)
+    results = await effector(f'converter_{hint}_extract').invoke_async(chunk, parameters)
+    if results:
+        found, payload = results[0].meta.find_visible(engine.REFUSAL_KEY)
+        if found:
+            raise_read_refusal(payload, chunk)
+    return results
 
 
-async def page_count(chunk):
+async def info(chunk, *, brief=False):
+    return await effector('analyzer_document_info').invoke_async(chunk, {'brief': brief})
+
+
+async def page_count(chunk, *, source=False):
     """Число страниц (листов, слайдов); зашифрован — отказ."""
+    measure = 'source_count' if source else 'pages'
+    pages = await effector(f'analyzer_document_{measure}').invoke_async(chunk)
+    if source:
+        if pages['value'] is None:
+            raise Refusal(texts.text('encrypted', name=chunk.visible_name))
+        return pages['value']
+    if pages['value']:
+        return pages['value']
     found = await info(chunk)
     if found['encrypted'] and found['pages'] is None:
         raise Refusal(texts.text('encrypted', name=chunk.visible_name))
