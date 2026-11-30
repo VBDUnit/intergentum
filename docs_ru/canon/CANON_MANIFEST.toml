@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "75f71d5f1fff9cc00e0f62b497be8ebe"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "13d8287ae3f82e13ccd3384a29623344"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "57d8358f0a3ee6e04579a89ff12781c4"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "d0b38485818f53447a0d1a26cbbe6b7a"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
@@ -1483,4 +1483,9 @@ files = 160
 [[history]]
 date = "2026-11-27"
 verdict = "owner-2026-11-27: document localized module names in GUI settings"
+files = 160
+
+[[history]]
+date = "2026-11-30"
+verdict = "owner-2026-11-30: document CAD face frames and verified 3D editing"
 files = 160
