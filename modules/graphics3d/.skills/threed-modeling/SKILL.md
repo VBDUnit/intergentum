@@ -23,6 +23,8 @@ The index also links the rendered comparison.
 Bind the inputs named in its header and give the source read access and the destination write access.
 For a fresh revision use a new destination or filename. Keep the saved input for a retry.
 
+For editable lettering, read [the file-loading example](scripts/load_font_file_with_fallback.py) or [the installed-family example](scripts/select_installed_font_family.py). Both show how to recover with a built-in font.
+
 ## Working with scene versions
 
 This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.

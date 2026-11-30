@@ -22,6 +22,9 @@ In reading order, the corresponding scripts are [build_indexed_mesh](build_index
 
 [extrude_editable_cyrillic_lettering.py](extrude_editable_cyrillic_lettering.py) creates an editable FONT object. Check the counters and both dots of Ё from above, then inspect the 3 mm extrusion at an angle.
 
+- [load_font_file_with_fallback.py](load_font_file_with_fallback.py) — apply a specific font file to the saved inscription; fall back to bundled serif if loading fails.
+- [select_installed_font_family.py](select_installed_font_family.py) — look up an installed family by name and fall back to bundled sans.
+
 ![The same Cyrillic inscription from above and at an angle](../assets/raised-lettering.png)
 
 ## Studio studies

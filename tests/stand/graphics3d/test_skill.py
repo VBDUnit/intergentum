@@ -201,6 +201,76 @@ class CadSkillStand(SkillsStandCase):
                                    (('image', (png,)), ('rect', '2x1+1+0'), ('sampling', 'full')))
         self.assertIn('255: 100% (2)', measured.text)
 
+    async def test_worker_font_file_and_bundled_fallback(self):
+        from modules.graphics3d.lib import micro3d
+        skill = 'threed-modeling'
+        await self.wait_skill(skill)
+        self.allow_loud('roles.grouping_overflow')
+        self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
+        self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
+        worker = self.agent()
+        await self.call_module_async('roles', 'roles_set', worker, 'worker')
+        await self.call_from_feed(worker, 'load_skill', skill_name=skill)
+        folder = Path(self.catalog().find(skill).folder) / 'scripts'
+        work = Path(self.workspace)
+        seed = 'extrude_editable_cyrillic_lettering'
+        example = 'load_font_file_with_fallback'
+
+        async def run(stem, **inputs):
+            bindings = {'destination': work, **inputs}
+            result = await self.call_from_feed(worker, 'run_python', packages='ThreeD',
+                                               script=(folder / (stem + '.py')).read_text(encoding='utf-8'),
+                                               inputs='\n'.join(f'{k}: {v}' for k, v in bindings.items()),
+                                               paths=f'{work} rw')
+            return '\n'.join(c.text for c in result.chunks if isinstance(c, TextChunk))
+
+        await run(seed)
+        source = work / (seed + '.m3d')
+        path = work / 'lettering.otf'
+        output = work / (example + '.m3d')
+        original = micro3d.Scene().fonts.face_bytes('sans', 'r')
+        for case, data in [('loaded', original), ('damaged', b'invalid font data'), ('missing', None)]:
+            with self.subTest(case=case):
+                if data is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(data)
+                answer = await run(example, source=source, font_path=path)
+                self.assertIn('Applied font:', answer)
+                restored = micro3d.decode_m3d(output.read_bytes()).scene
+                obj = next(n for n in restored.iter_nodes() if n.name == 'Raised lettering')
+                self.assertEqual(obj.payload.text, 'ОБЪЁМ')
+                self.assertGreater(restored.measure(obj).volume, 0)
+                if case == 'loaded':
+                    self.assertNotIn('Could not load', answer)
+                    self.assertNotIn(obj.payload.family, ('sans', 'serif'))
+                    self.assertEqual(restored.fonts.persist_args()['sources'][0][2], original)
+                else:
+                    self.assertIn('Could not load', answer)
+                    self.assertEqual(obj.payload.family, 'serif')
+                    self.assertFalse(restored.fonts.persist_args()['sources'])
+                output.unlink()
+
+        probe = """import bpy
+bpy.ops.object.text_add()
+label = bpy.context.object
+label.data.font = bpy.data.fonts["serif"]
+try:
+    label.m3d_params.set(family="Absent Family 707F1")
+except ValueError:
+    print("kept", label.data.font.name)
+try:
+    chosen = bpy.data.fonts["Absent Family 707F1"]
+except ValueError:
+    chosen = bpy.data.fonts["sans"]
+label.data.font = chosen
+print("applied", label.data.font.name)
+"""
+        result = await self.call_from_feed(worker, 'run_python', packages='ThreeD', script=probe)
+        answer = '\n'.join(c.text for c in result.chunks if isinstance(c, TextChunk))
+        self.assertIn('kept serif', answer)
+        self.assertIn('applied sans', answer)
+
     async def test_stock_workers_discover_read_and_execute_examples(self):
         from tests.base import ROOT
         from modules.graphics3d.lib.micro3d import CADBody, decode_m3d
@@ -244,6 +314,8 @@ class CadSkillStand(SkillsStandCase):
                     if 'm3d.load(source' in code:
                         fixture = code.split('inputs: source = readable path to ', 1)[1].split(' ', 1)[0]
                         inputs.append(f'source: {workspace / fixture}')
+                    if path.stem == 'load_font_file_with_fallback':
+                        inputs.append(f'font_path: {workspace / "absent.ttf"}')
                     if 'm3d.load(comparison' in code:
                         inputs.append(f'comparison: {workspace / "shape_a_metal_highlight.m3d"}')
                     result = await self.call_from_feed(worker, 'run_python', packages='ThreeD', script=code+'\nprint("example finished")',
