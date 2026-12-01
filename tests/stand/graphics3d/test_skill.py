@@ -17,7 +17,7 @@ SKILL = 'threed-cad'
 
 
 class CadSkillStand(SkillsStandCase):
-    COPIES = COPIES + ('graphics3d', 'basic_tools', 'typhon_light', 'typhon_heavy', 'safe_shell', 'forwarding')
+    COPIES = COPIES + ('graphics3d', 'basic_tools', 'typhon_light', 'typhon_heavy', 'safe_shell', 'forwarding', 'images')
     TABLE = {name: {'critical': True} for name in COPIES}
 
     async def call_from_feed(self, agent, tool, **arguments):
@@ -179,3 +179,192 @@ class CadSkillStand(SkillsStandCase):
         seeded = await seeded_frame(17)
         self.assertEqual(seeded, await seeded_frame(17))
         self.assertNotEqual(seeded, await seeded_frame(18))
+
+    async def test_worker_measures_a_finished_shot(self):
+        for name in ('threed-lighting', 'images-color-diagnostics'):
+            await self.wait_skill(name)
+        self.allow_loud('roles.grouping_overflow')
+        self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
+        self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
+        worker = self.agent()
+        await self.call_module_async('roles', 'roles_set', worker, 'worker')
+        for name in ('threed-lighting', 'images-color-diagnostics'):
+            loaded = await self.call_from_feed(worker, 'load_skill', skill_name=name)
+            self.assertIn(f'Skill {name} loaded.', loaded.chunks[0].text)
+        lib = importlib.import_module('modules.images.lib.microimg')
+        pixels = lib.make_frame(4, 1, 'bgr8', bytes((90, 110, 255)) * 4)
+        with as_module('tester'):
+            png = self.acts.kernel_create_binary_chunk_from_bytes_atomic(
+                lib.encode_png(pixels), type_hint='image/png', extension='png')
+            self.acts.kernel_add_message_atomic(worker, Message((png,), author=worker))
+        measured = await self.tool(worker, 'image_color_diagnostics',
+                                   (('image', (png,)), ('rect', '2x1+1+0'), ('sampling', 'full')))
+        self.assertIn('255: 100% (2)', measured.text)
+
+    async def test_worker_font_file_and_bundled_fallback(self):
+        from modules.graphics3d.lib import micro3d
+        skill = 'threed-modeling'
+        await self.wait_skill(skill)
+        self.allow_loud('roles.grouping_overflow')
+        self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
+        self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
+        worker = self.agent()
+        await self.call_module_async('roles', 'roles_set', worker, 'worker')
+        await self.call_from_feed(worker, 'load_skill', skill_name=skill)
+        folder = Path(self.catalog().find(skill).folder) / 'scripts'
+        work = Path(self.workspace)
+        seed = 'extrude_editable_cyrillic_lettering'
+        example = 'load_font_file_with_fallback'
+
+        async def run(stem, **inputs):
+            bindings = {'destination': work, **inputs}
+            result = await self.call_from_feed(worker, 'run_python', packages='ThreeD',
+                                               script=(folder / (stem + '.py')).read_text(encoding='utf-8'),
+                                               inputs='\n'.join(f'{k}: {v}' for k, v in bindings.items()),
+                                               paths=f'{work} rw')
+            return '\n'.join(c.text for c in result.chunks if isinstance(c, TextChunk))
+
+        await run(seed)
+        source = work / (seed + '.m3d')
+        path = work / 'lettering.otf'
+        output = work / (example + '.m3d')
+        original = micro3d.Scene().fonts.face_bytes('sans', 'r')
+        for case, data in [('loaded', original), ('damaged', b'invalid font data'), ('missing', None)]:
+            with self.subTest(case=case):
+                if data is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(data)
+                answer = await run(example, source=source, font_path=path)
+                self.assertIn('Applied font:', answer)
+                restored = micro3d.decode_m3d(output.read_bytes()).scene
+                obj = next(n for n in restored.iter_nodes() if n.name == 'Raised lettering')
+                self.assertEqual(obj.payload.text, 'ОБЪЁМ')
+                self.assertGreater(restored.measure(obj).volume, 0)
+                if case == 'loaded':
+                    self.assertNotIn('Could not load', answer)
+                    self.assertNotIn(obj.payload.family, ('sans', 'serif'))
+                    self.assertEqual(restored.fonts.persist_args()['sources'][0][2], original)
+                else:
+                    self.assertIn('Could not load', answer)
+                    self.assertEqual(obj.payload.family, 'serif')
+                    self.assertFalse(restored.fonts.persist_args()['sources'])
+                output.unlink()
+
+        probe = """import bpy
+bpy.ops.object.text_add()
+label = bpy.context.object
+label.data.font = bpy.data.fonts["serif"]
+try:
+    label.m3d_params.set(family="Absent Family 707F1")
+except ValueError:
+    print("kept", label.data.font.name)
+try:
+    chosen = bpy.data.fonts["Absent Family 707F1"]
+except ValueError:
+    chosen = bpy.data.fonts["sans"]
+label.data.font = chosen
+print("applied", label.data.font.name)
+"""
+        result = await self.call_from_feed(worker, 'run_python', packages='ThreeD', script=probe)
+        answer = '\n'.join(c.text for c in result.chunks if isinstance(c, TextChunk))
+        self.assertIn('kept serif', answer)
+        self.assertIn('applied sans', answer)
+
+    async def test_stock_workers_discover_read_and_execute_examples(self):
+        from tests.base import ROOT
+        from modules.graphics3d.lib.micro3d import CADBody, decode_m3d
+        self.allow_loud('roles.grouping_overflow')
+        self.register(self.kernel, 'finish_task', arguments=(A('answer'), A('attachments', 'chunks', optional=True)))
+        self.register(self.kernel, 'set_my_name', arguments=(A('text'),))
+        workspace = Path(self.workspace)
+        seed = Path(ROOT, 'modules/graphics3d/.workspace_seed/3d/teapot_studio.m3d')
+        shutil.copyfile(seed, workspace / seed.name)
+        skills = ('cad', 'rendering', 'materials', 'lighting', 'modeling', 'detailing', 'looking', 'camera', 'diagnostics')
+        for suffix in skills:
+            name = 'threed-' + suffix
+            await self.wait_skill(name)
+            folder = Path(self.catalog().find(name).folder) / 'scripts'
+            worker = self.agent()
+            await self.call_module_async('roles', 'roles_set', worker, 'worker')
+            answer = await self.call_from_feed(worker, 'load_skill', skill_name=name)
+            def text(message):
+                return '\n'.join(c.text for c in message.chunks if isinstance(c, TextChunk))
+            self.assertIn('scripts/INDEX.md', text(answer))
+            self.assertNotIn('Bind destination to a writable', text(answer))
+            # The stock tree is listed under the launch root. The stand installs a second copy
+            # in a custom modules directory, where the known index exercises the portable read grant.
+            shipped = Path(ROOT, 'modules/graphics3d/.skills', name, 'scripts')
+            listed = await self.call_from_feed(worker, 'list_dir', path=str(shipped))
+            index = await self.call_from_feed(worker, 'read_file', path=str(folder / 'INDEX.md'))
+            self.assertFalse(self.allowed(worker, 'list_dir', {'path': str(shipped.parent.parent)}))
+            files = sorted(folder.glob('*.py'))
+            fixtures = ('prepare_studio_render_scene', 'extrude_dimensioned_profile')
+            files.sort(key=lambda f: f.stem not in fixtures)
+            self.assertGreaterEqual(len(files), 5)
+            for path in files:
+                with self.subTest(script=path.name):
+                    self.assertIn(path.name, text(listed))
+                    self.assertIn(path.name, text(index))
+                    read = await self.call_from_feed(worker, 'read_file', path=str(path))
+                    code = path.read_text(encoding='utf-8')
+                    self.assertEqual(code.splitlines()[2], '# example code')
+                    self.assertIn(code.strip().splitlines()[-1], text(read))
+                    inputs = [f'destination: {workspace}']
+                    if 'm3d.load(source' in code:
+                        fixture = code.split('inputs: source = readable path to ', 1)[1].split(' ', 1)[0]
+                        inputs.append(f'source: {workspace / fixture}')
+                    if path.stem == 'load_font_file_with_fallback':
+                        inputs.append(f'font_path: {workspace / "absent.ttf"}')
+                    if 'm3d.load(comparison' in code:
+                        inputs.append(f'comparison: {workspace / "shape_a_metal_highlight.m3d"}')
+                    result = await self.call_from_feed(worker, 'run_python', packages='ThreeD', script=code+'\nprint("example finished")',
+                                                       inputs='\n'.join(inputs), paths=f'{workspace} rw')
+                    self.assertIn('example finished', text(result))
+                    if 'm3d.save(' in code:
+                        restored = decode_m3d((workspace/(path.stem+'.m3d')).read_bytes()).scene
+                        self.assertGreater(len(list(restored.iter_nodes())), 1)
+
+        def output(stem):
+            return decode_m3d((workspace / (stem + '.m3d')).read_bytes()).scene
+
+        for stem, features in (
+            ('advanced_sector_with_countersinks', ['PlaneFeature', 'SketchFeature', 'Revolve', 'Hole']),
+            ('advanced_twin_rib_support', ['PlaneFeature', 'SketchFeature', 'Extrude', 'SketchFeature', 'Extrude']),
+        ):
+            scene = output(stem)
+            part, = [node for node in scene.iter_nodes() if isinstance(node.payload, CADBody)]
+            self.assertTrue(scene.measure(part).closed)
+            self.assertEqual([type(feature).__name__ for feature in part.payload.stack], features)
+            if stem == 'advanced_sector_with_countersinks':
+                surfaces = [type(face.surface).__name__ for face in part.payload.body().brep.faces()]
+                self.assertEqual(surfaces.count('ConeSurface'), 2)
+                self.assertEqual(surfaces.count('CylinderSurface'), 4)
+            else:
+                self.assertEqual(scene.measure(part).box, ((-20, -16, 0), (20, 16, 22)))
+                self.assertAlmostEqual(scene.measure(part).volume, 9368)
+
+        scene = output('extrude_editable_cyrillic_lettering')
+        text_node = next(node for node in scene.iter_nodes() if node.name == 'Raised lettering')
+        self.assertEqual(text_node.payload.text, 'ОБЪЁМ')
+        low, high = scene.measure(text_node).box
+        self.assertAlmostEqual(high[2] - low[2], 0.003)
+
+        cameras = {node.name: node for node in output('choose_three_quarter_view').cameras()}
+        hero, end = cameras['Hero'], cameras['EndOn']
+        self.assertEqual(hero.payload.focal_mm, end.payload.focal_mm)
+        self.assertAlmostEqual(hero.translation.z, end.translation.z)
+        self.assertAlmostEqual(math.hypot(hero.translation.x, hero.translation.y),
+                               math.hypot(end.translation.x, end.translation.y))
+        self.assertAlmostEqual(math.degrees(math.atan2(hero.translation.y, hero.translation.x)), -65, places=4)
+
+        for stem in ('preview_scene_lighting', 'proof_material_assignments'):
+            png = (workspace / (stem + '.png')).read_bytes()
+            self.assertEqual(png[:8], bytes.fromhex('89504e470d0a1a0a'))
+            self.assertEqual(struct.unpack_from('>II', png, 16), (144, 96))
+        self.assertIn('<svg', (workspace / 'export_hidden_line_drawing.svg').read_text(encoding='utf-8'))
+
+        rejected = await self.call_from_feed(worker, 'run_python', packages='ThreeD',
+                                              script='# example code\nimport requests')
+        self.assertIn('requests', text(rejected))
+        self.assertIn('not available', text(rejected))

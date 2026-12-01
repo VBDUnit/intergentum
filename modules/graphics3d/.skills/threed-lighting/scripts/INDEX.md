@@ -1,0 +1,37 @@
+# Runnable threed-lighting examples
+
+Use `set_world` from `threed-rendering` for a world adjustment. To balance several sources, edit them together in the saved scene and compare the same camera.
+
+Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
+
+The studio fixture comes from `threed-rendering/scripts/prepare_studio_render_scene.py`. The plate comes from `threed-cad/scripts/extrude_dimensioned_profile.py`. Load the corresponding skill to read its fixture, or use your own named scene as described in the script.
+
+- [fill_a_shadow_without_flattening.py](fill_a_shadow_without_flattening.py) — Add a broad, weak camera-side fill. Look for detail in the contact-side shadow.
+- [light_a_warm_room_with_cool_window.py](light_a_warm_room_with_cool_window.py) — Compare a warm practical with daylight from the other side of a tabletop.
+- [separate_a_dark_subject_with_rim.py](separate_a_dark_subject_with_rim.py) — Lift the silhouette on the right with a narrow edge light; retain the shadow side.
+- [shape_a_metal_highlight.py](shape_a_metal_highlight.py) — Turn a broad panel into a long reflection on metal. Compare the same camera.
+- [size_area_key_by_distance.py](size_area_key_by_distance.py) — Double distance and panel size while preserving incident light on the subject.
+
+## Visual comparison
+
+![Rendered examples](../assets/comparison.png)
+
+Compare the outline of the key reflection and the brightness on the shadow side. The last panel keeps the angular size and approximately the brightness of the first.
+
+In reading order, the corresponding scripts are [prepare_studio_render_scene](../../threed-rendering/scripts/prepare_studio_render_scene.py), [shape_a_metal_highlight](shape_a_metal_highlight.py), [fill_a_shadow_without_flattening](fill_a_shadow_without_flattening.py), [light_a_warm_room_with_cool_window](light_a_warm_room_with_cool_window.py), [separate_a_dark_subject_with_rim](separate_a_dark_subject_with_rim.py), [size_area_key_by_distance](size_area_key_by_distance.py).
+
+For the comparison below, run [choose_three_quarter_view.py](../../threed-camera/scripts/choose_three_quarter_view.py) on the seeded `3d/teapot_studio.m3d`. Use that saved revision as the input to [separate_a_dark_subject_with_rim.py](separate_a_dark_subject_with_rim.py). Render Hero in both versions.
+
+![Teapot with the studio key, then with the added rim panel](../assets/teapot-rim.png)
+
+The added panel picks up the right edge of the lid and body. It also lights the floor behind the spout. If that patch draws more attention than the silhouette, narrow or redirect the rim and recheck this camera.
+
+## Studio studies
+
+Compare key position, shadow and colour in the radio studio.
+
+- [key-position.jpg](../assets/key-position.jpg)
+- [night-radio.jpg](../assets/night-radio.jpg)
+- [radio-flat.m3d](../examples/radio-flat.m3d)
+- [radio-hero.m3d](../examples/radio-hero.m3d)
+- [radio-night.m3d](../examples/radio-night.m3d)

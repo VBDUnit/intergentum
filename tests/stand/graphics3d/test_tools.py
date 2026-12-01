@@ -55,6 +55,36 @@ class _ToolCalls(Graphics3dStandCase):
 class ToolsStand(_ToolCalls):
     # --- scene_new ---
 
+    async def test_report_and_visible_pixels_from_the_same_camera(self):
+        s = self.m3d.Scene()
+        s.add_box(name='front',translation=(0,0,-3))
+        s.add_box(name='hidden',translation=(0,0,-6))
+        s.add_box(name='behind',translation=(0,0,3))
+        s.add_box(name='beside',translation=(10,0,-3))
+        s.add_camera(self.m3d.PerspectiveCamera(near=.1,far=12),name='Hero')
+        s.add_light(self.m3d.PointLight(intensity=2e6),name='Hot',translation=(0,1,-3))
+        self.attach('rig',self.m3d.encode_m3d(s))
+        text,_ = await self.answer('analyze_model',scene='rig.m3d',camera='active',object_name='hidden',
+                                   resolution_x='160',resolution_y='120')
+        for part in ('Hero, 160×120','subject hidden: in frame','behind camera','outside frame','Hot: POINT',
+                     'high power for this distance'):
+            self.assertIn(part,text)
+        text, (frame,) = await self.answer('get_viewport_screenshot',scene='rig.m3d',camera='Hero',level='OBJECT',
+                                            markup='true',hardware='false',max_size='160',
+                                            resolution_x='160',resolution_y='96')
+        raw = frame.meta.find_visible('images.raw')[1]
+        self.assertEqual((raw['width_px'], raw['height_px']), (160, 96))
+        self.assertNotIn('Color samples',text)
+        visible = frame.meta.find_visible('graphics3d.manifest')[1]
+        self.assertTrue(any(v['node']=='front' or v['name']=='front' for v in visible.values()),visible)
+        self.assertFalse(any(v['node']=='hidden' or v['name']=='hidden' for v in visible.values()),visible)
+        text,_ = await self.answer('get_viewport_screenshot',scene='rig.m3d',camera='Hero',markup='false',
+                                   hardware='false',max_size='96')
+        self.assertIn('Color samples',text)
+        text,_ = await self.answer('render_scene',scene='rig.m3d',camera='Hero',engine='RAYCAST',
+                                   resolution_x='64',resolution_y='48')
+        self.assertIn('Color samples',text)
+
     async def test_new_scene_is_an_empty_m3d_with_the_mask_container_and_units(self):
         text, (scene,) = await self.answer('scene_new', name='robot', unit='0.001')
         self.assertEqual(scene.type_hint, 'model/x-m3d')

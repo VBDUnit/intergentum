@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+# example code
+# Advanced — revolve a 120-degree ring sector and drill two seated through holes.
+# run_python • packages="ThreeD" • starts a new fixture
+# Bind destination to a writable workspace folder in inputs; give source read access when supplied.
+import bpy, m3d
+bpy.ops.wm.read_factory_settings(use_empty=True)
+
+import math
+import cadquery as cq
+bpy.context.scene.unit_settings.scale_length = 0.001
+# In an axial section the first coordinate is the part radius and the second is height.
+profile = [(20, 0), (40, 0), (40, 8), (20, 8)]
+part = cq.Workplane("XZ").polyline(profile).close().revolve(120, (0, 0), (0, 1))
+# Project the rotation axis onto the upper face to keep a stable polar datum.
+top = part.faces(">Z").workplane(origin=(0, 0, 0))
+centres = [(30 * math.cos(math.radians(a)), 30 * math.sin(math.radians(a))) for a in (-150, -90)]
+# Ø8 over Ø4 with a 90° cone cuts 2 mm axially; 6 mm of cylindrical wall remains.
+part = top.pushPoints(centres).cskHole(4, 8, 90)
+print(part.history())
+
+# Save a new revision so the input remains available.
+m3d.save(destination + "/advanced_sector_with_countersinks.m3d")

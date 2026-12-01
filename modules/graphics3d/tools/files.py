@@ -153,7 +153,7 @@ async def merge_into(target, target_name, other, object_name, place):
     made = await effector('processor_model_apply').invoke_async(
         target, {'steps': [dict(place, op='merge', data=bytes(await other.read_all_async()), name=object_name)]})
     result = named(made, target_name)
-    lines = [changed_text(visible(target) or target_name, result)]
+    lines = [changed_text(visible(target) or target_name)]
     return '\n'.join(lines + report_text(made)), result
 
 

@@ -27,9 +27,9 @@ from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
 COPIES = ('graphics3d', 'files')
-DOORS = ('run_python', 'run_shell_command', 'describe_package')
+DOORS = ('run_python', 'run_shell_command', 'describe_package', 'list_dir')
 SKILLS = ('threed-modeling', 'threed-cad', 'threed-detailing', 'threed-rendering', 'threed-looking',
-          'threed-camera', 'threed-lighting', 'threed-diagnostics')
+          'threed-camera', 'threed-lighting', 'threed-diagnostics', 'threed-materials')
 _SET = []
 
 
@@ -225,6 +225,9 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
             with self.subTest(tool=name):
                 declared = {argument.name for argument in tools[name].arguments}
                 self.assertEqual(set(right['arguments']), declared)
+        materials = {right['tool'] for right in self.rights('threed-materials')}
+        self.assertEqual(materials - set(DOORS), {'set_material', 'set_material_nodes', 'set_texture',
+                                                  'get_object_info', 'get_viewport_screenshot'})
         looking = {right['tool'] for right in self.rights('threed-looking')}
         self.assertTrue(looking <= module | set(DOORS))
         for skill in SKILLS:
@@ -238,6 +241,21 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
         cad = {name for name, tool in tools.items() if tool.group == 'scene_cad'}
         self.assertTrue(cad <= {right['tool'] for right in self.rights('threed-cad')})
         self.assertFalse(cad & (modeling | looking))
+
+    async def test_each_example_listing_is_scoped_to_its_skill(self):
+        for skill in SKILLS:
+            right, = (r for r in self.rights(skill) if r['tool'] == 'list_dir')
+            arguments = self.kernel.tools.kernel_get_tool_info_atomic('list_dir').arguments
+            self.assertEqual(set(right['arguments']), {a.name for a in arguments})
+            for arg in arguments:
+                if arg.name == 'path':
+                    pattern = right['arguments']['path']['constraint'].replace('{{global.kernel_local_launch_dir}}', ROOT)
+                    tree = self.kernel.rules.kernel_parse_assertion_tree_non_atomic(pattern, format='yaml', strict=True)
+                    folder = os.path.join(ROOT, 'modules', 'graphics3d', '.skills', skill)
+                    self.assertTrue(await self.passes(tree, os.path.join(folder, 'scripts')))
+                    self.assertFalse(await self.passes(tree, folder))
+                elif arg.default is not None:
+                    self.assertTrue(await self.passes(self.tree(right, arg.name), arg.default))
 
     async def test_every_tree_loads_strictly_and_defaults_pass(self):
         tools = self.tools()

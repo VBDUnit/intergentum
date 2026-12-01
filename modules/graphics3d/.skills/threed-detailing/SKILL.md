@@ -10,13 +10,34 @@ Curves, modifiers and mesh repair on top of `threed-modeling`: load that skill f
 and checks hold here. Every edit answers with a report, contacts and a new version — pass the selected verified name in `scene`.
 After each batch, inspect the saved version with labelled views before continuing.
 
+## Choosing an operation
+
+Use `set_modifier` to adjust an existing stack item. Use a short script when related details share a placement or spacing rule.
+
+Before writing a manual implementation, use `list_tools()` to find the group, then `list_tools(group=…)` for its tools. For a script, inspect
+`describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
+Omit `section` for the package index. Use a ready tool or command when it covers the operation.
+Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
+For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
+At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call (load `threed-looking`). Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
+
+## Runnable examples
+
+When you need a starting point, use the installed folder from the skill-load message.
+List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read one matching
+`.py` with `read_file` and pass its **text** to `run_python(script=…, packages="ThreeD")`.
+The index also links the rendered comparison.
+Bind the inputs named in its header and give the source read access and the destination write access.
+For a fresh revision use a new destination or filename. Keep the saved input for a retry.
+
+For an inscription on an existing part, load `threed-modeling` and read its `scripts/load_font_file_with_fallback.py`. The example changes only the font of the editable text object.
+
 ## Working with scene versions
 
 This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
-Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — the housing is closed”.
 If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the bevel cuts through the thin wall, repeat the corrected bevel with `scene="scene (2).m3d"`, the input to that batch. In `run_python`, attach that same file and load it before editing.
@@ -674,6 +695,59 @@ tools:
               max: 64
             - assert: str.chars_only_from
               chars: "0123456789.,-+e[] "
+  - tool: list_dir
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.kernel_local_launch_dir}}/modules/graphics3d/.skills/threed-detailing/scripts"
+      filter:
+        constraint: |
+          assert: str.value_in
+          values: ["*", "*.py"]
+          case_sensitive: false
+      max_depth:
+        constraint: |
+          assert: str.value_in
+          values: ["1"]
+          case_sensitive: false
+      max_lines:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 100
+      max_line_length:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 64
+                max: 1000000
+      format:
+        constraint: |
+          assert: str.value_in
+          values: ["text"]
+          case_sensitive: false
   - tool: run_python
     arguments:
       script:

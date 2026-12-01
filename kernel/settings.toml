@@ -222,6 +222,11 @@ fs_watch_fingerprint_limit = 4096
 #@ title = { ru = "Потолок наблюдателей", en = "Watcher limit" }
 fs_watch_limit = 64
 
+#@ title = { ru = "Защита файлов с несколькими жёсткими именами", en = "Protect files with multiple hard links" }
+#@ help.ru = "Запрещает файловым актам менять содержимое обычного файла, у которого несколько жёстких имён."
+#@ help.en = "Refuse content changes through filesystem acts when a regular file has multiple hard links."
+fs_deny_multilink_write = true
+
 #@ title = { ru = "Потолок защищённого чтения, байт", en = "Protected read ceiling, bytes" }
 #@ help.ru = """Самый большой файл, который акт защищённого чтения (fs.binary.read_protected) читает целиком: проверка
 #@ «обычный файл» и чтение по одному дескриптору, без окна для подмены файла. Больше — отказ."""

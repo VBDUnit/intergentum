@@ -26,6 +26,7 @@ from kernel.acts.results import (DirEntry, DriveInfo, FileInfo, LINK_KIND_DIR, L
                                  WATCH_RENAMED)
 from kernel.acts.builtin.fs.tree_watch import (TREE_BATCH, tree_begin, tree_finish, tree_next, watch_begin,
                                                watch_finish, watch_next)
+from kernel.acts.builtin.fs.write_handle import open_file
 from sync.threads import run_blocking, run_blocking_acquire
 
 READ = ('filesystem', 'local')
@@ -47,19 +48,19 @@ def file_read(path):
         raise diag(error, path) from None
 
 
-def file_write(path, data, overwrite=True):
+def file_write(deny_multilink, path, data, overwrite=True):
     check_bytes(data)
     try:
-        with open(check_path(path), 'wb' if overwrite else 'xb') as f:
+        with open_file(check_path(path), 'wb' if overwrite else 'xb', deny_multilink) as f:
             return f.write(data)
     except OSError as error:
         raise diag(error, path) from None
 
 
-def file_append(path, data):
+def file_append(deny_multilink, path, data):
     check_bytes(data)
     try:
-        with open(check_path(path), 'ab') as f:
+        with open_file(check_path(path), 'ab', deny_multilink) as f:
             return f.write(data)
     except OSError as error:
         raise diag(error, path) from None
@@ -134,14 +135,23 @@ def file_exists(path):
 
 # --- fs.file.session.* (живой файл в карантине под талоном) ---
 
-def session_open(path, mode='read', *, quarantine):
+def session_open(deny_multilink, path, mode='read', *, quarantine):
+    handle = _open_session_file(path, mode, deny_multilink)
+    return _issue_file(quarantine, handle)
+
+
+def _open_session_file(path, mode, deny_multilink):
     if mode not in _MODES:
         raise ActRefusedValueError(f'режим сессии — одно из {sorted(_MODES)}, получено {mode!r}')
+    return _open_for(path, _MODES[mode], deny_multilink)
+
+
+def _issue_file(quarantine, handle):
     try:
-        handle = open(check_path(path), _MODES[mode])
-    except OSError as error:
-        raise diag(error, path) from None
-    return quarantine.issue_talon(handle)
+        return quarantine.issue_talon(handle)
+    except BaseException:
+        handle.close()
+        raise
 
 
 def session_read(talon, length=-1, *, quarantine):
@@ -283,18 +293,18 @@ def binary_read_protected(path, max_size):
         os.close(fd)
 
 
-def binary_write(path, data, overwrite=True):
-    return file_write(path, data, overwrite)
+def binary_write(deny_multilink, path, data, overwrite=True):
+    return file_write(deny_multilink, path, data, overwrite)
 
 
-def binary_append(path, data):
-    return file_append(path, data)
+def binary_append(deny_multilink, path, data):
+    return file_append(deny_multilink, path, data)
 
 
-def binary_patch(path, offset, data):
+def binary_patch(deny_multilink, path, offset, data):
     check_bytes(data)
     try:
-        with open(check_path(path), 'r+b') as f:
+        with open_file(check_path(path), 'r+b', deny_multilink) as f:
             f.seek(offset)
             return f.write(data)
     except OSError as error:
@@ -412,9 +422,9 @@ def binary_check_filled(path, byte_value, chunk_size=CHUNK_SIZE):
 
 # --- fs.binary.stream_read.* / stream_write.* (асинхронные тройки, шаг — в пуле) ---
 
-def _open_for(path, mode):
+def _open_for(path, mode, deny_multilink=True):
     try:
-        return open(check_path(path), mode)
+        return open_file(check_path(path), mode, deny_multilink)
     except OSError as error:
         raise diag(error, path) from None
 
@@ -438,10 +448,11 @@ async def stream_read_finish(talon, *, quarantine):
     return None
 
 
-async def stream_write_begin(path, overwrite=True, *, quarantine):
-    handle = await run_blocking_acquire(_open_for, path, 'wb' if overwrite else 'xb', release=close_handle,
+async def stream_write_begin(deny_multilink, path, overwrite=True, *, quarantine):
+    handle = await run_blocking_acquire(_open_for, path, 'wb' if overwrite else 'xb', deny_multilink,
+                                        release=close_handle,
                                         sanity=step_sanity(STEP_DEADLINE), release_sanity=step_sanity(STEP_DEADLINE))
-    return quarantine.issue_talon(handle)
+    return _issue_file(quarantine, handle)
 
 
 async def stream_write_next(talon, data, *, quarantine):
@@ -460,11 +471,11 @@ async def stream_write_finish(talon, *, quarantine):
 async def file_read_async(path):
     return await run_blocking(file_read, path, sanity=step_sanity(STEP_DEADLINE))
 
-async def file_write_async(path, data, overwrite=True):
-    return await run_blocking(file_write, path, data, overwrite, sanity=step_sanity(STEP_DEADLINE))
+async def file_write_async(deny_multilink, path, data, overwrite=True):
+    return await run_blocking(file_write, deny_multilink, path, data, overwrite, sanity=step_sanity(STEP_DEADLINE))
 
-async def file_append_async(path, data):
-    return await run_blocking(file_append, path, data, sanity=step_sanity(STEP_DEADLINE))
+async def file_append_async(deny_multilink, path, data):
+    return await run_blocking(file_append, deny_multilink, path, data, sanity=step_sanity(STEP_DEADLINE))
 
 async def file_info_async(path):
     return await run_blocking(file_info, path, sanity=step_sanity(STEP_DEADLINE))
@@ -482,8 +493,10 @@ async def file_delete_async(path):
 async def file_exists_async(path):
     return await run_blocking(file_exists, path, sanity=step_sanity(STEP_DEADLINE))
 
-async def session_open_async(path, mode='read', *, quarantine):
-    return await run_blocking(functools.partial(session_open, path, mode, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
+async def session_open_async(deny_multilink, path, mode='read', *, quarantine):
+    handle = await run_blocking_acquire(_open_session_file, path, mode, deny_multilink, release=close_handle,
+                                        sanity=step_sanity(STEP_DEADLINE), release_sanity=step_sanity(STEP_DEADLINE))
+    return _issue_file(quarantine, handle)
 
 async def session_read_async(talon, length=-1, *, quarantine):
     return await run_blocking(functools.partial(session_read, talon, length, quarantine=quarantine), sanity=step_sanity(STEP_DEADLINE))
@@ -524,14 +537,14 @@ async def binary_read_async(path, offset=0, length=None):
 async def binary_read_protected_async(path, max_size):
     return await run_blocking(binary_read_protected, path, max_size, sanity=step_sanity(STEP_DEADLINE))
 
-async def binary_write_async(path, data, overwrite=True):
-    return await run_blocking(binary_write, path, data, overwrite, sanity=step_sanity(STEP_DEADLINE))
+async def binary_write_async(deny_multilink, path, data, overwrite=True):
+    return await run_blocking(binary_write, deny_multilink, path, data, overwrite, sanity=step_sanity(STEP_DEADLINE))
 
-async def binary_append_async(path, data):
-    return await run_blocking(binary_append, path, data, sanity=step_sanity(STEP_DEADLINE))
+async def binary_append_async(deny_multilink, path, data):
+    return await run_blocking(binary_append, deny_multilink, path, data, sanity=step_sanity(STEP_DEADLINE))
 
-async def binary_patch_async(path, offset, data):
-    return await run_blocking(binary_patch, path, offset, data, sanity=step_sanity(STEP_DEADLINE))
+async def binary_patch_async(deny_multilink, path, offset, data):
+    return await run_blocking(binary_patch, deny_multilink, path, offset, data, sanity=step_sanity(STEP_DEADLINE))
 
 async def binary_probe_async(path, count=512):
     return await run_blocking(binary_probe, path, count, sanity=step_sanity(STEP_DEADLINE))
@@ -597,11 +610,24 @@ WATCHED = {
 }
 
 
+# Только тела, открывающие файл для изменения, получают политику ядра первым внутренним аргументом.
+_WRITE_OPENS = frozenset((
+    act_names.FS_FILE_WRITE_ACT_NAME, act_names.FS_FILE_APPEND_ACT_NAME, act_names.FS_FILE_SESSION_OPEN_ACT_NAME,
+    act_names.FS_BINARY_WRITE_ACT_NAME, act_names.FS_BINARY_APPEND_ACT_NAME, act_names.FS_BINARY_PATCH_ACT_NAME,
+    act_names.FS_BINARY_STREAM_WRITE_BEGIN_ACT_NAME,
+))
+
+
 def _guard(kernel, act_name, *args, call_body, raise_external_touched):
     """Обёртка акта (внутренняя среда, замыкание над ядром легально): своп-файл или файл защищённых настроек
     модуля → отказ, файл под блоком-ссылкой
     при изменении → предупреждение или отказ по настройке; учёт записи для наблюдателя ФС; затем тело с теми же
     аргументами (0 или 1 раз)."""
+    if act_name in _WRITE_OPENS:
+        policy = kernel.settings.fs_deny_multilink_write if kernel is not None else True
+        call_body = functools.partial(call_body, policy)
+    if kernel is None:
+        return call_body(*args)
     if act_name == act_names.FS_BINARY_READ_PROTECTED_ACT_NAME and len(args) > 1 and isinstance(args[1], int):
         # Потолок ядра (`fs_read_protected_max_bytes`): аргумент его не поднимает — только опускает.
         args = (args[0], min(args[1], kernel.settings.fs_read_protected_max_bytes)) + tuple(args[2:])
@@ -706,7 +732,9 @@ def _notes(watch, role, args, paths, before):
 
 
 def _wrapper_for(kernel, name):
-    if kernel is None or (name not in GUARDED and name not in WATCHED):
+    if kernel is None and name not in _WRITE_OPENS:
+        return None
+    if name not in GUARDED and name not in WATCHED:
         return None
     return functools.partial(_guard, kernel, name)
 

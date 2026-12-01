@@ -381,6 +381,7 @@ A worker can access additional MCP tools through the `mcp` skill when those tool
 | import, export or convert an ACIS SAT file or exchange a solid with Inventor | worker | threed-modeling for import or conversion, threed-cad for making and exporting a dimensioned part |
 | solid defined by dimensioned profiles, feature locations, editable construction history or CAD exchange requirements | worker | threed-cad (+ threed-rendering for a final picture) |
 | model or convert a mesh or scene, organic shape, repeat or recursive form | worker | threed-modeling (+ threed-detailing for curves and modifiers, threed-rendering for a final picture) |
+| author or compare 3D surface finishes, textures or material assignments | worker | threed-materials (+ threed-lighting for reflections) |
 | beautiful or realistic 3D shot, studio lighting, deliberate composition | worker | threed-rendering + threed-lighting + threed-camera + threed-diagnostics |
 | what a 3D scene contains, sizes | reviewer | threed-looking |
 | what looks wrong in a 3D scene or render and why | reviewer | threed-diagnostics (+ threed-looking for scene inspection) |

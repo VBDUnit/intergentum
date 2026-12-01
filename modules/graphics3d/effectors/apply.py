@@ -27,7 +27,8 @@ from modules.graphics3d import formats
 from modules.graphics3d.effectors.cad import CAD_STEPS, sketch_svg_effector
 from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, SCENE_REVISION_KEY, Micro3dSession, body, find_node,
                                                  limits, multiplier_field)
-from modules.graphics3d.effectors.views import scene_of
+from modules.graphics3d.effectors.camera_report import camera_report
+from modules.graphics3d.effectors.views import lib_axes, scene_of
 from modules.graphics3d.lib import micro3d
 from modules.graphics3d.lib import micro3d_masks as masks
 from modules.graphics3d.lib.micro3d.core.errors import (DecodeError, LimitExceededError, MalformedError,
@@ -961,8 +962,12 @@ class DiagnosticsSession(Micro3dSession):
             kinds = sorted({str(item.code) for item in found})
         lines = ['bodies:'] + [f'  {line}' for line in measures or ['none']]
         lines += ['contacts:'] + [f'  {line}' for line in contacts or ['none: no body touches another']]
-        lines += ['check:'] + [f'  {line}' for line in findings or ['no problems found']]
+        check_title = 'check (scene defaults):' if parameters.get('camera') else 'check:'
+        lines += [check_title] + [f'  {line}' for line in findings or ['no problems found']]
         lines += [f'warning: {line}' for line in caught.texts()]
+        if parameters.get('camera'):
+            with lib_axes(scene):
+                lines.extend(camera_report(scene, parameters['camera'], name, parameters['width'], parameters['height']))
         return {'text': '\n'.join(lines), 'bodies': len(measures), 'contacts': len(contacts),
                 'findings': len(findings), 'kinds': kinds}
 
@@ -1079,7 +1084,9 @@ def effectors(settings):
                  output_schema=Schema((Field('value', 'list'), Field('text', 'str'))),
                  routable=False, cost=CODEC_COST, max_duration=CODEC_DURATION),
         Analyzer(name='analyzer_model_check', session=DiagnosticsSession, execution=EXECUTION_POOL_ONLY,
-                 input_types=formats.MODEL_HINTS, parameters=(Field('object', 'str', default=''), multiplier),
+                 input_types=formats.MODEL_HINTS, parameters=(Field('object', 'str', default=''), Field('camera', 'str', default=''),
+                             Field('width', 'int', default=settings.render.resolution_x),
+                             Field('height', 'int', default=settings.render.resolution_y), multiplier),
                  output_schema=Schema((Field('text', 'str'), Field('bodies', 'int'), Field('contacts', 'int'),
                                        Field('findings', 'int'), Field('kinds', 'list'))),
                  routable=False, cost=CODEC_COST, max_duration=CODEC_DURATION),
