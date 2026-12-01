@@ -155,6 +155,7 @@
     // Д-43: связь нарисована наконечниками на родословной — блик бежит по рёбрам пути (вместо волны по штрихам)
     const C = this.cfg, u = this.e.universe, a = this.bA[s], b = this.bB[s];
     if (C.lineageHeads && this.kind[s] === O.KIND.LINK && this.arrow[s] && A?.type === 'dash' &&
+        this.headA[s] <= 0 && this.headB[s] <= 0 &&
         u.gen[a] === this.gA[s] && u.gen[b] === this.gB[s] && C.edgeThick * this.e.camera.scale >= C.edgeMinThick &&
         u.lineagePath(a, b)) {
       if (this.cfg.lineageGlow === false) return false;
@@ -260,7 +261,12 @@
     const pool = this._dashPools();
     for (const k of ['sh', 'mn', 'gl', 'ar']) {
       const arr = st[k], f = from && from[k] != null ? from[k] : 0;
-      for (let j = f; j < arr.length; j++) { arr[j].el.style.display = 'none'; pool[k].push(arr[j]); }
+      for (let j = f; j < arr.length; j++) {
+        const rec = arr[j];
+        if (!rec) continue;   // У разных наконечников атласы могут быть готовы в разные кадры.
+        rec.el.style.display = 'none';
+        pool[k].push(rec);
+      }
       arr.length = Math.min(arr.length, f);
     }
   };
@@ -625,10 +631,12 @@
     if (!dom._ehList) dom._ehList = new Int32Array(64);
   };
   P._lineageLink = function (s, A, u, dom) {
+    // Ребро родословной умеет только обычные стрелки. Свой наконечник сохраняет дугу.
+    if (this.headA[s] > 0 || this.headB[s] > 0) return;
     const a = this.bA[s], b = this.bB[s];
     if (b < 0 || !this._linkEndAlive(a, this.gA[s]) || !this._linkEndAlive(b, this.gB[s])) return;
     const hA = this._headOf(A, this.headA[s]), hB = this._headOf(A, this.headB[s]);
-    if ((this.headA[s] >= 0 && !hA) || (this.headB[s] >= 0 && !hB)) return;   // наконечник ещё не загружен — дуга
+    if (!hA && !hB) return;
     const edges = this.lgE, at = s * 16;
     const path = u.lineagePath(a, b, edges, at);
     if (!path) return;
@@ -638,8 +646,6 @@
     for (let q = 0; q < k; q++) markLineageEdge(dom, edges[at + q], 4);
     if (up ? hA : hB) markLineageEdge(dom, edges[at + k - 1], 1);
     if (up ? hB : hA) markLineageEdge(dom, edges[at], 2);
-    if (hA && hA !== A.arrow) this._dashWarm(hA);
-    if (hB && hB !== A.arrow) this._dashWarm(hB);
     this._dashWarm(A);
   };
   P._lineageOff = function (dom) {
