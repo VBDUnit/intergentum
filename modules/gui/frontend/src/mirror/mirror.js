@@ -25,6 +25,7 @@ export function createMirror() {
   const link = createLink();
   const packs = [];
   const watchers = new Set();
+  const versionWatchers = new Set();
   const globalWatchers = new Map();   // имя глобальной → Set(fn)
   const moduleWatchers = new Map();   // имя модуля → Set(fn)
   const moduleFrameWatchers = new Map();   // имя модуля → Set(fn) — кадры состояния (I и список P)
@@ -49,6 +50,14 @@ export function createMirror() {
     return false;
   }
   let fsWatched = [];              // раскрытые папки дерева — последний набор (новому воркеру после перезапуска)
+  let kernelVersion = null;
+
+  function setKernelVersion(value) {
+    const version = typeof value === 'string' ? value.trim() || null : null;
+    if (version === kernelVersion) return;
+    kernelVersion = version;
+    for (const fn of versionWatchers) fn(version);
+  }
 
   const A = {
     cap: 0, present: null, sgen: null, flags: null, kind: null, emitter: null, room: null, root: null, created: null,
@@ -65,7 +74,18 @@ export function createMirror() {
     look: null,   // последние настройки вида для представлений, смонтированных после уведомления
     // управление источником
     sourceCfg: null,
-    start(source) { m.sourceCfg = { ...source }; m.paused = false; link.send({ type: 'start', source }); },
+    start(source) {
+      m.sourceCfg = { ...source };
+      m.paused = false;
+      setKernelVersion(null);
+      link.send({ type: 'start', source });
+    },
+    // Версия подключённого бекенда из hello, включая показ записи вместо живого мира.
+    watchKernelVersion(fn) {
+      versionWatchers.add(fn);
+      fn(kernelVersion);
+      return () => versionWatchers.delete(fn);
+    },
     paused: false,
     pause(on) { m.paused = on; link.send({ type: 'pause', on }); },
     resync() { link.send({ type: 'resync' }); },
@@ -158,7 +178,10 @@ export function createMirror() {
       bodyReqs.delete(msg.req);
       if (msg.ok) r.resolve(msg.bytes); else r.reject(new Error(msg.error));
     } else {
-      if (msg.type === 'notice' && msg.kind === 'hello') m.messageEditorRich = msg.value?.message_editor_rich !== false;
+      if (msg.type === 'notice' && msg.kind === 'hello') {
+        m.messageEditorRich = msg.value?.message_editor_rich !== false;
+        if (m.sourceCfg?.kind === 'backend') setKernelVersion(msg.value?.kernel_version);
+      }
       if (msg.type === 'notice' && msg.kind === NOTICE.MESSAGE_EDITOR_RICH) m.messageEditorRich = msg.value !== false;
       if (msg.type === 'notice' && msg.kind === NOTICE.LOOK) m.look = msg.value;
       const set = listeners.get(msg.type);

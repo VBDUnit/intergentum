@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-/* Тексты оболочки и переключателя языка. */
+/* Тексты окна и переключателя языка. */
 
 import { defineTexts } from '../core/lang/index.js';
+
+export const vbdAboutTexts = defineTexts('vbdAbout', {
+  title: { en: 'About {name}', ru: 'Об {name}' },
+  version: { en: 'Version: {version}', ru: 'Версия: {version}' },
+  subtitle: { en: 'Multimodal fractal\nsystem for agent swarms', ru: 'Роевая мультимодальная\nфрактальная агентная система' },
+  author: { en: '© 2026 Dmitry Moskvin (VBDUnit)', ru: '© 2026 Dmitry Moskvin (VBDUnit)' },
+  city: { en: 'Yekaterinburg', ru: 'Yekaterinburg' },
+});
 
 export const windowClockTexts = defineTexts('windowClock', {
   here: { ru: 'Здесь:', en: 'Frontend:' },

@@ -257,6 +257,7 @@ body { background: var(--app-bg); }
   border: 1px solid var(--line); border-radius: 8px; background: var(--app-bg); color: var(--ink); }
 .vbd-about h2 { margin: 0; padding-right: 72px; font-size: 22px; }
 .vbd-about p { margin: 0; }
+.vbd-about__version { font-size: 12px; opacity: .75; }
 .vbd-about .vbd-about__subtitle { white-space: pre-line; margin-bottom: 6px; }
 .vbd-about a { color: var(--ink); text-underline-offset: 2px; width: fit-content; }
 @media (prefers-reduced-motion: reduce) {

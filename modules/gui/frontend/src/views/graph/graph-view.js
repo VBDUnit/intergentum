@@ -90,7 +90,7 @@ export function createGraphView(params, ctx) {
       });
       engine.onThemeApplied = (name, palette) => applyPalette(palette);
       engine.attach(host);
-      vbd = installVbdMark(overlay);
+      vbd = installVbdMark(overlay, mirror);
       placeNavHint(host, mirror);       // подсказка навигации в левом нижнем углу графа
       zoom = installGraphZoom(engine, overlay);
       GraphRec.attach(engine);   // запись движений движка — прибор консоли «Запись»
