@@ -63,9 +63,14 @@ def spawn(argv, cwd=None, env=None, new_group=False, *, quarantine):
     if not isinstance(new_group, bool):
         raise ActRefusedValueError(f'proc.spawn: new_group — булево, получено {new_group!r}')
     own_group = new_group and hasattr(os, 'killpg')
+    options = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, bufsize=0)
     try:
-        process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   cwd=cwd, env=env, bufsize=0, start_new_session=own_group)
+        if new_group and getattr(os, 'name', None) == 'nt':
+            from . import windows_job
+            process = windows_job.spawn(argv, **options)
+            own_group = True
+        else:
+            process = subprocess.Popen(argv, start_new_session=own_group, **options)
     except OSError as error:
         raise OSError(f'proc.spawn: не удалось запустить {argv[0]!r}: {error}') from None
     # Признак своей группы живёт на объекте процесса: по нему `proc.kill(tree=True)` знает, что убивать есть что.
@@ -110,6 +115,10 @@ def kill(talon, tree=False, *, quarantine):
         if not getattr(process, 'own_group', False):
             raise ProcessTreeUnavailableError('proc.kill: tree=True — только для процесса, запущенного в своей группе '
                                               '(proc.spawn с new_group=True): потомков без группы надёжно не найти')
+        if hasattr(process, 'windows_job'):
+            from . import windows_job
+            windows_job.terminate(process.windows_job)
+            return not exited
         try:
             os.killpg(process.pid, SIGKILL)
         except ProcessLookupError:

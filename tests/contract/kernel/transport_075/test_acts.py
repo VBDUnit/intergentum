@@ -140,7 +140,7 @@ class ProcActsTest(TransportAsyncContractCase):
                 for talon in (h.stdin, h.stdout, h.stderr):
                     get(act_names.STDIO_CLOSE_ACT_NAME).run(talon)
 
-    @skipUnless(hasattr(os, 'killpg'), 'тесту нужна группа процессов POSIX')
+    @skipUnless(os.name == 'nt' or hasattr(os, 'killpg'), 'нужна поддержка групп процессов')
     async def test_kill_tree_kills_the_group_even_after_leader_exits(self):
         kernel = self.make_transport_kernel()
         get = kernel.acts.kernel_get_act_atomic

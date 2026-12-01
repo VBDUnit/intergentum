@@ -3,11 +3,11 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "3e286c54ba2fb28fd116a7ef04bf76ce"
+kernel_hash = "9bab1a4aef71b7b254eb1de95f2f5592"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
-"kernel/__init__.py" = "17ee5a1cc0d2ff9a7974f457d5e703c0"
+"kernel/__init__.py" = "7b3fb4813ef60738a1d2c2ba3214c457"
 "kernel/action_context.py" = "6b3e464b25fcf0a1ad6a422387ba1cac"
 "kernel/activities/__init__.py" = "aaba804d7f40f79e61752ca453e111ec"
 "kernel/activities/errors.py" = "1084744bc34ac6d039074f90c061eab9"
@@ -32,7 +32,8 @@ kernel_hash = "3e286c54ba2fb28fd116a7ef04bf76ce"
 "kernel/acts/builtin/global/pool.py" = "a49f15ddcc15ae2ca04380aa0a123ba4"
 "kernel/acts/builtin/global/requests.py" = "f503c22db02ea1d635dce78107dc37b5"
 "kernel/acts/builtin/global/store.py" = "4ca894b921e632d549ce7316db7c8110"
-"kernel/acts/builtin/proc/__init__.py" = "7bccf9e677d5c3c494e1022783586400"
+"kernel/acts/builtin/proc/__init__.py" = "873f8cec2a4e393a9afeea5fa2531c9c"
+"kernel/acts/builtin/proc/windows_job.py" = "c348de2482d79e109c18a49a70b03c2a"
 "kernel/acts/builtin/protected/__init__.py" = "74379b4caf747d41a80b8e2746d4e006"
 "kernel/acts/builtin/protected/keystore.py" = "9120e40622b634825e411ac378568928"
 "kernel/acts/builtin/providers.py" = "7ed93889b2dbfc1557d35a17f7fd72e9"

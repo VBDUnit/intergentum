@@ -240,7 +240,7 @@ class TerminateTest(TransportAsyncContractCase):
         self.assertNotIn('proc.kill_async', async_runs, 'вышедшего сам не убивают')
         self._assert_no_blocking_acts(sync_runs)
 
-    @skipUnless(hasattr(os, 'killpg'), 'тесту нужна группа процессов POSIX')
+    @skipUnless(os.name == 'nt' or hasattr(os, 'killpg'), 'нужна поддержка групп процессов')
     async def test_terminate_kills_the_hung_tree_and_returns_the_code(self):
         kernel = self.make_transport_kernel()
         sync_runs, async_runs = self._spy(kernel)
