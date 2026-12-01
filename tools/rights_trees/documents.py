@@ -39,8 +39,7 @@
 Режимы, которые код модуля умеет, а стоковая роль не включает (решение владельца 03.11):
 - `read_document.hidden=extract` (вытащить скрытый текст документа) — в перечне права его нет; для него заводится
   отдельная роль осознанно.
-- Формулы Excel (`formulas`) — обычный флаг: опасное режет тело белым списком функций (`modules/documents/formulas.py`),
-  не чёрный список в праве.
+- Флаг `formulas` разрешает запись проверенных формул Excel. Перечень функций и проверка ссылок принадлежат писателю SpreadsheetML.
 """
 import os
 import re
@@ -104,7 +103,8 @@ def module_lists():
         'chart_types': create.CHART_TYPES, 'chart_formats': create.CHART_FORMATS, 'legends': create.LEGENDS,
         'shape_formats': create.SHAPE_FORMATS, 'source_bytes': source_text.MAX_SOURCE_BYTES,
         'picture_bytes': schema.IMAGE_ATTACHMENT_BYTES,
-        'outputs': render.OUTPUTS, 'glyphs': render.GLYPHS, 'backgrounds': tuple(engine.NAMED_COLORS),
+        'single_outputs': render.SINGLE_OUTPUTS, 'outputs': render.OUTPUTS,
+        'glyphs': render.GLYPHS, 'backgrounds': tuple(engine.NAMED_COLORS),
         'plot_2d': engine.PLOT_2D, 'plot_3d': engine.PLOT_3D, 'plot_stat': engine.PLOT_STAT, 'themes': engine.THEMES,
         'shapes': engine.SHAPES, 'plot_formats': draw.FORMAT, 'projections_2d': draw.PROJECTIONS_2D,
         'projections_3d': draw.PROJECTIONS_3D, 'ecc': draw.ECC_LEVELS, 'barcodes': draw.BARCODES,
@@ -283,7 +283,10 @@ def edit_at():
              inner=any_of(values(('append',)), numbered(('row',), 1048576), cell)))
     replace = all_of(node('str.starts_with', prefix='text:', case_sensitive=False), length(6, NOTE_CHARS))
     return all_of(length(2, NOTE_CHARS),
-                  any_of(replace, numbered(('paragraph', 'slide'), PAGE_MAX), word, xlsx))
+                  any_of(all_of(node('str.starts_with', prefix='add-sheet:', case_sensitive=False),
+                                length(11, 41)),
+                         all_of(node('str.starts_with', prefix='add-slide:', case_sensitive=False),
+                                length(11, NOTE_CHARS)), replace, numbered(('paragraph', 'slide'), PAGE_MAX), word, xlsx))
 
 
 def shape_style():
@@ -392,7 +395,8 @@ def rights(lists, *, text_exports=False):
                               'format': values(lists['shape_formats']), 'text': text(0, NOTE_CHARS),
                               'style': shape_style()}),
         ('render_page', {'file_path': doc, 'page': integer(1, PAGE_MAX), **{k: v for k, v in render.items()
-                                                                             if k != 'file_path'}}),
+                                                                             if k != 'file_path'},
+                         'format': values(lists['single_outputs'])}),
         ('render_pages', {'file_path': doc, 'pages': pages, **{k: v for k, v in render.items() if k != 'file_path'},
                           'dpi': integer(36, 300)}),
         ('render_pages_overview', {'file_path': doc, 'pages': pages, 'columns': integer(0, 10),

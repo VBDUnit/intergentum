@@ -53,7 +53,7 @@ Write your script once with `write_file` in the temporary folder your role permi
   (research report) or `standard="gost-r-7.0.97"` (administrative document). PDF is the default and includes the
   ESKD frame and title block when you choose `standard="gost-2.105-eskd"`.
 - `edit_document` — return an edited copy. Use it to insert formatted content in Word, change values in Excel,
-  change the order of slides in PowerPoint, or replace text in any of the three formats.
+  add slides from an existing layout or change their order in PowerPoint, or replace text in any of the three formats.
 - `convert_document` — convert an Office document or build one from a Markdown, HTML or plain text file. For a
   source on disk, use `convert_document(file_path="draft.md", to="docx")`. The working-directory path is read
   automatically through `read_binary_file`. The `content` argument of `create_document` takes the markup itself.
@@ -63,6 +63,7 @@ Write your script once with `write_file` in the temporary folder your role permi
 - `plot_chart`, `plot_3d`, `plot_stat` — a chart as a picture; `add_office_chart`, `add_office_shape` — a native
   Office chart or shape whose data can be edited in Word, Excel or PowerPoint.
 - `render_formula` — a TeX formula as a picture; `generate_qr`, `generate_barcode`.
+- `render_page(file_path=…, page="2", format="layout")` — check one rendered page as text. Use its view page number. Word reports computed PAGE fields in headers and footers. Excel identifies the source sheet. The bounds check covers unclipped text origins and image corners. Use an image for other placement questions.
 - `render_pages_overview` — all pages small, to check what you made.
 - `get_metadata`, `read_document`, `render_page` — verify the page count, exact text and individual pages of the result.
 - For text files use `search_files`, `read_file`, `read_file_lines`, `read_file_part`, `get_markdown_toc` and
@@ -402,6 +403,22 @@ tools:
             - assert: bool.at_least_n
               n: 1
               inners:
+                - assert: bool.all
+                  inners:
+                    - assert: str.starts_with
+                      prefix: "add-sheet:"
+                      case_sensitive: false
+                    - assert: str.length_in_range
+                      min: 11
+                      max: 41
+                - assert: bool.all
+                  inners:
+                    - assert: str.starts_with
+                      prefix: "add-slide:"
+                      case_sensitive: false
+                    - assert: str.length_in_range
+                      min: 11
+                      max: 1992
                 - assert: bool.all
                   inners:
                     - assert: str.starts_with
@@ -824,7 +841,7 @@ tools:
       format:
         constraint: |
           assert: str.value_in
-          values: [png, bmp, svg]
+          values: [png, bmp, svg, layout]
           case_sensitive: false
       glyphs:
         constraint: |
@@ -2431,6 +2448,30 @@ For PowerPoint, open `pptx.Presentation(path)`, update the relevant shapes on th
 a fresh output name and render those slides (see `pptx_more` and `references/pptx-layout.md`).
 For PDF page operations consult `pdf_more`.
 
+### Office XML and formatted additions in scripts
+
+Use `describe_package(package="Documents", section="office_xml")` for operations on the original
+document tree. Word and PowerPoint objects expose the public `element` property. A worksheet and
+its cells expose it too. Use `find` or `findall` for direct children, `get` and `set` for attributes,
+and `insert` or `append` for newly created elements. Use `partname` to identify the containing
+part and `related_part(rid)` to follow an internal XML relationship, for example to a native Excel
+table or a drawing. Reading `ws["Z99"].element` yields None for an absent cell. Use `ensure_element()` when you intend to create it. In PowerPoint, `shape.element.find("p:spPr")` inspects the shape's own properties. A placeholder can inherit geometry from its layout. Use the high-level API for values, formatting and image insertion.
+
+| Existing file | Append one formatted fragment | Verify after saving |
+|---|---|---|
+| Word | `doctools.append(source, output, "<p>Approved</p>")` | `docx.Document(output).paragraphs[-1].text` |
+| PowerPoint | `doctools.append(source, output, "<h1>Results</h1>", layout="#2")` | Open with `pptx.Presentation(output)` and inspect the new slide and its layout. |
+| Excel | `doctools.append(source, output, "<table><tr><td>12</td></tr></table>", sheet="Totals")` | `openpyxl.load_workbook(output)["Totals"]["A1"].value` |
+
+Declare the actual source and picture paths for reading. Save to a fresh writable path or
+`output_dir`, inspect the returned warnings, then reopen. For a print footer, native table
+or logo on the new worksheet, use the same HTML as `edit_document(at="add-sheet:…", …)`.
+For direct XML edits, `docx.oxml.OxmlElement`, `pptx.oxml.xmlchemy.OxmlElement` and
+`openpyxl.xml.functions.Element` construct elements. Word's `docx.oxml.ns.qn("w:val")`
+expands a namespace prefix. See the worked example in `references/docx-layout.md`.
+
+For Excel markup, ordinary HTML cell text retains a leading `=`. When a Markdown table in `<md>` contains a formula cell, creation defaults to literal text. Appending a sheet requires `formulas=True` to include formulas. For a literal in that fragment use `'=SUM(A1:A3)`. In a workbook script, assign `ws["B2"] = "=SUM(A1:A3)"` for a checked formula or `ws["B2"].set_text("=SUM(A1:A3)")` for literal text. Existing formulas survive edits elsewhere. SVG pictures are rasterized at their placement size. Pass `svg="vector"` to Word or slide `add_picture` to include the vector with its PNG fallback.
+
 ### Insert a picture
 
 Pass the picture in `objects` and put its exact visible name in the markup, including spaces and the extension.
@@ -2464,7 +2505,26 @@ For a text edit such as `at="text:original phrase"`, the replacement takes the f
 character. A replacement wholly inside a link keeps the destination. Choose an address suited to the
 object when the change needs to cross a hyperlink or a field.
 
+### Edit PowerPoint slides
+
+Use `at="text:Old phrase"` to replace text in a slide paragraph, including table cells and text split by formatting. The replacement takes the formatting of its first character. Keep the match within one hyperlink or ordinary text. Fields and manual line breaks bound the editable range.
+
+Use `at="slide:3"` with `content="to:1"` to move slide 3 to the beginning. An empty `content` removes it from the slide list.
+
+Append a slide to the current PPTX with `edit_document`. Choose its existing layout by name
+(`at="add-slide:Title and Content"`) or number (`at="add-slide:#2"`, starting at 1).
+Pass the slide body in `content`, e.g. `<h1>Results</h1><p>Revenue increased.</p>`.
+An unknown or ambiguous name returns the numbered choices. Use the resulting attachment for the next edit.
+
 ### Edit an existing Excel workbook
+
+Use `at="add-sheet:Sales"` with a sheet body such as `<table><tr><td>Revenue</td><td>125</td></tr></table>`
+to append a worksheet to the current workbook. Use a fresh sheet name. A plain table fills cells.
+For a native Excel table, use `<table name="SalesData" at="C2" table-style="TableStyleLight3">`
+with unique text column headings. Its range follows the data. Use `<print-footer>Page &amp;P</print-footer>`
+for a printed page number. A print logo goes in `<print-header><img src="logo.png" position="left"/></print-header>`
+with the actual image in `objects`. Ordinary headers and footers accept pictures at left, center or right.
+The first-page and even-page variants accept text and fields (`variant="first"` or `"even"`).
 
 Use `at="Sales!B7"` to set one cell on the Sales sheet. Other cells using the same text retain their values.
 Use `at="text:Old label"` to replace a phrase across the workbook, including phrases split across formatted

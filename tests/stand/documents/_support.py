@@ -9,9 +9,11 @@
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
 import importlib
+import io
 import os
 import shutil
 import tempfile
+import zipfile
 
 from tests.base import ROOT
 from tests._support.module_packages import load_modules
@@ -29,6 +31,15 @@ DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 PDF = 'application/pdf'
+
+
+def rewrite_ooxml(data, part, transform):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(buffer, 'w') as destination:
+        for member in source.infolist():
+            contents = source.read(member)
+            destination.writestr(member, transform(contents) if member.filename == part else contents)
+    return buffer.getvalue()
 
 
 def module_set(with_files=False):

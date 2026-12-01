@@ -30,13 +30,23 @@ Write your script once with `write_file` in the temporary folder your role permi
 - `get_metadata` — the format and the number of pages: look before reading.
 - `search_document` — find a phrase; `read_document` — read pages, or the parts that answer a question (`context`).
 - `find_documents` — search documents and supported archive members in a working-directory folder. Use `extensions` to narrow the search and check any skipped files.
-- `convert_document` — export one document to a Markdown or HTML attachment.
+- `convert_document` — export one document to a Markdown or HTML attachment. For Word, use HTML export
+  or `read_document(format="html")` to inspect hyperlinks, visible character formatting, formulas
+  as LaTeX, and merged cells by page. To inspect just
+  one Word page, use `read_document(format="html", pages="2", file_path="<name>")`.
 - `read_file`, `read_file_lines`, `read_file_part` — read Markdown and plain text from the working directory or a
   virtual file. `get_markdown_toc` lists headings. `read_markdown_section` reads a named section. `search_files`
   searches files by name or content. Use these on original files or an exported attachment in the feed.
 - Document tools accept the name of a visible attachment or a file path. A file in the working directory is read
   automatically through `read_binary_file`. For example, `read_document(file_path="reports/summary.docx")`.
 - `extract_tables` — table data; `extract_images` — the pictures inside. For PDF, `pages` selects the source pages.
+  For Excel, select a sheet by name. Each result names the sheet and its cell range. For PowerPoint,
+  select slides with `pages`. Each result names the slide and the table number on it. Use `format: csv`
+  for cell values, including punctuation and embedded line breaks. Location labels precede the CSV.
+- For a precise Office property, open the saved file with Documents and inspect the relevant object's
+  `element`. The `office_xml` section of `describe_package` documents namespace-aware child lookup and
+  attribute reads. `partname` identifies the package part, and `related_part(rid)` follows its internal XML links.
+- `render_page(file_path=…, page="2", format="layout")` — check one rendered page as text. Use its view page number. Word reports computed PAGE fields in headers and footers. Excel identifies the source sheet. The bounds check covers unclipped text origins and image corners. Use an image for other placement questions.
 - `render_page`, `render_pages`, `render_pages_overview` — pages as pictures, to see the layout.
 - `read_qr` — read QR codes and barcodes on a page or a picture.
 - `run_python_file` with `packages:` from Documents, Codes — reading in a script, written as with pypdf, python-docx,
@@ -443,7 +453,7 @@ tools:
       format:
         constraint: |
           assert: str.value_in
-          values: [png, bmp, svg]
+          values: [png, bmp, svg, layout]
           case_sensitive: false
       glyphs:
         constraint: |
@@ -1578,8 +1588,27 @@ Copy this checklist and tick items as you go:
 - [ ] 4. Layout matters (a form, a stamp, a signature) — `render_page(file_path="<name>", page="3")` and look.
 - [ ] 5. Verify, then report.
 
+For Word, omit `pages` when reading continuous Markdown body text. An explicit `pages="all"` reads every laid-out page, including its running header and footer. Use `pages="3-5"` for that inclusive range. The HTML tool also reads laid-out pages. In scripts, `doctools.read(path, as_="html")` exports the logical body. The shell command `pandoc in.docx -t html` also exports logical HTML. Long text can be exported to Markdown and read by line or heading. The per-call page limit in the render settings applies to images.
+
 Use physical page numbers in `pages` for PDF and the Intergentum page layout for DOCX. Use the presentation's slide
 number for PPTX. For XLSX pass the exact `sheet` name or the sheet's original workbook number in `pages`.
+Use `format="html"` to check a filled Excel cell's displayed value and base formatting. Look for its
+address in `data-cell`, its table region in `data-range`, and the sheet name in `data-name`.
+Read a linked cell’s label and destination together. HTML keeps the original workbook address in
+`data-location` for an internal link and the target in `href` or `data-href` for an external link.
+For mixed text formatting inside an Excel cell, inspect the ordered spans inside its `td`. CSV gives the displayed words together.
+For a merged cell, read its value at the top-left address and its full Excel range in `data-merge`.
+The HTML row and column spans describe the displayed fragment. Read the resulting cell style for supported conditional rules, including color scales. Data bars expose
+their fraction and color in `data-bar` and `data-bar-color`. Icon sets expose `data-icon-set` and the zero-based
+`data-icon-index`. Use the rendered sheet for drawings and graphic placement. Expression rules that require
+an Excel formula evaluator are outside both previews.
+
+For PowerPoint, use `read_document(format="html", pages="2")` to inspect slide 2.
+The section carries its slide number in `data-slide`. Use the heading for an explicitly marked title,
+`data-shape` for the source shape, and `data-table` for the table number on that slide.
+Paragraphs inside a cell preserve line breaks, stored field text, external text links and direct run formatting.
+For a merged cell, HTML gives the row and column spans on its top-left cell. CSV keeps the value at that position and leaves the covered positions empty.
+Colored shape text is checked against its backing, including the slide layout and master. Text with uncertain contrast is included by default. For example, a picture behind the text may prevent a reliable contrast check. HTML spans carry the resolved size, typeface, color and emphasis of shape text, including properties supplied by the layout, master and theme. Use the rendered slide to check placement.
 
 In SafeShell, `pdfinfo` gives the page count and available metadata. `pdftotext -f 3 -l 5 input.pdf -` sends a page range
 to the next command. Add `-layout` to keep the spacing between columns. `pdftoppm -png`, `pdftocairo -svg` and `pdfimages -png` handle page rendering and embedded images. Use `--help`

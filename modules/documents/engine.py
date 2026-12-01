@@ -16,6 +16,7 @@
 microread) даёт документу сразу содержимое, вид и правку."""
 import csv
 import io
+from html import escape
 from contextlib import closing
 from dataclasses import dataclass, replace
 
@@ -139,35 +140,53 @@ def page_indexes(spec, count):
 @dataclass(frozen=True)
 class _TextSection:
     unit: object
-    markdown: str
+    text: str
     hidden_found: bool = False
+    format: str = 'markdown'
 
 
-def _read_limits(hidden, marks, show_uncertain):
+def _read_limits(hidden, marks, show_uncertain, pptx_show_uncertain=None):
     microread = libs()[0]
     return microread.Limits(hidden=microread.HiddenConfig().all(microread.Mode(hidden)), hidden_marks=marks,
-                            block_mode='page', finding_notices=True, pdf_media=False, pdf_show_uncertain=show_uncertain)
+                            block_mode='page', finding_notices=True, pdf_media=False, pdf_show_uncertain=show_uncertain,
+                            pptx_show_uncertain=show_uncertain if pptx_show_uncertain is None else pptx_show_uncertain)
 
 
-def _source_texts(doc, pages):
+def _source_groups(doc, pages, accepted):
     microread = libs()[0]
     count = doc.source_unit_count() if pages else None
     picked = None if count is None else [index + 1 for index in page_indexes(pages, count)]
     doc.limits = replace(doc.limits, source_numbers=picked, source_boundaries=True)
     units = {}
-    masked = set()
     with closing(doc.iter_blocks()) as blocks:
         for block in blocks:
             if isinstance(block, microread.SourceUnit):
-                number = block.number
                 current = []
-                units[number] = (block, current)
-            elif isinstance(block, microread.TextBlock):
-                current.append(block.markdown)
-            elif isinstance(block, microread.FindingNotice) and block.category is microread.Category.MASKED:
-                masked.add(number)
-    order = units.values() if picked is None else (units[number] for number in picked)
-    return [_TextSection(unit, '\n\n'.join(texts), unit.number in masked) for unit, texts in order]
+                units[block.number] = (block, current)
+            elif isinstance(block, accepted):
+                current.append(block)
+    return units.values() if picked is None else (units[number] for number in picked)
+
+
+def _source_texts(doc, pages, *, native_html=False):
+    microread = libs()[0]
+    sections = []
+    accepted = (microread.TextBlock, microread.FindingNotice)
+    if native_html:
+        doc.limits = replace(doc.limits, source_html=True)
+        accepted += (microread.HtmlBlock,)
+    for unit, blocks in _source_groups(doc, pages, accepted):
+        texts = []
+        masked = False
+        for block in blocks:
+            if isinstance(block, microread.FindingNotice):
+                masked |= block.category is microread.Category.MASKED
+            elif native_html:
+                texts.append(microread.source_block_html(block))
+            else:
+                texts.append(block.markdown)
+        sections.append(_TextSection(unit, '\n\n'.join(texts), masked, 'html' if native_html else 'markdown'))
+    return sections
 
 
 def _docx_units(doc, pages):
@@ -178,21 +197,23 @@ def _docx_units(doc, pages):
         yield microread.SourceUnit(index + 1, 'page'), microviz.docx_page_source(view, index)
 
 
-def _docx_texts(doc, pages, hidden, indexed):
+def _docx_texts(doc, pages, hidden, indexed, fmt):
     from modules.documents import docx_text
     microread = libs()[0]
     sections = []
     mode = microread.Mode(hidden)
     mark = microread.findings_html if doc.limits.hidden_marks == 'html' else microread.findings_markdown
     for unit, blocks in _docx_units(doc, pages):
-        pieces = [docx_text.page_text(blocks, markdown=True, heading_offset=int(indexed))]
+        body = (docx_text.page_html(blocks, heading_offset=int(indexed)) if fmt == 'html' else
+                docx_text.page_text(blocks, markdown=True, heading_offset=int(indexed)))
+        pieces = [body]
         masked = False
         if mode is not microread.Mode.IGNORE:
             for kind, content in docx_text.page_findings(blocks):
                 finding = microread.Finding(kind, content, _section_label(unit))
                 masked |= finding.category is microread.Category.MASKED
                 pieces.append(mark(finding, mode, doc.organism))
-        sections.append(_TextSection(unit, '\n\n'.join(piece for piece in pieces if piece), masked))
+        sections.append(_TextSection(unit, '\n\n'.join(piece for piece in pieces if piece), masked, fmt))
     return sections
 
 
@@ -215,53 +236,60 @@ def _section_label(unit):
     return f'{label} — {name}' if name else label
 
 
-def _open_content(data, fmt, hidden, show_uncertain, password):
+def _open_content(data, fmt, hidden, show_uncertain, password, pptx_show_uncertain=None):
     microread = libs()[0]
     marks = 'html' if fmt == 'html' else 'markdown'
     try:
-        return microread.open(data, password=password, limits=_read_limits(hidden, marks, show_uncertain))
+        return microread.open(data, password=password, limits=_read_limits(hidden, marks, show_uncertain, pptx_show_uncertain))
     except Exception as error:
         if password is None and error_kind(error) == 'unsupported' and _looks_encrypted(data):
             raise Refusal('encrypted') from error
         raise
 
 
-def _text_sections(doc, pages, hidden, indexed, *, addressed=False):
+def _text_sections(doc, pages, hidden, indexed, *, fmt, addressed=False):
     if doc.format == 'docx':
-        if pages or indexed or addressed:
-            return _docx_texts(doc, pages, hidden, indexed)
+        if fmt == 'html' or pages or indexed or addressed:
+            return _docx_texts(doc, pages, hidden, indexed, fmt)
         return [_flat_docx_text(doc)]
-    return _source_texts(doc, pages)
+    return _source_texts(doc, pages, native_html=doc.format in ('xlsx', 'pptx') and fmt == 'html')
 
 
-def _section_markdown(section, indexed):
+def _section_text(section, indexed, native_html):
+    if native_html:
+        heading = f'<h1>{escape(_section_label(section.unit))}</h1>' if indexed else ''
+        content = heading + section.text
+        unit = section.unit
+        label = f' data-name="{escape(unit.name, quote=True)}"' if unit.name else ''
+        return f'<section data-{unit.kind}="{unit.number}"{label}>{content}</section>' if content else ''
     if indexed and section.unit is not None:
-        return f'# {_text(_section_label(section.unit))}\n\n{section.markdown}'
-    return section.markdown
+        return f'# {_text(_section_label(section.unit))}\n\n{section.text}'
+    return section.text
 
 
-def _serialize_text(doc, fmt, markdown):
-    if fmt == 'html':
-        return registry().need('markup', 'markdown').to_html(markdown, None, doc.organism)
-    return markdown
+def _serialize_text(doc, fmt, sections, indexed):
+    native_html = fmt == 'html' and all(section.format == 'html' for section in sections)
+    text = '\n\n'.join(_section_text(section, indexed, native_html) for section in sections)
+    if fmt == 'html' and not native_html:
+        return registry().need('markup', 'markdown').to_html(text, None, doc.organism)
+    return text
 
 
 def read(data, *, fmt='markdown', pages='', hidden='ignore', indexed=False, show_uncertain=True, password=None):
     """Текст документа и число выбранных исходных единиц."""
     doc = _open_content(data, fmt, hidden, show_uncertain, password)
-    sections = _text_sections(doc, pages, hidden, indexed)
-    pieces = [_section_markdown(section, indexed) for section in sections if indexed or section.markdown]
-    return {'text': _serialize_text(doc, fmt, '\n\n'.join(pieces)), 'format': doc.format, 'blocks': len(pieces),
+    sections = _text_sections(doc, pages, hidden, indexed, fmt=fmt)
+    pieces = [section for section in sections if indexed or section.text]
+    return {'text': _serialize_text(doc, fmt, pieces, indexed), 'format': doc.format, 'blocks': len(pieces),
             'hidden_found': any(section.hidden_found for section in sections)}
 
 
 def read_sections(data, *, fmt='markdown', pages='', hidden='ignore', indexed=False, show_uncertain=True):
     """Текст и адрес каждой исходной единицы, включая пустые страницы, слайды и листы."""
     doc = _open_content(data, fmt, hidden, show_uncertain, None)
-    for section in _text_sections(doc, pages, hidden, indexed, addressed=True):
+    for section in _text_sections(doc, pages, hidden, indexed, fmt=fmt, addressed=True):
         unit = section.unit
-        yield {'text': _serialize_text(doc, fmt, _section_markdown(section, indexed)),
-               'source': _section_label(unit),
+        yield {'text': _serialize_text(doc, fmt, [section], indexed), 'source': _section_label(unit),
                'source_unit': {'kind': unit.kind, 'number': unit.number, 'name': unit.name},
                'hidden_found': section.hidden_found}
 
@@ -294,25 +322,38 @@ def markdown_tables(text):
 def tables(data, *, pages='', table_format='markdown', show_uncertain=True, password=None):
     """Таблицы и исходная единица каждой таблицы."""
     doc = _open_content(data, 'markdown', 'ignore', show_uncertain, password)
-    if doc.format == 'docx':
+    literal = doc.format in ('xlsx', 'pptx')
+    if literal:
+        microread = libs()[0]
+        doc.limits = replace(doc.limits, source_tables=True)
+        sections = ((f'{_section_label(unit)} · {table.address}', table.rows)
+                    for unit, found in _source_groups(doc, pages, microread.SourceTable) for table in found)
+    elif doc.format == 'docx':
         from modules.documents import docx_text
-        sections = ((unit, docx_text.page_tables(blocks, markdown=table_format == 'markdown'))
-                    for unit, blocks in _docx_units(doc, pages))
+        sections = ((_section_label(unit), rows) for unit, blocks in _docx_units(doc, pages)
+                    for rows in docx_text.page_tables(blocks, markdown=table_format == 'markdown'))
     else:
-        sections = ((section.unit, markdown_tables(section.markdown)) for section in _source_texts(doc, pages))
+        sections = ((_section_label(section.unit), rows) for section in _source_texts(doc, pages)
+                    for rows in markdown_tables(section.text))
     made, locations = [], []
-    for unit, tables in sections:
-        for rows in tables:
-            locations.append(_section_label(unit))
-            made.append(_format_table(rows, table_format))
+    for location, rows in sections:
+        locations.append(location)
+        made.append(_format_table(rows, table_format, literal=literal))
     return {'tables': made, 'locations': locations, 'format': doc.format}
 
 
-def _format_table(rows, table_format):
+def _format_table(rows, table_format, *, literal=False):
     if table_format == 'csv':
         buffer = io.StringIO()
-        csv.writer(buffer, lineterminator='\n').writerows(rows)
+        csv.writer(buffer, lineterminator='\r\n' if literal else '\n').writerows(rows)
         return buffer.getvalue()
+    if literal:
+        md_escape = libs()[0].md_escape
+        def cell_text(value):
+            text = value.replace('\r\n', '\n').replace('\r', '\n')
+            return md_escape(escape(text, quote=False)).replace('\n', '<br>')
+
+        rows = [[cell_text(value) for value in row] for row in rows]
     lines = ['| ' + ' | '.join(rows[0]) + ' |', '|' + ' --- |' * len(rows[0])]
     lines += ['| ' + ' | '.join(row) + ' |' for row in rows[1:]]
     return '\n'.join(lines)
@@ -361,9 +402,15 @@ def info(data, password=None, *, brief=False):
         return {'format': doc.format, 'pages': count, 'encrypted': encrypted, 'has_media': doc.info.has_media,
                 'has_tables': None}
     view = open_viz(doc.bytes if doc.format != 'pdf' else data, password=password if doc.format == 'pdf' else None)
-    text = doc.markdown()
+    if doc.format in ('xlsx', 'pptx'):
+        table_doc = _open_content(data, 'markdown', 'ignore', True, password)
+        table_doc.limits = replace(table_doc.limits, source_tables=True)
+        with closing(table_doc.iter_blocks()) as blocks:
+            has_tables = any(isinstance(block, microread.SourceTable) for block in blocks)
+    else:
+        has_tables = bool(markdown_tables(doc.markdown()))
     return {'format': doc.format, 'pages': len(view.pages), 'encrypted': encrypted,
-            'has_media': bool(doc.images), 'has_tables': bool(markdown_tables(text))}
+            'has_media': bool(doc.images), 'has_tables': has_tables}
 
 
 def _looks_encrypted(data):
@@ -405,13 +452,13 @@ def search(text, query, *, whole_word=False, match_case=False, fold_yo=True, sni
     return found
 
 
-def search_document(data, query, *, pages='', snippet=160, limit=50, show_uncertain=True):
-    doc = _open_content(data, 'markdown', 'ignore', show_uncertain, None)
+def search_document(data, query, *, pages='', snippet=160, limit=50, show_uncertain=True, pptx_show_uncertain=None):
+    doc = _open_content(data, 'markdown', 'ignore', show_uncertain, None, pptx_show_uncertain)
     if doc.format == 'docx':
         from modules.documents import docx_text
         units = ((unit, docx_text.page_text(blocks, markdown=False)) for unit, blocks in _docx_units(doc, pages))
     else:
-        units = ((section.unit, section.markdown) for section in _source_texts(doc, pages))
+        units = ((section.unit, section.text) for section in _source_texts(doc, pages))
     matches = []
     for unit, text in units:
         remaining = limit - len(matches)
@@ -424,12 +471,14 @@ def search_document(data, query, *, pages='', snippet=160, limit=50, show_uncert
 
 # --- создание ---
 
-def made(content, *, to, markup='markdown', profile=None, images=None, objects=None):
+def made(content, *, to, markup='markdown', profile=None, images=None, objects=None, formulas=False):
     """Разметка → документ с байтами и предупреждениями. Писатель определяется выходным форматом."""
     _read, microooxml, _docx, micropdf, _viz = libs()
     if to in ('pptx', 'xlsx') and markup != 'html':
         raise Refusal('markdown_office', format=to)
     source = {'html': content} if markup == 'html' else {'markdown': content}
+    if to == 'xlsx':
+        source['formulas'] = formulas
     library = micropdf if to == 'pdf' else microooxml
     return library.create(to, profile=profile, images=images, objects=objects, require_complete=True, **source)
 
@@ -507,13 +556,19 @@ def edit(data, steps, password=None, *, images=None):
                 raise Refusal('edit_not_found', text=step['old'])
             done.append(count)
         elif op == 'set_cell':
-            commands.set_cell(step['sheet'] or _first_sheet(data, password), step['cell'], step['value'])
-            done.append(step['cell'])
+            sheet = step['sheet'] or _first_sheet(commands)
+            commands.set_cell(sheet, step['cell'], step['value'], formulas=step.get('formulas', False))
+            done.append(sheet + '!' + step['cell'])
+        elif op == 'append_slide':
+            done.append(commands.append_slide(step['layout'], step['content'], images=images))
+        elif op == 'append_sheet':
+            done.append(commands.append_sheet(step['name'], step['content'], images=images,
+                                               formulas=step['formulas']))
         elif op == 'append_row':
-            commands.append_row(step['sheet'] or _first_sheet(data, password), list(step['values']))
+            commands.append_row(step['sheet'] or _first_sheet(commands), list(step['values']), formulas=step.get('formulas', False))
             done.append(len(step['values']))
         elif op == 'delete_row':
-            commands.delete_row(step['sheet'] or _first_sheet(data, password), int(step['row']))
+            commands.delete_row(step['sheet'] or _first_sheet(commands), int(step['row']))
             done.append(step['row'])
         elif op == 'insert_paragraph':
             commands.insert_paragraph(int(step['index']), step['text'], style=step.get('style'))
@@ -548,13 +603,10 @@ def edit(data, steps, password=None, *, images=None):
     return doc.save(), doc.format, done, doc.warnings
 
 
-def _first_sheet(data, password=None):
-    """Первый лист книги с данными — для адреса ячейки без имени листа («B2»): заголовок листа в чтении microread
-    («### <лист> · A1:B9»). Не нашли — отказ: адрес с листом («Лист1!B2»)."""
-    microread = libs()[0]
-    for line in microread.open(data, password=password).markdown().splitlines():
-        if line.startswith('### ') and ' · ' in line:
-            return line[4:].rsplit(' · ', 1)[0].strip()
+def _first_sheet(commands):
+    name = commands.first_visible_sheet()
+    if name is not None:
+        return name
     raise Refusal('edit_sheet')
 
 
@@ -597,6 +649,18 @@ def source_count(data, password=None):
 
 def sheet_number(data, name):
     return libs()[0].open(data).sheet_number(name)
+
+
+def layout_facts(data, number):
+    """Факты одной страницы вида и её адрес в исходном документе."""
+    document = open_viz(data)
+    index, = page_indexes(str(number), len(document.pages))
+    viz = libs()[4]
+    facts = viz.page_layout_facts(document, index)
+    source, name = number, ''
+    if document.format in ('pptx', 'xlsx'):
+        source, name = viz.office_view_sources(document)[index]
+    return dict(facts, format=document.format, source=source, name=name)
 
 
 def render(data, *, pages='', dpi=150, out='png', glyphs='text', background=None, limit=0, password=None):

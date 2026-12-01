@@ -13,6 +13,7 @@ import shutil
 import tempfile
 import zipfile
 from base64 import b64decode
+from xml.etree import ElementTree as ET
 
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
@@ -122,6 +123,19 @@ class ShellDoorTest(ShellStandCase):
         self.assertEqual(self.read('Проверка.docx')[:2], b'PK')
         self.assertEqual(self.read('chosen.pdf')[:5], b'%PDF-')
 
+    async def test_pandoc_logical_word_and_native_excel_html(self):
+        from modules.documents import engine
+        for ext, markup, expected, absent in (
+                ('docx', '<header><p>Running title</p></header><p>Body</p>', 'Body', 'Running title'),
+                ('xlsx', '<workbook><sheet name="S"><table><tr><td style="color:#334455">A|B</td>'
+                 '</tr></table></sheet></workbook>', '#334455', 'Running title')):
+            self.put('source.' + ext, engine.create(markup, to=ext, markup='html'))
+            result = await self.call(f'pandoc "{self.work}/source.{ext}" -t html', 'pandoc', paths=f'{self.work} r')
+            text = self.text_of(result)
+            self.assertIn('[exit code: 0]', text)
+            self.assertIn(expected, text)
+            self.assertNotIn(absent, text)
+
     async def test_pandoc_word_profile_and_writer_diagnostics(self):
         work = self.work
         self.put('source.md', b'# Heading\n\nBody.')
@@ -170,6 +184,494 @@ class FacadeDoorTest(HeavyStandCase):
         _, answer = await self.call(script=script, packages=packages, paths=f'{self.work} rw')
         return self.text_of(answer)
 
+    async def test_formula_writes_from_a_script(self):
+        path = self.work + '/formula.xlsx'
+        frag = '<md>| =SUM(1,2) |</md>'
+        book = '<workbook><sheet name="Base">' + frag + '</sheet></workbook>'
+        result = await self.run_script(f"""
+from openpyxl import load_workbook
+doctools.create({path!r}, html={book!r})
+wb = load_workbook({path!r})
+ws = wb.active
+ws["B1"] = "=SUM(1,2)"
+ws["C1"].set_text("=SUM(1,2)")
+wb.save({path!r})
+""", 'Documents')
+        with zipfile.ZipFile(io.BytesIO(self.read('formula.xlsx'))) as z:
+            xml = ET.fromstring(z.read('xl/worksheets/sheet1.xml'))
+            formulas = [c.get('r') for c in xml.findall('.//{*}c') if c.find('{*}f') is not None]
+            self.assertEqual(formulas, ['B1'], result)
+        for script, reason in (
+                (f'doctools.append({path!r}, {path!r}, {frag!r}, sheet="New")', 'formulas=true'),
+                ('ws["B1"] = "=INDIRECT(A1)"', 'INDIRECT'),
+                ('ws["B1"].element.find("x:f").text = "INDIRECT(A1)"', 'INDIRECT')):
+            original = self.read('formula.xlsx')
+            result = await self.run_script(f'from openpyxl import load_workbook\nwb = load_workbook({path!r})'
+                                           f'\nws = wb.active\n{script}\nwb.save({path!r})', 'Documents')
+            self.assertIn(reason, result)
+            self.assertEqual(original, self.read('formula.xlsx'))
+        result = await self.run_script(f'doctools.append({path!r}, {path!r}, {frag!r}, sheet="New", formulas=True)', 'Documents')
+        with zipfile.ZipFile(io.BytesIO(self.read('formula.xlsx'))) as z:
+            self.assertEqual(ET.fromstring(z.read('xl/worksheets/sheet2.xml')).findtext('.//{*}f'), 'SUM(1,2)', result)
+
+    async def test_existing_foreign_formula_survives_an_unrelated_worksheet_edit(self):
+        from modules.documents import engine
+        markup = '<workbook><sheet name="Data"><md>| =SUM(1,2) |</md></sheet></workbook>'
+        base = engine.create(markup, to='xlsx', markup='html', formulas=True)
+        foreign = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(base)) as source, zipfile.ZipFile(foreign, 'w') as target:
+            for name in source.namelist():
+                data = source.read(name)
+                if name == 'xl/worksheets/sheet1.xml':
+                    data = data.replace(b'<f>SUM(1,2)</f>', b'<f>OTHERFUNC(1,2)</f><v>42</v>')
+                target.writestr(name, data)
+        path = self.work + '/foreign.xlsx'
+        self.put('foreign.xlsx', foreign.getvalue())
+        result = await self.run_script(f"""
+from openpyxl import load_workbook
+wb = load_workbook({path!r})
+ws = wb.active
+ws["B1"] = "Updated"
+print(ws["A1"].element.find("x:f").text)
+wb.save({path!r})
+""", 'Documents')
+        self.assertIn('OTHERFUNC(1,2)', result)
+        with zipfile.ZipFile(path) as z:
+            cell = ET.fromstring(z.read('xl/worksheets/sheet1.xml')).find('.//{*}c[@r="A1"]')
+            self.assertEqual(cell.findtext('{*}f'), 'OTHERFUNC(1,2)')
+            self.assertEqual(cell.findtext('{*}v'), '42')
+
+    async def test_changing_a_formula_invalidates_its_cached_result(self):
+        from modules.documents import engine
+        markup = '<workbook><sheet name="Data"><md>| =SUM(1,2) |</md></sheet></workbook>'
+        base = engine.create(markup, to='xlsx', markup='html', formulas=True)
+        part = 'xl/worksheets/sheet1.xml'
+        fixture = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(base)) as source, zipfile.ZipFile(fixture, 'w') as target:
+            for name in source.namelist():
+                data = source.read(name)
+                if name == part:
+                    root = ET.fromstring(data)
+                    cell = root.find('.//{*}c[@r="A1"]')
+                    cell.set('t', 'str')
+                    value = cell.find('{*}v')
+                    if value is None:
+                        value = ET.SubElement(cell, cell.tag[:-1] + 'v')
+                    value.text = 'cached'
+                    data = ET.tostring(root, encoding='utf-8')
+                target.writestr(name, data)
+        path = self.work + '/cache.xlsx'
+        for change, formula, cached in (
+                ('cell.element.find("x:f").text = "SUM(3,4)"', 'SUM(3,4)', None),
+                ('cell.value = "=SUM(3,4)"', 'SUM(3,4)', None),
+                ('cell.element.find("x:f").text = "SUM(1,2)"', 'SUM(1,2)', 'cached'),
+                ('cell.element.set("s", "0")', 'SUM(1,2)', 'cached')):
+            with self.subTest(change=change):
+                self.put('cache.xlsx', fixture.getvalue())
+                result = await self.run_script(f"""
+from openpyxl import load_workbook
+wb = load_workbook({path!r})
+cell = wb.active["A1"]
+{change}
+wb.save({path!r})
+reopened = load_workbook({path!r}, data_only=True)
+assert reopened.active["A1"].value == {cached!r}
+print("cache verified")
+""", 'Documents')
+                self.assertIn('cache verified', result)
+                with zipfile.ZipFile(path) as saved:
+                    cell = ET.fromstring(saved.read(part)).find('.//{*}c[@r="A1"]')
+                    self.assertEqual(cell.findtext('{*}f'), formula)
+                    self.assertEqual(cell.findtext('{*}v'), cached)
+                    self.assertEqual(cell.get('t'), 'str' if cached else None)
+
+    async def test_svg_picture_in_word_and_powerpoint(self):
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><circle cx="5" cy="5" r="4"/></svg>'
+        self.put('test image.svg', svg)
+        path = self.work + '/test image.svg'
+        for ext, setup, call, part in (
+                ('docx', 'from docx import Document\nd = Document()', 'd.add_picture', 'word/document.xml'),
+                ('pptx', 'from pptx import Presentation\nd = Presentation()\ns = d.slides.add_slide(d.slide_layouts[0])',
+                 's.shapes.add_picture', 'ppt/slides/slide1.xml')):
+            xy = ', 0, 0' if ext == 'pptx' else ''
+            for mode in ('raster', 'vector'):
+                out = self.work + '/out.' + ext
+                option = ', svg="vector"' if mode == 'vector' else ''
+                result = await self.run_script(f'{setup}\n{call}({path!r}{xy}, width=914400{option})\nd.save({out!r})', 'Documents')
+                self.assertTrue(os.path.exists(out), result)
+                with zipfile.ZipFile(out) as z:
+                    picture = ET.fromstring(z.read(part))
+                    self.assertEqual(len(picture.findall('.//{*}svgBlip')), int(mode == 'vector'), result)
+                    media = [z.read(n) for n in z.namelist() if '/media/' in n]
+                    self.assertEqual(svg in media, mode == 'vector')
+                    png, = [b for b in media if b.startswith(b'\x89PNG')]
+                    self.assertEqual(int.from_bytes(png[16:20], 'big'), 2 * int.from_bytes(png[20:24], 'big'))
+                os.unlink(out)
+
+    async def test_second_placeholder_uses_its_own_layout_geometry(self):
+        result = await self.run_script(f"""
+from pptx import Presentation
+p = Presentation()
+layout = p.slide_layouts[3]
+s = p.slides.add_slide(layout)
+left = s.placeholders[1]
+right = s.placeholders[2]
+print(left.left, right.left)
+right.top = 123456
+p.save({self.work + '/geometry.pptx'!r})
+p = Presentation({self.work + '/geometry.pptx'!r})
+print(p.slides[0].placeholders[2].left, p.slides[0].placeholders[2].top)
+""", 'Documents')
+        self.assertIn('457200 4648200', result)
+        self.assertIn('4648200 123456', result)
+
+    async def test_move_sheet_preserves_active_sheet_and_local_name_scope(self):
+        from modules.documents import engine
+        from tests.stand.documents.test_office_package import archive, members
+        markup = '<workbook><sheet name="First"/><sheet name="Second"/></workbook>'
+        parts = members(engine.create(markup, to='xlsx', markup='html'))
+        part = 'xl/workbook.xml'
+        parts[part] = parts[part].replace(b'</sheets>', b'</sheets><definedNames>'
+                                          b'<definedName name="LocalNumber" localSheetId="1">7</definedName>'
+                                          b'</definedNames>')
+        path = self.work + '/scoped.xlsx'
+        self.put('scoped.xlsx', archive(parts))
+        result = await self.run_script(f"""
+from openpyxl import load_workbook
+wb = load_workbook({path!r})
+wb.active = wb["Second"]
+wb.move_sheet(wb["Second"], offset=-1)
+wb.save({path!r})
+print(load_workbook({path!r}).active.title)
+""", 'Documents')
+        self.assertIn('Second', result)
+        xml = ET.fromstring(members(self.read('scoped.xlsx'))[part])
+        names = [s.get('name') for s in xml.findall('.//{*}sheet')]
+        self.assertEqual(names, ['Second', 'First'])
+        local = xml.find('.//{*}definedName')
+        self.assertEqual((names[int(local.get('localSheetId'))], local.text), ('Second', '7'))
+
+    async def test_sheet_copy_preserves_relationships_and_independent_tables(self):
+        from modules.documents import engine
+        from tests.stand.documents.test_office_package import OFFICE, RELS, archive, members
+        raw = engine.create('<workbook><sheet name="Sales"><table name="SalesData"><tr><th>Month</th></tr>'
+                            '<tr><td>June</td></tr></table></sheet></workbook>', markup='html', to='xlsx')
+        parts = members(raw)
+        sheet_rel = 'xl/worksheets/_rels/sheet1.xml.rels'
+        edges = ET.fromstring(parts[sheet_rel])
+        ET.SubElement(edges, '{%s}Relationship' % RELS, Id='link', Type=OFFICE+'/hyperlink',
+                      Target='https://example.org/sales', TargetMode='External')
+        ET.SubElement(edges, '{%s}Relationship' % RELS, Id='imageDrawing', Type=OFFICE+'/drawing',
+                      Target='../drawings/drawing1.xml')
+        parts[sheet_rel] = ET.tostring(edges)
+        sheet = ET.fromstring(parts['xl/worksheets/sheet1.xml'])
+        ns = sheet.tag.partition('}')[0]+'}'
+        ET.SubElement(ET.SubElement(sheet, ns+'hyperlinks'), ns+'hyperlink', {'ref':'A2','{%s}id'%OFFICE:'link'})
+        ET.SubElement(sheet, ns+'drawing', {'{%s}id'%OFFICE:'imageDrawing'})
+        parts['xl/worksheets/sheet1.xml'] = ET.tostring(sheet)
+        parts['xl/drawings/drawing1.xml'] = ('<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+                                              'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                                              f'xmlns:r="{OFFICE}"><xdr:oneCellAnchor><xdr:pic><xdr:blipFill><a:blip r:embed="pic"/>'
+                                              '</xdr:blipFill></xdr:pic></xdr:oneCellAnchor></xdr:wsDr>').encode()
+        parts['xl/drawings/_rels/drawing1.xml.rels'] = (f'<Relationships xmlns="{RELS}"><Relationship Id="pic" '
+                                                      f'Type="{OFFICE}/image" Target="../media/image1.png"/></Relationships>').encode()
+        parts['xl/media/image1.png'] = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL5sAAAAASUVORK5CYII=')
+        self.put('base.xlsx', archive(parts))
+        answer = await self.run_script(f"""
+from openpyxl import load_workbook
+book = load_workbook({self.work+'/base.xlsx'!r})
+sheet = book.copy_worksheet(book['Sales'])
+sheet['A2'] = 'July'
+book.save({self.work+'/copy.xlsx'!r})
+""", 'Documents')
+        self.assertIn('script ran', answer)
+        after = members(self.read('copy.xlsx'))
+        for key in parts:
+            if key.startswith(('xl/worksheets/', 'xl/tables/', 'xl/drawings/', 'xl/media/')):
+                self.assertEqual(parts[key], after[key])
+        self.assertEqual(ET.fromstring(after['xl/tables/table2.xml']).get('displayName'), 'SalesData_Copy1')
+        copy_edges = {n.get('Id'): n.get('Target') for n in ET.fromstring(after['xl/worksheets/_rels/sheet2.xml.rels'])}
+        self.assertEqual(copy_edges['link'], 'https://example.org/sales')
+        self.assertEqual(copy_edges['imageDrawing'], '../drawings/drawing2.xml')
+        self.assertEqual(ET.fromstring(after['xl/drawings/_rels/drawing2.xml.rels'])[0].get('Target'), '../media/image1.png')
+
+    async def test_chart_edits_preserve_embedded_workbook_after_reopening(self):
+        from tests.stand.documents.test_office_package import members
+        answer = await self.run_script(f"""
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+p = Presentation()
+s = p.slides.add_slide(p.slide_layouts[6])
+data = CategoryChartData()
+data.categories = ['A','B']
+data.add_series('Units',[3,8])
+ch = s.shapes.add_chart(51,0,0,4000000,2000000,data).chart
+ch.element.find('c:chart').find('c:dispBlanksAs').set('val','zero')
+p.save({self.work+'/base.pptx'!r})
+p = Presentation({self.work+'/base.pptx'!r})
+ch = p.slides[0].shapes[0].chart
+ch.chart_title.text_frame.text = 'Quarter'
+ch.has_legend = True
+ch.legend.position = -4107
+ch.legend.include_in_layout = True
+p.save({self.work+'/edited.pptx'!r})
+""", 'Documents')
+        self.assertIn('script ran', answer)
+        before, after = (members(self.read(k+'.pptx')) for k in ('base','edited'))
+        self.assertEqual(before.keys(), after.keys())
+        changed = [key for key in before if before[key] != after[key]]
+        self.assertEqual(len(changed), 1)
+        chart = ET.fromstring(after[changed[0]])
+        self.assertEqual(chart.find('.//{*}dispBlanksAs').get('val'), 'zero')
+        self.assertEqual(chart.find('.//{*}title//{*}t').text, 'Quarter')
+        self.assertEqual(chart.find('.//{*}legend/{*}overlay').get('val'), '1')
+
+    async def test_linked_header_and_explicit_unlink_across_three_sections(self):
+        from modules.documents import engine
+        markup = '<section><header><p>A</p></header><p>one</p></section><section><p>two</p></section><section><p>three</p></section>'
+        raw = engine.create(markup, markup='html', to='docx')
+        self.put('three.docx', raw)
+        for unlink, expected in ((False, 'B B B'), (True, 'A B B')):
+            result = await self.run_script(f"""
+from docx import Document
+doc = Document({self.work + '/three.docx'!r})
+header = doc.sections[1].header
+if {unlink}:
+    header.is_linked_to_previous = False
+header.paragraphs[0].text = 'B'
+doc.save({self.work + '/result.docx'!r})
+doc = Document({self.work + '/result.docx'!r})
+print(" ".join([s.header.paragraphs[0].text for s in doc.sections]))
+""", 'Documents')
+            self.assertIn(expected, result)
+        local = engine.edit(raw, [dict(op='set_header_footer', section=2, kind='header', variant='default',
+                                       markup='html', content='<p>B</p>')])[0]
+        self.put('local.docx', local)
+        result = await self.run_script(f"""
+from docx import Document
+d = Document({self.work + '/local.docx'!r})
+print(" ".join([s.header.paragraphs[0].text for s in d.sections]))
+""", 'Documents')
+        self.assertIn('A B A', result)
+
+    async def test_inspection_preserves_package_and_inherited_header(self):
+        from modules.documents import engine
+        from tests.stand.documents.test_office_package import archive, members
+        markup = ('<section><header><p>Inherited title</p></header><p>First</p></section>'
+                  '<section><p>Second</p></section>')
+        parts = members(engine.create(markup, markup='html', to='docx'))
+        parts['word/document.xml'] = parts['word/document.xml'].replace(b'xmlns:w=', b'xmlns:word=').replace(b'w:', b'word:')
+        self.put('source.docx', archive(parts))
+        result = await self.run_script(f"""
+from docx import Document
+doc = Document({self.work + '/source.docx'!r})
+print(len(doc.paragraphs), doc.sections[-1].header.element.partname, doc.sections[-1].header.is_linked_to_previous)
+doc.save({self.work + '/word.docx'!r})
+""", 'Documents')
+        self.assertIn('word/header1.xml True', result)
+        self.assertEqual(members(self.read('word.docx')), parts)
+        book = members(engine.create('<workbook><sheet name="Data"><table><tr><td>A</td></tr></table></sheet></workbook>',
+                                     markup='html', to='xlsx'))
+        self.put('source.xlsx', archive(book))
+        result = await self.run_script(f"""
+from openpyxl import load_workbook
+book = load_workbook({self.work + '/source.xlsx'!r})
+ws = book.worksheets[0]
+print(ws['Z99'].value is None, ws['Z99'].element is None)
+book.save({self.work + '/sheet.xlsx'!r})
+ws['Z99'].ensure_element().set('s', '0')
+book.save({self.work + '/changed.xlsx'!r})
+""", 'Documents')
+        self.assertIn('True True', result)
+        self.assertEqual(members(self.read('sheet.xlsx')), book)
+        xml = ET.fromstring(members(self.read('changed.xlsx'))['xl/worksheets/sheet1.xml'])
+        self.assertEqual(xml.find('.//{*}c[@r="Z99"]').get('s'), '0')
+        self.assertEqual(xml.find('{*}dimension').get('ref'), 'A1:Z99')
+
+    async def test_rejected_office_mutations_and_deleted_sheet_handle(self):
+        from tests.stand.documents.test_office_package import members
+        result = await self.run_script(f"""
+from docx import Document
+from openpyxl import Workbook
+d = Document()
+p = d.add_paragraph('original')
+try:
+    p.add_run(' ghost', style='NoSuchStyleAtAll')
+except Exception:
+    print('refused Word', p.text)
+p.add_run(' saved')
+d.save({self.work + '/ok.docx'!r})
+book = Workbook()
+sheet = book.active
+sheet['A1'] = 'kept'
+try:
+    sheet['A1'] = ['wrong type']
+except Exception:
+    print('refused Excel', sheet['A1'].value)
+second = book.create_sheet('Retained')
+old = sheet['A1'].element
+book.remove(sheet)
+new = book.create_sheet('New')
+try:
+    sheet['C3'] = 'wrong'
+except Exception:
+    print('old worksheet refused')
+try:
+    old.set('t', 'b')
+except Exception:
+    print('old element refused')
+book.move_sheet(second, 1)
+second['B2'] = 7
+book.save({self.work + '/ok.xlsx'!r})
+""", 'Documents')
+        for message in ('refused Word original', 'refused Excel kept', 'old worksheet refused', 'old element refused'):
+            self.assertIn(message, result)
+        word = ET.fromstring(members(self.read('ok.docx'))['word/document.xml'])
+        self.assertEqual(''.join(n.text or '' for n in word.findall('.//{*}t')), 'original saved')
+        sheets = [ET.fromstring(v) for k, v in members(self.read('ok.xlsx')).items() if k.startswith('xl/worksheets/') and k.endswith('.xml')]
+        self.assertFalse(any(s.find('.//{*}c[@r="C3"]') is not None for s in sheets))
+        self.assertEqual([s.find('.//{*}c[@r="B2"]/{*}v').text for s in sheets if s.find('.//{*}c[@r="B2"]') is not None], ['7'])
+
+    async def test_published_word_layout_recipe_preserves_read_only_parts(self):
+        from pathlib import Path
+        from modules.documents import engine
+
+        ref = Path(ROOT, 'modules/documents/.skills/documents-making/references/docx-layout.md')
+        recipe = ref.read_text().split('## Revise an existing Word file from a script')[1]
+        script = recipe.split('```python\n', 1)[1].split('```', 1)[0]
+        source = engine.create('<header><p>Header</p></header><p>Title</p><p>Body</p>', markup='html', to='docx')
+        fixture = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(source)) as original, zipfile.ZipFile(fixture, 'w') as archive:
+            for name in original.namelist():
+                data = original.read(name)
+                if name == 'word/header1.xml':
+                    header = data.replace(b'"', b"'")
+                    data = header
+                archive.writestr(name, data)
+        self.put('draft.docx', fixture.getvalue())
+        prefix = (f'source={self.work + "/draft.docx"!r}\noutput={self.work + "/edited.docx"!r}\n')
+        # Read the header in the same object that the published recipe saves.
+        script = script.replace('doc = Document(source)', 'doc = Document(source)\nprint(doc.sections[0].header.element.partname)')
+        answer = await self.run_script(prefix + script, 'Documents')
+        self.assertIn('Title', answer, answer)
+        with zipfile.ZipFile(io.BytesIO(self.read('edited.docx'))) as package:
+            self.assertEqual(package.read('word/header1.xml'), header)
+
+    async def test_office_xml_survives_saving_each_format(self):
+        from xml.etree import ElementTree as ET
+        work = self.work
+        scripts = {
+            'docx': """
+from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+doc = Document()
+footer = doc.sections[0].footer.paragraphs[0]
+field = OxmlElement('w:fldSimple')
+field.set(qn('w:instr'), 'PAGE')
+footer.element.append(field)
+doc.save(path)
+doc.close()
+again = Document(path)
+print(again.sections[0].footer.paragraphs[0].element.find(qn('w:fldSimple')).get(qn('w:instr')))
+""",
+            'pptx': """
+from pptx import Presentation
+from pptx.oxml.xmlchemy import OxmlElement
+import pptx.oxml.ns
+prs = Presentation()
+slide = prs.slides.add_slide(prs.slide_layouts[6])
+box = slide.shapes.add_textbox(0, 0, 2000000, 800000)
+box.text = 'Note'
+run = box.text_frame.paragraphs[0].runs[0]
+props = run.element.find('a:rPr')
+if props is None:
+    props = OxmlElement('a:rPr')
+    run.element.insert(0, props)
+props.set('b', '1')
+prs.save(path)
+again = Presentation(path)
+print(again.slides[0].shapes[0].text_frame.paragraphs[0].runs[0].font.bold)
+""",
+            'xlsx': """
+from openpyxl import Workbook, load_workbook
+from openpyxl.xml.functions import Element
+book = Workbook()
+sheet = book.create_sheet("Results")
+sheet['A1'] = 7
+tag = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}pageSetup'
+page = Element(tag)
+page.set('orientation', 'landscape')
+sheet.element.append(page)
+book.save(path)
+again = load_workbook(path)
+print(again['Results'].element.find(tag).get('orientation'), again['Results']['A1'].value)
+""",
+        }
+        for ext, part, suffix, key, value, printed in (
+            ('docx', 'word/footer1.xml', 'fldSimple', '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}instr', 'PAGE', 'PAGE'),
+            ('pptx', 'ppt/slides/slide1.xml', 'rPr', 'b', '1', 'True'),
+            ('xlsx', 'xl/worksheets/sheet2.xml', 'pageSetup', 'orientation', 'landscape', 'landscape 7'),
+        ):
+            with self.subTest(format=ext):
+                filename = 'result.' + ext
+                response = await self.run_script(f'path={work + "/" + filename!r}\n' + scripts[ext], 'Documents')
+                self.assertIn(printed, response, response)
+                with zipfile.ZipFile(io.BytesIO(self.read(filename))) as archive:
+                    root = ET.fromstring(archive.read(part))
+                    self.assertTrue(any(node.get(key) == value for node in root.findall('.//{*}' + suffix)))
+
+    async def test_append_refusal_leaves_existing_output_intact(self):
+        from modules.documents import engine
+
+        original = engine.create('<workbook><sheet name="Totals"><p>One</p></sheet></workbook>',
+                                 markup='html', to='xlsx')
+        self.put('totals.xlsx', original)
+        path = self.work + '/totals.xlsx'
+        script = f'doctools.append({path!r}, {path!r}, "<p>Two</p>", sheet="Totals")'
+        answer = await self.run_script(script, 'Documents')
+        self.assertIn('sheet name already exists', answer, answer)
+        self.assertEqual(self.read('totals.xlsx'), original)
+
+    async def test_append_preserves_source_and_resolves_parts_in_reopened_workbook(self):
+        from modules.documents import engine
+        for ext, markup, fragment, selector in (
+            ('docx', '<p>Original</p>', '<p>New text</p>', ''),
+            ('pptx', '<presentation><slide><p>Original</p></slide></presentation>', '<h1>New text</h1>', ', layout="#2"'),
+            ('xlsx', '<workbook><sheet name="Old"><p>Original</p></sheet></workbook>',
+             '<table name="SalesData" at="C2"><tr><th>Month</th></tr><tr><td>June</td></tr></table>'
+             '<print-footer>Page &amp;P</print-footer>', ', sheet="Sales"'),
+        ):
+            with self.subTest(format=ext):
+                raw = engine.create(markup, markup='html', to=ext)
+                self.put('original.' + ext, raw)
+                src, dst = (f'{self.work}/{name}.{ext}' for name in ('original', 'result'))
+                answer = await self.run_script(f'doctools.append({src!r}, {dst!r}, {fragment!r}{selector})', 'Documents')
+                self.assertIn('[]', answer, answer)
+                self.assertEqual(self.read('original.' + ext), raw)
+                text = engine.read(self.read('result.' + ext))['text']
+                self.assertIn('Original', text)
+                self.assertIn('June' if ext == 'xlsx' else 'New text', text)
+        # Address a real table part through the worksheet, edit it and inspect the saved XML.
+        response = await self.run_script(f'path={dst!r}\n' + """
+from openpyxl import load_workbook
+book = load_workbook(path)
+sheet = book['Sales']
+table = sheet.element.find('x:tableParts').find('x:tablePart')
+part = table.related_part(table.get('r:id'))
+part.set('displayName', 'JuneSales')
+part.set('name', 'JuneSales')
+print(part.partname)
+book.save(path)
+again = load_workbook(path)
+node = again['Sales'].element.find('x:tableParts').find('x:tablePart')
+print(node.related_part(node.get('r:id')).get('displayName'))
+""", 'Documents')
+        self.assertIn('JuneSales', response, response)
+        with zipfile.ZipFile(io.BytesIO(self.read('result.xlsx'))) as package:
+            table_part, = [name for name in package.namelist() if name.startswith('xl/tables/')]
+            self.assertIn(b'displayName="JuneSales"', package.read(table_part))
+
     async def test_documents_facade_writes_docx_and_reads_it_back(self):
         path = f'{self.work}/note.docx'
         text = await self.run_script(f'doc = docx.Document()\ndoc.add_paragraph("Срок договора — год")\n'
@@ -216,6 +718,42 @@ class FacadeDoorTest(HeavyStandCase):
         )
         answer = await self.run_script(script, 'Documents')
         self.assertIn("['Body', 'https://example.org/?a=1&b=2#part', 'Header', 'https://example.org/header']", answer)
+
+    async def test_add_slide_uses_the_selected_layout_in_the_open_package(self):
+        engine = importlib.import_module('modules.documents.engine')
+        data = engine.create('<presentation><slide><h1>Original</h1><notes>Original notes</notes>'
+                             '</slide></presentation>', to='pptx', markup='html')
+        relocated = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(data)) as original, zipfile.ZipFile(relocated, 'w') as new:
+            for part in original.namelist():
+                new.writestr(part.replace('slideLayouts/', 'layouts-custom/'),
+                             original.read(part).replace(b'slideLayouts/', b'layouts-custom/'))
+        self.put('existing.pptx', relocated.getvalue())
+        source, output = (f'{self.work}/{name}.pptx' for name in ('existing', 'result'))
+        answer = await self.run_script(
+            f'p = pptx.Presentation("{source}")\n'
+            'slide = p.slides.add_slide(p.slide_layouts[1])\n'
+            'slide.shapes.title.text = "Added"\n'
+            'slide.shapes.add_textbox(100, 200, 300000, 300000).text = "Box"\n'
+            'slide.shapes.add_table(1, 1, 100, 200, 300000, 300000).table.cell(0, 0).text = "Cell"\n'
+            f'p.save("{output}")\n'
+            f'q = pptx.Presentation("{output}")\n'
+            's = q.slides[1]\n'
+            '[len(q.slides), s.slide_layout.name == q.slide_layouts[1].name, '
+            's.shapes.title.text, s.shapes[2].text, s.shapes[3].table.cell(0, 0).text]',
+            'Documents')
+        self.assertIn("[2, True, 'Added', 'Box', 'Cell']", answer)
+        with zipfile.ZipFile(relocated) as old, zipfile.ZipFile(io.BytesIO(self.read('result.pptx'))) as new:
+            for part in old.namelist():
+                if part.startswith(('ppt/slides/', 'ppt/notesSlides/', 'ppt/theme/',
+                                    'ppt/layouts-custom/', 'ppt/slideMasters/')):
+                    self.assertEqual(new.read(part), old.read(part), part)
+
+        answer = await self.run_script(
+            f'p = pptx.Presentation("{source}")\n'
+            f'other = pptx.Presentation("{source}")\n'
+            'p.slides.add_slide(other.slide_layouts[1])', 'Documents')
+        self.assertIn('layout belongs to another presentation', answer)
 
     async def test_documents_read_and_edit_the_way_a_model_writes(self):
         """Скрипт так, как его пишет модель (фасад под TyphonHeavy 0.11, трасса `obsidian` 09.11): `from … import`,

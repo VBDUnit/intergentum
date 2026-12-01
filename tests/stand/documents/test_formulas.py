@@ -1,10 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Формулы Excel в тулах документов (решение владельца 03.11): формула — только явным режимом `formulas=true` и по
-белому списку функций в теле тула; без режима ячейка с «=» при создании книги — текст, правка — отказ текстом.
-И предел частей `split_pdf` (право роли без `hidden=extract` — в `test_rights_stand`).
-
-Разбор ячеек модуля сверяется с самой библиотекой: то, что модуль переписал в текст, библиотека формулой не считает.
+"""Политика формул в операции записи Excel и штатных инструментах модуля.
 
 > **Оснастка — не образец: тесты не образец, копировать код из tests/ в ядро и модули запрещено.**
 """
@@ -48,21 +44,20 @@ class FormulaRulesStand(DocumentsStandCase):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.rules = importlib.import_module('modules.documents.formulas')
         self.lib = importlib.import_module('modules.documents.lib.microooxml')
 
     def refusal(self, call, *arguments):
-        with self.assertRaises(self.engine.Refusal) as caught:
+        with self.assertRaises((self.engine.Refusal, self.lib.CellFormulaError)) as caught:
             call(*arguments)
         return caught.exception
 
     def test_safe_formulas_pass_and_literals_are_data(self):
         for formula in SAFE:
-            self.assertIsNone(self.rules.check(formula), formula)
+            self.assertIsNone(self.lib.check_cell_formula(formula), formula)
 
     def test_dangerous_formulas_are_refused_with_the_name(self):
         for formula, name in DANGEROUS.items():
-            refusal = self.refusal(self.rules.check, formula)
+            refusal = self.refusal(self.lib.check_cell_formula, formula)
             shown = ' '.join(str(value) for value in refusal.values.values())
             if name == 'quote':
                 self.assertEqual(refusal.key, 'formula_broken', formula)
@@ -72,57 +67,21 @@ class FormulaRulesStand(DocumentsStandCase):
     def test_whitelist_is_conscious(self):
         for name in ('WEBSERVICE', 'FILTERXML', 'HYPERLINK', 'INDIRECT', 'OFFSET', 'INFO', 'CELL', 'CALL', 'REGISTER',
                      'EXEC', 'EVALUATE', 'RTD', 'IMAGE', 'LAMBDA', 'LET', 'DDE'):
-            self.assertNotIn(name, self.rules.SAFE_FUNCTIONS, name)
+            self.assertNotIn(name, self.lib.SAFE_FUNCTIONS, name)
         for name in ('SUM', 'AVERAGE', 'COUNTIFS', 'IFERROR', 'ROUNDUP', 'TEXT', 'DATE', 'VLOOKUP', 'XLOOKUP', 'INDEX',
                      'MATCH'):
-            self.assertIn(name, self.rules.SAFE_FUNCTIONS, name)
+            self.assertIn(name, self.lib.SAFE_FUNCTIONS, name)
 
-    def seen_by_the_library(self, content):
-        """Ячейки таблиц `<md>`, как их прочтёт библиотека при сборке книги: (формулы, прочие значения)."""
-        budget = self.lib.Budget(self.lib.DEFAULT, None)
-        formulas, others, stack = [], [], [self.lib.parse_tree(content, budget)]
-        while stack:
-            item = stack.pop()
-            if item.kind != 'element':
-                continue
-            if item.tag == 'md':
-                for row in self.lib.parse_md_element(item, budget).rows:
-                    for cell in row:
-                        if cell is not self.lib.MERGED:
-                            (formulas if cell.kind == 'formula' else others).append(cell.value)
-            stack.extend(item.children)
-        return formulas, others
-
-    def test_cells_become_text_exactly_as_the_library_reads_them(self):
-        lines = ['| =SUM(A1) | \\=X | a\\|=b | \\^ | x |', '  =A1 | = | \x00=B |', '| \\ =C | \' =D | ^ | < | \\< |',
-                 '=E', '| =F\\| | =G\\\\ |']
-        content = ('<workbook><sheet name="S"><p a="<md>">t</p><!-- <md>| =H |</md> -->'
-                   '<md at="A1">' + '\n'.join(lines) + '\n</md><blob>| =I |</blob></sheet></workbook>')
-        before, kept = self.seen_by_the_library(content)
-        self.assertEqual(sorted(before), sorted(['=SUM(A1)', '=X', '=A1', '=', '=B', '=C', '=E', '=F|', '=G\\']))
-        made = self.rules.workbook(content, False)
-        after, texts = self.seen_by_the_library(made)
-        self.assertEqual(after, [])
-        self.assertEqual(sorted(texts), sorted(kept + before), 'значения ячеек изменились')
-        self.assertIn('<!-- <md>| =H |</md> -->', made)
-        self.assertIn('<blob>| =I |</blob>', made)
-        self.assertIn('<p a="<md>">t</p>', made)
-        plain = content.replace('=', '+').replace('+"', '="')
-        self.assertEqual(self.rules.workbook(plain, False), plain)
-
-    def test_mode_checks_every_formula_cell(self):
-        self.assertEqual(self.rules.workbook(workbook('=SUM(A1:A3)'), True), workbook('=SUM(A1:A3)'))
-        refusal = self.refusal(self.rules.workbook, workbook('=WEBSERVICE(A1)'), True)
-        self.assertEqual(refusal.values['name'], 'WEBSERVICE')
-        self.assertEqual(self.refusal(self.rules.workbook, '<workbook><md>| =1 |', False).key, 'formula_markup')
-
-    def test_edit_value(self):
-        self.assertEqual(self.rules.cell_value(12, False), 12)
-        self.assertEqual(self.rules.cell_value('текст', False), 'текст')
-        self.assertEqual(self.refusal(self.rules.cell_value, '=SUM(A1)', False).key, 'formula_mode')
-        self.assertEqual(self.rules.cell_value('=SUM(A1)', True), '=SUM(A1)')
-        self.assertEqual(self.refusal(self.rules.cell_value, '=HYPERLINK("x")', True).key, 'formula_function')
-
+    def test_formula_policy_applies_only_to_interpreted_cells(self):
+        content = ('<workbook><sheet name="S"><md>| =1 | a\\|b |</md>'
+                   '<table><tr><td>=2</td></tr></table></sheet></workbook>')
+        for allow in (True, False):
+            made = self.lib.create('xlsx', html=content, formulas=allow)
+            sheet, shared = sheet_xml(made.bytes)
+            self.assertEqual('<f>1</f>' in sheet, allow)
+            self.assertIn('a|b', shared)
+            self.assertIn('=2', shared)
+            self.assertEqual('=1' in shared, not allow)
 
 class FormulaToolsStand(DocumentsStandCase):
     async def book(self, cell, **arguments):

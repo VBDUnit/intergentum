@@ -22,13 +22,13 @@ from kernel.multimodal import (EXECUTION_IN_PROCESS_ONLY, EXECUTION_POOL_ONLY, C
                                Field, Generator, Processor, Schema, SingleShotSession, UNIVERSAL_BINARY,
                                UNIVERSAL_BINARY_AND_TEXT)
 from kernel.entities.meta import AREA_SEMILOCAL
-from modules.documents import formats
+from modules.documents import formats, texts
 from modules.documents.effectors.common import (CODE_DURATION, DRAW_DURATION, PARSE_DURATION, DocumentSession, binary,
                                                 body, fonts_field)
 
 OFFICE_INPUT = Schema((Field('content', 'str', default=''), Field('markup', 'str', default='markdown'),
                        Field('format', 'str'), Field('profile', 'any', default=None), Field('images', 'dict', default={}),
-                       Field('chart', 'any', default=None), Field('shape', 'any', default=None)))
+                       Field('formulas', 'bool', default=False), Field('chart', 'any', default=None), Field('shape', 'any', default=None)))
 PDF_INPUT = Schema((Field('content', 'str'), Field('markup', 'str', default='markdown'),
                     Field('profile', 'any', default=None), Field('images', 'dict', default={})))
 CHART_INPUT = Schema((Field('kind', 'str'), Field('type', 'str'), Field('data', 'any'),
@@ -47,6 +47,7 @@ MARKUP_HINTS = {'html': 'text/html', 'markdown': 'text/markdown'}
 MARKUP_BY_HINT = {hint: markup for markup, hint in MARKUP_HINTS.items()}
 #: Записи `Document.warnings` — в мете чанка, агенту в ответе тула.
 WARNINGS_KEY = 'documents.warnings'
+CELL_ADDRESSES_KEY = 'documents.edited_cells'
 
 
 def _document_result(data, extension, warnings):
@@ -60,7 +61,7 @@ def _document_result(data, extension, warnings):
     return chunk
 
 
-def _create(source, to):
+def _create(source, to, language=texts.DEFAULT_LANGUAGE):
     from modules.documents import engine
     _read, ooxml, _docx, pdf, _viz = engine.libs()
     try:
@@ -70,7 +71,9 @@ def _create(source, to):
             document = engine.office_with_shape(source['shape'], to)
         else:
             document = engine.made(source['content'], to=to, markup=source['markup'], profile=source['profile'],
-                                   images=source['images'])
+                                   images=source['images'], formulas=source.get('formulas', False))
+    except ooxml.CellFormulaError as error:
+        raise EffectorInputError(f"{error.address}: {texts.text_in(language, error.key, **error.values)}") from error
     except (ooxml.MalformedError, ooxml.UnsupportedError, pdf.MalformedError, pdf.UnsupportedError) as error:
         raise EffectorInputError(str(error)) from error
     return _document_result(document.bytes, to, document.warnings)
@@ -108,7 +111,7 @@ class MarkupSession(DocumentSession):
 
         images = await _image_bodies(objects)
         return _create(dict(content=source.text, markup=markup,
-                            profile=parameters['profile'], images=images), to)
+                            profile=parameters['profile'], images=images, formulas=parameters['formulas']), to, parameters['language'])
 
 
 def _picture(svg, parameters):
@@ -148,10 +151,17 @@ class ApplySession(DocumentSession):
         images = await _image_bodies(objects)
         viz = engine.libs()[-1]
         try:
-            data, fmt, _done, warnings = engine.edit(await body(source), list(parameters['steps']), images=images)
+            data, fmt, done, warnings = engine.edit(await body(source), list(parameters['steps']), images=images)
+        except viz.CellFormulaError as error:
+            language = parameters['language']
+            raise EffectorInputError(f"{error.address}: {texts.text_in(language, error.key, **error.values)}") from error
         except (viz.MalformedError, viz.UnsupportedError) as error:
             raise EffectorInputError(str(error)) from error
-        return _document_result(data, fmt, warnings)
+        result = _document_result(data, fmt, warnings)
+        addresses = [value for step, value in zip(parameters['steps'], done) if step['op'] == 'set_cell']
+        if addresses:
+            result.meta.set(AREA_SEMILOCAL, CELL_ADDRESSES_KEY, addresses)
+        return result
 
 
 class MergeSession(DocumentSession):
@@ -181,11 +191,12 @@ def effectors(settings):
     """Паспорта: генераторы документов → графики, формулы, коды → правка → склейка, разбивка, перевод в pdf."""
     pool = dict(execution=EXECUTION_POOL_ONLY, routable=False)
     plot = settings.plot
+    language = Field('language', 'str', default=texts.DEFAULT_LANGUAGE)
     picture = (Field('format', 'str', default=plot.default_format), Field('width', 'int', default=plot.chart_width))
     return [
         Converter(name='converter_document_from_markup', session=MarkupSession, lossy=True,
                   universality=UNIVERSAL_BINARY_AND_TEXT, output_types=(*formats.OFFICE_HINTS, formats.PDF.hint),
-                  parameters=(Field('format', 'str'), Field('profile', 'any', default=None)),
+                  parameters=(Field('format', 'str'), Field('profile', 'any', default=None), Field('formulas', 'bool', default=False), language),
                   max_duration=PARSE_DURATION, **pool),
         Generator(name='generator_document_office', session=CreateSession, output_types=formats.OFFICE_HINTS,
                   input_schema=OFFICE_INPUT, max_duration=PARSE_DURATION, **pool),
@@ -199,7 +210,7 @@ def effectors(settings):
                   input_schema=CODE_INPUT, execution=EXECUTION_IN_PROCESS_ONLY, routable=False,
                   max_duration=CODE_DURATION),
         Processor(name='processor_document_apply', session=ApplySession, types=formats.OFFICE_HINTS,
-                  parameters=(Field('steps', 'list'),), max_duration=PARSE_DURATION, universality=UNIVERSAL_BINARY,
+                  parameters=(Field('steps', 'list'), language), max_duration=PARSE_DURATION, universality=UNIVERSAL_BINARY,
                   **pool),
         Processor(name='processor_document_pdf_merge', session=MergeSession, types=(formats.PDF.hint,),
                   parameters=(Field('pages', 'list', default=[]),), max_duration=PARSE_DURATION, **pool),

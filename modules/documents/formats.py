@@ -14,7 +14,6 @@
 файла, по нему — сама часть `[Content_Types].xml`.
 
 Это распознавание, а не разбор: содержимое читают библиотеки в процессах-воркерах."""
-import re
 import struct
 import zlib
 from dataclasses import dataclass
@@ -62,27 +61,7 @@ _CENTRAL = struct.Struct('<4sHHHHHHIIIHHHHHII')
 _STORED, _DEFLATED = 0, 8
 _DATA_DESCRIPTOR = 0x08
 _ZIP64 = 0xFFFFFFFF
-#: Значение атрибута `ContentType` в объявлениях типов (шаблон — статичный, из кода).
-_CONTENT_TYPE = re.compile(rb'ContentType\s*=\s*["\']([^"\']{1,200})["\']')
-
-#: Тип главной части → формат (ECMA-376 ч. 1 и расширения Office для макросов и шаблонов). Шаблоны и книги с
-#: макросами — тот же формат: их читают и пишут те же библиотеки.
-MAIN_TYPES = {
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml': DOCX,
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml': DOCX,
-    'application/vnd.ms-word.document.macroenabled.main+xml': DOCX,
-    'application/vnd.ms-word.template.macroenabledtemplate.main+xml': DOCX,
-    'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml': PPTX,
-    'application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml': PPTX,
-    'application/vnd.openxmlformats-officedocument.presentationml.template.main+xml': PPTX,
-    'application/vnd.ms-powerpoint.presentation.macroenabled.main+xml': PPTX,
-    'application/vnd.ms-powerpoint.slideshow.macroenabled.main+xml': PPTX,
-    'application/vnd.ms-powerpoint.template.macroenabled.main+xml': PPTX,
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml': XLSX,
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml': XLSX,
-    'application/vnd.ms-excel.sheet.macroenabled.main+xml': XLSX,
-    'application/vnd.ms-excel.template.macroenabled.main+xml': XLSX,
-}
+ROOT_RELS = '_rels/.rels'
 
 #: Шапка формат не решила: это zip, и ответ — в его оглавлении (асинхронно).
 UNDECIDED = 'undecided'
@@ -92,13 +71,21 @@ def is_pdf(head):
     return b'%PDF-' in head[:PDF_WINDOW]
 
 
-def declared_format(content_types):
-    """Байты части `[Content_Types].xml` → формат по типу главной части; главной части Office нет — `None`
-    (пакет OPC другого рода — не наш документ)."""
-    found = {MAIN_TYPES.get(value.decode('ascii', 'replace').strip().casefold())
-             for value in _CONTENT_TYPE.findall(content_types)}
-    found.discard(None)
-    return next(iter(found)) if len(found) == 1 else None
+def _metadata_format(parts, members, *, partial=False):
+    """Определить роль по корневой связи и типу её цели в двух ограниченных XML-частях."""
+    from .lib import microooxml as opc
+    budget = opc.Budget(opc.DEFAULT)
+    try:
+        defaults, overrides = opc.opc_types(parts[CONTENT_TYPES], budget)
+        main = opc.opc_main_part(opc.opc_relations(parts[ROOT_RELS], budget))
+    except (opc.MalformedError, opc.LimitExceededError):
+        return None
+    if main is None:
+        return None
+    if main not in members:
+        return UNDECIDED if partial else None
+    mime = overrides.get(main) or defaults.get(main.rpartition('.')[2].casefold())
+    return BY_NAME.get(opc.opc_main_format(mime))
 
 
 def _unpacked(method, packed):
@@ -112,7 +99,7 @@ def _unpacked(method, packed):
         data = inflater.decompress(packed, CONTENT_TYPES_MAX + 1)
     except zlib.error:
         return None
-    return data if len(data) <= CONTENT_TYPES_MAX else None
+    return data if inflater.eof and len(data) <= CONTENT_TYPES_MAX else None
 
 
 def _local_entries(head):
@@ -137,14 +124,20 @@ def recognize(head):
         return PDF
     if not head.startswith(ZIP_LOCAL):
         return None
+    parts, members = {}, set()
     for name, flags, method, packed, data in _local_entries(head):
-        if name.decode('utf-8', 'replace').casefold() != CONTENT_TYPES:
+        name = name.decode('utf-8', 'replace')
+        members.add(name)
+        key = name.casefold()
+        if key not in (CONTENT_TYPES, ROOT_RELS):
             continue
-        if flags & _DATA_DESCRIPTOR or packed > CONTENT_TYPES_MAX or data + packed > len(head):
+        if flags & _DATA_DESCRIPTOR or data + packed > len(head):
             return UNDECIDED
         part = _unpacked(method, head[data:data + packed])
-        return None if part is None else declared_format(part)
-    return UNDECIDED
+        if part is None:
+            return None
+        parts[key] = part
+    return _metadata_format(parts, members, partial=True) if len(parts) == 2 else UNDECIDED
 
 
 def _central_entries(tail, tail_offset):
@@ -182,8 +175,12 @@ async def office_format(chunk):
         found = _central_entries(bytes(await chunk.read_async(offset, size - offset)), offset)
     if not found or isinstance(found, tuple):
         return None
+    parts, members = {}, set()
     for name, method, packed, header in found:
-        if name.decode('utf-8', 'replace').casefold() != CONTENT_TYPES:
+        name = name.decode('utf-8', 'replace')
+        members.add(name)
+        key = name.casefold()
+        if key not in (CONTENT_TYPES, ROOT_RELS):
             continue
         if packed > CONTENT_TYPES_MAX or header == _ZIP64 or header + _LOCAL.size > size:
             return None
@@ -195,12 +192,14 @@ async def office_format(chunk):
         if data + packed > size:
             return None
         part = _unpacked(method, bytes(await chunk.read_async(data, packed)))
-        return None if part is None else declared_format(part)
-    return None
+        if part is None or key in parts:
+            return None
+        parts[key] = part
+    return _metadata_format(parts, members) if len(parts) == 2 else None
 
 
 def head_of(chunk):
-    """Шапка чанка синхронно (она всегда в памяти); нет — `None`."""
+    """Шапка чанка, если доступна в памяти для синхронного чтения; иначе `None`."""
     head = chunk.try_read(0, min(chunk.size, HEAD))
     return None if head is None else bytes(head)
 

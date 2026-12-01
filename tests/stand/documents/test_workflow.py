@@ -69,6 +69,55 @@ class DocumentWorkflowTest(SkillsStandCase):
         message = self._last.get(activity)
         return () if message is None else message.chunks_non_atomic()
 
+    async def test_layout_check_by_path_with_each_document_skill(self):
+        world.write_bytes(os.path.join(self.workspace, 'pages.pdf'), _positioned_pdf())
+        for role, skill in (('reviewer', 'documents-reading'), ('worker', 'documents-making')):
+            with self.subTest(skill=skill):
+                agent = await self._role(role)
+                await self._load(agent, skill)
+                _, result = await self._say(agent, 'tool: render_page\nfile_path: pages.pdf\npage: 2\nformat: layout',
+                                            'read_binary_file', 'render_page')
+                self.assertEqual(len(result), 1)
+                self.assertIsInstance(result[0], TextChunk)
+                self.assertIn('PDF · page 2', result[0].text)
+
+    async def test_roles_follow_office_xml_help_and_reopen_the_edit(self):
+        engine = importlib.import_module('modules.documents.engine')
+        source = os.path.join(self.workspace, 'meeting notes.docx')
+        target = os.path.join(self.workspace, 'approved.docx')
+        world.write_bytes(source, engine.create('Draft', to='docx'))
+        writer = await self._role('worker')
+        await self._load(writer, 'documents-making')
+        help_chunks = await self._checked(writer, 'describe_package', (('package', 'Documents'),
+                                           ('section', 'office_xml'), ('context', 'Find the low-level Word operations')))
+        help_text = ''.join(chunk.text for chunk in help_chunks)
+        for word in ('OxmlElement', 'get_or_add_rPr', 'related_part', 'border_side'):
+            self.assertIn(word, help_text)
+        layout = await self._checked(writer, 'describe_package', (('package', 'Documents'),
+                                     ('section', 'docx_layout'), ('context', 'Find the layout recipe')))
+        self.assertIn('border_side', ''.join(chunk.text for chunk in layout))
+        script = f"""from docx import Document
+from docx.oxml import OxmlElement
+d = Document({source!r})
+r = d.paragraphs[0].runs[0]
+r.element.get_or_add_rPr().append(OxmlElement('w:b'))
+d.save({target!r})
+print("Saved")
+"""
+        result = await self._checked(writer, 'run_python', (('script', script), ('packages', 'Documents'),
+                                     ('context', 'Emphasize the existing text'), ('paths', source + ' r\n' + target + ' w')))
+        self.assertIn('Saved', ''.join(chunk.text for chunk in result))
+        reviewer = await self._role('reviewer')
+        await self._load(reviewer, 'documents-reading')
+        script = f"""import docx.oxml.ns
+d = docx.Document({target!r})
+r = d.paragraphs[0].runs[0]
+print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
+"""
+        result = await self._checked(reviewer, 'run_python', (('script', script), ('packages', 'Documents'),
+                                     ('context', 'Verify saved Word formatting'), ('paths', target + ' r')))
+        self.assertIn('Draft True word/document.xml', ''.join(chunk.text for chunk in result))
+
     async def test_reviewer_exports_an_attachment_and_reads_its_section(self):
         agent = await self._role('reviewer')
         await self._load(agent, 'documents-reading')
@@ -125,6 +174,35 @@ class DocumentWorkflowTest(SkillsStandCase):
                 self.assertIn(margin, xml)
                 self.assertIn('Текст с диска.', xml.decode())
                 self.assertNotIn('\ufeff', xml.decode())
+
+    async def test_making_skill_appends_slide_by_path(self):
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        engine = importlib.import_module('modules.documents.engine')
+        source = engine.create('<presentation><slide><h1>Original</h1></slide></presentation>',
+                               to='pptx', markup='html')
+        world.write_bytes(os.path.join(self.workspace, 'deck.pptx'), source)
+        _, result = await self._say(agent, 'tool: edit_document\nfile_path: deck.pptx\n'
+                                    'at: add-slide:#2\ncontent: <h1>New title</h1>',
+                                    'read_binary_file', 'edit_document')
+        self.assertIsInstance(result[-1], BinaryChunk, result)
+        with zipfile.ZipFile(io.BytesIO(await result[-1].read_all_async())) as package:
+            self.assertIn(b'New title', package.read('ppt/slides/slide2.xml'))
+
+    async def test_making_skill_appends_sheet_to_file_by_path(self):
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        engine = importlib.import_module('modules.documents.engine')
+        source = engine.create('<workbook><sheet name="Base"><p>Original</p></sheet></workbook>',
+                               to='xlsx', markup='html')
+        world.write_bytes(os.path.join(self.workspace, 'inventory.xlsx'), source)
+        _, result = await self._say(agent, 'tool: edit_document\nfile_path: inventory.xlsx\n'
+                                    'at: add-sheet:Stock\ncontent: <p>New label</p>',
+                                    'read_binary_file', 'edit_document')
+        self.assertIsInstance(result[-1], BinaryChunk, result)
+        workbook = engine.open_viz(await result[-1].read_all_async()).edit
+        self.assertEqual(workbook.get_cell('Base', 'A1'), 'Original')
+        self.assertEqual(workbook.get_cell('Stock', 'A1'), 'New label')
 
     async def test_worker_can_attach_svg_by_its_file_name(self):
         agent = await self._role('worker')

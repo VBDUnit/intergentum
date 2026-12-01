@@ -9,6 +9,39 @@ LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
 
 TEXTS = {
+    'layout_docx': {
+        'ru': 'DOCX · страница раскладки {page}',
+        'en': 'DOCX · layout page {page}'},
+    'layout_pdf': {
+        'ru': 'PDF · страница {page}',
+        'en': 'PDF · page {page}'},
+    'layout_xlsx': {
+        'ru': 'XLSX · страница просмотра {page}, лист {source} «{name}». Печатная разбивка не определена.',
+        'en': 'XLSX · view page {page}, sheet {source} “{name}”. Print pagination is undetermined.'},
+    'layout_pptx': {
+        'ru': 'PPTX · страница просмотра {page}, слайд {source}',
+        'en': 'PPTX · view page {page}, slide {source}'},
+    'layout_header': {
+        'ru': 'Верхний колонтитул в раскладке: {present}. Первое вычисленное поле PAGE: {field}.',
+        'en': 'Header in layout: {present}. First computed PAGE field: {field}.'},
+    'layout_footer': {
+        'ru': 'Нижний колонтитул в раскладке: {present}. Первое вычисленное поле PAGE: {field}.',
+        'en': 'Footer in layout: {present}. First computed PAGE field: {field}.'},
+    'layout_bands_unknown': {
+        'ru': 'Колонтитулы и поле номера: для этого формата не проверяются.',
+        'en': 'Headers, footers and page-number fields are not checked for this format.'},
+    'layout_objects': {
+        'ru': 'В сцене: изображения — {images}, таблица — {tables}, фигуры с меткой Office — {shapes}.',
+        'en': 'Scene: images {images}, table {tables}, tagged Office shapes {shapes}.'},
+    'layout_outside': {
+        'ru': 'Обнаружен выход за границу страницы среди начал текстовых фрагментов и углов изображений без отсечения.',
+        'en': 'A text origin or image corner without clipping is outside the page.'},
+    'layout_inside': {
+        'ru': 'Проверенные начала текстовых фрагментов и углы изображений без отсечения внутри страницы. Остальная геометрия не проверялась.',
+        'en': 'Checked unclipped text origins and image corners are inside the page. Other geometry was not checked.'},
+    'layout_no_points': {
+        'ru': 'Выход за границу не определён: нет доступных для проверки начал текстовых фрагментов или углов изображений.',
+        'en': 'Page overflow is undetermined: no eligible text origins or image corners.'},
     'not_document': {'ru': '{name} — не документ: по содержимому это не pdf, docx, pptx или xlsx.',
                      'en': '{name} is not a document: by its content it is not pdf, docx, pptx or xlsx.'},
     'source_text_kind': {'ru': '{name} — нужен PDF, DOCX, PPTX, XLSX или текстовый файл Markdown, HTML либо TXT.',
@@ -102,24 +135,24 @@ TEXTS = {
     'pages_count': {'ru': 'аргумент pages: диапазонов через «;» больше, чем файлов ({count}).',
                     'en': 'argument pages: more ranges separated by ";" than files ({count}).'},
     'same_format': {'ru': '{name} уже в формате {format}.', 'en': '{name} is already {format}.'},
-    'edit_format': {'ru': 'править на месте можно docx и xlsx (и порядок слайдов pptx); {format} собирайте заново '
-                          'create_document.',
-                    'en': 'only docx and xlsx (and slide order in pptx) are edited in place; rebuild {format} with '
-                          'create_document.'},
+    'edit_format': {'ru': 'Для {format} эта правка недоступна. edit_document принимает DOCX, XLSX и PPTX. Новый документ из разметки создаёт create_document.',
+                    'en': 'This edit is unavailable for {format}. edit_document accepts DOCX, XLSX and PPTX. Use create_document to create a new document from markup.'},
     'edit_at': {'ru': 'Не распознан адрес правки {value!r}. Для Word используйте «paragraph:3», «after-paragraph:3», '
                       '«after-heading:Название», «append», «footer:2:default», «page-number:footer:2:default» или '
                       '«paragraph-border:3». Для Excel доступны «Лист1!B2», «Лист1!append», «Лист1!row:5». '
-                      'Для PowerPoint используйте «slide:2». Для замены текста укажите «text:Старая фраза».',
+                      'Для PowerPoint используйте «add-slide:#2» или «slide:2». Для замены текста укажите «text:Старая фраза».',
                 'en': 'Unknown edit address {value!r}. For Word use "paragraph:3", "after-paragraph:3", '
                       '"after-heading:Name", "append", "footer:2:default", "page-number:footer:2:default" or '
                       '"paragraph-border:3". For Excel use "Sheet1!B2", "Sheet1!append" or "Sheet1!row:5". '
-                      'For PowerPoint use "slide:2". For text replacement use "text:Old phrase".'},
+                      'For PowerPoint use "add-slide:#2" or "slide:2". For text replacement use "text:Old phrase".'},
     'edit_not_found': {'ru': 'текст «{text}» в документе не найден.',
                        'en': 'text "{text}" is not in the document.'},
+    'edit_slide_content': {'ru': 'Для перемещения слайда укажите в content «to:номер». Пустой content удаляет слайд.',
+                           'en': 'To move a slide, set content to "to:number". Empty content deletes the slide.'},
     'edit_input': {'ru': 'Не удалось выполнить правку по адресу {at!r}. {error}',
                    'en': 'Could not edit the document at {at!r}. {error}'},
-    'edit_images': {'ru': 'Передайте картинки при вставке оформленного фрагмента или колонтитула Word.',
-                    'en': 'Attach pictures when inserting a formatted Word fragment or header/footer.'},
+    'edit_images': {'ru': 'Передайте картинки при вставке оформленного фрагмента или колонтитула Word либо при добавлении листа Excel или слайда PowerPoint.',
+                    'en': 'Attach pictures when inserting a formatted Word fragment, setting a Word header/footer, or adding an Excel sheet or PowerPoint slide.'},
     'edit_sheet': {'ru': 'не понять, какой лист: укажите его в адресе — «Лист1!B2».',
                    'en': 'which sheet is meant is unclear: name it in the address — "Sheet1!B2".'},
     'images_too_big': {'ru': 'суммарный размер картинок превышает {limit} байт. Уменьшите изображения и повторите.',
@@ -151,11 +184,10 @@ TEXTS = {
     'no_qr': {'ru': 'QR-код не найден.', 'en': 'no QR code found.'},
     'qr_found': {'ru': 'найдено QR-кодов: {count}. Положение box — x,y,w,h в пикселях картинки.\n\n{text}',
                  'en': 'QR codes found: {count}. box is x,y,w,h in pixels of the picture.\n\n{text}'},
-    'formula_mode': {'ru': 'значение {value!r} начинается с «=»: правка записала бы его в ячейку формулой, а текст с «=» '
-                           'в начале она не пишет. Формула — formulas=true; текст — начните его с другого знака.',
-                     'en': 'value {value!r} starts with "=": the edit would write it into the cell as a formula and '
-                           'cannot write text starting with "=". For a formula pass formulas=true; for text start it '
-                           'with another character.'},
+    'formula_mode': {'ru': 'для записи формулы {value!r} укажите formulas=true. Для буквального текста '
+                           'в скрипте используйте cell.set_text(...).',
+                     'en': 'to write the formula {value!r}, pass formulas=true. For literal text in a script '
+                           'use cell.set_text(...).'},
     'formula_function': {'ru': 'формула {formula!r}: функция {name} в документах не разрешена — можно арифметику, '
                                'статистику, логику, текст, даты и поиск внутри книги.',
                          'en': 'formula {formula!r}: function {name} is not allowed in documents — arithmetic, '
@@ -166,8 +198,6 @@ TEXTS = {
                                '({what}) are not allowed in documents — only cells of this workbook.'},
     'formula_broken': {'ru': 'формула {formula!r}: кавычка не закрыта.',
                        'en': 'formula {formula!r}: a quote is not closed.'},
-    'formula_markup': {'ru': 'разметка книги xlsx не разбирается ({error}): проверьте теги и кавычки атрибутов.',
-                       'en': 'the xlsx workbook markup cannot be read ({error}): check the tags and attribute quotes.'},
     'split_parts': {'ru': 'pdf разбился бы на {count} частей, за один вызов — не больше {limit}: задайте pages '
                           'частями через «;», например «1-10; 11-20».',
                     'en': 'the pdf would split into {count} parts, at most {limit} per call: give pages as parts '
@@ -185,5 +215,9 @@ def language():
 
 
 def text(key, **values):
+    return text_in(language(), key, **values)
+
+
+def text_in(lang, key, **values):
     entry = TEXTS[key]
-    return entry.get(language(), entry[DEFAULT_LANGUAGE]).format(**values)
+    return entry.get(lang, entry[DEFAULT_LANGUAGE]).format(**values)

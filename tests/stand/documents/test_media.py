@@ -3,15 +3,17 @@
 """Изображения при создании документа и просмотре готового пакета."""
 import importlib
 import io
+import posixpath
 import struct
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from base64 import b64decode
 from unittest.mock import patch
 
 from kernel.entities.chunks import BinaryChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
-from tests.stand.documents._support import DocumentsStandCase
+from tests.stand.documents._support import DocumentsStandCase, rewrite_ooxml
 
 
 NAME = 'Схема цеха.svg'
@@ -87,6 +89,103 @@ class MediaStand(DocumentsStandCase):
     def _png(self, data):
         microimg = importlib.import_module('modules.documents.lib.microimg')
         return microimg.decode(data, want_format='bgra8').frames[0]
+
+    async def test_slide_relationships_resolve_each_picture_chart_and_workbook(self):
+        pixel = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAQyuF2kAAAAASUVORK5CYII=')
+        picture = self.attachment(pixel, 'pixel.png', 'image/png')
+        image = '<img src="pixel.png" style="position:absolute;left:1pt;top:1pt;width:6pt;height:6pt"/>'
+        slides = []
+        for value, copies in ((17, 100), (39, 1)):
+            chart = (f'<chart type="bar" title="Chart {value}"><series name="Total"><point cat="A" val="{value}"/>'
+                     '</series></chart>')
+            slides.append('<slide>' + chart + image * copies + '<notes>Note</notes></slide>')
+        made, = await self.answer('create_document', content='<presentation>' + ''.join(slides)
+                                  + '</presentation>', format='pptx', objects=(picture,))
+
+        def relationships(package, owner):
+            folder, name = posixpath.split(owner)
+            xml = package.read(posixpath.join(folder, '_rels', name + '.rels'))
+            entries = ET.fromstring(xml)
+            result = {e.attrib['Id']: (e.attrib['Type'], posixpath.normpath(
+                posixpath.join(folder, e.attrib['Target']))) for e in entries}
+            self.assertEqual(len(result), len(entries), owner)
+            return result
+
+        data = await self.body(made)
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            for number, (value, copies) in enumerate(((17, 100), (39, 1)), 1):
+                owner = f'ppt/slides/slide{number}.xml'
+                slide = ET.fromstring(package.read(owner))
+                links = relationships(package, owner)
+                pictures = slide.findall('.//{*}blip')
+                self.assertEqual(len(pictures), copies)
+                for blip in pictures:
+                    role, target = links[blip.attrib[f'{{{R}}}embed']]
+                    self.assertEqual(role, R + '/image')
+                    self.assertEqual(package.read(target), pixel)
+                role, target = links[slide.find('.//{*}chart').attrib[f'{{{R}}}id']]
+                self.assertEqual(role, R + '/chart')
+                chart = ET.fromstring(package.read(target))
+                ref = chart.find('{*}externalData').attrib[f'{{{R}}}id']
+                role, workbook = relationships(package, target)[ref]
+                self.assertEqual(role, R + '/package')
+                types = ET.fromstring(package.read('[Content_Types].xml'))
+                by_part = {t.attrib['PartName']: t.attrib['ContentType'] for t in types.findall('{*}Override')}
+                by_ext = {t.attrib['Extension']: t.attrib['ContentType'] for t in types.findall('{*}Default')}
+                self.assertEqual(by_part.get('/' + workbook, by_ext.get('xlsx')),
+                                 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+                with zipfile.ZipFile(io.BytesIO(package.read(workbook))) as book:
+                    sheet = ET.fromstring(book.read('xl/worksheets/sheet1.xml'))
+                    self.assertEqual(int(sheet.findtext('.//{*}c[@r="B2"]/{*}v')), value)
+
+        # Другая программа вправе выбрать свои XML-префиксы при сохранении.
+        deck = rewrite_ooxml(data, 'ppt/slides/slide2.xml',
+                             lambda xml: ET.tostring(ET.fromstring(xml)))
+        view = self.engine.libs()[4]
+        pending = list(self.engine.open_viz(deck).pages[1].scene().items)
+        titles, images = [], []
+        while pending:
+            item = pending.pop()
+            if isinstance(item, view.Group):
+                pending.extend(item.children)
+            elif isinstance(item, view.TextRun):
+                titles.append(item.text)
+            elif isinstance(item, view.Image):
+                images.append(item.data)
+        self.assertIn('Chart 39', titles)
+        self.assertEqual(images, [pixel])
+
+    async def test_chart_formulas_match_the_cached_data_in_the_embedded_sheet(self):
+        for kind in ('bar', 'line', 'pie'):
+            with self.subTest(kind=kind):
+                series = []
+                for i in range(27 if kind != 'pie' else 1):
+                    points = [('shared', i)] if i % 2 == 0 else [('X', i), ('Y', i + 1)]
+                    rows = ''.join(f'<point cat="{cat}" val="{val}"/>' for cat, val in points)
+                    series.append(f'<series name="Series {i}">{rows}</series>')
+                data = self.engine.create('<presentation><slide><chart type="' + kind + '">'
+                                          + ''.join(series) + '</chart></slide></presentation>',
+                                          to='pptx', markup='html')
+                with zipfile.ZipFile(io.BytesIO(data)) as package:
+                    chart = ET.fromstring(package.read('ppt/charts/chart1.xml'))
+                    book = next(name for name in package.namelist() if name.endswith('.xlsx'))
+                    with zipfile.ZipFile(io.BytesIO(package.read(book))) as embedded:
+                        workbook = ET.fromstring(embedded.read('xl/workbook.xml'))
+                        sheet_name = workbook.find('.//{*}sheet').attrib['name']
+                        sheet = ET.fromstring(embedded.read('xl/worksheets/sheet1.xml'))
+                cells = {c.attrib['r']: ''.join(c.itertext()) for c in sheet.findall('.//{*}c')}
+                for ser in chart.findall('.//{*}ser'):
+                    for key in ('tx', 'cat', 'val'):
+                        ref = ser.find('{*}' + key)[0]
+                        owner, addresses = ref.findtext('{*}f').split('!')
+                        self.assertEqual(owner, sheet_name)
+                        start, _, end = addresses.replace('$', '').partition(':')
+                        col = start.rstrip('0123456789')
+                        first = int(start[len(col):])
+                        last = int(end[len(col):]) if end else first
+                        expected = [cells[f'{col}{row}'] for row in range(first, last + 1)]
+                        cached = [pt.text for pt in ref.findall('.//{*}pt/{*}v')]
+                        self.assertEqual(cached, expected)
 
     async def test_office_svg_writes_visible_png_at_placement_size(self):
         picture = self.attachment(SVG, NAME, 'image/svg+xml')

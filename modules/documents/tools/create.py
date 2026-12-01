@@ -8,14 +8,13 @@
 добавляют оформленные блоки и правят колонтитулы, поля номера и границы абзацев. В Excel адресуются ячейки
 и строки, в PowerPoint — слайды.
 
-Формулы Excel (решение владельца 03.11) — только явным режимом `formulas=true` и по белому списку функций
-(`modules/documents/formulas.py`): без режима ячейка xlsx с «=» в начале при создании книги пишется текстом, правка
-такой ячейки — отказ."""
+Классификация формул разметки принадлежит писателю XLSX.
+"""
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.multimodal import EffectorInputError
 from kernel.tools import ToolArgument
-from modules.documents import engine, formats, formulas as formula_rules, source_text, state, texts
-from modules.documents.effectors.make import MARKUP_HINTS, WARNINGS_KEY
+from modules.documents import engine, formats, source_text, state, texts
+from modules.documents.effectors.make import CELL_ADDRESSES_KEY, MARKUP_HINTS, WARNINGS_KEY
 from modules.documents.tools.common import (Refusal, argument_text, choice, descriptor, document, effector, extract,
                                             flag, integer, page_count, parse_yaml, refusing, single, typed)
 
@@ -64,14 +63,12 @@ async def _generate(to, **source):
 
 
 async def _from_markup(to, content, markup, objects=(), profile=None, formulas=False):
-    if to == 'xlsx':
-        content = formula_rules.workbook(content, formulas)
     if to in ('pptx', 'xlsx') and markup != 'html':
         raise Refusal(texts.text('markdown_office', format=to))
     source = TextChunk(content, type_hint=MARKUP_HINTS[markup])
     try:
         chunk = await effector('converter_document_from_markup').invoke_async(
-            [source, *_attachments(objects)], {'format': to, 'profile': profile})
+            [source, *_attachments(objects)], {'format': to, 'profile': profile, 'formulas': formulas, 'language': texts.language()})
     except EffectorInputError as refusal:
         raise Refusal(texts.text('bad_markup', error=refusal.text)) from refusal
     return _with_warnings(chunk)
@@ -235,21 +232,29 @@ def _steps(at, content, fmt, formulas=False):
         step = _word_step(spot, content)
         if step is not None:
             return [step]
+    if fmt is formats.PPTX and lowered.startswith('add-slide:'):
+        return [{'op': 'append_slide', 'layout': spot[len('add-slide:'):].strip(), 'content': content}]
     if fmt is formats.PPTX and lowered.startswith('slide:'):
-        index = int(spot.split(':', 1)[1]) - 1
-        if content.strip().casefold().startswith('to:'):
-            return [{'op': 'move_slide', 'from': index, 'to': int(content.strip()[3:]) - 1}]
+        index = integer(spot.split(':', 1)[1], 'at') - 1
+        instruction = content.strip()
+        if instruction.casefold().startswith('to:'):
+            return [{'op': 'move_slide', 'from': index, 'to': integer(instruction[3:], 'to') - 1}]
+        if instruction:
+            raise Refusal(texts.text('edit_slide_content'))
         return [{'op': 'delete_slide', 'index': index}]
     if fmt is formats.XLSX:
+        if lowered.startswith('add-sheet:'):
+            return [{'op': 'append_sheet', 'name': spot[len('add-sheet:'):],
+                     'content': content, 'formulas': formulas}]
         sheet, _, cell = spot.rpartition('!')
         if cell.casefold() == 'append':
             return [{'op': 'append_row', 'sheet': sheet,
-                     'values': [formula_rules.cell_value(_number(v), formulas) for v in content.split(';')]}]
+                     'values': [_number(v) for v in content.split(';')], 'formulas': formulas}]
         if cell.casefold().startswith('row:'):
             return [{'op': 'delete_row', 'sheet': sheet, 'row': int(cell[4:])}]
         if cell and cell[0].isalpha() and cell[-1].isdigit():
             return [{'op': 'set_cell', 'sheet': sheet, 'cell': cell.upper(),
-                     'value': formula_rules.cell_value(_number(content), formulas)}]
+                     'value': _number(content), 'formulas': formulas}]
     raise Refusal(texts.text('edit_at', value=at))
 
 
@@ -260,16 +265,18 @@ async def edit_document(file_path, at, content='', formulas='false', objects=())
     if fmt is formats.PDF:
         raise Refusal(texts.text('edit_format', format='pdf'))
     steps = _steps(at, content, fmt, allow)
-    if objects and steps[0]['op'] not in ('insert_markup', 'set_header_footer'):
+    if objects and steps[0]['op'] not in ('insert_markup', 'set_header_footer', 'append_sheet', 'append_slide'):
         raise Refusal(texts.text('edit_images'))
     attachments = _attachments(objects)
     try:
         made = await effector('processor_document_apply').invoke_async(
-            [chunk, *attachments] if attachments else chunk, {'steps': steps})
+            [chunk, *attachments] if attachments else chunk, {'steps': steps, 'language': texts.language()})
     except EffectorInputError as error:
         raise Refusal(texts.text('edit_input', at=at, error=error.text)) from error
     result = _with_warnings(made)
-    return (texts.text('edited', what=at), *(result if isinstance(result, tuple) else (result,)))
+    found, addresses = made.meta.find_visible(CELL_ADDRESSES_KEY)
+    what = ', '.join(addresses) if found and addresses else at
+    return (texts.text('edited', what=what), *(result if isinstance(result, tuple) else (result,)))
 
 
 @refusing('create_failed')
@@ -388,32 +395,32 @@ def tools(settings):
         (descriptor('edit_document', {
             'ru': 'Создать исправленную копию готового docx, xlsx или pptx. at — что '
                   'править: «text:<старый текст>» — заменить его на content (и в pptx); xlsx: «Лист1!B2» или «B2» — '
-                  'вписать content в ячейку (число, текст или =формула — только с formulas=true), «Лист1!append» — дописать строку (значения '
+                  'вписать content в ячейку (формула требует formulas=true), «add-sheet:Имя» — добавить в конец лист из разметки, «Лист1!append» — дописать строку (значения '
                   'через ;), «Лист1!row:5» — удалить строку; docx: «paragraph:3» — вставить абзац content перед '
                   'третьим (пустой content — удалить его). Для оформленного Markdown или HTML в Word используйте '
                   'at="append", "after-heading:Название" или "after-paragraph:3". Картинки передаются в objects. '
                   '«footer:2:default» задаёт обычный нижний колонтитул секции 2, пустой content отключает этот вариант. '
                   'Выбор header/footer и default/first/even. «page-number:footer:2:default» форматирует поле PAGE, '
                   '«paragraph-border:3» — границу абзаца по CSS из content. pptx: «slide:2» — удалить слайд, content «to:5» — '
-                  'переставить. pdf и вёрстку pptx не правят: соберите документ заново create_document.',
+                  'переставить. «add-slide:Имя» или «add-slide:#2» добавляет слайд из HTML на макете по имени или номеру с 1.',
             'en': 'Return an edited copy of a docx, xlsx or pptx. at says what to edit: '
                   '"text:<old text>" — replace it with content (also in pptx); xlsx: "Sheet1!B2" or "B2" — put content '
-                  'into the cell (number, text or =formula — only with formulas=true), "Sheet1!append" — add a row (values separated by ;), '
+                  'into the cell (formulas require formulas=true), "add-sheet:Name" — append a sheet from a markup fragment, "Sheet1!append" — add a row (values separated by ;), '
                   '"Sheet1!row:5" — delete a row; docx: "paragraph:3" — insert the content paragraph before the third '
                   '(empty content deletes it). Insert formatted Markdown or HTML in Word with "append", '
                   '"after-heading:Title" or "after-paragraph:3". Attach images in objects. '
                   '"footer:2:default" sets the ordinary footer of section 2; empty content blanks that variant. '
                   'Choose header/footer and default/first/even. "page-number:footer:2:default" formats PAGE, '
                   '"paragraph-border:3" styles the paragraph border. Give CSS in content for those formatting edits. '
-                  'pptx: "slide:2" deletes a slide and content "to:5" moves it. pdf and '
-                  'pptx layout are not edited: rebuild the document with create_document.'},
+                  'pptx: "slide:2" deletes a slide and content "to:5" moves it. '
+                  'Use "add-slide:Name" or "add-slide:#2" to append an HTML slide body using a layout name or 1-based number.'},
             (ToolArgument('file_path', 'chunks', argument_text('документ docx, xlsx или pptx',
                                                                'a docx, xlsx or pptx document')),
              ToolArgument('at', 'text', argument_text('что править (см. описание)', 'what to edit (see the description)')),
              ToolArgument('content', 'text', argument_text('новый текст или значение', 'the new text or value'),
                           optional=True, default=''), EDIT_FORMULAS,
-             ToolArgument('objects', 'chunks', argument_text('картинки в новом фрагменте Word',
-                                                             'images for the new Word fragment'),
+             ToolArgument('objects', 'chunks', argument_text('картинки для фрагмента Word, листа Excel или слайда PowerPoint',
+                                                             'pictures for a Word fragment, Excel sheet or PowerPoint slide'),
                           optional=True))), edit_document),
         (descriptor('add_office_chart', {
             'ru': 'Новый документ с родной диаграммой Office (bar, line, pie): в Word, Excel и PowerPoint у неё '

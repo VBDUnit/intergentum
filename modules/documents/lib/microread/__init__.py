@@ -21,10 +21,13 @@ Office agile/standard/RC4 CryptoAPI через OLE).
 TextBlock, ImageBlock, AudioBlock, DocInfo, Limits (расширенный), DEFAULT.
 """
 
+from bisect import bisect_left, bisect_right
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from statistics import median
 import array
 import array as _array
@@ -32,11 +35,13 @@ import base64
 import binascii
 import colorsys
 import contextlib
+import copy
 import enum
 import hashlib
 import io
 import math
 import math as _math
+import posixpath
 import re
 import struct
 import struct as _struct
@@ -833,6 +838,155 @@ def implied_start_point(commands):
     if base == "V" and len(source) >= 2:
         return (0.0, source[1])
     return None
+
+# ---- core_opc ----
+from xml.parsers import expat as opc_expat
+
+
+OPC_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
+OPC_RELATIONS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+_OPC_MAIN_TYPES = {
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml': "docx",
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml': "docx",
+    'application/vnd.ms-word.document.macroenabled.main+xml': "docx",
+    'application/vnd.ms-word.template.macroenabledtemplate.main+xml': "docx",
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.presentationml.template.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.presentation.macroenabled.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.slideshow.macroenabled.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.template.macroenabled.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml': "xlsx",
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml': "xlsx",
+    'application/vnd.ms-excel.sheet.macroenabled.main+xml': "xlsx",
+    'application/vnd.ms-excel.template.macroenabled.main+xml': "xlsx",
+}
+
+
+def opc_rels_path(owner):
+    """Путь к файлу отношений владельца. "" -> корень пакета."""
+    if not owner:
+        return "_rels/.rels"
+    if "/" in owner:
+        head, tail = owner.rsplit("/", 1)
+        return "%s/_rels/%s.rels" % (head, tail)
+    return "_rels/%s.rels" % owner
+
+
+def part_target(owner, part):
+    """Ссылка на часть относительно каталога владельца отношения."""
+    return posixpath.relpath(part, posixpath.dirname(owner) or ".")
+
+
+def resolve_part_target(owner, target):
+    """Внутренний Target из отношения OPC -> имя части в пакете."""
+    if target.startswith("/"):
+        return target.lstrip("/")
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(owner), target))
+    return path if path != ".." and not path.startswith("../") else ""
+
+
+def opc_records(raw, namespace, root_name, budget):
+    """Read direct OPC entries. Extension elements can contain their own vocabulary."""
+    budget.stress(1)
+    budget.stress(len(raw) // 128)
+    parser = opc_expat.ParserCreate(namespace_separator=" ")
+    depth = 0
+    records = []
+
+    def start(tag, attrs):
+        nonlocal depth
+        depth += 1
+        budget.stress(1)
+        if depth == 1 and tag != namespace + " " + root_name:
+            raise MalformedError("unexpected OPC root: %s" % tag)
+        if depth == 2:
+            uri, _, local = tag.rpartition(" ")
+            if uri == namespace:
+                records.append((local, attrs))
+
+    def end(tag):
+        nonlocal depth
+        depth -= 1
+
+    def reject_dtd(*args):
+        raise MalformedError("a document type declaration is invalid in an OPC part")
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.StartDoctypeDeclHandler = reject_dtd
+    try:
+        parser.Parse(raw, True)
+    except opc_expat.ExpatError as exc:
+        raise MalformedError("cannot read OPC %s: %s" % (root_name, exc)) from exc
+    return records
+
+
+def opc_types(raw, budget):
+    budget.stress(1)
+    defaults, overrides = {}, {}
+    for kind, attrs in opc_records(raw, OPC_TYPES, "Types", budget):
+        if kind == "Default":
+            mapping, key = defaults, attrs.get("Extension", "").casefold()
+        elif kind == "Override":
+            mapping, key = overrides, attrs.get("PartName", "").lstrip("/")
+        else:
+            continue
+        if not key or not attrs.get("ContentType") or key in mapping:
+            raise MalformedError("invalid or duplicate content type declaration: %s" % key)
+        mapping[key] = attrs["ContentType"]
+    return defaults, overrides
+
+
+def opc_relations(raw, budget):
+    budget.stress(1)
+    result, ids = [], set()
+    for kind, attrs in opc_records(raw, OPC_RELATIONS, "Relationships", budget):
+        if kind != "Relationship":
+            continue
+        rid, typ, target = attrs.get("Id"), attrs.get("Type"), attrs.get("Target")
+        if not rid or not typ or not target or rid in ids:
+            raise MalformedError("invalid or duplicate package relationship: %s" % rid)
+        ids.add(rid)
+        result.append((rid, typ, target, attrs.get("TargetMode")))
+    return result
+
+
+def opc_main_part(links):
+    main = None
+    for _, typ, target, mode in links:
+        if typ == _OFFICE_REL and mode != "External":
+            part = resolve_part_target("", target)
+            if main is not None or part in ("", ".", "..") or part.startswith("../"):
+                raise MalformedError("ambiguous or invalid officeDocument relationship")
+            main = part
+    return main
+
+
+def opc_main_format(content_type):
+    return _OPC_MAIN_TYPES.get((content_type or "").casefold())
+
+
+def opc_zip_main(archive, budget):
+    """Resolve the two metadata members with the same rules as the open editor."""
+    budget.stress(1)
+
+    def metadata(name, parse_part):
+        size = archive.getinfo(name).file_size
+        budget.charge(size)
+        try:
+            return parse_part(archive.read(name), budget)
+        finally:
+            budget.release(size)
+
+    main = opc_main_part(metadata("_rels/.rels", opc_relations))
+    if not main:
+        return None, None
+    archive.getinfo(main)
+    defaults, overrides = metadata("[Content_Types].xml", opc_types)
+    mime = overrides.get(main) or defaults.get(main.rpartition(".")[2].casefold())
+    return main, opc_main_format(mime)
 
 # ---- core_sfnt ----
 #: Точки (канон §10: типично -> тяжело-честно -> ×10).
@@ -1810,9 +1964,9 @@ class Writer(Provider):
     def write(self, html, profile, images, objects, organism):
         raise NotImplementedError
 
-    def write_complete(self, html, profile, images, objects, organism):
+    def write_complete(self, html, profile, images, objects, organism, **options):
         """Как write, с отказом при отсутствии запрошенной части документа."""
-        data = self.write(html, profile, images, objects, organism)
+        data = self.write(html, profile, images, objects, organism, **options)
         for warning in organism.warnings:
             organism.stress(1)
             if warning.code == MISSING_PART:
@@ -1853,6 +2007,10 @@ class ContentProvider(Provider):
 
     def markdown(self, document):
         raise NotImplementedError
+
+    def html(self, document):
+        return document.registry.need("markup", "markdown").to_html(
+            self.markdown(document), None, document.organism)
 
     def iter_blocks(self, document):
         """Блоки ПОТОКОМ. Общее по умолчанию — из списка; поставщик, умеющий
@@ -1969,16 +2127,10 @@ class Registry(object):
 # ---------------------------------------------------------------------------
 # Распознавание формата
 # ---------------------------------------------------------------------------
-#: Основная часть пакета OOXML -> формат (§ OPC: по содержимому пакета).
-_OOXML_MAIN = (("word/", "docx"), ("ppt/", "pptx"), ("xl/", "xlsx"))
-
-
 #: Исключения чтения центрального каталога ZIP на враждебном входе: явные
 #: raise zipfile + распаковка заголовков struct + чтение. Распознавание НЕ
 #: бросает (найдено фаззингом: NotImplementedError «zip file version»).
-_ZIP_SNIFF_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile,
-                     NotImplementedError, ValueError, OSError, EOFError,
-                     struct.error, KeyError, IndexError, OverflowError)
+_ZIP_SNIFF_ERRORS = ZIP_ERRORS + (KeyError, IndexError, MalformedError)
 
 
 def sniff_document(data, organism=None):
@@ -1999,12 +2151,10 @@ def sniff_document(data, organism=None):
             organism.stress(1)
             organism.stress(len(data) // 46)   # аванс: макс. число записей
         try:
-            names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                return opc_zip_main(archive, organism if organism is not None else Budget(DEFAULT))[1]
         except _ZIP_SNIFF_ERRORS:
             return None
-        for prefix, fmt in _OOXML_MAIN:
-            if any(n.startswith(prefix) for n in names):
-                return fmt
     return None
 
 
@@ -2189,11 +2339,9 @@ class Document(object):
         return self._content().markdown(self)
 
     def html(self):
-        """Содержимое как псевдо-HTML: markdown документа через ТОТ ЖЕ
-        единственный конвертер разметки, что у create (один путь)."""
+        """Logical HTML from the source-format reader."""
         self.organism.stress(1)
-        return self.registry.need("markup", "markdown").to_html(
-            self.markdown(), None, self.organism)
+        return self._content().html(self)
 
     @property
     def images(self):
@@ -2232,7 +2380,7 @@ def _organism(limits):
 
 
 def create(to, html=None, markdown=None, profile=None, images=None,
-           objects=None, limits=None, registry=None, *, require_complete=False):
+           objects=None, limits=None, registry=None, *, require_complete=False, formulas=None):
     """Создать документ формата `to` из псевдо-HTML или markdown.
 
     profile — оформление: имя ("gost-7.32") или словарь поправок;
@@ -2262,7 +2410,12 @@ def create(to, html=None, markdown=None, profile=None, images=None,
                                                            organism)
     writer = registry.need("writers", to)
     write = writer.write_complete if require_complete else writer.write
-    data = write(html, profile, images, objects, organism)
+    options = {}
+    if formulas is not None:
+        if to != "xlsx" or not isinstance(formulas, bool):
+            raise UnsupportedError("formulas requires XLSX output and a boolean")
+        options["formula_mode"] = "checked" if formulas else "text"
+    data = write(html, profile, images, objects, organism, **options)
     return Document(data, to, organism, registry, source_html=html,
                     limits=limits)
 
@@ -8997,6 +9150,8 @@ class XmlNode:
 
     def set(self, name, value):
         """Установить/заменить атрибут, сохраняя позицию существующего."""
+        if name == "xmlns" or name.startswith("xmlns:"):
+            self.clear_ns_cache()
         for i, (k, _) in enumerate(self.attrs):
             if k == name:
                 self.attrs[i] = (name, value)
@@ -9049,10 +9204,10 @@ class XmlNode:
         for k, v in self.attrs:
             if k == "xmlns":
                 own = own or dict(parent_map)
-                own[""] = v
+                own[""] = unescape(v)
             elif k.startswith("xmlns:"):
                 own = own or dict(parent_map)
-                own[k[6:]] = v
+                own[k[6:]] = unescape(v)
         self._nsc = own if own is not None else parent_map
         return self._nsc
 
@@ -9062,7 +9217,7 @@ class XmlNode:
             return None
         pos = self.tag.find(":")
         if pos < 0:
-            return self.ns_map().get("")            # default namespace
+            return self.ns_map().get("") or None    # xmlns="" clears an inherited default
         prefix = self.tag[:pos]
         if prefix == "xml":
             return _XML_NS
@@ -9108,20 +9263,49 @@ class XmlNode:
             return n
         return None
 
+    def clear_ns_cache(self):
+        stack = [self]
+        while stack:
+            node = stack.pop()
+            node._nsc = None
+            stack.extend(node.children)
+
+    def attribute_key(self, uri, local):
+        if not uri:
+            return local
+        mapping = self.ns_map()
+        for key, _value in self.attrs:
+            prefix, colon, name = key.partition(":")
+            if colon and name == local and (prefix == "xml" and uri == _XML_NS
+                                            or mapping.get(prefix) == uri):
+                return key
+        return None
+
+    def qualified_name(self, uri, local, preferred, attribute=False):
+        if not uri:
+            return local
+        if uri == _XML_NS:
+            return "xml:" + local
+        if attribute:
+            key = self.attribute_key(uri, local)
+            if key:
+                return key
+        mapping = self.ns_map()
+        for prefix, value in mapping.items():
+            if value == uri and (prefix or not attribute):
+                return prefix + ":" + local if prefix else local
+        preferred = preferred or "ns"
+        prefix = preferred
+        suffix = 0
+        while prefix in mapping:
+            suffix += 1
+            prefix = preferred + str(suffix)
+        self.set("xmlns:" + prefix, xml_attr(uri))
+        return prefix + ":" + local
+
     def get_ns(self, uri, local, default=None):
-        """Атрибут с пространством имён (например r:id, xml:space)."""
-        nsmap = self.ns_map()
-        for k, v in self.attrs:
-            pos = k.find(":")
-            if pos < 0:
-                continue
-            prefix, lname = k[:pos], k[pos + 1:]
-            if lname != local:
-                continue
-            au = _XML_NS if prefix == "xml" else nsmap.get(prefix)
-            if au == uri:
-                return unescape(v) if (v and "&" in v) else v
-        return default
+        key = self.attribute_key(uri, local)
+        return self.get(key, default) if key is not None else default
 
     def elements(self):
         """Прямые потомки-элементы (без текста и raw)."""
@@ -9510,6 +9694,24 @@ def _collapse(s):
     return " ".join(s.split())
 
 
+def adopt_xml_nodes(parent, nodes, at=None):
+    """Вставить готовые узлы с объявлениями нужных префиксов у границы."""
+    known = parent.ns_map()
+    for node in nodes:
+        if node.is_element():
+            for prefix, uri in node.ns_map().items():
+                if known.get(prefix) != uri:
+                    node.set("xmlns:" + prefix if prefix else "xmlns", xml_attr(uri))
+        if node.is_element() and not node.ns() and ":" not in node.tag and known.get(""):
+            node.set("xmlns", "")
+        node.clear_ns_cache()
+        node.parent = parent
+    index = len(parent.children) if at is None else at
+    if nodes:
+        parent.self_closing = False
+    parent.children[index:index] = nodes
+
+
 def text_of(el, collapse=None):
     """Текст элемента с учётом сущностей, CDATA и xml:space.
 
@@ -9551,6 +9753,7 @@ def text_of(el, collapse=None):
 
 def sml_text_nodes(container, budget):
     """Текст и его внешняя разметка. Фонетические подсказки исключены."""
+    budget.stress(1)
     for node in container.elements():
         budget.stress(1)
         if node.matches(NS["x"], "t"):
@@ -9803,6 +10006,24 @@ def xml_bool(value):
     if v in XML_FALSE:
         return False
     return None
+
+# ---- viz_dml_table ----
+def dml_table_cells(cells, ri, nrows, ncols, budget):
+    """Ячейка, колонка, исключающие границы и признак продолжения слияния."""
+    budget.stress(1)
+    ci = 0
+    for idx, cell in enumerate(cells):
+        budget.stress(1)
+        if ci >= ncols:
+            break
+        end_col = min(ncols, ci + max(1, attr_int(cell, "gridSpan") or 1))
+        end_row = min(nrows, ri + max(1, attr_int(cell, "rowSpan") or 1))
+        covered = xml_bool(cell.get("hMerge")) or xml_bool(cell.get("vMerge"))
+        yield cell, ci, end_col, end_row, covered
+        # В полной записи диапазон содержит отдельные tc-продолжения.
+        # В компактной следующая tc уже стоит за всем диапазоном.
+        follows = idx + 1 < len(cells) and xml_bool(cells[idx + 1].get("hMerge"))
+        ci = ci + 1 if follows else end_col
 
 # ---- viz_dml_color ----
 _CLR_PCT = 100000.0
@@ -12241,7 +12462,20 @@ def resolve_source_run_props(run, paragraph, context):
     if context.capture_page_text:
         emphasis = resolve_run_props(run.props, context)
         props.source_info = (run.hyperlink, paragraph.shading, bool(emphasis.bold), bool(emphasis.italic))
+        if len(run.content) == 1 and getattr(run.content[0], "kind", None) == "math":
+            props.source_math = (run.content[0].node, paragraph, context, run.hyperlink)
     return props
+
+
+def simple_run_parts(block, para, context):
+    """Обычные части абзаца областей без пересчёта полей."""
+    for run in block.runs:
+        if run.is_deleted:
+            continue
+        props = resolve_source_run_props(run, para, context)
+        text = run.text()
+        if text or props.source_math:
+            yield text, props
 
 
 class ResolvedParaProps(object):
@@ -12288,11 +12522,12 @@ class ResolvedRunProps(object):
         "color_from_style", "underline_from_style", "style_name",
         "highlight_from_style",
         # §17.3.2.43: горизонтальный масштаб знаков.
-        "scale", "specVanish", "dstrike", "em_mark", "source_info",
+        "scale", "specVanish", "dstrike", "em_mark", "source_info", "source_math",
     )
 
     def __init__(self):
         self.source_info = None
+        self.source_math = None
 
 
 # --------------------------------------------------------------------------
@@ -13298,6 +13533,1448 @@ def resolve_sml_color(el, theme, indexed=None, for_text=True):
                 return rgb
         return rgb
     return None
+
+# ---- viz_style_chain ----
+_STYLE_REL_URIS = {
+    prefix + role: role
+    for prefix in ("http://schemas.openxmlformats.org/officeDocument/2006/relationships/",
+                   "http://purl.oclc.org/ooxml/officeDocument/relationships/")
+    for role in ("theme", "slideLayout", "slideMaster", "notesMaster", "handoutMaster")
+}
+
+
+def office_style_chain(owner, relations):
+    """Макет, образец и тема владельца. Прямая тема перекрывает унаследованную."""
+    direct = relations(owner)
+    layout = direct.get("slideLayout")
+    layout_rels = relations(layout) if layout else {}
+    master = (layout_rels.get("slideMaster") or direct.get("slideMaster")
+              or direct.get("notesMaster") or direct.get("handoutMaster"))
+    theme = direct.get("theme") or layout_rels.get("theme")
+    if master and not theme:
+        theme = relations(master).get("theme")
+    return layout, master, theme
+
+# ---- viz_pptx_color ----
+_PNS = NS["p"]
+_A = NS["a"]
+
+_MAP_SLOTS = tuple(DEFAULT_CLR_MAP)
+
+
+def _map_from_attrs(el):
+    out = dict(DEFAULT_CLR_MAP)
+    if el is None:
+        return out
+    for slot in _MAP_SLOTS:
+        v = el.get(slot)
+        if v:
+            out[slot] = v
+    return out
+
+
+def parse_clr_map(master_el):
+    """<p:clrMap> мастера -> {имя: слот темы}."""
+    if master_el is None:
+        return dict(DEFAULT_CLR_MAP)
+    return _map_from_attrs(master_el.first_ns(_PNS, "clrMap"))
+
+
+def effective_clr_map(base_map, owner_el):
+    """Карта с учётом <p:clrMapOvr> лейаута или слайда."""
+    if owner_el is None:
+        return dict(base_map)
+    ovr = owner_el.first_ns(_PNS, "clrMapOvr")
+    if ovr is None:
+        return dict(base_map)
+    if ovr.first_ns(_A, "masterClrMapping") is not None:
+        return dict(base_map)
+    own = ovr.first_ns(_A, "overrideClrMapping")
+    if own is None:
+        return dict(base_map)
+    return _map_from_attrs(own)
+
+
+def show_master_shapes(el):
+    """§19.3.1.38 showMasterSp: рисовать ли фигуры мастера.
+
+    Отсутствие атрибута означает «показывать» — это тристейт, а не
+    умолчание «нет»: иначе с лейаутов пропали бы декоративные элементы.
+    """
+    v = attr_bool(el, "showMasterSp") if el is not None else None
+    return True if v is None else v
+
+
+
+def decor_visibility(slide_flag, layout_flag):
+    """Кого рисовать: (декор образца, декор лейаута) — §19.3.1.39.
+
+    Атрибут ЛЕЙАУТА управляет фигурами ОБРАЗЦА на этом лейауте; его
+    собственные фигуры рисуются всегда. Атрибут СЛАЙДА скрывает и то и
+    другое. Обратная трактовка убирала декор лейаута и оставляла образец.
+    """
+    if slide_flag is False:
+        return (False, False)
+    return (layout_flag is not False, True)
+
+# ---- viz_slide_bg ----
+_PB = NS["p"]
+_AB = NS["a"]
+
+
+def _bg_color_of(holder, scheme, clr_map, ph_color=None, *, budget, solid_only=False):
+    """Цвет из элемента заливки с учётом карты и подстановки phClr."""
+    budget.stress(1)
+    if holder is None:
+        return None
+    scheme_el = holder.first_ns(_AB, "schemeClr")
+    if scheme_el is not None and scheme_el.get("val") == "phClr":
+        return ph_color
+    rgb, _alpha = resolve_color(holder, scheme, clr_map, budget=budget)  # узлом: без разбора
+    return None if rgb == "none" or (solid_only and _alpha != 1) else rgb
+
+
+def _fill_to_value(fill_el, scheme, clr_map, ph_color=None, *, budget, solid_only=False):
+    """Элемент заливки -> (вид, значение)."""
+    budget.stress(1)
+    if fill_el is None:
+        return None
+    tag = fill_el.local()
+    if solid_only and tag not in ("solidFill", "noFill"):
+        return ("unknown", None)
+    if tag == "noFill":
+        return ("none", None)
+    if tag == "solidFill":
+        return ("solid", _bg_color_of(fill_el, scheme, clr_map, ph_color, budget=budget, solid_only=solid_only))
+    if tag == "gradFill":
+        stops = []
+        gs_lst = fill_el.first_ns(_AB, "gsLst")
+        for gs in (gs_lst.find_all_ns(_AB, "gs") if gs_lst is not None else []):
+            pos = attr_int(gs, "pos", default=0) or 0
+            stops.append((pos / 100000.0,
+                          _bg_color_of(gs, scheme, clr_map, ph_color, budget=budget)))
+        return ("gradient", stops)
+    if tag == "blipFill":
+        return ("picture", fill_el)
+    if tag == "pattFill":
+        # узор приближается цветом переднего плана (как в ячейках)
+        fg = fill_el.first_ns(_AB, "fgClr")
+        return ("solid", _bg_color_of(fg, scheme, clr_map, ph_color, budget=budget))
+    return None
+
+
+_FILL_TAGS = ("noFill", "solidFill", "gradFill", "blipFill", "pattFill",
+              "grpFill")
+
+
+def style_matrix_fill(fmt_scheme, idx):
+    """Заливка матрицы стилей темы по индексу ссылки (fillRef §20.1.4.2.10,
+    bgRef §19.3.1.3 — одна адресация): 1…999 — fillStyleLst[idx-1],
+    1001+ — bgFillStyleLst[idx-1001]; 0, 1000, вне списка — None."""
+    if fmt_scheme is None or not idx or idx == 1000:
+        return None
+    tag, pos = (("bgFillStyleLst", idx - 1001) if idx > 1000
+                else ("fillStyleLst", idx - 1))
+    lst = fmt_scheme.first_ns(_AB, tag)
+    fills = list(lst.elements()) if lst is not None else []
+    return fills[pos] if 0 <= pos < len(fills) else None
+
+
+def with_ph_color(fill_el, color_el, budget):
+    """Копия заливки матрицы стилей, где «phClr» (§20.1.2.3.29 — цвет
+    ссылающегося стиля) заменён цветом ссылки; преобразования самого phClr
+    (lumMod, shade…) идут ПОСЛЕ преобразований цвета ссылки. По дереву:
+    копия — оплаченный разбор, исходная тема не трогается."""
+    budget.stress(1)
+    if fill_el is None or color_el is None:
+        return fill_el
+
+    def clone(node):
+        root = parse('<mvRoot xmlns:a="%s">%s</mvRoot>'
+                     % (_AB, serialize(node)), budget).first_element()
+        return root.first_element()
+
+    copy = clone(fill_el)
+    stack = [copy]
+    while stack:
+        node = stack.pop()
+        for k, ch in enumerate(list(node.children)):
+            if ch.kind != "elem":
+                continue
+            if ch.local() == "schemeClr" and ch.get("val") == "phClr":
+                repl = clone(color_el)
+                for tr in [c for c in ch.children if c.kind == "elem"]:
+                    tr.parent = repl
+                    repl.children.append(tr)
+                repl.self_closing = False
+                repl.parent = node
+                node.children[k] = repl
+            else:
+                stack.append(ch)
+    return copy
+
+
+def parse_background(owner_el, scheme, clr_map, fmt_scheme, *, budget, solid_only=False):
+    """<p:bg> элемента -> (вид, значение) или None, если фона нет."""
+    budget.stress(1)
+    if owner_el is None:
+        return None
+    csld = owner_el.first_ns(_PB, "cSld") or owner_el
+    bg = csld.first_ns(_PB, "bg")
+    if bg is None:
+        return None
+
+    pr = bg.first_ns(_PB, "bgPr")
+    if pr is not None:
+        for el in pr.elements():
+            if el.local() in _FILL_TAGS:
+                got = _fill_to_value(el, scheme, clr_map, budget=budget, solid_only=solid_only)
+                if got is not None:
+                    return got
+        return None
+
+    ref = bg.first_ns(_PB, "bgRef")
+    if ref is not None:
+        ph_color = _bg_color_of(ref, scheme, clr_map, budget=budget, solid_only=solid_only)
+        idx = attr_int(ref, "idx", default=0) or 0
+        # §19.3.1.3 bgRef: 0 и 1000 — фона нет; 1…999 — fillStyleLst[idx-1];
+        # 1001+ — bgFillStyleLst[idx-1001]. Прежде idx (обычно 1001…1003)
+        # искался в bgFillStyleLst с единицы — мимо, и фон шёл цветом ссылки.
+        if idx in (0, 1000):
+            return None
+        fill_el = style_matrix_fill(fmt_scheme, idx)
+        if fill_el is not None:
+            if solid_only:
+                fill_el = with_ph_color(fill_el, ref.first_element(), budget)
+            got = _fill_to_value(fill_el, scheme, clr_map, ph_color, budget=budget, solid_only=solid_only)
+            if got is not None:
+                return got
+        return ("unknown", None) if solid_only else ("solid", ph_color)
+    return None
+
+
+def resolve_background(owners, scheme, clr_map, fmt_scheme, *, budget, solid_only=False):
+    """Первый найденный фон по цепочке слайд → лейаут → образец."""
+    budget.stress(1)
+    for owner in owners:
+        got = parse_background(owner, scheme, clr_map, fmt_scheme, budget=budget, solid_only=solid_only)
+        if got is not None:
+            return got
+    return ("solid", (255, 255, 255))
+
+# ---- viz_placeholder ----
+_PP = NS["p"]
+_PA = NS["a"]
+
+# Дефолт атрибута type в CT_Placeholder по схеме Part 1 Annex A:
+# <xsd:attribute name="type" … default="obj"/>. (Прежде стояло "body";
+# obj и body взаимозаменяемы при подборе, а набор стилей мастера у обоих —
+# bodyStyle.)
+PH_DEFAULT_TYPE = "obj"
+
+# Взаимозаменяемые типы: заголовок слайда и центрированный заголовок — один
+# и тот же блок, подзаголовок наследуется от тела (§19.3.1.36).
+_EQUIVALENT = {
+    "title": ("title", "ctrTitle"),
+    "ctrTitle": ("ctrTitle", "title"),
+    "body": ("body", "subTitle", "obj"),
+    "subTitle": ("subTitle", "body"),
+    "obj": ("obj", "body"),
+}
+
+
+class Placeholder(object):
+    """Плейсхолдер: тип, индекс, габариты (пункты) и сам элемент."""
+
+    __slots__ = ("type", "idx", "rect", "element", "size", "orient")
+
+    def __init__(self, ph_type, idx, rect, element=None, size=None,
+                 orient=None):
+        self.type = ph_type
+        self.idx = idx
+        self.rect = rect            # (x, y, w, h) в пунктах или None
+        self.element = element
+        self.size = size            # ST_PlaceholderSize: full|half|quarter
+        self.orient = orient
+
+    def __repr__(self):
+        return "Placeholder(%s, idx=%s)" % (self.type, self.idx)
+
+
+def _rect_of(sp):
+    """<a:xfrm> фигуры -> (x, y, w, h) в пунктах или None.
+
+    Атрибуты читаются по имени: порядок `x`/`y` и `cx`/`cy` в файлах
+    встречается любой.
+    """
+    spPr = sp.first_ns(_PP, "spPr")
+    if spPr is None:
+        return None
+    xfrm = spPr.first_ns(_PA, "xfrm")
+    if xfrm is None:
+        return None
+    off = xfrm.first_ns(_PA, "off")
+    ext = xfrm.first_ns(_PA, "ext")
+    if off is None or ext is None:
+        return None
+    x = attr_int(off, "x")
+    y = attr_int(off, "y")
+    cx = attr_int(ext, "cx")
+    cy = attr_int(ext, "cy")
+    if None in (x, y, cx, cy):
+        return None
+    k = 1.0 / 12700.0
+    return (x * k, y * k, cx * k, cy * k)
+
+
+def parse_placeholders(root_el):
+    """Плейсхолдеры части (слайд, лейаут, образец) в порядке документа."""
+    if root_el is None:
+        return []
+    tree = root_el.find_ns(_PP, "spTree")
+    if tree is None:
+        return []
+    return [ph for sp in tree.elements()
+            if (ph := placeholder_of_shape(sp)) is not None]
+
+
+def placeholder_of_shape(sp):
+    if sp.local() not in ("sp", "pic", "graphicFrame"):
+        return None
+    ph = sp.find_ns(_PP, "ph")
+    if ph is None:
+        return None
+    return Placeholder(ph.get("type") or PH_DEFAULT_TYPE, attr_int(ph, "idx"),
+                       _rect_of(sp), sp, ph.get("sz"), ph.get("orient"))
+
+
+def match_placeholder(own, candidates, by_idx=True):
+    """Найти соответствующий плейсхолдер среди кандидатов.
+
+    Порядок: точное совпадение `idx` (если by_idx) → совпадение по типу с
+    учётом взаимозаменяемых пар → ничего.
+    """
+    if own is None:
+        return None
+    if by_idx and own.idx is not None:
+        for cand in candidates:
+            if cand.idx == own.idx:
+                return cand
+    kinds = _EQUIVALENT.get(own.type, (own.type,))
+    for kind in kinds:
+        for cand in candidates:
+            if cand.type == kind:
+                return cand
+    return None
+
+
+def placeholder_chain(own, chains):
+    """Цепочка наследования плейсхолдера (§19.3.1.36) — ОДНА для формы,
+    bodyPr и lstStyle: [совпадение в лейауте, совпадение в образце].
+
+    Слайд -> лейаут: по idx, затем по типу. Лейаут -> образец: ТОЛЬКО по
+    типу (того, что нашлось в лейауте, иначе своего): idx образца — свои
+    (у образца Office дата/колонтитул/номер = idx 2/3/4), и сравнение с idx
+    слайда отдавало второму объекту «Двух объектов» якорь и стиль ДАТЫ.
+    chains — [плейсхолдеры лейаута, плейсхолдеры образца] (любой может
+    отсутствовать)."""
+    out = []
+    current, by_idx = own, True
+    for candidates in chains:
+        match = match_placeholder(current, candidates or [], by_idx=by_idx)
+        out.append(match)
+        if match is not None:
+            current = match
+        by_idx = False
+    return out
+
+
+def resolve_placeholder_rect(own, chains):
+    """Габариты плейсхолдера: свои, иначе от лейаута, иначе от образца."""
+    if own is not None and own.rect is not None:
+        return own.rect
+    for match in placeholder_chain(own, chains):
+        if match is not None and match.rect is not None:
+            return match.rect
+    return None
+
+
+# --------------------------------------------------------------------------
+# Колонтитулы и видимость слайда
+# --------------------------------------------------------------------------
+_HF_KEYS = ("sldNum", "hdr", "ftr", "dt")
+
+# Плейсхолдеры, видимость которых управляется через <p:hf> (§19.3.1.28).
+_HF_PH_TYPES = {"sldNum": "sldNum", "hdr": "hdr", "ftr": "ftr",
+                "dt": "dt"}
+
+
+def parse_hf(root_el, apply_defaults=True):
+    """<p:hf> части -> {ключ: True|False}.
+
+    Разбор возвращает ТОЛЬКО заданные значения (тристейт), дефолт «показывать»
+    подставляется в конце цепочки. Иначе лейаут со своим <p:hf sldNum="1"/>
+    затирал бы выключенные в образце колонтитулы просто потому, что парсер
+    уже подставил им True.
+    """
+    out = {}
+    hf = root_el.first_ns(_PP, "hf") if root_el is not None else None
+    if hf is not None:
+        for k in _HF_KEYS:
+            v = attr_bool(hf, k)
+            if v is not None:
+                out[k] = v
+    if apply_defaults:
+        for k in _HF_KEYS:
+            out.setdefault(k, True)
+    return out
+
+
+def merge_hf(base, override):
+    """Настройки лейаута поверх настроек образца: перекрывают только
+    заданные ключи."""
+    out = dict(base or {})
+    for k, v in (override or {}).items():
+        if v is not None:
+            out[k] = v
+    for k in _HF_KEYS:
+        out.setdefault(k, True)
+    return out
+
+
+def ph_visible(ph_type, hf):
+    """Показывать ли плейсхолдер данного типа при заданных настройках.
+
+    Обычные блоки (заголовок, тело) через <p:hf> не управляются.
+    """
+    key = _HF_PH_TYPES.get(ph_type)
+    if key is None:
+        return True
+    return bool((hf or {}).get(key, True))
+
+
+def slide_shown(slide_el):
+    """§19.3.1.38 sld@show: скрытый слайд не входит в показ."""
+    v = attr_bool(slide_el, "show") if slide_el is not None else None
+    return True if v is None else v
+
+
+def _paid_parse(text, budget):
+    """Разбор строки ОПЛАЧЕННЫМ: 1 за обращение, затем длина строки, затем
+    разбор под бюджетом (канон §7, §20; правило автора — каждый раз)."""
+    budget.stress(1)
+    budget.stress(len(text))
+    return parse(text, budget).first_element()
+
+
+def inject_xfrm(sp_el, rect, budget):
+    """Подставить геометрию в фигуру, дописав <a:xfrm> в её spPr.
+
+    Работа идёт с ДЕРЕВОМ: строковая замена `<p:spPr>` не находит элемент с
+    атрибутами (`<p:spPr bwMode="auto">` — валидный и частый вариант) и
+    теряет позицию молча. Своя геометрия фигуры не трогается.
+    """
+    budget.stress(1)
+    if sp_el is None or not rect:
+        return sp_el
+    spPr = sp_el.first_ns(_PP, "spPr")
+    if spPr is None:
+        spPr = _paid_parse("<p:spPr xmlns:p=\"%s\"/>" % _PP, budget)
+        spPr.parent = sp_el
+        # spPr стоит перед txBody (§19.3.1.44)
+        idx = len(sp_el.children)
+        for i, ch in enumerate(sp_el.children):
+            if ch.kind == "elem" and ch.local() == "txBody":
+                idx = i
+                break
+        sp_el.children.insert(idx, spPr)
+    if spPr.first_ns(_PA, "xfrm") is not None:
+        return sp_el                       # своя геометрия сильнее
+    # Самозакрытый <p:spPr/> при сериализации игнорирует детей — снимаем
+    # признак, иначе добавленная геометрия существует в дереве, но не
+    # попадает в вывод.
+    spPr.self_closing = False
+    x, y, w, h = rect
+    k = 12700.0
+    xfrm = _paid_parse(
+        '<a:xfrm xmlns:a="%s"><a:off x="%d" y="%d"/>'
+        '<a:ext cx="%d" cy="%d"/></a:xfrm>'
+        % (_PA, int(round(x * k)), int(round(y * k)),
+           int(round(w * k)), int(round(h * k))), budget)
+    xfrm.parent = spPr
+    spPr.children.insert(0, xfrm)
+    return sp_el
+
+
+# --------------------------------------------------------------------------
+# Наследование формы от плейсхолдера (§19.3.1.36)
+# --------------------------------------------------------------------------
+# Свойства фигуры, которые наследуются ПО ОДНОМУ вдоль цепочки
+# слайд -> лейаут -> образец. Явно заданное на слайде перекрывает
+# унаследованное, включая явное «выключено» (<a:noFill/>).
+_SHAPE_FILL_TAGS = ("noFill", "solidFill", "gradFill", "blipFill",
+                    "pattFill", "grpFill")
+
+
+def _shape_props(ph):
+    """Свойства одной фигуры-плейсхолдера: то, что она задала САМА.
+
+    Значение None означает «не задано» — тогда берётся из следующего звена
+    цепочки. Это тристейт: `<a:noFill/>` даёт заданное «нет заливки» и
+    наследование прерывает.
+    """
+    out = {"rect": None, "prst": None, "adjust": None, "custom": None,
+           "fill": None, "fill_kind": None, "line": None, "effects": None,
+           "style": None, "body_pr": None, "lst_style": None}
+    if ph is None or ph.element is None:
+        return out
+    sp = ph.element
+    out["rect"] = ph.rect
+
+    spPr = sp.first_ns(_PP, "spPr")
+    if spPr is None:
+        spPr = next((el for el in sp.iter_ns("*", "spPr")), None)
+    if spPr is not None:
+        prst = spPr.first_ns(_PA, "prstGeom")
+        if prst is not None:
+            out["prst"] = prst.get("prst")
+            adj = {}
+            av = prst.first_ns(_PA, "avLst")
+            for gd in (av.find_all_ns(_PA, "gd") if av is not None else []):
+                fmla = gd.get("fmla") or ""
+                name = gd.get("name")
+                if name and fmla.startswith("val "):
+                    try:
+                        adj[name] = short_int(fmla[4:])
+                    except ValueError:
+                        pass
+            out["adjust"] = adj
+        cust = spPr.first_ns(_PA, "custGeom")
+        if cust is not None:
+            out["custom"] = cust
+        for tag in _SHAPE_FILL_TAGS:
+            node = spPr.first_ns(_PA, tag)
+            if node is not None:
+                out["fill_kind"] = tag
+                out["fill"] = None if tag == "noFill" else node
+                break
+        ln = spPr.first_ns(_PA, "ln")
+        if ln is not None:
+            out["line"] = ln
+        eff = spPr.first_ns(_PA, "effectLst")
+        if eff is not None:
+            out["effects"] = eff
+
+    style = sp.first_ns(_PP, "style")
+    if style is not None:
+        out["style"] = style
+
+    tx = sp.first_ns(_PP, "txBody")
+    if tx is not None:
+        bp = tx.first_ns(_PA, "bodyPr")
+        if bp is not None:
+            out["body_pr"] = dict(bp.attrs)
+        lst = tx.first_ns(_PA, "lstStyle")
+        if lst is not None and list(lst.elements()):
+            out["lst_style"] = _standalone_fragment(lst)
+    return out
+
+
+def resolve_placeholder_shape(own, chains):
+    """Слить свойства фигуры вдоль цепочки наследования плейсхолдеров.
+
+    Возвращает набор: прямоугольник, геометрия с параметрами, заливка,
+    линия, эффекты, стиль, `bodyPr` и `lstStyle`. Каждое свойство берётся
+    из первого звена, где оно ЗАДАНО, — как `PropSet` для текста.
+
+    Текст лейаута и образца не наследуется: подсказка «Образец текста»
+    показывается только в редакторе, а в показ и экспорт не идёт.
+    """
+    merged = _shape_props(own)
+    own_fill_kind = merged["fill_kind"]
+    for match in placeholder_chain(own, chains):
+        if match is None:
+            continue
+        inherited = _shape_props(match)
+        for key, value in inherited.items():
+            if key == "fill":
+                # «нет заливки» на слайде задано ЯВНО — не перекрываем
+                if own_fill_kind is None and merged["fill"] is None:
+                    merged["fill"] = value
+                    merged["fill_kind"] = inherited["fill_kind"]
+                continue
+            if key == "fill_kind":
+                continue
+            if key == "body_pr":
+                base = dict(value or {})
+                base.update(merged["body_pr"] or {})
+                merged["body_pr"] = base
+                continue
+            if merged.get(key) is None:
+                merged[key] = value
+    if merged["body_pr"] is None:
+        merged["body_pr"] = {}
+    if merged["adjust"] is None:
+        merged["adjust"] = {}
+    return merged
+
+
+def apply_inherited_shape(sp_el, shape, budget):
+    """Записать унаследованные свойства в фигуру, не трогая её собственные.
+
+    Дописываются только те элементы, которых у фигуры нет: сначала `spPr`
+    (геометрия, заливка, линия, эффекты), затем `bodyPr` и `lstStyle`.
+    Текст не трогается — он у фигуры свой, а подсказка лейаута в документ
+    не идёт.
+    """
+    budget.stress(1)
+    if sp_el is None or not shape:
+        return sp_el
+    spPr = sp_el.first_ns(_PP, "spPr")
+    if spPr is None:
+        spPr = next((el for el in sp_el.iter_ns("*", "spPr")), None)
+    if spPr is None:
+        spPr = _paid_parse('<p:spPr xmlns:p="%s"/>' % _PP, budget)
+        spPr.parent = sp_el
+        idx = len(sp_el.children)
+        for i, ch in enumerate(sp_el.children):
+            if ch.kind == "elem" and ch.local() == "txBody":
+                idx = i
+                break
+        sp_el.children.insert(idx, spPr)
+    spPr.self_closing = False
+
+    if shape.get("rect") and spPr.first_ns(_PA, "xfrm") is None:
+        inject_xfrm(sp_el, shape["rect"], budget)
+
+    if spPr.first_ns(_PA, "prstGeom") is None and \
+            spPr.first_ns(_PA, "custGeom") is None:
+        if shape.get("custom") is not None:
+            node = clone_shape_node(shape["custom"], budget)
+            node.parent = spPr
+            spPr.children.append(node)
+        elif shape.get("prst"):
+            gd = "".join('<a:gd name="%s" fmla="val %d"/>' % (k, v)
+                         for k, v in sorted((shape.get("adjust")
+                                             or {}).items()))
+            node = _paid_parse('<a:prstGeom xmlns:a="%s" prst="%s"><a:avLst>%s'
+                               "</a:avLst></a:prstGeom>"
+                               % (_PA, shape["prst"], gd), budget)
+            node.parent = spPr
+            spPr.children.append(node)
+
+    has_fill = any(spPr.first_ns(_PA, t) is not None
+                   for t in _SHAPE_FILL_TAGS)
+    if not has_fill and shape.get("fill") is not None:
+        node = clone_shape_node(shape["fill"], budget)
+        node.parent = spPr
+        spPr.children.append(node)
+
+    if spPr.first_ns(_PA, "ln") is None and shape.get("line") is not None:
+        node = clone_shape_node(shape["line"], budget)
+        node.parent = spPr
+        spPr.children.append(node)
+
+    if sp_el.first_ns(_PP, "style") is None and shape.get("style") is not None:
+        node = clone_shape_node(shape["style"], budget)
+        node.parent = sp_el
+        sp_el.children.append(node)
+
+    tx = sp_el.first_ns(_PP, "txBody")
+    if tx is not None:
+        bp = tx.first_ns(_PA, "bodyPr")
+        if bp is not None:
+            for key, value in (shape.get("body_pr") or {}).items():
+                if bp.get(key) is None:
+                    bp.set(key, value)
+        lst = tx.first_ns(_PA, "lstStyle")
+        if shape.get("lst_style") and (lst is None or
+                                       not list(lst.elements())):
+            node = _paid_parse(shape["lst_style"], budget)
+            if node is not None:
+                node.parent = tx
+                if lst is not None:
+                    tx.children[tx.children.index(lst)] = node
+                else:
+                    tx.children.insert(0, node)
+    return sp_el
+
+
+def _standalone_fragment(node):
+    """Сериализовать ветвь с пространствами имён, объявленными у предков."""
+    root = XmlNode(node.kind, node.tag, list(node.attrs), node.text, node.self_closing)
+    root.children = node.children
+    for prefix, uri in node.ns_map().items():
+        root.set("xmlns:" + prefix if prefix else "xmlns", uri)
+    return serialize(root)
+
+
+def clone_shape_node(node, budget):
+    """Отдельная копия ветви для применения наследуемых свойств."""
+    budget.stress(1)
+    return _paid_parse(_standalone_fragment(node), budget)
+
+# ---- viz_tblstyles ----
+#: GUID -> (семейство, акцент) — как записал PowerPoint
+STYLE_IDS = {
+    "{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}": ("medium2", "accent2"),
+    "{22838BEF-8BB2-4498-84A7-C5851F593DF1}": ("medium4", "accent5"),
+    "{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}": ("light1", "accent1"),
+    "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}": ("medium2", "accent1"),
+    "{69012ECD-51FC-41F1-AA8D-1B2483CD663E}": ("light2", "accent1"),
+    "{69CF1AB2-1976-4502-BF36-3FF5EA218861}": ("medium4", "accent1"),
+    "{7DF18680-E054-41AD-8BC1-D1AEF772440D}": ("medium2", "accent5"),
+}
+
+#: тело <a:tblStyle> семейства; {ACC} — схемный цвет акцента
+_TEMPLATES = {
+    "light1": (
+        '<a:wholeTbl><a:tcTxStyle><a:fontRef idx="minor"><a:scrgbClr r="0" g="0'
+        '" b="0"/></a:fontRef><a:schemeClr val="tx1"/></a:tcTxStyle><a:tcStyle>'
+        '<a:tcBdr><a:left><a:ln><a:noFill/></a:ln></a:left><a:right><a:ln><a:no'
+        'Fill/></a:ln></a:right><a:top><a:ln w="12700" cmpd="sng"><a:solidFill>'
+        '<a:schemeClr val="{ACC}"/></a:solidFill></a:ln></a:top><a:bottom><a:ln'
+        ' w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:solid'
+        'Fill></a:ln></a:bottom><a:insideH><a:ln><a:noFill/></a:ln></a:insideH>'
+        '<a:insideV><a:ln><a:noFill/></a:ln></a:insideV></a:tcBdr><a:fill><a:no'
+        'Fill/></a:fill></a:tcStyle></a:wholeTbl><a:band1H><a:tcStyle><a:tcBdr/'
+        '><a:fill><a:solidFill><a:schemeClr val="{ACC}"><a:alpha val="20000"/><'
+        '/a:schemeClr></a:solidFill></a:fill></a:tcStyle></a:band1H><a:band2H><'
+        'a:tcStyle><a:tcBdr/></a:tcStyle></a:band2H><a:band1V><a:tcStyle><a:tcB'
+        'dr/><a:fill><a:solidFill><a:schemeClr val="{ACC}"><a:alpha val="20000"'
+        '/></a:schemeClr></a:solidFill></a:fill></a:tcStyle></a:band1V><a:lastC'
+        'ol><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/></a:tcStyle></a:lastCol><'
+        'a:firstCol><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/></a:tcStyle></a:f'
+        'irstCol><a:lastRow><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr><a:top><a:'
+        'ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:sol'
+        'idFill></a:ln></a:top></a:tcBdr><a:fill><a:noFill/></a:fill></a:tcStyl'
+        'e></a:lastRow><a:firstRow><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr><a:'
+        'bottom><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="{ACC}'
+        '"/></a:solidFill></a:ln></a:bottom></a:tcBdr><a:fill><a:noFill/></a:fi'
+        'll></a:tcStyle></a:firstRow>'
+    ),
+    "light2": (
+        '<a:wholeTbl><a:tcTxStyle><a:fontRef idx="minor"><a:scrgbClr r="0" g="0'
+        '" b="0"/></a:fontRef><a:schemeClr val="tx1"/></a:tcTxStyle><a:tcStyle>'
+        '<a:tcBdr><a:left><a:lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef>'
+        '</a:left><a:right><a:lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef'
+        '></a:right><a:top><a:lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef'
+        '></a:top><a:bottom><a:lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRe'
+        'f></a:bottom><a:insideH><a:ln><a:noFill/></a:ln></a:insideH><a:insideV'
+        '><a:ln><a:noFill/></a:ln></a:insideV></a:tcBdr><a:fill><a:noFill/></a:'
+        'fill></a:tcStyle></a:wholeTbl><a:band1H><a:tcStyle><a:tcBdr><a:top><a:'
+        'lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:top><a:bottom><a'
+        ':lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:bottom></a:tcBd'
+        'r></a:tcStyle></a:band1H><a:band1V><a:tcStyle><a:tcBdr><a:left><a:lnRe'
+        'f idx="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:left><a:right><a:lnR'
+        'ef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:right></a:tcBdr></a'
+        ':tcStyle></a:band1V><a:band2V><a:tcStyle><a:tcBdr><a:left><a:lnRef idx'
+        '="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:left><a:right><a:lnRef id'
+        'x="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:right></a:tcBdr></a:tcSt'
+        'yle></a:band2V><a:lastCol><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/></'
+        'a:tcStyle></a:lastCol><a:firstCol><a:tcTxStyle b="on"/><a:tcStyle><a:t'
+        'cBdr/></a:tcStyle></a:firstCol><a:lastRow><a:tcTxStyle b="on"/><a:tcSt'
+        'yle><a:tcBdr><a:top><a:ln w="50800" cmpd="dbl"><a:solidFill><a:schemeC'
+        'lr val="{ACC}"/></a:solidFill></a:ln></a:top></a:tcBdr></a:tcStyle></a'
+        ':lastRow><a:firstRow><a:tcTxStyle b="on"><a:fontRef idx="minor"><a:scr'
+        'gbClr r="0" g="0" b="0"/></a:fontRef><a:schemeClr val="bg1"/></a:tcTxS'
+        'tyle><a:tcStyle><a:tcBdr/><a:fillRef idx="1"><a:schemeClr val="{ACC}"/'
+        '></a:fillRef></a:tcStyle></a:firstRow>'
+    ),
+    "medium2": (
+        '<a:wholeTbl><a:tcTxStyle><a:fontRef idx="minor"><a:prstClr val="black"'
+        '/></a:fontRef><a:schemeClr val="dk1"/></a:tcTxStyle><a:tcStyle><a:tcBd'
+        'r><a:left><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="lt'
+        '1"/></a:solidFill></a:ln></a:left><a:right><a:ln w="12700" cmpd="sng">'
+        '<a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:ln></a:right><a'
+        ':top><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="lt1"/><'
+        '/a:solidFill></a:ln></a:top><a:bottom><a:ln w="12700" cmpd="sng"><a:so'
+        'lidFill><a:schemeClr val="lt1"/></a:solidFill></a:ln></a:bottom><a:ins'
+        'ideH><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="lt1"/><'
+        '/a:solidFill></a:ln></a:insideH><a:insideV><a:ln w="12700" cmpd="sng">'
+        '<a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:ln></a:insideV>'
+        '</a:tcBdr><a:fill><a:solidFill><a:schemeClr val="{ACC}"><a:tint val="2'
+        '0000"/></a:schemeClr></a:solidFill></a:fill></a:tcStyle></a:wholeTbl><'
+        'a:band1H><a:tcStyle><a:tcBdr/><a:fill><a:solidFill><a:schemeClr val="{'
+        'ACC}"><a:tint val="40000"/></a:schemeClr></a:solidFill></a:fill></a:tc'
+        'Style></a:band1H><a:band2H><a:tcStyle><a:tcBdr/></a:tcStyle></a:band2H'
+        '><a:band1V><a:tcStyle><a:tcBdr/><a:fill><a:solidFill><a:schemeClr val='
+        '"{ACC}"><a:tint val="40000"/></a:schemeClr></a:solidFill></a:fill></a:'
+        'tcStyle></a:band1V><a:band2V><a:tcStyle><a:tcBdr/></a:tcStyle></a:band'
+        '2V><a:lastCol><a:tcTxStyle b="on"><a:fontRef idx="minor"><a:prstClr va'
+        'l="black"/></a:fontRef><a:schemeClr val="lt1"/></a:tcTxStyle><a:tcStyl'
+        'e><a:tcBdr/><a:fill><a:solidFill><a:schemeClr val="{ACC}"/></a:solidFi'
+        'll></a:fill></a:tcStyle></a:lastCol><a:firstCol><a:tcTxStyle b="on"><a'
+        ':fontRef idx="minor"><a:prstClr val="black"/></a:fontRef><a:schemeClr '
+        'val="lt1"/></a:tcTxStyle><a:tcStyle><a:tcBdr/><a:fill><a:solidFill><a:'
+        'schemeClr val="{ACC}"/></a:solidFill></a:fill></a:tcStyle></a:firstCol'
+        '><a:lastRow><a:tcTxStyle b="on"><a:fontRef idx="minor"><a:prstClr val='
+        '"black"/></a:fontRef><a:schemeClr val="lt1"/></a:tcTxStyle><a:tcStyle>'
+        '<a:tcBdr><a:top><a:ln w="38100" cmpd="sng"><a:solidFill><a:schemeClr v'
+        'al="lt1"/></a:solidFill></a:ln></a:top></a:tcBdr><a:fill><a:solidFill>'
+        '<a:schemeClr val="{ACC}"/></a:solidFill></a:fill></a:tcStyle></a:lastR'
+        'ow><a:firstRow><a:tcTxStyle b="on"><a:fontRef idx="minor"><a:prstClr v'
+        'al="black"/></a:fontRef><a:schemeClr val="lt1"/></a:tcTxStyle><a:tcSty'
+        'le><a:tcBdr><a:bottom><a:ln w="38100" cmpd="sng"><a:solidFill><a:schem'
+        'eClr val="lt1"/></a:solidFill></a:ln></a:bottom></a:tcBdr><a:fill><a:s'
+        'olidFill><a:schemeClr val="{ACC}"/></a:solidFill></a:fill></a:tcStyle>'
+        '</a:firstRow>'
+    ),
+    "medium4": (
+        '<a:wholeTbl><a:tcTxStyle><a:fontRef idx="minor"><a:scrgbClr r="0" g="0'
+        '" b="0"/></a:fontRef><a:schemeClr val="dk1"/></a:tcTxStyle><a:tcStyle>'
+        '<a:tcBdr><a:left><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr '
+        'val="{ACC}"/></a:solidFill></a:ln></a:left><a:right><a:ln w="12700" cm'
+        'pd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:solidFill></a:ln><'
+        '/a:right><a:top><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr v'
+        'al="{ACC}"/></a:solidFill></a:ln></a:top><a:bottom><a:ln w="12700" cmp'
+        'd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:solidFill></a:ln></'
+        'a:bottom><a:insideH><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeC'
+        'lr val="{ACC}"/></a:solidFill></a:ln></a:insideH><a:insideV><a:ln w="1'
+        '2700" cmpd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:solidFill>'
+        '</a:ln></a:insideV></a:tcBdr><a:fill><a:solidFill><a:schemeClr val="{A'
+        'CC}"><a:tint val="20000"/></a:schemeClr></a:solidFill></a:fill></a:tcS'
+        'tyle></a:wholeTbl><a:band1H><a:tcStyle><a:tcBdr/><a:fill><a:solidFill>'
+        '<a:schemeClr val="{ACC}"><a:tint val="40000"/></a:schemeClr></a:solidF'
+        'ill></a:fill></a:tcStyle></a:band1H><a:band1V><a:tcStyle><a:tcBdr/><a:'
+        'fill><a:solidFill><a:schemeClr val="{ACC}"><a:tint val="40000"/></a:sc'
+        'hemeClr></a:solidFill></a:fill></a:tcStyle></a:band1V><a:lastCol><a:tc'
+        'TxStyle b="on"/><a:tcStyle><a:tcBdr/></a:tcStyle></a:lastCol><a:firstC'
+        'ol><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/></a:tcStyle></a:firstCol>'
+        '<a:lastRow><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr><a:top><a:ln w="25'
+        '400" cmpd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:solidFill><'
+        '/a:ln></a:top></a:tcBdr><a:fill><a:solidFill><a:schemeClr val="{ACC}">'
+        '<a:tint val="20000"/></a:schemeClr></a:solidFill></a:fill></a:tcStyle>'
+        '</a:lastRow><a:firstRow><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/><a:f'
+        'ill><a:solidFill><a:schemeClr val="{ACC}"><a:tint val="20000"/></a:sch'
+        'emeClr></a:solidFill></a:fill></a:tcStyle></a:firstRow>'
+    ),
+}
+
+_TS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+
+
+def builtin_table_style_xml(style_id):
+    """GUID -> <a:tblStyleLst> с одним стилем (для общего parse_table_styles)
+    или None, если стиль не наблюдался в выводе Office."""
+    key = (style_id or "").strip().upper()
+    found = STYLE_IDS.get(key)
+    if found is None:
+        return None
+    fam, acc = found
+    body = _TEMPLATES[fam].replace("{ACC}", acc)
+    return ('<a:tblStyleLst xmlns:a="%s"><a:tblStyle styleId="%s">%s'
+            "</a:tblStyle></a:tblStyleLst>" % (_TS_A, style_id.strip(), body))
+
+# ---- viz_style ----
+_SA = NS["a"]
+
+# Свойства абзаца/рана, которые наследуются по цепочке. Значение None означает
+# «не задано на этом уровне» — при слиянии его перекрывает более частный уровень.
+_PARA_KEYS = ("algn", "marL", "indent", "spc_bef", "spc_aft", "line_spc",
+              "bu_kind", "bu_char", "bu_font", "bu_color", "bu_start",
+              "bu_size")
+_RUN_KEYS = ("size", "bold", "italic", "underline", "strike", "caps",
+             "color", "font", "kern")
+
+
+def empty_props():
+    d = {k: None for k in _PARA_KEYS}
+    d.update({k: None for k in _RUN_KEYS})
+    return d
+
+
+def merge_props(base, over):
+    """Слить свойства: значения `over` перекрывают `base`, None не перекрывает."""
+    out = dict(base)
+    for k, v in over.items():
+        if v is not None:
+            out[k] = v
+    return out
+
+
+def parse_lvl_props(xml_fragment, *, budget):
+    """<a:lvlNpPr> / <a:pPr> / <a:defRPr> -> словарь свойств.
+
+    Разбор по ДЕРЕВУ. Прежняя версия искала подэлементы по всей строке и
+    подхватывала чужие: `<a:solidFill>` из `<a:buClr>` попадал в цвет
+    текста, `<a:latin>` из другого уровня — в гарнитуру.
+    """
+    budget.stress(1)
+    p = empty_props()
+    if xml_fragment is None:
+        return p
+    node = xml_fragment if not isinstance(xml_fragment, (str, bytes)) \
+        else _style_node(xml_fragment, budget=budget)
+    if node is None:
+        return p
+    # Вызывающий передаёт то сам <a:lvlNpPr>/<a:pPr>, то контейнер вокруг
+    # него (<a:lstStyle>, <p:txBody>). Регулярка искала атрибуты по всей
+    # строке и находила их в любом случае; при разборе по дереву спускаемся
+    # к первому узлу свойств абзаца сами.
+    name = node.local()
+    if not (name == "pPr" or name == "defRPr" or name == "rPr" or
+            (name.startswith("lvl") and name.endswith("pPr"))):
+        inner = None
+        for el in node.iter_ns(_SA, "*"):
+            local = el.local()
+            if local == "pPr" or (local.startswith("lvl") and
+                                  local.endswith("pPr")):
+                inner = el
+                break
+        if inner is not None:
+            node = inner
+
+    # --- атрибуты абзаца ---
+    algn = node.get("algn")
+    if algn:
+        p["algn"] = {"l": "l", "ctr": "c", "r": "r", "just": "just",
+                     "dist": "just", "justLow": "just"}.get(algn, "l")
+    mar = attr_int(node, "marL")
+    if mar is not None:
+        p["marL"] = mar / 12700.0
+    ind = attr_int(node, "indent")
+    if ind is not None:
+        p["indent"] = ind / 12700.0
+
+    # --- интервалы: spcPts (сотые пункта) или spcPct (проценты × 1000) ---
+    def _spacing(tag):
+        holder = node.first_ns(_SA, tag)
+        if holder is None:
+            return None
+        pts = holder.first_ns(_SA, "spcPts")
+        if pts is not None and attr_int(pts, "val") is not None:
+            return ("pts", attr_int(pts, "val") / 100.0)
+        pct = holder.first_ns(_SA, "spcPct")
+        if pct is not None and attr_int(pct, "val") is not None:
+            return ("pct", attr_int(pct, "val") / 100000.0)
+        return None
+    p["spc_bef"] = _spacing("spcBef")
+    p["spc_aft"] = _spacing("spcAft")
+    p["line_spc"] = _spacing("lnSpc")
+
+    # --- буллеты ---
+    if node.first_ns(_SA, "buNone") is not None:
+        p["bu_kind"] = "none"
+    else:
+        bu = node.first_ns(_SA, "buChar")
+        if bu is not None and bu.get("char") is not None:
+            p["bu_kind"] = "char"
+            p["bu_char"] = bu.get("char")
+        num = node.first_ns(_SA, "buAutoNum")
+        if num is not None and num.get("type"):
+            p["bu_kind"] = "num"
+            p["bu_char"] = num.get("type")     # тип нумерации
+            start = attr_int(num, "startAt")
+            p["bu_start"] = start if start is not None else 1
+    # §21.1.2.4.9/.10: размер маркера — доля кегля (тысячные процента) или
+    # пункты (сотые); buSzTx — как текст
+    bsz = node.first_ns(_SA, "buSzPct")
+    if bsz is not None and attr_int(bsz, "val") is not None:
+        p["bu_size"] = ("pct", attr_int(bsz, "val") / 100000.0)
+    bsz = node.first_ns(_SA, "buSzPts")
+    if bsz is not None and attr_int(bsz, "val") is not None:
+        p["bu_size"] = ("pts", attr_int(bsz, "val") / 100.0)
+    if node.first_ns(_SA, "buSzTx") is not None:
+        p["bu_size"] = ("pct", 1.0)
+    bu_font = node.first_ns(_SA, "buFont")
+    if bu_font is not None and bu_font.get("typeface") is not None:
+        p["bu_font"] = bu_font.get("typeface")
+    bu_clr = node.first_ns(_SA, "buClr")
+    if bu_clr is not None:
+        # так же: содержимое, без обёртки <a:buClr> — УЗЛОМ (ребёнок-цвет
+        # один): потребитель resolve_color принимает узел, и цвет не
+        # разбирается заново на каждый ран (прежде — строка, K2 закрыт)
+        p["bu_color"] = bu_clr.first_element()
+
+    # --- свойства шрифта из defRPr (или rPr, если передан он) ---
+    rpr = node.first_ns(_SA, "defRPr") or node.first_ns(_SA, "rPr")
+    if rpr is None and node.local() in ("defRPr", "rPr"):
+        rpr = node
+    if rpr is not None:
+        size = attr_int(rpr, "sz")
+        if size is not None:
+            p["size"] = size / 100.0
+        kern = attr_int(rpr, "kern")          # ST_TextNonNegativePoint, 1/100 pt
+        if kern is not None and kern >= 0:
+            p["kern"] = kern / 100.0
+        for key, attr in (("bold", "b"), ("italic", "i")):
+            value = xml_bool(rpr.get(attr))
+            if value is not None:
+                p[key] = value
+        if rpr.get("u") is not None:
+            p["underline"] = rpr.get("u") != "none"
+        if rpr.get("strike") is not None:
+            p["strike"] = rpr.get("strike") != "noStrike"
+        if rpr.get("cap") is not None:
+            p["caps"] = rpr.get("cap")         # all | small | none
+        fill = rpr.first_ns(_SA, "solidFill")
+        if fill is not None:
+            # Отдаём СОДЕРЖИМОЕ solidFill, а не сам элемент: вызывающий
+            # ожидает фрагмент вида `<a:schemeClr val="tx1"/>`, и обёртка
+            # сломала бы разбор цвета у него. УЗЛОМ (ребёнок-цвет один):
+            # цвет больше не разбирается заново на каждый ран.
+            p["color"] = fill.first_element()
+        latin = rpr.first_ns(_SA, "latin")
+        if latin is not None and latin.get("typeface") is not None:
+            p["font"] = latin.get("typeface")
+    return p
+
+
+def _style_node(fragment, *, budget):
+    """Узел из фрагмента стиля: пространства имён и единый корень.
+    Готовый узел отдаётся как есть (без круговорота serialize -> parse)."""
+    budget.stress(1)
+    if fragment is not None and not isinstance(fragment, (str, bytes)):
+        return fragment
+    wrapped = "<mvRoot%s>%s</mvRoot>" % (
+        "".join(' xmlns:%s="%s"' % (pfx, NS[pfx])
+                for pfx in ("a", "p", "r", "xdr", "w")),
+        fragment)
+    try:
+        root = parse(wrapped, budget).first_element()
+    except (MalformedError, ValueError):
+        return None            # битый фрагмент: регулярка тоже не находила
+    if root is None:
+        return None
+    kids = list(root.elements())
+    return kids[0] if len(kids) == 1 else root
+
+
+def parse_list_styles(xml, container_tag=None, *, budget):
+    """Разобрать набор уровней <a:lvl1pPr>..<a:lvl9pPr> -> {lvl: props}.
+
+    container_tag ограничивает поиск нужным контейнером (например 'bodyStyle'
+    в мастере или 'lstStyle' фигуры), чтобы не смешать разные наборы.
+    """
+    budget.stress(1)
+    if xml is None:
+        return {}
+    node = xml if not isinstance(xml, (str, bytes)) else _style_node(xml, budget=budget)
+    if node is None:
+        return {}
+    scope = node
+    if container_tag:
+        scope = node if node.local() == container_tag else \
+            next((el for el in node.iter_ns("*", container_tag)), None)
+        if scope is None:
+            return {}
+    out = {}
+    for lvl in range(1, 10):
+        # Уровень передаётся УЗЛОМ целиком. Прежняя версия склеивала строку
+        # из атрибутов и тела (`group(1) + " " + group(2)`) — получался
+        # невалидный XML, и разбор по дереву на нём терял всё, что задано
+        # атрибутами: выравнивание, отступы, интервалы.
+        # Уровни лежат внутри <a:lstStyle>, а не прямо в контейнере,
+        # поэтому ищем в поддереве.
+        el = next((e for e in scope.iter_ns(_SA, "lvl%dpPr" % lvl)), None)
+        if el is not None:
+            out[lvl] = parse_lvl_props(el, budget=budget)
+    return out
+
+
+def merge_level_maps(*maps):
+    """Слить наборы уровней от менее приоритетного к более."""
+    out = {}
+    for mp in maps:
+        if not mp:
+            continue
+        for lvl, props in mp.items():
+            out[lvl] = merge_props(out.get(lvl, empty_props()), props)
+    return out
+
+
+# Какой набор стилей мастера отвечает за тип плейсхолдера.
+_PH_STYLE = {
+    "title": "titleStyle", "ctrTitle": "titleStyle",
+    "subTitle": "bodyStyle", "body": "bodyStyle", "obj": "bodyStyle",
+}
+
+
+def master_style_for(master_xml, ph_type, *, budget):
+    """Набор уровней из <p:txStyles> мастера, соответствующий типу плейсхолдера.
+    Для не-плейсхолдеров и служебных типов — otherStyle."""
+    budget.stress(1)
+    tag = _PH_STYLE.get(ph_type or "", "otherStyle")
+    return parse_list_styles(master_xml, tag, budget=budget)
+
+
+def pptx_text_levels(defaults, master, ph_type, matches, shape, budget):
+    """Уровни текста фигуры от презентации до её собственного lstStyle."""
+    chain = [defaults, master_style_for(master, ph_type, budget=budget)]
+    for match in reversed(matches):
+        if match is None:
+            continue
+        levels = parse_list_styles(match.element, "lstStyle", budget=budget)
+        if not levels:
+            para = next(match.element.iter_ns(_SA, "p"), None)
+            if para is not None:
+                levels = {1: parse_lvl_props(para, budget=budget)}
+        chain.append(levels)
+    chain.append(parse_list_styles(shape, "lstStyle", budget=budget))
+    return merge_level_maps(*chain)
+
+
+def dml_paragraph_props(ppr, levels, budget):
+    budget.stress(1)
+    lvl = (attr_int(ppr, "lvl") or 0) + 1
+    inherited = levels.get(lvl) or levels.get(1) or empty_props()
+    return merge_props(inherited, parse_lvl_props(ppr, budget=budget))
+
+
+def dml_run_props(rpr, paragraph, budget):
+    own = parse_lvl_props(rpr, budget=budget)
+    return merge_props(paragraph, {key: own[key] for key in _RUN_KEYS}), own
+
+
+# --------------------------------------------------------------------------
+# bodyPr — свойства текстового блока фигуры
+# --------------------------------------------------------------------------
+# Наследуется по той же цепочке, что и свойства абзаца: слайд -> лейаут ->
+# мастер. Часто задан ТОЛЬКО в мастере (например anchor="ctr" у номера слайда),
+# поэтому читать его лишь у самой фигуры — значит терять выравнивание, инсеты
+# и ориентацию текста во всех документах, а не только в презентациях.
+_BODY_KEYS = ("anchor", "anchor_ctr", "vert", "wrap",
+              "ins_l", "ins_t", "ins_r", "ins_b",
+              "font_scale", "ln_reduction", "autofit")
+
+
+def empty_body():
+    return {k: None for k in _BODY_KEYS}
+
+
+def parse_body_pr(xml, *, budget):
+    """<a:bodyPr .../> -> словарь свойств (None = не задано на этом уровне)."""
+    budget.stress(1)
+    b = empty_body()
+    if xml is None:
+        return b
+    node = xml if not isinstance(xml, (str, bytes)) else _style_node(xml, budget=budget)
+    if node is None:
+        return b
+    el = node if node.local() == "bodyPr" \
+        else next((e for e in node.iter_ns(_SA, "bodyPr")), None)
+    if el is None:
+        return b
+
+    anchor = el.get("anchor")
+    if anchor:
+        b["anchor"] = {"t": "t", "ctr": "ctr", "b": "b",
+                       "just": "ctr", "dist": "ctr"}.get(anchor, "t")
+    if el.get("anchorCtr") is not None:
+        b["anchor_ctr"] = xml_bool(el.get("anchorCtr"))
+    if el.get("vert") is not None:
+        b["vert"] = el.get("vert")
+    if el.get("wrap") is not None:
+        b["wrap"] = el.get("wrap") != "none"
+    for key, attr in (("ins_l", "lIns"), ("ins_t", "tIns"),
+                      ("ins_r", "rIns"), ("ins_b", "bIns")):
+        value = attr_int(el, attr)
+        if value is not None:
+            b[key] = value / 12700.0
+
+    # autofit: PowerPoint хранит уже вычисленный масштаб — его и применяем
+    norm = el.first_ns(_SA, "normAutofit")
+    if norm is not None:
+        b["autofit"] = "norm"
+        scale = attr_int(norm, "fontScale")
+        if scale is not None:
+            b["font_scale"] = scale / 100000.0
+        red = attr_int(norm, "lnSpcReduction")
+        if red is not None:
+            b["ln_reduction"] = red / 100000.0
+    elif el.first_ns(_SA, "spAutoFit") is not None:
+        b["autofit"] = "shape"
+    return b
+
+
+def merge_body(base, over):
+    out = dict(base)
+    for k, v in over.items():
+        if v is not None:
+            out[k] = v
+    return out
+
+
+# --------------------------------------------------------------------------
+# Стили таблиц (tableStyles.xml) — общее для pptx/docx
+# --------------------------------------------------------------------------
+# Оформление ячейки складывается из частей стиля: базовая (wholeTbl), полосы
+# чередования, особые строки/столбцы. Части накладываются от общего к частному,
+# а какие из них активны — решают флаги <a:tblPr firstRow= bandRow= .../>.
+# Без этого таблицы выходят «голыми»: белый фон, серые линии.
+
+_TBL_PARTS = ("wholeTbl", "band1H", "band2H", "band1V", "band2V",
+              "firstCol", "lastCol", "firstRow", "lastRow",
+              "nwCell", "neCell", "swCell", "seCell")
+_SIDES = ("left", "right", "top", "bottom", "insideH", "insideV")
+
+
+def _parse_tc_style(xml, *, budget):
+    """<a:tcStyle>/<a:tcTxStyle> части -> {fill, borders, bold, italic, color}."""
+    budget.stress(1)
+    out = {"fill": None, "borders": {}, "bold": None, "italic": None,
+           "color": None}
+    if xml is None:
+        return out
+    node = xml if not isinstance(xml, (str, bytes)) else _style_node(xml, budget=budget)
+    if node is None:
+        return out
+
+    # заливка ячейки
+    fill = next((e for e in node.iter_ns(_SA, "fill")), None)
+    if fill is not None:
+        if fill.first_ns(_SA, "noFill") is not None:
+            out["fill"] = "none"           # ЯВНО без заливки, не «не задано»
+        else:
+            solid = fill.first_ns(_SA, "solidFill")
+            if solid is not None:
+                # ребёнок-цвет УЗЛОМ: не разбирается заново на каждую ячейку
+                out["fill"] = solid.first_element()
+
+    # границы
+    bdr = next((e for e in node.iter_ns(_SA, "tcBdr")), None)
+    if bdr is not None:
+        for side in _SIDES:
+            side_el = bdr.first_ns(_SA, side)
+            if side_el is None:
+                continue
+            ln = side_el.first_ns(_SA, "ln")
+            if ln is None:
+                continue
+            if ln.first_ns(_SA, "noFill") is not None:
+                out["borders"][side] = "none"
+                continue
+            solid = ln.first_ns(_SA, "solidFill")
+            if solid is not None:
+                width = attr_int(ln, "w")
+                out["borders"][side] = (
+                    solid.first_element(),        # узлом: без разбора
+                    width / 12700.0 if width else 1.0)
+
+    # стиль текста
+    tx = next((e for e in node.iter_ns(_SA, "tcTxStyle")), None)
+    if tx is not None:
+        out["bold"] = xml_bool(tx.get("b"))
+        out["italic"] = xml_bool(tx.get("i"))
+        for kind in ("srgbClr", "schemeClr"):
+            clr = next((e for e in tx.iter_ns(_SA, kind)), None)
+            if clr is not None:
+                out["color"] = clr          # узлом: без разбора на ячейку
+                break
+    return out
+
+
+def parse_table_styles(xml, *, budget):
+    """tableStyles.xml -> {styleId: {part: props}}."""
+    budget.stress(1)
+    out = {}
+    if xml is None:
+        return out
+    root = xml if not isinstance(xml, (str, bytes)) else _style_node(xml, budget=budget)
+    if root is None:
+        return out
+    for style in root.iter_ns(_SA, "tblStyle"):
+        sid = style.get("styleId")
+        if not sid:
+            continue
+        parts = {}
+        for part in _TBL_PARTS:
+            # части ищутся среди ПРЯМЫХ детей стиля: вложенный поиск
+            # подхватывал бы части соседнего стиля
+            el = style.first_ns(_SA, part)
+            if el is not None:
+                parts[part] = _parse_tc_style(el, budget=budget)
+        # tblBg (фон таблицы, CT_TableBackgroundStyle) лежит ПОД ячейками: там, где у
+        # всей таблицы своей заливки нет, он и есть её заливка
+        bg = style.first_ns(_SA, "tblBg")
+        solid = bg.first_ns(_SA, "solidFill") if bg is not None else None
+        if solid is not None:
+            whole = parts.setdefault("wholeTbl", _parse_tc_style(None, budget=budget))
+            if whole.get("fill") is None:
+                whole["fill"] = solid.first_element()
+        out[sid] = parts
+    return out
+
+
+def table_border_specs(tcpr, style, ri, ci, end_row, end_col, nrows, ncols, budget):
+    """Цветовой узел и ширина каждой видимой стороны с учётом позиции ячейки."""
+    budget.stress(1)
+    borders = (style or {}).get("borders") or {}
+    result = {}
+    for tag, side, inherited in (("lnT", "top", "insideH" if ri else "top"),
+                                 ("lnB", "bottom", "bottom" if end_row == nrows else "insideH"),
+                                 ("lnL", "left", "insideV" if ci else "left"),
+                                 ("lnR", "right", "right" if end_col == ncols else "insideV")):
+        spec = borders.get(inherited)
+        line = tcpr.first_ns(_SA, tag) if tcpr is not None else None
+        if line is not None:
+            if line.first_ns(_SA, "noFill") is not None:
+                continue
+            solid = line.first_ns(_SA, "solidFill")
+            color = solid.first_element() if solid is not None else None
+            if color is None and spec and spec != "none":
+                color = spec[0]
+            width = attr_int(line, "w")
+            if color is not None:
+                fallback = spec[1] if spec and spec != "none" else 0.75
+                spec = (color, width / 12700.0 if width else fallback)
+        if spec and spec != "none":
+            result[side] = spec
+    return result
+
+
+def table_text_levels(body, cell_style, budget):
+    direct = parse_list_styles(body, "lstStyle", budget=budget)
+    base = empty_props()
+    if cell_style:
+        base.update({key: cell_style.get(key) for key in ("bold", "italic", "color")})
+    return {lvl: merge_props(base, direct.get(lvl, {})) for lvl in set(direct) | {1}}
+
+
+def dml_table_style(tbl, styles, budget):
+    budget.stress(1)
+    sid_el = next(tbl.iter_ns(_SA, "tableStyleId"), None)
+    sid = text_of(sid_el).strip() if sid_el is not None else None
+    tpr = tbl.first_ns(_SA, "tblPr")
+    flags = {k: bool(xml_bool(tpr.get(k))) if tpr is not None else False
+             for k in ("firstRow", "lastRow", "firstCol", "lastCol", "bandRow", "bandCol")}
+    return table_style_parts(styles, sid, budget=budget), flags
+
+
+def table_style_parts(table_styles, style_id, *, budget):
+    """Части стиля таблицы по GUID: из ppt/tableStyles.xml, иначе ВСТРОЕННЫЙ
+    стиль, наблюдённый в выводе PowerPoint (viz_tblstyles — данные, тот же
+    разбор). Кэш — в словаре стилей документа. Неизвестный GUID — None."""
+    budget.stress(1)
+    if not style_id:
+        return None
+    sid = style_id.strip()
+    if table_styles is not None and sid in table_styles:
+        return table_styles[sid]
+    xml = builtin_table_style_xml(sid)
+    parts = parse_table_styles(xml, budget=budget).get(sid) if xml else None
+    if table_styles is not None:
+        table_styles[sid] = parts
+    return parts
+
+
+def _merge_cell_style(base, over):
+    if not over:
+        return base
+    out = dict(base)
+    out["borders"] = dict(base.get("borders") or {})
+    for k, v in over.items():
+        if k == "borders":
+            for side, val in (v or {}).items():
+                out["borders"][side] = val
+        elif v is not None:
+            out[k] = v
+    return out
+
+
+def table_cell_style(style_parts, row, col, nrows, ncols, flags):
+    """Оформление конкретной ячейки: наложение частей стиля по её позиции.
+
+    flags — из <a:tblPr>: firstRow/lastRow/firstCol/lastCol/bandRow/bandCol.
+    Порядок наложения по ECMA-376: общее -> полосы -> особые столбцы ->
+    особые строки -> угловые ячейки.
+    """
+    if not style_parts:
+        return None
+    cur = {"fill": None, "borders": {}, "bold": None, "italic": None,
+           "color": None}
+    cur = _merge_cell_style(cur, style_parts.get("wholeTbl"))
+
+    first_row = flags.get("firstRow") and row == 0
+    last_row = flags.get("lastRow") and row == nrows - 1
+    first_col = flags.get("firstCol") and col == 0
+    last_col = flags.get("lastCol") and col == ncols - 1
+
+    if flags.get("bandRow") and not first_row and not last_row:
+        # полосы считаются от первой НЕзаголовочной строки
+        base = row - (1 if flags.get("firstRow") else 0)
+        part = "band1H" if base % 2 == 0 else "band2H"
+        cur = _merge_cell_style(cur, style_parts.get(part))
+    if flags.get("bandCol") and not first_col and not last_col:
+        base = col - (1 if flags.get("firstCol") else 0)
+        part = "band1V" if base % 2 == 0 else "band2V"
+        cur = _merge_cell_style(cur, style_parts.get(part))
+
+    if first_col:
+        cur = _merge_cell_style(cur, style_parts.get("firstCol"))
+    if last_col:
+        cur = _merge_cell_style(cur, style_parts.get("lastCol"))
+    if first_row:
+        cur = _merge_cell_style(cur, style_parts.get("firstRow"))
+        if first_col:
+            cur = _merge_cell_style(cur, style_parts.get("nwCell"))
+        if last_col:
+            cur = _merge_cell_style(cur, style_parts.get("neCell"))
+    if last_row:
+        cur = _merge_cell_style(cur, style_parts.get("lastRow"))
+        if first_col:
+            cur = _merge_cell_style(cur, style_parts.get("swCell"))
+        if last_col:
+            cur = _merge_cell_style(cur, style_parts.get("seCell"))
+    return cur
+
+
+def dml_cell_body_pr(cell, txbody, budget):
+    """bodyPr текста ячейки таблицы: свой bodyPr txBody + поля, якорь и
+    направление из tcPr (§21.1.3.17)."""
+    budget.stress(1)
+    body = dict(parse_body_pr(txbody, budget=budget) or {})
+    tcpr = cell.first_ns(_SA, "tcPr")
+    if tcpr is None:
+        return body
+    for key, attr in (("ins_l", "marL"), ("ins_r", "marR"),
+                      ("ins_t", "marT"), ("ins_b", "marB")):
+        v = attr_int(tcpr, attr)
+        if v is not None:
+            body[key] = v / 12700.0
+    anchor = tcpr.get("anchor")
+    if anchor:
+        body["anchor"] = {"t": "t", "ctr": "ctr", "b": "b",
+                          "just": "ctr", "dist": "ctr"}.get(anchor, "t")
+    vert = tcpr.get("vert")
+    if vert in ("vert", "vert270"):
+        body["vert"] = vert
+    return body
+
+# ---- viz_theme_fonts ----
+_THEME_FONT_A = NS["a"]
+
+
+def parse_font_scheme(theme_xml, *, budget):
+    """XML темы -> {(major|minor, latin|ea|cs): имя} (§20.1.4.1.18).
+
+    Разбор по ДЕРЕВУ: регулярка искала `<a:latin typeface="…"` с точным
+    порядком атрибутов и теряла гарнитуру, если перед `typeface` стоял
+    `panose` или объявление пространства имён.
+    """
+    budget.stress(1)
+    scheme = {}
+    if not theme_xml:
+        return scheme
+    root = theme_xml if not isinstance(theme_xml, (str, bytes)) \
+        else parse(theme_xml, budget).first_element()
+    if root is None:
+        return scheme
+    node = root if root.local() == "fontScheme" \
+        else next((el for el in root.iter_ns(_THEME_FONT_A, "fontScheme")),
+                  None)
+    if node is None:
+        return scheme
+    for role, tag in (("major", "majorFont"), ("minor", "minorFont")):
+        holder = node.first_ns(_THEME_FONT_A, tag)
+        if holder is None:
+            continue
+        for script in ("latin", "ea", "cs"):
+            el = holder.first_ns(_THEME_FONT_A, script)
+            if el is not None and el.get("typeface") is not None:
+                scheme[(role, script)] = el.get("typeface")
+    return scheme
 
 # ---- viz_numfmt2 ----
 def _round_half_up(x, digits=0):
@@ -14316,7 +15993,7 @@ def _dxf_fill(fl, theme, indexed):
         if fp.get("pattern") == "solid" else None
 
 
-def apply_dxf(cs, styles, dxf_id, theme):
+def apply_dxf(cs, styles, dxf_id, theme, font_overlay=None):
     """Наложить частичный стиль условного форматирования на CellStyle.
 
     `dxf` (§18.8.14) задаёт ТОЛЬКО изменяемые свойства — остальные берутся из
@@ -14335,6 +16012,8 @@ def apply_dxf(cs, styles, dxf_id, theme):
         if col is not None:
             fp["color"] = col
         font = merge(font, fp)
+        if font_overlay is not None:
+            font_overlay.update(merge(fp))
     fill = cs.fill
     fl = d.first_ns(_XNS, "fill")
     if fl is not None:
@@ -14373,6 +16052,476 @@ def default_font(styles, theme):
                                       styles.indexed_colors, True)
     font.pop("color_el", None)
     return apply_defaults(font, FONT_DEFAULTS)
+
+def sml_string(container, budget):
+    """Текст si/is и его упорядоченные фрагменты с явно заданными свойствами."""
+    budget.stress(1)
+    parts = []
+    rich = False
+    for node, run in sml_text_nodes(container, budget):
+        props = None
+        if run is not None:
+            rich = True
+            rpr = run.first_ns(_XNS, "rPr")
+            props = dict.fromkeys(("bold", "italic", "underline", "strike", "size", "name", "color_el"))
+            props.update(_parse_font(rpr))
+            color = props.get("color_el")
+            if color is not None:
+                # Строка из словаря живёт дольше разбора: сохраняем только
+                # атрибуты цвета, иначе parent удержит целое дерево XML.
+                props["color_el"] = XmlNode("elem", color.tag, list(color.attrs))
+            if rpr is not None:
+                name = rpr.first_ns(_XNS, "rFont")
+                if name is not None:
+                    props["name"] = name.get("val")
+        parts.append((text_of(node, collapse=False), props or {}))
+    return "".join(text for text, _ in parts), parts if rich else None
+
+
+def sml_run_font(props, base, theme, indexed, font_overlay=None):
+    font = PropSet(base)
+    for key, value in props.items():
+        if key != "color_el" and value is not None:
+            font[key] = value
+    color = resolve_sml_color(props.get("color_el"), theme, indexed, True)
+    if color is not None:
+        font["color"] = color
+    if font_overlay:
+        font.update(font_overlay)
+    return font
+
+# ---- viz_cond_fmt ----
+_XS = NS["x"]
+
+
+class CondRule(object):
+    """Одно правило условного форматирования."""
+
+    __slots__ = ("type", "operator", "formulas", "text", "dxf_id", "priority",
+                 "stop_if_true", "cfvos", "colors", "icon_set", "show_value",
+                 "rank", "percent", "bottom", "std_dev", "above",
+                 "min_length", "max_length", "gradient", "color_els")
+
+    def __init__(self, type=None, operator=None, formulas=None, text=None,
+                 dxf_id=None, priority=0, stop_if_true=None, cfvos=None,
+                 colors=None, icon_set=None, show_value=True, rank=None,
+                 percent=None, bottom=None, std_dev=None, above=None,
+                 min_length=10, max_length=90, gradient=False):
+        self.type = type
+        self.operator = operator
+        self.formulas = formulas or []
+        self.text = text
+        self.dxf_id = dxf_id
+        self.priority = priority
+        self.stop_if_true = stop_if_true
+        self.cfvos = cfvos or []          # [(тип, значение|None)]
+        self.colors = colors or []        # [(r,g,b)] — разрешённые
+        self.color_els = []               # элементы <color> (до разрешения)
+        self.icon_set = icon_set
+        self.show_value = show_value
+        self.rank = rank
+        self.percent = percent
+        self.bottom = bottom
+        self.std_dev = std_dev
+        self.above = above
+        # §18.3.1.28: доли ширины ячейки в процентах. Значения по умолчанию —
+        # те же, что ставит Excel: без нижней границы полоса наименьшего
+        # значения вырождается в пару пикселей.
+        self.min_length = min_length
+        self.max_length = max_length
+        self.gradient = gradient
+
+    @property
+    def is_graphic(self):
+        return self.type in ("dataBar", "colorScale", "iconSet")
+
+
+class CondBlock(object):
+    """<conditionalFormatting>: диапазоны + правила, отсортированные по
+    приоритету."""
+
+    __slots__ = ("ranges", "rules")
+
+    def __init__(self, ranges, rules):
+        self.ranges = ranges
+        self.rules = rules
+
+    def covers(self, row, col):
+        for r1, c1, r2, c2 in self.ranges:
+            if r1 <= row <= r2 and c1 <= col <= c2:
+                return True
+        return False
+
+
+class CondContext(object):
+    """Значения диапазона, к которому применяется правило.
+
+    Нужны графическим правилам: min/max/percentile считаются по всему
+    диапазону, а не по одной ячейке.
+    """
+
+    __slots__ = ("values", "mean")
+
+    def __init__(self, values=None):
+        self.values = sorted(v for v in (values or []) if v is not None)
+        self.mean = sum(self.values) / len(self.values) if self.values else 0
+
+
+def _cf_col_num(letters):
+    n = 0
+    for ch in letters:
+        if "A" <= ch <= "Z":
+            n = n * 26 + (ord(ch) - 64)
+        elif "a" <= ch <= "z":
+            n = n * 26 + (ord(ch) - 96)
+    return n
+
+
+def _split_ref(ref):
+    match = re.fullmatch(r"\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})", ref)
+    if not match:
+        return None
+    col, row = _cf_col_num(match[1]), int(match[2])
+    return (row, col) if col <= 16384 and row <= 1048576 else None
+
+
+def parse_ranges(sqref):
+    """sqref («A1 C3:D4») -> [(r1, c1, r2, c2)] с нормализованными углами."""
+    out = []
+    for part in (sqref or "").split():
+        left, sep, right = part.partition(":")
+        first = _split_ref(left)
+        last = _split_ref(right) if sep else first
+        if not first or not last:
+            continue
+        r1, c1 = first
+        r2, c2 = last
+        out.append((min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)))
+    return out
+
+
+def resolve_rule_colors(blocks, theme, indexed=None):
+    """Цвета графических правил (шкала, полоса) -> rule.colors (r, g, b)."""
+    for blk in blocks:
+        for r in blk.rules:
+            els = getattr(r, "color_els", None) or []
+            r.colors = [c for c in (resolve_sml_color(el, theme, indexed, False)
+                                    for el in els) if c is not None]
+
+
+def _parse_cfvos(parent):
+    out = []
+    if parent is None:
+        return out
+    for v in parent.find_all_ns(_XS, "cfvo"):
+        out.append((v.get("type") or "num", v.get("val")))
+    return out
+
+
+def parse_cond_formats(sheet_xml, budget):
+    """XML листа -> [CondBlock]. Правила в каждом блоке — по приоритету."""
+    budget.stress(1)
+    root = parse(sheet_xml, budget) if isinstance(sheet_xml, (str, bytes)) \
+        else sheet_xml
+    ws = root.first_element() if hasattr(root, "first_element") else root
+    out = []
+    if ws is None:
+        return out
+    bar_ids = {}
+    x14 = NS.get("x14")
+    for cf in ws.find_all_ns(_XS, "conditionalFormatting"):
+        ranges = parse_ranges(cf.get("sqref"))
+        rules = []
+        for rl in cf.find_all_ns(_XS, "cfRule"):
+            r = CondRule(
+                type=rl.get("type"),
+                operator=rl.get("operator"),
+                text=rl.get("text"),
+                dxf_id=attr_int(rl, "dxfId"),
+                priority=attr_int(rl, "priority", default=0) or 0,
+                stop_if_true=attr_bool(rl, "stopIfTrue"),
+                rank=attr_int(rl, "rank"),
+                percent=attr_bool(rl, "percent"),
+                bottom=attr_bool(rl, "bottom"),
+                std_dev=attr_int(rl, "stdDev"),
+                above=attr_bool(rl, "aboveAverage"),
+            )
+            r.formulas = [text_of(f) for f in rl.find_all_ns(_XS, "formula")]
+            for tag in ("colorScale", "dataBar", "iconSet"):
+                sub = rl.first_ns(_XS, tag)
+                if sub is None:
+                    continue
+                r.cfvos = _parse_cfvos(sub)
+                # цвета — ЭЛЕМЕНТАМИ: rgb / тема+tint / indexed / auto
+                # разрешает общий resolve_sml_color (resolve_rule_colors), а
+                # не своя копия «только rgb» (тема и tint терялись — шкала с
+                # цветами темы не рисовалась вовсе)
+                r.color_els = list(sub.find_all_ns(_XS, "color"))
+                if tag == "dataBar":
+                    r.min_length = attr_int(sub, "minLength", default=10)
+                    r.max_length = attr_int(sub, "maxLength", default=90)
+                if tag == "iconSet":
+                    r.icon_set = sub.get("iconSet") or "3TrafficLights1"
+                    sv = attr_bool(sub, "showValue")
+                    r.show_value = True if sv is None else sv
+            if r.type == "dataBar" and x14:
+                for ident in rl.iter_ns(x14, "id"):
+                    bar_ids[text_of(ident).strip().upper()] = r
+            rules.append(r)
+        rules.sort(key=lambda x: x.priority)
+        out.append(CondBlock(ranges, rules))
+
+    # Расширение 2010 года ([MS-OI29500]): параметры полос, которых нет в
+    # основной схеме — градиентная заливка, направление, граница. Лежит в
+    # extLst листа и связано с правилом по идентификатору.
+    if bar_ids:
+        for extended in ws.iter_ns(x14, "cfRule"):
+            rule = bar_ids.get((extended.get("id") or "").upper())
+            db = extended.first_ns(x14, "dataBar")
+            if rule is not None and db is not None:
+                rule.gradient = attr_bool(db, "gradient") is not False
+                rule.min_length = attr_int(db, "minLength", default=rule.min_length)
+                rule.max_length = attr_int(db, "maxLength", default=rule.max_length)
+    return out
+
+
+def _as_number(v):
+    try:
+        number = float(v)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError):
+        # Развилка: значение ячейки может быть текстом, и тогда правило,
+        # работающее с числами, к ней просто не применяется.
+        return None
+
+
+def rule_applies(rule, value, ctx):
+    """Срабатывает ли правило на значении.
+
+    Формулы не вычисляются: поддержаны литералы и простые сравнения. Всё
+    прочее возвращает False — «не знаю» лучше, чем нарисовать наугад.
+    """
+    t = rule.type
+    if t == "cellIs":
+        num = _as_number(value)
+        args = [_as_number(f) for f in rule.formulas]
+        if num is None or not args or args[0] is None:
+            # сравнение строк допустимо для equal/notEqual
+            if t == "cellIs" and rule.operator in ("equal", "notEqual") \
+                    and rule.formulas and re.fullmatch(r'"(?:[^"]|"")*"', rule.formulas[0]):
+                lit = rule.formulas[0][1:-1].replace('""', '"')
+                eq = str(value) == lit
+                return eq if rule.operator == "equal" else not eq
+            return False
+        op = rule.operator or "equal"
+        a = args[0]
+        b = args[1] if len(args) > 1 and args[1] is not None else None
+        if op == "greaterThan":
+            return num > a
+        if op == "greaterThanOrEqual":
+            return num >= a
+        if op == "lessThan":
+            return num < a
+        if op == "lessThanOrEqual":
+            return num <= a
+        if op == "equal":
+            return num == a
+        if op == "notEqual":
+            return num != a
+        if op == "between":
+            return b is not None and a <= num <= b
+        if op == "notBetween":
+            return b is not None and not (a <= num <= b)
+        return False
+    if t in ("containsText", "notContainsText", "beginsWith", "endsWith"):
+        s = "" if value is None else str(value)
+        needle = rule.text or ""
+        if t == "containsText":
+            return needle in s
+        if t == "notContainsText":
+            return needle not in s
+        if t == "beginsWith":
+            return s.startswith(needle)
+        return s.endswith(needle)
+    if t == "containsBlanks":
+        return value is None or str(value).strip() == ""
+    if t == "notContainsBlanks":
+        return value is not None and str(value).strip() != ""
+    if t in ("top10", "aboveAverage", "duplicateValues", "uniqueValues"):
+        if ctx is None or not ctx.values:
+            return False
+        num = _as_number(value)
+        if num is None:
+            return False
+        if t == "top10":
+            k = rule.rank or 10
+            vals = ctx.values
+            if rule.percent:
+                k = max(1, int(len(vals) * k / 100.0))
+            k = min(len(vals), max(1, k))
+            return num <= vals[k - 1] if rule.bottom else num >= vals[-k]
+        if t == "aboveAverage":
+            return num < ctx.mean if rule.above is False else num > ctx.mean
+        cnt = bisect_right(ctx.values, num) - bisect_left(ctx.values, num)
+        return cnt > 1 if t == "duplicateValues" else cnt == 1
+    return False                    # expression и прочее — не гадаем
+
+
+def applicable_rules(rules, value, ctx):
+    """Сработавшие правила по возрастанию номера priority (1 — ГЛАВНОЕ,
+    §18.3.1.10); stopIfTrue обрывает менее приоритетные. Накладывать —
+    В ОБРАТНОМ порядке (главное последним), чтобы при конфликте свойств
+    побеждало правило с меньшим номером."""
+    return [rule for rule, _ in _matching_cf_rules(((r, ctx) for r in rules), value)]
+
+
+def _matching_cf_rules(candidates, value):
+    for rule, ctx in sorted(candidates, key=lambda pair: pair[0].priority):
+        applies = _as_number(value) is not None if rule.is_graphic else rule_applies(rule, value, ctx)
+        if applies:
+            yield rule, ctx
+            if rule.stop_if_true:
+                break
+
+
+def _cfvo_value(kind, raw, ctx):
+    """cfvo -> число на шкале значений диапазона (§18.3.1.11)."""
+    vals = ctx.values if ctx else []
+    if kind == "min":
+        return vals[0] if vals else 0.0
+    if kind == "max":
+        return vals[-1] if vals else 1.0
+    num = _as_number(raw)
+    if kind == "num" or kind == "formula":
+        return num if num is not None else 0.0
+    if kind == "percent":
+        lo = vals[0] if vals else 0.0
+        hi = vals[-1] if vals else 1.0
+        return lo + (hi - lo) * ((num or 0.0) / 100.0)
+    if kind == "percentile":
+        if not vals:
+            return 0.0
+        pos = (len(vals) - 1) * (max(0.0, min(num or 0.0, 100.0)) / 100.0)
+        lo_i = int(pos)
+        hi_i = min(lo_i + 1, len(vals) - 1)
+        frac = pos - lo_i
+        return vals[lo_i] * (1 - frac) + vals[hi_i] * frac
+    return num if num is not None else 0.0
+
+
+def data_bar_fraction(value, cfvos, ctx, min_length=10, max_length=90):
+    """Доля заполнения полосы (0..1) для dataBar.
+
+    §18.3.1.28: длина полосы линейно отображается не в весь диапазон
+    ширины ячейки, а в отрезок [minLength, maxLength] в процентах — иначе
+    наименьшее значение даёт невидимую полоску.
+    """
+    num = _as_number(value)
+    if num is None or len(cfvos) < 2:
+        return 0.0
+    lo = _cfvo_value(cfvos[0][0], cfvos[0][1], ctx)
+    hi = _cfvo_value(cfvos[-1][0], cfvos[-1][1], ctx)
+    if hi <= lo:
+        return 0.0
+    t = max(0.0, min(1.0, (num - lo) / (hi - lo)))
+    a = (min_length or 0) / 100.0
+    b = (max_length if max_length is not None else 100) / 100.0
+    return a + (b - a) * t
+
+
+def color_scale_value(value, cfvos, colors, ctx):
+    """Цвет по шкале из 2 или 3 точек (линейная интерполяция между ними)."""
+    num = _as_number(value)
+    if num is None or len(colors) < 2 or len(cfvos) < 2:
+        return None
+    stops = [(_cfvo_value(k, v, ctx), colors[i] if i < len(colors) else colors[-1])
+             for i, (k, v) in enumerate(cfvos)]
+    stops.sort(key=lambda s: s[0])
+    if num <= stops[0][0]:
+        return stops[0][1]
+    if num >= stops[-1][0]:
+        return stops[-1][1]
+    for i in range(len(stops) - 1):
+        a, ca = stops[i]
+        b, cb = stops[i + 1]
+        if a <= num <= b:
+            t = 0.0 if b == a else (num - a) / (b - a)
+            return tuple(int(round(ca[k] + (cb[k] - ca[k]) * t))
+                         for k in range(3))
+    return stops[-1][1]
+
+
+def icon_index(value, cfvos, ctx):
+    """Индекс значка (0 — нижний порог) для iconSet."""
+    num = _as_number(value)
+    if num is None or not cfvos:
+        return 0
+    thresholds = [_cfvo_value(k, v, ctx) for k, v in cfvos]
+    idx = 0
+    for i, th in enumerate(thresholds):
+        if num >= th:
+            idx = i
+    return idx
+
+class SheetConditionalStyles:
+    """Каскад правил одного листа. Контекст диапазона разделяют все его ячейки."""
+
+    def __init__(self, blocks, styles, theme, numbers, budget):
+        self.blocks = blocks
+        self.styles = styles
+        self.theme = theme
+        self.numbers = numbers
+        self.budget = budget
+        self.contexts = {}
+        self.context_cost = 0
+        resolve_rule_colors(blocks, theme, styles.indexed_colors)
+
+    def prepare(self):
+        self.budget.stress(1)
+        for block in self.blocks:
+            if not any(r.is_graphic or r.type in ("top10", "aboveAverage", "duplicateValues", "uniqueValues")
+                       for r in block.rules):
+                continue
+            values = []
+            for row, col, value in self.numbers():
+                self.budget.stress(1 + len(block.ranges))
+                if value is not None and block.covers(row, col):
+                    self.budget.charge(32)
+                    self.context_cost += 32
+                    values.append(value)
+            self.contexts[block] = CondContext(values)
+
+    def release(self):
+        self.budget.stress(1)
+        self.contexts.clear()
+        self.budget.release(self.context_cost)
+        self.context_cost = 0
+
+    def resolve(self, row, col, value, style, font_overlay=None):
+        self.budget.stress(1)
+        candidates = []
+        for block in self.blocks:
+            self.budget.stress(1 + len(block.ranges))
+            if block.covers(row, col):
+                self.budget.stress(len(block.rules))
+                candidates.extend((rule, self.contexts.get(block)) for rule in block.rules)
+        matched = list(_matching_cf_rules(candidates, value))
+        bar = icon = None
+        for rule, ctx in reversed(matched):
+            if rule.type == "colorScale":
+                rgb = color_scale_value(value, rule.cfvos, rule.colors, ctx)
+                if rgb is not None:
+                    style = copy.copy(style)
+                    style.fill = rgb
+            elif rule.type == "dataBar":
+                frac = data_bar_fraction(value, rule.cfvos, ctx, rule.min_length, rule.max_length)
+                if frac > 0:
+                    bar = (frac, rule.colors[0] if rule.colors else (99, 142, 198), rule.gradient)
+            elif rule.type == "iconSet":
+                icon = (icon_index(value, rule.cfvos, ctx), rule.icon_set)
+            elif rule.dxf_id is not None:
+                style = apply_dxf(style, self.styles, rule.dxf_id, self.theme, font_overlay)
+        return style, bar, icon
 
 # ---- read_limits ----
 # Псевдоним импорта работает в ОБОИХ режимах: при раздельной разработке —
@@ -14424,6 +16573,10 @@ class Limits(_CoreLimits):
     secondary: object = None
     # формат пометок в выводе: "markdown" | "html"
     hidden_marks: str = "markdown"
+
+    source_html: bool = False  # Структура и оформление листа вместо Markdown.
+    source_tables: bool = False  # Поток таблиц с адресами в исходных листах и слайдах.
+    pptx_show_uncertain: bool = True
 
 
 DEFAULT = Limits()
@@ -14501,6 +16654,7 @@ class Category(enum.Enum):
 _TYPE_CATEGORY = {
     # скрытые (дефолт IGNORE)
     "white_on_white": Category.MASKED,
+    "low_contrast": Category.MASKED,
     "tiny_font": Category.MASKED,
     "huge_font": Category.MASKED,
     "offpage": Category.MASKED,
@@ -14525,6 +16679,7 @@ _TYPE_CATEGORY = {
 # человекочитаемое описание типа (для пометок)
 _TYPE_LABEL = {
     "white_on_white": "белый по белому",
+    "low_contrast": "низкий контраст текста с фоном",
     "tiny_font": "микрошрифт",
     "huge_font": "гигантский шрифт",
     "offpage": "за пределами страницы",
@@ -14597,6 +16752,7 @@ class HiddenConfig:
     hidden_sheet: Mode = Mode.IGNORE
     hidden_layer: Mode = Mode.IGNORE
     hidden_annot: Mode = Mode.IGNORE
+    low_contrast: Mode = Mode.IGNORE
 
     @classmethod
     def all(cls, mode):
@@ -14884,12 +17040,36 @@ class TextBlock:
 
 
 @dataclass(frozen=True)
+class HtmlBlock:
+    html: str
+
+
+def source_block_html(block):
+    """HTML of a native content block. Boundaries and notices carry metadata."""
+    if isinstance(block, HtmlBlock):
+        return block.html
+    if isinstance(block, TextBlock):
+        return "<p>%s</p>" % _esc_text(block.markdown)
+    return None
+
+
+@dataclass(frozen=True)
 class SourceUnit:
     """Начало исходной единицы. Может предшествовать нулю блоков."""
     number: int
     kind: str
     name: str = ""
     hidden: bool = False
+
+
+@dataclass(frozen=True)
+class SourceTable:
+    """Прямоугольные строки отображаемых значений и адрес внутри SourceUnit."""
+    rows: tuple
+    address: str
+
+    def memory_cost(self):
+        return sum(1 + len(value) for row in self.rows for value in row)
 
 
 @dataclass(frozen=True)
@@ -14984,58 +17164,14 @@ def _read_sniff(data, serotonin=None):
         serotonin.stress(1)
     if not isinstance(data, (bytes, bytearray, memoryview)):
         return None
-    head = bytes(data[:8])
-    if head[:5] == b"%PDF-":
-        return "pdf"
-    if head[:4] == b"PK\x03\x04":
-        try:
-            raw = bytes(data)
-            if _zip_central_has(raw, b"word/document.xml"):
-                return "docx"
-            if _zip_central_has(raw, b"xl/workbook.xml"):
-                return "xlsx"
-            if _zip_central_has(raw, b"ppt/presentation.xml"):
-                return "pptx"
-        except INPUT_ERRORS:
-            return None
-        return None
-    return None
+    return sniff_document(data, serotonin)
 
 
-def _zip_central_has(data, member_name):
-    """Дёшево: есть ли в каталоге zip запись member_name (без распаковки).
-    Число записей — поле в 16 бит (APPNOTE 4.4.22): обход ограничен самой
-    шириной поля (§25), отдельного потолка нет."""
-    n = len(data)
-    if n < 22:
-        return False
-    window_start = n - (22 + 0xFFFF)
-    if window_start < 0:
-        window_start = 0
-    idx = data.rfind(b"PK\x05\x06", window_start)
-    if idx < 0 or idx + 22 > n:
-        return False
-    total = struct.unpack_from("<H", data, idx + 10)[0]
-    cd_off = struct.unpack_from("<I", data, idx + 16)[0]
-    if cd_off == 0xFFFFFFFF:        # ZIP64 - в sniff не лезем
-        return False
-    pos = cd_off
-    seen = 0
-    while pos + 46 <= n and seen < total:
-        if data[pos:pos + 4] != b"PK\x01\x02":
-            break
-        name_len = struct.unpack_from("<H", data, pos + 28)[0]
-        extra_len = struct.unpack_from("<H", data, pos + 30)[0]
-        comment_len = struct.unpack_from("<H", data, pos + 32)[0]
-        name_start = pos + 46
-        name_end = name_start + name_len
-        if name_end > n:
-            break
-        if data[name_start:name_end] == member_name:
-            return True
-        pos = name_end + extra_len + comment_len
-        seen += 1
-    return False
+def _read_main_part(budget, zf, expected):
+    main, fmt = opc_zip_main(zf, budget)
+    if fmt != expected:
+        raise MalformedError("no main part for %s" % expected)
+    return main
 
 
 _IMG_SIGS = (
@@ -15285,44 +17421,16 @@ def _read_member(budget, zf, name):
             budget.release(len(buf))
 
 
-def _norm_target(target, base_dir):
-    """Привести target из _rels к пути в zip относительно base_dir.
-    base_dir - каталог части без завершающего слэша ('word', 'xl', 'ppt/slides')."""
-    t = target.replace("\\", "/")
-    if t.startswith("/"):
-        return t.lstrip("/")
-    prefix = (base_dir + "/" + t) if base_dir else t
-    parts = prefix.split("/")
-    stack = []
-    for p in parts:
-        if p == "" or p == ".":
-            continue
-        if p == "..":
-            if stack:
-                stack.pop()
-            continue
-        stack.append(p)
-    return "/".join(stack)
-
-
-def _rels_path(part_path):
-    """Путь к .rels для части: dir/_rels/name.rels."""
-    slash = part_path.rfind("/")
-    if slash < 0:
-        return "_rels/" + part_path + ".rels"
-    return part_path[:slash] + "/_rels/" + part_path[slash + 1:] + ".rels"
-
-
 def _dir_of(part_path):
     slash = part_path.rfind("/")
     return part_path[:slash] if slash >= 0 else ""
 
 
-def _load_rels(budget, zf, part_path, names=None):
+def _load_rels(budget, zf, part_path, names=None, hyperlink_targets=None, style_targets=None):
     """_rels части part_path -> dict rId -> ('int', путь) | ('ext', url)."""
     budget.stress(1)
     rels = {}
-    name = _rels_path(part_path)
+    name = opc_rels_path(part_path)
     if names is not None and name not in names:
         return rels
     try:
@@ -15333,20 +17441,23 @@ def _load_rels(budget, zf, part_path, names=None):
         # поэтому вызывающий получает пустой словарь и должен понимать, что
         # это не то же самое, что «связей нет».
         return rels
-    base_dir = _dir_of(part_path)
     try:
-        def on_start(n, attrs):
-            if _ln(n) == "Relationship":
-                rid = _attr(attrs, "Id")
-                tgt = _attr(attrs, "Target")
-                mode = _attr(attrs, "TargetMode")
-                if rid and tgt:
-                    if mode == "External":
-                        rels[rid] = ("ext", tgt)
-                    else:
-                        rels[rid] = ("int", _norm_target(tgt, base_dir))
-
-        _safe_xml(budget, xml, on_start, None, None)
+        for rid, role, target, mode in opc_relations(xml, budget):
+            if mode == "External":
+                rels[rid] = ("ext", target)
+                if hyperlink_targets is not None and role in (
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+                        "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink"):
+                    hyperlink_targets[rid] = target
+            else:
+                path = resolve_part_target(part_path, target)
+                rels[rid] = ("int", path)
+                if style_targets is not None:
+                    name = _STYLE_REL_URIS.get(role)
+                    if role.startswith("http://schemas.openxmlformats.org/officeDocument/2006/relationships/"):
+                        name = role.rsplit("/", 1)[1]
+                    if name:
+                        style_targets.setdefault(name, path)
     finally:
         budget.release(len(xml))
     return rels
@@ -16005,7 +18116,7 @@ class _DocxRenderer:
                     yield bs
 
 
-def _docx_resolve_context(budget, zf, names):
+def _docx_resolve_context(budget, zf, names, targets):
     """Контекст каскада §17.7.2 для чтения: стили, нумерация, тема — тем же
     разбором, что у отрисовки. Части читаются под бюджетом и отпускаются."""
     budget.stress(1)
@@ -16017,10 +18128,10 @@ def _docx_resolve_context(budget, zf, names):
             return data.decode("utf-8", "replace")
         finally:
             budget.release(len(data))
-    styles = parse_docx_styles(part("word/styles.xml"), budget)
-    numbering = parse_numbering(part("word/numbering.xml"), budget)
+    styles = parse_docx_styles(part(targets.get("styles")), budget)
+    numbering = parse_numbering(part(targets.get("numbering")), budget)
     return ResolveContext(styles=styles, numbering=numbering,
-                          theme=_load_theme(budget, zf, "word"),
+                          theme=_load_theme(budget, zf, targets.get("theme")),
                           budget=budget)
 
 
@@ -16034,12 +18145,11 @@ def _produce_docx(budget, data, cfg):
             raise MalformedError("cannot read zip directory: {0}".format(e)) from e
         budget.stress(1)
         budget.stress(len(names))
-        if "word/document.xml" not in names:
-            raise MalformedError("not a docx: no word/document.xml")
-
-        rels = _load_rels(budget, zf, "word/document.xml", names)
-        ctx = _docx_resolve_context(budget, zf, names)
-        doc_xml = _read_member(budget, zf, "word/document.xml")
+        main = _read_main_part(budget, zf, "docx")
+        targets = {}
+        rels = _load_rels(budget, zf, main, names, style_targets=targets)
+        ctx = _docx_resolve_context(budget, zf, names, targets)
+        doc_xml = _read_member(budget, zf, main)
         try:
             placed = set()
             builder = _BlockBuilder(budget, cfg)
@@ -16050,8 +18160,9 @@ def _produce_docx(budget, data, cfg):
             budget.release(len(doc_xml))
 
         # медиа, не привязанное к месту в потоке -> хвостом (раздел 2)
+        media_dir = (_dir_of(main) + "/media/").lstrip("/")
         for name in names:
-            if not name.startswith("word/media/") or name.endswith("/"):
+            if not name.startswith(media_dir) or name.endswith("/"):
                 continue
             if name in placed:
                 continue
@@ -16576,7 +18687,7 @@ def coord_penalty(col, row):
     return val if val < _COORD_CAP else _COORD_CAP
 
 
-def parse_ref(ref, budget):
+def parse_ref(ref, budget, *, strict=False):
     """'AB123' -> (col, row), клампленные в пределы Excel. Защита: серотонин по
     длине ДО разбора; длинная арифметика обрезается; координатный штраф (по сырым
     значениям) списывается здесь же."""
@@ -16606,6 +18717,8 @@ def parse_ref(ref, budget):
         else:
             break
         i += 1
+    if strict and (i != n or not 1 <= col <= _MAX_COL or not 1 <= row <= _MAX_ROW):
+        return None
     # координатный штраф по сырым значениям
     pen = coord_penalty(col, row)
     if pen > _COORD_SCALE:
@@ -16739,6 +18852,275 @@ def _md_cell(text):
     return text.replace("|", "\\|").replace("\n", " ")
 
 
+def _office_font_css(font):
+    css = []
+    name = font.get("name")
+    if name:
+        # Строка CSS внутри атрибута HTML: кавычки и управляющие знаки
+        # принадлежат имени шрифта, а не синтаксису декларации.
+        family = re.sub(r"[^\w .-]", lambda m: "\\%x " % ord(m[0]), name)
+        css.append('font-family:"%s"' % family)
+    size = font.get("size")
+    if size and size > 0 and math.isfinite(size):
+        css.append("font-size:%gpt" % size)
+    if font.get("bold"):
+        css.append("font-weight:bold")
+    if font.get("italic"):
+        css.append("font-style:italic")
+    decoration = []
+    if font.get("underline") not in (None, "none"):
+        decoration.append("underline")
+    if font.get("strike"):
+        decoration.append("line-through")
+    if decoration:
+        css.append("text-decoration:" + " ".join(decoration))
+    if font.get("underline") in ("double", "doubleAccounting"):
+        css.append("text-decoration-style:double")
+    if font.get("color") is not None:
+        css.append("color:" + _rgb_to_hex(*font["color"]))
+    return css
+
+
+def _xlsx_cell_css(style, rich=False):
+    css = [] if rich else _office_font_css(style.font)
+    if style.fill is not None:
+        css.append("background-color:" + _rgb_to_hex(*style.fill))
+    horizontal = style.align.get("horizontal")
+    if horizontal in ("left", "right", "center", "justify"):
+        css.append("text-align:" + horizontal)
+    vertical = style.align.get("vertical")
+    if vertical in ("top", "center", "bottom"):
+        css.append("vertical-align:" + ("middle" if vertical == "center" else vertical))
+    if style.align.get("wrap"):
+        css.append("white-space:pre-wrap")
+    for side in ("left", "right", "top", "bottom"):
+        spec = style.borders.get(side)
+        pen = border_pen(spec)
+        if pen:
+            rgb, width, dash, double = pen
+            line = "dashed" if dash else "solid"
+            if double:
+                line = "double"
+            elif spec[0] == "dotted":
+                line = "dotted"
+            css.append("border-%s:%gpt %s %s" % (side, width, line, _rgb_to_hex(*rgb)))
+    return _esc_attr(";".join(css))
+
+
+def html_link_attribute(target):
+    """Имя атрибута для адреса из исходного документа в HTML чтения."""
+    return "href" if re.match(r"^(?:https?://|mailto:|#)", target, re.I) else "data-href"
+
+
+def _sheet_range(ref, budget):
+    budget.stress(1)
+    if not re.fullmatch(r"[A-Za-z]{1,3}[1-9][0-9]{0,6}(?::[A-Za-z]{1,3}[1-9][0-9]{0,6})?", ref):
+        return None
+    start, sep, end = ref.partition(":")
+    first = parse_ref(start, budget, strict=True)
+    last = parse_ref(end, budget, strict=True) if sep else first
+    if first is None or last is None:
+        return None
+    c1, r1 = first
+    c2, r2 = last
+    return min(r1, r2), max(r1, r2), min(c1, c2), max(c1, c2)
+
+
+@contextlib.contextmanager
+def _sheet_range_matches(cells, budget):
+    """Индекс заполненных адресов. Площадь диапазона не определяет цену обхода."""
+    budget.stress(1)
+    budget.charge(len(cells) * 64)
+    try:
+        by_row = {}
+        for cell in cells:
+            budget.stress(1)
+            by_row.setdefault(cell[1], []).append(cell[0])
+        rows = sorted(by_row)
+        for cols in by_row.values():
+            cols.sort()
+
+        def matches(bounds):
+            top, bottom, left, right = bounds
+            budget.stress(1)
+            for i in range(bisect_left(rows, top), bisect_right(rows, bottom)):
+                budget.stress(1)
+                row = rows[i]
+                cols = by_row[row]
+                for j in range(bisect_left(cols, left), bisect_right(cols, right)):
+                    budget.stress(1)
+                    yield cols[j], row
+        yield matches
+    finally:
+        budget.release(len(cells) * 64)
+
+
+class _SheetHyperlinks:
+    """Ссылки объявляются после sheetData. Привязка по реальным адресам листа."""
+    def __init__(self, budget, targets, sheet_name, sheet_numbers):
+        self.budget = budget
+        self.sheet_name = sheet_name
+        self.sheet_numbers = sheet_numbers
+        self.memory = 0
+        self.targets = targets
+        self.cells = {}
+        self.ranges = []
+
+    def _anchor(self, location):
+        # Имена листов с пробелами/апострофами Excel заключает в одинарные
+        # кавычки. Именованные области сохраняем как адрес из книги.
+        self.budget.stress(1)
+        sheet, sep, cell = location.rpartition("!")
+        if sep and sheet.startswith("'") and sheet.endswith("'"):
+            sheet = sheet[1:-1].replace("''", "'")
+        number = self.sheet_numbers.get((sheet if sep else self.sheet_name).casefold())
+        if number and re.fullmatch(r"\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}", cell):
+            ref = cell.replace("$", "").upper()
+            if parse_ref(ref, self.budget, strict=True):
+                return "#xlsx-%d-%s" % (number, ref)
+        return ""
+
+    def add(self, attrs):
+        self.budget.stress(1)
+        bounds = _sheet_range(_attr(attrs, "ref") or "", self.budget)
+        if bounds is None:
+            return
+        rid = _rel_id(attrs)
+        target = self.targets.get(rid, "")
+        if rid and not target:
+            return
+        location = _attr(attrs, "location")
+        if not (target or location):
+            return
+        if target and location:
+            target = target.partition("#")[0] + "#" + location
+        opening = "<a"
+        if location and not rid:
+            opening += ' data-location="%s"' % _esc_attr(location)
+            target = self._anchor(location)
+        if target:
+            opening += ' %s="%s"' % (html_link_attribute(target), _esc_attr(target))
+        title = _attr(attrs, "tooltip")
+        if title:
+            opening += ' title="%s"' % _esc_attr(title)
+        opening += ">"
+        cost = len(opening) + 64
+        self.budget.charge(cost)
+        self.memory += cost
+        top, bottom, left, right = bounds
+        if top == bottom and left == right:
+            self.cells[left, top] = opening
+        else:
+            self.ranges.append((bounds, opening))
+
+    def bind_ranges(self, matches):
+        self.budget.stress(1)
+        for bounds, opening in self.ranges:
+            for addr in matches(bounds):
+                if addr not in self.cells:
+                    self.budget.charge(32)
+                    self.memory += 32
+                    self.cells[addr] = opening
+
+
+def _xlsx_visible_cells(cells, merges, hyperlinks, budget):
+    budget.stress(1)
+    if not merges and not (hyperlinks is not None and hyperlinks.ranges):
+        return cells
+    with _sheet_range_matches(cells, budget) as matches:
+        if hyperlinks is not None:
+            hyperlinks.bind_ranges(matches)
+        covered = set()
+        for anchor, bounds in merges.items():
+            for addr in matches(bounds):
+                if addr != anchor and addr not in covered:
+                    budget.charge(32)
+                    covered.add(addr)
+        if covered:
+            cells = [cell for cell in cells if cell[:2] not in covered]
+            budget.release(len(covered) * 32)
+        return cells
+
+
+@dataclass(frozen=True)
+class _HtmlCell:
+    css: str
+    graphic: str = ""
+    content: str = None
+
+
+def _xlsx_html_grid(grid, min_c, max_c, min_r, max_r, budget, cfg, state):
+    budget.stress(1)
+    hyperlinks = state["links"]
+    sheet_number = state["number"]
+    merges = state["merges"]
+    # Область вывода ограничена теми же размерами фрагмента, что и при
+    # кластеризации. В data-merge остаётся полный исходный адрес.
+    region_right, region_bottom = max_c, max_r
+    spans = {}
+    covered_rows = {}
+    memory = 0
+    for addr in grid:
+        bounds = merges.get(addr)
+        if bounds is None:
+            continue
+        top, bottom, left, right = bounds
+        end_col = right if right - min_c < cfg.xlsx_max_cols else min(right, region_right)
+        end_row = bottom if bottom - min_r < cfg.xlsx_max_rows else min(bottom, region_bottom)
+        max_c = max(max_c, end_col)
+        max_r = max(max_r, end_row)
+        full = "%s%d:%s%d" % (col_label(left), top, col_label(right), bottom)
+        attrs = ' data-merge="%s"' % full
+        if end_col > left:
+            attrs += ' colspan="%d"' % (end_col - left + 1)
+        if end_row > top:
+            attrs += ' rowspan="%d"' % (end_row - top + 1)
+        spans[addr] = attrs
+        for row in range(top, end_row + 1):
+            budget.stress(1)
+            first = left + 1 if row == top else left
+            if first <= end_col:
+                budget.charge(64)
+                memory += 64
+                covered_rows.setdefault(row, []).append((first, end_col))
+    rng = "%s%d:%s%d" % (col_label(min_c), min_r, col_label(max_c), max_r)
+    parts = ['<table data-range="%s">' % rng]
+    budget.charge(len(parts[0]))
+    for row in range(min_r, max_r + 1):
+        budget.stress(1 + max_c - min_c)
+        parts.append("<tr>")
+        budget.charge(9)
+        intervals = iter(sorted(covered_rows.get(row, ())))
+        interval = next(intervals, None)
+        col = min_c
+        while col <= max_c:
+            if interval and interval[0] <= col:
+                col = max(col, interval[1] + 1)
+                interval = next(intervals, None)
+                continue
+            cell = grid.get((col, row))
+            css = ' style="%s"' % cell[5].css if cell else ""
+            text = _esc_text(cell[2]).replace("\n", "<br/>") if cell else ""
+            if cell and cell[5].content is not None:
+                text = cell[5].content
+            if cell and (opening := hyperlinks.get((col, row))):
+                text = opening + text + "</a>"
+            ref = "%s%d" % (col_label(col), row)
+            if cell:
+                css += cell[5].graphic
+            css += spans.get((col, row), "")
+            ident = ' id="xlsx-%d-%s"' % (sheet_number, ref) if col <= region_right and row <= region_bottom else ""
+            td = '<td%s data-cell="%s"%s>%s</td>' % (ident, ref, css, text)
+            budget.charge(len(td))
+            parts.append(td)
+            col += 1
+        parts.append("</tr>")
+    parts.append("</table>")
+    budget.charge(8)
+    budget.release(memory)
+    return HtmlBlock("".join(parts))
+
+
 def _render(cells, min_c, max_c, min_r, max_r, budget, cfg, state):
     budget.stress(1)
     # геометрический штраф +10% серотонина за каждый следующий кластер
@@ -16758,8 +19140,19 @@ def _render(cells, min_c, max_c, min_r, max_r, budget, cfg, state):
         grid = {}
         for c in cells:
             grid[(c[0], c[1])] = c
-        lines = []
         rng = "%s%d:%s%d" % (col_label(min_c), min_r, col_label(max_c), max_r)
+        if cfg.source_html:
+            return _xlsx_html_grid(grid, min_c, max_c, min_r, max_r, budget, cfg, state)
+        if cfg.source_tables:
+            rows = []
+            for r in range(min_r, max_r + 1):
+                budget.stress(1 + max_c - min_c)
+                rows.append(tuple(grid[c, r][2] if (c, r) in grid else ""
+                                  for c in range(min_c, max_c + 1)))
+            table = SourceTable(tuple(rows), rng)
+            budget.charge(table.memory_cost())
+            return table
+        lines = []
         lines.append("### %s · %s" % (state["sheet"], rng))
         header = ["", ] + [col_label(c) for c in range(start_c, max_c + 1)]
         lines.append("| " + " | ".join(header) + " |")
@@ -16791,40 +19184,92 @@ def _render(cells, min_c, max_c, min_r, max_r, budget, cfg, state):
 # ==========================================================================
 
 
-def _load_shared_strings(budget, zf, names):
-    """xl/sharedStrings.xml -> список строк (каждый <si> склеен из своих <t>)."""
+class _SheetStrings:
+    """Выделяет из потока si или is вместе с действующими пространствами имён."""
+    _VEG_EXEMPT = {"start": "событие оплачено SAX", "text": "символьные данные оплачены SAX",
+                   "end": "закрытие элемента оплачено SAX"}
+
+    def __init__(self, budget, tag):
+        self.budget = budget
+        self.path = ("sst", "si") if tag == "si" else ("worksheet", "sheetData", "row", "c", "is")
+        self.stack = []
+        self.node = None
+        self.namespaces = {}
+        self.restore = {}
+        self.cost = 0
+
+    def start(self, name, attrs):
+        self.stack.append(_ln(name))
+        depth = len(self.stack)
+        for key, value in attrs.items():
+            if key == "xmlns" or key.startswith("xmlns:"):
+                self.restore.setdefault(depth, []).append((key, self.namespaces.get(key)))
+                self.namespaces[key] = value
+        if self.node is None:
+            if depth != len(self.path) or tuple(self.stack) != self.path:
+                return
+            prefix, sep, _ = name.partition(":")
+            uri = self.namespaces.get("xmlns:" + prefix if sep else "xmlns")
+            if uri not in (None, "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+                           "http://purl.oclc.org/ooxml/spreadsheetml/main"):
+                return
+            attrs = {**self.namespaces, **attrs}
+            attrs.setdefault("xmlns", "http://schemas.openxmlformats.org/spreadsheetml/2006/main")
+        pairs = []
+        for key, value in attrs.items():
+            if (key == "xmlns" or key.startswith("xmlns:")) and value == "http://purl.oclc.org/ooxml/spreadsheetml/main":
+                value = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+            pairs.append((key, _esc_attr(value)))
+        node = XmlNode("elem", name, pairs)
+        cost = 96 + sum(len(k) + len(v) for k, v in pairs)
+        self.budget.charge(cost)
+        self.cost += cost
+        node.parent = self.node
+        if self.node is not None:
+            self.node.children.append(node)
+        self.node = node
+
+    def text(self, value):
+        if self.node is not None:
+            text = _esc_text(value)
+            self.budget.charge(32 + len(text))
+            self.cost += 32 + len(text)
+            self.node.children.append(XmlNode("text", text=text))
+
+    def end(self):
+        for key, previous in self.restore.pop(len(self.stack), ()):
+            if previous is None:
+                del self.namespaces[key]
+            else:
+                self.namespaces[key] = previous
+        self.stack.pop()
+        node = self.node
+        if node is None:
+            return None
+        self.node = node.parent
+        if self.node is None:
+            result = sml_string(node, self.budget)
+            self.budget.release(self.cost)
+            self.cost = 0
+            return result
+        return None
+
+
+def _load_shared_strings(budget, zf, names, name="xl/sharedStrings.xml"):
     budget.stress(1)
     out = []
-    name = "xl/sharedStrings.xml"
     if name not in names:
         return out
     xml = _read_member(budget, zf, name)
+    strings = _SheetStrings(budget, "si")
     try:
-        st = {"in_si": False, "in_t": False, "buf": []}
-
-        def on_start(n, a):
-            ln = _ln(n)
-            if ln == "si":
-                st["in_si"] = True
-                st["buf"] = []
-            elif ln == "t":
-                st["in_t"] = True
-
-        def on_text(t):
-            if st["in_si"] and st["in_t"]:
-                st["buf"].append(t)
-
-        def on_end(n):
-            ln = _ln(n)
-            if ln == "t":
-                st["in_t"] = False
-            elif ln == "si":
-                s = "".join(st["buf"])
-                budget.charge(len(s) + 24)
-                out.append(s)
-                st["in_si"] = False
-
-        _safe_xml(budget, xml, on_start, on_end, on_text)
+        def finish(tag):
+            entry = strings.end()
+            if entry is not None:
+                value, runs = entry
+                budget.charge(len(value) + 24 + 128 * len(runs or ()))
+                out.append(entry)
+        _safe_xml(budget, xml, strings.start, finish, strings.text)
     finally:
         budget.release(len(xml))
     return out
@@ -16837,39 +19282,44 @@ class _XlsxCellFormats(object):
     серийное 46081; «38:00:00», а не 1.5833). Прежде — свой разбор только
     жирного/курсива, числа — как в файле."""
 
-    def __init__(self, budget, zf, names, date1904=False):
+    def __init__(self, budget, zf, names, date1904=False, theme=None, part="xl/styles.xml"):
         self.b = budget
+        self.theme = theme or {}
+        self._html_styles = {}
         self.date1904 = date1904
         self._cache = {}
         xml = None
-        if "xl/styles.xml" in names:
-            data = _read_member(budget, zf, "xl/styles.xml")
+        if part in names:
+            data = _read_member(budget, zf, part)
             try:
                 xml = data.decode("utf-8", "replace")
             finally:
                 budget.release(len(data))
         self.styles = parse_styles(xml, budget)
+        self.run_base = default_font(self.styles, self.theme)
 
     def of(self, idx):
-        """-> (жирный, курсив, код числового формата | None)."""
         self.b.stress(1)
-        got = self._cache.get(idx)
-        if got is None:
-            self.b.stress(1)
-            cs = resolve_cell_style(idx, self.styles, {})
-            font = cs.font or {}
-            got = (bool(font.get("bold")), bool(font.get("italic")),
-                   cs.num_fmt)
-            self._cache[idx] = got
-        return got
+        if idx not in self._cache:
+            self.b.charge(256)
+            self._cache[idx] = resolve_cell_style(idx, self.styles, self.theme)
+        return self._cache[idx]
 
-    def text(self, raw, cell_type, idx):
+    def html_style(self, idx):
+        self.b.stress(1)
+        if idx not in self._html_styles:
+            css = _xlsx_cell_css(self.of(idx))
+            self.b.charge(len(css))
+            self._html_styles[idx] = css
+        return self._html_styles[idx]
+
+    def text(self, raw, cell_type, style):
         """Числовое значение по формату ячейки; General — исходное число
         (General у нас не адаптивен по ширине — не теряем знаки)."""
         self.b.stress(1)
         if cell_type not in (None, "n") or not raw:
             return raw
-        code = self.of(idx)[2]
+        code = style.num_fmt
         if not code or code.lower() == "general":
             return raw
         self.b.stress(1)
@@ -16883,10 +19333,10 @@ class _XlsxCellFormats(object):
             return raw
 
 
-def _workbook_date1904(budget, zf):
+def _workbook_date1904(budget, zf, main):
     """workbookPr@date1904 (§18.2.28): система дат книги."""
     budget.stress(1)
-    xml = _read_member(budget, zf, "xl/workbook.xml")
+    xml = _read_member(budget, zf, main)
     found = [False]
     try:
         def on_start(n, a):
@@ -16898,11 +19348,12 @@ def _workbook_date1904(budget, zf):
     return found[0]
 
 
-def _load_workbook_sheets(budget, zf, names):
+def _load_workbook_sheets(budget, zf, names, main=None):
     """xl/workbook.xml + rels -> список (имя_листа, путь_к_листу, state) по
     порядку. state: None|"hidden"|"veryHidden" — скрытый лист."""
     budget.stress(1)
-    xml = _read_member(budget, zf, "xl/workbook.xml")
+    main = main or _read_main_part(budget, zf, "xlsx")
+    xml = _read_member(budget, zf, main)
     sheets = []
     try:
         def on_start(n, a):
@@ -16914,7 +19365,7 @@ def _load_workbook_sheets(budget, zf, names):
         _safe_xml(budget, xml, on_start, None, None)
     finally:
         budget.release(len(xml))
-    rels = _load_rels(budget, zf, "xl/workbook.xml", names)
+    rels = _load_rels(budget, zf, main, names)
     out = []
     for nm, rid, state in sheets:
         budget.stress(1)
@@ -16925,33 +19376,127 @@ def _load_workbook_sheets(budget, zf, names):
     return out
 
 
-def _resolve_value(raw, t, shared):
-    if t == "s":
-        s = raw.strip()
-        if s.isdigit():
-            idx = int(s)
-            if 0 <= idx < len(shared):
-                return shared[idx]
-        return ""
-    if t == "b":
-        return "TRUE" if raw.strip() == "1" else "FALSE"
-    # str (результат формулы), e (код ошибки), inlineStr, число - как есть
-    return raw
+def _sheet_value(raw, typ, shared):
+    if typ == "s":
+        try:
+            index = short_int(raw.strip())
+        except ValueError:
+            return "", None
+        return shared[index] if 0 <= index < len(shared) else ("", None)
+    if typ == "inlineStr":
+        return raw
+    if typ == "b":
+        return ("TRUE" if raw.strip() == "1" else "FALSE"), None
+    return raw, None
 
 
-def _collect_cells(budget, xml, shared, styles):
+class _SheetRuleTree:
+    """Из потока листа сохраняет для общего разбора правил только их ветви XML."""
+
+    _VEG_EXEMPT = {
+        "start": "событие XML оплачено разборщиком",
+        "end": "событие XML оплачено разборщиком",
+        "text": "символьные данные оплачены разборщиком",
+    }
+
+    def __init__(self, budget):
+        self.budget = budget
+        self.root = XmlNode("elem", "#root")
+        self.parent = self.root
+        self.depth = 0
+        self.capturing = False
+        self.has_rules = False
+        self.cost = 0
+
+    def add(self, node, cost):
+        self.budget.stress(1)
+        self.budget.charge(cost)
+        self.cost += cost
+        node.parent = self.parent
+        self.parent.children.append(node)
+
+    def start(self, tag, attrs):
+        self.depth += 1
+        if self.depth == 2 and _ln(tag) in ("conditionalFormatting", "extLst"):
+            self.capturing = True
+            self.has_rules |= _ln(tag) == "conditionalFormatting"
+        if self.depth == 1 or self.capturing:
+            pairs = [(key, _esc_attr(value)) for key, value in attrs.items()]
+            node = XmlNode("elem", tag, pairs)
+            self.add(node, 96 + sum(len(k) + len(v) for k, v in pairs))
+            self.parent = node
+
+    def text(self, value):
+        if self.capturing:
+            escaped = _esc_text(value)
+            self.add(XmlNode("text", text=escaped), 64 + len(escaped))
+
+    def end(self):
+        if self.capturing or self.depth == 1:
+            self.parent = self.parent.parent
+        if self.depth == 2:
+            self.capturing = False
+        self.depth -= 1
+
+
+def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
     budget.stress(1)
     cells = []
     charged = [0]
     st = {"col": 0, "row": 0, "type": None, "style": 0,
-          "in_v": False, "in_t": False, "buf": [], "row_hidden": False}
+          "in_v": False, "buf": [], "row_hidden": False}
     hidden_rows = {}   # номер скрытой строки -> список текстов ячеек
 
+    col_styles = {}
+    merges = {}
+    anchor_styles = {}
+    row_styles = {}
+    invisible_rows = set()
+
+    def index(attrs, name):
+        value = _attr(attrs, name)
+        return int(value) if value and value.isascii() and value.isdigit() and len(value) <= 9 else None
+
+    records = []
+    rule_tree = _SheetRuleTree(budget)
+    inline = _SheetStrings(budget, "is")
+
     def on_start(n, a):
+        inline.start(n, a)
+        rule_tree.start(n, a)
         ln = _ln(n)
-        if ln == "row":
+        if ln == "hyperlink" and hyperlinks is not None:
+            hyperlinks.add(a)
+        elif ln == "mergeCell":
+            bounds = _sheet_range(_attr(a, "ref") or "", budget)
+            if bounds:
+                top, bottom, left, right = bounds
+                if top != bottom or left != right:
+                    budget.charge(64)
+                    charged[0] += 64
+                    merges[left, top] = bounds
+        elif ln == "col":
+            first, last, style = index(a, "min"), index(a, "max"), index(a, "style")
+            if first and last and style is not None and first <= last <= 16384:
+                budget.stress(last - first + 1)
+                for col in range(first, last + 1):
+                    if col not in col_styles:
+                        budget.charge(16)
+                    col_styles[col] = style
+        elif ln == "row":
+            st["row_style"] = index(a, "s") if _attr(a, "customFormat") in ("true", "1") else None
             h = _attr(a, "hidden")
             st["row_hidden"] = h in ("1", "true")
+            if hyperlinks is not None:
+                row = index(a, "r")
+                if st["row_hidden"]:
+                    budget.charge(16)
+                    charged[0] += 16
+                    invisible_rows.add(row)
+                if st["row_style"] is not None:
+                    budget.charge(16)
+                    charged[0] += 16
+                    row_styles[row] = st["row_style"]
         elif ln == "c":
             r = _attr(a, "r")
             if r:
@@ -16960,41 +19505,135 @@ def _collect_cells(budget, xml, shared, styles):
                 st["col"] = 0
                 st["row"] = 0
             st["type"] = _attr(a, "t")
-            s = _attr(a, "s")
-            st["style"] = int(s) if (s and s.isdigit() and len(s) <= 9) else 0
+            st["inline"] = ("", None)
+            style = index(a, "s")
+            if style is None:
+                style = st.get("row_style")
+            if style is None:
+                style = col_styles.get(st["col"], 0)
+            st["style"] = style if style < len(styles.styles.cell_xfs) else 0
             st["buf"] = []
         elif ln == "v":
             st["in_v"] = True
-        elif ln == "t":
-            st["in_t"] = True
 
     def on_text(t):
-        if st["in_v"] or st["in_t"]:
+        inline.text(t)
+        rule_tree.text(t)
+        if st["in_v"]:
             st["buf"].append(t)
 
     def on_end(n):
+        entry = inline.end()
+        if entry is not None:
+            st["inline"] = entry
+        rule_tree.end()
         ln = _ln(n)
         if ln == "v":
             st["in_v"] = False
-        elif ln == "t":
-            st["in_t"] = False
         elif ln == "c":
+            col, row = st["col"], st["row"]
+            if col < 1 or row < 1:
+                return
             raw = "".join(st["buf"])
-            text = _resolve_value(raw, st["type"], shared)
-            text = styles.text(text, st["type"], st["style"])
-            if text and st["col"] >= 1 and st["row"] >= 1:
-                if st["row_hidden"]:
-                    # скрытая строка: текст не в таблицу, а в находки
-                    budget.charge(len(text))
-                    hidden_rows.setdefault(st["row"], []).append(text)
-                    return
-                style = styles.of(st["style"])
-                budget.charge(len(text) + 24)
-                charged[0] += len(text) + 24
-                cells.append((st["col"], st["row"], text, style[0], style[1]))
+            if st["type"] == "inlineStr":
+                raw = st["inline"]
+                cost = len(raw[0]) + 128 * len(raw[1] or ()) + 64
+            else:
+                cost = len(raw) + 64
+            budget.charge(cost)
+            records.append((row, col, st["type"], raw, st["style"], st["row_hidden"], cost))
 
     _safe_xml(budget, xml, on_start, on_end, on_text)
-    return cells, charged[0], hidden_rows
+    conditional = None
+    if rule_tree.has_rules:
+        def numbers():
+            return ((row, col, _as_number(raw)) for row, col, typ, raw, _, _, _ in records
+                    if typ not in ("s", "str", "inlineStr"))
+        blocks = parse_cond_formats(rule_tree.root, budget)
+        conditional = SheetConditionalStyles(blocks, styles.styles, styles.theme, numbers, budget)
+        conditional.prepare()
+    for i, record in enumerate(records):
+        row, col, typ, raw, idx, hidden, record_cost = record
+        records[i] = None
+        budget.release(record_cost)
+        budget.stress(1)
+        value, runs = _sheet_value(raw, typ, shared)
+        base = style = styles.of(idx)
+        bar = icon = None
+        font_overlay = {} if runs and conditional and hyperlinks is not None else None
+        if conditional:
+            operand = value if typ in ("s", "str", "inlineStr") else _as_number(raw)
+            style, bar, icon = conditional.resolve(row, col, operand, base, font_overlay)
+        text = styles.text(value, typ, style)
+        if hyperlinks is not None and not text:
+            budget.charge(32)
+            charged[0] += 32
+            anchor_styles[col, row] = idx
+        if not text:
+            continue
+        if hidden:
+            budget.charge(len(text))
+            hidden_rows.setdefault(row, []).append(text)
+            continue
+        cost = len(text) + 24
+        cell = (col, row, text, style.font.get("bold"), style.font.get("italic"))
+        if hyperlinks is not None:
+            content = None
+            if runs:
+                css = _xlsx_cell_css(style, rich=True)
+                pieces = []
+                for segment, props in runs:
+                    budget.stress(1)
+                    font = sml_run_font(props, styles.run_base, styles.theme, styles.styles.indexed_colors, font_overlay)
+                    run_css = _office_font_css(font)
+                    run_css.append("white-space:pre-wrap" if style.align.get("wrap") else "white-space:pre")
+                    vertical = {"subscript": "sub", "superscript": "super"}.get(font.get("vert_align"))
+                    if vertical:
+                        run_css.append("vertical-align:" + vertical)
+                    attr = _esc_attr(";".join(run_css))
+                    body = _esc_text(segment).replace("\n", "<br/>")
+                    pieces.append('<span style="%s">%s</span>' % (attr, body))
+                content = "".join(pieces)
+                cost += len(content) + len(css)
+            else:
+                css = styles.html_style(idx) if style is base else _xlsx_cell_css(style)
+                if style is not base:
+                    cost += len(css)
+            graphic = ""
+            if bar:
+                fraction, color, gradient = bar
+                graphic += ' data-bar="%g" data-bar-color="%s" data-bar-gradient="%s"' % (
+                    fraction, _rgb_to_hex(*color), "true" if gradient else "false")
+            if icon:
+                index_value, name = icon
+                graphic += ' data-icon-set="%s" data-icon-index="%d"' % (_esc_attr(name), index_value)
+            cell += (_HtmlCell(css, graphic, content),)
+            cost += len(graphic)
+        budget.charge(cost)
+        charged[0] += cost
+        cells.append(cell)
+    records.clear()
+    if conditional:
+        conditional.release()
+    budget.release(rule_tree.cost)
+    if merges and hyperlinks is not None:
+        index_cost = len(cells) * 64
+        budget.charge(index_cost)
+        filled = {cell[:2] for cell in cells}
+        for col, row in merges:
+            budget.stress(1)
+            if (col, row) in filled or row in invisible_rows:
+                continue
+            idx = anchor_styles.get((col, row), row_styles.get(row, col_styles.get(col, 0)))
+            if idx >= len(styles.styles.cell_xfs):
+                idx = 0
+            budget.charge(24)
+            charged[0] += 24
+            cells.append((col, row, "", False, False, _HtmlCell(styles.html_style(idx))))
+        budget.release(index_cost)
+    cells = _xlsx_visible_cells(cells, merges, hyperlinks, budget)
+    budget.release(16 * len(col_styles))
+    return cells, charged[0], hidden_rows, merges
 
 
 # ==========================================================================
@@ -17095,12 +19734,13 @@ class _XlsxDrawing:
             self._txt.append(s)
 
 
-def _sheet_drawings(budget, zf, sheet_path, names, theme=None):
+def _sheet_drawings(budget, zf, sheet_path, names, theme=None, srels=None):
     """Рисунки листа через sheetN.xml.rels -> drawingN.xml. Возвращает по порядку
     список ("img", path) и ("svg", bytes, src). svg-байты заряжены (release на выдаче)."""
     budget.stress(1)
     out = []
-    srels = _load_rels(budget, zf, sheet_path, names)
+    if srels is None:
+        srels = _load_rels(budget, zf, sheet_path, names)
     for rid, (kind, tgt) in srels.items():
         if kind != "int" or not tgt.endswith(".xml"):
             continue
@@ -17124,13 +19764,15 @@ def produce_xlsx(budget, data, cfg):
         names = zf.namelist()
         budget.stress(1)
         budget.stress(len(names))
-        if "xl/workbook.xml" not in names:
-            raise MalformedError("not an xlsx: no xl/workbook.xml")
-        shared = _load_shared_strings(budget, zf, names)
-        styles = _XlsxCellFormats(budget, zf, names,
-                                  _workbook_date1904(budget, zf))
-        sheets = _load_workbook_sheets(budget, zf, names)
-        xtheme = _load_theme(budget, zf, "xl")     # тема книги (раз на пакет)
+        main = _read_main_part(budget, zf, "xlsx")
+        targets = {}
+        _load_rels(budget, zf, main, names, style_targets=targets)
+        shared = _load_shared_strings(budget, zf, names, targets.get("sharedStrings"))
+        xtheme = _load_theme(budget, zf, targets.get("theme"))
+        styles = _XlsxCellFormats(budget, zf, names, _workbook_date1904(budget, zf, main),
+                                  xtheme, targets.get("styles"))
+        sheets = _load_workbook_sheets(budget, zf, names, main)
+        sheet_numbers = {name.casefold(): i for i, (name, _, _) in enumerate(sheets, 1)} if cfg.source_html else {}
         state = {"pen": 1000, "base": cfg.xlsx_cluster_base, "sheet": ""}
         selected = None if cfg.source_numbers is None else frozenset(cfg.source_numbers)
         for number, (nm, path, sheet_state) in enumerate(sheets, 1):
@@ -17145,23 +19787,24 @@ def produce_xlsx(budget, data, cfg):
             if sheet_state in ("hidden", "veryHidden"):
                 smode = resolve_mode("hidden_sheet", cfg.hidden,
                                           cfg.secondary)
-                if smode is Mode.IGNORE:
+                if smode is Mode.IGNORE or cfg.source_tables:
                     continue     # лист как будто нет (ЛЛМ не видит скрытое)
                 # REPORT/EXTRACT: разберём лист, но пометим находкой
                 state["sheet"] = nm
                 state["pen"] = 1000
                 xml = _read_member(budget, zf, path)
                 try:
-                    cells, ccharge, _hr = _collect_cells(budget, xml, shared,
+                    cells, ccharge, _hr, _merges = _collect_cells(budget, xml, shared,
                                                          styles)
                 finally:
                     budget.release(len(xml))
                 try:
                     parts = []
                     if smode is Mode.EXTRACT:
+                        hidden_cfg = replace(cfg, source_html=False)
                         for cl in cluster(cells, cfg.xlsx_radius, budget):
                             for chunk in emit_region(cl, cfg.xlsx_radius,
-                                                     budget, cfg, state):
+                                                     budget, hidden_cfg, state):
                                 parts.append(chunk)
                     body = "".join(parts)
                     finding = Finding("hidden_sheet", body,
@@ -17170,23 +19813,39 @@ def produce_xlsx(budget, data, cfg):
                         yield FindingNotice.from_finding(finding), 0
                     mark = finding_mark(finding, smode, cfg)
                     if mark:
-                        yield (TextBlock("\n" + mark + "\n"), len(mark))
+                        yield (HtmlBlock(mark) if cfg.source_html else TextBlock("\n" + mark + "\n")), len(mark)
                 finally:
                     budget.release(ccharge)
                 continue
             state["sheet"] = nm
             state["pen"] = 1000        # геом. штраф кластеров считается в пределах листа
+            srels = hyperlinks = None
+            if cfg.source_html:
+                targets = {}
+                srels = _load_rels(budget, zf, path, names, hyperlink_targets=targets)
+                hyperlinks = _SheetHyperlinks(budget, targets, nm, sheet_numbers)
             xml = _read_member(budget, zf, path)
             try:
-                cells, ccharge, hidden_rows = _collect_cells(budget, xml,
-                                                             shared, styles)
+                cells, ccharge, hidden_rows, merges = _collect_cells(budget, xml,
+                                                             shared, styles, hyperlinks)
             finally:
                 budget.release(len(xml))
             try:
+                if hyperlinks is not None:
+                    state["merges"] = merges
+                    state["links"] = hyperlinks.cells
+                    state["number"] = number
                 if cells:
                     for cl in cluster(cells, cfg.xlsx_radius, budget):
                         for chunk in emit_region(cl, cfg.xlsx_radius, budget, cfg, state):
-                            yield (TextBlock(chunk), len(chunk))
+                            if isinstance(chunk, HtmlBlock):
+                                yield chunk, len(chunk.html)
+                            elif isinstance(chunk, SourceTable):
+                                yield chunk, chunk.memory_cost()
+                            else:
+                                yield TextBlock(chunk), len(chunk)
+                if cfg.source_tables:
+                    continue
                 # скрытые строки листа -> находки по режиму
                 if hidden_rows:
                     rmode = resolve_mode("hidden_row", cfg.hidden,
@@ -17201,11 +19860,14 @@ def produce_xlsx(budget, data, cfg):
                                 yield FindingNotice.from_finding(finding), 0
                             mark = finding_mark(finding, rmode, cfg)
                             if mark:
-                                yield (TextBlock("\n" + mark + "\n"), len(mark))
+                                yield (HtmlBlock(mark) if cfg.source_html else TextBlock("\n" + mark + "\n")), len(mark)
             finally:
                 budget.release(ccharge)
+                if hyperlinks is not None:
+                    state.pop("links", None)
+                    budget.release(hyperlinks.memory)
             # рисунки листа (вектор + картинки) - хвостом после его таблиц
-            for item in _sheet_drawings(budget, zf, path, names, xtheme):
+            for item in _sheet_drawings(budget, zf, path, names, xtheme, srels):
                 budget.stress(1)
                 if item[0] == "img":
                     mb = _read_member(budget, zf, item[1])
@@ -17944,13 +20606,14 @@ def _tint(hexc, k):
 # Темы DrawingML: разрешение schemeClr/prstClr -> #RRGGBB.
 # ==========================================================================
 
-def _load_theme(budget, zf, base):
+def _load_theme(budget, zf, name):
     """{base}/theme/theme1.xml -> {slot: '#RRGGBB'} — общим разбором clrScheme
     (viz_color.parse_clr_scheme, как у отрисовки). Темы нет или она кривая —
     пустой словарь (извлечение из-за темы не валим); истощение бюджета
     проходит наружу — тема-бомба убивает, как любой член."""
     budget.stress(1)
-    name = base + "/theme/theme1.xml"
+    if not name:
+        return {}
     try:
         xml = _read_member(budget, zf, name)
     except (KeyError, MalformedError):
@@ -18637,6 +21300,157 @@ def _is_num(s):
 # PPTX: слайд -> чанк (заголовок/пункты/таблицы/картинки/заметки).
 # ==========================================================================
 
+def _pptx_text_styles(budget, xml, defaults, table_styles, layout, master, theme):
+    """Вычисленное оформление прогона и контраст по его адресу на слайде."""
+    budget.stress(1)
+    slide = parse(xml, budget).first_element()
+    if slide is None:
+        return {}
+    a, p = NS["a"], NS["p"]
+    palette = parse_clr_scheme(theme, budget=budget) if theme is not None else {}
+    cmap = effective_clr_map(effective_clr_map(parse_clr_map(master), layout), slide)
+    matrix = theme.find_ns(a, "fmtScheme") if theme is not None else None
+    kind, canvas = resolve_background((slide, layout, master), palette, cmap, matrix,
+                                      budget=budget, solid_only=True)
+    if kind != "solid":
+        canvas = None
+
+    def opaque(node):
+        if node is None:
+            return None
+        rgb, alpha = resolve_color(node, palette, cmap, budget=budget)
+        return rgb if rgb != "none" and alpha == 1 else None
+
+    fonts = parse_font_scheme(theme, budget=budget)
+    parents = (layout, master)
+    chains = [parse_placeholders(owner) for owner in parents]
+    # Декор шаблона и ранее нарисованные объекты могут лежать под буквами.
+    # Без пересечения геометрии цвет страницы в таком месте не доказан.
+    for owner in parents:
+        tree = owner.find_ns(p, "spTree") if owner is not None else None
+        if tree and any(child.local() not in ("nvGrpSpPr", "grpSpPr") and
+                        placeholder_of_shape(child) is None for child in tree.elements()):
+            canvas = None
+    def body_styles(shape_id, cell_no, body, levels, shape_color, backing):
+        index = 0
+        for para in body.elements():
+            if not para.matches(a, "p"):
+                continue
+            paragraph = dml_paragraph_props(para.first_ns(a, "pPr"), levels, budget)
+            for run in para.elements():
+                if run.local() not in ("r", "fld", "br"):
+                    continue
+                budget.stress(1)
+                index += 1
+                rpr = run.first_ns(a, "rPr")
+                eff, direct = dml_run_props(rpr, paragraph, budget)
+                color = direct["color"] or shape_color or paragraph["color"]
+                fg = opaque(color)
+                highlight = rpr.first_ns(a, "highlight") if rpr is not None else None
+                bg = opaque(highlight) if highlight is not None else backing
+                if rpr is not None and any(rpr.first_ns(a, tag) is not None for tag in ("ln", "effectLst", "effectDag")):
+                    bg = None
+                font = resolve_theme_font(eff["font"] or "+mn-lt", fonts)
+                if font and font.startswith("+"):
+                    font = fonts.get(("minor", "latin"))
+                css = _office_font_css(dict(name=font, size=eff["size"] or 18.0, bold=eff["bold"],
+                                            italic=eff["italic"], underline=eff["underline"] or None,
+                                            strike=eff["strike"], color=fg))
+                if not eff["bold"]:
+                    css.append("font-weight:normal")
+                if eff["italic"] is False:
+                    css.append("font-style:normal")
+                if eff["caps"] == "all":
+                    css.append("text-transform:uppercase")
+                elif eff["caps"] == "small":
+                    css.append("font-variant:small-caps")
+                styles[shape_id, cell_no, index] = (";".join(css), paragraph["algn"], eff["size"],
+                                                  color is not None, fg, bg)
+
+    def table_body_styles(shape, table, backing):
+        ident = shape.find_ns(p, "cNvPr")
+        if ident is None:
+            return
+        table_id = ident.get("id")
+        parts, flags = dml_table_style(table, table_styles, budget)
+        rows = table.find_all_ns(a, "tr")
+        grid = table.first_ns(a, "tblGrid")
+        columns = len(grid.find_all_ns(a, "gridCol")) if grid else 0
+        number = 0
+        for ri, row in enumerate(rows):
+            cells = row.find_all_ns(a, "tc")
+            for offset, (cell, ci, end_col, end_row, covered) in enumerate(
+                    dml_table_cells(cells, ri, len(rows), columns or len(cells), budget), 1):
+                if covered:
+                    continue
+                cell_no = number + offset
+                cell_style = table_cell_style(parts, ri, ci, len(rows), columns, flags) or {}
+                fill = cell_style.get("fill")
+                rgb = opaque(fill) if fill and fill != "none" else None
+                tcpr = cell.first_ns(a, "tcPr")
+                if tcpr is not None:
+                    for child in tcpr.elements():
+                        if child.local() in ("solidFill", "noFill", "gradFill", "pattFill", "blipFill", "grpFill"):
+                            rgb = opaque(child) if child.local() == "solidFill" else None
+                            break
+                css = ["background-color:" + _rgb_to_hex(*rgb)] if rgb is not None else []
+                for side, (node, width) in table_border_specs(tcpr, cell_style, ri, ci, end_row, end_col,
+                                                              len(rows), columns, budget).items():
+                    border = opaque(node)
+                    if border is not None:
+                        css.append("border-%s:%gpt solid %s" % (side, width, _rgb_to_hex(*border)))
+                body = cell.first_ns(a, "txBody")
+                if body is not None:
+                    props = dml_cell_body_pr(cell, body, budget)
+                    for key, side in (("ins_l", "left"), ("ins_r", "right"), ("ins_t", "top"), ("ins_b", "bottom")):
+                        if props.get(key) is not None:
+                            css.append("padding-%s:%gpt" % (side, props[key]))
+                    anchor = {"ctr": "middle", "t": "top", "b": "bottom"}.get(props.get("anchor"))
+                    if anchor:
+                        css.append("vertical-align:" + anchor)
+                    styles[table_id, cell_no, 0] = ";".join(css)
+                    levels = table_text_levels(body, cell_style, budget)
+                    body_styles(table_id, cell_no, body, levels, None, rgb or backing)
+            number += len(cells)
+
+    tree = slide.find_ns(p, "spTree")
+    styles = {}
+    pending = list(reversed(tree.elements())) if tree else []
+    while pending:
+        shape = pending.pop()
+        budget.stress(1)
+        if shape.local() in ("nvGrpSpPr", "grpSpPr"):
+            continue
+        backing, canvas = canvas, None
+        if shape.matches(p, "grpSp"):
+            pending.extend(reversed(shape.elements()))
+            continue
+        if shape.matches(p, "graphicFrame"):
+            tbl = shape.find_ns(a, "tbl")
+            if tbl is not None:
+                table_body_styles(shape, tbl, backing)
+            continue
+        if not shape.matches(p, "sp"):
+            continue
+        ident = shape.find_ns(p, "cNvPr")
+        body = shape.first_ns(p, "txBody")
+        if ident is None or body is None:
+            continue
+        ph = placeholder_of_shape(shape)
+        own = ph or Placeholder(None, None, None, shape)
+        props = resolve_placeholder_shape(own, chains)
+        levels = pptx_text_levels(defaults, master, own.type, placeholder_chain(ph, chains),
+                                 shape, budget)
+        if props["fill_kind"] == "solidFill":
+            backing = opaque(props["fill"])
+        elif props["fill_kind"] not in (None, "noFill") or (props["fill_kind"] is None and props["style"]):
+            backing = None
+        ref = props["style"].first_ns(a, "fontRef") if props["style"] is not None else None
+        shape_color = ref.first_element() if ref is not None else None
+        body_styles(ident.get("id"), 0, body, levels, shape_color, backing)
+    return styles
+
+
 class _PptxSlide:
     """Разбор одного слайда в последовательность элементов в порядке документа:
     строки markdown и маркеры картинок ('img', rId). Заряжает строки кортизолом."""
@@ -18647,10 +21461,26 @@ class _PptxSlide:
         "text": "событие разбора: оплачено разборщиком (по длине куска)",
     }
 
-    def __init__(self, budget, theme=None):
+    def __init__(self, budget, theme=None, source_tables=False, html_links=None, styles=None, show_uncertain=True):
         self.b = budget
         self.theme = theme or {}
         self.seq = []
+        self.source_tables = source_tables
+        self.html_links = html_links
+        self.styles = styles
+        self._run_css = None
+        self.show_uncertain = show_uncertain
+        self._run_index = 0
+        self._cell_no = 0
+        self._paint_kind = None
+        self.shape_id = ""
+        self._run_link = ""
+        self._html_run = []
+        self._align = ""
+        self._run_underline = self._run_strike = ""
+        self.table_number = 0
+        self._in_text = False
+        self._cell_paragraphs = 0
         self.charged = 0
         # состояние
         self._is_title = False
@@ -18688,11 +21518,33 @@ class _PptxSlide:
 
     def start(self, name, attrs):
         ln = _ln(name)
+        if ln == "t":
+            self._in_text = True
+            if not self.source_tables and self.styles and self._para_open and (self._cell is None or self.html_links is not None):
+                resolved = self.styles().get((self.shape_id, self._cell_no, self._run_index))
+                if resolved is not None:
+                    css, align, size, colored, fg, bg = resolved
+                    self._run_css = css
+                    self._align = align or self._align
+                    if size is not None:
+                        self._run_sz = size * 100
+                    if colored:
+                        self._paint_kind = "uncertain"
+                        if fg is not None and bg is not None:
+                            self._paint_kind = None
+                            if is_low_contrast(fg, bg):
+                                self._paint_kind = "white_on_white" if bg == (255, 255, 255) else "low_contrast"
+        if ln in ("sp", "graphicFrame", "cxnSp", "pic"):
+            self._run_index = self._cell_no = 0
+            self.shape_id = ""
+            self._is_ph_title = False
+        if ln == "cNvPr":
+            self.shape_id = _attr(attrs, "id") or ""
         if ln == "sp":
             self._shape_is_vec = True
         elif ln in ("pic", "cxnSp"):
             self._shape_is_vec = False
-        if ln == "spPr" and self._shape_is_vec:
+        if ln == "spPr" and self._shape_is_vec and not self.source_tables and self.html_links is None:
             if self._in_sppr == 0:
                 self._sink = _DrawingmlShape(self.b, self.theme)
                 self._shape_n += 1
@@ -18707,19 +21559,40 @@ class _PptxSlide:
         elif ln == "txBody":
             self._txt_depth += 1
         elif ln == "p":
+            if self._cell is not None:
+                if self._cell_paragraphs and self.html_links is None:
+                    self._cell.append("\n")
+                self._cell_paragraphs += 1
             self._para_open = True
+            self._align = ""
             self._lvl = 0
             self._para_buf = []
         elif ln == "pPr":
+            self._align = _attr(attrs, "algn") or ""
             lv = _attr(attrs, "lvl")
             if lv:
                 self._lvl = _small_int(lv, 0)
-        elif ln == "r":
+        elif ln in ("r", "fld", "br"):
+            self._run_index += 1
+            self._run_css = None
+            self._paint_kind = None
+            self._html_run = []
+            self._run_link = ""
+            self._run_underline = self._run_strike = ""
             self._bold = False
             self._italic = False
             self._run_sz = None
             self._run_color = None
+            if ln == "br":
+                if self.html_links is not None:
+                    self._para_buf.append("<br/>")
+                elif self._cell is not None:
+                    self._cell.append("\n")
+        elif ln == "hlinkClick" and self._in_rpr and self.html_links is not None:
+            self._run_link = self.html_links.get(_rel_id(attrs), "")
         elif ln == "rPr":
+            self._run_underline = _attr(attrs, "u") or ""
+            self._run_strike = _attr(attrs, "strike") or ""
             b = _attr(attrs, "b")
             i = _attr(attrs, "i")
             self._bold = b in ("1", "true")
@@ -18728,24 +21601,34 @@ class _PptxSlide:
             sz = _attr(attrs, "sz")
             if sz is not None:
                 self._run_sz = _small_int(sz, 0)
+        elif self._in_rpr and ln in ("solidFill", "gradFill", "pattFill", "blipFill", "noFill"):
+            self._paint_kind = "uncertain"
         elif ln == "srgbClr" and self._in_rpr > 0:
             # цвет текста внутри rPr (первый srgbClr = цвет заливки прогона)
             if self._run_color is None:
                 self._run_color = _attr(attrs, "val")
-        elif ln == "blip":
+        elif ln == "blip" and not self.source_tables and self.html_links is None:
             e = _attr(attrs, "embed") or _attr(attrs, "link")
             if e:
                 self.seq.append((_IMG_REF, e))
         elif ln == "tbl":
             self._in_tbl += 1
             if self._in_tbl == 1:
+                self.table_number += 1
                 self._rows = []
+                self._grid_cols = 0
+        elif ln == "gridCol" and self._in_tbl == 1:
+            self._grid_cols += 1
         elif ln == "tr":
             if self._in_tbl == 1:
                 self._row = []
         elif ln == "tc":
             if self._in_tbl == 1:
+                self._cell_no += 1
+                self._run_index = 0
                 self._cell = []
+                self._cell_attrs = {k: attrs[k] for k in ("gridSpan", "rowSpan", "hMerge", "vMerge") if k in attrs}
+                self._cell_paragraphs = 0
 
     def _classify_run(self):
         """Тип скрытия текущего прогона pptx или None (видимый)."""
@@ -18757,26 +21640,79 @@ class _PptxSlide:
                 return "tiny_font"
             if pt > HUGE_FONT_PT:
                 return "huge_font"
-        fg = parse_hex_rgb(self._run_color)
-        if fg is not None:
-            if is_low_contrast(fg, (255, 255, 255)):
-                return "white_on_white"
-        return None
+        return self._paint_kind
 
     def text(self, s):
-        if not s:
+        if not s or not self._in_text or (self.source_tables and self._cell is None):
             return
         kind = self._classify_run()
+        if kind == "uncertain":
+            if not self.show_uncertain and self._cell is None:
+                return
+            kind = None
         if kind is not None and self._cell is None and self._para_open:
             if s.strip():
                 self._hidden_findings.append(Finding(kind, s, ""))
             return
-        if self._cell is not None:
+        if self.html_links is not None and self._para_open:
+            self.b.charge(len(s))
+            self.charged += len(s)
+            self._html_run.append(s)
+        elif self._cell is not None:
             self.b.charge(len(s))
             self.charged += len(s)
             self._cell.append(s)
         elif self._para_open:
             self._para_buf.append(self._wrap(md_escape(s)))
+
+    def _html_finish_run(self):
+        self.b.stress(1)
+        if not self._html_run:
+            return
+        text = _esc_text("".join(self._html_run))
+        self._html_run.clear()
+        css = []
+        if self._bold:
+            css.append("font-weight:bold")
+        if self._italic:
+            css.append("font-style:italic")
+        if self._run_sz and self._run_sz > 0:
+            css.append("font-size:%gpt" % (self._run_sz / 100))
+        rgb = parse_hex_rgb(self._run_color)
+        if rgb is not None:
+            css.append("color:" + _rgb_to_hex(*rgb))
+        decorations = []
+        if self._run_underline not in ("", "none"):
+            decorations.append("underline")
+        if self._run_strike not in ("", "noStrike"):
+            decorations.append("line-through")
+        if decorations:
+            css.append("text-decoration:" + " ".join(decorations))
+        style = ";".join(css) if self._run_css is None else self._run_css
+        if style:
+            text = '<span style="%s">%s</span>' % (_esc_attr(style), text)
+        if self._run_link:
+            attr = html_link_attribute(self._run_link)
+            text = '<a %s="%s">%s</a>' % (attr, _esc_attr(self._run_link), text)
+        self._para_buf.append(text)
+
+    def _html_paragraph(self):
+        self.b.stress(1)
+        body = "".join(self._para_buf)
+        tag = "h2" if self._is_ph_title and self._cell is None else "p"
+        attrs = ""
+        if self.shape_id and self._cell is None:
+            attrs += ' data-shape="%s"' % _esc_attr(self.shape_id)
+        align = {"l": "left", "r": "right", "ctr": "center", "c": "center", "just": "justify"}.get(self._align)
+        if align:
+            attrs += ' style="text-align:%s"' % align
+        if self._lvl:
+            attrs += ' data-level="%d"' % self._lvl
+        para = "<%s%s>%s</%s>" % (tag, attrs, body, tag)
+        if self._cell is not None:
+            self._cell.append(para)
+        elif body:
+            self._emit(para)
 
     def _wrap(self, esc):
         self.b.stress(1)
@@ -18790,6 +21726,10 @@ class _PptxSlide:
 
     def end(self, name):
         ln = _ln(name)
+        if ln == "t":
+            self._in_text = False
+            if self.html_links is not None:
+                self._html_finish_run()
         if self._in_sppr > 0 and self._sink is not None:
             self._sink.end(name)
         if ln == "spPr" and self._in_sppr > 0:
@@ -18811,7 +21751,9 @@ class _PptxSlide:
         elif ln == "txBody":
             self._txt_depth -= 1
         elif ln == "p":
-            if self._cell is None:
+            if self.html_links is not None:
+                self._html_paragraph()
+            elif self._cell is None:
                 line = "".join(self._para_buf)
                 if line.strip():
                     if self._is_ph_title:
@@ -18824,7 +21766,10 @@ class _PptxSlide:
             self._para_buf = []
         elif ln == "tc":
             if self._in_tbl == 1 and self._cell is not None:
-                self._row.append("".join(self._cell))
+                if self.html_links is not None and self.styles:
+                    self._cell_attrs["style"] = self.styles().get((self.shape_id, self._cell_no, 0))
+                self._cell_attrs["content"] = "".join(self._cell)
+                self._row.append(self._cell_attrs)
                 self._cell = None
         elif ln == "tr":
             if self._in_tbl == 1 and self._row is not None:
@@ -18841,26 +21786,64 @@ class _PptxSlide:
         rows = self._rows
         if not rows:
             return
-        ncol = max(len(r) for r in rows)
+        ncol = self._grid_cols or max(len(r) for r in rows)
         if ncol == 0:
+            return
+
+        html_mode = self.html_links is not None
+        values = []
+        for ri, cells in enumerate(rows):
+            size = len(cells) if html_mode else ncol
+            self.b.charge(size)
+            self.charged += size
+            row = [] if html_mode else [""] * ncol
+            for cell, ci, end_col, end_row, covered in dml_table_cells(cells, ri, len(rows), ncol, self.b):
+                if covered:
+                    continue
+                if html_mode:
+                    spans = ""
+                    if end_col > ci + 1:
+                        spans += ' colspan="%d"' % (end_col - ci)
+                    if end_row > ri + 1:
+                        spans += ' rowspan="%d"' % (end_row - ri)
+                    if cell.get("style"):
+                        spans += ' style="%s"' % _esc_attr(cell["style"])
+                    row.append("<td%s>%s</td>" % (spans, cell["content"]))
+                else:
+                    row[ci] = cell["content"]
+            values.append(row)
+        rows = values
+        if self.html_links is not None:
+            attrs = ' data-table="%d"' % self.table_number
+            if self.shape_id:
+                attrs += ' data-shape="%s"' % _esc_attr(self.shape_id)
+            html = "".join("<tr>" + "".join(row) + "</tr>" for row in rows)
+            self._emit("<table%s>%s</table>" % (attrs, html))
+            return
+        if self.source_tables:
+            size = len(rows) * ncol + sum(len(value) for row in rows for value in row)
+            self.b.charge(size)
+            self.charged += size
+            table = SourceTable(tuple(tuple(row) for row in rows),
+                                "Table %d" % self.table_number)
+            self.seq.append(table)
             return
 
         def fc(c):
             c = c.replace("|", "\\|").replace("\n", " ").strip()
             return c if c else " "
         lines = []
-        head = rows[0] + [""] * (ncol - len(rows[0]))
+        head = rows[0]
         lines.append("| " + " | ".join(fc(c) for c in head) + " |")
         lines.append("| " + " | ".join("---" for _ in range(ncol)) + " |")
         for r in rows[1:]:
-            r = r + [""] * (ncol - len(r))
             lines.append("| " + " | ".join(fc(c) for c in r) + " |")
         self._emit("\n".join(lines) + "\n\n")
 
 
-def _parse_slide(budget, xml, theme=None):
+def _parse_slide(budget, xml, theme=None, source_tables=False, html_links=None, styles=None, show_uncertain=True):
     budget.stress(1)
-    sl = _PptxSlide(budget, theme)
+    sl = _PptxSlide(budget, theme, source_tables, html_links, styles, show_uncertain)
     _safe_xml(budget, xml, sl.start, sl.end, sl.text)
     return sl.seq, sl.charged, sl._hidden_findings
 
@@ -18898,8 +21881,8 @@ def _slide_notes(budget, zf, slide_path, names):
         budget.release(len(xml))
 
 
-def _pptx_slide_ids(budget, zf):
-    pxml = _read_member(budget, zf, "ppt/presentation.xml")
+def _pptx_slide_ids(budget, zf, main=None):
+    pxml = _read_member(budget, zf, main or _read_main_part(budget, zf, "pptx"))
     slide_rids = []
     try:
         def on_start(n, a):
@@ -18918,11 +21901,25 @@ def produce_pptx(budget, data, cfg):
         names = zf.namelist()
         budget.stress(1)
         budget.stress(len(names))
-        if "ppt/presentation.xml" not in names:
-            raise MalformedError("not a pptx: no ppt/presentation.xml")
-        slide_rids = _pptx_slide_ids(budget, zf)
-        prels = _load_rels(budget, zf, "ppt/presentation.xml", names)
-        theme = _load_theme(budget, zf, "ppt")     # тема презентации (раз на пакет)
+        main = _read_main_part(budget, zf, "pptx")
+        targets = {}
+        slide_rids = _pptx_slide_ids(budget, zf, main)
+        prels = _load_rels(budget, zf, main, names, style_targets=targets)
+        theme = _load_theme(budget, zf, targets.get("theme"))
+        def style_relations(owner):
+            result = {}
+            _load_rels(budget, zf, owner, names, style_targets=result)
+            return result
+
+        def style_root(path, stack):
+            if not path:
+                return None
+            raw = _read_member(budget, zf, path)
+            stack.callback(budget.release, len(raw))
+            return parse(raw, budget).first_element()
+
+        defaults = None
+        table_styles = None
         selected = None if cfg.source_numbers is None else frozenset(cfg.source_numbers)
         for number, rid in enumerate(slide_rids, 1):
             if selected is not None and number not in selected:
@@ -18935,16 +21932,48 @@ def produce_pptx(budget, data, cfg):
             spath = prels[rid][1]
             if spath not in names:
                 continue
+            links = {} if cfg.source_html else None
+            srels = {} if cfg.source_tables else _load_rels(budget, zf, spath, names, hyperlink_targets=links)
             xml = _read_member(budget, zf, spath)
             try:
-                seq, charged, hidden_findings = _parse_slide(budget, xml, theme)
+                styles = None
+
+                def slide_styles():
+                    nonlocal styles, defaults, table_styles
+                    if styles is None:
+                        paths = office_style_chain(spath, style_relations)
+                        try:
+                            with contextlib.ExitStack() as stack:
+                                if defaults is None:
+                                    pres = style_root(main, stack)
+                                    defaults = parse_list_styles(pres, "defaultTextStyle", budget=budget)
+                                owners = [style_root(path, stack) for path in paths]
+                                if table_styles is None:
+                                    table_root = (style_root("ppt/tableStyles.xml", stack)
+                                                  if "ppt/tableStyles.xml" in names else None)
+                                    table_styles = parse_table_styles(table_root, budget=budget)
+                                styles = _pptx_text_styles(budget, xml, defaults, table_styles, *owners)
+                        except MalformedError:
+                            # Нечитаемая часть оформления оставляет контраст неизвестным.
+                            styles = {}
+                    return styles
+
+                seq, charged, hidden_findings = _parse_slide(budget, xml, theme, cfg.source_tables, links,
+                                                            slide_styles, cfg.pptx_show_uncertain)
             finally:
+                styles = None
                 budget.release(len(xml))
-            srels = _load_rels(budget, zf, spath, names)
             try:
+                if cfg.source_tables:
+                    for item in seq:
+                        if isinstance(item, SourceTable):
+                            yield item, 0  # хранится и оплачена в seq до конца слайда
+                    continue
                 builder = _BlockBuilder(budget, cfg)
                 for item in seq:
-                    if isinstance(item, tuple) and item[0] is _IMG_REF:
+                    if cfg.source_html:
+                        yield HtmlBlock(item), 0
+                    elif isinstance(item, tuple) and item[0] is _IMG_REF:
                         for bs in builder.flush():
                             yield bs
                         e = item[1]
@@ -18980,7 +22009,9 @@ def produce_pptx(budget, data, cfg):
                     for bs in builder.flush():
                         yield bs
                     mark = finding_mark(finding, mode, cfg)
-                    if mark:
+                    if mark and cfg.source_html:
+                        yield HtmlBlock(mark), 0
+                    elif mark:
                         for bs in builder.add_text("\n" + mark + "\n"):
                             yield bs
                 for bs in builder.flush():
@@ -18995,7 +22026,7 @@ def produce_pptx(budget, data, cfg):
                     finding = Finding("notes", note, "")
                     txt = finding_mark(finding, nmode, cfg) + "\n\n"
                     budget.charge(len(txt))
-                    yield (TextBlock(txt), len(txt))
+                    yield (HtmlBlock(txt) if cfg.source_html else TextBlock(txt)), len(txt)
     finally:
         zf.close()
 
@@ -19078,7 +22109,11 @@ def _read_blocks(data, limits=DEFAULT, serotonin_mult=None, password=None,
     blocks = list(_drive(data, limits, False, serotonin_mult, password, b))
     keep = 0
     for blk in blocks:
-        if hasattr(blk, "markdown"):
+        if isinstance(blk, SourceTable):
+            keep += blk.memory_cost()
+        elif isinstance(blk, HtmlBlock):
+            keep += len(blk.html)
+        elif hasattr(blk, "markdown"):
             keep += len(blk.markdown)
         elif hasattr(blk, "data"):
             keep += len(blk.data)
@@ -19634,6 +22669,17 @@ class ReadContent(ContentProvider):
         return "\n\n".join(b.markdown for b in self.blocks(document)
                            if getattr(b, "markdown", None))
 
+    def html(self, document):
+        if document.format not in ("xlsx", "pptx"):
+            return super().html(document)
+        args = self._args(document)
+        args["limits"] = replace(document.limits or DEFAULT, source_html=True, hidden_marks="html")
+        blocks = _iter_read_blocks(document.bytes, **args)
+        try:
+            return "\n".join(text for block in blocks if (text := source_block_html(block)) is not None)
+        finally:
+            blocks.close()
+
     @staticmethod
     def _args(document):
         extra = ({"limits": document.limits}
@@ -19688,5 +22734,5 @@ REGISTRY.register("content", "docx", ReadContent())
 REGISTRY.register("content", "pptx", ReadContent())
 REGISTRY.register("content", "xlsx", ReadContent())
 
-__all__ = ["create", "open", "Document", "Page", "Pages", "Raster", "Limits", "HostMethods", "set_host", "get_host", "MicroError", "MalformedError", "UnsupportedError", "LimitExceededError", "ExtractionError", "ImageError", "ImageMalformedError", "ImageUnsupportedError", "ImageLimitExceededError", "detect_media", "TextBlock", "ImageBlock", "AudioBlock", "DocInfo", "SourceUnit", "FindingNotice", "findings_markdown", "findings_html", "pdf_metadata", "Mode", "Category", "Finding", "HiddenConfig", "SecondaryConfig"]
+__all__ = ["create", "open", "Document", "Page", "Pages", "Raster", "Limits", "HostMethods", "set_host", "get_host", "MicroError", "MalformedError", "UnsupportedError", "LimitExceededError", "ExtractionError", "ImageError", "ImageMalformedError", "ImageUnsupportedError", "ImageLimitExceededError", "detect_media", "TextBlock", "ImageBlock", "AudioBlock", "DocInfo", "SourceUnit", "SourceTable", "FindingNotice", "findings_markdown", "findings_html", "pdf_metadata", "Mode", "Category", "Finding", "HiddenConfig", "SecondaryConfig"]
 

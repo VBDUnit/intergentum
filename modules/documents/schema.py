@@ -11,6 +11,7 @@ class ReadSettings:
     default_format: str = 'markdown'
     hidden_mode: str = 'ignore'
     pdf_show_uncertain: bool = True
+    pptx_show_uncertain: bool = True
 
 
 @dataclasses.dataclass
