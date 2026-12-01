@@ -2,12 +2,9 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 /* Знак автора и карточка «О системе» в экранном слое графа. */
 
-import { bindAttr, bindText, defineTexts } from '../core/lang/index.js';
-
-const AT = defineTexts('vbdAbout', {
-  title: { en: 'About Intergentum', ru: 'Об Intergentum' },
-  subtitle: { en: 'Multimodal fractal\nsystem for agent swarms', ru: 'Роевая мультимодальная\nфрактальная агентная система' },
-});
+import { APP } from '../core/app-name.js';
+import { bindAttr, bindText } from '../core/lang/index.js';
+import { vbdAboutTexts as AT } from './texts.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const CONTOURS = [
@@ -60,7 +57,7 @@ function artwork(id) {
   return svg;
 }
 
-export function installVbdMark(overlay) {
+export function installVbdMark(overlay, mirror) {
   const id = 'vbd-about-' + ++serial;
   const host = document.createElement('div');
   host.className = 'vbd-mark';
@@ -69,7 +66,7 @@ export function installVbdMark(overlay) {
   button.className = 'vbd-mark__button';
   button.setAttribute('aria-controls', id);
   button.setAttribute('aria-expanded', 'false');
-  bindAttr(button, 'aria-label', AT.title);
+  bindAttr(button, 'aria-label', AT.title, { name: APP.title });
   const glow = document.createElement('span');
   glow.className = 'vbd-mark__glow';
   glow.setAttribute('aria-hidden', 'true');
@@ -80,19 +77,26 @@ export function installVbdMark(overlay) {
   card.id = id;
   card.className = 'vbd-about';
   card.hidden = true;
-  bindAttr(card, 'aria-label', AT.title);
+  bindAttr(card, 'aria-label', AT.title, { name: APP.title });
   const title = document.createElement('h2');
-  title.textContent = 'Intergentum';
+  title.textContent = APP.title;
+  const version = document.createElement('p');
+  version.className = 'vbd-about__version';
+  version.hidden = true;
+  const offVersion = mirror?.watchKernelVersion?.((value) => {
+    version.hidden = !value;
+    if (value) bindText(version, AT.version, { version: value });
+  });
   const subtitle = document.createElement('p');
   subtitle.className = 'vbd-about__subtitle';
   bindText(subtitle, AT.subtitle);
   const author = document.createElement('p');
-  author.textContent = '© 2026 Dmitry Moskvin (VBDUnit)';
+  bindText(author, AT.author);
   const city = document.createElement('p');
-  city.textContent = 'Yekaterinburg';
+  bindText(city, AT.city);
   const sheet = document.createElement('div');
   sheet.className = 'vbd-about__sheet';
-  sheet.append(title, subtitle, author, city);
+  sheet.append(title, version, subtitle, author, city);
   card.append(sheet);
   for (const email of ['vbdunit@yandex.ru', 'vbdunit@gmail.com']) {
     const link = document.createElement('a');
@@ -194,5 +198,5 @@ export function installVbdMark(overlay) {
     host.removeAttribute('data-hover');
     close({ immediate: true });
   }
-  return { hide, destroy() { hide(); host.remove(); } };
+  return { hide, destroy() { offVersion?.(); hide(); host.remove(); } };
 }

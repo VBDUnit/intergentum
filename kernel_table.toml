@@ -3,11 +3,11 @@
 # Таблица хешей ядра (генерируется `tools/kernel_table.py` через `tools/update_registries.py`; руками не править).
 # Ядро сверяет с ней `kernel/` и `sync/` при сборке (настройка `kernel_integrity_check`); хеш ядра — дайджест этого перечня.
 
-kernel_hash = "5ff2313a1d701e6b06cac22c64316cc6"
+kernel_hash = "3e286c54ba2fb28fd116a7ef04bf76ce"
 
 [files]
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
-"kernel/__init__.py" = "1c017455392d57bc8abd8b759e75ebb2"
+"kernel/__init__.py" = "17ee5a1cc0d2ff9a7974f457d5e703c0"
 "kernel/action_context.py" = "6b3e464b25fcf0a1ad6a422387ba1cac"
 "kernel/activities/__init__.py" = "aaba804d7f40f79e61752ca453e111ec"
 "kernel/activities/errors.py" = "1084744bc34ac6d039074f90c061eab9"
@@ -113,7 +113,7 @@ kernel_hash = "5ff2313a1d701e6b06cac22c64316cc6"
 "kernel/globals/__init__.py" = "b9429610e42c9fa75ead26dc1b518a56"
 "kernel/globals/errors.py" = "e7316e4d644e2d0be107b2340e09942d"
 "kernel/globals/hooks.py" = "4c2d6936d4ac4b2e81ef6139dd05d218"
-"kernel/globals/manager.py" = "ef16bf4d326bddb5fbd0fd2b59b6a1f6"
+"kernel/globals/manager.py" = "0172bb4841e28ebee55fd6b8e4553628"
 "kernel/globals/model.py" = "713bb6619dd4c474d189c4cafde455bd"
 "kernel/globals/pause.py" = "6fca849d4da659aad6f441d98403c4f1"
 "kernel/globals/sequence.py" = "11947f778759447f142420f8f8a8e8da"

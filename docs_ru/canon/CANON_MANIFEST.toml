@@ -13,8 +13,8 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "56ac6cd0f5063f427a79a5c9ba5f12b1"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "a1c365be6ee8c9196f2791f97d7c994a"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "cef4a4dcf6b95b081b892608537a12a6"
-"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "a6e54cd67532d9919b60b19782463865"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "48f1ad9b40e88459f769580992672c67"
+"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "cafa6600ee574f2660727dc3edfb722f"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "0693d152795fbe43b760c7820caf2a0b"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "b177e058a49f6c599ad4eddac0260829"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "9811127e1427611cf7b2fe3a28a59142"
@@ -54,7 +54,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "fa5d14824b61b2203d3f489c6195fbf3"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "70b0bfbaedb74216edf001e60fcb3a9e"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "8a778ba34bb38ebc4dfe38a52f8faedb"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "2d94d5bd011fe5ea0718718b58433319"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "57d8358f0a3ee6e04579a89ff12781c4"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
@@ -63,11 +63,11 @@
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8355b5afedf82a23c77ed4f2b15585b2"
 "docs_ru/canon/architecture/modules/architecture_module_images.md" = "8b18ee2391ddc68bd41c81c3f4c68aa7"
-"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "c57be1eaa77f26f05702687e2f15988d"
+"docs_ru/canon/architecture/modules/architecture_module_inference.md" = "83d29bb5d854bb2c190ee86d8c637a0b"
 "docs_ru/canon/architecture/modules/architecture_module_inference_effectors.md" = "2a367bcb7e9777766ad5a2ab687fee7c"
 "docs_ru/canon/architecture/modules/architecture_module_interroom.md" = "a3b97bd32d9142fc370293d312bce89e"
 "docs_ru/canon/architecture/modules/architecture_module_local_db.md" = "6644c7b792c92e8690aac81991b79da2"
-"docs_ru/canon/architecture/modules/architecture_module_local_engines.md" = "5924e87caf41f285c73b2b612b3f0413"
+"docs_ru/canon/architecture/modules/architecture_module_local_engines.md" = "baea4b3c1bae8f4b9de909f4b749c542"
 "docs_ru/canon/architecture/modules/architecture_module_local_models.md" = "cc13315fb51f2613bec35307439c4f05"
 "docs_ru/canon/architecture/modules/architecture_module_loop_guard.md" = "20b868b3340ca56c524ec7b62e19c249"
 "docs_ru/canon/architecture/modules/architecture_module_mail.md" = "163f5d9473d24bbf8cd888243b256cf5"
@@ -132,11 +132,11 @@
 "docs_ru/canon/concept/modules/concept_module_hints.md" = "f57d91028b842d6312ee04edeefda7b7"
 "docs_ru/canon/concept/modules/concept_module_idle_guard.md" = "fc95edb40c173267badf73a2e923e016"
 "docs_ru/canon/concept/modules/concept_module_images.md" = "e08b0dd440e9e782bc0c2c0ace0e3097"
-"docs_ru/canon/concept/modules/concept_module_inference.md" = "98ac5d9b006150a8be2c5534a66b0c27"
+"docs_ru/canon/concept/modules/concept_module_inference.md" = "7a43adfa371f31f60e33d392ed55310e"
 "docs_ru/canon/concept/modules/concept_module_inference_effectors.md" = "73895696706b70819f51b724ae90aec8"
 "docs_ru/canon/concept/modules/concept_module_interroom.md" = "ca2427867556317f4a9610de867e7d48"
 "docs_ru/canon/concept/modules/concept_module_local_db.md" = "68b889f02a3a6668c000218af7e347ca"
-"docs_ru/canon/concept/modules/concept_module_local_engines.md" = "4fc40563252e858bbac92e536c916595"
+"docs_ru/canon/concept/modules/concept_module_local_engines.md" = "4c0d63a09f285099c70458c2f85534b5"
 "docs_ru/canon/concept/modules/concept_module_local_models.md" = "dacb19c3f131fb0e126ac33d489cf16b"
 "docs_ru/canon/concept/modules/concept_module_loop_guard.md" = "d1029822fb597e32b0d7bd44477ec1fc"
 "docs_ru/canon/concept/modules/concept_module_mail.md" = "1952e3bf066d38b7a91ee3c235025619"
@@ -1498,4 +1498,19 @@ files = 160
 [[history]]
 date = "2026-12-01"
 verdict = "owner-2026-12-01: document provider credential bindings and connection settings"
+files = 160
+
+[[history]]
+date = "2026-12-01"
+verdict = "owner-2026-12-01: регистрация локальных движков после загрузки модулей"
+files = 160
+
+[[history]]
+date = "2026-12-01"
+verdict = "owner-2026-12-01: регистрация локальных движков после загрузки модулей"
+files = 160
+
+[[history]]
+date = "2026-12-01"
+verdict = "owner-2026-12-01: запись в файлы с несколькими жёсткими именами"
 files = 160

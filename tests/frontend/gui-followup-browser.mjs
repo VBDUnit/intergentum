@@ -3,9 +3,11 @@
 import { Lang } from '/static/src/core/lang/index.js';
 import { Bus } from '/static/src/core/bus.js';
 import { Registry } from '/static/src/core/registry.js';
+import { Theme } from '/static/src/core/theme.js';
 import { defineLanguages } from '/static/src/lang/index.js';
 import { createShell } from '/static/src/app/shell.js';
 import { createComposerBox } from '/static/src/views/feed/composer-box.js';
+import { installVbdMark } from '/static/src/app/vbd-mark.js';
 import { createGraphView } from '/static/src/views/graph/graph-view.js';
 import { createLinksLayer } from '/static/src/views/graph/links-layer.js';
 import { createNodeHighlight } from '/static/src/views/graph/node-highlight.js';
@@ -586,9 +588,43 @@ async function graphControlsCases() {
   } finally { graph.onHide(); graph.unmount(); host.remove(); }
 }
 
+async function versionCardCases() {
+  const host = document.body.appendChild(document.createElement('div'));
+  host.style.cssText = 'position:fixed;inset:0';
+  let updateVersion;
+  const mark = installVbdMark(host, {
+    watchKernelVersion(fn) { updateVersion = fn; fn(null); return () => { updateVersion = null; }; },
+  });
+  const card = host.querySelector('.vbd-about');
+  const version = card.querySelector('.vbd-about__version');
+  const subtitle = card.querySelector('.vbd-about__subtitle');
+  const initialTheme = Theme.get();
+  try {
+    check(version.hidden, 'the version row is collapsed until the server supplies a version');
+    host.querySelector('button').click();
+    await until(() => !card.hidden, 'the version card is open');
+    updateVersion('0.1.23');
+    for (const [theme, lang, label] of [['dark', 'en', 'Version'], ['light', 'ru', 'Версия']]) {
+      Theme.set(theme);
+      Lang.choose(lang);
+      const style = getComputedStyle(version);
+      check(!version.hidden && version.textContent === label + ': 0.1.23', `${theme} card has a localized version`);
+      check(version.previousElementSibling === card.querySelector('h2') && version.nextElementSibling === subtitle
+        && parseFloat(style.fontSize) < parseFloat(getComputedStyle(subtitle).fontSize)
+        && style.opacity === '0.75', `${theme} version is between the heading and description, smaller and at 75 percent`);
+    }
+    updateVersion('0.1.24');
+    check(version.textContent === 'Версия: 0.1.24', 'a new backend version updates the open card');
+    updateVersion(null);
+    check(getComputedStyle(version).display === 'none', 'switching away from the backend collapses the version row');
+  } finally { mark.destroy(); host.remove(); Theme.set(initialTheme); Lang.choose('en'); }
+  check(updateVersion === null, 'the version subscription is removed with the card');
+}
+
 defineLanguages(); Lang.choose('en');
 globalThis.contentTestDone = (async () => {
   await composerCases(); await clockCases(); headerTitleCases(); await graphCases(); await linkLifecycleCases(); await graphControlsCases();
+  await versionCardCases();
 })()
   .then(() => ({ ok: true, results, measurements }), error => ({ ok: false, error: error.stack, results, measurements }))
   .then(value => { document.querySelector('#results').textContent = JSON.stringify(value); return value; });

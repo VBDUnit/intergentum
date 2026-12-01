@@ -4,6 +4,7 @@
 и освобождение по последней, P в кольцо и всем, пульс, I при потере базы, докат с позиции и `RESYNC`, пара «хвостовой
 P + I» для новичка, тела по знаку, трансляция на паузе мира, давление; поломка одного запроса — 500 и доклад, сервер
 живёт (ответ архитектора на В14)."""
+from kernel import __version__
 from kernel.entities.activity import AgentActivityParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
@@ -86,6 +87,7 @@ class HelloAndFramesTest(StreamCase):
         self.assertEqual((exchange.status, exchange.response_headers['content-type']), (200, 'application/octet-stream'))
         hello = self.hello_of(exchange)
         self.assertEqual((hello['gui'], hello['room'], hello['user']), (self.activity_id.value, self.room_id.value, None))
+        self.assertEqual(hello['kernel_version'], __version__)
         self.assertTrue(self.broadcaster.sessions.contains(hello['session']))
         self.assertEqual(hello['look'], {'agent_size': [336, 485], 'tool_size': [220, 293],
                                          'nav_hint': True, 'link_len_mul': 1.2,

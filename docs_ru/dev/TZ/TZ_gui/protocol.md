@@ -298,6 +298,9 @@
 | `world_view` | личное | `{module, source, position, banner, button, check_s}` или `null` (§5г) | ответ модуля с `world_view`; возврат | 30.10 |
 | `custom_tab_open` | личное | `{id, data}` — модуль пультом открыл свою вкладку в этом окне (§5в) | `action.open_custom_tab` в функции, вызванной действием человека из этого окна | 30.10 |
 
+Поле `hello.kernel_version` содержит версию подключённой системы. Карточка «О системе» берёт версию из приветствия,
+поэтому при просмотре записи показывает версию запущенной системы.
+
 ## 7. Коды отказов (`reason`)
 
 `bad_command`, `unknown_intent`, `no_session`, `failed`, `unavailable`, `out_of_zone`, `activity_gone`, `floor_off`,
