@@ -41,6 +41,9 @@ print the selected range and the match count per batch so an empty result can be
   For Excel, select a sheet by name. Each result names the sheet and its cell range. For PowerPoint,
   select slides with `pages`. Each result names the slide and the table number on it. Use `format: csv`
   for cell values, including punctuation and embedded line breaks. Location labels precede the CSV.
+- For a precise Office property, open the saved file with Documents and inspect the relevant object's
+  `element`. The `office_xml` section of `describe_package` documents namespace-aware child lookup and
+  attribute reads. `partname` identifies the package part, and `related_part(rid)` follows its internal XML links.
 - `render_page(file_path=…, page="2", format="layout")` — check one rendered page as text. Use its view page number. Word reports computed PAGE fields in headers and footers. Excel identifies the source sheet. The bounds check covers unclipped text origins and image corners. Use an image for other placement questions.
 - `render_page`, `render_pages`, `render_pages_overview` — pages as pictures, to see the layout.
 - `read_qr` — read QR codes and barcodes on a page or a picture.

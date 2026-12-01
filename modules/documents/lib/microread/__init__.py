@@ -9065,7 +9065,7 @@ class XmlNode:
             return None
         pos = self.tag.find(":")
         if pos < 0:
-            return self.ns_map().get("")            # default namespace
+            return self.ns_map().get("") or None    # xmlns="" clears an inherited default
         prefix = self.tag[:pos]
         if prefix == "xml":
             return _XML_NS

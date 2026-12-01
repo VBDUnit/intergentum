@@ -2299,6 +2299,28 @@ For PowerPoint, open `pptx.Presentation(path)`, update the relevant shapes on th
 a fresh output name and render those slides (see `pptx_more` and `references/pptx-layout.md`).
 For PDF page operations consult `pdf_more`.
 
+### Office XML and formatted additions in scripts
+
+Use `describe_package(package="Documents", section="office_xml")` for operations on the original
+document tree. Word and PowerPoint objects expose the public `element` property. A worksheet and
+its cells expose it too. Use `find` or `findall` for direct children, `get` and `set` for attributes,
+and `insert` or `append` for newly created elements. Use `partname` to identify the containing
+part and `related_part(rid)` to follow an internal XML relationship, for example to a native Excel
+table or a drawing. Use the high-level API for values, formatting and image insertion.
+
+| Existing file | Append one formatted fragment | Verify after saving |
+|---|---|---|
+| Word | `doctools.append(source, output, "<p>Approved</p>")` | `docx.Document(output).paragraphs[-1].text` |
+| PowerPoint | `doctools.append(source, output, "<h1>Results</h1>", layout="#2")` | Open with `pptx.Presentation(output)` and inspect the new slide and its layout. |
+| Excel | `doctools.append(source, output, "<table><tr><td>12</td></tr></table>", sheet="Totals")` | `openpyxl.load_workbook(output)["Totals"]["A1"].value` |
+
+Declare the actual source and picture paths for reading. Save to a fresh writable path or
+`output_dir`, inspect the returned warnings, then reopen. For a print footer, native table
+or logo on the new worksheet, use the same HTML as `edit_document(at="add-sheet:…", …)`.
+For direct XML edits, `docx.oxml.OxmlElement`, `pptx.oxml.xmlchemy.OxmlElement` and
+`openpyxl.xml.functions.Element` construct elements. Word's `docx.oxml.ns.qn("w:val")`
+expands a namespace prefix. See the worked example in `references/docx-layout.md`.
+
 ### Insert a picture
 
 Pass the picture in `objects` and put its exact visible name in the markup, including spaces and the extension.

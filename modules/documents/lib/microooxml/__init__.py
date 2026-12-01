@@ -5956,7 +5956,7 @@ class XmlNode:
             return None
         pos = self.tag.find(":")
         if pos < 0:
-            return self.ns_map().get("")            # default namespace
+            return self.ns_map().get("") or None    # xmlns="" clears an inherited default
         prefix = self.tag[:pos]
         if prefix == "xml":
             return _XML_NS
@@ -12914,6 +12914,30 @@ def _word_get_props(node, local, budget):
     return current
 
 
+_WORD_BORDER_ORDER = ("top", "left", "bottom", "right", "between", "bar")
+
+
+def word_property_child(parent, name, budget):
+    """Return a live property node, inserting it in Word's schema order if absent."""
+    budget.stress(1 + len(parent.children))
+    kind = parent.local()
+    if parent.ns() != NS["w"]:
+        raise MalformedError("Word properties require a WordprocessingML element")
+    if (kind, name) in (("p", "pPr"), ("r", "rPr"), ("tc", "tcPr")):
+        return _word_get_props(parent, name, budget)
+    if kind == "pPr" and name == "pBdr":
+        order = _WORD_PPR_ORDER
+    elif kind == "pBdr" and name in _WORD_BORDER_ORDER:
+        order = _WORD_BORDER_ORDER
+    else:
+        raise MalformedError("w:%s is not a supported property under w:%s" % (name, kind))
+    node = parent.first_ns(NS["w"], name)
+    if node is None:
+        node = _word_nodes("<w:%s/>" % name, budget)[0]
+        _word_upsert(parent, node, order)
+    return node
+
+
 def _word_expand_simple_field(field, instruction, budget):
     """Перевести простое поле в ту же форму, что пишет генератор.
 
@@ -13005,13 +13029,10 @@ def _format_word_paragraph_border(editor, index, style):
     nodes = _word_nodes("".join(xml), budget)
     ppr = _word_get_props(paragraphs[index - 1], "pPr", budget)
     ppr.self_closing = False
-    borders = ppr.first_ns(NS["w"], "pBdr")
-    if borders is None:
-        borders = _word_nodes("<w:pBdr/>", budget)[0]
-        _word_upsert(ppr, borders, _WORD_PPR_ORDER)
+    borders = word_property_child(ppr, "pBdr", budget)
     borders.self_closing = False
     for node in nodes:
-        _word_upsert(borders, node, sides + ("between", "bar"))
+        _word_upsert(borders, node, _WORD_BORDER_ORDER)
     editor._trees[owner] = tree
 
 # ---- ooxml_edit ----

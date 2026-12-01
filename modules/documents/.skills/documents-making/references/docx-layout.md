@@ -98,3 +98,49 @@ to verify their labels and destinations.
 - Colors: `#RRGGBB`, `#RGB`, `rgb()`, names (`navy`, `teal`, `orange` …). Lengths: `pt`, `mm`, `cm`, `in`, `px`.
 - Properties on a container (`ul`, `ol`, `div`, `table`, `tr`) pass to its paragraphs. Set shared declarations in
   `<style>` and apply them with `class=`. Check the tool's warnings for properties the output format cannot express.
+
+## Revise an existing Word file from a script
+
+Load Documents and look up the `docx_layout` and `office_xml` sections with `describe_package`. Declare the
+source path for reading and the new path for writing and reopening. The example uses an existing
+two-paragraph draft with an empty first-page footer. Reopen
+the saved copy to check the chosen heading, border and field before editing a longer block.
+
+```python
+from docx import Document
+from docx.shared import Pt
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+doc = Document(source)
+heading = doc.paragraphs[0]
+heading.paragraph_format.keep_with_next = True
+doc.sections[0].left_margin = Pt(72)
+props = heading.element.get_or_add_pPr()
+line = props.get_or_add_pBdr().border_side("bottom")
+line.set(qn("w:val"), "single")
+line.set(qn("w:sz"), "8")
+section = doc.sections[0]
+section.different_first_page_header_footer = True
+field = OxmlElement("w:fldSimple")
+field.set(qn("w:instr"), "PAGE")
+section.first_page_footer.paragraphs[0].element.append(field)
+table = doc.add_table(rows=1, cols=1)
+table.cell(0, 0).text = "Reviewed"
+doc.save(output)
+check = Document(output)
+heading = check.paragraphs[0]
+assert heading.paragraph_format.keep_with_next
+border = heading.element.find("w:pPr").find("w:pBdr").find("w:bottom")
+assert border.get(qn("w:sz")) == "8"
+footer = check.sections[0].first_page_footer.paragraphs[0]
+assert footer.element.find("w:fldSimple").get(qn("w:instr")) == "PAGE"
+assert check.tables[-1].cell(0, 0).text == "Reviewed"
+print(heading.text)
+```
+
+For the same border through a document tool,
+`edit_document(at="paragraph-border:1", content="border-bottom:1pt solid black", …)`
+places it in Word's property order.
+For a new footer use `edit_document(at="footer:1:default", content="<p>Page <page/></p>", …)`.
+Use `render_page(format="layout", page="2", …)` to check the computed field on the saved page.

@@ -81,6 +81,43 @@ class DocumentWorkflowTest(SkillsStandCase):
                 self.assertIsInstance(result[0], TextChunk)
                 self.assertIn('PDF · page 2', result[0].text)
 
+    async def test_roles_follow_office_xml_help_and_reopen_the_edit(self):
+        engine = importlib.import_module('modules.documents.engine')
+        source = os.path.join(self.workspace, 'meeting notes.docx')
+        target = os.path.join(self.workspace, 'approved.docx')
+        world.write_bytes(source, engine.create('Draft', to='docx'))
+        writer = await self._role('worker')
+        await self._load(writer, 'documents-making')
+        help_chunks = await self._checked(writer, 'describe_package', (('package', 'Documents'),
+                                           ('section', 'office_xml'), ('context', 'Find the low-level Word operations')))
+        help_text = ''.join(chunk.text for chunk in help_chunks)
+        for word in ('OxmlElement', 'get_or_add_rPr', 'related_part', 'border_side'):
+            self.assertIn(word, help_text)
+        layout = await self._checked(writer, 'describe_package', (('package', 'Documents'),
+                                     ('section', 'docx_layout'), ('context', 'Find the layout recipe')))
+        self.assertIn('border_side', ''.join(chunk.text for chunk in layout))
+        script = f"""from docx import Document
+from docx.oxml import OxmlElement
+d = Document({source!r})
+r = d.paragraphs[0].runs[0]
+r.element.get_or_add_rPr().append(OxmlElement('w:b'))
+d.save({target!r})
+print("Saved")
+"""
+        result = await self._checked(writer, 'run_python', (('script', script), ('packages', 'Documents'),
+                                     ('context', 'Emphasize the existing text'), ('paths', source + ' r\n' + target + ' w')))
+        self.assertIn('Saved', ''.join(chunk.text for chunk in result))
+        reviewer = await self._role('reviewer')
+        await self._load(reviewer, 'documents-reading')
+        script = f"""import docx.oxml.ns
+d = docx.Document({target!r})
+r = d.paragraphs[0].runs[0]
+print(r.text, r.bold, r.element.find(docx.oxml.ns.qn('w:rPr')).partname)
+"""
+        result = await self._checked(reviewer, 'run_python', (('script', script), ('packages', 'Documents'),
+                                     ('context', 'Verify saved Word formatting'), ('paths', target + ' r')))
+        self.assertIn('Draft True word/document.xml', ''.join(chunk.text for chunk in result))
+
     async def test_reviewer_exports_an_attachment_and_reads_its_section(self):
         agent = await self._role('reviewer')
         await self._load(agent, 'documents-reading')

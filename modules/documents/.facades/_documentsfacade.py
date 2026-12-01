@@ -35,6 +35,7 @@ openpyxl скриптов этого ждут (записка автору ли�
 """
 
 import datetime as _dt
+from hashlib import sha256
 import re
 from datetime import date, datetime, time      # для аннотаций возврата
 
@@ -163,6 +164,14 @@ class _Мост(_ooxml.Budget):
     def settle(self, baseline, keep=0):
         super().settle(baseline, keep)
         self._свести()
+
+    def принять_заряд(self, другой):
+        """Перенос живого дерева между мостами одного прогона без двойной оплаты."""
+        amount = другой.memory_live
+        super().charge(amount)
+        self.__dict__["отражено"] += amount
+        _ooxml.Budget.release(другой, amount)
+        другой.__dict__["отражено"] = 0
 
     def вернуть_всё(self):
         """Документ освобождён: всё, что было отражено у прогона, — отпустить."""
@@ -422,6 +431,7 @@ class _Пакет:
         self.мост = _Мост(milieu.organism)
         self.пакет = _либа(_ooxml.unpack, данные, self.мост)
         self.деревья = {}
+        self._отпечатки = {}
 
     def есть(self, имя):
         return self.пакет.has_part(имя)
@@ -430,6 +440,10 @@ class _Пакет:
         д = self.деревья.get(имя)
         if д is None:
             д = _либа(self.пакет.xml_tree, имя)
+            # Кавычки и пробелы между атрибутами не входят в модель XmlNode.
+            # Сверяем дерево с его исходным состоянием, чтобы простое чтение
+            # части никогда не меняло исходные байты при сохранении.
+            self._отпечатки[имя] = self._отпечаток(_ooxml.to_bytes(д))
             self.деревья[имя] = д
         return д
 
@@ -464,7 +478,7 @@ class _Пакет:
             if имя is not None:
                 return имя
             узел = узел.parent
-        _отказ("the paragraph does not belong to a part of this document")
+        _отказ("the XML element does not belong to a current part of this document")
 
     def цель(self, владелец, rid):
         """Имя части по rId владельца (путь цели — относительно папки владельца)."""
@@ -493,14 +507,24 @@ class _Пакет:
             n += 1
         return шаблон % n
 
+    def _отпечаток(self, данные):
+        self.мост.stress(1 + len(данные) // 256)
+        return sha256(данные).digest()
+
     def в_байты(self):
         for имя, дерево in self.деревья.items():
+            raw = _ooxml.to_bytes(дерево)
+            if self._отпечаток(raw) == self._отпечатки[имя]:
+                continue
             _объявить_пространства(дерево.first_element())
-            self.пакет.set_tree(имя, дерево)
+            raw = _ooxml.to_bytes(дерево)
+            self.пакет.set_part(имя, raw)
+            self._отпечатки[имя] = self._отпечаток(raw)
         return _либа(self.пакет.to_bytes)
 
     def закрыть(self):
         self.деревья = {}
+        self._отпечатки = {}
         self.мост.вернуть_всё()
 
 
@@ -540,6 +564,327 @@ def _объявить_пространства(корень):
     for префикс in sorted(нужно - объявлено):
         if префикс in _ПРОСТРАНСТВА:
             корень.attrs.append(("xmlns:" + префикс, _ПРОСТРАНСТВА[префикс]))
+
+
+# OOXML-узел хранит ссылку на то же дерево, что и объект документа. Пока новый
+# узел отдельно, за него отвечает его мост; при вставке расход переходит владельцу.
+_XML_NS_MAP = {**_ПРОСТРАНСТВА, **_ooxml.NS,
+               "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
+               "v": "urn:schemas-microsoft-com:vml"}
+_XML_LOCAL = re.compile(r"[A-Za-z_][A-Za-z0-9._-]*\Z")
+_XML_BAD_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def _xml_name(name):
+    if name.startswith("{") and "}" in name:
+        uri, local = name[1:].split("}", 1)
+    elif ":" in name:
+        prefix, local = name.split(":", 1)
+        uri = _XML_NS_MAP.get(prefix)
+        if uri is None:
+            _отказ("unknown OOXML namespace prefix: %s" % prefix)
+    else:
+        uri, local = None, name
+    if not _XML_LOCAL.fullmatch(local) or local == "xmlns" or (uri is not None and uri not in _XML_NS_MAP.values()):
+        _отказ("expected an Office XML name such as w:val, {namespace}tag or an unprefixed attribute")
+    return uri, local
+
+
+class _XmlOwner:
+    def __init__(self, milieu, document=None, worksheet=None):
+        self.document = document
+        self.sheet = worksheet
+        self.shared_strings = False
+        self.parent = None
+        self.budget = None if document is not None else _Мост(milieu.organism)
+
+    def root(self):
+        owner = self
+        while owner.parent is not None:
+            owner = owner.parent
+        self.parent = owner if owner is not self else None
+        return owner
+
+    def live(self):
+        if self.document is not None:
+            return self.document._живой().мост
+        if self.budget is None:
+            _отказ("this XML element has been closed")
+        return self.budget
+
+    def changed(self, node):
+        if self.shared_strings:
+            self.document._строки = None
+        if self.sheet is None:
+            return
+        while node is not None:
+            self.live().stress(1)
+            if node.matches(_S, "sheetData"):
+                self.sheet._ряды = self.sheet._ячейки = None
+                self.sheet._xml_grid_changed = True
+                return
+            node = node.parent
+
+
+def _xml_in_scope(node, uri, local, attribute=False):
+    if uri is None:
+        return local
+    mapping = node.ns_map()
+    for prefix, value in mapping.items():
+        if value == uri and (prefix or not attribute):
+            return prefix + ":" + local if prefix else local
+    prefix = next(key for key, value in _XML_NS_MAP.items() if value == uri)
+    if prefix in mapping:
+        base = prefix
+        suffix = 1
+        while prefix in mapping:
+            prefix = base + str(suffix)
+            suffix += 1
+    if prefix != "xml":
+        node.set("xmlns:" + prefix, uri)
+        node._nsc = None
+    return prefix + ":" + local
+
+
+@typhon_type
+class OfficeXmlElement:
+    TYPHON_DESCRIPTION = "An Office XML element. Use the office_xml section for names, attributes and insertion."
+
+    def __init__(self, milieu, node=None, owner=None, detached=False):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._node = node
+        self._owner = owner
+        self._detached = detached
+
+    def _live(self):
+        owner = self._owner.root()
+        owner.live().stress(1)
+        return owner
+
+    @typhon_visible("Expanded XML name, for example {namespace}p.")
+    @property
+    def tag(self) -> str:
+        self._live()
+        uri = self._node.ns()
+        return ("{" + uri + "}" if uri else "") + self._node.local()
+
+    @typhon_visible("Read an attribute by expanded or prefixed name. Missing returns default.")
+    def get(self, name: str, default: str = None) -> str | None:
+        self._live()
+        _оплатить_текст(self.milieu.organism, name)
+        uri, local = _xml_name(name)
+        return self._node.get_ns(uri, local, default) if uri else self._node.get(local, default)
+
+    @typhon_visible("Set an XML attribute to a string. Pass unescaped text.")
+    def set(self, name: str, value: str) -> None:
+        owner = self._live()
+        _оплатить(self.milieu.organism, len(name) + len(value))
+        uri, local = _xml_name(name)
+        if _XML_BAD_TEXT.search(value):
+            _отказ("XML attribute contains an invalid XML character")
+        key = _xml_in_scope(self._node, uri, local, attribute=True)
+        if uri is not None:
+            # A producer may use several prefixes for one URI. Retain the spelling
+            # of the existing attribute so it is replaced exactly once.
+            mapping = self._node.ns_map()
+            for existing, _ in self._node.attrs:
+                prefix, colon, part = existing.partition(":")
+                if colon and part == local and (prefix == "xml" and uri == _XML_NS_MAP["xml"]
+                                                 or mapping.get(prefix) == uri):
+                    key = existing
+                    break
+        raw = _экр(value).replace("\r", "&#13;").replace("\n", "&#10;").replace("\t", "&#9;")
+        old = self._node.get_raw(key)
+        owner.live().charge(max(0, len(raw) - len(old)) * 4 if old is not None else 64 + 4 * (len(key) + len(raw)))
+        self._node.set(key, raw)
+        owner.changed(self._node)
+
+    def _word_property(self, local):
+        owner = self._live()
+        node = _либа(_ooxml.word_property_child, self._node, local, owner.live())
+        return OfficeXmlElement(self.milieu, node, owner)
+
+    @typhon_visible("docx_layout,office_xml::Find or insert the paragraph border group in its schema position under w:pPr.")
+    def get_or_add_pBdr(self) -> "OfficeXmlElement":
+        return self._word_property("pBdr")
+
+    @typhon_visible("docx_layout,office_xml::Find or insert a paragraph border side: top, left, bottom, right, between or bar.")
+    def border_side(self, side: str) -> "OfficeXmlElement":
+        if not self._node.matches(_W, "pBdr"):
+            _отказ("border_side requires a w:pBdr paragraph border group")
+        return self._word_property(side)
+
+    @typhon_visible("Get or create the properties of a Word paragraph in schema order.")
+    def get_or_add_pPr(self) -> "OfficeXmlElement":
+        return self._word_property("pPr")
+
+    @typhon_visible("Get or create the properties of a Word run in schema order.")
+    def get_or_add_rPr(self) -> "OfficeXmlElement":
+        return self._word_property("rPr")
+
+    @typhon_visible("Get or create the properties of a Word table cell in schema order.")
+    def get_or_add_tcPr(self) -> "OfficeXmlElement":
+        return self._word_property("tcPr")
+
+    @typhon_visible("First direct child with this tag (qn('w:p') or 'w:p'), or None.")
+    def find(self, tag: str) -> "OfficeXmlElement | None":
+        owner = self._live()
+        _оплатить(self.milieu.organism, len(tag) + len(self._node.children))
+        node = self._node.first_ns(*_xml_name(tag))
+        return OfficeXmlElement(self.milieu, node, owner) if node is not None else None
+
+    @typhon_visible("Direct child elements matching tag, in package order.")
+    def findall(self, tag: str) -> list:
+        owner = self._live()
+        _оплатить(self.milieu.organism, len(tag) + len(self._node.children))
+        uri, name = _xml_name(tag)
+        return [OfficeXmlElement(self.milieu, node, owner) for node in self._node.children
+                if node.matches(uri, name)]
+
+    @typhon_visible("Name of the containing part in the Office package, or None before insertion.")
+    @property
+    def partname(self) -> str | None:
+        owner = self._live()
+        return owner.document._живой().владелец(self._node) if owner.document is not None else None
+
+    @typhon_visible("Follow an internal relationship from this part, for example a worksheet's table or drawing r:id.")
+    def related_part(self, rid: str) -> "OfficeXmlElement":
+        owner = self._live()
+        if owner.document is None:
+            _отказ("attach this element to an Office part before following a relationship")
+        package = owner.document._живой()
+        part = package.цель(self.partname, rid)
+        if not part or not package.есть(part):
+            _отказ("no internal part for relationship %s in %s" % (rid, self.partname))
+        mime = package.пакет.content_type_of(part) or ""
+        if not (mime.endswith("+xml") or mime in ("text/xml", "application/xml")):
+            _отказ("relationship %s points to a non-XML part: %s" % (rid, part))
+        if isinstance(owner.document, Workbook):
+            book = owner.document
+            sheet = next((ws for ws in book.worksheets if ws._часть == part), None)
+        else:
+            sheet = None
+        binding = _XmlOwner(self.milieu, owner.document, sheet)
+        binding.shared_strings = isinstance(owner.document, Workbook) and part == owner.document._часть_вида("sharedStrings")
+        return OfficeXmlElement(self.milieu, package.корень(part), binding)
+
+    @typhon_visible("Text before the first child element. Assigning preserves child elements.")
+    @property
+    def text(self) -> str | None:
+        self._live()
+        children = self._node.children
+        if children and children[0].kind == _ТЕКСТ:
+            _оплатить_текст(self.milieu.organism, children[0].text)
+            return _снять_экр(children[0].text)
+        return None
+
+    @text.setter
+    def text(self, value):
+        owner = self._live()
+        if value is not None and not isinstance(value, str):
+            _не_тот_тип("XML text must be a string or None")
+        value = value or ""
+        _оплатить(self.milieu.organism, len(value) + len(self._node.children))
+        if _XML_BAD_TEXT.search(value):
+            _отказ("XML text contains an invalid XML character")
+        raw = _экр(value).replace("\r", "&#13;")
+        children = self._node.children
+        old = children[0].text if children and children[0].kind == _ТЕКСТ else None
+        owner.live().charge(max(0, len(raw) - len(old)) * 4 if old is not None else 64 + 4 * len(raw))
+        if children and children[0].kind == _ТЕКСТ:
+            children.pop(0).parent = None
+        if value:
+            добавить(self._node, _ooxml.XmlNode(_ТЕКСТ, text=raw), 0)
+        owner.changed(self._node)
+
+    @typhon_visible("Append a newly created element as the last child. It becomes part of this tree.")
+    def append(self, element: "OfficeXmlElement") -> None:
+        self.insert(len(self._node.children), element)
+
+    @typhon_visible("Insert a new element before child element index (zero-based).")
+    def insert(self, index: int, element: "OfficeXmlElement") -> None:
+        target = self._live()
+        source = element._live()
+        if source is target or source.document is not None or element._node.parent is not None:
+            _отказ("insert expects a newly created detached element, not a node already in a tree")
+        budget = target.live()
+        budget.stress(len(self._node.children) + 1)
+        children = self._node.elements()
+        place = max(0, len(children) + index) if index < 0 else index
+        offset = self._node.children.index(children[place]) if place < len(children) else None
+        # Apply the parser's nesting budget to the final depth before linking
+        # either tree. The serializer later sees the same depth.
+        ancestor = self._node
+        levels = 0
+        try:
+            while ancestor is not None:
+                budget.descend()
+                levels += 1
+                ancestor = ancestor.parent
+            base_depth = levels
+            pending = [(element._node, 1)]
+            while pending:
+                node, depth = pending.pop()
+                while levels > depth + base_depth:
+                    budget.ascend()
+                    levels -= 1
+                while levels < depth + base_depth:
+                    budget.descend()
+                    levels += 1
+                node._nsc = None
+                budget.stress(len(node.children) + 1)
+                pending.extend((child, depth + 1) for child in node.children if child.kind == _ЭЛ)
+        finally:
+            for _ in range(levels):
+                budget.ascend()
+        # The same run already paid for the detached subtree. Move the charge
+        # between the library budgets without charging its host a second time.
+        budget.принять_заряд(source.budget)
+        if not element._node.ns() and self._node.ns_map().get(""):
+            element._node.set("xmlns", "")
+            element._node._nsc = None
+        _ooxml.adopt_xml_nodes(self._node, [element._node], offset)
+        source.budget = None
+        source.parent = target
+        target.changed(element._node)
+
+    @typhon_release
+    def close(self) -> None:
+        if self._detached and self._owner.parent is None and self._owner.budget is not None:
+            self._owner.budget.вернуть_всё()
+            self._owner.budget = None
+
+
+def _xml_new(module, name):
+    _оплатить_текст(module.milieu.organism, name)
+    uri, local = _xml_name(name)
+    owner = _XmlOwner(module.milieu)
+    node = эл(local)
+    owner.budget.charge(192 + 6 * len(name))
+    node.tag = _xml_in_scope(node, uri, local)
+    return OfficeXmlElement(module.milieu, node, owner, True)
+
+
+def _xml_qn(self, tag: str) -> str:
+    _оплатить_текст(self.milieu.organism, tag)
+    uri, local = _xml_name(tag)
+    if uri is None:
+        _отказ("qn expects a qualified name such as w:val")
+    return "{" + uri + "}" + local
+
+
+def _xml_factory(self, tag: str) -> "OfficeXmlElement":
+    return _xml_new(self, tag)
+
+
+def _xml_property(document_of, node_of, sheet_of=None):
+    def element(self) -> "OfficeXmlElement":
+        document = document_of(self)
+        document._живой().мост.stress(1)
+        return OfficeXmlElement(self.milieu, node_of(self),
+                                _XmlOwner(self.milieu, document, sheet_of(self) if sheet_of else None))
+    return typhon_visible("office_xml::Live XML element for this object in its Office part.")(property(element))
 
 
 def _путь_цели(владелец, цель):
@@ -903,6 +1248,8 @@ class Document:
         ("A Word document: docx.Document() makes a new one, docx.Document('file.docx') "
         "opens one. Paragraphs, runs, tables, pictures, sections, headers and footers, "
         "styles. Untouched parts of an opened file are saved back as they were."))
+
+    element = _xml_property(lambda obj: obj, lambda obj: obj._корень())
 
     def __init__(self, milieu, пакет=None):
         self.milieu = milieu
@@ -1303,6 +1650,8 @@ class Paragraph:
         ("A paragraph: text, runs, style, alignment, paragraph_format; add_run() adds "
         "formatted text."))
 
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
+
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
@@ -1445,6 +1794,8 @@ class Paragraph:
 class DocxHyperlink:
     TYPHON_QUALNAME = "docx.text.hyperlink.DocxHyperlink"
     TYPHON_DESCRIPTION = "A Word hyperlink in a paragraph."
+
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -1695,6 +2046,8 @@ class Run:
     TYPHON_DESCRIPTION = (
         ("A run of text with one formatting: text, bold, italic, underline, font (name, "
         "size, color.rgb, highlight_color…), add_break(), add_picture()."))
+
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -2102,6 +2455,8 @@ class Style:
     TYPHON_DESCRIPTION = (
         "A style of the document: name, type, font, paragraph_format, base_style.")
 
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
+
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
@@ -2210,6 +2565,8 @@ class Table:
     TYPHON_DESCRIPTION = (
         ("A table: cell(row, col), rows, columns, add_row(), add_column(width), style, "
         "alignment. Rows and columns are lists."))
+
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -2336,6 +2693,8 @@ class Row:
 
     TYPHON_DESCRIPTION = "A table row: cells (a list) and height."
 
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
+
     def __init__(self, milieu, документ=None, узел=None, таблица=None):
         self.milieu = milieu
         self._typhon_handle = None
@@ -2421,6 +2780,8 @@ class TableCell:
     TYPHON_DESCRIPTION = (
         ("A table cell: text, paragraphs, tables, add_paragraph(), add_table(), "
         "merge(other), width, vertical_alignment."))
+
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -2592,6 +2953,8 @@ class Section:
         "header_distance, footer_distance, start_type, header, footer, "
         "different_first_page_header_footer, first_page_header, first_page_footer."))
 
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
+
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
@@ -2736,6 +3099,8 @@ class HeaderFooter:
     TYPHON_DESCRIPTION = (
         ("A page header or footer: paragraphs, tables, add_paragraph(), add_table(), "
         "is_linked_to_previous. Touching paragraphs creates it when the section has none."))
+
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._корень())
 
     def __init__(self, milieu, документ=None, раздел=None, вид=None, какой=None):
         self.milieu = milieu
@@ -2948,6 +3313,8 @@ class InlineShape:
 
     TYPHON_QUALNAME = "docx.shape.InlineShape"
     TYPHON_DESCRIPTION = "A picture placed in the text: width and height (assignable)."
+
+    element = _xml_property(lambda obj: obj._д, lambda obj: obj._у)
 
     def __init__(self, milieu, документ=None, узел=None):
         self.milieu = milieu
@@ -3192,6 +3559,11 @@ class DocxModule(_Единицы):
         "enumerations as in docx.enum.text, docx.enum.table, docx.enum.section and "
         "docx.enum.style (WD_ALIGN_PARAGRAPH, WD_BREAK…); `from docx.shared import Pt` and "
         "docx.shared.Pt(12) both work.")
+
+    oxml = _свойство_себя("oxml", "office_xml::OOXML element construction and namespace helpers.", "DocxModule")
+    ns = _свойство_себя("ns", "office_xml::qn(tag) expands an Office prefix.", "DocxModule")
+    qn = typhon_visible("office_xml::Expand a prefixed name, for example qn('w:val').")(_xml_qn)
+    OxmlElement = typhon_visible("office_xml::Create a detached element, for example OxmlElement('a:ln').")(_xml_factory)
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -3976,6 +4348,8 @@ class Workbook:
         "create_sheet(), remove(), copy_worksheet(), save(). wb['Name'] is a sheet, del "
         "wb['Name'] removes it, 'Name' in wb checks it, for ws in wb walks the sheets."))
 
+    element = _xml_property(lambda obj: obj, lambda obj: obj._корень())
+
     def __init__(self, milieu, пакет=None, только_значения=False):
         self.milieu = milieu
         self._typhon_handle = None
@@ -4314,11 +4688,14 @@ class Worksheet:
         "sets its value), ws['A1:C3'] the rows of a block, ws['A'] a column, ws[1] a row; "
         "for row in ws walks the rows."))
 
+    element = _xml_property(lambda obj: obj._книга, lambda obj: obj._корень(), sheet_of=lambda obj: obj)
+
     def __init__(self, milieu, книга=None, часть=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._книга = книга
         self._часть = часть
+        self._xml_grid_changed = False
         self._ряды = None             # r → узел row
         self._ячейки = None           # (r, c) → узел c
         self._обёртки = {}            # (r, c) → Cell
@@ -4423,6 +4800,9 @@ class Worksheet:
         return None
 
     def _перед_записью(self):
+        if self._xml_grid_changed:
+            self._указатель()
+            self._xml_grid_changed = False
         if self._ячейки is None:
             return
         r1, c1, r2, c2 = self._границы()
@@ -4909,6 +5289,9 @@ class Cell:
         "coordinate, row, column, column_letter, font, fill, border, alignment, "
         "number_format, hyperlink, offset(). Styles are immutable objects from "
         "openpyxl.styles: assign a new one."))
+
+    element = _xml_property(lambda obj: obj._лист._книга, lambda obj: obj._лист._узел(obj._r, obj._c, True),
+                            sheet_of=lambda obj: obj._лист)
 
     def __init__(self, milieu, лист=None, r=None, c=None):
         self.milieu = milieu
@@ -5502,6 +5885,10 @@ class OpenpyxlModule:
         "stored, not calculated: with data_only=True a formula cell gives the value saved "
         "by the program that last calculated it, or None.")
 
+    xml = _свойство_себя("xml", "office_xml::Spreadsheet XML helper module openpyxl.xml.functions.", "OpenpyxlModule")
+    functions = _свойство_себя("functions", "office_xml::Element(tag) creates a spreadsheet XML element.", "OpenpyxlModule")
+    Element = typhon_visible("office_xml::Create an XML element with a local or expanded name.")(_xml_factory)
+
     def __init__(self, milieu):
         self.milieu = milieu
         self._typhon_handle = None
@@ -5993,6 +6380,8 @@ class FillColor:
 class TextRun:
     TYPHON_DESCRIPTION = "A run of text: text, font, hyperlink.address."
 
+    element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
+
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
@@ -6074,6 +6463,8 @@ class TextParagraph:
     TYPHON_DESCRIPTION = (
         ("A paragraph of a text frame: text, runs, add_run(), add_line_break(), level "
         "(0-8), alignment (PP_ALIGN), font, space_before, space_after, line_spacing."))
+
+    element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
 
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
@@ -6293,6 +6684,8 @@ class TextFrame:
         ("Text of a shape: text, paragraphs, add_paragraph(), clear(), word_wrap, "
         "auto_size, vertical_anchor, margin_left/right/top/bottom."))
 
+    element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
+
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
@@ -6479,6 +6872,8 @@ class Shape:
         ("A shape on a slide: shape_id, name, shape_type, left, top, width, height, "
         "rotation, has_text_frame, text_frame, text, is_placeholder, placeholder_format, "
         "fill, line, has_table, table, has_chart, chart."))
+
+    element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
 
     def __init__(self, milieu, презентация=None, слайд=None, узел=None):
         self.milieu = milieu
@@ -6845,6 +7240,8 @@ class SlideTable:
     TYPHON_DESCRIPTION = (
         "A table on a slide: cell(row, col), rows, columns, first_row, horz_banding.")
 
+    element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
+
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
@@ -6900,6 +7297,8 @@ class SlideTable:
 class SlideTableRow:
     TYPHON_DESCRIPTION = "A row of a slide table: cells (a list) and height."
 
+    element = _xml_property(lambda obj: obj._т._пр, lambda obj: obj._у)
+
     def __init__(self, milieu, таблица=None, узел=None):
         self.milieu = milieu
         self._typhon_handle = None
@@ -6950,6 +7349,8 @@ class SlideTableCell:
     TYPHON_DESCRIPTION = (
         ("A cell of a slide table: text, text_frame, fill, vertical_anchor, merge(other), "
         "margin_left/right/top/bottom."))
+
+    element = _xml_property(lambda obj: obj._пр, lambda obj: obj._у)
 
     def __init__(self, milieu, презентация=None, часть=None, узел=None):
         self.milieu = milieu
@@ -7151,6 +7552,8 @@ class PptxChart:
     TYPHON_DESCRIPTION = (
         ("A chart: chart_type, has_title, chart_title, has_legend, legend.position. Series "
         "are set by the CategoryChartData given to add_chart()."))
+
+    element = _xml_property(lambda obj: obj._пр, lambda obj: obj._пр._живой().корень(obj._часть))
 
     def __init__(self, milieu, презентация=None, часть=None):
         self.milieu = milieu
@@ -7531,6 +7934,8 @@ class Slide:
         ("A slide: shapes, placeholders (by idx), slide_layout, slide_id, notes_slide, "
         "has_notes_slide, background."))
 
+    element = _xml_property(lambda obj: obj._пр, lambda obj: obj._корень())
+
     def __init__(self, milieu, презентация=None, часть=None, ид=None):
         self.milieu = milieu
         self._typhon_handle = None
@@ -7677,6 +8082,8 @@ class NotesSlide:
     TYPHON_QUALNAME = "pptx.slide.NotesSlide"
     TYPHON_DESCRIPTION = "Speaker notes of a slide: notes_text_frame.text."
 
+    element = _xml_property(lambda obj: obj._пр, lambda obj: obj._пр._живой().корень(obj._часть))
+
     def __init__(self, milieu, презентация=None, часть=None):
         self.milieu = milieu
         self._typhon_handle = None
@@ -7703,6 +8110,8 @@ class SlideLayout:
     TYPHON_DESCRIPTION = (
         ("A slide layout: name and placeholders (a list). Pass it to "
         "prs.slides.add_slide()."))
+
+    element = _xml_property(lambda obj: obj._пр, lambda obj: obj._пр._живой().корень(obj._часть))
 
     def __init__(self, milieu, презентация=None, часть=None):
         self.milieu = milieu
@@ -7838,6 +8247,8 @@ class Presentation:
         "eleven standard layouts, pptx.Presentation('in.pptx') opens one. slides, "
         "slide_layouts (a list: 0 Title Slide, 1 Title and Content, 5 Title Only, 6 "
         "Blank…), slide_width, slide_height, core_properties, save()."))
+
+    element = _xml_property(lambda obj: obj, lambda obj: obj._корень())
 
     def __init__(self, milieu, пакет=None):
         self.milieu = milieu
@@ -7984,6 +8395,8 @@ class SlideMaster:
     TYPHON_QUALNAME = "pptx.slide.SlideMaster"
     TYPHON_DESCRIPTION = "A slide master: slide_layouts (a list) and name."
 
+    element = _xml_property(lambda obj: obj._пр, lambda obj: obj._пр._живой().корень(obj._часть))
+
     def __init__(self, milieu, презентация=None, часть=None):
         self.milieu = milieu
         self._typhon_handle = None
@@ -8023,6 +8436,12 @@ class PptxModule(_Единицы):
         "pptx.enum.shapes and pptx.enum.chart (PP_ALIGN, MSO_SHAPE, XL_CHART_TYPE…), chart "
         "data as in pptx.chart.data (CategoryChartData); `from pptx.util import Inches` "
         "works.")
+
+    oxml = _свойство_себя("oxml", "office_xml::OOXML element construction and namespace helpers.", "PptxModule")
+    ns = _свойство_себя("ns", "office_xml::qn(tag) expands an Office prefix.", "PptxModule")
+    qn = typhon_visible("office_xml::Expand a prefixed name, for example qn('w:val').")(_xml_qn)
+    OxmlElement = typhon_visible("office_xml::Create a detached element, for example OxmlElement('a:ln').")(_xml_factory)
+    xmlchemy = _свойство_себя("xmlchemy", "office_xml::Create detached DrawingML elements with OxmlElement(tag).", "PptxModule")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -9261,6 +9680,32 @@ class DocTools:
         _записать(self.milieu, path, данные)
         return предупреждения
 
+    @typhon_visible("office_xml::Append formatted HTML to an existing Office file and save a copy. "
+                    "For Word pass a body fragment, for PowerPoint pass layout='Name' or '#2', "
+                    "for Excel pass sheet='New sheet'. Pictures use declared file paths. Returns writer warnings.")
+    def append(self, path: str, out: str, html: str, layout: str = None, sheet: str = None) -> list:
+        _оплатить_текст(self.milieu.organism, html)
+        document, bridge = _открыть_документ(self.milieu, _прочитать(self.milieu, path))
+        try:
+            fmt = document.format
+            if (fmt not in ("docx", "xlsx", "pptx") or (layout is not None) != (fmt == "pptx")
+                    or (sheet is not None) != (fmt == "xlsx")):
+                _отказ("append takes a DOCX fragment, a PPTX layout or a new XLSX sheet name")
+            images = _картинки_разметки(self.milieu, html, fmt)
+            editor = _либа(lambda: document.edit)
+            if fmt == "pptx":
+                _либа(editor.append_slide, layout, html, images=images)
+            elif fmt == "xlsx":
+                _либа(editor.append_sheet, sheet, html, images=images)
+            else:
+                _либа(editor.insert_markup, html=html, images=images)
+            data = _либа(document.save)
+            warnings = _тексты_предупреждений(bridge)
+            _записать(self.milieu, out, data)
+            return warnings
+        finally:
+            bridge.вернуть_всё()
+
     @typhon_visible(
         "Read a document: read(path, as_='markdown', hidden='ignore', secondary='report', "
         "password=None, show_uncertain=True). as_ is 'markdown', 'html' or 'text'. hidden is what to do with "
@@ -9473,6 +9918,7 @@ def _подложить(milieu, растр, фон):
 # одним списком, а не в сотне декораторов: так виден весь раскрой разом.
 
 _ГРУППЫ = {
+    "office_xml": {"OfficeXmlElement": None},
     "submodules": {
         "DocxModule": ["shared", "enum", "text", "table", "section", "style",
                        "WD_PARAGRAPH_ALIGNMENT", "WD_COLOR", "WD_CELL_VERTICAL_ALIGNMENT",
@@ -9606,7 +10052,7 @@ _в_группы()
         "`doctools` makes DOCX/PDF/PPTX/XLSX from Markdown or HTML (with GOST styles), "
         "reads documents with control over hidden content, converts to PDF and draws pages "
         "to PNG/SVG. Files are given by name or as a file opened with 'rb'/'wb'."),
-    objects=[DocxModule, Document, Paragraph, DocxHyperlink, ParagraphFormat, Run, RunFont, ColorFormat,
+    objects=[OfficeXmlElement, DocxModule, Document, Paragraph, DocxHyperlink, ParagraphFormat, Run, RunFont, ColorFormat,
              Style, Table, Row, Column, TableCell, Section, HeaderFooter, InlineShape,
              CoreProperties, Styles,
              OpenpyxlModule, Workbook, Worksheet, Cell, Color, Font, PatternFill, Side,
@@ -9624,16 +10070,26 @@ _в_группы()
              "pypdf": PypdfModule, "PyPDF2": PyPDF2Module, "markitdown": MarkitdownModule,
              "doctools": DocTools},
     python_modules=dict(
-        [(м, "docx") for м in ("docx", "docx.shared", "docx.enum", "docx.enum.text",
+        [(м, "docx") for м in ("docx", "docx.oxml", "docx.oxml.ns", "docx.shared", "docx.enum", "docx.enum.text",
                                "docx.enum.table", "docx.enum.section", "docx.enum.style")]
-        + [(м, "openpyxl") for м in ("openpyxl", "openpyxl.styles", "openpyxl.utils",
+        + [(м, "openpyxl") for м in ("openpyxl", "openpyxl.xml", "openpyxl.xml.functions", "openpyxl.styles", "openpyxl.utils",
                                      "openpyxl.utils.cell")]
-        + [(м, "pptx") for м in ("pptx", "pptx.util", "pptx.dml", "pptx.dml.color",
+        + [(м, "pptx") for м in ("pptx", "pptx.oxml", "pptx.oxml.ns", "pptx.oxml.xmlchemy", "pptx.util", "pptx.dml", "pptx.dml.color",
                                  "pptx.enum", "pptx.enum.text", "pptx.enum.shapes",
                                  "pptx.enum.chart", "pptx.chart", "pptx.chart.data")]
         + [("pypdf", "pypdf"), ("PyPDF2", "PyPDF2"), ("markitdown", "markitdown"),
            ("doctools", "doctools")]),
     groups=[
+        Group("docx_layout", "Revise an existing Word file: open doc = docx.Document(source), set "
+              "doc.sections[0].left_margin = docx.shared.Pt(72), then use p = doc.paragraphs[0] and "
+              "p.paragraph_format.keep_with_next = True. For a rule use "
+              "p.element.get_or_add_pPr().get_or_add_pBdr().border_side('bottom').set('w:val', 'single'). "
+              "Save to a new path and reopen. See documents-making/references/docx-layout.md "
+              "for the tested first-page footer, table and verification script."),
+        Group("office_xml", "Edit a live Office part. Word: from docx.oxml import OxmlElement; from docx.oxml.ns import qn. "
+              "For a new run r, use r.element.get_or_add_rPr().append(OxmlElement('w:b')). "
+              "PowerPoint: from pptx.oxml.xmlchemy import OxmlElement. Excel: from openpyxl.xml.functions import Element. "
+              "Use find() to edit existing properties, save to a new path and reopen."),
         Group("submodules", "Submodules as attributes — docx.shared, docx.enum.text, "
                             "openpyxl.styles, pptx.util, pptx.enum.shapes… (each is the "
                             "module itself) — and older names of enumerations"),
