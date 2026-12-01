@@ -402,6 +402,22 @@ async function linkLifecycleCases() {
     const visible = h => !!(ov.flags[ov._slot(h)] & R26.Overlay.F.VIS);
     await until(() => { step(); return hasHead(0) && hasHead(1) && visible(dashed) && visible(waiting); },
       'living parent/child heads, sibling arc and tool wait are painted');
+    const camera = engine.getCamera(), waitSlot = ov._slot(waiting);
+    for (const [theme, tone] of [['dark', 'w'], ['light', 'b']]) {
+      engine.setTheme(theme);
+      for (const zoom of [1, 0.7]) {
+        engine.flyToPoint(camera.cx, camera.cy, 0, camera.k * zoom);
+        const label = `${theme} theme at ${zoom * 100}% of fitted zoom`;
+        await until(() => {
+          step();
+          const heads = ov._dstA[waitSlot]?.ar;
+          return heads?.[0]?.el.style.backgroundImage.includes(`/clock_${tone}_`) && !!heads[1];
+        }, `wait clock and target arrow are drawn in ${label}`);
+        const clock = ov._dstA[waitSlot].ar[0].el.getBoundingClientRect();
+        check(clock.width >= 14 && Math.abs(clock.width - clock.height) < 1,
+          `wait clock is visible and round in ${label} (${Math.round(clock.width)} px)`);
+      }
+    }
     pulse({ from: 'child', to: 'parent' });
     await until(() => { step(); return ov._lgPulses?.some(p => p.rec?.el.parentNode); }, 'active pulse is painted');
     const pulseSprite = ov._lgPulses.find(p => p.rec?.el.parentNode).rec.el;

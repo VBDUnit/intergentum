@@ -11,7 +11,7 @@ from kernel.tools import ToolArgument
 from modules.graphics3d import limits, state, texts
 from modules.graphics3d.tools.common import (GROUP_OBJECTS, GROUP_VIEW, Refusal, choice, descriptor, effector,
                                              m3d_of, named, refusing, report_text, scene_chunk, stem, vector,
-                                             visible)
+                                             visible, whole)
 from modules.graphics3d.tools.common import changed_text
 from modules.graphics3d.tools.common import parameters as read_parameters
 
@@ -97,7 +97,7 @@ async def apply_steps(scene, steps):
     source = await m3d_of(chunk, fmt)
     made = await effector('processor_model_apply').invoke_async(source, {'steps': list(steps)})
     result = named(made, stem(chunk, scene))
-    lines = [changed_text(visible(chunk) or scene, result)]
+    lines = [changed_text(visible(chunk) or scene)]
     return '\n'.join(lines + report_text(made)), result
 
 
@@ -145,9 +145,15 @@ async def delete_object(scene, object_name):
 
 
 @refusing
-async def analyze_model(scene, object_name=None):
+async def analyze_model(scene, object_name=None, camera=None, resolution_x=None, resolution_y=None):
     chunk, fmt = await scene_chunk(scene)
-    answer = await effector('analyzer_model_check').invoke_async(chunk, {'object': (object_name or '').strip()})
+    parameters = {'object': (object_name or '').strip(), 'camera': (camera or '').strip()}
+    if resolution_x is not None or resolution_y is not None:
+        if not camera:
+            raise Refusal(texts.text('bad_argument', error='resolution requires a camera name or active'))
+        parameters['width'] = whole(resolution_x, state.SETTINGS.render.resolution_x, 'resolution_x', *limits.RENDER_SIDE)
+        parameters['height'] = whole(resolution_y, state.SETTINGS.render.resolution_y, 'resolution_y', *limits.RENDER_SIDE)
+    answer = await effector('analyzer_model_check').invoke_async(chunk, parameters)
     return '\n'.join([texts.text('analyzed', scene=visible(chunk) or scene), answer['text']])
 
 
@@ -365,6 +371,10 @@ def tools(settings):
                     group=GROUP_VIEW), scene_check_settings),
         (descriptor('analyze_model', ANALYZE,
                     [ToolArgument('scene', 'text', SCENE_HELP),
-                     ToolArgument('object_name', 'text', OBJECT_HELP, optional=True)],
+                     ToolArgument('object_name', 'text', OBJECT_HELP, optional=True),
+                     ToolArgument('camera', 'text', {'ru': 'имя камеры или active: кадр, отсечение и свет',
+                                                     'en': 'camera name or active: framing, clipping and lights'}, optional=True),
+                     ToolArgument('resolution_x', 'text', {'ru': 'ширина проверяемого кадра', 'en': 'intended frame width'}, optional=True),
+                     ToolArgument('resolution_y', 'text', {'ru': 'высота проверяемого кадра', 'en': 'intended frame height'}, optional=True)],
                     group=GROUP_VIEW), analyze_model),
     ]

@@ -15,12 +15,15 @@
 останова — наблюдатель на следующем вызове прерывает рендер исключением, как велит либа."""
 from contextlib import contextmanager
 
+from dataclasses import asdict
+
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import (END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter, EffectorInputError,
                                ExternalClass, Field)
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.workers.executor import mark_progress
 from modules.graphics3d import formats, state
+from modules.graphics3d.effectors.frame_feedback import frame_feedback
 from modules.graphics3d.effectors.common import Warnings, body, input_refusal, limits, multiplier_field, prepare
 from modules.graphics3d.effectors.scene import (MANIFEST_KEY, RENDER_COST, SHOT_KEY, TRACING_ENGINES, WARNINGS_KEY,
                                                check_frame_bytes, draw, draw_plan, manifest_entries, set_render_engines,
@@ -217,7 +220,12 @@ class LiveRenderSession(AsyncEffectorSession):
             picture, frames, _ = draw(scene, parameters, observer, stopped=self._stop.get, guard=guard,
                                       shots=shots, layout=layout, creature=creature)
         self._stage(ENCODE_PNG)
-        chunk = DetachedBinaryChunk(png_of(picture, ceiling), type_hint='image/png', extension='png')
+        rgba = picture.to_rgba8()
+        png = encode_png(picture.width, picture.height, 4, rgba, Homeostasis(ceiling))
+        chunk = DetachedBinaryChunk(png, type_hint='image/png', extension='png')
+        feedback_budget = creature or scene._new_creature(log_px=picture.width * picture.height)
+        frame_feedback(chunk, rgba, picture, frames, shots, parameters, budget=feedback_budget,
+                       series=bool(shot and shot['total'] > 1))
         kind, node = shots[0]
         progress = {'fraction': 1.0, 'unit': '', 'done': 0, 'total': 0, 'view': 0, 'views': 0,
                     'width_px': picture.width, 'height_px': picture.height, 'active': [], 'final': True,
@@ -297,6 +305,8 @@ def effectors(settings):
                               Field('height', 'int', default=side), Field('markup', 'bool', default=False),
                               Field('hardware', 'bool', default=False),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
+                              Field('color_samples', 'str', default=settings.viewport.color_samples),
+                              Field('frame_warnings', 'dict', default=asdict(settings.frame_warnings)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
                               Field('seed', 'int', default=0),
                               Field('work_budget_multiplier', 'float', default=settings.render.work_budget_multiplier),

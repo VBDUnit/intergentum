@@ -51,6 +51,33 @@ class ViewportSettings:
     max_size: int = 800
     views: list[str] = dataclasses.field(default_factory=lambda: ['front', 'right', 'top', 'iso'])
     hardware: bool = True
+    color_samples: str = 'auto'
+
+    def __post_init__(self):
+        if self.color_samples not in ('auto', 'always', 'off'):
+            raise ValueError('viewport.color_samples: auto, always or off')
+
+
+@dataclasses.dataclass
+class FrameWarningSettings:
+    dark_luma: int = 8
+    bright_luma: int = 247
+    extreme_percent: float = 99.0
+    uniform_span: int = 4
+    uniform_tail_percent: float = 1.0
+    contrast_span: int = 32
+    contrast_tail_percent: float = 5.0
+    min_visible_samples: int = 32
+
+    def __post_init__(self):
+        if not 0 <= self.dark_luma < self.bright_luma <= 255:
+            raise ValueError('frame_warnings: expected 0 <= dark_luma < bright_luma <= 255')
+        if not (0 <= self.uniform_span <= 255 and 0 <= self.contrast_span <= 255):
+            raise ValueError('frame_warnings: spans must be in [0, 255]')
+        if not (0 <= self.uniform_tail_percent <= 49 and 0 <= self.contrast_tail_percent <= 49):
+            raise ValueError('frame_warnings: tail percentages must be in [0, 49]')
+        if not (0.01 <= self.extreme_percent <= 100 and 1 <= self.min_visible_samples <= 64000):
+            raise ValueError('frame_warnings: invalid coverage or visible sample count')
 
 
 @dataclasses.dataclass
@@ -162,6 +189,7 @@ class Graphics3dSettings:
     create: CreateSettings = dataclasses.field(default_factory=CreateSettings)
     mesh: MeshSettings = dataclasses.field(default_factory=MeshSettings)
     cad: CadSettings = dataclasses.field(default_factory=CadSettings)
+    frame_warnings: FrameWarningSettings = dataclasses.field(default_factory=FrameWarningSettings)
     viewport: ViewportSettings = dataclasses.field(default_factory=ViewportSettings)
     views: ViewsSettings = dataclasses.field(default_factory=ViewsSettings)
     ascii_views: AsciiViewsSettings = dataclasses.field(default_factory=AsciiViewsSettings)

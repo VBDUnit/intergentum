@@ -101,16 +101,15 @@ export function createGraphView(params, ctx) {
 
       if (engine.overlay) {
         // связи: 'link' — стрелки сообщений; 'link2' — через стену комнаты, штрихи вдвое длиннее
-        // (С-9; perMin/perMax — той же пропорции); 'wait' — ожидание, сплошная (С-3: штрих / зазор = 1e9); ждун у ждущего — наконечник (С-27)
+        // (С-9; perMin/perMax — той же пропорции); 'wait' — ожидание, сплошная (С-3: штрих / зазор = 1e9)
         const ATLAS = 'assets/overlay/line-d/line-d-atlas.json', base = { blurM: 0.5, shadow: { frame: 18 } };
         engine.overlay.loadDashStyle('link', ATLAS, base).catch((e) => console.warn('[graph] стиль пунктира не загрузился:', e));
         engine.overlay.loadDashStyle('link2', ATLAS, { ...base, pxPerDash: 80, perMin: 50.6, perMax: 125.6 })
           .catch((e) => console.warn('[graph] стиль межкомнатной связи не загрузился:', e));
         engine.overlay.loadDashStyle('wait', ATLAS, { ...base, dashGap: 1e9 }).catch((e) => console.warn('[graph] стиль ожидания не загрузился:', e));
-        // ждун (рисунок владельца, наш ассет — src/assets/waiter) — наконечник у ждущего конца линии ожидания: центр — на краю
-        // ноды тула (core в waiter.json сжат в точку), в 8 раз крупнее часов автора; тёмная тема — waiter_w, светлая — waiter_b
-        engine.overlay.loadHead('waiter', './src/assets/waiter/waiter.json', { upright: true })
-          .catch((e) => console.warn('[graph] наконечник «ждун» не загрузился:', e));
+        // Часы у ноды ожидающего тула стоят прямо при любом направлении линии.
+        engine.overlay.loadHead('clock', 'assets/overlay/head/clock.json', { upright: true })
+          .catch((e) => console.warn('[graph] часы на линии ожидания не загрузились:', e));
       }
 
       // Человек взялся за граф — одна дверь (camera-owner.js): камера (ввод в движке, команды интерфейса) и ноды (нажал на

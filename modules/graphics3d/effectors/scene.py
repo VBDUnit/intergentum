@@ -17,12 +17,15 @@ import contextlib
 import math
 
 from kernel.entities.chunks import TextChunk
+from dataclasses import asdict
+
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.multimodal import (END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter,
                                EffectorInputError, Field, Generator, Schema)
 from modules.graphics3d import formats, rawimage
 from modules.graphics3d.effectors.cad import cad_face_text
+from modules.graphics3d.effectors.frame_feedback import frame_feedback
 from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, HEAD_DURATION, Micro3dSession, Warnings,
                                                  body, find_node, input_refusal, limits, prepare,
                                                  multiplier_field, renderer)
@@ -255,16 +258,19 @@ class ViewportSession(AsyncEffectorSession):
         creature = scene._new_creature(log_px=parameters['width'] * parameters['height'])
         for index, shot in enumerate(shots, 1):
             with creature.scope():
-                frame = self._frame(scene, [shot], 'single', warnings if index == 1 else (), creature)
+                frame = self._frame(scene, [shot], 'single', warnings if index == 1 else (), creature, len(shots) > 1)
             frame.meta.set(AREA_SEMILOCAL, SHOT_KEY, shot_info(shot, index, len(shots)))
             yield frame
 
-    def _frame(self, scene, shots, layout, warnings, creature=None):
+    def _frame(self, scene, shots, layout, warnings, creature=None, series=False):
         with Warnings() as caught:
             picture, frames, _ = draw(scene, self.parameters, shots=shots, layout=layout, creature=creature)
         manifest = manifest_entries(frames, self.parameters['manifest_limit'])
-        chunk = rawimage.bgra8_chunk(picture.width, picture.height, picture_bgra8(picture),
-                                     source_format=SOURCE_FORMAT)
+        data = picture_bgra8(picture)
+        chunk = rawimage.bgra8_chunk(picture.width, picture.height, data, source_format=SOURCE_FORMAT)
+        feedback_budget = creature or scene._new_creature(log_px=picture.width * picture.height)
+        frame_feedback(chunk, data, picture, frames, shots, self.parameters, budget=feedback_budget,
+                       bgra=True, series=series)
         chunk.meta.set(AREA_SEMILOCAL, MANIFEST_KEY, manifest)
         set_render_engines(chunk, frames)
         warnings = list(dict.fromkeys([*warnings, *caught.texts()]))
@@ -359,6 +365,8 @@ def effectors(settings):
                               Field('markup', 'bool', default=True),
                               Field('hardware', 'bool', default=bool(settings.viewport.hardware)),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
+                              Field('color_samples', 'str', default=settings.viewport.color_samples),
+                              Field('frame_warnings', 'dict', default=asdict(settings.frame_warnings)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
                               Field('focus', 'str', default=''), Field('projection', 'str', default='ORTHO'),
                               Field('manifest_limit', 'int', default=0), Field('layout', 'str', default=''),

@@ -199,13 +199,9 @@ def named(chunk, tail):
     return state.CTX.kernel_copy_chunk_atomic(chunk, identifier=identifier)
 
 
-def changed_text(scene, result):
-    """Строка «изменено» ответа правки: имя новой версии в ленте агента тул не знает (ядро даст следующее свободное:
-    `desk (2).m3d`, `desk (3).m3d`…) — ответ говорит это словами, а не обещает чужое имя."""
-    name = visible(result)
-    head, _, ext = name.rpartition('.')
-    base = head.rpartition(' (')[0] if head.endswith(')') and ' (' in head else head
-    return texts.text('changed', scene=scene, file=name, stem=base or name, ext=ext or 'm3d')
+def changed_text(scene):
+    """The receiving feed assigns the attachment name after this tool returns."""
+    return texts.text('changed', scene=scene)
 
 
 def visible(chunk):
@@ -298,3 +294,16 @@ def report_text(chunk):
         return []
     lines = [line for line in str(value.get('text') or '').splitlines() if line.strip()]
     return lines + [f'warning: {line}' for line in value.get('warnings') or ()]
+
+
+def whole(text, default, argument, low, high):
+    if text is None or str(text).strip() == '':
+        value = int(default)
+    else:
+        try:
+            value = int(str(text).strip())
+        except ValueError:
+            raise Refusal(texts.text('bad_argument', error=f'{argument}: a whole number, got {text!r}')) from None
+    if not low <= value <= high:
+        raise Refusal(texts.text('bad_argument', error=f'{argument}: from {low} to {high}, got {value}'))
+    return value

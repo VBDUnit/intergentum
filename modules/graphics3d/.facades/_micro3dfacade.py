@@ -527,11 +527,12 @@ def _без_чужих_слов(функция, *арг, **кв):
 
 # ═════════════════════════ файлы — только через шлюз среды ═════════════════════════
 
-def _прочитать_файл(milieu, путь):
+def _прочитать_файл(milieu, путь, *, оставить_заряд=False):
     _строка(путь, "file name")
     try:
         данные = bytes(milieu.sfs.read_bytes(путь))
-        milieu.organism.release(len(данные))
+        if not оставить_заряд:
+            milieu.organism.release(len(данные))
         return данные
     except FileNotFoundError:
         _отказ("no such file: %r" % путь)
@@ -6495,12 +6496,90 @@ def _в_редактируемый(мир, узел):
 
 
 @typhon_type
+class VectorFont:
+    """Ссылка на семейство в библиотеке шрифтов сцены."""
+
+    TYPHON_QUALNAME = "bpy.types.VectorFont"
+    TYPHON_DESCRIPTION = "An outline font. Assign it to a FONT object's data.font."
+
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._библиотека = None
+        self._имя = None
+
+    @typhon_visible("The family name in this scene.")
+    @property
+    def name(self) -> str:
+        self.milieu.organism.stress(1)
+        return self._имя
+
+
+def _ссылка_шрифта(milieu, библиотека, имя):
+    шрифт = VectorFont(milieu)
+    шрифт._библиотека = библиотека
+    шрифт._имя = имя
+    return шрифт
+
+
+def _проверить_шрифт(сцена, библиотека, семейство, начертание):
+    # До изменения объекта: построение отчёта тоже вычисляет геометрию текста.
+    with сцена.edit():
+        try:
+            библиотека.face(семейство, начертание, сцена.h)
+        except _m.UnsupportedError:
+            _отказ("font family %r is unavailable; choose an installed family or 'sans' or 'serif'" % семейство)
+
+
+@typhon_type
+class BlendDataFonts:
+    """bpy.data.fonts — явные файлы и семейства библиотеки сцены."""
+
+    TYPHON_QUALNAME = "bpy.types.BlendDataFonts"
+    TYPHON_DESCRIPTION = ("fonts.load(filepath) reads a font file; fonts['sans'] and fonts['serif'] "
+                          "are built in. Lookup by installed family is also available.")
+
+    def __init__(self, milieu):
+        self.milieu = milieu
+        self._typhon_handle = None
+
+    @typhon_visible("Load a readable TTF, OTF or collection (index selects its face). "
+                    "The saved M3D includes the font data. An unreadable or unsupported file raises ValueError.")
+    def load(self, filepath: str, index: int = 0) -> "VectorFont":
+        сцена = _войти_bpy(self.milieu).сцена
+        номер = _целое(index, "index")
+        # Заряд чтения остаётся за байтами шрифта, которые хранит сцена до конца прогона.
+        данные = _прочитать_файл(self.milieu, filepath, оставить_заряд=True)
+
+        def загрузить():
+            with сцена.edit():
+                try:
+                    return сцена.fonts.add_bytes(данные, номер, сцена.h)
+                except (_m.DecodeError, _m.MalformedError, _m.UnsupportedError):
+                    _отказ("cannot read face %d from %r; supply a valid outline font (TTF, OTF or collection)"
+                           % (номер, filepath))
+        try:
+            имя = _делать(self.milieu, загрузить, менять=False)
+        except BaseException:
+            self.milieu.organism.release(len(данные))
+            raise
+        return _ссылка_шрифта(self.milieu, сцена.fonts, имя)
+
+    @typhon_getitem
+    def _по_имени(self, key):
+        имя = _строка(key, "font family")
+        сцена = _войти_bpy(self.milieu).сцена
+        _делать(self.milieu, _проверить_шрифт, сцена, сцена.fonts, имя, "r", менять=False)
+        return _ссылка_шрифта(self.milieu, сцена.fonts, имя)
+
+
+@typhon_type
 class TextCurve:
     """Данные текстового объекта (FONT)."""
 
     TYPHON_QUALNAME = "bpy.types.TextCurve"
 
-    TYPHON_DESCRIPTION = ("Text data: body (the text), extrude (depth), size, "
+    TYPHON_DESCRIPTION = ("Text data: body (the text), font (VectorFont), extrude (depth), size, "
                           "align_x ('LEFT', 'CENTER', 'RIGHT') — writable.")
 
     def __init__(self, milieu):
@@ -6523,6 +6602,24 @@ class TextCurve:
             t.invalidate()
             мир.сцена.set_transform(self._узел)
         _делать(self.milieu, правка)
+
+    @typhon_visible("Outline font. Assign bpy.data.fonts.load(path), bpy.data.fonts['sans'] or bpy.data.fonts['serif'].")
+    @property
+    def font(self) -> "VectorFont":
+        self.milieu.organism.stress(1)
+        текст = self._текст()
+        return _ссылка_шрифта(self.milieu, текст.fonts, текст.family)
+
+    @font.setter
+    def font(self, значение):
+        if not isinstance(значение, VectorFont):
+            _не_тот_тип("font must come from bpy.data.fonts")
+        текст = self._текст()
+        if значение._библиотека is not текст.fonts:
+            _отказ("this font belongs to another scene; load it in the current scene")
+        сцена = _мир(self.milieu).сцена
+        _делать(self.milieu, _проверить_шрифт, сцена, текст.fonts, значение._имя, текст.font, менять=False)
+        self._правка("family", значение._имя)
 
     @typhon_visible("The text (writable).")
     @property
@@ -7786,7 +7883,9 @@ class M3dParams:
         мир = _мир(self.milieu)
         узел = self._узел
 
-        _ = p
+        if isinstance(p, _m.Text) and ("family" in params or "font" in params):
+            _делать(self.milieu, _проверить_шрифт, мир.сцена, p.fonts, params.get("family", p.family),
+                    params.get("font", p.font), менять=False)
         # имена micro3d и имена Blender, что были при создании — общей либой масок
         _делать(self.milieu, lambda: _блендер.set_params(мир.сцена, узел, **params))
         return self.get()
@@ -11398,7 +11497,7 @@ class BlendData:
     TYPHON_DESCRIPTION = (
         "Blender data: objects, meshes, materials, lights, cameras, images, worlds, "
         "collections, scenes — each a collection with get(name), values(), new(...), "
-        "remove(item); images.load(path).")
+        "remove(item); images.load(path); fonts.load(path) or fonts[family].")
 
     def __init__(self, milieu):
         self.milieu = milieu
@@ -11511,6 +11610,12 @@ class BlendData:
             ф._д = с.камеры[имя]
             return ф
         return _коллекция(milieu, все, new=новый)
+
+    @typhon_visible("Outline fonts: load(filepath) or look up a family such as fonts['serif'].")
+    @property
+    def fonts(self) -> "BlendDataFonts":
+        self.milieu.organism.stress(1)
+        return BlendDataFonts(self.milieu)
 
     @typhon_visible("Images: load(filepath) reads PNG, JPEG, HDR or EXR; get('Render Result') "
                     "after a render.")
@@ -13949,7 +14054,7 @@ TrimeshModule.TYPHON_EXPORTS = {"Trimesh": Trimesh, "Scene": TrimeshScene}
 _ТИПЫ = [M3dModule, Workplane, Shape, BoundBox, CqVector, Color, Location, Plane, Selector,
          CqSelectors, CqExporters, CqImporters, Assembly, CadqueryModule,
          Vector, Euler, Quaternion, Matrix, MathutilsModule, bpy_prop_collection, Mesh,
-         MeshVertex, MeshPolygon, TextCurve, Modifier, Constraint, Object,
+         MeshVertex, MeshPolygon, TextCurve, VectorFont, BlendDataFonts, Modifier, Constraint, Object,
          MaterialSlot, M3dParams, Material, NodeTree, Node, ColorRamp,
          ColorRampElement, NodeSocket, NodeLink, Image, ColorManagedInputColorspaceSettings, World, BpyOpsMesh,
          BpyOpsObject, PropertyGroup, ImageFormatSettings, Scene, RenderSettings, View3DShading,
