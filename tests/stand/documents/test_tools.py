@@ -470,6 +470,49 @@ class ReadingStand(DocumentsStandCase):
             self.assertIn('Title', text)
             self.assertNotIn('Covered', text)
 
+    async def test_excel_conditional_styles_and_range_statistics_match_render(self):
+        raw = self.engine.create('<workbook><sheet name="CF"><table><tr><td>12</td><td>4</td><td>7</td>'
+                                 '<td>Paid</td><td>Open</td></tr></table></sheet></workbook>',
+                                 to='xlsx', markup='html')
+        def sheet(xml):
+            return xml.replace(b'</sheetData>', b'<row r="5000"><c r="B5000"><v>20</v></c></row></sheetData>').replace(
+                b'</worksheet>', b'<conditionalFormatting sqref="A1:B5000"><cfRule type="colorScale" priority="3">'
+                b'<colorScale><cfvo type="min"/><cfvo type="max"/><color rgb="FFFF0000"/><color rgb="FF00FF00"/>'
+                b'</colorScale></cfRule></conditionalFormatting><conditionalFormatting sqref="D1:E1">'
+                b'<cfRule type="containsText" text="Paid" dxfId="0" priority="1" stopIfTrue="1"/>'
+                b'</conditionalFormatting><conditionalFormatting sqref="C1:E1">'
+                b'<cfRule type="notContainsText" text="Open" dxfId="1" priority="2"/></conditionalFormatting>'
+                b'<conditionalFormatting sqref="A1:B5000"><cfRule type="dataBar" priority="4">'
+                b'<dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF224466"/></dataBar></cfRule>'
+                b'</conditionalFormatting><conditionalFormatting sqref="C1"><cfRule type="iconSet" priority="5">'
+                b'<iconSet iconSet="3Arrows"><cfvo type="num" val="0"/><cfvo type="num" val="5"/>'
+                b'<cfvo type="num" val="10"/></iconSet></cfRule></conditionalFormatting></worksheet>')
+        data = rewrite_ooxml(raw, 'xl/worksheets/sheet1.xml', sheet)
+        data = rewrite_ooxml(data, 'xl/styles.xml', lambda xml: xml.replace(b'</styleSheet>',
+            b'<dxfs count="2"><dxf><font><b/><color rgb="FF123456"/></font></dxf>'
+            b'<dxf><font><i/></font><numFmt numFmtId="170" formatCode="0.00"/></dxf></dxfs></styleSheet>'))
+        source = (self.chunk(data, XLSX, 'xlsx'),)
+        read = await self.text('read_document', file_path=source, format='html')
+        export = (await self.answer('convert_document', file_path=source, to='html'))[0]
+        for output in (read, (await self.body(export)).decode()):
+            cells = {c.get('data-cell'): c for c in ET.fromstring(output).iter('td')}
+            for addr, color in [('A1', '#808000'), ('B1', '#FF0000'), ('B5000', '#00FF00')]:
+                self.assertIn('background-color:' + color, cells[addr].get('style'))
+            self.assertEqual(cells['A1'].get('data-bar'), '0.5')
+            self.assertEqual(cells['A1'].get('data-bar-color'), '#224466')
+            self.assertEqual(cells['C1'].text, '7.00')
+            self.assertEqual((cells['C1'].get('data-icon-set'), cells['C1'].get('data-icon-index')), ('3Arrows', '1'))
+            self.assertNotIn('background-color', cells['C1'].get('style'))
+            self.assertIn('font-style:italic', cells['C1'].get('style'))
+            self.assertIn('color:#123456', cells['D1'].get('style'))
+            self.assertNotIn('font-style:italic', cells['D1'].get('style'))
+            self.assertNotIn('color:#123456', cells['E1'].get('style'))
+        self.assertIn('7.00', await self.text('extract_tables', file_path=source, format='csv'))
+        svg = ET.fromstring(self.engine.render(data, pages='1', out='svg')[0][0][0])
+        fills = {node.get('fill') for node in svg.iter()}
+        self.assertTrue({'#808000', '#FF0000', '#00FF00', '#123456'} <= fills)
+        self.assertIn('7.00', list(svg.itertext()))
+
     async def test_native_table_cells_and_addresses(self):
         table = '<table at="D5"><tr><td>A|B</td><td>**x**</td></tr><tr><td>---</td><td>line1</td></tr></table>'
         for fmt, mime, body, part, address in (

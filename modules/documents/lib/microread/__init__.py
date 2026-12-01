@@ -34,6 +34,7 @@ import base64
 import binascii
 import colorsys
 import contextlib
+import copy
 import enum
 import hashlib
 import io
@@ -14406,6 +14407,439 @@ def default_font(styles, theme):
     font.pop("color_el", None)
     return apply_defaults(font, FONT_DEFAULTS)
 
+# ---- viz_cond_fmt ----
+_XS = NS["x"]
+
+
+class CondRule(object):
+    """Одно правило условного форматирования."""
+
+    __slots__ = ("type", "operator", "formulas", "text", "dxf_id", "priority",
+                 "stop_if_true", "cfvos", "colors", "icon_set", "show_value",
+                 "rank", "percent", "bottom", "std_dev", "above",
+                 "min_length", "max_length", "gradient", "color_els")
+
+    def __init__(self, type=None, operator=None, formulas=None, text=None,
+                 dxf_id=None, priority=0, stop_if_true=None, cfvos=None,
+                 colors=None, icon_set=None, show_value=True, rank=None,
+                 percent=None, bottom=None, std_dev=None, above=None,
+                 min_length=10, max_length=90, gradient=False):
+        self.type = type
+        self.operator = operator
+        self.formulas = formulas or []
+        self.text = text
+        self.dxf_id = dxf_id
+        self.priority = priority
+        self.stop_if_true = stop_if_true
+        self.cfvos = cfvos or []          # [(тип, значение|None)]
+        self.colors = colors or []        # [(r,g,b)] — разрешённые
+        self.color_els = []               # элементы <color> (до разрешения)
+        self.icon_set = icon_set
+        self.show_value = show_value
+        self.rank = rank
+        self.percent = percent
+        self.bottom = bottom
+        self.std_dev = std_dev
+        self.above = above
+        # §18.3.1.28: доли ширины ячейки в процентах. Значения по умолчанию —
+        # те же, что ставит Excel: без нижней границы полоса наименьшего
+        # значения вырождается в пару пикселей.
+        self.min_length = min_length
+        self.max_length = max_length
+        self.gradient = gradient
+
+    @property
+    def is_graphic(self):
+        return self.type in ("dataBar", "colorScale", "iconSet")
+
+
+class CondBlock(object):
+    """<conditionalFormatting>: диапазоны + правила, отсортированные по
+    приоритету."""
+
+    __slots__ = ("ranges", "rules")
+
+    def __init__(self, ranges, rules):
+        self.ranges = ranges
+        self.rules = rules
+
+    def covers(self, row, col):
+        for r1, c1, r2, c2 in self.ranges:
+            if r1 <= row <= r2 and c1 <= col <= c2:
+                return True
+        return False
+
+
+class CondContext(object):
+    """Значения диапазона, к которому применяется правило.
+
+    Нужны графическим правилам: min/max/percentile считаются по всему
+    диапазону, а не по одной ячейке.
+    """
+
+    __slots__ = ("values", "mean")
+
+    def __init__(self, values=None):
+        self.values = sorted(v for v in (values or []) if v is not None)
+        self.mean = sum(self.values) / len(self.values) if self.values else 0
+
+
+def _cf_col_num(letters):
+    n = 0
+    for ch in letters:
+        if "A" <= ch <= "Z":
+            n = n * 26 + (ord(ch) - 64)
+        elif "a" <= ch <= "z":
+            n = n * 26 + (ord(ch) - 96)
+    return n
+
+
+def _split_ref(ref):
+    match = re.fullmatch(r"\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})", ref)
+    if not match:
+        return None
+    col, row = _cf_col_num(match[1]), int(match[2])
+    return (row, col) if col <= 16384 and row <= 1048576 else None
+
+
+def parse_ranges(sqref):
+    """sqref («A1 C3:D4») -> [(r1, c1, r2, c2)] с нормализованными углами."""
+    out = []
+    for part in (sqref or "").split():
+        left, sep, right = part.partition(":")
+        first = _split_ref(left)
+        last = _split_ref(right) if sep else first
+        if not first or not last:
+            continue
+        r1, c1 = first
+        r2, c2 = last
+        out.append((min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)))
+    return out
+
+
+def resolve_rule_colors(blocks, theme, indexed=None):
+    """Цвета графических правил (шкала, полоса) -> rule.colors (r, g, b)."""
+    for blk in blocks:
+        for r in blk.rules:
+            els = getattr(r, "color_els", None) or []
+            r.colors = [c for c in (resolve_sml_color(el, theme, indexed, False)
+                                    for el in els) if c is not None]
+
+
+def _parse_cfvos(parent):
+    out = []
+    if parent is None:
+        return out
+    for v in parent.find_all_ns(_XS, "cfvo"):
+        out.append((v.get("type") or "num", v.get("val")))
+    return out
+
+
+def parse_cond_formats(sheet_xml, budget):
+    """XML листа -> [CondBlock]. Правила в каждом блоке — по приоритету."""
+    budget.stress(1)
+    root = parse(sheet_xml, budget) if isinstance(sheet_xml, (str, bytes)) \
+        else sheet_xml
+    ws = root.first_element() if hasattr(root, "first_element") else root
+    out = []
+    if ws is None:
+        return out
+    bar_ids = {}
+    x14 = NS.get("x14")
+    for cf in ws.find_all_ns(_XS, "conditionalFormatting"):
+        ranges = parse_ranges(cf.get("sqref"))
+        rules = []
+        for rl in cf.find_all_ns(_XS, "cfRule"):
+            r = CondRule(
+                type=rl.get("type"),
+                operator=rl.get("operator"),
+                text=rl.get("text"),
+                dxf_id=attr_int(rl, "dxfId"),
+                priority=attr_int(rl, "priority", default=0) or 0,
+                stop_if_true=attr_bool(rl, "stopIfTrue"),
+                rank=attr_int(rl, "rank"),
+                percent=attr_bool(rl, "percent"),
+                bottom=attr_bool(rl, "bottom"),
+                std_dev=attr_int(rl, "stdDev"),
+                above=attr_bool(rl, "aboveAverage"),
+            )
+            r.formulas = [text_of(f) for f in rl.find_all_ns(_XS, "formula")]
+            for tag in ("colorScale", "dataBar", "iconSet"):
+                sub = rl.first_ns(_XS, tag)
+                if sub is None:
+                    continue
+                r.cfvos = _parse_cfvos(sub)
+                # цвета — ЭЛЕМЕНТАМИ: rgb / тема+tint / indexed / auto
+                # разрешает общий resolve_sml_color (resolve_rule_colors), а
+                # не своя копия «только rgb» (тема и tint терялись — шкала с
+                # цветами темы не рисовалась вовсе)
+                r.color_els = list(sub.find_all_ns(_XS, "color"))
+                if tag == "dataBar":
+                    r.min_length = attr_int(sub, "minLength", default=10)
+                    r.max_length = attr_int(sub, "maxLength", default=90)
+                if tag == "iconSet":
+                    r.icon_set = sub.get("iconSet") or "3TrafficLights1"
+                    sv = attr_bool(sub, "showValue")
+                    r.show_value = True if sv is None else sv
+            if r.type == "dataBar" and x14:
+                for ident in rl.iter_ns(x14, "id"):
+                    bar_ids[text_of(ident).strip().upper()] = r
+            rules.append(r)
+        rules.sort(key=lambda x: x.priority)
+        out.append(CondBlock(ranges, rules))
+
+    # Расширение 2010 года ([MS-OI29500]): параметры полос, которых нет в
+    # основной схеме — градиентная заливка, направление, граница. Лежит в
+    # extLst листа и связано с правилом по идентификатору.
+    if bar_ids:
+        for extended in ws.iter_ns(x14, "cfRule"):
+            rule = bar_ids.get((extended.get("id") or "").upper())
+            db = extended.first_ns(x14, "dataBar")
+            if rule is not None and db is not None:
+                rule.gradient = attr_bool(db, "gradient") is not False
+                rule.min_length = attr_int(db, "minLength", default=rule.min_length)
+                rule.max_length = attr_int(db, "maxLength", default=rule.max_length)
+    return out
+
+
+def _as_number(v):
+    try:
+        number = float(v)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError):
+        # Развилка: значение ячейки может быть текстом, и тогда правило,
+        # работающее с числами, к ней просто не применяется.
+        return None
+
+
+def rule_applies(rule, value, ctx):
+    """Срабатывает ли правило на значении.
+
+    Формулы не вычисляются: поддержаны литералы и простые сравнения. Всё
+    прочее возвращает False — «не знаю» лучше, чем нарисовать наугад.
+    """
+    t = rule.type
+    if t == "cellIs":
+        num = _as_number(value)
+        args = [_as_number(f) for f in rule.formulas]
+        if num is None or not args or args[0] is None:
+            # сравнение строк допустимо для equal/notEqual
+            if t == "cellIs" and rule.operator in ("equal", "notEqual") \
+                    and rule.formulas and re.fullmatch(r'"(?:[^"]|"")*"', rule.formulas[0]):
+                lit = rule.formulas[0][1:-1].replace('""', '"')
+                eq = str(value) == lit
+                return eq if rule.operator == "equal" else not eq
+            return False
+        op = rule.operator or "equal"
+        a = args[0]
+        b = args[1] if len(args) > 1 and args[1] is not None else None
+        if op == "greaterThan":
+            return num > a
+        if op == "greaterThanOrEqual":
+            return num >= a
+        if op == "lessThan":
+            return num < a
+        if op == "lessThanOrEqual":
+            return num <= a
+        if op == "equal":
+            return num == a
+        if op == "notEqual":
+            return num != a
+        if op == "between":
+            return b is not None and a <= num <= b
+        if op == "notBetween":
+            return b is not None and not (a <= num <= b)
+        return False
+    if t in ("containsText", "notContainsText", "beginsWith", "endsWith"):
+        s = "" if value is None else str(value)
+        needle = rule.text or ""
+        if t == "containsText":
+            return needle in s
+        if t == "notContainsText":
+            return needle not in s
+        if t == "beginsWith":
+            return s.startswith(needle)
+        return s.endswith(needle)
+    if t == "containsBlanks":
+        return value is None or str(value).strip() == ""
+    if t == "notContainsBlanks":
+        return value is not None and str(value).strip() != ""
+    if t in ("top10", "aboveAverage", "duplicateValues", "uniqueValues"):
+        if ctx is None or not ctx.values:
+            return False
+        num = _as_number(value)
+        if num is None:
+            return False
+        if t == "top10":
+            k = rule.rank or 10
+            vals = ctx.values
+            if rule.percent:
+                k = max(1, int(len(vals) * k / 100.0))
+            k = min(len(vals), max(1, k))
+            return num <= vals[k - 1] if rule.bottom else num >= vals[-k]
+        if t == "aboveAverage":
+            return num < ctx.mean if rule.above is False else num > ctx.mean
+        cnt = bisect_right(ctx.values, num) - bisect_left(ctx.values, num)
+        return cnt > 1 if t == "duplicateValues" else cnt == 1
+    return False                    # expression и прочее — не гадаем
+
+
+def applicable_rules(rules, value, ctx):
+    """Сработавшие правила по возрастанию номера priority (1 — ГЛАВНОЕ,
+    §18.3.1.10); stopIfTrue обрывает менее приоритетные. Накладывать —
+    В ОБРАТНОМ порядке (главное последним), чтобы при конфликте свойств
+    побеждало правило с меньшим номером."""
+    return [rule for rule, _ in _matching_cf_rules(((r, ctx) for r in rules), value)]
+
+
+def _matching_cf_rules(candidates, value):
+    for rule, ctx in sorted(candidates, key=lambda pair: pair[0].priority):
+        applies = _as_number(value) is not None if rule.is_graphic else rule_applies(rule, value, ctx)
+        if applies:
+            yield rule, ctx
+            if rule.stop_if_true:
+                break
+
+
+def _cfvo_value(kind, raw, ctx):
+    """cfvo -> число на шкале значений диапазона (§18.3.1.11)."""
+    vals = ctx.values if ctx else []
+    if kind == "min":
+        return vals[0] if vals else 0.0
+    if kind == "max":
+        return vals[-1] if vals else 1.0
+    num = _as_number(raw)
+    if kind == "num" or kind == "formula":
+        return num if num is not None else 0.0
+    if kind == "percent":
+        lo = vals[0] if vals else 0.0
+        hi = vals[-1] if vals else 1.0
+        return lo + (hi - lo) * ((num or 0.0) / 100.0)
+    if kind == "percentile":
+        if not vals:
+            return 0.0
+        pos = (len(vals) - 1) * (max(0.0, min(num or 0.0, 100.0)) / 100.0)
+        lo_i = int(pos)
+        hi_i = min(lo_i + 1, len(vals) - 1)
+        frac = pos - lo_i
+        return vals[lo_i] * (1 - frac) + vals[hi_i] * frac
+    return num if num is not None else 0.0
+
+
+def data_bar_fraction(value, cfvos, ctx, min_length=10, max_length=90):
+    """Доля заполнения полосы (0..1) для dataBar.
+
+    §18.3.1.28: длина полосы линейно отображается не в весь диапазон
+    ширины ячейки, а в отрезок [minLength, maxLength] в процентах — иначе
+    наименьшее значение даёт невидимую полоску.
+    """
+    num = _as_number(value)
+    if num is None or len(cfvos) < 2:
+        return 0.0
+    lo = _cfvo_value(cfvos[0][0], cfvos[0][1], ctx)
+    hi = _cfvo_value(cfvos[-1][0], cfvos[-1][1], ctx)
+    if hi <= lo:
+        return 0.0
+    t = max(0.0, min(1.0, (num - lo) / (hi - lo)))
+    a = (min_length or 0) / 100.0
+    b = (max_length if max_length is not None else 100) / 100.0
+    return a + (b - a) * t
+
+
+def color_scale_value(value, cfvos, colors, ctx):
+    """Цвет по шкале из 2 или 3 точек (линейная интерполяция между ними)."""
+    num = _as_number(value)
+    if num is None or len(colors) < 2 or len(cfvos) < 2:
+        return None
+    stops = [(_cfvo_value(k, v, ctx), colors[i] if i < len(colors) else colors[-1])
+             for i, (k, v) in enumerate(cfvos)]
+    stops.sort(key=lambda s: s[0])
+    if num <= stops[0][0]:
+        return stops[0][1]
+    if num >= stops[-1][0]:
+        return stops[-1][1]
+    for i in range(len(stops) - 1):
+        a, ca = stops[i]
+        b, cb = stops[i + 1]
+        if a <= num <= b:
+            t = 0.0 if b == a else (num - a) / (b - a)
+            return tuple(int(round(ca[k] + (cb[k] - ca[k]) * t))
+                         for k in range(3))
+    return stops[-1][1]
+
+
+def icon_index(value, cfvos, ctx):
+    """Индекс значка (0 — нижний порог) для iconSet."""
+    num = _as_number(value)
+    if num is None or not cfvos:
+        return 0
+    thresholds = [_cfvo_value(k, v, ctx) for k, v in cfvos]
+    idx = 0
+    for i, th in enumerate(thresholds):
+        if num >= th:
+            idx = i
+    return idx
+
+class SheetConditionalStyles:
+    """Каскад правил одного листа. Контекст диапазона разделяют все его ячейки."""
+
+    def __init__(self, blocks, styles, theme, numbers, budget):
+        self.blocks = blocks
+        self.styles = styles
+        self.theme = theme
+        self.numbers = numbers
+        self.budget = budget
+        self.contexts = {}
+        self.context_cost = 0
+        resolve_rule_colors(blocks, theme, styles.indexed_colors)
+
+    def prepare(self):
+        self.budget.stress(1)
+        for block in self.blocks:
+            if not any(r.is_graphic or r.type in ("top10", "aboveAverage", "duplicateValues", "uniqueValues")
+                       for r in block.rules):
+                continue
+            values = []
+            for row, col, value in self.numbers():
+                self.budget.stress(1 + len(block.ranges))
+                if value is not None and block.covers(row, col):
+                    self.budget.charge(32)
+                    self.context_cost += 32
+                    values.append(value)
+            self.contexts[block] = CondContext(values)
+
+    def release(self):
+        self.budget.stress(1)
+        self.contexts.clear()
+        self.budget.release(self.context_cost)
+        self.context_cost = 0
+
+    def resolve(self, row, col, value, style):
+        self.budget.stress(1)
+        candidates = []
+        for block in self.blocks:
+            self.budget.stress(1 + len(block.ranges))
+            if block.covers(row, col):
+                self.budget.stress(len(block.rules))
+                candidates.extend((rule, self.contexts.get(block)) for rule in block.rules)
+        matched = list(_matching_cf_rules(candidates, value))
+        bar = icon = None
+        for rule, ctx in reversed(matched):
+            if rule.type == "colorScale":
+                rgb = color_scale_value(value, rule.cfvos, rule.colors, ctx)
+                if rgb is not None:
+                    style = copy.copy(style)
+                    style.fill = rgb
+            elif rule.type == "dataBar":
+                frac = data_bar_fraction(value, rule.cfvos, ctx, rule.min_length, rule.max_length)
+                if frac > 0:
+                    bar = (frac, rule.colors[0] if rule.colors else (99, 142, 198), rule.gradient)
+            elif rule.type == "iconSet":
+                icon = (icon_index(value, rule.cfvos, ctx), rule.icon_set)
+            elif rule.dxf_id is not None:
+                style = apply_dxf(style, self.styles, rule.dxf_id, self.theme)
+        return style, bar, icon
+
 # ---- read_limits ----
 # Псевдоним импорта работает в ОБОИХ режимах: при раздельной разработке —
 # импортом, в собранной либе сборщик ставит на его место `_CoreLimits =
@@ -17027,6 +17461,8 @@ def _xlsx_html_grid(grid, min_c, max_c, min_r, max_r, budget, cfg, state):
             if cell and (opening := hyperlinks.get((col, row))):
                 text = opening + text + "</a>"
             ref = "%s%d" % (col_label(col), row)
+            if cell and len(cell) > 6:
+                css += cell[6]
             css += spans.get((col, row), "")
             ident = ' id="xlsx-%d-%s"' % (sheet_number, ref) if col <= region_right and row <= region_bottom else ""
             td = '<td%s data-cell="%s"%s>%s</td>' % (ident, ref, css, text)
@@ -17179,13 +17615,13 @@ class _XlsxCellFormats(object):
             self._html_styles[idx] = css
         return self._html_styles[idx]
 
-    def text(self, raw, cell_type, idx):
+    def text(self, raw, cell_type, style):
         """Числовое значение по формату ячейки; General — исходное число
         (General у нас не адаптивен по ширине — не теряем знаки)."""
         self.b.stress(1)
         if cell_type not in (None, "n") or not raw:
             return raw
-        code = self.of(idx).num_fmt
+        code = style.num_fmt
         if not code or code.lower() == "general":
             return raw
         self.b.stress(1)
@@ -17255,6 +17691,55 @@ def _resolve_value(raw, t, shared):
     return raw
 
 
+class _SheetRuleTree:
+    """Из потока листа сохраняет для общего разбора правил только их ветви XML."""
+
+    _VEG_EXEMPT = {
+        "start": "событие XML оплачено разборщиком",
+        "end": "событие XML оплачено разборщиком",
+        "text": "символьные данные оплачены разборщиком",
+    }
+
+    def __init__(self, budget):
+        self.budget = budget
+        self.root = XmlNode("elem", "#root")
+        self.parent = self.root
+        self.depth = 0
+        self.capturing = False
+        self.has_rules = False
+        self.cost = 0
+
+    def add(self, node, cost):
+        self.budget.stress(1)
+        self.budget.charge(cost)
+        self.cost += cost
+        node.parent = self.parent
+        self.parent.children.append(node)
+
+    def start(self, tag, attrs):
+        self.depth += 1
+        if self.depth == 2 and _ln(tag) in ("conditionalFormatting", "extLst"):
+            self.capturing = True
+            self.has_rules |= _ln(tag) == "conditionalFormatting"
+        if self.depth == 1 or self.capturing:
+            pairs = [(key, _esc_attr(value)) for key, value in attrs.items()]
+            node = XmlNode("elem", tag, pairs)
+            self.add(node, 96 + sum(len(k) + len(v) for k, v in pairs))
+            self.parent = node
+
+    def text(self, value):
+        if self.capturing:
+            escaped = _esc_text(value)
+            self.add(XmlNode("text", text=escaped), 64 + len(escaped))
+
+    def end(self):
+        if self.capturing or self.depth == 1:
+            self.parent = self.parent.parent
+        if self.depth == 2:
+            self.capturing = False
+        self.depth -= 1
+
+
 def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
     budget.stress(1)
     cells = []
@@ -17273,7 +17758,11 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
         value = _attr(attrs, name)
         return int(value) if value and value.isascii() and value.isdigit() and len(value) <= 9 else None
 
+    records = []
+    rule_tree = _SheetRuleTree(budget)
+
     def on_start(n, a):
+        rule_tree.start(n, a)
         ln = _ln(n)
         if ln == "hyperlink" and hyperlinks is not None:
             hyperlinks.add(a)
@@ -17328,36 +17817,82 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
             st["in_t"] = True
 
     def on_text(t):
+        rule_tree.text(t)
         if st["in_v"] or st["in_t"]:
             st["buf"].append(t)
 
     def on_end(n):
+        rule_tree.end()
         ln = _ln(n)
         if ln == "v":
             st["in_v"] = False
         elif ln == "t":
             st["in_t"] = False
         elif ln == "c":
+            col, row = st["col"], st["row"]
+            if col < 1 or row < 1:
+                return
             raw = "".join(st["buf"])
-            text = _resolve_value(raw, st["type"], shared)
-            text = styles.text(text, st["type"], st["style"])
-            if hyperlinks is not None and not text:
-                budget.charge(32)
-                charged[0] += 32
-                anchor_styles[st["col"], st["row"]] = st["style"]
-            if text and st["col"] >= 1 and st["row"] >= 1:
-                if st["row_hidden"]:
-                    # скрытая строка: текст не в таблицу, а в находки
-                    budget.charge(len(text))
-                    hidden_rows.setdefault(st["row"], []).append(text)
-                    return
-                style = styles.of(st["style"])
-                budget.charge(len(text) + 24)
-                charged[0] += len(text) + 24
-                cell = (st["col"], st["row"], text, style.font.get("bold"), style.font.get("italic"))
-                cells.append(cell + (styles.html_style(st["style"]),) if hyperlinks is not None else cell)
+            cost = len(raw) + 64
+            budget.charge(cost)
+            records.append((row, col, st["type"], raw, st["style"], st["row_hidden"]))
 
     _safe_xml(budget, xml, on_start, on_end, on_text)
+    conditional = None
+    if rule_tree.has_rules:
+        def numbers():
+            return ((row, col, _as_number(raw)) for row, col, typ, raw, _, _ in records
+                    if typ not in ("s", "str", "inlineStr"))
+        blocks = parse_cond_formats(rule_tree.root, budget)
+        conditional = SheetConditionalStyles(blocks, styles.styles, styles.theme, numbers, budget)
+        conditional.prepare()
+    for i, record in enumerate(records):
+        row, col, typ, raw, idx, hidden = record
+        records[i] = None
+        budget.release(len(raw) + 64)
+        budget.stress(1)
+        value = _resolve_value(raw, typ, shared)
+        base = style = styles.of(idx)
+        bar = icon = None
+        if conditional:
+            operand = value if typ in ("s", "str", "inlineStr") else _as_number(raw)
+            style, bar, icon = conditional.resolve(row, col, operand, base)
+        text = styles.text(value, typ, style)
+        if hyperlinks is not None and not text:
+            budget.charge(32)
+            charged[0] += 32
+            anchor_styles[col, row] = idx
+        if not text:
+            continue
+        if hidden:
+            budget.charge(len(text))
+            hidden_rows.setdefault(row, []).append(text)
+            continue
+        cost = len(text) + 24
+        cell = (col, row, text, style.font.get("bold"), style.font.get("italic"))
+        if hyperlinks is not None:
+            css = styles.html_style(idx) if style is base else _xlsx_cell_css(style)
+            cell += (css,)
+            graphic = ""
+            if bar:
+                fraction, color, gradient = bar
+                graphic += ' data-bar="%g" data-bar-color="%s" data-bar-gradient="%s"' % (
+                    fraction, _rgb_to_hex(*color), "true" if gradient else "false")
+            if icon:
+                index_value, name = icon
+                graphic += ' data-icon-set="%s" data-icon-index="%d"' % (_esc_attr(name), index_value)
+            if graphic:
+                cell += (graphic,)
+                cost += len(graphic)
+            if style is not base:
+                cost += len(css)
+        budget.charge(cost)
+        charged[0] += cost
+        cells.append(cell)
+    records.clear()
+    if conditional:
+        conditional.release()
+    budget.release(rule_tree.cost)
     if merges and hyperlinks is not None:
         index_cost = len(cells) * 64
         budget.charge(index_cost)

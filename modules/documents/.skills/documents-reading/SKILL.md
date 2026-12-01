@@ -1441,7 +1441,10 @@ address in `data-cell`, its table region in `data-range`, and the sheet name in 
 Read a linked cell’s label and destination together. HTML keeps the original workbook address in
 `data-location` for an internal link and the target in `href` or `data-href` for an external link.
 For a merged cell, read its value at the top-left address and its full Excel range in `data-merge`.
-The HTML row and column spans describe the displayed fragment. Use the rendered sheet for conditional formatting and drawings.
+The HTML row and column spans describe the displayed fragment. Read the resulting cell style for supported conditional rules, including color scales. Data bars expose
+their fraction and color in `data-bar` and `data-bar-color`. Icon sets expose `data-icon-set` and the zero-based
+`data-icon-index`. Use the rendered sheet for drawings and graphic placement. Expression rules that require
+an Excel formula evaluator are outside both previews.
 
 In SafeShell, `pdfinfo` gives the page count and available metadata. `pdftotext -f 3 -l 5 input.pdf -` sends a page range
 to the next command. Add `-layout` to keep the spacing between columns. `pdftoppm -png`, `pdftocairo -svg` and `pdfimages -png` handle page rendering and embedded images. Use `--help`
