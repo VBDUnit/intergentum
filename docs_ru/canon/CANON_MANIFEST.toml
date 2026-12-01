@@ -13,8 +13,8 @@
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "56ac6cd0f5063f427a79a5c9ba5f12b1"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "a1c365be6ee8c9196f2791f97d7c994a"
-"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "cef4a4dcf6b95b081b892608537a12a6"
-"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "a6e54cd67532d9919b60b19782463865"
+"docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "48f1ad9b40e88459f769580992672c67"
+"docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "cafa6600ee574f2660727dc3edfb722f"
 "docs_ru/canon/architecture/kernel/architecture_041_external_acts.md" = "0693d152795fbe43b760c7820caf2a0b"
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "b177e058a49f6c599ad4eddac0260829"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "9811127e1427611cf7b2fe3a28a59142"
@@ -54,7 +54,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "fa5d14824b61b2203d3f489c6195fbf3"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "70b0bfbaedb74216edf001e60fcb3a9e"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "8a778ba34bb38ebc4dfe38a52f8faedb"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "2d94d5bd011fe5ea0718718b58433319"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "57d8358f0a3ee6e04579a89ff12781c4"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
@@ -1508,4 +1508,9 @@ files = 160
 [[history]]
 date = "2026-12-01"
 verdict = "owner-2026-12-01: регистрация локальных движков после загрузки модулей"
+files = 160
+
+[[history]]
+date = "2026-12-01"
+verdict = "owner-2026-12-01: запись в файлы с несколькими жёсткими именами"
 files = 160
