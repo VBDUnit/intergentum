@@ -13,6 +13,7 @@ import shutil
 import tempfile
 import zipfile
 from base64 import b64decode
+from xml.etree import ElementTree as ET
 
 from tests._support.module_packages import load_modules
 from tests.base import ROOT
@@ -169,6 +170,84 @@ class FacadeDoorTest(HeavyStandCase):
         await self.catalog_ready()
         _, answer = await self.call(script=script, packages=packages, paths=f'{self.work} rw')
         return self.text_of(answer)
+
+    async def test_inspection_preserves_package_and_inherited_header(self):
+        from modules.documents import engine
+        from tests.stand.documents.test_office_package import archive, members
+        markup = ('<section><header><p>Inherited title</p></header><p>First</p></section>'
+                  '<section><p>Second</p></section>')
+        parts = members(engine.create(markup, markup='html', to='docx'))
+        parts['word/document.xml'] = parts['word/document.xml'].replace(b'xmlns:w=', b'xmlns:word=').replace(b'w:', b'word:')
+        self.put('source.docx', archive(parts))
+        result = await self.run_script(f"""
+from docx import Document
+doc = Document({self.work + '/source.docx'!r})
+print(len(doc.paragraphs), doc.sections[-1].header.element.partname, doc.sections[-1].header.is_linked_to_previous)
+doc.save({self.work + '/word.docx'!r})
+""", 'Documents')
+        self.assertIn('word/header1.xml True', result)
+        self.assertEqual(members(self.read('word.docx')), parts)
+        book = members(engine.create('<workbook><sheet name="Data"><table><tr><td>A</td></tr></table></sheet></workbook>',
+                                     markup='html', to='xlsx'))
+        self.put('source.xlsx', archive(book))
+        result = await self.run_script(f"""
+from openpyxl import load_workbook
+book = load_workbook({self.work + '/source.xlsx'!r})
+ws = book.worksheets[0]
+print(ws['Z99'].value is None, ws['Z99'].element is None)
+book.save({self.work + '/sheet.xlsx'!r})
+ws['Z99'].ensure_element().set('s', '0')
+book.save({self.work + '/changed.xlsx'!r})
+""", 'Documents')
+        self.assertIn('True True', result)
+        self.assertEqual(members(self.read('sheet.xlsx')), book)
+        xml = ET.fromstring(members(self.read('changed.xlsx'))['xl/worksheets/sheet1.xml'])
+        self.assertEqual(xml.find('.//{*}c[@r="Z99"]').get('s'), '0')
+        self.assertEqual(xml.find('{*}dimension').get('ref'), 'A1:Z99')
+
+    async def test_rejected_office_mutations_and_deleted_sheet_handle(self):
+        from tests.stand.documents.test_office_package import members
+        result = await self.run_script(f"""
+from docx import Document
+from openpyxl import Workbook
+d = Document()
+p = d.add_paragraph('original')
+try:
+    p.add_run(' ghost', style='NoSuchStyleAtAll')
+except Exception:
+    print('refused Word', p.text)
+p.add_run(' saved')
+d.save({self.work + '/ok.docx'!r})
+book = Workbook()
+sheet = book.active
+sheet['A1'] = 'kept'
+try:
+    sheet['A1'] = ['wrong type']
+except Exception:
+    print('refused Excel', sheet['A1'].value)
+second = book.create_sheet('Retained')
+old = sheet['A1'].element
+book.remove(sheet)
+new = book.create_sheet('New')
+try:
+    sheet['C3'] = 'wrong'
+except Exception:
+    print('old worksheet refused')
+try:
+    old.set('t', 'b')
+except Exception:
+    print('old element refused')
+book.move_sheet(second, 1)
+second['B2'] = 7
+book.save({self.work + '/ok.xlsx'!r})
+""", 'Documents')
+        for message in ('refused Word original', 'refused Excel kept', 'old worksheet refused', 'old element refused'):
+            self.assertIn(message, result)
+        word = ET.fromstring(members(self.read('ok.docx'))['word/document.xml'])
+        self.assertEqual(''.join(n.text or '' for n in word.findall('.//{*}t')), 'original saved')
+        sheets = [ET.fromstring(v) for k, v in members(self.read('ok.xlsx')).items() if k.startswith('xl/worksheets/') and k.endswith('.xml')]
+        self.assertFalse(any(s.find('.//{*}c[@r="C3"]') is not None for s in sheets))
+        self.assertEqual([s.find('.//{*}c[@r="B2"]/{*}v').text for s in sheets if s.find('.//{*}c[@r="B2"]') is not None], ['7'])
 
     async def test_published_word_layout_recipe_preserves_read_only_parts(self):
         from pathlib import Path

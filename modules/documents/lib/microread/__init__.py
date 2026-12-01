@@ -40,6 +40,7 @@ import hashlib
 import io
 import math
 import math as _math
+import posixpath
 import re
 import struct
 import struct as _struct
@@ -836,6 +837,155 @@ def implied_start_point(commands):
     if base == "V" and len(source) >= 2:
         return (0.0, source[1])
     return None
+
+# ---- core_opc ----
+from xml.parsers import expat as opc_expat
+
+
+OPC_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
+OPC_RELATIONS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+_OPC_MAIN_TYPES = {
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml': "docx",
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml': "docx",
+    'application/vnd.ms-word.document.macroenabled.main+xml': "docx",
+    'application/vnd.ms-word.template.macroenabledtemplate.main+xml': "docx",
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.presentationml.template.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.presentation.macroenabled.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.slideshow.macroenabled.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.template.macroenabled.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml': "xlsx",
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml': "xlsx",
+    'application/vnd.ms-excel.sheet.macroenabled.main+xml': "xlsx",
+    'application/vnd.ms-excel.template.macroenabled.main+xml': "xlsx",
+}
+
+
+def opc_rels_path(owner):
+    """Путь к файлу отношений владельца. "" -> корень пакета."""
+    if not owner:
+        return "_rels/.rels"
+    if "/" in owner:
+        head, tail = owner.rsplit("/", 1)
+        return "%s/_rels/%s.rels" % (head, tail)
+    return "_rels/%s.rels" % owner
+
+
+def part_target(owner, part):
+    """Ссылка на часть относительно каталога владельца отношения."""
+    return posixpath.relpath(part, posixpath.dirname(owner) or ".")
+
+
+def resolve_part_target(owner, target):
+    """Внутренний Target из отношения OPC -> имя части в пакете."""
+    if target.startswith("/"):
+        return target.lstrip("/")
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(owner), target))
+    return path if path != ".." and not path.startswith("../") else ""
+
+
+def opc_records(raw, namespace, root_name, budget):
+    """Read direct OPC entries. Extension elements can contain their own vocabulary."""
+    budget.stress(1)
+    budget.stress(len(raw) // 128)
+    parser = opc_expat.ParserCreate(namespace_separator=" ")
+    depth = 0
+    records = []
+
+    def start(tag, attrs):
+        nonlocal depth
+        depth += 1
+        budget.stress(1)
+        if depth == 1 and tag != namespace + " " + root_name:
+            raise MalformedError("unexpected OPC root: %s" % tag)
+        if depth == 2:
+            uri, _, local = tag.rpartition(" ")
+            if uri == namespace:
+                records.append((local, attrs))
+
+    def end(tag):
+        nonlocal depth
+        depth -= 1
+
+    def reject_dtd(*args):
+        raise MalformedError("a document type declaration is invalid in an OPC part")
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.StartDoctypeDeclHandler = reject_dtd
+    try:
+        parser.Parse(raw, True)
+    except opc_expat.ExpatError as exc:
+        raise MalformedError("cannot read OPC %s: %s" % (root_name, exc)) from exc
+    return records
+
+
+def opc_types(raw, budget):
+    budget.stress(1)
+    defaults, overrides = {}, {}
+    for kind, attrs in opc_records(raw, OPC_TYPES, "Types", budget):
+        if kind == "Default":
+            mapping, key = defaults, attrs.get("Extension", "").casefold()
+        elif kind == "Override":
+            mapping, key = overrides, attrs.get("PartName", "").lstrip("/")
+        else:
+            continue
+        if not key or not attrs.get("ContentType") or key in mapping:
+            raise MalformedError("invalid or duplicate content type declaration: %s" % key)
+        mapping[key] = attrs["ContentType"]
+    return defaults, overrides
+
+
+def opc_relations(raw, budget):
+    budget.stress(1)
+    result, ids = [], set()
+    for kind, attrs in opc_records(raw, OPC_RELATIONS, "Relationships", budget):
+        if kind != "Relationship":
+            continue
+        rid, typ, target = attrs.get("Id"), attrs.get("Type"), attrs.get("Target")
+        if not rid or not typ or not target or rid in ids:
+            raise MalformedError("invalid or duplicate package relationship: %s" % rid)
+        ids.add(rid)
+        result.append((rid, typ, target, attrs.get("TargetMode")))
+    return result
+
+
+def opc_main_part(links):
+    main = None
+    for _, typ, target, mode in links:
+        if typ == _OFFICE_REL and mode != "External":
+            part = resolve_part_target("", target)
+            if main is not None or part in ("", ".", "..") or part.startswith("../"):
+                raise MalformedError("ambiguous or invalid officeDocument relationship")
+            main = part
+    return main
+
+
+def opc_main_format(content_type):
+    return _OPC_MAIN_TYPES.get((content_type or "").casefold())
+
+
+def opc_zip_main(archive, budget):
+    """Resolve the two metadata members with the same rules as the open editor."""
+    budget.stress(1)
+
+    def metadata(name, parse_part):
+        size = archive.getinfo(name).file_size
+        budget.charge(size)
+        try:
+            return parse_part(archive.read(name), budget)
+        finally:
+            budget.release(size)
+
+    main = opc_main_part(metadata("_rels/.rels", opc_relations))
+    if not main:
+        return None, None
+    archive.getinfo(main)
+    defaults, overrides = metadata("[Content_Types].xml", opc_types)
+    mime = overrides.get(main) or defaults.get(main.rpartition(".")[2].casefold())
+    return main, opc_main_format(mime)
 
 # ---- core_sfnt ----
 #: Точки (канон §10: типично -> тяжело-честно -> ×10).
@@ -1972,16 +2122,10 @@ class Registry(object):
 # ---------------------------------------------------------------------------
 # Распознавание формата
 # ---------------------------------------------------------------------------
-#: Основная часть пакета OOXML -> формат (§ OPC: по содержимому пакета).
-_OOXML_MAIN = (("word/", "docx"), ("ppt/", "pptx"), ("xl/", "xlsx"))
-
-
 #: Исключения чтения центрального каталога ZIP на враждебном входе: явные
 #: raise zipfile + распаковка заголовков struct + чтение. Распознавание НЕ
 #: бросает (найдено фаззингом: NotImplementedError «zip file version»).
-_ZIP_SNIFF_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile,
-                     NotImplementedError, ValueError, OSError, EOFError,
-                     struct.error, KeyError, IndexError, OverflowError)
+_ZIP_SNIFF_ERRORS = ZIP_ERRORS + (KeyError, IndexError, MalformedError)
 
 
 def sniff_document(data, organism=None):
@@ -2002,12 +2146,10 @@ def sniff_document(data, organism=None):
             organism.stress(1)
             organism.stress(len(data) // 46)   # аванс: макс. число записей
         try:
-            names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                return opc_zip_main(archive, organism if organism is not None else Budget(DEFAULT))[1]
         except _ZIP_SNIFF_ERRORS:
             return None
-        for prefix, fmt in _OOXML_MAIN:
-            if any(n.startswith(prefix) for n in names):
-                return fmt
     return None
 
 
@@ -9000,6 +9142,8 @@ class XmlNode:
 
     def set(self, name, value):
         """Установить/заменить атрибут, сохраняя позицию существующего."""
+        if name == "xmlns" or name.startswith("xmlns:"):
+            self.clear_ns_cache()
         for i, (k, _) in enumerate(self.attrs):
             if k == name:
                 self.attrs[i] = (name, value)
@@ -9052,10 +9196,10 @@ class XmlNode:
         for k, v in self.attrs:
             if k == "xmlns":
                 own = own or dict(parent_map)
-                own[""] = v
+                own[""] = unescape(v)
             elif k.startswith("xmlns:"):
                 own = own or dict(parent_map)
-                own[k[6:]] = v
+                own[k[6:]] = unescape(v)
         self._nsc = own if own is not None else parent_map
         return self._nsc
 
@@ -9111,20 +9255,49 @@ class XmlNode:
             return n
         return None
 
+    def clear_ns_cache(self):
+        stack = [self]
+        while stack:
+            node = stack.pop()
+            node._nsc = None
+            stack.extend(node.children)
+
+    def attribute_key(self, uri, local):
+        if not uri:
+            return local
+        mapping = self.ns_map()
+        for key, _value in self.attrs:
+            prefix, colon, name = key.partition(":")
+            if colon and name == local and (prefix == "xml" and uri == _XML_NS
+                                            or mapping.get(prefix) == uri):
+                return key
+        return None
+
+    def qualified_name(self, uri, local, preferred, attribute=False):
+        if not uri:
+            return local
+        if uri == _XML_NS:
+            return "xml:" + local
+        if attribute:
+            key = self.attribute_key(uri, local)
+            if key:
+                return key
+        mapping = self.ns_map()
+        for prefix, value in mapping.items():
+            if value == uri and (prefix or not attribute):
+                return prefix + ":" + local if prefix else local
+        preferred = preferred or "ns"
+        prefix = preferred
+        suffix = 0
+        while prefix in mapping:
+            suffix += 1
+            prefix = preferred + str(suffix)
+        self.set("xmlns:" + prefix, xml_attr(uri))
+        return prefix + ":" + local
+
     def get_ns(self, uri, local, default=None):
-        """Атрибут с пространством имён (например r:id, xml:space)."""
-        nsmap = self.ns_map()
-        for k, v in self.attrs:
-            pos = k.find(":")
-            if pos < 0:
-                continue
-            prefix, lname = k[:pos], k[pos + 1:]
-            if lname != local:
-                continue
-            au = _XML_NS if prefix == "xml" else nsmap.get(prefix)
-            if au == uri:
-                return unescape(v) if (v and "&" in v) else v
-        return default
+        key = self.attribute_key(uri, local)
+        return self.get(key, default) if key is not None else default
 
     def elements(self):
         """Прямые потомки-элементы (без текста и raw)."""
@@ -9520,8 +9693,10 @@ def adopt_xml_nodes(parent, nodes, at=None):
         if node.is_element():
             for prefix, uri in node.ns_map().items():
                 if known.get(prefix) != uri:
-                    node.set("xmlns:" + prefix if prefix else "xmlns", uri)
-        node._nsc = None
+                    node.set("xmlns:" + prefix if prefix else "xmlns", xml_attr(uri))
+        if node.is_element() and not node.ns() and ":" not in node.tag and known.get(""):
+            node.set("xmlns", "")
+        node.clear_ns_cache()
         node.parent = parent
     index = len(parent.children) if at is None else at
     if nodes:
@@ -16968,58 +17143,14 @@ def _read_sniff(data, serotonin=None):
         serotonin.stress(1)
     if not isinstance(data, (bytes, bytearray, memoryview)):
         return None
-    head = bytes(data[:8])
-    if head[:5] == b"%PDF-":
-        return "pdf"
-    if head[:4] == b"PK\x03\x04":
-        try:
-            raw = bytes(data)
-            if _zip_central_has(raw, b"word/document.xml"):
-                return "docx"
-            if _zip_central_has(raw, b"xl/workbook.xml"):
-                return "xlsx"
-            if _zip_central_has(raw, b"ppt/presentation.xml"):
-                return "pptx"
-        except INPUT_ERRORS:
-            return None
-        return None
-    return None
+    return sniff_document(data, serotonin)
 
 
-def _zip_central_has(data, member_name):
-    """Дёшево: есть ли в каталоге zip запись member_name (без распаковки).
-    Число записей — поле в 16 бит (APPNOTE 4.4.22): обход ограничен самой
-    шириной поля (§25), отдельного потолка нет."""
-    n = len(data)
-    if n < 22:
-        return False
-    window_start = n - (22 + 0xFFFF)
-    if window_start < 0:
-        window_start = 0
-    idx = data.rfind(b"PK\x05\x06", window_start)
-    if idx < 0 or idx + 22 > n:
-        return False
-    total = struct.unpack_from("<H", data, idx + 10)[0]
-    cd_off = struct.unpack_from("<I", data, idx + 16)[0]
-    if cd_off == 0xFFFFFFFF:        # ZIP64 - в sniff не лезем
-        return False
-    pos = cd_off
-    seen = 0
-    while pos + 46 <= n and seen < total:
-        if data[pos:pos + 4] != b"PK\x01\x02":
-            break
-        name_len = struct.unpack_from("<H", data, pos + 28)[0]
-        extra_len = struct.unpack_from("<H", data, pos + 30)[0]
-        comment_len = struct.unpack_from("<H", data, pos + 32)[0]
-        name_start = pos + 46
-        name_end = name_start + name_len
-        if name_end > n:
-            break
-        if data[name_start:name_end] == member_name:
-            return True
-        pos = name_end + extra_len + comment_len
-        seen += 1
-    return False
+def _read_main_part(budget, zf, expected):
+    main, fmt = opc_zip_main(zf, budget)
+    if fmt != expected:
+        raise MalformedError("no main part for %s" % expected)
+    return main
 
 
 _IMG_SIGS = (
@@ -17269,34 +17400,6 @@ def _read_member(budget, zf, name):
             budget.release(len(buf))
 
 
-def _norm_target(target, base_dir):
-    """Привести target из _rels к пути в zip относительно base_dir.
-    base_dir - каталог части без завершающего слэша ('word', 'xl', 'ppt/slides')."""
-    t = target.replace("\\", "/")
-    if t.startswith("/"):
-        return t.lstrip("/")
-    prefix = (base_dir + "/" + t) if base_dir else t
-    parts = prefix.split("/")
-    stack = []
-    for p in parts:
-        if p == "" or p == ".":
-            continue
-        if p == "..":
-            if stack:
-                stack.pop()
-            continue
-        stack.append(p)
-    return "/".join(stack)
-
-
-def _rels_path(part_path):
-    """Путь к .rels для части: dir/_rels/name.rels."""
-    slash = part_path.rfind("/")
-    if slash < 0:
-        return "_rels/" + part_path + ".rels"
-    return part_path[:slash] + "/_rels/" + part_path[slash + 1:] + ".rels"
-
-
 def _dir_of(part_path):
     slash = part_path.rfind("/")
     return part_path[:slash] if slash >= 0 else ""
@@ -17306,7 +17409,7 @@ def _load_rels(budget, zf, part_path, names=None, hyperlink_targets=None, style_
     """_rels части part_path -> dict rId -> ('int', путь) | ('ext', url)."""
     budget.stress(1)
     rels = {}
-    name = _rels_path(part_path)
+    name = opc_rels_path(part_path)
     if names is not None and name not in names:
         return rels
     try:
@@ -17317,29 +17420,23 @@ def _load_rels(budget, zf, part_path, names=None, hyperlink_targets=None, style_
         # поэтому вызывающий получает пустой словарь и должен понимать, что
         # это не то же самое, что «связей нет».
         return rels
-    base_dir = _dir_of(part_path)
     try:
-        def on_start(n, attrs):
-            if _ln(n) == "Relationship":
-                rid = _attr(attrs, "Id")
-                tgt = _attr(attrs, "Target")
-                mode = _attr(attrs, "TargetMode")
-                if rid and tgt:
-                    if mode == "External":
-                        rels[rid] = ("ext", tgt)
-                        if hyperlink_targets is not None and _attr(attrs, "Type") in (
-                                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
-                                "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink"):
-                            hyperlink_targets[rid] = tgt
-                    else:
-                        path = _norm_target(tgt, base_dir)
-                        rels[rid] = ("int", path)
-                        if style_targets is not None:
-                            role = _STYLE_REL_URIS.get(_attr(attrs, "Type"))
-                            if role:
-                                style_targets.setdefault(role, path)
-
-        _safe_xml(budget, xml, on_start, None, None)
+        for rid, role, target, mode in opc_relations(xml, budget):
+            if mode == "External":
+                rels[rid] = ("ext", target)
+                if hyperlink_targets is not None and role in (
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+                        "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink"):
+                    hyperlink_targets[rid] = target
+            else:
+                path = resolve_part_target(part_path, target)
+                rels[rid] = ("int", path)
+                if style_targets is not None:
+                    name = _STYLE_REL_URIS.get(role)
+                    if role.startswith("http://schemas.openxmlformats.org/officeDocument/2006/relationships/"):
+                        name = role.rsplit("/", 1)[1]
+                    if name:
+                        style_targets.setdefault(name, path)
     finally:
         budget.release(len(xml))
     return rels
@@ -17998,7 +18095,7 @@ class _DocxRenderer:
                     yield bs
 
 
-def _docx_resolve_context(budget, zf, names):
+def _docx_resolve_context(budget, zf, names, targets):
     """Контекст каскада §17.7.2 для чтения: стили, нумерация, тема — тем же
     разбором, что у отрисовки. Части читаются под бюджетом и отпускаются."""
     budget.stress(1)
@@ -18010,10 +18107,10 @@ def _docx_resolve_context(budget, zf, names):
             return data.decode("utf-8", "replace")
         finally:
             budget.release(len(data))
-    styles = parse_docx_styles(part("word/styles.xml"), budget)
-    numbering = parse_numbering(part("word/numbering.xml"), budget)
+    styles = parse_docx_styles(part(targets.get("styles")), budget)
+    numbering = parse_numbering(part(targets.get("numbering")), budget)
     return ResolveContext(styles=styles, numbering=numbering,
-                          theme=_load_theme(budget, zf, "word"),
+                          theme=_load_theme(budget, zf, targets.get("theme")),
                           budget=budget)
 
 
@@ -18027,12 +18124,11 @@ def _produce_docx(budget, data, cfg):
             raise MalformedError("cannot read zip directory: {0}".format(e)) from e
         budget.stress(1)
         budget.stress(len(names))
-        if "word/document.xml" not in names:
-            raise MalformedError("not a docx: no word/document.xml")
-
-        rels = _load_rels(budget, zf, "word/document.xml", names)
-        ctx = _docx_resolve_context(budget, zf, names)
-        doc_xml = _read_member(budget, zf, "word/document.xml")
+        main = _read_main_part(budget, zf, "docx")
+        targets = {}
+        rels = _load_rels(budget, zf, main, names, style_targets=targets)
+        ctx = _docx_resolve_context(budget, zf, names, targets)
+        doc_xml = _read_member(budget, zf, main)
         try:
             placed = set()
             builder = _BlockBuilder(budget, cfg)
@@ -18043,8 +18139,9 @@ def _produce_docx(budget, data, cfg):
             budget.release(len(doc_xml))
 
         # медиа, не привязанное к месту в потоке -> хвостом (раздел 2)
+        media_dir = (_dir_of(main) + "/media/").lstrip("/")
         for name in names:
-            if not name.startswith("word/media/") or name.endswith("/"):
+            if not name.startswith(media_dir) or name.endswith("/"):
                 continue
             if name in placed:
                 continue
@@ -19131,10 +19228,9 @@ class _SheetStrings:
         return None
 
 
-def _load_shared_strings(budget, zf, names):
+def _load_shared_strings(budget, zf, names, name="xl/sharedStrings.xml"):
     budget.stress(1)
     out = []
-    name = "xl/sharedStrings.xml"
     if name not in names:
         return out
     xml = _read_member(budget, zf, name)
@@ -19159,15 +19255,15 @@ class _XlsxCellFormats(object):
     серийное 46081; «38:00:00», а не 1.5833). Прежде — свой разбор только
     жирного/курсива, числа — как в файле."""
 
-    def __init__(self, budget, zf, names, date1904=False, theme=None):
+    def __init__(self, budget, zf, names, date1904=False, theme=None, part="xl/styles.xml"):
         self.b = budget
         self.theme = theme or {}
         self._html_styles = {}
         self.date1904 = date1904
         self._cache = {}
         xml = None
-        if "xl/styles.xml" in names:
-            data = _read_member(budget, zf, "xl/styles.xml")
+        if part in names:
+            data = _read_member(budget, zf, part)
             try:
                 xml = data.decode("utf-8", "replace")
             finally:
@@ -19210,10 +19306,10 @@ class _XlsxCellFormats(object):
             return raw
 
 
-def _workbook_date1904(budget, zf):
+def _workbook_date1904(budget, zf, main):
     """workbookPr@date1904 (§18.2.28): система дат книги."""
     budget.stress(1)
-    xml = _read_member(budget, zf, "xl/workbook.xml")
+    xml = _read_member(budget, zf, main)
     found = [False]
     try:
         def on_start(n, a):
@@ -19225,11 +19321,12 @@ def _workbook_date1904(budget, zf):
     return found[0]
 
 
-def _load_workbook_sheets(budget, zf, names):
+def _load_workbook_sheets(budget, zf, names, main=None):
     """xl/workbook.xml + rels -> список (имя_листа, путь_к_листу, state) по
     порядку. state: None|"hidden"|"veryHidden" — скрытый лист."""
     budget.stress(1)
-    xml = _read_member(budget, zf, "xl/workbook.xml")
+    main = main or _read_main_part(budget, zf, "xlsx")
+    xml = _read_member(budget, zf, main)
     sheets = []
     try:
         def on_start(n, a):
@@ -19241,7 +19338,7 @@ def _load_workbook_sheets(budget, zf, names):
         _safe_xml(budget, xml, on_start, None, None)
     finally:
         budget.release(len(xml))
-    rels = _load_rels(budget, zf, "xl/workbook.xml", names)
+    rels = _load_rels(budget, zf, main, names)
     out = []
     for nm, rid, state in sheets:
         budget.stress(1)
@@ -19640,13 +19737,14 @@ def produce_xlsx(budget, data, cfg):
         names = zf.namelist()
         budget.stress(1)
         budget.stress(len(names))
-        if "xl/workbook.xml" not in names:
-            raise MalformedError("not an xlsx: no xl/workbook.xml")
-        shared = _load_shared_strings(budget, zf, names)
-        xtheme = _load_theme(budget, zf, "xl")
-        styles = _XlsxCellFormats(budget, zf, names,
-                                  _workbook_date1904(budget, zf), xtheme)
-        sheets = _load_workbook_sheets(budget, zf, names)
+        main = _read_main_part(budget, zf, "xlsx")
+        targets = {}
+        _load_rels(budget, zf, main, names, style_targets=targets)
+        shared = _load_shared_strings(budget, zf, names, targets.get("sharedStrings"))
+        xtheme = _load_theme(budget, zf, targets.get("theme"))
+        styles = _XlsxCellFormats(budget, zf, names, _workbook_date1904(budget, zf, main),
+                                  xtheme, targets.get("styles"))
+        sheets = _load_workbook_sheets(budget, zf, names, main)
         sheet_numbers = {name.casefold(): i for i, (name, _, _) in enumerate(sheets, 1)} if cfg.source_html else {}
         state = {"pen": 1000, "base": cfg.xlsx_cluster_base, "sheet": ""}
         selected = None if cfg.source_numbers is None else frozenset(cfg.source_numbers)
@@ -20481,13 +20579,14 @@ def _tint(hexc, k):
 # Темы DrawingML: разрешение schemeClr/prstClr -> #RRGGBB.
 # ==========================================================================
 
-def _load_theme(budget, zf, base):
+def _load_theme(budget, zf, name):
     """{base}/theme/theme1.xml -> {slot: '#RRGGBB'} — общим разбором clrScheme
     (viz_color.parse_clr_scheme, как у отрисовки). Темы нет или она кривая —
     пустой словарь (извлечение из-за темы не валим); истощение бюджета
     проходит наружу — тема-бомба убивает, как любой член."""
     budget.stress(1)
-    name = base + "/theme/theme1.xml"
+    if not name:
+        return {}
     try:
         xml = _read_member(budget, zf, name)
     except (KeyError, MalformedError):
@@ -21755,8 +21854,8 @@ def _slide_notes(budget, zf, slide_path, names):
         budget.release(len(xml))
 
 
-def _pptx_slide_ids(budget, zf):
-    pxml = _read_member(budget, zf, "ppt/presentation.xml")
+def _pptx_slide_ids(budget, zf, main=None):
+    pxml = _read_member(budget, zf, main or _read_main_part(budget, zf, "pptx"))
     slide_rids = []
     try:
         def on_start(n, a):
@@ -21775,11 +21874,11 @@ def produce_pptx(budget, data, cfg):
         names = zf.namelist()
         budget.stress(1)
         budget.stress(len(names))
-        if "ppt/presentation.xml" not in names:
-            raise MalformedError("not a pptx: no ppt/presentation.xml")
-        slide_rids = _pptx_slide_ids(budget, zf)
-        prels = _load_rels(budget, zf, "ppt/presentation.xml", names)
-        theme = _load_theme(budget, zf, "ppt")     # тема презентации (раз на пакет)
+        main = _read_main_part(budget, zf, "pptx")
+        targets = {}
+        slide_rids = _pptx_slide_ids(budget, zf, main)
+        prels = _load_rels(budget, zf, main, names, style_targets=targets)
+        theme = _load_theme(budget, zf, targets.get("theme"))
         def style_relations(owner):
             result = {}
             _load_rels(budget, zf, owner, names, style_targets=result)
@@ -21819,7 +21918,7 @@ def produce_pptx(budget, data, cfg):
                         try:
                             with contextlib.ExitStack() as stack:
                                 if defaults is None:
-                                    pres = style_root("ppt/presentation.xml", stack)
+                                    pres = style_root(main, stack)
                                     defaults = parse_list_styles(pres, "defaultTextStyle", budget=budget)
                                 owners = [style_root(path, stack) for path in paths]
                                 if table_styles is None:

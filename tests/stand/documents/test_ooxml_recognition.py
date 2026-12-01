@@ -28,6 +28,12 @@ def content_types(main_part, main_type, padding=0):
             f'<Override PartName="{main_part}" ContentType="{main_type}"/>' + ' ' * padding + '</Types>').encode()
 
 
+def main_link(part):
+    return ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="main" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+            f'officeDocument" Target="{part}"/></Relationships>').encode()
+
+
 def package(entries):
     """`[(имя, байты)]` → zip в этом порядке записей (папка — имя на «/» и пустые байты)."""
     sink = io.BytesIO()
@@ -63,7 +69,7 @@ class OoxmlRecognitionStand(DocumentsStandCase):
 
     async def test_declaration_last_and_a_folder_first_is_still_word(self):
         data = package([('word/', b''), ('word/media/noise.bin', NOISE), ('word/document.xml', BODY),
-                        ('_rels/.rels', b'<Relationships/>'),
+                        ('_rels/.rels', main_link('word/document.xml')),
                         ('[Content_Types].xml', content_types('/word/document.xml', WORD_MAIN))])
         chunk = self.chunk(data, None, 'docx')
         self.assertEqual(self.formats.recognize(self.formats.head_of(chunk)), self.formats.UNDECIDED)
@@ -78,10 +84,10 @@ class OoxmlRecognitionStand(DocumentsStandCase):
     async def test_part_names_do_not_decide_the_format(self):
         """Главная часть Word не в `word/`, а в `ppt/` — формат всё равно Word: решает объявленный тип."""
         data = package([('[Content_Types].xml', content_types('/ppt/main.xml', WORD_MAIN)),
-                        ('ppt/main.xml', BODY)])
+                        ('_rels/.rels', main_link('ppt/main.xml')), ('ppt/main.xml', BODY)])
         self.assertIs(await self.recognized(data), self.formats.DOCX)
         slides = package([('[Content_Types].xml', content_types('/content/deck.xml', SLIDES_MAIN)),
-                          ('content/deck.xml', b'<p:presentation/>')])
+                          ('_rels/.rels', main_link('content/deck.xml')), ('content/deck.xml', b'<p:presentation/>')])
         self.assertIs(await self.recognized(slides), self.formats.PPTX)
         self.assertEqual((await self.effector('analyzer_document_is_content').invoke_async(self.chunk(slides)))['value'],
                          PPTX)

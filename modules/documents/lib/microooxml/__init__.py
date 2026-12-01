@@ -49,7 +49,6 @@ import math
 import math as _math
 import posixpath
 import re
-import re as _re
 import struct
 import struct as _struct
 import struct as _wml_struct
@@ -845,6 +844,155 @@ def implied_start_point(commands):
     if base == "V" and len(source) >= 2:
         return (0.0, source[1])
     return None
+
+# ---- core_opc ----
+from xml.parsers import expat as opc_expat
+
+
+OPC_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
+OPC_RELATIONS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+_OPC_MAIN_TYPES = {
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml': "docx",
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml': "docx",
+    'application/vnd.ms-word.document.macroenabled.main+xml': "docx",
+    'application/vnd.ms-word.template.macroenabledtemplate.main+xml': "docx",
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.presentationml.template.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.presentation.macroenabled.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.slideshow.macroenabled.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.template.macroenabled.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml': "xlsx",
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml': "xlsx",
+    'application/vnd.ms-excel.sheet.macroenabled.main+xml': "xlsx",
+    'application/vnd.ms-excel.template.macroenabled.main+xml': "xlsx",
+}
+
+
+def opc_rels_path(owner):
+    """Путь к файлу отношений владельца. "" -> корень пакета."""
+    if not owner:
+        return "_rels/.rels"
+    if "/" in owner:
+        head, tail = owner.rsplit("/", 1)
+        return "%s/_rels/%s.rels" % (head, tail)
+    return "_rels/%s.rels" % owner
+
+
+def part_target(owner, part):
+    """Ссылка на часть относительно каталога владельца отношения."""
+    return posixpath.relpath(part, posixpath.dirname(owner) or ".")
+
+
+def resolve_part_target(owner, target):
+    """Внутренний Target из отношения OPC -> имя части в пакете."""
+    if target.startswith("/"):
+        return target.lstrip("/")
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(owner), target))
+    return path if path != ".." and not path.startswith("../") else ""
+
+
+def opc_records(raw, namespace, root_name, budget):
+    """Read direct OPC entries. Extension elements can contain their own vocabulary."""
+    budget.stress(1)
+    budget.stress(len(raw) // 128)
+    parser = opc_expat.ParserCreate(namespace_separator=" ")
+    depth = 0
+    records = []
+
+    def start(tag, attrs):
+        nonlocal depth
+        depth += 1
+        budget.stress(1)
+        if depth == 1 and tag != namespace + " " + root_name:
+            raise MalformedError("unexpected OPC root: %s" % tag)
+        if depth == 2:
+            uri, _, local = tag.rpartition(" ")
+            if uri == namespace:
+                records.append((local, attrs))
+
+    def end(tag):
+        nonlocal depth
+        depth -= 1
+
+    def reject_dtd(*args):
+        raise MalformedError("a document type declaration is invalid in an OPC part")
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.StartDoctypeDeclHandler = reject_dtd
+    try:
+        parser.Parse(raw, True)
+    except opc_expat.ExpatError as exc:
+        raise MalformedError("cannot read OPC %s: %s" % (root_name, exc)) from exc
+    return records
+
+
+def opc_types(raw, budget):
+    budget.stress(1)
+    defaults, overrides = {}, {}
+    for kind, attrs in opc_records(raw, OPC_TYPES, "Types", budget):
+        if kind == "Default":
+            mapping, key = defaults, attrs.get("Extension", "").casefold()
+        elif kind == "Override":
+            mapping, key = overrides, attrs.get("PartName", "").lstrip("/")
+        else:
+            continue
+        if not key or not attrs.get("ContentType") or key in mapping:
+            raise MalformedError("invalid or duplicate content type declaration: %s" % key)
+        mapping[key] = attrs["ContentType"]
+    return defaults, overrides
+
+
+def opc_relations(raw, budget):
+    budget.stress(1)
+    result, ids = [], set()
+    for kind, attrs in opc_records(raw, OPC_RELATIONS, "Relationships", budget):
+        if kind != "Relationship":
+            continue
+        rid, typ, target = attrs.get("Id"), attrs.get("Type"), attrs.get("Target")
+        if not rid or not typ or not target or rid in ids:
+            raise MalformedError("invalid or duplicate package relationship: %s" % rid)
+        ids.add(rid)
+        result.append((rid, typ, target, attrs.get("TargetMode")))
+    return result
+
+
+def opc_main_part(links):
+    main = None
+    for _, typ, target, mode in links:
+        if typ == _OFFICE_REL and mode != "External":
+            part = resolve_part_target("", target)
+            if main is not None or part in ("", ".", "..") or part.startswith("../"):
+                raise MalformedError("ambiguous or invalid officeDocument relationship")
+            main = part
+    return main
+
+
+def opc_main_format(content_type):
+    return _OPC_MAIN_TYPES.get((content_type or "").casefold())
+
+
+def opc_zip_main(archive, budget):
+    """Resolve the two metadata members with the same rules as the open editor."""
+    budget.stress(1)
+
+    def metadata(name, parse_part):
+        size = archive.getinfo(name).file_size
+        budget.charge(size)
+        try:
+            return parse_part(archive.read(name), budget)
+        finally:
+            budget.release(size)
+
+    main = opc_main_part(metadata("_rels/.rels", opc_relations))
+    if not main:
+        return None, None
+    archive.getinfo(main)
+    defaults, overrides = metadata("[Content_Types].xml", opc_types)
+    mime = overrides.get(main) or defaults.get(main.rpartition(".")[2].casefold())
+    return main, opc_main_format(mime)
 
 # ---- core_sfnt ----
 #: Точки (канон §10: типично -> тяжело-честно -> ×10).
@@ -1981,16 +2129,10 @@ class Registry(object):
 # ---------------------------------------------------------------------------
 # Распознавание формата
 # ---------------------------------------------------------------------------
-#: Основная часть пакета OOXML -> формат (§ OPC: по содержимому пакета).
-_OOXML_MAIN = (("word/", "docx"), ("ppt/", "pptx"), ("xl/", "xlsx"))
-
-
 #: Исключения чтения центрального каталога ZIP на враждебном входе: явные
 #: raise zipfile + распаковка заголовков struct + чтение. Распознавание НЕ
 #: бросает (найдено фаззингом: NotImplementedError «zip file version»).
-_ZIP_SNIFF_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile,
-                     NotImplementedError, ValueError, OSError, EOFError,
-                     struct.error, KeyError, IndexError, OverflowError)
+_ZIP_SNIFF_ERRORS = ZIP_ERRORS + (KeyError, IndexError, MalformedError)
 
 
 def sniff_document(data, organism=None):
@@ -2011,12 +2153,10 @@ def sniff_document(data, organism=None):
             organism.stress(1)
             organism.stress(len(data) // 46)   # аванс: макс. число записей
         try:
-            names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                return opc_zip_main(archive, organism if organism is not None else Budget(DEFAULT))[1]
         except _ZIP_SNIFF_ERRORS:
             return None
-        for prefix, fmt in _OOXML_MAIN:
-            if any(n.startswith(prefix) for n in names):
-                return fmt
     return None
 
 
@@ -5272,29 +5412,6 @@ def _xml_esc_attr(s):
             .replace('"', "&quot;"))
 
 
-def _rels_path(owner):
-    """Путь к файлу отношений владельца. "" -> корень пакета."""
-    if not owner:
-        return "_rels/.rels"
-    if "/" in owner:
-        head, tail = owner.rsplit("/", 1)
-        return "%s/_rels/%s.rels" % (head, tail)
-    return "_rels/%s.rels" % owner
-
-
-def part_target(owner, part):
-    """Ссылка на часть относительно каталога владельца отношения."""
-    return posixpath.relpath(part, posixpath.dirname(owner) or ".")
-
-
-def resolve_part_target(owner, target):
-    """Внутренний Target из отношения OPC -> имя части в пакете."""
-    if target.startswith("/"):
-        return target.lstrip("/")
-    path = posixpath.normpath(posixpath.join(posixpath.dirname(owner), target))
-    return path if path != ".." and not path.startswith("../") else ""
-
-
 class Package:
     """Пакет OOXML: части + отношения. Собирается в детерминированный ZIP.
 
@@ -5425,7 +5542,7 @@ class Package:
         отношения, затем части."""
         self._budget.stress(1)
         entries = [("[Content_Types].xml", self._content_types_xml())]
-        entries += [(_rels_path(o), self._rels_xml(o)) for o in sorted(self._rels)]
+        entries += [(opc_rels_path(o), self._rels_xml(o)) for o in sorted(self._rels)]
         entries += [(n, self._parts[n][1]) for n in sorted(self._parts)]
         return _zip_bytes(entries, self._budget)
 
@@ -5470,7 +5587,7 @@ class OpenPackage:
     """
 
     __slots__ = ("parts", "content_types", "defaults", "rels", "_budget",
-                 "_order", "_ct_raw", "_rels_raw", "_rels_dirty")
+                 "_order", "_ct_raw", "_source_types", "_rels_raw", "_rels_dirty", "trees", "_fingerprints")
 
     #: Вегетативка: доступ к уже распакованному оплачен unpack (запись по
     #: объёму, отношения и типы — тем же разбором); работа (разбор XML
@@ -5493,6 +5610,9 @@ class OpenPackage:
         self.rels = {}
         self._budget = budget
         self._order = []            # исходный порядок частей (для стабильности)
+        self._source_types = None
+        self.trees = {}
+        self._fingerprints = {}
         self._ct_raw = None         # сырьё [Content_Types].xml (байт-в-байт)
         self._rels_raw = {}         # владелец -> сырьё .rels (байт-в-байт)
         self._rels_dirty = set()    # владельцы, чьи rels изменены (перегенерить)
@@ -5526,23 +5646,23 @@ class OpenPackage:
         """Отношения владельца ("" — корень пакета). Список кортежей."""
         return self.rels.get(owner, [])
 
-    def main_document(self):
-        """Имя главной части документа (по корневому отношению officeDocument)."""
-        for rid, rtype, target, mode in self.rels.get("", []):
-            if rtype.endswith("/officeDocument"):
-                return target.lstrip("/")
+    def related_part(self, owner, role):
+        """First internal part with the requested Office relationship type."""
+        self._budget.stress(1)
+        wanted = REL_TYPES.get(role) or "http://schemas.openxmlformats.org/officeDocument/2006/relationships/" + role
+        for _, kind, target, mode in self.rels_of(owner):
+            self._budget.stress(1)
+            if kind == wanted and mode != "External":
+                return resolve_part_target(owner, target)
         return None
 
+    def main_document(self):
+        """Имя главной части документа (по корневому отношению officeDocument)."""
+        return opc_main_part(self.rels_of(""))
+
     def format(self):
-        """'pptx'|'xlsx'|'docx'|None по главной части."""
-        main = self.main_document() or ""
-        if main.startswith("ppt/"):
-            return "pptx"
-        if main.startswith("xl/"):
-            return "xlsx"
-        if main.startswith("word/"):
-            return "docx"
-        return None
+        main = self.main_document()
+        return opc_main_format(self.content_type_of(main)) if main in self.parts else None
 
     # -- разобранное XML-дерево части (слой 1) -----------------------------
     def xml_tree(self, name):
@@ -5551,16 +5671,31 @@ class OpenPackage:
         self._budget.stress(1)
         return parse(self.part(name), self._budget)
 
-    def set_tree(self, name, tree):
-        """Сериализовать дерево обратно в часть (дословно)."""
+    def current_tree(self, name):
         self._budget.stress(1)
-        self.set_part(name, to_bytes(tree))
+        if name not in self.trees:
+            tree = self.xml_tree(name)
+            self._fingerprints[name] = self._fingerprint(to_bytes(tree))
+            self.trees[name] = tree
+        return self.trees[name]
 
-    # -- правка частей (для слоёв 2-3) -------------------------------------
-    def set_part(self, name, data):
-        """Заменить/добавить сырьё части. XML-сериализацию делает вызывающий.
-        Кортизол — как у распаковки: живой объём части заряжен, пока она в
-        пакете; замена заряжает новое ДО записи и отпускает прежнее."""
+    def _fingerprint(self, data):
+        self._budget.stress(1)
+        self._budget.stress(len(data) // 256)
+        return hashlib.sha256(data).digest()
+
+    def set_tree(self, name, tree):
+        self._budget.stress(1)
+        data = to_bytes(tree)
+        fingerprint = self._fingerprint(data)
+        if self.trees.get(name) is tree and self._fingerprints.get(name) == fingerprint:
+            return
+        self._check_xml_links(name, tree, self.rels_of(name), self.has_part)
+        self.set_part(name, data)
+        self.trees[name] = tree
+        self._fingerprints[name] = fingerprint
+
+    def set_part(self, name, data, content_type=None):
         b = self._budget
         b.stress(1)
         if isinstance(data, str):
@@ -5573,28 +5708,88 @@ class OpenPackage:
         else:
             b.release(len(old))
         self.parts[name] = data
+        self.trees.pop(name, None)
+        self._fingerprints.pop(name, None)
+        if content_type is not None and self.content_types.get(name) != content_type:
+            self.content_types[name] = content_type
+            self._ct_raw = None
+
+    def ensure_default_type(self, extension, content_type):
+        self._budget.stress(1)
+        if extension not in self.defaults:
+            self.defaults[extension] = content_type
+            self._ct_raw = None
+
+    def remove_link(self, owner, rid):
+        self._budget.stress(1)
+        self._budget.stress(len(self.rels_of(owner)))
+        links = self.rels_of(owner)
+        if not any(key == rid for key, *_ in links):
+            raise MalformedError("missing relationship %s in %s" % (rid, owner))
+        self.rels[owner] = [link for link in links if link[0] != rid]
+        self._rels_dirty.add(owner)
+
+    def remove_part(self, name, incoming=None):
+        """Remove a part and its own relationships only after checking other owners."""
+        self._budget.stress(1)
+        if name not in self.parts:
+            raise MalformedError("no part to remove: %s" % name)
+        for owner, links in self.rels.items():
+            self._budget.stress(len(links))
+            for rid, _, target, mode in links:
+                if mode != "External" and resolve_part_target(owner, target) == name:
+                    if owner != name and (owner, rid) != incoming:
+                        raise MalformedError("part %s is still referenced by %s %s" % (name, owner, rid))
+        if incoming is not None:
+            owner, key = incoming
+            if not any(rid == key and mode != "External" and resolve_part_target(owner, target) == name
+                       for rid, _, target, mode in self.rels_of(owner)):
+                raise MalformedError("relationship %s in %s does not point to %s" % (key, owner, name))
+            self.remove_link(owner, key)
+        self._budget.release(len(self.parts.pop(name)))
+        self._order.remove(name)
+        self.trees.pop(name, None)
+        self._fingerprints.pop(name, None)
+        if self.content_types.pop(name, None) is not None:
+            self._ct_raw = None
+        self.rels.pop(name, None)
+        self._rels_raw.pop(name, None)
+        self._rels_dirty.discard(name)
 
     def new_fragment(self):
         """Писатель может собрать новые части и связи до записи правки."""
-        self._budget.stress(1 + len(self.parts) // 16)
+        self._budget.stress(1)
+        self._budget.stress(len(self.parts) // 16)
         return Package(self._budget, occupied=self.parts, relations=self.rels)
 
-    def attach_fragment(self, fragment):
+    def attach_fragment(self, fragment, trees=None):
         """Передать подготовленные части и отношения из того же бюджета."""
-        self._budget.stress(1 + len(fragment._parts) + len(fragment._rels))
+        self._budget.stress(1)
+        self._budget.stress(len(fragment._parts) + len(fragment._rels))
         if fragment._budget is not self._budget:
             raise ValueError("fragment and package must use the same budget")
         if self.parts.keys() & fragment._parts.keys():
             raise MalformedError("fragment parts overlap existing parts")
+        def exists(part):
+            return part in self.parts or part in fragment._parts
         links = {}
         for owner, incoming in fragment._rels.items():
+            if owner and not exists(owner):
+                raise MalformedError("missing relationship owner: %s" % owner)
             existing = self.rels_of(owner)
             ids = {rel[0] for rel in existing}
             additions = [(rid, REL_TYPES.get(kind, kind), target, mode)
                          for rid, kind, target, mode in incoming]
             if any(rid in ids for rid, *_ in additions):
                 raise MalformedError("fragment relationships overlap in %s" % owner)
+            for rid, _type, target, mode in additions:
+                if mode != "External" and not exists(resolve_part_target(owner, target)):
+                    raise MalformedError("missing target %s for %s in %s" % (target, rid, owner))
             links[owner] = existing + additions
+        for owner, tree in (trees or {}).items():
+            if not exists(owner):
+                raise MalformedError("missing edited part: %s" % owner)
+            self._check_xml_links(owner, tree, links.get(owner, self.rels_of(owner)), exists)
         for name, (content_type, data) in fragment._parts.items():
             self.parts[name] = data
             self.content_types[name] = content_type
@@ -5604,21 +5799,47 @@ class OpenPackage:
         self.rels.update(links)
         self._rels_dirty.update(links)
 
+        if trees:
+            self.trees.update(trees)
+
+    def _check_xml_links(self, owner, tree, links, exists):
+        """Check relationship attributes in the part being published, in its owner's scope."""
+        self._budget.stress(1)
+        self._budget.stress(len(links))
+        targets = {rid: (target, mode) for rid, _, target, mode in links}
+        todo = [tree]
+        while todo:
+            node = todo.pop()
+            self._budget.stress(1 + len(node.attrs))
+            for key, _ in node.attrs:
+                prefix, colon, _local = key.partition(":")
+                if not colon or node.ns_map().get(prefix) != NS["r"]:
+                    continue
+                rid = node.get(key)
+                if rid not in targets:
+                    raise MalformedError("missing relationship %s in %s" % (rid, owner))
+                target, mode = targets[rid]
+                if mode != "External" and not exists(resolve_part_target(owner, target)):
+                    raise MalformedError("missing target %s for %s in %s" % (target, rid, owner))
+            todo.extend(node.children)
+
     # -- пересборка --------------------------------------------------------
     def to_bytes(self):
         """Запаковать обратно в детерминированный ZIP. Части, которые не трогали,
         уходят байт-в-байт. [Content_Types] и _rels — сырьём, если не
         менялись, иначе восстанавливаются из карт."""
         self._budget.stress(1)
+        for name, tree in list(self.trees.items()):
+            self.set_tree(name, tree)
         ct = self._ct_raw if self._ct_raw is not None \
             else self._rebuild_content_types()
         entries = [("[Content_Types].xml", ct)]
         written = set()
         for owner in sorted(self.rels):
             raw = self._rels_raw.get(owner) if owner not in self._rels_dirty else None
-            entries.append((_rels_path(owner),
+            entries.append((opc_rels_path(owner),
                             raw if raw is not None else self._rebuild_rels(owner)))
-            written.add(_rels_path(owner))
+            written.add(opc_rels_path(owner))
         entries += [(n, self.parts[n]) for n in self._order
                     if n != "[Content_Types].xml" and n not in written]
         return _zip_bytes(entries, self._budget)
@@ -5627,6 +5848,13 @@ class OpenPackage:
         b = self._budget
         b.stress(1)
         b.stress((len(self.defaults) + len(self.content_types)) // 8)
+        if self._source_types is not None:
+            rows = {("Default", ext): {"Extension": ext, "ContentType": ct}
+                    for ext, ct in self.defaults.items()}
+            rows.update({("Override", "/" + part): {"PartName": "/" + part, "ContentType": ct}
+                         for part, ct in self.content_types.items()})
+            return _update_opc_xml(self._source_types, OPC_TYPES, rows,
+                                   {"Default": "Extension", "Override": "PartName"}, b)
         return _types_xml(sorted(self.defaults.items()),
                           sorted(self.content_types.items())).encode("utf-8")
 
@@ -5634,12 +5862,53 @@ class OpenPackage:
         b = self._budget
         b.stress(1)
         b.stress(len(self.rels[owner]) // 8)
+        raw = self._rels_raw.get(owner)
+        if raw is not None:
+            rows = {}
+            for rid, role, target, mode in self.rels[owner]:
+                attrs = {"Id": rid, "Type": role, "Target": target}
+                if mode is not None:
+                    attrs["TargetMode"] = mode
+                rows[("Relationship", rid)] = attrs
+            return _update_opc_xml(raw, OPC_RELATIONS, rows, {"Relationship": "Id"}, b)
         return _relationships_xml(self.rels[owner], lambda uri: uri).encode("utf-8")
 
 
 # --------------------------------------------------------------------------
 # Сериализация OPC — ОДНА на сборку (Package) и пересборку (OpenPackage).
 # --------------------------------------------------------------------------
+def _update_opc_xml(raw, uri, rows, keys, budget):
+    """Update known entries in place, keeping unrelated XML and extension attributes."""
+    tree = parse(raw, budget)
+    root = tree.first_element()
+    children = []
+    for node in root.children:
+        kind = node.local()
+        if kind in keys and node.matches(uri, kind):
+            key = node.get(keys[kind], "")
+            if kind == "Default":
+                key = key.casefold()
+            attrs = rows.pop((kind, key), None)
+            if attrs is None:
+                continue
+            for name, value in attrs.items():
+                if node.get(name) != value:
+                    node.set(name, _xml_esc_attr(value))
+            if kind == "Relationship" and "TargetMode" not in attrs:
+                node.attrs = [(k, v) for k, v in node.attrs if k != "TargetMode"]
+        children.append(node)
+    for (kind, _), attrs in rows.items():
+        name = root.qualified_name(uri, kind, "opc")
+        node = XmlNode("elem", name, [(k, _xml_esc_attr(v)) for k, v in attrs.items()])
+        node.self_closing = True
+        node.parent = root
+        children.append(node)
+    root.children = children
+    if children:
+        root.self_closing = False
+    return to_bytes(tree)
+
+
 def _types_xml(defaults, overrides):
     """[Content_Types].xml: defaults — [(расширение, тип)], overrides —
     [(имя части, тип)] (ECMA-376 ч. 2, §10.1.2)."""
@@ -5744,7 +6013,7 @@ def unpack(data, budget):
             rels_raw[""] = raw
             pkg._rels_raw[""] = raw
             continue
-        if "/_rels/" in name and name.endswith(".rels"):
+        if ("/_rels/" in name or name.startswith("_rels/")) and name.endswith(".rels"):
             owner = _owner_of_rels(name)
             rels_raw[owner] = raw
             pkg._rels_raw[owner] = raw
@@ -5753,9 +6022,10 @@ def unpack(data, budget):
         pkg._order.append(name)
 
     if content_types_xml is not None:
-        _parse_content_types(content_types_xml, pkg)
+        pkg._source_types = content_types_xml
+        pkg.defaults, pkg.content_types = opc_types(content_types_xml, budget)
     for owner, raw in rels_raw.items():
-        pkg.rels[owner] = _parse_rels(raw)
+        pkg.rels[owner] = opc_relations(raw, budget)
 
     return pkg
 
@@ -5763,49 +6033,8 @@ def unpack(data, budget):
 def _owner_of_rels(rels_name):
     """'word/_rels/document.xml.rels' -> 'word/document.xml' (владелец)."""
     # путь вида <dir>/_rels/<file>.rels ; владелец = <dir>/<file>
-    head, tail = rels_name.rsplit("/_rels/", 1)
-    part = tail[:-5]                             # убрать '.rels'
-    return "%s/%s" % (head, part) if head else part
-
-
-# минимальные разборщики OPC-XML (Content_Types и rels — простые, атрибутные).
-# Свои, не etree: namespace здесь не важны, а зависимостей меньше.
-
-_ATTR = _re.compile(r'(\w+)\s*=\s*"([^"]*)"')
-
-
-def _tag_attrs(tag_text):
-    return {name: unescape(value) for name, value in _ATTR.findall(tag_text)}
-
-
-def _parse_content_types(raw, pkg):
-    text = raw.decode("utf-8", "replace")
-    for m in _re.finditer(r"<Default\b([^>]*)/?>", text):
-        a = _tag_attrs(m.group(1))
-        ext = a.get("Extension", "").lower()
-        ct = a.get("ContentType")
-        if ext and ct:
-            pkg.defaults[ext] = ct
-    for m in _re.finditer(r"<Override\b([^>]*)/?>", text):
-        a = _tag_attrs(m.group(1))
-        pn = a.get("PartName", "").lstrip("/")
-        ct = a.get("ContentType")
-        if pn and ct:
-            pkg.content_types[pn] = ct
-
-
-def _parse_rels(raw):
-    text = raw.decode("utf-8", "replace")
-    out = []
-    for m in _re.finditer(r"<Relationship\b([^>]*)/?>", text):
-        a = _tag_attrs(m.group(1))
-        rid = a.get("Id")
-        rtype = a.get("Type")
-        target = a.get("Target")
-        mode = a.get("TargetMode")
-        if rid and rtype and target is not None:
-            out.append((rid, rtype, target, mode))
-    return out
+    directory, name = posixpath.split(rels_name)
+    return posixpath.join(posixpath.dirname(directory), name[:-5])
 
 # ---- ooxml_xml ----
 # Зарезервированное пространство имён xml: (XML Namespaces §3): префикс xml
@@ -5891,6 +6120,8 @@ class XmlNode:
 
     def set(self, name, value):
         """Установить/заменить атрибут, сохраняя позицию существующего."""
+        if name == "xmlns" or name.startswith("xmlns:"):
+            self.clear_ns_cache()
         for i, (k, _) in enumerate(self.attrs):
             if k == name:
                 self.attrs[i] = (name, value)
@@ -5943,10 +6174,10 @@ class XmlNode:
         for k, v in self.attrs:
             if k == "xmlns":
                 own = own or dict(parent_map)
-                own[""] = v
+                own[""] = unescape(v)
             elif k.startswith("xmlns:"):
                 own = own or dict(parent_map)
-                own[k[6:]] = v
+                own[k[6:]] = unescape(v)
         self._nsc = own if own is not None else parent_map
         return self._nsc
 
@@ -6002,20 +6233,49 @@ class XmlNode:
             return n
         return None
 
+    def clear_ns_cache(self):
+        stack = [self]
+        while stack:
+            node = stack.pop()
+            node._nsc = None
+            stack.extend(node.children)
+
+    def attribute_key(self, uri, local):
+        if not uri:
+            return local
+        mapping = self.ns_map()
+        for key, _value in self.attrs:
+            prefix, colon, name = key.partition(":")
+            if colon and name == local and (prefix == "xml" and uri == _XML_NS
+                                            or mapping.get(prefix) == uri):
+                return key
+        return None
+
+    def qualified_name(self, uri, local, preferred, attribute=False):
+        if not uri:
+            return local
+        if uri == _XML_NS:
+            return "xml:" + local
+        if attribute:
+            key = self.attribute_key(uri, local)
+            if key:
+                return key
+        mapping = self.ns_map()
+        for prefix, value in mapping.items():
+            if value == uri and (prefix or not attribute):
+                return prefix + ":" + local if prefix else local
+        preferred = preferred or "ns"
+        prefix = preferred
+        suffix = 0
+        while prefix in mapping:
+            suffix += 1
+            prefix = preferred + str(suffix)
+        self.set("xmlns:" + prefix, xml_attr(uri))
+        return prefix + ":" + local
+
     def get_ns(self, uri, local, default=None):
-        """Атрибут с пространством имён (например r:id, xml:space)."""
-        nsmap = self.ns_map()
-        for k, v in self.attrs:
-            pos = k.find(":")
-            if pos < 0:
-                continue
-            prefix, lname = k[:pos], k[pos + 1:]
-            if lname != local:
-                continue
-            au = _XML_NS if prefix == "xml" else nsmap.get(prefix)
-            if au == uri:
-                return unescape(v) if (v and "&" in v) else v
-        return default
+        key = self.attribute_key(uri, local)
+        return self.get(key, default) if key is not None else default
 
     def elements(self):
         """Прямые потомки-элементы (без текста и raw)."""
@@ -6411,8 +6671,10 @@ def adopt_xml_nodes(parent, nodes, at=None):
         if node.is_element():
             for prefix, uri in node.ns_map().items():
                 if known.get(prefix) != uri:
-                    node.set("xmlns:" + prefix if prefix else "xmlns", uri)
-        node._nsc = None
+                    node.set("xmlns:" + prefix if prefix else "xmlns", xml_attr(uri))
+        if node.is_element() and not node.ns() and ":" not in node.tag and known.get(""):
+            node.set("xmlns", "")
+        node.clear_ns_cache()
         node.parent = parent
     index = len(parent.children) if at is None else at
     if nodes:
@@ -12266,8 +12528,7 @@ def _related_word_part(package, owner, role, rid=None):
 
 def _word_tree(editor, name):
     """Чтение для планирования операции без пометки части изменённой."""
-    cached = editor._trees.get(name)
-    return cached if cached is not None else editor._pkg.xml_tree(name)
+    return editor._read_tree(name)
 
 
 def _word_body_tree(editor):
@@ -12864,13 +13125,13 @@ def _set_word_band(editor, number, kind, variant, *, html=None, markdown=None, i
             _word_preserve_even_bands(editor, body, sections, ctx)
         _word_change_band(editor, body, sections, index, kind, variant, ctx, rid)
         _word_check_complete(budget, before)
-        editor._pkg.attach_fragment(pending)
+        changed = {owner: tree}
+        if settings_part:
+            changed[settings_part] = settings_tree
+        editor._pkg.attach_fragment(pending, changed)
     except Exception:
         budget.settle(mark)
         raise
-    editor._trees[owner] = tree
-    if settings_part:
-        editor._trees[settings_part] = settings_tree
     _word_store_numbering(editor, num_part, num_tree, num_nodes)
 
 
@@ -13060,15 +13321,14 @@ class OoxmlEditor:
     семейства core_document.Document, а это — его грань правки.)"""
 
     __slots__ = ("_pkg", "format", "_budget", "_strict", "_trees", "_shared",
-                 "_shared_tree", "_shared_part", "_shared_items", "_shared_dirty", "_read_cache", "_resized_sheets")
+                 "_shared_tree", "_shared_part", "_shared_items", "_shared_dirty", "_resized_sheets")
 
     def __init__(self, pkg, fmt, budget, strict):
         self._pkg = pkg
         self.format = fmt
         self._budget = budget
         self._strict = strict
-        self._trees = {}            # имя части -> распарсенное дерево (кэш правок)
-        self._read_cache = {}       # прочитанные части не переписываются при save
+        self._trees = pkg.trees
         self._shared = None         # индекс sharedStrings: текст -> idx
         self._shared_tree = None
         self._shared_part = None
@@ -13081,17 +13341,10 @@ class OoxmlEditor:
     #: первым, обход — пачкой по числу узлов, §22); кеш дерева — тоже пол.
     def _tree(self, name):
         self._budget.stress(1)
-        if name not in self._trees:
-            self._trees[name] = self._read_tree(name)
-        return self._trees[name]
+        return self._pkg.current_tree(name)
 
     def _read_tree(self, part):
-        tree = self._trees.get(part)
-        if tree is not None:
-            return tree
-        if part not in self._read_cache:
-            self._read_cache[part] = self._pkg.xml_tree(part)
-        return self._read_cache[part]
+        return self._pkg.current_tree(part)
 
     # -- xlsx: sharedStrings ----------------------------------------------
     def _workbook_parts(self, kind):
@@ -13395,15 +13648,10 @@ class OoxmlEditor:
     def save(self):
         """Записать все правки в пакет и запаковать -> байты."""
         self._budget.stress(1)
-        # sharedStrings дерево могло измениться
         if self._shared_dirty and self._shared_tree is not None:
-            self._pkg.set_tree(self._shared_part, self._shared_tree)
-        for name, tree in self._trees.items():
-            if name == self._shared_part and self._shared_dirty:
-                continue  # уже записан выше
-            if tree in self._resized_sheets:
-                self._fix_dimension(tree)     # dimension по занятым ячейкам
-            self._pkg.set_tree(name, tree)
+            self._trees[self._shared_part] = self._shared_tree
+        for tree in self._resized_sheets:
+            self._fix_dimension(tree)
         return self._pkg.to_bytes()
 
     def _fix_dimension(self, tree):
@@ -13748,6 +13996,8 @@ class _StructMixin:
         n = len(paras)
         if not (0 <= from_index < n) or not (0 <= to_index < n):
             raise MalformedError("paragraph index out of range")
+        if from_index == to_index:
+            return self
         node = paras[from_index]
         if _word_section_end(node) is not None:
             raise UnsupportedError("paragraph %d ends a Word section" % (from_index + 1))
@@ -13787,7 +14037,7 @@ class _StructMixin:
                 common = self._read_tree(part).first_element().first_ns(NS["p"], "cSld")
                 if common is None:
                     raise MalformedError("layout has no cSld: %s" % part)
-                layouts.append((unescape(common.get("name", "")), part))
+                layouts.append((common.get("name", ""), part))
         for index, (_, part) in enumerate(layouts, 1):
             if selector == "#%d" % index:
                 return part
@@ -13825,7 +14075,7 @@ class _StructMixin:
         budget.stress(1)
         owner = pkg.main_document()
         layout = self._slide_layout(owner, selector)
-        presentation = self._read_tree(owner)
+        presentation = parse(serialize(self._read_tree(owner)), budget)
         root = presentation.first_element()
         size = root.first_ns(NS["p"], "sldSz")
         dims = ((short_int(size.get("cx")), short_int(size.get("cy"))) if size is not None
@@ -13867,14 +14117,13 @@ class _StructMixin:
                 slide_id += 1
         entry = parse('<p:sldId xmlns:p="%s" xmlns:r="%s" id="%d" r:id="%s"/>'
                       % (NS["p"], NS["r"], slide_id, rid), budget).first_element()
-        pkg.attach_fragment(staged)
         if listing is None:
             listing = parse('<p:sldIdLst xmlns:p="%s"/>' % NS["p"], budget).first_element()
             before = next((i for i, child in enumerate(root.children) if child.is_element()
                            and child.local() not in ("sldMasterIdLst", "notesMasterIdLst", "handoutMasterIdLst")), None)
             adopt_xml_nodes(root, [listing], before)
         adopt_xml_nodes(listing, [entry])
-        self._trees[owner] = presentation
+        pkg.attach_fragment(staged, {owner: presentation})
         return len(ids) + 1
 
     def slides(self):
@@ -13931,7 +14180,7 @@ class _StructMixin:
                 any(c in "[]:*?/\\" or ord(c) < 32 for c in name)):
             raise MalformedError("invalid worksheet name: %r" % name)
         owner = pkg.main_document()
-        workbook = self._read_tree(owner)
+        workbook = parse(serialize(self._read_tree(owner)), budget)
         sheets = workbook.first_ns(_S, "workbook").first_ns(_S, "sheets")
         if sheets is None:
             raise MalformedError("workbook has no sheets element")
@@ -13984,12 +14233,11 @@ class _StructMixin:
         node = _sml_node(sheets, "sheet", [("name", xml_attr(name)), ("sheetId", str(max(ids, default=0)+1)),
                                            ("xmlns:r", NS["r"]), ("r:id", rid)])
         node.self_closing = True
-        pkg.attach_fragment(staged)
-        self._trees[part] = sheet_tree
-        if merged is not None:
-            self._trees[style_part] = merged
         adopt_xml_nodes(sheets, [node])
-        self._trees[owner] = workbook
+        changed = {part: sheet_tree, owner: workbook}
+        if merged is not None:
+            changed[style_part] = merged
+        pkg.attach_fragment(staged, changed)
         return name
 
     def delete_row(self, sheet, row):

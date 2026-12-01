@@ -45,6 +45,7 @@ import lzma as _lzma
 import math
 import math as _math
 import os
+import posixpath
 import re
 import struct
 import struct as _struct
@@ -841,6 +842,155 @@ def implied_start_point(commands):
     if base == "V" and len(source) >= 2:
         return (0.0, source[1])
     return None
+
+# ---- core_opc ----
+from xml.parsers import expat as opc_expat
+
+
+OPC_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
+OPC_RELATIONS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+_OPC_MAIN_TYPES = {
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml': "docx",
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml': "docx",
+    'application/vnd.ms-word.document.macroenabled.main+xml': "docx",
+    'application/vnd.ms-word.template.macroenabledtemplate.main+xml': "docx",
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.presentationml.template.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.presentation.macroenabled.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.slideshow.macroenabled.main+xml': "pptx",
+    'application/vnd.ms-powerpoint.template.macroenabled.main+xml': "pptx",
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml': "xlsx",
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml': "xlsx",
+    'application/vnd.ms-excel.sheet.macroenabled.main+xml': "xlsx",
+    'application/vnd.ms-excel.template.macroenabled.main+xml': "xlsx",
+}
+
+
+def opc_rels_path(owner):
+    """Путь к файлу отношений владельца. "" -> корень пакета."""
+    if not owner:
+        return "_rels/.rels"
+    if "/" in owner:
+        head, tail = owner.rsplit("/", 1)
+        return "%s/_rels/%s.rels" % (head, tail)
+    return "_rels/%s.rels" % owner
+
+
+def part_target(owner, part):
+    """Ссылка на часть относительно каталога владельца отношения."""
+    return posixpath.relpath(part, posixpath.dirname(owner) or ".")
+
+
+def resolve_part_target(owner, target):
+    """Внутренний Target из отношения OPC -> имя части в пакете."""
+    if target.startswith("/"):
+        return target.lstrip("/")
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(owner), target))
+    return path if path != ".." and not path.startswith("../") else ""
+
+
+def opc_records(raw, namespace, root_name, budget):
+    """Read direct OPC entries. Extension elements can contain their own vocabulary."""
+    budget.stress(1)
+    budget.stress(len(raw) // 128)
+    parser = opc_expat.ParserCreate(namespace_separator=" ")
+    depth = 0
+    records = []
+
+    def start(tag, attrs):
+        nonlocal depth
+        depth += 1
+        budget.stress(1)
+        if depth == 1 and tag != namespace + " " + root_name:
+            raise MalformedError("unexpected OPC root: %s" % tag)
+        if depth == 2:
+            uri, _, local = tag.rpartition(" ")
+            if uri == namespace:
+                records.append((local, attrs))
+
+    def end(tag):
+        nonlocal depth
+        depth -= 1
+
+    def reject_dtd(*args):
+        raise MalformedError("a document type declaration is invalid in an OPC part")
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.StartDoctypeDeclHandler = reject_dtd
+    try:
+        parser.Parse(raw, True)
+    except opc_expat.ExpatError as exc:
+        raise MalformedError("cannot read OPC %s: %s" % (root_name, exc)) from exc
+    return records
+
+
+def opc_types(raw, budget):
+    budget.stress(1)
+    defaults, overrides = {}, {}
+    for kind, attrs in opc_records(raw, OPC_TYPES, "Types", budget):
+        if kind == "Default":
+            mapping, key = defaults, attrs.get("Extension", "").casefold()
+        elif kind == "Override":
+            mapping, key = overrides, attrs.get("PartName", "").lstrip("/")
+        else:
+            continue
+        if not key or not attrs.get("ContentType") or key in mapping:
+            raise MalformedError("invalid or duplicate content type declaration: %s" % key)
+        mapping[key] = attrs["ContentType"]
+    return defaults, overrides
+
+
+def opc_relations(raw, budget):
+    budget.stress(1)
+    result, ids = [], set()
+    for kind, attrs in opc_records(raw, OPC_RELATIONS, "Relationships", budget):
+        if kind != "Relationship":
+            continue
+        rid, typ, target = attrs.get("Id"), attrs.get("Type"), attrs.get("Target")
+        if not rid or not typ or not target or rid in ids:
+            raise MalformedError("invalid or duplicate package relationship: %s" % rid)
+        ids.add(rid)
+        result.append((rid, typ, target, attrs.get("TargetMode")))
+    return result
+
+
+def opc_main_part(links):
+    main = None
+    for _, typ, target, mode in links:
+        if typ == _OFFICE_REL and mode != "External":
+            part = resolve_part_target("", target)
+            if main is not None or part in ("", ".", "..") or part.startswith("../"):
+                raise MalformedError("ambiguous or invalid officeDocument relationship")
+            main = part
+    return main
+
+
+def opc_main_format(content_type):
+    return _OPC_MAIN_TYPES.get((content_type or "").casefold())
+
+
+def opc_zip_main(archive, budget):
+    """Resolve the two metadata members with the same rules as the open editor."""
+    budget.stress(1)
+
+    def metadata(name, parse_part):
+        size = archive.getinfo(name).file_size
+        budget.charge(size)
+        try:
+            return parse_part(archive.read(name), budget)
+        finally:
+            budget.release(size)
+
+    main = opc_main_part(metadata("_rels/.rels", opc_relations))
+    if not main:
+        return None, None
+    archive.getinfo(main)
+    defaults, overrides = metadata("[Content_Types].xml", opc_types)
+    mime = overrides.get(main) or defaults.get(main.rpartition(".")[2].casefold())
+    return main, opc_main_format(mime)
 
 # ---- core_sfnt ----
 #: Точки (канон §10: типично -> тяжело-честно -> ×10).
@@ -1977,16 +2127,10 @@ class Registry(object):
 # ---------------------------------------------------------------------------
 # Распознавание формата
 # ---------------------------------------------------------------------------
-#: Основная часть пакета OOXML -> формат (§ OPC: по содержимому пакета).
-_OOXML_MAIN = (("word/", "docx"), ("ppt/", "pptx"), ("xl/", "xlsx"))
-
-
 #: Исключения чтения центрального каталога ZIP на враждебном входе: явные
 #: raise zipfile + распаковка заголовков struct + чтение. Распознавание НЕ
 #: бросает (найдено фаззингом: NotImplementedError «zip file version»).
-_ZIP_SNIFF_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile,
-                     NotImplementedError, ValueError, OSError, EOFError,
-                     struct.error, KeyError, IndexError, OverflowError)
+_ZIP_SNIFF_ERRORS = ZIP_ERRORS + (KeyError, IndexError, MalformedError)
 
 
 def sniff_document(data, organism=None):
@@ -2007,12 +2151,10 @@ def sniff_document(data, organism=None):
             organism.stress(1)
             organism.stress(len(data) // 46)   # аванс: макс. число записей
         try:
-            names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                return opc_zip_main(archive, organism if organism is not None else Budget(DEFAULT))[1]
         except _ZIP_SNIFF_ERRORS:
             return None
-        for prefix, fmt in _OOXML_MAIN:
-            if any(n.startswith(prefix) for n in names):
-                return fmt
     return None
 
 
@@ -3588,9 +3730,10 @@ class TableGrid:
     charged — байты кортизола, которые держит сетка; владелец сетки
     отпускает их, когда она умирает (`budget.release(grid.charged)`)."""
 
-    __slots__ = ("slots", "width", "height", "charged")
+    __slots__ = ("slots", "width", "height", "charged", "row_nodes")
 
-    def __init__(self):
+    def __init__(self, keep_rows=False):
+        self.row_nodes = {} if keep_rows else None
         self.slots = []
         self.width = 0
         self.height = 0
@@ -3693,6 +3836,10 @@ class _Former:
         b.stress(1)
         if self.g.height == self.ycur:
             self._add_rows(1)
+        if self.g.row_nodes is not None:
+            b.charge(SLOT_BYTES * 4)
+            self.g.charged += SLOT_BYTES * 4
+            self.g.row_nodes[self.ycur] = tr
         self._grow_downward()
         x = 0
         cells = [c for c in tr.children
@@ -3733,13 +3880,13 @@ class _Former:
         self.ycur += 1
 
 
-def form_table(node, budget):
+def form_table(node, budget, *, keep_rows=False):
     """<table> -> TableGrid по «forming a table» (WHATWG HTML §4.9.12).
 
     Кортизол сетки (grid.charged) остаётся заряженным: его отпускает
     владелец сетки, когда она больше не нужна."""
     budget.stress(1)
-    grid = TableGrid()
+    grid = TableGrid(keep_rows)
     former = _Former(grid, budget)
     pending_tfoot = []
     for child in node.children:

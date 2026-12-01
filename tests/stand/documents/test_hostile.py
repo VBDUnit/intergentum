@@ -21,6 +21,9 @@ def package(document):
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as sink:
         sink.writestr('[Content_Types].xml', CONTENT_TYPES)
+        sink.writestr('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                      '<Relationship Id="main" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+                      'officeDocument" Target="word/document.xml"/></Relationships>')
         with sink.open('word/document.xml', 'w', force_zip64=True) as part:
             document(part)
     return out.getvalue()
