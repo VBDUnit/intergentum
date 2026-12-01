@@ -575,26 +575,30 @@ class _XmlOwner:
             _отказ("this XML element has been closed")
         return self.budget
 
-    def changed(self, node, *, formula_content=False):
+    def changed(self, node, *, inserted=False):
         if self.shared_strings:
             self.document._строки = None
         if self.sheet is None:
             return
-        if formula_content:
-            pending = [node]
+
+        # A new subtree can introduce formulas. Changing text or an attribute
+        # only changes a formula if the edited node belongs to that formula.
+        if inserted and not node.matches(_S, "f"):
+            self.live().stress(len(node.children) + 1)
+            pending = node.elements()
             while pending:
                 item = pending.pop()
                 self.live().stress(len(item.children) + 1)
                 if item.matches(_S, "f"):
-                    self.sheet._pending_formulas.add(item)
-                pending.extend(child for child in item.children if child.kind == _ЭЛ)
-            ancestor = node
-            while ancestor is not None:
-                self.live().stress(1)
-                if ancestor.matches(_S, "f"):
-                    self.sheet._pending_formulas.add(ancestor)
-                    break
-                ancestor = ancestor.parent
+                    self.sheet._formula_changed(item)
+                pending.extend(item.elements())
+        ancestor = node
+        while ancestor is not None:
+            self.live().stress(1)
+            if ancestor.matches(_S, "f"):
+                self.sheet._formula_changed(ancestor)
+                break
+            ancestor = ancestor.parent
         while node is not None:
             self.live().stress(1)
             if node.matches(_S, "sheetData"):
@@ -650,6 +654,8 @@ class OfficeXmlElement:
         key = _xml_in_scope(self._node, uri, local, attribute=True)
         raw = _экр(value).replace("\r", "&#13;").replace("\n", "&#10;").replace("\t", "&#9;")
         old = self._node.get_raw(key)
+        if old is not None and _снять_экр(old) == value:
+            return
         owner.live().charge(max(0, len(raw) - len(old)) * 4 if old is not None else 64 + 4 * (len(key) + len(raw)))
         self._node.set(key, raw)
         owner.changed(self._node)
@@ -746,13 +752,13 @@ class OfficeXmlElement:
         children = self._node.children
         old = children[0].text if children and children[0].kind == _ТЕКСТ else None
         owner.live().charge(max(0, len(raw) - len(old)) * 4 if old is not None else 64 + 4 * len(raw))
-        if old == raw or (old is None and not value):
+        if (old is not None and _снять_экр(old) == value) or (old is None and not value):
             return
         if children and children[0].kind == _ТЕКСТ:
             children.pop(0).parent = None
         if value:
             добавить(self._node, _ooxml.XmlNode(_ТЕКСТ, text=raw), 0)
-        owner.changed(self._node, formula_content=True)
+        owner.changed(self._node)
 
     @typhon_visible("Append a newly created element as the last child. It becomes part of this tree.")
     def append(self, element: "OfficeXmlElement") -> None:
@@ -800,7 +806,7 @@ class OfficeXmlElement:
         _ooxml.adopt_xml_nodes(self._node, [element._node], offset)
         source.budget = None
         source.parent = target
-        target.changed(element._node, formula_content=True)
+        target.changed(element._node, inserted=True)
 
     @typhon_release
     def close(self) -> None:
@@ -4773,6 +4779,13 @@ class Worksheet:
                 return _текст_узла(f), r, c
         return None
 
+    def _formula_changed(self, formula):
+        cell = formula.parent
+        if cell is not None and cell.matches(_S, "c"):
+            self.milieu.organism.stress(len(cell.children) + 1)
+            _очистить_значение(cell, сохранить_формулу=True)
+            self._pending_formulas.add(formula)
+
     def _перед_записью(self):
         for formula in self._pending_formulas:
             self.milieu.organism.stress(1)
@@ -5220,9 +5233,9 @@ class Worksheet:
         self._сдвиг(1, self._int(idx, "idx"), -self._int(amount, "amount"))
 
 
-def _очистить_значение(у):
+def _очистить_значение(у, *, сохранить_формулу=False):
     for д in _сдети(у):
-        if _лок(д) in ("v", "f", "is"):
+        if д.matches(_S, "v") or д.matches(_S, "is") or (not сохранить_формулу and д.matches(_S, "f")):
             убрать(д)
     задать(у, "t", None)
 

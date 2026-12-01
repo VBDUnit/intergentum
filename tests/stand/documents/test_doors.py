@@ -241,6 +241,50 @@ wb.save({path!r})
             self.assertEqual(cell.findtext('{*}f'), 'OTHERFUNC(1,2)')
             self.assertEqual(cell.findtext('{*}v'), '42')
 
+    async def test_changing_a_formula_invalidates_its_cached_result(self):
+        from modules.documents import engine
+        markup = '<workbook><sheet name="Data"><md>| =SUM(1,2) |</md></sheet></workbook>'
+        base = engine.create(markup, to='xlsx', markup='html', formulas=True)
+        part = 'xl/worksheets/sheet1.xml'
+        fixture = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(base)) as source, zipfile.ZipFile(fixture, 'w') as target:
+            for name in source.namelist():
+                data = source.read(name)
+                if name == part:
+                    root = ET.fromstring(data)
+                    cell = root.find('.//{*}c[@r="A1"]')
+                    cell.set('t', 'str')
+                    value = cell.find('{*}v')
+                    if value is None:
+                        value = ET.SubElement(cell, cell.tag[:-1] + 'v')
+                    value.text = 'cached'
+                    data = ET.tostring(root, encoding='utf-8')
+                target.writestr(name, data)
+        path = self.work + '/cache.xlsx'
+        for change, formula, cached in (
+                ('cell.element.find("x:f").text = "SUM(3,4)"', 'SUM(3,4)', None),
+                ('cell.value = "=SUM(3,4)"', 'SUM(3,4)', None),
+                ('cell.element.find("x:f").text = "SUM(1,2)"', 'SUM(1,2)', 'cached'),
+                ('cell.element.set("s", "0")', 'SUM(1,2)', 'cached')):
+            with self.subTest(change=change):
+                self.put('cache.xlsx', fixture.getvalue())
+                result = await self.run_script(f"""
+from openpyxl import load_workbook
+wb = load_workbook({path!r})
+cell = wb.active["A1"]
+{change}
+wb.save({path!r})
+reopened = load_workbook({path!r}, data_only=True)
+assert reopened.active["A1"].value == {cached!r}
+print("cache verified")
+""", 'Documents')
+                self.assertIn('cache verified', result)
+                with zipfile.ZipFile(path) as saved:
+                    cell = ET.fromstring(saved.read(part)).find('.//{*}c[@r="A1"]')
+                    self.assertEqual(cell.findtext('{*}f'), formula)
+                    self.assertEqual(cell.findtext('{*}v'), cached)
+                    self.assertEqual(cell.get('t'), 'str' if cached else None)
+
     async def test_svg_picture_in_word_and_powerpoint(self):
         svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><circle cx="5" cy="5" r="4"/></svg>'
         self.put('test image.svg', svg)
