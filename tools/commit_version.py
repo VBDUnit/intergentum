@@ -20,7 +20,7 @@ VERSION_FILE = 'kernel/__init__.py'
 TABLES = ('kernel_table.toml', 'modules_table.toml')
 GENERATED = (VERSION_FILE, *TABLES)
 PROGRAM_PATHS = ('kernel/', 'sync/', 'modules/', 'launch/', 'launch.sh', 'launch.bat', 'launch.command',
-                 'modules_table.toml')
+                 'modules_table.toml', 'pyproject.toml', 'tools/intergentum_build.py')
 FIRST_VERSION = '0.1.0'
 VERSION_FORMAT = re.compile(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}')
 # Предел штатного запуска в отдельном процессе. Включает загрузку модулей и завершение после закрытия stdin.
