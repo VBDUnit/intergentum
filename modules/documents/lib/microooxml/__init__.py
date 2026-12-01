@@ -13043,7 +13043,7 @@ def _insert_word_markup(editor, *, html=None, markdown=None, after_heading=None,
         separator = _word_nodes("<w:p><w:pPr/></w:p>", budget)[0] if transfer_break else None
         _word_check_complete(budget, since)
         editor._pkg.attach_fragment(package)
-    except Exception:
+    except Exception:  # широкий: вернуть резерв операции и передать исходную ошибку вызывающему
         budget.settle(mark)
         raise
     if transfer_break is not None:
@@ -13269,7 +13269,7 @@ def _set_word_band(editor, number, kind, variant, *, html=None, markdown=None, i
         if settings_part:
             changed[settings_part] = settings_tree
         editor._pkg.attach_fragment(pending, changed)
-    except Exception:
+    except Exception:  # широкий: вернуть резерв операции и передать исходную ошибку вызывающему
         budget.settle(mark)
         raise
     _word_store_numbering(editor, num_part, num_tree, num_nodes)

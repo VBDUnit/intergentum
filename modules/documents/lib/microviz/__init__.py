@@ -27406,7 +27406,7 @@ def _insert_word_markup(editor, *, html=None, markdown=None, after_heading=None,
         separator = _word_nodes("<w:p><w:pPr/></w:p>", budget)[0] if transfer_break else None
         _word_check_complete(budget, since)
         editor._pkg.attach_fragment(package)
-    except Exception:
+    except Exception:  # широкий: вернуть резерв операции и передать исходную ошибку вызывающему
         budget.settle(mark)
         raise
     if transfer_break is not None:
@@ -27632,7 +27632,7 @@ def _set_word_band(editor, number, kind, variant, *, html=None, markdown=None, i
         if settings_part:
             changed[settings_part] = settings_tree
         editor._pkg.attach_fragment(pending, changed)
-    except Exception:
+    except Exception:  # широкий: вернуть резерв операции и передать исходную ошибку вызывающему
         budget.settle(mark)
         raise
     _word_store_numbering(editor, num_part, num_tree, num_nodes)
@@ -35512,9 +35512,9 @@ def _paginate_with_bands(items, document, context, max_pages, parsed, warn, *, o
     """Разбить тело с учётом колонтитулов и уточнить поля по полученным страницам."""
     org.stress(1)
     options = dict(max_pages=max_pages, balance=not document.settings.no_column_balance,
-                   footnote_separator=_FOOTNOTE_SEPARATOR_PT, org=org)
+                   footnote_separator=_FOOTNOTE_SEPARATOR_PT)
     if not document.headers:
-        return paginate(items, document.sections, **options), {}
+        return paginate(items, document.sections, org=org, **options), {}
 
     total, bookmarks, paragraph_ends, section_counts = 1, {}, {}, {}
     seen = set()
@@ -35555,7 +35555,7 @@ def _paginate_with_bands(items, document, context, max_pages, parsed, warn, *, o
 
     while True:
         org.stress(2 ** min(iteration, 64))
-        pages = paginate(items, document.sections, body_bounds=bounds_for, **options)
+        pages = paginate(items, document.sections, body_bounds=bounds_for, org=org, **options)
         paragraph_ends, section_counts = {}, {}
         count = 0
         for page in pages:
