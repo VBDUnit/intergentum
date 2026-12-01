@@ -15,6 +15,8 @@
 останова — наблюдатель на следующем вызове прерывает рендер исключением, как велит либа."""
 from contextlib import contextmanager
 
+from dataclasses import asdict
+
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.multimodal import (END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter, EffectorInputError,
                                ExternalClass, Field)
@@ -304,6 +306,7 @@ def effectors(settings):
                               Field('hardware', 'bool', default=False),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('color_samples', 'str', default=settings.viewport.color_samples),
+                              Field('frame_warnings', 'dict', default=asdict(settings.frame_warnings)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
                               Field('seed', 'int', default=0),
                               Field('work_budget_multiplier', 'float', default=settings.render.work_budget_multiplier),

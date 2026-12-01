@@ -17,6 +17,8 @@ import contextlib
 import math
 
 from kernel.entities.chunks import TextChunk
+from dataclasses import asdict
+
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.multimodal import (END_OF_STREAM, EXECUTION_POOL_ONLY, AsyncEffectorSession, Converter,
@@ -364,6 +366,7 @@ def effectors(settings):
                               Field('hardware', 'bool', default=bool(settings.viewport.hardware)),
                               Field('default_views', 'list', default=list(settings.viewport.views)),
                               Field('color_samples', 'str', default=settings.viewport.color_samples),
+                              Field('frame_warnings', 'dict', default=asdict(settings.frame_warnings)),
                               Field('engine', 'str', default=''), Field('samples', 'int', default=1),
                               Field('focus', 'str', default=''), Field('projection', 'str', default='ORTHO'),
                               Field('manifest_limit', 'int', default=0), Field('layout', 'str', default=''),

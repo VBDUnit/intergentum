@@ -8,6 +8,17 @@ description: Composes 3D shots with camera placement, perspective, lens and fram
 
 Choose a shot in which the intended feature reads first and the rest of the scene supports it. Start with the aspect ratio of the final image.
 
+## Choosing an operation
+
+To fit a subject, load `threed-rendering` and use `frame_objects`. For several camera candidates, compare the named cameras in one render call.
+
+Before writing a manual implementation, use `list_tools()` to find the group, then `list_tools(group=…)` for its tools. For a script, inspect
+`describe_package(package="ThreeD", section="bpy_view")` for supported calls and signatures.
+Omit `section` for the package index. Use a ready tool or command when it covers the operation.
+Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
+For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
+Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
+
 ## Runnable examples
 
 When you need a starting point, use the installed folder from the skill-load message.
@@ -27,7 +38,6 @@ This skill grants ThreeD for run_python and describe_package, and blender for ru
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
-Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — the opening is visible”.
 If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the revised crop cuts off its rim, repeat the corrected camera adjustment with `scene="scene (2).m3d"`, the input to that batch. In `run_python`, attach that same file and load it before editing.

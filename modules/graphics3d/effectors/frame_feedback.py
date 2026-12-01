@@ -5,6 +5,7 @@ from math import isqrt
 from modules.graphics3d.lib.micro3d.scene.lights import hash32, r2_shift
 
 from kernel.entities.meta import AREA_SEMILOCAL
+from modules.graphics3d.schema import FrameWarningSettings
 from modules.graphics3d.lib import micro3d_masks as masks
 
 FEEDBACK_KEY = 'graphics3d.frame_feedback'
@@ -27,8 +28,8 @@ def positions(width, height):
             yield left + (bits & 65535) * (right - left) // 65536, top + (bits >> 16) * (bottom - top) // 65536
 
 
-def central_span(hist, total):
-    cut = total * 0.01
+def central_span(hist, total, tail_percent):
+    cut = total * tail_percent / 100
     low = high = 0
     for i, weight in enumerate(hist):
         low += weight
@@ -41,7 +42,9 @@ def central_span(hist, total):
     return j - i
 
 
-def observation(pixel, width, height):
+def observation(pixel, width, height, thresholds=None):
+    thresholds = thresholds or FrameWarningSettings()
+    luminance = [0] * 256
     channels = [[0] * 256 for _ in range(3)]
     total = dark = bright = count = 0
     for x, y in positions(width, height):
@@ -54,20 +57,23 @@ def observation(pixel, width, height):
         channels[1][g] += a
         channels[2][b] += a
         luma = (54*r + 183*g + 19*b) >> 8
-        if luma >= 247:
+        luminance[luma] += a
+        if luma >= thresholds.bright_luma:
             bright += a
-        if luma <= 8:
+        if luma <= thresholds.dark_luma:
             dark += a
     if not total:
         return 'No visible pixels in the sample.'
-    if count < min(32, width * height):
+    if count < min(thresholds.min_visible_samples, width * height):
         return ''
-    if bright >= 0.99 * total:
+    if 100 * bright >= thresholds.extreme_percent * total:
         return 'Almost all sampled visible pixels are very bright.'
-    if dark >= 0.99 * total:
+    if 100 * dark >= thresholds.extreme_percent * total:
         return 'Almost all sampled visible pixels are very dark.'
-    if max(central_span(hist, total) for hist in channels) <= 4:
+    if max(central_span(hist, total, thresholds.uniform_tail_percent) for hist in channels) <= thresholds.uniform_span:
         return 'Almost all sampled visible pixels have nearly the same colour.'
+    if central_span(luminance, total, thresholds.contrast_tail_percent) <= thresholds.contrast_span:
+        return 'The sampled frame has low luminance contrast. Check whether this is intentional.'
     return ''
 
 
@@ -130,8 +136,9 @@ def frame_feedback(chunk, data, picture, frames, shots, parameters, *, budget, b
             with budget.scope():
                 budget.stress()
                 budget.stress_amount(min(width * height, SAMPLE_LIMIT) / 256)
-                budget.charge(32 * 1024)  # Three fixed-size histograms, integer bins and references.
-                note = observation(pixel, width, height)
+                budget.charge(48 * 1024)  # Four fixed-size histograms, integer bins and references.
+                thresholds = FrameWarningSettings(**parameters.get('frame_warnings', {}))
+                note = observation(pixel, width, height, thresholds)
         grid = mode == 'always' or (mode == 'auto' and not technical and (note or not (series or len(frames) > 1)))
         if not note and not grid:
             continue

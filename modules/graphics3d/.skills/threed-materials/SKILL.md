@@ -8,6 +8,16 @@ description: Authors and checks 3D surface finishes, material assignments, proce
 
 Identify the exposed layer and the scale at which its features will be seen. Use a named material on a representative object, inspect it under a stable key, then verify the assignment on the final model.
 
+## Choosing an operation
+
+Use `set_material` for a surface finish or `set_material_nodes` for a node graph. Use a script for a rule shared by several assignments.
+
+Before writing a manual implementation, use `list_tools()` to find the group, then `list_tools(group=…)` for its tools. For a script, inspect
+`describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
+Omit `section` for the package index. Use a ready tool or command when it covers the operation.
+Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
+For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
+
 ## Runnable examples
 
 List the installed skill's `scripts/` with `list_dir`, or open [scripts/INDEX.md](scripts/INDEX.md). Read the matching script and pass its text to `run_python(packages="ThreeD")`. Bind the input scene for reading and a fresh destination for writing. The index includes visual comparisons and alternative finishes.

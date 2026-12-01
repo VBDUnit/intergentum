@@ -97,7 +97,7 @@ async def apply_steps(scene, steps):
     source = await m3d_of(chunk, fmt)
     made = await effector('processor_model_apply').invoke_async(source, {'steps': list(steps)})
     result = named(made, stem(chunk, scene))
-    lines = [changed_text(visible(chunk) or scene, result)]
+    lines = [changed_text(visible(chunk) or scene)]
     return '\n'.join(lines + report_text(made)), result
 
 

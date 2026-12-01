@@ -8,6 +8,18 @@ description: Diagnoses what looks wrong in a 3D scene or render by comparing geo
 
 Locate a visible defect and make a test that identifies its cause. Judge the result against the task and its references. Record the scene version, camera and image used as evidence.
 
+## Choosing an operation
+
+For a missing subject, use `analyze_model` from `threed-looking` with the subject and camera before changing the scene.
+
+Before writing a manual implementation, use `list_tools()` to find the group, then `list_tools(group=…)` for its tools. For a script, inspect
+`describe_package(package="ThreeD", section="check")` for supported calls and signatures.
+Omit `section` for the package index. Use a ready tool or command when it covers the operation.
+Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
+For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
+At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call (load `threed-looking`). Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
+Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
+
 ## Runnable examples
 
 When you need a starting point, use the installed folder from the skill-load message.
@@ -32,7 +44,6 @@ This skill grants ThreeD for run_python and describe_package, and blender for ru
 For a review, load the named attachment and combine related observations in one short script.
 Print the relevant measurements. If a correction is requested, group 2–5 linked edits (at most 10, including loops), save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
-Use the dedicated tool there, or when the facade lacks the operation you need.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 When reporting a defect, identify the exact attachment that still meets the requirement and what you checked there. For example, if the opening is visible in `scene (2).m3d` and the camera clips it in `scene (3).m3d`, report both names and identify (2) as the input for correcting the camera. Use the actual names from the feed. If a summary leaves the version uncertain, inspect that camera view.
 

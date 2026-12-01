@@ -21,8 +21,23 @@ class PixelFeedbackTests(unittest.TestCase):
         for gray, note in ((255, 'very bright'), (0, 'very dark'), (120, 'same colour')):
             self.assertIn(note, observation(lambda x,y: (gray,gray,gray,255), 20, 20))
         self.assertIn('No visible', observation(lambda x,y: (255,255,255,0), 20, 20))
-        # Equiluminant chromatic detail survives the neutral low-contrast check.
-        self.assertEqual('', observation(lambda x,y: (255,0,0,255) if x%2 else (0,75,0,255), 300, 311))
+        # Equiluminant colours trigger the luma warning, while remaining distinct in RGB.
+        self.assertIn('low luminance contrast', observation(lambda x,y: (255,0,0,255) if x%2 else (0,75,0,255), 300, 311))
+
+    def test_contrast_boundary_and_settings(self):
+        from modules.graphics3d.effectors.frame_feedback import observation
+        from modules.graphics3d.schema import FrameWarningSettings
+
+        def note(span, **options):
+            def pixel(x, y):
+                value = 180 + (x % 2) * span
+                return value, value, value, 255
+            return observation(pixel, 10, 10, FrameWarningSettings(**options))
+
+        self.assertIn('low luminance contrast', note(32))
+        self.assertEqual('', note(33))
+        self.assertEqual('', note(29, contrast_span=28))
+        self.assertIn('very bright', note(32, bright_luma=180))
 
     def test_format_series_engine_and_channel_order(self):
         from modules.graphics3d.effectors.frame_feedback import frame_feedback, FEEDBACK_KEY

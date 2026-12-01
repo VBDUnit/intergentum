@@ -77,6 +77,48 @@ edge_angle = 30.0
 #@ default = 0.0001
 sketch_tolerance = 0.0001
 
+[frame_warnings]
+#@ title = { ru = "Верхняя граница тёмного пикселя", en = "Dark pixel upper bound" }
+#@ min = 0
+#@ max = 255
+#@ default = 8
+dark_luma = 8
+#@ title = { ru = "Нижняя граница светлого пикселя", en = "Bright pixel lower bound" }
+#@ min = 0
+#@ max = 255
+#@ default = 247
+bright_luma = 247
+#@ title = { ru = "Доля светлых или тёмных пикселей для предупреждения, %", en = "Bright or dark coverage for a warning, %" }
+#@ min = 0.01
+#@ max = 100.0
+#@ default = 99.0
+extreme_percent = 99.0
+#@ title = { ru = "Максимальный размах каналов однородного кадра", en = "Maximum channel span for a uniform frame" }
+#@ min = 0
+#@ max = 255
+#@ default = 4
+uniform_span = 4
+#@ title = { ru = "Отсечение с каждого края распределения цвета, %", en = "Trim from each colour channel tail, %" }
+#@ min = 0.0
+#@ max = 49.0
+#@ default = 1.0
+uniform_tail_percent = 1.0
+#@ title = { ru = "Максимальный размах яркости при слабом контрасте", en = "Maximum luma span for a low contrast warning" }
+#@ min = 0
+#@ max = 255
+#@ default = 32
+contrast_span = 32
+#@ title = { ru = "Отсечение с каждого края распределения яркости, %", en = "Trim from each luma tail, %" }
+#@ min = 0.0
+#@ max = 49.0
+#@ default = 5.0
+contrast_tail_percent = 5.0
+#@ title = { ru = "Минимум видимых проб для предупреждения", en = "Minimum visible samples for a warning" }
+#@ min = 1
+#@ max = 64000
+#@ default = 32
+min_visible_samples = 32
+
 [viewport]
 #@ title = { ru = "Образцы цвета готового вида", en = "Finished view colour samples" }
 #@ help = { ru = "auto — одиночный обычный кадр и подозрительные виды серии; always — все виды; off — скрыть сетку.", en = "auto shows single scene-lit frames and suspect series views; always shows every grid; off hides the grid." }

@@ -1,5 +1,7 @@
 # Runnable threed-rendering examples
 
+Use `frame_objects` to fit the subject. Save linked studio edits in a short ThreeD script, then call `render_scene` separately with the saved scene and e.g. `camera="Hero,Top"` for both frames.
+
 Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
 
 The studio fixture comes from `threed-rendering/scripts/prepare_studio_render_scene.py`. The plate comes from `threed-cad/scripts/extrude_dimensioned_profile.py`. Load the corresponding skill to read its fixture, or use your own named scene as described in the script.
@@ -13,6 +15,11 @@ The studio fixture comes from `threed-rendering/scripts/prepare_studio_render_sc
 ![Shaded preview and material-ID proof of the same view](../assets/comparison.png)
 
 Left shows studio lighting. Right identifies the assigned surfaces, independent of the light. For constructing finishes load `threed-materials`.
+
+For the studio fixture example, bind `destination` to a writable folder. The script saves
+`prepare_studio_render_scene.m3d` inside it. With `destination=out`, the next call is
+`render_scene(scene="out/prepare_studio_render_scene.m3d", camera="Hero", engine="EEVEE")`.
+When rendering an existing subject, start from its verified scene and reuse only the setup you need.
 
 ## Studio studies
 

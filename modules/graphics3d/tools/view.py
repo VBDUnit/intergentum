@@ -33,13 +33,13 @@ DESCRIPTION = {
           'материалы раскрашены и подписаны теми же короткими именами и цветами, что в отчётах тулов: сверьте отчёт с '
           'картинкой и берите имя с картинки в следующее действие. Без разметки (markup=false) — нормальное качество: '
           'материалы, лампы и мир сцены. Стандартные виды собираются в коллаж; камеры и виды можно смешивать '
-          'для отдельных кадров. layout задаёт форму выдачи. hardware включает GPU-рендерер с резервом на сканлайне. Отвечает '
+          'для отдельных кадров. layout задаёт форму выдачи. Для быстрого просмотра используйте GPU (hardware=true), резерв — сканлайн. Отвечает '
           'картинкой и списком: короткое имя — объект, цвет, пиксели. Финальный кадр — render_scene.',
     'en': 'A test render of the scene — a look after an edit. With markup (the default) faces, surfaces, parts or '
           'materials are coloured and labelled with the same short names and colours as in tool reports: check the '
           'report against the picture and take a name from the picture into the next action. Without markup '
           '(markup=false) — normal quality: the scene materials, lamps and world. Standard views make a labelled '
-          'collage. Mix cameras and views for separate frames, or choose the output with layout. hardware enables the GPU renderer with '
+          'collage. Mix cameras and views for separate frames, or choose the output with layout. Use the GPU (hardware=true) for fast previews with '
           'scanline fallback. Answers with the picture and a list: short name — '
           'object, colour, pixels. A final frame — render_scene.',
 }
@@ -57,8 +57,8 @@ VIEWS_HELP = {'ru': 'ракурсы через запятую, как в Blender
                     'camera:Cam selects a camera'}
 MARKUP_HELP = {'ru': 'true — разметка с подписями (по умолчанию); false — нормальное качество',
                'en': 'true — markup with labels (the default); false — normal quality'}
-HARDWARE_HELP = {'ru': 'true — GPU-рендерер с резервом на сканлайне, false — сканлайн',
-                 'en': 'true — GPU renderer with scanline fallback, false — scanline'}
+HARDWARE_HELP = {'ru': 'true — быстрый просмотр на GPU с резервом на сканлайне. Выберите false для проверки подозрительного кадра на сканлайне',
+                 'en': 'true for fast GPU previews with scanline fallback. Use false to check a suspect frame on scanline'}
 CAMERA_HELP = {'ru': 'имя камеры или список через запятую, имя с запятой заключите в двойные кавычки',
                'en': 'camera name or comma-separated list, with double quotes around names containing commas'}
 LAYOUT_HELP = {'ru': 'frames — отдельный файл на ракурс, collage — один коллаж',
