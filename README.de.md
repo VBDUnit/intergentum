@@ -14,7 +14,19 @@
 
 ## Schnellstart
 
-Laden Sie das Repository herunter. Zum Starten brauchen Sie **Python 3.11 oder neuer**. Drittanbieterpakete sind nicht erforderlich.
+Zum Starten brauchen Sie **Python 3.11 oder neuer**. Drittanbieterpakete sind nicht erforderlich.
+
+Installieren Sie Intergentum von PyPI und starten Sie es im Terminal.
+
+```sh
+pip install intergentum
+intergentum
+```
+
+<details>
+<summary><b>Aus dem Quellcode starten</b></summary>
+
+Laden Sie das Repository herunter.
 
 | Plattform | Start im Hauptverzeichnis des Repositorys |
 |---|---|
@@ -22,7 +34,9 @@ Laden Sie das Repository herunter. Zum Starten brauchen Sie **Python 3.11 oder n
 | macOS | Öffnen Sie `launch.command` |
 | Linux | Führen Sie `./launch.sh` aus |
 
-Das Skript findet Python und öffnet die Oberfläche im Browser.
+</details>
+
+Die Weboberfläche öffnet sich im Browser.
 
 1. Wählen Sie unter **Files and settings** den Eintrag `inference`. Binden Sie rechts ein lokales Modell oder einen KI-Anbieter in der Cloud an.
 2. Ziehen Sie die Arbeitsfläche mit der linken oder mittleren Maustaste und zoomen Sie mit dem Mausrad. Klicken Sie im Feld **Hello!** auf **Create agent** und schreiben Sie dem neuen Agenten im Chat.

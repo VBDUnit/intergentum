@@ -14,7 +14,19 @@
 
 ## 快速开始
 
-下载此仓库。启动只需 **Python 3.11 或更高版本**，无需安装第三方软件包。
+启动只需 **Python 3.11 或更高版本**，无需安装第三方软件包。
+
+在终端中依次运行以下命令，从 PyPI 安装并启动 Intergentum。
+
+```sh
+pip install intergentum
+intergentum
+```
+
+<details>
+<summary><b>从源码启动</b></summary>
+
+下载此仓库。
 
 | 平台 | 在仓库根目录中启动 |
 |---|---|
@@ -22,7 +34,9 @@
 | macOS | 打开 `launch.command` |
 | Linux | 执行 `./launch.sh` |
 
-脚本会找到 Python，并在浏览器中打开界面。
+</details>
+
+启动后，浏览器会自动打开 Web 界面。
 
 1. 在 **Files and settings** 面板中选择 `inference`，然后在右侧面板中接入本地模型或云端 AI 服务。
 2. 按住鼠标左键或中键拖动画布，滚动鼠标滚轮以缩放。在 **Hello!** 面板中点击 **Create agent**，然后在新建的聊天中给智能体发消息。

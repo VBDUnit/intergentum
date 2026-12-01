@@ -14,7 +14,19 @@
 
 ## Inicio rápido
 
-Descarga el repositorio. Para arrancar necesitas **Python 3.11 o posterior**. No hacen falta paquetes de terceros.
+Para arrancar necesitas **Python 3.11 o posterior**. No hacen falta paquetes de terceros.
+
+Instala Intergentum desde PyPI y ejecútalo en la terminal.
+
+```sh
+pip install intergentum
+intergentum
+```
+
+<details>
+<summary><b>Ejecutar desde el código fuente</b></summary>
+
+Descarga el repositorio.
 
 | Plataforma | Inicio desde la raíz del repositorio |
 |---|---|
@@ -22,7 +34,9 @@ Descarga el repositorio. Para arrancar necesitas **Python 3.11 o posterior**. No
 | macOS | Abre `launch.command` |
 | Linux | Ejecuta `./launch.sh` |
 
-El script localiza Python y abre la interfaz en tu navegador.
+</details>
+
+La interfaz web se abre en tu navegador.
 
 1. En el panel **Files and settings**, selecciona `inference`. En el panel derecho, conecta un modelo local o un proveedor de IA en la nube.
 2. Arrastra el lienzo con el botón izquierdo o central del ratón y usa la rueda para acercar o alejar la vista. En el panel **Hello!**, pulsa **Create agent** y escríbele al nuevo agente en el chat.

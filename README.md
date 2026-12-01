@@ -14,7 +14,19 @@
 
 ## Quick start
 
-Download the repository. Intergentum requires **Python 3.11 or later** and runs without third-party packages.
+Intergentum requires **Python 3.11 or later** and runs without third-party packages.
+
+Install Intergentum from PyPI, then start it from your terminal.
+
+```sh
+pip install intergentum
+intergentum
+```
+
+<details>
+<summary><b>Run from source</b></summary>
+
+Download the repository.
 
 | Platform | Launch from the repository root |
 |---|---|
@@ -22,7 +34,9 @@ Download the repository. Intergentum requires **Python 3.11 or later** and runs 
 | macOS | Open `launch.command` |
 | Linux | Run `./launch.sh` |
 
-The script finds Python and opens the interface in your browser.
+</details>
+
+The web interface opens in your browser.
 
 1. Select `inference` in **Files and settings**. Use the right-hand panel to connect a local model or a cloud AI provider.
 2. Drag the canvas with the left or middle mouse button and zoom with the scroll wheel. In the **Hello!** panel, click **Create agent** and type a message in the new chat.

@@ -14,7 +14,19 @@
 
 ## Démarrage rapide
 
-Téléchargez le dépôt. Pour démarrer, il suffit de disposer de **Python 3.11 ou d’une version ultérieure**. Aucun paquet tiers n’est requis.
+Pour démarrer, il suffit de disposer de **Python 3.11 ou d’une version ultérieure**. Aucun paquet tiers n’est requis.
+
+Installez Intergentum depuis PyPI, puis lancez-le dans votre terminal.
+
+```sh
+pip install intergentum
+intergentum
+```
+
+<details>
+<summary><b>Lancer depuis les sources</b></summary>
+
+Téléchargez le dépôt.
 
 | Système | Lancement depuis la racine du dépôt |
 |---|---|
@@ -22,7 +34,9 @@ Téléchargez le dépôt. Pour démarrer, il suffit de disposer de **Python 3.11
 | macOS | Ouvrez `launch.command` |
 | Linux | Exécutez `./launch.sh` |
 
-Le script trouve Python et ouvre l’interface dans votre navigateur.
+</details>
+
+L’interface web s’ouvre dans votre navigateur.
 
 1. Dans le panneau **Files and settings**, sélectionnez `inference`. Dans le panneau de droite, connectez un modèle local ou un fournisseur d’IA dans le cloud.
 2. Déplacez le canevas en maintenant le bouton gauche ou central de la souris et zoomez avec la molette. Dans le panneau **Hello!**, cliquez sur **Create agent** et écrivez au nouvel agent dans le chat.

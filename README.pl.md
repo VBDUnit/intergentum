@@ -14,7 +14,19 @@
 
 ## Szybki start
 
-Pobierz repozytorium. Do uruchomienia wystarczy **Python 3.11 lub nowszy**. Dodatkowe pakiety nie są potrzebne.
+Do uruchomienia wystarczy **Python 3.11 lub nowszy**. Dodatkowe pakiety nie są potrzebne.
+
+Zainstaluj Intergentum z PyPI i uruchom go w terminalu.
+
+```sh
+pip install intergentum
+intergentum
+```
+
+<details>
+<summary><b>Uruchamianie z kodu źródłowego</b></summary>
+
+Pobierz repozytorium.
 
 | Platforma | Uruchamianie z katalogu głównego repozytorium |
 |---|---|
@@ -22,7 +34,9 @@ Pobierz repozytorium. Do uruchomienia wystarczy **Python 3.11 lub nowszy**. Doda
 | macOS | Otwórz `launch.command` |
 | Linux | Uruchom `./launch.sh` |
 
-Skrypt odnajdzie Pythona i otworzy interfejs w przeglądarce.
+</details>
+
+Interfejs otworzy się w przeglądarce.
 
 1. W panelu **Files and settings** wybierz `inference`. W panelu po prawej podłącz model lokalny lub usługę AI w chmurze.
 2. Przeciągaj planszę lewym lub środkowym przyciskiem myszy i zmieniaj powiększenie kółkiem. W panelu **Hello!** kliknij **Create agent** i napisz do nowego agenta na czacie.
