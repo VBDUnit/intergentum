@@ -23,6 +23,10 @@ hidden_mode = "ignore"
 #@ help = { ru = "Показывать такой текст с пометкой страницы. При выключении остаётся пометка.", en = "Include the text and a note with its page number. The note remains when disabled." }
 #@ default = true
 pdf_show_uncertain = true
+#@ title = { ru = "PowerPoint — текст с неустановленным контрастом", en = "PowerPoint text of uncertain contrast" }
+#@ help = { ru = "Включать цветной текст фигур, когда нельзя определить цвет букв или заливку под ними.", en = "Include colored shape text when its foreground or backing color cannot be determined." }
+#@ default = true
+pptx_show_uncertain = true
 
 [gost]
 #@ title = { ru = "Стиль ГОСТ по умолчанию", en = "Default GOST style" }

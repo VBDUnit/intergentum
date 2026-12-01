@@ -598,6 +598,42 @@ class ReadingStand(DocumentsStandCase):
                 self.assertIn(css, field.get('style'))
             self.assertEqual(''.join(second.itertext()), '<Next>')
 
+    async def test_powerpoint_text_contrast_uses_the_layout_background(self):
+        raw = self.engine.create('<presentation><slide><h1>Label</h1></slide></presentation>',
+                                 to='pptx', markup='html')
+        def foreground(xml):
+            return xml.replace(b'</a:rPr>', b'<a:solidFill><a:srgbClr val="FFFFFF"/>'
+                               b'</a:solidFill></a:rPr>', 1)
+        raw = rewrite_ooxml(raw, 'ppt/slides/slide1.xml', foreground)
+
+        def background(data, part, fill):
+            return rewrite_ooxml(data, part, lambda xml: xml.replace(
+                b'<p:spTree>', b'<p:bg><p:bgPr>' + fill + b'</p:bgPr></p:bg><p:spTree>', 1))
+
+        layout = 'ppt/slideLayouts/slideLayout2.xml'
+        slide = 'ppt/slides/slide1.xml'
+        dark = background(raw, layout, b'<a:solidFill><a:srgbClr val="151515"/></a:solidFill>')
+        light = background(dark, slide, b'<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>')
+        uncertain = background(dark, slide, b'<a:gradFill/>')
+        for fmt in ('markdown', 'html'):
+            self.assertIn('Label', self.engine.read(dark, fmt=fmt, show_uncertain=False)['text'])
+            self.assertNotIn('Label', self.engine.read(light, fmt=fmt)['text'])
+            self.assertIn('Label', self.engine.read(uncertain, fmt=fmt)['text'])
+            self.assertNotIn('Label', self.engine.read(uncertain, fmt=fmt, show_uncertain=False)['text'])
+        # A local shape fill wins over the canvas. A run highlight wins over both.
+        shape = rewrite_ooxml(dark, slide, lambda xml: xml.replace(
+            b'<p:spPr/>', b'<p:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></p:spPr>', 1))
+        highlight = rewrite_ooxml(shape, slide, lambda xml: xml.replace(
+            b'</a:rPr>', b'<a:highlight><a:srgbClr val="123456"/></a:highlight></a:rPr>', 1))
+        self.assertNotIn('Label', self.engine.read(shape)['text'])
+        self.assertIn('Label', self.engine.read(highlight, show_uncertain=False)['text'])
+        self.assertIn('white_on_white', self.engine.read(light, fmt='html', hidden='report')['text'])
+        source = (self.chunk(dark, PPTX, 'pptx'),)
+        self.assertIn('Label', await self.text('read_document', file_path=source, format='html'))
+        self.assertIn('Label', await self.text('search_document', file_path=source, query='Label'))
+        export, = await self.answer('convert_document', file_path=source, to='markdown')
+        self.assertIn(b'Label', await self.body(export))
+
     async def test_powerpoint_layout_style_follows_relationships_after_part_rename(self):
         src = '<presentation><slide><h1>Inherited</h1></slide></presentation>'
         raw = self.engine.create(src, to='pptx', markup='html')

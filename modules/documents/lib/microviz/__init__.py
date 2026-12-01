@@ -43767,6 +43767,27 @@ def parse_font_scheme(theme_xml, *, budget):
                 scheme[(role, script)] = el.get("typeface")
     return scheme
 
+# ---- viz_style_chain ----
+_STYLE_REL_URIS = {
+    prefix + role: role
+    for prefix in ("http://schemas.openxmlformats.org/officeDocument/2006/relationships/",
+                   "http://purl.oclc.org/ooxml/officeDocument/relationships/")
+    for role in ("theme", "slideLayout", "slideMaster", "notesMaster", "handoutMaster")
+}
+
+
+def office_style_chain(owner, relations):
+    """Макет, образец и тема владельца. Прямая тема перекрывает унаследованную."""
+    direct = relations(owner)
+    layout = direct.get("slideLayout")
+    layout_rels = relations(layout) if layout else {}
+    master = (layout_rels.get("slideMaster") or direct.get("slideMaster")
+              or direct.get("notesMaster") or direct.get("handoutMaster"))
+    theme = direct.get("theme") or layout_rels.get("theme")
+    if master and not theme:
+        theme = relations(master).get("theme")
+    return layout, master, theme
+
 # ---- viz_parts ----
 def rels_map(pkg, owner):
     """Отношения части: {rId: target}. target — как записан в .rels (может быть
@@ -43841,14 +43862,6 @@ def package_image_loader(pkg, owner, warn, budget):
     return load
 
 
-_STYLE_REL_URIS = {
-    prefix + role: role
-    for prefix in ("http://schemas.openxmlformats.org/officeDocument/2006/relationships/",
-                   "http://purl.oclc.org/ooxml/officeDocument/relationships/")
-    for role in ("theme", "slideLayout", "slideMaster", "notesMaster", "handoutMaster")
-}
-
-
 def related_styles(pkg, owner, budget):
     """Внутренние части оформления по типу связи OPC и пути владельца."""
     budget.stress(1)
@@ -43863,16 +43876,7 @@ def related_styles(pkg, owner, budget):
 
 
 def style_part_chain(pkg, owner, budget):
-    """Макет, образец и тема владельца. Прямая тема перекрывает унаследованную."""
-    direct = related_styles(pkg, owner, budget)
-    layout = direct.get("slideLayout")
-    layout_rels = related_styles(pkg, layout, budget)
-    master = (layout_rels.get("slideMaster") or direct.get("slideMaster")
-              or direct.get("notesMaster") or direct.get("handoutMaster"))
-    theme = direct.get("theme") or layout_rels.get("theme")
-    if master and not theme:
-        theme = related_styles(pkg, master, budget).get("theme")
-    return layout, master, theme
+    return office_style_chain(owner, lambda part: related_styles(pkg, part, budget))
 
 
 def find_theme_part(pkg, start_part, budget):
@@ -55221,7 +55225,7 @@ _PB = NS["p"]
 _AB = NS["a"]
 
 
-def _bg_color_of(holder, scheme, clr_map, ph_color=None, *, budget):
+def _bg_color_of(holder, scheme, clr_map, ph_color=None, *, budget, solid_only=False):
     """Цвет из элемента заливки с учётом карты и подстановки phClr."""
     budget.stress(1)
     if holder is None:
@@ -55230,19 +55234,21 @@ def _bg_color_of(holder, scheme, clr_map, ph_color=None, *, budget):
     if scheme_el is not None and scheme_el.get("val") == "phClr":
         return ph_color
     rgb, _alpha = resolve_color(holder, scheme, clr_map, budget=budget)  # узлом: без разбора
-    return None if rgb == "none" else rgb
+    return None if rgb == "none" or (solid_only and _alpha != 1) else rgb
 
 
-def _fill_to_value(fill_el, scheme, clr_map, ph_color=None, *, budget):
+def _fill_to_value(fill_el, scheme, clr_map, ph_color=None, *, budget, solid_only=False):
     """Элемент заливки -> (вид, значение)."""
     budget.stress(1)
     if fill_el is None:
         return None
     tag = fill_el.local()
+    if solid_only and tag not in ("solidFill", "noFill"):
+        return ("unknown", None)
     if tag == "noFill":
         return ("none", None)
     if tag == "solidFill":
-        return ("solid", _bg_color_of(fill_el, scheme, clr_map, ph_color, budget=budget))
+        return ("solid", _bg_color_of(fill_el, scheme, clr_map, ph_color, budget=budget, solid_only=solid_only))
     if tag == "gradFill":
         stops = []
         gs_lst = fill_el.first_ns(_AB, "gsLst")
@@ -55311,7 +55317,7 @@ def with_ph_color(fill_el, color_el, budget):
     return copy
 
 
-def parse_background(owner_el, scheme, clr_map, fmt_scheme, *, budget):
+def parse_background(owner_el, scheme, clr_map, fmt_scheme, *, budget, solid_only=False):
     """<p:bg> элемента -> (вид, значение) или None, если фона нет."""
     budget.stress(1)
     if owner_el is None:
@@ -55325,14 +55331,14 @@ def parse_background(owner_el, scheme, clr_map, fmt_scheme, *, budget):
     if pr is not None:
         for el in pr.elements():
             if el.local() in _FILL_TAGS:
-                got = _fill_to_value(el, scheme, clr_map, budget=budget)
+                got = _fill_to_value(el, scheme, clr_map, budget=budget, solid_only=solid_only)
                 if got is not None:
                     return got
         return None
 
     ref = bg.first_ns(_PB, "bgRef")
     if ref is not None:
-        ph_color = _bg_color_of(ref, scheme, clr_map, budget=budget)
+        ph_color = _bg_color_of(ref, scheme, clr_map, budget=budget, solid_only=solid_only)
         idx = attr_int(ref, "idx", default=0) or 0
         # §19.3.1.3 bgRef: 0 и 1000 — фона нет; 1…999 — fillStyleLst[idx-1];
         # 1001+ — bgFillStyleLst[idx-1001]. Прежде idx (обычно 1001…1003)
@@ -55341,18 +55347,20 @@ def parse_background(owner_el, scheme, clr_map, fmt_scheme, *, budget):
             return None
         fill_el = style_matrix_fill(fmt_scheme, idx)
         if fill_el is not None:
-            got = _fill_to_value(fill_el, scheme, clr_map, ph_color, budget=budget)
+            if solid_only:
+                fill_el = with_ph_color(fill_el, ref.first_element(), budget)
+            got = _fill_to_value(fill_el, scheme, clr_map, ph_color, budget=budget, solid_only=solid_only)
             if got is not None:
                 return got
-        return ("solid", ph_color)
+        return ("unknown", None) if solid_only else ("solid", ph_color)
     return None
 
 
-def resolve_background(owners, scheme, clr_map, fmt_scheme, *, budget):
+def resolve_background(owners, scheme, clr_map, fmt_scheme, *, budget, solid_only=False):
     """Первый найденный фон по цепочке слайд → лейаут → образец."""
     budget.stress(1)
     for owner in owners:
-        got = parse_background(owner, scheme, clr_map, fmt_scheme, budget=budget)
+        got = parse_background(owner, scheme, clr_map, fmt_scheme, budget=budget, solid_only=solid_only)
         if got is not None:
             return got
     return ("solid", (255, 255, 255))

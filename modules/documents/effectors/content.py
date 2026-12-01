@@ -127,7 +127,8 @@ class SearchSession(DocumentSession):
         try:
             found = engine.search_document(data, parameters['query'], pages=parameters['pages'],
                                            snippet=parameters['snippet'], limit=parameters['limit'],
-                                           show_uncertain=parameters['show_uncertain'])
+                                           show_uncertain=parameters['show_uncertain'],
+                                           pptx_show_uncertain=parameters['pptx_show_uncertain'])
         except engine.Refusal as refusal:
             return {'matches': [], 'refusal': [refusal.key, refusal.values]}
         return {'matches': [[label, text] for label, text in found], 'refusal': None}
@@ -144,13 +145,14 @@ def effectors(settings, normalize):
     parameters = (Field('part', 'str', default='content'), Field('format', 'str', default=read.default_format),
                   Field('pages', 'str', default=''), Field('hidden', 'str', default=read.hidden_mode),
                   Field('indexed', 'bool', default=False), Field('source_sections', 'bool', default=False),
-                  Field('show_uncertain', 'bool', default=read.pdf_show_uncertain),
                   Field('with_images', 'bool', default=False), Field('table_format', 'str', default='markdown'),
                   Field('max_images', 'int', default=settings.search.max_images),
                   fonts)
     outputs = TEXT_OUTPUTS + IMAGE_HINTS + (OTHER_HINT,)
     made = [Converter(name=f'converter_{normalize(fmt.hint)}_extract', session=ExtractSession,
-                      pairs=tuple((fmt.hint, output) for output in outputs), parameters=parameters, lossy=False,
+                      pairs=tuple((fmt.hint, output) for output in outputs), parameters=parameters + (
+                          Field('show_uncertain', 'bool', default=(read.pptx_show_uncertain if fmt is formats.PPTX
+                                                                   else read.pdf_show_uncertain)),), lossy=False,
                       **common)
             for fmt in formats.ALL]
     for what, schema in (('info', INFO), ('view_info', VIEW_INFO), ('pages', INT), ('source_count', OPTIONAL_INT), ('sheet_number', INT),
@@ -162,6 +164,7 @@ def effectors(settings, normalize):
     made.append(Analyzer(name='analyzer_document_search', session=SearchSession, input_types=formats.ALL_HINTS,
                          parameters=(Field('query', 'str'), Field('pages', 'str', default=''), Field('snippet', 'int'),
                                      Field('limit', 'int'), Field('show_uncertain', 'bool',
-                                                                  default=read.pdf_show_uncertain), fonts),
+                                                                  default=read.pdf_show_uncertain),
+                                     Field('pptx_show_uncertain', 'bool', default=read.pptx_show_uncertain), fonts),
                          output_schema=SEARCH, cost=100, **common))
     return made

@@ -13349,6 +13349,686 @@ def resolve_sml_color(el, theme, indexed=None, for_text=True):
         return rgb
     return None
 
+# ---- viz_style_chain ----
+_STYLE_REL_URIS = {
+    prefix + role: role
+    for prefix in ("http://schemas.openxmlformats.org/officeDocument/2006/relationships/",
+                   "http://purl.oclc.org/ooxml/officeDocument/relationships/")
+    for role in ("theme", "slideLayout", "slideMaster", "notesMaster", "handoutMaster")
+}
+
+
+def office_style_chain(owner, relations):
+    """Макет, образец и тема владельца. Прямая тема перекрывает унаследованную."""
+    direct = relations(owner)
+    layout = direct.get("slideLayout")
+    layout_rels = relations(layout) if layout else {}
+    master = (layout_rels.get("slideMaster") or direct.get("slideMaster")
+              or direct.get("notesMaster") or direct.get("handoutMaster"))
+    theme = direct.get("theme") or layout_rels.get("theme")
+    if master and not theme:
+        theme = relations(master).get("theme")
+    return layout, master, theme
+
+# ---- viz_pptx_color ----
+_PNS = NS["p"]
+_A = NS["a"]
+
+_MAP_SLOTS = tuple(DEFAULT_CLR_MAP)
+
+
+def _map_from_attrs(el):
+    out = dict(DEFAULT_CLR_MAP)
+    if el is None:
+        return out
+    for slot in _MAP_SLOTS:
+        v = el.get(slot)
+        if v:
+            out[slot] = v
+    return out
+
+
+def parse_clr_map(master_el):
+    """<p:clrMap> мастера -> {имя: слот темы}."""
+    if master_el is None:
+        return dict(DEFAULT_CLR_MAP)
+    return _map_from_attrs(master_el.first_ns(_PNS, "clrMap"))
+
+
+def effective_clr_map(base_map, owner_el):
+    """Карта с учётом <p:clrMapOvr> лейаута или слайда."""
+    if owner_el is None:
+        return dict(base_map)
+    ovr = owner_el.first_ns(_PNS, "clrMapOvr")
+    if ovr is None:
+        return dict(base_map)
+    if ovr.first_ns(_A, "masterClrMapping") is not None:
+        return dict(base_map)
+    own = ovr.first_ns(_A, "overrideClrMapping")
+    if own is None:
+        return dict(base_map)
+    return _map_from_attrs(own)
+
+
+def show_master_shapes(el):
+    """§19.3.1.38 showMasterSp: рисовать ли фигуры мастера.
+
+    Отсутствие атрибута означает «показывать» — это тристейт, а не
+    умолчание «нет»: иначе с лейаутов пропали бы декоративные элементы.
+    """
+    v = attr_bool(el, "showMasterSp") if el is not None else None
+    return True if v is None else v
+
+
+
+def decor_visibility(slide_flag, layout_flag):
+    """Кого рисовать: (декор образца, декор лейаута) — §19.3.1.39.
+
+    Атрибут ЛЕЙАУТА управляет фигурами ОБРАЗЦА на этом лейауте; его
+    собственные фигуры рисуются всегда. Атрибут СЛАЙДА скрывает и то и
+    другое. Обратная трактовка убирала декор лейаута и оставляла образец.
+    """
+    if slide_flag is False:
+        return (False, False)
+    return (layout_flag is not False, True)
+
+# ---- viz_slide_bg ----
+_PB = NS["p"]
+_AB = NS["a"]
+
+
+def _bg_color_of(holder, scheme, clr_map, ph_color=None, *, budget, solid_only=False):
+    """Цвет из элемента заливки с учётом карты и подстановки phClr."""
+    budget.stress(1)
+    if holder is None:
+        return None
+    scheme_el = holder.first_ns(_AB, "schemeClr")
+    if scheme_el is not None and scheme_el.get("val") == "phClr":
+        return ph_color
+    rgb, _alpha = resolve_color(holder, scheme, clr_map, budget=budget)  # узлом: без разбора
+    return None if rgb == "none" or (solid_only and _alpha != 1) else rgb
+
+
+def _fill_to_value(fill_el, scheme, clr_map, ph_color=None, *, budget, solid_only=False):
+    """Элемент заливки -> (вид, значение)."""
+    budget.stress(1)
+    if fill_el is None:
+        return None
+    tag = fill_el.local()
+    if solid_only and tag not in ("solidFill", "noFill"):
+        return ("unknown", None)
+    if tag == "noFill":
+        return ("none", None)
+    if tag == "solidFill":
+        return ("solid", _bg_color_of(fill_el, scheme, clr_map, ph_color, budget=budget, solid_only=solid_only))
+    if tag == "gradFill":
+        stops = []
+        gs_lst = fill_el.first_ns(_AB, "gsLst")
+        for gs in (gs_lst.find_all_ns(_AB, "gs") if gs_lst is not None else []):
+            pos = attr_int(gs, "pos", default=0) or 0
+            stops.append((pos / 100000.0,
+                          _bg_color_of(gs, scheme, clr_map, ph_color, budget=budget)))
+        return ("gradient", stops)
+    if tag == "blipFill":
+        return ("picture", fill_el)
+    if tag == "pattFill":
+        # узор приближается цветом переднего плана (как в ячейках)
+        fg = fill_el.first_ns(_AB, "fgClr")
+        return ("solid", _bg_color_of(fg, scheme, clr_map, ph_color, budget=budget))
+    return None
+
+
+_FILL_TAGS = ("noFill", "solidFill", "gradFill", "blipFill", "pattFill",
+              "grpFill")
+
+
+def style_matrix_fill(fmt_scheme, idx):
+    """Заливка матрицы стилей темы по индексу ссылки (fillRef §20.1.4.2.10,
+    bgRef §19.3.1.3 — одна адресация): 1…999 — fillStyleLst[idx-1],
+    1001+ — bgFillStyleLst[idx-1001]; 0, 1000, вне списка — None."""
+    if fmt_scheme is None or not idx or idx == 1000:
+        return None
+    tag, pos = (("bgFillStyleLst", idx - 1001) if idx > 1000
+                else ("fillStyleLst", idx - 1))
+    lst = fmt_scheme.first_ns(_AB, tag)
+    fills = list(lst.elements()) if lst is not None else []
+    return fills[pos] if 0 <= pos < len(fills) else None
+
+
+def with_ph_color(fill_el, color_el, budget):
+    """Копия заливки матрицы стилей, где «phClr» (§20.1.2.3.29 — цвет
+    ссылающегося стиля) заменён цветом ссылки; преобразования самого phClr
+    (lumMod, shade…) идут ПОСЛЕ преобразований цвета ссылки. По дереву:
+    копия — оплаченный разбор, исходная тема не трогается."""
+    budget.stress(1)
+    if fill_el is None or color_el is None:
+        return fill_el
+
+    def clone(node):
+        root = parse('<mvRoot xmlns:a="%s">%s</mvRoot>'
+                     % (_AB, serialize(node)), budget).first_element()
+        return root.first_element()
+
+    copy = clone(fill_el)
+    stack = [copy]
+    while stack:
+        node = stack.pop()
+        for k, ch in enumerate(list(node.children)):
+            if ch.kind != "elem":
+                continue
+            if ch.local() == "schemeClr" and ch.get("val") == "phClr":
+                repl = clone(color_el)
+                for tr in [c for c in ch.children if c.kind == "elem"]:
+                    tr.parent = repl
+                    repl.children.append(tr)
+                repl.self_closing = False
+                repl.parent = node
+                node.children[k] = repl
+            else:
+                stack.append(ch)
+    return copy
+
+
+def parse_background(owner_el, scheme, clr_map, fmt_scheme, *, budget, solid_only=False):
+    """<p:bg> элемента -> (вид, значение) или None, если фона нет."""
+    budget.stress(1)
+    if owner_el is None:
+        return None
+    csld = owner_el.first_ns(_PB, "cSld") or owner_el
+    bg = csld.first_ns(_PB, "bg")
+    if bg is None:
+        return None
+
+    pr = bg.first_ns(_PB, "bgPr")
+    if pr is not None:
+        for el in pr.elements():
+            if el.local() in _FILL_TAGS:
+                got = _fill_to_value(el, scheme, clr_map, budget=budget, solid_only=solid_only)
+                if got is not None:
+                    return got
+        return None
+
+    ref = bg.first_ns(_PB, "bgRef")
+    if ref is not None:
+        ph_color = _bg_color_of(ref, scheme, clr_map, budget=budget, solid_only=solid_only)
+        idx = attr_int(ref, "idx", default=0) or 0
+        # §19.3.1.3 bgRef: 0 и 1000 — фона нет; 1…999 — fillStyleLst[idx-1];
+        # 1001+ — bgFillStyleLst[idx-1001]. Прежде idx (обычно 1001…1003)
+        # искался в bgFillStyleLst с единицы — мимо, и фон шёл цветом ссылки.
+        if idx in (0, 1000):
+            return None
+        fill_el = style_matrix_fill(fmt_scheme, idx)
+        if fill_el is not None:
+            if solid_only:
+                fill_el = with_ph_color(fill_el, ref.first_element(), budget)
+            got = _fill_to_value(fill_el, scheme, clr_map, ph_color, budget=budget, solid_only=solid_only)
+            if got is not None:
+                return got
+        return ("unknown", None) if solid_only else ("solid", ph_color)
+    return None
+
+
+def resolve_background(owners, scheme, clr_map, fmt_scheme, *, budget, solid_only=False):
+    """Первый найденный фон по цепочке слайд → лейаут → образец."""
+    budget.stress(1)
+    for owner in owners:
+        got = parse_background(owner, scheme, clr_map, fmt_scheme, budget=budget, solid_only=solid_only)
+        if got is not None:
+            return got
+    return ("solid", (255, 255, 255))
+
+# ---- viz_placeholder ----
+_PP = NS["p"]
+_PA = NS["a"]
+
+# Дефолт атрибута type в CT_Placeholder по схеме Part 1 Annex A:
+# <xsd:attribute name="type" … default="obj"/>. (Прежде стояло "body";
+# obj и body взаимозаменяемы при подборе, а набор стилей мастера у обоих —
+# bodyStyle.)
+PH_DEFAULT_TYPE = "obj"
+
+# Взаимозаменяемые типы: заголовок слайда и центрированный заголовок — один
+# и тот же блок, подзаголовок наследуется от тела (§19.3.1.36).
+_EQUIVALENT = {
+    "title": ("title", "ctrTitle"),
+    "ctrTitle": ("ctrTitle", "title"),
+    "body": ("body", "subTitle", "obj"),
+    "subTitle": ("subTitle", "body"),
+    "obj": ("obj", "body"),
+}
+
+
+class Placeholder(object):
+    """Плейсхолдер: тип, индекс, габариты (пункты) и сам элемент."""
+
+    __slots__ = ("type", "idx", "rect", "element", "size", "orient")
+
+    def __init__(self, ph_type, idx, rect, element=None, size=None,
+                 orient=None):
+        self.type = ph_type
+        self.idx = idx
+        self.rect = rect            # (x, y, w, h) в пунктах или None
+        self.element = element
+        self.size = size            # ST_PlaceholderSize: full|half|quarter
+        self.orient = orient
+
+    def __repr__(self):
+        return "Placeholder(%s, idx=%s)" % (self.type, self.idx)
+
+
+def _rect_of(sp):
+    """<a:xfrm> фигуры -> (x, y, w, h) в пунктах или None.
+
+    Атрибуты читаются по имени: порядок `x`/`y` и `cx`/`cy` в файлах
+    встречается любой.
+    """
+    spPr = sp.first_ns(_PP, "spPr")
+    if spPr is None:
+        return None
+    xfrm = spPr.first_ns(_PA, "xfrm")
+    if xfrm is None:
+        return None
+    off = xfrm.first_ns(_PA, "off")
+    ext = xfrm.first_ns(_PA, "ext")
+    if off is None or ext is None:
+        return None
+    x = attr_int(off, "x")
+    y = attr_int(off, "y")
+    cx = attr_int(ext, "cx")
+    cy = attr_int(ext, "cy")
+    if None in (x, y, cx, cy):
+        return None
+    k = 1.0 / 12700.0
+    return (x * k, y * k, cx * k, cy * k)
+
+
+def parse_placeholders(root_el):
+    """Плейсхолдеры части (слайд, лейаут, образец) в порядке документа."""
+    if root_el is None:
+        return []
+    tree = root_el.find_ns(_PP, "spTree")
+    if tree is None:
+        return []
+    return [ph for sp in tree.elements()
+            if (ph := placeholder_of_shape(sp)) is not None]
+
+
+def placeholder_of_shape(sp):
+    if sp.local() not in ("sp", "pic", "graphicFrame"):
+        return None
+    ph = sp.find_ns(_PP, "ph")
+    if ph is None:
+        return None
+    return Placeholder(ph.get("type") or PH_DEFAULT_TYPE, attr_int(ph, "idx"),
+                       _rect_of(sp), sp, ph.get("sz"), ph.get("orient"))
+
+
+def match_placeholder(own, candidates, by_idx=True):
+    """Найти соответствующий плейсхолдер среди кандидатов.
+
+    Порядок: точное совпадение `idx` (если by_idx) → совпадение по типу с
+    учётом взаимозаменяемых пар → ничего.
+    """
+    if own is None:
+        return None
+    if by_idx and own.idx is not None:
+        for cand in candidates:
+            if cand.idx == own.idx:
+                return cand
+    kinds = _EQUIVALENT.get(own.type, (own.type,))
+    for kind in kinds:
+        for cand in candidates:
+            if cand.type == kind:
+                return cand
+    return None
+
+
+def placeholder_chain(own, chains):
+    """Цепочка наследования плейсхолдера (§19.3.1.36) — ОДНА для формы,
+    bodyPr и lstStyle: [совпадение в лейауте, совпадение в образце].
+
+    Слайд -> лейаут: по idx, затем по типу. Лейаут -> образец: ТОЛЬКО по
+    типу (того, что нашлось в лейауте, иначе своего): idx образца — свои
+    (у образца Office дата/колонтитул/номер = idx 2/3/4), и сравнение с idx
+    слайда отдавало второму объекту «Двух объектов» якорь и стиль ДАТЫ.
+    chains — [плейсхолдеры лейаута, плейсхолдеры образца] (любой может
+    отсутствовать)."""
+    out = []
+    current, by_idx = own, True
+    for candidates in chains:
+        match = match_placeholder(current, candidates or [], by_idx=by_idx)
+        out.append(match)
+        if match is not None:
+            current = match
+        by_idx = False
+    return out
+
+
+def resolve_placeholder_rect(own, chains):
+    """Габариты плейсхолдера: свои, иначе от лейаута, иначе от образца."""
+    if own is not None and own.rect is not None:
+        return own.rect
+    for match in placeholder_chain(own, chains):
+        if match is not None and match.rect is not None:
+            return match.rect
+    return None
+
+
+# --------------------------------------------------------------------------
+# Колонтитулы и видимость слайда
+# --------------------------------------------------------------------------
+_HF_KEYS = ("sldNum", "hdr", "ftr", "dt")
+
+# Плейсхолдеры, видимость которых управляется через <p:hf> (§19.3.1.28).
+_HF_PH_TYPES = {"sldNum": "sldNum", "hdr": "hdr", "ftr": "ftr",
+                "dt": "dt"}
+
+
+def parse_hf(root_el, apply_defaults=True):
+    """<p:hf> части -> {ключ: True|False}.
+
+    Разбор возвращает ТОЛЬКО заданные значения (тристейт), дефолт «показывать»
+    подставляется в конце цепочки. Иначе лейаут со своим <p:hf sldNum="1"/>
+    затирал бы выключенные в образце колонтитулы просто потому, что парсер
+    уже подставил им True.
+    """
+    out = {}
+    hf = root_el.first_ns(_PP, "hf") if root_el is not None else None
+    if hf is not None:
+        for k in _HF_KEYS:
+            v = attr_bool(hf, k)
+            if v is not None:
+                out[k] = v
+    if apply_defaults:
+        for k in _HF_KEYS:
+            out.setdefault(k, True)
+    return out
+
+
+def merge_hf(base, override):
+    """Настройки лейаута поверх настроек образца: перекрывают только
+    заданные ключи."""
+    out = dict(base or {})
+    for k, v in (override or {}).items():
+        if v is not None:
+            out[k] = v
+    for k in _HF_KEYS:
+        out.setdefault(k, True)
+    return out
+
+
+def ph_visible(ph_type, hf):
+    """Показывать ли плейсхолдер данного типа при заданных настройках.
+
+    Обычные блоки (заголовок, тело) через <p:hf> не управляются.
+    """
+    key = _HF_PH_TYPES.get(ph_type)
+    if key is None:
+        return True
+    return bool((hf or {}).get(key, True))
+
+
+def slide_shown(slide_el):
+    """§19.3.1.38 sld@show: скрытый слайд не входит в показ."""
+    v = attr_bool(slide_el, "show") if slide_el is not None else None
+    return True if v is None else v
+
+
+def _paid_parse(text, budget):
+    """Разбор строки ОПЛАЧЕННЫМ: 1 за обращение, затем длина строки, затем
+    разбор под бюджетом (канон §7, §20; правило автора — каждый раз)."""
+    budget.stress(1)
+    budget.stress(len(text))
+    return parse(text, budget).first_element()
+
+
+def inject_xfrm(sp_el, rect, budget):
+    """Подставить геометрию в фигуру, дописав <a:xfrm> в её spPr.
+
+    Работа идёт с ДЕРЕВОМ: строковая замена `<p:spPr>` не находит элемент с
+    атрибутами (`<p:spPr bwMode="auto">` — валидный и частый вариант) и
+    теряет позицию молча. Своя геометрия фигуры не трогается.
+    """
+    budget.stress(1)
+    if sp_el is None or not rect:
+        return sp_el
+    spPr = sp_el.first_ns(_PP, "spPr")
+    if spPr is None:
+        spPr = _paid_parse("<p:spPr xmlns:p=\"%s\"/>" % _PP, budget)
+        spPr.parent = sp_el
+        # spPr стоит перед txBody (§19.3.1.44)
+        idx = len(sp_el.children)
+        for i, ch in enumerate(sp_el.children):
+            if ch.kind == "elem" and ch.local() == "txBody":
+                idx = i
+                break
+        sp_el.children.insert(idx, spPr)
+    if spPr.first_ns(_PA, "xfrm") is not None:
+        return sp_el                       # своя геометрия сильнее
+    # Самозакрытый <p:spPr/> при сериализации игнорирует детей — снимаем
+    # признак, иначе добавленная геометрия существует в дереве, но не
+    # попадает в вывод.
+    spPr.self_closing = False
+    x, y, w, h = rect
+    k = 12700.0
+    xfrm = _paid_parse(
+        '<a:xfrm xmlns:a="%s"><a:off x="%d" y="%d"/>'
+        '<a:ext cx="%d" cy="%d"/></a:xfrm>'
+        % (_PA, int(round(x * k)), int(round(y * k)),
+           int(round(w * k)), int(round(h * k))), budget)
+    xfrm.parent = spPr
+    spPr.children.insert(0, xfrm)
+    return sp_el
+
+
+# --------------------------------------------------------------------------
+# Наследование формы от плейсхолдера (§19.3.1.36)
+# --------------------------------------------------------------------------
+# Свойства фигуры, которые наследуются ПО ОДНОМУ вдоль цепочки
+# слайд -> лейаут -> образец. Явно заданное на слайде перекрывает
+# унаследованное, включая явное «выключено» (<a:noFill/>).
+_SHAPE_FILL_TAGS = ("noFill", "solidFill", "gradFill", "blipFill",
+                    "pattFill", "grpFill")
+
+
+def _shape_props(ph):
+    """Свойства одной фигуры-плейсхолдера: то, что она задала САМА.
+
+    Значение None означает «не задано» — тогда берётся из следующего звена
+    цепочки. Это тристейт: `<a:noFill/>` даёт заданное «нет заливки» и
+    наследование прерывает.
+    """
+    out = {"rect": None, "prst": None, "adjust": None, "custom": None,
+           "fill": None, "fill_kind": None, "line": None, "effects": None,
+           "style": None, "body_pr": None, "lst_style": None}
+    if ph is None or ph.element is None:
+        return out
+    sp = ph.element
+    out["rect"] = ph.rect
+
+    spPr = sp.first_ns(_PP, "spPr")
+    if spPr is None:
+        spPr = next((el for el in sp.iter_ns("*", "spPr")), None)
+    if spPr is not None:
+        prst = spPr.first_ns(_PA, "prstGeom")
+        if prst is not None:
+            out["prst"] = prst.get("prst")
+            adj = {}
+            av = prst.first_ns(_PA, "avLst")
+            for gd in (av.find_all_ns(_PA, "gd") if av is not None else []):
+                fmla = gd.get("fmla") or ""
+                name = gd.get("name")
+                if name and fmla.startswith("val "):
+                    try:
+                        adj[name] = short_int(fmla[4:])
+                    except ValueError:
+                        pass
+            out["adjust"] = adj
+        cust = spPr.first_ns(_PA, "custGeom")
+        if cust is not None:
+            out["custom"] = cust
+        for tag in _SHAPE_FILL_TAGS:
+            node = spPr.first_ns(_PA, tag)
+            if node is not None:
+                out["fill_kind"] = tag
+                out["fill"] = None if tag == "noFill" else node
+                break
+        ln = spPr.first_ns(_PA, "ln")
+        if ln is not None:
+            out["line"] = ln
+        eff = spPr.first_ns(_PA, "effectLst")
+        if eff is not None:
+            out["effects"] = eff
+
+    style = sp.first_ns(_PP, "style")
+    if style is not None:
+        out["style"] = style
+
+    tx = sp.first_ns(_PP, "txBody")
+    if tx is not None:
+        bp = tx.first_ns(_PA, "bodyPr")
+        if bp is not None:
+            out["body_pr"] = dict(bp.attrs)
+        lst = tx.first_ns(_PA, "lstStyle")
+        if lst is not None and list(lst.elements()):
+            out["lst_style"] = _standalone_fragment(lst)
+    return out
+
+
+def resolve_placeholder_shape(own, chains):
+    """Слить свойства фигуры вдоль цепочки наследования плейсхолдеров.
+
+    Возвращает набор: прямоугольник, геометрия с параметрами, заливка,
+    линия, эффекты, стиль, `bodyPr` и `lstStyle`. Каждое свойство берётся
+    из первого звена, где оно ЗАДАНО, — как `PropSet` для текста.
+
+    Текст лейаута и образца не наследуется: подсказка «Образец текста»
+    показывается только в редакторе, а в показ и экспорт не идёт.
+    """
+    merged = _shape_props(own)
+    own_fill_kind = merged["fill_kind"]
+    for match in placeholder_chain(own, chains):
+        if match is None:
+            continue
+        inherited = _shape_props(match)
+        for key, value in inherited.items():
+            if key == "fill":
+                # «нет заливки» на слайде задано ЯВНО — не перекрываем
+                if own_fill_kind is None and merged["fill"] is None:
+                    merged["fill"] = value
+                    merged["fill_kind"] = inherited["fill_kind"]
+                continue
+            if key == "fill_kind":
+                continue
+            if key == "body_pr":
+                base = dict(value or {})
+                base.update(merged["body_pr"] or {})
+                merged["body_pr"] = base
+                continue
+            if merged.get(key) is None:
+                merged[key] = value
+    if merged["body_pr"] is None:
+        merged["body_pr"] = {}
+    if merged["adjust"] is None:
+        merged["adjust"] = {}
+    return merged
+
+
+def apply_inherited_shape(sp_el, shape, budget):
+    """Записать унаследованные свойства в фигуру, не трогая её собственные.
+
+    Дописываются только те элементы, которых у фигуры нет: сначала `spPr`
+    (геометрия, заливка, линия, эффекты), затем `bodyPr` и `lstStyle`.
+    Текст не трогается — он у фигуры свой, а подсказка лейаута в документ
+    не идёт.
+    """
+    budget.stress(1)
+    if sp_el is None or not shape:
+        return sp_el
+    spPr = sp_el.first_ns(_PP, "spPr")
+    if spPr is None:
+        spPr = next((el for el in sp_el.iter_ns("*", "spPr")), None)
+    if spPr is None:
+        spPr = _paid_parse('<p:spPr xmlns:p="%s"/>' % _PP, budget)
+        spPr.parent = sp_el
+        idx = len(sp_el.children)
+        for i, ch in enumerate(sp_el.children):
+            if ch.kind == "elem" and ch.local() == "txBody":
+                idx = i
+                break
+        sp_el.children.insert(idx, spPr)
+    spPr.self_closing = False
+
+    if shape.get("rect") and spPr.first_ns(_PA, "xfrm") is None:
+        inject_xfrm(sp_el, shape["rect"], budget)
+
+    if spPr.first_ns(_PA, "prstGeom") is None and \
+            spPr.first_ns(_PA, "custGeom") is None:
+        if shape.get("custom") is not None:
+            node = clone_shape_node(shape["custom"], budget)
+            node.parent = spPr
+            spPr.children.append(node)
+        elif shape.get("prst"):
+            gd = "".join('<a:gd name="%s" fmla="val %d"/>' % (k, v)
+                         for k, v in sorted((shape.get("adjust")
+                                             or {}).items()))
+            node = _paid_parse('<a:prstGeom xmlns:a="%s" prst="%s"><a:avLst>%s'
+                               "</a:avLst></a:prstGeom>"
+                               % (_PA, shape["prst"], gd), budget)
+            node.parent = spPr
+            spPr.children.append(node)
+
+    has_fill = any(spPr.first_ns(_PA, t) is not None
+                   for t in _SHAPE_FILL_TAGS)
+    if not has_fill and shape.get("fill") is not None:
+        node = clone_shape_node(shape["fill"], budget)
+        node.parent = spPr
+        spPr.children.append(node)
+
+    if spPr.first_ns(_PA, "ln") is None and shape.get("line") is not None:
+        node = clone_shape_node(shape["line"], budget)
+        node.parent = spPr
+        spPr.children.append(node)
+
+    if sp_el.first_ns(_PP, "style") is None and shape.get("style") is not None:
+        node = clone_shape_node(shape["style"], budget)
+        node.parent = sp_el
+        sp_el.children.append(node)
+
+    tx = sp_el.first_ns(_PP, "txBody")
+    if tx is not None:
+        bp = tx.first_ns(_PA, "bodyPr")
+        if bp is not None:
+            for key, value in (shape.get("body_pr") or {}).items():
+                if bp.get(key) is None:
+                    bp.set(key, value)
+        lst = tx.first_ns(_PA, "lstStyle")
+        if shape.get("lst_style") and (lst is None or
+                                       not list(lst.elements())):
+            node = _paid_parse(shape["lst_style"], budget)
+            if node is not None:
+                node.parent = tx
+                if lst is not None:
+                    tx.children[tx.children.index(lst)] = node
+                else:
+                    tx.children.insert(0, node)
+    return sp_el
+
+
+def _standalone_fragment(node):
+    """Сериализовать ветвь с пространствами имён, объявленными у предков."""
+    root = XmlNode(node.kind, node.tag, list(node.attrs), node.text, node.self_closing)
+    root.children = node.children
+    for prefix, uri in node.ns_map().items():
+        root.set("xmlns:" + prefix if prefix else "xmlns", uri)
+    return serialize(root)
+
+
+def clone_shape_node(node, budget):
+    """Отдельная копия ветви для применения наследуемых свойств."""
+    budget.stress(1)
+    return _paid_parse(_standalone_fragment(node), budget)
+
 # ---- viz_numfmt2 ----
 def _round_half_up(x, digits=0):
     """Округление «половина вверх», как в Excel.
@@ -14949,6 +15629,7 @@ class Limits(_CoreLimits):
 
     source_html: bool = False  # Структура и оформление листа вместо Markdown.
     source_tables: bool = False  # Поток таблиц с адресами в исходных листах и слайдах.
+    pptx_show_uncertain: bool = True
 
 
 DEFAULT = Limits()
@@ -15026,6 +15707,7 @@ class Category(enum.Enum):
 _TYPE_CATEGORY = {
     # скрытые (дефолт IGNORE)
     "white_on_white": Category.MASKED,
+    "low_contrast": Category.MASKED,
     "tiny_font": Category.MASKED,
     "huge_font": Category.MASKED,
     "offpage": Category.MASKED,
@@ -15050,6 +15732,7 @@ _TYPE_CATEGORY = {
 # человекочитаемое описание типа (для пометок)
 _TYPE_LABEL = {
     "white_on_white": "белый по белому",
+    "low_contrast": "низкий контраст текста с фоном",
     "tiny_font": "микрошрифт",
     "huge_font": "гигантский шрифт",
     "offpage": "за пределами страницы",
@@ -15122,6 +15805,7 @@ class HiddenConfig:
     hidden_sheet: Mode = Mode.IGNORE
     hidden_layer: Mode = Mode.IGNORE
     hidden_annot: Mode = Mode.IGNORE
+    low_contrast: Mode = Mode.IGNORE
 
     @classmethod
     def all(cls, mode):
@@ -15858,7 +16542,7 @@ def _dir_of(part_path):
     return part_path[:slash] if slash >= 0 else ""
 
 
-def _load_rels(budget, zf, part_path, names=None, hyperlink_targets=None):
+def _load_rels(budget, zf, part_path, names=None, hyperlink_targets=None, style_targets=None):
     """_rels части part_path -> dict rId -> ('int', путь) | ('ext', url)."""
     budget.stress(1)
     rels = {}
@@ -15888,7 +16572,12 @@ def _load_rels(budget, zf, part_path, names=None, hyperlink_targets=None):
                                 "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink"):
                             hyperlink_targets[rid] = tgt
                     else:
-                        rels[rid] = ("int", _norm_target(tgt, base_dir))
+                        path = _norm_target(tgt, base_dir)
+                        rels[rid] = ("int", path)
+                        if style_targets is not None:
+                            role = _STYLE_REL_URIS.get(_attr(attrs, "Type"))
+                            if role:
+                                style_targets.setdefault(role, path)
 
         _safe_xml(budget, xml, on_start, None, None)
     finally:
@@ -19725,6 +20414,81 @@ def _is_num(s):
 # PPTX: слайд -> чанк (заголовок/пункты/таблицы/картинки/заметки).
 # ==========================================================================
 
+def _pptx_run_colors(budget, xml, layout, master, theme):
+    """Доказуемая пара цветов для исходного фрагмента. None — неизвестная краска."""
+    budget.stress(1)
+    slide = parse(xml, budget).first_element()
+    if slide is None:
+        return {}
+    a, p = NS["a"], NS["p"]
+    palette = parse_clr_scheme(theme, budget=budget) if theme is not None else {}
+    cmap = effective_clr_map(effective_clr_map(parse_clr_map(master), layout), slide)
+    matrix = theme.find_ns(a, "fmtScheme") if theme is not None else None
+    kind, canvas = resolve_background((slide, layout, master), palette, cmap, matrix,
+                                      budget=budget, solid_only=True)
+    if kind != "solid":
+        canvas = None
+
+    def opaque(node):
+        if node is None:
+            return None
+        rgb, alpha = resolve_color(node, palette, cmap, budget=budget)
+        return rgb if rgb != "none" and alpha == 1 else None
+
+    parents = (layout, master)
+    chains = [parse_placeholders(owner) for owner in parents]
+    # Декор шаблона и ранее нарисованные объекты могут лежать под буквами.
+    # Без пересечения геометрии цвет страницы в таком месте не доказан.
+    for owner in parents:
+        tree = owner.find_ns(p, "spTree") if owner is not None else None
+        if tree and any(child.local() not in ("nvGrpSpPr", "grpSpPr") and
+                        placeholder_of_shape(child) is None for child in tree.elements()):
+            canvas = None
+    tree = slide.find_ns(p, "spTree")
+    paints = {}
+    for shape in tree.elements() if tree else ():
+        budget.stress(1)
+        if shape.local() in ("nvGrpSpPr", "grpSpPr"):
+            continue
+        backing, canvas = canvas, None
+        if not shape.matches(p, "sp"):
+            continue
+        ident = shape.find_ns(p, "cNvPr")
+        body = shape.first_ns(p, "txBody")
+        if ident is None or body is None:
+            continue
+        own = placeholder_of_shape(shape) or Placeholder(None, None, None, shape)
+        props = resolve_placeholder_shape(own, chains)
+        if props["fill_kind"] == "solidFill":
+            backing = opaque(props["fill"])
+        elif props["fill_kind"] not in (None, "noFill") or (props["fill_kind"] is None and props["style"]):
+            backing = None
+        index = 0
+        for para in body.elements():
+            if not para.matches(a, "p"):
+                continue
+            for run in para.elements():
+                if run.local() not in ("r", "fld", "br"):
+                    continue
+                budget.stress(1)
+                index += 1
+                rpr = run.first_ns(a, "rPr")
+                if rpr is None:
+                    continue
+                fill = rpr.first_ns(a, "solidFill")
+                if fill is None:
+                    continue
+                fg = opaque(fill)
+                highlight = rpr.first_ns(a, "highlight")
+                bg = opaque(highlight) if highlight is not None else backing
+                # Обводка/эффект может сделать читаемой даже совпадающую заливку.
+                if any(rpr.first_ns(a, tag) is not None for tag in ("ln", "effectLst", "effectDag")):
+                    bg = None
+                if ident.get("id"):
+                    paints[ident.get("id"), index] = fg, bg
+    return paints
+
+
 class _PptxSlide:
     """Разбор одного слайда в последовательность элементов в порядке документа:
     строки markdown и маркеры картинок ('img', rId). Заряжает строки кортизолом."""
@@ -19735,12 +20499,16 @@ class _PptxSlide:
         "text": "событие разбора: оплачено разборщиком (по длине куска)",
     }
 
-    def __init__(self, budget, theme=None, source_tables=False, html_links=None):
+    def __init__(self, budget, theme=None, source_tables=False, html_links=None, colors=None, show_uncertain=True):
         self.b = budget
         self.theme = theme or {}
         self.seq = []
         self.source_tables = source_tables
         self.html_links = html_links
+        self.colors = colors
+        self.show_uncertain = show_uncertain
+        self._run_index = 0
+        self._paint_kind = None
         self.shape_id = ""
         self._run_link = ""
         self._html_run = []
@@ -19789,6 +20557,7 @@ class _PptxSlide:
         if ln == "t":
             self._in_text = True
         if ln in ("sp", "graphicFrame", "cxnSp", "pic"):
+            self._run_index = 0
             self.shape_id = ""
             self._is_ph_title = False
         if ln == "cNvPr":
@@ -19826,6 +20595,8 @@ class _PptxSlide:
             if lv:
                 self._lvl = _small_int(lv, 0)
         elif ln in ("r", "fld", "br"):
+            self._run_index += 1
+            self._paint_kind = None
             self._html_run = []
             self._run_link = ""
             self._run_underline = self._run_strike = ""
@@ -19851,6 +20622,8 @@ class _PptxSlide:
             sz = _attr(attrs, "sz")
             if sz is not None:
                 self._run_sz = _small_int(sz, 0)
+        elif self._in_rpr and ln in ("solidFill", "gradFill", "pattFill", "blipFill", "noFill"):
+            self._paint_kind = "uncertain"
         elif ln == "srgbClr" and self._in_rpr > 0:
             # цвет текста внутри rPr (первый srgbClr = цвет заливки прогона)
             if self._run_color is None:
@@ -19886,16 +20659,16 @@ class _PptxSlide:
                 return "tiny_font"
             if pt > HUGE_FONT_PT:
                 return "huge_font"
-        fg = parse_hex_rgb(self._run_color)
-        if fg is not None:
-            if is_low_contrast(fg, (255, 255, 255)):
-                return "white_on_white"
-        return None
+        return self._paint_kind
 
     def text(self, s):
         if not s or not self._in_text or (self.source_tables and self._cell is None):
             return
         kind = self._classify_run()
+        if kind == "uncertain":
+            if not self.show_uncertain and self._cell is None:
+                return
+            kind = None
         if kind is not None and self._cell is None and self._para_open:
             if s.strip():
                 self._hidden_findings.append(Finding(kind, s, ""))
@@ -19991,6 +20764,14 @@ class _PptxSlide:
             self._shape_is_vec = False
         if ln == "rPr" and self._in_rpr > 0:
             self._in_rpr -= 1
+            if self._paint_kind and self.colors and self._cell is None:
+                fg, bg = self.colors().get((self.shape_id, self._run_index), (None, None))
+                if fg is not None:
+                    self._run_color = _rgb_to_hex(*fg)
+                if fg is not None and bg is not None:
+                    self._paint_kind = None
+                    if is_low_contrast(fg, bg):
+                        self._paint_kind = "white_on_white" if bg == (255, 255, 255) else "low_contrast"
         if ln == "ph":
             pass
         elif ln == "txBody":
@@ -20082,9 +20863,9 @@ class _PptxSlide:
         self._emit("\n".join(lines) + "\n\n")
 
 
-def _parse_slide(budget, xml, theme=None, source_tables=False, html_links=None):
+def _parse_slide(budget, xml, theme=None, source_tables=False, html_links=None, colors=None, show_uncertain=True):
     budget.stress(1)
-    sl = _PptxSlide(budget, theme, source_tables, html_links)
+    sl = _PptxSlide(budget, theme, source_tables, html_links, colors, show_uncertain)
     _safe_xml(budget, xml, sl.start, sl.end, sl.text)
     return sl.seq, sl.charged, sl._hidden_findings
 
@@ -20147,6 +20928,18 @@ def produce_pptx(budget, data, cfg):
         slide_rids = _pptx_slide_ids(budget, zf)
         prels = _load_rels(budget, zf, "ppt/presentation.xml", names)
         theme = _load_theme(budget, zf, "ppt")     # тема презентации (раз на пакет)
+        def style_relations(owner):
+            result = {}
+            _load_rels(budget, zf, owner, names, style_targets=result)
+            return result
+
+        def style_root(path, stack):
+            if not path:
+                return None
+            raw = _read_member(budget, zf, path)
+            stack.callback(budget.release, len(raw))
+            return parse(raw, budget).first_element()
+
         selected = None if cfg.source_numbers is None else frozenset(cfg.source_numbers)
         for number, rid in enumerate(slide_rids, 1):
             if selected is not None and number not in selected:
@@ -20163,8 +20956,25 @@ def produce_pptx(budget, data, cfg):
             srels = {} if cfg.source_tables else _load_rels(budget, zf, spath, names, hyperlink_targets=links)
             xml = _read_member(budget, zf, spath)
             try:
-                seq, charged, hidden_findings = _parse_slide(budget, xml, theme, cfg.source_tables, links)
+                paints = None
+
+                def colors():
+                    nonlocal paints
+                    if paints is None:
+                        paths = office_style_chain(spath, style_relations)
+                        try:
+                            with contextlib.ExitStack() as stack:
+                                owners = [style_root(path, stack) for path in paths]
+                                paints = _pptx_run_colors(budget, xml, *owners)
+                        except MalformedError:
+                            # Нечитаемая часть оформления оставляет контраст неизвестным.
+                            paints = {}
+                    return paints
+
+                seq, charged, hidden_findings = _parse_slide(budget, xml, theme, cfg.source_tables, links,
+                                                            colors, cfg.pptx_show_uncertain)
             finally:
+                paints = None
                 budget.release(len(xml))
             try:
                 if cfg.source_tables:

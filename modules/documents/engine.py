@@ -145,10 +145,11 @@ class _TextSection:
     format: str = 'markdown'
 
 
-def _read_limits(hidden, marks, show_uncertain):
+def _read_limits(hidden, marks, show_uncertain, pptx_show_uncertain=None):
     microread = libs()[0]
     return microread.Limits(hidden=microread.HiddenConfig().all(microread.Mode(hidden)), hidden_marks=marks,
-                            block_mode='page', finding_notices=True, pdf_media=False, pdf_show_uncertain=show_uncertain)
+                            block_mode='page', finding_notices=True, pdf_media=False, pdf_show_uncertain=show_uncertain,
+                            pptx_show_uncertain=show_uncertain if pptx_show_uncertain is None else pptx_show_uncertain)
 
 
 def _source_groups(doc, pages, accepted):
@@ -237,11 +238,11 @@ def _section_label(unit):
     return f'{label} — {name}' if name else label
 
 
-def _open_content(data, fmt, hidden, show_uncertain, password):
+def _open_content(data, fmt, hidden, show_uncertain, password, pptx_show_uncertain=None):
     microread = libs()[0]
     marks = 'html' if fmt == 'html' else 'markdown'
     try:
-        return microread.open(data, password=password, limits=_read_limits(hidden, marks, show_uncertain))
+        return microread.open(data, password=password, limits=_read_limits(hidden, marks, show_uncertain, pptx_show_uncertain))
     except Exception as error:
         if password is None and error_kind(error) == 'unsupported' and _looks_encrypted(data):
             raise Refusal('encrypted') from error
@@ -453,8 +454,8 @@ def search(text, query, *, whole_word=False, match_case=False, fold_yo=True, sni
     return found
 
 
-def search_document(data, query, *, pages='', snippet=160, limit=50, show_uncertain=True):
-    doc = _open_content(data, 'markdown', 'ignore', show_uncertain, None)
+def search_document(data, query, *, pages='', snippet=160, limit=50, show_uncertain=True, pptx_show_uncertain=None):
+    doc = _open_content(data, 'markdown', 'ignore', show_uncertain, None, pptx_show_uncertain)
     if doc.format == 'docx':
         from modules.documents import docx_text
         units = ((unit, docx_text.page_text(blocks, markdown=False)) for unit, blocks in _docx_units(doc, pages))
