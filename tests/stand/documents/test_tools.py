@@ -583,7 +583,7 @@ class ReadingStand(DocumentsStandCase):
         self.assertEqual([s.get('data-slide') for s in all_slides], ['1', '2'])
         for slide in (ET.fromstring(read), all_slides[1]):
             self.assertEqual(slide.get('data-slide'), '2')
-            self.assertEqual(slide.find('h2').text, 'Second')
+            self.assertEqual(''.join(slide.find('h2').itertext()), 'Second')
             link = slide.find('.//p/a')
             self.assertEqual(link.get('href'), 'https://example.org/a?x=1&y=2')
             self.assertEqual(''.join(link.itertext()), 'Details')
@@ -634,6 +634,49 @@ class ReadingStand(DocumentsStandCase):
         export, = await self.answer('convert_document', file_path=source, to='markdown')
         self.assertIn(b'Label', await self.body(export))
 
+    async def test_authored_slide_links_are_owned_by_the_slide(self):
+        target = 'https://example.org/a?x=1&amp;y=2'
+        def link(label):
+            return f'<a href="{target}"><i>{label}</i></a>'
+        body = ('<h1>' + link('Title') + '</h1><p>' + link('Body') + '</p>'
+                '<table><tr><td>' + link('Cell') + '</td></tr></table>'
+                '<shape style="position:absolute;left:2pt;top:3pt;width:80pt;height:20pt">'
+                + link('Shape') + '</shape>')
+        made = await self.answer('create_document', content='<presentation><slide>' + body
+                                 + '</slide></presentation>', format='pptx')
+        edited = await self.answer('edit_document', file_path=(made[-1],), at='add-slide:#2', content=body)
+        data = await self.body(edited[-1])
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            for n in (1, 2):
+                slide = ET.fromstring(package.read(f'ppt/slides/slide{n}.xml'))
+                rels = ET.fromstring(package.read(f'ppt/slides/_rels/slide{n}.xml.rels'))
+                targets = {rel.get('Id'): rel.get('Target') for rel in rels
+                           if rel.get('Type').endswith('/hyperlink') and rel.get('TargetMode') == 'External'}
+                clicks = slide.findall('.//{*}hlinkClick')
+                self.assertEqual(len(clicks), 4)
+                self.assertEqual({targets[next(iter(click.attrib.values()))] for click in clicks},
+                                 {'https://example.org/a?x=1&y=2'})
+        html = await self.text('read_document', file_path=(edited[-1],), pages='2', format='html')
+        links = ET.fromstring(html).findall('.//a')
+        self.assertEqual({''.join(a.itertext()) for a in links}, {'Title', 'Body', 'Cell', 'Shape'})
+        self.assertEqual({a.get('href') for a in links}, {'https://example.org/a?x=1&y=2'})
+
+    async def test_powerpoint_table_style_and_direct_cell_properties(self):
+        src = ('<presentation><slide><md>\n| Title | Value |\n| --- | --- |\n'
+               '| [Open](https://example.org/doc) | 2 |\n</md></slide></presentation>')
+        data = self.engine.create(src, to='pptx', markup='html')
+        def change_table(xml):
+            return xml.replace(b'<a:tcPr>', b'<a:tcPr marL="25400" anchor="ctr">'
+                               b'<a:lnL w="25400"><a:solidFill><a:srgbClr val="123456"/>'
+                               b'</a:solidFill></a:lnL>', 1)
+        data = rewrite_ooxml(data, 'ppt/slides/slide1.xml', change_table)
+        table = ET.fromstring(self.engine.read(data, fmt='html')['text']).find('table')
+        head = table.find('tr/td')
+        for prop in ('border-left:2pt solid #123456', 'padding-left:2pt', 'vertical-align:middle'):
+            self.assertIn(prop, head.get('style'))
+        self.assertIn('font-weight:bold', head.find('p/span').get('style'))
+        self.assertEqual(table.find('.//a').get('href'), 'https://example.org/doc')
+
     async def test_powerpoint_layout_style_follows_relationships_after_part_rename(self):
         src = '<presentation><slide><h1>Inherited</h1></slide></presentation>'
         raw = self.engine.create(src, to='pptx', markup='html')
@@ -656,6 +699,10 @@ class ReadingStand(DocumentsStandCase):
         previews = []
         for data in (raw, buf.getvalue()):
             svg = self.engine.render(data, pages='1', out='svg')[0][0][0]
+            title = ET.fromstring(self.engine.read(data, fmt='html')['text']).find('h2/span')
+            self.assertEqual(title.text, 'Inherited')
+            for prop in ('font-size:31pt', 'font-style:italic', 'font-weight:bold', 'color:#FFC000'):
+                self.assertIn(prop, title.get('style'))
             previews.append(svg)
             items = list(self.engine.open_viz(data).pages[0].scene().items)
             runs = []
@@ -669,6 +716,13 @@ class ReadingStand(DocumentsStandCase):
             self.assertTrue(runs[0].font.italic)
             self.assertTrue(runs[0].font.bold)  # inherited from the master
             self.assertIn(b'#ffc000', svg.lower())  # accent4 from the related theme
+        reset = rewrite_ooxml(raw, 'ppt/slides/slide1.xml', lambda xml: xml.replace(
+            b'</a:rPr><a:t>Inherited', b'</a:rPr><a:t>Inherited</a:t></a:r><a:r>'
+            b'<a:rPr b="0" i="0" sz="1300"/><a:t>Reset', 1))
+        spans = ET.fromstring(self.engine.read(reset, fmt='html')['text']).findall('h2/span')
+        self.assertEqual([span.text for span in spans], ['Inherited', 'Reset'])
+        for prop in ('font-size:13pt', 'font-style:normal', 'font-weight:normal', 'color:#FFC000'):
+            self.assertIn(prop, spans[1].get('style'))
         self.assertEqual(*previews)
 
     async def test_powerpoint_merged_cells_in_html_and_csv(self):
@@ -693,7 +747,7 @@ class ReadingStand(DocumentsStandCase):
             cells = [r.findall('td') for r in ET.fromstring(html).findall('.//table/tr')]
             self.assertEqual([[''.join(c.itertext()) for c in row] for row in cells],
                              [['Area', 'Upper'], ['Lower']])
-            self.assertEqual(cells[0][0].attrib, {'rowspan': '2', 'colspan': '2'})
+            self.assertEqual((cells[0][0].get('rowspan'), cells[0][0].get('colspan')), ('2', '2'))
             result = await self.text('extract_tables', file_path=source, format='csv')
             self.assertEqual(list(csv.reader(io.StringIO(result.split('\n', 1)[1]))),
                              [['Area', '', 'Upper'], ['', '', 'Lower']])

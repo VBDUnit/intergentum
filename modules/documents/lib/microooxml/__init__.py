@@ -7126,6 +7126,8 @@ def text_body(paragraphs, anchor="middle", wrap=True, *, budget):
                 # имя из пользовательского CSS — ЭКРАНИРОВАТЬ (кавычка или &
                 # в имени ломали XML документа)
                 body += '<a:latin typeface="%s"/>' % xml_attr(font)
+            if run.get("link_id"):
+                body += '<a:hlinkClick r:id="%s"/>' % xml_attr(run["link_id"])
             runs.append('<a:r><a:rPr %s>%s</a:rPr><a:t>%s</a:t></a:r>'
                         % (" ".join(rpr), body, xml_escape(text)))
         out.append("<a:p>%s%s</a:p>" % (ppr, "".join(runs)))
@@ -7619,7 +7621,7 @@ class Cell:
             span = " %dx%d" % (self.rowspan, self.colspan)
         return "Cell(%r %s%s)" % (self.value, self.kind, span)
 
-    def runs(self, size=14, base_bold=False):
+    def runs(self, size=14, base_bold=False, link_id=None):
         """Прогоны текста ячейки с развёрнутым markdown (**жир**, *кур*, `код`).
 
         Формулы и литералы НЕ разбираются как markdown: '=B2+B3' и '007' — это
@@ -7627,9 +7629,11 @@ class Cell:
         if self.kind in ("formula",):
             return [{"text": self.value, "size": size, "bold": base_bold}]
         out = []
-        for text, bold, ital, code, _href in _inline_segments(self.value):
+        for text, bold, ital, code, target in _inline_segments(self.value):
             run = {"text": text, "size": size, "bold": bold or base_bold,
                    "italic": ital}
+            if link_id and isinstance(target, _MdLink):
+                run["link_id"] = link_id(target.href, None)
             if code:
                 run["font"] = "Consolas"
             out.append(run)
@@ -8989,7 +8993,7 @@ def _p_run(run, flow, size, bold_default=False):
     return out
 
 
-def _p_runs(runs, flow, size, bold_default=False):
+def _p_runs(runs, flow, size, bold_default, link_id):
     """Прогоны потока -> прогоны text_body. Картинка и <page/> внутри
     текста слайда не выражаются — UNSUPPORTED (прежде пропадали молча)."""
     out = []
@@ -9005,11 +9009,14 @@ def _p_runs(runs, flow, size, bold_default=False):
                 UNSUPPORTED, "pptx", "<%s>" % run.kind,
                 "inside slide text: not supported, skipped")
             continue
-        out.append(_p_run(run, flow, size, bold_default))
+        item = _p_run(run, flow, size, bold_default)
+        if run.link is not None and run.kind == "text":
+            item["link_id"] = link_id(run.link.attrs["href"], run.link)
+        out.append(item)
     return out
 
 
-def _p_para(para, flow, size, align_default="left", bold_default=False):
+def _p_para(para, flow, size, align_default="left", bold_default=False, *, link_id):
     """Para (ir_boxes) -> абзац text_body: выравнивание, интервал, поля,
     отступ первой строки, интервалы до/после; пункт списка — уровень и
     маркер мастера (нумерованный — a:buAutoNum), продолжение пункта и
@@ -9017,7 +9024,7 @@ def _p_para(para, flow, size, align_default="left", bold_default=False):
     st, box, mark = para.style, para.box, para.list
     if mark is not None and size is not None:
         size = _BODY_SIZES[min(mark.level, len(_BODY_SIZES) - 1)]
-    out = {"runs": _p_runs(para.runs, flow, size, bold_default),
+    out = {"runs": _p_runs(para.runs, flow, size, bold_default, link_id),
            "align": st.get("text-align") or align_default}
     lh = st.get("line-height")
     if lh is not None:
@@ -9281,7 +9288,7 @@ def _ph_text_shape(sid, ph_type, idx, paragraphs, anchor="top", *, budget):
                ' idx="%d"' % idx if idx is not None else "", body))
 
 
-def _free_shape(node, sid, flow, images, blobs, pkg, owner, strict, budget):
+def _free_shape(node, sid, flow, images, blobs, pkg, owner, strict, budget, link_id):
     """Свободный объект слайда: <shape> или <img> с position:absolute.
     Оформление — вычисленный стиль (ir_boxes), текст — абзацы потока."""
     budget.stress(1)
@@ -9325,7 +9332,7 @@ def _free_shape(node, sid, flow, images, blobs, pkg, owner, strict, budget):
     effects = _effects_of(style, budget=budget)
 
     align = str(style.get("text-align", "center"))
-    paras = [_p_para(p, flow, _P_SHAPE_SIZE, align)
+    paras = [_p_para(p, flow, _P_SHAPE_SIZE, align, link_id=link_id)
              for p in flow.blocks(node) if hasattr(p, "runs")]
     paras = [p for p in paras if p["runs"]]
     anchor = str(style.get("vertical-align", "middle"))
@@ -9394,6 +9401,16 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
     else:
         title, body_slot = slots
 
+    links = {}
+
+    def link_id(href, node):
+        if href.startswith("#"):
+            flow.ignored(node, "internal hyperlink needs a slide target")
+            return None
+        if href not in links:
+            links[href] = pkg.add_rel(owner, pkg.next_rid(owner), "hyperlink", href, "External")
+        return links[href]
+
     shapes, sid = [], 1
     heading = _first(slide, "h1", "h2", "h3")
 
@@ -9402,7 +9419,7 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
         paragraphs = []
         for item in flow._block(heading, "para"):
             if hasattr(item, "runs"):
-                paragraphs.append(_p_para(item, flow, None if title else 40, align_default=None))
+                paragraphs.append(_p_para(item, flow, None if title else 40, align_default=None, link_id=link_id))
             else:
                 flow.ignored(item.node, "a block inside a slide title is not supported")
         shapes.append(_slide_text(sid, title, "title", paragraphs, slide_size, budget))
@@ -9422,9 +9439,9 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
         budget.stress(1)
         if hasattr(item, "runs"):
             if body_slot is None:
-                para = _p_para(item, flow, _P_PARA_SIZE)
+                para = _p_para(item, flow, _P_PARA_SIZE, link_id=link_id)
             else:
-                para = _p_para(item, flow, None, align_default=None)
+                para = _p_para(item, flow, None, align_default=None, link_id=link_id)
             if para["runs"]:
                 body_paras.append(para)
             continue
@@ -9432,13 +9449,13 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
         if kind in ("shape", "img"):
             sid += 1
             frag = _free_shape(node, sid, flow, images, blobs, pkg, owner,
-                               strict, budget)
+                               strict, budget, link_id)
             if frag:
                 shapes.append(frag)
         elif kind in ("md", "table"):
             sid += 1
             # таблица занимает основную область слайда
-            shapes.append(_md_table_frame(node, sid, slide_size, budget, flow))
+            shapes.append(_md_table_frame(node, sid, slide_size, budget, flow, link_id))
         elif kind == "chart":
             sid += 1
             frag = _chart_frame(node, sid, pkg, owner, chart_ids, strict,
@@ -9456,7 +9473,7 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
 
 
 
-def _md_table_frame(node, sid, slide_size, budget, flow):
+def _md_table_frame(node, sid, slide_size, budget, flow, link_id):
     """<md>/<table> -> p:graphicFrame с a:tbl. Слияния -> gridSpan/rowSpan.
 
     Тип продолжения слияния (hMerge/vMerge) определяем геометрически: строим
@@ -9468,7 +9485,7 @@ def _md_table_frame(node, sid, slide_size, budget, flow):
     else:
         table = parse_md_element(node, budget)    # <md> markdown-таблица
     try:
-        return _table_frame(table, node, sid, slide_size, budget, flow)
+        return _table_frame(table, node, sid, slide_size, budget, flow, link_id)
     finally:
         budget.release(table.charged)            # сетка таблицы умирает
 
@@ -9586,7 +9603,7 @@ def _p_table_geometry(table, node, slide_size, flow):
             _p_tracks(table.nrows, heights, height, "height", node, flow))
 
 
-def _table_frame(table, node, sid, slide_size, budget, flow):
+def _table_frame(table, node, sid, slide_size, budget, flow, link_id):
     """Table -> p:graphicFrame с a:tbl (см. _md_table_frame)."""
     budget.stress(1)
     ncols, nrows = table.ncols, table.nrows
@@ -9625,7 +9642,7 @@ def _table_frame(table, node, sid, slide_size, budget, flow):
                 paragraphs = []
                 for para in cell.paras:
                     if hasattr(para, "runs"):
-                        paragraphs.append(_p_para(para, flow, _P_CELL_SIZE, align, bold_default=head))
+                        paragraphs.append(_p_para(para, flow, _P_CELL_SIZE, align, bold_default=head, link_id=link_id))
                     else:
                         flow.ignored(para.node, "a block inside a pptx table cell is not supported")
                 own = cell.style.get("background",
@@ -9635,7 +9652,7 @@ def _table_frame(table, node, sid, slide_size, budget, flow):
                     own = rs.get("background", rs.get("background-color"))
                 fill = css_hex(own) or fill
             else:
-                paragraphs = [{"align": align, "runs": cell.runs(size=_P_CELL_SIZE, base_bold=head)}]
+                paragraphs = [{"align": align, "runs": cell.runs(size=_P_CELL_SIZE, base_bold=head, link_id=link_id)}]
             cells.append({"paragraphs": paragraphs, "colspan": cell.colspan,
                           "rowspan": cell.rowspan, "align": align,
                           "fill": fill})

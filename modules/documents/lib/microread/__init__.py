@@ -14029,6 +14029,766 @@ def clone_shape_node(node, budget):
     budget.stress(1)
     return _paid_parse(_standalone_fragment(node), budget)
 
+# ---- viz_tblstyles ----
+#: GUID -> (семейство, акцент) — как записал PowerPoint
+STYLE_IDS = {
+    "{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}": ("medium2", "accent2"),
+    "{22838BEF-8BB2-4498-84A7-C5851F593DF1}": ("medium4", "accent5"),
+    "{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}": ("light1", "accent1"),
+    "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}": ("medium2", "accent1"),
+    "{69012ECD-51FC-41F1-AA8D-1B2483CD663E}": ("light2", "accent1"),
+    "{69CF1AB2-1976-4502-BF36-3FF5EA218861}": ("medium4", "accent1"),
+    "{7DF18680-E054-41AD-8BC1-D1AEF772440D}": ("medium2", "accent5"),
+}
+
+#: тело <a:tblStyle> семейства; {ACC} — схемный цвет акцента
+_TEMPLATES = {
+    "light1": (
+        '<a:wholeTbl><a:tcTxStyle><a:fontRef idx="minor"><a:scrgbClr r="0" g="0'
+        '" b="0"/></a:fontRef><a:schemeClr val="tx1"/></a:tcTxStyle><a:tcStyle>'
+        '<a:tcBdr><a:left><a:ln><a:noFill/></a:ln></a:left><a:right><a:ln><a:no'
+        'Fill/></a:ln></a:right><a:top><a:ln w="12700" cmpd="sng"><a:solidFill>'
+        '<a:schemeClr val="{ACC}"/></a:solidFill></a:ln></a:top><a:bottom><a:ln'
+        ' w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:solid'
+        'Fill></a:ln></a:bottom><a:insideH><a:ln><a:noFill/></a:ln></a:insideH>'
+        '<a:insideV><a:ln><a:noFill/></a:ln></a:insideV></a:tcBdr><a:fill><a:no'
+        'Fill/></a:fill></a:tcStyle></a:wholeTbl><a:band1H><a:tcStyle><a:tcBdr/'
+        '><a:fill><a:solidFill><a:schemeClr val="{ACC}"><a:alpha val="20000"/><'
+        '/a:schemeClr></a:solidFill></a:fill></a:tcStyle></a:band1H><a:band2H><'
+        'a:tcStyle><a:tcBdr/></a:tcStyle></a:band2H><a:band1V><a:tcStyle><a:tcB'
+        'dr/><a:fill><a:solidFill><a:schemeClr val="{ACC}"><a:alpha val="20000"'
+        '/></a:schemeClr></a:solidFill></a:fill></a:tcStyle></a:band1V><a:lastC'
+        'ol><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/></a:tcStyle></a:lastCol><'
+        'a:firstCol><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/></a:tcStyle></a:f'
+        'irstCol><a:lastRow><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr><a:top><a:'
+        'ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:sol'
+        'idFill></a:ln></a:top></a:tcBdr><a:fill><a:noFill/></a:fill></a:tcStyl'
+        'e></a:lastRow><a:firstRow><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr><a:'
+        'bottom><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="{ACC}'
+        '"/></a:solidFill></a:ln></a:bottom></a:tcBdr><a:fill><a:noFill/></a:fi'
+        'll></a:tcStyle></a:firstRow>'
+    ),
+    "light2": (
+        '<a:wholeTbl><a:tcTxStyle><a:fontRef idx="minor"><a:scrgbClr r="0" g="0'
+        '" b="0"/></a:fontRef><a:schemeClr val="tx1"/></a:tcTxStyle><a:tcStyle>'
+        '<a:tcBdr><a:left><a:lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef>'
+        '</a:left><a:right><a:lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef'
+        '></a:right><a:top><a:lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef'
+        '></a:top><a:bottom><a:lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRe'
+        'f></a:bottom><a:insideH><a:ln><a:noFill/></a:ln></a:insideH><a:insideV'
+        '><a:ln><a:noFill/></a:ln></a:insideV></a:tcBdr><a:fill><a:noFill/></a:'
+        'fill></a:tcStyle></a:wholeTbl><a:band1H><a:tcStyle><a:tcBdr><a:top><a:'
+        'lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:top><a:bottom><a'
+        ':lnRef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:bottom></a:tcBd'
+        'r></a:tcStyle></a:band1H><a:band1V><a:tcStyle><a:tcBdr><a:left><a:lnRe'
+        'f idx="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:left><a:right><a:lnR'
+        'ef idx="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:right></a:tcBdr></a'
+        ':tcStyle></a:band1V><a:band2V><a:tcStyle><a:tcBdr><a:left><a:lnRef idx'
+        '="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:left><a:right><a:lnRef id'
+        'x="1"><a:schemeClr val="{ACC}"/></a:lnRef></a:right></a:tcBdr></a:tcSt'
+        'yle></a:band2V><a:lastCol><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/></'
+        'a:tcStyle></a:lastCol><a:firstCol><a:tcTxStyle b="on"/><a:tcStyle><a:t'
+        'cBdr/></a:tcStyle></a:firstCol><a:lastRow><a:tcTxStyle b="on"/><a:tcSt'
+        'yle><a:tcBdr><a:top><a:ln w="50800" cmpd="dbl"><a:solidFill><a:schemeC'
+        'lr val="{ACC}"/></a:solidFill></a:ln></a:top></a:tcBdr></a:tcStyle></a'
+        ':lastRow><a:firstRow><a:tcTxStyle b="on"><a:fontRef idx="minor"><a:scr'
+        'gbClr r="0" g="0" b="0"/></a:fontRef><a:schemeClr val="bg1"/></a:tcTxS'
+        'tyle><a:tcStyle><a:tcBdr/><a:fillRef idx="1"><a:schemeClr val="{ACC}"/'
+        '></a:fillRef></a:tcStyle></a:firstRow>'
+    ),
+    "medium2": (
+        '<a:wholeTbl><a:tcTxStyle><a:fontRef idx="minor"><a:prstClr val="black"'
+        '/></a:fontRef><a:schemeClr val="dk1"/></a:tcTxStyle><a:tcStyle><a:tcBd'
+        'r><a:left><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="lt'
+        '1"/></a:solidFill></a:ln></a:left><a:right><a:ln w="12700" cmpd="sng">'
+        '<a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:ln></a:right><a'
+        ':top><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="lt1"/><'
+        '/a:solidFill></a:ln></a:top><a:bottom><a:ln w="12700" cmpd="sng"><a:so'
+        'lidFill><a:schemeClr val="lt1"/></a:solidFill></a:ln></a:bottom><a:ins'
+        'ideH><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="lt1"/><'
+        '/a:solidFill></a:ln></a:insideH><a:insideV><a:ln w="12700" cmpd="sng">'
+        '<a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:ln></a:insideV>'
+        '</a:tcBdr><a:fill><a:solidFill><a:schemeClr val="{ACC}"><a:tint val="2'
+        '0000"/></a:schemeClr></a:solidFill></a:fill></a:tcStyle></a:wholeTbl><'
+        'a:band1H><a:tcStyle><a:tcBdr/><a:fill><a:solidFill><a:schemeClr val="{'
+        'ACC}"><a:tint val="40000"/></a:schemeClr></a:solidFill></a:fill></a:tc'
+        'Style></a:band1H><a:band2H><a:tcStyle><a:tcBdr/></a:tcStyle></a:band2H'
+        '><a:band1V><a:tcStyle><a:tcBdr/><a:fill><a:solidFill><a:schemeClr val='
+        '"{ACC}"><a:tint val="40000"/></a:schemeClr></a:solidFill></a:fill></a:'
+        'tcStyle></a:band1V><a:band2V><a:tcStyle><a:tcBdr/></a:tcStyle></a:band'
+        '2V><a:lastCol><a:tcTxStyle b="on"><a:fontRef idx="minor"><a:prstClr va'
+        'l="black"/></a:fontRef><a:schemeClr val="lt1"/></a:tcTxStyle><a:tcStyl'
+        'e><a:tcBdr/><a:fill><a:solidFill><a:schemeClr val="{ACC}"/></a:solidFi'
+        'll></a:fill></a:tcStyle></a:lastCol><a:firstCol><a:tcTxStyle b="on"><a'
+        ':fontRef idx="minor"><a:prstClr val="black"/></a:fontRef><a:schemeClr '
+        'val="lt1"/></a:tcTxStyle><a:tcStyle><a:tcBdr/><a:fill><a:solidFill><a:'
+        'schemeClr val="{ACC}"/></a:solidFill></a:fill></a:tcStyle></a:firstCol'
+        '><a:lastRow><a:tcTxStyle b="on"><a:fontRef idx="minor"><a:prstClr val='
+        '"black"/></a:fontRef><a:schemeClr val="lt1"/></a:tcTxStyle><a:tcStyle>'
+        '<a:tcBdr><a:top><a:ln w="38100" cmpd="sng"><a:solidFill><a:schemeClr v'
+        'al="lt1"/></a:solidFill></a:ln></a:top></a:tcBdr><a:fill><a:solidFill>'
+        '<a:schemeClr val="{ACC}"/></a:solidFill></a:fill></a:tcStyle></a:lastR'
+        'ow><a:firstRow><a:tcTxStyle b="on"><a:fontRef idx="minor"><a:prstClr v'
+        'al="black"/></a:fontRef><a:schemeClr val="lt1"/></a:tcTxStyle><a:tcSty'
+        'le><a:tcBdr><a:bottom><a:ln w="38100" cmpd="sng"><a:solidFill><a:schem'
+        'eClr val="lt1"/></a:solidFill></a:ln></a:bottom></a:tcBdr><a:fill><a:s'
+        'olidFill><a:schemeClr val="{ACC}"/></a:solidFill></a:fill></a:tcStyle>'
+        '</a:firstRow>'
+    ),
+    "medium4": (
+        '<a:wholeTbl><a:tcTxStyle><a:fontRef idx="minor"><a:scrgbClr r="0" g="0'
+        '" b="0"/></a:fontRef><a:schemeClr val="dk1"/></a:tcTxStyle><a:tcStyle>'
+        '<a:tcBdr><a:left><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr '
+        'val="{ACC}"/></a:solidFill></a:ln></a:left><a:right><a:ln w="12700" cm'
+        'pd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:solidFill></a:ln><'
+        '/a:right><a:top><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr v'
+        'al="{ACC}"/></a:solidFill></a:ln></a:top><a:bottom><a:ln w="12700" cmp'
+        'd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:solidFill></a:ln></'
+        'a:bottom><a:insideH><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeC'
+        'lr val="{ACC}"/></a:solidFill></a:ln></a:insideH><a:insideV><a:ln w="1'
+        '2700" cmpd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:solidFill>'
+        '</a:ln></a:insideV></a:tcBdr><a:fill><a:solidFill><a:schemeClr val="{A'
+        'CC}"><a:tint val="20000"/></a:schemeClr></a:solidFill></a:fill></a:tcS'
+        'tyle></a:wholeTbl><a:band1H><a:tcStyle><a:tcBdr/><a:fill><a:solidFill>'
+        '<a:schemeClr val="{ACC}"><a:tint val="40000"/></a:schemeClr></a:solidF'
+        'ill></a:fill></a:tcStyle></a:band1H><a:band1V><a:tcStyle><a:tcBdr/><a:'
+        'fill><a:solidFill><a:schemeClr val="{ACC}"><a:tint val="40000"/></a:sc'
+        'hemeClr></a:solidFill></a:fill></a:tcStyle></a:band1V><a:lastCol><a:tc'
+        'TxStyle b="on"/><a:tcStyle><a:tcBdr/></a:tcStyle></a:lastCol><a:firstC'
+        'ol><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/></a:tcStyle></a:firstCol>'
+        '<a:lastRow><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr><a:top><a:ln w="25'
+        '400" cmpd="sng"><a:solidFill><a:schemeClr val="{ACC}"/></a:solidFill><'
+        '/a:ln></a:top></a:tcBdr><a:fill><a:solidFill><a:schemeClr val="{ACC}">'
+        '<a:tint val="20000"/></a:schemeClr></a:solidFill></a:fill></a:tcStyle>'
+        '</a:lastRow><a:firstRow><a:tcTxStyle b="on"/><a:tcStyle><a:tcBdr/><a:f'
+        'ill><a:solidFill><a:schemeClr val="{ACC}"><a:tint val="20000"/></a:sch'
+        'emeClr></a:solidFill></a:fill></a:tcStyle></a:firstRow>'
+    ),
+}
+
+_TS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+
+
+def builtin_table_style_xml(style_id):
+    """GUID -> <a:tblStyleLst> с одним стилем (для общего parse_table_styles)
+    или None, если стиль не наблюдался в выводе Office."""
+    key = (style_id or "").strip().upper()
+    found = STYLE_IDS.get(key)
+    if found is None:
+        return None
+    fam, acc = found
+    body = _TEMPLATES[fam].replace("{ACC}", acc)
+    return ('<a:tblStyleLst xmlns:a="%s"><a:tblStyle styleId="%s">%s'
+            "</a:tblStyle></a:tblStyleLst>" % (_TS_A, style_id.strip(), body))
+
+# ---- viz_style ----
+_SA = NS["a"]
+
+# Свойства абзаца/рана, которые наследуются по цепочке. Значение None означает
+# «не задано на этом уровне» — при слиянии его перекрывает более частный уровень.
+_PARA_KEYS = ("algn", "marL", "indent", "spc_bef", "spc_aft", "line_spc",
+              "bu_kind", "bu_char", "bu_font", "bu_color", "bu_start",
+              "bu_size")
+_RUN_KEYS = ("size", "bold", "italic", "underline", "strike", "caps",
+             "color", "font", "kern")
+
+
+def empty_props():
+    d = {k: None for k in _PARA_KEYS}
+    d.update({k: None for k in _RUN_KEYS})
+    return d
+
+
+def merge_props(base, over):
+    """Слить свойства: значения `over` перекрывают `base`, None не перекрывает."""
+    out = dict(base)
+    for k, v in over.items():
+        if v is not None:
+            out[k] = v
+    return out
+
+
+def parse_lvl_props(xml_fragment, *, budget):
+    """<a:lvlNpPr> / <a:pPr> / <a:defRPr> -> словарь свойств.
+
+    Разбор по ДЕРЕВУ. Прежняя версия искала подэлементы по всей строке и
+    подхватывала чужие: `<a:solidFill>` из `<a:buClr>` попадал в цвет
+    текста, `<a:latin>` из другого уровня — в гарнитуру.
+    """
+    budget.stress(1)
+    p = empty_props()
+    if xml_fragment is None:
+        return p
+    node = xml_fragment if not isinstance(xml_fragment, (str, bytes)) \
+        else _style_node(xml_fragment, budget=budget)
+    if node is None:
+        return p
+    # Вызывающий передаёт то сам <a:lvlNpPr>/<a:pPr>, то контейнер вокруг
+    # него (<a:lstStyle>, <p:txBody>). Регулярка искала атрибуты по всей
+    # строке и находила их в любом случае; при разборе по дереву спускаемся
+    # к первому узлу свойств абзаца сами.
+    name = node.local()
+    if not (name == "pPr" or name == "defRPr" or name == "rPr" or
+            (name.startswith("lvl") and name.endswith("pPr"))):
+        inner = None
+        for el in node.iter_ns(_SA, "*"):
+            local = el.local()
+            if local == "pPr" or (local.startswith("lvl") and
+                                  local.endswith("pPr")):
+                inner = el
+                break
+        if inner is not None:
+            node = inner
+
+    # --- атрибуты абзаца ---
+    algn = node.get("algn")
+    if algn:
+        p["algn"] = {"l": "l", "ctr": "c", "r": "r", "just": "just",
+                     "dist": "just", "justLow": "just"}.get(algn, "l")
+    mar = attr_int(node, "marL")
+    if mar is not None:
+        p["marL"] = mar / 12700.0
+    ind = attr_int(node, "indent")
+    if ind is not None:
+        p["indent"] = ind / 12700.0
+
+    # --- интервалы: spcPts (сотые пункта) или spcPct (проценты × 1000) ---
+    def _spacing(tag):
+        holder = node.first_ns(_SA, tag)
+        if holder is None:
+            return None
+        pts = holder.first_ns(_SA, "spcPts")
+        if pts is not None and attr_int(pts, "val") is not None:
+            return ("pts", attr_int(pts, "val") / 100.0)
+        pct = holder.first_ns(_SA, "spcPct")
+        if pct is not None and attr_int(pct, "val") is not None:
+            return ("pct", attr_int(pct, "val") / 100000.0)
+        return None
+    p["spc_bef"] = _spacing("spcBef")
+    p["spc_aft"] = _spacing("spcAft")
+    p["line_spc"] = _spacing("lnSpc")
+
+    # --- буллеты ---
+    if node.first_ns(_SA, "buNone") is not None:
+        p["bu_kind"] = "none"
+    else:
+        bu = node.first_ns(_SA, "buChar")
+        if bu is not None and bu.get("char") is not None:
+            p["bu_kind"] = "char"
+            p["bu_char"] = bu.get("char")
+        num = node.first_ns(_SA, "buAutoNum")
+        if num is not None and num.get("type"):
+            p["bu_kind"] = "num"
+            p["bu_char"] = num.get("type")     # тип нумерации
+            start = attr_int(num, "startAt")
+            p["bu_start"] = start if start is not None else 1
+    # §21.1.2.4.9/.10: размер маркера — доля кегля (тысячные процента) или
+    # пункты (сотые); buSzTx — как текст
+    bsz = node.first_ns(_SA, "buSzPct")
+    if bsz is not None and attr_int(bsz, "val") is not None:
+        p["bu_size"] = ("pct", attr_int(bsz, "val") / 100000.0)
+    bsz = node.first_ns(_SA, "buSzPts")
+    if bsz is not None and attr_int(bsz, "val") is not None:
+        p["bu_size"] = ("pts", attr_int(bsz, "val") / 100.0)
+    if node.first_ns(_SA, "buSzTx") is not None:
+        p["bu_size"] = ("pct", 1.0)
+    bu_font = node.first_ns(_SA, "buFont")
+    if bu_font is not None and bu_font.get("typeface") is not None:
+        p["bu_font"] = bu_font.get("typeface")
+    bu_clr = node.first_ns(_SA, "buClr")
+    if bu_clr is not None:
+        # так же: содержимое, без обёртки <a:buClr> — УЗЛОМ (ребёнок-цвет
+        # один): потребитель resolve_color принимает узел, и цвет не
+        # разбирается заново на каждый ран (прежде — строка, K2 закрыт)
+        p["bu_color"] = bu_clr.first_element()
+
+    # --- свойства шрифта из defRPr (или rPr, если передан он) ---
+    rpr = node.first_ns(_SA, "defRPr") or node.first_ns(_SA, "rPr")
+    if rpr is None and node.local() in ("defRPr", "rPr"):
+        rpr = node
+    if rpr is not None:
+        size = attr_int(rpr, "sz")
+        if size is not None:
+            p["size"] = size / 100.0
+        kern = attr_int(rpr, "kern")          # ST_TextNonNegativePoint, 1/100 pt
+        if kern is not None and kern >= 0:
+            p["kern"] = kern / 100.0
+        for key, attr in (("bold", "b"), ("italic", "i")):
+            value = xml_bool(rpr.get(attr))
+            if value is not None:
+                p[key] = value
+        if rpr.get("u") is not None:
+            p["underline"] = rpr.get("u") != "none"
+        if rpr.get("strike") is not None:
+            p["strike"] = rpr.get("strike") != "noStrike"
+        if rpr.get("cap") is not None:
+            p["caps"] = rpr.get("cap")         # all | small | none
+        fill = rpr.first_ns(_SA, "solidFill")
+        if fill is not None:
+            # Отдаём СОДЕРЖИМОЕ solidFill, а не сам элемент: вызывающий
+            # ожидает фрагмент вида `<a:schemeClr val="tx1"/>`, и обёртка
+            # сломала бы разбор цвета у него. УЗЛОМ (ребёнок-цвет один):
+            # цвет больше не разбирается заново на каждый ран.
+            p["color"] = fill.first_element()
+        latin = rpr.first_ns(_SA, "latin")
+        if latin is not None and latin.get("typeface") is not None:
+            p["font"] = latin.get("typeface")
+    return p
+
+
+def _style_node(fragment, *, budget):
+    """Узел из фрагмента стиля: пространства имён и единый корень.
+    Готовый узел отдаётся как есть (без круговорота serialize -> parse)."""
+    budget.stress(1)
+    if fragment is not None and not isinstance(fragment, (str, bytes)):
+        return fragment
+    wrapped = "<mvRoot%s>%s</mvRoot>" % (
+        "".join(' xmlns:%s="%s"' % (pfx, NS[pfx])
+                for pfx in ("a", "p", "r", "xdr", "w")),
+        fragment)
+    try:
+        root = parse(wrapped, budget).first_element()
+    except (MalformedError, ValueError):
+        return None            # битый фрагмент: регулярка тоже не находила
+    if root is None:
+        return None
+    kids = list(root.elements())
+    return kids[0] if len(kids) == 1 else root
+
+
+def parse_list_styles(xml, container_tag=None, *, budget):
+    """Разобрать набор уровней <a:lvl1pPr>..<a:lvl9pPr> -> {lvl: props}.
+
+    container_tag ограничивает поиск нужным контейнером (например 'bodyStyle'
+    в мастере или 'lstStyle' фигуры), чтобы не смешать разные наборы.
+    """
+    budget.stress(1)
+    if xml is None:
+        return {}
+    node = xml if not isinstance(xml, (str, bytes)) else _style_node(xml, budget=budget)
+    if node is None:
+        return {}
+    scope = node
+    if container_tag:
+        scope = node if node.local() == container_tag else \
+            next((el for el in node.iter_ns("*", container_tag)), None)
+        if scope is None:
+            return {}
+    out = {}
+    for lvl in range(1, 10):
+        # Уровень передаётся УЗЛОМ целиком. Прежняя версия склеивала строку
+        # из атрибутов и тела (`group(1) + " " + group(2)`) — получался
+        # невалидный XML, и разбор по дереву на нём терял всё, что задано
+        # атрибутами: выравнивание, отступы, интервалы.
+        # Уровни лежат внутри <a:lstStyle>, а не прямо в контейнере,
+        # поэтому ищем в поддереве.
+        el = next((e for e in scope.iter_ns(_SA, "lvl%dpPr" % lvl)), None)
+        if el is not None:
+            out[lvl] = parse_lvl_props(el, budget=budget)
+    return out
+
+
+def merge_level_maps(*maps):
+    """Слить наборы уровней от менее приоритетного к более."""
+    out = {}
+    for mp in maps:
+        if not mp:
+            continue
+        for lvl, props in mp.items():
+            out[lvl] = merge_props(out.get(lvl, empty_props()), props)
+    return out
+
+
+# Какой набор стилей мастера отвечает за тип плейсхолдера.
+_PH_STYLE = {
+    "title": "titleStyle", "ctrTitle": "titleStyle",
+    "subTitle": "bodyStyle", "body": "bodyStyle", "obj": "bodyStyle",
+}
+
+
+def master_style_for(master_xml, ph_type, *, budget):
+    """Набор уровней из <p:txStyles> мастера, соответствующий типу плейсхолдера.
+    Для не-плейсхолдеров и служебных типов — otherStyle."""
+    budget.stress(1)
+    tag = _PH_STYLE.get(ph_type or "", "otherStyle")
+    return parse_list_styles(master_xml, tag, budget=budget)
+
+
+def pptx_text_levels(defaults, master, ph_type, matches, shape, budget):
+    """Уровни текста фигуры от презентации до её собственного lstStyle."""
+    chain = [defaults, master_style_for(master, ph_type, budget=budget)]
+    for match in reversed(matches):
+        if match is None:
+            continue
+        levels = parse_list_styles(match.element, "lstStyle", budget=budget)
+        if not levels:
+            para = next(match.element.iter_ns(_SA, "p"), None)
+            if para is not None:
+                levels = {1: parse_lvl_props(para, budget=budget)}
+        chain.append(levels)
+    chain.append(parse_list_styles(shape, "lstStyle", budget=budget))
+    return merge_level_maps(*chain)
+
+
+def dml_paragraph_props(ppr, levels, budget):
+    lvl = (attr_int(ppr, "lvl") or 0) + 1
+    inherited = levels.get(lvl) or levels.get(1) or empty_props()
+    return merge_props(inherited, parse_lvl_props(ppr, budget=budget))
+
+
+def dml_run_props(rpr, paragraph, budget):
+    own = parse_lvl_props(rpr, budget=budget)
+    return merge_props(paragraph, {key: own[key] for key in _RUN_KEYS}), own
+
+
+# --------------------------------------------------------------------------
+# bodyPr — свойства текстового блока фигуры
+# --------------------------------------------------------------------------
+# Наследуется по той же цепочке, что и свойства абзаца: слайд -> лейаут ->
+# мастер. Часто задан ТОЛЬКО в мастере (например anchor="ctr" у номера слайда),
+# поэтому читать его лишь у самой фигуры — значит терять выравнивание, инсеты
+# и ориентацию текста во всех документах, а не только в презентациях.
+_BODY_KEYS = ("anchor", "anchor_ctr", "vert", "wrap",
+              "ins_l", "ins_t", "ins_r", "ins_b",
+              "font_scale", "ln_reduction", "autofit")
+
+
+def empty_body():
+    return {k: None for k in _BODY_KEYS}
+
+
+def parse_body_pr(xml, *, budget):
+    """<a:bodyPr .../> -> словарь свойств (None = не задано на этом уровне)."""
+    budget.stress(1)
+    b = empty_body()
+    if xml is None:
+        return b
+    node = xml if not isinstance(xml, (str, bytes)) else _style_node(xml, budget=budget)
+    if node is None:
+        return b
+    el = node if node.local() == "bodyPr" \
+        else next((e for e in node.iter_ns(_SA, "bodyPr")), None)
+    if el is None:
+        return b
+
+    anchor = el.get("anchor")
+    if anchor:
+        b["anchor"] = {"t": "t", "ctr": "ctr", "b": "b",
+                       "just": "ctr", "dist": "ctr"}.get(anchor, "t")
+    if el.get("anchorCtr") is not None:
+        b["anchor_ctr"] = xml_bool(el.get("anchorCtr"))
+    if el.get("vert") is not None:
+        b["vert"] = el.get("vert")
+    if el.get("wrap") is not None:
+        b["wrap"] = el.get("wrap") != "none"
+    for key, attr in (("ins_l", "lIns"), ("ins_t", "tIns"),
+                      ("ins_r", "rIns"), ("ins_b", "bIns")):
+        value = attr_int(el, attr)
+        if value is not None:
+            b[key] = value / 12700.0
+
+    # autofit: PowerPoint хранит уже вычисленный масштаб — его и применяем
+    norm = el.first_ns(_SA, "normAutofit")
+    if norm is not None:
+        b["autofit"] = "norm"
+        scale = attr_int(norm, "fontScale")
+        if scale is not None:
+            b["font_scale"] = scale / 100000.0
+        red = attr_int(norm, "lnSpcReduction")
+        if red is not None:
+            b["ln_reduction"] = red / 100000.0
+    elif el.first_ns(_SA, "spAutoFit") is not None:
+        b["autofit"] = "shape"
+    return b
+
+
+def merge_body(base, over):
+    out = dict(base)
+    for k, v in over.items():
+        if v is not None:
+            out[k] = v
+    return out
+
+
+# --------------------------------------------------------------------------
+# Стили таблиц (tableStyles.xml) — общее для pptx/docx
+# --------------------------------------------------------------------------
+# Оформление ячейки складывается из частей стиля: базовая (wholeTbl), полосы
+# чередования, особые строки/столбцы. Части накладываются от общего к частному,
+# а какие из них активны — решают флаги <a:tblPr firstRow= bandRow= .../>.
+# Без этого таблицы выходят «голыми»: белый фон, серые линии.
+
+_TBL_PARTS = ("wholeTbl", "band1H", "band2H", "band1V", "band2V",
+              "firstCol", "lastCol", "firstRow", "lastRow",
+              "nwCell", "neCell", "swCell", "seCell")
+_SIDES = ("left", "right", "top", "bottom", "insideH", "insideV")
+
+
+def _parse_tc_style(xml, *, budget):
+    """<a:tcStyle>/<a:tcTxStyle> части -> {fill, borders, bold, italic, color}."""
+    budget.stress(1)
+    out = {"fill": None, "borders": {}, "bold": None, "italic": None,
+           "color": None}
+    if xml is None:
+        return out
+    node = xml if not isinstance(xml, (str, bytes)) else _style_node(xml, budget=budget)
+    if node is None:
+        return out
+
+    # заливка ячейки
+    fill = next((e for e in node.iter_ns(_SA, "fill")), None)
+    if fill is not None:
+        if fill.first_ns(_SA, "noFill") is not None:
+            out["fill"] = "none"           # ЯВНО без заливки, не «не задано»
+        else:
+            solid = fill.first_ns(_SA, "solidFill")
+            if solid is not None:
+                # ребёнок-цвет УЗЛОМ: не разбирается заново на каждую ячейку
+                out["fill"] = solid.first_element()
+
+    # границы
+    bdr = next((e for e in node.iter_ns(_SA, "tcBdr")), None)
+    if bdr is not None:
+        for side in _SIDES:
+            side_el = bdr.first_ns(_SA, side)
+            if side_el is None:
+                continue
+            ln = side_el.first_ns(_SA, "ln")
+            if ln is None:
+                continue
+            if ln.first_ns(_SA, "noFill") is not None:
+                out["borders"][side] = "none"
+                continue
+            solid = ln.first_ns(_SA, "solidFill")
+            if solid is not None:
+                width = attr_int(ln, "w")
+                out["borders"][side] = (
+                    solid.first_element(),        # узлом: без разбора
+                    width / 12700.0 if width else 1.0)
+
+    # стиль текста
+    tx = next((e for e in node.iter_ns(_SA, "tcTxStyle")), None)
+    if tx is not None:
+        out["bold"] = xml_bool(tx.get("b"))
+        out["italic"] = xml_bool(tx.get("i"))
+        for kind in ("srgbClr", "schemeClr"):
+            clr = next((e for e in tx.iter_ns(_SA, kind)), None)
+            if clr is not None:
+                out["color"] = clr          # узлом: без разбора на ячейку
+                break
+    return out
+
+
+def parse_table_styles(xml, *, budget):
+    """tableStyles.xml -> {styleId: {part: props}}."""
+    budget.stress(1)
+    out = {}
+    if xml is None:
+        return out
+    root = xml if not isinstance(xml, (str, bytes)) else _style_node(xml, budget=budget)
+    if root is None:
+        return out
+    for style in root.iter_ns(_SA, "tblStyle"):
+        sid = style.get("styleId")
+        if not sid:
+            continue
+        parts = {}
+        for part in _TBL_PARTS:
+            # части ищутся среди ПРЯМЫХ детей стиля: вложенный поиск
+            # подхватывал бы части соседнего стиля
+            el = style.first_ns(_SA, part)
+            if el is not None:
+                parts[part] = _parse_tc_style(el, budget=budget)
+        # tblBg (фон таблицы, CT_TableBackgroundStyle) лежит ПОД ячейками: там, где у
+        # всей таблицы своей заливки нет, он и есть её заливка
+        bg = style.first_ns(_SA, "tblBg")
+        solid = bg.first_ns(_SA, "solidFill") if bg is not None else None
+        if solid is not None:
+            whole = parts.setdefault("wholeTbl", _parse_tc_style(None, budget=budget))
+            if whole.get("fill") is None:
+                whole["fill"] = solid.first_element()
+        out[sid] = parts
+    return out
+
+
+def table_border_specs(tcpr, style, ri, ci, end_row, end_col, nrows, ncols, budget):
+    """Цветовой узел и ширина каждой видимой стороны с учётом позиции ячейки."""
+    budget.stress(1)
+    borders = (style or {}).get("borders") or {}
+    result = {}
+    for tag, side, inherited in (("lnT", "top", "insideH" if ri else "top"),
+                                 ("lnB", "bottom", "bottom" if end_row == nrows else "insideH"),
+                                 ("lnL", "left", "insideV" if ci else "left"),
+                                 ("lnR", "right", "right" if end_col == ncols else "insideV")):
+        spec = borders.get(inherited)
+        line = tcpr.first_ns(_SA, tag) if tcpr is not None else None
+        if line is not None:
+            if line.first_ns(_SA, "noFill") is not None:
+                continue
+            solid = line.first_ns(_SA, "solidFill")
+            color = solid.first_element() if solid is not None else None
+            if color is None and spec and spec != "none":
+                color = spec[0]
+            width = attr_int(line, "w")
+            if color is not None:
+                fallback = spec[1] if spec and spec != "none" else 0.75
+                spec = (color, width / 12700.0 if width else fallback)
+        if spec and spec != "none":
+            result[side] = spec
+    return result
+
+
+def table_text_levels(body, cell_style, budget):
+    direct = parse_list_styles(body, "lstStyle", budget=budget)
+    base = empty_props()
+    if cell_style:
+        base.update({key: cell_style.get(key) for key in ("bold", "italic", "color")})
+    return {lvl: merge_props(base, direct.get(lvl, {})) for lvl in set(direct) | {1}}
+
+
+def dml_table_style(tbl, styles, budget):
+    sid_el = next(tbl.iter_ns(_SA, "tableStyleId"), None)
+    sid = text_of(sid_el).strip() if sid_el is not None else None
+    tpr = tbl.first_ns(_SA, "tblPr")
+    flags = {k: bool(xml_bool(tpr.get(k))) if tpr is not None else False
+             for k in ("firstRow", "lastRow", "firstCol", "lastCol", "bandRow", "bandCol")}
+    return table_style_parts(styles, sid, budget=budget), flags
+
+
+def table_style_parts(table_styles, style_id, *, budget):
+    """Части стиля таблицы по GUID: из ppt/tableStyles.xml, иначе ВСТРОЕННЫЙ
+    стиль, наблюдённый в выводе PowerPoint (viz_tblstyles — данные, тот же
+    разбор). Кэш — в словаре стилей документа. Неизвестный GUID — None."""
+    budget.stress(1)
+    if not style_id:
+        return None
+    sid = style_id.strip()
+    if table_styles is not None and sid in table_styles:
+        return table_styles[sid]
+    xml = builtin_table_style_xml(sid)
+    parts = parse_table_styles(xml, budget=budget).get(sid) if xml else None
+    if table_styles is not None:
+        table_styles[sid] = parts
+    return parts
+
+
+def _merge_cell_style(base, over):
+    if not over:
+        return base
+    out = dict(base)
+    out["borders"] = dict(base.get("borders") or {})
+    for k, v in over.items():
+        if k == "borders":
+            for side, val in (v or {}).items():
+                out["borders"][side] = val
+        elif v is not None:
+            out[k] = v
+    return out
+
+
+def table_cell_style(style_parts, row, col, nrows, ncols, flags):
+    """Оформление конкретной ячейки: наложение частей стиля по её позиции.
+
+    flags — из <a:tblPr>: firstRow/lastRow/firstCol/lastCol/bandRow/bandCol.
+    Порядок наложения по ECMA-376: общее -> полосы -> особые столбцы ->
+    особые строки -> угловые ячейки.
+    """
+    if not style_parts:
+        return None
+    cur = {"fill": None, "borders": {}, "bold": None, "italic": None,
+           "color": None}
+    cur = _merge_cell_style(cur, style_parts.get("wholeTbl"))
+
+    first_row = flags.get("firstRow") and row == 0
+    last_row = flags.get("lastRow") and row == nrows - 1
+    first_col = flags.get("firstCol") and col == 0
+    last_col = flags.get("lastCol") and col == ncols - 1
+
+    if flags.get("bandRow") and not first_row and not last_row:
+        # полосы считаются от первой НЕзаголовочной строки
+        base = row - (1 if flags.get("firstRow") else 0)
+        part = "band1H" if base % 2 == 0 else "band2H"
+        cur = _merge_cell_style(cur, style_parts.get(part))
+    if flags.get("bandCol") and not first_col and not last_col:
+        base = col - (1 if flags.get("firstCol") else 0)
+        part = "band1V" if base % 2 == 0 else "band2V"
+        cur = _merge_cell_style(cur, style_parts.get(part))
+
+    if first_col:
+        cur = _merge_cell_style(cur, style_parts.get("firstCol"))
+    if last_col:
+        cur = _merge_cell_style(cur, style_parts.get("lastCol"))
+    if first_row:
+        cur = _merge_cell_style(cur, style_parts.get("firstRow"))
+        if first_col:
+            cur = _merge_cell_style(cur, style_parts.get("nwCell"))
+        if last_col:
+            cur = _merge_cell_style(cur, style_parts.get("neCell"))
+    if last_row:
+        cur = _merge_cell_style(cur, style_parts.get("lastRow"))
+        if first_col:
+            cur = _merge_cell_style(cur, style_parts.get("swCell"))
+        if last_col:
+            cur = _merge_cell_style(cur, style_parts.get("seCell"))
+    return cur
+
+
+def dml_cell_body_pr(cell, txbody, budget):
+    """bodyPr текста ячейки таблицы: свой bodyPr txBody + поля, якорь и
+    направление из tcPr (§21.1.3.17)."""
+    budget.stress(1)
+    body = dict(parse_body_pr(txbody, budget=budget) or {})
+    tcpr = cell.first_ns(_SA, "tcPr")
+    if tcpr is None:
+        return body
+    for key, attr in (("ins_l", "marL"), ("ins_r", "marR"),
+                      ("ins_t", "marT"), ("ins_b", "marB")):
+        v = attr_int(tcpr, attr)
+        if v is not None:
+            body[key] = v / 12700.0
+    anchor = tcpr.get("anchor")
+    if anchor:
+        body["anchor"] = {"t": "t", "ctr": "ctr", "b": "b",
+                          "just": "ctr", "dist": "ctr"}.get(anchor, "t")
+    vert = tcpr.get("vert")
+    if vert in ("vert", "vert270"):
+        body["vert"] = vert
+    return body
+
+# ---- viz_theme_fonts ----
+_THEME_FONT_A = NS["a"]
+
+
+def parse_font_scheme(theme_xml, *, budget):
+    """XML темы -> {(major|minor, latin|ea|cs): имя} (§20.1.4.1.18).
+
+    Разбор по ДЕРЕВУ: регулярка искала `<a:latin typeface="…"` с точным
+    порядком атрибутов и теряла гарнитуру, если перед `typeface` стоял
+    `panose` или объявление пространства имён.
+    """
+    budget.stress(1)
+    scheme = {}
+    if not theme_xml:
+        return scheme
+    root = theme_xml if not isinstance(theme_xml, (str, bytes)) \
+        else parse(theme_xml, budget).first_element()
+    if root is None:
+        return scheme
+    node = root if root.local() == "fontScheme" \
+        else next((el for el in root.iter_ns(_THEME_FONT_A, "fontScheme")),
+                  None)
+    if node is None:
+        return scheme
+    for role, tag in (("major", "majorFont"), ("minor", "minorFont")):
+        holder = node.first_ns(_THEME_FONT_A, tag)
+        if holder is None:
+            continue
+        for script in ("latin", "ea", "cs"):
+            el = holder.first_ns(_THEME_FONT_A, script)
+            if el is not None and el.get("typeface") is not None:
+                scheme[(role, script)] = el.get("typeface")
+    return scheme
+
 # ---- viz_numfmt2 ----
 def _round_half_up(x, digits=0):
     """Округление «половина вверх», как в Excel.
@@ -17974,7 +18734,7 @@ def _md_cell(text):
     return text.replace("|", "\\|").replace("\n", " ")
 
 
-def _xlsx_font_css(font):
+def _office_font_css(font):
     css = []
     name = font.get("name")
     if name:
@@ -18004,7 +18764,7 @@ def _xlsx_font_css(font):
 
 
 def _xlsx_cell_css(style, rich=False):
-    css = [] if rich else _xlsx_font_css(style.font)
+    css = [] if rich else _office_font_css(style.font)
     if style.fill is not None:
         css.append("background-color:" + _rgb_to_hex(*style.fill))
     horizontal = style.align.get("horizontal")
@@ -18701,7 +19461,7 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
                 for segment, props in runs:
                     budget.stress(1)
                     font = sml_run_font(props, styles.run_base, styles.theme, styles.styles.indexed_colors, font_overlay)
-                    run_css = _xlsx_font_css(font)
+                    run_css = _office_font_css(font)
                     run_css.append("white-space:pre-wrap" if style.align.get("wrap") else "white-space:pre")
                     vertical = {"subscript": "sub", "superscript": "super"}.get(font.get("vert_align"))
                     if vertical:
@@ -20414,8 +21174,8 @@ def _is_num(s):
 # PPTX: слайд -> чанк (заголовок/пункты/таблицы/картинки/заметки).
 # ==========================================================================
 
-def _pptx_run_colors(budget, xml, layout, master, theme):
-    """Доказуемая пара цветов для исходного фрагмента. None — неизвестная краска."""
+def _pptx_text_styles(budget, xml, defaults, table_styles, layout, master, theme):
+    """Вычисленное оформление прогона и контраст по его адресу на слайде."""
     budget.stress(1)
     slide = parse(xml, budget).first_element()
     if slide is None:
@@ -20435,6 +21195,7 @@ def _pptx_run_colors(budget, xml, layout, master, theme):
         rgb, alpha = resolve_color(node, palette, cmap, budget=budget)
         return rgb if rgb != "none" and alpha == 1 else None
 
+    fonts = parse_font_scheme(theme, budget=budget)
     parents = (layout, master)
     chains = [parse_placeholders(owner) for owner in parents]
     # Декор шаблона и ранее нарисованные объекты могут лежать под буквами.
@@ -20444,49 +21205,124 @@ def _pptx_run_colors(budget, xml, layout, master, theme):
         if tree and any(child.local() not in ("nvGrpSpPr", "grpSpPr") and
                         placeholder_of_shape(child) is None for child in tree.elements()):
             canvas = None
-    tree = slide.find_ns(p, "spTree")
-    paints = {}
-    for shape in tree.elements() if tree else ():
-        budget.stress(1)
-        if shape.local() in ("nvGrpSpPr", "grpSpPr"):
-            continue
-        backing, canvas = canvas, None
-        if not shape.matches(p, "sp"):
-            continue
-        ident = shape.find_ns(p, "cNvPr")
-        body = shape.first_ns(p, "txBody")
-        if ident is None or body is None:
-            continue
-        own = placeholder_of_shape(shape) or Placeholder(None, None, None, shape)
-        props = resolve_placeholder_shape(own, chains)
-        if props["fill_kind"] == "solidFill":
-            backing = opaque(props["fill"])
-        elif props["fill_kind"] not in (None, "noFill") or (props["fill_kind"] is None and props["style"]):
-            backing = None
+    def body_styles(shape_id, cell_no, body, levels, shape_color, backing):
         index = 0
         for para in body.elements():
             if not para.matches(a, "p"):
                 continue
+            paragraph = dml_paragraph_props(para.first_ns(a, "pPr"), levels, budget)
             for run in para.elements():
                 if run.local() not in ("r", "fld", "br"):
                     continue
                 budget.stress(1)
                 index += 1
                 rpr = run.first_ns(a, "rPr")
-                if rpr is None:
-                    continue
-                fill = rpr.first_ns(a, "solidFill")
-                if fill is None:
-                    continue
-                fg = opaque(fill)
-                highlight = rpr.first_ns(a, "highlight")
+                eff, direct = dml_run_props(rpr, paragraph, budget)
+                color = direct["color"] or shape_color or paragraph["color"]
+                fg = opaque(color)
+                highlight = rpr.first_ns(a, "highlight") if rpr is not None else None
                 bg = opaque(highlight) if highlight is not None else backing
-                # Обводка/эффект может сделать читаемой даже совпадающую заливку.
-                if any(rpr.first_ns(a, tag) is not None for tag in ("ln", "effectLst", "effectDag")):
+                if rpr is not None and any(rpr.first_ns(a, tag) is not None for tag in ("ln", "effectLst", "effectDag")):
                     bg = None
-                if ident.get("id"):
-                    paints[ident.get("id"), index] = fg, bg
-    return paints
+                font = resolve_theme_font(eff["font"] or "+mn-lt", fonts)
+                if font and font.startswith("+"):
+                    font = fonts.get(("minor", "latin"))
+                css = _office_font_css(dict(name=font, size=eff["size"] or 18.0, bold=eff["bold"],
+                                            italic=eff["italic"], underline=eff["underline"] or None,
+                                            strike=eff["strike"], color=fg))
+                if not eff["bold"]:
+                    css.append("font-weight:normal")
+                if eff["italic"] is False:
+                    css.append("font-style:normal")
+                if eff["caps"] == "all":
+                    css.append("text-transform:uppercase")
+                elif eff["caps"] == "small":
+                    css.append("font-variant:small-caps")
+                styles[shape_id, cell_no, index] = (";".join(css), paragraph["algn"], eff["size"],
+                                                  color is not None, fg, bg)
+
+    def table_body_styles(shape, table, backing):
+        ident = shape.find_ns(p, "cNvPr")
+        if ident is None:
+            return
+        table_id = ident.get("id")
+        parts, flags = dml_table_style(table, table_styles, budget)
+        rows = table.find_all_ns(a, "tr")
+        grid = table.first_ns(a, "tblGrid")
+        columns = len(grid.find_all_ns(a, "gridCol")) if grid else 0
+        number = 0
+        for ri, row in enumerate(rows):
+            cells = row.find_all_ns(a, "tc")
+            for offset, (cell, ci, end_col, end_row, covered) in enumerate(
+                    dml_table_cells(cells, ri, len(rows), columns or len(cells), budget), 1):
+                if covered:
+                    continue
+                cell_no = number + offset
+                cell_style = table_cell_style(parts, ri, ci, len(rows), columns, flags) or {}
+                fill = cell_style.get("fill")
+                rgb = opaque(fill) if fill and fill != "none" else None
+                tcpr = cell.first_ns(a, "tcPr")
+                if tcpr is not None:
+                    for child in tcpr.elements():
+                        if child.local() in ("solidFill", "noFill", "gradFill", "pattFill", "blipFill", "grpFill"):
+                            rgb = opaque(child) if child.local() == "solidFill" else None
+                            break
+                css = ["background-color:" + _rgb_to_hex(*rgb)] if rgb is not None else []
+                for side, (node, width) in table_border_specs(tcpr, cell_style, ri, ci, end_row, end_col,
+                                                              len(rows), columns, budget).items():
+                    border = opaque(node)
+                    if border is not None:
+                        css.append("border-%s:%gpt solid %s" % (side, width, _rgb_to_hex(*border)))
+                body = cell.first_ns(a, "txBody")
+                if body is not None:
+                    props = dml_cell_body_pr(cell, body, budget)
+                    for key, side in (("ins_l", "left"), ("ins_r", "right"), ("ins_t", "top"), ("ins_b", "bottom")):
+                        if props.get(key) is not None:
+                            css.append("padding-%s:%gpt" % (side, props[key]))
+                    anchor = {"ctr": "middle", "t": "top", "b": "bottom"}.get(props.get("anchor"))
+                    if anchor:
+                        css.append("vertical-align:" + anchor)
+                    styles[table_id, cell_no, 0] = ";".join(css)
+                    levels = table_text_levels(body, cell_style, budget)
+                    body_styles(table_id, cell_no, body, levels, None, rgb or backing)
+            number += len(cells)
+
+    tree = slide.find_ns(p, "spTree")
+    styles = {}
+    pending = list(reversed(tree.elements())) if tree else []
+    while pending:
+        shape = pending.pop()
+        budget.stress(1)
+        if shape.local() in ("nvGrpSpPr", "grpSpPr"):
+            continue
+        backing, canvas = canvas, None
+        if shape.matches(p, "grpSp"):
+            pending.extend(reversed(shape.elements()))
+            continue
+        if shape.matches(p, "graphicFrame"):
+            tbl = shape.find_ns(a, "tbl")
+            if tbl is not None:
+                table_body_styles(shape, tbl, backing)
+            continue
+        if not shape.matches(p, "sp"):
+            continue
+        ident = shape.find_ns(p, "cNvPr")
+        body = shape.first_ns(p, "txBody")
+        if ident is None or body is None:
+            continue
+        ph = placeholder_of_shape(shape)
+        own = ph or Placeholder(None, None, None, shape)
+        props = resolve_placeholder_shape(own, chains)
+        levels = pptx_text_levels(defaults, master, own.type, placeholder_chain(ph, chains),
+                                 shape, budget)
+        if props["fill_kind"] == "solidFill":
+            backing = opaque(props["fill"])
+        elif props["fill_kind"] not in (None, "noFill") or (props["fill_kind"] is None and props["style"]):
+            backing = None
+        ref = props["style"].first_ns(a, "fontRef") if props["style"] is not None else None
+        shape_color = ref.first_element() if ref is not None else None
+        body_styles(ident.get("id"), 0, body, levels, shape_color, backing)
+    return styles
 
 
 class _PptxSlide:
@@ -20499,15 +21335,17 @@ class _PptxSlide:
         "text": "событие разбора: оплачено разборщиком (по длине куска)",
     }
 
-    def __init__(self, budget, theme=None, source_tables=False, html_links=None, colors=None, show_uncertain=True):
+    def __init__(self, budget, theme=None, source_tables=False, html_links=None, styles=None, show_uncertain=True):
         self.b = budget
         self.theme = theme or {}
         self.seq = []
         self.source_tables = source_tables
         self.html_links = html_links
-        self.colors = colors
+        self.styles = styles
+        self._run_css = None
         self.show_uncertain = show_uncertain
         self._run_index = 0
+        self._cell_no = 0
         self._paint_kind = None
         self.shape_id = ""
         self._run_link = ""
@@ -20556,8 +21394,22 @@ class _PptxSlide:
         ln = _ln(name)
         if ln == "t":
             self._in_text = True
+            if not self.source_tables and self.styles and self._para_open and (self._cell is None or self.html_links is not None):
+                resolved = self.styles().get((self.shape_id, self._cell_no, self._run_index))
+                if resolved is not None:
+                    css, align, size, colored, fg, bg = resolved
+                    self._run_css = css
+                    self._align = align or self._align
+                    if size is not None:
+                        self._run_sz = size * 100
+                    if colored:
+                        self._paint_kind = "uncertain"
+                        if fg is not None and bg is not None:
+                            self._paint_kind = None
+                            if is_low_contrast(fg, bg):
+                                self._paint_kind = "white_on_white" if bg == (255, 255, 255) else "low_contrast"
         if ln in ("sp", "graphicFrame", "cxnSp", "pic"):
-            self._run_index = 0
+            self._run_index = self._cell_no = 0
             self.shape_id = ""
             self._is_ph_title = False
         if ln == "cNvPr":
@@ -20596,6 +21448,7 @@ class _PptxSlide:
                 self._lvl = _small_int(lv, 0)
         elif ln in ("r", "fld", "br"):
             self._run_index += 1
+            self._run_css = None
             self._paint_kind = None
             self._html_run = []
             self._run_link = ""
@@ -20645,6 +21498,8 @@ class _PptxSlide:
                 self._row = []
         elif ln == "tc":
             if self._in_tbl == 1:
+                self._cell_no += 1
+                self._run_index = 0
                 self._cell = []
                 self._cell_attrs = {k: attrs[k] for k in ("gridSpan", "rowSpan", "hMerge", "vMerge") if k in attrs}
                 self._cell_paragraphs = 0
@@ -20707,8 +21562,9 @@ class _PptxSlide:
             decorations.append("line-through")
         if decorations:
             css.append("text-decoration:" + " ".join(decorations))
-        if css:
-            text = '<span style="%s">%s</span>' % (";".join(css), text)
+        style = ";".join(css) if self._run_css is None else self._run_css
+        if style:
+            text = '<span style="%s">%s</span>' % (_esc_attr(style), text)
         if self._run_link:
             attr = html_link_attribute(self._run_link)
             text = '<a %s="%s">%s</a>' % (attr, _esc_attr(self._run_link), text)
@@ -20721,7 +21577,7 @@ class _PptxSlide:
         attrs = ""
         if self.shape_id and self._cell is None:
             attrs += ' data-shape="%s"' % _esc_attr(self.shape_id)
-        align = {"l": "left", "r": "right", "ctr": "center", "just": "justify"}.get(self._align)
+        align = {"l": "left", "r": "right", "ctr": "center", "c": "center", "just": "justify"}.get(self._align)
         if align:
             attrs += ' style="text-align:%s"' % align
         if self._lvl:
@@ -20764,14 +21620,6 @@ class _PptxSlide:
             self._shape_is_vec = False
         if ln == "rPr" and self._in_rpr > 0:
             self._in_rpr -= 1
-            if self._paint_kind and self.colors and self._cell is None:
-                fg, bg = self.colors().get((self.shape_id, self._run_index), (None, None))
-                if fg is not None:
-                    self._run_color = _rgb_to_hex(*fg)
-                if fg is not None and bg is not None:
-                    self._paint_kind = None
-                    if is_low_contrast(fg, bg):
-                        self._paint_kind = "white_on_white" if bg == (255, 255, 255) else "low_contrast"
         if ln == "ph":
             pass
         elif ln == "txBody":
@@ -20792,6 +21640,8 @@ class _PptxSlide:
             self._para_buf = []
         elif ln == "tc":
             if self._in_tbl == 1 and self._cell is not None:
+                if self.html_links is not None and self.styles:
+                    self._cell_attrs["style"] = self.styles().get((self.shape_id, self._cell_no, 0))
                 self._cell_attrs["content"] = "".join(self._cell)
                 self._row.append(self._cell_attrs)
                 self._cell = None
@@ -20830,6 +21680,8 @@ class _PptxSlide:
                         spans += ' colspan="%d"' % (end_col - ci)
                     if end_row > ri + 1:
                         spans += ' rowspan="%d"' % (end_row - ri)
+                    if cell.get("style"):
+                        spans += ' style="%s"' % _esc_attr(cell["style"])
                     row.append("<td%s>%s</td>" % (spans, cell["content"]))
                 else:
                     row[ci] = cell["content"]
@@ -20863,9 +21715,9 @@ class _PptxSlide:
         self._emit("\n".join(lines) + "\n\n")
 
 
-def _parse_slide(budget, xml, theme=None, source_tables=False, html_links=None, colors=None, show_uncertain=True):
+def _parse_slide(budget, xml, theme=None, source_tables=False, html_links=None, styles=None, show_uncertain=True):
     budget.stress(1)
-    sl = _PptxSlide(budget, theme, source_tables, html_links, colors, show_uncertain)
+    sl = _PptxSlide(budget, theme, source_tables, html_links, styles, show_uncertain)
     _safe_xml(budget, xml, sl.start, sl.end, sl.text)
     return sl.seq, sl.charged, sl._hidden_findings
 
@@ -20940,6 +21792,8 @@ def produce_pptx(budget, data, cfg):
             stack.callback(budget.release, len(raw))
             return parse(raw, budget).first_element()
 
+        defaults = None
+        table_styles = None
         selected = None if cfg.source_numbers is None else frozenset(cfg.source_numbers)
         for number, rid in enumerate(slide_rids, 1):
             if selected is not None and number not in selected:
@@ -20956,25 +21810,32 @@ def produce_pptx(budget, data, cfg):
             srels = {} if cfg.source_tables else _load_rels(budget, zf, spath, names, hyperlink_targets=links)
             xml = _read_member(budget, zf, spath)
             try:
-                paints = None
+                styles = None
 
-                def colors():
-                    nonlocal paints
-                    if paints is None:
+                def slide_styles():
+                    nonlocal styles, defaults, table_styles
+                    if styles is None:
                         paths = office_style_chain(spath, style_relations)
                         try:
                             with contextlib.ExitStack() as stack:
+                                if defaults is None:
+                                    pres = style_root("ppt/presentation.xml", stack)
+                                    defaults = parse_list_styles(pres, "defaultTextStyle", budget=budget)
                                 owners = [style_root(path, stack) for path in paths]
-                                paints = _pptx_run_colors(budget, xml, *owners)
+                                if table_styles is None:
+                                    table_root = (style_root("ppt/tableStyles.xml", stack)
+                                                  if "ppt/tableStyles.xml" in names else None)
+                                    table_styles = parse_table_styles(table_root, budget=budget)
+                                styles = _pptx_text_styles(budget, xml, defaults, table_styles, *owners)
                         except MalformedError:
                             # Нечитаемая часть оформления оставляет контраст неизвестным.
-                            paints = {}
-                    return paints
+                            styles = {}
+                    return styles
 
                 seq, charged, hidden_findings = _parse_slide(budget, xml, theme, cfg.source_tables, links,
-                                                            colors, cfg.pptx_show_uncertain)
+                                                            slide_styles, cfg.pptx_show_uncertain)
             finally:
-                paints = None
+                styles = None
                 budget.release(len(xml))
             try:
                 if cfg.source_tables:

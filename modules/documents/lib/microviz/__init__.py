@@ -21489,6 +21489,8 @@ def text_body(paragraphs, anchor="middle", wrap=True, *, budget):
                 # имя из пользовательского CSS — ЭКРАНИРОВАТЬ (кавычка или &
                 # в имени ломали XML документа)
                 body += '<a:latin typeface="%s"/>' % xml_attr(font)
+            if run.get("link_id"):
+                body += '<a:hlinkClick r:id="%s"/>' % xml_attr(run["link_id"])
             runs.append('<a:r><a:rPr %s>%s</a:rPr><a:t>%s</a:t></a:r>'
                         % (" ".join(rpr), body, xml_escape(text)))
         out.append("<a:p>%s%s</a:p>" % (ppr, "".join(runs)))
@@ -21982,7 +21984,7 @@ class Cell:
             span = " %dx%d" % (self.rowspan, self.colspan)
         return "Cell(%r %s%s)" % (self.value, self.kind, span)
 
-    def runs(self, size=14, base_bold=False):
+    def runs(self, size=14, base_bold=False, link_id=None):
         """Прогоны текста ячейки с развёрнутым markdown (**жир**, *кур*, `код`).
 
         Формулы и литералы НЕ разбираются как markdown: '=B2+B3' и '007' — это
@@ -21990,9 +21992,11 @@ class Cell:
         if self.kind in ("formula",):
             return [{"text": self.value, "size": size, "bold": base_bold}]
         out = []
-        for text, bold, ital, code, _href in _inline_segments(self.value):
+        for text, bold, ital, code, target in _inline_segments(self.value):
             run = {"text": text, "size": size, "bold": bold or base_bold,
                    "italic": ital}
+            if link_id and isinstance(target, _MdLink):
+                run["link_id"] = link_id(target.href, None)
             if code:
                 run["font"] = "Consolas"
             out.append(run)
@@ -23352,7 +23356,7 @@ def _p_run(run, flow, size, bold_default=False):
     return out
 
 
-def _p_runs(runs, flow, size, bold_default=False):
+def _p_runs(runs, flow, size, bold_default, link_id):
     """Прогоны потока -> прогоны text_body. Картинка и <page/> внутри
     текста слайда не выражаются — UNSUPPORTED (прежде пропадали молча)."""
     out = []
@@ -23368,11 +23372,14 @@ def _p_runs(runs, flow, size, bold_default=False):
                 UNSUPPORTED, "pptx", "<%s>" % run.kind,
                 "inside slide text: not supported, skipped")
             continue
-        out.append(_p_run(run, flow, size, bold_default))
+        item = _p_run(run, flow, size, bold_default)
+        if run.link is not None and run.kind == "text":
+            item["link_id"] = link_id(run.link.attrs["href"], run.link)
+        out.append(item)
     return out
 
 
-def _p_para(para, flow, size, align_default="left", bold_default=False):
+def _p_para(para, flow, size, align_default="left", bold_default=False, *, link_id):
     """Para (ir_boxes) -> абзац text_body: выравнивание, интервал, поля,
     отступ первой строки, интервалы до/после; пункт списка — уровень и
     маркер мастера (нумерованный — a:buAutoNum), продолжение пункта и
@@ -23380,7 +23387,7 @@ def _p_para(para, flow, size, align_default="left", bold_default=False):
     st, box, mark = para.style, para.box, para.list
     if mark is not None and size is not None:
         size = _BODY_SIZES[min(mark.level, len(_BODY_SIZES) - 1)]
-    out = {"runs": _p_runs(para.runs, flow, size, bold_default),
+    out = {"runs": _p_runs(para.runs, flow, size, bold_default, link_id),
            "align": st.get("text-align") or align_default}
     lh = st.get("line-height")
     if lh is not None:
@@ -23644,7 +23651,7 @@ def _ph_text_shape(sid, ph_type, idx, paragraphs, anchor="top", *, budget):
                ' idx="%d"' % idx if idx is not None else "", body))
 
 
-def _free_shape(node, sid, flow, images, blobs, pkg, owner, strict, budget):
+def _free_shape(node, sid, flow, images, blobs, pkg, owner, strict, budget, link_id):
     """Свободный объект слайда: <shape> или <img> с position:absolute.
     Оформление — вычисленный стиль (ir_boxes), текст — абзацы потока."""
     budget.stress(1)
@@ -23688,7 +23695,7 @@ def _free_shape(node, sid, flow, images, blobs, pkg, owner, strict, budget):
     effects = _effects_of(style, budget=budget)
 
     align = str(style.get("text-align", "center"))
-    paras = [_p_para(p, flow, _P_SHAPE_SIZE, align)
+    paras = [_p_para(p, flow, _P_SHAPE_SIZE, align, link_id=link_id)
              for p in flow.blocks(node) if hasattr(p, "runs")]
     paras = [p for p in paras if p["runs"]]
     anchor = str(style.get("vertical-align", "middle"))
@@ -23757,6 +23764,16 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
     else:
         title, body_slot = slots
 
+    links = {}
+
+    def link_id(href, node):
+        if href.startswith("#"):
+            flow.ignored(node, "internal hyperlink needs a slide target")
+            return None
+        if href not in links:
+            links[href] = pkg.add_rel(owner, pkg.next_rid(owner), "hyperlink", href, "External")
+        return links[href]
+
     shapes, sid = [], 1
     heading = _first(slide, "h1", "h2", "h3")
 
@@ -23765,7 +23782,7 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
         paragraphs = []
         for item in flow._block(heading, "para"):
             if hasattr(item, "runs"):
-                paragraphs.append(_p_para(item, flow, None if title else 40, align_default=None))
+                paragraphs.append(_p_para(item, flow, None if title else 40, align_default=None, link_id=link_id))
             else:
                 flow.ignored(item.node, "a block inside a slide title is not supported")
         shapes.append(_slide_text(sid, title, "title", paragraphs, slide_size, budget))
@@ -23785,9 +23802,9 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
         budget.stress(1)
         if hasattr(item, "runs"):
             if body_slot is None:
-                para = _p_para(item, flow, _P_PARA_SIZE)
+                para = _p_para(item, flow, _P_PARA_SIZE, link_id=link_id)
             else:
-                para = _p_para(item, flow, None, align_default=None)
+                para = _p_para(item, flow, None, align_default=None, link_id=link_id)
             if para["runs"]:
                 body_paras.append(para)
             continue
@@ -23795,13 +23812,13 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
         if kind in ("shape", "img"):
             sid += 1
             frag = _free_shape(node, sid, flow, images, blobs, pkg, owner,
-                               strict, budget)
+                               strict, budget, link_id)
             if frag:
                 shapes.append(frag)
         elif kind in ("md", "table"):
             sid += 1
             # таблица занимает основную область слайда
-            shapes.append(_md_table_frame(node, sid, slide_size, budget, flow))
+            shapes.append(_md_table_frame(node, sid, slide_size, budget, flow, link_id))
         elif kind == "chart":
             sid += 1
             frag = _chart_frame(node, sid, pkg, owner, chart_ids, strict,
@@ -23819,7 +23836,7 @@ def _slide_xml(slide, images, blobs, pkg, owner, chart_ids, strict, budget,
 
 
 
-def _md_table_frame(node, sid, slide_size, budget, flow):
+def _md_table_frame(node, sid, slide_size, budget, flow, link_id):
     """<md>/<table> -> p:graphicFrame с a:tbl. Слияния -> gridSpan/rowSpan.
 
     Тип продолжения слияния (hMerge/vMerge) определяем геометрически: строим
@@ -23831,7 +23848,7 @@ def _md_table_frame(node, sid, slide_size, budget, flow):
     else:
         table = parse_md_element(node, budget)    # <md> markdown-таблица
     try:
-        return _table_frame(table, node, sid, slide_size, budget, flow)
+        return _table_frame(table, node, sid, slide_size, budget, flow, link_id)
     finally:
         budget.release(table.charged)            # сетка таблицы умирает
 
@@ -23949,7 +23966,7 @@ def _p_table_geometry(table, node, slide_size, flow):
             _p_tracks(table.nrows, heights, height, "height", node, flow))
 
 
-def _table_frame(table, node, sid, slide_size, budget, flow):
+def _table_frame(table, node, sid, slide_size, budget, flow, link_id):
     """Table -> p:graphicFrame с a:tbl (см. _md_table_frame)."""
     budget.stress(1)
     ncols, nrows = table.ncols, table.nrows
@@ -23988,7 +24005,7 @@ def _table_frame(table, node, sid, slide_size, budget, flow):
                 paragraphs = []
                 for para in cell.paras:
                     if hasattr(para, "runs"):
-                        paragraphs.append(_p_para(para, flow, _P_CELL_SIZE, align, bold_default=head))
+                        paragraphs.append(_p_para(para, flow, _P_CELL_SIZE, align, bold_default=head, link_id=link_id))
                     else:
                         flow.ignored(para.node, "a block inside a pptx table cell is not supported")
                 own = cell.style.get("background",
@@ -23998,7 +24015,7 @@ def _table_frame(table, node, sid, slide_size, budget, flow):
                     own = rs.get("background", rs.get("background-color"))
                 fill = css_hex(own) or fill
             else:
-                paragraphs = [{"align": align, "runs": cell.runs(size=_P_CELL_SIZE, base_bold=head)}]
+                paragraphs = [{"align": align, "runs": cell.runs(size=_P_CELL_SIZE, base_bold=head, link_id=link_id)}]
             cells.append({"paragraphs": paragraphs, "colspan": cell.colspan,
                           "rowspan": cell.rowspan, "align": align,
                           "fill": fill})
@@ -44280,6 +44297,33 @@ def master_style_for(master_xml, ph_type, *, budget):
     return parse_list_styles(master_xml, tag, budget=budget)
 
 
+def pptx_text_levels(defaults, master, ph_type, matches, shape, budget):
+    """Уровни текста фигуры от презентации до её собственного lstStyle."""
+    chain = [defaults, master_style_for(master, ph_type, budget=budget)]
+    for match in reversed(matches):
+        if match is None:
+            continue
+        levels = parse_list_styles(match.element, "lstStyle", budget=budget)
+        if not levels:
+            para = next(match.element.iter_ns(_SA, "p"), None)
+            if para is not None:
+                levels = {1: parse_lvl_props(para, budget=budget)}
+        chain.append(levels)
+    chain.append(parse_list_styles(shape, "lstStyle", budget=budget))
+    return merge_level_maps(*chain)
+
+
+def dml_paragraph_props(ppr, levels, budget):
+    lvl = (attr_int(ppr, "lvl") or 0) + 1
+    inherited = levels.get(lvl) or levels.get(1) or empty_props()
+    return merge_props(inherited, parse_lvl_props(ppr, budget=budget))
+
+
+def dml_run_props(rpr, paragraph, budget):
+    own = parse_lvl_props(rpr, budget=budget)
+    return merge_props(paragraph, {key: own[key] for key in _RUN_KEYS}), own
+
+
 # --------------------------------------------------------------------------
 # bodyPr — свойства текстового блока фигуры
 # --------------------------------------------------------------------------
@@ -44408,10 +44452,8 @@ def _parse_tc_style(xml, *, budget):
     # стиль текста
     tx = next((e for e in node.iter_ns(_SA, "tcTxStyle")), None)
     if tx is not None:
-        if xml_bool(tx.get("b")) or tx.get("b") == "on":
-            out["bold"] = True
-        if xml_bool(tx.get("i")) or tx.get("i") == "on":
-            out["italic"] = True
+        out["bold"] = xml_bool(tx.get("b"))
+        out["italic"] = xml_bool(tx.get("i"))
         for kind in ("srgbClr", "schemeClr"):
             clr = next((e for e in tx.iter_ns(_SA, kind)), None)
             if clr is not None:
@@ -44450,6 +44492,50 @@ def parse_table_styles(xml, *, budget):
                 whole["fill"] = solid.first_element()
         out[sid] = parts
     return out
+
+
+def table_border_specs(tcpr, style, ri, ci, end_row, end_col, nrows, ncols, budget):
+    """Цветовой узел и ширина каждой видимой стороны с учётом позиции ячейки."""
+    budget.stress(1)
+    borders = (style or {}).get("borders") or {}
+    result = {}
+    for tag, side, inherited in (("lnT", "top", "insideH" if ri else "top"),
+                                 ("lnB", "bottom", "bottom" if end_row == nrows else "insideH"),
+                                 ("lnL", "left", "insideV" if ci else "left"),
+                                 ("lnR", "right", "right" if end_col == ncols else "insideV")):
+        spec = borders.get(inherited)
+        line = tcpr.first_ns(_SA, tag) if tcpr is not None else None
+        if line is not None:
+            if line.first_ns(_SA, "noFill") is not None:
+                continue
+            solid = line.first_ns(_SA, "solidFill")
+            color = solid.first_element() if solid is not None else None
+            if color is None and spec and spec != "none":
+                color = spec[0]
+            width = attr_int(line, "w")
+            if color is not None:
+                fallback = spec[1] if spec and spec != "none" else 0.75
+                spec = (color, width / 12700.0 if width else fallback)
+        if spec and spec != "none":
+            result[side] = spec
+    return result
+
+
+def table_text_levels(body, cell_style, budget):
+    direct = parse_list_styles(body, "lstStyle", budget=budget)
+    base = empty_props()
+    if cell_style:
+        base.update({key: cell_style.get(key) for key in ("bold", "italic", "color")})
+    return {lvl: merge_props(base, direct.get(lvl, {})) for lvl in set(direct) | {1}}
+
+
+def dml_table_style(tbl, styles, budget):
+    sid_el = next(tbl.iter_ns(_SA, "tableStyleId"), None)
+    sid = text_of(sid_el).strip() if sid_el is not None else None
+    tpr = tbl.first_ns(_SA, "tblPr")
+    flags = {k: bool(xml_bool(tpr.get(k))) if tpr is not None else False
+             for k in ("firstRow", "lastRow", "firstCol", "lastCol", "bandRow", "bandCol")}
+    return table_style_parts(styles, sid, budget=budget), flags
 
 
 def table_style_parts(table_styles, style_id, *, budget):
@@ -44528,6 +44614,29 @@ def table_cell_style(style_parts, row, col, nrows, ncols, flags):
         if last_col:
             cur = _merge_cell_style(cur, style_parts.get("seCell"))
     return cur
+
+
+def dml_cell_body_pr(cell, txbody, budget):
+    """bodyPr текста ячейки таблицы: свой bodyPr txBody + поля, якорь и
+    направление из tcPr (§21.1.3.17)."""
+    budget.stress(1)
+    body = dict(parse_body_pr(txbody, budget=budget) or {})
+    tcpr = cell.first_ns(_SA, "tcPr")
+    if tcpr is None:
+        return body
+    for key, attr in (("ins_l", "marL"), ("ins_r", "marR"),
+                      ("ins_t", "marT"), ("ins_b", "marB")):
+        v = attr_int(tcpr, attr)
+        if v is not None:
+            body[key] = v / 12700.0
+    anchor = tcpr.get("anchor")
+    if anchor:
+        body["anchor"] = {"t": "t", "ctr": "ctr", "b": "b",
+                          "just": "ctr", "dist": "ctr"}.get(anchor, "t")
+    vert = tcpr.get("vert")
+    if vert in ("vert", "vert270"):
+        body["vert"] = vert
+    return body
 
 # ---- viz_sheet ----
 _X = NS["x"]
@@ -53488,11 +53597,7 @@ def _txbody_runs(txbody_xml, w, h, ctx, default_color=None, subs=None, *,
         ppr_el = para.first_ns(_DA, "pPr")
         # уровень списка (lvl="0" -> первый уровень стилей)
         lvl = (attr_int(ppr_el, "lvl") or 0) + 1 if ppr_el is not None else 1
-        inh = levels.get(lvl) or (levels.get(1) if levels else None) or empty_props()
-        # прямые свойства абзаца перекрывают унаследованные
-        direct = parse_lvl_props(ppr_el, budget=org.budget) if ppr_el is not None \
-            else empty_props()
-        pp = merge_props(inh, direct)
+        pp = dml_paragraph_props(ppr_el, levels, org.budget)
         algn = pp.get("algn") or "l"
         indent_l = pp.get("marL") or 0.0
         # §21.1.2.2.8: indent — смещение ПЕРВОЙ строки относительно marL,
@@ -53544,8 +53649,7 @@ def _txbody_runs(txbody_xml, w, h, ctx, default_color=None, subs=None, *,
             # перечитывал атрибуты сам: u/strike не отменялись, а гарнитура
             # уровня (+mj-lt у заголовков) не доходила — все заголовки шли
             # шрифтом основного текста.
-            own = parse_lvl_props(rpr, budget=org.budget) if rpr is not None else empty_props()
-            eff = merge_props(pp, {k: own.get(k) for k in _RUN_KEYS})
+            eff, own = dml_run_props(rpr, pp, org.budget)
             size = eff.get("size") or 18.0
             bold = bool(eff.get("bold"))
             italic = bool(eff.get("italic"))
@@ -53785,24 +53889,10 @@ def _cell_borders(tc_xml, ctx, *, budget):
         else next((el for el in node.iter_ns(_DA, "tcPr")), None)
     if tcpr is None:
         return out
-    for tag, side in (("lnL", "left"), ("lnR", "right"),
-                      ("lnT", "top"), ("lnB", "bottom")):
-        ln = tcpr.first_ns(_DA, tag)
-        if ln is None:
-            continue
-        if ln.first_ns(_DA, "noFill") is not None:
-            continue
-        solid = ln.first_ns(_DA, "solidFill")
-        if solid is None:
-            continue
-        rgb, alpha = resolve_color(               # ребёнок-цвет узлом
-            solid.first_element(),
-            ctx.get("scheme", {}), ctx.get("clr_map"), budget=budget)
-        if rgb == "none":
-            continue
-        width = attr_int(ln, "w")
-        out[side] = Stroke(SolidPaint(rgb, alpha),
-                           width / 12700.0 if width else 0.75)
+    for side, (color, width) in table_border_specs(tcpr, None, 0, 0, 1, 1, 1, 1, budget).items():
+        rgb, alpha = resolve_color(color, ctx.get("scheme", {}), ctx.get("clr_map"), budget=budget)
+        if rgb != "none":
+            out[side] = Stroke(SolidPaint(rgb, alpha), width)
     return out
 
 
@@ -53845,15 +53935,7 @@ def table_to_drawables(tbl_xml, w, h, ctx, *, org):
         heights = [h / len(heights)] * len(heights)
 
     # стиль таблицы: id + флаги активных частей
-    sid_el = next((el for el in tbl.iter_ns(_DA, "tableStyleId")), None)
-    sid = text_of(sid_el).strip() if sid_el is not None else None
-    tpr = tbl.first_ns(_DA, "tblPr")
-    flags = {k: bool(xml_bool(tpr.get(k))) if tpr is not None else False
-             for k in ("firstRow", "lastRow", "firstCol", "lastCol",
-                       "bandRow", "bandCol")}
-    # из файла, иначе встроенный стиль Office (python-pptx кладёт лишь GUID)
-    style_parts = table_style_parts(ctx.get("table_styles"), sid,
-                                    budget=org.budget)
+    style_parts, flags = dml_table_style(tbl, ctx.get("table_styles"), org.budget)
     scheme = ctx.get("scheme", {})
     nrows_total = len(rows)
     ncols_total = len(cols)
@@ -53897,28 +53979,14 @@ def table_to_drawables(tbl_xml, w, h, ctx, *, org):
                     if own is not None:
                         fill = own
                 out.append(Rect(x, y, cw, rh, fill, None, meta={"role": "cell"}))
-                # границы: из стиля таблицы, иначе тонкая сетка по умолчанию
-                def _side(name, default=None):
-                    if cst:
-                        b = (cst.get("borders") or {}).get(name)
-                        if b == "none":
-                            return None
-                        if b:
-                            p = _paint_of(b[0])
-                            if p is not None:
-                                return Stroke(p, b[1])
-                    return default
-                # Границы рисуем ТОЛЬКО заданные: стилем таблицы или самой
-                # ячейкой. Своя «сетка по умолчанию» — отсебятина: в Office
-                # таблица без границ показывается почти без линий, и выдуманная
-                # серая сетка искажает вид документа.
-                own = _cell_borders(cell, ctx, budget=org.budget)
-                top_s = own.get("top") or _side("insideH" if ri else "top")
-                bot_s = own.get("bottom") or _side(
-                    "bottom" if end_row == nrows_total else "insideH")
-                left_s = own.get("left") or _side("insideV" if ci else "left")
-                right_s = own.get("right") or _side(
-                    "right" if end_col == ncols_total else "insideV")
+                borders = {}
+                for side, (color, width) in table_border_specs(tcpr, cst, ri, ci, end_row, end_col,
+                                                               nrows_total, ncols_total, org.budget).items():
+                    paint = _paint_of(color)
+                    if paint is not None:
+                        borders[side] = Stroke(paint, width)
+                top_s, bot_s = borders.get("top"), borders.get("bottom")
+                left_s, right_s = borders.get("left"), borders.get("right")
                 if top_s:
                     out.append(Line(x, y, x + cw, y, top_s))
                 if bot_s:
@@ -53933,21 +54001,17 @@ def table_to_drawables(tbl_xml, w, h, ctx, *, org):
                     # текст обрезается по ячейке: иначе длинное слово наезжает
                     # на соседнюю (в Office текст всегда внутри своей ячейки)
                     cell_clip = Rect(x, y, cw, rh)
-                    cell_color = None
-                    if cst and cst.get("color"):
-                        p = _paint_of(cst["color"])
-                        if p is not None:
-                            cell_color = p.rgb
                     # §21.1.3.17 tcPr: поля ячейки marL/marR (умолч. 91440
                     # EMU = 7,2 pt) и marT/marB (45720 = 3,6 pt), якорь anchor,
                     # направление vert — это bodyPr ТЕКСТА ячейки (умолчания
                     # совпадают с bodyPr надписи). Прежде брались bodyPr
                     # фигуры/умолчания: вертикальное центрирование терялось.
                     cell_ctx = dict(ctx)
-                    cell_ctx["body_pr"] = _cell_body_pr(cell, tb, org.budget)
+                    cell_ctx["levels"] = table_text_levels(tb, cst, org.budget)
+                    cell_ctx["body_pr"] = dml_cell_body_pr(cell, tb, org.budget)
                     with org.descend():
                         cell_runs = list(_txbody_runs(tb, cw, rh,
-                                                      cell_ctx, cell_color,
+                                                      cell_ctx,
                                                       org=org))
                     for tr in cell_runs:
                         if getattr(tr, "clip", None) is None:
@@ -53969,29 +54033,6 @@ def table_to_drawables(tbl_xml, w, h, ctx, *, org):
                             formula.clip = cell_clip
                         out.append(formula)
     return out
-
-def _cell_body_pr(cell, txbody, budget):
-    """bodyPr текста ячейки таблицы: свой bodyPr txBody + поля, якорь и
-    направление из tcPr (§21.1.3.17)."""
-    budget.stress(1)
-    body = dict(parse_body_pr(txbody, budget=budget) or {})
-    tcpr = cell.first_ns(_DA, "tcPr")
-    if tcpr is None:
-        return body
-    for key, attr in (("ins_l", "marL"), ("ins_r", "marR"),
-                      ("ins_t", "marT"), ("ins_b", "marB")):
-        v = attr_int(tcpr, attr)
-        if v is not None:
-            body[key] = v / 12700.0
-    anchor = tcpr.get("anchor")
-    if anchor:
-        body["anchor"] = {"t": "t", "ctr": "ctr", "b": "b",
-                          "just": "ctr", "dist": "ctr"}.get(anchor, "t")
-    vert = tcpr.get("vert")
-    if vert in ("vert", "vert270"):
-        body["vert"] = vert
-    return body
-
 
 def _group_matrix(xfrm_xml, *, budget):
     """Матрица ГРУППЫ по ECMA-376: T(off) · S(ext/chExt) · T(-chOff).
@@ -56326,19 +56367,7 @@ class PptxSceneBuilder:
         ph_type, matches = self._ph_chain_for(frag)
         master = self._part_root(self._master_xml)
         budget = self._org.budget
-        chain = [self._pres_styles, master_style_for(master, ph_type,
-                                                     budget=budget)]
-        # lstStyle плейсхолдера — сперва ОБРАЗЕЦ, затем ЛЕЙАУТ (от общего к
-        # частному). Служебные плейсхолдеры (номер слайда, дата, футер) держат
-        # оформление именно здесь, а не в txStyles: без этого шага номер
-        # слайда рисуется чёрным вместо белого.
-        for match in reversed(matches):
-            if match is not None:
-                lst = self._ph_lst(match.element, budget)
-                if lst:
-                    chain.append(lst)
-        chain.append(parse_list_styles(frag, "lstStyle", budget=budget))
-        return merge_level_maps(*chain)
+        return pptx_text_levels(self._pres_styles, master, ph_type, matches, frag, budget)
 
     def _body_pr_for(self, frag):
         """bodyPr фигуры с наследованием: образец -> лейаут -> сама фигура."""
@@ -56350,19 +56379,6 @@ class PptxSceneBuilder:
                 body = merge_body(body, parse_body_pr(match.element,
                                                       budget=budget))
         return merge_body(body, parse_body_pr(frag, budget=budget))
-
-    @staticmethod
-    def _ph_lst(sp, budget):
-        """lstStyle плейсхолдера лейаута/образца -> {lvl: props}."""
-        budget.stress(1)
-        got = parse_list_styles(sp, "lstStyle", budget=budget)
-        # у служебных плейсхолдеров оформление часто задано прямо в
-        # свойствах абзаца, а не в lstStyle — берём и их
-        if not got:
-            para = next((el for el in sp.iter_ns(NS["a"], "p")), None)
-            if para is not None:
-                got = {1: parse_lvl_props(para, budget=budget)}
-        return got
 
     def _resolve_bg(self, pkg, sxml, layout_path, master_path,
                     clr_map=None):
