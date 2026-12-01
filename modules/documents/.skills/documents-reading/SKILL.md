@@ -1440,6 +1440,7 @@ Use `format="html"` to check a filled Excel cell's displayed value and base form
 address in `data-cell`, its table region in `data-range`, and the sheet name in `data-name`.
 Read a linked cell’s label and destination together. HTML keeps the original workbook address in
 `data-location` for an internal link and the target in `href` or `data-href` for an external link.
+For mixed text formatting inside an Excel cell, inspect the ordered spans inside its `td`. CSV gives the displayed words together.
 For a merged cell, read its value at the top-left address and its full Excel range in `data-merge`.
 The HTML row and column spans describe the displayed fragment. Read the resulting cell style for supported conditional rules, including color scales. Data bars expose
 their fraction and color in `data-bar` and `data-bar-color`. Icon sets expose `data-icon-set` and the zero-based

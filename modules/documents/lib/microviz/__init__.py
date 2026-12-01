@@ -44869,22 +44869,17 @@ class CellValue(object):
         return "CellValue(%s, %r, s=%s)" % (self.type, self.raw, self.style_id)
 
 
-def parse_shared_strings(xml, budget):
-    """sharedStrings.xml -> список строк по индексу.
-
-    Раны rich text склеиваются; фонетические подсказки <rPh> исключаются —
-    это транскрипция для японского, а не содержимое ячейки. Поиск всех <t>
-    подряд затягивал бы фуригану в текст.
-    """
+def shared_string_entries(xml, budget):
+    """Текст и фрагменты каждой строки словаря в исходном порядке."""
     budget.stress(1)
     root = parse(xml, budget) if isinstance(xml, (str, bytes)) else xml
     sst = root.first_element() if hasattr(root, "first_element") else root
-    out = []
-    if sst is None:
-        return out
-    for si in sst.find_all_ns(_X, "si"):
-        out.append("".join(text_of(node) for node, _ in sml_text_nodes(si, budget)))
-    return out
+    return [sml_string(si, budget) for si in sst.find_all_ns(_X, "si")] if sst is not None else []
+
+
+def parse_shared_strings(xml, budget):
+    budget.stress(1)
+    return [text for text, _ in shared_string_entries(xml, budget)]
 
 
 def parse_sheet_cells(sheet_xml, budget):
@@ -44914,9 +44909,7 @@ def parse_sheet_cells(sheet_xml, budget):
             if ctype == "inlineStr":
                 is_el = c.first_ns(_X, "is")
                 if is_el is not None:
-                    parts = list(sml_text_nodes(is_el, budget))
-                    text = "".join(text_of(node) for node, _ in parts)
-                    runs = _sml_rich_runs(parts)
+                    text, runs = sml_string(is_el, budget)
             cells[(r, col)] = CellValue(
                 ctype, raw, text, attr_int(c, "s"),
                 c.first_ns(_X, "f") is not None, runs=runs)
@@ -44947,37 +44940,6 @@ def parse_workbook_props(xml, budget):
     return WorkbookProps(attr_bool(pr, "date1904") is True)
 
 
-def _run_props(rpr):
-    """<rPr> рана -> набор свойств шрифта (тристейт)."""
-    p = {"bold": None, "italic": None, "underline": None, "strike": None,
-         "size": None, "name": None, "color_el": None}
-    if rpr is None:
-        return p
-    for key, tag in (("bold", "b"), ("italic", "i"), ("strike", "strike")):
-        sub = rpr.first_ns(_X, tag)
-        if sub is not None:
-            v = attr_bool(sub, "val")
-            p[key] = True if v is None else v
-    u = rpr.first_ns(_X, "u")
-    if u is not None:
-        p["underline"] = u.get("val") or "single"
-    sz = rpr.first_ns(_X, "sz")
-    if sz is not None:
-        p["size"] = attr_float(sz, "val")
-    nm = rpr.first_ns(_X, "rFont") or rpr.first_ns(_X, "name")
-    if nm is not None:
-        p["name"] = nm.get("val")
-    p["color_el"] = rpr.first_ns(_X, "color")
-    return p
-
-
-def _sml_rich_runs(parts):
-    if any(run is not None for _, run in parts):
-        return [(text_of(node), _run_props(run.first_ns(_X, "rPr") if run is not None else None))
-                for node, run in parts]
-    return None
-
-
 def parse_shared_runs(xml, budget):
     """sharedStrings.xml -> [[(текст, свойства), ...], ...] по индексу.
 
@@ -44986,14 +44948,7 @@ def parse_shared_runs(xml, budget):
     тристейт. Запись с простым <t> использует стиль ячейки.
     """
     budget.stress(1)
-    root = parse(xml, budget) if isinstance(xml, (str, bytes)) else xml
-    sst = root.first_element() if hasattr(root, "first_element") else root
-    out = []
-    if sst is None:
-        return out
-    for si in sst.find_all_ns(_X, "si"):
-        out.append(_sml_rich_runs(list(sml_text_nodes(si, budget))))
-    return out
+    return [runs for _, runs in shared_string_entries(xml, budget)]
 
 # ---- viz_sml_style ----
 _XNS = NS["x"]
@@ -45366,7 +45321,7 @@ def _dxf_fill(fl, theme, indexed):
         if fp.get("pattern") == "solid" else None
 
 
-def apply_dxf(cs, styles, dxf_id, theme):
+def apply_dxf(cs, styles, dxf_id, theme, font_overlay=None):
     """Наложить частичный стиль условного форматирования на CellStyle.
 
     `dxf` (§18.8.14) задаёт ТОЛЬКО изменяемые свойства — остальные берутся из
@@ -45385,6 +45340,8 @@ def apply_dxf(cs, styles, dxf_id, theme):
         if col is not None:
             fp["color"] = col
         font = merge(font, fp)
+        if font_overlay is not None:
+            font_overlay.update(merge(fp))
     fill = cs.fill
     fl = d.first_ns(_XNS, "fill")
     if fl is not None:
@@ -45423,6 +45380,43 @@ def default_font(styles, theme):
                                       styles.indexed_colors, True)
     font.pop("color_el", None)
     return apply_defaults(font, FONT_DEFAULTS)
+
+def sml_string(container, budget):
+    """Текст si/is и его упорядоченные фрагменты с явно заданными свойствами."""
+    budget.stress(1)
+    parts = []
+    rich = False
+    for node, run in sml_text_nodes(container, budget):
+        props = None
+        if run is not None:
+            rich = True
+            rpr = run.first_ns(_XNS, "rPr")
+            props = dict.fromkeys(("bold", "italic", "underline", "strike", "size", "name", "color_el"))
+            props.update(_parse_font(rpr))
+            color = props.get("color_el")
+            if color is not None:
+                # Строка из словаря живёт дольше разбора: сохраняем только
+                # атрибуты цвета, иначе parent удержит целое дерево XML.
+                props["color_el"] = XmlNode("elem", color.tag, list(color.attrs))
+            if rpr is not None:
+                name = rpr.first_ns(_XNS, "rFont")
+                if name is not None:
+                    props["name"] = name.get("val")
+        parts.append((text_of(node, collapse=False), props or {}))
+    return "".join(text for text, _ in parts), parts if rich else None
+
+
+def sml_run_font(props, base, theme, indexed, font_overlay=None):
+    font = PropSet(base)
+    for key, value in props.items():
+        if key != "color_el" and value is not None:
+            font[key] = value
+    color = resolve_sml_color(props.get("color_el"), theme, indexed, True)
+    if color is not None:
+        font["color"] = color
+    if font_overlay:
+        font.update(font_overlay)
+    return font
 
 # ---- viz_numfmt2 ----
 def _round_half_up(x, digits=0):
@@ -46926,7 +46920,7 @@ class SheetConditionalStyles:
         self.budget.release(self.context_cost)
         self.context_cost = 0
 
-    def resolve(self, row, col, value, style):
+    def resolve(self, row, col, value, style, font_overlay=None):
         self.budget.stress(1)
         candidates = []
         for block in self.blocks:
@@ -46949,7 +46943,7 @@ class SheetConditionalStyles:
             elif rule.type == "iconSet":
                 icon = (icon_index(value, rule.cfvos, ctx), rule.icon_set)
             elif rule.dxf_id is not None:
-                style = apply_dxf(style, self.styles, rule.dxf_id, self.theme)
+                style = apply_dxf(style, self.styles, rule.dxf_id, self.theme, font_overlay)
         return style, bar, icon
 
 # ---- viz_autoscale ----
@@ -54553,10 +54547,9 @@ class XlsxSceneBuilder:
                  else getattr(opts, "warn_merge", None))
         self.warn = Warnings(org, merge, warnings_of(org))   # + канал документа
         sst_xml = part_text(pkg, "xl/sharedStrings.xml")
-        shared = parse_shared_strings(self._doc(sst_xml), org) \
-            if sst_xml is not None else []
-        self.shared_runs = parse_shared_runs(self._doc(sst_xml), org) \
-            if sst_xml else []
+        entries = shared_string_entries(self._doc(sst_xml), org) if sst_xml else []
+        shared = [text for text, _ in entries]
+        self.shared_runs = [runs for _, runs in entries]
         self.wb_props = parse_workbook_props(
             self._doc(part_text(pkg, "xl/workbook.xml") or ""), org)
         styles = parse_styles(self._doc(part_text(pkg,
@@ -54704,10 +54697,12 @@ class XlsxSceneBuilder:
                 continue
             cx, cy, cw, ch = grid.cell_rect(r, c)
             cs = resolve_cell_style(cv.style_id, styles, self.theme, grid.row_styles.get(r), grid.col_styles.get(c))
+            rich = self._cell_runs(cv)
+            font_overlay = {} if rich and conditional else None
             cf_bar = cf_icon = None
             if conditional:
                 value = self._cell_text(cv, cs, shared)[0] if cv.type in ("s", "str", "inlineStr") else _as_number(cv.raw)
-                cs, cf_bar, cf_icon = conditional.resolve(r, c, value, cs)
+                cs, cf_bar, cf_icon = conditional.resolve(r, c, value, cs, font_overlay)
 
             _paint_cell_frame(cs, cx, cy, cw, ch, fill_layer, edge_layer)
 
@@ -54740,9 +54735,8 @@ class XlsxSceneBuilder:
                 items.extend(_icon_drawables(kind, idx, cx + 2,
                                              cy + (ch - d) / 2.0, d))
             # У любого <r> свой шрифт, даже если он один на всю ячейку.
-            rich = self._cell_runs(cv)
             if rich:
-                items.extend(self._draw_rich(rich, cs, cx, cy, cw, ch, r, c))
+                items.extend(self._draw_rich(rich, cs, cx, cy, cw, ch, r, c, font_overlay))
                 continue
             text, is_num = self._cell_text(cv, cs, shared)
             if not text:
@@ -54959,7 +54953,7 @@ class XlsxSceneBuilder:
             return None
         return runs[idx]
 
-    def _draw_rich(self, runs, cs, cx, cy, cw, ch, r, c):
+    def _draw_rich(self, runs, cs, cx, cy, cw, ch, r, c, font_overlay=None):
         """Построить примитивы для ранов: у каждого свои шрифт и декорации.
 
         База для ранов — шрифт КНИГИ, а не ячейки: в стиль ячейки с
@@ -54972,29 +54966,9 @@ class XlsxSceneBuilder:
         base = self.base_font
         prepared = []
         for text, props in runs:
-            size = props.get("size") or base["size"]
-            name = props.get("name") or base["name"]
-            rec = lookup_font(name)
-            colour = base["color"]
-            col_el = props.get("color_el")
-            if col_el is not None:
-                rgb = resolve_sml_color(col_el, self.theme,
-                                        getattr(self, "_indexed", None), True)
-                if rgb is not None:
-                    colour = rgb
-            bold = props.get("bold")
-            italic = props.get("italic")
-            prepared.append((text, {
-                "size": size, "rec": rec, "color": colour,
-                "bold": base["bold"] if bold is None else bold,
-                "italic": base["italic"] if italic is None else italic,
-                "underline": (props.get("underline")
-                              if props.get("underline") is not None
-                              else base["underline"]),
-                "strike": (props.get("strike")
-                           if props.get("strike") is not None
-                           else base["strike"]),
-            }))
+            font = sml_run_font(props, base, self.theme, getattr(self, "_indexed", None), font_overlay)
+            font["rec"] = lookup_font(font["name"])
+            prepared.append((text, font))
 
         def _measure(t, size, rec=None):
             fam = render_family(rec) if rec else "sans"

@@ -513,6 +513,51 @@ class ReadingStand(DocumentsStandCase):
         self.assertTrue({'#808000', '#FF0000', '#00FF00', '#123456'} <= fills)
         self.assertIn('7.00', list(svg.itertext()))
 
+    async def test_excel_rich_strings_preserve_runs_and_exclude_phonetic_guides(self):
+        data = self.engine.create('<workbook><sheet name="Runs"><table><tr><td>Shared</td><td>Inline</td>'
+                                  '</tr></table></sheet></workbook>', to='xlsx', markup='html')
+        rich = (b'<r><rPr><b/><i/><sz val="14"/><color rgb="FF123456"/></rPr>'
+                b'<t xml:space="preserve">  A &amp; </t></r><rPh sb="0" eb="1"><t>ReadingGuide</t></rPh>'
+                b'<r><rPr><b val="0"/><u val="double"/><strike/></rPr><t>&lt;B&gt;</t></r>')
+        data = rewrite_ooxml(data, 'xl/sharedStrings.xml', lambda xml: xml.replace(b'<t xml:space="preserve">Shared</t>', rich))
+        data = rewrite_ooxml(data, 'xl/worksheets/sheet1.xml', lambda xml: re.sub(
+            rb'(<c r="B1"[^>]*?)t="s"><v>1</v>', lambda m: m[1] + b't="inlineStr"><is>' + rich + b'</is>', xml))
+        source = (self.chunk(data, XLSX, 'xlsx'),)
+        read = await self.text('read_document', file_path=source, format='html')
+        attachment = (await self.answer('convert_document', file_path=source, to='html'))[0]
+        for output in (read, (await self.body(attachment)).decode()):
+            for addr in ('A1', 'B1'):
+                cell = ET.fromstring(output).find(f'.//td[@data-cell="{addr}"]')
+                first, second = cell.findall('span')
+                self.assertEqual(''.join(cell.itertext()), '  A & <B>')
+                for prop in ('font-weight:bold', 'font-style:italic', 'color:#123456', 'font-size:14pt'):
+                    self.assertIn(prop, first.get('style'))
+                self.assertNotIn('font-weight:bold', second.get('style'))
+                self.assertIn('underline line-through', second.get('style'))
+        csv_text = self.engine.tables(data, table_format='csv')['tables'][0]
+        self.assertEqual(next(csv.reader(io.StringIO(csv_text))), ['  A & <B>'] * 2)
+        self.assertNotIn('ReadingGuide', self.engine.read(data)['text'])
+        svg = ET.fromstring(self.engine.render(data, pages='1', out='svg')[0][0][0])
+        self.assertNotIn('ReadingGuide', ''.join(svg.itertext()))
+        self.assertIn('#123456', {node.get('fill') for node in svg.iter()})
+        strict = data
+        for part in ('xl/sharedStrings.xml', 'xl/worksheets/sheet1.xml'):
+            strict = rewrite_ooxml(strict, part, lambda xml: xml.replace(
+                b'http://schemas.openxmlformats.org/spreadsheetml/2006/main',
+                b'http://purl.oclc.org/ooxml/spreadsheetml/main'))
+        self.assertEqual(self.engine.read(strict, fmt='html')['text'], read)
+        conditional = rewrite_ooxml(data, 'xl/styles.xml', lambda xml: xml.replace(b'</styleSheet>',
+            b'<dxfs count="1"><dxf><font><color rgb="FF345678"/></font></dxf></dxfs></styleSheet>'))
+        conditional = rewrite_ooxml(conditional, 'xl/worksheets/sheet1.xml', lambda xml: xml.replace(b'</worksheet>',
+            b'<conditionalFormatting sqref="A1"><cfRule type="containsText" text="A" dxfId="0" priority="1"/>'
+            b'</conditionalFormatting></worksheet>'))
+        page = ET.fromstring(self.engine.read(conditional, fmt='html')['text'])
+        self.assertTrue(all('color:#345678' in span.get('style') for span in page.findall('.//td[@data-cell="A1"]/span')))
+        self.assertIn('color:#123456', page.find('.//td[@data-cell="B1"]/span').get('style'))
+        svg = ET.fromstring(self.engine.render(conditional, pages='1', out='svg')[0][0][0])
+        self.assertTrue({'#345678', '#123456'} <= {node.get('fill') for node in svg.iter()})
+
+
     async def test_native_table_cells_and_addresses(self):
         table = '<table at="D5"><tr><td>A|B</td><td>**x**</td></tr><tr><td>---</td><td>line1</td></tr></table>'
         for fmt, mime, body, part, address in (

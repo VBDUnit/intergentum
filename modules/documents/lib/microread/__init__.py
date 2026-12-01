@@ -14349,7 +14349,7 @@ def _dxf_fill(fl, theme, indexed):
         if fp.get("pattern") == "solid" else None
 
 
-def apply_dxf(cs, styles, dxf_id, theme):
+def apply_dxf(cs, styles, dxf_id, theme, font_overlay=None):
     """Наложить частичный стиль условного форматирования на CellStyle.
 
     `dxf` (§18.8.14) задаёт ТОЛЬКО изменяемые свойства — остальные берутся из
@@ -14368,6 +14368,8 @@ def apply_dxf(cs, styles, dxf_id, theme):
         if col is not None:
             fp["color"] = col
         font = merge(font, fp)
+        if font_overlay is not None:
+            font_overlay.update(merge(fp))
     fill = cs.fill
     fl = d.first_ns(_XNS, "fill")
     if fl is not None:
@@ -14406,6 +14408,43 @@ def default_font(styles, theme):
                                       styles.indexed_colors, True)
     font.pop("color_el", None)
     return apply_defaults(font, FONT_DEFAULTS)
+
+def sml_string(container, budget):
+    """Текст si/is и его упорядоченные фрагменты с явно заданными свойствами."""
+    budget.stress(1)
+    parts = []
+    rich = False
+    for node, run in sml_text_nodes(container, budget):
+        props = None
+        if run is not None:
+            rich = True
+            rpr = run.first_ns(_XNS, "rPr")
+            props = dict.fromkeys(("bold", "italic", "underline", "strike", "size", "name", "color_el"))
+            props.update(_parse_font(rpr))
+            color = props.get("color_el")
+            if color is not None:
+                # Строка из словаря живёт дольше разбора: сохраняем только
+                # атрибуты цвета, иначе parent удержит целое дерево XML.
+                props["color_el"] = XmlNode("elem", color.tag, list(color.attrs))
+            if rpr is not None:
+                name = rpr.first_ns(_XNS, "rFont")
+                if name is not None:
+                    props["name"] = name.get("val")
+        parts.append((text_of(node, collapse=False), props or {}))
+    return "".join(text for text, _ in parts), parts if rich else None
+
+
+def sml_run_font(props, base, theme, indexed, font_overlay=None):
+    font = PropSet(base)
+    for key, value in props.items():
+        if key != "color_el" and value is not None:
+            font[key] = value
+    color = resolve_sml_color(props.get("color_el"), theme, indexed, True)
+    if color is not None:
+        font["color"] = color
+    if font_overlay:
+        font.update(font_overlay)
+    return font
 
 # ---- viz_cond_fmt ----
 _XS = NS["x"]
@@ -14814,7 +14853,7 @@ class SheetConditionalStyles:
         self.budget.release(self.context_cost)
         self.context_cost = 0
 
-    def resolve(self, row, col, value, style):
+    def resolve(self, row, col, value, style, font_overlay=None):
         self.budget.stress(1)
         candidates = []
         for block in self.blocks:
@@ -14837,7 +14876,7 @@ class SheetConditionalStyles:
             elif rule.type == "iconSet":
                 icon = (icon_index(value, rule.cfvos, ctx), rule.icon_set)
             elif rule.dxf_id is not None:
-                style = apply_dxf(style, self.styles, rule.dxf_id, self.theme)
+                style = apply_dxf(style, self.styles, rule.dxf_id, self.theme, font_overlay)
         return style, bar, icon
 
 # ---- read_limits ----
@@ -17229,8 +17268,7 @@ def _md_cell(text):
     return text.replace("|", "\\|").replace("\n", " ")
 
 
-def _xlsx_cell_css(style):
-    font = style.font
+def _xlsx_font_css(font):
     css = []
     name = font.get("name")
     if name:
@@ -17252,9 +17290,17 @@ def _xlsx_cell_css(style):
         decoration.append("line-through")
     if decoration:
         css.append("text-decoration:" + " ".join(decoration))
-    for prop, rgb in (("color", font.get("color")), ("background-color", style.fill)):
-        if rgb is not None:
-            css.append(prop + ":" + _rgb_to_hex(*rgb))
+    if font.get("underline") in ("double", "doubleAccounting"):
+        css.append("text-decoration-style:double")
+    if font.get("color") is not None:
+        css.append("color:" + _rgb_to_hex(*font["color"]))
+    return css
+
+
+def _xlsx_cell_css(style, rich=False):
+    css = [] if rich else _xlsx_font_css(style.font)
+    if style.fill is not None:
+        css.append("background-color:" + _rgb_to_hex(*style.fill))
     horizontal = style.align.get("horizontal")
     if horizontal in ("left", "right", "center", "justify"):
         css.append("text-align:" + horizontal)
@@ -17407,6 +17453,13 @@ def _xlsx_visible_cells(cells, merges, hyperlinks, budget):
         return cells
 
 
+@dataclass(frozen=True)
+class _HtmlCell:
+    css: str
+    graphic: str = ""
+    content: str = None
+
+
 def _xlsx_html_grid(grid, min_c, max_c, min_r, max_r, budget, cfg, state):
     hyperlinks = state["links"]
     sheet_number = state["number"]
@@ -17456,13 +17509,15 @@ def _xlsx_html_grid(grid, min_c, max_c, min_r, max_r, budget, cfg, state):
                 interval = next(intervals, None)
                 continue
             cell = grid.get((col, row))
-            css = ' style="%s"' % cell[5] if cell else ""
+            css = ' style="%s"' % cell[5].css if cell else ""
             text = _esc_text(cell[2]).replace("\n", "<br/>") if cell else ""
+            if cell and cell[5].content is not None:
+                text = cell[5].content
             if cell and (opening := hyperlinks.get((col, row))):
                 text = opening + text + "</a>"
             ref = "%s%d" % (col_label(col), row)
-            if cell and len(cell) > 6:
-                css += cell[6]
+            if cell:
+                css += cell[5].graphic
             css += spans.get((col, row), "")
             ident = ' id="xlsx-%d-%s"' % (sheet_number, ref) if col <= region_right and row <= region_bottom else ""
             td = '<td%s data-cell="%s"%s>%s</td>' % (ident, ref, css, text)
@@ -17539,40 +17594,93 @@ def _render(cells, min_c, max_c, min_r, max_r, budget, cfg, state):
 # ==========================================================================
 
 
+class _SheetStrings:
+    """Выделяет из потока si или is вместе с действующими пространствами имён."""
+    _VEG_EXEMPT = {"start": "событие оплачено SAX", "text": "символьные данные оплачены SAX",
+                   "end": "закрытие элемента оплачено SAX"}
+
+    def __init__(self, budget, tag):
+        self.budget = budget
+        self.path = ("sst", "si") if tag == "si" else ("worksheet", "sheetData", "row", "c", "is")
+        self.stack = []
+        self.node = None
+        self.namespaces = {}
+        self.restore = {}
+        self.cost = 0
+
+    def start(self, name, attrs):
+        self.stack.append(_ln(name))
+        depth = len(self.stack)
+        for key, value in attrs.items():
+            if key == "xmlns" or key.startswith("xmlns:"):
+                self.restore.setdefault(depth, []).append((key, self.namespaces.get(key)))
+                self.namespaces[key] = value
+        if self.node is None:
+            if depth != len(self.path) or tuple(self.stack) != self.path:
+                return
+            prefix, sep, _ = name.partition(":")
+            uri = self.namespaces.get("xmlns:" + prefix if sep else "xmlns")
+            if uri not in (None, "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+                           "http://purl.oclc.org/ooxml/spreadsheetml/main"):
+                return
+            attrs = {**self.namespaces, **attrs}
+            attrs.setdefault("xmlns", "http://schemas.openxmlformats.org/spreadsheetml/2006/main")
+        pairs = []
+        for key, value in attrs.items():
+            if (key == "xmlns" or key.startswith("xmlns:")) and value == "http://purl.oclc.org/ooxml/spreadsheetml/main":
+                value = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+            pairs.append((key, _esc_attr(value)))
+        node = XmlNode("elem", name, pairs)
+        cost = 96 + sum(len(k) + len(v) for k, v in pairs)
+        self.budget.charge(cost)
+        self.cost += cost
+        node.parent = self.node
+        if self.node is not None:
+            self.node.children.append(node)
+        self.node = node
+
+    def text(self, value):
+        if self.node is not None:
+            text = _esc_text(value)
+            self.budget.charge(32 + len(text))
+            self.cost += 32 + len(text)
+            self.node.children.append(XmlNode("text", text=text))
+
+    def end(self):
+        for key, previous in self.restore.pop(len(self.stack), ()):
+            if previous is None:
+                del self.namespaces[key]
+            else:
+                self.namespaces[key] = previous
+        self.stack.pop()
+        node = self.node
+        if node is None:
+            return None
+        self.node = node.parent
+        if self.node is None:
+            result = sml_string(node, self.budget)
+            self.budget.release(self.cost)
+            self.cost = 0
+            return result
+        return None
+
+
 def _load_shared_strings(budget, zf, names):
-    """xl/sharedStrings.xml -> список строк (каждый <si> склеен из своих <t>)."""
     budget.stress(1)
     out = []
     name = "xl/sharedStrings.xml"
     if name not in names:
         return out
     xml = _read_member(budget, zf, name)
+    strings = _SheetStrings(budget, "si")
     try:
-        st = {"in_si": False, "in_t": False, "buf": []}
-
-        def on_start(n, a):
-            ln = _ln(n)
-            if ln == "si":
-                st["in_si"] = True
-                st["buf"] = []
-            elif ln == "t":
-                st["in_t"] = True
-
-        def on_text(t):
-            if st["in_si"] and st["in_t"]:
-                st["buf"].append(t)
-
-        def on_end(n):
-            ln = _ln(n)
-            if ln == "t":
-                st["in_t"] = False
-            elif ln == "si":
-                s = "".join(st["buf"])
-                budget.charge(len(s) + 24)
-                out.append(s)
-                st["in_si"] = False
-
-        _safe_xml(budget, xml, on_start, on_end, on_text)
+        def finish(tag):
+            entry = strings.end()
+            if entry is not None:
+                value, runs = entry
+                budget.charge(len(value) + 24 + 128 * len(runs or ()))
+                out.append(entry)
+        _safe_xml(budget, xml, strings.start, finish, strings.text)
     finally:
         budget.release(len(xml))
     return out
@@ -17599,6 +17707,7 @@ class _XlsxCellFormats(object):
             finally:
                 budget.release(len(data))
         self.styles = parse_styles(xml, budget)
+        self.run_base = default_font(self.styles, self.theme)
 
     def of(self, idx):
         self.b.stress(1)
@@ -17677,18 +17786,18 @@ def _load_workbook_sheets(budget, zf, names):
     return out
 
 
-def _resolve_value(raw, t, shared):
-    if t == "s":
-        s = raw.strip()
-        if s.isdigit():
-            idx = int(s)
-            if 0 <= idx < len(shared):
-                return shared[idx]
-        return ""
-    if t == "b":
-        return "TRUE" if raw.strip() == "1" else "FALSE"
-    # str (результат формулы), e (код ошибки), inlineStr, число - как есть
-    return raw
+def _sheet_value(raw, typ, shared):
+    if typ == "s":
+        try:
+            index = short_int(raw.strip())
+        except ValueError:
+            return "", None
+        return shared[index] if 0 <= index < len(shared) else ("", None)
+    if typ == "inlineStr":
+        return raw
+    if typ == "b":
+        return ("TRUE" if raw.strip() == "1" else "FALSE"), None
+    return raw, None
 
 
 class _SheetRuleTree:
@@ -17745,7 +17854,7 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
     cells = []
     charged = [0]
     st = {"col": 0, "row": 0, "type": None, "style": 0,
-          "in_v": False, "in_t": False, "buf": [], "row_hidden": False}
+          "in_v": False, "buf": [], "row_hidden": False}
     hidden_rows = {}   # номер скрытой строки -> список текстов ячеек
 
     col_styles = {}
@@ -17760,8 +17869,10 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
 
     records = []
     rule_tree = _SheetRuleTree(budget)
+    inline = _SheetStrings(budget, "is")
 
     def on_start(n, a):
+        inline.start(n, a)
         rule_tree.start(n, a)
         ln = _ln(n)
         if ln == "hyperlink" and hyperlinks is not None:
@@ -17804,6 +17915,7 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
                 st["col"] = 0
                 st["row"] = 0
             st["type"] = _attr(a, "t")
+            st["inline"] = ("", None)
             style = index(a, "s")
             if style is None:
                 style = st.get("row_style")
@@ -17813,50 +17925,55 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
             st["buf"] = []
         elif ln == "v":
             st["in_v"] = True
-        elif ln == "t":
-            st["in_t"] = True
 
     def on_text(t):
+        inline.text(t)
         rule_tree.text(t)
-        if st["in_v"] or st["in_t"]:
+        if st["in_v"]:
             st["buf"].append(t)
 
     def on_end(n):
+        entry = inline.end()
+        if entry is not None:
+            st["inline"] = entry
         rule_tree.end()
         ln = _ln(n)
         if ln == "v":
             st["in_v"] = False
-        elif ln == "t":
-            st["in_t"] = False
         elif ln == "c":
             col, row = st["col"], st["row"]
             if col < 1 or row < 1:
                 return
             raw = "".join(st["buf"])
-            cost = len(raw) + 64
+            if st["type"] == "inlineStr":
+                raw = st["inline"]
+                cost = len(raw[0]) + 128 * len(raw[1] or ()) + 64
+            else:
+                cost = len(raw) + 64
             budget.charge(cost)
-            records.append((row, col, st["type"], raw, st["style"], st["row_hidden"]))
+            records.append((row, col, st["type"], raw, st["style"], st["row_hidden"], cost))
 
     _safe_xml(budget, xml, on_start, on_end, on_text)
     conditional = None
     if rule_tree.has_rules:
         def numbers():
-            return ((row, col, _as_number(raw)) for row, col, typ, raw, _, _ in records
+            return ((row, col, _as_number(raw)) for row, col, typ, raw, _, _, _ in records
                     if typ not in ("s", "str", "inlineStr"))
         blocks = parse_cond_formats(rule_tree.root, budget)
         conditional = SheetConditionalStyles(blocks, styles.styles, styles.theme, numbers, budget)
         conditional.prepare()
     for i, record in enumerate(records):
-        row, col, typ, raw, idx, hidden = record
+        row, col, typ, raw, idx, hidden, record_cost = record
         records[i] = None
-        budget.release(len(raw) + 64)
+        budget.release(record_cost)
         budget.stress(1)
-        value = _resolve_value(raw, typ, shared)
+        value, runs = _sheet_value(raw, typ, shared)
         base = style = styles.of(idx)
         bar = icon = None
+        font_overlay = {} if runs and conditional and hyperlinks is not None else None
         if conditional:
             operand = value if typ in ("s", "str", "inlineStr") else _as_number(raw)
-            style, bar, icon = conditional.resolve(row, col, operand, base)
+            style, bar, icon = conditional.resolve(row, col, operand, base, font_overlay)
         text = styles.text(value, typ, style)
         if hyperlinks is not None and not text:
             budget.charge(32)
@@ -17871,8 +17988,27 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
         cost = len(text) + 24
         cell = (col, row, text, style.font.get("bold"), style.font.get("italic"))
         if hyperlinks is not None:
-            css = styles.html_style(idx) if style is base else _xlsx_cell_css(style)
-            cell += (css,)
+            content = None
+            if runs:
+                css = _xlsx_cell_css(style, rich=True)
+                pieces = []
+                for segment, props in runs:
+                    budget.stress(1)
+                    font = sml_run_font(props, styles.run_base, styles.theme, styles.styles.indexed_colors, font_overlay)
+                    run_css = _xlsx_font_css(font)
+                    run_css.append("white-space:pre-wrap" if style.align.get("wrap") else "white-space:pre")
+                    vertical = {"subscript": "sub", "superscript": "super"}.get(font.get("vert_align"))
+                    if vertical:
+                        run_css.append("vertical-align:" + vertical)
+                    attr = _esc_attr(";".join(run_css))
+                    body = _esc_text(segment).replace("\n", "<br/>")
+                    pieces.append('<span style="%s">%s</span>' % (attr, body))
+                content = "".join(pieces)
+                cost += len(content) + len(css)
+            else:
+                css = styles.html_style(idx) if style is base else _xlsx_cell_css(style)
+                if style is not base:
+                    cost += len(css)
             graphic = ""
             if bar:
                 fraction, color, gradient = bar
@@ -17881,11 +18017,8 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
             if icon:
                 index_value, name = icon
                 graphic += ' data-icon-set="%s" data-icon-index="%d"' % (_esc_attr(name), index_value)
-            if graphic:
-                cell += (graphic,)
-                cost += len(graphic)
-            if style is not base:
-                cost += len(css)
+            cell += (_HtmlCell(css, graphic, content),)
+            cost += len(graphic)
         budget.charge(cost)
         charged[0] += cost
         cells.append(cell)
@@ -17906,7 +18039,7 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
                 idx = 0
             budget.charge(24)
             charged[0] += 24
-            cells.append((col, row, "", False, False, styles.html_style(idx)))
+            cells.append((col, row, "", False, False, _HtmlCell(styles.html_style(idx))))
         budget.release(index_cost)
     cells = _xlsx_visible_cells(cells, merges, hyperlinks, budget)
     budget.release(16 * len(col_styles))
