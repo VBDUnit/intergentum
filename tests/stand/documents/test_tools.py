@@ -598,6 +598,43 @@ class ReadingStand(DocumentsStandCase):
                 self.assertIn(css, field.get('style'))
             self.assertEqual(''.join(second.itertext()), '<Next>')
 
+    async def test_powerpoint_layout_style_follows_relationships_after_part_rename(self):
+        src = '<presentation><slide><h1>Inherited</h1></slide></presentation>'
+        raw = self.engine.create(src, to='pptx', markup='html')
+        style = (b'<a:lstStyle><a:lvl1pPr><a:defRPr sz="3100" i="1"><a:solidFill>'
+                 b'<a:schemeClr val="accent4"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle>')
+        raw = rewrite_ooxml(raw, 'ppt/slideLayouts/slideLayout2.xml',
+                            lambda xml: xml.replace(b'<a:lstStyle/>', style, 1))
+        names = (('slideLayouts/', 'patterns/'), ('slideLayout2.xml', 'pattern.xml'),
+                 ('slideMasters/', 'bases/'), ('slideMaster1.xml', 'base.xml'),
+                 ('theme/theme1.xml', 'colors/palette.xml'))
+        buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(raw)) as original, zipfile.ZipFile(buf, 'w') as renamed:
+            for path in original.namelist():
+                body = original.read(path)
+                for old, new in names:
+                    path = path.replace(old, new)
+                    if path.endswith('.rels') or path == '[Content_Types].xml':
+                        body = body.replace(old.encode(), new.encode())
+                renamed.writestr(path, body)
+        previews = []
+        for data in (raw, buf.getvalue()):
+            svg = self.engine.render(data, pages='1', out='svg')[0][0][0]
+            previews.append(svg)
+            items = list(self.engine.open_viz(data).pages[0].scene().items)
+            runs = []
+            while items:
+                item = items.pop()
+                items.extend(getattr(item, 'children', ()))
+                if getattr(item, 'text', '') == 'Inherited':
+                    runs.append(item)
+            self.assertEqual(len(runs), 1)
+            self.assertEqual(runs[0].size, 31)
+            self.assertTrue(runs[0].font.italic)
+            self.assertTrue(runs[0].font.bold)  # inherited from the master
+            self.assertIn(b'#ffc000', svg.lower())  # accent4 from the related theme
+        self.assertEqual(*previews)
+
     async def test_powerpoint_merged_cells_in_html_and_csv(self):
         src = ('<presentation><slide><table>'
                '<tr><td rowspan="2" colspan="2">Area</td><td>Upper</td></tr>'

@@ -43841,46 +43841,43 @@ def package_image_loader(pkg, owner, warn, budget):
     return load
 
 
-# Части, через которые идём «вверх» к теме, если у самой части темы нет.
-# pptx: слайд -> лейаут -> мастер -> тема. docx/xlsx: тема висит прямо на
-# document.xml / workbook.xml, поэтому цепочка вырождается в один шаг.
-_PARENTS = ("slideLayout", "slideMaster", "notesMaster", "handoutMaster")
+_STYLE_REL_URIS = {
+    prefix + role: role
+    for prefix in ("http://schemas.openxmlformats.org/officeDocument/2006/relationships/",
+                   "http://purl.oclc.org/ooxml/officeDocument/relationships/")
+    for role in ("theme", "slideLayout", "slideMaster", "notesMaster", "handoutMaster")
+}
+
+
+def related_styles(pkg, owner, budget):
+    """Внутренние части оформления по типу связи OPC и пути владельца."""
+    budget.stress(1)
+    result = {}
+    if owner:
+        for _, kind, target, mode in pkg.rels_of(owner):
+            budget.stress(1)
+            role = _STYLE_REL_URIS.get(kind)
+            if role and mode != "External":
+                result.setdefault(role, norm_part_path(target, owner))
+    return result
+
+
+def style_part_chain(pkg, owner, budget):
+    """Макет, образец и тема владельца. Прямая тема перекрывает унаследованную."""
+    direct = related_styles(pkg, owner, budget)
+    layout = direct.get("slideLayout")
+    layout_rels = related_styles(pkg, layout, budget)
+    master = (layout_rels.get("slideMaster") or direct.get("slideMaster")
+              or direct.get("notesMaster") or direct.get("handoutMaster"))
+    theme = direct.get("theme") or layout_rels.get("theme")
+    if master and not theme:
+        theme = related_styles(pkg, master, budget).get("theme")
+    return layout, master, theme
 
 
 def find_theme_part(pkg, start_part, budget):
-    """Путь к теме, связанной с ДАННОЙ частью (не первая попавшаяся в пакете).
-
-    Критично: в пакете может быть НЕСКОЛЬКО тем (у слайдов своя, у заметок
-    своя). Брать любую — значит взять чужую палитру и покрасить документ не в
-    те цвета. Идём по реальной цепочке отношений.
-
-    Уровень цепочки — уровнем глубже ОБЩИМ счётчиком (канон §15), каждая
-    часть — пол. Честная цепочка — 3 шага (слайд -> лейаут -> мастер ->
-    тема); кольцо отношений и бездонная цепочка гаснут экспонентой. Прежде —
-    стена «4 уровня» и множество посещённых (явная ловля кольца).
-    """
-    budget.stress(1)
-    frontier = [start_part]
-    depth = 0
-    try:
-        while frontier:
-            budget.descend()
-            depth += 1
-            nxt = []
-            for owner in frontier:
-                budget.stress(1)
-                rels = rels_map(pkg, owner)
-                for tgt in rels.values():
-                    if "theme" in tgt and tgt.endswith(".xml"):
-                        return norm_part_path(tgt, owner)
-                for tgt in rels.values():
-                    if any(k in tgt for k in _PARENTS):
-                        nxt.append(norm_part_path(tgt, owner))
-            frontier = nxt
-    finally:
-        for _ in range(depth):
-            budget.ascend()
-    return None
+    """Тема, связанная с документом, книгой или слайдом."""
+    return style_part_chain(pkg, start_part, budget)[2]
 
 
 def part_text(pkg, path):
@@ -56049,7 +56046,7 @@ class PptxSceneBuilder:
         # строками, как у docx/xlsx/PDF (прежде — объекты Warn: смешанные типы)
         return Scene(pages, self.warn.as_strings(), page_sources=sources)
 
-    def _load_theme(self, pkg, start_part=None):
+    def _load_theme(self, pkg, tpath):
         """Цветовая схема и шрифты темы, связанной с КОНКРЕТНОЙ частью.
 
         В пакете тем может быть несколько (у слайдов своя, у заметок своя, у
@@ -56060,8 +56057,6 @@ class PptxSceneBuilder:
         self._org.stress(1)
         if not hasattr(self, "_theme_cache"):
             self._theme_cache = {}
-        tpath = find_theme_part(pkg, start_part, self._org.budget) \
-            if start_part else None
         if tpath is None:                      # запасной путь: тема мастера
             for name in sorted(pkg.part_names()):
                 if re.match(r".*/theme/theme\d+\.xml$", name):
@@ -56080,6 +56075,9 @@ class PptxSceneBuilder:
         if xml is None:
             self.minor_font = self.major_font = None
             self.font_scheme = {}
+            self.fmt_scheme = None
+            self.ln_widths = []
+            self.effect_styles = []
             return {}
         # Тема разбирается ОДИН раз, под бюджетом (память разборов сборки);
         # шрифты, цвета и формат берут готовый корень. Прежде — три
@@ -56164,7 +56162,8 @@ class PptxSceneBuilder:
         org.charge((len(sxml) // 256 + 1) * SCENE_ITEM_BYTES)
         items = []
         base_dir = spath.rsplit("/", 1)[0]
-        self.scheme = self._load_theme(pkg, spath)   # тема ЭТОГО слайда
+        layout_path, master_path, theme_path = style_part_chain(pkg, spath, org.budget)
+        self.scheme = self._load_theme(pkg, theme_path)   # тема ЭТОГО слайда
         # какие плейсхолдеры слайд переопределяет: их версии из лейаута/мастера
         # рисовать НЕ надо (контент придёт со слайда). А декоративные, которых
         # на слайде нет (номер слайда, дата, футер), — рисовать из лейаута.
@@ -56189,18 +56188,6 @@ class PptxSceneBuilder:
                # функция наследования стилей текста для фигуры
                "styles_for": self._styles_for,
                "body_pr_for": self._body_pr_for}
-
-        # 1. фон: слайд -> лейаут -> мастер
-        layout_path = None
-        master_path = None
-        for rid, tgt in srels.items():
-            if "slideLayout" in tgt:
-                layout_path = _norm_path(tgt, base_dir)
-        if layout_path:
-            lrels = _rels_of(pkg, layout_path)
-            for rid, tgt in lrels.items():
-                if "slideMaster" in tgt:
-                    master_path = _norm_path(tgt, layout_path.rsplit("/", 1)[0])
 
         # Цветовая карта: имена bg1/tx1 адресуют слоты темы ЧЕРЕЗ неё
         # (§19.3.1.6), а лейаут и слайд могут её переопределить. Без этого
