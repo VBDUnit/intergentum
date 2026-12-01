@@ -556,8 +556,9 @@ def edit(data, steps, password=None, *, images=None):
                 raise Refusal('edit_not_found', text=step['old'])
             done.append(count)
         elif op == 'set_cell':
-            commands.set_cell(step['sheet'] or _first_sheet(data, password), step['cell'], step['value'])
-            done.append(step['cell'])
+            sheet = step['sheet'] or _first_sheet(commands)
+            commands.set_cell(sheet, step['cell'], step['value'])
+            done.append(sheet + '!' + step['cell'])
         elif op == 'append_slide':
             done.append(commands.append_slide(step['layout'], step['content'], images=images))
         elif op == 'append_sheet':
@@ -565,10 +566,10 @@ def edit(data, steps, password=None, *, images=None):
             done.append(commands.append_sheet(step['name'], step['content'], images=images,
                                                formula_check=lambda f: formulas.cell_value(f, step['formulas'])))
         elif op == 'append_row':
-            commands.append_row(step['sheet'] or _first_sheet(data, password), list(step['values']))
+            commands.append_row(step['sheet'] or _first_sheet(commands), list(step['values']))
             done.append(len(step['values']))
         elif op == 'delete_row':
-            commands.delete_row(step['sheet'] or _first_sheet(data, password), int(step['row']))
+            commands.delete_row(step['sheet'] or _first_sheet(commands), int(step['row']))
             done.append(step['row'])
         elif op == 'insert_paragraph':
             commands.insert_paragraph(int(step['index']), step['text'], style=step.get('style'))
@@ -603,13 +604,10 @@ def edit(data, steps, password=None, *, images=None):
     return doc.save(), doc.format, done, doc.warnings
 
 
-def _first_sheet(data, password=None):
-    """Первый лист книги с данными — для адреса ячейки без имени листа («B2»): заголовок листа в чтении microread
-    («### <лист> · A1:B9»). Не нашли — отказ: адрес с листом («Лист1!B2»)."""
-    microread = libs()[0]
-    for line in microread.open(data, password=password).markdown().splitlines():
-        if line.startswith('### ') and ' · ' in line:
-            return line[4:].rsplit(' · ', 1)[0].strip()
+def _first_sheet(commands):
+    name = commands.first_visible_sheet()
+    if name is not None:
+        return name
     raise Refusal('edit_sheet')
 
 

@@ -23100,14 +23100,14 @@ def _bar_plot(series, use_ref=False, stacked=False, bar_dir="col"):
             % (bar_dir, grouping, sers, overlap, _AX_CAT, _AX_VAL))
 
 
-def _line_plot(series, use_ref=False, smooth=False):
+def _line_plot(series, use_ref=False, smooth=False, markers=True):
     sers = "".join(_ser_xml(s, i, cat, use_ref)
                    for i, (s, cat) in enumerate(zip(series, _category_columns(series))))
     sm = '<c:smooth val="1"/>' if smooth else '<c:smooth val="0"/>'
     return ('<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>%s'
-            '<c:marker val="1"/>%s'
+            '<c:marker val="%d"/>%s'
             '<c:axId val="%d"/><c:axId val="%d"/></c:lineChart>'
-            % (sers, sm, _AX_CAT, _AX_VAL))
+            % (sers, int(markers), sm, _AX_CAT, _AX_VAL))
 
 
 def _pie_plot(series, use_ref=False):
@@ -23138,7 +23138,7 @@ def _title_xml(title):
 
 
 def chart_xml(chart_type, title, series, budget, data_rid=None,
-              legend=None, stacked=False, bar_dir="col", smooth=False):
+              legend=None, stacked=False, bar_dir="col", smooth=False, markers=True):
     """Собрать полный chart part (c:chartSpace). data_rid — r:id встроенного
     xlsx с данными: тогда PowerPoint/Word/Excel даёт «Изменить данные»
     (редактируемая диаграмма). Без него данные видны, но не правятся через UI."""
@@ -23149,7 +23149,7 @@ def chart_xml(chart_type, title, series, budget, data_rid=None,
         axes = ""
         legend_xml = _legend_xml(legend, default="r")
     elif chart_type == "line":
-        plot = _line_plot(series, use_ref, smooth)
+        plot = _line_plot(series, use_ref, smooth, markers)
         axes = _axes()
         legend_xml = _legend_xml(legend, default="b")
     else:
@@ -23315,7 +23315,7 @@ class Chart:
     во всех форматах РЕДАКТИРУЕМАЯ (встроенный Excel с данными).
     """
     __slots__ = ("kind", "title", "series", "legend", "stacked",
-                 "bar_dir", "smooth")
+                 "bar_dir", "smooth", "markers")
 
     def __init__(self, kind="bar", title=None):
         if kind not in CHART_TYPES:
@@ -23326,6 +23326,7 @@ class Chart:
         self.legend = None              # None -> по умолчанию для типа; "none"/"top"/…
         self.stacked = False            # bar/area: накопление
         self.bar_dir = "col"            # bar: "col" (столбцы) | "bar" (полосы)
+        self.markers = True
         self.smooth = False             # line: сглаживание
 
     def add_series(self, name, points, color=None):
@@ -23363,7 +23364,7 @@ class Chart:
         return chart_xml(self.kind, self.title, self.series, budget,
                          data_rid=data_rid, legend=self.legend,
                          stacked=self.stacked, bar_dir=self.bar_dir,
-                         smooth=self.smooth)
+                         smooth=self.smooth, markers=self.markers)
 
     def embedded_xlsx(self, budget):
         """Байты встроенного xlsx с данными (для редактируемости)."""
@@ -27540,6 +27541,19 @@ def _word_get_props(node, local, budget):
 
 _WORD_BORDER_ORDER = ("top", "left", "bottom", "right", "between", "bar")
 
+WORD_PROPERTY_ORDER = {
+    "rPr": _WORD_RPR_ORDER, "pPr": _WORD_PPR_ORDER, "pBdr": _WORD_BORDER_ORDER,
+    "tcPr": tuple(("cnfStyle tcW gridSpan hMerge vMerge tcBorders shd noWrap tcMar textDirection "
+                  "tcFitText vAlign hideMark").split()),
+    "tblPr": tuple(("tblStyle tblpPr tblOverlap bidiVisual tblStyleRowBandSize "
+                  "tblStyleColBandSize tblW jc tblCellSpacing tblInd tblBorders shd tblLayout "
+                  "tblCellMar tblLook").split()),
+    "sectPr": tuple(("headerReference footerReference footnotePr endnotePr type pgSz pgMar "
+                  "paperSrc pgBorders lnNumType pgNumType cols formProt vAlign noEndnote "
+                  "titlePg textDirection bidi rtlGutter docGrid").split()),
+}
+
+
 
 def word_property_child(parent, name, budget):
     """Return a live property node, inserting it in Word's schema order if absent."""
@@ -27843,7 +27857,7 @@ class OoxmlEditor:
         except ValueError:
             return raw
 
-    def _sheet_parts(self):
+    def _sheet_parts(self, visible=False):
         self._budget.stress(1)
         wb = self._read_tree(self._pkg.main_document()).first_ns(_S, "workbook")
         sheets = wb.first_ns(_S, "sheets") if wb is not None else None
@@ -27851,9 +27865,15 @@ class OoxmlEditor:
         if sheets is not None:
             for sheet in sheets.find_all_ns(_S, "sheet"):
                 self._budget.stress(1)
+                if visible and sheet.get("state", "visible") != "visible":
+                    continue
                 rid = sheet.get_ns(NS["r"], "id")
                 if rid in parts:
                     yield sheet.get("name"), parts[rid]
+
+    def first_visible_sheet(self):
+        self._budget.stress(1)
+        return next((name for name, _ in self._sheet_parts(visible=True)), None)
 
     def _sheet_part(self, sheet):
         """Имя листа -> часть по отношению книги."""
@@ -28070,6 +28090,80 @@ class OoxmlEditor:
             node.self_closing = True
             props = ws.first_ns(_S, "sheetPr")
             ws.children.insert(ws.children.index(props) + 1 if props is not None else 0, node)
+
+
+def remap_sheet_indices(workbook, previous, current, budget):
+    """Keep local names and book views attached to the same workbook records."""
+    budget.stress(1)
+    positions = {node: i for i, node in enumerate(current)}
+    visible = [i for i, node in enumerate(current) if node.get("state", "visible") == "visible"]
+    for tag, key in (("definedName", "localSheetId"), ("workbookView", "activeTab"), ("workbookView", "firstSheet")):
+        for node in list(workbook.iter_ns(_S, tag)):
+            budget.stress(1)
+            raw = node.get(key, None if tag == "definedName" else "0")
+            if raw is None or not raw.isdigit() or int(raw) >= len(previous):
+                continue
+            old = int(raw)
+            new = positions.get(previous[old])
+            if new is None:
+                if tag == "definedName":
+                    _detach(node)
+                    continue
+                new = next((i for i in visible if i >= old), visible[-1] if visible else 0)
+            if new != old:
+                node.set(key, str(new))
+
+
+def copy_worksheet_links(pkg, staged, source, destination, budget):
+    """Clone sheet-owned tables and drawings. Media are shared, links retain local IDs."""
+    budget.stress(1)
+    used = set()
+    last_id = 0
+    book = pkg.current_tree(pkg.main_document())
+    used.update(node.get("name", "").casefold() for node in book.iter_ns(_S, "definedName"))
+    for name in pkg.part_names():
+        budget.stress(1)
+        if (pkg.content_type_of(name) or "").endswith(".table+xml"):
+            node = pkg.current_tree(name).first_element()
+            used.update(node.get(key, "").casefold() for key in ("displayName", "name"))
+            last_id = max(last_id, short_int(node.get("id")))
+    for rid, role, target, mode in pkg.rels_of(source):
+        if mode == "External":
+            staged.add_rel(destination, rid, role, target, mode)
+            continue
+        part = resolve_part_target(source, target)
+        kind = role.rsplit("/", 1)[-1]
+        if kind not in ("drawing", "table") or not pkg.has_part(part):
+            raise UnsupportedError("cannot copy worksheet relationship %s targeting %s" % (role, part))
+        n = 1
+        pattern = "xl/%ss/%s%%d.xml" % (kind, kind)
+        while staged.has_part(pattern % n):
+            budget.stress(1)
+            n += 1
+        new = pattern % n
+        tree = parse(serialize(pkg.current_tree(part)), budget)
+        if kind == "table":
+            last_id += 1
+            table = tree.first_element()
+            base = table.get("displayName") or "Table"
+            n = 1
+            while (base[:240] + "_Copy%d" % n).casefold() in used:
+                budget.stress(1)
+                n += 1
+            name = base[:240] + "_Copy%d" % n
+            used.add(name.casefold())
+            for key in ("name", "displayName"):
+                table.set(key, xml_attr(name))
+            table.set("id", str(last_id))
+        for key, typ, address, how in pkg.rels_of(part):
+            if how == "External":
+                staged.add_rel(new, key, typ, address, how)
+            elif typ.endswith("/image"):
+                staged.add_rel(new, key, typ, part_target(new, resolve_part_target(part, address)))
+            else:
+                raise UnsupportedError("cannot copy %s relationship %s" % (kind, typ))
+        staged.add_part(new, pkg.content_type_of(part), to_bytes(tree))
+        staged.add_rel(destination, rid, role, part_target(destination, new))
 
 
 def _sml_sheet_data(tree):

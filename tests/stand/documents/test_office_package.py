@@ -166,3 +166,16 @@ class OfficePackageTest(DocumentsStandCase):
                 changed = next(k for k in result.keys() - source.keys() if k.startswith('ppt/slides/_rels/'))
                 link = next(rel for rel in ET.fromstring(result[changed]) if rel.get('Type') == OFFICE + '/slideLayout')
                 self.assertEqual(posixpath.normpath(posixpath.join('ppt/slides', link.get('Target'))), wanted)
+
+    def test_short_cell_address_uses_first_visible_sheet_even_if_empty(self):
+        raw = self.engine.create('<workbook><sheet name="Hidden"/><sheet name="Empty"/>'
+                                 '<sheet name="Active"><p>Text</p></sheet></workbook>', markup='html', to='xlsx')
+        parts = members(raw)
+        book = ET.fromstring(parts['xl/workbook.xml'])
+        book.find('.//{*}sheet').set('state', 'hidden')
+        parts['xl/workbook.xml'] = ET.tostring(book)
+        result = self.engine.edit(archive(parts), [dict(op='set_cell', sheet='', cell='B2', value=7)])
+        self.assertIn('Empty!B2', result[2])
+        changed = members(result[0])
+        self.assertEqual(parts['xl/workbook.xml'], changed['xl/workbook.xml'])
+        self.assertEqual(ET.fromstring(changed['xl/worksheets/sheet2.xml']).find('.//{*}c[@r="B2"]/{*}v').text, '7')

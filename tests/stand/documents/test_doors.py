@@ -171,6 +171,126 @@ class FacadeDoorTest(HeavyStandCase):
         _, answer = await self.call(script=script, packages=packages, paths=f'{self.work} rw')
         return self.text_of(answer)
 
+    async def test_second_placeholder_uses_its_own_layout_geometry(self):
+        result = await self.run_script(f"""
+from pptx import Presentation
+p = Presentation()
+layout = p.slide_layouts[3]
+s = p.slides.add_slide(layout)
+left = s.placeholders[1]
+right = s.placeholders[2]
+print(left.left, right.left)
+right.top = 123456
+p.save({self.work + '/geometry.pptx'!r})
+p = Presentation({self.work + '/geometry.pptx'!r})
+print(p.slides[0].placeholders[2].left, p.slides[0].placeholders[2].top)
+""", 'Documents')
+        self.assertIn('457200 4648200', result)
+        self.assertIn('4648200 123456', result)
+
+    async def test_sheet_copy_preserves_relationships_and_independent_tables(self):
+        from modules.documents import engine
+        from tests.stand.documents.test_office_package import OFFICE, RELS, archive, members
+        raw = engine.create('<workbook><sheet name="Sales"><table name="SalesData"><tr><th>Month</th></tr>'
+                            '<tr><td>June</td></tr></table></sheet></workbook>', markup='html', to='xlsx')
+        parts = members(raw)
+        sheet_rel = 'xl/worksheets/_rels/sheet1.xml.rels'
+        edges = ET.fromstring(parts[sheet_rel])
+        ET.SubElement(edges, '{%s}Relationship' % RELS, Id='link', Type=OFFICE+'/hyperlink',
+                      Target='https://example.org/sales', TargetMode='External')
+        ET.SubElement(edges, '{%s}Relationship' % RELS, Id='imageDrawing', Type=OFFICE+'/drawing',
+                      Target='../drawings/drawing1.xml')
+        parts[sheet_rel] = ET.tostring(edges)
+        sheet = ET.fromstring(parts['xl/worksheets/sheet1.xml'])
+        ns = sheet.tag.partition('}')[0]+'}'
+        ET.SubElement(ET.SubElement(sheet, ns+'hyperlinks'), ns+'hyperlink', {'ref':'A2','{%s}id'%OFFICE:'link'})
+        ET.SubElement(sheet, ns+'drawing', {'{%s}id'%OFFICE:'imageDrawing'})
+        parts['xl/worksheets/sheet1.xml'] = ET.tostring(sheet)
+        parts['xl/drawings/drawing1.xml'] = ('<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+                                              'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                                              f'xmlns:r="{OFFICE}"><xdr:oneCellAnchor><xdr:pic><xdr:blipFill><a:blip r:embed="pic"/>'
+                                              '</xdr:blipFill></xdr:pic></xdr:oneCellAnchor></xdr:wsDr>').encode()
+        parts['xl/drawings/_rels/drawing1.xml.rels'] = (f'<Relationships xmlns="{RELS}"><Relationship Id="pic" '
+                                                      f'Type="{OFFICE}/image" Target="../media/image1.png"/></Relationships>').encode()
+        parts['xl/media/image1.png'] = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL5sAAAAASUVORK5CYII=')
+        self.put('base.xlsx', archive(parts))
+        answer = await self.run_script(f"""
+from openpyxl import load_workbook
+book = load_workbook({self.work+'/base.xlsx'!r})
+sheet = book.copy_worksheet(book['Sales'])
+sheet['A2'] = 'July'
+book.save({self.work+'/copy.xlsx'!r})
+""", 'Documents')
+        self.assertIn('script ran', answer)
+        after = members(self.read('copy.xlsx'))
+        for key in parts:
+            if key.startswith(('xl/worksheets/', 'xl/tables/', 'xl/drawings/', 'xl/media/')):
+                self.assertEqual(parts[key], after[key])
+        self.assertEqual(ET.fromstring(after['xl/tables/table2.xml']).get('displayName'), 'SalesData_Copy1')
+        copy_edges = {n.get('Id'): n.get('Target') for n in ET.fromstring(after['xl/worksheets/_rels/sheet2.xml.rels'])}
+        self.assertEqual(copy_edges['link'], 'https://example.org/sales')
+        self.assertEqual(copy_edges['imageDrawing'], '../drawings/drawing2.xml')
+        self.assertEqual(ET.fromstring(after['xl/drawings/_rels/drawing2.xml.rels'])[0].get('Target'), '../media/image1.png')
+
+    async def test_chart_edits_preserve_embedded_workbook_after_reopening(self):
+        from tests.stand.documents.test_office_package import members
+        answer = await self.run_script(f"""
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+p = Presentation()
+s = p.slides.add_slide(p.slide_layouts[6])
+data = CategoryChartData()
+data.categories = ['A','B']
+data.add_series('Units',[3,8])
+ch = s.shapes.add_chart(51,0,0,4000000,2000000,data).chart
+ch.element.find('c:chart').find('c:dispBlanksAs').set('val','zero')
+p.save({self.work+'/base.pptx'!r})
+p = Presentation({self.work+'/base.pptx'!r})
+ch = p.slides[0].shapes[0].chart
+ch.chart_title.text_frame.text = 'Quarter'
+ch.has_legend = True
+ch.legend.position = -4107
+ch.legend.include_in_layout = True
+p.save({self.work+'/edited.pptx'!r})
+""", 'Documents')
+        self.assertIn('script ran', answer)
+        before, after = (members(self.read(k+'.pptx')) for k in ('base','edited'))
+        self.assertEqual(before.keys(), after.keys())
+        changed = [key for key in before if before[key] != after[key]]
+        self.assertEqual(len(changed), 1)
+        chart = ET.fromstring(after[changed[0]])
+        self.assertEqual(chart.find('.//{*}dispBlanksAs').get('val'), 'zero')
+        self.assertEqual(chart.find('.//{*}title//{*}t').text, 'Quarter')
+        self.assertEqual(chart.find('.//{*}legend/{*}overlay').get('val'), '1')
+
+    async def test_linked_header_and_explicit_unlink_across_three_sections(self):
+        from modules.documents import engine
+        markup = '<section><header><p>A</p></header><p>one</p></section><section><p>two</p></section><section><p>three</p></section>'
+        raw = engine.create(markup, markup='html', to='docx')
+        self.put('three.docx', raw)
+        for unlink, expected in ((False, 'B B B'), (True, 'A B B')):
+            result = await self.run_script(f"""
+from docx import Document
+doc = Document({self.work + '/three.docx'!r})
+header = doc.sections[1].header
+if {unlink}:
+    header.is_linked_to_previous = False
+header.paragraphs[0].text = 'B'
+doc.save({self.work + '/result.docx'!r})
+doc = Document({self.work + '/result.docx'!r})
+print(" ".join([s.header.paragraphs[0].text for s in doc.sections]))
+""", 'Documents')
+            self.assertIn(expected, result)
+        local = engine.edit(raw, [dict(op='set_header_footer', section=2, kind='header', variant='default',
+                                       markup='html', content='<p>B</p>')])[0]
+        self.put('local.docx', local)
+        result = await self.run_script(f"""
+from docx import Document
+d = Document({self.work + '/local.docx'!r})
+print(" ".join([s.header.paragraphs[0].text for s in d.sections]))
+""", 'Documents')
+        self.assertIn('A B A', result)
+
     async def test_inspection_preserves_package_and_inherited_header(self):
         from modules.documents import engine
         from tests.stand.documents.test_office_package import archive, members

@@ -962,33 +962,11 @@ _ПОДЧЁРК = {1: "single", 2: "words", 3: "double", 4: "dotted", 6: "thick"
 _ПОДЧЁРК_ОБР = {в: к for к, в in _ПОДЧЁРК.items()}
 
 # Порядок детей по схеме ECMA-376 (CT_RPr, CT_PPr, CT_TcPr, CT_TblPr, CT_SectPr).
-_ПОРЯДОК_RPR = ["w:rStyle", "w:rFonts", "w:b", "w:bCs", "w:i", "w:iCs", "w:caps",
-                "w:smallCaps", "w:strike", "w:dstrike", "w:outline", "w:shadow", "w:emboss",
-                "w:imprint", "w:noProof", "w:snapToGrid", "w:vanish", "w:webHidden",
-                "w:color", "w:spacing", "w:w", "w:kern", "w:position", "w:sz", "w:szCs",
-                "w:highlight", "w:u", "w:effect", "w:bdr", "w:shd", "w:fitText",
-                "w:vertAlign", "w:rtl", "w:cs", "w:em", "w:lang", "w:eastAsianLayout",
-                "w:specVanish", "w:oMath"]
-_ПОРЯДОК_PPR = ["w:pStyle", "w:keepNext", "w:keepLines", "w:pageBreakBefore", "w:framePr",
-                "w:widowControl", "w:numPr", "w:suppressLineNumbers", "w:pBdr", "w:shd",
-                "w:tabs", "w:suppressAutoHyphens", "w:kinsoku", "w:wordWrap",
-                "w:overflowPunct", "w:topLinePunct", "w:autoSpaceDE", "w:autoSpaceDN",
-                "w:bidi", "w:adjustRightInd", "w:snapToGrid", "w:spacing", "w:ind",
-                "w:contextualSpacing", "w:mirrorIndents", "w:suppressOverlap", "w:jc",
-                "w:textDirection", "w:textAlignment", "w:textboxTightWrap",
-                "w:outlineLvl", "w:divId", "w:cnfStyle", "w:rPr", "w:sectPr",
-                "w:pPrChange"]
-_ПОРЯДОК_TCPR = ["w:cnfStyle", "w:tcW", "w:gridSpan", "w:hMerge", "w:vMerge", "w:tcBorders",
-                 "w:shd", "w:noWrap", "w:tcMar", "w:textDirection", "w:tcFitText",
-                 "w:vAlign", "w:hideMark"]
-_ПОРЯДОК_TBLPR = ["w:tblStyle", "w:tblpPr", "w:tblOverlap", "w:bidiVisual",
-                  "w:tblStyleRowBandSize", "w:tblStyleColBandSize", "w:tblW", "w:jc",
-                  "w:tblCellSpacing", "w:tblInd", "w:tblBorders", "w:shd", "w:tblLayout",
-                  "w:tblCellMar", "w:tblLook"]
-_ПОРЯДОК_SECTPR = ["w:headerReference", "w:footerReference", "w:footnotePr", "w:endnotePr",
-                   "w:type", "w:pgSz", "w:pgMar", "w:paperSrc", "w:pgBorders", "w:lnNumType",
-                   "w:pgNumType", "w:cols", "w:formProt", "w:vAlign", "w:noEndnote",
-                   "w:titlePg", "w:textDirection", "w:bidi", "w:rtlGutter", "w:docGrid"]
+_ПОРЯДОК_RPR = ["w:" + name for name in _ooxml.WORD_PROPERTY_ORDER["rPr"]]
+_ПОРЯДОК_PPR = ["w:" + name for name in _ooxml.WORD_PROPERTY_ORDER["pPr"]]
+_ПОРЯДОК_TCPR = ["w:" + name for name in _ooxml.WORD_PROPERTY_ORDER["tcPr"]]
+_ПОРЯДОК_TBLPR = ["w:" + name for name in _ooxml.WORD_PROPERTY_ORDER["tblPr"]]
+_ПОРЯДОК_SECTPR = ["w:" + name for name in _ooxml.WORD_PROPERTY_ORDER["sectPr"]]
 
 # Встроенные имена стилей: в файле — строчными (так пишет Word), скрипту — как в интерфейсе.
 _ИМЕНА_UI = {"caption": "Caption", "footer": "Footer", "header": "Header", "title": "Title"}
@@ -1360,12 +1338,14 @@ class Document:
         "page setup of the last one. Returns the Section.")
     def add_section(self, start_type: int = 2) -> "Section":
         self.milieu.organism.stress(1)
+        if start_type not in (0, 1, 2, 3, 4):
+            _отказ("start_type must be a WD_SECTION value")
         тело = self._тело()
         послед = первый(тело, "w:sectPr")
         if послед is None:
             послед = добавить(тело, эл("w:sectPr"))
         копия = _ooxml.parse(_ooxml.serialize(послед), self._живой().мост).first_element()
-        for ссылка in дети(копия, "w:headerReference") + дети(копия, "w:footerReference"):
+        for ссылка in дети(послед, "w:headerReference") + дети(послед, "w:footerReference"):
             убрать(ссылка)
         п = эл("w:p", None, эл("w:pPr", None, копия))
         self._добавить_блок(п)
@@ -3070,11 +3050,8 @@ class HeaderFooter:
             "application/vnd.openxmlformats-officedocument.wordprocessingml.%s+xml"
             % self._вид)
         rid = пакет.новое_отношение(self._д._главная, self._вид, _ooxml.part_target(self._д._главная, имя))
-        ссылка = эл("w:%sReference" % self._вид, {"w:type": self._какой, "r:id": rid})
         раздел = self._р._свойства_для_записи()
-        мест = [i for i, д in enumerate(раздел.children)
-                if д.kind == _ЭЛ and _имя_тега(д) in ("w:headerReference", "w:footerReference")]
-        добавить(раздел, ссылка, (мест[-1] + 1) if мест else 0)
+        _либа(_ooxml._word_set_ref, раздел, self._вид, self._какой, rid, пакет.мост)
         return имя
 
     def _корень(self, создать=True):
@@ -4399,7 +4376,7 @@ class Workbook:
         return self._стили
 
     def _имя_свободно(self, имя, кроме=None):
-        return all(атр(у, "name") != имя or у is кроме for у in self._узлы_листов())
+        return all(атр(у, "name", "").casefold() != имя.casefold() or у is кроме for у in self._узлы_листов())
 
     def _проверить_имя(self, имя):
         if not isinstance(имя, str) or not имя:
@@ -4427,6 +4404,9 @@ class Workbook:
         self.milieu.organism.stress(1)
         узлы = self._узлы_листов()
         if isinstance(значение, Worksheet):
+            if значение._книга is not self:
+                _отказ("the active worksheet must belong to this workbook")
+            значение._проверить_лист()
             i = [self._живой().цель(self._книга, атр(у, "r:id")) for у in узлы].index(
                 значение._часть)
         elif isinstance(значение, int) and not isinstance(значение, bool):
@@ -4517,11 +4497,6 @@ class Workbook:
             title = "%s%d" % (title, n)
         пакет = self._живой()
         часть = пакет.свободное_имя("xl/worksheets/sheet%d.xml")
-        связи = пакет.отношения(источник) if источник is not None else ()
-        for _, role, _, mode in связи:
-            if mode != "External":
-                _отказ("copy_worksheet cannot copy the related %s part in %s" %
-                       (role.rpartition("/")[2], источник))
         корень = self._корень()
         листы = _спервый(корень, "sheets")
         if листы is None:
@@ -4533,8 +4508,8 @@ class Workbook:
         try:
             staged = пакет.пакет.new_fragment()
             staged.add_part(часть, _CT_SHEET, xml)
-            for key, role, target, mode in связи:
-                staged.add_rel(часть, key, role, target, mode)
+            if источник is not None:
+                _либа(_ooxml.copy_worksheet_links, пакет.пакет, staged, источник, часть, пакет.мост)
             tree = _либа(_ooxml.parse, xml, пакет.мост)
             rid = staged.link_part(self._книга, "worksheet", часть)
             узел = _сэл(корень, "sheet", {"name": title, "sheetId": str(max(иды + [0]) + 1),
@@ -4544,20 +4519,34 @@ class Workbook:
             пакет.мост.settle(память)
             raise
         добавить(листы, узел, где)
+        self._перенести_индексы(существующие)
         return self._лист_по_узлу(узел)
+
+    def _перенести_индексы(self, прежние):
+        новые = self._узлы_листов()
+        if прежние and not list(self._корень().iter_ns(_S, "workbookView")):
+            if новые and новые[0] is not прежние[0]:
+                виды = _спо_порядку(self._корень(), "bookViews", ["fileVersion", "fileSharing", "workbookPr",
+                                          "workbookProtection", "bookViews", "sheets"])
+                добавить(виды, _сэл(виды, "workbookView"))
+        _либа(_ooxml.remap_sheet_indices, self._корень(), прежние, новые, self._живой().мост)
 
     @typhon_visible("Remove a sheet from the workbook: remove(worksheet).")
     def remove(self, worksheet: "Worksheet") -> None:
         self.milieu.organism.stress(1)
         if not isinstance(worksheet, Worksheet) or worksheet._книга is not self:
             _не_тот_тип("remove() takes a worksheet of this workbook")
+        worksheet._проверить_лист()
         пакет = self._живой()
         for у in self._узлы_листов():
             if пакет.цель(self._книга, атр(у, "r:id")) == worksheet._часть:
                 rid = атр(у, "r:id")
-                worksheet._проверить_лист()
+                прежние = self._узлы_листов()
+                if not any(n is not у and атр(n, "state", "visible") == "visible" for n in прежние):
+                    _отказ("the workbook must keep a visible worksheet")
                 _либа(пакет.пакет.remove_part, worksheet._часть, (self._книга, rid))
                 убрать(у)
+                self._перенести_индексы(прежние)
                 self._листы.pop(worksheet._часть, None)
                 return
 
@@ -4587,7 +4576,6 @@ class Workbook:
         for у in узлы:
             if пакет.цель(self._книга, атр(у, "r:id")) == sheet._часть:
                 листы = у.parent
-                i = листы.children.index(у)
                 убрать(у)
                 элементы = [д for д in листы.children if д.kind == _ЭЛ]
                 поз = узлы.index(у) + int(offset)
@@ -4596,7 +4584,7 @@ class Workbook:
                     добавить(листы, у, листы.children.index(элементы[поз]))
                 else:
                     добавить(листы, у)
-                del i
+                self._перенести_индексы(узлы)
                 return
 
     @typhon_visible("Document properties: creator, title, subject, description, keywords, "
@@ -5139,6 +5127,17 @@ class Worksheet:
         """Сдвинуть строки (ось 0) или колонки (ось 1) от позиции `с` на `на`; удалённые
         (оказавшиеся левее/выше `с` при отрицательном сдвиге) — убрать. Формулы и
         объединения, как у openpyxl, не правятся."""
+        if с < 1:
+            _отказ("the starting row or column must be positive")
+        if not на:
+            return
+        корень = self._корень()
+        for tag in ("mergeCell", "tablePart", "drawing", "f", "hyperlink", "dataValidation",
+                    "conditionalFormatting", "autoFilter"):
+            node = next(корень.iter_ns(_S, tag), None)
+            if node is not None:
+                _отказ("cannot shift cells on sheet %s with %s %s" %
+                       (self.title, tag, node.get("ref", node.get("sqref", ""))))
         ряды, ячейки = self._указатель()
         for ряд in _сдети(self._данные(), "row"):
             r = int(атр(ряд, "r"))
@@ -5250,7 +5249,7 @@ class Cell:
         "number_format, hyperlink, offset(). Styles are immutable objects from "
         "openpyxl.styles: assign a new one."))
 
-    element = _xml_property(lambda obj: obj._лист._книга, lambda obj: obj._лист._узел(obj._r, obj._c, False),
+    element = _xml_property(lambda obj: obj._лист._книга, lambda obj: obj._у(False),
                             sheet_of=lambda obj: obj._лист)
 
     def __init__(self, milieu, лист=None, r=None, c=None):
@@ -5260,7 +5259,13 @@ class Cell:
         self._r = r
         self._c = c
 
+    def _проверить(self):
+        self._лист._проверить_лист()
+        if self._лист._обёртки.get((self._r, self._c)) is not self:
+            _отказ("this cell reference expired after a structural edit; obtain the cell from the worksheet again")
+
     def _у(self, создать=True):
+        self._проверить()
         return self._лист._узел(self._r, self._c, создать)
 
     @typhon_visible("office_xml::Create the worksheet cell if absent and return its live XML element. Reading cell.element returns None for an absent cell.")
@@ -5294,6 +5299,7 @@ class Cell:
     @property
     def value(self) -> int | float | str | bool | datetime | date | time | None:
         self.milieu.organism.stress(1)
+        self._проверить()
         return self._лист._значение(self._r, self._c)
 
     @value.setter
@@ -5362,6 +5368,7 @@ class Cell:
     @property
     def data_type(self) -> str:
         self.milieu.organism.stress(1)
+        self._проверить()
         з = self._лист._значение(self._r, self._c)
         if isinstance(з, str) and з.startswith("="):
             return "f"
@@ -6795,19 +6802,6 @@ def _cnvpr(узел):
     return None
 
 
-def _тип_ph(ph):
-    return атр(ph, "type", "obj") if ph is not None else None
-
-
-def _ph_совпадает(а, б):
-    if атр(а, "idx") is not None or атр(б, "idx") is not None:
-        if атр(а, "idx", "0") == атр(б, "idx", "0"):
-            return True
-    тип_а, тип_б = _тип_ph(а), _тип_ph(б)
-    заголовки = ("title", "ctrTitle")
-    return тип_а == тип_б or (тип_а in заголовки and тип_б in заголовки)
-
-
 @typhon_type
 class Shape:
     """Фигура слайда: p:sp, p:pic, p:graphicFrame, p:grpSp, p:cxnSp."""
@@ -6845,27 +6839,14 @@ class Shape:
     def _унаследованное(self):
         """Место заполнителя: у макета, иначе у мастера (заголовок — к заголовку, прочее —
         к телу), как у python-pptx."""
-        ph = _ph(self._у)
-        if ph is None or not hasattr(self._сл, "_макет_узлы"):
+        own = _viz.placeholder_of_shape(self._у)
+        if own is None or not hasattr(self._сл, "_макет_узлы"):
             return (0, 0, 0, 0)
-        ступени = [(self._сл._макет_узлы(), _ph_совпадает)]
-        мастер = self._сл._мастер_узлы() if hasattr(self._сл, "_мастер_узлы") else []
-        заголовки = ("title", "ctrTitle")
-
-        def как_у_мастера(а, б):
-            return (_тип_ph(а) in заголовки) == (_тип_ph(б) in заголовки) and \
-                _тип_ph(б) in заголовки + ("body",)
-        ступени.append((мастер, как_у_мастера))
-        for узлы, совпадает in ступени:
-            for у in узлы:
-                ph2 = _ph(у)
-                if ph2 is not None and совпадает(ph, ph2):
-                    x = _xfrm_фигуры(у)
-                    if x is not None:
-                        off, ext = первый(x, "a:off"), первый(x, "a:ext")
-                        return (int(атр(off, "x", "0")), int(атр(off, "y", "0")),
-                                int(атр(ext, "cx", "0")), int(атр(ext, "cy", "0")))
-        return (0, 0, 0, 0)
+        levels = [self._сл._макет_узлы(), self._сл._мастер_узлы() if hasattr(self._сл, "_мастер_узлы") else []]
+        chains = [[ph for node in nodes if (ph := _viz.placeholder_of_shape(node)) is not None]
+                  for nodes in levels]
+        rect = _viz.resolve_placeholder_rect(own, chains)
+        return tuple(round(v * 12700) for v in rect) if rect else (0, 0, 0, 0)
 
     def _место(self):
         x = self._xfrm()
@@ -7434,6 +7415,9 @@ class CategoryChartData:
     @typhon_constructor
     def _создать(self, number_format: str = "General") -> None:
         self.milieu.organism.stress(1)
+        if number_format != "General":
+            _отказ("this chart writer supports only General for chart number_format")
+
 
     @typhon_visible("Category labels as a list. Assignable.")
     @property
@@ -7453,6 +7437,8 @@ class CategoryChartData:
     @typhon_visible("Add a series: add_series(name, values, number_format=None).")
     def add_series(self, name: str, values: list = (), number_format: str = None) -> None:
         self.milieu.organism.stress(1)
+        if number_format not in (None, "General"):
+            _отказ("this chart writer supports only General for series number_format")
         if not isinstance(values, (list, tuple)):
             _не_тот_тип("values must be a list of numbers")
         число = len(values)
@@ -7477,6 +7463,8 @@ def _спец_диаграммы(тип, данные, заголовок=None, 
 def _xml_диаграммы(пакет, спец, rid_данных):
     вид, направление, накопление = _ДИАГРАММА_ПО_ЗНАЧЕНИЮ[спец["тип"]]
     д = _ooxml.Chart(вид, title=спец["заголовок"])
+    if вид == "line":
+        д.markers = спец["тип"] == 65
     for имя, значения in спец["серии"]:
         точки = [(к, в if в is not None else 0) for к, в in
                  zip([str(к) for к in спец["категории"]], значения)]
@@ -7506,50 +7494,46 @@ class PptxChart:
         self._пр = презентация
         self._часть = часть
 
-    def _спец(self):
-        return self._пр._диаграммы.get(self._часть)
+    def _chart(self):
+        return первый(self._пр._живой().корень(self._часть), "c:chart")
 
-    def _перестроить(self):
-        спец = self._спец()
-        if спец is None:
-            _отказ("this chart was not made by this script; its settings are read-only here")
-        пакет = self._пр._живой()
-        rid = None
-        for r, тип, _ц, _м in пакет.отношения(self._часть):
-            if тип.endswith("/package"):
-                rid = r
-        xml, _данные = _xml_диаграммы(пакет, спец, rid)
-        пакет.новая_часть(self._часть, xml, None)
+    def _child(self, tag, create=False):
+        root = self._chart()
+        if create:
+            return по_порядку(root, tag, ["c:title", "c:autoTitleDeleted", "c:pivotFmts",
+                             "c:view3D", "c:floor", "c:sideWall", "c:backWall", "c:plotArea",
+                             "c:legend", "c:plotVisOnly", "c:dispBlanksAs", "c:showDLblsOverMax", "c:extLst"])
+        return первый(root, tag)
 
     @typhon_visible("Chart kind: an XL_CHART_TYPE value.")
     @property
     def chart_type(self) -> int | None:
         self.milieu.organism.stress(1)
-        спец = self._спец()
-        if спец is not None:
-            return спец["тип"]
-        корень = self._пр._живой().корень(self._часть)
-        for тег, з in (("c:pieChart", 5), ("c:lineChart", 4), ("c:barChart", 51)):
-            if корень.find_all(тег):
-                return з
+        root = self._chart()
+        for tag, value in (("pieChart", 5), ("lineChart", 4), ("barChart", 51)):
+            node = root.find_ns(_XML_NS_MAP["c"], tag)
+            if node is not None:
+                if tag == "barChart":
+                    horizontal = атр(первый(node, "c:barDir"), "val") == "bar"
+                    stacked = атр(первый(node, "c:grouping"), "val") == "stacked"
+                    return (57 if horizontal else 51) + int(stacked)
+                if tag == "lineChart" and атр(первый(node, "c:marker"), "val") in ("1", "true"):
+                    return 65
+                return value
         return None
 
     @typhon_visible("Whether the chart shows a title. Assignable.")
     @property
     def has_title(self) -> bool:
         self.milieu.organism.stress(1)
-        спец = self._спец()
-        if спец is not None:
-            return bool(спец["заголовок"])
-        return bool(self._пр._живой().корень(self._часть).find_all_ns(_XML_NS_MAP["c"], "title"))
+        return self._child("c:title") is not None
 
     @has_title.setter
     def has_title(self, значение):
         self.milieu.organism.stress(1)
-        спец = self._спец()
-        if спец is not None and not значение:
-            спец["заголовок"] = None
-            self._перестроить()
+        node = self._child("c:title", bool(значение))
+        if node is not None and not значение:
+            убрать(node)
 
     @typhon_visible("Chart title: chart_title.text_frame.text = 'Sales'.")
     @property
@@ -7561,19 +7545,14 @@ class PptxChart:
     @property
     def has_legend(self) -> bool:
         self.milieu.organism.stress(1)
-        спец = self._спец()
-        if спец is not None:
-            return спец["легенда"] != "none"
-        return bool(self._пр._живой().корень(self._часть).find_all_ns(_XML_NS_MAP["c"], "legend"))
+        return self._child("c:legend") is not None
 
     @has_legend.setter
     def has_legend(self, значение):
         self.milieu.organism.stress(1)
-        спец = self._спец()
-        if спец is not None:
-            спец["легенда"] = (спец["легенда"] if спец["легенда"] not in (None, "none")
-                               else "right") if значение else "none"
-            self._перестроить()
+        node = self._child("c:legend", bool(значение))
+        if node is not None and not значение:
+            убрать(node)
 
     @typhon_visible("The legend: legend.position (XL_LEGEND_POSITION), "
                     "legend.include_in_layout.")
@@ -7603,24 +7582,26 @@ class ChartTitle:
     @property
     def text(self) -> str:
         self.milieu.organism.stress(1)
-        спец = self._д._спец()
-        if спец is not None:
-            return спец["заголовок"] or ""
-        т = self._д._пр._живой().корень(self._д._часть).find_all_ns(_XML_NS_MAP["c"], "title")
-        return "".join(_текст_узла(у) for у in т[0].find_all_ns(_XML_NS_MAP["a"], "t")) if т else ""
+        title = self._д._child("c:title")
+        return "".join(_текст_узла(n) for n in title.iter_ns(_A, "t")) if title else ""
 
     @text.setter
     def text(self, значение):
         self.milieu.organism.stress(1)
-        спец = self._д._спец()
-        if спец is None:
-            _отказ("this chart was not made by this script; its title is read-only here")
-        спец["заголовок"] = str(значение) if значение else None
-        self._д._перестроить()
-
-
-_ЛЕГЕНДА = {-4107: "bottom", -4131: "left", -4152: "right", -4160: "top", 2: "right"}
-_ЛЕГЕНДА_ОБР = {"bottom": -4107, "left": -4131, "right": -4152, "top": -4160}
+        title = self._д._child("c:title", True)
+        tx = по_порядку(title, "c:tx", ["c:tx", "c:layout", "c:overlay", "c:spPr", "c:txPr", "c:extLst"])
+        rich = первый(tx, "c:rich")
+        if rich is None:
+            for child in дети(tx):
+                убрать(child)
+            rich = добавить(tx, эл("c:rich", None, эл("a:bodyPr"), эл("a:lstStyle"), эл("a:p")))
+        texts = list(rich.iter_ns(_A, "t"))
+        if not texts:
+            paragraph = первый(rich, "a:p") or добавить(rich, эл("a:p"))
+            run = по_порядку(paragraph, "a:r", ["a:pPr", "a:r", "a:endParaRPr"])
+            texts = [добавить(run, эл("a:t"))]
+        for i, node in enumerate(texts):
+            задать_текст(node, str(значение) if i == 0 else "")
 
 
 @typhon_type
@@ -7637,29 +7618,32 @@ class ChartLegend:
     @property
     def position(self) -> int:
         self.milieu.organism.stress(1)
-        спец = self._д._спец()
-        return _ЛЕГЕНДА_ОБР.get((спец or {}).get("легенда") or "right", -4152)
+        pos = первый(self._д._child("c:legend"), "c:legendPos")
+        return {"b": -4107, "l": -4131, "r": -4152, "t": -4160, "tr": 2}.get(атр(pos, "val"), -4152)
+
+    def _set(self, tag, val):
+        legend = self._д._child("c:legend", True)
+        node = по_порядку(legend, tag, ["c:legendPos", "c:legendEntry", "c:layout", "c:overlay", "c:spPr", "c:txPr", "c:extLst"])
+        задать(node, "val", val)
 
     @position.setter
     def position(self, значение):
         self.milieu.organism.stress(1)
-        спец = self._д._спец()
-        if значение not in _ЛЕГЕНДА:
+        values = {-4107: "b", -4131: "l", -4152: "r", -4160: "t", 2: "tr"}
+        if значение not in values:
             _отказ("position must be an XL_LEGEND_POSITION value")
-        if спец is None:
-            _отказ("this chart was not made by this script; its legend is read-only here")
-        спец["легенда"] = _ЛЕГЕНДА[значение]
-        self._д._перестроить()
+        self._set("c:legendPos", values[значение])
 
-    @typhon_visible("Whether the legend may overlap the plot area. Assignable.")
+    @typhon_visible("Whether the legend overlays the plot area.")
     @property
     def include_in_layout(self) -> bool:
         self.milieu.organism.stress(1)
-        return False
+        return атр(первый(self._д._child("c:legend"), "c:overlay"), "val", "0") in ("1", "true")
 
     @include_in_layout.setter
     def include_in_layout(self, значение):
         self.milieu.organism.stress(1)
+        self._set("c:overlay", "1" if значение else "0")
 
 
 # ── слайды ──
@@ -7856,7 +7840,6 @@ class SlideShapes:
         staged.add_part(вложение, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", данные)
         rid = staged.link_part(self._сл._часть, "chart", часть)
         пакет.пакет.attach_fragment(staged)
-        self._пр._диаграммы[часть] = спец
         n = _новый_ид(self._дерево())
         return self._вставить(
             '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="%d" name="Chart %d"/>'
@@ -8195,7 +8178,6 @@ class Presentation:
         self._typhon_handle = None
         self._пакет = пакет
         self._главная = пакет.пакет.main_document()
-        self._диаграммы = {}
 
     def _живой(self):
         if self._пакет is None:

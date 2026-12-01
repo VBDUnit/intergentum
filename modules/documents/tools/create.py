@@ -15,7 +15,7 @@ from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.multimodal import EffectorInputError
 from kernel.tools import ToolArgument
 from modules.documents import engine, formats, formulas as formula_rules, source_text, state, texts
-from modules.documents.effectors.make import MARKUP_HINTS, WARNINGS_KEY
+from modules.documents.effectors.make import CELL_ADDRESSES_KEY, MARKUP_HINTS, WARNINGS_KEY
 from modules.documents.tools.common import (Refusal, argument_text, choice, descriptor, document, effector, extract,
                                             flag, integer, page_count, parse_yaml, refusing, single, typed)
 
@@ -277,7 +277,9 @@ async def edit_document(file_path, at, content='', formulas='false', objects=())
     except EffectorInputError as error:
         raise Refusal(texts.text('edit_input', at=at, error=error.text)) from error
     result = _with_warnings(made)
-    return (texts.text('edited', what=at), *(result if isinstance(result, tuple) else (result,)))
+    found, addresses = made.meta.find_visible(CELL_ADDRESSES_KEY)
+    what = ', '.join(addresses) if found and addresses else at
+    return (texts.text('edited', what=what), *(result if isinstance(result, tuple) else (result,)))
 
 
 @refusing('create_failed')

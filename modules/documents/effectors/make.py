@@ -47,6 +47,7 @@ MARKUP_HINTS = {'html': 'text/html', 'markdown': 'text/markdown'}
 MARKUP_BY_HINT = {hint: markup for markup, hint in MARKUP_HINTS.items()}
 #: Записи `Document.warnings` — в мете чанка, агенту в ответе тула.
 WARNINGS_KEY = 'documents.warnings'
+CELL_ADDRESSES_KEY = 'documents.edited_cells'
 
 
 def _document_result(data, extension, warnings):
@@ -148,10 +149,14 @@ class ApplySession(DocumentSession):
         images = await _image_bodies(objects)
         viz = engine.libs()[-1]
         try:
-            data, fmt, _done, warnings = engine.edit(await body(source), list(parameters['steps']), images=images)
+            data, fmt, done, warnings = engine.edit(await body(source), list(parameters['steps']), images=images)
         except (viz.MalformedError, viz.UnsupportedError) as error:
             raise EffectorInputError(str(error)) from error
-        return _document_result(data, fmt, warnings)
+        result = _document_result(data, fmt, warnings)
+        addresses = [value for step, value in zip(parameters['steps'], done) if step['op'] == 'set_cell']
+        if addresses:
+            result.meta.set(AREA_SEMILOCAL, CELL_ADDRESSES_KEY, addresses)
+        return result
 
 
 class MergeSession(DocumentSession):
