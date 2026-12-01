@@ -1,0 +1,93 @@
+name: Publish to PyPI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the pushed version
+        id: check
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from tools.commit_version import check_version, version_at
+
+          release = True
+          if os.environ["GITHUB_EVENT_NAME"] == "push":
+              base = os.environ["BEFORE"]
+              head = os.environ["GITHUB_SHA"]
+              check_version(base, head)
+              release = version_at(base) != version_at(head)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"release={str(release).lower()}", file=output)
+          PY
+
+  build:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Build source archive and wheel
+        run: |
+          python -B tools/kernel_table.py --check
+          python -B tools/modules_table.py --check
+          mkdir dist
+          python -B -c "from tools.intergentum_build import build_sdist; print(build_sdist('dist'))"
+          python -m pip wheel --no-index --no-deps --no-cache-dir --wheel-dir dist dist/*.tar.gz
+      - name: Start the installed wheel outside the checkout
+        timeout-minutes: 3
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          venv="$RUNNER_TEMP/venv/bin"
+          "$venv/python" -m pip install --no-index dist/*.whl
+          cd "$RUNNER_TEMP"
+          site=$("$venv/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+          mkdir -p settings/modules/{bootstrap,files} working
+          printf '[root]\nkind = "tool"\nname = "list_tools"\n' > settings/modules/bootstrap/settings.toml
+          printf '[working_dir]\noverride = "%s/working"\nseed = false\n' "$PWD" > settings/modules/files/settings.toml
+          "$venv/intergentum" --settings_dir="$PWD/settings" --kernel_table="$site/kernel_table.toml" --modules_table="$site/modules_table.toml" </dev/null
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: distributions
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/intergentum/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
