@@ -1438,6 +1438,8 @@ Copy this checklist and tick items as you go:
 - [ ] 4. Layout matters (a form, a stamp, a signature) — `render_page(file_path="<name>", page="3")` and look.
 - [ ] 5. Verify, then report.
 
+For Word, omit `pages` when reading continuous Markdown body text. An explicit `pages="all"` reads every laid-out page, including its running header and footer. Use `pages="3-5"` for that inclusive range. The HTML tool also reads laid-out pages. In scripts, `doctools.read(path, as_="html")` exports the logical body. The shell command `pandoc in.docx -t html` also exports logical HTML. Long text can be exported to Markdown and read by line or heading. The per-call page limit in the render settings applies to images.
+
 Use physical page numbers in `pages` for PDF and the Intergentum page layout for DOCX. Use the presentation's slide
 number for PPTX. For XLSX pass the exact `sheet` name or the sheet's original workbook number in `pages`.
 Use `format="html"` to check a filled Excel cell's displayed value and base formatting. Look for its

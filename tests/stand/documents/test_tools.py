@@ -838,6 +838,19 @@ class ReadingStand(DocumentsStandCase):
         self.assertEqual(re.findall(r'LineWord\d+', markdown), words.split())
         self.assertEqual(re.findall(r'TableRow\d+', markdown), [f'TableRow{i:03}' for i in range(24)])
 
+    async def test_logical_body_and_explicit_physical_ranges_on_21_pages(self):
+        paragraphs = ['<p>Body-01</p>'] + [f'<p style="page-break-before:always">Body-{i:02}</p>'
+                                            for i in range(2, 22)]
+        raw = self.engine.create('<document><header><p>Running title</p></header>' + ''.join(paragraphs)
+                                 + '</document>', to='docx', markup='html')
+        source = (self.chunk(raw, DOCX, 'docx'),)
+        for selector, numbers in ((None, range(1, 22)), ('all', range(1, 22)),
+                                  ('1-21', range(1, 22)), ('3-5', range(3, 6))):
+            args = {'pages': selector} if selector else {}
+            text = await self.text('read_document', file_path=source, **args)
+            self.assertEqual(re.findall(r'Body-(\d+)', text), [f'{n:02}' for n in numbers], text)
+            self.assertEqual(text.count('Running title'), len(numbers) if selector else 0)
+
     async def test_docx_hidden_finding_has_a_physical_page(self):
         raw = self.engine.create('<p>Before</p><p>After secret</p>', to='docx', markup='html')
         data = rewrite_ooxml(raw, 'word/document.xml', lambda xml: xml.replace(
@@ -999,7 +1012,7 @@ class MakingStand(DocumentsStandCase):
             for part in ('numFmts', 'fonts', 'fills', 'borders', 'cellXfs'):
                 self.assertEqual(len(reused.find(ns + part)), len(styles.find(ns + part)), part)
         literal = await self.answer('edit_document', file_path=(original,), at='add-sheet:Literal',
-                                    content='<md>| =SUM(B2) |</md>')
+                                    content="<md>| '=SUM(B2) |</md>")
         sheet = self.engine.open_viz(await self.body(literal[-1])).edit
         self.assertEqual(sheet.get_cell('Literal', 'A1'), '=SUM(B2)')
         with zipfile.ZipFile(io.BytesIO(await self.body(literal[-1]))) as package:
@@ -1049,6 +1062,25 @@ class MakingStand(DocumentsStandCase):
                                   ('<md at="A1">| first |</md><md at="A1">| second |</md>', 'overlapping')]:
             refusal = await self.text('edit_document', file_path=(original,), at='add-sheet:Next', content=fragment)
             self.assertIn(message, refusal)
+
+    async def test_xlsx_fractional_font_in_cell_and_rich_text(self):
+        style = "font-family:Cambria;font-size:12.5pt;color:#123456;font-style:italic;text-decoration:underline"
+        markup = (f'<workbook><sheet name="Data"><table><tr><td style="{style}">First</td>'
+                  f'<td><span style="{style}">Second</span> plain</td></tr></table></sheet></workbook>')
+        result, = await self.answer('create_document', content=markup, format='xlsx')
+        with zipfile.ZipFile(io.BytesIO(await self.body(result))) as z:
+            sheet = ET.fromstring(z.read('xl/worksheets/sheet1.xml'))
+            styles = ET.fromstring(z.read('xl/styles.xml'))
+            cell = sheet.find('.//{*}c[@r="A1"]')
+            xf = styles.find('{*}cellXfs')[int(cell.get('s'))]
+            font = styles.find('{*}fonts')[int(xf.get('fontId'))]
+            rich = ET.fromstring(z.read('xl/sharedStrings.xml')).find('.//{*}rPr')
+            for props, face in ((font, 'name'), (rich, 'rFont')):
+                self.assertEqual(props.find('{*}sz').get('val'), '12.5')
+                self.assertEqual(props.find('{*}' + face).get('val'), 'Cambria')
+                self.assertEqual(props.find('{*}color').get('rgb'), 'FF123456')
+                self.assertIsNotNone(props.find('{*}i'))
+                self.assertIsNotNone(props.find('{*}u'))
 
     async def test_excel_cell_font_keeps_numeric_values_and_reports_mixed_fragments(self):
         markup = ('<workbook><sheet name="Data"><table><tr>'

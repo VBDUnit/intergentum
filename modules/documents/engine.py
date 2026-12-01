@@ -181,10 +181,8 @@ def _source_texts(doc, pages, *, native_html=False):
         for block in blocks:
             if isinstance(block, microread.FindingNotice):
                 masked |= block.category is microread.Category.MASKED
-            elif isinstance(block, microread.HtmlBlock):
-                texts.append(block.html)
             elif native_html:
-                texts.append(f'<p>{escape(block.markdown)}</p>')
+                texts.append(microread.source_block_html(block))
             else:
                 texts.append(block.markdown)
         sections.append(_TextSection(unit, '\n\n'.join(texts), masked, 'html' if native_html else 'markdown'))
@@ -473,12 +471,14 @@ def search_document(data, query, *, pages='', snippet=160, limit=50, show_uncert
 
 # --- создание ---
 
-def made(content, *, to, markup='markdown', profile=None, images=None, objects=None):
+def made(content, *, to, markup='markdown', profile=None, images=None, objects=None, formulas=False):
     """Разметка → документ с байтами и предупреждениями. Писатель определяется выходным форматом."""
     _read, microooxml, _docx, micropdf, _viz = libs()
     if to in ('pptx', 'xlsx') and markup != 'html':
         raise Refusal('markdown_office', format=to)
     source = {'html': content} if markup == 'html' else {'markdown': content}
+    if to == 'xlsx':
+        source['formulas'] = formulas
     library = micropdf if to == 'pdf' else microooxml
     return library.create(to, profile=profile, images=images, objects=objects, require_complete=True, **source)
 
@@ -557,16 +557,15 @@ def edit(data, steps, password=None, *, images=None):
             done.append(count)
         elif op == 'set_cell':
             sheet = step['sheet'] or _first_sheet(commands)
-            commands.set_cell(sheet, step['cell'], step['value'])
+            commands.set_cell(sheet, step['cell'], step['value'], formulas=step.get('formulas', False))
             done.append(sheet + '!' + step['cell'])
         elif op == 'append_slide':
             done.append(commands.append_slide(step['layout'], step['content'], images=images))
         elif op == 'append_sheet':
-            from modules.documents import formulas
             done.append(commands.append_sheet(step['name'], step['content'], images=images,
-                                               formula_check=lambda f: formulas.cell_value(f, step['formulas'])))
+                                               formulas=step['formulas']))
         elif op == 'append_row':
-            commands.append_row(step['sheet'] or _first_sheet(commands), list(step['values']))
+            commands.append_row(step['sheet'] or _first_sheet(commands), list(step['values']), formulas=step.get('formulas', False))
             done.append(len(step['values']))
         elif op == 'delete_row':
             commands.delete_row(step['sheet'] or _first_sheet(commands), int(step['row']))

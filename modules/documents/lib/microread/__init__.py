@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import dataclass, field
 from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from statistics import median
 import array
 import array as _array
@@ -1963,9 +1964,9 @@ class Writer(Provider):
     def write(self, html, profile, images, objects, organism):
         raise NotImplementedError
 
-    def write_complete(self, html, profile, images, objects, organism):
+    def write_complete(self, html, profile, images, objects, organism, **options):
         """Как write, с отказом при отсутствии запрошенной части документа."""
-        data = self.write(html, profile, images, objects, organism)
+        data = self.write(html, profile, images, objects, organism, **options)
         for warning in organism.warnings:
             organism.stress(1)
             if warning.code == MISSING_PART:
@@ -2006,6 +2007,10 @@ class ContentProvider(Provider):
 
     def markdown(self, document):
         raise NotImplementedError
+
+    def html(self, document):
+        return document.registry.need("markup", "markdown").to_html(
+            self.markdown(document), None, document.organism)
 
     def iter_blocks(self, document):
         """Блоки ПОТОКОМ. Общее по умолчанию — из списка; поставщик, умеющий
@@ -2334,11 +2339,9 @@ class Document(object):
         return self._content().markdown(self)
 
     def html(self):
-        """Содержимое как псевдо-HTML: markdown документа через ТОТ ЖЕ
-        единственный конвертер разметки, что у create (один путь)."""
+        """Logical HTML from the source-format reader."""
         self.organism.stress(1)
-        return self.registry.need("markup", "markdown").to_html(
-            self.markdown(), None, self.organism)
+        return self._content().html(self)
 
     @property
     def images(self):
@@ -2377,7 +2380,7 @@ def _organism(limits):
 
 
 def create(to, html=None, markdown=None, profile=None, images=None,
-           objects=None, limits=None, registry=None, *, require_complete=False):
+           objects=None, limits=None, registry=None, *, require_complete=False, formulas=None):
     """Создать документ формата `to` из псевдо-HTML или markdown.
 
     profile — оформление: имя ("gost-7.32") или словарь поправок;
@@ -2407,7 +2410,12 @@ def create(to, html=None, markdown=None, profile=None, images=None,
                                                            organism)
     writer = registry.need("writers", to)
     write = writer.write_complete if require_complete else writer.write
-    data = write(html, profile, images, objects, organism)
+    options = {}
+    if formulas is not None:
+        if to != "xlsx" or not isinstance(formulas, bool):
+            raise UnsupportedError("formulas requires XLSX output and a boolean")
+        options["formula_mode"] = "checked" if formulas else "text"
+    data = write(html, profile, images, objects, organism, **options)
     return Document(data, to, organism, registry, source_html=html,
                     limits=limits)
 
@@ -9745,6 +9753,7 @@ def text_of(el, collapse=None):
 
 def sml_text_nodes(container, budget):
     """Текст и его внешняя разметка. Фонетические подсказки исключены."""
+    budget.stress(1)
     for node in container.elements():
         budget.stress(1)
         if node.matches(NS["x"], "t"):
@@ -10001,6 +10010,7 @@ def xml_bool(value):
 # ---- viz_dml_table ----
 def dml_table_cells(cells, ri, nrows, ncols, budget):
     """Ячейка, колонка, исключающие границы и признак продолжения слияния."""
+    budget.stress(1)
     ci = 0
     for idx, cell in enumerate(cells):
         budget.stress(1)
@@ -14606,6 +14616,7 @@ def pptx_text_levels(defaults, master, ph_type, matches, shape, budget):
 
 
 def dml_paragraph_props(ppr, levels, budget):
+    budget.stress(1)
     lvl = (attr_int(ppr, "lvl") or 0) + 1
     inherited = levels.get(lvl) or levels.get(1) or empty_props()
     return merge_props(inherited, parse_lvl_props(ppr, budget=budget))
@@ -14822,6 +14833,7 @@ def table_text_levels(body, cell_style, budget):
 
 
 def dml_table_style(tbl, styles, budget):
+    budget.stress(1)
     sid_el = next(tbl.iter_ns(_SA, "tableStyleId"), None)
     sid = text_of(sid_el).strip() if sid_el is not None else None
     tpr = tbl.first_ns(_SA, "tblPr")
@@ -17032,6 +17044,15 @@ class HtmlBlock:
     html: str
 
 
+def source_block_html(block):
+    """HTML of a native content block. Boundaries and notices carry metadata."""
+    if isinstance(block, HtmlBlock):
+        return block.html
+    if isinstance(block, TextBlock):
+        return "<p>%s</p>" % _esc_text(block.markdown)
+    return None
+
+
 @dataclass(frozen=True)
 class SourceUnit:
     """Начало исходной единицы. Может предшествовать нулю блоков."""
@@ -18892,6 +18913,7 @@ def html_link_attribute(target):
 
 
 def _sheet_range(ref, budget):
+    budget.stress(1)
     if not re.fullmatch(r"[A-Za-z]{1,3}[1-9][0-9]{0,6}(?::[A-Za-z]{1,3}[1-9][0-9]{0,6})?", ref):
         return None
     start, sep, end = ref.partition(":")
@@ -18907,6 +18929,7 @@ def _sheet_range(ref, budget):
 @contextlib.contextmanager
 def _sheet_range_matches(cells, budget):
     """Индекс заполненных адресов. Площадь диапазона не определяет цену обхода."""
+    budget.stress(1)
     budget.charge(len(cells) * 64)
     try:
         by_row = {}
@@ -18946,6 +18969,7 @@ class _SheetHyperlinks:
     def _anchor(self, location):
         # Имена листов с пробелами/апострофами Excel заключает в одинарные
         # кавычки. Именованные области сохраняем как адрес из книги.
+        self.budget.stress(1)
         sheet, sep, cell = location.rpartition("!")
         if sep and sheet.startswith("'") and sheet.endswith("'"):
             sheet = sheet[1:-1].replace("''", "'")
@@ -18990,6 +19014,7 @@ class _SheetHyperlinks:
             self.ranges.append((bounds, opening))
 
     def bind_ranges(self, matches):
+        self.budget.stress(1)
         for bounds, opening in self.ranges:
             for addr in matches(bounds):
                 if addr not in self.cells:
@@ -18999,6 +19024,7 @@ class _SheetHyperlinks:
 
 
 def _xlsx_visible_cells(cells, merges, hyperlinks, budget):
+    budget.stress(1)
     if not merges and not (hyperlinks is not None and hyperlinks.ranges):
         return cells
     with _sheet_range_matches(cells, budget) as matches:
@@ -19024,6 +19050,7 @@ class _HtmlCell:
 
 
 def _xlsx_html_grid(grid, min_c, max_c, min_r, max_r, budget, cfg, state):
+    budget.stress(1)
     hyperlinks = state["links"]
     sheet_number = state["number"]
     merges = state["merges"]
@@ -22641,6 +22668,17 @@ class ReadContent(ContentProvider):
     def markdown(self, document):
         return "\n\n".join(b.markdown for b in self.blocks(document)
                            if getattr(b, "markdown", None))
+
+    def html(self, document):
+        if document.format not in ("xlsx", "pptx"):
+            return super().html(document)
+        args = self._args(document)
+        args["limits"] = replace(document.limits or DEFAULT, source_html=True, hidden_marks="html")
+        blocks = _iter_read_blocks(document.bytes, **args)
+        try:
+            return "\n".join(text for block in blocks if (text := source_block_html(block)) is not None)
+        finally:
+            blocks.close()
 
     @staticmethod
     def _args(document):

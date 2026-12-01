@@ -144,3 +144,9 @@ For the same border through a document tool,
 places it in Word's property order.
 For a new footer use `edit_document(at="footer:1:default", content="<p>Page <page/></p>", …)`.
 Use `render_page(format="layout", page="2", …)` to check the computed field on the saved page.
+
+For a linked header, `section.header.is_linked_to_previous` reports inheritance.
+`section.header.element` inspects the effective part. Editing its paragraph also changes the
+header seen by sections sharing that part. To start a separate header, set
+`section.header.is_linked_to_previous = False` before writing. To change only section 2,
+use `edit_document(at="header:2:default", content="<p>Updated</p>", …)`.

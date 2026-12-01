@@ -43,10 +43,10 @@ class _DocumentFiles:
             raise CommandFailure(2, f'{path}: {error}\n')
 
 
-def _open_document(data, lib, *, required=None):
+def _open_document(data, lib, *, required=None, registry=None):
     limits = lib.Limits(pdf_media=False)
     try:
-        document = lib.open(data, limits=limits)
+        document = lib.open(data, limits=limits, registry=registry)
     except lib.MicroError as error:
         raise CommandFailure(1, f'Cannot open document: {error}\n') from None
     if required is not None and document.format != required:
@@ -349,7 +349,7 @@ def _format_name(explicit, path, default=None):
 
 @command('pandoc',
          description='Convert UTF-8 Markdown or HTML to DOCX/PDF, HTML to PPTX/XLSX, '
-                     'or a document to Markdown/HTML. Choose input and output with -f and -t. '
+                     'or a document to logical Markdown/HTML (Word body). Choose input and output with -f and -t. '
                      'Use --standard for a named GOST profile.',
          flags=[Flag('-f', '--from', param='source_format', takes_value=True, description='Input format'),
                 Flag('-t', '--to', param='target_format', takes_value=True, description='Output format'),
@@ -375,9 +375,12 @@ class Pandoc(_DocumentFiles):
             if input_format in _TEXT_FORMATS:
                 text = data.decode('utf-8-sig')
             elif input_format in (*_OFFICE_FORMATS, 'pdf'):
-                document = _open_document(data, microread, required=input_format)
-                text = document.markdown()
-                input_format = 'markdown'
+                registry = type(microread.REGISTRY)()
+                registry.merge(microread.REGISTRY)
+                registry.merge(microooxml.REGISTRY)
+                document = _open_document(data, microread, required=input_format, registry=registry)
+                input_format = 'html' if output_format == 'html' else 'markdown'
+                text = document.html() if input_format == 'html' else document.markdown()
             else:
                 raise CommandFailure(1, f'Unsupported input format: {input_format}.\n')
             if output_format == 'markdown' and input_format == 'markdown':
@@ -389,7 +392,7 @@ class Pandoc(_DocumentFiles):
             elif output_format in ('docx', 'pdf') or (output_format in ('pptx', 'xlsx') and input_format == 'html'):
                 library = micropdf if output_format == 'pdf' else microooxml
                 created = library.create(output_format, profile=standard, require_complete=True,
-                                         **{input_format: text})
+                                         formulas=False if output_format == 'xlsx' else None, **{input_format: text})
                 payload = created.bytes
                 warnings = created.warnings
             else:

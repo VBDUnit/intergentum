@@ -575,11 +575,26 @@ class _XmlOwner:
             _отказ("this XML element has been closed")
         return self.budget
 
-    def changed(self, node):
+    def changed(self, node, *, formula_content=False):
         if self.shared_strings:
             self.document._строки = None
         if self.sheet is None:
             return
+        if formula_content:
+            pending = [node]
+            while pending:
+                item = pending.pop()
+                self.live().stress(len(item.children) + 1)
+                if item.matches(_S, "f"):
+                    self.sheet._pending_formulas.add(item)
+                pending.extend(child for child in item.children if child.kind == _ЭЛ)
+            ancestor = node
+            while ancestor is not None:
+                self.live().stress(1)
+                if ancestor.matches(_S, "f"):
+                    self.sheet._pending_formulas.add(ancestor)
+                    break
+                ancestor = ancestor.parent
         while node is not None:
             self.live().stress(1)
             if node.matches(_S, "sheetData"):
@@ -731,11 +746,13 @@ class OfficeXmlElement:
         children = self._node.children
         old = children[0].text if children and children[0].kind == _ТЕКСТ else None
         owner.live().charge(max(0, len(raw) - len(old)) * 4 if old is not None else 64 + 4 * len(raw))
+        if old == raw or (old is None and not value):
+            return
         if children and children[0].kind == _ТЕКСТ:
             children.pop(0).parent = None
         if value:
             добавить(self._node, _ooxml.XmlNode(_ТЕКСТ, text=raw), 0)
-        owner.changed(self._node)
+        owner.changed(self._node, formula_content=True)
 
     @typhon_visible("Append a newly created element as the last child. It becomes part of this tree.")
     def append(self, element: "OfficeXmlElement") -> None:
@@ -783,7 +800,7 @@ class OfficeXmlElement:
         _ooxml.adopt_xml_nodes(self._node, [element._node], offset)
         source.budget = None
         source.parent = target
-        target.changed(element._node)
+        target.changed(element._node, formula_content=True)
 
     @typhon_release
     def close(self) -> None:
@@ -1325,13 +1342,13 @@ class Document:
 
     @typhon_visible(
         "Add a picture in its own paragraph: add_picture(image_path, width=None, "
-        "height=None). Give one size to keep the aspect ratio. PNG, JPEG, GIF, BMP. Returns "
+        "height=None, svg='raster'). SVG is embedded as PNG. Use svg='vector' for SVG and PNG. Returns "
         "the InlineShape.")
     def add_picture(self, image_path_or_stream: object, width: object = None,
-                    height: object = None) -> "InlineShape":
+                    height: object = None, svg: str = "raster") -> "InlineShape":
         self.milieu.organism.stress(1)
-        п = self.add_paragraph()
-        return п.add_run().add_picture(image_path_or_stream, width, height)
+        picture = _подготовить_рисунок(self.milieu, self._живой(), image_path_or_stream, width, height, svg)
+        return self.add_paragraph().add_run()._вставить_рисунок(picture)
 
     @typhon_visible(
         "Start a new section: add_section(start_type=WD_SECTION.NEW_PAGE). It takes the "
@@ -2048,16 +2065,18 @@ class Run:
         "Put a picture into this run: add_picture(image_path, width=None, height=None). "
         "Returns the InlineShape.")
     def add_picture(self, image_path_or_stream: object, width: object = None,
-                    height: object = None) -> "InlineShape":
+                    height: object = None, svg: str = "raster") -> "InlineShape":
         self.milieu.organism.stress(1)
-        данные = _прочитать(self.milieu, image_path_or_stream, "image")
-        вид, ш_пкс, в_пкс, dpi = _сведения_картинки(self.milieu, данные)
-        ширина, высота = _размер_картинки(ш_пкс, в_пкс, dpi, width, height)
+        picture = _подготовить_рисунок(self.milieu, self._д._живой(), image_path_or_stream, width, height, svg)
+        return self._вставить_рисунок(picture)
+
+    def _вставить_рисунок(self, picture):
+        вид, данные, vector, ширина, высота = picture
         пакет = self._д._живой()
-        владелец = _владелец_узла(self._д, self._у)
-        rid = _положить_картинку(пакет, владелец, данные, вид)
+        владелец = пакет.владелец(self._у)
+        blip = _связи_рисунка(пакет, владелец, вид, данные, vector)
         номер = _следующий_номер_рисунка(self._д)
-        добавить(self._у, _xml_картинки(пакет, rid, ширина, высота, номер))
+        добавить(self._у, _xml_картинки(пакет, blip, ширина, высота, номер))
         return InlineShape(self.milieu, self._д, self._у.find_all_ns(_XML_NS_MAP["wp"], "inline")[-1])
 
 
@@ -3111,7 +3130,7 @@ class HeaderFooter:
 
 # ── картинки ──
 
-_ВИДЫ_КАРТИНОК = {"png": ("png", "image/png"), "jpeg": ("jpeg", "image/jpeg"),
+_ВИДЫ_КАРТИНОК = {"svg": ("svg", "image/svg+xml"), "png": ("png", "image/png"), "jpeg": ("jpeg", "image/jpeg"),
                   "gif": ("gif", "image/gif"), "bmp": ("bmp", "image/bmp"),
                   "tiff": ("tiff", "image/tiff")}
 
@@ -3167,16 +3186,25 @@ def _размер_картинки(ш_пкс, в_пкс, dpi, ширина, вы
     return ширина, высота
 
 
-def _владелец_узла(документ, узел):
-    """Часть пакета, в дереве которой лежит узел (тело или колонтитул)."""
-    корень = узел
-    while корень.parent is not None:
-        корень = корень.parent
-    пакет = документ._живой()
-    for имя, дерево in пакет.деревья.items():
-        if дерево is корень:
-            return имя
-    return документ._главная
+def _подготовить_рисунок(milieu, пакет, source, width, height, svg):
+    data = _прочитать(milieu, source, "image")
+    if data[:256].removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
+        kind = _либа(_ooxml._sniff_ext, data)
+        w, h = _ooxml.svg_pixel_size(data)
+        dpi = 96
+    else:
+        kind, w, h, dpi = _сведения_картинки(milieu, data)
+    cx, cy = _размер_картинки(w, h, dpi, width, height)
+    name = source if isinstance(source, str) else "stream"
+    kind, stored, vector = _либа(_ooxml.prepare_picture_data, name, (kind, data),
+                                 (cx / _ooxml.EMU_PER_PT, cy / _ooxml.EMU_PER_PT), svg, пакет.мост)
+    return kind, stored, vector, cx, cy
+
+
+def _связи_рисунка(пакет, владелец, kind, stored, vector):
+    rid = _положить_картинку(пакет, владелец, stored, kind)
+    svg_rid = _положить_картинку(пакет, владелец, vector, "svg") if vector is not None else None
+    return _ooxml.picture_blip(rid, svg_rid)
 
 
 def _положить_картинку(пакет, владелец, данные, вид):
@@ -3204,7 +3232,7 @@ _A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture"
 
 
-def _xml_картинки(пакет, rid, ширина, высота, номер):
+def _xml_картинки(пакет, blip, ширина, высота, номер):
     xml = (
         '<w:drawing xmlns:w="%s" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/'
         'wordprocessingDrawing" xmlns:r="http://schemas.openxmlformats.org/officeDocument/'
@@ -3213,15 +3241,13 @@ def _xml_картинки(пакет, rid, ширина, высота, номе�
         '<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="%s" noChangeAspect="1"/>'
         '</wp:cNvGraphicFramePr><a:graphic xmlns:a="%s"><a:graphicData uri="%s">'
         '<pic:pic xmlns:pic="%s"><pic:nvPicPr><pic:cNvPr id="%d" name="image%d"/>'
-        '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="%s"/><a:stretch>'
+        '<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill>%s<a:stretch>'
         '<a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/>'
         '<a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
         '</pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>'
-        % (_W, ширина, высота, номер, номер, _A, _A, _PIC, _PIC, номер, номер, rid,
+        % (_W, ширина, высота, номер, номер, _A, _A, _PIC, _PIC, номер, номер, blip,
            ширина, высота))
     узел = _ooxml.parse(xml, пакет.мост).first_element()
-    # объявления пространств имён уже есть у корня части — у узла они лишние
-    узел.attrs = [(к, з) for к, з in узел.attrs if not к.startswith("xmlns:")]
     return узел
 
 
@@ -4634,6 +4660,7 @@ class Worksheet:
         self._typhon_handle = None
         self._книга = книга
         self._часть = часть
+        self._pending_formulas = set()
         self._xml_grid_changed = False
         self._ряды = None             # r → узел row
         self._ячейки = None           # (r, c) → узел c
@@ -4747,6 +4774,14 @@ class Worksheet:
         return None
 
     def _перед_записью(self):
+        for formula in self._pending_formulas:
+            self.milieu.organism.stress(1)
+            cell = formula.parent
+            if (cell is not None and cell.matches(_S, "c") and formula in cell.children
+                    and cell.parent is not None and cell.parent.matches(_S, "row")
+                    and cell in cell.parent.children and cell.parent.parent is _спервый(self._корень(), "sheetData")):
+                _либа(_ooxml.check_cell_formula, "=" + _текст_узла(formula), атр(cell, "r", "cell"))
+        self._pending_formulas.clear()
         if not self._xml_grid_changed:
             return
         self._указатель()
@@ -4884,8 +4919,11 @@ class Worksheet:
             _не_тот_тип("Value must be a list, tuple, range or generator, or a dict")
         число = len(пары)
         self.milieu.organism.stress(число)
-        for c, в in пары:
-            self.cell(r, c).value = в
+        cells = [(self.cell(r, c), value) for c, value in пары]
+        for cell, value in cells:
+            cell._check_value(value)
+        for cell, value in cells:
+            cell._write_value(value)
 
     def _сетка(self, min_row, max_row, min_col, max_col, по_столбцам):
         r1, c1, r2, c2 = self._границы()
@@ -5304,6 +5342,10 @@ class Cell:
 
     @value.setter
     def value(self, значение):
+        self._check_value(значение)
+        self._write_value(значение)
+
+    def _check_value(self, значение):
         self.milieu.organism.stress(1)
         if значение is not None and not isinstance(значение, (bool, int, float, str, _dt.date, _dt.time)):
             _отказ("Cannot convert this value to Excel: use numbers, text, bool, dates or None")
@@ -5311,6 +5353,14 @@ class Cell:
             _отказ("Cannot convert an infinite or NaN number to Excel")
         if isinstance(значение, str) and not значение.startswith("=") and len(значение) > 32767:
             _отказ("A cell holds at most 32,767 characters")
+        if isinstance(значение, str) and len(значение) > 1 and значение.startswith("="):
+            _оплатить_текст(self.milieu.organism, значение)
+            _либа(_ooxml.check_cell_formula, значение, self.coordinate)
+
+    def _write_value(self, значение):
+        if isinstance(значение, str) and not (len(значение) > 1 and значение.startswith("=")):
+            self.set_text(значение)
+            return
         у = self._у()
         _очистить_значение(у)
         if значение is None:
@@ -5330,14 +5380,20 @@ class Cell:
                        "yyyy-mm-dd" if isinstance(значение, _dt.date) else "h:mm:ss")
                 self._сменить(number_format=код)
         elif isinstance(значение, str):
-            _оплатить_текст(self.milieu.organism, значение)
-            if len(значение) > 1 and значение.startswith("="):
-                f = добавить(у, _сэл(у, "f"))
-                задать_текст(f, значение[1:])
-            else:
-                задать(у, "t", "s")
-                v = добавить(у, _сэл(у, "v"))
-                задать_текст(v, str(self._лист._книга._индекс_строки(значение)))
+            f = добавить(у, _сэл(у, "f"))
+            задать_текст(f, значение[1:])
+
+    @typhon_visible("Store literal text, including a leading equals sign, in this cell.")
+    def set_text(self, text: str) -> None:
+        _оплатить_текст(self.milieu.organism, text)
+        if len(text) > 32767:
+            _отказ("A cell holds at most 32,767 characters")
+        self._проверить()
+        index = self._лист._книга._индекс_строки(text)
+        cell = self._у()
+        _очистить_значение(cell)
+        задать(cell, "t", "s")
+        задать_текст(добавить(cell, _сэл(cell, "v")), str(index))
 
     @typhon_visible("Address such as 'B3'.")
     @property
@@ -7768,28 +7824,22 @@ class SlideShapes:
 
     @typhon_visible(
         "Add a picture: add_picture(image_file, left, top, width=None, height=None). Give "
-        "one size to keep the aspect ratio. Returns the Shape.")
+        "one size to keep the aspect ratio. SVG defaults to PNG. svg='vector' keeps both. Returns the Shape.")
     def add_picture(self, image_file: object, left: int, top: int, width: object = None,
-                    height: object = None) -> "Shape":
+                    height: object = None, svg: str = "raster") -> "Shape":
         self.milieu.organism.stress(1)
-        данные = _прочитать(self.milieu, image_file, "image")
-        вид, ш_пкс, в_пкс, dpi = _сведения_картинки(self.milieu, данные)
-        ширина, высота = _размер_картинки(ш_пкс, в_пкс, dpi, width, height)
         пакет = self._пр._живой()
-        расш, тип = _ВИДЫ_КАРТИНОК[вид]
-        имя = пакет.свободное_имя("ppt/media/image%d." + расш)
-        пакет.новая_часть(имя, данные, None)
-        пакет.тип_по_расширению(расш, тип)
-        rid = пакет.новое_отношение(self._сл._часть, "image", _ooxml.part_target(self._сл._часть, имя))
         x, y = _длина(left, "left") or 0, _длина(top, "top") or 0
+        kind, data, vector, ширина, высота = _подготовить_рисунок(self.milieu, пакет, image_file, width, height, svg)
+        blip = _связи_рисунка(пакет, self._сл._часть, kind, data, vector)
         n = _новый_ид(self._дерево())
         return self._вставить(
             '<p:pic><p:nvPicPr><p:cNvPr id="%d" name="Picture %d"/><p:cNvPicPr>'
             '<a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill>'
-            '<a:blip r:embed="%s"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>'
+            '%s<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>'
             '<a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom '
             'prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>'
-            % (n, n - 1, rid, x, y, ширина, высота))
+            % (n, n - 1, blip, x, y, ширина, высота))
 
     @typhon_visible(
         "Add a table: add_table(rows, cols, left, top, width, height). Returns the Shape; "
@@ -9467,24 +9517,30 @@ class MarkitdownModule:
 # ── doctools: своё ──
 
 _ГОСТ = ("gost-7.32", "gost-2.105-eskd", "gost-r-7.0.97")
-_IMG_SRC = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']""", re.I)
-
-
-def _картинки_разметки(milieu, html, формат):
-    """<img src="file.png"> с локальными файлами → images= для писателя либы. SVG в PDF
-    растрируется (microimg), в Office идёт вектором."""
-    картинки = {}
-    for src in set(_IMG_SRC.findall(html or "")):
-        if src.startswith(("data:", "#", "{")) or re.match(r"^[a-z]+://", src):
+def _картинки_разметки(milieu, html, формат, budget):
+    root = _либа(_ooxml.parse_tree, html, budget)
+    blobs, sources = set(), {}
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        budget.stress(1)
+        if node.tag == "blob":
+            blobs.add(node.attrs.get("id"))
+        elif node.tag == "img" and node.attrs.get("src"):
+            sources[node.attrs["src"]] = None
+        stack.extend(reversed(node.children))
+    images = {}
+    for src in sources:
+        if src in blobs or src.startswith(("data:", "#", "{")) or re.match(r"^[a-z]+://", src):
             continue
-        данные = _прочитать(milieu, src, "image")
-        if данные.lstrip()[:5] in (b"<svg ", b"<?xml") or src.lower().endswith(".svg"):
-            if формат == "pdf":
-                if _img is None:
-                    _отказ("SVG pictures in PDF need a PNG version here: convert it first")
-                данные = _svg_в_png(milieu, данные)
-        картинки[src] = данные
-    return картинки
+        data = _прочитать(milieu, src, "image")
+        if формат == "pdf" and (src.lower().endswith(".svg") or
+                                data.lstrip().startswith((b"<svg", b"<?xml"))):
+            if _img is None:
+                _отказ("SVG pictures in PDF need a PNG version here: convert it first")
+            data = _svg_в_png(milieu, data)
+        images[src] = data
+    return images
 
 
 def _svg_в_png(milieu, svg, масштаб=2.0):
@@ -9557,7 +9613,7 @@ class DocTools:
         "follows the extension (.docx, .pdf, .pptx, .xlsx). Markdown works for DOCX and "
         "PDF; PPTX takes HTML with <presentation><slide>…</slide></presentation>, XLSX "
         "takes <workbook><sheet name='…'>…</sheet></workbook>. style is one of the GOST "
-        "styles (DOCX and PDF). The ESKD frame and title block require PDF. "
+        "styles (DOCX and PDF). XLSX formula cells become text by default. formulas=True writes checked formulas. The ESKD frame and title block require PDF. "
         "<img src='pic.png'> takes pictures from files. Use inline CSS in HTML to format "
         "text (color, background, font-size, font-weight…), "
         "paragraphs and their containers (border, background, margin-*, text-indent, "
@@ -9567,7 +9623,7 @@ class DocTools:
         "such as '[IGNORED] xlsx <td>: style line-height: not expressible in xlsx'. "
         "A missing image or required profile feature reported by the writer stops creation.")
     def create(self, path: str, markdown: str = None, html: str = None,
-               style: str = None) -> list:
+               style: str = None, formulas: bool = False) -> list:
         self.milieu.organism.stress(1)
         if not isinstance(path, str):
             _не_тот_тип("path must be a file name")
@@ -9593,9 +9649,10 @@ class DocTools:
             if markdown is not None:
                 конв = _либа(_РЕЕСТР.need, "markup", "markdown")
                 разметка = _либа(конв.to_html, markdown, style, мост)
-            картинки = _картинки_разметки(self.milieu, разметка, формат)
+            картинки = _картинки_разметки(self.milieu, разметка, формат, мост)
             писатель = _либа(_РЕЕСТР.need, "writers", формат)
-            данные = _либа(писатель.write_complete, разметка, style, картинки or None, None, мост)
+            options = {"formula_mode": "checked" if formulas else "text"} if формат == "xlsx" else {}
+            данные = _либа(писатель.write_complete, разметка, style, картинки or None, None, мост, **options)
             предупреждения = _тексты_предупреждений(мост)
         finally:
             мост.вернуть_всё()
@@ -9604,8 +9661,8 @@ class DocTools:
 
     @typhon_visible("office_xml::Append formatted HTML to an existing Office file and save a copy. "
                     "For Word pass a body fragment, for PowerPoint pass layout='Name' or '#2', "
-                    "for Excel pass sheet='New sheet'. Pictures use declared file paths. Returns writer warnings.")
-    def append(self, path: str, out: str, html: str, layout: str = None, sheet: str = None) -> list:
+                    "for Excel pass sheet='New sheet' and formulas=True to allow checked formula cells. Pictures use declared file paths. Returns writer warnings.")
+    def append(self, path: str, out: str, html: str, layout: str = None, sheet: str = None, formulas: bool = False) -> list:
         _оплатить_текст(self.milieu.organism, html)
         document, bridge = _открыть_документ(self.milieu, _прочитать(self.milieu, path))
         try:
@@ -9613,12 +9670,12 @@ class DocTools:
             if (fmt not in ("docx", "xlsx", "pptx") or (layout is not None) != (fmt == "pptx")
                     or (sheet is not None) != (fmt == "xlsx")):
                 _отказ("append takes a DOCX fragment, a PPTX layout or a new XLSX sheet name")
-            images = _картинки_разметки(self.milieu, html, fmt)
+            images = _картинки_разметки(self.milieu, html, fmt, bridge)
             editor = _либа(lambda: document.edit)
             if fmt == "pptx":
                 _либа(editor.append_slide, layout, html, images=images)
             elif fmt == "xlsx":
-                _либа(editor.append_sheet, sheet, html, images=images)
+                _либа(editor.append_sheet, sheet, html, images=images, formulas=formulas)
             else:
                 _либа(editor.insert_markup, html=html, images=images)
             data = _либа(document.save)
@@ -9634,7 +9691,7 @@ class DocTools:
         "text a reader cannot see (white on white, tiny font, hidden rows, off-page): "
         "'ignore', 'report' (say it is there) or 'extract' (include it, marked). "
         "secondary is the same for notes, comments, metadata, alt text. "
-        "show_uncertain controls PDF text whose visibility cannot be established.")
+        "show_uncertain controls PDF text whose visibility cannot be established. For DOCX, HTML reads the logical body; read_document with pages returns laid-out pages including headers.")
     def read(self, path: str, as_: str = "markdown", hidden: str = "ignore",
              secondary: str = "report", password: str = None, show_uncertain: bool = True) -> str:
         self.milieu.organism.stress(1)

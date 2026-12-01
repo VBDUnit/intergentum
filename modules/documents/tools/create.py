@@ -8,13 +8,12 @@
 добавляют оформленные блоки и правят колонтитулы, поля номера и границы абзацев. В Excel адресуются ячейки
 и строки, в PowerPoint — слайды.
 
-Формулы Excel (решение владельца 03.11) — только явным режимом `formulas=true` и по белому списку функций
-(`modules/documents/formulas.py`): без режима ячейка xlsx с «=» в начале при создании книги пишется текстом, правка
-такой ячейки — отказ."""
+Классификация формул разметки принадлежит писателю XLSX.
+"""
 from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.multimodal import EffectorInputError
 from kernel.tools import ToolArgument
-from modules.documents import engine, formats, formulas as formula_rules, source_text, state, texts
+from modules.documents import engine, formats, source_text, state, texts
 from modules.documents.effectors.make import CELL_ADDRESSES_KEY, MARKUP_HINTS, WARNINGS_KEY
 from modules.documents.tools.common import (Refusal, argument_text, choice, descriptor, document, effector, extract,
                                             flag, integer, page_count, parse_yaml, refusing, single, typed)
@@ -64,14 +63,12 @@ async def _generate(to, **source):
 
 
 async def _from_markup(to, content, markup, objects=(), profile=None, formulas=False):
-    if to == 'xlsx':
-        content = formula_rules.workbook(content, formulas)
     if to in ('pptx', 'xlsx') and markup != 'html':
         raise Refusal(texts.text('markdown_office', format=to))
     source = TextChunk(content, type_hint=MARKUP_HINTS[markup])
     try:
         chunk = await effector('converter_document_from_markup').invoke_async(
-            [source, *_attachments(objects)], {'format': to, 'profile': profile})
+            [source, *_attachments(objects)], {'format': to, 'profile': profile, 'formulas': formulas, 'language': texts.language()})
     except EffectorInputError as refusal:
         raise Refusal(texts.text('bad_markup', error=refusal.text)) from refusal
     return _with_warnings(chunk)
@@ -248,16 +245,16 @@ def _steps(at, content, fmt, formulas=False):
     if fmt is formats.XLSX:
         if lowered.startswith('add-sheet:'):
             return [{'op': 'append_sheet', 'name': spot[len('add-sheet:'):],
-                     'content': formula_rules.workbook(content, formulas), 'formulas': formulas}]
+                     'content': content, 'formulas': formulas}]
         sheet, _, cell = spot.rpartition('!')
         if cell.casefold() == 'append':
             return [{'op': 'append_row', 'sheet': sheet,
-                     'values': [formula_rules.cell_value(_number(v), formulas) for v in content.split(';')]}]
+                     'values': [_number(v) for v in content.split(';')], 'formulas': formulas}]
         if cell.casefold().startswith('row:'):
             return [{'op': 'delete_row', 'sheet': sheet, 'row': int(cell[4:])}]
         if cell and cell[0].isalpha() and cell[-1].isdigit():
             return [{'op': 'set_cell', 'sheet': sheet, 'cell': cell.upper(),
-                     'value': formula_rules.cell_value(_number(content), formulas)}]
+                     'value': _number(content), 'formulas': formulas}]
     raise Refusal(texts.text('edit_at', value=at))
 
 
@@ -273,7 +270,7 @@ async def edit_document(file_path, at, content='', formulas='false', objects=())
     attachments = _attachments(objects)
     try:
         made = await effector('processor_document_apply').invoke_async(
-            [chunk, *attachments] if attachments else chunk, {'steps': steps})
+            [chunk, *attachments] if attachments else chunk, {'steps': steps, 'language': texts.language()})
     except EffectorInputError as error:
         raise Refusal(texts.text('edit_input', at=at, error=error.text)) from error
     result = _with_warnings(made)

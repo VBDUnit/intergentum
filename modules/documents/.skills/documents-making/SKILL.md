@@ -2306,7 +2306,7 @@ document tree. Word and PowerPoint objects expose the public `element` property.
 its cells expose it too. Use `find` or `findall` for direct children, `get` and `set` for attributes,
 and `insert` or `append` for newly created elements. Use `partname` to identify the containing
 part and `related_part(rid)` to follow an internal XML relationship, for example to a native Excel
-table or a drawing. Use the high-level API for values, formatting and image insertion.
+table or a drawing. Reading `ws["Z99"].element` yields None for an absent cell. Use `ensure_element()` when you intend to create it. In PowerPoint, `shape.element.find("p:spPr")` inspects the shape's own properties. A placeholder can inherit geometry from its layout. Use the high-level API for values, formatting and image insertion.
 
 | Existing file | Append one formatted fragment | Verify after saving |
 |---|---|---|
@@ -2320,6 +2320,8 @@ or logo on the new worksheet, use the same HTML as `edit_document(at="add-sheet:
 For direct XML edits, `docx.oxml.OxmlElement`, `pptx.oxml.xmlchemy.OxmlElement` and
 `openpyxl.xml.functions.Element` construct elements. Word's `docx.oxml.ns.qn("w:val")`
 expands a namespace prefix. See the worked example in `references/docx-layout.md`.
+
+For Excel markup, ordinary HTML cell text retains a leading `=`. When a Markdown table in `<md>` contains a formula cell, creation defaults to literal text. Appending a sheet requires `formulas=True` to include formulas. For a literal in that fragment use `'=SUM(A1:A3)`. In a workbook script, assign `ws["B2"] = "=SUM(A1:A3)"` for a checked formula or `ws["B2"].set_text("=SUM(A1:A3)")` for literal text. Existing formulas survive edits elsewhere. SVG pictures are rasterized at their placement size. Pass `svg="vector"` to Word or slide `add_picture` to include the vector with its PNG fallback.
 
 ### Insert a picture
 

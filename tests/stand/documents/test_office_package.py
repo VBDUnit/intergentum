@@ -86,6 +86,17 @@ class OfficePackageTest(DocumentsStandCase):
         rid = ET.fromstring(changed[main]).find('.//{*}footerReference').get('{' + OFFICE + '}id')
         self.assertIn(b'New footer', changed[links[rid].get('Target')])
 
+    def test_moving_a_paragraph_preserves_the_final_section_properties(self):
+        part = 'word/document.xml'
+        original = self.engine.create('<p>Only</p>', markup='html', to='docx')
+        same = self.engine.edit(original, [dict(op='move_paragraph', **{'from': 0, 'to': 0})])[0]
+        self.assertEqual(members(same)[part], members(original)[part])
+        two = self.engine.create('<p>One</p><p>Two</p>', markup='html', to='docx')
+        moved = self.engine.edit(two, [dict(op='move_paragraph', **{'from': 0, 'to': 1})])[0]
+        body = ET.fromstring(members(moved)[part]).find('{*}body')
+        self.assertEqual(body[-1].tag, '{' + WORD + '}sectPr')
+        self.assertEqual([p.findtext('.//{*}t') for p in body.findall('{*}p')], ['Two', 'One'])
+
     def test_fragment_commits_scope_and_tree_together(self):
         main = 'document.xml'
         raw = fixture(main=main)

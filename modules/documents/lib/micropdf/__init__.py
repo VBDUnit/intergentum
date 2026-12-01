@@ -1968,9 +1968,9 @@ class Writer(Provider):
     def write(self, html, profile, images, objects, organism):
         raise NotImplementedError
 
-    def write_complete(self, html, profile, images, objects, organism):
+    def write_complete(self, html, profile, images, objects, organism, **options):
         """Как write, с отказом при отсутствии запрошенной части документа."""
-        data = self.write(html, profile, images, objects, organism)
+        data = self.write(html, profile, images, objects, organism, **options)
         for warning in organism.warnings:
             organism.stress(1)
             if warning.code == MISSING_PART:
@@ -2011,6 +2011,10 @@ class ContentProvider(Provider):
 
     def markdown(self, document):
         raise NotImplementedError
+
+    def html(self, document):
+        return document.registry.need("markup", "markdown").to_html(
+            self.markdown(document), None, document.organism)
 
     def iter_blocks(self, document):
         """Блоки ПОТОКОМ. Общее по умолчанию — из списка; поставщик, умеющий
@@ -2339,11 +2343,9 @@ class Document(object):
         return self._content().markdown(self)
 
     def html(self):
-        """Содержимое как псевдо-HTML: markdown документа через ТОТ ЖЕ
-        единственный конвертер разметки, что у create (один путь)."""
+        """Logical HTML from the source-format reader."""
         self.organism.stress(1)
-        return self.registry.need("markup", "markdown").to_html(
-            self.markdown(), None, self.organism)
+        return self._content().html(self)
 
     @property
     def images(self):
@@ -2382,7 +2384,7 @@ def _organism(limits):
 
 
 def create(to, html=None, markdown=None, profile=None, images=None,
-           objects=None, limits=None, registry=None, *, require_complete=False):
+           objects=None, limits=None, registry=None, *, require_complete=False, formulas=None):
     """Создать документ формата `to` из псевдо-HTML или markdown.
 
     profile — оформление: имя ("gost-7.32") или словарь поправок;
@@ -2412,7 +2414,12 @@ def create(to, html=None, markdown=None, profile=None, images=None,
                                                            organism)
     writer = registry.need("writers", to)
     write = writer.write_complete if require_complete else writer.write
-    data = write(html, profile, images, objects, organism)
+    options = {}
+    if formulas is not None:
+        if to != "xlsx" or not isinstance(formulas, bool):
+            raise UnsupportedError("formulas requires XLSX output and a boolean")
+        options["formula_mode"] = "checked" if formulas else "text"
+    data = write(html, profile, images, objects, organism, **options)
     return Document(data, to, organism, registry, source_html=html,
                     limits=limits)
 
@@ -4219,6 +4226,7 @@ class Flow(object):
 
     def writer_checks(self, node, role, prop):
         """True там, где результат вычисленного свойства решает писатель."""
+        self.budget.stress(1)
         return False
 
     def _why_not(self, node, role, prop, paragraph):
