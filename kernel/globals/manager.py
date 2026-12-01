@@ -27,7 +27,7 @@
 """
 import asyncio
 
-from kernel import system_acts
+from kernel import __version__, system_acts
 from kernel.action_context import ActionFrame, FRAME_TASK, frame_scope, acting_as_kernel_scope, module_of_identity
 from kernel.acts import names as act_names
 from kernel.atomic import atomic_operation, silent_acts_scope
@@ -67,6 +67,8 @@ CPU_COUNT_NAME = 'kernel_local_cpu_count'
 #: Хеш кода ядра — дубль свойства `Kernel.code_hash` (ТЗ 1.15 §1 п.31): факт дерева (одна копия кода на машину, в
 #: контейнере — тот же примонтированный корень), поэтому без `kernel_local_`.
 KERNEL_HASH_NAME = 'kernel_hash'
+#: Версия программы, опубликованная при старте вместе с хешем ядра.
+KERNEL_VERSION_NAME = 'kernel_version'
 #: Среда процесса — кортеж `(система, релиз, машина, версия python)`, дубль `Kernel.environment`: факт машины
 #: (у контейнера своя среда и своё хранилище), поэтому `kernel_local_` (вердикт 1.14 по вопросу 4).
 ENVIRONMENT_NAME = 'kernel_local_environment'
@@ -142,6 +144,7 @@ class KernelGlobalVariablesManager(KernelSubsystem):
                                                                          self._kernel.language)
                 self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(CPU_COUNT_NAME, self._kernel.cpu_count)
                 self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(KERNEL_HASH_NAME, self._kernel.code_hash)
+                self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(KERNEL_VERSION_NAME, __version__)
                 self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(ENVIRONMENT_NAME, self._kernel.environment)
                 self._acts[act_names.GLOBAL_VAR_KERNEL_SET_ACT_NAME].run(LAUNCH_DIR_NAME, system_root())
             finally:
