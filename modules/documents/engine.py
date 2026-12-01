@@ -167,14 +167,26 @@ def _source_groups(doc, pages, accepted):
     return units.values() if picked is None else (units[number] for number in picked)
 
 
-def _source_texts(doc, pages):
+def _source_texts(doc, pages, *, native_html=False):
     microread = libs()[0]
     sections = []
-    for unit, blocks in _source_groups(doc, pages, (microread.TextBlock, microread.FindingNotice)):
-        texts = (block.markdown for block in blocks if isinstance(block, microread.TextBlock))
-        masked = any(isinstance(block, microread.FindingNotice) and block.category is microread.Category.MASKED
-                     for block in blocks)
-        sections.append(_TextSection(unit, '\n\n'.join(texts), masked))
+    accepted = (microread.TextBlock, microread.FindingNotice)
+    if native_html:
+        doc.limits = replace(doc.limits, source_html=True)
+        accepted += (microread.HtmlBlock,)
+    for unit, blocks in _source_groups(doc, pages, accepted):
+        texts = []
+        masked = False
+        for block in blocks:
+            if isinstance(block, microread.FindingNotice):
+                masked |= block.category is microread.Category.MASKED
+            elif isinstance(block, microread.HtmlBlock):
+                texts.append(block.html)
+            elif native_html:
+                texts.append(f'<p>{escape(block.markdown)}</p>')
+            else:
+                texts.append(block.markdown)
+        sections.append(_TextSection(unit, '\n\n'.join(texts), masked, 'html' if native_html else 'markdown'))
     return sections
 
 
@@ -241,14 +253,16 @@ def _text_sections(doc, pages, hidden, indexed, *, fmt, addressed=False):
         if fmt == 'html' or pages or indexed or addressed:
             return _docx_texts(doc, pages, hidden, indexed, fmt)
         return [_flat_docx_text(doc)]
-    return _source_texts(doc, pages)
+    return _source_texts(doc, pages, native_html=doc.format == 'xlsx' and fmt == 'html')
 
 
 def _section_text(section, indexed, native_html):
     if native_html:
         heading = f'<h1>{escape(_section_label(section.unit))}</h1>' if indexed else ''
         content = heading + section.text
-        return f'<section data-page="{section.unit.number}">{content}</section>' if content else ''
+        unit = section.unit
+        label = f' data-name="{escape(unit.name, quote=True)}"' if unit.name else ''
+        return f'<section data-{unit.kind}="{unit.number}"{label}>{content}</section>' if content else ''
     if indexed and section.unit is not None:
         return f'# {_text(_section_label(section.unit))}\n\n{section.text}'
     return section.text

@@ -351,6 +351,43 @@ class ReadingStand(DocumentsStandCase):
         self.assertEqual(self.engine.view_info(hidden)['source_units'], [{'number': 2, 'name': ''}])
 
 
+    async def test_excel_html_uses_workbook_styles_addresses_and_literal_text(self):
+        data = self.engine.create(
+            '<workbook><sheet name="First"/><sheet name="A &amp; B"><table at="C5"><tr>'
+            '<td style="font-size:13pt;color:#123456;background-color:#ff1122;text-align:center;'
+            'border-bottom:1pt solid #000000;-x-number-format:&quot;0.00&quot;">42</td>'
+            '<td>**A** &amp; &lt;b&gt;</td></tr></table></sheet></workbook>', to='xlsx', markup='html')
+        def change_sheet(xml):
+            return xml.replace(b'<sheetData>', b'<cols><col min="5" max="6" style="1"/></cols><sheetData>').replace(
+                b'</sheetData>', b'<row r="6" customFormat="1" s="1"><c r="C6"><v>9</v></c>'
+                b'<c r="D6" s="0"><v>8</v></c></row><row r="7"><c r="E7"><v>7</v></c></row>'
+                b'<row r="8" hidden="1"><c r="C8" t="inlineStr"><is><t>Private</t></is></c></row></sheetData>')
+        data = rewrite_ooxml(data, 'xl/worksheets/sheet2.xml', change_sheet)
+        source = (self.chunk(data, XLSX, 'xlsx'),)
+        text = await self.text('read_document', file_path=source, format='html', sheet='A & B')
+        sheet = ET.fromstring(text)
+        self.assertEqual(sheet.attrib, {'data-sheet': '2', 'data-name': 'A & B'})
+        self.assertEqual(sheet.find('table').get('data-range'), 'C5:E7')
+        cells = {c.get('data-cell'): c for c in sheet.iter('td')}
+        self.assertEqual([cells[ref].text for ref in ('C5', 'C6', 'D6', 'E7')], ['42.00', '9.00', '8', '7.00'])
+        self.assertEqual(cells['D5'].text, '**A** & <b>')
+        css = cells['C5'].get('style')
+        for prop in ('font-size:13pt', 'color:#123456', 'background-color:#FF1122', 'text-align:center',
+                     'border-bottom:0.75pt solid #000000'):
+            self.assertIn(prop, css)
+        self.assertEqual(cells['C6'].get('style'), css)
+        self.assertEqual(cells['E7'].get('style'), css)
+        self.assertNotIn('Private', text)
+        for hidden in ('report', 'extract'):
+            result = self.engine.read(data, pages='2', fmt='html', hidden=hidden)
+            finding = ET.fromstring(result['text']).find('hidden')
+            self.assertEqual(finding.get('kind'), 'hidden_row')
+            self.assertEqual(finding.text, 'Private' if hidden == 'extract' else None)
+            self.assertTrue(result['hidden_found'])
+        attachment = (await self.answer('convert_document', file_path=source, to='html'))[0]
+        self.assertIn(b'data-cell="C5"', await self.body(attachment))
+        self.assertIn('9.00', self.engine.tables(data, pages='2', table_format='csv')['tables'][0])
+
     async def test_native_table_cells_and_addresses(self):
         table = '<table at="D5"><tr><td>A|B</td><td>**x**</td></tr><tr><td>---</td><td>line1</td></tr></table>'
         for fmt, mime, body, part, address in (

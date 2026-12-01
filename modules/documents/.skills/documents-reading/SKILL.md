@@ -1436,6 +1436,9 @@ Copy this checklist and tick items as you go:
 
 Use physical page numbers in `pages` for PDF and the Intergentum page layout for DOCX. Use the presentation's slide
 number for PPTX. For XLSX pass the exact `sheet` name or the sheet's original workbook number in `pages`.
+Use `format="html"` to check a filled Excel cell's displayed value and base formatting. Look for its
+address in `data-cell`, its table region in `data-range`, and the sheet name in `data-name`.
+Use the rendered sheet to verify conditional formatting, merged regions and drawings.
 
 In SafeShell, `pdfinfo` gives the page count and available metadata. `pdftotext -f 3 -l 5 input.pdf -` sends a page range
 to the next command. Add `-layout` to keep the spacing between columns. `pdftoppm -png`, `pdftocairo -svg` and `pdfimages -png` handle page rendering and embedded images. Use `--help`

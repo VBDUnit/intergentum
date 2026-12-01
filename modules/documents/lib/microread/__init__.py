@@ -25,6 +25,7 @@ from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from statistics import median
 import array
 import array as _array
@@ -12257,7 +12258,20 @@ def resolve_source_run_props(run, paragraph, context):
     if context.capture_page_text:
         emphasis = resolve_run_props(run.props, context)
         props.source_info = (run.hyperlink, paragraph.shading, bool(emphasis.bold), bool(emphasis.italic))
+        if len(run.content) == 1 and getattr(run.content[0], "kind", None) == "math":
+            props.source_math = (run.content[0].node, paragraph, context, run.hyperlink)
     return props
+
+
+def simple_run_parts(block, para, context):
+    """Обычные части абзаца областей без пересчёта полей."""
+    for run in block.runs:
+        if run.is_deleted:
+            continue
+        props = resolve_source_run_props(run, para, context)
+        text = run.text()
+        if text or props.source_math:
+            yield text, props
 
 
 class ResolvedParaProps(object):
@@ -12304,11 +12318,12 @@ class ResolvedRunProps(object):
         "color_from_style", "underline_from_style", "style_name",
         "highlight_from_style",
         # §17.3.2.43: горизонтальный масштаб знаков.
-        "scale", "specVanish", "dstrike", "em_mark", "source_info",
+        "scale", "specVanish", "dstrike", "em_mark", "source_info", "source_math",
     )
 
     def __init__(self):
         self.source_info = None
+        self.source_math = None
 
 
 # --------------------------------------------------------------------------
@@ -14441,6 +14456,7 @@ class Limits(_CoreLimits):
     # формат пометок в выводе: "markdown" | "html"
     hidden_marks: str = "markdown"
 
+    source_html: bool = False  # Структура и оформление листа вместо Markdown.
     source_tables: bool = False  # Поток таблиц с адресами в исходных листах и слайдах.
 
 
@@ -14899,6 +14915,11 @@ __all__ = [
 @dataclass(frozen=True)
 class TextBlock:
     markdown: str
+
+
+@dataclass(frozen=True)
+class HtmlBlock:
+    html: str
 
 
 @dataclass(frozen=True)
@@ -16767,6 +16788,74 @@ def _md_cell(text):
     return text.replace("|", "\\|").replace("\n", " ")
 
 
+def _xlsx_cell_css(style):
+    font = style.font
+    css = []
+    name = font.get("name")
+    if name:
+        # Строка CSS внутри атрибута HTML: кавычки и управляющие знаки
+        # принадлежат имени шрифта, а не синтаксису декларации.
+        family = re.sub(r"[^\w .-]", lambda m: "\\%x " % ord(m[0]), name)
+        css.append('font-family:"%s"' % family)
+    size = font.get("size")
+    if size and size > 0 and math.isfinite(size):
+        css.append("font-size:%gpt" % size)
+    if font.get("bold"):
+        css.append("font-weight:bold")
+    if font.get("italic"):
+        css.append("font-style:italic")
+    decoration = []
+    if font.get("underline") not in (None, "none"):
+        decoration.append("underline")
+    if font.get("strike"):
+        decoration.append("line-through")
+    if decoration:
+        css.append("text-decoration:" + " ".join(decoration))
+    for prop, rgb in (("color", font.get("color")), ("background-color", style.fill)):
+        if rgb is not None:
+            css.append(prop + ":" + _rgb_to_hex(*rgb))
+    horizontal = style.align.get("horizontal")
+    if horizontal in ("left", "right", "center", "justify"):
+        css.append("text-align:" + horizontal)
+    vertical = style.align.get("vertical")
+    if vertical in ("top", "center", "bottom"):
+        css.append("vertical-align:" + ("middle" if vertical == "center" else vertical))
+    if style.align.get("wrap"):
+        css.append("white-space:pre-wrap")
+    for side in ("left", "right", "top", "bottom"):
+        spec = style.borders.get(side)
+        pen = border_pen(spec)
+        if pen:
+            rgb, width, dash, double = pen
+            line = "dashed" if dash else "solid"
+            if double:
+                line = "double"
+            elif spec[0] == "dotted":
+                line = "dotted"
+            css.append("border-%s:%gpt %s %s" % (side, width, line, _rgb_to_hex(*rgb)))
+    return _esc_attr(";".join(css))
+
+
+def _xlsx_html_grid(grid, rng, min_c, max_c, min_r, max_r, budget):
+    parts = ['<table data-range="%s">' % rng]
+    budget.charge(len(parts[0]))
+    for row in range(min_r, max_r + 1):
+        budget.stress(1 + max_c - min_c)
+        parts.append("<tr>")
+        budget.charge(9)
+        for col in range(min_c, max_c + 1):
+            cell = grid.get((col, row))
+            css = ' style="%s"' % cell[5] if cell else ""
+            text = _esc_text(cell[2]).replace("\n", "<br/>") if cell else ""
+            td = '<td data-cell="%s%d"%s>%s</td>' % (col_label(col), row, css, text)
+            budget.charge(len(td))
+            parts.append(td)
+        parts.append("</tr>")
+    parts.append("</table>")
+    budget.charge(8)
+    return HtmlBlock("".join(parts))
+
+
 def _render(cells, min_c, max_c, min_r, max_r, budget, cfg, state):
     budget.stress(1)
     # геометрический штраф +10% серотонина за каждый следующий кластер
@@ -16787,6 +16876,8 @@ def _render(cells, min_c, max_c, min_r, max_r, budget, cfg, state):
         for c in cells:
             grid[(c[0], c[1])] = c
         rng = "%s%d:%s%d" % (col_label(min_c), min_r, col_label(max_c), max_r)
+        if cfg.source_html:
+            return _xlsx_html_grid(grid, rng, min_c, max_c, min_r, max_r, budget)
         if cfg.source_tables:
             rows = []
             for r in range(min_r, max_r + 1):
@@ -16874,8 +16965,10 @@ class _XlsxCellFormats(object):
     серийное 46081; «38:00:00», а не 1.5833). Прежде — свой разбор только
     жирного/курсива, числа — как в файле."""
 
-    def __init__(self, budget, zf, names, date1904=False):
+    def __init__(self, budget, zf, names, date1904=False, theme=None):
         self.b = budget
+        self.theme = theme or {}
+        self._html_styles = {}
         self.date1904 = date1904
         self._cache = {}
         xml = None
@@ -16888,17 +16981,19 @@ class _XlsxCellFormats(object):
         self.styles = parse_styles(xml, budget)
 
     def of(self, idx):
-        """-> (жирный, курсив, код числового формата | None)."""
         self.b.stress(1)
-        got = self._cache.get(idx)
-        if got is None:
-            self.b.stress(1)
-            cs = resolve_cell_style(idx, self.styles, {})
-            font = cs.font or {}
-            got = (bool(font.get("bold")), bool(font.get("italic")),
-                   cs.num_fmt)
-            self._cache[idx] = got
-        return got
+        if idx not in self._cache:
+            self.b.charge(256)
+            self._cache[idx] = resolve_cell_style(idx, self.styles, self.theme)
+        return self._cache[idx]
+
+    def html_style(self, idx):
+        self.b.stress(1)
+        if idx not in self._html_styles:
+            css = _xlsx_cell_css(self.of(idx))
+            self.b.charge(len(css))
+            self._html_styles[idx] = css
+        return self._html_styles[idx]
 
     def text(self, raw, cell_type, idx):
         """Числовое значение по формату ячейки; General — исходное число
@@ -16906,7 +17001,7 @@ class _XlsxCellFormats(object):
         self.b.stress(1)
         if cell_type not in (None, "n") or not raw:
             return raw
-        code = self.of(idx)[2]
+        code = self.of(idx).num_fmt
         if not code or code.lower() == "general":
             return raw
         self.b.stress(1)
@@ -16976,7 +17071,7 @@ def _resolve_value(raw, t, shared):
     return raw
 
 
-def _collect_cells(budget, xml, shared, styles):
+def _collect_cells(budget, xml, shared, styles, source_html=False):
     budget.stress(1)
     cells = []
     charged = [0]
@@ -16984,9 +17079,24 @@ def _collect_cells(budget, xml, shared, styles):
           "in_v": False, "in_t": False, "buf": [], "row_hidden": False}
     hidden_rows = {}   # номер скрытой строки -> список текстов ячеек
 
+    col_styles = {}
+
+    def index(attrs, name):
+        value = _attr(attrs, name)
+        return int(value) if value and value.isascii() and value.isdigit() and len(value) <= 9 else None
+
     def on_start(n, a):
         ln = _ln(n)
-        if ln == "row":
+        if ln == "col":
+            first, last, style = index(a, "min"), index(a, "max"), index(a, "style")
+            if first and last and style is not None and first <= last <= 16384:
+                budget.stress(last - first + 1)
+                for col in range(first, last + 1):
+                    if col not in col_styles:
+                        budget.charge(16)
+                    col_styles[col] = style
+        elif ln == "row":
+            st["row_style"] = index(a, "s") if _attr(a, "customFormat") in ("true", "1") else None
             h = _attr(a, "hidden")
             st["row_hidden"] = h in ("1", "true")
         elif ln == "c":
@@ -16997,8 +17107,12 @@ def _collect_cells(budget, xml, shared, styles):
                 st["col"] = 0
                 st["row"] = 0
             st["type"] = _attr(a, "t")
-            s = _attr(a, "s")
-            st["style"] = int(s) if (s and s.isdigit() and len(s) <= 9) else 0
+            style = index(a, "s")
+            if style is None:
+                style = st.get("row_style")
+            if style is None:
+                style = col_styles.get(st["col"], 0)
+            st["style"] = style if style < len(styles.styles.cell_xfs) else 0
             st["buf"] = []
         elif ln == "v":
             st["in_v"] = True
@@ -17028,9 +17142,11 @@ def _collect_cells(budget, xml, shared, styles):
                 style = styles.of(st["style"])
                 budget.charge(len(text) + 24)
                 charged[0] += len(text) + 24
-                cells.append((st["col"], st["row"], text, style[0], style[1]))
+                cell = (st["col"], st["row"], text, style.font.get("bold"), style.font.get("italic"))
+                cells.append(cell + (styles.html_style(st["style"]),) if source_html else cell)
 
     _safe_xml(budget, xml, on_start, on_end, on_text)
+    budget.release(16 * len(col_styles))
     return cells, charged[0], hidden_rows
 
 
@@ -17164,10 +17280,10 @@ def produce_xlsx(budget, data, cfg):
         if "xl/workbook.xml" not in names:
             raise MalformedError("not an xlsx: no xl/workbook.xml")
         shared = _load_shared_strings(budget, zf, names)
+        xtheme = _load_theme(budget, zf, "xl")
         styles = _XlsxCellFormats(budget, zf, names,
-                                  _workbook_date1904(budget, zf))
+                                  _workbook_date1904(budget, zf), xtheme)
         sheets = _load_workbook_sheets(budget, zf, names)
-        xtheme = _load_theme(budget, zf, "xl")     # тема книги (раз на пакет)
         state = {"pen": 1000, "base": cfg.xlsx_cluster_base, "sheet": ""}
         selected = None if cfg.source_numbers is None else frozenset(cfg.source_numbers)
         for number, (nm, path, sheet_state) in enumerate(sheets, 1):
@@ -17196,9 +17312,10 @@ def produce_xlsx(budget, data, cfg):
                 try:
                     parts = []
                     if smode is Mode.EXTRACT:
+                        hidden_cfg = replace(cfg, source_html=False)
                         for cl in cluster(cells, cfg.xlsx_radius, budget):
                             for chunk in emit_region(cl, cfg.xlsx_radius,
-                                                     budget, cfg, state):
+                                                     budget, hidden_cfg, state):
                                 parts.append(chunk)
                     body = "".join(parts)
                     finding = Finding("hidden_sheet", body,
@@ -17207,7 +17324,7 @@ def produce_xlsx(budget, data, cfg):
                         yield FindingNotice.from_finding(finding), 0
                     mark = finding_mark(finding, smode, cfg)
                     if mark:
-                        yield (TextBlock("\n" + mark + "\n"), len(mark))
+                        yield (HtmlBlock(mark) if cfg.source_html else TextBlock("\n" + mark + "\n")), len(mark)
                 finally:
                     budget.release(ccharge)
                 continue
@@ -17216,14 +17333,16 @@ def produce_xlsx(budget, data, cfg):
             xml = _read_member(budget, zf, path)
             try:
                 cells, ccharge, hidden_rows = _collect_cells(budget, xml,
-                                                             shared, styles)
+                                                             shared, styles, cfg.source_html)
             finally:
                 budget.release(len(xml))
             try:
                 if cells:
                     for cl in cluster(cells, cfg.xlsx_radius, budget):
                         for chunk in emit_region(cl, cfg.xlsx_radius, budget, cfg, state):
-                            if isinstance(chunk, SourceTable):
+                            if isinstance(chunk, HtmlBlock):
+                                yield chunk, len(chunk.html)
+                            elif isinstance(chunk, SourceTable):
                                 yield chunk, chunk.memory_cost()
                             else:
                                 yield TextBlock(chunk), len(chunk)
@@ -17243,7 +17362,7 @@ def produce_xlsx(budget, data, cfg):
                                 yield FindingNotice.from_finding(finding), 0
                             mark = finding_mark(finding, rmode, cfg)
                             if mark:
-                                yield (TextBlock("\n" + mark + "\n"), len(mark))
+                                yield (HtmlBlock(mark) if cfg.source_html else TextBlock("\n" + mark + "\n")), len(mark)
             finally:
                 budget.release(ccharge)
             # рисунки листа (вектор + картинки) - хвостом после его таблиц
@@ -19152,6 +19271,8 @@ def _read_blocks(data, limits=DEFAULT, serotonin_mult=None, password=None,
     for blk in blocks:
         if isinstance(blk, SourceTable):
             keep += blk.memory_cost()
+        elif isinstance(blk, HtmlBlock):
+            keep += len(blk.html)
         elif hasattr(blk, "markdown"):
             keep += len(blk.markdown)
         elif hasattr(blk, "data"):
