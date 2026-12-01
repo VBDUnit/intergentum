@@ -398,6 +398,19 @@ class KinshipAssertionsTest(BasicToolsStandCase):
         grand = self.agent(emitter=holder2)
         return holder, child, holder2, grand
 
+    async def test_caller_identity(self):
+        from kernel.rules import AssertionContextError
+
+        holder, child, _, _ = await self.family()
+        name = 'activity.is_caller'
+        for activity in (self.root, holder, child):
+            self.assertTrue(self.holds(name, activity, activity))
+            self.assertTrue(self.holds(name, activity.value, activity))
+        self.assertFalse(self.holds(name, child.value, holder))
+        self.assertFalse(self.holds(name, 'invalid', child))
+        with self.assertRaises(AssertionContextError):
+            self.holds(name, child.value, None)
+
     async def test_parent_agent_and_tool_any_generation(self):
         holder, child, holder2, grand = await self.family()
         for parent in (child, self.root):

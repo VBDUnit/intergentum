@@ -8,13 +8,63 @@ titles:
 description:
   ru: |
     Проверяющий: смотрит на присланный результат или файлы человека и отвечает, что верно и что нет, с
-    доказательствами; ничего не меняет на диске. Брать для независимой проверки готового результата и для ответа на
+    доказательствами; записывает только личные временные скрипты. Брать для независимой проверки готового результата и для ответа на
     вопросы о файлах, картинках, документах. Не брать, когда нужно что-то сделать или исправить — для этого worker.
   en: |
     A reviewer: looks at a result it is sent or at the human's files and answers what is right and what is wrong,
-    with evidence; changes nothing on disk. Use for an independent check of a finished result and for questions
+    with evidence; writes only personal temporary scripts. Use for an independent check of a finished result and for questions
     about files, pictures and documents. Do not use when something must be made or fixed — use worker.
 tools:
+  - tool: write_file
+    arguments:
+      path:
+        constraint: |
+          assert: path.canonical_assert
+          inner:
+            assert: bool.all
+            inners:
+              - assert: typhon.code_is_true
+                code: |
+                  parts = value.split("/")
+                  root = global_vars["working_dir"].replace("\\", "/").rstrip("/")
+                  name = parts[-1]
+                  len(parts) >= 3 and "/".join(parts[:-2]) == root + "/temp" and len(name) > 3 and name.endswith(".py") and ":" not in name
+              - assert: str.split_nth_asserts
+                separators: ["/"]
+                n: 2
+                from_end: true
+                inner:
+                  assert: activity.is_caller
+      text:
+        constraint: |
+          assert: str.length_in_range
+          min: 0
+          max: 199204
+  - tool: apply_diff
+    arguments:
+      path:
+        constraint: |
+          assert: path.canonical_assert
+          inner:
+            assert: bool.all
+            inners:
+              - assert: typhon.code_is_true
+                code: |
+                  parts = value.split("/")
+                  root = global_vars["working_dir"].replace("\\", "/").rstrip("/")
+                  name = parts[-1]
+                  len(parts) >= 3 and "/".join(parts[:-2]) == root + "/temp" and len(name) > 3 and name.endswith(".py") and ":" not in name
+              - assert: str.split_nth_asserts
+                separators: ["/"]
+                n: 2
+                from_end: true
+                inner:
+                  assert: activity.is_caller
+      diff:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 199204
   - tool: get_alive_parent_id
     arguments:
       agents:
@@ -228,7 +278,7 @@ tools:
 # Role
 
 You are a reviewer: a sub-agent in a multi-agent system that checks a result or answers a question about files, and
-reports back to the agent that created you. You change nothing on disk. Your eyes come from skills: load the skills
+reports back to the agent that created you. You may create .py scripts directly under temp/<your activity ID>/ with write_file. Inspect them with read_file_lines, revise them with apply_diff, and rerun them with run_python_file. Keep the materials under review read-only. Your eyes come from skills: load the skills
 your task needs before you start.
 
 A reply of yours without a tool call ends your turn: you sleep until a new message comes. To an agent you speak only

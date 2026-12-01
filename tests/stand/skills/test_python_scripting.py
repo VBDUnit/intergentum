@@ -10,6 +10,7 @@ from kernel.entities.chunks import BinaryChunk, TextChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from kernel.lib.yaml import load
+from tests._support import world
 from tests._support.waiting import CHILD_DEADLINE
 from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import A
@@ -237,6 +238,58 @@ class PythonScriptingStand(SkillsStandCase):
         self.assertNotIn(SKILL, rights['load_skill']['description'])
         verdict = await self.allowed_async(agent, 'load_skill', {'skill_name': SKILL})
         self.assertFalse(verdict['allowed'])
+
+    async def test_two_reviewers_edit_and_run_only_their_own_scripts(self):
+        first, second = await self.role('reviewer'), await self.role('reviewer')
+        paths = []
+        diff = '<<<<<<< SEARCH\nprint(41)\n=======\nprint(42)\n>>>>>>> REPLACE'
+        for agent in (first, second):
+            await self.load_skill(agent, 'files-read')
+            path = f'temp/{agent.value}/probe.py'
+            paths.append(path)
+            reply = await self.call_from_feed(agent, 'write_file', path=path, text='print(41)')
+            file = Path(self.workspace, path)
+            self.assertTrue(file.is_file(), self.text(reply))
+            await self.call_from_feed(agent, 'apply_diff', path=path, diff=diff)
+            self.assertEqual(file.read_text().strip(), 'print(42)')
+            reply = await self.call_from_feed(agent, 'run_python_file', path=path)
+            self.assertIn('42', self.text(reply))
+
+        material = Path(self.workspace, 'material.py')
+        material.write_text('print(41)')
+        folder = Path(self.workspace, paths[0]).parent
+        for wrong in (paths[1], 'material.py', f'temp/{first.value}/nested/script.py',
+                      f'temp/{first.value}/text.txt'):
+            for tool, field in [('write_file', {'text': 'changed'}), ('apply_diff', {'diff': diff})]:
+                verdict = await self.allowed_async(first, tool, dict(path=wrong, **field))
+                self.assertFalse(verdict['allowed'], (tool, wrong))
+        world.hard_link(material, folder / 'linked.py')
+        for tool, field in [('write_file', {'text': 'changed'}), ('apply_diff', {'diff': diff})]:
+            await self.call_from_feed(first, tool, path=f'temp/{first.value}/linked.py', **field)
+        self.assertEqual(material.read_text(), 'print(41)')
+
+    async def test_reviewer_symbolic_links_resolve_before_write_permission(self):
+        reviewer = await self.role('reviewer')
+        base = Path(self.workspace)
+        personal = base / 'temp' / reviewer.value
+        personal.mkdir(parents=True)
+        other = base / 'other'
+        other.mkdir()
+        material = other / 'review.py'
+        material.write_text('original')
+        script = personal / 'draft.py'
+        try:
+            script.symlink_to(material)
+        except PermissionError:
+            self.skipTest('symbolic link creation is unavailable on this host')
+        for path in (script, personal / 'review.py'):
+            if path != script:
+                script.unlink()
+                personal.rmdir()
+                personal.symlink_to(other, target_is_directory=True)
+            verdict = await self.allowed_async(reviewer, 'write_file', dict(path=str(path), text='changed'))
+            self.assertFalse(verdict['allowed'])
+        self.assertEqual(material.read_text(), 'original')
 
     async def test_saved_script_combines_packages_and_returns_the_result_file(self):
         worker = await self.role('worker')

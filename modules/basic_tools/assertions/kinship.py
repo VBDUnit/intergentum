@@ -15,6 +15,7 @@ from kernel.entities.activity import AGENT, ROOM, TOOL
 from kernel.rules import AssertionContextError, kit
 from modules.basic_tools.common import is_agent, nearest_ancestor, parse_id
 
+IS_CALLER = 'activity.is_caller'
 PARENT_AGENT = 'activity.is_parent_agent_of_caller'
 PARENT_TOOL = 'activity.is_parent_tool_of_caller'
 NEAREST_PARENT_AGENT = 'activity.is_nearest_parent_agent_of_caller'
@@ -39,6 +40,14 @@ def _target(argument, ctx):
     if refusal is not None:
         return None, kit.fail(ctx, 'аргумент — не id активности', 'the argument is not an activity id')
     return target, None
+
+
+def is_caller(argument, ctx=None):
+    caller = _caller(ctx)
+    target, why = _target(argument, ctx)
+    if why is not None:
+        return why
+    return True if target == caller else kit.fail(ctx, 'это другая активность', 'this is a different activity')
 
 
 def _alive(activity_id, ctx):
@@ -136,6 +145,7 @@ def _descriptor(name, body, ru, en):
 
 
 ASSERTIONS = (
+    _descriptor(IS_CALLER, is_caller, 'идентификатор вызывающей активности', 'the calling activity’s identifier'),
     _descriptor(PARENT_AGENT, is_parent_agent_of_caller, 'агент-предок вызывающего в его комнате (любое поколение)',
                 'an agent ancestor of the caller in its room (any generation)'),
     _descriptor(PARENT_TOOL, is_parent_tool_of_caller, 'тул-предок вызывающего в его комнате (любое поколение)',
