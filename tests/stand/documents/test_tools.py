@@ -1728,6 +1728,35 @@ class MakingStand(DocumentsStandCase):
 
 
 class PagesStand(DocumentsStandCase):
+    async def test_layout_follows_the_selected_scene_without_an_image(self):
+        word = self.engine.create('<document><header><p>7</p></header><p>First</p><p style="page-break-before:always">Next</p>'
+                                  '<table><tr><td>Second</td></tr></table><footer><p><page/></p></footer>'
+                                  '</document>', to='docx', markup='html')
+        source = (self.chunk(word, DOCX, 'docx'),)
+        first = await self.text('render_page', file_path=source, format='layout')
+        second = await self.text('render_page', file_path=source, format='layout', page='2')
+        self.assertIn('Header in layout: yes. First computed PAGE field: no', first)
+        self.assertIn('Footer in layout: yes. First computed PAGE field: 2', second)
+        self.assertIn('table no', first)
+        self.assertIn('table yes', second)
+        pixel = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAQyuF2kAAAAASUVORK5CYII=')
+        deck = self.engine.create('<presentation><slide><h1>Title</h1></slide><slide><table><tr><td>X</td>'
+                                  '</tr></table><img src="pic" style="position:absolute;left:2000pt;'
+                                  'top:10pt;width:12pt;height:12pt"/></slide></presentation>',
+                                  to='pptx', markup='html', images={'pic': pixel})
+        slide = await self.text('render_page', file_path=(self.chunk(deck, PPTX, 'pptx'),), page='2', format='layout')
+        self.assertIn('slide 2', slide)
+        self.assertIn('images 1, table yes', slide)
+        self.assertIn('outside the page', slide)
+        book = await self.text('render_page', file_path=(self.xlsx(),), format='layout')
+        self.assertIn('sheet 1 “Продажи”', book)
+        self.assertIn('Print pagination is undetermined', book)
+        empty = self.chunk(_positioned_pdf(), PDF, 'pdf')
+        page = await self.text('render_page', file_path=(empty,), page='2', format='layout')
+        self.assertIn('PDF · page 2', page)
+        self.assertIn('images 0, table unknown', page)
+        self.assertIn('overflow is undetermined', page)
+
     async def test_render_one_many_and_overview(self):
         png = await self.answer('render_page', file_path=(self.pdf(),), dpi='40')
         self.assertTrue((await self.body(png[0])).startswith(b'\x89PNG'))

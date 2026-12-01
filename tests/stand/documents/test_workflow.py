@@ -69,6 +69,18 @@ class DocumentWorkflowTest(SkillsStandCase):
         message = self._last.get(activity)
         return () if message is None else message.chunks_non_atomic()
 
+    async def test_layout_check_by_path_with_each_document_skill(self):
+        world.write_bytes(os.path.join(self.workspace, 'pages.pdf'), _positioned_pdf())
+        for role, skill in (('reviewer', 'documents-reading'), ('worker', 'documents-making')):
+            with self.subTest(skill=skill):
+                agent = await self._role(role)
+                await self._load(agent, skill)
+                _, result = await self._say(agent, 'tool: render_page\nfile_path: pages.pdf\npage: 2\nformat: layout',
+                                            'read_binary_file', 'render_page')
+                self.assertEqual(len(result), 1)
+                self.assertIsInstance(result[0], TextChunk)
+                self.assertIn('PDF · page 2', result[0].text)
+
     async def test_reviewer_exports_an_attachment_and_reads_its_section(self):
         agent = await self._role('reviewer')
         await self._load(agent, 'documents-reading')

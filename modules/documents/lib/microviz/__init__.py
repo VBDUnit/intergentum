@@ -37932,6 +37932,8 @@ def resolve_fields(parts, context):
             else:
                 # Внешнего поля нет, или оно рисуется по ходу (как `TOC`):
                 # результат вложенного идёт прямо в строку.
+                if name == "PAGE" and value and context.first_page_field is None:
+                    context.first_page_field = value
                 out.extend(produced)
             continue
 
@@ -38227,11 +38229,12 @@ def layout_options(width_pt, height_pt=None, obstacles=None,
 class HeaderFooterSet(object):
     """Разложенный колонтитул одной страницы."""
 
-    __slots__ = ("items", "height", "y", "width", "source_part", "blip_loader")
+    __slots__ = ("items", "height", "y", "width", "source_part", "blip_loader", "first_page_field")
 
     def __init__(self, items, height, y, width):
         self.items = items
         self.source_part = None
+        self.first_page_field = None
         self.blip_loader = None
         self.height = height
         self.y = y                #: верх колонтитула от края листа, пункты
@@ -38284,6 +38287,8 @@ def layout_header(part_xml, context, settings, width_pt, fields=None, *,
 
     # Один колонтитул повторяется на нескольких страницах. Список внутри
     # него начинается заново при каждом показе, а тело сохраняет свой счётчик.
+    if fields is not None:
+        fields.first_page_field = None
     state = context.flow_state
     context.flow_state = None
     try:
@@ -38304,7 +38309,10 @@ def layout_header(part_xml, context, settings, width_pt, fields=None, *,
             page.number = fields.page_number if fields is not None else 1
         _resolve_page_anchors(pages, anchor_geometry=geometry)
     items = [_laid_out_item(item) for page in pages for item in page.items]
-    return HeaderFooterSet(items, height, top, width_pt)
+    part = HeaderFooterSet(items, height, top, width_pt)
+    if fields is not None:
+        part.first_page_field = fields.first_page_field
+    return part
 
 
 def body_top(section, header_height):
@@ -39608,7 +39616,7 @@ class DocxFieldContext(object):
 
     __slots__ = ("field_stack", "sequences", "paragraphs", "language",
                  "paragraph_index", "page_number", "total_pages", "section_pages",
-                 "section_start", "bookmarks", "org")
+                 "section_start", "bookmarks", "org", "first_page_field")
 
     def __init__(self, page_number=1, total_pages=1, section_pages=1,
                  section_start=1, bookmarks=None, *, org):
@@ -39617,6 +39625,7 @@ class DocxFieldContext(object):
         #: забытую протяжку.
         self.org = org
         self.page_number = page_number
+        self.first_page_field = None
         self.total_pages = total_pages
         self.section_pages = section_pages
         self.section_start = section_start
@@ -53424,7 +53433,7 @@ def shape_to_drawables(sp_xml, ctx, tag_prefix="p", *, org):
         # размещения — в viz_formula, одна на все три формата. Здесь только
         # кегль окружающего текста и точка отсчёта.
         children.extend(_formulas_of(tb_el, ctx, w, h, org))
-    out.append(Group(children, matrix))
+    out.append(Group(children, matrix, meta={"role": "office-shape"}))
     return out
 
 
@@ -56566,7 +56575,7 @@ class PptxSceneBuilder:
         if tbl is not None:
             # Таблица — узлом (без круговорота serialize -> parse).
             items = table_to_drawables(tbl, w, h, ctx, org=org)
-            return [Group(items, (1, 0, 0, 1, x, y))] if items else []
+            return [Group(items, (1, 0, 0, 1, x, y), meta={"role": "table"})] if items else []
         # chart: ссылка берётся у САМОГО элемента c:chart по дереву. Прежде
         # регулярка искала первый `r:id` во всей строке фрагмента.
         chart_el = None if node is None else next(
@@ -63951,6 +63960,58 @@ def office_view_sources(document):
     if document.format not in ("pptx", "xlsx"):
         raise UnsupportedError("office_view_sources: нужен документ PPTX или XLSX")
     return document._view().page_sources(document)
+
+
+def page_layout_facts(document, index):
+    """Факты раскладки одной страницы. Индекс тот же, что у Page.scene()."""
+    scene = document.pages[index].scene()
+    org = render_org_of(document)
+    facts = dict(images=0, shapes=0, tables=None, header=None, footer=None,
+                 header_page=None, footer_page=None, outside=False, anchors=0)
+    if document.format == "pptx":
+        facts["tables"] = False
+    if document.format == "docx":
+        page = document._view()._layout(document).pages[index]
+        facts["tables"] = any(item.table is not None for item in page.items)
+        for key in ("header", "footer"):
+            part = getattr(page, key)
+            facts[key] = part is not None
+            if part is not None:
+                facts[key + "_page"] = part.first_page_field
+                facts["tables"] |= any(item.table is not None for item in part.items)
+
+    def visit(items, matrix, clipped):
+        for item in items:
+            org.stress(1)
+            role = item.meta.get("role")
+            if role == "table":
+                facts["tables"] = True
+            if isinstance(item, Group):
+                if role == "office-shape" and item.children:
+                    facts["shapes"] += 1
+                with org.descend():
+                    visit(item.children, _matmul(item.matrix, matrix),
+                          clipped or item.clip is not None or bool(item.clip_path or item.soft_mask))
+                continue
+            if isinstance(item, Image):
+                facts["images"] += 1
+                points = ((item.x, item.y), (item.x + item.w, item.y),
+                          (item.x, item.y + item.h), (item.x + item.w, item.y + item.h))
+            elif isinstance(item, TextRun) and item.text.strip():
+                points = ((item.x, item.baseline),)
+            else:
+                continue
+            if clipped or item.clip is not None:
+                continue
+            facts["anchors"] += len(points)
+            for x, y in points:
+                px, py = _apply(matrix, x, y)
+                if (px < -0.1 or py < -0.1 or
+                        px > scene.width_pt + 0.1 or py > scene.height_pt + 0.1):
+                    facts["outside"] = True
+
+    visit(scene.items, (1, 0, 0, 1, 0, 0), False)
+    return facts
 
 __all__ = ["create", "open", "Document", "Page", "Pages", "Raster", "Limits", "HostMethods", "set_host", "get_host", "MicroError", "MalformedError", "UnsupportedError", "LimitExceededError", "ExtractionError", "ImageError", "ImageMalformedError", "ImageUnsupportedError", "ImageLimitExceededError", "Theme", "Chart", "raw_image", "jpeg_image", "png_image", "font_sources", "font_index_save", "font_index_load", "font_index_info", "convert_to_pdf", "ScenePdfWriter", "docx_page_source", "docx_page_source_count", "office_view_sources", "DocxSourceParagraph", "DocxSourceTable", "DocxSourceSpan"]
 

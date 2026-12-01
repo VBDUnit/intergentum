@@ -61,6 +61,7 @@ content when the task requires it.
 - `plot_chart`, `plot_3d`, `plot_stat` — a chart as a picture; `add_office_chart`, `add_office_shape` — a native
   Office chart or shape whose data can be edited in Word, Excel or PowerPoint.
 - `render_formula` — a TeX formula as a picture; `generate_qr`, `generate_barcode`.
+- `render_page(file_path=…, page="2", format="layout")` — check one rendered page as text. Use its view page number. Word reports computed PAGE fields in headers and footers. Excel identifies the source sheet. The bounds check covers unclipped text origins and image corners. Use an image for other placement questions.
 - `render_pages_overview` — all pages small, to check what you made.
 - `get_metadata`, `read_document`, `render_page` — verify the page count, exact text and individual pages of the result.
 - For text files use `search_files`, `read_file`, `read_file_lines`, `read_file_part`, `get_markdown_toc` and
@@ -838,7 +839,7 @@ tools:
       format:
         constraint: |
           assert: str.value_in
-          values: [png, bmp, svg]
+          values: [png, bmp, svg, layout]
           case_sensitive: false
       glyphs:
         constraint: |

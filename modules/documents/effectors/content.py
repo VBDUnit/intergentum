@@ -120,6 +120,12 @@ class InfoSession(DocumentSession):
         return {'value': found[what] if found[what] is not None else False}
 
 
+class LayoutSession(DocumentSession):
+    async def run(self, input, parameters):
+        from modules.documents import engine
+        return engine.layout_facts(await body(input), parameters['page'])
+
+
 class SearchSession(DocumentSession):
     async def run(self, input, parameters):
         from modules.documents import engine
@@ -161,6 +167,12 @@ def effectors(settings, normalize):
                              parameters=(Field('measure', 'str', default=what), Field('brief', 'bool', default=False),
                                          Field('sheet', 'str', default=''), fonts), output_schema=schema, cost=100,
                              **common))
+    layout = Schema((Field('format', 'str'), Field('source', 'int'), Field('name', 'str'),
+                     Field('images', 'int'), Field('shapes', 'int'), Field('tables', 'any'),
+                     Field('header', 'any'), Field('footer', 'any'), Field('header_page', 'any'),
+                     Field('footer_page', 'any'), Field('outside', 'bool'), Field('anchors', 'int')))
+    made.append(Analyzer(name='analyzer_document_layout', session=LayoutSession, input_types=formats.ALL_HINTS,
+                         parameters=(Field('page', 'int'), fonts), output_schema=layout, cost=100, **common))
     made.append(Analyzer(name='analyzer_document_search', session=SearchSession, input_types=formats.ALL_HINTS,
                          parameters=(Field('query', 'str'), Field('pages', 'str', default=''), Field('snippet', 'int'),
                                      Field('limit', 'int'), Field('show_uncertain', 'bool',

@@ -9,6 +9,39 @@ LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
 
 TEXTS = {
+    'layout_docx': {
+        'ru': 'DOCX · страница раскладки {page}',
+        'en': 'DOCX · layout page {page}'},
+    'layout_pdf': {
+        'ru': 'PDF · страница {page}',
+        'en': 'PDF · page {page}'},
+    'layout_xlsx': {
+        'ru': 'XLSX · страница просмотра {page}, лист {source} «{name}». Печатная разбивка не определена.',
+        'en': 'XLSX · view page {page}, sheet {source} “{name}”. Print pagination is undetermined.'},
+    'layout_pptx': {
+        'ru': 'PPTX · страница просмотра {page}, слайд {source}',
+        'en': 'PPTX · view page {page}, slide {source}'},
+    'layout_header': {
+        'ru': 'Верхний колонтитул в раскладке: {present}. Первое вычисленное поле PAGE: {field}.',
+        'en': 'Header in layout: {present}. First computed PAGE field: {field}.'},
+    'layout_footer': {
+        'ru': 'Нижний колонтитул в раскладке: {present}. Первое вычисленное поле PAGE: {field}.',
+        'en': 'Footer in layout: {present}. First computed PAGE field: {field}.'},
+    'layout_bands_unknown': {
+        'ru': 'Колонтитулы и поле номера: для этого формата не проверяются.',
+        'en': 'Headers, footers and page-number fields are not checked for this format.'},
+    'layout_objects': {
+        'ru': 'В сцене: изображения — {images}, таблица — {tables}, фигуры с меткой Office — {shapes}.',
+        'en': 'Scene: images {images}, table {tables}, tagged Office shapes {shapes}.'},
+    'layout_outside': {
+        'ru': 'Обнаружен выход за границу страницы среди начал текстовых фрагментов и углов изображений без отсечения.',
+        'en': 'A text origin or image corner without clipping is outside the page.'},
+    'layout_inside': {
+        'ru': 'Проверенные начала текстовых фрагментов и углы изображений без отсечения внутри страницы. Остальная геометрия не проверялась.',
+        'en': 'Checked unclipped text origins and image corners are inside the page. Other geometry was not checked.'},
+    'layout_no_points': {
+        'ru': 'Выход за границу не определён: нет доступных для проверки начал текстовых фрагментов или углов изображений.',
+        'en': 'Page overflow is undetermined: no eligible text origins or image corners.'},
     'not_document': {'ru': '{name} — не документ: по содержимому это не pdf, docx, pptx или xlsx.',
                      'en': '{name} is not a document: by its content it is not pdf, docx, pptx or xlsx.'},
     'source_text_kind': {'ru': '{name} — нужен PDF, DOCX, PPTX, XLSX или текстовый файл Markdown, HTML либо TXT.',

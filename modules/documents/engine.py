@@ -654,6 +654,18 @@ def sheet_number(data, name):
     return libs()[0].open(data).sheet_number(name)
 
 
+def layout_facts(data, number):
+    """Факты одной страницы вида и её адрес в исходном документе."""
+    document = open_viz(data)
+    index, = page_indexes(str(number), len(document.pages))
+    viz = libs()[4]
+    facts = viz.page_layout_facts(document, index)
+    source, name = number, ''
+    if document.format in ('pptx', 'xlsx'):
+        source, name = viz.office_view_sources(document)[index]
+    return dict(facts, format=document.format, source=source, name=name)
+
+
 def render(data, *, pages='', dpi=150, out='png', glyphs='text', background=None, limit=0, password=None):
     """Страницы → `[(байты, подсказка, номер с единицы)]` и число страниц. Растр — png или bmp, вектор — svg
     (буквы текстом или кривыми). Фон — подложка под прозрачную страницу pdf."""
