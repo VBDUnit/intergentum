@@ -598,6 +598,33 @@ class ReadingStand(DocumentsStandCase):
                 self.assertIn(css, field.get('style'))
             self.assertEqual(''.join(second.itertext()), '<Next>')
 
+    async def test_powerpoint_merged_cells_in_html_and_csv(self):
+        src = ('<presentation><slide><table>'
+               '<tr><td rowspan="2" colspan="2">Area</td><td>Upper</td></tr>'
+               '<tr><td>Lower</td></tr></table></slide></presentation>')
+        full = self.engine.create(src, to='pptx', markup='html')
+
+        def compact_rows(xml):
+            root = ET.fromstring(xml)
+            for row in root.findall('.//{*}tbl/{*}tr'):
+                for cell in row.findall('{*}tc'):
+                    if cell.get('hMerge') == '1':
+                        row.remove(cell)
+                    elif cell.get('vMerge') == '1':
+                        cell.set('vMerge', 'true')
+            return ET.tostring(root, encoding='utf-8')
+
+        for data in (full, rewrite_ooxml(full, 'ppt/slides/slide1.xml', compact_rows)):
+            source = (self.chunk(data, PPTX, 'pptx'),)
+            html = await self.text('read_document', file_path=source, format='html')
+            cells = [r.findall('td') for r in ET.fromstring(html).findall('.//table/tr')]
+            self.assertEqual([[''.join(c.itertext()) for c in row] for row in cells],
+                             [['Area', 'Upper'], ['Lower']])
+            self.assertEqual(cells[0][0].attrib, {'rowspan': '2', 'colspan': '2'})
+            result = await self.text('extract_tables', file_path=source, format='csv')
+            self.assertEqual(list(csv.reader(io.StringIO(result.split('\n', 1)[1]))),
+                             [['Area', '', 'Upper'], ['', '', 'Lower']])
+
     async def test_native_table_cells_and_addresses(self):
         table = '<table at="D5"><tr><td>A|B</td><td>**x**</td></tr><tr><td>---</td><td>line1</td></tr></table>'
         for fmt, mime, body, part, address in (

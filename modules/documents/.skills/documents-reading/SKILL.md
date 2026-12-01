@@ -1451,6 +1451,7 @@ For PowerPoint, use `read_document(format="html", pages="2")` to inspect slide 2
 The section carries its slide number in `data-slide`. Use the heading for an explicitly marked title,
 `data-shape` for the source shape, and `data-table` for the table number on that slide.
 Paragraphs inside a cell preserve line breaks, stored field text, external text links and direct run formatting.
+For a merged cell, HTML gives the row and column spans on its top-left cell. CSV keeps the value at that position and leaves the covered positions empty.
 Use the rendered slide to check placement and inherited appearance.
 
 In SafeShell, `pdfinfo` gives the page count and available metadata. `pdftotext -f 3 -l 5 input.pdf -` sends a page range

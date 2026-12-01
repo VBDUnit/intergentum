@@ -9823,6 +9823,23 @@ def xml_bool(value):
         return False
     return None
 
+# ---- viz_dml_table ----
+def dml_table_cells(cells, ri, nrows, ncols, budget):
+    """Ячейка, колонка, исключающие границы и признак продолжения слияния."""
+    ci = 0
+    for idx, cell in enumerate(cells):
+        budget.stress(1)
+        if ci >= ncols:
+            break
+        end_col = min(ncols, ci + max(1, attr_int(cell, "gridSpan") or 1))
+        end_row = min(nrows, ri + max(1, attr_int(cell, "rowSpan") or 1))
+        covered = xml_bool(cell.get("hMerge")) or xml_bool(cell.get("vMerge"))
+        yield cell, ci, end_col, end_row, covered
+        # В полной записи диапазон содержит отдельные tc-продолжения.
+        # В компактной следующая tc уже стоит за всем диапазоном.
+        follows = idx + 1 < len(cells) and xml_bool(cells[idx + 1].get("hMerge"))
+        ci = ci + 1 if follows else end_col
+
 # ---- viz_dml_color ----
 _CLR_PCT = 100000.0
 
@@ -19847,12 +19864,16 @@ class _PptxSlide:
             if self._in_tbl == 1:
                 self.table_number += 1
                 self._rows = []
+                self._grid_cols = 0
+        elif ln == "gridCol" and self._in_tbl == 1:
+            self._grid_cols += 1
         elif ln == "tr":
             if self._in_tbl == 1:
                 self._row = []
         elif ln == "tc":
             if self._in_tbl == 1:
                 self._cell = []
+                self._cell_attrs = {k: attrs[k] for k in ("gridSpan", "rowSpan", "hMerge", "vMerge") if k in attrs}
                 self._cell_paragraphs = 0
 
     def _classify_run(self):
@@ -19990,7 +20011,8 @@ class _PptxSlide:
             self._para_buf = []
         elif ln == "tc":
             if self._in_tbl == 1 and self._cell is not None:
-                self._row.append("".join(self._cell))
+                self._cell_attrs["content"] = "".join(self._cell)
+                self._row.append(self._cell_attrs)
                 self._cell = None
         elif ln == "tr":
             if self._in_tbl == 1 and self._row is not None:
@@ -20007,22 +20029,43 @@ class _PptxSlide:
         rows = self._rows
         if not rows:
             return
-        ncol = max(len(r) for r in rows)
+        ncol = self._grid_cols or max(len(r) for r in rows)
         if ncol == 0:
             return
 
+        html_mode = self.html_links is not None
+        values = []
+        for ri, cells in enumerate(rows):
+            size = len(cells) if html_mode else ncol
+            self.b.charge(size)
+            self.charged += size
+            row = [] if html_mode else [""] * ncol
+            for cell, ci, end_col, end_row, covered in dml_table_cells(cells, ri, len(rows), ncol, self.b):
+                if covered:
+                    continue
+                if html_mode:
+                    spans = ""
+                    if end_col > ci + 1:
+                        spans += ' colspan="%d"' % (end_col - ci)
+                    if end_row > ri + 1:
+                        spans += ' rowspan="%d"' % (end_row - ri)
+                    row.append("<td%s>%s</td>" % (spans, cell["content"]))
+                else:
+                    row[ci] = cell["content"]
+            values.append(row)
+        rows = values
         if self.html_links is not None:
             attrs = ' data-table="%d"' % self.table_number
             if self.shape_id:
                 attrs += ' data-shape="%s"' % _esc_attr(self.shape_id)
-            html = "".join("<tr>" + "".join("<td>" + cell + "</td>" for cell in row) + "</tr>" for row in rows)
+            html = "".join("<tr>" + "".join(row) + "</tr>" for row in rows)
             self._emit("<table%s>%s</table>" % (attrs, html))
             return
         if self.source_tables:
             size = len(rows) * ncol + sum(len(value) for row in rows for value in row)
             self.b.charge(size)
             self.charged += size
-            table = SourceTable(tuple(tuple(row + [""] * (ncol - len(row))) for row in rows),
+            table = SourceTable(tuple(tuple(row) for row in rows),
                                 "Table %d" % self.table_number)
             self.seq.append(table)
             return
@@ -20031,11 +20074,10 @@ class _PptxSlide:
             c = c.replace("|", "\\|").replace("\n", " ").strip()
             return c if c else " "
         lines = []
-        head = rows[0] + [""] * (ncol - len(rows[0]))
+        head = rows[0]
         lines.append("| " + " | ".join(fc(c) for c in head) + " |")
         lines.append("| " + " | ".join("---" for _ in range(ncol)) + " |")
         for r in rows[1:]:
-            r = r + [""] * (ncol - len(r))
             lines.append("| " + " | ".join(fc(c) for c in r) + " |")
         self._emit("\n".join(lines) + "\n\n")
 

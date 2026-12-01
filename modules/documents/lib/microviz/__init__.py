@@ -52663,6 +52663,23 @@ def is_container(local_name):
     """Элемент содержит другие: группа или холст."""
     return bool(local_name) and local_name in CONTAINER_ROLES
 
+# ---- viz_dml_table ----
+def dml_table_cells(cells, ri, nrows, ncols, budget):
+    """Ячейка, колонка, исключающие границы и признак продолжения слияния."""
+    ci = 0
+    for idx, cell in enumerate(cells):
+        budget.stress(1)
+        if ci >= ncols:
+            break
+        end_col = min(ncols, ci + max(1, attr_int(cell, "gridSpan") or 1))
+        end_row = min(nrows, ri + max(1, attr_int(cell, "rowSpan") or 1))
+        covered = xml_bool(cell.get("hMerge")) or xml_bool(cell.get("vMerge"))
+        yield cell, ci, end_col, end_row, covered
+        # В полной записи диапазон содержит отдельные tc-продолжения.
+        # В компактной следующая tc уже стоит за всем диапазоном.
+        follows = idx + 1 < len(cells) and xml_bool(cells[idx + 1].get("hMerge"))
+        ci = ci + 1 if follows else end_col
+
 # ---- viz_dml ----
 _DA = NS["a"]
 _DML_A = NS["a"]
@@ -53854,20 +53871,11 @@ def table_to_drawables(tbl_xml, w, h, ctx, *, org):
         y_edges.append(y_edges[-1] + height)
     for ri, row in enumerate(rows):
         y = y_edges[ri]
-        ci = 0
         cells = row.find_all_ns(_DA, "tc")
-        for idx, cell in enumerate(cells):
-            if ci >= len(cols):
-                break
+        for cell, ci, end_col, end_row, merged in dml_table_cells(cells, ri, len(rows), len(cols), org.budget):
             x = x_edges[ci]
-            end_col = min(len(cols), ci + max(1, attr_int(cell, "gridSpan") or 1))
-            end_row = min(len(rows), ri + max(1, attr_int(cell, "rowSpan") or 1))
             cw = x_edges[end_col] - x
             rh = y_edges[end_row] - y
-            # Объединённые ячейки помечаются булевыми атрибутами: `1`,
-            # `true` и `on` равнозначны (§17.17.4).
-            merged = bool(xml_bool(cell.get("hMerge"))) or \
-                bool(xml_bool(cell.get("vMerge")))
             if not merged:
                 # Оформление ячейки: стиль таблицы -> прямые свойства tcPr.
                 cst = table_cell_style(style_parts, ri, ci,
@@ -53959,10 +53967,6 @@ def table_to_drawables(tbl_xml, w, h, ctx, *, org):
                         if formula.clip is None:
                             formula.clip = cell_clip
                         out.append(formula)
-            # В DrawingML покрытые позиции представлены собственными tc.
-            # Для компактной строки без продолжений пропускаем весь диапазон.
-            continuation = idx + 1 < len(cells) and xml_bool(cells[idx + 1].get("hMerge"))
-            ci = ci + 1 if continuation else end_col
     return out
 
 def _cell_body_pr(cell, txbody, budget):
