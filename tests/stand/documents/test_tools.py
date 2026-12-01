@@ -388,6 +388,57 @@ class ReadingStand(DocumentsStandCase):
         self.assertIn(b'data-cell="C5"', await self.body(attachment))
         self.assertIn('9.00', self.engine.tables(data, pages='2', table_format='csv')['tables'][0])
 
+    async def test_excel_html_hyperlinks_are_scoped_to_sheet_and_visible_cells(self):
+        row = '<tr><td>**Label** &amp; text</td><td>Workbook</td><td>File</td><td>Unresolved</td></tr>'
+        data = self.engine.create('<workbook><sheet name="One"><table>' + row + '</table></sheet>'
+                                  '<sheet name="Two"><table>' + row + '</table></sheet></workbook>',
+                                  to='xlsx', markup='html')
+        links = (b'<hyperlinks><hyperlink ref="A1" r:id="rIdLink" location="part" tooltip="A &amp; B"/>'
+                 b'<hyperlink ref="B1" location="One!A1"/>'
+                 b'<hyperlink ref="C1" r:id="rIdFile"/><hyperlink ref="D1" r:id="missing" location="bad"/>'
+                 b'<hyperlink ref="A2:XFD1048576" location="&apos;Two&apos;!$A$1"/></hyperlinks>')
+        def add_links(xml):
+            return xml.replace(b'</sheetData>', b'<row r="2" hidden="1"><c r="A2" t="inlineStr">'
+                               b'<is><t>Private</t></is></c></row><row r="3"><c r="B3"><v>17</v></c>'
+                               b'<c r="D3"><v>29</v></c></row></sheetData>' + links)
+        for part in ('xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml'):
+            data = rewrite_ooxml(data, part, add_links)
+        stream = io.BytesIO(data)
+        with zipfile.ZipFile(stream, 'a') as package:
+            for number in (1, 2):
+                base = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+                package.writestr(f'xl/worksheets/_rels/sheet{number}.xml.rels',
+                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                    f'<Relationship Id="rIdLink" Type="{base}hyperlink" TargetMode="External" '
+                    f'Target="https://example.org/{number}?q=x&amp;k=y"/>'
+                    f'<Relationship Id="rIdFile" Type="{base}hyperlink" TargetMode="External" Target="file:report"/>'
+                    '</Relationships>')
+        source = (self.chunk(stream.getvalue(), XLSX, 'xlsx'),)
+        whole = await self.text('read_document', file_path=source, format='html')
+        attachment = (await self.answer('convert_document', file_path=source, to='html'))[0]
+        for output in (whole, (await self.body(attachment)).decode()):
+            for number, sheet in enumerate(ET.fromstring('<root>' + output + '</root>'), 1):
+                cells = {c.get('data-cell'): c for c in sheet.iter('td')}
+                outside = cells['A1'].find('a')
+                self.assertIsNotNone(outside)
+                self.assertEqual(outside.text, '**Label** & text')
+                self.assertEqual(outside.get('href'), f'https://example.org/{number}?q=x&k=y#part')
+                self.assertEqual(outside.get('title'), 'A & B')
+                self.assertEqual(cells['B1'].find('a').get('data-location'), 'One!A1')
+                self.assertEqual(cells['B1'].find('a').get('href'), '#xlsx-1-A1')
+                self.assertEqual(cells['A1'].get('id'), f'xlsx-{number}-A1')
+                self.assertEqual(cells['C1'].find('a').get('data-href'), 'file:report')
+                self.assertIsNone(cells['C1'].find('a').get('href'))
+                self.assertIsNone(cells['D1'].find('a'))
+                for addr in ('B3', 'D3'):
+                    self.assertEqual(cells[addr].find('a').get('href'), '#xlsx-2-A1')
+                self.assertIsNone(cells['A2'].find('a'))
+                self.assertEqual(len(cells), 12)
+        self.assertNotIn('Private', whole)
+        selected = ET.fromstring(await self.text('read_document', file_path=source, format='html', sheet='Two'))
+        link = selected.find('.//td[@data-cell="A1"]/a')
+        self.assertEqual(link.get('href'), 'https://example.org/2?q=x&k=y#part')
+
     async def test_native_table_cells_and_addresses(self):
         table = '<table at="D5"><tr><td>A|B</td><td>**x**</td></tr><tr><td>---</td><td>line1</td></tr></table>'
         for fmt, mime, body, part, address in (

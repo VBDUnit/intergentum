@@ -6,7 +6,7 @@ from html import escape
 from itertools import groupby
 from urllib.parse import quote
 
-from modules.documents.lib import microviz
+from modules.documents.lib import microread, microviz
 
 _MARKDOWN = re.compile(r'([\\`*_\[\]|])')
 
@@ -129,7 +129,7 @@ def _html_inline(block):
         value = _html_runs(group)
         # Only document anchors and ordinary navigable addresses become active links.
         if target:
-            attr = 'href' if re.match(r'^(?:https?://|mailto:|#)', target, re.I) else 'data-href'
+            attr = microread.html_link_attribute(target)
             value = f'<a {attr}="{escape(target, quote=True)}">{value}</a>'
         pieces.append(value)
     return ''.join(pieces)

@@ -21,6 +21,7 @@ Office agile/standard/RC4 CryptoAPI через OLE).
 TextBlock, ImageBlock, AudioBlock, DocInfo, Limits (расширенный), DEFAULT.
 """
 
+from bisect import bisect_left, bisect_right
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -15367,7 +15368,7 @@ def _dir_of(part_path):
     return part_path[:slash] if slash >= 0 else ""
 
 
-def _load_rels(budget, zf, part_path, names=None):
+def _load_rels(budget, zf, part_path, names=None, hyperlink_targets=None):
     """_rels части part_path -> dict rId -> ('int', путь) | ('ext', url)."""
     budget.stress(1)
     rels = {}
@@ -15392,6 +15393,10 @@ def _load_rels(budget, zf, part_path, names=None):
                 if rid and tgt:
                     if mode == "External":
                         rels[rid] = ("ext", tgt)
+                        if hyperlink_targets is not None and _attr(attrs, "Type") in (
+                                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+                                "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink"):
+                            hyperlink_targets[rid] = tgt
                     else:
                         rels[rid] = ("int", _norm_target(tgt, base_dir))
 
@@ -16625,7 +16630,7 @@ def coord_penalty(col, row):
     return val if val < _COORD_CAP else _COORD_CAP
 
 
-def parse_ref(ref, budget):
+def parse_ref(ref, budget, *, strict=False):
     """'AB123' -> (col, row), клампленные в пределы Excel. Защита: серотонин по
     длине ДО разбора; длинная арифметика обрезается; координатный штраф (по сырым
     значениям) списывается здесь же."""
@@ -16655,6 +16660,8 @@ def parse_ref(ref, budget):
         else:
             break
         i += 1
+    if strict and (i != n or not 1 <= col <= _MAX_COL or not 1 <= row <= _MAX_ROW):
+        return None
     # координатный штраф по сырым значениям
     pen = coord_penalty(col, row)
     if pen > _COORD_SCALE:
@@ -16836,7 +16843,104 @@ def _xlsx_cell_css(style):
     return _esc_attr(";".join(css))
 
 
-def _xlsx_html_grid(grid, rng, min_c, max_c, min_r, max_r, budget):
+def html_link_attribute(target):
+    """Имя атрибута для адреса из исходного документа в HTML чтения."""
+    return "href" if re.match(r"^(?:https?://|mailto:|#)", target, re.I) else "data-href"
+
+
+class _SheetHyperlinks:
+    """Ссылки объявляются после sheetData. Привязка по реальным адресам листа."""
+    def __init__(self, budget, targets, sheet_name, sheet_numbers):
+        self.budget = budget
+        self.sheet_name = sheet_name
+        self.sheet_numbers = sheet_numbers
+        self.memory = 0
+        self.targets = targets
+        self.cells = {}
+        self.ranges = []
+
+    def _anchor(self, location):
+        # Имена листов с пробелами/апострофами Excel заключает в одинарные
+        # кавычки. Именованные области сохраняем как адрес из книги.
+        sheet, sep, cell = location.rpartition("!")
+        if sep and sheet.startswith("'") and sheet.endswith("'"):
+            sheet = sheet[1:-1].replace("''", "'")
+        number = self.sheet_numbers.get((sheet if sep else self.sheet_name).casefold())
+        if number and re.fullmatch(r"\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}", cell):
+            ref = cell.replace("$", "").upper()
+            if parse_ref(ref, self.budget, strict=True):
+                return "#xlsx-%d-%s" % (number, ref)
+        return ""
+
+    def add(self, attrs):
+        self.budget.stress(1)
+        ref = _attr(attrs, "ref") or ""
+        if not re.fullmatch(r"[A-Za-z]{1,3}[1-9][0-9]{0,6}(?::[A-Za-z]{1,3}[1-9][0-9]{0,6})?", ref):
+            return
+        rid = _rel_id(attrs)
+        target = self.targets.get(rid, "")
+        if rid and not target:
+            return
+        location = _attr(attrs, "location")
+        if not (target or location):
+            return
+        start, sep, end = ref.partition(":")
+        first = parse_ref(start, self.budget, strict=True)
+        last = parse_ref(end, self.budget, strict=True) if sep else first
+        if first is None or last is None:
+            return
+        if target and location:
+            target = target.partition("#")[0] + "#" + location
+        opening = "<a"
+        if location and not rid:
+            opening += ' data-location="%s"' % _esc_attr(location)
+            target = self._anchor(location)
+        if target:
+            opening += ' %s="%s"' % (html_link_attribute(target), _esc_attr(target))
+        title = _attr(attrs, "tooltip")
+        if title:
+            opening += ' title="%s"' % _esc_attr(title)
+        opening += ">"
+        cost = len(opening) + 64
+        self.budget.charge(cost)
+        self.memory += cost
+        if first == last:
+            self.cells[first] = opening
+        else:
+            c1, r1 = first
+            c2, r2 = last
+            self.ranges.append((min(r1, r2), max(r1, r2), min(c1, c2), max(c1, c2), opening))
+
+    def bind_ranges(self, cells):
+        if not self.ranges:
+            return
+        # Один индекс только по заполненным видимым ячейкам. Даже ссылка на
+        # весь лист не требует разворачивать прямоугольник Excel.
+        by_row = {}
+        self.budget.charge(len(cells) * 64)
+        for col, row, *_ in cells:
+            self.budget.stress(1)
+            by_row.setdefault(row, []).append(col)
+        rows = sorted(by_row)
+        for cols in by_row.values():
+            cols.sort()
+        for top, bottom, left, right, opening in self.ranges:
+            self.budget.stress(1)
+            for i in range(bisect_left(rows, top), bisect_right(rows, bottom)):
+                self.budget.stress(1)
+                row = rows[i]
+                cols = by_row[row]
+                for j in range(bisect_left(cols, left), bisect_right(cols, right)):
+                    self.budget.stress(1)
+                    addr = (cols[j], row)
+                    if addr not in self.cells:
+                        self.budget.charge(32)
+                        self.memory += 32
+                        self.cells[addr] = opening
+        self.budget.release(len(cells) * 64)
+
+
+def _xlsx_html_grid(grid, rng, min_c, max_c, min_r, max_r, budget, hyperlinks, sheet_number):
     parts = ['<table data-range="%s">' % rng]
     budget.charge(len(parts[0]))
     for row in range(min_r, max_r + 1):
@@ -16847,7 +16951,10 @@ def _xlsx_html_grid(grid, rng, min_c, max_c, min_r, max_r, budget):
             cell = grid.get((col, row))
             css = ' style="%s"' % cell[5] if cell else ""
             text = _esc_text(cell[2]).replace("\n", "<br/>") if cell else ""
-            td = '<td data-cell="%s%d"%s>%s</td>' % (col_label(col), row, css, text)
+            if cell and (opening := hyperlinks.get((col, row))):
+                text = opening + text + "</a>"
+            ref = "%s%d" % (col_label(col), row)
+            td = '<td id="xlsx-%d-%s" data-cell="%s"%s>%s</td>' % (sheet_number, ref, ref, css, text)
             budget.charge(len(td))
             parts.append(td)
         parts.append("</tr>")
@@ -16877,7 +16984,7 @@ def _render(cells, min_c, max_c, min_r, max_r, budget, cfg, state):
             grid[(c[0], c[1])] = c
         rng = "%s%d:%s%d" % (col_label(min_c), min_r, col_label(max_c), max_r)
         if cfg.source_html:
-            return _xlsx_html_grid(grid, rng, min_c, max_c, min_r, max_r, budget)
+            return _xlsx_html_grid(grid, rng, min_c, max_c, min_r, max_r, budget, state["links"], state["number"])
         if cfg.source_tables:
             rows = []
             for r in range(min_r, max_r + 1):
@@ -17071,7 +17178,7 @@ def _resolve_value(raw, t, shared):
     return raw
 
 
-def _collect_cells(budget, xml, shared, styles, source_html=False):
+def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
     budget.stress(1)
     cells = []
     charged = [0]
@@ -17087,7 +17194,9 @@ def _collect_cells(budget, xml, shared, styles, source_html=False):
 
     def on_start(n, a):
         ln = _ln(n)
-        if ln == "col":
+        if ln == "hyperlink" and hyperlinks is not None:
+            hyperlinks.add(a)
+        elif ln == "col":
             first, last, style = index(a, "min"), index(a, "max"), index(a, "style")
             if first and last and style is not None and first <= last <= 16384:
                 budget.stress(last - first + 1)
@@ -17143,7 +17252,7 @@ def _collect_cells(budget, xml, shared, styles, source_html=False):
                 budget.charge(len(text) + 24)
                 charged[0] += len(text) + 24
                 cell = (st["col"], st["row"], text, style.font.get("bold"), style.font.get("italic"))
-                cells.append(cell + (styles.html_style(st["style"]),) if source_html else cell)
+                cells.append(cell + (styles.html_style(st["style"]),) if hyperlinks is not None else cell)
 
     _safe_xml(budget, xml, on_start, on_end, on_text)
     budget.release(16 * len(col_styles))
@@ -17248,12 +17357,13 @@ class _XlsxDrawing:
             self._txt.append(s)
 
 
-def _sheet_drawings(budget, zf, sheet_path, names, theme=None):
+def _sheet_drawings(budget, zf, sheet_path, names, theme=None, srels=None):
     """Рисунки листа через sheetN.xml.rels -> drawingN.xml. Возвращает по порядку
     список ("img", path) и ("svg", bytes, src). svg-байты заряжены (release на выдаче)."""
     budget.stress(1)
     out = []
-    srels = _load_rels(budget, zf, sheet_path, names)
+    if srels is None:
+        srels = _load_rels(budget, zf, sheet_path, names)
     for rid, (kind, tgt) in srels.items():
         if kind != "int" or not tgt.endswith(".xml"):
             continue
@@ -17284,6 +17394,7 @@ def produce_xlsx(budget, data, cfg):
         styles = _XlsxCellFormats(budget, zf, names,
                                   _workbook_date1904(budget, zf), xtheme)
         sheets = _load_workbook_sheets(budget, zf, names)
+        sheet_numbers = {name.casefold(): i for i, (name, _, _) in enumerate(sheets, 1)} if cfg.source_html else {}
         state = {"pen": 1000, "base": cfg.xlsx_cluster_base, "sheet": ""}
         selected = None if cfg.source_numbers is None else frozenset(cfg.source_numbers)
         for number, (nm, path, sheet_state) in enumerate(sheets, 1):
@@ -17330,13 +17441,22 @@ def produce_xlsx(budget, data, cfg):
                 continue
             state["sheet"] = nm
             state["pen"] = 1000        # геом. штраф кластеров считается в пределах листа
+            srels = hyperlinks = None
+            if cfg.source_html:
+                targets = {}
+                srels = _load_rels(budget, zf, path, names, hyperlink_targets=targets)
+                hyperlinks = _SheetHyperlinks(budget, targets, nm, sheet_numbers)
             xml = _read_member(budget, zf, path)
             try:
                 cells, ccharge, hidden_rows = _collect_cells(budget, xml,
-                                                             shared, styles, cfg.source_html)
+                                                             shared, styles, hyperlinks)
             finally:
                 budget.release(len(xml))
             try:
+                if hyperlinks is not None:
+                    hyperlinks.bind_ranges(cells)
+                    state["links"] = hyperlinks.cells
+                    state["number"] = number
                 if cells:
                     for cl in cluster(cells, cfg.xlsx_radius, budget):
                         for chunk in emit_region(cl, cfg.xlsx_radius, budget, cfg, state):
@@ -17365,8 +17485,11 @@ def produce_xlsx(budget, data, cfg):
                                 yield (HtmlBlock(mark) if cfg.source_html else TextBlock("\n" + mark + "\n")), len(mark)
             finally:
                 budget.release(ccharge)
+                if hyperlinks is not None:
+                    state.pop("links", None)
+                    budget.release(hyperlinks.memory)
             # рисунки листа (вектор + картинки) - хвостом после его таблиц
-            for item in _sheet_drawings(budget, zf, path, names, xtheme):
+            for item in _sheet_drawings(budget, zf, path, names, xtheme, srels):
                 budget.stress(1)
                 if item[0] == "img":
                     mb = _read_member(budget, zf, item[1])
