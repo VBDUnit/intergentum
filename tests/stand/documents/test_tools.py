@@ -439,6 +439,37 @@ class ReadingStand(DocumentsStandCase):
         link = selected.find('.//td[@data-cell="A1"]/a')
         self.assertEqual(link.get('href'), 'https://example.org/2?q=x&k=y#part')
 
+    async def test_excel_html_merges_keep_original_extent_anchor_style_and_value(self):
+        raw = self.engine.create('<workbook><sheet name="One"><table at="C4"><tr>'
+                                 '<td rowspan="2" colspan="3" style="color:#123456">Title</td><td>Right</td>'
+                                 '</tr><tr><td>End</td></tr></table></sheet></workbook>', to='xlsx', markup='html')
+        def change_sheet(xml):
+            return xml.replace(b'<c r="F4"', b'<c r="D4" t="inlineStr"><is><t>Covered</t></is></c><c r="F4"').replace(
+                b'</mergeCells>', b'<mergeCell ref="C20:D21"/><mergeCell ref="C40:XFD1048576"/></mergeCells>')
+        data = rewrite_ooxml(raw, 'xl/worksheets/sheet1.xml', change_sheet)
+        source = (self.chunk(data, XLSX, 'xlsx'),)
+        read = await self.text('read_document', file_path=source, format='html')
+        exported = (await self.answer('convert_document', file_path=source, to='html'))[0]
+        for output in (read, (await self.body(exported)).decode()):
+            root = ET.fromstring(output)
+            cells = {c.get('data-cell'): c for c in root.iter('td')}
+            anchor = cells['C4']
+            self.assertEqual((anchor.get('data-merge'), anchor.get('colspan'), anchor.get('rowspan')),
+                             ('C4:E5', '3', '2'))
+            self.assertEqual(anchor.text, 'Title')
+            self.assertIn('color:#123456', anchor.get('style'))
+            self.assertEqual([cells[a].text for a in ('F4', 'F5')], ['Right', 'End'])
+            self.assertNotIn('Covered', output)
+            self.assertNotIn('D4', cells)
+            self.assertEqual(cells['C20'].get('rowspan'), '2')
+            self.assertEqual(cells['C20'].get('colspan'), '2')
+            self.assertEqual(cells['C40'].get('data-merge'), 'C40:XFD1048576')
+            self.assertLess(len(cells), 16)
+        for text in (await self.text('read_document', file_path=source),
+                     await self.text('extract_tables', file_path=source, format='csv')):
+            self.assertIn('Title', text)
+            self.assertNotIn('Covered', text)
+
     async def test_native_table_cells_and_addresses(self):
         table = '<table at="D5"><tr><td>A|B</td><td>**x**</td></tr><tr><td>---</td><td>line1</td></tr></table>'
         for fmt, mime, body, part, address in (

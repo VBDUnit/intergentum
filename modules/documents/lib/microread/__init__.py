@@ -16848,6 +16848,47 @@ def html_link_attribute(target):
     return "href" if re.match(r"^(?:https?://|mailto:|#)", target, re.I) else "data-href"
 
 
+def _sheet_range(ref, budget):
+    if not re.fullmatch(r"[A-Za-z]{1,3}[1-9][0-9]{0,6}(?::[A-Za-z]{1,3}[1-9][0-9]{0,6})?", ref):
+        return None
+    start, sep, end = ref.partition(":")
+    first = parse_ref(start, budget, strict=True)
+    last = parse_ref(end, budget, strict=True) if sep else first
+    if first is None or last is None:
+        return None
+    c1, r1 = first
+    c2, r2 = last
+    return min(r1, r2), max(r1, r2), min(c1, c2), max(c1, c2)
+
+
+@contextlib.contextmanager
+def _sheet_range_matches(cells, budget):
+    """Индекс заполненных адресов. Площадь диапазона не определяет цену обхода."""
+    budget.charge(len(cells) * 64)
+    try:
+        by_row = {}
+        for cell in cells:
+            budget.stress(1)
+            by_row.setdefault(cell[1], []).append(cell[0])
+        rows = sorted(by_row)
+        for cols in by_row.values():
+            cols.sort()
+
+        def matches(bounds):
+            top, bottom, left, right = bounds
+            budget.stress(1)
+            for i in range(bisect_left(rows, top), bisect_right(rows, bottom)):
+                budget.stress(1)
+                row = rows[i]
+                cols = by_row[row]
+                for j in range(bisect_left(cols, left), bisect_right(cols, right)):
+                    budget.stress(1)
+                    yield cols[j], row
+        yield matches
+    finally:
+        budget.release(len(cells) * 64)
+
+
 class _SheetHyperlinks:
     """Ссылки объявляются после sheetData. Привязка по реальным адресам листа."""
     def __init__(self, budget, targets, sheet_name, sheet_numbers):
@@ -16874,8 +16915,8 @@ class _SheetHyperlinks:
 
     def add(self, attrs):
         self.budget.stress(1)
-        ref = _attr(attrs, "ref") or ""
-        if not re.fullmatch(r"[A-Za-z]{1,3}[1-9][0-9]{0,6}(?::[A-Za-z]{1,3}[1-9][0-9]{0,6})?", ref):
+        bounds = _sheet_range(_attr(attrs, "ref") or "", self.budget)
+        if bounds is None:
             return
         rid = _rel_id(attrs)
         target = self.targets.get(rid, "")
@@ -16883,11 +16924,6 @@ class _SheetHyperlinks:
             return
         location = _attr(attrs, "location")
         if not (target or location):
-            return
-        start, sep, end = ref.partition(":")
-        first = parse_ref(start, self.budget, strict=True)
-        last = parse_ref(end, self.budget, strict=True) if sep else first
-        if first is None or last is None:
             return
         if target and location:
             target = target.partition("#")[0] + "#" + location
@@ -16904,62 +16940,103 @@ class _SheetHyperlinks:
         cost = len(opening) + 64
         self.budget.charge(cost)
         self.memory += cost
-        if first == last:
-            self.cells[first] = opening
+        top, bottom, left, right = bounds
+        if top == bottom and left == right:
+            self.cells[left, top] = opening
         else:
-            c1, r1 = first
-            c2, r2 = last
-            self.ranges.append((min(r1, r2), max(r1, r2), min(c1, c2), max(c1, c2), opening))
+            self.ranges.append((bounds, opening))
 
-    def bind_ranges(self, cells):
-        if not self.ranges:
-            return
-        # Один индекс только по заполненным видимым ячейкам. Даже ссылка на
-        # весь лист не требует разворачивать прямоугольник Excel.
-        by_row = {}
-        self.budget.charge(len(cells) * 64)
-        for col, row, *_ in cells:
-            self.budget.stress(1)
-            by_row.setdefault(row, []).append(col)
-        rows = sorted(by_row)
-        for cols in by_row.values():
-            cols.sort()
-        for top, bottom, left, right, opening in self.ranges:
-            self.budget.stress(1)
-            for i in range(bisect_left(rows, top), bisect_right(rows, bottom)):
-                self.budget.stress(1)
-                row = rows[i]
-                cols = by_row[row]
-                for j in range(bisect_left(cols, left), bisect_right(cols, right)):
-                    self.budget.stress(1)
-                    addr = (cols[j], row)
-                    if addr not in self.cells:
-                        self.budget.charge(32)
-                        self.memory += 32
-                        self.cells[addr] = opening
-        self.budget.release(len(cells) * 64)
+    def bind_ranges(self, matches):
+        for bounds, opening in self.ranges:
+            for addr in matches(bounds):
+                if addr not in self.cells:
+                    self.budget.charge(32)
+                    self.memory += 32
+                    self.cells[addr] = opening
 
 
-def _xlsx_html_grid(grid, rng, min_c, max_c, min_r, max_r, budget, hyperlinks, sheet_number):
+def _xlsx_visible_cells(cells, merges, hyperlinks, budget):
+    if not merges and not (hyperlinks is not None and hyperlinks.ranges):
+        return cells
+    with _sheet_range_matches(cells, budget) as matches:
+        if hyperlinks is not None:
+            hyperlinks.bind_ranges(matches)
+        covered = set()
+        for anchor, bounds in merges.items():
+            for addr in matches(bounds):
+                if addr != anchor and addr not in covered:
+                    budget.charge(32)
+                    covered.add(addr)
+        if covered:
+            cells = [cell for cell in cells if cell[:2] not in covered]
+            budget.release(len(covered) * 32)
+        return cells
+
+
+def _xlsx_html_grid(grid, min_c, max_c, min_r, max_r, budget, cfg, state):
+    hyperlinks = state["links"]
+    sheet_number = state["number"]
+    merges = state["merges"]
+    # Область вывода ограничена теми же размерами фрагмента, что и при
+    # кластеризации. В data-merge остаётся полный исходный адрес.
+    region_right, region_bottom = max_c, max_r
+    spans = {}
+    covered_rows = {}
+    memory = 0
+    for addr in grid:
+        bounds = merges.get(addr)
+        if bounds is None:
+            continue
+        top, bottom, left, right = bounds
+        end_col = right if right - min_c < cfg.xlsx_max_cols else min(right, region_right)
+        end_row = bottom if bottom - min_r < cfg.xlsx_max_rows else min(bottom, region_bottom)
+        max_c = max(max_c, end_col)
+        max_r = max(max_r, end_row)
+        full = "%s%d:%s%d" % (col_label(left), top, col_label(right), bottom)
+        attrs = ' data-merge="%s"' % full
+        if end_col > left:
+            attrs += ' colspan="%d"' % (end_col - left + 1)
+        if end_row > top:
+            attrs += ' rowspan="%d"' % (end_row - top + 1)
+        spans[addr] = attrs
+        for row in range(top, end_row + 1):
+            budget.stress(1)
+            first = left + 1 if row == top else left
+            if first <= end_col:
+                budget.charge(64)
+                memory += 64
+                covered_rows.setdefault(row, []).append((first, end_col))
+    rng = "%s%d:%s%d" % (col_label(min_c), min_r, col_label(max_c), max_r)
     parts = ['<table data-range="%s">' % rng]
     budget.charge(len(parts[0]))
     for row in range(min_r, max_r + 1):
         budget.stress(1 + max_c - min_c)
         parts.append("<tr>")
         budget.charge(9)
-        for col in range(min_c, max_c + 1):
+        intervals = iter(sorted(covered_rows.get(row, ())))
+        interval = next(intervals, None)
+        col = min_c
+        while col <= max_c:
+            if interval and interval[0] <= col:
+                col = max(col, interval[1] + 1)
+                interval = next(intervals, None)
+                continue
             cell = grid.get((col, row))
             css = ' style="%s"' % cell[5] if cell else ""
             text = _esc_text(cell[2]).replace("\n", "<br/>") if cell else ""
             if cell and (opening := hyperlinks.get((col, row))):
                 text = opening + text + "</a>"
             ref = "%s%d" % (col_label(col), row)
-            td = '<td id="xlsx-%d-%s" data-cell="%s"%s>%s</td>' % (sheet_number, ref, ref, css, text)
+            css += spans.get((col, row), "")
+            ident = ' id="xlsx-%d-%s"' % (sheet_number, ref) if col <= region_right and row <= region_bottom else ""
+            td = '<td%s data-cell="%s"%s>%s</td>' % (ident, ref, css, text)
             budget.charge(len(td))
             parts.append(td)
+            col += 1
         parts.append("</tr>")
     parts.append("</table>")
     budget.charge(8)
+    budget.release(memory)
     return HtmlBlock("".join(parts))
 
 
@@ -16984,7 +17061,7 @@ def _render(cells, min_c, max_c, min_r, max_r, budget, cfg, state):
             grid[(c[0], c[1])] = c
         rng = "%s%d:%s%d" % (col_label(min_c), min_r, col_label(max_c), max_r)
         if cfg.source_html:
-            return _xlsx_html_grid(grid, rng, min_c, max_c, min_r, max_r, budget, state["links"], state["number"])
+            return _xlsx_html_grid(grid, min_c, max_c, min_r, max_r, budget, cfg, state)
         if cfg.source_tables:
             rows = []
             for r in range(min_r, max_r + 1):
@@ -17187,6 +17264,10 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
     hidden_rows = {}   # номер скрытой строки -> список текстов ячеек
 
     col_styles = {}
+    merges = {}
+    anchor_styles = {}
+    row_styles = {}
+    invisible_rows = set()
 
     def index(attrs, name):
         value = _attr(attrs, name)
@@ -17196,6 +17277,14 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
         ln = _ln(n)
         if ln == "hyperlink" and hyperlinks is not None:
             hyperlinks.add(a)
+        elif ln == "mergeCell":
+            bounds = _sheet_range(_attr(a, "ref") or "", budget)
+            if bounds:
+                top, bottom, left, right = bounds
+                if top != bottom or left != right:
+                    budget.charge(64)
+                    charged[0] += 64
+                    merges[left, top] = bounds
         elif ln == "col":
             first, last, style = index(a, "min"), index(a, "max"), index(a, "style")
             if first and last and style is not None and first <= last <= 16384:
@@ -17208,6 +17297,16 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
             st["row_style"] = index(a, "s") if _attr(a, "customFormat") in ("true", "1") else None
             h = _attr(a, "hidden")
             st["row_hidden"] = h in ("1", "true")
+            if hyperlinks is not None:
+                row = index(a, "r")
+                if st["row_hidden"]:
+                    budget.charge(16)
+                    charged[0] += 16
+                    invisible_rows.add(row)
+                if st["row_style"] is not None:
+                    budget.charge(16)
+                    charged[0] += 16
+                    row_styles[row] = st["row_style"]
         elif ln == "c":
             r = _attr(a, "r")
             if r:
@@ -17242,6 +17341,10 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
             raw = "".join(st["buf"])
             text = _resolve_value(raw, st["type"], shared)
             text = styles.text(text, st["type"], st["style"])
+            if hyperlinks is not None and not text:
+                budget.charge(32)
+                charged[0] += 32
+                anchor_styles[st["col"], st["row"]] = st["style"]
             if text and st["col"] >= 1 and st["row"] >= 1:
                 if st["row_hidden"]:
                     # скрытая строка: текст не в таблицу, а в находки
@@ -17255,8 +17358,24 @@ def _collect_cells(budget, xml, shared, styles, hyperlinks=None):
                 cells.append(cell + (styles.html_style(st["style"]),) if hyperlinks is not None else cell)
 
     _safe_xml(budget, xml, on_start, on_end, on_text)
+    if merges and hyperlinks is not None:
+        index_cost = len(cells) * 64
+        budget.charge(index_cost)
+        filled = {cell[:2] for cell in cells}
+        for col, row in merges:
+            budget.stress(1)
+            if (col, row) in filled or row in invisible_rows:
+                continue
+            idx = anchor_styles.get((col, row), row_styles.get(row, col_styles.get(col, 0)))
+            if idx >= len(styles.styles.cell_xfs):
+                idx = 0
+            budget.charge(24)
+            charged[0] += 24
+            cells.append((col, row, "", False, False, styles.html_style(idx)))
+        budget.release(index_cost)
+    cells = _xlsx_visible_cells(cells, merges, hyperlinks, budget)
     budget.release(16 * len(col_styles))
-    return cells, charged[0], hidden_rows
+    return cells, charged[0], hidden_rows, merges
 
 
 # ==========================================================================
@@ -17416,7 +17535,7 @@ def produce_xlsx(budget, data, cfg):
                 state["pen"] = 1000
                 xml = _read_member(budget, zf, path)
                 try:
-                    cells, ccharge, _hr = _collect_cells(budget, xml, shared,
+                    cells, ccharge, _hr, _merges = _collect_cells(budget, xml, shared,
                                                          styles)
                 finally:
                     budget.release(len(xml))
@@ -17448,13 +17567,13 @@ def produce_xlsx(budget, data, cfg):
                 hyperlinks = _SheetHyperlinks(budget, targets, nm, sheet_numbers)
             xml = _read_member(budget, zf, path)
             try:
-                cells, ccharge, hidden_rows = _collect_cells(budget, xml,
+                cells, ccharge, hidden_rows, merges = _collect_cells(budget, xml,
                                                              shared, styles, hyperlinks)
             finally:
                 budget.release(len(xml))
             try:
                 if hyperlinks is not None:
-                    hyperlinks.bind_ranges(cells)
+                    state["merges"] = merges
                     state["links"] = hyperlinks.cells
                     state["number"] = number
                 if cells:
