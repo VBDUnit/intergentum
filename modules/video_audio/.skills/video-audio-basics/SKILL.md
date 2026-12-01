@@ -9,16 +9,16 @@ description: How to work with audio and video here — facts first, then a story
 
 ## Tools you get and their limits
 
-For a longer script, pass its saved path to `run_python_file` with `packages: OpenCV` and the same inputs, attachments and paths you would use inline. For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: OpenCV`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
 
-- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
+- `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
 
 - The `audio_*` and `video_*` tools of this module except sound synthesis (`audio_generate` comes with
   `video-audio-synthesis`): facts, storyboard, frames, subtitles, sound extraction, spectrogram, cutting, gain,
   filters, silence, measuring and comparing. Inputs — attachments or a `path`; results — attachments or a `dest` file;
   paths — the working folder or virtual media. Lengths and sizes are capped by the module's limits.
-- `run_python` with `packages:` from PyAV, OpenCV, Pydub — scripts over the same libraries; in a package everything
+- `run_python_file` with `packages:` from PyAV, OpenCV, Pydub — scripts over the same libraries; in a package everything
   is forbidden except what its description lists (`describe_package`).
 - `run_shell_command` with `commands:` from ffmpeg, ffprobe, sox, soxi — file and track information, frames,
   sound and spectrograms. Use `video_subtitles` for subtitle cues.
@@ -2252,14 +2252,14 @@ Use `packages: OpenCV`. Start with one supported clip and one frame. For a clip 
 its path with read access. Keep spaces in the file name.
 
 ~~~yaml
-tool: run_python
-packages: OpenCV
-paths: media/clip 1.mp4 r
-inputs: "input_path: media/clip 1.mp4"
-script: |
+tool: write_file
+path: temp/read_frame.py
+text: |
   import cv2
 
-  cap = cv2.VideoCapture(input_path)
+  import os
+  path = os.path.join(output_dir, input_path) if from_feed else input_path
+  cap = cv2.VideoCapture(path)
   try:
       if not cap.isOpened():
           raise ValueError("Video could not be opened. Check the path and supported format.")
@@ -2274,14 +2274,27 @@ script: |
       cap.release()
 ~~~
 
+~~~yaml
+tool: run_python_file
+path: temp/read_frame.py
+packages: OpenCV
+paths: media/clip 1.mp4 r
+inputs: |-
+  input_path: media/clip 1.mp4
+  from_feed: false
+~~~
+
 For a clip from the feed, use these fields with the same script. Copy the clip's current visible
-name into both fields and put your agent ID in `input_path`.
+name into both `attachments` and `input_path`.
 
 ~~~yaml
-tool: run_python
+tool: run_python_file
+path: temp/read_frame.py
 packages: OpenCV
 attachments: clip 1.mp4
-inputs: "input_path: /mnt/attachments_in_feed_as_files/agent_example/clip 1.mp4"
+inputs: |-
+  input_path: clip 1.mp4
+  from_feed: true
 ~~~
 
 ## Content from outside

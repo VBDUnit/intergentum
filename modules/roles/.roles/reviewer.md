@@ -310,7 +310,7 @@ For a SAT exchange file, ask the parent for the imported `.m3d` attachment and i
 
 # Your own hands
 
-After loading the matching skills, use `calculate` for an expression; `run_python` for a script
+After loading the matching skills, use `calculate` for an expression; `run_python_file` for a script
 (libraries come with skills; declared `paths` — read only, inside the working folder). Skills widen these with their libraries.
 These tools are also available when no skill matches the task.
 Load `python-scripting` for examples of calls and checking inputs and results within your read-only access.

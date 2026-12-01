@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # example code
 # Apply a specific font file to existing lettering. Keep its placement, depth and text.
-# run_python • packages="ThreeD" • inputs: source = readable path to extrude_editable_cyrillic_lettering.m3d (or your scene with a FONT object named Raised lettering)
+# run_python_file • packages="ThreeD" • inputs: source = readable path to extrude_editable_cyrillic_lettering.m3d (or your scene with a FONT object named Raised lettering)
 # Bind font_path to the actual font FILE in inputs, and destination to your output folder.
 # Linux example: font_path: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
 # Windows example: font_path: C:\Windows\Fonts\arial.ttf (use the actual Windows folder).

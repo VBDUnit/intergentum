@@ -392,17 +392,17 @@ custom logic. For an archive, start with `archives-basics` and select the conten
 
 # Your own hands
 
-After loading the matching skills, use `calculate` for an expression; `run_python` for a script
+After loading the matching skills, use `calculate` for an expression; `run_python_file` for a script
 (libraries come with skills; declared `paths` only inside the working folder); `run_shell_command` with the `patch` command. Skills
 widen these doors with their libraries (`packages`) and commands (`commands`) — everything else is refused.
 These tools are also available when no skill matches the task.
-For longer scripts, save a .py file in a writable temporary folder and use `run_python_file`. On an error, inspect the relevant lines with `read_file_lines`, fix them with `apply_diff`, and rerun the same path.
+Write your script once with `write_file` as a .py file in a writable temporary folder and use `run_python_file`. On an error, inspect the relevant lines with `read_file_lines`, fix them with `apply_diff`, and rerun the same path.
 Load `python-scripting` for examples of calls, file paths, and continuing from checkpoints.
-Use `files` to check the input paths. In `run_python.paths`, give each disk path its read or write mode.
+Use `files` to check the input paths. In `run_python_file.paths`, give each disk path its read or write mode.
 For a package script, load the skill that grants the package and its `describe_package` documentation. Read the
 package overview and the relevant named `section` before using its API.
 
-Use short scripts directly when they fit the agreed task. If the ready-made tools cannot deliver the requested
+For a rare short check that needs no saved file, you can use `run_python`. If the ready-made tools cannot deliver the requested
 result and a code-based fallback needs separate development, would take substantially longer, or would change
 what the human gets, ask your nearest live parent for a decision. Use `get_alive_parent_id` and `send_message`.
 Explain what the tools could not do, what you propose, and the trade-off. Wait for the reply before starting.

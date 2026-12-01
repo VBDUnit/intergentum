@@ -8,9 +8,8 @@ shape `left`, `top`, `width` and `height`. Quote attributes and close each tag. 
 
 ## Slide with an image
 
-Use `run_python` with `packages="Documents"` to insert an attached PNG. Call `describe_package(package="Documents")`
-and read its PPTX section before using the package. Set `image_path` in `inputs` to the full path of the attachment
-under `/mnt/attachments_in_feed_as_files/<your agent id>/`. For a local input file, declare its path for reading in
+Use `run_python_file` with `packages="Documents"` to insert an attached PNG. Call `describe_package(package="Documents")`
+and read its PPTX section before using the package. Pass the visible PNG name in `attachments` and as `image_name` in `inputs`. For a local input file, declare its path for reading in
 `paths`. The layout below uses a 2:1 image. Adapt the placement to the real image and pass only the width to keep
 its aspect ratio.
 
@@ -25,7 +24,7 @@ slide = presentation.slides.add_slide(presentation.slide_layouts[6])
 title = slide.shapes.add_textbox(Pt(48), Pt(24), Pt(864), Pt(60))
 title.text = "Delivery routes"
 title.text_frame.paragraphs[0].font.size = Pt(30)
-slide.shapes.add_picture(image_path, Pt(48), Pt(104), width=Pt(560))
+slide.shapes.add_picture(output_dir + "/" + image_name, Pt(48), Pt(104), width=Pt(560))
 caption = slide.shapes.add_textbox(Pt(48), Pt(396), Pt(560), Pt(38))
 caption.text = "North route, planned stops"
 caption.text_frame.paragraphs[0].font.size = Pt(17)

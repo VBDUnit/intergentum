@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # example code
 # Set the outer paint layer on a machined metal substrate.
-# run_python • packages="ThreeD" • inputs: source = readable path to prepare_studio_render_scene.m3d (or your compatible scene)
+# run_python_file • packages="ThreeD" • inputs: source = readable path to prepare_studio_render_scene.m3d (or your compatible scene)
 # Bind destination to a writable workspace folder in inputs; give source read access when supplied.
 import bpy, m3d
 m3d.load(source, replace=True)

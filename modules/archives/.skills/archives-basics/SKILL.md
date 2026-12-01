@@ -49,15 +49,15 @@ move the result as a whole, load `files` and use `move_file` with a free destina
 
 ## Tools you get and their limits
 
-For a longer script, pass its saved path to `run_python_file` with `packages: Archives` and the same inputs, attachments and paths you would use inline. If your role grants a writable temporary folder, save the script there (for example, `temp/unpack.py`). For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/unpack.py`). Run its path with `run_python_file`, `packages: Archives`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
 
-- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
+- `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
 
 - `archive_tree`, `archive_list`, `archive_test` — look inside; `archive_extract` — take members out (as attachments,
   or to `dest` on disk); `archive_create` — pack attachments or paths. `password` is a secret argument. Paths — the
   working folder or virtual media.
-- `run_python` with `packages: "Archives"` — script access to zipfile, tarfile, rarfile, py7zr, gzip, bz2 and lzma
+- `run_python_file` with `packages: "Archives"` — script access to zipfile, tarfile, rarfile, py7zr, gzip, bz2 and lzma
   for tasks that need custom processing. `describe_package` lists the available operations.
 - `run_shell_command` — archive commands from zip, unzip, tar, 7z and unrar. List every command used in the line
   in `commands`.
@@ -690,9 +690,9 @@ To open an extracted attachment, use the tools for its own type. Inspect an arch
 
 ## Scripts and commands: where files can go
 
-- Read feed attachments from `/mnt/attachments_in_feed_as_files/<your id>/`. The root and its `temp/` contain flat files.
+- For a saved script, pass feed attachments by name and read them under `output_dir`. The root and its `temp/` contain flat files.
   Use a permitted working directory for archive trees, or return members as attachments.
-- The working folder is open to `run_python` and `run_shell_command` only when you list it in `paths` (its full path
+- The working folder is open to `run_python_file` and `run_shell_command` only when you list it in `paths` (its full path
   or a subfolder, with a mode). Without it `os.listdir(".")` and relative names fail even though `os.getcwd()` prints
   the folder.
 - For an archive on disk, declare the package and the folder in the same call. This example reads an archive in
@@ -700,14 +700,20 @@ To open an extracted attachment, use the tools for its own type. Inspect an arch
   `packages` and keep the required folder in `paths`.
 
 ~~~yaml
-tool: run_python
-packages: Archives
-paths: |-
-  zip сиквенсы r
-script: |-
+tool: write_file
+path: temp/list_members.py
+text: |-
   import zipfile
   with zipfile.ZipFile("zip сиквенсы/Пролёт.zip") as z:
       print(z.namelist())
+~~~
+
+~~~yaml
+tool: run_python_file
+path: temp/list_members.py
+packages: Archives
+paths: |-
+  zip сиквенсы r
 context: Check archive member names before extracting
 ~~~
 

@@ -23,8 +23,7 @@ Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is una
 ## Runnable examples
 
 When you need a starting point, use the installed folder from the skill-load message.
-List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read one matching
-`.py` with `read_file` and pass its **text** to `run_python(script=…, packages="ThreeD")`.
+List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read the matching .py example, save a copy in your writable temporary folder and pass its path to `run_python_file` with `packages: ThreeD`.
 The index also links the rendered comparison.
 Bind the inputs named in its header and give the source read access and the destination write access.
 For a fresh revision use a new destination or filename. Keep the saved input for a retry.
@@ -40,21 +39,21 @@ to compare the affected region with the background. Change one cause and recheck
 
 ## Working with scene versions
 
-This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
+This skill grants ThreeD for run_python_file and describe_package, and blender for run_shell_command.
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
-For pixel processing, load images-basics and use a separate run_python call with packages="Pillow" on the saved frame.
+For pixel processing, load images-basics and use a separate run_python_file call with packages="Pillow" on the saved frame.
 Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — the camera and key light are approved”.
-If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new finish hides the engraving, repeat the corrected material edit with `scene="scene (2).m3d"`, the input to that batch. In `run_python`, attach that same file and load it before editing.
+If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new finish hides the engraving, repeat the corrected material edit with `scene="scene (2).m3d"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
 Use the actual names in your feed. If the defect predates this batch, trace it to the last suitable revision. If a summary leaves the contents uncertain, inspect the relevant object or setting in that revision. Start over only when you can identify why the available work cannot be reused.
 
 Prepare materials and environment in bounded groups. Inspect the intended camera after each meaningful look change. Run heavy RAYTRACE, CYCLES and PROGRESSIVE frames with render_scene for its dedicated deadline and progress.
 
 ## Tools you get and their limits
 
-For a longer script, pass its saved path to `run_python_file` with `packages: ThreeD` and the same inputs, attachments and paths you would use inline. For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
 
 - Materials: `set_material_nodes` (a node graph as YAML), `set_texture` (`CHECKER`, `NOISE`, `GRADIENT`, `IMAGE`
   from a file in the working folder).
@@ -706,11 +705,11 @@ deny: []
 
 ## Workflow
 
-**Short script.** Prepare one output composition from a checked scene with a named camera. Use `run_python(packages="ThreeD")`. Attach the checked .m3d and bind `source` in `inputs` to its listed attachment path.
+**Short script.** Prepare one output composition from a checked scene with a named camera. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its visible attachment name.
 
 ```python
 import bpy
-m3d.load(source, replace=True)
+m3d.load(output_dir + "/" + source, replace=True)
 scene = bpy.context.scene
 scene.camera = bpy.data.objects["Cam"]
 scene.render.resolution_x = 960
@@ -742,7 +741,7 @@ Use the original attachment name so the tool can read its pixel format and size.
 ## Heavy frames from a scripted scene
 
 Strongly prefer a separate `render_scene` call for heavy `RAYTRACE`, `CYCLES` or `PROGRESSIVE` frames.
-The render tool has its own longer deadline and can stream previews in its feed. ThreeD inside `run_python`
+The render tool has its own longer deadline and can stream previews in its feed. ThreeD inside `run_python_file`
 shares the script's time and work limits. Its renderer does not publish those previews in the stock Typhon feed.
 A single expensive frame can hit the script deadline even after the scene is ready.
 
@@ -776,7 +775,7 @@ complete pass. Use the report to confirm the actual renderer and sampling.
 
 ## SVG line drawings
 
-Use `m3d.svg()` in `run_python` with `packages="ThreeD"`. Use `describe_package(package="ThreeD", section="bpy_view")` for the method.
+Use `m3d.svg()` in `run_python_file` with `packages="ThreeD"`. Use `describe_package(package="ThreeD", section="bpy_view")` for the method.
 Load the scene first. `edges="feature"` selects shape edges, `hard` selects sharp edges, `silhouette`
 selects outlines, and `all` includes the mesh edges. `hidden_line=True` (the default) removes occluded parts
 of the selected edges. `False` draws the selected edges through the geometry. Pass `path` to save the SVG.
@@ -803,22 +802,28 @@ choice. Agree on the scope with the requester before assigning or writing a cust
 ### Resume a script render from a checkpoint
 
 Use ThreeD for the first preview. In a fresh call, use
-the current visible checkpoint name in `attachments` and point `source` to that file in your feed.
+the current visible checkpoint name in `attachments` and set `source` to the same visible name.
 This run checks the saved camera, then uses an explicit isometric view for comparison.
 
 ~~~yaml
-tool: run_python
-packages: ThreeD
-attachments: panel.m3d
-inputs: "source: /mnt/attachments_in_feed_as_files/agent_example/panel.m3d"
-script: |
+tool: write_file
+path: temp/panel_view.py
+text: |
   import bpy
 
-  m3d.load(source, replace=True)
+  m3d.load(output_dir + "/" + source, replace=True)
   assert bpy.context.scene.camera.name == "Panel camera"
   assert len(bpy.data.objects["Panel"].data.polygons) == 1
   print("checkpoint verified")
   m3d.render(renderer="projection", view="iso", size=(160, 120), path=output_dir + "/panel-iso.png")
+~~~
+
+~~~yaml
+tool: run_python_file
+path: temp/panel_view.py
+packages: ThreeD
+attachments: panel.m3d
+inputs: "source: panel.m3d"
 ~~~
 
 When the small frame is correct, start another call for each higher-quality variant. Give each

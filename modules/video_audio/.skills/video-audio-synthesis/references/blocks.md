@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
-# Synthesis blocks for run_python
+# Synthesis blocks for run_python_file
 
 Save the block once at the top of your .py file, then add the recipe below it. Use `run_python_file` with
-`packages: Pydub` and revise the recipe with `apply_diff`. Every function is plain Python that the run_python language accepts. A signal is a list of floats from -1 to 1
+`packages: Pydub` and revise the recipe with `apply_diff`. Every function is plain Python that Typhon accepts. A signal is a list of floats from -1 to 1
 at 48 kHz; a stereo sound is two such lists of the same length.
 
 Language rules that bite here:
-- Everything is forbidden except what the `run_python` description lists — so no `random`, no classes, no lambdas,
+- Everything is forbidden except what the Typhon language and the package documentation allow — so no `random`, no classes, no lambdas,
   no try/except, no generator expressions (`(... for ...)`): use list comprehensions. `import` works only for what is
   here: `math` and the modules of the declared package (`from pydub import AudioSegment`). Noise comes from
   `noise(n, seed)`: the same seed gives the same sound.

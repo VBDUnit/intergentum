@@ -10,7 +10,7 @@ Identify the exposed layer and the scale at which its features will be seen. Use
 
 ## Choosing an operation
 
-Use `set_material` for a surface finish or `set_material_nodes` for a node graph. Use a script for a rule shared by several assignments. For repeated revisions, save the script in your writable temporary folder and run it with `run_python_file` and `packages: ThreeD`. Inspect the affected lines with `read_file_lines`, edit with `apply_diff` and rerun the same path.
+Use `set_material` for a surface finish or `set_material_nodes` for a node graph. Use a script for a rule shared by several assignments. Save the script in your writable temporary folder and run it with `run_python_file` and `packages: ThreeD`. Inspect the affected lines with `read_file_lines`, edit with `apply_diff` and rerun the same path.
 
 Before writing a manual implementation, use `list_tools()` to find the group, then `list_tools(group=…)` for its tools. For a script, inspect
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
@@ -20,7 +20,7 @@ For an existing model, confirm the expected subject is present. If the scene is 
 
 ## Runnable examples
 
-List the installed skill's `scripts/` with `list_dir`, or open [scripts/INDEX.md](scripts/INDEX.md). Read the matching script and pass its text to `run_python(packages="ThreeD")`. Bind the input scene for reading and a fresh destination for writing. The index includes visual comparisons and alternative finishes.
+List the installed skill's `scripts/` with `list_dir`, or open [scripts/INDEX.md](scripts/INDEX.md). Save a copy of the matching script in your writable temporary folder and pass its path to `run_python_file` with `packages: ThreeD`. Bind the input scene for reading and a fresh destination for writing. The index includes visual comparisons and alternative finishes.
 
 ## Choose a surface
 
@@ -37,7 +37,7 @@ For a black metal surface test a broad reflected panel before changing the base 
 
 ## Tools you get
 
-Use ThreeD through `run_python` and `describe_package`, or the virtual `blender` command. Use a dedicated material tool for an isolated assignment and a viewport proof to inspect its visible coverage.
+Use ThreeD through `run_python_file` and `describe_package`, or the virtual `blender` command. Use a dedicated material tool for an isolated assignment and a viewport proof to inspect its visible coverage.
 
 ```tool-grants
 tools:

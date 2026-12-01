@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # example code
 # Create a diagnostic revision illuminated only by Key among the scene lamps.
-# run_python • packages="ThreeD" • inputs: source = readable path to fill_a_shadow_without_flattening.m3d (or your scene with the named subjects)
+# run_python_file • packages="ThreeD" • inputs: source = readable path to fill_a_shadow_without_flattening.m3d (or your scene with the named subjects)
 # Bind destination to a writable workspace folder in inputs; grant that folder w in paths.
 import bpy, m3d
 # Each run starts fresh. Restore the chosen revision before touching anything.

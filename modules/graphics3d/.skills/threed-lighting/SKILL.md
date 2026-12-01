@@ -22,8 +22,7 @@ Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is una
 ## Runnable examples
 
 When you need a starting point, use the installed folder from the skill-load message.
-List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read one matching
-`.py` with `read_file` and pass its **text** to `run_python(script=…, packages="ThreeD")`.
+List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read the matching .py example, save a copy in your writable temporary folder and pass its path to `run_python_file` with `packages: ThreeD`.
 The index also links the rendered comparison.
 Bind the inputs named in its header and give the source read access and the destination write access.
 For a fresh revision use a new destination or filename. Keep the saved input for a retry.
@@ -39,20 +38,20 @@ to compare the affected region with the background. Change one cause and recheck
 
 ## Working with scene versions
 
-This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
+This skill grants ThreeD for run_python_file and describe_package, and blender for run_shell_command.
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — the key reveals the engraved text”.
-If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the fill washes it out, repeat the corrected fill adjustment with `scene="scene (2).m3d"`, the input to that batch. In `run_python`, attach that same file and load it before editing.
+If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the fill washes it out, repeat the corrected fill adjustment with `scene="scene (2).m3d"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
 Use the actual names in your feed. If the defect predates this batch, trace it to the last suitable revision. If a summary leaves the contents uncertain, inspect the relevant object or setting in that revision. Start over only when you can identify why the available work cannot be reused.
 
 Group related settings of a source. Compare the same camera and exposure across versions. Vary one factor when testing the cause of a lighting defect.
 
 ## Tools
 
-For a longer script, pass its saved path to `run_python_file` with `packages: ThreeD` and the same inputs, attachments and paths you would use inline. For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
 
 Use `create_object` and `modify_object` from `threed-modeling` to place and aim lights and add a ground plane. Use `set_world` and `render_scene` from `threed-rendering` for the environment and test frames. Use the tool descriptions for the available light parameters and pass the selected verified scene name.
 

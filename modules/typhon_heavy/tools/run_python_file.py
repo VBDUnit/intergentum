@@ -156,10 +156,10 @@ def build_descriptor():
     policy = ToolArgument('hidden_script', 'text', dict.fromkeys(languages, 'Policy only. Omit when calling.'),
                           optional=True)
     descriptor.update(name='run_python_file', description=dict.fromkeys(languages,
-                      'Run a saved .py file with run_python. Pass the path and execution options. Omit internal '
-                      'arguments. The script must be shorter than 199205 characters. '
+                      'Run a Python script from file. Pass its .py path. Supply packages, paths, attachments and inputs as needed. '
+                      'Omit internal arguments. The script must be shorter than 199205 characters. '
                       'Read a passed attachment with open(os.path.join(output_dir, name), "rb"). '
-                      'Inspect errors with '
+                      'Write the script once in your writable temporary folder. Inspect failing lines with '
                       'read_file_lines, edit with apply_diff, and run the same path again.'),
                       arguments=(source, *descriptor['arguments'][1:], policy))
     return descriptor

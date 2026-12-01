@@ -79,7 +79,7 @@ to verify their labels and destinations.
   `left` and `top`, it can cover text. Check clearance on the page if you need an overlay.
 - Use `<hr/>` for a line, `<page/>` in the body for a page break, or `<section size="A4-landscape"/>` for a section
   of a different page size. Add a page break when the reader needs it. Check the last paragraph before it.
-- To add an attached picture to a DOCX, use the Documents package in `run_python`. Open the document with
+- To add an attached picture to a DOCX, use the Documents package in `run_python_file`. Open the document with
   `docx.Document(source_path)`, append the picture with `doc.add_picture(image_path)` and give it a caption in the
   next paragraph. Save the result to `output_dir + "/report.docx"`. Use a native `<chart>` if the data must be
   editable in Word.

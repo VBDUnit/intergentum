@@ -13,7 +13,7 @@ Every node may write only to the neighbours you linked it with. Program nodes (s
 agents to count, filter or check, but they only help: **a graph always has agents, and at least two nodes**.
 
 What a graph is NOT:
-- not a way to run a script — one script, or a chain of scripts, is a code tool (`run_python`), not a graph;
+- not a way to run a script — one script, or a chain of scripts, is a code tool (`run_python_file`), not a graph;
 - not a way to give one task to one helper — that is a sub-agent (`create_agent`);
 - not for steps you do not know in advance — then decide as you go.
 
@@ -40,7 +40,7 @@ deny: []
 - Yes: several agents pass work to each other and back — writer ⇄ reviewer → fixer; collector → analyst ⇄ critic →
   summary; players of a game who talk to each other. Steps that need no thinking (format, filter, count, validate)
   are program nodes between them.
-- No: one agent with a clear task does it (`create_agent`); you only need to run code (`run_python`); the steps are
+- No: one agent with a clear task does it (`create_agent`); you only need to run code (`run_python_file`); the steps are
   unknown in advance. `static_graph` refuses a graph of one node or without agents.
 
 ## Checklist

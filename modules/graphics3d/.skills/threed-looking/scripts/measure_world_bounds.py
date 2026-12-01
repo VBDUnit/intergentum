@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # example code
 # Measure the world-aligned extents of the subject after object transforms.
-# run_python • packages="ThreeD" • inputs: source = readable path to prepare_studio_render_scene.m3d (or your scene with the named subjects)
+# run_python_file • packages="ThreeD" • inputs: source = readable path to prepare_studio_render_scene.m3d (or your scene with the named subjects)
 import bpy, m3d
 # Each run starts fresh. Restore the chosen revision before touching anything.
 m3d.load(source, replace=True)

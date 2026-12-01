@@ -12,7 +12,7 @@ latest version. Each successful edit produces a new copy. Use that copy for the 
 Choose how to work:
 - Use one document tool for one supported operation. Locate text with `search_document` and edit the matching
   section with `edit_document`. For Markdown, TXT and other plain-text files use the file tools below.
-- Use `run_python` with `packages: Documents` for related edits. Aim for up to ten small changes you can verify
+- For related scripted edits, save the code in your writable temporary folder and call `run_python_file` with its path and `packages: Documents`. Aim for up to ten small changes you can verify
   together. Open the current version once, apply the changes and save one copy. A loop can cover a whole range.
   If the next change depends on how the previous one looks, render the intermediate copy first.
 - Use `run_shell_command` for standard conversions or PDF assembly. Declare the commands you use, for example
@@ -42,9 +42,9 @@ content when the task requires it.
 
 ## Tools you get and their limits
 
-For a longer script, pass its saved path to `run_python_file` with `packages: Documents` and the same inputs, attachments and paths you would use inline. If your role grants a writable temporary folder, save the script there (for example, `temp/layout.py`). For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/layout.py`). Run its path with `run_python_file`, `packages: Documents`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
 
-- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Use its overview and named sections
+- `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Use its overview and named sections
   to choose supported imports and methods. The current tool description lists the available built-ins and file helpers.
 
 - `create_document` — make Word or PDF from Markdown or pseudo-HTML. Word uses the ordinary layout.
@@ -2401,7 +2401,7 @@ For detailed Word and PowerPoint examples, read `references/docx-layout.md` and 
   `[IGNORED]` warning, check whether the skipped property affects a requirement. If the result meets the
   requirement, continue with that file. Report any required effect that is still missing.
 - [ ] For a supported text, insertion, cell or slide edit, pass the latest attachment name to `edit_document`.
-  For formatting an existing Office object, open that version with the Documents package in `run_python`,
+  For formatting an existing Office object, open that version with the Documents package in `run_python_file`,
   change the relevant paragraphs, cells or shapes, and save a new copy. For Word paragraph spacing see
   “Revise paragraph spacing” in `references/docx-layout.md`.
 - [ ] Reopen the edited copy. Verify the affected content and nearby page breaks, then deliver that version.
@@ -2409,12 +2409,11 @@ For detailed Word and PowerPoint examples, read `references/docx-layout.md` and 
 ## Revise a saved version
 
 For example, to update two cells in an existing workbook, pass its actual visible name in `attachments` and
-`Documents` in `packages` on your `run_python` call. In the script substitute the calling agent's ID and
-that same visible name in the input path, and choose the sheet and addresses from the workbook:
+`Documents` in `packages` on your `run_python_file` call. In the script open that visible name under `output_dir`, and choose the sheet and addresses from the workbook:
 
 ```python
 from openpyxl import load_workbook
-book = load_workbook("/mnt/attachments_in_feed_as_files/<agent id>/<visible name>")
+book = load_workbook(output_dir + "/<visible name>")
 sheet = book["Sales"]
 print("Opened Sales")
 sheet["B7"] = 125

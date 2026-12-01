@@ -24,8 +24,7 @@ At geometry milestones and before delivering a model, survey all six sides in on
 ## Runnable examples
 
 When you need a starting point, use the installed folder from the skill-load message.
-List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read one matching
-`.py` with `read_file` and pass its **text** to `run_python(script=…, packages="ThreeD")`.
+List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read the matching .py example, save a copy in your writable temporary folder and pass its path to `run_python_file` with `packages: ThreeD`.
 The index also links the rendered comparison.
 Bind the inputs named in its header and give the source read access and the destination write access.
 For a fresh revision use a new destination or filename. Keep the saved input for a retry.
@@ -34,20 +33,20 @@ For an inscription on an existing part, load `threed-modeling` and read its `scr
 
 ## Working with scene versions
 
-This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
+This skill grants ThreeD for run_python_file and describe_package, and blender for run_shell_command.
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — the housing is closed”.
-If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the bevel cuts through the thin wall, repeat the corrected bevel with `scene="scene (2).m3d"`, the input to that batch. In `run_python`, attach that same file and load it before editing.
+If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the bevel cuts through the thin wall, repeat the corrected bevel with `scene="scene (2).m3d"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
 Use the actual names in your feed. If the defect predates this batch, trace it to the last suitable revision. If a summary leaves the contents uncertain, inspect the relevant object or setting in that revision. Start over only when you can identify why the available work cannot be reused.
 
 Group known profile and modifier settings. Inspect topology before choosing newly created edges. Resume the version before the modifier if that check fails.
 
 ## Tools you get and their limits
 
-For a longer script, pass its saved path to `run_python_file` with `packages: ThreeD` and the same inputs, attachments and paths you would use inline. For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
 
 - Curves: `create_curve` (points one per line `x y z [kind]`, `closed`, `holes`), `curve_to_mesh` (`EXTRUDE`,
   `REVOLVE`, `SWEEP` along a path, `LOFT` to a second curve, `APEX`).
@@ -930,11 +929,11 @@ deny: []
 
 ## Workflow
 
-**Short script.** On a saved mesh named Housing, set up one editable edge treatment. Use `run_python(packages="ThreeD")`. Attach the checked .m3d and bind `source` in `inputs` to its listed attachment path.
+**Short script.** On a saved mesh named Housing, set up one editable edge treatment. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its visible attachment name.
 
 ```python
 import bpy
-m3d.load(source, replace=True)
+m3d.load(output_dir + "/" + source, replace=True)
 bevel = bpy.data.objects["Housing"].modifiers.new("Edge finish", "BEVEL")
 bevel.width = 0.1
 bevel.segments = 1

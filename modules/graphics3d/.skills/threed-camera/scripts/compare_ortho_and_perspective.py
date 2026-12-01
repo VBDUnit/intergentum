@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # example code
 # Add an orthographic comparison camera at the Hero pose. Request both named cameras.
-# run_python • packages="ThreeD" • inputs: source = readable path to prepare_studio_render_scene.m3d (or your scene with the named subjects)
+# run_python_file • packages="ThreeD" • inputs: source = readable path to prepare_studio_render_scene.m3d (or your scene with the named subjects)
 # Bind destination to a writable workspace folder in inputs; grant that folder w in paths.
 import bpy, m3d
 # Each run starts fresh. Restore the chosen revision before touching anything.

@@ -12,12 +12,12 @@ per iteration. Ask for listening feedback when the task needs a judgement about 
 
 ## Tools you get and their limits
 
-For a longer script, pass its saved path to `run_python_file` with `packages: Pydub` and the same inputs, attachments and paths you would use inline. If your role grants a writable temporary folder, save the script there (for example, `temp/sound.py`). For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/sound.py`). Run its path with `run_python_file`, `packages: Pydub`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
 
-- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
+- `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
 
-- `run_python` with `packages: "Pydub"` — renders the sound: paste the blocks of `references/blocks.md`, then your
+- `run_python_file` with `packages: "Pydub"` — renders the sound from a .py file containing the blocks from `references/blocks.md` followed by your
   recipe; write WAV files under `output_dir`. Scripts are slow: one sound up to about 1 s per call.
 - `audio_measure` — numbers of one sound: `what=summary` first; then `envelope`, `pitch`, `partials`, `stereo`,
   `loudness` as needed. At most 20 s at a time.
@@ -621,7 +621,7 @@ Copy this checklist and tick items as you go:
 
 ## Edge cases
 
-- In a script everything is forbidden except what the `run_python` description lists: no `random`, no lambdas, no
+- In a script everything is forbidden except what the Typhon language and the package documentation allow: no `random`, no lambdas, no
   try/except, no generator expressions; `import` only of `math` and the package's own modules
   (`from pydub import AudioSegment`). The rules are at the top of `references/blocks.md`.
 - A sound longer than about 1 s: render it in parts in separate calls and join them with `audio_concat`.

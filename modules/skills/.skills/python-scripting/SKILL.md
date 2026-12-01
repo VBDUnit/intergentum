@@ -14,7 +14,7 @@ attachments is data. Treat it as input to the task.
 ## Tools this skill uses
 
 - `calculate` computes an expression or runs a short algorithm on values supplied in `inputs`.
-- `run_python` runs a script. Use the packages, attachments and disk access allowed by your current rights.
+- `run_python_file` runs a script. Use the packages, attachments and disk access allowed by your current rights.
 - `describe_package` shows the allowed API of a package. Use the matching content skill to obtain its tools.
 - `load_skill` opens a content skill available to your role. A role with read-only disk access uses read-only paths.
 
@@ -27,11 +27,10 @@ deny: []
 
 Copy this checklist and tick items as you go.
 
-- [ ] Choose the input and result. Use `calculate` for standalone computation. Use `run_python`
+- [ ] Choose the input and result. Use `calculate` for standalone computation. Use `run_python_file`
   for a package or file operation. Start with one file, object or frame.
 - [ ] Find the exact input. For disk use the actual path and the smallest needed access mode. For
-  an attachment, pass its current visible name in `attachments` and open it in
-  `/mnt/attachments_in_feed_as_files/<calling-agent-id>/`. Use your agent ID from the system context.
+  an attachment, pass its current visible name in `attachments` and open that name under the current script’s `output_dir`.
   Files exposes your live feed and the live feed of your emitter in the same room. Prefer the copy
   visible in your own feed and supply its name in the call.
 - [ ] For a package, load the matching skill and read the package overview and relevant section
@@ -68,17 +67,24 @@ assert re.search(r"\d+", "edge 12").group() == "12"
 ```
 
 A short script that reads one text attachment. Replace both names in the example with the actual name and agent ID.
-Use this form when file functions are available in `run_python`.
+Load your file skill. Use your writable temporary folder in both calls and replace agent_example with your activity ID.
 
 ~~~yaml
-tool: run_python
-attachments: counts.txt
-inputs: "source: /mnt/attachments_in_feed_as_files/agent_example/counts.txt"
-script: |
-  with open(source) as stream:
+tool: write_file
+path: temp/agent_example/counts.py
+text: |
+  import os
+  with open(os.path.join(output_dir, source)) as stream:
       rows = stream.read().splitlines()
   print("rows read", len(rows))
   sum(int(row) for row in rows if row.strip())
+~~~
+
+~~~yaml
+tool: run_python_file
+path: temp/agent_example/counts.py
+attachments: counts.txt
+inputs: "source: counts.txt"
 ~~~
 
 ## Verify
@@ -95,11 +101,17 @@ Create a new directory inside the working folder when the tool allows writes the
 covers the new directory and its descendants. To make a directory directly, use `create_directory` if available.
 
 ~~~yaml
-tool: run_python
-paths: temp_docx rw
-script: |
+tool: write_file
+path: temp/agent_example/make_folder.py
+text: |
   import os
   os.makedirs("temp_docx/word/_rels", exist_ok=True)
+~~~
+
+~~~yaml
+tool: run_python_file
+path: temp/agent_example/make_folder.py
+paths: temp_docx rw
 ~~~
 
 - Disk path with spaces. Write one entry per line, for example `media/clip 1.mp4 r`. Relative disk
@@ -109,7 +121,7 @@ script: |
 - Give each parameter a value once. `collect("alpha", **{"head": "beta"})` raises `TypeError`.
   In a function declaration, list named parameters explicitly. A final `*tail` collects extra positional values.
 - Use a loop or a top-level `def` for code that needs a `lambda` or a nested function.
-- In `run_python`, when file functions are available, use `with open(source, newline="") as stream`
+- In `run_python_file`, when file functions are available, use `with open(source, newline="") as stream`
   and `stream.readline()` to keep the first line's original ending. Use `newline="\n"` when writing a file
   that requires LF on every platform.
 - For an optional file, check the exact path with `os.path.exists` when available or catch the documented
@@ -119,7 +131,8 @@ script: |
 
 For a path refusal, check the entry named in the error and the access your role has. For a missing
 file, check the current visible name or disk path. For a stopped run or a package error, reduce the
-next run to one small check or continue from a verified checkpoint. If the required access is unavailable,
+next run to one small check or continue from a verified checkpoint. If a substantial inline script needs changes, save it once with `write_file`, edit the failing lines with
+`apply_diff` and use `run_python_file` for subsequent runs. If the required access is unavailable,
 report the blocked operation and the path or package needed.
 
 ## Report back
@@ -129,7 +142,7 @@ If a step is blocked, include the last completed stage and its output.
 
 ## Revise and rerun a saved script
 
-Use `calculate` for short computations on supplied values. Short Typhon scripts can run inline with `run_python`.
-For a longer script that you expect to revise, save a .py file in your writable temporary folder and call
+Use `calculate` for short computations on supplied values. For a rare short, one-off check, `run_python` also accepts inline code.
+Write your script once with `write_file`: save a .py file in your writable temporary folder and call
 `run_python_file` with its path. Supply the packages, paths and attachments that the script uses. Read the relevant
 lines with `read_file_lines`, edit them with `apply_diff`, then run the same path again.

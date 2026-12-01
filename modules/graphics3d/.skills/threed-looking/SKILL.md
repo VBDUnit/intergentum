@@ -23,8 +23,7 @@ Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is una
 ## Runnable examples
 
 When you need a starting point, use the installed folder from the skill-load message.
-List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read one matching
-`.py` with `read_file` and pass its **text** to `run_python(script=…, packages="ThreeD")`.
+List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read the matching .py example, save a copy in your writable temporary folder and pass its path to `run_python_file` with `packages: ThreeD`.
 The index also links the rendered comparison.
 Bind the inputs named in its header and give the source read access and the destination write access.
 For a fresh revision use a new destination or filename. Keep the saved input for a retry.
@@ -35,7 +34,7 @@ visibility, take one OBJECT-marked view with that camera and read the subject pi
 
 ## Working with scene versions
 
-This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
+This skill grants ThreeD for run_python_file and describe_package, and blender for run_shell_command.
 For a review, load the named attachment and combine related observations in one short script.
 Print the relevant measurements. If a correction is requested, group 2–5 linked edits (at most 10, including loops), save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
@@ -46,7 +45,7 @@ Choose one projection that answers the question. For a planar CAD face, pass its
 
 ## Tools you get and their limits
 
-For a longer script, pass its saved path to `run_python_file` with `packages: ThreeD` and the same inputs, attachments and paths you would use inline. For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
 
 - `get_scene_info` — the object tree with types, poses, materials; with `faces="true"` surfaces and faces under
   short names. `get_object_info` — one object: type and parameters, pose, size, material, modifiers, faces.
@@ -705,11 +704,11 @@ deny: []
 
 ## Workflow
 
-**Short script.** For an inventory question, read the existing scene once and report just the relevant objects. Use `run_python(packages="ThreeD")`. Attach the checked .m3d and bind `source` in `inputs` to its listed attachment path.
+**Short script.** For an inventory question, read the existing scene once and report just the relevant objects. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`. Attach the checked .m3d and bind `source` in `inputs` to its visible attachment name.
 
 ```python
 import bpy
-m3d.load(source, replace=True)
+m3d.load(output_dir + "/" + source, replace=True)
 for obj in bpy.data.objects:
     if obj.type == "CAMERA":
         print(obj.name, obj.data.lens)

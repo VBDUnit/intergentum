@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # example code
 # Chamfer the edges of a single upper face. Inspect its new narrow reflection.
-# run_python • packages="ThreeD" • starts a new fixture
+# run_python_file • packages="ThreeD" • starts a new fixture
 # Bind destination to a writable workspace folder in inputs; grant that folder w in paths.
 import bpy, m3d
 bpy.ops.wm.read_factory_settings(use_empty=True)

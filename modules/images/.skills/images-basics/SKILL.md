@@ -12,9 +12,9 @@ the shape that must read at that size before adding detail.
 
 ## Tools you get and their limits
 
-For a longer script, pass its saved path to `run_python_file` with `packages: Pillow` and the same inputs, attachments and paths you would use inline. If your role grants a writable temporary folder, save the script there (for example, `temp/frames.py`). For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/frames.py`). Run its path with `run_python_file`, `packages: Pillow`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
 
-- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
+- `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
 
 - The `image_*` tools of this module except animation and vector rendering (those come with `images-animation` and
@@ -23,7 +23,7 @@ For a longer script, pass its saved path to `run_python_file` with `packages: Pi
   names the cap).
 - `image_info` and `image_resize` take up to eight images, up to 256 MiB total. Give attachment names one per
   line in `image`. Resize uses the same size rule for every image and returns results in input order.
-- `run_python` with `packages: "Pillow"` — a Pillow script for what the tools do not cover
+- `run_python_file` with `packages: "Pillow"` — a Pillow script for what the tools do not cover
   (`from PIL import Image, ImageDraw`, `with Image.open(path) as img:`); everything is forbidden except what
   `describe_package("Pillow")` lists. Declared `paths` — only inside the working folder.
 - `run_shell_command` with `commands:` from convert, identify, compare, composite, montage, apngasm, apngdis, jp2a,
@@ -2090,9 +2090,9 @@ When a script constructs pixels directly, declare `Pillow` and use `Image.fromby
 size and copy while the source is open. Close both images after checking and saving them.
 
 ~~~yaml
-tool: run_python
-packages: Pillow
-script: |
+tool: write_file
+path: temp/rgb_check.py
+text: |
   from PIL import Image
 
   source = Image.frombytes("RGB", (2, 1), bytes([255, 0, 0, 0, 255, 0]))
@@ -2109,6 +2109,12 @@ script: |
   finally:
       source.close()
       del source
+~~~
+
+~~~yaml
+tool: run_python_file
+path: temp/rgb_check.py
+packages: Pillow
 ~~~
 
 ## Choosing the output format

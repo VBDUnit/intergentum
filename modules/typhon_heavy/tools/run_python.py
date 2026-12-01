@@ -63,7 +63,8 @@ STOPPED_KINDS = frozenset((lib.ErrorKind.BURNOUT, lib.ErrorKind.TIMEOUT, lib.Err
 BROKEN_KINDS = frozenset((lib.ErrorKind.PROTOCOL_VIOLATION, lib.ErrorKind.INTERNAL))
 
 _DESCRIPTION = (
-    'Run a Python script. Everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
+    'For the rare short, one-off check that needs no saved file, you can run code inline here. '
+    'For scripts, save a .py file and use run_python_file. Everything is forbidden except: values (int, float, Decimal, str, bytes, bool, None, '
     'list, dict, set, tuple), if/elif/else, for, while, comprehensions, f-strings, top-level `def` called by '
     'name with defaults and keyword arguments, `dict(name=value)`, `dir(obj)`, `hasattr(obj, name)`, '
     '`getattr(obj, name[, default])` for declared readable members, '
@@ -72,9 +73,9 @@ _DESCRIPTION = (
     '`del`, `print` and `exit(value)`{{#if script_files}}, open() and os for files{{/if}}. The value of the last '
     'expression is returned; `print` output is returned too. In long scripts, use `print` for brief progress '
     'updates and important intermediate results. Print at the end of a stage or before a long operation. '
-    'Avoid printing on every iteration of a hot loop. For a long script you expect to revise, save it in your '
-    'writable temporary folder and use run_python_file. If you need to process many files or pages, '
-    'split them into small batches and process each batch in a separate `run_python` call. '
+    'Avoid printing on every iteration of a hot loop. If an inline script needs revision, save it in your writable '
+    'temporary folder, edit it with apply_diff and rerun it with run_python_file. If you need to process many files or pages, '
+    'split them into small batches and process each batch in a separate run of the saved script. '
     'Use `import re` at module level for regular expressions. In calls, `f(*items, **options)` expands positional '
     'arguments and named arguments from a dict with string keys. You can unpack items and dicts into collection '
     'literals. A top-level `def f(*rest)` collects extra positional arguments in a tuple. Use `a @ b` when a '

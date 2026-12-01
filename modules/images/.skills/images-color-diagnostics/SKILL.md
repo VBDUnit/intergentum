@@ -43,12 +43,12 @@ Use the full path of the input attachment. Replace `<feed-id>` in these examples
 image-scopes card-rgb "/mnt/attachments_in_feed_as_files/<feed-id>/draft.png" "$OUTPUT_DIR/draft-scopes.png" --rect 80x60+20+40 --sampling full
 ```
 
-Run `image-scopes --help` for flags. It prints the summary to stdout. In a Pillow script, save the returned image through the usual file permissions and use the structured readings for comparisons:
+Run `image-scopes --help` for flags. It prints the summary to stdout. For a saved Pillow script, pass draft.png in `attachments`. In the script, save the returned image through the usual file permissions and use the structured readings for comparisons:
 
 ```python
 from PIL import Image
 
-with Image.open("/mnt/attachments_in_feed_as_files/<feed-id>/draft.png") as img:
+with Image.open(output_dir + "/draft.png") as img:
     scope, readings = img.color_scope("card-rgb", rect="80x60+20+40", sampling="full")
     scope.save(output_dir + "/draft-scopes.png")
     print(readings["levels"]["R"])

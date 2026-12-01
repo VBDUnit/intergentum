@@ -11,11 +11,11 @@ Make the intended event clear at its delivery size and speed. Then verify the en
 
 ## Tools you get and their limits
 
-For a longer script, pass its saved path to `run_python_file` with `packages: Pillow` and the same inputs, attachments and paths you would use inline. For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: Pillow`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
 
 - `image_animate` assembles attached pictures in order, with a common duration in milliseconds. It writes APNG from still PNG inputs and GIF when starting with a GIF source.
 - `image_frames` extracts separate PNG pictures for frame inspection. Use `images-basics` for still-image edits.
-- `run_python` with `packages: "Pillow"` uses the documented project facade. Ask `describe_package` for the package overview and relevant section before scripting.
+- `run_python_file` with `packages: "Pillow"` uses the documented project facade. Ask `describe_package` for the package overview and relevant section before scripting.
 - `run_shell_command` can use enabled commands from `apngasm`, `apngdis` and `convert`.
 
 ```tool-grants

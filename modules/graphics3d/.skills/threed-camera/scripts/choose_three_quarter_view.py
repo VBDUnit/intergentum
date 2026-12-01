@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # example code
 # Read the handle opening and the lid by changing only the azimuth.
-# run_python • packages="ThreeD" • inputs: source = readable path to teapot_studio.m3d (or your compatible scene)
+# run_python_file • packages="ThreeD" • inputs: source = readable path to teapot_studio.m3d (or your compatible scene)
 # Bind destination to a writable workspace folder in inputs; give source read access when supplied.
 import bpy, m3d
 m3d.load(source, replace=True)

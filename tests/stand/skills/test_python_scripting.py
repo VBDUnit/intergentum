@@ -17,7 +17,6 @@ from tests.contract.kernel.tools_manager._support import A
 from tests.stand.archives._support import zip_bytes
 from tests.stand.skills._support import COPIES, SkillsStandCase, as_module
 
-FEED = '/mnt/attachments_in_feed_as_files'
 SKILL = 'python-scripting'
 SCRIPT_TOOLS = {'calculate', 'run_python', 'describe_package', 'run_shell_command'}
 
@@ -51,7 +50,7 @@ class PythonScriptingStand(SkillsStandCase):
         return agent
 
     def rights(self, agent):
-        headers = tuple(f'tool: {name}\n' for name in SCRIPT_TOOLS | {'load_skill'})
+        headers = tuple(f'tool: {name}\n' for name in SCRIPT_TOOLS | {'load_skill', 'run_python_file'})
         return {record['tool']: record for message in self.acts.kernel_get_feed_snapshot_non_atomic(agent).messages
                 if any(key.name == 'type' and value == 'tool' for key, value in message.meta)
                 for chunk in message.chunks if hasattr(chunk, 'text') and chunk.text.startswith(headers)
@@ -96,7 +95,7 @@ class PythonScriptingStand(SkillsStandCase):
         return result
 
     async def test_stock_roles_load_without_changing_script_rights(self):
-        calculate, read = examples('skills', SKILL, '## Workflow')
+        calculate, save, read = examples('skills', SKILL, '## Workflow')
         rights = importlib.import_module('modules.roles.build.rights')
         roles_state = importlib.import_module('modules.roles.state')
         config = roles_state.SETTINGS.descriptions
@@ -112,7 +111,8 @@ class PythonScriptingStand(SkillsStandCase):
                 previous = self.rights(agent)
                 grants = [grant for grant in self.grants_of(agent) if grant.tool in SCRIPT_TOOLS]
                 self.assertIn(SKILL, previous['load_skill']['description'])
-                self.assertIn('Run a Python script.', previous['run_python']['description'])
+                self.assertTrue(previous['run_python']['description'].startswith('For the rare short, one-off check'))
+                self.assertTrue(previous['run_python_file']['description'].startswith('Run a Python script from file.'))
                 for lang in ('en', 'ru'):
                     for lod in (0.0, 0.5, 1.0):
                         for tool in SCRIPT_TOOLS.intersection(previous) - {'describe_package', 'run_shell_command'}:
@@ -122,7 +122,7 @@ class PythonScriptingStand(SkillsStandCase):
                             self.assertIn('Call methods with `obj.method(...)`', description)
                             self.assertIn('Use `import re` at module level', description)
                             self.assertIn('f(*items, **options)', description)
-                            self.assertIn('Run a Python script.' if tool == 'run_python' else 'Calculate an expression',
+                            self.assertIn('For the rare short, one-off check' if tool == 'run_python' else 'Calculate an expression',
                                           description)
                             if tool == 'run_python':
                                 self.assertIn('Save deliverables under `output_dir`', description)
@@ -140,8 +140,12 @@ class PythonScriptingStand(SkillsStandCase):
                 if 'calculate' in previous:
                     answer = await self.run_example(agent, calculate)
                     self.assertIn('21', self.text(answer))
+                await self.load_skill(agent, 'files-read' if name == 'reviewer' else 'files')
+                path = save['path'].replace('agent_example', agent.value)
+                self.assertEqual(read['path'], save['path'])
+                await self.run_example(agent, save, path=path)
                 self.attach(agent, 'counts', 'txt', b'7\n8\n')
-                answer = await self.run_example(agent, read, inputs=read['inputs'].replace('agent_example', agent.value))
+                answer = await self.run_example(agent, read, path=path)
                 self.assertIn('rows read 2', self.text(answer))
                 self.assertIn('15', self.text(answer))
                 if name == 'reviewer':
@@ -162,9 +166,11 @@ class PythonScriptingStand(SkillsStandCase):
         await self.load_skill(agent, 'threed-rendering')
         help_text = await self.call_from_feed(agent, 'describe_package', package='ThreeD', section='bpy_edit')
         self.assertIn('from_pydata', self.text(help_text))
-        build, = examples('graphics3d', 'threed-modeling', '### Check a small custom mesh')
-        resume, = examples('graphics3d', 'threed-rendering', '### Resume a script render')
+        await self.load_skill(agent, 'files')
+        save_build, build = examples('graphics3d', 'threed-modeling', '### Check a small custom mesh')
+        save_resume, resume = examples('graphics3d', 'threed-rendering', '### Resume a script render')
         self.attach(agent, 'panel', 'm3d', b'older checkpoint')
+        await self.run_example(agent, save_build)
         answer = await self.run_example(agent, build)
         self.assertIn('panel checked 1 Slate', self.text(answer))
         panel, = [chunk for chunk in answer.chunks if isinstance(chunk, BinaryChunk)
@@ -178,22 +184,26 @@ class PythonScriptingStand(SkillsStandCase):
                        for activity, message in self._last.items())
 
         self.assertTrue(await self.wait_for(build_feed_closed, CHILD_DEADLINE), 'build tool feed was not removed')
+        await self.run_example(agent, save_resume)
         final = await self.run_example(agent, resume, attachments=panel.visible_name,
-                                       inputs=f'source: {FEED}/{agent.value}/{panel.visible_name}')
+                                       inputs=f'source: {panel.visible_name}')
         self.assertIn('checkpoint verified', self.text(final))
         self.assertTrue(any(chunk.visible_name == 'panel-iso.png' for chunk in final.chunks
                             if isinstance(chunk, BinaryChunk)))
         for wrong_script, reason in (
-                (build['script'].replace('[(0, 1, 2)]', '[(0, 1, 3)]'), 'vertex index out of range'),
-                (build['script'].replace('append(bpy.data.materials["Slate"])', 'append("Slate")'),
+                (save_build['text'].replace('[(0, 1, 2)]', '[(0, 1, 3)]'), 'vertex index out of range'),
+                (save_build['text'].replace('append(bpy.data.materials["Slate"])', 'append("Slate")'),
                  'materials.append takes a material')):
-            refused = await self.run_example(agent, build, script=wrong_script)
+            await self.run_example(agent, save_build, text=wrong_script)
+            refused = await self.run_example(agent, build)
             self.assertIn(reason, self.text(refused))
 
     async def test_worker_runs_image_video_and_archive_examples(self):
         agent = await self.role('worker')
         await self.load_skill(agent, 'images-basics')
-        image, = examples('images', 'images-basics', '## Create a tiny PNG from RGB bytes')
+        await self.load_skill(agent, 'files')
+        save_image, image = examples('images', 'images-basics', '## Create a tiny PNG from RGB bytes')
+        await self.run_example(agent, save_image)
         result = await self.run_example(agent, image)
         png, = [chunk for chunk in result.chunks if isinstance(chunk, BinaryChunk)
                 and chunk.visible_name == 'rgb-check.png']
@@ -203,30 +213,31 @@ class PythonScriptingStand(SkillsStandCase):
         self.assertEqual(bytes(pixels.data), bytes([0, 0, 255, 0, 255, 0]))
 
         await self.load_skill(agent, 'video-audio-basics')
-        disk, feed = examples('video_audio', 'video-audio-basics', '## Read one frame with OpenCV')
+        save_frame, disk, feed = examples('video_audio', 'video-audio-basics', '## Read one frame with OpenCV')
         folder = Path(self.workspace, 'media')
         folder.mkdir(exist_ok=True)
         source = Path(ROOT, 'tests/stand/video_audio/golden/video.mp4').read_bytes()
         (folder / 'clip 1.mp4').write_bytes(source)
         self.addCleanup((folder / 'clip 1.mp4').unlink)
         self.attach(agent, 'clip 1', 'mp4', source, 'video/mp4')
-        for call in (disk, dict(feed, script=disk['script'],
-                                inputs=feed['inputs'].replace('agent_example', agent.value))):
+        await self.run_example(agent, save_frame)
+        for call in (disk, feed):
             answer = await self.run_example(agent, call)
             self.assertIn('frame saved', self.text(answer))
             self.assertTrue(any(chunk.visible_name.startswith('frame') for chunk in answer.chunks
                                 if isinstance(chunk, BinaryChunk)))
         denied = await self.run_example(agent, disk, paths='media/missing.mp4 r',
-                                        inputs='input_path: media/missing.mp4')
+                                        inputs=disk['inputs'].replace('clip 1.mp4', 'missing.mp4'))
         self.assertIn('Video could not be opened.', self.text(denied))
 
         await self.load_skill(agent, 'archives-basics')
-        script, shell = examples('archives', 'archives-basics', '## Scripts and commands')
+        save_script, script, shell = examples('archives', 'archives-basics', '## Scripts and commands')
         folder = Path(self.workspace, 'zip сиквенсы')
         folder.mkdir(exist_ok=True)
         archive = folder / 'Пролёт.zip'
         archive.write_bytes(zip_bytes({'frame.txt': b'one frame'}))
         self.addCleanup(archive.unlink)
+        await self.run_example(agent, save_script)
         for call in (script, dict(shell, line=shell['line'].replace('C:/Work', Path(self.workspace).as_posix()))):
             answer = await self.run_example(agent, call)
             self.assertIn('frame.txt', self.text(answer))

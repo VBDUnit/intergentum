@@ -28,8 +28,7 @@ At geometry milestones and before delivering a model, survey all six sides in on
 ## Runnable examples
 
 When you need a starting point, use the installed folder from the skill-load message.
-List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read one matching
-`.py` with `read_file` and pass its **text** to `run_python(script=…, packages="ThreeD")`.
+List its `scripts/` with `list_dir`, or read `scripts/INDEX.md` directly. Read the matching .py example, save a copy in your writable temporary folder and pass its path to `run_python_file` with `packages: ThreeD`.
 The index also links the rendered comparison.
 Bind the inputs named in its header and give the source read access and the destination write access.
 For a fresh revision use a new destination or filename. Keep the saved input for a retry.
@@ -38,23 +37,23 @@ For editable lettering, read [the file-loading example](scripts/load_font_file_w
 
 ## Working with scene versions
 
-This skill grants ThreeD for run_python and describe_package, and blender for run_shell_command.
+This skill grants ThreeD for run_python_file and describe_package, and blender for run_shell_command.
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
 Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
-For pixel processing, load images-basics and use a separate run_python call with packages="Pillow" on the saved frame.
+For pixel processing, load images-basics and use a separate run_python_file call with packages="Pillow" on the saved frame.
 Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — both supports stand on the floor”.
-If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new crossbar intersects a support, repeat the corrected crossbar placement with `scene="scene (2).m3d"`, the input to that batch. In `run_python`, attach that same file and load it before editing.
+If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new crossbar intersects a support, repeat the corrected crossbar placement with `scene="scene (2).m3d"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
 Use the actual names in your feed. If the defect predates this batch, trace it to the last suitable revision. If a summary leaves the contents uncertain, inspect the relevant object or setting in that revision. Start over only when you can identify why the available work cannot be reused.
 
 Keep one script focused on a testable group such as creating, placing and assigning a material to a component. Start the next group from its saved attachment. Use CAD when dimensions, construction history or solid exchange determine acceptance.
 
 ## Tools you get and their limits
 
-For a longer script, pass its saved path to `run_python_file` with `packages: ThreeD` and the same inputs, attachments and paths you would use inline. If your role grants a writable temporary folder, save the script there (for example, `temp/scene.py`). For scripts you may edit, inspect the failing lines with `read_file_lines`, apply the change with `apply_diff` and rerun the same file.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/scene.py`). Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
 
-- `describe_package` — documentation for the same packages allowed in `run_python.packages`. Before using a
+- `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
 
 - Scene: `scene_new` (unit — metres per scene unit: `0.001` for millimetres), `get_scene_info`, `get_object_info`,
@@ -65,7 +64,7 @@ For a longer script, pass its saved path to `run_python_file` with `packages: Th
 - Colour: `set_material` (or `faces=` for some faces only).
 - Look and check: `get_viewport_screenshot`, `render_preview` (look at one object close up, nothing changes),
   `analyze_model` (measures, contacts, problems).
-- Python scripts `run_python(packages="ThreeD", …)` for procedural work and the `blender` shell command for
+- Python scripts `run_python_file(packages="ThreeD", …)` for procedural work and the `blender` shell command for
   documented CLI operations (below).
 - Paths only inside the working folder or the allowed feed directories. Curves, modifiers, mesh cleanup → load `threed-detailing`;
   material nodes, textures, world, cameras, final render → load `threed-rendering`.
@@ -1397,7 +1396,7 @@ Choose a method from the requirements before making geometry.
 - **Organic or visual form.** Start with a mesh primitive. Refine it with named faces or use `threed-detailing`
   for curves, sweeps and mesh modifiers. The vase workflow there is a starting point for a revolved shape.
 - **Repeated or recursive form.** Use `duplicate_object` for a regular row. For a rule with variable
-  placements or recursion, use `run_python` with `ThreeD` and a small, bounded group at a time.
+  placements or recursion, use `run_python_file` with `ThreeD` and a small, bounded group at a time.
 
 Before writing code, look for the relevant skill and an existing operation. When a task moves to another
 content type, load its skill. Use `images-basics` for typed RAW raster frames and `images-vector` for SVG
@@ -1407,7 +1406,7 @@ and save PNG. Save RAW only on an explicit user request.
 ## Workflow
 
 
-**Short script.** Block out two supports on a new scene using their specified spacing. Use `run_python(packages="ThreeD")`.
+**Short script.** Block out two supports on a new scene using their specified spacing. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`.
 
 ```python
 import bpy
@@ -1464,9 +1463,9 @@ thin or hidden feature (a frame corner, a hole, a joint), use a targeted view fo
 
 Use small groups with a version you can return to. Request `describe_package(package="ThreeD")`, then its relevant
 section before choosing the `bpy`, `cadquery`, `trimesh` or `m3d` facade.
-- Give `run_python` the scene attachment and `packages="ThreeD"`. Resume the scene with `m3d.load(path, replace=True)` when the
-  chosen facade supports the planned edits on loaded objects. For a scene in your feed, use its absolute path,
-  for example `m3d.load("/mnt/attachments_in_feed_as_files/<your id>/bracket (4).m3d", replace=True)`. At the end of the batch
+- Give `run_python_file` the scene attachment and `packages="ThreeD"`. Resume the scene with `m3d.load(path, replace=True)` when the
+  chosen facade supports the planned edits on loaded objects. For a scene in your feed, pass its visible name in `attachments`,
+  for example `m3d.load(output_dir + "/bracket (4).m3d", replace=True)`. At the end of the batch
   save the scene with `m3d.save(output_dir + "/checkpoint.m3d")`, then print the bounded summary from
   `m3d.report()`. For the full journal use `m3d.report(max_bytes=0)` and write it to a file. Check the relevant view
   on that attachment or end the script with
@@ -1527,9 +1526,9 @@ Read the `bpy_edit` section of `describe_package(package="ThreeD")`. Make a sing
 vertices and check its material and socket names before expanding the mesh.
 
 ~~~yaml
-tool: run_python
-packages: ThreeD
-script: |
+tool: write_file
+path: temp/panel.py
+text: |
   import bpy
 
   bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1557,6 +1556,12 @@ script: |
   m3d.render(renderer="projection", size=(160, 120), path=output_dir + "/panel-preview.png")
 ~~~
 
+~~~yaml
+tool: run_python_file
+path: temp/panel.py
+packages: ThreeD
+~~~
+
 Use the delivered `.m3d` for the next run in `threed-rendering`. Use `.glb` through the documented
 export and import operations when exchanging model geometry.
 
@@ -1575,7 +1580,7 @@ print(m3d.report())
 
 Call `get_viewport_screenshot(scene="row-a.m3d", views="sides", level="OBJECT", markup="true")`.
 Confirm the four spheres form a row in the top view and check their sizes separately. In a fresh run, start
-empty, load the checked attachment from `/mnt/attachments_in_feed_as_files/<your id>/row-a.m3d`, and build
+empty, load the checked attachment from `output_dir + "/row-a.m3d"`, and build
 the next row before saving to a new name.
 
 ## Verify

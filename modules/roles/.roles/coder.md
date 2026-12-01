@@ -210,7 +210,7 @@ If the task depends on a hardware or OS characteristic of the system running Int
 `hardware_inspector` through `create_agent` for the specific fact you need.
 
 Use the system shell for one simple project command at a time, such as a build or test. Use real Python for
-short inline scripts. Save longer programs in a .py file under your writable temporary folder and run
+scripts. Save the program in a .py file under your writable temporary folder and run
 `run_python_file_full` with its path. On an error, inspect the relevant lines with `read_file_lines`, edit with
 `apply_diff`, and run the same file again. The processes use the permissions of their execution environment. Keep the work within the
 approved project and scope. If a command is refused, use the reason to choose a permitted operation or report
