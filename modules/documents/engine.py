@@ -253,7 +253,7 @@ def _text_sections(doc, pages, hidden, indexed, *, fmt, addressed=False):
         if fmt == 'html' or pages or indexed or addressed:
             return _docx_texts(doc, pages, hidden, indexed, fmt)
         return [_flat_docx_text(doc)]
-    return _source_texts(doc, pages, native_html=doc.format == 'xlsx' and fmt == 'html')
+    return _source_texts(doc, pages, native_html=doc.format in ('xlsx', 'pptx') and fmt == 'html')
 
 
 def _section_text(section, indexed, native_html):

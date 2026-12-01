@@ -19718,11 +19718,17 @@ class _PptxSlide:
         "text": "событие разбора: оплачено разборщиком (по длине куска)",
     }
 
-    def __init__(self, budget, theme=None, source_tables=False):
+    def __init__(self, budget, theme=None, source_tables=False, html_links=None):
         self.b = budget
         self.theme = theme or {}
         self.seq = []
         self.source_tables = source_tables
+        self.html_links = html_links
+        self.shape_id = ""
+        self._run_link = ""
+        self._html_run = []
+        self._align = ""
+        self._run_underline = self._run_strike = ""
         self.table_number = 0
         self._in_text = False
         self._cell_paragraphs = 0
@@ -19765,11 +19771,16 @@ class _PptxSlide:
         ln = _ln(name)
         if ln == "t":
             self._in_text = True
+        if ln in ("sp", "graphicFrame", "cxnSp", "pic"):
+            self.shape_id = ""
+            self._is_ph_title = False
+        if ln == "cNvPr":
+            self.shape_id = _attr(attrs, "id") or ""
         if ln == "sp":
             self._shape_is_vec = True
         elif ln in ("pic", "cxnSp"):
             self._shape_is_vec = False
-        if ln == "spPr" and self._shape_is_vec and not self.source_tables:
+        if ln == "spPr" and self._shape_is_vec and not self.source_tables and self.html_links is None:
             if self._in_sppr == 0:
                 self._sink = _DrawingmlShape(self.b, self.theme)
                 self._shape_n += 1
@@ -19785,22 +19796,36 @@ class _PptxSlide:
             self._txt_depth += 1
         elif ln == "p":
             if self._cell is not None:
-                if self._cell_paragraphs:
+                if self._cell_paragraphs and self.html_links is None:
                     self._cell.append("\n")
                 self._cell_paragraphs += 1
             self._para_open = True
+            self._align = ""
             self._lvl = 0
             self._para_buf = []
         elif ln == "pPr":
+            self._align = _attr(attrs, "algn") or ""
             lv = _attr(attrs, "lvl")
             if lv:
                 self._lvl = _small_int(lv, 0)
-        elif ln == "r":
+        elif ln in ("r", "fld", "br"):
+            self._html_run = []
+            self._run_link = ""
+            self._run_underline = self._run_strike = ""
             self._bold = False
             self._italic = False
             self._run_sz = None
             self._run_color = None
+            if ln == "br":
+                if self.html_links is not None:
+                    self._para_buf.append("<br/>")
+                elif self._cell is not None:
+                    self._cell.append("\n")
+        elif ln == "hlinkClick" and self._in_rpr and self.html_links is not None:
+            self._run_link = self.html_links.get(_rel_id(attrs), "")
         elif ln == "rPr":
+            self._run_underline = _attr(attrs, "u") or ""
+            self._run_strike = _attr(attrs, "strike") or ""
             b = _attr(attrs, "b")
             i = _attr(attrs, "i")
             self._bold = b in ("1", "true")
@@ -19813,7 +19838,7 @@ class _PptxSlide:
             # цвет текста внутри rPr (первый srgbClr = цвет заливки прогона)
             if self._run_color is None:
                 self._run_color = _attr(attrs, "val")
-        elif ln == "blip" and not self.source_tables:
+        elif ln == "blip" and not self.source_tables and self.html_links is None:
             e = _attr(attrs, "embed") or _attr(attrs, "link")
             if e:
                 self.seq.append((_IMG_REF, e))
@@ -19822,8 +19847,6 @@ class _PptxSlide:
             if self._in_tbl == 1:
                 self.table_number += 1
                 self._rows = []
-        elif ln == "br" and self._cell is not None:
-            self._cell.append("\n")
         elif ln == "tr":
             if self._in_tbl == 1:
                 self._row = []
@@ -19856,12 +19879,64 @@ class _PptxSlide:
             if s.strip():
                 self._hidden_findings.append(Finding(kind, s, ""))
             return
-        if self._cell is not None:
+        if self.html_links is not None and self._para_open:
+            self.b.charge(len(s))
+            self.charged += len(s)
+            self._html_run.append(s)
+        elif self._cell is not None:
             self.b.charge(len(s))
             self.charged += len(s)
             self._cell.append(s)
         elif self._para_open:
             self._para_buf.append(self._wrap(md_escape(s)))
+
+    def _html_finish_run(self):
+        self.b.stress(1)
+        if not self._html_run:
+            return
+        text = _esc_text("".join(self._html_run))
+        self._html_run.clear()
+        css = []
+        if self._bold:
+            css.append("font-weight:bold")
+        if self._italic:
+            css.append("font-style:italic")
+        if self._run_sz and self._run_sz > 0:
+            css.append("font-size:%gpt" % (self._run_sz / 100))
+        rgb = parse_hex_rgb(self._run_color)
+        if rgb is not None:
+            css.append("color:" + _rgb_to_hex(*rgb))
+        decorations = []
+        if self._run_underline not in ("", "none"):
+            decorations.append("underline")
+        if self._run_strike not in ("", "noStrike"):
+            decorations.append("line-through")
+        if decorations:
+            css.append("text-decoration:" + " ".join(decorations))
+        if css:
+            text = '<span style="%s">%s</span>' % (";".join(css), text)
+        if self._run_link:
+            attr = html_link_attribute(self._run_link)
+            text = '<a %s="%s">%s</a>' % (attr, _esc_attr(self._run_link), text)
+        self._para_buf.append(text)
+
+    def _html_paragraph(self):
+        self.b.stress(1)
+        body = "".join(self._para_buf)
+        tag = "h2" if self._is_ph_title and self._cell is None else "p"
+        attrs = ""
+        if self.shape_id and self._cell is None:
+            attrs += ' data-shape="%s"' % _esc_attr(self.shape_id)
+        align = {"l": "left", "r": "right", "ctr": "center", "just": "justify"}.get(self._align)
+        if align:
+            attrs += ' style="text-align:%s"' % align
+        if self._lvl:
+            attrs += ' data-level="%d"' % self._lvl
+        para = "<%s%s>%s</%s>" % (tag, attrs, body, tag)
+        if self._cell is not None:
+            self._cell.append(para)
+        elif body:
+            self._emit(para)
 
     def _wrap(self, esc):
         self.b.stress(1)
@@ -19877,6 +19952,8 @@ class _PptxSlide:
         ln = _ln(name)
         if ln == "t":
             self._in_text = False
+            if self.html_links is not None:
+                self._html_finish_run()
         if self._in_sppr > 0 and self._sink is not None:
             self._sink.end(name)
         if ln == "spPr" and self._in_sppr > 0:
@@ -19898,7 +19975,9 @@ class _PptxSlide:
         elif ln == "txBody":
             self._txt_depth -= 1
         elif ln == "p":
-            if self._cell is None:
+            if self.html_links is not None:
+                self._html_paragraph()
+            elif self._cell is None:
                 line = "".join(self._para_buf)
                 if line.strip():
                     if self._is_ph_title:
@@ -19932,6 +20011,13 @@ class _PptxSlide:
         if ncol == 0:
             return
 
+        if self.html_links is not None:
+            attrs = ' data-table="%d"' % self.table_number
+            if self.shape_id:
+                attrs += ' data-shape="%s"' % _esc_attr(self.shape_id)
+            html = "".join("<tr>" + "".join("<td>" + cell + "</td>" for cell in row) + "</tr>" for row in rows)
+            self._emit("<table%s>%s</table>" % (attrs, html))
+            return
         if self.source_tables:
             size = len(rows) * ncol + sum(len(value) for row in rows for value in row)
             self.b.charge(size)
@@ -19954,9 +20040,9 @@ class _PptxSlide:
         self._emit("\n".join(lines) + "\n\n")
 
 
-def _parse_slide(budget, xml, theme=None, source_tables=False):
+def _parse_slide(budget, xml, theme=None, source_tables=False, html_links=None):
     budget.stress(1)
-    sl = _PptxSlide(budget, theme, source_tables)
+    sl = _PptxSlide(budget, theme, source_tables, html_links)
     _safe_xml(budget, xml, sl.start, sl.end, sl.text)
     return sl.seq, sl.charged, sl._hidden_findings
 
@@ -20031,9 +20117,11 @@ def produce_pptx(budget, data, cfg):
             spath = prels[rid][1]
             if spath not in names:
                 continue
+            links = {} if cfg.source_html else None
+            srels = {} if cfg.source_tables else _load_rels(budget, zf, spath, names, hyperlink_targets=links)
             xml = _read_member(budget, zf, spath)
             try:
-                seq, charged, hidden_findings = _parse_slide(budget, xml, theme, cfg.source_tables)
+                seq, charged, hidden_findings = _parse_slide(budget, xml, theme, cfg.source_tables, links)
             finally:
                 budget.release(len(xml))
             try:
@@ -20042,10 +20130,11 @@ def produce_pptx(budget, data, cfg):
                         if isinstance(item, SourceTable):
                             yield item, 0  # хранится и оплачена в seq до конца слайда
                     continue
-                srels = _load_rels(budget, zf, spath, names)
                 builder = _BlockBuilder(budget, cfg)
                 for item in seq:
-                    if isinstance(item, tuple) and item[0] is _IMG_REF:
+                    if cfg.source_html:
+                        yield HtmlBlock(item), 0
+                    elif isinstance(item, tuple) and item[0] is _IMG_REF:
                         for bs in builder.flush():
                             yield bs
                         e = item[1]
@@ -20081,7 +20170,9 @@ def produce_pptx(budget, data, cfg):
                     for bs in builder.flush():
                         yield bs
                     mark = finding_mark(finding, mode, cfg)
-                    if mark:
+                    if mark and cfg.source_html:
+                        yield HtmlBlock(mark), 0
+                    elif mark:
                         for bs in builder.add_text("\n" + mark + "\n"):
                             yield bs
                 for bs in builder.flush():
@@ -20096,7 +20187,7 @@ def produce_pptx(budget, data, cfg):
                     finding = Finding("notes", note, "")
                     txt = finding_mark(finding, nmode, cfg) + "\n\n"
                     budget.charge(len(txt))
-                    yield (TextBlock(txt), len(txt))
+                    yield (HtmlBlock(txt) if cfg.source_html else TextBlock(txt)), len(txt)
     finally:
         zf.close()
 

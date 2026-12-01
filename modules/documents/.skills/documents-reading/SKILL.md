@@ -1447,6 +1447,12 @@ their fraction and color in `data-bar` and `data-bar-color`. Icon sets expose `d
 `data-icon-index`. Use the rendered sheet for drawings and graphic placement. Expression rules that require
 an Excel formula evaluator are outside both previews.
 
+For PowerPoint, use `read_document(format="html", pages="2")` to inspect slide 2.
+The section carries its slide number in `data-slide`. Use the heading for an explicitly marked title,
+`data-shape` for the source shape, and `data-table` for the table number on that slide.
+Paragraphs inside a cell preserve line breaks, stored field text, external text links and direct run formatting.
+Use the rendered slide to check placement and inherited appearance.
+
 In SafeShell, `pdfinfo` gives the page count and available metadata. `pdftotext -f 3 -l 5 input.pdf -` sends a page range
 to the next command. Add `-layout` to keep the spacing between columns. `pdftoppm -png`, `pdftocairo -svg` and `pdfimages -png` handle page rendering and embedded images. Use `--help`
 on the applicable command for its supported flags. Use stdout for text or get a Markdown attachment with `convert_document`. This skill grants read access to declared paths.

@@ -558,6 +558,46 @@ class ReadingStand(DocumentsStandCase):
         self.assertTrue({'#345678', '#123456'} <= {node.get('fill') for node in svg.iter()})
 
 
+    async def test_pptx_html_retains_slide_shape_paragraphs_and_table_runs(self):
+        raw = self.engine.create('<presentation><slide><h1>First</h1></slide><slide><h1>Second</h1>'
+                                 '<p>Details</p>'
+                                 '<table><tr><td>**A** &amp; B</td></tr></table></slide></presentation>',
+                                 to='pptx', markup='html')
+        def change_slide(xml):
+            xml = xml.replace(b'</a:rPr><a:t>Details',
+                              b'<a:hlinkClick r:id="rIdExternal"/></a:rPr><a:t>Details')
+            return xml.replace(b'**A** &amp; B</a:t></a:r>',
+                               b'**A** &amp; B</a:t></a:r><a:br/><a:fld id="{X}" type="custom">'
+                               b'<a:rPr b="1" i="1" sz="2300"><a:solidFill><a:srgbClr val="234567"/>'
+                               b'</a:solidFill></a:rPr><a:t>Field</a:t></a:fld></a:p>'
+                               b'<a:p><a:r><a:t>&lt;Next&gt;</a:t></a:r>')
+        data = rewrite_ooxml(raw, 'ppt/slides/slide2.xml', change_slide)
+        data = rewrite_ooxml(data, 'ppt/slides/_rels/slide2.xml.rels', lambda xml: xml.replace(
+            b'</Relationships>', b'<Relationship Id="rIdExternal" '
+            b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
+            b'Target="https://example.org/a?x=1&amp;y=2" TargetMode="External"/></Relationships>'))
+        source = (self.chunk(data, PPTX, 'pptx'),)
+        read = await self.text('read_document', file_path=source, format='html', pages='2')
+        export = (await self.answer('convert_document', file_path=source, to='html'))[0]
+        all_slides = ET.fromstring('<root>' + (await self.body(export)).decode() + '</root>')
+        self.assertEqual([s.get('data-slide') for s in all_slides], ['1', '2'])
+        for slide in (ET.fromstring(read), all_slides[1]):
+            self.assertEqual(slide.get('data-slide'), '2')
+            self.assertEqual(slide.find('h2').text, 'Second')
+            link = slide.find('.//p/a')
+            self.assertEqual(link.get('href'), 'https://example.org/a?x=1&y=2')
+            self.assertEqual(''.join(link.itertext()), 'Details')
+            table = slide.find('table')
+            self.assertEqual(table.get('data-table'), '1')
+            self.assertTrue(table.get('data-shape'))
+            first, second = table.findall('.//td/p')
+            self.assertIsNotNone(first.find('br'))
+            self.assertEqual(''.join(first.itertext()), '**A** & BField')
+            field = next(s for s in first.iter('span') if s.text == 'Field')
+            for css in ('font-weight:bold', 'font-style:italic', 'color:#234567', 'font-size:23pt'):
+                self.assertIn(css, field.get('style'))
+            self.assertEqual(''.join(second.itertext()), '<Next>')
+
     async def test_native_table_cells_and_addresses(self):
         table = '<table at="D5"><tr><td>A|B</td><td>**x**</td></tr><tr><td>---</td><td>line1</td></tr></table>'
         for fmt, mime, body, part, address in (
