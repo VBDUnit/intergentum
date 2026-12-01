@@ -93,7 +93,7 @@ def _subscriptions(ctx):
     subscriptions.append(ctx.kernel_subscribe_atomic(SNAPSHOT_LOADED, lifecycle.on_snapshot_loaded, FORM_SYNC, 0))
     subscriptions.append(ctx.kernel_subscribe_atomic(WORLD_RESUMED, lifecycle.on_world_resumed, FORM_SYNC, 0))
     from kernel.modules import MODULE_SETTINGS_CHANGED
-    subscriptions.append(ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_editor_settings_changed, FORM_SYNC, 0))
+    subscriptions.append(ctx.kernel_subscribe_atomic(MODULE_SETTINGS_CHANGED, settings.on_settings_changed, FORM_SYNC, 0))
     state.SUBSCRIPTIONS = tuple(subscriptions)
 
 

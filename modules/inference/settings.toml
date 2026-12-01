@@ -3,11 +3,12 @@
 # Модуль инференса (архитектура модуля inference §13; ТЗ 2.2 §4).
 # Ключи верхнего уровня — до первой секции (TOML).
 #@ title = { ru = "Провайдер по умолчанию", en = "Default provider" }
-#@ help = { ru = "Кто отвечает агентам, у которых провайдер не задан. Поставка — LM Studio на этой машине: другого умолчания нет.", en = "Who answers agents that have no provider set. Shipped default — LM Studio on this machine: there is no other default." }
+#@ help = { ru = "Кто отвечает агентам, у которых провайдер не задан. При первом запуске провайдера выбирает пользователь. Выбор уже загруженного провайдера действует сразу.", en = "Who answers agents that have no provider set. On first launch the user chooses the provider. Selecting an already loaded provider takes effect immediately." }
 #@ type = "ref"
 #@ ref = "inference.provider"
-#@ default = "lmstudio"
-default_provider = "lmstudio"
+#@ default = ""
+#@ apply = "hot"
+default_provider = ""
 
 #@ title = { ru = "Использовать WYSWYG", en = "Use WYSIWYG" }
 #@ help = { ru = "Показывать оформление при редактировании сообщений.", en = "Show formatting when editing messages." }
@@ -57,7 +58,7 @@ default_model = ""
 max_parallel = 1
 
 #@ title = { ru = "OpenRouter (бесплатные модели)", en = "OpenRouter (free models)" }
-#@ help = { ru = "Выключен, пока не задан токен: включает мастер первого запуска.", en = "Off until a token is set: the first-run wizard turns it on." }
+#@ help = { ru = "Для подключения задайте токен и включите провайдера.", en = "Set a token and enable the provider to connect." }
 [providers.openrouter]
 family = "OPENAI_CHAT"
 dialect = "openrouter"

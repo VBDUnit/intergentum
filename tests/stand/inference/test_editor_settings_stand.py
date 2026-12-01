@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
-"""Действующий режим редактора читается через публичную функцию модуля."""
+"""Настройки инференса, которые применяются без перезапуска."""
 from kernel.modules.errors import SettingsValueError
 from tests._support.frames import as_module
 from tests._support.settings import write_settings_async
@@ -18,6 +18,15 @@ class EditorSettingsTest(InferenceStandCase):
         self.assertTrue(await self.wait_for(lambda: self.rich() is False))
         await write_settings_async(self.kernel, 'inference', {('use_wysiwyg',): True})
         self.assertTrue(await self.wait_for(lambda: self.rich() is True))
+
+    async def test_switch_default_to_loaded_provider(self):
+        def active_default():
+            return self.kernel.globals.kernel_global_try_get_atomic('default_inference_provider')
+
+        self.assertEqual(active_default(), (True, 'dummy'))
+        for name in ('', 'lmstudio', 'dummy'):
+            await write_settings_async(self.kernel, 'inference', {('default_provider',): name})
+            self.assertTrue(await self.wait_for(lambda: active_default() == (True, name)), name)
 
     async def test_saving_provider_options_preserves_the_default_set(self):
         manager = self.kernel.modules

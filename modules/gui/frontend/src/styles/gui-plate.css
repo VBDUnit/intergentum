@@ -62,8 +62,7 @@
 .g-setup[hidden] { display: none; }
 .g-setup__text { font-size: 19px; line-height: 1.35; color: #f0e2c2; padding-left: 2px; }
 .g-setup__list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 10px; }
-.g-prov { display: inline-flex; align-items: baseline; gap: 10px; }
-.g-prov__family { font-size: 13px; opacity: .65; font-weight: 400; }
+.g-prov { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .g-setup__note { flex: 1 1 auto; min-width: 0; font-size: 13px; color: #e8a28a; }
 .g-root [hidden] { display: none !important; }
 [data-theme="light"] .g-setup__text { color: #2e210e; }

@@ -32,8 +32,10 @@ export const settingsFormView = {
   create(ctx) { return createForm(ctx); },
 };
 
-// Поиск по всем настройкам ведёт сюда: id файла → путь поля, к которому прокрутить после показа формы.
-const pendingFocus = new Map();
+export function openSettingsField(panel, id, key) {
+  panel.open('file', id, { pin: true });
+  if (key) panel.contentOf('file', id)?.focusSetting(key);
+}
 
 function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   let model = null, alive = true;
@@ -208,8 +210,7 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
         b.addEventListener('click', () => {
           const key = R.fieldKey(h.f);
           if (h.entry.id === file.id) { R.focusField(key); return; }
-          pendingFocus.set(h.entry.id, key);
-          panel.open('file', h.entry.id, { pin: true });
+          openSettingsField(panel, h.entry.id, key);
         });
       }
     }
@@ -321,13 +322,11 @@ function createForm({ host, tools, sdoc, file, commands, files, panel }) {
   });
 
   rebuild(true);
-  const takePending = () => { if (pendingFocus.has(file.id)) { const k = pendingFocus.get(file.id); pendingFocus.delete(file.id); setTimeout(() => R.focusField(k), 0); } };
-  takePending();
 
   return {
-    // вкладка уже была открыта — поиск из другой формы ведёт к полю здесь; черновика нет — перечитать
-    onShow() { takePending(); sdoc.setShown(true); },
+    onShow() { sdoc.setShown(true); },
     onHide() { sdoc.setShown(false); },
+    focusSetting: R.focusField,
     focus() { root.focus({ preventScroll: true }); },
     get model() { return model; },
     destroy() {

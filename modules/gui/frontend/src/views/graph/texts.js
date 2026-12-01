@@ -32,7 +32,9 @@ export const guiTexts = defineTexts('gui', {
   createAgent: { en: 'Create agent', ru: 'Создать агента' },
   // провайдер инференса по умолчанию не выбран — плашка просит выбрать
   chooseProvider: { en: 'To let agents think, choose an inference provider', ru: 'Чтобы агенты могли думать, выберите провайдера инференса' },
-  noProviders: { en: 'No inference providers yet — add one in the settings', ru: 'Провайдеров инференса пока нет — добавьте в настройках' },
+  cloudProvider: { en: 'Cloud provider', ru: 'Облачный провайдер' },
+  localProvider: { en: 'Your own local server', ru: 'Свой локальный сервер' },
+  chooseLocalPreset: { en: 'Choose {url}', ru: 'Выбрать {url}' },
   configureProviders: { en: 'Configure providers', ru: 'Настроить провайдеров' },
   providerFailed: { en: 'Did not work: {reason}.', ru: 'Не вышло: {reason}.' },
   'reason.no_provider': { en: 'no such provider', ru: 'такого провайдера нет' },

@@ -18,22 +18,19 @@
    - Скрепка — выбор файлов; каждый сразу грузится в мешок (uploads.js), под полем — список с состоянием и «×»
      (убрать — загрузка выбрасывается). Создание ждёт конца загрузок: агент получает задачу уже с вложениями.
 
-   - ПРОВАЙДЕР НЕ ВЫБРАН (владелец, 22.10.2026): провайдера инференса по умолчанию нет — агентам нечем думать, и вместо
-     поля и «Создать агента» плашка просит выбрать: кнопки провайдеров (что есть в настройках модуля инференса) и
-     «Настроить провайдеров» (файл настроек модуля — в правой панели). Выбор — намерение set_default_provider; плашка
-     возвращается к полю, когда кадр принесёт выбранного. Откуда знаем — состояние модуля gui inference_provider /
-     inference_providers; нет этих полей (бекенд их не
-     шлёт) — плашка как обычно. Броски палитр на GUI в это время бекенд не разрешает (на GUI бросок создаёт агента).
+   - Пока инференс сообщает о пустом провайдере по умолчанию, вместо поля задачи показан выбор подключения.
+     Быстрый выбор LM Studio доступен для штатного адреса из кадра. Выбор сохраняется обычной командой настроек,
+     поле задачи открывается, когда кадр подтвердит применение.
 
    Экземпляр — из пула движка: состояние (поле, вложения) живёт в экземпляре, пул его не сбрасывает; bind(id) / unbind()
    — чья GUI-нода сейчас (от неё — получатели «всем»). */
 
 import { T, bindText, bindAttr, unbindAttr } from '../../core/lang/index.js';
 import { Bus } from '../../core/bus.js';
+import { openSettingsField } from '../../files/settings/form-view.js';
 import { INTENT } from '../../link/commands.js';
 import { activityLook } from '../activity-look.js';
 import { guiTexts } from './texts.js';
-import { valueKey } from '../../../vendor/controls/l1/value.js';
 
 const FROM = 'gui-plate';
 
@@ -252,9 +249,23 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
   // --- провайдер не выбран: выбор вместо поля ---
   bindText(setupText, guiTexts.chooseProvider);
   bindText(cfgBtn, guiTexts.configureProviders);
-  cfgBtn.addEventListener('click', () => { if (panel) panel.open('file', INFERENCE_SETTINGS, { pin: true }); });
+  const configure = (key) => { if (panel) openSettingsField(panel, INFERENCE_SETTINGS, key); };
+  cfgBtn.addEventListener('click', () => configure());
   cfgBtn.hidden = !panel;
-  let setup = false, picking = false, provKey = '';
+  function option(label, click) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'g-btn g-prov';
+    if (label) bindText(b, label);
+    b.addEventListener('click', click);
+    setupList.append(b);
+    return b;
+  }
+  option(guiTexts.cloudProvider, () => configure('providers#openrouter.token')).hidden = !panel;
+  option(guiTexts.localProvider, () => configure('set:providers')).hidden = !panel;
+  const quick = option(null, pickLocal);
+  quick.hidden = true;
+  quick.disabled = !commands;
+  let setup = false;
   function setSetup(on) {
     if (setup === on) return;
     setup = on;
@@ -263,44 +274,24 @@ export function createGuiPlate({ engine, mirror, commands, uploads, reach, links
     filesEl.hidden = on || files.length === 0;
     if (on) { setHover(false); hush(); }
   }
-  function renderProviders(list) {
-    const key = valueKey(list);
-    if (key === provKey) return;
-    provKey = key;
-    setupList.textContent = '';
-    bindText(setupText, list.length ? guiTexts.chooseProvider : guiTexts.noProviders);
-    for (const p of list) {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'g-btn g-prov';
-      const n = document.createElement('span'); n.className = 'g-prov__name'; n.textContent = p.name;
-      b.appendChild(n);
-      if (p.family) { const f = document.createElement('span'); f.className = 'g-prov__family'; f.textContent = p.family; b.appendChild(f); }
-      b.addEventListener('click', () => pick(p.name));
-      setupList.appendChild(b);
-    }
-  }
-  async function pick(name) {
-    if (picking || !commands) return;
-    picking = true; setupNote.hidden = true;
-    for (const b of setupList.children) b.disabled = true;
+  async function pickLocal() {
+    if (!setup || quick.hidden || quick.disabled) return;
+    quick.disabled = true;
+    setupNote.hidden = true;
     let r;
-    try { r = await commands.send(INTENT.SET_DEFAULT_PROVIDER, { provider: name }); } catch (e) { r = e && e.reason ? e : { status: 'error', text: String((e && e.message) || e) }; }
-    picking = false;
-    for (const b of setupList.children) b.disabled = false;
-    if (r && r.status !== 'done' && r.status !== 'accepted') {   // выбран — плашку вернёт кадр с новым состоянием
+    try { r = await commands.send(INTENT.WRITE_SETTINGS, { target: 'inference', changes: [['default_provider', 'lmstudio']] }); }
+    catch (e) { r = e && e.reason ? e : { status: 'error', text: String((e && e.message) || e) }; }
+    quick.disabled = false;
+    if (r?.status !== 'done') {
       bindText(setupNote, T(guiTexts.providerFailed, { reason: reasonRef(r) })); setupNote.hidden = false;
     }
   }
-  // состояние модуля gui: inference_provider — имя | '' (не выбран); inference_providers — [{ name, family }]. Полей нет —
-  // бекенд о провайдере не говорит: плашка как обычно
-  const offGui = mirror.watchModule('gui', (s) => {
-    const prov = s && typeof s.inference_provider === 'string' ? s.inference_provider : null;
-    const list = s && Array.isArray(s.inference_providers) ? s.inference_providers.filter((p) => p && typeof p.name === 'string') : [];
-    if (prov === null) { setSetup(false); return; }
-    renderProviders(list);
-    setSetup(!list.some((p) => p.name === prov));
+  const offProvider = mirror.watchGlobal('default_inference_provider', (name) => setSetup(name === ''));
+  const offPreset = mirror.watchGlobal('inference_lmstudio_preset', (url) => {
+    quick.hidden = typeof url !== 'string' || !url;
+    if (!quick.hidden) bindText(quick, guiTexts.chooseLocalPreset, { url });
   });
-  c.destroy = () => { clock?.destroy(); offGui(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
+  c.destroy = () => { clock?.destroy(); offProvider(); offPreset(); if (offCaps) offCaps(); for (const stop of [...selectWaits]) stop(); };
 
   const setLod = (lod) => {
     root.setAttribute('data-ctrl-lod', String(lod));

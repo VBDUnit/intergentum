@@ -613,17 +613,14 @@ export function createMockSource(opts = {}) {
   // Состояние модуля gui в кадре (ВРЕМЕННО — пока модуль gui не определил своё): каждое значение — полное
   // состояние (и в I, и в P). kernel_languages — языки ядра; kernel_language_next — настройка «язык после перезапуска».
 
-  // inference_provider — провайдер инференса по умолчанию (настройка ядра; '' — не выбран: плашка GUI просит выбрать),
-  // inference_providers — какие есть (настройки модуля инференса) — ВРЕМЕННЫЕ имена, ПИСЬМО_БЕКЕНДУ_провайдер_по_умолчанию.md
-  const providerNow = () => String(settings.value('settings:kernel/global', 'kernel.default_inference_provider') ?? '');
-  const providersNow = () => {
-    const p = settings.value('settings:inference', 'providers');
-    return p && typeof p === 'object' ? Object.entries(p).map(([name, v]) => ({ name, family: (v && v.family) || '' })) : [];
+  const providerNow = () => String(settings.value('settings:inference', 'default_provider') ?? '');
+  const localPreset = () => {
+    const p = settings.value('settings:inference', 'providers')?.lmstudio;
+    return p?.base_url === 'http://localhost:1234/v1' && p.enabled !== false ? p.base_url : '';
   };
-  const hasProvider = () => { const p = providerNow(); return !!p && providersNow().some((x) => x.name === p); };
+  const hasProvider = () => !!settings.value('settings:inference', 'providers')?.[providerNow()];
   function guiState() {
-    return B.dict({ sessions: 1, kernel_languages: [...SUPPORTED_LANGUAGES], kernel_language_next: KERNEL.language,
-      inference_provider: providerNow(), inference_providers: providersNow().map((x) => B.dict(x)) });
+    return B.dict({ sessions: 1, kernel_languages: [...SUPPORTED_LANGUAGES], kernel_language_next: KERNEL.language });
   }
 
   // Команда фронтенда (канон, арх. gui, «Команды»): команда-функция отвечает сразу (done / refused); команда-ТУЛ — accepted
@@ -651,13 +648,6 @@ export function createMockSource(opts = {}) {
       KERNEL.language = lang;
       pending.push(B.moduleState('gui', 'p', guiState()));
       return { status: STATUS.DONE };
-    },
-    // провайдер по умолчанию: тул write_settings настроек ядра (как настоящий модуль gui — лентой GUI-активности)
-    [INTENT.SET_DEFAULT_PROVIDER](args) {
-      const name = String(args.provider || '');
-      if (!providersNow().some((x) => x.name === name)) return { status: STATUS.REFUSED, reason: 'no_provider' };
-      const w = settingsWritten('kernel/global', settings.write({ target: 'kernel/global', changes: [['kernel.default_inference_provider', name]] }));
-      return w.status === STATUS.DONE ? { status: STATUS.DONE } : w;
     },
     [INTENT.SEND_MESSAGE]: (args) => sendMessage(args),
     [INTENT.CREATE_AGENT]: (args) => createAgent(args),
@@ -773,8 +763,7 @@ export function createMockSource(opts = {}) {
     }
     const r = (settings.has(args.id) ? settings : fs).writeText({ id: args.id, text, expect: args.expect });
     if (args.id === 'settings:gui' && r.status === STATUS.DONE) { emptyDirty = true; sendLook(); }
-    // провайдер по умолчанию или набор провайдеров поменялись (в том числе формой настроек) — новое состояние модуля gui
-    if ((args.id === 'settings:kernel/global' || args.id === 'settings:inference') && r.status === STATUS.DONE) pending.push(B.moduleState('gui', 'p', guiState()));
+    if (args.id === 'settings:inference' && r.status === STATUS.DONE) providerSettingsChanged();
     if (r.status === STATUS.DONE && gui && acts.has(gui.id)) soon.push(() => {
       if (!acts.has(gui.id)) return;
       const t = makeAct('tool', { emitter: gui.id, room: gui.room, toolName: settings.has(args.id) ? 'write_settings' : 'write_file' });
@@ -784,12 +773,16 @@ export function createMockSource(opts = {}) {
     return r;
   }
 
-  // Записали настройки окном: у модуля gui — новый вид нод, у ядра и инференса — провайдеры; в мире — короткий тул у GUI
+  function providerSettingsChanged() {
+    pending.push(B.globalVar('default_inference_provider', providerNow()), B.globalVar('inference_lmstudio_preset', localPreset()));
+  }
+
+  // Записали настройки окном: у модуля gui — новый вид нод, у инференса — провайдеры; в мире — короткий тул у GUI
   function settingsWritten(target, r) {
     if (r.status !== STATUS.DONE) return r;
     const id = 'settings:' + target;
     if (id === 'settings:gui') { emptyDirty = true; sendLook(); }
-    if (id === 'settings:kernel/global' || id === 'settings:inference') pending.push(B.moduleState('gui', 'p', guiState()));
+    if (id === 'settings:inference') providerSettingsChanged();
     if (gui && acts.has(gui.id)) soon.push(() => {
       if (!acts.has(gui.id)) return;
       const t = makeAct('tool', { emitter: gui.id, room: gui.room, toolName: 'write_settings' });
@@ -1143,6 +1136,7 @@ export function createMockSource(opts = {}) {
     for (const a of acts.values()) records.push(actRec(a));
     records.push(B.globalVar('kernel_pause', worldPaused));
     records.push(B.globalVar('kernel_language', language));   // язык ядра (kernel/language.py)
+    records.push(B.globalVar('default_inference_provider', providerNow()), B.globalVar('inference_lmstudio_preset', localPreset()));
     records.push(B.moduleState('gui', 'i', guiState()));
     records.push(B.moduleState('files', 'i', fsValue(fs.stateI())));
     records.push(customTabs.recordI());

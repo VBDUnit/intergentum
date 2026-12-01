@@ -66,6 +66,7 @@ export function createFormRender({ host, source }) {
   };
   const fieldKey = (f) => (f.entity ? f.entity.set.path.join('.') + '#' + (f.entity.set.aot ? f.entity.index : f.entity.name) + '.' + f.key.join('.') : f.path.join('.'));
   const entKey = (set, e) => 'ent:' + set.path.join('.') + '#' + (set.aot ? e.index : e.name);
+  const setKey = (set) => 'set:' + set.path.join('.');
 
   function headerSwitch(children) {
     const field = children.find((item) => item.kind === 'field');
@@ -214,6 +215,7 @@ export function createFormRender({ host, source }) {
   const ops = () => (source.readOnly ? null : source.entities || null);
   function entitiesBox(set, hostEl, depth) {
     const box = el('section', 'sform-ents', hostEl);
+    cards.set(setKey(set), box);
     box.dataset.depth = String(depth);
     const hdr = el('div', 'sform-ents__head', box);
     el('span', 'sform-ents__title', hdr).textContent = label(set.title, set.path.join('.'));
@@ -228,6 +230,7 @@ export function createFormRender({ host, source }) {
     const o = set.managed || set.writable === false ? null : ops();
     if (o && o.add) {
       const bar = el('div', 'sform-ents__bar', box);
+      cards.set(setKey(set), bar);
       const add = Button.lease();
       add.mount(bar, { label: itemName ? t(ST.add, { item: itemName }) : t(ST.addPlain), variant: 'ghost', onClick: () => {
         const cs = freshSet(set);
@@ -361,8 +364,8 @@ export function createFormRender({ host, source }) {
     if (!target && tabs && model && model.ok) {
       for (const tb of tabList(model)) {
         const has = (list) => list.some((c) => (c.kind === 'field' && fieldKey(c) === key) || (c.kind === 'section' && has(c.children))
-          || (c.kind === 'entities' && c.entities.some((e) => entKey(c, e) === key ||
-            e.fields.some((f) => fieldKey(f) === key) || has(e.children || []))));
+          || (c.kind === 'entities' && (setKey(c) === key || c.entities.some((e) => entKey(c, e) === key ||
+            e.fields.some((f) => fieldKey(f) === key) || has(e.children || [])))));
         if (has(tabChildren(model, tb.id))) { tabs.setActive(tb.id); activeTab = tb.id; break; }
       }
       target = rows.get(key) ? rows.get(key).row : cards.get(key);

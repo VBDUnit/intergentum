@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Стенд модуля инференса, часть «модуль» (ТЗ 2.2 §2.2, §4, вердикт Н2): загрузка тихо и критическим, стоковая
-поставка («LM Studio или ничего»: дамми в поставке нет, OpenRouter выключен), акты генерации и `finish_task`
+поставка (пользователь выбирает провайдера, дамми нет, OpenRouter выключен), акты генерации и `finish_task`
 зарегистрированы, выгрузка без автоснятий."""
 import tomllib
 
@@ -13,9 +13,9 @@ ACTS = ('inference.generation.begin', 'inference.generation.next', 'inference.ge
 
 
 class StockSettingsTest(InferenceStandCase):
-    async def test_stock_default_is_lm_studio_and_there_is_no_dummy(self):
+    async def test_stock_has_an_lm_studio_preset_but_no_default_or_dummy(self):
         stock = tomllib.loads(stock_settings())
-        self.assertEqual(stock['default_provider'], 'lmstudio')
+        self.assertEqual(stock['default_provider'], '')
         self.assertNotIn('dummy', stock['providers'], 'дамми по умолчанию — никогда (вердикт Н2)')
         lmstudio = stock['providers']['lmstudio']
         self.assertEqual((lmstudio['family'], lmstudio['dialect'], lmstudio['base_url']),

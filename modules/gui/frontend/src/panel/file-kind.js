@@ -77,6 +77,14 @@ export function defineFileKind(panel, { files, commands }) {
       let loaded = false, alive = true, shown = false;
       let desc = null, choice = null, cur = null, fdoc = null, sdoc = null, textReply = null, bytesReply = null, settingsReply = null, gen = 0;
       let asBtn = null, dlBtn = null, dlBusy = false, dlError = '';
+      let pendingSetting = null;
+
+      function focusSetting(key) {
+        pendingSetting = key;
+        if (!cur?.inst.focusSetting) return;
+        pendingSetting = null;
+        cur.inst.focusSetting(key);
+      }
 
       function syncHead() {
         const e = files.entry(id);
@@ -192,6 +200,7 @@ export function defineFileKind(panel, { files, commands }) {
           switchTo: (vid, line) => { const v = choice && choice.list.find((x) => x.id === vid); if (!v) return; switchTo(v); if (line) setTimeout(() => goToLine(line), 0); } });
         cur = { view, inst };
         if (shown) inst.onShow(); else inst.onHide();
+        if (shown && pendingSetting) focusSetting(pendingSetting);
         syncAs();
       }
 
@@ -283,8 +292,10 @@ export function defineFileKind(panel, { files, commands }) {
           const e = files.entry(id);
           if (e && e.role && files.refreshSettings) files.refreshSettings();     // свежесть файлов настроек (settings-root.js)
           if (!loaded) load(); else if (cur) cur.inst.onShow();
+          if (pendingSetting) focusSetting(pendingSetting);
         },
         onHide() { shown = false; if (cur) cur.inst.onHide(); },
+        focusSetting,
         // несохранённые правки — спросить перед закрытием (панель покажет вкладку)
         requestClose(done) { if (fdoc) fdoc.requestClose(done); else if (sdoc) sdoc.requestClose(done); else done(true); },
         destroy() {

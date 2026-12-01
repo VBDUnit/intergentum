@@ -78,11 +78,6 @@ export const STATUS = Object.freeze({ DONE: 'done', ACCEPTED: 'accepted', REFUSE
 export const INTENT = Object.freeze({
   // args: { language: 'ru' | 'en' | 'auto' } — язык ядра на следующий старт (тул change_language модуля базовых тулов)
   CHANGE_LANGUAGE: 'change_language',
-  // args: { provider: имя } — провайдер инференса по умолчанию (настройка ядра default_inference_provider; ВРЕМЕННОЕ имя
-  // — пока модуль gui не определил своё). Тул лентой GUI-активности
-  // (write_settings). Отказ: no_provider — такого провайдера нет. Сейчас какой и какие есть — состояние модуля gui:
-  // inference_provider (имя | '' — не выбран), inference_providers ([{ name, family }])
-  SET_DEFAULT_PROVIDER: 'set_default_provider',
   // args: { activity: id, chunks: [{ kind: 'text', text } | вложение] } — сообщение человека в ленту активности. Автор —
   // тул gui, бекенд помечает сообщение метой «от куратора»
   SEND_MESSAGE: 'send_message',
@@ -266,7 +261,7 @@ export const INTENT = Object.freeze({
 // Команды-тулы: ответ accepted, итог — уведомлением command_result (канон: все файловые операции, создание агента,
 // сообщения, связи, язык — тулы лентой GUI-активности).
 export const TOOL_INTENTS = new Set([
-  INTENT.CHANGE_LANGUAGE, INTENT.SET_DEFAULT_PROVIDER, INTENT.SEND_MESSAGE, INTENT.EDIT_MESSAGE, INTENT.DELETE_MESSAGE,
+  INTENT.CHANGE_LANGUAGE, INTENT.SEND_MESSAGE, INTENT.EDIT_MESSAGE, INTENT.DELETE_MESSAGE,
   INTENT.CREATE_AGENT, INTENT.MESSAGE_ALL, INTENT.LINK_ADD, INTENT.LINK_REMOVE,
   INTENT.WAIT_CANCEL, INTENT.FS_LIST, INTENT.FS_READ, INTENT.FS_READ_TEXT, INTENT.FS_WRITE_TEXT,
   INTENT.READ_SETTINGS, INTENT.WRITE_SETTINGS, INTENT.WRITE_SECRET_SETTING, INTENT.PALETTE_DROP,

@@ -56,12 +56,6 @@ kernel_language = "auto"
 #@ default = "~/Documents/agent_system_workspace"
 working_dir = "~/Documents/agent_system_workspace"
 
-#@ title = { ru = "Провайдер инференса по умолчанию", en = "Default inference provider" }
-#@ type = "ref"
-#@ ref = "inference.provider"
-#@ default = "main"
-default_inference_provider = "main"
-
 #@ title = { ru = "Журналы", en = "Logs" }
 #@ tab = "logs"
 [logs]
@@ -97,6 +91,11 @@ levels = ["error", "critical"]
   { id: 'settings:inference', of: 'module', name: 'settings.toml', path: 'modules/inference/settings.toml',
     title: { ru: 'Инференс', en: 'Inference' }, icon: GOLD_GEAR, icon_type: 'image/svg+xml', text: `#@ title = { ru = "Инференс", en = "Inference" }
 
+#@ title = { ru = "Провайдер по умолчанию", en = "Default provider" }
+#@ type = "ref"
+#@ ref = "inference.provider"
+default_provider = "main"
+
 [module]
 name = "inference"
 priority = 900
@@ -120,6 +119,17 @@ token = "enc:v1:9f2c…"
 family = "OPENAI_CHAT"
 base_url = "http://127.0.0.1:8080"
 token = ""
+
+[providers.lmstudio]
+family = "OPENAI_CHAT"
+base_url = "http://localhost:1234/v1"
+token = ""
+
+[providers.openrouter]
+family = "OPENAI_CHAT"
+base_url = "https://openrouter.ai/api/v1"
+token = ""
+enabled = false
 
 #@ title = { ru = "Сэмплинг по умолчанию", en = "Default sampling" }
 [sampling]
@@ -361,7 +371,7 @@ export function createMockSettings({ nowUs, noProvider }) {
   const started = nowUs();
   const byId = new Map();
   for (const f of FILES) {
-    const text = noProvider && f.id === 'settings:kernel/global' ? f.text.replace(/^default_inference_provider = ".*"$/m, 'default_inference_provider = ""') : f.text;
+    const text = noProvider && f.id === 'settings:inference' ? f.text.replace(/^default_provider = ".*"$/m, 'default_provider = ""') : f.text;
     const n = { ...f, text, size: enc.encode(text).length, mtime: started - 3600e6, access: f.access !== false };
     byId.set(f.id, n);
   }
