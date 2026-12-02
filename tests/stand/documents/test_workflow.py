@@ -91,6 +91,34 @@ class DocumentWorkflowTest(SkillsStandCase):
                 self.assertIsInstance(result[0], TextChunk)
                 self.assertIn('PDF · page 2', result[0].text)
 
+    async def test_worker_saved_script_reopens_slide_geometry(self):
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        source = os.path.join(self.workspace, 'geometry.py')
+        target = os.path.join(self.workspace, 'slides.pptx')
+        script = f"""from pptx import Presentation
+from pptx.util import Pt
+from pptx.dml.color import RGBColor
+deck = Presentation()
+layout = deck.slide_layouts.get_by_name(deck.slide_layouts[0].name)
+slide = deck.slides.add_slide(layout)
+shape = slide.shapes.add_textbox(Pt(10), Pt(10), Pt(100), Pt(40))
+shape.text = "Color"
+run = shape.text_frame.paragraphs[0].runs[0]
+run.font.size = Pt(16)
+run.font.color.rgb = RGBColor(17, 34, 51)
+deck.save({target!r})
+shape = Presentation({target!r}).slides[0].shapes[-1]
+font = shape.text_frame.paragraphs[0].runs[0].font
+assert shape.width.pt == 100 and font.size.emu == 203200
+assert str(font.color.rgb) == "112233"
+print("checked geometry")
+"""
+        world.write_bytes(source, script.encode())
+        chunks = await self._checked(agent, 'run_python_file', (('path', source), ('packages', 'Documents'),
+                                     ('context', 'Create and verify the slide'), ('paths', target + ' rw')))
+        self.assertIn('checked geometry', ''.join(chunk.text for chunk in chunks if isinstance(chunk, TextChunk)))
+
     async def test_roles_follow_office_xml_help_and_reopen_the_edit(self):
         engine = importlib.import_module('modules.documents.engine')
         source = os.path.join(self.workspace, 'meeting notes.docx')

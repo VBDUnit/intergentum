@@ -237,6 +237,78 @@ print("verified")
 """, 'Documents')
         self.assertIn('verified', result)
 
+    async def test_explicit_unsupported_modes_report_the_argument(self):
+        for setting in ('read_only=True', 'keep_links=False', 'keep_vba=True', 'rich_text=True'):
+            result = await self.run_script(f'openpyxl.load_workbook("unused.xlsx", {setting})', 'Documents')
+            self.assertIn('does not implement ' + setting, result)
+        result = await self.run_script('page = pypdf.PdfWriter().add_blank_page(10, 10)\n'
+                                       'page.extract_text(orientations=[0])', 'Documents')
+        self.assertIn('does not implement these options: orientations', result)
+
+    async def test_worksheet_iterator_reads_one_row_at_a_time(self):
+        result = await self.run_script("""
+sheet = openpyxl.Workbook().active
+assert list(sheet.values) == []
+sheet["A1"] = "first"
+rows = sheet.iter_rows(max_row=1000000, max_col=2, values_only=True)
+for row in rows:
+    assert row == ("first", None)
+    break
+sheet["A2"] = "second"
+for row in rows:
+    assert row == ("second", None)
+    break
+assert list(sheet.iter_cols(values_only=True)) == [("first", "second")]
+print("verified iterator")
+""", 'Documents')
+        self.assertIn('verified iterator', result)
+
+    async def test_office_lengths_and_colors_round_trip(self):
+        word = self.work + '/units.docx'
+        slides = self.work + '/units.pptx'
+        result = await self.run_script(f"""
+from docx.shared import Pt, Inches, RGBColor
+from pptx.util import Cm
+length = Pt(72)
+assert length.inches == 1 and length.pt == 72 and length.emu == 914400
+assert int(length) == 914400 and length.twips == 1440
+assert length + 1 == 914401 and 2 * length == length * 2
+assert length == Inches(1) and length / 2 == 457200
+color = RGBColor(17, 34, 51)
+assert list(color) == [17, 34, 51] and color[1] == 34
+doc = docx.Document()
+run = doc.add_paragraph().add_run("Color")
+run.font.size = Pt(12)
+run.font.color.rgb = color
+doc.sections[0].left_margin = Cm(2.54)
+doc.save({word!r})
+doc = docx.Document({word!r})
+run = doc.paragraphs[0].runs[0]
+assert run.font.size.pt == 12 and doc.sections[0].left_margin.inches == 1
+assert str(run.font.color.rgb) == "112233"
+prs = pptx.Presentation()
+prs.slide_width = Pt(960)
+layouts = prs.slide_layouts
+layout = layouts.get_by_name(layouts[0].name)
+assert layouts.index(layout) == 0
+assert layouts.get_by_name("missing", 42) == 42
+assert prs.slide_masters[0].slide_layouts[0].name == layout.name
+slide = prs.slides.add_slide(layout)
+shape = slide.shapes.add_textbox(Inches(1), Pt(10), Inches(3), Pt(40))
+shape.text = "Color"
+run = shape.text_frame.paragraphs[0].runs[0]
+run.font.size = Pt(16)
+run.font.color.rgb = color
+prs.save({slides!r})
+prs = pptx.Presentation({slides!r})
+shape = prs.slides[0].shapes[-1]
+assert prs.slide_width.pt == 960 and shape.left.inches == 1
+run = shape.text_frame.paragraphs[0].runs[0]
+assert run.font.size.pt == 16 and str(run.font.color.rgb) == "112233"
+print("verified units and colors")
+""", 'Documents')
+        self.assertIn('verified units and colors', result)
+
     async def test_sheet_hyperlink_edits_and_copies_use_owner_relationships(self):
         path = self.work + '/links.xlsx'
         result = await self.run_script(f"""

@@ -261,7 +261,7 @@ critical = false
 [documents.files]
 ".compress/documents.compress.toml" = "94ccd74309bd3ffab412bb1a9b1ebb61"
 ".facades/_codesfacade.py" = "f98ddf2b0123508c8662a439e05516ee"
-".facades/_documentsfacade.py" = "623c0a0ab67c0604d2786106304e00bc"
+".facades/_documentsfacade.py" = "dfd5728facada5f415d3172864de6da6"
 ".facades/_matplotlibfacade.py" = "ee7497383f0319691b6a9cdfd84fd707"
 ".facades/codes.py" = "6107441bb2e8ca517b1bc94a78c6538f"
 ".facades/documents.py" = "70064a28cc3c7de3030326c3b7ab4416"

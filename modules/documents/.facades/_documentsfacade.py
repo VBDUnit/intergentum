@@ -35,7 +35,10 @@ openpyxl скриптов этого ждут (записка автору ли�
 """
 
 import datetime as _dt
+import operator
 import re
+from functools import wraps
+from typing import get_args
 from datetime import date, datetime, time      # для аннотаций возврата
 
 _ИМЕНА_КИТА = ("Facade", "FacadeRefusal", "Group", "typhon_release", "typhon_type",
@@ -885,7 +888,9 @@ def _целое(значение, что):
 
 
 def _цвет_hex(значение, что="color"):
-    """RGBColor здесь — строка 'RRGGBB' (как str(RGBColor) у python-docx и python-pptx)."""
+    """Общее представление прямого цвета в Office XML."""
+    if isinstance(значение, RGBColor):
+        return str(значение)
     if isinstance(значение, (tuple, list)) and len(значение) == 3:
         return "%02X%02X%02X" % tuple(int(к) for к in значение)
     if isinstance(значение, str):
@@ -1004,6 +1009,117 @@ def _да_нет(узел):
     return з not in ("0", "false", "off")
 
 
+def _length_binary(symbol, operation, *, reflected=False, compare=False):
+    def apply(self, other):
+        self.milieu.organism.stress(1)
+        if isinstance(other, Length):
+            other = other._emu
+        if not isinstance(other, (int, float)):
+            return NOT_MINE
+        if isinstance(other, int):
+            self.milieu.organism.stress_magnitude(abs(other), БИТ_ДЛИНЫ)
+        return operation(other, self._emu) if reflected else operation(self._emu, other)
+    decorator = _кит.typhon_compare(symbol) if compare else _кит.typhon_operator(symbol, reflected=reflected)
+    return decorator(apply)
+
+
+@typhon_type
+class Length:
+    TYPHON_DESCRIPTION = "An Office length in English Metric Units. Convert with .pt, .inches, .cm, .mm, .twips or .emu. Arithmetic gives numbers in EMU."
+
+    def __init__(self, milieu, emu=0):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._emu = emu
+
+    def _unit(scale, description):
+        def read(self):
+            self.milieu.organism.stress(1)
+            return self._emu / scale
+        read.__annotations__ = {"return": float}
+        return typhon_visible(description)(property(read))
+
+    pt = _unit(EMU_PT, "Length in points.")
+    inches = _unit(EMU_INCH, "Length in inches.")
+    cm = _unit(EMU_CM, "Length in centimetres.")
+    mm = _unit(EMU_MM, "Length in millimetres.")
+    del _unit
+
+    @typhon_visible("Whole English Metric Units.")
+    @property
+    def emu(self) -> int:
+        self.milieu.organism.stress(1)
+        return self._emu
+
+    @typhon_visible("Twentieths of a point, rounded to the nearest whole twip.")
+    @property
+    def twips(self) -> int:
+        self.milieu.organism.stress(1)
+        return round(self._emu / EMU_TWIP)
+
+    @_кит.typhon_int
+    def __int__(self):
+        return self.emu
+
+    @_кит.typhon_float
+    def __float__(self):
+        return float(self.emu)
+
+    @_кит.typhon_bool
+    def __bool__(self):
+        return bool(self.emu)
+
+    @typhon_str
+    def __str__(self):
+        return str(self.emu)
+
+    @typhon_repr
+    def __repr__(self):
+        return str(self.emu)
+
+    @_кит.typhon_unary("-")
+    def __neg__(self):
+        return -self.emu
+
+    @_кит.typhon_unary("+")
+    def __pos__(self):
+        return self.emu
+
+    @_кит.typhon_unary("abs")
+    def __abs__(self):
+        return abs(self.emu)
+
+    __add__ = _length_binary("+", operator.add)
+    __radd__ = _length_binary("+", operator.add, reflected=True)
+    __sub__ = _length_binary("-", operator.sub)
+    __rsub__ = _length_binary("-", operator.sub, reflected=True)
+    __mul__ = _length_binary("*", operator.mul)
+    __rmul__ = _length_binary("*", operator.mul, reflected=True)
+    __truediv__ = _length_binary("/", operator.truediv)
+    __rtruediv__ = _length_binary("/", operator.truediv, reflected=True)
+    __floordiv__ = _length_binary("//", operator.floordiv)
+    __rfloordiv__ = _length_binary("//", operator.floordiv, reflected=True)
+    __mod__ = _length_binary("%", operator.mod)
+    __rmod__ = _length_binary("%", operator.mod, reflected=True)
+    __eq__ = _length_binary("==", operator.eq, compare=True)
+    __ne__ = _length_binary("!=", operator.ne, compare=True)
+    __lt__ = _length_binary("<", operator.lt, compare=True)
+    __le__ = _length_binary("<=", operator.le, compare=True)
+    __gt__ = _length_binary(">", operator.gt, compare=True)
+    __ge__ = _length_binary(">=", operator.ge, compare=True)
+
+
+def _length_property(getter, setter=None):
+    """Expose absolute EMU values as lengths, preserving inherited values and line multiples."""
+    @wraps(getter)
+    def read(self):
+        value = getter(self)
+        return Length(self.milieu, value) if isinstance(value, int) else value
+    multiple = float in get_args(getter.__annotations__.get("return"))
+    read.__annotations__ = {"return": Length | float | None if multiple else Length | None}
+    return property(read, setter)
+
+
 def _емю_из_твипов(т):
     return None if т is None else int(round(float(т) * EMU_TWIP))
 
@@ -1014,6 +1130,8 @@ def _твипы(емю):
 
 def _длина(значение, что):
     """Длина python-docx — целое число EMU (Pt(12) == 152400). None — снять."""
+    if isinstance(значение, Length):
+        return значение.emu
     if значение is None:
         return None
     if isinstance(значение, bool) or not isinstance(значение, (int, float)):
@@ -1826,7 +1944,7 @@ class ParagraphFormat:
         self._задать_атр(тег, имя, None if д is None else _твипы(д))
 
     @typhon_visible("Space before the paragraph, a length such as Pt(6), or None.")
-    @property
+    @_length_property
     def space_before(self) -> int | float | None:
         self.milieu.organism.stress(1)
         return self._длина_атр("w:spacing", "w:before")
@@ -1836,7 +1954,7 @@ class ParagraphFormat:
         self._задать_длину("w:spacing", "w:before", значение, "space_before")
 
     @typhon_visible("Space after the paragraph, a length such as Pt(6), or None.")
-    @property
+    @_length_property
     def space_after(self) -> int | float | None:
         self.milieu.organism.stress(1)
         return self._длина_атр("w:spacing", "w:after")
@@ -1848,7 +1966,7 @@ class ParagraphFormat:
     @typhon_visible(
         "Line spacing: a number for multiples of a line (1.5), or a length such as Pt(18) "
         "for an exact height; None when inherited.")
-    @property
+    @_length_property
     def line_spacing(self) -> int | float | None:
         self.milieu.organism.stress(1)
         у = self._узел("w:spacing")
@@ -1873,7 +1991,7 @@ class ParagraphFormat:
             self._задать_атр("w:spacing", "w:lineRule", "exact")
 
     @typhon_visible("Left indent, a length or None.")
-    @property
+    @_length_property
     def left_indent(self) -> int | None:
         self.milieu.organism.stress(1)
         у = self._узел("w:ind")
@@ -1884,7 +2002,7 @@ class ParagraphFormat:
         self._задать_длину("w:ind", "w:left", значение, "left_indent")
 
     @typhon_visible("Right indent, a length or None.")
-    @property
+    @_length_property
     def right_indent(self) -> int | None:
         self.milieu.organism.stress(1)
         у = self._узел("w:ind")
@@ -1895,7 +2013,7 @@ class ParagraphFormat:
         self._задать_длину("w:ind", "w:right", значение, "right_indent")
 
     @typhon_visible("First-line indent, a length (negative for a hanging indent) or None.")
-    @property
+    @_length_property
     def first_line_indent(self) -> int | None:
         self.milieu.organism.stress(1)
         у = self._узел("w:ind")
@@ -2280,7 +2398,7 @@ class RunFont:
 
     @typhon_visible(("Font size as a length (whole EMU, Pt(12) == 152400; points are size /"
                     " 12700), or None when inherited."))
-    @property
+    @_length_property
     def size(self) -> int | None:
         self.milieu.organism.stress(1)
         з = атр(self._узел("w:sz"), "w:val")
@@ -2341,11 +2459,11 @@ class ColorFormat:
 
     @typhon_visible("Color as 'RRGGBB' (str(RGBColor)), or None. Assign RGBColor(r, g, b).")
     @property
-    def rgb(self) -> str | None:
+    def rgb(self) -> "RGBColor | None":
         self.milieu.organism.stress(1)
         rpr = self._rpr(False)
         з = атр(первый(rpr, "w:color") if rpr is not None else None, "w:val")
-        return None if з in (None, "auto") else з.upper()
+        return None if з in (None, "auto") else RGBColor(self.milieu, з.upper())
 
     @rgb.setter
     def rgb(self, значение):
@@ -2634,7 +2752,7 @@ class Row:
         return [TableCell(self.milieu, self._д, тс) for тс in сетка[i]]
 
     @typhon_visible("Row height as a length, or None (fits the text). Assignable.")
-    @property
+    @_length_property
     def height(self) -> int | None:
         self.milieu.organism.stress(1)
         тр = первый(self._у, "w:trPr")
@@ -2676,7 +2794,7 @@ class Column:
                 if self._i < len(ряд)]
 
     @typhon_visible("Column width as a length, or None. Assignable.")
-    @property
+    @_length_property
     def width(self) -> int | None:
         self.milieu.organism.stress(1)
         кол = дети(первый(self._т._у, "w:tblGrid"), "w:gridCol")[self._i]
@@ -2827,7 +2945,7 @@ class TableCell:
         return TableCell(self.milieu, self._д, якорь)
 
     @typhon_visible("Cell width as a length, or None. Assignable.")
-    @property
+    @_length_property
     def width(self) -> int | None:
         self.milieu.organism.stress(1)
         у = первый(self._тспр(), "w:tcW")
@@ -2914,7 +3032,7 @@ class Section:
         def поставить(self, значение):
             self._задать(тег, имя, значение, имя.split(":")[1])
         получить.__annotations__ = {"return": int | None}
-        return typhon_visible(описание)(property(получить, поставить))
+        return typhon_visible(описание)(_length_property(получить, поставить))
 
     page_width = _длина_свойство("w:pgSz", "w:w", "Page width as a length. Assignable.")
     page_height = _длина_свойство("w:pgSz", "w:h", "Page height as a length. Assignable.")
@@ -3282,7 +3400,7 @@ class InlineShape:
                 задать(у, ось, str(int(значение)))
 
     @typhon_visible("Picture width as a length. Assignable.")
-    @property
+    @_length_property
     def width(self) -> int:
         self.milieu.organism.stress(1)
         return self._размер("cx")
@@ -3293,7 +3411,7 @@ class InlineShape:
         self._размер("cx", _длина(значение, "width"))
 
     @typhon_visible("Picture height as a length. Assignable.")
-    @property
+    @_length_property
     def height(self) -> int:
         self.milieu.organism.stress(1)
         return self._размер("cy")
@@ -3422,46 +3540,81 @@ class _Единицы:
     def _емю(self, значение, на, что):
         self.milieu.organism.stress(1)
         _число(значение, что)
-        return int(round(значение * на))
+        return Length(self.milieu, int(значение * на))
 
     @typhon_visible("Length from points: Pt(12) — a whole number of EMU (152400).")
-    def Pt(self, points: float) -> int:
+    def Pt(self, points: float) -> "Length":
         return self._емю(points, EMU_PT, "points")
 
     @typhon_visible("Length from inches: Inches(1.5).")
-    def Inches(self, inches: float) -> int:
+    def Inches(self, inches: float) -> "Length":
         return self._емю(inches, EMU_INCH, "inches")
 
     @typhon_visible("Length from centimetres: Cm(2).")
-    def Cm(self, cm: float) -> int:
+    def Cm(self, cm: float) -> "Length":
         return self._емю(cm, EMU_CM, "cm")
 
     @typhon_visible("Length from millimetres: Mm(20).")
-    def Mm(self, mm: float) -> int:
+    def Mm(self, mm: float) -> "Length":
         return self._емю(mm, EMU_MM, "mm")
 
     @typhon_visible("Length from English Metric Units as they are: Emu(914400).")
-    def Emu(self, emu: int) -> int:
+    def Emu(self, emu: int) -> "Length":
         return self._емю(emu, 1, "emu")
 
     @typhon_visible("Length from twentieths of a point: Twips(240).")
-    def Twips(self, twips: int) -> int:
-        return self._емю(twips, EMU_TWIP, "twips")
-
-    @typhon_visible("Color from red, green, blue 0-255: RGBColor(0x1F, 0x4E, 0x79); prints "
-                    "as '1F4E79'.")
-    def RGBColor(self, r: int, g: int, b: int) -> str:
+    def Twips(self, twips: int) -> "Length":
+        _число(twips, "twips")
         self.milieu.organism.stress(1)
-        for к in (r, g, b):
-            if isinstance(к, bool) or not isinstance(к, int) or not 0 <= к <= 255:
-                _отказ("RGBColor() takes three integers 0-255")
-        return "%02X%02X%02X" % (r, g, b)
+        return Length(self.milieu, round(twips * EMU_TWIP))
 
-    @typhon_visible("+::Color from a hex string: RGBColor_from_string('1F4E79') — what "
-                    "RGBColor.from_string('1F4E79') gives.")
-    def RGBColor_from_string(self, rgb_hex_str: str) -> str:
+    @typhon_visible("+::Read six hexadecimal digits into an RGBColor value.")
+    def RGBColor_from_string(self, rgb_hex_str: str) -> "RGBColor":
         self.milieu.organism.stress(1)
-        return _цвет_hex(rgb_hex_str)
+        return RGBColor(self.milieu, _цвет_hex(rgb_hex_str))
+
+
+@typhon_type
+class RGBColor:
+    TYPHON_DESCRIPTION = "An Office RGB color: three integer channels. str(color) returns six upper-case hexadecimal digits."
+
+    def __init__(self, milieu, hex_value="000000"):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._hex = hex_value
+
+    @typhon_constructor
+    def _create(self, r: int, g: int, b: int) -> None:
+        self.milieu.organism.stress(1)
+        if any(isinstance(c, bool) or not isinstance(c, int) or not 0 <= c <= 255 for c in (r, g, b)):
+            _отказ("RGBColor() takes three integers from 0 to 255")
+        self._hex = "%02X%02X%02X" % (r, g, b)
+
+    @typhon_str
+    def __str__(self):
+        self.milieu.organism.stress(1)
+        return self._hex
+
+    @typhon_iter
+    def _channels(self):
+        self.milieu.organism.stress(1)
+        return list(bytes.fromhex(self._hex))
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        return _элемент_списка(self._channels(), key, "RGB channel")
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return 3
+
+    @_кит.typhon_compare("==")
+    def __eq__(self, other):
+        self.milieu.organism.stress(1)
+        if isinstance(other, RGBColor):
+            return self._hex == other._hex
+        return isinstance(other, tuple) and tuple(self._channels()) == other
 
 
 def _свойство_перечня(класс, описание, имя=None):
@@ -3503,6 +3656,7 @@ class DocxModule(_Единицы):
     ведут на него же: в нём их имена."""
 
     TYPHON_MODULE = "docx"
+    TYPHON_EXPORTS = {"RGBColor": RGBColor}
     TYPHON_DESCRIPTION = (
         "Word documents (.docx): docx.Document() for a new one, docx.Document('in.docx') "
         "to open one. Units and colors as in docx.shared (Pt, Inches, Cm, RGBColor), "
@@ -4938,63 +5092,49 @@ class Worksheet:
         for cell, value in cells:
             cell._write_value(value)
 
-    def _сетка(self, min_row, max_row, min_col, max_col, по_столбцам):
-        r1, c1, r2, c2 = self._границы()
-        min_row = min_row or 1
-        min_col = min_col or 1
-        max_row = max_row or r2
-        max_col = max_col or c2
-        for з, что in ((min_row, "min_row"), (max_row, "max_row"), (min_col, "min_col"),
-                       (max_col, "max_col")):
-            self._int(з, что)
-        строк = len(range(min_row, max_row + 1))
-        столбцов = len(range(min_col, max_col + 1))
-        self.milieu.organism.stress_magnitude(строк, БИТ_ДЛИНЫ)
-        self.milieu.organism.stress(строк)
-        self.milieu.organism.stress_magnitude(столбцов, БИТ_ДЛИНЫ)
-        self.milieu.organism.stress(столбцов)
-        if по_столбцам:
-            return [[(r, c) for r in range(min_row, max_row + 1)]
-                    for c in range(min_col, max_col + 1)]
-        return [[(r, c) for c in range(min_col, max_col + 1)]
-                for r in range(min_row, max_row + 1)]
+    def _range_iterator(self, min_row, max_row, min_col, max_col, columns, values_only):
+        self.milieu.organism.stress(1)
+        if all(value is None for value in (min_row, max_row, min_col, max_col)):
+            if not self._указатель()[1]:
+                return WorksheetIterator(self.milieu, self)
+        if max_row is None or max_col is None:
+            _, _, last_row, last_col = self._границы()
+            max_row = last_row if max_row is None else max_row
+            max_col = last_col if max_col is None else max_col
+        min_row = 1 if min_row is None else min_row
+        min_col = 1 if min_col is None else min_col
+        for value, name in ((min_row, "min_row"), (max_row, "max_row"), (min_col, "min_col"), (max_col, "max_col")):
+            self._int(value, name)
+            self.milieu.organism.stress_magnitude(abs(value), БИТ_ДЛИНЫ)
+            if value < 1:
+                _отказ("%s must be at least 1" % name)
+        rows = range(min_row, max_row + 1)
+        cols = range(min_col, max_col + 1)
+        return WorksheetIterator(self.milieu, self, rows, cols, columns, values_only)
 
-    @typhon_visible(
-        "Rows of cells as a list of tuples: iter_rows(min_row=None, max_row=None, "
-        "min_col=None, max_col=None, values_only=False). values_only gives values instead "
-        "of Cell objects.")
+    @typhon_visible("Iterate over rows as tuples. values_only=True yields tuples of values.")
     def iter_rows(self, min_row: int = None, max_row: int = None, min_col: int = None,
-                  max_col: int = None, values_only: bool = False) -> list:
-        self.milieu.organism.stress(1)
-        сетка = self._сетка(min_row, max_row, min_col, max_col, False)
-        if values_only:
-            return [tuple(self._значение(r, c) for r, c in ряд) for ряд in сетка]
-        return [tuple(self.cell(r, c) for r, c in ряд) for ряд in сетка]
+                  max_col: int = None, values_only: bool = False) -> "WorksheetIterator":
+        return self._range_iterator(min_row, max_row, min_col, max_col, False, values_only)
 
-    @typhon_visible(
-        "Columns of cells as a list of tuples: iter_cols(min_col=None, max_col=None, "
-        "min_row=None, max_row=None, values_only=False).")
+    @typhon_visible("Iterate over columns as tuples. values_only=True yields tuples of values.")
     def iter_cols(self, min_col: int = None, max_col: int = None, min_row: int = None,
-                  max_row: int = None, values_only: bool = False) -> list:
-        self.milieu.organism.stress(1)
-        сетка = self._сетка(min_row, max_row, min_col, max_col, True)
-        if values_only:
-            return [tuple(self._значение(r, c) for r, c in кол) for кол in сетка]
-        return [tuple(self.cell(r, c) for r, c in кол) for кол in сетка]
+                  max_row: int = None, values_only: bool = False) -> "WorksheetIterator":
+        return self._range_iterator(min_row, max_row, min_col, max_col, True, values_only)
 
-    @typhon_visible("All rows of cells from A1 to the last used cell, as a list of tuples.")
+    @typhon_visible("Iterate over worksheet rows, one tuple of cells at a time.")
     @property
-    def rows(self) -> list:
+    def rows(self) -> "WorksheetIterator":
         return self.iter_rows()
 
-    @typhon_visible("All columns of cells, as a list of tuples.")
+    @typhon_visible("Iterate over worksheet columns, one tuple of cells at a time.")
     @property
-    def columns(self) -> list:
+    def columns(self) -> "WorksheetIterator":
         return self.iter_cols()
 
-    @typhon_visible("All values row by row, as a list of tuples.")
+    @typhon_visible("Iterate over tuples of values in row order.")
     @property
-    def values(self) -> list:
+    def values(self) -> "WorksheetIterator":
         return self.iter_rows(values_only=True)
 
     @typhon_visible("Last used row number (1 for an empty sheet).")
@@ -5287,6 +5427,38 @@ def _значение_ячейки(лист, у, r, c):
             except (OverflowError, ValueError):
                 return число
     return число
+
+
+@typhon_type
+class WorksheetIterator:
+    TYPHON_DESCRIPTION = "A single-pass iterator yielding one worksheet row or column at a time."
+
+    def __init__(self, milieu, sheet=None, rows=(), cols=(), columns=False, values_only=False):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._sheet = sheet
+        self._values_only = values_only
+        self._columns = columns
+        self._major = iter(cols if columns else rows)
+        self._minor = rows if columns else cols
+
+    @typhon_iter
+    def __iter__(self):
+        self.milieu.organism.stress(1)
+        return self
+
+    @typhon_next
+    def _next(self):
+        self.milieu.organism.stress(1)
+        index = next(self._major, None)
+        if index is None:
+            return STOP
+        self._sheet._проверить_лист()
+        self.milieu.organism.stress(len(self._minor))
+        read = self._sheet._значение if self._values_only else self._sheet.cell
+        if self._columns:
+            return tuple(read(row, index) for row in self._minor)
+        return tuple(read(index, col) for col in self._minor)
 
 
 @typhon_type
@@ -6042,12 +6214,16 @@ class OpenpyxlModule:
 
     @typhon_visible(
         "Open an .xlsx file — by name or a file opened with 'rb': load_workbook(filename, "
-        "read_only=False, data_only=False). data_only=True gives saved results of formulas "
-        "instead of the formulas.")
+        "data_only=False). data_only=True gives saved formula results. Streaming read_only, "
+        "keep_vba, rich_text and dropping external links are unavailable.")
     def load_workbook(self, filename: object, read_only: bool = False, keep_vba: bool = False,
                       data_only: bool = False, keep_links: bool = True,
                       rich_text: bool = False) -> "Workbook":
         self.milieu.organism.stress(1)
+        for requested, option in ((read_only, "read_only=True"), (keep_vba, "keep_vba=True"),
+                                  (not keep_links, "keep_links=False"), (rich_text, "rich_text=True")):
+            if requested:
+                _отказ("load_workbook does not implement %s; the workbook was not opened" % option)
         данные = _прочитать(self.milieu, filename, "workbook")
         пакет = _открыть_ooxml(self.milieu, данные, "xlsx", "Excel (.xlsx)")
         return Workbook(self.milieu, пакет, bool(data_only))
@@ -6422,7 +6598,7 @@ class TextFont:
                                                                      else "none"))
 
     @typhon_visible("Size as a length such as Pt(24), or None (inherited).")
-    @property
+    @_length_property
     def size(self) -> int | None:
         self.milieu.organism.stress(1)
         з = атр(self._rpr(False), "sz")
@@ -6476,12 +6652,12 @@ class FillColor:
 
     @typhon_visible("Color as 'RRGGBB', or None. Assign RGBColor(r, g, b).")
     @property
-    def rgb(self) -> str | None:
+    def rgb(self) -> "RGBColor | None":
         self.milieu.organism.stress(1)
         у = self._в(False)
         з = первый(у, "a:solidFill") if у is not None else None
         цвет = первый(з, "a:srgbClr") if з is not None else None
-        return атр(цвет, "val").upper() if цвет is not None else None
+        return RGBColor(self.milieu, атр(цвет, "val").upper()) if цвет is not None else None
 
     @rgb.setter
     def rgb(self, значение):
@@ -6731,7 +6907,7 @@ class TextParagraph:
             добавить(у, эл("a:spcPts", {"val": str(int(round(д * 100 / EMU_PT)))}))
 
     @typhon_visible("Space before, a length such as Pt(6), or None. Assignable.")
-    @property
+    @_length_property
     def space_before(self) -> int | float | None:
         self.milieu.organism.stress(1)
         return self._интервал("a:spcBef")
@@ -6742,7 +6918,7 @@ class TextParagraph:
         self._задать_интервал("a:spcBef", значение)
 
     @typhon_visible("Space after, a length such as Pt(6), or None. Assignable.")
-    @property
+    @_length_property
     def space_after(self) -> int | float | None:
         self.milieu.organism.stress(1)
         return self._интервал("a:spcAft")
@@ -6754,7 +6930,7 @@ class TextParagraph:
 
     @typhon_visible("Line spacing: a float for multiples of a line (1.5) or a length, or "
                     "None. Assignable.")
-    @property
+    @_length_property
     def line_spacing(self) -> int | float | None:
         self.milieu.organism.stress(1)
         return self._интервал("a:lnSpc")
@@ -6938,7 +7114,7 @@ class TextFrame:
                    str(_длина(значение, имя)))
         получить.__annotations__ = {"return": "int"}
         return typhon_visible("Inner margin %s as a length. Assignable." % имя.split("_")[1])(
-            property(получить, поставить))
+            _length_property(получить, поставить))
 
     margin_left = _поле("margin_left", "lIns", 91440)
     margin_right = _поле("margin_right", "rIns", 91440)
@@ -7053,7 +7229,7 @@ class Shape:
             self._задать_место(i, значение)
         получить.__annotations__ = {"return": "int"}
         return typhon_visible("Shape %s as a length (EMU). Assignable." % имя)(
-            property(получить, поставить))
+            _length_property(получить, поставить))
 
     left = _место_свойство(0, "left edge")
     top = _место_свойство(1, "top edge")
@@ -7321,7 +7497,7 @@ class LineFormat:
                                                  "a:headEnd", "a:tailEnd"])
 
     @typhon_visible("Line width as a length such as Pt(2). Assignable.")
-    @property
+    @_length_property
     def width(self) -> int:
         self.milieu.organism.stress(1)
         return int(атр(self._ln(False), "w", "0") or 0)
@@ -7417,7 +7593,7 @@ class SlideTableRow:
         return [self._т._ячейка(тс) for тс in дети(self._у, "a:tc")]
 
     @typhon_visible("Row height as a length. Assignable.")
-    @property
+    @_length_property
     def height(self) -> int:
         self.milieu.organism.stress(1)
         return int(атр(self._у, "h", "0") or 0)
@@ -7438,7 +7614,7 @@ class SlideTableColumn:
         self._у = узел
 
     @typhon_visible("Column width as a length. Assignable.")
-    @property
+    @_length_property
     def width(self) -> int:
         self.milieu.organism.stress(1)
         return int(атр(self._у, "w", "0") or 0)
@@ -7521,7 +7697,7 @@ class SlideTableCell:
             задать(self._tcpr(), атрибут, str(_длина(значение, имя)))
         получить.__annotations__ = {"return": "int"}
         return typhon_visible("Inner margin %s as a length. Assignable."
-                              % имя.split("_")[1])(property(получить, поставить))
+                              % имя.split("_")[1])(_length_property(получить, поставить))
 
     margin_left = _поле("margin_left", "marL", 91440)
     margin_right = _поле("margin_right", "marR", 91440)
@@ -7912,7 +8088,7 @@ class SlideShapes:
 
     @typhon_visible("Add a text box: add_textbox(left, top, width, height). Returns the "
                     "Shape; write into shape.text_frame.")
-    def add_textbox(self, left: int, top: int, width: int, height: int) -> "Shape":
+    def add_textbox(self, left: object, top: object, width: object, height: object) -> "Shape":
         self.milieu.organism.stress(1)
         x, y, w, h = self._место(left, top, width, height)
         n = _новый_ид(self._дерево())
@@ -7926,8 +8102,8 @@ class SlideShapes:
     @typhon_visible(
         "Add an autoshape: add_shape(MSO_SHAPE.RECTANGLE, left, top, width, height). "
         "Returns the Shape; it has a fill, a line and a text frame.")
-    def add_shape(self, autoshape_type_id: int, left: int, top: int, width: int,
-                  height: int) -> "Shape":
+    def add_shape(self, autoshape_type_id: int, left: object, top: object, width: object,
+                  height: object) -> "Shape":
         self.milieu.organism.stress(1)
         prst = _PRST_ПО_ЗНАЧЕНИЮ.get(autoshape_type_id)
         if prst is None:
@@ -7948,7 +8124,7 @@ class SlideShapes:
     @typhon_visible(
         "Add a picture: add_picture(image_file, left, top, width=None, height=None). Give "
         "one size to keep the aspect ratio. SVG defaults to PNG. svg='vector' keeps both. Returns the Shape.")
-    def add_picture(self, image_file: object, left: int, top: int, width: object = None,
+    def add_picture(self, image_file: object, left: object, top: object, width: object = None,
                     height: object = None, svg: str = "raster") -> "Shape":
         self.milieu.organism.stress(1)
         пакет = self._пр._живой()
@@ -7967,8 +8143,8 @@ class SlideShapes:
     @typhon_visible(
         "Add a table: add_table(rows, cols, left, top, width, height). Returns the Shape; "
         "its .table has cell(r, c).text.")
-    def add_table(self, rows: int, cols: int, left: int, top: int, width: int,
-                  height: int) -> "Shape":
+    def add_table(self, rows: int, cols: int, left: object, top: object, width: object,
+                  height: object) -> "Shape":
         self.milieu.organism.stress(1)
         for з, что in ((rows, "rows"), (cols, "cols")):
             if isinstance(з, bool) or not isinstance(з, int) or з < 1:
@@ -7998,7 +8174,7 @@ class SlideShapes:
         "Add a chart: add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, x, y, cx, cy, chart_data) "
         "with chart_data = pptx.chart.data.CategoryChartData(). Returns the Shape; its "
         ".chart has has_legend, legend, chart_title. The chart stays editable in PowerPoint.")
-    def add_chart(self, chart_type: int, x: int, y: int, cx: int, cy: int,
+    def add_chart(self, chart_type: int, x: object, y: object, cx: object, cy: object,
                   chart_data: "CategoryChartData") -> "Shape":
         self.milieu.organism.stress(1)
         спец = _спец_диаграммы(chart_type, chart_data)
@@ -8341,7 +8517,7 @@ class Presentation:
     TYPHON_DESCRIPTION = (
         ("A PowerPoint presentation: pptx.Presentation() makes a new 4:3 one with the "
         "eleven standard layouts, pptx.Presentation('in.pptx') opens one. slides, "
-        "slide_layouts (a list: 0 Title Slide, 1 Title and Content, 5 Title Only, 6 "
+        "slide_layouts (in the default template: 0 Title Slide, 1 Title and Content, 5 Title Only, 6 "
         "Blank…), slide_width, slide_height, core_properties, save()."))
 
     element = _xml_property(lambda obj: obj, lambda obj: obj._корень())
@@ -8371,15 +8547,6 @@ class Presentation:
     def _мастера(self):
         return [_путь_цели(self._главная, ц) for _r, т, ц, _м in
                 self._живой().отношения(self._главная) if т.endswith("/slideMaster")]
-
-    def _макеты(self):
-        пакет = self._живой()
-        итог = []
-        for мастер in self._мастера():
-            список = пакет.корень(мастер).first_ns(_XML_NS_MAP["p"], "sldLayoutIdLst")
-            for у in дети(список, "p:sldLayoutId") if список is not None else []:
-                итог.append(пакет.цель(мастер, атр(у, "r:id")))
-        return итог
 
     def _новый_слайд(self, макет):
         пакет = self._живой()
@@ -8416,13 +8583,14 @@ class Presentation:
         self.milieu.organism.stress(1)
         return Slides(self.milieu, self)
 
-    @typhon_visible("Slide layouts as a list: 0 Title Slide, 1 Title and Content, 2 Section "
-                    "Header, 3 Two Content, 4 Comparison, 5 Title Only, 6 Blank, 7 Content "
-                    "with Caption, 8 Picture with Caption.")
+    @typhon_visible("Layouts of the first slide master. Use an index or slide_layouts.get_by_name(name).")
     @property
-    def slide_layouts(self) -> list:
+    def slide_layouts(self) -> "SlideLayouts":
         self.milieu.organism.stress(1)
-        return [SlideLayout(self.milieu, self, ч) for ч in self._макеты()]
+        masters = self._мастера()
+        if not masters:
+            _отказ("this presentation contains no slide master")
+        return SlideLayouts(self.milieu, self, masters[0])
 
     @typhon_visible("Slide masters as a list (usually one); each has slide_layouts.")
     @property
@@ -8441,7 +8609,7 @@ class Presentation:
         задать(у, "type", None)
 
     @typhon_visible("Slide width as a length (Inches(13.333) for 16:9). Assignable.")
-    @property
+    @_length_property
     def slide_width(self) -> int:
         self.milieu.organism.stress(1)
         return self._размер("cx")
@@ -8452,7 +8620,7 @@ class Presentation:
         self._размер("cx", _длина(значение, "slide_width"))
 
     @typhon_visible("Slide height as a length (Inches(7.5) for 16:9). Assignable.")
-    @property
+    @_length_property
     def slide_height(self) -> int:
         self.milieu.organism.stress(1)
         return self._размер("cy")
@@ -8486,9 +8654,53 @@ class Presentation:
 
 
 @typhon_type
+class SlideLayouts:
+    TYPHON_QUALNAME = "pptx.slide.SlideLayouts"
+    TYPHON_DESCRIPTION = "The ordered layouts of one master. Use an index or search by layout name."
+
+    def __init__(self, milieu, presentation=None, master=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._presentation = presentation
+        self._master = master
+
+    def _layouts(self):
+        package = self._presentation._живой()
+        ids = package.корень(self._master).first_ns(_XML_NS_MAP["p"], "sldLayoutIdLst")
+        nodes = дети(ids, "p:sldLayoutId") if ids is not None else []
+        self.milieu.organism.stress(1 + len(nodes))
+        return [SlideLayout(self.milieu, self._presentation, package.цель(self._master, атр(node, "r:id")))
+                for node in nodes]
+
+    @typhon_iter
+    def _iter(self):
+        return self._layouts()
+
+    @typhon_len
+    def __len__(self):
+        return len(self._layouts())
+
+    @typhon_getitem
+    def __getitem__(self, index):
+        return _элемент_списка(self._layouts(), index, "layout index out of range")
+
+    @typhon_visible("Look up a layout by its exact name; return default if absent.")
+    def get_by_name(self, name: str, default: object = None) -> SlideLayout | object:
+        return next((layout for layout in self._layouts() if layout.name == name), default)
+
+    @typhon_visible("Zero-based position of a layout in this master.")
+    def index(self, slide_layout: "SlideLayout") -> int:
+        for index, layout in enumerate(self._layouts()):
+            if (isinstance(slide_layout, SlideLayout) and slide_layout._пр is layout._пр
+                    and slide_layout._часть == layout._часть):
+                return index
+        _отказ("slide layout is not in this master's collection")
+
+
+@typhon_type
 class SlideMaster:
     TYPHON_QUALNAME = "pptx.slide.SlideMaster"
-    TYPHON_DESCRIPTION = "A slide master: slide_layouts (a list) and name."
+    TYPHON_DESCRIPTION = "A slide master with a name and a collection of layouts."
 
     element = _xml_property(lambda obj: obj._пр, lambda obj: obj._пр._живой().корень(obj._часть))
 
@@ -8498,14 +8710,11 @@ class SlideMaster:
         self._пр = презентация
         self._часть = часть
 
-    @typhon_visible("Layouts of this master, as a list.")
+    @typhon_visible("Ordered layouts belonging to this master.")
     @property
-    def slide_layouts(self) -> list:
+    def slide_layouts(self) -> "SlideLayouts":
         self.milieu.organism.stress(1)
-        пакет = self._пр._живой()
-        список = пакет.корень(self._часть).first_ns(_XML_NS_MAP["p"], "sldLayoutIdLst")
-        return [SlideLayout(self.milieu, self._пр, пакет.цель(self._часть, атр(у, "r:id")))
-                for у in (дети(список, "p:sldLayoutId") if список is not None else [])]
+        return SlideLayouts(self.milieu, self._пр, self._часть)
 
     @typhon_visible("Master name.")
     @property
@@ -8522,7 +8731,7 @@ class PptxModule(_Единицы):
     `pptx.chart.data`…) ведут на него же."""
 
     TYPHON_MODULE = "pptx"
-    TYPHON_EXPORTS = {"CategoryChartData": CategoryChartData,
+    TYPHON_EXPORTS = {"RGBColor": RGBColor, "CategoryChartData": CategoryChartData,
                       "ChartData": CategoryChartData}
     TYPHON_DESCRIPTION = (
         "PowerPoint presentations (.pptx): pptx.Presentation() for a new one, "
@@ -8989,6 +9198,10 @@ class PageObject:
     @typhon_visible("Text of the page. extraction_mode='layout' keeps the physical line and column spacing.")
     def extract_text(self, extraction_mode: str = "plain", **kwargs) -> str:
         self.milieu.organism.stress(1)
+        if extraction_mode not in ("plain", "layout"):
+            _отказ("extract_text extraction_mode must be 'plain' or 'layout'")
+        if kwargs:
+            _отказ("extract_text does not implement these options: " + ", ".join(sorted(kwargs)))
         if self._пустая is not None:
             return ""
         раскладка = extraction_mode == "layout"
@@ -10272,17 +10485,17 @@ _в_группы()
         "`doctools` makes DOCX/PDF/PPTX/XLSX from Markdown or HTML (with GOST styles), "
         "reads documents with control over hidden content, converts to PDF and draws pages "
         "to PNG/SVG. Files are given by name or as a file opened with 'rb'/'wb'."),
-    objects=[OfficeXmlElement, DocxModule, Document, Paragraph, DocxHyperlink, ParagraphFormat, Run, RunFont, ColorFormat,
+    objects=[RGBColor, Length, OfficeXmlElement, DocxModule, Document, Paragraph, DocxHyperlink, ParagraphFormat, Run, RunFont, ColorFormat,
              Style, Table, Row, Column, TableCell, Section, HeaderFooter, InlineShape,
              CoreProperties, Styles,
-             OpenpyxlModule, Workbook, Worksheet, Cell, Color, Font, PatternFill, Side,
+             OpenpyxlModule, Workbook, Worksheet, WorksheetIterator, Cell, Color, Font, PatternFill, Side,
              Border, Alignment, ExcelHyperlink, MultiCellRange, DimensionHolder, ColumnDimension, RowDimension, AutoFilter,
              SheetProperties, SheetView,
              PptxModule, Presentation, Slides, Slide, SlideShapes, Shape, PlaceholderFormat,
              TextFrame, TextParagraph, TextRun, TextFont, ParagraphFont, FillColor,
              FillFormat, LineFormat, Hyperlink, SlideTable, SlideTableRow, SlideTableColumn,
              SlideTableCell, CategoryChartData, PptxChart, SlidePlaceholders, ChartTitle, ChartLegend,
-             SlideLayout, SlideMaster, SlideBackground, NotesSlide,
+             SlideLayouts, SlideLayout, SlideMaster, SlideBackground, NotesSlide,
              PypdfModule, PyPDF2Module, PdfReader, PdfWriter, PdfMerger, PageObject,
              RectangleObject, DocumentInformation, PageImages, ImageFile,
              MarkitdownModule, MarkItDown, DocumentConverterResult, DocTools] + _ПЕРЕЧНИ,
