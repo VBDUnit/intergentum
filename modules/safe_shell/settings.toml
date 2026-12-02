@@ -57,7 +57,7 @@ exceptions = ["system_fonts"]
 
 [paths]
 #@ title = { ru = "Автоматический доступ к рабочей папке", en = "Automatic working-folder access" }
-#@ help = { ru = "При пропуске paths подключать рабочую папку в режиме, разрешённом правом на вызов. В общей рабочей папке агенты могут обмениваться данными через файлы. Файл, записанный одним агентом, может прочитать любой другой агент с правом чтения этого файла.", en = "When paths is omitted, use the working folder in a mode permitted for this call. Agents sharing a working folder can exchange data through files. Any agent with read access to a file can read what another agent writes there." }
+#@ help = { ru = "Если агент по ошибке пропустил аргумент paths при вызове тула, рабочая папка подключается автоматически в режиме, разрешённом для этого вызова. Это помогает избежать ошибок и повторных вызовов, но может ослабить изоляцию агентов. Даже без права на тул send_message агенты могут переписываться, записывая и читая файлы в общей рабочей папке.", en = "If an agent accidentally omits the paths argument from a tool call, the tool automatically grants access to the working folder in a mode permitted for that call. This helps avoid errors and retries, but can weaken isolation between agents. Even without permission to use send_message, agents can exchange messages by writing and reading files in the shared working folder." }
 #@ default = true
 auto_working_dir = true
 
