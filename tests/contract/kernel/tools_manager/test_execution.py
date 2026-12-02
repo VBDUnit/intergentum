@@ -46,6 +46,19 @@ class HarnessTest(ToolsAsyncContractCase):
             self.kernel.tools.kernel_get_current_activity_atomic()
         self.assertIsNone(self.kernel.tools.kernel_find_current_tool_atomic())
 
+    async def test_required_chunks_can_be_present_and_empty(self):
+        seen = []
+
+        async def body(files):
+            activity = self.kernel.tools.kernel_get_current_activity_atomic()
+            seen.append((files, activity.arguments))
+
+        self.register(self.kernel, 'read_files', body, (A('files', 'chunks'),))
+        with self.assertRaises(ToolArgumentsError):
+            self.launch(self.kernel, self.root, 'read_files')
+        await self.run_tool(self.kernel, self.root, 'read_files', (('files', ()),))
+        self.assertEqual(seen, [((), (('files', ()),))])
+
     async def test_return_writes_the_final_message_and_void_writes_nothing(self):
         feeds = {}
 

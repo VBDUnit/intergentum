@@ -69,7 +69,9 @@ def _check(activity_id, tool_name, arguments, *, cached_only):
     if not verdict.allowed:
         return {'checked': True, 'allowed': False, 'reason': verdict.reason,
                 'text': _refusal_text(verdict.reason, tool_name)}
-    link = check.CheckLink(tool.name, tuple(dict(arguments or {}).items()), check.refs_of(verdict.rights))
+    rights = check.refs_of(verdict.rights)
+    given = check.effective_arguments(ctx, tool, tuple(dict(arguments or {}).items()), rights)
+    link = check.CheckLink(tool.name, given, rights)
     checked, allowed, text = check.check_sync(ctx, activity_id, (link,), cached_only=cached_only)
     if not checked:
         return {'checked': False, 'allowed': None, 'reason': NOT_CHECKED, 'text': ''}

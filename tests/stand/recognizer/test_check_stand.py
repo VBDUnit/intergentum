@@ -109,6 +109,44 @@ class ConstraintTest(CheckCase):
         self.assertEqual(self.started, [])
 
 
+class EmptyChunksTest(CheckCase):
+    async def check_files(self, *, optional, minimum):
+        async def body(**kwargs):
+            self.started.append(kwargs)
+            return 'done'
+
+        self.register_tool('read_many', body, arguments=(A('files', 'chunks', optional=optional), A('label')))
+        size = f'constraint: |\n      assert: list.size_in_range\n      min: {minimum}\n      max: 1\n'
+        self.grant(self.agent_id, 'read_many', argument('files', size),
+                   argument('label', STARTS.format(prefix='after')))
+        self.say(self.agent_id, 'tool: read_many\nfiles: |-\n\nlabel: after')
+        await self.finished()
+
+    async def test_required_empty_chunks_reach_the_body(self):
+        await self.check_files(optional=False, minimum=0)
+        self.assertEqual(self.started, [{'files': (), 'label': 'after'}])
+
+    async def test_optional_empty_chunks_reach_the_body(self):
+        await self.check_files(optional=True, minimum=0)
+        self.assertEqual(self.started, [{'files': (), 'label': 'after'}])
+
+    async def test_broken_constraint_on_optional_empty_is_still_checked(self):
+        async def body(**kwargs):
+            self.started.append(kwargs)
+
+        self.register_tool('collect_files', body, arguments=(A('files', 'chunks', optional=True),))
+        self.grant(self.agent_id, 'collect_files', argument('files', 'constraint: |\n      assert: no.such_assertion\n'))
+        self.say(self.agent_id, 'tool: collect_files\nfiles: []')
+        await self.finished()
+        self.assertFalse(self.started)
+        self.assertIn('no.such_assertion', self.explained[0])
+
+    async def test_constraint_can_reject_empty_chunks(self):
+        await self.check_files(optional=True, minimum=1)
+        self.assertFalse(self.started)
+        self.assertIn('files', self.explained[0])
+
+
 class VariablesTest(CheckCase):
     DST = 'uses:\n      - src\n    constraint: |\n      assert: dict.value_asserts\n      key: value\n' \
           '      inner:\n        assert: str.starts_with\n        prefix:\n          ref: src\n'

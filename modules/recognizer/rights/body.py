@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Полный разбор сообщения-права (ТЗ 2.3 §2.9, §3) — вне замка: строгий YAML ядра и деревья ограничений движка 042.
 
-Под замком читается только шапка (`machine.parse_header`); здесь — проза, соблюдённые табу и ограничения аргументов.
+Для пустых необязательных вложений под замком читается также наличие ограничений в структуре права.
 Ограничение аргумента — дерево строгим YAML под `constraint`; без `uses` дерево проверяет само значение аргумента, с
 `uses` — словарь `{value, <заявленные имена>}`: другие аргументы вызова по имени, `imports` / `exports` (счётчики по
 родословной), `global_vars` (решение архитектора 21.10, вопрос о доп-переменных, вариант (а)). Разобранное кешируется
@@ -88,6 +88,17 @@ def parse(ctx, message_id, generation, text, *, cached_only=False, cache=None):
 
 
 def _parse(ctx, text):
+    head, arguments = _argument_specs(ctx, text)
+    rules = {}
+    for name, spec in arguments.items():
+        rules[str(name).casefold()] = _rule(ctx, name, spec)
+    kept = head.get('taboo_kept', [])
+    if not isinstance(kept, list):
+        raise RightParseError('«taboo_kept» — не список (блочный: строка «- имя» на табу)')
+    return RightBody(_text(head.get('description')), frozenset(str(item).casefold() for item in kept), rules)
+
+
+def _argument_specs(ctx, text):
     try:
         documents = ctx.kernel_parse_strict_yaml_non_atomic(text)
     except ValueError as error:
@@ -98,13 +109,23 @@ def _parse(ctx, text):
     arguments = head.get('arguments', {})
     if not isinstance(arguments, dict):
         raise RightParseError('«arguments» — не отображение имён аргументов')
-    rules = {}
-    for name, spec in arguments.items():
-        rules[str(name).casefold()] = _rule(ctx, name, spec)
-    kept = head.get('taboo_kept', [])
-    if not isinstance(kept, list):
-        raise RightParseError('«taboo_kept» — не список (блочный: строка «- имя» на табу)')
-    return RightBody(_text(head.get('description')), frozenset(str(item).casefold() for item in kept), rules)
+    return head, arguments
+
+
+def constrained_names(ctx, right, candidates):
+    """Имена с ограничением. На холодном кеше читается только внешний YAML, деревья остаются текстом."""
+    found, body = state.RIGHTS.try_get((right.message_id.value, right.generation))
+    if found:
+        if isinstance(body, RightParseError):
+            return candidates  # штатная проверка объяснит ошибку права
+        return {name for name in candidates if name in body.arguments and body.arguments[name].tree is not None}
+    try:
+        _, arguments = _argument_specs(ctx, right.text)
+    except RightParseError:
+        return candidates
+    specs = {str(name).casefold(): spec for name, spec in arguments.items()}
+    return {name for name in candidates if name in specs and
+            (not isinstance(specs[name], dict) or specs[name].get('constraint') is not None)}
 
 
 def _rule(ctx, name, spec):

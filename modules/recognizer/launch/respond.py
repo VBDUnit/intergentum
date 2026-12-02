@@ -395,12 +395,13 @@ def _answer(turn, chain, index):
                 'no_payload')
         return False
     try:
-        params = _params(turn, chain)
+        rights = {link.tool.name: _right_refs(turn, link.tool.name) for link in chain}
+        params = _params(turn, chain, rights)
     except attachments.AttachmentRefused as missing:
         key, reason = _ATTACHMENT_REFUSALS[type(missing)]
         _refuse(turn, call.name, index, call.call_id, texts.text(key, tool=call.name, name=missing.name), reason)
         return False
-    links = check.links_of(turn.ctx, params, lambda name: _right_refs(turn, name))
+    links = check.links_of(turn.ctx, params, rights.__getitem__)
     fingerprint = guid.fingerprint(turn.ctx, links, chain)
     args_text = _args_text(chain, params)[:state.SETTINGS.answer.answer_meta_args_limit]
     if guid.asks(turn, params.tool_name, index, call.call_id, args_text, fingerprint):
@@ -418,15 +419,15 @@ _ATTACHMENT_REFUSALS = {
 }
 
 
-def _params(turn, chain):
+def _params(turn, chain, rights):
     """Параметры запуска звена: аргументы по схеме, нагрузка — следующее звено разобранным под `tool`, стартовые
     сообщения — копии прав на все звенья ниже (вложенный вызов найдёт право в ленте обёртки; у корня комнаты права
     вызвавшего за горизонт не проникают — их дают копии)."""
     link = chain[0]
-    arguments = list(_arguments(turn, link))
+    arguments = check.effective_arguments(turn.ctx, link.tool, tuple(_arguments(turn, link)), rights[link.tool.name])
     if len(chain) > 1:
-        arguments.append((PAYLOAD_ARGUMENT, _params(turn, chain[1:])))
-    return ToolLaunchParams(link.tool.name, tuple(arguments), start_messages=_rights_copies(turn, chain[1:]))
+        arguments += ((PAYLOAD_ARGUMENT, _params(turn, chain[1:], rights)),)
+    return ToolLaunchParams(link.tool.name, arguments, start_messages=_rights_copies(turn, chain[1:]))
 
 
 def _arguments(turn, link):

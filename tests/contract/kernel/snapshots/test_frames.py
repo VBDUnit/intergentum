@@ -140,11 +140,12 @@ class CaptureRegressionsTest(SnapshotsAsyncContractCase):
         kernel = self.make_snapshot_kernel()
         room_id, root_id = self.room(kernel)
 
-        async def inner(x):
+        async def inner(x, files):
             return None
-        self.register(kernel, 'inner', inner, (A('x'),))
+        self.register(kernel, 'inner', inner, (A('x'), A('files', 'chunks')))
         self.register_tool_room(kernel, 'tool_room', ())
-        tool_room = self.launch(kernel, root_id, 'tool_room', (('tool', ToolLaunchParams('inner', (('x', '1'),))),))
+        payload = ToolLaunchParams('inner', (('x', '1'), ('files', ())))
+        tool_room = self.launch(kernel, root_id, 'tool_room', (('tool', payload),))
         context = self.context(kernel, notifications=False)
         frame = context.capture_frame()
         record = self.activity_record(frame, tool_room)
@@ -152,5 +153,5 @@ class CaptureRegressionsTest(SnapshotsAsyncContractCase):
         self.assertEqual((arguments['tool'].label, arguments['tool'].fields[1]), (LABEL_TOOL_LAUNCH_PARAMS, 'inner'),
                          'в записях кадра параметры запуска — структура 0x0107')
         unpacked = {r.fields[1]: r for r in self.unpacked(frame, frame_records.LABEL_ACTIVITY)}[tool_room.value]
-        self.assertEqual(dict(unpacked.fields[7])['tool'], ToolLaunchParams('inner', (('x', '1'),)),
+        self.assertEqual(dict(unpacked.fields[7])['tool'], payload,
                          'сторона без ядра получает те же параметры запуска')

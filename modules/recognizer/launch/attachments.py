@@ -192,8 +192,6 @@ def _references(ctx, activity_id, value):
     for name, chunk in refs:
         if _feed_path(name) and chunk is None:
             raise AttachmentNotFound(name)
-    if not refs:
-        raise AttachmentNotFound(_text(value))
     return refs
 
 

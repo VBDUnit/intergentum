@@ -94,10 +94,10 @@ def check_arguments(arguments):
             continue
         if isinstance(value, Chunk):
             value = (value,)
-        if isinstance(value, (tuple, list)) and value and all(isinstance(item, Chunk) for item in value):
+        if isinstance(value, (tuple, list)) and all(isinstance(item, Chunk) for item in value):
             out.append((name, tuple(value)))
             continue
-        raise TypeError(f'значение аргумента «{name}» — строка или непустой кортеж чанков, получено {type(value).__name__}')
+        raise TypeError(f'значение аргумента «{name}» — строка или кортеж чанков, получено {type(value).__name__}')
     return tuple(out)
 
 

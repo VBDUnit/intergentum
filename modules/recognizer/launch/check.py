@@ -98,6 +98,19 @@ def defaults_of(ctx, tool_name, arguments):
                  if argument.default is not None and argument.name.casefold() not in given)
 
 
+def effective_arguments(ctx, tool, arguments, rights):
+    """Пустые необязательные вложения без ограничения во всех действующих правах равносильны пропуску."""
+    empty = {name.casefold() for name, value in arguments if isinstance(value, (tuple, list)) and not value}
+    if not empty:
+        return arguments
+    omitted = {arg.name for arg in tool.arguments if arg.name in empty and arg.optional and arg.kind == 'chunks'}
+    for right in rights:
+        if not omitted:
+            break
+        omitted.difference_update(bodies.constrained_names(ctx, right, omitted))
+    return tuple((name, value) for name, value in arguments if name.casefold() not in omitted)
+
+
 def refs_of(rights):
     """Права снимка машины прав (`machine.Right`) → ссылки для проверки; запреты сюда не доходят: звено с запретом
     не исполняется."""

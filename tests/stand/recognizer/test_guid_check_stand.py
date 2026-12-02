@@ -71,6 +71,22 @@ class WithLoopGuardCase(GuidCase):
 
 
 class RepeatAsksTest(WithLoopGuardCase):
+    async def test_optional_empty_attachments_without_constraint_are_an_omitted_argument(self):
+        async def body(**kwargs):
+            self.started.append(kwargs)
+            return 'done'
+
+        self.register_tool('collect_files', body, arguments=(A('files', 'chunks', optional=True), A('label')))
+        self.right(self.agent_id, 'collect_files', extra=(
+            'arguments:\n  files:\n    description: |-\n      constraint: only prose\n'
+            '  label:\n    constraint: |\n      assert: const.true\n'))
+        self.say(self.agent_id, 'tool: collect_files\nfiles: |-\n\nlabel: after')
+        await self.ran(1)
+        self.assertEqual(self.started, [{'label': 'after'}])
+        self.say(self.agent_id, 'tool: collect_files\nlabel: after')
+        self.assertTrue(await wait_until_async(lambda: bool(self.questions())))
+        self.assertEqual(len(self.started), 1)
+
     async def test_the_second_same_call_is_asked_not_run(self):
         self.call()
         await self.ran(1)
