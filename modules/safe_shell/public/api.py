@@ -56,6 +56,9 @@ def get_tool_description_variable_value(keys, tool_name, argument_name, argument
             values[key] = len(names)
         elif key == KEY_NOTES:
             values[key] = texts.text('syntax_notes')
+        elif key == "system_font_dir":
+            gate = state.FONTS
+            values[key] = gate.root if gate and state.SETTINGS.paths.auto_system_fonts else ""
     return values
 
 

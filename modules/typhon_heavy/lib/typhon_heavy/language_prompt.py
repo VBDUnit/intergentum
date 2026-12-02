@@ -291,7 +291,7 @@ matches" for ordinary types; exception types also match their declared base type
 
 ```
 none  bool  int  float  str  bytes  list  tuple  dict  set  decimal
-range  enumerate  zip  reversed  Pattern  Match
+range  enumerate  zip  reversed  walk  Pattern  Match
 ```
 
 WARNING: **two of those names are not what you might reach for.**
@@ -371,6 +371,7 @@ open(path, mode="r", encoding="utf-8")      also encoding="utf-8-sig" for readin
 os.listdir(path=".")    os.mkdir(path)    os.makedirs(path, exist_ok=False)
 os.remove(path)         os.rename(src, dst)          os.getcwd()
 os.path.exists  os.path.isfile  os.path.isdir  os.path.getsize
+os.chdir(path)  os.walk(top)  os.path.abspath  os.path.normpath  os.path.isabs
 os.path.join  os.path.basename  os.path.dirname  os.path.splitext
 ```
 

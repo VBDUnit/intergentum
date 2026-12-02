@@ -78,6 +78,7 @@ def init(ctx):
     state.SETTINGS = ctx.kernel_get_module_settings_atomic(schema.TyphonHeavySettings)
     _library(ctx)
     state.TEXTS = texts.load(ctx, os.path.dirname(__file__), state.SETTINGS.texts)
+    ctx.kernel_register_assertion_atomic(**fonts.FONT_ASSERTION)
     _public_functions(ctx)
     _tools(ctx)
     _subscriptions(ctx)
@@ -103,6 +104,7 @@ def unload(ctx):
             pass        # живое исполнение держит имя до своего конца — остаток снимет ядро по журналу
     for name in reversed(state.PUBLIC_FUNCTIONS):
         ctx.kernel_unregister_public_function_atomic(name)
+    ctx.kernel_delete_assertion_atomic(fonts.FONT_ASSERTION['name'])
     state.reset()
     return None
 

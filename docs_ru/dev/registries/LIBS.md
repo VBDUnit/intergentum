@@ -6,7 +6,7 @@
 | settings_markup | kernel | — | — | — | НЕТ |  |
 | yaml | kernel | — | — | — | НЕТ |  |
 | archivelib | archives | 2.2.1 |  | ready | да |  |
-| fontgate | documents | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
+| fontgate | documents | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microbarcode | documents | 1.0.0 | поставка microbarcode 1.0.0 (чистка), 27.10 | ready | да |  |
 | microdocx | documents | 1.4.2 | microdoc 1.4.2 (из исходников поставки 10.11.2026) | ready | да |  |
 | microimg | documents | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
@@ -18,14 +18,14 @@
 | microviz | documents | 1.4.2 | microdoc 1.4.2 (из исходников поставки 10.11.2026) | ready | да |  |
 | microbrowsing | download | 1.4.0 | поставка chromewire 2026-11-10 r9 (в системе — microbrowsing) | ready | да |  |
 | patchlib | files | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
-| path_access | files | 0.2.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
+| path_access | files | 0.4.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
 | vbdisk | files | 0.14.0 | поставка vbdisk 0.14.0 (23.10.2026) | ready | да |  |
-| fontgate | graphics3d | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
+| fontgate | graphics3d | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | micro3d | graphics3d | 1.0.3 | https://github.com/VBDUnit/micro3d | ready | да |  |
 | micro3d_masks | graphics3d | 1.2.0 | поставка 3D 12.11 вечер (раздел blender, оси — свойство сцены) | ready | да |  |
 | markup | gui | 0.1.0 | оригинал — modules/gui/lib/markup | in_progress | да |  |
 | system_info | hardware | 0.2.0 | оригинал — modules/hardware/lib/system_info | in_progress | да |  |
-| fontgate | images | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
+| fontgate | images | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | microimg | images | 1.5.0 | поставка microimg 1.5.0 (release 9), 04.11 | ready | да |  |
 | httpwire | inference | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | guardkit | loop_guard | 0.1.0 | оригинал — modules/loop_guard/lib/guardkit | in_progress | да |  |
@@ -34,16 +34,16 @@
 | httpwire | net | 0.4.1 | оригинал — modules/net/lib/httpwire | in_progress | да |  |
 | microbrowsing | net | 1.4.0 | поставка chromewire 2026-11-10 r9 (в системе — microbrowsing) | ready | да |  |
 | facade_kit | python_scripts | 0.12.0 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
-| fontgate | python_scripts | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
-| milieu_fs | python_scripts | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да |  |
-| fontgate | safe_shell | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
+| fontgate | python_scripts | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
+| milieu_fs | python_scripts | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да | ДА |
+| fontgate | safe_shell | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
 | patchlib | safe_shell | 0.2.1 | поставка patchlib 0.2.1 (23.10.2026) | ready | да |  |
-| path_access | safe_shell | 0.2.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
+| path_access | safe_shell | 0.4.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
 | safeshell | safe_shell | 0.7.2 | поставка SafeShell 0.7.2 (13.11.2026): контекст прогона; снятие процесса при выгрузке | ready | да |  |
-| fontgate | typhon_heavy | 0.3.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
-| milieu_fs | typhon_heavy | 0.11.1 | поставка TyphonHeavy 0.11.1 (12.11.2026), папка facades/: режим ссылок link_mode / link_exceptions вместо флажков | ready | да |  |
-| path_access | typhon_heavy | 0.2.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
-| typhon_heavy | typhon_heavy | 0.12.0 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
+| fontgate | typhon_heavy | 0.4.0 | оригинал — modules/images/lib/fontgate | in_progress | да |  |
+| milieu_fs | typhon_heavy | 0.13.0 | https://github.com/VBDUnit/TyphonHeavy | ready | да | ДА |
+| path_access | typhon_heavy | 0.4.0 | оригинал — modules/files/lib/path_access | in_progress | да |  |
+| typhon_heavy | typhon_heavy | 0.13.0 | https://github.com/VBDUnit/TyphonHeavy | ready | да |  |
 | typhon_light | typhon_light | 0.7.0 | https://github.com/VBDUnit/TyphonLight | ready | да |  |
 | html_to_md | universal_access | 0.5.0 | поставка html_to_md 0.5.0, 06.11 (Result.redirect_url — адрес переадресации) |  | да |  |
 | microaudio | video_audio | 1.5.2 | https://github.com/VBDUnit/microaudio | ready | да |  |

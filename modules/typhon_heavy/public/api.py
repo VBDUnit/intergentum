@@ -66,6 +66,9 @@ def get_tool_description_variable_value(keys, tool_name, argument_name, argument
             values[key] = bool(state.SETTINGS.scripts.files)
         elif key == KEY_FEED_FILES:
             values[key] = state.CTX.kernel_module_exists_atomic(FILES_MODULE)
+        elif key == "system_font_dir":
+            gate = state.FONTS
+            values[key] = gate.root if gate and state.SETTINGS.scripts.auto_system_fonts else ""
     return values
 
 

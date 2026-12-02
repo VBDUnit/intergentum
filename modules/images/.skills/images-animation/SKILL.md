@@ -168,23 +168,27 @@ tools:
         constraint: |
           assert: path.each_access
           inner:
-            assert: bool.all
+            assert: bool.at_least_n
+            n: 1
             inners:
-              - assert: dict.value_asserts
-                key: mode
-                inner:
-                  assert: str.value_in
-                  values: ["r", "w", "rw"]
-                  case_sensitive: true
-              - assert: dict.value_asserts
-                key: path
-                inner:
-                  assert: bool.at_least_n
-                  n: 1
-                  inners:
-                    - assert: path.inside
-                      dir: "."
-                    - assert: path.on_virtual
+              - assert: bool.all
+                inners:
+                  - assert: dict.value_asserts
+                    key: mode
+                    inner:
+                      assert: str.value_in
+                      values: ["r", "w", "rw"]
+                      case_sensitive: true
+                  - assert: dict.value_asserts
+                    key: path
+                    inner:
+                      assert: bool.at_least_n
+                      n: 1
+                      inners:
+                        - assert: path.inside
+                          dir: "."
+                        - assert: path.on_virtual
+              - assert: typhon_heavy.system_font_read
       inputs:
         constraint: |
           assert: str.length_in_range
@@ -228,23 +232,27 @@ tools:
         constraint: |
           assert: path.each_access
           inner:
-            assert: bool.all
+            assert: bool.at_least_n
+            n: 1
             inners:
-              - assert: dict.value_asserts
-                key: mode
-                inner:
-                  assert: str.value_in
-                  values: ["r", "w", "rw"]
-                  case_sensitive: true
-              - assert: dict.value_asserts
-                key: path
-                inner:
-                  assert: bool.at_least_n
-                  n: 1
-                  inners:
-                    - assert: path.inside
-                      dir: "."
-                    - assert: path.on_virtual
+              - assert: bool.all
+                inners:
+                  - assert: dict.value_asserts
+                    key: mode
+                    inner:
+                      assert: str.value_in
+                      values: ["r", "w", "rw"]
+                      case_sensitive: true
+                  - assert: dict.value_asserts
+                    key: path
+                    inner:
+                      assert: bool.at_least_n
+                      n: 1
+                      inners:
+                        - assert: path.inside
+                          dir: "."
+                        - assert: path.on_virtual
+              - assert: typhon_heavy.system_font_read
       inputs:
         constraint: |
           assert: str.length_in_range
@@ -297,23 +305,27 @@ tools:
         constraint: |
           assert: path.each_access
           inner:
-            assert: bool.all
+            assert: bool.at_least_n
+            n: 1
             inners:
-              - assert: dict.value_asserts
-                key: mode
-                inner:
-                  assert: str.value_in
-                  values: ["r", "w", "rw"]
-                  case_sensitive: true
-              - assert: dict.value_asserts
-                key: path
-                inner:
-                  assert: bool.at_least_n
-                  n: 1
-                  inners:
-                    - assert: path.inside
-                      dir: "."
-                    - assert: path.on_virtual
+              - assert: bool.all
+                inners:
+                  - assert: dict.value_asserts
+                    key: mode
+                    inner:
+                      assert: str.value_in
+                      values: ["r", "w", "rw"]
+                      case_sensitive: true
+                  - assert: dict.value_asserts
+                    key: path
+                    inner:
+                      assert: bool.at_least_n
+                      n: 1
+                      inners:
+                        - assert: path.inside
+                          dir: "."
+                        - assert: path.on_virtual
+              - assert: safe_shell.system_font_read
       context:
         constraint: |
           assert: str.length_in_range

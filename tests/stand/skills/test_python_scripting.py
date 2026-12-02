@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Штатные права на общий навык и запуск опубликованных примеров через распознаватель."""
+import asyncio
 import importlib
 import re
 import shutil
@@ -305,6 +306,50 @@ class PythonScriptingStand(SkillsStandCase):
                                                        paths=paths))
             self.assertNotIn(source.name, reply)
             self.assertIn('Error', reply)
+
+    async def test_parallel_runs_keep_their_own_directory(self):
+        agents = [await self.role('worker'), await self.role('worker')]
+        for name in ('cwd_one', 'cwd_two'):
+            folder = Path(self.workspace, name)
+            folder.mkdir()
+            self.addCleanup(shutil.rmtree, folder)
+            (folder / 'marker').write_text(name)
+        runs = [self.call_from_feed(agent, 'run_python',
+                                    script=f'import os\nos.chdir("{name}")\nprint("marker", open("marker").read())')
+                for agent, name in zip(agents, ('cwd_one', 'cwd_two'))]
+        first, second = await asyncio.gather(*runs)
+        self.assertIn('marker cwd_one', self.text(first))
+        self.assertIn('marker cwd_two', self.text(second))
+        for agent in agents:
+            reply = await self.call_from_feed(agent, 'run_python', script='import os\nprint(os.listdir("."))')
+            self.assertIn('cwd_one', self.text(reply))
+            self.assertIn('cwd_two', self.text(reply))
+
+    async def test_stock_font_read_grants_follow_the_tool_switch(self):
+        agent = await self.role('worker')
+        source = Path(self.workspace, 'font-check.py')
+        source.write_text('print(41 + 1)')
+        self.addCleanup(source.unlink, missing_ok=True)
+        for module, section, tool, args in (
+                ('typhon_heavy', 'scripts', 'run_python', {'script': 'print(41 + 1)'}),
+                ('typhon_heavy', 'scripts', 'run_python_file', {'path': source.name}),
+                ('safe_shell', 'paths', 'run_shell_command', {'line': 'echo 42'})):
+            state = importlib.import_module('modules.' + module + '.state')
+            gate = state.FONTS
+            if gate is None:
+                self.skipTest('no system font folder for this platform')
+            config = getattr(state.SETTINGS, section)
+            self.addCleanup(setattr, config, 'auto_system_fonts', config.auto_system_fonts)
+            config.auto_system_fonts = True
+            answer = self.text(await self.call_from_feed(agent, tool, paths=f'temp rw; "{gate.root}" r', **args))
+            self.assertIn('42', answer)
+            for path in (f'"{gate.root}/subdir" rw', f'"{gate.root}/../outside" r'):
+                result = self.text(await self.call_from_feed(agent, tool, paths=path, **args))
+                self.assertNotIn('42', result)
+            config.auto_system_fonts = False
+            answer = self.text(await self.call_from_feed(agent, tool, paths=f'"{gate.root}" r', **args))
+            self.assertNotIn('42', answer)
+            config.auto_system_fonts = True
 
     async def test_shell_auto_paths_modes_and_switch(self):
         allow = {'constraint': 'assert: const.true'}

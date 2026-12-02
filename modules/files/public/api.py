@@ -187,7 +187,7 @@ def is_virtual_path(path):
     return router.target_of(canonize_path(working_dir(), rendered)).virtual
 
 
-async def allowed_working_directory(base, calls):
+async def allowed_working_directory(base, calls, *, read_only=False):
     """Select one concrete declaration accepted for every call. A missing verdict grants no access."""
     ctx = state.CTX
     if not base or not ctx.kernel_is_absolute_path_atomic(base):
@@ -201,7 +201,8 @@ async def allowed_working_directory(base, calls):
                for fn in ctx.kernel_get_module_public_functions_atomic('recognizer')):
         return None
     path = '"' + base.replace('"', '""') + '"'
-    for mode in ('rw', 'r', 'w'):
+    modes = ('r',) if read_only else ('rw', 'r', 'w')
+    for mode in modes:
         candidate = f'{path} {mode}'
         for caller, tool, args in calls:
             supplied = {key: value for key, value in args.items() if value is not None}

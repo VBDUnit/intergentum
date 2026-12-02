@@ -115,6 +115,8 @@ paths: temp_docx rw
 ~~~
 
 - With automatic working-folder access enabled, omit `paths` to use the working folder within your tool rights. An explicit list limits disk access to its entries. A key named `paths` inside `inputs` is ordinary script data.
+- System fonts are read-only. With automatic system fonts enabled, you may omit their folder or declare it with `r`.
+- In Heavy, `os.chdir(path)` changes the starting point for relative script and package paths for this run. A saved script starts in the working folder. Use `os.walk(top)` for a lazy top-down traversal; remove entries from `dirs` to skip subtrees.
 - Disk path with spaces. Write one entry per line, for example `media/clip 1.mp4 r`. Relative disk
   paths start at the working folder. Use `w` for write access and `rw` when both are required and allowed.
 - For an optional declared value, use `getattr(obj, name, default)`. Use `dir(obj)` for the declared

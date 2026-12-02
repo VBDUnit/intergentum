@@ -88,6 +88,7 @@ class TextsSettings:
 @dataclasses.dataclass
 class PathSettings:
     auto_working_dir: bool = True
+    auto_system_fonts: bool = True
 
 
 @dataclasses.dataclass

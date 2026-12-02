@@ -46,7 +46,7 @@ microviz / micropdf, ``font_sources(host=...)``).
 """
 import errno
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 EXTENSIONS = (".ttf", ".otf", ".ttc", ".otc")
 LINUX, WINDOWS, DARWIN = "linux", "windows", "darwin"
@@ -182,6 +182,20 @@ class Gate:
         if parsed is None:
             return False
         return self._depth(parsed[0], parsed[1], self._anchor, self._parts) is not None
+
+    def permits_declaration(self, path):
+        """Recognize literal, absolute font names in an access declaration without touching disk."""
+        if not isinstance(path, str) or any(c in path for c in "*?[") or path.startswith("//"):
+            return False
+        if self.system != WINDOWS and "\\" in path:
+            return False
+        try:
+            anchor, parts = self._request(path)
+        except FontGateRefused:
+            return False
+        depth = self._depth(anchor, parts, self._anchor, self._parts)
+        return depth == 0 or (depth is not None and
+                              (self.subdirs or (depth == 1 and has_font_extension(parts[-1]))))
 
     # --- resolving links ---------------------------------------------------
 

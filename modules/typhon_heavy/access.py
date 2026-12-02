@@ -66,7 +66,11 @@ async def automatic_paths(calls):
     if not any(fn.name == 'allowed_working_directory' and fn.function_class == FUNCTION_ASYNC
                for fn in ctx.kernel_get_module_public_functions_atomic('files')):
         return None
-    return await ctx.kernel_call_module_function_async('files', 'allowed_working_directory', _active_base(), calls)
+    base = _active_base()
+    if base and state.FONTS is not None and state.FONTS.covers(base):
+        return await ctx.kernel_call_module_function_async('files', 'allowed_working_directory', base, calls,
+                                                            read_only=True)
+    return await ctx.kernel_call_module_function_async('files', 'allowed_working_directory', base, calls)
 
 
 def feed_directories():
@@ -82,10 +86,21 @@ def _declared(paths_text, base_dir, fold=False):
                                                                  ctx.kernel_sanitize_path_atomic), fold=fold)
 
 
+class FontWriteError(ValueError):
+    """A declaration asks to write into the protected system font tree."""
+
+
 def font_rule(declared, fold):
     """Правило папки шрифтов ОС «только чтение» (`[]` — папка этой ОС неизвестна или агент объявил тот же путь сам)."""
     gate = state.FONTS
     if gate is None:
+        return []
+    for item in declared.values():
+        if gate.covers(item.path) and item.mode != 'ro':
+            entry = item.source
+            raise FontWriteError(f'paths, line {entry.line}, column {entry.column}: '
+                                 'System fonts are read-only. Change this paths entry to r.')
+    if not state.SETTINGS.scripts.auto_system_fonts:
         return []
     root = state.CTX.kernel_sanitize_path_atomic(gate.root)
     if path_key(root, fold) in declared:
@@ -127,4 +142,4 @@ def rules_for(paths_text, directories=None):
     if len(rules) > MAX_EFFECTIVE_RULES:
         raise PathsError()
     base = base_dir or (directories[1] + '/temp' if mounts else ROOT)
-    return ([list(rule) for rule in rules] or None), base
+    return [list(rule) for rule in rules] or [[ROOT, "hide_and_deny"]], base

@@ -96,3 +96,23 @@ def covers(path):
 async def in_thread(function, *args):
     """Шаг двери (несколько синхронных актов) — в потоке слоя `sync`, не на цикле событий."""
     return await run_blocking(function, *args, sanity=state.alive)
+
+
+def baseline_read(argument, ctx=None):
+    """The read-only system-font branch of path.each_access."""
+    from kernel.rules import kit
+    gate = state.FONTS
+    if isinstance(argument, dict) and gate and gate.covers(argument.get('path')):
+        if argument.get('mode') != 'r':
+            return kit.fail(ctx, 'Системные шрифты доступны только для чтения. Укажи r.',
+                            'System fonts are read-only. Change this paths entry to r.')
+        if state.SETTINGS.scripts.auto_system_fonts and gate.permits_declaration(argument['path']):
+            return True
+    return kit.fail(ctx, 'Это не автоматически разрешённая декларация шрифтов.',
+                    'This entry is outside automatic system-font access.')
+
+
+FONT_ASSERTION = dict(name='typhon_heavy.system_font_read', body=baseline_read, schema=(), sync_allowed=True,
+                      description='автоматическое чтение системных шрифтов',
+                      prose={'ru': lambda params: 'чтение системных шрифтов включено',
+                             'en': lambda params: 'automatic system-font reading is enabled'})

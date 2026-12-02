@@ -18,9 +18,10 @@ from modules.safe_shell import access, catalog, fonts, host, schema, shell, stat
 
 def _assertions(ctx):
     from modules.safe_shell.assertions import line
-    for descriptor in line.ASSERTIONS:
+    descriptors = (*line.ASSERTIONS, fonts.FONT_ASSERTION)
+    for descriptor in descriptors:
         ctx.kernel_register_assertion_atomic(**descriptor)
-    state.ASSERTIONS = tuple(descriptor['name'] for descriptor in line.ASSERTIONS)
+    state.ASSERTIONS = tuple(descriptor['name'] for descriptor in descriptors)
 
 
 def _public_functions(ctx):

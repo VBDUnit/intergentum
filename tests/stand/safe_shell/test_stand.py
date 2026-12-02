@@ -16,7 +16,7 @@ from tests._support.settings import write_settings_async
 from tests._support.waiting import wait_until_async
 from tests.stand.safe_shell._support import MODULE, ShellStandCase
 
-ASSERTIONS = {'safe_shell.command_is_baseline', 'safe_shell.line_uses_only_listed', 'safe_shell.line_is_single_listed', 'safe_shell.line_has_no_constructs'}
+ASSERTIONS = {'safe_shell.system_font_read', 'safe_shell.command_is_baseline', 'safe_shell.line_uses_only_listed', 'safe_shell.line_is_single_listed', 'safe_shell.line_has_no_constructs'}
 PUBLIC = {'safe_shell_parse_line', 'get_tool_description_variable_value'}
 BUILTIN = {'echo', 'wc', 'head', 'tail', 'sort', 'uniq', 'grep', 'sed', 'cat', 'ls', 'find', 'mkdir', 'mv', 'cp', 'rm',
            'cut', 'dir', 'pwd', 'cd'}

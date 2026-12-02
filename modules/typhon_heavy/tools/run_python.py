@@ -82,7 +82,7 @@ _DESCRIPTION = (
     'declared package documents matrix multiplication for those types. '
     'Use `dir(obj)` to list declared members and `hasattr(obj, name)` to check a declaration. '
     'Read a declared value with `getattr(obj, name, default)`. Call methods with `obj.method(...)`. '
-    'Declare the packages you use in `packages`. Omit `paths` for permitted working-folder access when enabled. '
+    'Declare the packages you use in `packages`. {{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}Omit `paths` for permitted working-folder access when enabled. '
     'Write one path per line, ending in `r`, `w`, or `rw`. Keep spaces inside path names. '
     '{{#if feed_files}}Pass attachments by their current visible names in `attachments`. Read them under '
     '/mnt/attachments_in_feed_as_files/<calling-agent-id>/. Save deliverables under `output_dir` '
@@ -103,7 +103,7 @@ _DESCRIPTION = (
     'are forbidden. Use `getattr(obj, name, default)` to supply a fallback for a missing member. '
     'Declare paths like `FLUX3_Klein r; FLUX3_Klein/jpg_512 rw`. Quote a literal name like `"shots r, final" r`. '
     '{{#if script_files}}Files: open() (text utf-8, or binary with "b"), `with open(...) as f`, os.listdir, '
-    'os.makedirs, os.remove, os.rename, os.path.exists/isfile/isdir/join/basename/dirname/splitext/getsize — only '
+    'os.chdir, os.walk, os.makedirs, os.remove, os.rename, os.path.abspath/normpath/isabs/exists/isfile/isdir/join/basename/dirname/splitext/getsize — only '
     'in the folders below; catch FileNotFoundError for a missing file or check os.path.exists first. Package methods that take '
     'a file accept a path or a file opened with "b", e.g. Image.open(path), img.save(path), '
     '`with open(path, "rb") as f: Image.open(f)`.'
@@ -160,7 +160,7 @@ ARGUMENTS = (
     _argument('paths', 'text', 'Декларации от рабочей папки: путь и режим r, w или rw. Разделяй записи переводом строки, '
               'запятой или точкой с запятой после режима. Пример: project r; project/out rw. '
               'Для буквального имени: "shots r, final" r. Кавычку внутри удвой.',
-              'Omit paths to use permitted working-folder access when enabled. An explicit list limits disk access. '
+              'Omit paths to use permitted working-folder access when enabled. System fonts are read-only and available automatically when enabled. '
               'Disk paths may be relative or absolute. End each entry with r, w or rw. '
               'Separate entries with newlines, commas or semicolons after the mode: project r; project/out rw. '
               'For a literal name use "shots r, final" r. Double a quote inside a quoted name.', optional=True),
@@ -456,6 +456,8 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
         rules, base = access.rules_for(paths, directories)
     except (ParseError, DeclarationError) as error:
         return _imported([texts.text('refused', reason=error.message(texts.language()))])
+    except access.FontWriteError as error:
+        return _imported([texts.text('refused', reason=str(error))])
     except access.PathsError:
         reason = texts.text('too_many_paths', limit=access.MAX_EFFECTIVE_RULES)
         return _imported([texts.text('refused', reason=reason)])

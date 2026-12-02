@@ -1775,6 +1775,8 @@ class SafeFileSystem:
             cur, depth = stack.pop()
             self._stress(COST_META * _depth_penalty(depth))
             try:
+                if not followlinks and self.lstat(cur).get("kind") == "link":
+                    continue
                 entries = self.scandir(cur)
             except OSError as e:
                 if onerror is not None:
@@ -2055,13 +2057,12 @@ class SafeFileSystem:
     def sendfile(self, *a, **k):
         raise NotSupportedError("zero-copy ядра не виртуализуется; копируйте через copyfileobj")
 
-    def getcwd(self, *a, **k):
-        raise NotSupportedError(
-            "текущей директории процесса нет: изменяемое глобальное состояние. "
-            "Относительные пути раскрываются против базы внутри ядра"
-        )
+    def getcwd(self):
+        return self._opt("run_directory")()
 
-    chdir = getcwd
+    def chdir(self, path):
+        self._org.stress(COST_META)
+        self._opt("change_run_directory")(self._n(path))
 
     def abspath(self, path):
         return self._n(path)

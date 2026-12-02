@@ -87,6 +87,18 @@ class WindowsRulesTest(unittest.TestCase):
             with self.subTest(path):
                 self.assertEqual(self.sfs.read_bytes(path), b'font')
 
+    def test_change_directory_across_windows_and_virtual_roots(self):
+        virtual = '/mnt/attachments_in_feed_as_files/agent_fixture'
+        self.host.files[virtual + '/visible.txt'] = b'attachment'
+        self.sfs.chdir(virtual)
+        self.assertEqual(self.sfs.getcwd(), virtual)
+        self.assertEqual(self.sfs.read_bytes('visible.txt'), b'attachment')
+        self.assertEqual(self.attempt(self.sfs.write_bytes, 'no.txt', b'x'), 'denied')
+        self.sfs.chdir('C:/Windows/Fonts')
+        self.assertEqual(self.sfs.read_bytes('Arial.ttf'), b'font')
+        self.assertEqual(self.attempt(self.sfs.chdir, 'D:/Users/u/Work'), 'missing')
+        self.assertEqual(self.sfs.getcwd(), 'C:/Windows/Fonts')
+
     def test_font_folder_is_read_only(self):
         self.assertNotEqual(self.attempt(self.sfs.write_bytes, 'C:/Windows/Fonts/x.ttf', b'x'), 'ok')
         self.assertNotIn(('write', 'C:/Windows/Fonts/x.ttf'), self.host.asked, 'до хозяина запись не дошла')

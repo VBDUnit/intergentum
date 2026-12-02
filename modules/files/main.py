@@ -177,7 +177,7 @@ def _public_functions(ctx):
          'логика, что утверждение path.on_virtual: относительный — от рабочей папки, путь канонизуется; → bool.',
          FUNCTION_NON_ATOMIC),
         ('allowed_working_directory', api.allowed_working_directory,
-         'Подобрать декларацию рабочей папки по полным проверкам переданных вызовов.', FUNCTION_ASYNC),
+         'Подобрать декларацию рабочей папки по проверкам вызовов; read_only ограничивает подбор чтением.', FUNCTION_ASYNC),
         ('feed_directories', api.feed_directories, 'Доступные папки вложений: корень, своя лента и лента эмиттера.',
          FUNCTION_ATOMIC),
         ('feed_attachment', api.feed_attachment, 'Существующий бинарный чанк по абсолютному пути к вложению.',

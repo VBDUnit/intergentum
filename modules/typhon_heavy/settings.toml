@@ -73,6 +73,11 @@ extra_dirs = []
 #@ default = true
 auto_working_dir = true
 
+#@ title = { ru = "Автоматически подключать системные шрифты для чтения", en = "Automatically allow reading system fonts" }
+#@ help = { ru = "Разрешает читать шрифты ОС без декларации paths. Выключено — требуется обычное право на путь.", en = "Allow reading OS fonts without a paths declaration. When disabled, ordinary path permissions apply." }
+#@ default = true
+auto_system_fonts = true
+
 #@ title = { ru = "Файлы из скрипта", en = "Files from the script" }
 #@ help = { ru = "Скрипт сам открывает файлы (open, with, os, os.path) — только в папках, которые ему разрешены: /mnt/attachments_in_feed_as_files, папки шрифтов и разрешённые дисковые пути. Выключено — файлы только через методы пакетов.", en = "The script opens files itself (open, with, os, os.path) — only in the folders it is allowed: /mnt/attachments_in_feed_as_files, the font folders and permitted disk paths. Off — files only through package methods." }
 #@ default = true

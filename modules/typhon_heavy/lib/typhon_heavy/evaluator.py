@@ -1962,7 +1962,7 @@ def __run_internal(source, serotonin, inputs=None, creates=None, options=None,
     # прогона нет. Тогда `open` и `os` для скрипта не существуют (прежний отказ).
     if sfs_скрипта is not None:
         from .values import DANGER_files as _файлы
-        ev.script_fs = _файлы.ФайлыПрогона(sfs_скрипта, options.get("fs_base"))
+        ev.script_fs = _файлы.ФайлыПрогона(sfs_скрипта)
     else:
         ev.script_fs = None
     # Протокол объекта (0.10.0): операциям языка нужны реестры прогона, когда операнд —

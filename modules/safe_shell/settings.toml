@@ -61,6 +61,11 @@ exceptions = ["system_fonts"]
 #@ default = true
 auto_working_dir = true
 
+#@ title = { ru = "Автоматически подключать системные шрифты для чтения", en = "Automatically allow reading system fonts" }
+#@ help = { ru = "Разрешает читать шрифты ОС без декларации paths. Выключено — требуется обычное право на путь.", en = "Allow reading OS fonts without a paths declaration. When disabled, ordinary path permissions apply." }
+#@ default = true
+auto_system_fonts = true
+
 [commands]
 #@ title = { ru = "Постоянно доступные команды", en = "Always available commands" }
 always_available = ["echo", "pwd", "ls", "dir", "mkdir", "cd"]

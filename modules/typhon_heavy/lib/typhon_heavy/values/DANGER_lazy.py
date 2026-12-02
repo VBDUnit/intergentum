@@ -102,6 +102,9 @@ class LazySeq:
             return _stream_zip(serotonin, self.a)
         if self.kind == "reversed":
             return _stream_reversed(serotonin, self.a)
+        if self.kind == "walk":
+            from .DANGER_files import stream_walk
+            return stream_walk(serotonin, self.a, self.b)
         if self.kind == "finditer":
             from . import DANGER_regex as _re   # лениво — поток находок живёт в regex (его скан-логика)
             return _re.stream_finditer(serotonin, *self.a)   # a = (program, subject, source, pos, endpos)

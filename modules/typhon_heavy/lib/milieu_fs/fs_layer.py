@@ -70,7 +70,7 @@
 
 import sys
 
-from fs_rules import Access, LinkExceptions, RuleSet
+from fs_rules import Access, LinkExceptions, RuleSet, _корень_и_хвост
 
 # Режимы ссылок: см. «ссылки» в шапке.
 LINK_MODES = ("deny", "deny_except", "allow")
@@ -196,7 +196,7 @@ class RuledCore:
     """
 
     __slots__ = ("_core", "_rules", "_serotonin", "_режим_ссылок", "_исключения",
-                 "_открытые", "_журнал")
+                 "_открытые", "_журнал", "_cwd")
 
     def __init__(self, core, rules, serotonin=None, link_mode="deny", link_exceptions=(),
                  fold=None):
@@ -223,6 +223,7 @@ class RuledCore:
             # по исключению, — а они читаются (allow) или нет (deny) по другой причине.
             raise ValueError("link_exceptions действуют только при link_mode=\"deny_except\", "
                              "а задан %r" % (link_mode,))
+        self._cwd = None
         self._core = core
         if fold is None:
             fold = регистр_без_различия()
@@ -572,7 +573,28 @@ class RuledCore:
     # который потом всё равно отвергнут — и лишить фронтенд возможности нормализовать.
 
     def normalize(self, path):
+        if self._cwd is not None and isinstance(path, str) and path:
+            if _корень_и_хвост(path.replace("\\", "/")) is None:
+                if self._serotonin is not None:
+                    self._serotonin.stress(len(self._cwd))
+                path = self._cwd.rstrip("/") + "/" + path
         return self._core.normalize(path)
+
+    def run_directory(self):
+        return self.normalize(".")
+
+    def change_run_directory(self, path):
+        # The frontend supplied an absolute address. Check it before altering this run.
+        if self._право(path) == Access.WO:
+            self._проверить_ссылки(path)
+        else:
+            self._проверить_чтение(path)
+        info = self._core.stat(path)
+        if info is None:
+            raise _нет_такого_файла(path)
+        if info.get("kind") != "dir":
+            raise NotADirectoryError(20, "Not a directory", path)
+        self._cwd = path
 
     def split(self, path):
         return self._core.split(path)
@@ -644,6 +666,17 @@ class RuledCore:
         # вычисление итогового права для каждого имени: если элемент виден в списке, а при
         # обращении «нет такого файла» — хуже, чем не показать вовсе.
         return self._rules.filter_listing(path, имена, join=self._склеить)
+
+    def scandir(self, path):
+        entries = []
+        for name in self.listdir(path):
+            try:
+                info = self.lstat(self._склеить(path, name))
+            except OSError:
+                continue
+            if info is not None:
+                entries.append({"name": name, "kind": info.get("kind", "other"), "size": info.get("size", 0)})
+        return entries
 
     def _склеить(self, каталог, имя):
         anchor, comps = self._core.split(каталог)

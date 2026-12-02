@@ -184,9 +184,9 @@ def each_access(inner):
     return 'assert: path.each_access\ninner:\n' + ind(inner, 2)
 
 
-def paths_lines(modes):
+def paths_lines(modes, module):
     """В каждой декларации `paths` допустимый режим относится к рабочей папке или виртуальному носителю."""
-    return each_access(access_pair(modes, inside('.')))
+    return each_access(any_(access_pair(modes, inside('.')), f'assert: {module}.system_font_read'))
 
 
 def door_calculate():
@@ -199,7 +199,7 @@ def door_python(facades, modes):
     return ('run_python', {'script': length(1, SCRIPT_CHARS), 'packages': packages,
                            'attachments': 'assert: chunk.each_asserts\nmin: 1\nmax: 16\ninner:\n'
                                           '  assert: chunk.size_in_range\n  min: 0\n  max: 2147483647',
-                           'paths': paths_lines(modes), 'inputs': length(0, INPUTS_CHARS),
+                           'paths': paths_lines(modes, 'typhon_heavy'), 'inputs': length(0, INPUTS_CHARS),
                            'context': length(1, CONTEXT_CHARS)})
 
 
@@ -224,7 +224,7 @@ def door_shell(commands, modes):
     listed_name = 'assert: str.norm.trimmed\ninner:\n' + ind(values(('', *commands), True), 2)
     names = 'assert: str.split_each\nseparators: [","]\ninner:\n' + ind(
         any_('assert: safe_shell.command_is_baseline', listed_name), 2)
-    return ('run_shell_command', {'line': length(1, LINE_CHARS), 'commands': names, 'paths': paths_lines(modes),
+    return ('run_shell_command', {'line': length(1, LINE_CHARS), 'commands': names, 'paths': paths_lines(modes, 'safe_shell'),
                                   'context': length(1, CONTEXT_CHARS)})
 
 

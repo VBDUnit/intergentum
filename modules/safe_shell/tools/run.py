@@ -45,7 +45,7 @@ DESCRIPTION = {
           '{{#lod}} Правила синтаксиса: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Читай вложения вызвавшего агента из /mnt/attachments_in_feed_as_files/<id агента>/. '
           'Готовые файлы сохраняй в "$OUTPUT_DIR/имя", черновики — в "$OUTPUT_DIR/temp/имя". '
-          'Файлы шрифтов ОС доступны на чтение. Пути пиши прямой чертой (C:/data/x.txt) или в кавычках.',
+          '{{#if system_font_dir}}Шрифты в {{system_font_dir}} можно читать без декларации пути.{{/if}} Пути пиши прямой чертой (C:/data/x.txt) или в кавычках.',
     'en': 'Run a line in a command shell. Everything is forbidden except the commands listed below, and in each command '
           'everything is forbidden except what its description says. Returns the output, the diagnostics and the exit '
           'code. Use commands for additional commands. Already enabled (omit these from commands): {{baseline_commands}}.\n'
@@ -55,7 +55,7 @@ DESCRIPTION = {
           '{{#lod}} Syntax rules: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Read the calling agent’s attachments under /mnt/attachments_in_feed_as_files/<agent id>/. '
           'Save final files to "$OUTPUT_DIR/name" and editable drafts to "$OUTPUT_DIR/temp/name". '
-          'OS font files are read-only. Use forward slashes for paths (C:/data/x.txt) or quote them.',
+          '{{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}Use forward slashes for paths (C:/data/x.txt) or quote them.',
 }
 
 
@@ -70,7 +70,7 @@ ARGUMENTS = (
     _argument('paths', 'Декларации от рабочей папки: путь и режим r, w или rw. Разделяй записи переводом строки, '
               'запятой или точкой с запятой после режима. Пример: project r; project/out rw. '
               'Для буквального имени: "shots r, final" r. Кавычку внутри удвой.',
-              'Omit paths to use permitted working-folder access when enabled. An explicit list limits disk access. '
+              'Omit paths to use permitted working-folder access when enabled. System fonts are read-only and available automatically when enabled. '
               'Disk paths may be relative or absolute. End each entry with r, w or rw. '
               'Separate entries with newlines, commas or semicolons after the mode: project r; project/out rw. '
               'For a literal name use "shots r, final" r. Double a quote inside a quoted name. '
@@ -158,6 +158,8 @@ async def run_shell_command(line, commands=None, paths=None, context=None):
         rules, place = shell.rules_for(paths, directories)
     except (ParseError, DeclarationError) as error:
         return _answer([texts.text('paths_rejected', reason=error.message(texts.language()))], None, used)
+    except shell.FontWriteError as error:
+        return _answer([texts.text('paths_rejected', reason=str(error))], None, used)
     except shell.PathsError:
         refusal = texts.text('path_rules_rejected')
         return _answer([refusal], None, used)

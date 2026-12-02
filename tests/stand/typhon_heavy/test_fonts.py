@@ -56,6 +56,19 @@ class FontFolderTest(HeavyStandCase):
         self.assertEqual(sum(1 for path, _mode in rules if path == self.real_gate.root), 1,
                          'агент объявил ту же папку сам — правило модуля не ставится, дубля нет')
 
+    async def test_font_switch_preserves_explicit_read_and_rejects_writes(self):
+        self.use('linux')
+        settings = self.module_state.SETTINGS.scripts
+        self.addCleanup(setattr, settings, 'auto_system_fonts', settings.auto_system_fonts)
+        for enabled in (True, False):
+            settings.auto_system_fonts = enabled
+            rules, _ = self.access.rules_for(None)
+            self.assertEqual(any(path == self.font_root for path, _ in rules or ()), enabled)
+            rules, _ = self.access.rules_for(self.font_root + ' r')
+            self.assertIn((self.font_root, 'ro'), list(map(tuple, rules)))
+            with self.assertRaisesRegex(ValueError, 'System fonts are read-only'):
+                self.access.rules_for(self.font_root + ' r; ' + self.path('truetype') + ' rw')
+
     async def test_font_file_is_read_and_listing_is_filtered(self):
         self.use('linux', self.os_world())
         text = await self.probe(f'[probe.read("{self.path("Top.ttf")}"), probe.read("{self.path("Alias.ttf")}"), '

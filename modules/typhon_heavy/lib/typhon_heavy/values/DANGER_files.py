@@ -365,11 +365,10 @@ class ФайлыПрогона:
     сюда; наружу они не уезжают — граница их не перевозит.
     """
 
-    __slots__ = ("sfs", "база", "живые", "os", "os_path", "_пути")
+    __slots__ = ("sfs", "живые", "os", "os_path", "_пути")
 
-    def __init__(self, sfs, база):
+    def __init__(self, sfs):
         self.sfs = sfs
-        self.база = база
         self.живые = {}
         self.os = OsModule(self)
         self.os_path = OsPathModule(self)
@@ -1068,12 +1067,68 @@ def _ос_rename(serotonin, mod, args, kwargs):
 
 def _ос_getcwd(serotonin, mod, args, kwargs):
     _связать(serotonin, "getcwd", [], args, kwargs)
-    база = mod._ctx.база
+    база = mod._ctx.sfs.getcwd()
     serotonin.stress(len(база))
     return база
 
 
+def _ос_chdir(serotonin, mod, args, kwargs):
+    (path,) = _связать(serotonin, "chdir", [_ab.req("path")], args, kwargs)
+    _оплатить_путь(serotonin, path, "chdir")
+    if not path:
+        raise ошибка_файла("ENOENT", path)
+    mod._ctx.вылить_буферы(serotonin)
+    _через_оболочку(path, lambda: mod._ctx.sfs.chdir(path), serotonin=serotonin)
+
+
+def _ос_walk(serotonin, mod, args, kwargs):
+    top, topdown, onerror, followlinks = _связать(
+        serotonin, "walk", [_ab.req("top"), _ab.opt("topdown", True), _ab.opt("onerror", None),
+                            _ab.opt("followlinks", False)], args, kwargs)
+    _оплатить_путь(serotonin, top, "walk", "top")
+    if topdown is not True or onerror is not None or followlinks is not False:
+        raise _ошибка_значения("walk supports topdown=True, onerror=None and followlinks=False")
+    from .DANGER_lazy import LazySeq
+    return LazySeq("walk", mod._ctx, top)
+
+
+def stream_walk(serotonin, ctx, top):
+    if not top:
+        return
+    ctx.вылить_буферы(serotonin)
+    root = _через_оболочку(top, lambda: ctx.sfs.abspath(top), serotonin=serotonin)
+    rows = ctx.sfs.walk(root)
+    end = object()
+    while True:
+        row = _через_оболочку(top, lambda: next(rows, end), serotonin=serotonin)
+        if row is end:
+            return
+        path, dirs, files = row
+        # The filesystem returns canonical addresses. Preserve the caller's top in displayed names.
+        tail = path[len(root.rstrip("/")):].lstrip("/")
+        display = ctx._пути.join(top, *tail.split("/")) if tail else top
+        serotonin.stress(len(display))
+        for names in (dirs, files):
+            serotonin.stress_magnitude(len(names), _ИМЕНА_БИТ)
+            for name in names:
+                serotonin.stress(1 + len(name) + len(names).bit_length())
+            names.sort()
+        allowed = set(dirs)
+        visible = list(dirs)
+        yield display, visible, files
+        # Only the listed children may be scheduled, once each, in the chosen order.
+        dirs.clear()
+        for name in reversed(visible):
+            serotonin.stress(1)
+            if isinstance(name, str):
+                serotonin.stress(len(name))
+                if name in allowed:
+                    dirs.append(name)
+                    allowed.remove(name)
+
+
 _ФУНКЦИИ_OS = {
+    "chdir": _ос_chdir, "walk": _ос_walk,
     "listdir": _ос_listdir, "mkdir": _ос_mkdir, "makedirs": _ос_makedirs,
     "remove": _ос_remove, "rename": _ос_rename, "getcwd": _ос_getcwd,
 }
@@ -1162,7 +1217,23 @@ def _п_splitext(serotonin, mod, args, kwargs):
     return tuple(mod._ctx._пути.splitext(_одна_строка(serotonin, args, kwargs, "splitext")))
 
 
+def _п_abspath(serotonin, mod, args, kwargs):
+    path = _одна_строка(serotonin, args, kwargs, "abspath")
+    result = _через_оболочку(path, lambda: mod._ctx.sfs.abspath(path or "."), serotonin=serotonin)
+    serotonin.stress(len(result))
+    return result
+
+
+def _п_normpath(serotonin, mod, args, kwargs):
+    return mod._ctx._пути.normpath(_одна_строка(serotonin, args, kwargs, "normpath"))
+
+
+def _п_isabs(serotonin, mod, args, kwargs):
+    return mod._ctx._пути.isabs(_одна_строка(serotonin, args, kwargs, "isabs"))
+
+
 _ФУНКЦИИ_PATH = {
+    "abspath": _п_abspath, "normpath": _п_normpath, "isabs": _п_isabs,
     "exists": _п_exists, "isfile": _п_isfile, "isdir": _п_isdir, "getsize": _п_getsize,
     "join": _п_join, "basename": _п_basename, "dirname": _п_dirname, "splitext": _п_splitext,
 }

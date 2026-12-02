@@ -18,6 +18,7 @@
 from kernel.acts import names as act_names
 from kernel.acts.errors import ActNotRegisteredError
 from kernel.acts.results import LINK_KIND_DIR, LINK_KIND_FILE, LINK_KIND_OTHER, LINK_KIND_SYMLINK
+from modules.safe_shell import state
 from modules.safe_shell.lib import fontgate
 
 #: Акт модуля работы с файлами «цель символической ссылки» (арх files §10 `fs.link.read`).
@@ -84,3 +85,25 @@ def build(ctx):
     system = ctx.kernel_get_act_atomic(act_names.PLATFORM_ACT_NAME).run().value.system
     windir = ctx.kernel_get_act_atomic(act_names.ENV_GET_ACT_NAME).run(WINDIR_VARIABLE).value
     return fontgate.Gate.for_system(system, windir, ActsWorld(ctx))
+
+
+
+
+def baseline_read(argument, ctx=None):
+    """The read-only system-font branch of path.each_access."""
+    from kernel.rules import kit
+    gate = state.FONTS
+    if isinstance(argument, dict) and gate and gate.covers(argument.get('path')):
+        if argument.get('mode') != 'r':
+            return kit.fail(ctx, 'Системные шрифты доступны только для чтения. Укажи r.',
+                            'System fonts are read-only. Change this paths entry to r.')
+        if state.SETTINGS.paths.auto_system_fonts and gate.permits_declaration(argument['path']):
+            return True
+    return kit.fail(ctx, 'Это не автоматически разрешённая декларация шрифтов.',
+                    'This entry is outside automatic system-font access.')
+
+
+FONT_ASSERTION = dict(name='safe_shell.system_font_read', body=baseline_read, schema=(), sync_allowed=True,
+                      description='автоматическое чтение системных шрифтов',
+                      prose={'ru': lambda params: 'чтение системных шрифтов включено',
+                             'en': lambda params: 'automatic system-font reading is enabled'})
