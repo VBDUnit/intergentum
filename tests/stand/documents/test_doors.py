@@ -309,6 +309,139 @@ print("verified units and colors")
 """, 'Documents')
         self.assertIn('verified units and colors', result)
 
+    async def test_pptx_fit_text_uses_frame_geometry_and_preserves_links(self):
+        path = self.work + '/fit.pptx'
+        svg = self.work + '/fit.svg'
+        result = await self.run_script(f"""
+from pptx.util import Pt
+p = pptx.Presentation()
+slide = p.slides.add_slide(p.slide_layouts[6])
+for i, text in enumerate(["Short", "several words must wrap inside this small box"]):
+    frame = slide.shapes.add_textbox(Pt(10), Pt(10 + 60*i), Pt(115), Pt(50)).text_frame
+    frame.text = text
+    frame.paragraphs[0].runs[0].hyperlink.address = "https://example.org"
+    frame.fit_text("Arial", max_size=24, bold=True, italic=True)
+p.save({path!r})
+p = pptx.Presentation({path!r})
+sizes = []
+for shape in p.slides[0].shapes:
+    frame = shape.text_frame
+    run = frame.paragraphs[0].runs[0]
+    assert frame.word_wrap and frame.auto_size == 0
+    assert run.font.bold and run.font.italic and run.font.name == "Arial"
+    assert run.hyperlink.address == "https://example.org"
+    sizes.append(run.font.size.pt)
+assert sizes[0] == 24 and 1 < sizes[1] < 24
+doctools.render({path!r}, {svg!r})
+print("verified fit")
+""", 'Documents')
+        self.assertIn('verified fit', result)
+        with open(svg, encoding='utf-8') as stream:
+            lines = ET.parse(stream).getroot().findall('.//{*}text')
+        text = ' '.join(''.join(line.itertext()) for line in lines)
+        self.assertGreater(len(lines), 2)
+        for line in lines:
+            xs = list(map(float, line.get('x').split()))
+            self.assertGreaterEqual(min(xs), 7.2)
+            self.assertLess(max(xs), 115 - 7.2)
+            self.assertTrue(3.6 < float(line.get('y')) <= 50 - 3.6)
+        for word in ('Short', 'several', 'small', 'box'):
+            self.assertIn(word, text)
+
+    async def test_fit_text_on_inherited_shape_and_merged_cell(self):
+        path = self.work + '/fit-inherited.pptx'
+        result = await self.run_script(f"""
+from pptx.util import Pt
+from pptx.oxml import OxmlElement
+p = pptx.Presentation()
+layout = p.slide_layouts[1]
+auto = OxmlElement("a:normAutofit")
+auto.set("fontScale", "50000")
+layout.placeholders[0].text_frame.element.find("a:bodyPr").append(auto)
+slide = p.slides.add_slide(layout)
+title = slide.shapes.title
+title.text = "Inherited title"
+title.text_frame.fit_text(max_size=20)
+table = slide.shapes.add_table(1, 2, Pt(10), Pt(80), Pt(150), Pt(50)).table
+cell = table.cell(0, 0)
+cell.merge(table.cell(0, 1))
+cell.text = "Top line" + chr(10) + "Bottom line"
+cell.text_frame.fit_text(max_size=30)
+p.save({path!r})
+p = pptx.Presentation({path!r})
+slide = p.slides[0]
+assert slide.shapes.title.text_frame.paragraphs[0].runs[0].font.size.pt == 20
+cell = slide.shapes[-1].table.cell(0, 0)
+sizes = [para.runs[0].font.size.pt for para in cell.text_frame.paragraphs]
+assert sizes[0] == sizes[1] and 1 < sizes[0] < 30
+doctools.render({path!r}, {self.work + "/inherited.svg"!r})
+print("verified inherited and merged")
+""", 'Documents')
+        self.assertIn('verified inherited and merged', result)
+        lines = ET.parse(self.work + '/inherited.svg').getroot().findall('.//{*}text')
+        title = next(line for line in lines if 'Inherited' in ''.join(line.itertext()))
+        self.assertEqual(float(title.get('font-size')), 20)
+
+    async def test_fit_text_formats_field_break_and_empty_paragraph(self):
+        path = self.work + '/fields.pptx'
+        result = await self.run_script(f"""
+from pptx.util import Pt
+from pptx.oxml import OxmlElement
+p = pptx.Presentation()
+slide = p.slides.add_slide(p.slide_layouts[6])
+frame = slide.shapes.add_textbox(Pt(10), Pt(10), Pt(100), Pt(60)).text_frame
+para = frame.paragraphs[0]
+field = OxmlElement("a:fld")
+field.set("id", "{{B4C31CFD-3D61-4504-BDE5-099FDFBB1EF3}}")
+field.set("type", "slidenum")
+field.append(OxmlElement("a:t"))
+para.element.insert(0, field)
+para.add_line_break()
+frame.add_paragraph()
+frame.fit_text("Arial", max_size=30, italic=True)
+p.save({path!r})
+print("verified fields")
+""", 'Documents')
+        self.assertIn('verified fields', result)
+        with zipfile.ZipFile(path) as archive:
+            root = ET.fromstring(archive.read('ppt/slides/slide1.xml'))
+        body = root.find('.//{*}txBody')
+        props = [body.find('.//{*}fld/{*}rPr'), body.find('.//{*}br/{*}rPr'),
+                 *body.findall('./{*}p/{*}endParaRPr')]
+        self.assertEqual(len(props), 4)
+        self.assertEqual(len({node.get('sz') for node in props}), 1)
+        for node in props:
+            self.assertEqual(node.get('i'), '1')
+            self.assertEqual(node.find('{*}latin').get('typeface'), 'Arial')
+
+    async def test_fit_text_refusal_preserves_original_formatting(self):
+        result = await self.run_script("""
+from pptx.util import Pt
+p = pptx.Presentation()
+s = p.slides.add_slide(p.slide_layouts[6])
+frame = s.shapes.add_textbox(Pt(10), Pt(10), Pt(3), Pt(3)).text_frame
+frame.text = "Keep this"
+run = frame.paragraphs[0].runs[0]
+run.font.size = Pt(19)
+run.font.name = "Arial"
+frame.word_wrap = False
+frame.auto_size = 1
+try:
+    frame.fit_text(max_size=18)
+except Exception as error:
+    print(str(error))
+try:
+    frame.fit_text(font_file="custom.ttf")
+except Exception as error:
+    print(str(error))
+assert run.font.size.pt == 19 and run.font.name == "Arial"
+assert frame.auto_size == 1 and frame.word_wrap == False
+print("verified original")
+""", 'Documents')
+        self.assertIn('cannot fit the text at 1 point', result)
+        self.assertIn('omit font_file', result)
+        self.assertIn('verified original', result)
+
     async def test_theme_follows_slide_layout_and_master(self):
         path = self.work + '/theme.pptx'
         result = await self.run_script(f"""

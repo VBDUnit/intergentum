@@ -44875,6 +44875,15 @@ def master_style_for(master_xml, ph_type, *, budget):
     return parse_list_styles(master_xml, tag, budget=budget)
 
 
+def pptx_body_properties(shape, matches, budget):
+    """Resolve the text frame properties in master, layout and shape order."""
+    body = empty_body()
+    for match in reversed(matches):
+        if match is not None:
+            body = merge_body(body, parse_body_pr(match.element, budget=budget))
+    return merge_body(body, parse_body_pr(shape, budget=budget))
+
+
 def pptx_text_levels(defaults, master, ph_type, matches, shape, budget):
     """Уровни текста фигуры от презентации до её собственного lstStyle."""
     chain = [defaults, master_style_for(master, ph_type, budget=budget)]
@@ -44961,11 +44970,18 @@ def parse_body_pr(xml, *, budget):
             b["ln_reduction"] = red / 100000.0
     elif el.first_ns(_SA, "spAutoFit") is not None:
         b["autofit"] = "shape"
+    elif el.first_ns(_SA, "noAutofit") is not None:
+        b["autofit"] = "none"
     return b
 
 
 def merge_body(base, over):
     out = dict(base)
+    # An explicit auto-fit choice replaces the entire inherited choice,
+    # including the previous normAutofit's scale and line reduction.
+    if over.get("autofit") is not None:
+        out["font_scale"] = None
+        out["ln_reduction"] = None
     for k, v in over.items():
         if v is not None:
             out[k] = v
@@ -53754,6 +53770,18 @@ def _shadow_dml(sppr_xml, ctx, *, budget):
     return Shadow(dx, dy, blur, rgb, alpha if alpha < 1 else 0.4)
 
 
+def dml_shape_outline(spPr, w, h, org):
+    pm, adj_values = _preset_geometry(spPr, budget=org.budget)
+    cust = None if spPr is None else spPr.first_ns(_DA, "custGeom")
+    if cust is not None:
+        subs = _parse_custom_geom(cust, w, h, budget=org.budget)
+    elif pm:
+        subs = _preset_path(pm, w, h, adj_values)
+    else:
+        subs = [[(0, 0), (w, 0), (w, h), (0, h)]]
+    return pm, adj_values, subs
+
+
 def shape_to_drawables(sp_xml, ctx, tag_prefix="p", *, org):
     """Одна фигура <p:sp>/<xdr:sp>/<wps:wsp> -> [Drawable]. ctx: scheme, clr_map,
     rels, parent_matrix.
@@ -53904,15 +53932,7 @@ def shape_to_drawables(sp_xml, ctx, tag_prefix="p", *, org):
         stroke = merge_line_with_style(stroke, style_line_color,
                                        style_line_width, dflt_rgb)
     # геометрия
-    prst_name, adj_values = _preset_geometry(sppr, budget=org.budget)
-    pm = prst_name
-    cust = None if spPr is None else spPr.first_ns(_DA, "custGeom")
-    if cust is not None:
-        subs = _parse_custom_geom(cust, w, h, budget=org.budget)
-    elif pm:
-        subs = _preset_path(pm, w, h, adj_values)
-    else:
-        subs = [[(0, 0), (w, 0), (w, h), (0, h)]]
+    pm, adj_values, subs = dml_shape_outline(sppr, w, h, org)
     # фигуру рисуем как Group с матрицей, внутри Path в локальных коорд
     # Коннектор/линия — это ШТРИХ, не заливка: замкнутая заливка ломаной дала бы
     # закрашенный треугольник вместо линии. Определяем по имени пресета.
@@ -54119,6 +54139,31 @@ def _pptx_face(name, ctx):
 
 def _txbody_runs(txbody_xml, w, h, ctx, default_color=None, subs=None, *,
                  org):
+    lay, matrix, _, _, _ = _dml_body_layout(txbody_xml, w, h, ctx, default_color, subs, org)
+    if lay is None:
+        return []
+    return [Group(lay.items, matrix)] if matrix is not None else lay.items
+
+
+def dml_text_fits(body, width, height, context, outline, org):
+    """Measure the complete DrawingML body in text coordinates, before clipping."""
+    lay, _, w, h, opts = _dml_body_layout(body, width, height, context, None, outline, org)
+    if lay is None:
+        return True
+    left, top, right, bottom = opts.insets
+    if w <= left + right or h <= top + bottom or lay.height > h - top - bottom + 1e-6:
+        return False
+    for run in lay.items:
+        org.stress(1)
+        if isinstance(run, TextRun):
+            length = (sum(run.advances) if run.advances is not None
+                      else text_advance(run.font, run.text, run.size, org=org))
+            if run.x < left - 1e-6 or run.x + length > w - right + 1e-6:
+                return False
+    return True
+
+
+def _dml_body_layout(txbody_xml, w, h, ctx, default_color, subs, org):
     # Надпись — вложенное содержимое фигуры: углубление + размер куска.
     org.stress(1)
     if isinstance(txbody_xml, (str, bytes)):
@@ -54393,7 +54438,7 @@ def _txbody_runs(txbody_xml, w, h, ctx, default_color=None, subs=None, *,
                 spacing=(before, after, line_v, line_rule),
                 bullet=bullet))
     if not paragraphs:
-        return []
+        return None, back_matrix, box_w, box_h, None
 
     # контур формы -> границы строк (перенос по РЕАЛЬНОЙ форме, не по bbox).
     # Прямоугольник передавать не нужно: границы совпадут с боксом.
@@ -54416,10 +54461,7 @@ def _txbody_runs(txbody_xml, w, h, ctx, default_color=None, subs=None, *,
     opts.legacy_full_baseline = bool(ctx.get("legacy_full_baseline")) \
         if isinstance(ctx, dict) else False
     lay = layout(paragraphs, (0, 0, box_w, box_h), opts, org=org)
-    items = lay.items
-    if back_matrix is not None:
-        return [Group(items, back_matrix)]
-    return items
+    return lay, back_matrix, box_w, box_h, opts
 
 
 def _auto_num_text(kind, n):
@@ -54477,6 +54519,29 @@ def _cell_borders(tc_xml, ctx, *, budget):
     return out
 
 
+def dml_table_grid(tbl, w, h, budget):
+    """Row and column dimensions in points within the containing graphic frame."""
+    budget.stress(1)
+    grid = tbl.first_ns(_DA, "tblGrid")
+    cols = [emu_to_pt(attr_int(g, "w") or 0)
+            for g in (grid.find_all_ns(_DA, "gridCol")
+                      if grid is not None else [])]
+    # нормируем ширины под фактическую ширину фигуры
+    total = sum(cols)
+    if total > 0 and w > 0:
+        cols = [c * w / total for c in cols]
+    rows = tbl.find_all_ns(_DA, "tr")
+    heights = [emu_to_pt(attr_int(tr, "h") or 0) for tr in rows]
+    tot_h = sum(heights)
+    if tot_h > 0 and h > 0:
+        heights = [v * h / tot_h for v in heights]
+    elif h > 0 and heights:
+        heights = [h / len(heights)] * len(heights)
+
+    budget.stress(len(rows) + len(cols))
+    return rows, cols, heights
+
+
 def table_to_drawables(tbl_xml, w, h, ctx, *, org):
     """<a:tbl> -> примитивы. ОБЩИЙ разбор для pptx/docx/xlsx: таблица не
     отдельный примитив, а Rect (заливки) + Line (границы) + текст ячеек через
@@ -54497,23 +54562,9 @@ def table_to_drawables(tbl_xml, w, h, ctx, *, org):
         else _dml_node(tbl_xml, budget=org.budget)
     if tbl is None:
         return out
-    grid = tbl.first_ns(_DA, "tblGrid")
-    cols = [emu_to_pt(attr_int(g, "w") or 0)
-            for g in (grid.find_all_ns(_DA, "gridCol")
-                      if grid is not None else [])]
+    rows, cols, heights = dml_table_grid(tbl, w, h, org.budget)
     if not cols:
         return out
-    # нормируем ширины под фактическую ширину фигуры
-    total = sum(cols)
-    if total > 0 and w > 0:
-        cols = [c * w / total for c in cols]
-    rows = tbl.find_all_ns(_DA, "tr")
-    heights = [emu_to_pt(attr_int(tr, "h") or 0) for tr in rows]
-    tot_h = sum(heights)
-    if tot_h > 0 and h > 0:
-        heights = [v * h / tot_h for v in heights]
-    elif h > 0 and heights:
-        heights = [h / len(heights)] * len(heights)
 
     # стиль таблицы: id + флаги активных частей
     style_parts, flags = dml_table_style(tbl, ctx.get("table_styles"), org.budget)
@@ -56950,12 +57001,7 @@ class PptxSceneBuilder:
         """bodyPr фигуры с наследованием: образец -> лейаут -> сама фигура."""
         budget = self._org.budget
         _ph_type, matches = self._ph_chain_for(frag)
-        body = empty_body()
-        for match in reversed(matches):
-            if match is not None:
-                body = merge_body(body, parse_body_pr(match.element,
-                                                      budget=budget))
-        return merge_body(body, parse_body_pr(frag, budget=budget))
+        return pptx_body_properties(frag, matches, budget)
 
     def _resolve_bg(self, pkg, sxml, layout_path, master_path,
                     clr_map=None):

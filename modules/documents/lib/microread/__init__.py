@@ -14604,6 +14604,15 @@ def master_style_for(master_xml, ph_type, *, budget):
     return parse_list_styles(master_xml, tag, budget=budget)
 
 
+def pptx_body_properties(shape, matches, budget):
+    """Resolve the text frame properties in master, layout and shape order."""
+    body = empty_body()
+    for match in reversed(matches):
+        if match is not None:
+            body = merge_body(body, parse_body_pr(match.element, budget=budget))
+    return merge_body(body, parse_body_pr(shape, budget=budget))
+
+
 def pptx_text_levels(defaults, master, ph_type, matches, shape, budget):
     """Уровни текста фигуры от презентации до её собственного lstStyle."""
     chain = [defaults, master_style_for(master, ph_type, budget=budget)]
@@ -14690,11 +14699,18 @@ def parse_body_pr(xml, *, budget):
             b["ln_reduction"] = red / 100000.0
     elif el.first_ns(_SA, "spAutoFit") is not None:
         b["autofit"] = "shape"
+    elif el.first_ns(_SA, "noAutofit") is not None:
+        b["autofit"] = "none"
     return b
 
 
 def merge_body(base, over):
     out = dict(base)
+    # An explicit auto-fit choice replaces the entire inherited choice,
+    # including the previous normAutofit's scale and line reduction.
+    if over.get("autofit") is not None:
+        out["font_scale"] = None
+        out["ln_reduction"] = None
     for k, v in over.items():
         if v is not None:
             out[k] = v

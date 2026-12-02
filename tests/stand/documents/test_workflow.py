@@ -107,11 +107,12 @@ shape.text = "Color"
 run = shape.text_frame.paragraphs[0].runs[0]
 run.font.size = Pt(16)
 run.font.color.rgb = RGBColor(17, 34, 51)
+shape.text_frame.fit_text("Arial", max_size=16, italic=True)
 deck.save({target!r})
 shape = Presentation({target!r}).slides[0].shapes[-1]
 font = shape.text_frame.paragraphs[0].runs[0].font
 assert shape.width.pt == 100 and font.size.emu == 203200
-assert str(font.color.rgb) == "112233"
+assert str(font.color.rgb) == "112233" and font.italic and font.name == "Arial"
 print("checked geometry")
 """
         world.write_bytes(source, script.encode())

@@ -11,6 +11,11 @@ Pass the slide body as HTML. The number selects an existing layout starting at 1
 Headings and body text use the first matching placeholders of that layout. On a blank layout they become text
 boxes. For pictures, include the image attachments in `objects` and use their names in `src`.
 
+When a finished text frame must stay within its existing bounds, call
+`shape.text_frame.fit_text(font_family="Calibri", max_size=24)` after the last text edit.
+This sets one font family, size and weight throughout the frame. Check the saved slide at its
+intended viewing size. If the result is too small to read, shorten the text or enlarge the frame.
+
 ## Clickable sources and optional QR codes
 
 Give each source a descriptive clickable label. In slide markup use

@@ -7088,15 +7088,16 @@ class TextFrame:
     @auto_size.setter
     def auto_size(self, значение):
         self.milieu.organism.stress(1)
+        choices = {0: "a:noAutofit", 1: "a:spAutoFit", 2: "a:normAutofit"}
+        if значение is not None and значение not in choices:
+            _отказ("auto_size must be an MSO_AUTO_SIZE value")
         bp = self._тело()
-        for тег in ("a:noAutofit", "a:spAutoFit", "a:normAutofit"):
+        for тег in choices.values():
             for у in дети(bp, тег):
                 убрать(у)
         if значение is not None:
-            тег = {0: "a:noAutofit", 1: "a:spAutoFit", 2: "a:normAutofit"}.get(значение)
-            if тег is None:
-                _отказ("auto_size must be an MSO_AUTO_SIZE value")
-            добавить(bp, эл(тег))
+            по_порядку(bp, choices[значение], ("a:prstTxWarp", *choices.values(),
+                                               "a:scene3d", "a:sp3d", "a:flatTx", "a:extLst"))
 
     @typhon_visible("Vertical anchor: MSO_ANCHOR.TOP, MIDDLE, BOTTOM or None.")
     @property
@@ -7130,14 +7131,123 @@ class TextFrame:
     margin_bottom = _поле("margin_bottom", "bIns", 45720)
     del _поле
 
-    @typhon_visible("Make the text fit the shape by choosing a font size: fit_text("
-                    "max_size=18). Sets auto-size to TEXT_TO_FIT_SHAPE and the run sizes.")
-    def fit_text(self, font_family: str = None, max_size: int = 18, bold: bool = False,
+    def _fit_cell_geometry(self, holder, org):
+        row = holder.parent
+        table = row.parent
+        frame = table
+        while frame is not None and _имя_тега(frame) != "p:graphicFrame":
+            frame = frame.parent
+        if frame is None:
+            _отказ("fit_text needs the table's graphic frame")
+        extent = первый(_xfrm_фигуры(frame), "a:ext")
+        rows, widths, heights = _viz.dml_table_grid(
+            table, int(атр(extent, "cx", "0")) / EMU_PT,
+            int(атр(extent, "cy", "0")) / EMU_PT, org.budget)
+        ri = rows.index(row)
+        cells = _viz.dml_table_cells(дети(row, "a:tc"), ri, len(rows), len(widths), org.budget)
+        for cell, ci, end_col, end_row, covered in cells:
+            if cell is holder and not covered:
+                ctx = {"body_pr": _viz.dml_cell_body_pr(cell, self._у, org.budget),
+                       "levels": _viz.table_text_levels(self._у, None, org.budget)}
+                return sum(widths[ci:end_col]), sum(heights[ri:end_row]), ctx, None
+        _отказ("fit_text needs a visible table cell; use the origin of a merged range")
+
+    def _fit_geometry(self, org):
+        package = self._пр._живой()
+        holder = self._у.parent
+        if _имя_тега(holder) == "a:tc":
+            return self._fit_cell_geometry(holder, org)
+
+        role = package.корень(self._часть).local()
+        layout = package.пакет.related_part(self._часть, "slideLayout") if role == "sld" else None
+        master = package.пакет.related_part(layout or self._часть,
+                                            "notesMaster" if role == "notes" else "slideMaster")
+        own = _viz.placeholder_of_shape(holder)
+        matches = []
+        shape = holder
+        if own is not None:
+            chains = [[ph for node in _фигуры_части(package, part)
+                       if (ph := _viz.placeholder_of_shape(node)) is not None] for part in (layout, master)]
+            matches = _viz.placeholder_chain(own, chains)
+            shape = _viz.clone_shape_node(holder, org.budget)
+            _viz.apply_inherited_shape(shape, _viz.resolve_placeholder_shape(own, chains), org.budget)
+        rect = _viz._rect_of(shape)
+        if rect is None:
+            _отказ("fit_text needs a text frame with a width and height")
+        _, _, width, height = rect
+        defaults = _viz.parse_list_styles(self._пр._корень(), "defaultTextStyle", budget=org.budget)
+        levels = _viz.pptx_text_levels(defaults, package.корень(master) if master else None,
+                                       own.type if own else None, matches, holder, org.budget)
+        body = _viz.pptx_body_properties(holder, matches, org.budget)
+        _, _, outline = _viz.dml_shape_outline(первый(shape, "p:spPr"), width, height, org)
+        return width, height, {"body_pr": body, "levels": levels}, outline
+
+    def _fit_properties(self, body):
+        for para in дети(body, "a:p"):
+            ppr = первый(para, "a:pPr") or добавить(para, эл("a:pPr"), 0)
+            yield по_порядку(ppr, "a:defRPr", _ПОРЯДОК_PPR_A)
+            for run in дети(para):
+                if _имя_тега(run) in ("a:r", "a:fld", "a:br"):
+                    yield первый(run, "a:rPr") or добавить(run, эл("a:rPr"), 0)
+            yield первый(para, "a:endParaRPr") or добавить(para, эл("a:endParaRPr"))
+
+    def _fit_font(self, props, family, size, bold, italic):
+        for rpr in props:
+            font = TextFont(self.milieu, lambda create: rpr)
+            font.name = family
+            font.size = size * EMU_PT
+            font.bold = bold
+            font.italic = italic
+
+    @typhon_visible("Fit all text at the largest whole point size up to max_size using the slide renderer. "
+                    "Sets word_wrap=True and auto_size=NONE. Uses built-in font metrics; font_file is unsupported.")
+    def fit_text(self, font_family: str = "Calibri", max_size: int = 18, bold: bool = False,
                  italic: bool = False, font_file: str = None) -> None:
         self.milieu.organism.stress(1)
-        self.auto_size = 2
-        for п in self.paragraphs:
-            п.font.size = int(max_size * EMU_PT)
+        if self._у.find_ns(_XML_NS_MAP["m"], "oMath") is not None:
+            _отказ("fit_text cannot measure an embedded equation; size this frame directly")
+        number_field = any((field.get("type") or "").startswith("slidenum")
+                           for field in self._у.iter_ns(_XML_NS_MAP["a"], "fld"))
+        if not number_field and not self.text:
+            return
+        if font_file is not None:
+            _отказ("fit_text uses built-in font metrics; omit font_file and specify font_family")
+        if type(max_size) is not int or not 1 <= max_size <= 4000:
+            _отказ("fit_text max_size must be a whole number from 1 to 4000 points")
+        if not isinstance(font_family, str) or not font_family.strip():
+            _отказ("fit_text font_family must be a non-empty typeface name")
+        # Trial layouts release their scratch memory together. Parts opened lazily
+        # while resolving a master remain owned and charged by the document.
+        org = _viz.RenderOrg(_Мост(self.milieu.organism))
+        with org.scope():
+            width, height, ctx, outline = self._fit_geometry(org)
+            if number_field:
+                order = self._пр._части_списка(self._пр._главная, "slide", "sldIdLst", "sldId")
+                if self._часть in order:
+                    ctx["fields"] = {"slidenum": order.index(self._часть) + 1}
+            ctx["legacy_full_baseline"] = True
+            ctx["body_pr"].update(wrap=True, font_scale=1.0, ln_reduction=0.0)
+            candidate = _viz.clone_shape_node(self._у, org.budget)
+            props = list(self._fit_properties(candidate))
+            self._fit_font(props, font_family, max_size, bold, italic)
+            low, high, best = 1, max_size, 0
+            size = max_size
+            while low <= high:
+                for rpr in props:
+                    org.stress(1)
+                    задать(rpr, "sz", str(100 * size))
+                with org.scope():
+                    fits = _либа(_viz.dml_text_fits, candidate, width, height, ctx, outline, org)
+                if fits:
+                    best, low = size, size + 1
+                else:
+                    high = size - 1
+                size = (low + high) // 2
+        if not best:
+            _отказ("fit_text cannot fit the text at 1 point; enlarge the frame or reduce its text or margins")
+        self._fit_font(self._fit_properties(self._у), font_family, best, bold, italic)
+        self.word_wrap = True
+        self.auto_size = 0
 
 
 # ── фигуры ──
