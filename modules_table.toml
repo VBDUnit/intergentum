@@ -1858,8 +1858,8 @@ critical = true
 critical = true
 
 [loop_guard.files]
-".gui/about.toml" = "6d72d8b3797c2998edfe85f4f54d204f"
-".gui/subtitles/loop_guard.toml" = "ace2086f24e76385feeeb0ea1b30ccf0"
+".gui/about.toml" = "15970f5bf35b074259aeedef356cec76"
+".gui/subtitles/loop_guard.toml" = "f4ee3fd979d33fb80f257b4bf23cfca6"
 ".workspace_seed/cats/kitten_00007_.jpg" = "5cc472dd3bf38bbb1511fc5580e4208c"
 ".workspace_seed/cats/kitten_00009_.jpg" = "f29878918efd66bb386c7b03e7fc833f"
 ".workspace_seed/cats/kitten_00010_.jpg" = "fabc2f6cf77187bfc22991eebc663881"
@@ -1884,7 +1884,7 @@ critical = true
 "__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "banks/cats/README.md" = "ddb2c234f13f62f64b18415423f4fb01"
 "banks/markers.toml" = "b3f86b9bff7462c995bfbc4ccb3e7386"
-"banks/texts.toml" = "df5b3d02af2144b6213dccad6a9b55aa"
+"banks/texts.toml" = "7e8d27659c803b57f40e177201b2651d"
 "cure.py" = "156330234213abf11b13aba1296dec08"
 "detectors/__init__.py" = "4990170f4b03519c955c7029fdcdfb68"
 "detectors/base.py" = "c97826d826a19f8aa6921804fb8057f0"
@@ -1930,7 +1930,7 @@ critical = true
 "treatments/base.py" = "30d4893d7fcc32d6079828b92b3ff035"
 "treatments/control.py" = "80c820def88fa97a1250b586ad930b3a"
 "treatments/drill.py" = "c06212e3bc94aeee1abacce28603edf7"
-"treatments/fill.py" = "70c5ce293a90bc2fb31397e1b4d651f3"
+"treatments/fill.py" = "bb967a77c8fe99d0c7cc6d94b275fcb2"
 "treatments/sampling.py" = "6e068a142a2a9c6ce0019f095dbdfe8e"
 "treatments/think.py" = "b0d911a3572916e88bf930efbe343efa"
 
