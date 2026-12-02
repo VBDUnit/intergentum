@@ -96,8 +96,9 @@ function caption(m) {
 
 /* models — реестр лент (feed-models.js: модели, тела, мешок загрузок); send(id активности, чанки) →
    Promise<{status, reason, text}> — отправка (нет — поля ввода нет); inputMode — 'hover' (нода графа: поле по
-   наведению) | 'always' (правая панель: поле видно всегда). */
-export function createFeedView(models, { send = null, edit = null, remove = null, stop = null, inputMode = 'hover' } = {}) {
+   наведению) | 'always' (правая панель: поле видно всегда); followOnSend — перейти к хвосту после доставки. */
+export function createFeedView(models, { send = null, edit = null, remove = null, stop = null, inputMode = 'hover',
+  followOnSend = false } = {}) {
   const el = document.createElement('div');
   el.className = 'fv';
   const feedHost = document.createElement('div');
@@ -265,6 +266,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
     };
   }
   if (send) box = createComposerBox(dock, { send: (chunks) => { sendMark = tail.modelLen; return send(act, chunks); }, uploads: models.uploads, onState: syncDock, awaitReply,
+    onDelivered: followOnSend ? () => feed.scrollToEnd() : null,
     onStop: stop ? () => (act && models.canStop(act) ? stop(act) : null) : null });
   const syncStop = () => { if (box && stop) box.setStop(!!act && models.canStop(act)); };
   // активность завершилась: вместо поля — строка (dockEl — что сейчас выезжает снизу: поле или эта строка)

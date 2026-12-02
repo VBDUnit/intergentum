@@ -42,9 +42,10 @@ const WAIT_TEXTS = { queued: 'phaseQueued', preparing: 'phasePreparing', sending
 
 /* host — куда встать; send(чанки) → Promise<{status, reason, text}>; uploads — мешок (uploads.js);
    onState() — сменилось «занято ли поле» (busy(): фокус, черновик, отправка, надпись) — место показа решает, прятать ли;
+   onDelivered() — подтверждена отправка из текущего черновика;
    awaitReply() → { promise, cancel } | null — ждать ответа адресата после доставки;
    onStop() → Promise | null — квадрат «Стоп» при пустом черновике и отменяемой работе агента. */
-export function createComposerBox(host, { send, uploads, onState = () => {}, awaitReply = () => null, onStop = null }) {
+export function createComposerBox(host, { send, uploads, onState = () => {}, onDelivered = null, awaitReply = () => null, onStop = null }) {
   const box = document.createElement('div');
   box.className = 'fv__input';
   const note = document.createElement('div');
@@ -262,6 +263,7 @@ export function createComposerBox(host, { send, uploads, onState = () => {}, awa
     owner.atoms.clear();                               // загрузки ушли в сообщение — не выбрасывать
     composer.setChunks([]);
     paintSend();
+    onDelivered?.();
     // 3. доставлено — ждём ответа адресата (агента); не агент — короткое «Доставлено»
     const w = awaitReply();
     if (!w) {
