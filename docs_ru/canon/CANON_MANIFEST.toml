@@ -54,9 +54,9 @@
 "docs_ru/canon/architecture/modules/architecture_module_documents.md" = "9417ec9349f70e4745196705755ce092"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "70b0bfbaedb74216edf001e60fcb3a9e"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
-"docs_ru/canon/architecture/modules/architecture_module_files.md" = "0590845e958862fd109fc3c9d1304ed0"
+"docs_ru/canon/architecture/modules/architecture_module_files.md" = "25dc22a6e0a76023d90b40c228c264f4"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "f4fe88f282ec449dc3d5b588918290f3"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "5997095ec5e35f32e2266a652b3a3195"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "4f02671fdf7a487b632472f6dee945a6"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
@@ -86,7 +86,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_search.md" = "6f8579467f6ed44e931c0464450bc702"
 "docs_ru/canon/architecture/modules/architecture_module_shell_commands.md" = "077b460502eeed54d8829636a7d4c2b9"
 "docs_ru/canon/architecture/modules/architecture_module_skills.md" = "005707611c4eb6dbf7cc02fc2d43a97f"
-"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "3f68cf727017413b783f01469426603c"
+"docs_ru/canon/architecture/modules/architecture_module_typhon_heavy.md" = "42f1aafbf3eb1af93ebce239fff341cd"
 "docs_ru/canon/architecture/modules/architecture_module_typhon_light.md" = "c21efcbe29be561765d8981c4cd20d5c"
 "docs_ru/canon/architecture/modules/architecture_module_universal_access.md" = "87bc6d599878ec6dbdf3fdf4b08db41f"
 "docs_ru/canon/architecture/modules/architecture_module_video_audio.md" = "b13b322f974629f1a2f744d7e75530da"
@@ -1553,4 +1553,9 @@ files = 160
 [[history]]
 date = "2026-12-02"
 verdict = "owner-2026-12-02: воспроизведение и упаковка записей"
+files = 160
+
+[[history]]
+date = "2026-12-02"
+verdict = "owner-2026-12-02: передача сохранённой CAD-сцены между тулами"
 files = 160
