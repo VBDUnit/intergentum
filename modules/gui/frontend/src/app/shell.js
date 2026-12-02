@@ -20,8 +20,9 @@
 import { contributeBarSeparator } from './bar-sep.js';
 import { iconButton } from './icon-button.js';
 import { addSheen } from './icon-sheen.js';
+import { tip } from './tips.js';
 import { shellTexts as S } from './texts.js';
-import { bindAttr, bindText, T } from '../core/lang/index.js';
+import { bindAttr, bindText, T, t } from '../core/lang/index.js';
 import { Theme } from '../core/theme.js';
 import { Registry } from '../core/registry.js';
 import { createLayout } from '../layout/layout.js';
@@ -83,6 +84,13 @@ export function createShell(root, spec, ctx, keys) {
   Registry.contribute('bar:' + keys.mainBar + ':start', { id: 'shell.left-toggle', order: 0, render(host) {
     leftBtn = iconButton('src/icons/sidebar.svg', '', () => toggle('left'), 'layout');
     host.appendChild(leftBtn);
+  } });
+  if (ctx.openWindow) Registry.contribute('bar:' + keys.mainBar + ':start', { id: 'shell.new-window', order: 0.25, render(host) {
+    const button = iconButton('src/icons/new-window.svg', S['window.new'], () => {
+      if (!ctx.openWindow(layout.find('graph')?.captureCamera())) window.alert(t(S['window.failed']));
+    }, 'layout');
+    tip(button, S['window.hint'], { title: T(S['window.new']) });
+    host.appendChild(button);
   } });
   // группы полосы над графом и разделители между ними — порядок в app/bar-sep.js
   contributeBarSeparator('bar:' + keys.mainBar + ':end', 'shell.sep-tools', 19);

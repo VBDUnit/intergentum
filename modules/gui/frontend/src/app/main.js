@@ -19,6 +19,7 @@ import { Theme } from '../core/theme.js';
 import { Registry } from '../core/registry.js';
 import { APP } from '../core/app-name.js';
 import { createShell } from './shell.js';
+import { openBrowserWindow, takeToken, takeWindowCamera } from './browser-window.js';
 import { createWindowClock, contributeHeaderClock } from './window-clock.js';
 import { Lang, T } from '../core/lang/index.js';
 import { defineLanguages } from '../lang/index.js';
@@ -77,25 +78,11 @@ Registry.defineView('inst-journal', { title: JOURNAL_TITLE, shape: 'cold', facto
 Registry.defineView('inst-inspector', { title: INSPECTOR_TITLE, shape: 'cold', factory: createInspectorView });
 Registry.defineView('inst-rec', { title: REC_TITLE, shape: 'cold', factory: createRecView });
 
-// Токен окна (ответ архитектора 23.10): из адресной строки — в хранилище вкладки, и сразу стереть из адреса (в истории
-// браузера и в переданной ссылке его не остаётся). Обновление страницы берёт его из хранилища вкладки.
-function takeToken() {
-  const KEY = 'fmaos.token';
-  const url = new URL(location.href);
-  const fromUrl = url.searchParams.get('token');
-  if (fromUrl) {
-    try { sessionStorage.setItem(KEY, fromUrl); } catch (e) { /* без хранилища — токен живёт до перезагрузки */ }
-    url.searchParams.delete('token');
-    history.replaceState(history.state, '', url.pathname + url.search + url.hash);
-    return fromUrl;
-  }
-  try { return sessionStorage.getItem(KEY); } catch (e) { return null; }
-}
-
 // Контур 1: ядро в воркере и зеркало модели в главном потоке. Источник по умолчанию — настоящий бекенд (страницу отдал
 // сервер модуля gui: в адресе есть токен); без токена (стенд, открыт как файл) — макет потока. Переключить — прибор
 // консоли «Поток».
 const mirror = createMirror();
+const initialCamera = takeWindowCamera();
 const pageToken = takeToken();
 // fsBudget — бюджет дерева файлов в снапшоте макета: у ядра по умолчанию 4 МБ, у макета 64 КБ — чтобы обрезка была видна
 const MOCK_SOURCE = { kind: 'mock', scenario: 'calm', streaming: 'changed', seed: 1992, periodMs: 100, fsBudget: 64 * 1024 };
@@ -163,7 +150,9 @@ contributeCustomTabButtons('main', panel, customTabs, mirror, worldView);
 const langKernel = createLangKernel(mirror, commands);
 contributeLangMenu('main', langKernel);
 contributeSoundControl('main');
-const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, filesMenu, links, reach, files, colors, palettes, windowClock }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
+const openWindow = mirror.backendSource ? (camera) => openBrowserWindow(mirror.backendSource, camera) : null;
+const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, filesMenu, links, reach, files, colors, palettes,
+  windowClock, openWindow, initialCamera }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
 
 // Для отладки из консоли браузера.
 window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs, worldView, worldPause };

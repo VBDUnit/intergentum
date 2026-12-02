@@ -41,6 +41,7 @@ import { GRAPH_OVERVIEW, GRAPH_ARRANGE, GRAPH_ORIENT, GRAPH_ORIENTATION, GRAPH_H
 import { createCameraOwner } from './camera-owner.js';
 import { createDirector } from './director.js';
 import { createFirstAgentCamera } from './first-agent-camera.js';
+import { captureWindowCamera, restoreWindowCamera } from './window-camera.js';
 import { GraphRec } from './graph-rec.js';
 import { createInView } from './in-view.js';
 import { installDropTarget } from './drop-target.js';
@@ -66,6 +67,7 @@ export function createGraphView(params, ctx) {
   let zoom = null, vbd = null, surface = null, overlay = null, frame = null, theses = null;
   let inView = null, dropTarget = null, hiddenSync = null, cam = null, director = null, firstAgent = null, offDirClock = null;
   let overviewAfterTick = false;     // «упорядочить всё»: общий план — после тика, в котором движок пересчитал цели
+  let initialCamera = ctx.initialCamera, awaitingCameraPaint = false;
 
   function applyPalette(palette) {
     if (palette && palette.bg) document.documentElement.style.setProperty('--app-bg', palette.bg);
@@ -116,6 +118,7 @@ export function createGraphView(params, ctx) {
       // Человек взялся за граф — одна дверь (camera-owner.js): камера (ввод в движке, команды интерфейса) и ноды (нажал на
       // карточку, колесо над ней, ввод в поле ноды); автоматика камеры уступает
       cam = createCameraOwner(engine, host);
+      if (initialCamera) offBus.push(cam.onUser((kind) => { if (kind === 'nav') initialCamera = null; }));
       // Перелёт по команде человека в интерфейсе — одна дверь: автоматика камеры выключается (камеру взял человек).
       // ids пусто — общий план; sec не задано — время движка по умолчанию.
       const userFly = (ids, sec, opts) => {
@@ -290,12 +293,22 @@ export function createGraphView(params, ctx) {
         tick(now) {
           if (!visible) return;
           const ticked = step(now);
+          if (ticked && awaitingCameraPaint) { awaitingCameraPaint = false; host.style.removeProperty('visibility'); }
+          if (ticked && initialCamera && mirror?.guiActivityId && mirror.byId.has(mirror.guiActivityId)) {
+            const camera = initialCamera;
+            initialCamera = null;
+            if (camera.gui === mirror.guiActivityId && restoreWindowCamera(engine, host, binding, camera)) {
+              // Показываем холст после того, как рендер применил перенесённую камеру.
+              host.style.visibility = 'hidden';
+              awaitingCameraPaint = true;
+            }
+          }
           if (overviewAfterTick && ticked) { overviewAfterTick = false; engine.flyTo([]); }
           if (ticked && !document.hidden) firstAgent?.afterFrame();
         },
         nextDueMs(now) {
           if (!visible) return Infinity;
-          if (overviewAfterTick || (binding && binding.hasPending())) return 0;
+          if (overviewAfterTick || awaitingCameraPaint || (binding && binding.hasPending())) return 0;
           const due = Math.min(engine.idleState(now).dueInMs, loopEffects ? loopEffects.dueMs(now) : Infinity);
           return linksLayer ? Math.min(due, linksLayer.dueMs(now)) : due;
         },
@@ -335,6 +348,11 @@ export function createGraphView(params, ctx) {
       frame = surface = overlay = null;
       engine = null; binding = null; content = null; highlight = null; linksLayer = null; linkDraw = null; inView = null; dropTarget = null; hiddenSync = null;
       cam = null; director = null; offDirClock = null;
+    },
+
+    captureCamera() {
+      if (!visible || !binding || mirror.sourceCfg?.kind !== 'backend' || !mirror.guiActivityId || mirror.worldView.state.shown) return null;
+      return captureWindowCamera(engine, surface, binding, mirror.guiActivityId);
     },
 
     /* Для стендов и отладки. */

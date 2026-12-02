@@ -9,6 +9,7 @@ import { createShell } from '/static/src/app/shell.js';
 import { createComposerBox } from '/static/src/views/feed/composer-box.js';
 import { installVbdMark } from '/static/src/app/vbd-mark.js';
 import { createGraphView } from '/static/src/views/graph/graph-view.js';
+import { captureWindowCamera, restoreWindowCamera } from '/static/src/views/graph/window-camera.js';
 import { createFirstAgentCamera } from '/static/src/views/graph/first-agent-camera.js';
 import { createCameraOwner } from '/static/src/views/graph/camera-owner.js';
 import { createLinksLayer } from '/static/src/views/graph/links-layer.js';
@@ -246,6 +247,46 @@ function headerTitleCases() {
     if (originalTheme == null) html.removeAttribute('data-theme'); else html.setAttribute('data-theme', originalTheme);
     shell.destroy(); host.remove();
   }
+}
+
+function windowCameraCases() {
+  function graph({ host, right, nodes, camera }) {
+    const [clientWidth, clientHeight] = host;
+    const width = clientWidth - Math.min(right, clientWidth * 0.9);
+    const body = new Map(nodes.map((n, i) => [n.id, i]));
+    const engine = {
+      getCamera: () => camera,
+      getViewInsets: () => ({ top: 0, right, bottom: 0, left: 0 }),
+      bodiesInScreenRect: () => nodes.flatMap(({ shown }, i) => shown ? [`${i}.1`] : []),
+      isNodeExpanded: ref => Boolean(nodes[Number.parseInt(ref, 10)]),
+      screenRectOf(ref) {
+        const n = nodes[Number.parseInt(ref, 10)];
+        if (!n) return null;
+        const w = 80 * camera.k, h = 100 * camera.k;
+        return { w, h, x: (n.x - camera.cx) * camera.k + width / 2 - w / 2,
+          y: (n.y - camera.cy) * camera.k + clientHeight / 2 - h / 2 };
+      },
+      flyToPoint(cx, cy, seconds, k) { camera = { cx, cy, seconds, k }; return true; },
+    };
+    const binding = { nodeOfActivity: id => body.get(id) ?? -1, activityOfNode: i => nodes[i]?.id };
+    return { engine, host: { clientWidth, clientHeight }, binding };
+  }
+  const capture = g => captureWindowCamera(g.engine, g.host, g.binding, 'gui');
+  const restore = (g, state) => restoreWindowCamera(g.engine, g.host, g.binding, state);
+  const source = graph({ host: [1200, 900], right: 350, camera: { cx: 28, cy: -43, k: 3 },
+    nodes: [{ id: 'gui', x: -110, y: -250, shown: false }, { id: 'agent', x: 0, y: 0, shown: true }] });
+  const snapshot = capture(source);
+  check(snapshot.anchors.map(a => a.id).join() === 'agent,gui', 'the subject nearest the center travels with a GUI fallback');
+  const dest = graph({ host: [650, 400], right: 0, camera: { cx: 0, cy: 0, k: 0.5 },
+    nodes: [{ id: 'gui', x: 80, y: 135 }, { id: 'agent', x: 1700, y: -80 }] });
+  restore(dest, snapshot);
+  let c = dest.engine.getCamera();
+  check(c.cx === 1728 && c.cy === -123 && c.k === 3 && c.seconds === 0, 'a new viewport and origin preserve the subject offset and zoom');
+  const fallback = graph({ host: [650, 400], right: 0, camera: { cx: 0, cy: 0, k: 1 },
+    nodes: [{ id: 'gui', x: 500, y: 800 }] });
+  restore(fallback, snapshot);
+  c = fallback.engine.getCamera();
+  check(c.cx === 638 && c.cy === 1007 && c.k === 3, 'a missing subject restores the camera relative to the GUI activity');
 }
 
 async function graphCases() {
@@ -703,7 +744,7 @@ async function versionCardCases() {
 
 defineLanguages(); Lang.choose('en');
 globalThis.contentTestDone = (async () => {
-  await composerCases(); await clockCases(); headerTitleCases(); await graphCases(); firstAgentCameraCases(); await linkLifecycleCases(); await graphControlsCases();
+  await composerCases(); await clockCases(); headerTitleCases(); windowCameraCases(); await graphCases(); firstAgentCameraCases(); await linkLifecycleCases(); await graphControlsCases();
   await versionCardCases();
 })()
   .then(() => ({ ok: true, results, measurements }), error => ({ ok: false, error: error.stack, results, measurements }))
