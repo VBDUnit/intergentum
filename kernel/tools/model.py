@@ -8,8 +8,9 @@ import datetime
 import types
 
 from kernel.entities.identifiers import Identifier
-from kernel.events import SCOPE_UNDER_LOCK, EventPayload, declare_event_kind
+from kernel.events import SCOPE_OUTSIDE_LOCK, SCOPE_UNDER_LOCK, EventPayload, declare_event_kind
 from kernel.language import pick_text
+from sync.atomic import Atomic
 
 TEXT = 'text'
 CHUNKS = 'chunks'
@@ -52,6 +53,41 @@ TOOL_FINISHED = declare_event_kind('tool_activity_finished_atomic', SCOPE_UNDER_
 TOOL_BODY_FINISHED_AFTER_DELETE = declare_event_kind(
     'tool_body_finished_after_delete_atomic', SCOPE_UNDER_LOCK,
     'тело тула завершилось после того, как его активность была удалена (снос снаружи)')
+
+
+TOOL_EXECUTION_ENDED = declare_event_kind(
+    'tool_execution_ended_non_atomic', SCOPE_OUTSIDE_LOCK,
+    'задача исполнения закончилась, в том числе после замещения активности снимком')
+
+
+@dataclasses.dataclass(frozen=True, slots=True, kw_only=True)
+class ExecutionEndedPayload(EventPayload):
+    activity_id: Identifier
+    execution_number: int
+
+
+class ExecutionLifetime:
+    """Локальное время жизни тела. Идентификатор активности может пережить несколько таких тел."""
+
+    __slots__ = ('_activity_id', '_number', '_ended')
+    _numbers = Atomic(1)
+
+    def __init__(self, activity_id):
+        self._activity_id = activity_id
+        self._number = self._numbers.increment()
+        self._ended = Atomic(False)
+
+    @property
+    def activity_id(self):
+        return self._activity_id
+
+    @property
+    def number(self):
+        return self._number
+
+    @property
+    def ended(self):
+        return self._ended.get()
 
 
 @dataclasses.dataclass(frozen=True, slots=True, kw_only=True)

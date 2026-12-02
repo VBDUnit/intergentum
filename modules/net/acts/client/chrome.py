@@ -201,8 +201,8 @@ class ChromeExchange(Exchange):
     `fallback` — что именно не поддержано (для оповещения оператору). Отказ по существу (сертификат не прошёл, алерт
     сервера, обрыв, вегетативная паника) не повторяется: повтор другим TLS был бы обходом проверки."""
 
-    def __init__(self, hub, method, target, numbers, pairs, doors, store, owner_module=None, owner_activity=None):
-        super().__init__(hub, method, target, numbers, owner_module, owner_activity)
+    def __init__(self, hub, method, target, numbers, pairs, doors, store, owner_module=None, owner_execution=None):
+        super().__init__(hub, method, target, numbers, owner_module, owner_execution)
         self.pairs = pairs
         self.doors = doors
         self.store = store

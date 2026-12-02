@@ -26,6 +26,7 @@
 """
 import asyncio
 import dataclasses
+import contextvars
 import functools
 import inspect
 
@@ -48,6 +49,7 @@ from kernel.notifications import SEVERITY_ERROR, SEVERITY_WARNING
 from kernel.subsystem import KernelSubsystem
 from kernel.tasks import schedule_or_defer_detached_kernel_task, spawn_detached_kernel_task, stop_kernel_timer_async
 from kernel.tools import gates, texts
+from kernel.tools.model import ExecutionEndedPayload, ExecutionLifetime, TOOL_EXECUTION_ENDED
 from kernel.tools.errors import (ExecutionAliveError, NotInToolBodyError, RestoredBodyError, ToolArgumentsError,
                                  ToolDeletingError, ToolDisabledError, ToolFailedError, ToolInUseError,
                                  ToolNotFoundError, ToolRegistrationError)
@@ -114,16 +116,20 @@ class _HeldToolClosed(Exception):
     начиналось — ждать его нечего, обвязка кончает его финалом «остановлен» (вердикт к разбору дедлоков паузы, п.2)."""
 
 
+_current_lifetime = contextvars.ContextVar('tool_execution_lifetime', default=None)
+
+
 class Execution:
     """Запись реестра исполнений (арх 020 §3): что исполняется, кем, с каким таймаутом и причиной остановки."""
 
     __slots__ = ('activity_id', 'tool', 'tool_name', 'owner', 'room_id', 'caller', 'launch_check', 'body',
                  'real_arguments', 'external', 'timeout', 'elapsed_ticks', 'handle', 'stage', 'stop_reason', 'started',
-                 'is_waiter', 'kernel_body', 'pause_aware', 'deferred_configure', 'error_code')
+                 'lifetime', 'is_waiter', 'kernel_body', 'pause_aware', 'deferred_configure', 'error_code')
 
     def __init__(self, activity_id, tool, tool_name, owner, room_id, caller, launch_check, body, real_arguments,
                  external, timeout, is_waiter=False, kernel_body=False):
         self.activity_id = activity_id
+        self.lifetime = ExecutionLifetime(activity_id)
         self.tool = tool
         self.tool_name = tool_name
         self.owner = owner
@@ -712,6 +718,14 @@ class KernelToolManager(KernelSubsystem):
         frame = self._current_tool_frame()
         return frame.entity if frame is not None else None
 
+    @atomic_operation('tools.get_execution_lifetime')
+    def kernel_get_execution_lifetime_atomic(self):
+        """Время жизни ближайшего тела в контексте действия или None вне тела."""
+        current = _current_lifetime.get()
+        if current is not None and current[0] is self._current_tool_frame():
+            return current[1]
+        return None
+
     @atomic_operation('tools.get_current_activity')
     def kernel_get_current_activity_atomic(self):
         """Живая инструментальная активность текущего тела тула (арх 020 §4; приложение к ТЗ 1.10 §8)."""
@@ -918,6 +932,15 @@ class KernelToolManager(KernelSubsystem):
     def _task_done(self, execution, handle):
         """Задача-обвязка завершилась, а запись исполнения жива: отмена прилетела до первой строки обвязки (снос
         активности сразу после постановки) или обвязка упала сама — финал доводится отсюда, а падение — громко."""
+        execution.lifetime._ended.set(True)
+        try:
+            self._finish_task_record(execution, handle)
+        finally:
+            if self._kernel.is_alive() and not self._kernel.is_shutting_down():
+                self._events.kernel_emit_lazy_non_atomic(TOOL_EXECUTION_ENDED, lambda: ExecutionEndedPayload(
+                    activity_id=execution.activity_id, execution_number=execution.lifetime.number))
+
+    def _finish_task_record(self, execution, handle):
         if not self._kernel.is_alive() or not self._owns_record(execution):
             return
         error = handle.error
@@ -983,6 +1006,7 @@ class KernelToolManager(KernelSubsystem):
         frame = ActionFrame(kind=FRAME_TOOL_BODY, module=execution.owner, activity=execution.activity_id,
                             room=execution.room_id,
                             entity=execution.tool_name)
+        _current_lifetime.set((frame, execution.lifetime))  # отдельная задача исполнения
         outcome, message, error_text = OUTCOME_VOID, None, None
         language = self._language()
         name = self._display_name(execution, language)

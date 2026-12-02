@@ -358,8 +358,8 @@ class Listener(ListenerResource):
 
     domain = 'http_server'
 
-    def __init__(self, hub, sock, address, port, numbers, max_connections, owner_module, owner_activity, tls):
-        super().__init__(hub, 'http-listener', address, port, owner_module, owner_activity, tls)
+    def __init__(self, hub, sock, address, port, numbers, max_connections, owner_module, owner_execution, tls):
+        super().__init__(hub, 'http-listener', address, port, owner_module, owner_execution, tls)
         self.sock = sock
         self.numbers = numbers
         self.max_connections = max_connections

@@ -1358,6 +1358,10 @@ class ModuleContext:
         return self._invoke(self._kernel.tools.kernel_find_tools_atomic, pattern, max_results)
 
     @atomic_door
+    def kernel_get_execution_lifetime_atomic(self):
+        return self._invoke(self._kernel.tools.kernel_get_execution_lifetime_atomic)
+
+    @atomic_door
     def kernel_get_current_activity_atomic(self):
         return self._invoke(self._kernel.tools.kernel_get_current_activity_atomic)
 

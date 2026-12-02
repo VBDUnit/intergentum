@@ -25,15 +25,11 @@ FALLBACK_NOTICE_INTERVAL = 600.0
 
 
 def owner():
-    """`(модуль, id активности текстом | None)` вызывающего акт."""
-    module = None
-    activity = None
-    for frame in reversed(state.CTX.kernel_get_action_context_atomic()):
-        if module is None and frame.kind == FRAME_ACT:
-            module = frame.module
-        if activity is None and frame.activity is not None:
-            activity = frame.activity.value
-    return module, activity
+    """Модуль вызывающего и конкретное исполнение, унаследованное контекстом действия."""
+    ctx = state.CTX
+    module = next((frame.module for frame in reversed(ctx.kernel_get_action_context_atomic())
+                   if frame.kind == FRAME_ACT), None)
+    return module, ctx.kernel_get_execution_lifetime_atomic()
 
 
 def fill(args, count, act):
@@ -64,23 +60,28 @@ def opening(act, count, supplies=(), *, owned=True, bind_notice=False):
     async def wrapper(*args, call_body, raise_external_touched):
         args = fill(args, count, act)
         settings = state.SETTINGS
-        extra = tuple(take(settings) for take in takes) + (owner() if owned else ())
-        if not bind_notice:
-            result = await call_body(*args, *extra)
-            if isinstance(result, dict) and CHROME_FALLBACK in result:
-                _fallback_notice(act, result.pop(CHROME_FALLBACK))
-            return result
+        module, lifetime = owner() if owned else (None, None)
+        if lifetime is not None and lifetime.ended:
+            raise ConnectionAbortedError('исполнение владельца ресурса уже завершилось')
+        execution = (lifetime.activity_id.value, lifetime.number) if lifetime is not None else None
+        extra = tuple(take(settings) for take in takes) + ((module, execution) if owned else ())
         try:
-            return await call_body(*args, *extra)
-        except TlsConfigError as error:
-            state.CTX.kernel_notify_atomic(SEVERITY_ERROR, 'net.tls_config_error',
-                                           f'{act}: слушатель на порту {args[0]}: {error}')
-            raise
+            result = await call_body(*args, *extra)
         except OSError as error:
-            state.CTX.kernel_notify_atomic(SEVERITY_ERROR, 'net.port_bind_failed',
-                                           f'{act}: порт {args[0]} ({args[1] or settings.server.default_bind}) занять '
-                                           f'не удалось: {type(error).__name__}: {error.strerror or error}')
+            if bind_notice:
+                code = 'net.tls_config_error' if isinstance(error, TlsConfigError) else 'net.port_bind_failed'
+                state.CTX.kernel_notify_atomic(SEVERITY_ERROR, code,
+                                               f'{act}: порт {args[0]} ({args[1] or settings.server.default_bind}) занять '
+                                               f'не удалось: {type(error).__name__}: {error.strerror or error}')
             raise
+        finally:
+            # Открытие могло пережить и тело тула, и первую уборку его ресурсов.
+            if lifetime is not None and lifetime.ended:
+                from modules.net.handlers.owners import release_execution
+                await release_execution(lifetime.number)
+        if isinstance(result, dict) and CHROME_FALLBACK in result:
+            _fallback_notice(act, result.pop(CHROME_FALLBACK))
+        return result
 
     wrapper.__qualname__ = wrapper.__name__ = f'opening[{act}]'
     return wrapper

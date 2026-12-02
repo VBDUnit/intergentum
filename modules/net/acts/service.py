@@ -26,10 +26,18 @@ PORT_OURS = 'ours'
 
 async def release(owner_kind, owner, *, quarantine):
     """Закрыть ресурсы владельца → сколько закрыто. Вежливость не нужна: владелец умер."""
-    if owner_kind not in (resources.OWNER_ACTIVITY, resources.OWNER_MODULE, resources.OWNER_ALL):
-        raise ActRefusedValueError(f'вид владельца — activity / module / all, получено {owner_kind!r}')
+    if owner_kind not in (resources.OWNER_EXECUTION, resources.OWNER_MODULE, resources.OWNER_ALL):
+        raise ActRefusedValueError(f'вид владельца — execution / module / all, получено {owner_kind!r}')
     closed = 0
     hub = resources.hub(quarantine)
+    # Сначала закрываем источники принятых соединений. Повторный снимок включает детей,
+    # принятых во время закрытия; дочерняя регистрация сама проверяет закрытие родителя.
+    listeners = [r for r in hub.owned_by(owner_kind, owner) if r.role == ROLE_LISTENER]
+    for resource in listeners:
+        resource.close()
+        resource.force_close()
+        hub.remove(resource)
+    closed += len(listeners)
     for resource in hub.owned_by(owner_kind, owner):
         resource.close()
         resource.force_close()

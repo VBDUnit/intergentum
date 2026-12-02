@@ -9,7 +9,7 @@
 from kernel.notifications import SEVERITY_INFO
 from modules.net import state
 from modules.net.acts import RELEASE_ACT
-from modules.net.acts.resources import OWNER_ACTIVITY, OWNER_MODULE
+from modules.net.acts.resources import OWNER_EXECUTION, OWNER_MODULE
 
 #: События, которые порождает обработчик (декларация `emits`, навык `event-handlers` §7): пара асинхронного акта.
 EMITS = ('async_act_run_before_non_atomic', 'async_act_run_after_non_atomic')
@@ -26,10 +26,13 @@ async def _release(kind, owner):
     return None
 
 
-async def on_tool_finished(payload):
+async def release_execution(number):
+    return await _release(OWNER_EXECUTION, str(number))
+
+
+async def on_execution_ended(payload):
     """Исполнение тула кончилось (тело вернулось или пережило удаление активности): закрыть его ресурсы."""
-    activity = payload.activity_id
-    return await _release(OWNER_ACTIVITY, activity.value if activity is not None else None)
+    return await release_execution(payload.execution_number)
 
 
 async def on_module_unloaded(payload):

@@ -78,7 +78,7 @@ modules/net/
 |---|---|
 | `domain` (класс) | имя домена: `http_server`, `tcp`, `ws`, … — в статусе и сообщениях |
 | `role` | `listener` / `outgoing` / `incoming` / `response` — статус считает по «домен.роль»; новая роль — константа в `resource.py` |
-| `id`, `owner_module`, `owner_activity` | ставит `super().__init__(hub, префикс, владелец…)`; сторож утечек ищет по ним |
+| `id`, `owner_module`, `owner_execution` | ставит `super().__init__(hub, префикс, владелец…)`; сторож утечек ищет по ним |
 | `close()` | закрыть (вежливо, если протокол умеет); идемпотентно, из любого потока, будит ждущих |
 | `force_close()` | без вежливости (сторож, выгрузка); по умолчанию — `close()` |
 | `alive()` | для `sanity` ожиданий и `sockets.step` |
@@ -112,7 +112,7 @@ modules/net/
 5. **`acts/<домен>/passports.py`** — `PASSPORTS` через `passport.act(...)`. Открывающий акт — обёрнутый:
    `owners.opening(имя, число_аргументов, ('server_numbers', 'default_bind'), bind_notice=True)` для слушателя,
    `('client_numbers', …)` для исходящего; тело принимает аргументы вызывающего, затем дописанное (в порядке
-   `supplies`), затем `owner_module, owner_activity`. Нужна новая величина из настроек — ключ в `owners.SUPPLIES`.
+   `supplies`), затем `owner_module, owner_execution`. Нужна новая величина из настроек — ключ в `owners.SUPPLIES`.
    Голый или обёрнутый — решение исполнителя (вердикт 23.10); правило одно: внешний мир — только актами.
 6. **`acts/__init__.py`** — домен в `DOMAINS` (одна строка). Повтор имени акта ловится при импорте.
 7. **Настройки** — секция в `settings.toml` с разметкой `#@`, поля в `schema.py` (датакласс + `check`), числа для тел —

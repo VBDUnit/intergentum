@@ -9,8 +9,7 @@
 """
 from modules.net import schema, snapshot, state
 
-TOOL_FINISHED = 'tool_activity_finished_atomic'
-TOOL_FINISHED_AFTER_DELETE = 'tool_body_finished_after_delete_atomic'
+TOOL_EXECUTION_ENDED = 'tool_execution_ended_non_atomic'
 MODULE_UNLOADED = 'module_unloaded_atomic'
 SETTINGS_CHANGED = 'module_settings_changed_atomic'
 
@@ -46,8 +45,7 @@ def _subscriptions(ctx):
     from modules.net.handlers import owners, settings
     state.SUBSCRIPTIONS = (
         ctx.kernel_subscribe_atomic(SETTINGS_CHANGED, settings.on_settings_changed, FORM_ASYNC_TASK, 0, settings.EMITS),
-        ctx.kernel_subscribe_atomic(TOOL_FINISHED, owners.on_tool_finished, FORM_ASYNC_TASK, 0, owners.EMITS),
-        ctx.kernel_subscribe_atomic(TOOL_FINISHED_AFTER_DELETE, owners.on_tool_finished, FORM_ASYNC_TASK, 0,
+        ctx.kernel_subscribe_atomic(TOOL_EXECUTION_ENDED, owners.on_execution_ended, FORM_ASYNC_TASK, 0,
                                     owners.EMITS),
         ctx.kernel_subscribe_atomic(MODULE_UNLOADED, owners.on_module_unloaded, FORM_ASYNC_TASK, 0, owners.EMITS),
     )

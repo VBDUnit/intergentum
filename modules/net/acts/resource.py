@@ -31,11 +31,11 @@ class Resource:
     domain = None
     role = None
 
-    def __init__(self, hub, prefix, owner_module, owner_activity):
+    def __init__(self, hub, prefix, owner_module, owner_execution):
         self.hub = hub
         self.id = hub.next_id(prefix)
         self.owner_module = owner_module
-        self.owner_activity = owner_activity
+        self.owner_execution = owner_execution
 
     def close(self):
         raise NotImplementedError(f'{type(self).__name__}: ресурс обязан уметь закрываться')
@@ -45,7 +45,7 @@ class Resource:
 
     def status_row(self):
         return {'domain': self.domain, 'role': self.role, 'owner_module': self.owner_module,
-                'owner_activity': self.owner_activity}
+                'owner_activity': self.owner_execution[0] if self.owner_execution else None}
 
 
 class ListenerResource(Resource):
@@ -53,8 +53,8 @@ class ListenerResource(Resource):
 
     role = ROLE_LISTENER
 
-    def __init__(self, hub, prefix, address, port, owner_module, owner_activity, tls=None):
-        super().__init__(hub, prefix, owner_module, owner_activity)
+    def __init__(self, hub, prefix, address, port, owner_module, owner_execution, tls=None):
+        super().__init__(hub, prefix, owner_module, owner_execution)
         self.address = address
         self.port = port
         self.tls = tls

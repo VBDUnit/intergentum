@@ -4,7 +4,7 @@
 потоки ответов — объекты с владельцем. Видят его только тела актов `net` (навык `acts` §8): обёртки и код модуля в
 карантин не ходят.
 
-Владелец ресурса — исполнение тула, открывшее его (id активности), иначе модуль вызывающего; конец исполнения или
+Владелец ресурса — исполнение тула, открывшее его (id активности и номер исполнения), иначе модуль вызывающего; конец исполнения или
 выгрузка модуля-владельца — приватный акт `net.resources.release` закрывает его ресурсы. Талоны таких ресурсов не
 гасятся: погасить чужой талон тело приватного акта не может (карантин приватного тела выдаёт талоны от имени
 владельца — `041` §5); ресурс закрыт, и предъявивший его талон получает «закрыто» — ответ мира, как у сокета,
@@ -17,7 +17,7 @@ from sync.collections_concurrent import ConcurrentDict
 #: Ключ реестра в карантине модуля.
 HUB_KEY = 'net.hub'
 
-OWNER_ACTIVITY = 'activity'
+OWNER_EXECUTION = 'execution'
 OWNER_MODULE = 'module'
 OWNER_ALL = 'all'
 
@@ -56,11 +56,12 @@ class Hub:
         self.resources.try_remove(resource.id)
 
     def owned_by(self, owner_kind, owner):
-        """Ресурсы владельца: по активности, по модулю или все."""
+        """Ресурсы владельца: по исполнению, по модулю или все."""
         out = []
         for _key, resource in self.resources.snapshot():
-            if owner_kind == OWNER_ALL or (owner_kind == OWNER_ACTIVITY and resource.owner_activity == owner) or (
-                    owner_kind == OWNER_MODULE and resource.owner_module == owner and resource.owner_activity is None):
+            if owner_kind == OWNER_ALL or (owner_kind == OWNER_EXECUTION and resource.owner_execution is not None
+                                            and str(resource.owner_execution[1]) == owner) or (
+                    owner_kind == OWNER_MODULE and resource.owner_module == owner and resource.owner_execution is None):
                 out.append(resource)
         return out
 

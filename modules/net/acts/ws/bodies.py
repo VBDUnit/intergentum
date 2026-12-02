@@ -90,7 +90,7 @@ def _handshake(target, head, key, numbers):
     return wire.sock, wire.take()
 
 
-async def connect(url, headers, timeout, proxy, numbers, proxy_setting, owner_module, owner_activity, *,
+async def connect(url, headers, timeout, proxy, numbers, proxy_setting, owner_module, owner_execution, *,
                   quarantine):
     if proxy is not None and not isinstance(proxy, str):
         raise ActRefusedTypeError(f'proxy — строка, получено {type(proxy).__name__}')
@@ -106,7 +106,7 @@ async def connect(url, headers, timeout, proxy, numbers, proxy_setting, owner_mo
     except ValueError as error:
         raise ActRefusedValueError(str(error)) from None
     hub = resources.hub(quarantine)
-    ws = hub.add(WebSocket(hub, 'client', numbers['max_ws_message'], owner_module, owner_activity))
+    ws = hub.add(WebSocket(hub, 'client', numbers['max_ws_message'], owner_module, owner_execution))
     try:
         sock, rest = await run_blocking(_handshake, target, head, key, numbers,
                                         sanity=deadline_sanity(3 * numbers['connect_timeout'] + numbers['timeout']
@@ -138,8 +138,11 @@ async def upgrade_ws(session_talon, headers, numbers, *, quarantine):
     except ValueError as error:
         raise ActRefusedValueError(str(error)) from None
     hub = resources.hub(quarantine)
-    ws = hub.add(WebSocket(hub, 'server', numbers['max_ws_message'], listener.owner_module, listener.owner_activity,
+    ws = hub.add(WebSocket(hub, 'server', numbers['max_ws_message'], listener.owner_module, listener.owner_execution,
                            connection=session.connection))
+    if listener.closed:
+        ws.force_close()
+        raise ConnectionAbortedError('слушатель закрыт во время перехода на WebSocket')
     session.ws = ws
     try:
         session.enqueue(head, final=True)

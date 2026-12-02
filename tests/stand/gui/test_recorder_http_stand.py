@@ -8,6 +8,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.message import Message
@@ -227,6 +228,51 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
         self.assertEqual(failure['phase'], 'failed')
         self.assertIn(f'отсутствует тело {body.stem}', failure['error'])
         self.assertTrue(await self.wait_for(lambda: not self.recorder.INSTANT_JOBS.size()))
+
+    async def test_restored_gui_survives_previous_execution_cleanup(self):
+        old_stream, session = await self.stream()
+        source = (await self.timeline(session, 'record_start'))['recording']
+        await self.timeline(session, 'record_stop')
+        await self.timeline(session, 'play_open', {'recording': source, 'position': 0}, world_view_intent=1)
+        batch = await self.done(session, 'world_view_frames', fresh=True)
+        proof = {'revision': batch['revision'], 'intent': 1}
+        await self.done(session, 'world_view_shown', **proof)
+
+        owners = importlib.import_module('modules.net.handlers.owners')
+        cleanup = owners.release_execution
+        old_number = self.kernel.tools._executions.try_get(self.root)[1].lifetime.number
+        previous = self.gui.PORTS.try_get(self.port)[1]
+        entered, proceed, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def delayed(number):
+            if number != old_number:
+                return await cleanup(number)
+            entered.set()
+            await within(proceed.wait())
+            await cleanup(number)
+            finished.set()
+
+        with patch.object(owners, 'release_execution', delayed):
+            try:
+                try:
+                    await self.timeline(session, 'play_return_here', world_view_shown=proof)
+                except (ConnectionError, asyncio.IncompleteReadError):
+                    pass
+                await within(entered.wait())
+                self.assertTrue(await self.wait_for(lambda: self.gui.PORTS.try_get(self.port)[1]
+                                                    not in (None, previous)))
+                restored_stream, new_session = await self.stream(session)
+                self.assertNotEqual(session, new_session)
+            finally:
+                proceed.set()
+            await within(finished.wait())
+            await self.done(new_session, 'about')
+            fresh_stream, fresh_session = await self.stream()
+            await self.done(fresh_session, 'about')
+            self.assertTrue(self.kernel.is_alive())
+            self.assertIsNone(self.kernel.exit_code)
+            for stream in (old_stream, restored_stream, fresh_stream):
+                stream.close()
 
     async def test_return_twice_with_live_http_stream(self):
         old, session_id = await self.stream()

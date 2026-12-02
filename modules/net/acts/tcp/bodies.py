@@ -59,7 +59,7 @@ def _open(host, port, timeout, tls):
     return sock
 
 
-async def connect(host, port, timeout, tls, numbers, owner_module, owner_activity, *, quarantine):
+async def connect(host, port, timeout, tls, numbers, owner_module, owner_execution, *, quarantine):
     if not isinstance(host, str) or not host:
         raise ActRefusedValueError('хост — непустая строка')
     port = _port(port)
@@ -68,7 +68,7 @@ async def connect(host, port, timeout, tls, numbers, owner_module, owner_activit
                               sanity=deadline_sanity(3 * limit + STEP_MARGIN, time.monotonic))
     hub = resources.hub(quarantine)
     peer = sock.getpeername()
-    connection = hub.add(TcpConnection(hub, sock, (peer[0], peer[1]), limit, owner_module, owner_activity))
+    connection = hub.add(TcpConnection(hub, sock, (peer[0], peer[1]), limit, owner_module, owner_execution))
     try:
         return quarantine.issue_talon(connection)
     except BaseException:
@@ -78,7 +78,7 @@ async def connect(host, port, timeout, tls, numbers, owner_module, owner_activit
 
 # --- слушатель ---
 
-async def listen(port, bind, max_connections, idle_timeout, numbers, default_bind, owner_module, owner_activity, *,
+async def listen(port, bind, max_connections, idle_timeout, numbers, default_bind, owner_module, owner_execution, *,
                  quarantine):
     port = _port(port)
     address = bind if bind else default_bind
@@ -95,7 +95,7 @@ async def listen(port, bind, max_connections, idle_timeout, numbers, default_bin
         numbers = dict(numbers, idle_timeout=float(idle_timeout))   # у сырого TCP долгое молчание бывает протоколом
     sock = await run_blocking(bind_socket, address, port, sanity=deadline_sanity(STEP_DEADLINE, time.monotonic))
     hub = resources.hub(quarantine)
-    listener = hub.add(TcpListener(hub, sock, address, port, numbers, limit, owner_module, owner_activity))
+    listener = hub.add(TcpListener(hub, sock, address, port, numbers, limit, owner_module, owner_execution))
     listener.start()
     return quarantine.issue_talon(listener)
 

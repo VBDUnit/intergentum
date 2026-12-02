@@ -22,8 +22,8 @@ class TcpConnection(Resource):
 
     domain = 'tcp'
 
-    def __init__(self, hub, sock, peer, idle_timeout, owner_module, owner_activity, listener=None):
-        super().__init__(hub, 'tcp', owner_module, owner_activity)
+    def __init__(self, hub, sock, peer, idle_timeout, owner_module, owner_execution, listener=None):
+        super().__init__(hub, 'tcp', owner_module, owner_execution)
         self.role = ROLE_INCOMING if listener is not None else ROLE_OUTGOING
         self.sock = sock
         self.peer = peer
@@ -91,8 +91,8 @@ class TcpListener(ListenerResource):
 
     domain = 'tcp'
 
-    def __init__(self, hub, sock, address, port, numbers, max_connections, owner_module, owner_activity):
-        super().__init__(hub, 'tcp-listener', address, port, owner_module, owner_activity)
+    def __init__(self, hub, sock, address, port, numbers, max_connections, owner_module, owner_execution):
+        super().__init__(hub, 'tcp-listener', address, port, owner_module, owner_execution)
         self.sock = sock
         self.numbers = numbers
         self.max_connections = max_connections
@@ -144,10 +144,13 @@ class TcpListener(ListenerResource):
             sockets.close(client)                    # сверх потолка — закрыть сразу (протокола нет, ответить нечем)
             return
         connection = TcpConnection(self.hub, client, (peer[0], peer[1]), self.numbers['idle_timeout'],
-                                   self.owner_module, self.owner_activity, listener=self)
+                                   self.owner_module, self.owner_execution, listener=self)
         with self._held():
             self.connections[connection.id] = connection
         self.hub.add(connection)
+        if self.closed:
+            connection.close()
+            return
         self.incoming.post(connection)
 
     def close(self):

@@ -36,8 +36,8 @@ class WebSocket(Resource):
 
     domain = 'ws'
 
-    def __init__(self, hub, side, max_message, owner_module, owner_activity, connection=None):
-        super().__init__(hub, 'ws', owner_module, owner_activity)
+    def __init__(self, hub, side, max_message, owner_module, owner_execution, connection=None):
+        super().__init__(hub, 'ws', owner_module, owner_execution)
         self.side = side
         self.role = ROLE_OUTGOING if side == 'client' else ROLE_INCOMING
         self.connection = connection             # соединение HTTP-сервера, отдавшее сокет (для счёта потолка)
@@ -63,8 +63,12 @@ class WebSocket(Resource):
 
     def attach(self, sock, initial=b''):
         """Сокет готов (рукопожатие прошло); `initial` — байты, пришедшие вслед за рукопожатием."""
-        self.sock = sock
-        self._initial = bytes(initial)
+        with self._held():
+            if self.closed:
+                sockets.close(sock)
+                return
+            self.sock = sock
+            self._initial = bytes(initial)
         self.attached.wake()
 
     def fail(self):

@@ -254,8 +254,8 @@ class Exchange(Resource):
     domain = 'http_client'
     role = ROLE_RESPONSE
 
-    def __init__(self, hub, method, target, numbers, owner_module=None, owner_activity=None):
-        super().__init__(hub, 'http-client', owner_module, owner_activity)
+    def __init__(self, hub, method, target, numbers, owner_module=None, owner_execution=None):
+        super().__init__(hub, 'http-client', owner_module, owner_execution)
         self.method = method
         self.target = target
         self.numbers = numbers

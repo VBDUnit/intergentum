@@ -5,6 +5,8 @@ keep-alive (сессия = один запрос); тело запроса по�
 коды, которые `net` отвечает сам; 100-continue; клиент ушёл; закрытие слушателя; потолок соединений; срок молчания
 клиента; занятый порт; сторож утечек; тишина."""
 import asyncio
+import importlib
+from unittest.mock import patch
 
 from kernel.acts.errors import ActRefusedValueError, TalonError
 from kernel.modules import STATE_LOADED
@@ -321,6 +323,42 @@ class FailuresTest(NetStandCase):
 
 
 class LeakGuardTest(NetStandCase):
+    async def test_late_listen_after_execution_cleanup(self):
+        bodies = importlib.import_module('modules.net.acts.server.bodies')
+        owners = importlib.import_module('modules.net.handlers.owners')
+        enter, allow, cleaned = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        binding = bodies.run_blocking
+        cleanup = owners.release_execution
+        opening = []
+
+        async def hold_bind(fn, *args, **kwargs):
+            if fn is bodies.bind_socket:
+                enter.set()
+                await allow.wait()
+            return await binding(fn, *args, **kwargs)
+
+        async def observe_cleanup(number):
+            await cleanup(number)
+            cleaned.set()
+
+        async def opener():
+            act = self.kernel.acts.kernel_get_act_atomic('net.http_server.listen')
+            opening.append(asyncio.create_task(act.run_async(self.port)))
+            await enter.wait()
+            return 'started'
+
+        with patch.object(bodies, 'run_blocking', hold_bind), patch.object(owners, 'release_execution', observe_cleanup):
+            self.register(self.kernel, 'opener', opener, external=True)
+            async with asyncio.timeout(10):
+                try:
+                    await self.run_tool(self.kernel, self.root, 'opener')
+                    await cleaned.wait()
+                finally:
+                    allow.set()
+                await opening[0]
+            self.assertTrue(port_is_free(self.port))
+            self.assert_no_warnings(self.kernel)
+
     async def test_listener_dies_with_the_tool_that_opened_it(self):
         port = self.port
 

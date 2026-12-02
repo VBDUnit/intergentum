@@ -175,14 +175,14 @@ def _read_sanity(numbers):
 
 
 def _exchange_for(quarantine, hub, wire, method, target, numbers, pairs, proxy, proxy_setting, owner_module=None,
-                  owner_activity=None):
+                  owner_execution=None):
     """Обмен нужного способа; «как Chrome» — только для `https://` (у открытого HTTP отпечатка нет)."""
     if wire == 'chrome' and target.scheme == 'https':
         doors = chrome.ChromeDoors(hub, target, numbers, chrome.roots(quarantine),
                                    functools.partial(_target, proxy_argument=proxy, proxy_setting=proxy_setting))
         return chrome.ChromeExchange(hub, method, target, numbers, pairs, doors, chrome.tickets(quarantine),
-                                     owner_module, owner_activity)
-    return Exchange(hub, method, target, numbers, owner_module, owner_activity)
+                                     owner_module, owner_execution)
+    return Exchange(hub, method, target, numbers, owner_module, owner_execution)
 
 
 async def _open(hub, exchange, head, body, numbers):
@@ -236,14 +236,14 @@ async def request(method, url, headers=None, body=b'', timeout=None, connect_tim
 
 
 async def stream_begin(method, url, headers=None, body=b'', timeout=None, connect_timeout=None, proxy=None,
-                       wire=None, numbers=None, proxy_setting='', owner_module=None, owner_activity=None, *,
+                       wire=None, numbers=None, proxy_setting='', owner_module=None, owner_execution=None, *,
                        quarantine):
     """Открыть ответ для чтения порциями → `{talon, status, headers}`."""
     method, target, head, body, numbers, pairs, wire = _prepare(method, url, headers, body, timeout, connect_timeout,
                                                                 proxy, wire, numbers, proxy_setting)
     hub = resources.hub(quarantine)
     exchange = await _open(hub, _exchange_for(quarantine, hub, wire, method, target, numbers, pairs, proxy,
-                                              proxy_setting, owner_module, owner_activity), head, body, numbers)
+                                              proxy_setting, owner_module, owner_execution), head, body, numbers)
     try:
         talon = quarantine.issue_talon(exchange)
     except BaseException:
