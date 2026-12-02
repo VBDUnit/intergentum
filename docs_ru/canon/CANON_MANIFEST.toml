@@ -51,7 +51,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "c1bc49bbfb588b85b035b0b908de5c43"
-"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "9417ec9349f70e4745196705755ce092"
+"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "8710338d06fb4773420598dd18ec4867"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "70b0bfbaedb74216edf001e60fcb3a9e"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "25dc22a6e0a76023d90b40c228c264f4"
@@ -1558,4 +1558,9 @@ files = 160
 [[history]]
 date = "2026-12-02"
 verdict = "owner-2026-12-02: передача сохранённой CAD-сцены между тулами"
+files = 160
+
+[[history]]
+date = "2026-12-02"
+verdict = "owner-2026-12-02: навыки QR и ссылки в ячейках XLSX"
 files = 160
