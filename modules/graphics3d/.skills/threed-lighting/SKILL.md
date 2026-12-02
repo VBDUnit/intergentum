@@ -10,11 +10,11 @@ Give the subject a readable shape, a deliberate highlight and enough separation 
 
 ## Choosing an operation
 
-Use `set_world` from `threed-rendering` for a world adjustment. To balance several sources, edit them together in the saved scene and compare the same camera.
+Set the environment or adjust one light in a saved ThreeD script. Compare the same camera view after each adjustment.
 
-Before writing a manual implementation, use `list_tools()` to find the group, then `list_tools(group=…)` for its tools. For a script, inspect
+Run supported scene edits with `run_python_file` and `packages: ThreeD`, including a single change. Check
 `describe_package(package="ThreeD", section="bpy_view")` for supported calls and signatures.
-Omit `section` for the package index. Use a ready tool or command when it covers the operation.
+Omit `section` for the package index. Find inspection tools or a capability specific to a tool with `list_tools(group=…)`.
 Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
 For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
 Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
@@ -51,9 +51,9 @@ Group related settings of a source. Compare the same camera and exposure across 
 
 ## Tools
 
-Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
-Use `create_object` and `modify_object` from `threed-modeling` to place and aim lights and add a ground plane. Use `set_world` and `render_scene` from `threed-rendering` for the environment and test frames. Use the tool descriptions for the available light parameters and pass the selected verified scene name.
+Place and aim lights in the saved ThreeD script. Use `render_scene` to check the light on the subject in the accepted camera view.
 
 ```tool-grants
 tools:

@@ -22,7 +22,7 @@ print the selected range and the match count per batch so an empty result can be
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: Documents`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: Documents`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Use its overview and named sections
   to choose supported imports and methods. The current tool description lists the available built-ins and file helpers.

@@ -358,7 +358,8 @@ Never hand out the merging of results or the answer to the human. Never give the
 # Roles and skills for sub-agents
 
 A role says who the sub-agent is; a skill gives it the instructions and the tools for a kind of work. Pick the role
-by its description in the create_agent list, and name the skills in the first line of the task:
+by its description in the create_agent list. For work that creates or edits content, name the content skill and `files`
+in the first line so the worker can save and revise its working script:
 "First load_skill("images-basics") and load_skill("files")."
 
 {{#iif

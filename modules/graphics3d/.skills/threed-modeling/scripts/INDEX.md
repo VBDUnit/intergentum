@@ -1,6 +1,6 @@
 # Runnable threed-modeling examples
 
-Use `duplicate_object` for one copy. For a repeated arrangement, place the copies with a short loop and check the whole group.
+Place a single part or a repeated group in a saved ThreeD script. For a regular pattern, keep spacing, count and orientation together in the script.
 
 Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
 

@@ -6,15 +6,13 @@ description: Makes and changes documents — docx, xlsx, pptx, pdf, GOST layouts
 ---
 # Making documents
 
-Start a new document with the creation tool. To revise a document you received or a draft you just made, open the
-latest version. Each successful edit produces a new copy. Use that copy for the next edit, preview and delivery.
+Create or revise Office content with a saved .py and `run_python_file` with `packages: Documents`, including a change to one paragraph or cell.
+For example, open the workbook with `load_workbook`, assign the new value to the target cell and save a new copy.
+For a styled report, keep the markup in your script and call `doctools.create(output_dir + "/report.docx", html=markup)`. Inspect the returned warnings and render the affected page.
+If the layout needs adjusting, patch the same .py with `apply_diff` and rerun it on its original input.
 
-Choose how to work:
-- Use one document tool for one supported operation. Locate text with `search_document` and edit the matching
-  section with `edit_document`. For Markdown, TXT and other plain-text files use the file tools below.
-- For related scripted edits, save the code in your writable temporary folder and call `run_python_file` with its path and `packages: Documents`. Aim for up to ten small changes you can verify
-  together. Open the current version once, apply the changes and save one copy. A loop can cover a whole range.
-  If the next change depends on how the previous one looks, render the intermediate copy first.
+- Use `search_document` or `read_document` to locate source material. For Markdown, TXT and other plain-text sources use the file tools below.
+- Group related changes you can verify together. Open the current version once and save one copy. When a later change depends on the appearance, render the intermediate version first.
 - Use `run_shell_command` for standard conversions or PDF assembly. Declare the commands you use, for example
   `soffice` or `pdfunite`. Write a version to a fresh name under `"$OUTPUT_DIR"`.
 
@@ -42,7 +40,7 @@ content when the task requires it.
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/layout.py`). Run its path with `run_python_file`, `packages: Documents`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/layout.py`). Run its path with `run_python_file`, `packages: Documents`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Use its overview and named sections
   to choose supported imports and methods. The current tool description lists the available built-ins and file helpers.
@@ -2413,11 +2411,11 @@ deny: []
 
 For detailed Word and PowerPoint examples, read `references/docx-layout.md` and `references/pptx-layout.md` in the skill folder printed by `load_skill`.
 
-- [ ] Inspect the current file. For a new document, create the first draft and inspect the returned attachment.
+- [ ] Inspect the current file. For a new document, run the saved creation script and inspect its output attachment.
 - [ ] Check layout with `render_pages_overview` and look at the affected page with `render_page`. For an
   `[IGNORED]` warning, check whether the skipped property affects a requirement. If the result meets the
   requirement, continue with that file. Report any required effect that is still missing.
-- [ ] For a supported text, insertion, cell or slide edit, pass the latest attachment name to `edit_document`.
+- [ ] For a text, cell or slide edit, open the accepted version in your saved script and change the target object.
   For formatting an existing Office object, open that version with the Documents package in `run_python_file`,
   change the relevant paragraphs, cells or shapes, and save a new copy. For Word paragraph spacing see
   “Revise paragraph spacing” in `references/docx-layout.md`.
@@ -2483,7 +2481,9 @@ SVG is inserted as PNG in Office. Use `svg="vector"` on the image when the file 
 Use `render_page` on the resulting file to check visibility and placement. If two attachments have the same name,
 rename one and update its reference.
 
-### Add to an existing Word document
+### Word insertion by markup address
+
+For ordinary edits, use the Word facade in your script. When you need the tool’s section-aware markup insertion, use the following addresses.
 
 1. Read enough of the source to identify where the new material belongs. Use `edit_document` with
    `file_path="report.docx"`, `at="after-heading:Findings"` and the Markdown or pseudo-HTML itself in `content`.
@@ -2505,7 +2505,9 @@ For a text edit such as `at="text:original phrase"`, the replacement takes the f
 character. A replacement wholly inside a link keeps the destination. Choose an address suited to the
 object when the change needs to cross a hyperlink or a field.
 
-### Edit PowerPoint slides
+### PowerPoint markup addresses
+
+Edit a slide through the documented pptx facade in your saved script. For an address-based operation specific to `edit_document`, the forms below describe its matching and layout rules.
 
 Use `at="text:Old phrase"` to replace text in a slide paragraph, including table cells and text split by formatting. The replacement takes the formatting of its first character. Keep the match within one hyperlink or ordinary text. Fields and manual line breaks bound the editable range.
 
@@ -2516,7 +2518,9 @@ Append a slide to the current PPTX with `edit_document`. Choose its existing lay
 Pass the slide body in `content`, e.g. `<h1>Results</h1><p>Revenue increased.</p>`.
 An unknown or ambiguous name returns the numbered choices. Use the resulting attachment for the next edit.
 
-### Edit an existing Excel workbook
+### Excel markup addresses
+
+For one cell, assign the value in your saved workbook script as shown above. The following addresses apply to the dedicated markup tool.
 
 Use `at="add-sheet:Sales"` with a sheet body such as `<table><tr><td>Revenue</td><td>125</td></tr></table>`
 to append a worksheet to the current workbook. Use a fresh sheet name. A plain table fills cells.
@@ -2526,7 +2530,7 @@ for a printed page number. A print logo goes in `<print-header><img src="logo.pn
 with the actual image in `objects`. Ordinary headers and footers accept pictures at left, center or right.
 The first-page and even-page variants accept text and fields (`variant="first"` or `"even"`).
 
-Use `at="Sales!B7"` to set one cell on the Sales sheet. Other cells using the same text retain their values.
+The tool accepts `at="Sales!B7"` for one cell on the Sales sheet. Other cells using the same text retain their values.
 Use `at="text:Old label"` to replace a phrase across the workbook, including phrases split across formatted
 fragments within a cell. The replacement takes the formatting of the first replaced character. Formulas
 and their saved results are outside the text search.

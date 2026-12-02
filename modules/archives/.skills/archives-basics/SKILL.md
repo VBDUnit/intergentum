@@ -7,6 +7,8 @@ description: How to work with archives here — look before extracting, take onl
 
 # Working with archives
 
+For a content change such as renaming a ZIP member, write a new ZIP from the original in a saved Archives script. Run its path with `run_python_file` and `packages: Archives`. Inspect the result with `archive_list`. For extraction to disk use the workflow below.
+
 ## Inspect, choose a destination, extract, verify
 
 1. **Inspect the archive.** For a disk file, use `read_binary_file` from the `files` skill. Pass the visible name of
@@ -49,7 +51,7 @@ move the result as a whole, load `files` and use `move_file` with a free destina
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/unpack.py`). Run its path with `run_python_file`, `packages: Archives`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/unpack.py`). Run its path with `run_python_file`, `packages: Archives`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
@@ -58,7 +60,7 @@ Write your script once with `write_file` in the temporary folder your role permi
   or to `dest` on disk); `archive_create` — pack attachments or paths. `password` is a secret argument. Paths — the
   working folder or virtual media.
 - `run_python_file` with `packages: "Archives"` — script access to zipfile, tarfile, rarfile, py7zr, gzip, bz2 and lzma
-  for tasks that need custom processing. `describe_package` lists the available operations.
+  for edits to archive contents. `describe_package` lists the available operations.
 - `run_shell_command` — archive commands from zip, unzip, tar, 7z and unrar. List every command used in the line
   in `commands`.
 

@@ -1,6 +1,6 @@
 # Runnable threed-materials examples
 
-Use `set_material` for a surface finish or `set_material_nodes` for a node graph. Use a script for a rule shared by several assignments.
+Set the surface finish in a saved ThreeD script, even for one assignment. Inspect the object in a lit view and check its material ID.
 
 Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
 

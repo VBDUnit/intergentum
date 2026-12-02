@@ -9,7 +9,7 @@ Use this before making a new illustration, icon or character pose. Keep the brie
 3. Place overlaps to explain depth. Move contours that touch accidentally. Use a tilt, line of sight or repeated form to guide attention when the brief needs direction.
 4. Test the shape in one color and at the intended size. Restore the chosen colors and internal details and check at the same size. For a supplied character, keep its identifying proportions and features where the pose allows.
 
-Use `image_create_canvas` and the drawing tools for a raster. If the deliverable must remain editable as vector artwork, prepare an SVG source and render a preview at the target size. The task's file permissions determine where either can be saved.
+For a raster, create the canvas with `Image.new` in a saved Pillow script and draw the shapes with `ImageDraw.Draw(canvas)`. If the deliverable must remain editable as vector artwork, prepare an SVG source and render a preview at the target size. The task's file permissions determine where either can be saved.
 
 ## Study — a quiet goose and a hissing goose
 

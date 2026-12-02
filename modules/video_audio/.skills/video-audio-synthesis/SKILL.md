@@ -12,7 +12,7 @@ per iteration. Ask for listening feedback when the task needs a judgement about 
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/sound.py`). Run its path with `run_python_file`, `packages: Pydub`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/sound.py`). Run its path with `run_python_file`, `packages: Pydub`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
@@ -602,7 +602,7 @@ Copy this checklist and tick items as you go:
   repeats at the real rate (the `typing` recipe shows how) and judge the scene, not the single sound.
 - [ ] 6. **Verify** (below). Change one knob per round.
 - [ ] 7. **Set.** Several sounds of one product: `audio_summarize` on all of them; bring them to the levels of the
-  role table with `audio_gain`.
+  role table with the documented Pydub gain adjustment in the saved recipe.
 - [ ] 8. **Listening feedback.** When the task calls for a subjective judgement, ask a person a specific question
   such as which of A/B/C fits the action or where the sound becomes tiring.
 

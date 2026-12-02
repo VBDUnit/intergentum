@@ -1,6 +1,6 @@
 # Runnable threed-cad examples
 
-Use one `cad_hole` call with several face-local points for a hole group. Use `get_object_info(scene=…, object_name=…, face=…)` to read the face basis first.
+Inspect an unfamiliar face with `get_object_info`. For one hole or a group, use the face-local workplane and the documented CadQuery hole operation in a saved ThreeD script.
 
 Use ThreeD. Bind paths in `inputs` using one `name: path` line per variable. In `paths`, give the destination folder `w`, or `rw` when reading inputs from the same folder. Bind `source` to an existing .m3d or to the mounted path of its attachment. Code runs in a fresh interpreter.
 

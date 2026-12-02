@@ -12,7 +12,7 @@ the shape that must read at that size before adding detail.
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/frames.py`). Run its path with `run_python_file`, `packages: Pillow`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/frames.py`). Run its path with `run_python_file`, `packages: Pillow`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
@@ -23,7 +23,7 @@ Write your script once with `write_file` in the temporary folder your role permi
   names the cap).
 - `image_info` and `image_resize` take up to eight images, up to 256 MiB total. Give attachment names one per
   line in `image`. Resize uses the same size rule for every image and returns results in input order.
-- `run_python_file` with `packages: "Pillow"` — a Pillow script for what the tools do not cover
+- `run_python_file` with `packages: "Pillow"` — a Pillow script for creating or editing rasters, including a single crop or label
   (`from PIL import Image, ImageDraw`, `with Image.open(path) as img:`); everything is forbidden except what
   `describe_package("Pillow")` lists. Declared `paths` — only inside the working folder.
 - `run_shell_command` with `commands:` from convert, identify, compare, composite, montage, apngasm, apngdis, jp2a,
@@ -2065,8 +2065,8 @@ deny: []
 ## Workflow
 
 1. Match the size, format and intended use. Check the input with `image_info` when dimensions or the stored format matter.
-2. Select one operation. For a crop or resize, use the matching tool. For a caption, place it where the final-size text will read. For a new illustration, read `references/drawing.md` with `read_file` from the folder in the load reply before drawing. Start with a few connected shapes that make the action recognizable if the reference is unavailable.
-3. For deliberate color or lighting, use `color-and-light`. For a measurable tone or color issue, use `images-color-diagnostics` on the relevant area. Try `image_adjust_color` for an overall change or `image_curves` for channel-specific levels. For example, `image_adjust_color(image="draft.png", saturation="0.9")` tests a small saturation decrease. Use the registered operation before considering a per-pixel script.
+2. Select one operation. For a crop or resize, open the original in your saved Pillow script, call `img.crop(box)` or `img.resize(size)` and save a new PNG. For a caption, place it where the final-size text will read. For a new illustration, read `references/drawing.md` with `read_file` from the folder in the load reply before drawing. Start with a few connected shapes that make the action recognizable if the reference is unavailable.
+3. For deliberate color or lighting, use `color-and-light`. For a measurable tone or color issue, use `images-color-diagnostics` on the relevant area. Use a documented whole-image method in Pillow for the adjustment, such as `ImageEnhance.Contrast(img).enhance(factor)`. Review a preview and patch the factor in the same file before rerunning on the original.
 4. Check the result at its intended size. Correct one issue at a time using the source or the last good result. For an edit meant to change a measured property, repeat its check with the same frame and region.
 
 For a size limit, photo label or markup, read `references/recipes.md` from the same folder before that edit. If folder reading is unavailable, use the steps above and report any missing detail that affects the work.

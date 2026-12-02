@@ -10,11 +10,11 @@ Choose a shot in which the intended feature reads first and the rest of the scen
 
 ## Choosing an operation
 
-To fit a subject, load `threed-rendering` and use `frame_objects`. For several camera candidates, compare the named cameras in one render call.
+Set the camera pose in a saved ThreeD script. Compare candidate frames at the same aspect ratio and use a named camera for the render.
 
-Before writing a manual implementation, use `list_tools()` to find the group, then `list_tools(group=…)` for its tools. For a script, inspect
+Run supported scene edits with `run_python_file` and `packages: ThreeD`, including a single change. Check
 `describe_package(package="ThreeD", section="bpy_view")` for supported calls and signatures.
-Omit `section` for the package index. Use a ready tool or command when it covers the operation.
+Omit `section` for the package index. Find inspection tools or a capability specific to a tool with `list_tools(group=…)`.
 Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
 For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
 Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
@@ -46,9 +46,9 @@ Compare camera alternatives from the same accepted scene. Group position, aim an
 
 ## Tools
 
-Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
-Use `frame_objects`, `set_active_camera` and `render_scene` from `threed-rendering` to fit and preview a named camera. Use `create_object` or `modify_object` from `threed-modeling` to set a camera pose, target and parameters. Use `get_object_info` from `threed-looking` to check the camera and subject. Edit the chosen verified version.
+Open the verified scene in the saved script to set the camera pose, target and lens. Inspect the subject with `get_object_info` and preview the named camera with `render_scene`.
 
 ```tool-grants
 tools:
@@ -303,7 +303,7 @@ m3d.save(output_dir + "/top.m3d")
 **Separate tool.** With `threed-rendering` loaded, call `render_scene(scene="top.m3d", camera="Top candidate", engine="EEVEE", resolution_x="320", resolution_y="240")`. Decide whether the opening and rim fit before changing the lens again.
 
 1. [ ] Identify the shot's job. A hero image shows the form and one important detail. A dimensional view makes sizes or alignment easy to read. A detail shot isolates one feature. Give each view a reason to exist.
-2. [ ] Start with `frame_objects(scene="part.m3d", camera="Cam1", objects="part", margin="1.2")` if the camera and part already exist. For a hero view, compare a three-quarter angle with one alternative that changes the height or azimuth. An elevated angle can reveal an opening. A lower angle can show a side wall or emphasize height. Keep both versions small and use the same aspect ratio and light.
+2. [ ] Frame the part with the existing camera in the saved script. For a hero view, compare a three-quarter angle with one alternative that changes the height or azimuth. An elevated angle can reveal an opening. A lower angle can show a side wall or emphasize height. Keep both versions small and use the same aspect ratio and light.
 3. [ ] Choose the projection and distance. Use orthographic views to compare proportions, align edges or document dimensions. Use perspective for depth. A camera close to a subject exaggerates the size difference between near and far parts. Step back and narrow the field of view for a calmer product shot. Change the distance to control perspective and use the lens to restore the desired crop.
 4. [ ] Place the visual anchor. On a symmetrical object, a centered plan or elevation is often the clearest choice. For an asymmetric frame or space for a title, try putting the main feature near an intersection of the thirds grid, roughly 33% or 67% across. Try 38% or 62% for a gentler offset. Use thirds and the golden ratio as alternatives and choose by the resulting balance.
 5. [ ] Follow the visible lines. Let diagonals, repeated edges, seams or a shadow lead toward the main feature. Keep the horizon and important verticals steady unless a tilt is intentional. Move the camera or backdrop to clear tangencies where the outline just touches another edge. Watch for lines that lead straight out of frame or cross the feature you want to show.

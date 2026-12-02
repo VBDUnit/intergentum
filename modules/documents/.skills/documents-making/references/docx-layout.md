@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Dmitry Moskvin (VBDUnit) -->
 # DOCX layout
 
-Use `create_document(format="docx", content=…)` with pseudo-HTML for a styled report, page furniture or a table
+In a saved Documents script, use `doctools.create(output_dir + "/report.docx", html=markup)` with pseudo-HTML for a styled report, page furniture or a table
 that spans pages. Quote attribute values and close every tag. For an existing DOCX, keep its styles and use a
 targeted edit if that covers the request.
 

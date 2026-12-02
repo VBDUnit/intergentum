@@ -12,9 +12,9 @@ Locate a visible defect and make a test that identifies its cause. Judge the res
 
 For a missing subject, use `analyze_model` from `threed-looking` with the subject and camera before changing the scene.
 
-Before writing a manual implementation, use `list_tools()` to find the group, then `list_tools(group=…)` for its tools. For a script, inspect
+For scene measurements use the relevant inspection tool. For a scripted check, inspect
 `describe_package(package="ThreeD", section="check")` for supported calls and signatures.
-Omit `section` for the package index. Use a ready tool or command when it covers the operation.
+Omit `section` for the package index. Find inspection tools or a capability specific to a tool with `list_tools(group=…)`.
 Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
 For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
 At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call (load `threed-looking`). Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
@@ -41,7 +41,7 @@ to compare the affected region with the background. Change one cause and recheck
 
 This skill grants ThreeD for run_python_file and describe_package, and blender for run_shell_command.
 For a review, load the named attachment and combine related observations in one short script.
-Print the relevant measurements. If a correction is requested, group 2–5 linked edits (at most 10, including loops), save a distinct .m3d and check the result.
+Print the relevant measurements. Report corrections to the task giver when reviewing. When assigned to edit, revise the saved script for one change or a small group (at most ten changes including loops), save a distinct .m3d and check it.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 When reporting a defect, identify the exact attachment that still meets the requirement and what you checked there. For example, if the opening is visible in `scene (2).m3d` and the camera clips it in `scene (3).m3d`, report both names and identify (2) as the input for correcting the camera. Use the actual names from the feed. If a summary leaves the version uncertain, inspect that camera view.
@@ -50,7 +50,7 @@ Compare the last accepted attachment with the suspect revision under the same vi
 
 ## Tools
 
-Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 Use `threed-looking` for `analyze_model`, `get_object_info`, labelled views and ASCII. An existing render can be inspected as an image. For a quick plain view of a saved camera, use `get_viewport_screenshot(scene="part.m3d", camera="Cam1", markup="false", max_size="480")`. If you have the rendering tools, use a small test with the intended engine for issues involving reflections, glass or shadows. Load `threed-camera` or `threed-lighting` when the task calls for changing the scene.
 

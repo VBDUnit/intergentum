@@ -14,7 +14,7 @@ from tests.stand.skills._support import COPIES, SkillsStandCase, as_module, modu
 
 
 class DocumentWorkflowTest(SkillsStandCase):
-    COPIES = COPIES + ('documents', 'typhon_heavy', 'safe_shell', 'images', 'forwarding')
+    COPIES = COPIES + ('documents', 'basic_tools', 'typhon_light', 'typhon_heavy', 'safe_shell', 'images', 'forwarding')
 
     async def asyncSetUp(self):
         await super().asyncSetUp()

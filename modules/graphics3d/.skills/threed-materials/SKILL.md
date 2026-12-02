@@ -10,11 +10,11 @@ Identify the exposed layer and the scale at which its features will be seen. Use
 
 ## Choosing an operation
 
-Use `set_material` for a surface finish or `set_material_nodes` for a node graph. Use a script for a rule shared by several assignments. Save the script in your writable temporary folder and run it with `run_python_file` and `packages: ThreeD`. Inspect the affected lines with `read_file_lines`, edit with `apply_diff` and rerun the same path.
+Set the surface finish in a saved ThreeD script, even for one assignment. Inspect the object in a lit view and check its material ID. Save the script in your writable temporary folder and run it with `run_python_file` and `packages: ThreeD`. Inspect the affected lines with `read_file_lines`, edit with `apply_diff` and rerun the same path.
 
-Before writing a manual implementation, use `list_tools()` to find the group, then `list_tools(group=…)` for its tools. For a script, inspect
+Run supported scene edits with `run_python_file` and `packages: ThreeD`, including a single change. Check
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
-Omit `section` for the package index. Use a ready tool or command when it covers the operation.
+Omit `section` for the package index. Find inspection tools or a capability specific to a tool with `list_tools(group=…)`.
 Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
 For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
 
@@ -37,7 +37,7 @@ For a black metal surface test a broad reflected panel before changing the base 
 
 ## Tools you get
 
-Use ThreeD through `run_python_file` and `describe_package`, or the virtual `blender` command. Use a dedicated material tool for an isolated assignment and a viewport proof to inspect its visible coverage.
+Use ThreeD through `run_python_file` and `describe_package`, or the virtual `blender` command. Check the assignment and its visible coverage with a viewport proof.
 
 ```tool-grants
 tools:

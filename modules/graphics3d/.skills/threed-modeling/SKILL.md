@@ -16,11 +16,11 @@ vertices`).
 
 ## Choosing an operation
 
-Use `duplicate_object` for one copy. For a repeated arrangement, place the copies with a short loop and check the whole group.
+Place a single part or a repeated group in a saved ThreeD script. For a regular pattern, keep spacing, count and orientation together in the script.
 
-Before writing a manual implementation, use `list_tools()` to find the group, then `list_tools(group=…)` for its tools. For a script, inspect
+Run supported scene edits with `run_python_file` and `packages: ThreeD`, including a single change. Check
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
-Omit `section` for the package index. Use a ready tool or command when it covers the operation.
+Omit `section` for the package index. Find inspection tools or a capability specific to a tool with `list_tools(group=…)`.
 Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
 For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
 At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call. Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
@@ -51,7 +51,7 @@ Keep one script focused on a testable group such as creating, placing and assign
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/scene.py`). Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/scene.py`). Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
@@ -1395,16 +1395,14 @@ Choose a method from the requirements before making geometry.
   the part's dimensions. Keep the checked `.m3d` as the editable CAD source and follow that skill for exports.
 - **Organic or visual form.** Start with a mesh primitive. Refine it with named faces or use `threed-detailing`
   for curves, sweeps and mesh modifiers. The vase workflow there is a starting point for a revolved shape.
-- **Repeated or recursive form.** Use `duplicate_object` for a regular row. For a rule with variable
-  placements or recursion, use `run_python_file` with `ThreeD` and a small, bounded group at a time.
+- **Repeated or recursive form.** Use a saved script for a regular row, variable placements or recursion. Run it with `run_python_file` and `packages: ThreeD` and a small, bounded group at a time.
 
-Before writing code, look for the relevant skill and an existing operation. When a task moves to another
+Load the relevant skill and check the documented facade operation. When a task moves to another
 content type, load its skill. Use `images-basics` for typed RAW raster frames and `images-vector` for SVG
 conversion. Keep the source attachment with its metadata. For a final raster image, follow `threed-rendering`
 and save PNG. Save RAW only on an explicit user request.
 
 ## Workflow
-
 
 **Short script.** Block out two supports on a new scene using their specified spacing. Save the example as a .py file and pass its path to `run_python_file` with `packages: ThreeD`.
 
@@ -1433,8 +1431,11 @@ or unsupported faces. Save the working `.m3d` for edits, materials and hierarchy
 
 ## Holes and cuts in meshes
 
-Use this workflow when a faceted mesh is appropriate. `boolean_operation` works on the mesh geometry and
-can take minutes for round bodies. Keep each cut small:
+For a faceted part, make the cutter in your saved ThreeD script, set a BOOLEAN modifier on the body to
+`DIFFERENCE` with that cutter and apply it with `bpy.ops.object.modifier_apply` on the active body. Keep
+each cut small. For a dimensioned solid, use the sketch and cut workflow in `threed-cad`.
+
+If your role only has the individual mesh tools, the equivalent calls below consume one cutter per cut:
 1. Make the cutter longer than the body is thick, so it goes through: `create_object(scene="bracket (2).m3d",
    type="CYLINDER", name="hole1", location="[15, 12.5, 1]", parameters="radius: 2.5\ndepth: 4\nvertices: 16")`.
 2. Subtract it right away: `boolean_operation(scene="bracket (3).m3d", object_name="plate", target="hole1",

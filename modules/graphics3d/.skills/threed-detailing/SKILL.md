@@ -12,11 +12,11 @@ After each batch, inspect the saved version with labelled views before continuin
 
 ## Choosing an operation
 
-Use `set_modifier` to adjust an existing stack item. Use a short script when related details share a placement or spacing rule.
+For one bevel, open the accepted scene and adjust its modifier in a saved ThreeD script. Inspect the silhouette before choosing a new width.
 
-Before writing a manual implementation, use `list_tools()` to find the group, then `list_tools(group=…)` for its tools. For a script, inspect
+Run supported scene edits with `run_python_file` and `packages: ThreeD`, including a single change. Check
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
-Omit `section` for the package index. Use a ready tool or command when it covers the operation.
+Omit `section` for the package index. Find inspection tools or a capability specific to a tool with `list_tools(group=…)`.
 Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
 For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
 At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call (load `threed-looking`). Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
@@ -46,7 +46,7 @@ Group known profile and modifier settings. Inspect topology before choosing newl
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - Curves: `create_curve` (points one per line `x y z [kind]`, `closed`, `holes`), `curve_to_mesh` (`EXTRUDE`,
   `REVOLVE`, `SWEEP` along a path, `LOFT` to a second curve, `APEX`).

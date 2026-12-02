@@ -298,8 +298,7 @@ yet to load, pick the closest available description and call `load_skill`. Use `
 and the matching content skill for work on the contents. Pass the original attachment to the next tool when it
 needs the attachment type or metadata.
 
-Use the ready-made tool or documented facade for an operation it covers. Use a script for the part that needs
-custom logic. Use `run_python_file` and `files-read` to run a saved .py script you can read. Inspect its source with `read_file_lines`.
+Use inspection tools for a direct observation. For a scripted check, save the .py in your personal temporary folder and run it against the review input. Use `run_python_file` and `files-read` to run a saved .py script you can read. Inspect its source with `read_file_lines`.
 
 For a SAT exchange file, ask the parent for the imported `.m3d` attachment and its import report. Load
 `threed-looking` to inspect the bodies it contains and use the report to account for any skipped bodies.

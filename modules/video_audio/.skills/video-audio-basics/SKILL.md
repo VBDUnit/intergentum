@@ -7,9 +7,11 @@ description: How to work with audio and video here — facts first, then a story
 
 # Working with audio and video
 
+For a single audio cut, save a Pydub script, slice the segment in milliseconds and export the result. Run its path with `run_python_file` and `packages: Pydub`. If the cut lands late, adjust the boundary with `apply_diff` and rerun on the source recording.
+
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: OpenCV`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`. Set `packages` to the facade the edit uses (Pydub for the cut above) and supply the input and output paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `describe_package` — documentation for the same packages allowed in `run_python_file.packages`. Before using a
   package, request its overview, then the relevant named `section` for full API details.
@@ -2219,8 +2221,7 @@ deny: []
 3. **Measurement.** For a long recording choose a meaningful window, at most 20 seconds per `audio_measure` call.
    For example, `audio_measure(audio="sample.wav", what="envelope", from="24", to="25")`. Use
    `audio_compare` for two short sounds and `audio_summarize` for a set.
-4. **Fragment.** audio_keep_fragment keeps a piece; audio_delete_fragment removes a piece and joins the rest.
-   audio_gain, audio_filter, audio_strip_silence fix it; audio_convert turns it into WAV or MP3.
+4. **Edit.** Use `seg[start_ms:end_ms]` to keep an interval or `seg.apply_gain(db)` for a level adjustment in the saved script. Export a fresh copy. Use `audio_measure` to check the edited interval.
 
 ## Commands and scripts
 

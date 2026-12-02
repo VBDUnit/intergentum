@@ -7,11 +7,11 @@ description: Stages motion with key poses and timing, and assembles or inspects 
 
 # Animation
 
-Make the intended event clear at its delivery size and speed. Then verify the encoded result.
+To draw or revise a frame, edit it in a saved Pillow script, even for one changed pose. Use `image_animate` to assemble the frames and `image_frames` to check the event at its delivery size and speed.
 
 ## Tools you get and their limits
 
-Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: Pillow`, and the inputs, attachments and paths it needs. On an error, inspect the failing lines with `read_file_lines`, edit with `apply_diff` and call `run_python_file` again with the same path.
+Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: Pillow`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
 
 - `image_animate` assembles attached pictures in order, with a common duration in milliseconds. It writes APNG from still PNG inputs and GIF when starting with a GIF source.
 - `image_frames` extracts separate PNG pictures for frame inspection. Use `images-basics` for still-image edits.
