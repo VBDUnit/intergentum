@@ -39,6 +39,10 @@ def _positioned_pdf(contents=None):
         objects.append((b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 240] '
                         b'/Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>') % (5 + number * 2))
         objects.append(b'<< /Length %d >>\nstream\n%s\nendstream' % (len(stream), stream))
+    return _pdf_objects(objects)
+
+
+def _pdf_objects(objects):
     pdf = bytearray(b'%PDF-1.4\n')
     offsets = []
     for number, obj in enumerate(objects, 1):

@@ -184,6 +184,93 @@ class FacadeDoorTest(HeavyStandCase):
         _, answer = await self.call(script=script, packages=packages, paths=f'{self.work} rw')
         return self.text_of(answer)
 
+    async def test_pdf_page_images_named_nested_inline_and_blank(self):
+        from tests.stand.documents.test_tools import _pdf_objects
+        stream = b"q /Used Do /Used Do Q BI /W 1 /H 1 /BPC 8 /CS /RGB ID xyz EI"
+        data = _pdf_objects([
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 100 100] "
+            b"/Resources << /XObject << /Used 5 0 R /Form 6 0 R >> >> >>",
+            b"<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>",
+            b"<< /Type /Page /Parent 2 0 R /Resources << >> >>",
+            b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 "
+            b"/ColorSpace /DeviceRGB /Length 3 >>\nstream\nabc\nendstream",
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 "
+            b"/Resources << /XObject << /Unused 5 0 R /Cycle 6 0 R >> >> >>\nstream\n\nendstream",
+            b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream)])
+        self.put('images.pdf', data)
+        path = self.work + '/images.pdf'
+        result = await self.run_script(f"""
+from pypdf import PdfReader
+pages = PdfReader({path!r}).pages
+images = pages[0].images
+assert images.keys() == ["/Used", ["/Form", "/Unused"], "~0~"]
+assert len(images) == 3 and len(pages[1].images) == 0
+assert images[0].name == "Used.png" and images[-1].name == "~0~.png"
+assert images["/Used"].data == images[["/Form", "/Unused"]].data
+for image in images:
+    assert image.data[1:4] == b"PNG"
+print("all page images verified")
+""", 'Documents')
+        self.assertIn('all page images verified', result)
+
+    async def test_replacing_shared_sheet_link_retains_other_cells_destination(self):
+        path = self.work + '/shared.xlsx'
+        table = ('<workbook><sheet name="Sources"><table><tr>'
+                 '<td><a href="https://example.org/shared">First</a></td>'
+                 '<td><a href="https://example.org/shared">Second</a></td>'
+                 '</tr></table></sheet></workbook>')
+        result = await self.run_script(f"""
+from openpyxl import load_workbook
+doctools.create({path!r}, html={table!r})
+book = load_workbook({path!r})
+a = book.active["A1"]
+b = book.active["B1"]
+assert a.hyperlink.id == b.hyperlink.id
+a.hyperlink.target = "https://example.org/new"
+assert a.hyperlink.id != b.hyperlink.id
+book.save({path!r})
+sheet = load_workbook({path!r}).active
+assert sheet["A1"].hyperlink.target == "https://example.org/new"
+assert sheet["B1"].hyperlink.target == "https://example.org/shared"
+print("verified")
+""", 'Documents')
+        self.assertIn('verified', result)
+
+    async def test_sheet_hyperlink_edits_and_copies_use_owner_relationships(self):
+        path = self.work + '/links.xlsx'
+        result = await self.run_script(f"""
+from openpyxl import Workbook, load_workbook
+from openpyxl.worksheet.hyperlink import Hyperlink
+book = Workbook()
+sheet = book.active
+other = book.create_sheet("Other")
+sheet["B2"] = "Read"
+sheet["B2"].hyperlink = Hyperlink(ref="B2", target="https://example.org/first", tooltip="Report")
+link = sheet["B2"].hyperlink
+link.target = "https://example.org/report?a=1&b=2"
+link.location = "section"
+other["A1"].hyperlink = link
+sheet["A2"].hyperlink = Hyperlink(ref="A2", location="Other!A1")
+book.save({path!r})
+book = load_workbook({path!r})
+link = book["Other"]["A1"].hyperlink
+assert link.ref == "A1" and link.tooltip == "Report"
+assert link.target == "https://example.org/report?a=1&b=2" and link.location == "section"
+assert book.active["A2"].hyperlink.target is None
+assert book.active["A2"].value == "Other!A1"
+assert book.active["B2"].value == "Read"
+book.active["B2"].hyperlink = None
+book.save({path!r})
+print("verified")
+""", 'Documents')
+        self.assertIn('verified', result)
+        with zipfile.ZipFile(path) as book:
+            sheet = ET.fromstring(book.read('xl/worksheets/sheet1.xml'))
+            self.assertEqual([link.get('ref') for link in sheet.findall('./{*}hyperlinks/{*}hyperlink')], ['A2'])
+            rels = ET.fromstring(book.read('xl/worksheets/_rels/sheet1.xml.rels'))
+            self.assertFalse(any(rel.get('Type').endswith('/hyperlink') for rel in rels))
+
     async def test_rejected_excel_hyperlink_keeps_original_after_save(self):
         path = self.work + '/link.xlsx'
         result = await self.run_script(f"""

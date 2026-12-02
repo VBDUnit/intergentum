@@ -8990,18 +8990,23 @@ class PdfInterpreter(object):
         """Встроенная картинка с сырыми отсчётами: словарь BI разворачивается
         из сокращений, картинка становится потоком — и идёт ТЕМ ЖЕ путём, что
         картинка-объект (image_to_device)."""
-        _tag, d, raw, dlen = a[-1]
+        self._inline_image(self.inline_stream(a[-1]))
+
+    @classmethod
+    def inline_stream(cls, record):
+        """Expand the inline image dictionary for the shared image decoder."""
+        _tag, d, raw, dlen = record
         full = {}
         for k, v in d.items():
-            key = self._INLINE_KEYS.get(k, k)
+            key = cls._INLINE_KEYS.get(k, k)
             if isinstance(v, list):
-                v = [self._INLINE_VALUES.get(str(x), x) if not isinstance(x, (int, float, list)) else x
+                v = [cls._INLINE_VALUES.get(str(x), x) if not isinstance(x, (int, float, list)) else x
                      for x in v]
             elif not isinstance(v, (int, float, bool, bytes, dict)) and v is not None:
-                v = self._INLINE_VALUES.get(str(v), str(v))
+                v = cls._INLINE_VALUES.get(str(v), str(v))
             full[key] = v
         full["Length"] = len(raw)
-        self._inline_image(Stream(full, raw))
+        return Stream(full, raw)
 
     def _inline_image(self, stream):
         self._image(stream)

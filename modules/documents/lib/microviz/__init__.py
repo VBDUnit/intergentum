@@ -63288,18 +63288,23 @@ class PdfInterpreter(object):
         """Встроенная картинка с сырыми отсчётами: словарь BI разворачивается
         из сокращений, картинка становится потоком — и идёт ТЕМ ЖЕ путём, что
         картинка-объект (image_to_device)."""
-        _tag, d, raw, dlen = a[-1]
+        self._inline_image(self.inline_stream(a[-1]))
+
+    @classmethod
+    def inline_stream(cls, record):
+        """Expand the inline image dictionary for the shared image decoder."""
+        _tag, d, raw, dlen = record
         full = {}
         for k, v in d.items():
-            key = self._INLINE_KEYS.get(k, k)
+            key = cls._INLINE_KEYS.get(k, k)
             if isinstance(v, list):
-                v = [self._INLINE_VALUES.get(str(x), x) if not isinstance(x, (int, float, list)) else x
+                v = [cls._INLINE_VALUES.get(str(x), x) if not isinstance(x, (int, float, list)) else x
                      for x in v]
             elif not isinstance(v, (int, float, bool, bytes, dict)) and v is not None:
-                v = self._INLINE_VALUES.get(str(v), str(v))
+                v = cls._INLINE_VALUES.get(str(v), str(v))
             full[key] = v
         full["Length"] = len(raw)
-        self._inline_image(Stream(full, raw))
+        return Stream(full, raw)
 
     def _inline_image(self, stream):
         self._image(stream)
@@ -64176,7 +64181,8 @@ class PdfPages(object):
     def __init__(self, data, org, password=None):
         self.budget = getattr(org, "budget", org)
         self.budget.stress(1)
-        self.doc = _open_pdf(data, self.budget, 1 << 28, password)
+        self.expect_size = 1 << 28
+        self.doc = _open_pdf(data, self.budget, self.expect_size, password)
         self.models = page_models(self.doc, self.budget)
         self._held = None        # (номер, ScenePage, кортизол, заметки)
         self._reported = set()   # страницы, уже отчитавшиеся в канал
@@ -64184,6 +64190,69 @@ class PdfPages(object):
     def count(self):
         self.budget.stress(1)
         return len(self.models)
+
+    def image_resources(self, index):
+        """Yield (resource path, object or inline image, local resources) for one page."""
+        page = self.models[index]
+        doc, budget = self.doc, self.budget
+        active = set()
+
+        def walk(resources, path):
+            objects = doc.resolve(resources.get("XObject"))
+            if not isinstance(objects, dict):
+                return
+            for name, ref in objects.items():
+                budget.stress(1)
+                with doc.load(ref) as obj:
+                    if not isinstance(obj, Stream):
+                        continue
+                    key = path + ("/" + name,)
+                    subtype = doc.resolve(obj.dict.get("Subtype"))
+                    if subtype == "Image":
+                        yield key, ref, resources
+                    elif subtype == "Form" and ref not in active:
+                        nested_resources = doc.resolve(obj.dict.get("Resources"))
+                        if isinstance(nested_resources, dict):
+                            budget.descend()
+                            active.add(ref)
+                            try:
+                                yield from walk(nested_resources, key)
+                            finally:
+                                active.remove(ref)
+                                budget.ascend()
+
+        yield from walk(page.resources, ())
+        data = _load_content(doc, budget, page.contents, self.expect_size)
+        try:
+            number = 0
+            for op, args in _iter_content_ops(data, budget):
+                if op in (b"__INLINE_RAW__", b"__INLINE_IMG__"):
+                    key = ("~%d~" % number,)
+                    number += 1
+                    record = args[-1]
+                    if op == b"__INLINE_RAW__":
+                        yield key, PdfInterpreter.inline_stream(record), page.resources
+                    else:
+                        try:
+                            yield key, record[0], page.resources
+                        finally:
+                            budget.release(record[3])
+        finally:
+            budget.release(len(data))
+
+    def image_pixels(self, source, resources):
+        """Return JPEG bytes or (width, height, BGRA samples) using the PDF image decoder."""
+        if isinstance(source, bytes):
+            return "jpeg", source
+        def resource(kind, name):
+            mapping = self.doc.resolve(resources.get(kind))
+            return self.doc.resolve(mapping.get(str(name))) if isinstance(mapping, dict) else None
+        with self.doc.load(source) as stream:
+            kind, payload, note = image_to_device(self.doc, self.budget, stream, (0, 0, 0),
+                                                  resource, self.expect_size)
+        if note or kind is None:
+            raise UnsupportedError(note[1] if note else "PDF image cannot be decoded")
+        return kind, payload
 
     def size(self, index):
         self.budget.stress(1)

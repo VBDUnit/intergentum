@@ -5538,52 +5538,150 @@ class Cell:
         self.milieu.organism.stress(1)
         return self._s() != 0
 
-    @typhon_visible("Link target of the cell, or None. Assign a URL to make a link.")
+    @typhon_visible("Hyperlink on this cell, or None. Assign a URL or a Hyperlink; assign None to clear.")
     @property
-    def hyperlink(self) -> str | None:
+    def hyperlink(self) -> "ExcelHyperlink | None":
         self.milieu.organism.stress(1)
-        ссылки = _спервый(self._лист._корень(), "hyperlinks")
-        if ссылки is None:
-            return None
-        for с in _сдети(ссылки, "hyperlink"):
-            if атр(с, "ref") == self.coordinate:
-                rid = атр(с, "r:id")
-                for r, _т, цель, _р in self._лист._книга._живой().отношения(
-                        self._лист._часть):
-                    if r == rid:
-                        return цель
-                return атр(с, "location")
+        self._проверить()
+        links = _спервый(self._лист._корень(), "hyperlinks")
+        if links is not None:
+            for node in _сдети(links, "hyperlink"):
+                if атр(node, "ref") == self.coordinate:
+                    return ExcelHyperlink(self.milieu, self._лист, node)
         return None
 
     @hyperlink.setter
-    def hyperlink(self, значение):
+    def hyperlink(self, value):
         self.milieu.organism.stress(1)
         self._проверить()
-        if значение is not None and not isinstance(значение, str):
-            _не_тот_тип("hyperlink must be a URL string")
-        корень = self._лист._корень()
-        ссылки = _спервый(корень, "hyperlinks")
-        новый = None
-        if значение is not None:
-            нужна_подпись = self.value is None
-            if нужна_подпись:
-                self._check_value(значение)
-            rid = self._лист._книга._живой().новое_отношение(self._лист._часть, "hyperlink",
-                                                             значение, внешнее=True)
-            новый = _сэл(корень, "hyperlink", {"ref": self.coordinate, "r:id": rid})
-            if нужна_подпись:
-                self.value = значение
-            if ссылки is None:
-                ссылки = _спо_порядку(корень, "hyperlinks", _ПОРЯДОК_ЛИСТА)
-        if ссылки is None:
+        root = self._лист._корень()
+        links = _спервый(root, "hyperlinks")
+        new = None
+        if value is not None:
+            if isinstance(value, str):
+                target, attrs = value, {}
+            elif isinstance(value, ExcelHyperlink):
+                target = value.target
+                if value.id and target is None:
+                    _отказ("the hyperlink relationship has no external target; specify target or location")
+                attrs = {key: attr for key in ("display", "tooltip", "location")
+                         if (attr := атр(value._node, key)) is not None}
+            else:
+                _не_тот_тип("hyperlink must be a URL string, Hyperlink or None")
+            label = target or attrs.get("location")
+            set_label = self.value is None and label is not None
+            if set_label:
+                self._check_value(label)
+            new = _сэл(root, "hyperlink", dict(attrs, ref=self.coordinate))
+            if links is None:
+                links = _спо_порядку(root, "hyperlinks", _ПОРЯДОК_ЛИСТА)
+            if set_label:
+                self.value = label
+            if target is not None:
+                rid = self._лист._книга._живой().новое_отношение(self._лист._часть, "hyperlink", target, внешнее=True)
+                задать(new, "r:id", rid)
+        if links is None:
             return
-        for узел in _сдети(ссылки, "hyperlink"):
-            if атр(узел, "ref") == self.coordinate:
-                убрать(узел)
-        if новый is not None:
-            добавить(ссылки, новый)
-        elif not _сдети(ссылки, "hyperlink"):
-            убрать(ссылки)
+        removed = set()
+        for node in _сдети(links, "hyperlink"):
+            if атр(node, "ref") == self.coordinate:
+                removed.add(атр(node, "r:id"))
+                убрать(node)
+        if new is not None:
+            добавить(links, new)
+        elif not _сдети(links, "hyperlink"):
+            убрать(links)
+        _release_sheet_links(self._лист, removed)
+
+
+def _release_sheet_links(sheet, ids):
+    ids.discard(None)
+    if not ids:
+        return
+    package = sheet._книга._живой()
+    stack = [sheet._корень()]
+    while stack and ids:
+        node = stack.pop()
+        package.мост.stress(1)
+        ids.discard(атр(node, "r:id"))
+        stack.extend(node.elements())
+    for rid, role, _, mode in package.отношения(sheet._часть):
+        if rid in ids and role == _RT + "hyperlink" and mode == "External":
+            package.пакет.remove_link(sheet._часть, rid)
+
+
+@typhon_type
+class ExcelHyperlink:
+    TYPHON_QUALNAME = "openpyxl.worksheet.hyperlink.ExcelHyperlink"
+    TYPHON_DESCRIPTION = "An Excel cell hyperlink. target is the external URL; location is the destination inside a workbook."
+
+    def __init__(self, milieu, sheet=None, node=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._sheet = sheet
+        self._node = node if node is not None else эл("hyperlink")
+        self._target = None
+
+    @typhon_constructor
+    def _create(self, ref: str, location: str = None, tooltip: str = None,
+                display: str = None, id: str = None, target: str = None) -> None:
+        self.milieu.organism.stress(1)
+        self._node = эл("hyperlink", {k: v for k, v in (("ref", ref), ("location", location),
+                        ("tooltip", tooltip), ("display", display), ("r:id", id)) if v is not None})
+        self._target = target
+
+    def _field(key, description):
+        def read(self):
+            self.milieu.organism.stress(1)
+            return атр(self._node, key)
+        def write(self, value):
+            self.milieu.organism.stress(1)
+            if value is not None and not isinstance(value, str):
+                _не_тот_тип("hyperlink attribute must be text")
+            задать(self._node, key, value)
+        read.__annotations__ = {"return": "str | None"}
+        return typhon_visible(description)(property(read, write))
+
+    ref = _field("ref", "Cell reference.")
+    location = _field("location", "Internal workbook destination or URL fragment.")
+    tooltip = _field("tooltip", "Tooltip shown on hover.")
+    display = _field("display", "Display attribute of the hyperlink.")
+    del _field
+
+    @typhon_visible("Relationship ID within the owning worksheet, or None.")
+    @property
+    def id(self) -> str | None:
+        self.milieu.organism.stress(1)
+        return атр(self._node, "r:id") or self._node.get("r:id")
+
+    @typhon_visible("External target URL, or None for a workbook location.")
+    @property
+    def target(self) -> str | None:
+        self.milieu.organism.stress(1)
+        if self._sheet is None:
+            return self._target
+        rid = атр(self._node, "r:id")
+        for key, role, target, mode in self._sheet._книга._живой().отношения(self._sheet._часть):
+            if key == rid and role == _RT + "hyperlink" and mode == "External":
+                return target
+        return None
+
+    @target.setter
+    def target(self, value):
+        self.milieu.organism.stress(1)
+        if value is not None and not isinstance(value, str):
+            _не_тот_тип("hyperlink target must be text")
+        if self._sheet is None:
+            self._target = value
+            return
+        if self._node.parent is None:
+            _отказ("this hyperlink was replaced; obtain the current link from the cell")
+        old = атр(self._node, "r:id")
+        rid = None
+        if value is not None:
+            rid = self._sheet._книга._живой().новое_отношение(self._sheet._часть, "hyperlink", value, внешнее=True)
+        задать(self._node, "r:id", rid)
+        _release_sheet_links(self._sheet, {old})
 
 
 @typhon_type
@@ -5925,7 +6023,7 @@ class OpenpyxlModule:
 
     TYPHON_MODULE = "openpyxl"
     TYPHON_EXPORTS = {"Workbook": Workbook, "Font": Font, "PatternFill": PatternFill,
-                      "Border": Border, "Side": Side, "Alignment": Alignment, "Color": Color}
+                      "Border": Border, "Side": Side, "Alignment": Alignment, "Color": Color, "Hyperlink": ExcelHyperlink}
     TYPHON_DESCRIPTION = (
         "Excel workbooks (.xlsx): openpyxl.Workbook() for a new one, openpyxl.load_workbook("
         "'in.xlsx', data_only=False) to open one. Cell styles as in openpyxl.styles (Font, "
@@ -5954,6 +6052,8 @@ class OpenpyxlModule:
         пакет = _открыть_ooxml(self.milieu, данные, "xlsx", "Excel (.xlsx)")
         return Workbook(self.milieu, пакет, bool(data_only))
 
+    worksheet = _свойство_себя("worksheet", "openpyxl.worksheet modules.", "OpenpyxlModule")
+    hyperlink = _свойство_себя("hyperlink", "openpyxl.worksheet.hyperlink module.", "OpenpyxlModule")
     styles = _свойство_себя("styles", "openpyxl.styles: Font, PatternFill, Border, Side, "
                                       "Alignment, Color.", "OpenpyxlModule")
     utils = _свойство_себя("utils", "openpyxl.utils: get_column_letter, "
@@ -8694,6 +8794,120 @@ class RectangleObject:
 
 
 @typhon_type
+class ImageFile:
+    TYPHON_QUALNAME = "pypdf.ImageFile"
+    TYPHON_DESCRIPTION = "An extracted PDF image with a file name and encoded file bytes."
+
+    def __init__(self, milieu, reader=None, key=None, source=None, resources=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._reader = reader
+        self._key = key
+        self._source = source
+        self._resources = resources
+        self._data = None
+        self._name = None
+
+    def _decode(self):
+        if self._data is not None:
+            return
+        kind, payload = _либа(self._reader._модели.image_pixels, self._source, self._resources)
+        if kind == "jpeg":
+            ext, data = "jpg", payload
+        else:
+            if _img is None:
+                _отказ("extracting this PDF image requires the PNG encoder")
+            width, height, samples = payload
+            budget = self._reader._мост
+            budget.charge(len(samples))
+            try:
+                frame = _img.make_frame(width, height, "bgra8", samples)
+                data = _img.encode_png(frame, homeostasis=_ИмгМост(self.milieu.organism))
+            finally:
+                budget.release(len(samples))
+            ext = "png"
+        self._reader._мост.charge(len(data))
+        self._data = bytes(data)
+        self._name = self._key[-1].lstrip("/") + "." + ext
+
+    @typhon_visible("File name including its image extension.")
+    @property
+    def name(self) -> str:
+        self.milieu.organism.stress(1)
+        self._decode()
+        return self._name
+
+    @typhon_visible("Encoded image bytes, suitable for writing to a file.")
+    @property
+    def data(self) -> bytes:
+        self.milieu.organism.stress(1)
+        self._decode()
+        return self._data
+
+
+@typhon_type
+class PageImages:
+    TYPHON_QUALNAME = "pypdf.PageImages"
+    TYPHON_DESCRIPTION = "Images of one page. Index by number, resource name, or a path of names inside forms."
+
+    def __init__(self, milieu, page=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._resources = {}
+        self._ordered = []
+        self._reader = page._чит
+        if page._пустая is not None:
+            return
+        self._reader._док()
+        budget = self._reader._мост
+        held = 0
+        try:
+            for key, source, resources in self._reader._модели.image_resources(page._исх):
+                size = 128 + sum(len(name) * 4 for name in key)
+                if isinstance(source, bytes):
+                    size += len(source)
+                elif isinstance(source, _pdf.Stream):
+                    size += len(source.raw)
+                budget.charge(size)
+                held += size
+                file = ImageFile(milieu, self._reader, key, source, resources)
+                self._resources[key] = file
+                self._ordered.append(file)
+        except BaseException:
+            budget.release(held)
+            raise
+
+    @typhon_visible("Resource names; nested forms use lists of names, inline images use ~0~, ~1~, ...")
+    def keys(self) -> list:
+        self.milieu.organism.stress(1 + len(self._resources))
+        return [k[0] if len(k) == 1 else list(k) for k in self._resources]
+
+    @typhon_len
+    def __len__(self):
+        self.milieu.organism.stress(1)
+        return len(self._resources)
+
+    @typhon_getitem
+    def __getitem__(self, key):
+        self.milieu.organism.stress(1)
+        if isinstance(key, (int, slice)):
+            return _элемент_списка(self._ordered, key, "page image")
+        if isinstance(key, str):
+            key = [key]
+        if not isinstance(key, (list, tuple)) or not all(isinstance(part, str) for part in key):
+            _не_тот_тип("use an image index, resource name or a path of names")
+        found = self._resources.get(tuple(key))
+        if found is None:
+            _отказ("image resource not found; see page.images.keys()")
+        return found
+
+    @typhon_iter
+    def _перебор(self):
+        self.milieu.organism.stress(1 + len(self._ordered))
+        return list(self._ordered)
+
+
+@typhon_type
 class PageObject:
     """Страница: ссылка в документе читателя + свои правки (поворот), или пустая."""
 
@@ -8712,6 +8926,7 @@ class PageObject:
         self._поворот = None           # своя правка /Rotate
         self._пустая = пустая         # (ширина, высота) у add_blank_page
         self._текст = None
+        self._images = None
         self._исх = номер              # номер в документе читателя (и у копий в писателе)
 
     def _словарь(self):
@@ -8792,11 +9007,13 @@ class PageObject:
             self._текст = _md_в_текст(md)
         return self._текст
 
-    @typhon_visible("Pictures of the page as a list of objects with name and data (bytes).")
+    @typhon_visible("Page image resources including inline images. Each image has name and encoded data.")
     @property
-    def images(self) -> list:
+    def images(self) -> "PageImages":
         self.milieu.organism.stress(1)
-        return []
+        if self._images is None:
+            self._images = _либа(PageImages, self.milieu, self)
+        return self._images
 
 
 def _md_в_текст(md):
@@ -9966,7 +10183,7 @@ _ГРУППЫ = {
         "Cell": ["data_type", "is_date", "parent", "offset", "has_style", "hyperlink",
                  "column_letter", "border", "alignment"],
         "Font": None, "PatternFill": None, "Side": None, "Border": None, "Alignment": None,
-        "Color": None, "MultiCellRange": None, "ColumnDimension": ["hidden"],
+        "ExcelHyperlink": None, "Color": None, "MultiCellRange": None, "ColumnDimension": ["hidden"],
         "RowDimension": ["hidden"], "AutoFilter": None, "SheetProperties": None,
         "SheetView": None,
         "OpenpyxlModule": ["coordinate_to_tuple", "range_boundaries", "cell"],
@@ -9997,6 +10214,7 @@ _ГРУППЫ = {
         "PlaceholderFormat": None,
     },
     "pdf_more": {
+        "PageImages": None, "ImageFile": None,
         "PageObject": ["cropbox", "images", "page_number"],
         "RectangleObject": ["left", "bottom", "right", "top", "lower_left", "upper_right"],
         "DocumentInformation": ["subject", "creator", "producer", "keywords",
@@ -10058,7 +10276,7 @@ _в_группы()
              Style, Table, Row, Column, TableCell, Section, HeaderFooter, InlineShape,
              CoreProperties, Styles,
              OpenpyxlModule, Workbook, Worksheet, Cell, Color, Font, PatternFill, Side,
-             Border, Alignment, MultiCellRange, DimensionHolder, ColumnDimension, RowDimension, AutoFilter,
+             Border, Alignment, ExcelHyperlink, MultiCellRange, DimensionHolder, ColumnDimension, RowDimension, AutoFilter,
              SheetProperties, SheetView,
              PptxModule, Presentation, Slides, Slide, SlideShapes, Shape, PlaceholderFormat,
              TextFrame, TextParagraph, TextRun, TextFont, ParagraphFont, FillColor,
@@ -10066,7 +10284,7 @@ _в_группы()
              SlideTableCell, CategoryChartData, PptxChart, SlidePlaceholders, ChartTitle, ChartLegend,
              SlideLayout, SlideMaster, SlideBackground, NotesSlide,
              PypdfModule, PyPDF2Module, PdfReader, PdfWriter, PdfMerger, PageObject,
-             RectangleObject, DocumentInformation,
+             RectangleObject, DocumentInformation, PageImages, ImageFile,
              MarkitdownModule, MarkItDown, DocumentConverterResult, DocTools] + _ПЕРЕЧНИ,
     entries={"docx": DocxModule, "openpyxl": OpenpyxlModule, "pptx": PptxModule,
              "pypdf": PypdfModule, "PyPDF2": PyPDF2Module, "markitdown": MarkitdownModule,
@@ -10075,7 +10293,7 @@ _в_группы()
         [(м, "docx") for м in ("docx", "docx.oxml", "docx.oxml.ns", "docx.shared", "docx.enum", "docx.enum.text",
                                "docx.enum.table", "docx.enum.section", "docx.enum.style")]
         + [(м, "openpyxl") for м in ("openpyxl", "openpyxl.xml", "openpyxl.xml.functions", "openpyxl.styles", "openpyxl.utils",
-                                     "openpyxl.utils.cell")]
+                                     "openpyxl.utils.cell", "openpyxl.worksheet", "openpyxl.worksheet.hyperlink")]
         + [(м, "pptx") for м in ("pptx", "pptx.oxml", "pptx.oxml.ns", "pptx.oxml.xmlchemy", "pptx.util", "pptx.dml", "pptx.dml.color",
                                  "pptx.enum", "pptx.enum.text", "pptx.enum.shapes",
                                  "pptx.enum.chart", "pptx.chart", "pptx.chart.data")]
