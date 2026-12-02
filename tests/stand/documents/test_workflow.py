@@ -69,6 +69,16 @@ class DocumentWorkflowTest(SkillsStandCase):
         message = self._last.get(activity)
         return () if message is None else message.chunks_non_atomic()
 
+    async def test_worker_can_generate_qr_with_either_skill(self):
+        for skill in ('documents-qr', 'documents-making'):
+            with self.subTest(skill=skill):
+                agent = await self._role('worker')
+                await self._load(agent, skill)
+                result, = await self._say(agent, 'tool: generate_qr\ndata: https://example.org/report',
+                                          'generate_qr')
+                self.assertEqual(len(result), 1)
+                self.assertEqual(result[0].type_hint, 'image/svg+xml')
+
     async def test_layout_check_by_path_with_each_document_skill(self):
         world.write_bytes(os.path.join(self.workspace, 'pages.pdf'), _positioned_pdf())
         for role, skill in (('reviewer', 'documents-reading'), ('worker', 'documents-making')):

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Роли и права агентов", en = "Agent roles and grants" }
+summary = { ru = "Назначает агентам ролевые инструкции и права на тулы.", en = "Assigns role instructions and tool permissions to agents." }

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Скиллы (навыки)", en = "Agent skills" }
+summary = { ru = "Загружает инструкции навыка и выдаёт связанные с ним права на тулы.", en = "Loads skill instructions and grants the associated tool permissions." }

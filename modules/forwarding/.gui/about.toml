@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Пересылка ответа", en = "Reply forwarding" }
+summary = { ru = "Когда активность завершается, модуль пересылает её последнее сообщение той активности, которая её запустила. Если получатель уже завершился, сообщение получает ближайший активный предок. Так ответ тула возвращается агенту, который его вызвал, а результат работы субагента — агенту, который его создал.", en = "When an activity ends, the module forwards its final message to the activity that started it. If the recipient has already ended, the message goes to the nearest active ancestor. This is how a tool’s reply reaches the agent that called it and a subagent’s result reaches the agent that created it." }

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Всеядный читатель источников", en = "Universal source reader" }
+summary = { ru = "Открывает источники разных типов и собирает извлечённые данные в один ответ.", en = "Opens different types of sources and collects their content into a single reply." }

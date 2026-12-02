@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Автобудильник спящих агентов", en = "Agent wake-up timer" }
+summary = { ru = "Обнаруживает активности, которые слишком долго бездействуют.", en = "Detects activities that have been idle for too long." }

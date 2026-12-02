@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Командная строка", en = "Command line" }
+summary = { ru = "Выполняет команды системной оболочки и запускает программы напрямую.", en = "Executes system shell commands and launches programs directly." }

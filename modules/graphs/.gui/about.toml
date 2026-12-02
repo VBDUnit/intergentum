@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Статичные графы", en = "Static graphs" }
+summary = { ru = "Задаёт каналы связи между узлами графа и права на отправку сообщений.", en = "Defines communication channels between graph nodes and grants permission to send messages." }

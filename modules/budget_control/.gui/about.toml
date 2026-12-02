@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Контроль бюджетов", en = "Budget control" }
+summary = { ru = "Учитывает затраты активностей и комнат и следит за бюджетами комнат.", en = "Tracks activity and room costs and monitors room budgets." }

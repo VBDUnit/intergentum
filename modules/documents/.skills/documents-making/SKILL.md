@@ -11,6 +11,8 @@ For example, open the workbook with `load_workbook`, assign the new value to the
 For a styled report, keep the markup in your script and call `doctools.create(output_dir + "/report.docx", html=markup)`. Inspect the returned warnings and render the affected page.
 If the layout needs adjusting, patch the same .py with `apply_diff` and rerun it on its original input.
 
+- When designing or recoloring a PDF, Word document, presentation or workbook, load `color-and-light` for palette and contrast guidance. Preserve any supplied brand or template colors.
+- For a source or handout people will open on a phone, use `generate_qr(data=url)` for the image (also available on its own with the `documents-qr` skill) and keep the descriptive label clickable. For placement and scanning on slides see `references/pptx-layout.md`.
 - Use `search_document` or `read_document` to locate source material. For Markdown, TXT and other plain-text sources use the file tools below.
 - Group related changes you can verify together. Open the current version once and save one copy. When a later change depends on the appearance, render the intermediate version first.
 - Use `run_shell_command` for standard conversions or PDF assembly. Declare the commands you use, for example

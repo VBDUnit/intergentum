@@ -104,6 +104,7 @@ critical = false
 critical = false
 
 [autocompress.files]
+".gui/about.toml" = "32bf76597b40f22a30642e1ab6562db7"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "caption.py" = "42e28394e12ed953e23c0f38cab64f23"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -120,6 +121,7 @@ critical = false
 critical = true
 
 [basic_tools.files]
+".gui/about.toml" = "ba1c3336203d51e12078de100f443049"
 ".gui/rights/settings.yaml" = "3260a918b4428013b383eccd989b545c"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -153,6 +155,7 @@ critical = true
 critical = true
 
 [bootstrap.files]
+".gui/about.toml" = "e40f89e34444f28d2b879bc43227dec8"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "handlers/__init__.py" = "8fc542cba4a4122a975ee7b707497925"
 "handlers/lifecycle.py" = "fb4c7ce1d3fdc3858e39d3e680b40cd9"
@@ -168,6 +171,7 @@ critical = true
 critical = false
 
 [budget_control.files]
+".gui/about.toml" = "d897fa1d75f37ea7f4fd8fe7413d28d2"
 ".gui/activity_settings/budget.toml" = "f4d82a121a2aacb7919e8cd63383b1f9"
 ".gui/activity_settings/budget_pressure.toml" = "a136b4e6b130a2d4fe5fda3b4b1daa2a"
 ".gui/custom_tabs/statistics/tab.toml" = "568d4a0dfbc062e12e4c216d675dc6c1"
@@ -197,6 +201,7 @@ critical = false
 critical = true
 
 [compress.files]
+".gui/about.toml" = "3c5ac02de32862d4c2aead6f6598fc5c"
 ".gui/activity_menu/compress.toml" = "103348d429b213ab52b02e16d98603ca"
 ".gui/rights/compress.yaml" = "6ebcc347943876461b073f620e093ddb"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -228,6 +233,7 @@ critical = true
 critical = false
 
 [diag_smoke.files]
+".gui/about.toml" = "4defebe4a22b08292785ccce394c34af"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "examples/echo/scenario.toml" = "539e94da3520ab686c3d9a05692a5723"
 "examples/media_and_archives/scenario.toml" = "2dbfc4b1f90fe2fc9897967109753e51"
@@ -267,8 +273,9 @@ critical = false
 ".safe_shell/codes.py" = "3c52966da5fd1f9927639a094d6adeca"
 ".safe_shell/text.py" = "e703946e0efce27a83f01a340f40d93a"
 ".skills/documents-making/references/docx-layout.md" = "29866a6c7cfa34d72b04badf4eac7d6d"
-".skills/documents-making/references/pptx-layout.md" = "af018fa108d7919a82b86e4e427bd5f9"
-".skills/documents-making/SKILL.md" = "36b51de4600aa404ef5eb5aca789e7ae"
+".skills/documents-making/references/pptx-layout.md" = "82a77ee9cbdde856bb48b1078fd5e519"
+".skills/documents-making/SKILL.md" = "eeea93979b65038371fe82f16aaa648c"
+".skills/documents-qr/SKILL.md" = "15c3c5335185c4d4816ecf5ac0889bff"
 ".skills/documents-reading/SKILL.md" = "18b91f22db091fc178de190f3bb2c238"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/document.py" = "b9501e8addc4a4bf9c6cbee42edac1f1"
@@ -334,7 +341,7 @@ critical = false
 "lib/microimg/native/microimg-x64.dll" = "e291e51d39ae28e047daad9c13b34af8"
 "lib/microimg/native/microimg-x64.so" = "149f0eaf83ccb679576fc6ac10829f05"
 "lib/microimg/README.md" = "e7d15b7e5cb13e501d7a508ba0801adb"
-"lib/microooxml/__init__.py" = "33be4a95c007feb875309a1cb85b03f5"
+"lib/microooxml/__init__.py" = "35738c2395f87a07257e450f49b6f9f6"
 "lib/microooxml/host.py" = "26be55ed0da970444787932f24421ba4"
 "lib/microooxml/host_default.py" = "053367f80216b4322d8ceca3f1c84297"
 "lib/microooxml/LIB.toml" = "3b4936726e51c08d4a5fe7cc595ae7e2"
@@ -387,7 +394,7 @@ critical = false
 "lib/microread/host.py" = "26be55ed0da970444787932f24421ba4"
 "lib/microread/host_default.py" = "053367f80216b4322d8ceca3f1c84297"
 "lib/microread/LIB.toml" = "0d93981ab77c084483d4659f202e0b1d"
-"lib/microviz/__init__.py" = "cb27075f57a9e1564332f21938fd6d00"
+"lib/microviz/__init__.py" = "04c6f8d0c080e6b676fcff7f3e91b6e8"
 "lib/microviz/host.py" = "26be55ed0da970444787932f24421ba4"
 "lib/microviz/host_default.py" = "053367f80216b4322d8ceca3f1c84297"
 "lib/microviz/LIB.toml" = "7cb3ec1d126be1b54c052e26cb0fd23d"
@@ -411,6 +418,7 @@ critical = false
 critical = false
 
 [download.files]
+".gui/about.toml" = "a4968521177b839d956fd79d417a518c"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "browser.py" = "59e7b70cd315927ff42d920d870e6bf1"
 "common.py" = "6aa50c87d430941e74623583ccaaa6d7"
@@ -482,7 +490,7 @@ critical = true
 ".gui/rights/files.yaml" = "7e68a89b0bcaee0d88d6412a33d14e28"
 ".gui/subtitles/files.toml" = "0e9763cbb8e9a88483fd5f02f9234ad4"
 ".skills/files-read/SKILL.md" = "3c8f639fd093af6845f70fc7c4417b59"
-".skills/files/SKILL.md" = "419c7f1e4ccd6e5abf29216dfc342769"
+".skills/files/SKILL.md" = "d3f0771715abd21fab79854e8c7aec4e"
 ".workspace_seed/.en/poems.md" = "ea4b04bbf5388665ffbe47ec424df0eb"
 ".workspace_seed/.en/readme.md" = "edbf717cb2eb0e640950fdb6638fe0bf"
 ".workspace_seed/.ru/poems.md" = "549b94b7e3fe6ca362c1d166ba0dae36"
@@ -563,11 +571,11 @@ critical = true
 "snapshot.py" = "3e3fa257256c38c501105ca2630a6c2d"
 "state.py" = "7238ec2ccb4ead0b6ecf2b9b5c917472"
 "textio.py" = "247d010c5604fe804081328c3c2e9e96"
-"texts.py" = "feb22df1288a1430c038418ef4f0c909"
+"texts.py" = "7cbc2369bdb5850ee81eb15c993ddc92"
 "tools/binary.py" = "922c6e25402fa8fe62e3518d587455ea"
 "tools/common.py" = "3633b38fc750ce627c678879bee2f364"
 "tools/disks.py" = "cfd8428e4667934b8b243ec7d78f9037"
-"tools/editing.py" = "635c55109826b850f386c7f2975f3adf"
+"tools/editing.py" = "c50a840b3fc7cbaf98b38606438c395e"
 "tools/listing.py" = "fd38975ec8a98ea5e7ca21ce3c3a6bc4"
 "tools/listing_output.py" = "24bdef0f755df5a77bc73bd512c1b2bb"
 "tools/paths.py" = "a85dab75622c5e0c2a3b9d363af49616"
@@ -589,6 +597,7 @@ critical = true
 critical = true
 
 [forwarding.files]
+".gui/about.toml" = "de88bfe316659ae4a64522fc5a4a4f28"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "banks/empty_feed_stub.toml" = "e28c917e4696249f05e2cc4a61632eeb"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -596,7 +605,7 @@ critical = true
 "main.py" = "c844c68cd36d2cacea3ff1aea0eb51f1"
 "reflex.py" = "b525c642bbf62cde32a68a3febaf44f0"
 "schema.py" = "93d6c98bae8edb0ecc1684a0cf805db1"
-"settings.toml" = "426ed28ab64f223ea33ac8fce8c34a4d"
+"settings.toml" = "fcc79522634d0d20b112c7ff48447db2"
 "state.py" = "4fca2d082b13689fb6565b1ab68c428f"
 "stub.py" = "661bc5a4fa662f2f07254537d4bc3465"
 
@@ -605,7 +614,7 @@ critical = false
 
 [graphics3d.files]
 ".compress/graphics3d.compress.toml" = "d532554ec528f64200037042ef45b465"
-".facades/_micro3dfacade.py" = "9c1b91fdf5582c2c886378954be4e9f2"
+".facades/_micro3dfacade.py" = "4b5b4abb68681e7c4d763902553915a3"
 ".facades/threed.py" = "5bfbfab59dc15e45409fb762824fb976"
 ".gui/about.toml" = "11731185848119a02dc2f2c8b2da4f70"
 ".gui/subtitles/graphics3d.toml" = "47e693e2fe53b85de3402e46aa5576eb"
@@ -613,7 +622,7 @@ critical = false
 ".gui/viewers/graphics3d/viewer.toml" = "1a7c15a97b37b8a2b117355d2e4dea37"
 ".inference_politics/graphics3d.toml" = "7ca32ed9b2373a8b26a8d972bee0dd0e"
 ".safe_shell/blender.py" = "287bd8297132fc018a5662a1aa008b8f"
-".skills/threed-cad/references/inputs.md" = "0e86290fc76d797b6824de68a360481a"
+".skills/threed-cad/references/inputs.md" = "1d459c98530a2e0e163c67aedcca641e"
 ".skills/threed-cad/scripts/advanced_sector_with_countersinks.py" = "c41e0a1d600500a1592a807de9a6a087"
 ".skills/threed-cad/scripts/advanced_twin_rib_support.py" = "b3086ad3d342652c7a8d9f1392adeca3"
 ".skills/threed-cad/scripts/cut_pocket_from_face_datum.py" = "2ec05f0cd118a486afcabb3b16534f06"
@@ -622,7 +631,7 @@ critical = false
 ".skills/threed-cad/scripts/place_holes_in_face_coordinates.py" = "7686ca7e6bfcea73c42e3f1e6fe2031c"
 ".skills/threed-cad/scripts/resume_feature_from_verified_scene.py" = "5e9ae126160ddbc7d697863974521a21"
 ".skills/threed-cad/scripts/revolve_stepped_section.py" = "aeb9463f50dcee1dd23e63ad9496375e"
-".skills/threed-cad/SKILL.md" = "6fcafdd4811b664280068dc0c4ac3d8f"
+".skills/threed-cad/SKILL.md" = "a67d642d7148e451c7b8d62696c3664f"
 ".skills/threed-camera/scripts/choose_three_quarter_view.py" = "510b9acd10ef4382960ab8f2b2316358"
 ".skills/threed-camera/scripts/compare_ortho_and_perspective.py" = "ae76cce0bddf4177b9c4b2a56cbeb074"
 ".skills/threed-camera/scripts/frame_subject_without_floor.py" = "50613f46fdce82b4807324d48642cf33"
@@ -643,7 +652,7 @@ critical = false
 ".skills/threed-diagnostics/scripts/inspect_light_power_and_distance.py" = "9b7c1693606607431aa8b46fee6dbbe3"
 ".skills/threed-diagnostics/scripts/isolate_key_for_test_frame.py" = "9d42b3a6658d6fc17bbc5b211f6155b6"
 ".skills/threed-diagnostics/scripts/locate_subject_in_camera_frame.py" = "d77f9ce47821a4afbeda39b20cc390b5"
-".skills/threed-diagnostics/SKILL.md" = "2b280c76cdfff2ee385205858799b12c"
+".skills/threed-diagnostics/SKILL.md" = "80367d9e9dd4b33fe0416950e5360fc2"
 ".skills/threed-lighting/references/power-and-colour.md" = "2663cb25b139222b39351f0b2f29d153"
 ".skills/threed-lighting/scripts/fill_a_shadow_without_flattening.py" = "ff0255197913165974d44fd259448223"
 ".skills/threed-lighting/scripts/INDEX.md" = "a9473f8ecb0e9f91e8b6f040b2169d17"
@@ -676,7 +685,7 @@ critical = false
 ".skills/threed-modeling/scripts/load_font_file_with_fallback.py" = "20b0abf6f02867d1295a6b6edae13eeb"
 ".skills/threed-modeling/scripts/select_installed_font_family.py" = "ce7eaaa1d6d472c7597eb25562d55954"
 ".skills/threed-modeling/scripts/shape_tapered_housing.py" = "a73380a6e8462d37c2f5a7726871837d"
-".skills/threed-modeling/SKILL.md" = "64b78448385e56ee381ac76215664a0e"
+".skills/threed-modeling/SKILL.md" = "065130a916f4f0baf2ba0d4f3ead3c5f"
 ".skills/threed-rendering/scripts/export_hidden_line_drawing.py" = "45ef2fd6dac81740c673d20fba42735d"
 ".skills/threed-rendering/scripts/INDEX.md" = "27e97f67bba0d2ae40b487da52a0a09d"
 ".skills/threed-rendering/scripts/prepare_repeatable_render_pair.py" = "99f3097858a612ed9129c32d9d5785aa"
@@ -688,7 +697,7 @@ critical = false
 "assertions/scene.py" = "c0712776058fe1589c4b75ef2336a830"
 "effectors/analyzers.py" = "229beba1a8ce4ad377205057d6cd8b49"
 "effectors/apply.py" = "8fe599465dff06f692c29a347cc88d13"
-"effectors/cad.py" = "b87afecc1bd44fee6fcf6e481d0c9f97"
+"effectors/cad.py" = "be50e8cf9f9d2ab9d73c460e9189ad3b"
 "effectors/camera_report.py" = "4ba2a349d45459a06fe7032ac5ff34e0"
 "effectors/codecs.py" = "e0fa6bbe1c97c4d140704f4d165987bf"
 "effectors/common.py" = "0161f83df74e5da677dac0622e4dd10d"
@@ -952,7 +961,7 @@ critical = false
 "state.py" = "f60235683e68867714074906eb2c224b"
 "texts.py" = "9bdc0ff887a18e237643666a6c92c3d3"
 "tools/__init__.py" = "4c17917a7c5f770eacde4d8e1713fd79"
-"tools/cad.py" = "6a9da04525c911e6e921df478144159a"
+"tools/cad.py" = "fa6f9be9520f37e93b2a9f4f82a13579"
 "tools/common.py" = "24be87482d19f753ab60d834e12a488f"
 "tools/files.py" = "f3cb1ccd21dd1c192ce0a4b9966e8cb5"
 "tools/mesh.py" = "31dfca19690c92fab1bee3a0cb95ffff"
@@ -964,6 +973,7 @@ critical = false
 critical = false
 
 [graphs.files]
+".gui/about.toml" = "9478a76c3369710f33200ef5d22ed937"
 ".gui/rights/graphs.yaml" = "6fa7a1babd01b375666891c1a399b7e2"
 ".gui/tool_views/node/view.toml" = "f4b265dc39459e3a520eea89a54c0c5f"
 ".skills/how-to-make-static-graph/SKILL.md" = "032b837ede82963aca4980f5a7c08a80"
@@ -1200,10 +1210,10 @@ critical = true
 "frontend/src/views/feed/bodies.js" = "d95f7771f381e9a57822d586238ec916"
 "frontend/src/views/feed/chunk-types.js" = "4651d3f86ecc4e7bc7cb8cf81fa5d461"
 "frontend/src/views/feed/chunks.js" = "56f224aec4bd4c1afc2746f9dfab6efe"
-"frontend/src/views/feed/composer-box.js" = "a459b64e71cf47b5042c8906606eb9eb"
+"frontend/src/views/feed/composer-box.js" = "5aae469d8378730b14a34dc946463f49"
 "frontend/src/views/feed/feed-model.js" = "2a5d3c5625628ac703a0c6b441a099e7"
 "frontend/src/views/feed/feed-models.js" = "6047fc186b02f90029ae4bc3b641fb59"
-"frontend/src/views/feed/feed-view.js" = "9f407d2cbb3006585407b01448b57e82"
+"frontend/src/views/feed/feed-view.js" = "62ac8dc6d040c758154703b99a02a86b"
 "frontend/src/views/feed/generation-failure.js" = "1c9c1b5d02b050df95acfa92e206801d"
 "frontend/src/views/feed/local-tail.js" = "394abb6e082eaad0da914ee50164d8f4"
 "frontend/src/views/feed/message-edit.js" = "86d8bceb0b8ad675b7d643d80b705b94"
@@ -1228,7 +1238,7 @@ critical = true
 "frontend/src/views/graph/graph-binding.js" = "2aa99c541c6ec02432e0094567d17181"
 "frontend/src/views/graph/graph-commands.js" = "bbdde6f1184a04ac2186eb2683826f5c"
 "frontend/src/views/graph/graph-rec.js" = "f311ca2531df9b02ea919f4b81889733"
-"frontend/src/views/graph/graph-view.js" = "904d3eeae4f833c8911247df619d2fad"
+"frontend/src/views/graph/graph-view.js" = "9554864b7002039f4d89d33b32c335b0"
 "frontend/src/views/graph/gui-plate.js" = "9da8e13c7aba0b12a4eb00d4efba65c8"
 "frontend/src/views/graph/hidden-sync.js" = "4487e9efc6e174a3af0ccc61f5a35340"
 "frontend/src/views/graph/in-view.js" = "df7e126b37ea8e0cda1cb699407d1be0"
@@ -1237,7 +1247,7 @@ critical = true
 "frontend/src/views/graph/links-layer.js" = "ee05344139f94ee0a56f8da92f2e3b22"
 "frontend/src/views/graph/loop-effects.js" = "a563363be18c03b5592b8f6a7b3b86b1"
 "frontend/src/views/graph/nav-hint.js" = "79d34eadd149e20101e6e7575c59d990"
-"frontend/src/views/graph/node-content.js" = "2e67989dcda5e768cd8b27f5cc244b01"
+"frontend/src/views/graph/node-content.js" = "94e907c88cd5fd820eeba7aa3393402e"
 "frontend/src/views/graph/node-highlight.js" = "f62564dfb35508bb3955e4aaeb588cfa"
 "frontend/src/views/graph/sound.js" = "31894f2267b1857439739090e86af68b"
 "frontend/src/views/graph/texts.js" = "2ec6544b98b11c6ab73918e5cfad6724"
@@ -1579,6 +1589,7 @@ critical = false
 critical = false
 
 [hints.files]
+".gui/about.toml" = "dbfac6dcafc542cfe08ce4a19d77f8e5"
 ".gui/activity_settings/hints.toml" = "03bbe126a2b9bfb6a08f173d5559cce7"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -1604,6 +1615,7 @@ critical = false
 critical = true
 
 [idle_guard.files]
+".gui/about.toml" = "29732d5ca1405203b1f4b1d670045112"
 ".gui/activity_settings/guard.toml" = "a6145f5a3928f6b6a3388a1f3e8f20f3"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "banks/texts.toml" = "075ab75b5ddaf989afa38226aaa84599"
@@ -1729,6 +1741,7 @@ critical = false
 critical = true
 
 [inference.files]
+".gui/about.toml" = "1cb22dc8595d473268abbb972ce31d5e"
 ".gui/activity_menu/generation.toml" = "1f43bcc76881b9c355daabb11481720c"
 ".gui/activity_settings/inference.toml" = "712701dbf1af128f49231445af91dd4c"
 ".gui/texts.toml" = "379e2662d2a721f4a3b16b121d63c248"
@@ -1825,6 +1838,7 @@ critical = true
 critical = true
 
 [inference_effectors.files]
+".gui/about.toml" = "8e8f5592da6b7397ca7ea8ab70634775"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "effectors/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "effectors/llm.py" = "98d092e3f93300c487cadb68353f58ab"
@@ -1844,8 +1858,8 @@ critical = true
 critical = true
 
 [loop_guard.files]
-".gui/about.toml" = "6d72d8b3797c2998edfe85f4f54d204f"
-".gui/subtitles/loop_guard.toml" = "ace2086f24e76385feeeb0ea1b30ccf0"
+".gui/about.toml" = "15970f5bf35b074259aeedef356cec76"
+".gui/subtitles/loop_guard.toml" = "f4ee3fd979d33fb80f257b4bf23cfca6"
 ".workspace_seed/cats/kitten_00007_.jpg" = "5cc472dd3bf38bbb1511fc5580e4208c"
 ".workspace_seed/cats/kitten_00009_.jpg" = "f29878918efd66bb386c7b03e7fc833f"
 ".workspace_seed/cats/kitten_00010_.jpg" = "fabc2f6cf77187bfc22991eebc663881"
@@ -1870,7 +1884,7 @@ critical = true
 "__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "banks/cats/README.md" = "ddb2c234f13f62f64b18415423f4fb01"
 "banks/markers.toml" = "b3f86b9bff7462c995bfbc4ccb3e7386"
-"banks/texts.toml" = "df5b3d02af2144b6213dccad6a9b55aa"
+"banks/texts.toml" = "7e8d27659c803b57f40e177201b2651d"
 "cure.py" = "156330234213abf11b13aba1296dec08"
 "detectors/__init__.py" = "4990170f4b03519c955c7029fdcdfb68"
 "detectors/base.py" = "c97826d826a19f8aa6921804fb8057f0"
@@ -1916,7 +1930,7 @@ critical = true
 "treatments/base.py" = "30d4893d7fcc32d6079828b92b3ff035"
 "treatments/control.py" = "80c820def88fa97a1250b586ad930b3a"
 "treatments/drill.py" = "c06212e3bc94aeee1abacce28603edf7"
-"treatments/fill.py" = "70c5ce293a90bc2fb31397e1b4d651f3"
+"treatments/fill.py" = "bb967a77c8fe99d0c7cc6d94b275fcb2"
 "treatments/sampling.py" = "6e068a142a2a9c6ce0019f095dbdfe8e"
 "treatments/think.py" = "b0d911a3572916e88bf930efbe343efa"
 
@@ -1924,6 +1938,7 @@ critical = true
 critical = false
 
 [mcp_server.files]
+".gui/about.toml" = "9f38a63712d73ffd5f21ffba4539ca85"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "codec.py" = "adf2eca1927897ba4a802a457755d3fc"
 "config.py" = "9c0cc3ce5760af897360d1c49f0fb523"
@@ -2027,6 +2042,7 @@ critical = true
 critical = true
 
 [net.files]
+".gui/about.toml" = "f76eab68ce566e0791d4d61d1ebd2329"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "acts/__init__.py" = "a0deaf0f8aff0494c97a8d4fa385f583"
 "acts/client/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -2119,6 +2135,7 @@ critical = true
 critical = true
 
 [process_manager.files]
+".gui/about.toml" = "9a746dbba36597812fcb28f9885dbcc4"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "acts/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "acts/process.py" = "21e9b4e52ec6203d1d57d1a63adc1bc9"
@@ -2144,6 +2161,7 @@ critical = true
 critical = true
 
 [python_scripts.files]
+".gui/about.toml" = "a0242c75effd0ce76753fd367e1fda22"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "access.py" = "f8f6afeff5df7cf6dc9992b9d453e2f3"
 "catalog.py" = "9d6a36dec30301363c09d74b3bc3616a"
@@ -2182,6 +2200,7 @@ critical = true
 critical = true
 
 [recognizer.files]
+".gui/about.toml" = "406f4ffa3c3928ef6fb0a98fb203bc22"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/message.py" = "c1c8f77a0a83aae199f9b0d7fd0333eb"
@@ -2237,6 +2256,7 @@ critical = true
 critical = false
 
 [recorder.files]
+".gui/about.toml" = "b7d8d068ecdf849baf74e31f5fe88482"
 ".gui/activity_menu/debug.toml" = "a30e44be338bf2da6f799411b827b114"
 ".gui/custom_tabs/timeline/tab.toml" = "bf11924b645ce0954bc92f38c4cc3574"
 ".gui/files_tree.toml" = "da087cfe2905be4b7065896926ecb128"
@@ -2282,17 +2302,18 @@ critical = false
 critical = true
 
 [roles.files]
+".gui/about.toml" = "7040cd6b185c4bf6e40da4c906e43197"
 ".gui/activity_menu/rights.toml" = "c9153eee49c6cbccac3d77473089c588"
 ".gui/activity_settings/rights.toml" = "ed858bcb4a08691d3147d405cff133a8"
 ".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
 ".gui/rights/roles.yaml" = "fd7ad10d4c3460dcec38dfb1ce651df2"
 ".gui/subtitles/roles.toml" = "5eba4e3e0e168ac008978e3181137efd"
 ".roles/coder.md" = "db296f8af267123f992c3085965e2385"
-".roles/concierge.md" = "a6042ba4d6de65c2f8c9e5a49e28591d"
+".roles/concierge.md" = "79f341811b85b39528287e16cfbbf8c7"
 ".roles/consultant.md" = "984c50b03cd02145137cd4a4a4c22e0f"
 ".roles/reviewer.md" = "68d793df2e11eb05463439c0de9c8801"
 ".roles/skill_author.md" = "bc86edeb430c0562d4ed855d6d7c7949"
-".roles/worker.md" = "895e8a841ad32679779384939cc24dcb"
+".roles/worker.md" = "6485efedbd605e88de9cfe66e7b8108e"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/environment.py" = "a348502fbb238d6a4c28d32c71fac1d2"
@@ -2336,6 +2357,7 @@ critical = true
 critical = true
 
 [safe_shell.files]
+".gui/about.toml" = "5f22ec05a2aa4e3c271a1226f71d9739"
 ".safe_shell/patch.py" = "bb6453c740f45bbfe7cbdc9cfe92316d"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "access.py" = "d662b6d72c38899798a9aee267582e5e"
@@ -2428,6 +2450,7 @@ critical = true
 critical = false
 
 [search.files]
+".gui/about.toml" = "a11426e655a6b3592c7d1310712cc8fd"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/lifecycle.py" = "a22352bc79b649692be5f50868958164"
@@ -2452,6 +2475,7 @@ critical = false
 critical = true
 
 [shell_commands.files]
+".gui/about.toml" = "b0201f7a9d2cdfc7039a7a72abdf7b22"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/command_shape.py" = "41a6e1e90db62ab4bc7e1e25fe7289a8"
@@ -2478,6 +2502,7 @@ critical = true
 critical = true
 
 [skills.files]
+".gui/about.toml" = "b4a14ef932a824cbe2bff23a0b2b5e69"
 ".gui/activity_settings/skills.toml" = "747ce9c4307798b987b638cbd00599a0"
 ".gui/palettes/skills.toml" = "6b1186617951047f88bef28fdb60da50"
 ".gui/rights/skills.yaml" = "cc0cd82f7a05a6877b344d714d4fff87"
@@ -2522,6 +2547,7 @@ critical = true
 critical = true
 
 [typhon_heavy.files]
+".gui/about.toml" = "5ba2cbdfab9243b9def9f6baa743005e"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "access.py" = "733b525d665234435992bcaebf61e229"
 "catalog.py" = "6a6b6453320f56141e480a7e00a987d7"
@@ -2631,13 +2657,14 @@ critical = true
 "texts/ru.toml" = "d07daac222313a040a55fe8639455598"
 "tools/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "tools/packages.py" = "6ff6a7b3d12aa2aa0bcabdc4f924c49b"
-"tools/run_python.py" = "660972cc5fe2a2f78777aa08c4f1dc99"
-"tools/run_python_file.py" = "2a376da8e4c110fa07fc1109ae26a51c"
+"tools/run_python.py" = "05bcda4dbbb32476a307de55687a5cd1"
+"tools/run_python_file.py" = "8bef58e7232cac1f75c4ba26af86eb32"
 
 [typhon_light]
 critical = true
 
 [typhon_light.files]
+".gui/about.toml" = "77ddd08eb48c9f93283ebb925053eba7"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/code.py" = "b54e0853e41ab08b218b1fa2eb9a9037"
@@ -2728,6 +2755,7 @@ critical = true
 critical = false
 
 [universal_access.files]
+".gui/about.toml" = "ed8f5a9ca14439d86cb3d95a121be8b5"
 ".roles/research_compiler.md" = "deaddda12096883117e8a3fceff0db4e"
 ".roles/research_large.md" = "6a146942ea622022329ed5a8a851d280"
 ".roles/research_large_collision_finder.md" = "804b4f7f321a0531c471f8cd657611f2"

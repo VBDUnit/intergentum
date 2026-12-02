@@ -167,7 +167,7 @@ def build_descriptor():
     descriptor.update(name='run_python_file', description=dict.fromkeys(languages,
                       'Run a Python script from file. Pass its .py path. Supply packages, paths, attachments and inputs as needed. '
                       'Omit internal arguments. {{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}The script must be shorter than 199205 characters. '
-                      'Read a passed attachment with open(os.path.join(output_dir, name), "rb"). '
+                      'Pass the visible name in attachments and read output_dir + "/" + name in the script. For a workspace file use its permitted disk path. '
                       'Write the script once in your writable temporary folder. Inspect failing lines with '
                       'read_file_lines, edit with apply_diff, and run the same path again.'),
                       arguments=(source, *descriptor['arguments'][1:], policy))

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Безопасные скрипты TyphonHeavy", en = "Safe TyphonHeavy scripts" }
+summary = { ru = "Исполняет скрипты Typhon в песочнице с доступом к пакетам модулей.", en = "Runs Typhon scripts in a sandbox with access to module packages." }

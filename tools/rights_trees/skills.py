@@ -74,6 +74,7 @@ SKILLS = {
                           {'read_document', 'extract_tables', 'get_metadata', 'search_document', 'extract_images',
                            'render_page', 'render_pages', 'render_pages_overview', 'read_qr', 'convert_document', 'find_documents'},
                           ('Documents', 'Codes'), DOCUMENT_READ_COMMANDS),
+    'documents-qr': ('documents', 'documents', 'only', {'generate_qr'}, (), ()),
     'documents-making': ('documents', 'documents', 'only',
                          {'create_document', 'create_document_gost', 'convert_document', 'edit_document',
                           'add_office_chart', 'add_office_shape', 'plot_chart', 'plot_3d', 'plot_stat',
@@ -431,7 +432,7 @@ def skill_block(skill):
             'filter': values(('*', '*.py')), 'max_depth': values(('1',)), 'max_lines': integer(1, 100, 3),
             'max_line_length': integer(64, 1000000, 7), 'format': values(('text',)),
         }))
-    if module == 'documents':
+    if skill in ('documents-reading', 'documents-making'):
         parts.extend(_file_tools('files-read').values())
         if skill == 'documents-making':
             writable = _file_tools('files')

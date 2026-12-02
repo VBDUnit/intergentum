@@ -11,6 +11,26 @@ Pass the slide body as HTML. The number selects an existing layout starting at 1
 Headings and body text use the first matching placeholders of that layout. On a blank layout they become text
 boxes. For pictures, include the image attachments in `objects` and use their names in `src`.
 
+## Clickable sources and optional QR codes
+
+Give each source a descriptive clickable label. In slide markup use
+`<a href="https://example.org/report">Research report</a>`. In a presentation script set
+`run.hyperlink.address = url` on the text run containing the label. Reopen the saved presentation and
+read the address back. A rendered slide shows the label but cannot verify the destination.
+
+For a closing slide with resources, the `documents-qr` skill gives a standalone recipe.
+For a projected or printed slide, add a QR code when someone in the audience would benefit from opening
+a particular source, demo or handout on their phone. Prefer one code; use at most three per slide. For a
+long source list, link the individual sources in the deck and use one QR for a verified collection URL
+if available. Encode the same URL as the clickable label with `generate_qr(data=url)`. Pass the returned
+SVG attachment to the slide script and place it with `add_picture` as in the image example below.
+
+Place the square in a clear corner beside its short caption, away from charts, slide numbers and the
+screen edge. On a 960 × 540 pt slide, start at 96–120 pt per side including the quiet zone. Keep at least
+four modules of uninterrupted white space around the pattern, dark square modules on white, and the
+original aspect ratio. Render the finished slide and scan it at the intended viewing distance. Enlarge
+the code or shorten the destination URL using a known equivalent address if it is too dense.
+
 ## Editable tables
 
 Place the native table on the slide and give it a width and position. Percentages on the frame use the slide size.

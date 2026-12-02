@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Базовые тулы", en = "Basic tools" }
+summary = { ru = "Даёт агентам тулы для обмена сообщениями и работы с комнатами.", en = "Provides tools for messaging and working with rooms." }

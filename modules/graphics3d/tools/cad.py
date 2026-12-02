@@ -71,6 +71,8 @@ def _yaml(value, key, kind):
 def face_selector(value):
     if len(value) > CAD_SPEC_CHARS:
         raise ValueError(f'face: expected at most {CAD_SPEC_CHARS} characters')
+    if value.lstrip().startswith('{'):
+        raise ValueError('face: use a plain CAD tag or block YAML, for example at_max: z')
     return _yaml(value, 'face', dict) if ':' in value else _required(value, 'face')
 
 

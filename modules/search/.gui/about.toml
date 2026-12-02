@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Поиск в интернете", en = "Web search" }
+summary = { ru = "Передаёт поисковый запрос провайдеру и возвращает найденные результаты.", en = "Sends a search query to a provider and returns the results." }

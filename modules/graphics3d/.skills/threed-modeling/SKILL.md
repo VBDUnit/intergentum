@@ -6,7 +6,7 @@ description: Builds and edits 3D meshes and scenes and exchanges STL, GLB and SA
 ---
 # Modeling in 3D
 
-Build a scene in small batches. Edits return a **report**, **contacts** and a **new scene version**. After each batch,
+Build a scene in small batches. After switching interfaces or reconstructing geometry, measure one defining dimension of the saved object before adding the next feature. Compare the measured full span with the requested size in scene units. Edits return a **report**, **contacts** and a **new scene version**. After each batch,
 verify the saved version using measurements or the views needed to check the change. Record what you saw before editing again or exporting.
 
 A scene is a `.m3d` attachment. Each successful tool edit attaches a new version. Copy its actual feed name into `scene` when continuing that edit. Axes are Blender's:

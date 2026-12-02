@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Скрипты Python", en = "Python scripts" }
+summary = { ru = "Запускает скрипты в отдельном процессе CPython.", en = "Runs scripts in a separate CPython process." }

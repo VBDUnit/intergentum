@@ -19,6 +19,8 @@ For solid geometry check closure, boundary edges and non-manifold edges. A surfa
 Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
 
+After switching interfaces or reconstructing geometry, measure one defining dimension of the saved object before adding the next feature. Compare the measured full span with the requested size in scene units.
+
 ## Runnable examples
 
 When you need a starting point, use the installed folder from the skill-load message.

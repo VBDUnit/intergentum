@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Запуск системы", en = "System startup" }
+summary = { ru = "Создаёт корневую комнату и связывает её ленту с каналом процесса.", en = "Creates the root room and connects its feed to the process channel." }

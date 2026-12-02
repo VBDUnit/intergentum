@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Автосжатие контекста", en = "Automatic context compression" }
+summary = { ru = "Запускает сжатие, когда лента агента достигает заданного порога.", en = "Triggers compression when an agent’s feed reaches the configured threshold." }

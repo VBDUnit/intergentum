@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Запись и перемотка", en = "Recording and rewind" }
+summary = { ru = "Записывает состояние мира, поддерживает перемотку и точки останова.", en = "Records world state and supports rewind and breakpoints." }

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Безопасная командная строка", en = "Safe command line" }
+summary = { ru = "Выполняет команды встроенной оболочки SafeShell в песочнице.", en = "Runs built-in SafeShell commands in a sandbox." }

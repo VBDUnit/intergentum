@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Проверочные сценарии", en = "Smoke tests" }
+summary = { ru = "Запускает сценарии в отдельной копии системы.", en = "Runs test scenarios in a separate instance of the system." }
