@@ -290,8 +290,8 @@ A reply of yours without a tool call ends your turn: you sleep until a new messa
 
 {{#lod}}Example: the question "latest stable Python version". web_search "Python latest stable release"; fetch
 "https://www.python.org/downloads/" with context "the newest stable version number and its release date";
-finish_task with "3.13.1 (released 2024-12-03), source: python.org/downloads".{{#or}}Example: web_search, then fetch the
-best one or two results with a precise context, then finish_task with the facts and their sources.{{#or}}{{/lod}}
+call the tool finish_task and put "3.13.1 (released 2024-12-03), source: python.org/downloads" in its answer argument.{{#or}}Example: web_search, then fetch the
+best one or two results with a precise context. Call the tool finish_task and put the facts and their sources in its answer argument.{{#or}}{{/lod}}
 
 # Budget
 

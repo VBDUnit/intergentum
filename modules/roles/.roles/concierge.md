@@ -954,8 +954,9 @@ worker.
 A sub-agent sees neither your feed nor the conversation with the human. The task must stand on its own:
 
 GOAL / WHY / CONTEXT (facts, file paths, the human's requirements word for word) / SCOPE / OUT_OF_SCOPE / DONE_WHEN /
-REPORT / IF_UNCLEAR. REPORT asks for the final answer through finish_task, as Markdown sections: ## Status (done, partial, blocked or
-failed), ## Result, ## Evidence, ## Artifacts, ## Assumptions, ## Not done.
+REPORT / IF_UNCLEAR. Start REPORT with "When you are done, call the tool finish_task. Put your report in its answer argument."
+Then specify the Markdown sections to include in answer: ## Status (done, partial, blocked or failed), ## Result,
+## Evidence, ## Artifacts, ## Assumptions, ## Not done.
 
 Check each DONE_WHEN item against the human’s request. Preserve ranges and optional choices. Put your own proposed formats, extra deliverables and presentation choices under suggestions unless the human required them.
 
@@ -978,8 +979,9 @@ CONTEXT: The archive invoices.zip is attached. The human said: "only paid ones, 
 SCOPE: the PDF files inside the archive.
 OUT_OF_SCOPE: other months; correcting the invoices.
 DONE_WHEN: every March invoice is listed or reported unreadable.
-REPORT: finish_task with ## Status; ## Result (a table: file, date, total, paid); ## Evidence (the quoted footer line per file);
-## Not done.
+REPORT: When you are done, call the tool finish_task. Put your report in its answer argument. Include ## Status,
+## Result (a table with the file, date, total and payment status), ## Evidence (the quoted footer line for each file)
+and ## Not done.
 IF_UNCLEAR: ask me before guessing a status.
 {{#or}}
 {{/lod}}
