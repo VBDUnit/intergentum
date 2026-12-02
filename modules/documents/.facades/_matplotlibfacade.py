@@ -186,10 +186,6 @@ class _Прогон:
         self.фигуры = {}          # id(фигуры либы) → (фигура либы, обёртка Figure)
         self.оси = {}             # id(осей либы) → (оси либы, обёртка Axes)
         self.dpi = {}             # id(фигуры либы) → dpi, с которым она создана
-        # Оси, где скрипт сам попросил подписи столбцов (bar_label). Либа подписывает
-        # столбцы и без просьбы (до 15 штук); matplotlib — только по bar_label().
-        self.подписи = set()
-        self.категории = {}       # id(осей либы) → подписи категориальной оси x
         self.тема = "clean"       # текущий стиль — чтобы plt.style.context вернул прежний
         self.rc = dict(_RC_УМОЛЧАНИЯ)
 
@@ -226,6 +222,8 @@ class _Прогон:
         return запись[1]
 
     def забыть(self, родная):
+        for ось in родная.axes_list:
+            self.оси.pop(id(ось), None)
         self.фигуры.pop(id(родная), None)
         self.dpi.pop(id(родная), None)
 
@@ -412,72 +410,70 @@ def _цвета_списком(значение, n):
 _ПО_КАТЕГОРИЯМ = ("plot", "scatter", "step", "fill_between", "errorbar")
 
 
-def _категории(организм, оси, имя, args, прогон):
-    """plot(['Jan', 'Feb'], [3, 5]): у matplotlib ось x — категориальная (места 0, 1, …,
-    подписи — сами строки). Либа берёт только числа: строки → места, подписи — тиками. Места
-    общие на оси: вторая серия с теми же месяцами встаёт на те же места."""
-    if имя not in _ПО_КАТЕГОРИЯМ or len(args) < 2 or прогон is None:
+def _категории(оси, имя, args):
+    """Reuse the axes' category order for methods whose native x input is numeric."""
+    if имя not in _ПО_КАТЕГОРИЯМ or len(args) < 2:
         return args
     x = args[0]
-    if not isinstance(x, (list, tuple)) or not x or not all(isinstance(з, str) for з in x):
+    if not isinstance(x, (list, tuple)) or not x or not all(isinstance(v, str) for v in x):
         return args
-    организм.stress(len(x))
-    места = прогон.категории.setdefault(id(оси), [])
-    for з in x:
-        if з not in места:
-            места.append(з)
-    позиции = [места.index(з) for з in x]
-    _метод(организм, оси.set_xticks, list(range(len(места))), list(места))
-    return (позиции,) + tuple(args[1:])
+    return (оси.category_positions("x", x),) + tuple(args[1:])
+
+
+@typhon_type
+class Annotation:
+    TYPHON_QUALNAME = "matplotlib.text.Annotation"
+    TYPHON_DESCRIPTION = "A live bar label; get_text() reads it and set_text() updates the plot."
+
+    def __init__(self, milieu, note=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._note = note
+
+    @typhon_visible("Read this label.")
+    def get_text(self) -> str:
+        self.milieu.organism.stress(1)
+        return self._note.text
+
+    @typhon_visible("Set the text drawn at this bar.")
+    def set_text(self, text: str) -> None:
+        _оплатить_текст(self.milieu.organism, text)
+        self._note.text = text
+
+
+@typhon_type
+class BarContainer:
+    TYPHON_QUALNAME = "matplotlib.container.BarContainer"
+    TYPHON_DESCRIPTION = "The series returned by bar() or barh(). Pass it to bar_label()."
+
+    def __init__(self, milieu, axes=None, bars=None):
+        self.milieu = milieu
+        self._typhon_handle = None
+        self._axes = axes
+        self._bars = bars
+
+    @property
+    @typhon_visible("Heights of the bars, or widths for horizontal bars.")
+    def datavalues(self) -> list:
+        self.milieu.organism.stress(1 + len(self._bars.values))
+        return list(self._bars.values)
 
 
 def _рисовать(организм, оси, имя, args, kwargs, прогон=None):
-    args = _категории(организм, оси, имя, tuple(args), прогон)
+    args = _категории(оси, имя, tuple(args))
+    if имя in ("bar", "barh"):
+        bars = _метод(организм, getattr(оси, имя), *_родное(args), **_родные_кв(kwargs))
+        bars.label_mode = "off"
+        return BarContainer(прогон.milieu, оси, bars)
     _рисовать_как_есть(организм, оси, имя, args, kwargs)
-    if имя in ("bar", "barh") and прогон is not None and id(оси) not in прогон.подписи:
-        # Как matplotlib: значения над столбцами — только по bar_label().
-        _метод(организм, оси.bar_label, False)
     return None
 
 
 def _рисовать_как_есть(организм, оси, имя, args, kwargs):
-    """Вызов метода рисования либы, с тем, чего она сама не умеет, а matplotlib — да:
-
-    * `bar`/`barh` с цветом на каждый столбец (`color=[...]`) — раскладывается на вызовы по
-      одному цвету: каждый раз все категории, а высоты, кроме своей, — нули. Так подписи
-      категорий остаются на месте, а столбец рисуется своим цветом;
-    * `scatter` с цветом на каждую точку (`c=[...]` или `color=[...]`) — точки
-      группируются по цвету, по вызову на группу;
-    * `scatter` с числами в `c` (раскраска по шкале) — честный отказ с рецептом: либа
-      прочла бы три числа как ОДИН цвет RGB и молча раскрасила всё им."""
+    """Adapt scatter's per-point colours to the library's per-series colours."""
     args = _родное(args)
     kwargs = _родные_кв(kwargs)
     функция = getattr(оси, имя)
-    if имя in ("bar", "barh") and len(args) >= 2 and isinstance(args[1], (list, tuple)):
-        n = len(args[1])
-        ключи = [к for к in ("color", "edgecolor") if _цвета_списком(kwargs.get(к), n)]
-        if ключи:
-            подпись = kwargs.pop("label", None)
-            места = args[0] if isinstance(args[0], (list, tuple)) else None
-            категории = (места is not None and len(места) == n
-                         and all(isinstance(м, str) for м in места))
-            for i in range(n):
-                организм.stress(1)
-                свои = dict(kwargs)
-                for к in ключи:
-                    свои[к] = kwargs[к][i]
-                if i == 0 and подпись is not None:
-                    свои["label"] = подпись
-                if имя == "bar" and места is not None and len(места) == n:
-                    # Вертикальные: каждый столбец на своём месте; категории — подписями тиков.
-                    _метод(организм, функция, [i if категории else места[i]], [args[1][i]],
-                           *args[2:], **свои)
-                else:
-                    высоты = [в if j == i else 0 for j, в in enumerate(args[1])]
-                    _метод(организм, функция, args[0], высоты, *args[2:], **свои)
-            if имя == "bar" and категории:
-                _метод(организм, оси.set_xticks, list(range(n)), list(места))
-            return None
     if имя == "scatter" and len(args) >= 2 and isinstance(args[0], (list, tuple)):
         n = len(args[0])
         ключ = "c" if "c" in kwargs else ("color" if "color" in kwargs else None)
@@ -523,12 +519,11 @@ def _на_осях(имя):
     @typhon_visible(описание)
     def метод(self, *args, **kwargs):
         self.milieu.organism.stress(1)
-        _рисовать(self.milieu.organism, self._оси_для_рисования(), имя, args, kwargs,
-                  _прогон(self.milieu))
-        return None
+        return _рисовать(self.milieu.organism, self._оси_для_рисования(), имя, args, kwargs,
+                         _прогон(self.milieu))
     метод.__name__ = имя
     метод.__qualname__ = имя
-    метод.__annotations__ = {"return": None}
+    метод.__annotations__ = {"return": BarContainer if имя in ("bar", "barh") else None}
     return метод
 
 
@@ -835,15 +830,19 @@ class Pyplot:
     # ── фигуры ──
 
     @typhon_visible(
-        "Create a new figure and make it current: figure(figsize=(8, 5), dpi=100, "
+        "Select a figure by number or label, or create one: figure(figsize=(8, 5), dpi=100, "
         "facecolor='white'). Size is in inches. Returns the Figure.")
     def figure(self, num: object = None, figsize: object = None, dpi: object = None,
                facecolor: object = None, **kwargs) -> "Figure":
         self.milieu.organism.stress(1)
         прогон = self._прогон()
+        if isinstance(num, Figure):
+            num = num.number
+        if kwargs.get("clear"):
+            raise FacadeRefusal("value", "clear=True is unsupported; close the figure to start a new one")
         figsize, dpi = прогон.размер(figsize, dpi)
         родная = _метод(self.milieu.organism, прогон.сессия.figure, figsize=_родное(figsize),
-                        dpi=dpi, facecolor=facecolor, **_родные_кв(kwargs))
+                        dpi=dpi, facecolor=facecolor, num=num, **_родные_кв(kwargs))
         return прогон.фигура(родная, dpi)
 
     @typhon_visible(
@@ -901,17 +900,15 @@ class Pyplot:
     def close(self, fig: object = None) -> None:
         self.milieu.organism.stress(1)
         прогон = self._прогон()
-        if fig is not None and not isinstance(fig, (str, Figure)):
-            raise FacadeRefusal("type", "close takes nothing, a Figure, or 'all'")
         if isinstance(fig, Figure):
             fig.close()
-            return None
-        цели = (list(прогон.фигуры.values()) if fig == "all" else [])
-        _метод(self.milieu.organism, прогон.сессия.close, fig)
-        for родная, обёртка in цели:
-            обёртка._закрыта = True
-            прогон.забыть(родная)
-        return None
+        elif fig == "all":
+            for native in list(прогон.сессия._figures):
+                прогон.фигура(native).close()
+        else:
+            native = _метод(self.milieu.organism, прогон.сессия.find_figure, fig)
+            if native is not None:
+                прогон.фигура(native).close()
 
     @typhon_visible("Save the current figure: savefig('chart.png', dpi=150, "
                     "bbox_inches='tight'). The extension picks the format — .png and .jpg "
@@ -929,11 +926,9 @@ class Pyplot:
         self.milieu.organism.stress(1)
         return None
 
-    @typhon_visible("Margins are always fitted to the labels here, so this changes nothing; "
-                    "it is accepted so that scripts written for matplotlib run as they are.")
-    def tight_layout(self, **kwargs) -> None:
-        self.milieu.organism.stress(1)
-        return None
+    @typhon_visible("Fit margins around tick labels and titles with pad in font-size units.")
+    def tight_layout(self, pad: float = 1.08, **kwargs) -> None:
+        self.gcf().tight_layout(pad, **kwargs)
 
     # ── рисование на текущих осях ──
 
@@ -1019,13 +1014,24 @@ class Pyplot:
         self.milieu.organism.stress(1)
         _легенда(self.milieu.organism, self._прогон().сессия.legend, args, kwargs)
 
-    @typhon_visible("Write each bar's value above it: bar_label(bars) or bar_label(fmt='%.1f') "
-                    "after bar() on the current axes.")
-    def bar_label(self, container: object = None, fmt: object = None, **kwargs) -> None:
-        self.milieu.organism.stress(1)
-        прогон = self._прогон()
-        прогон.подписи.add(id(self._оси_для_рисования()))
-        _метод(self.milieu.organism, прогон.сессия.bar_label, True, fmt=fmt, **kwargs)
+    @typhon_visible("Label only the passed bar series. For example ax.bar_label(bars, fmt='%.1f').")
+    def bar_label(self, container: BarContainer, labels: list = None, fmt: object = None,
+                  padding: float = 0, **kwargs) -> list:
+        axes = self._оси_для_рисования()
+        if not isinstance(container, BarContainer) or container._axes is not axes:
+            raise FacadeRefusal("value", "bar_label expects the result of bar or barh on these axes")
+        if kwargs:
+            raise FacadeRefusal("value", "unsupported bar_label options: " + ", ".join(sorted(kwargs)))
+        if isinstance(fmt, str):
+            # Route numerical formats through the library's bounded formatter.
+            match = re.fullmatch(r"%([.][0-9]+)?([fFeEgG])", fmt)
+            if match:
+                fmt = "{x:" + (match.group(1) or "") + match.group(2) + "}"
+            else:
+                fmt = fmt.replace("{:", "{x:").replace("{}", "{x}")
+        notes = _метод(self.milieu.organism, axes.label_series, container._bars, fmt, labels, padding)
+        return [Annotation(self.milieu, note) for note in notes]
+
 
     # ── оформление и вспомогательное ──
 
@@ -1111,6 +1117,12 @@ class Figure:
                                          "plt.figure() or plt.subplots()")
         return self._родное
 
+    @property
+    @typhon_visible("Session number used by plt.figure(number) and plt.close(number).")
+    def number(self) -> int:
+        self.milieu.organism.stress(1)
+        return self._живая().number
+
     @typhon_visible("Add axes to this figure: add_subplot(111), add_subplot(2, 2, 1), "
                     "add_subplot(projection='3d'). Returns the Axes.")
     def add_subplot(self, *args, projection: str = None, **kwargs) -> "Axes":
@@ -1149,11 +1161,11 @@ class Figure:
         self.milieu.organism.stress(1)
         return _записать(self._прогон, self._живая(), fname, dpi, format, transparent, kwargs)
 
-    @typhon_visible("Margins are always fitted to the labels here, so this changes nothing; "
-                    "accepted so that matplotlib scripts run as they are.")
-    def tight_layout(self, **kwargs) -> None:
-        self.milieu.organism.stress(1)
-        return None
+    @typhon_visible("Fit this figure's margins; pad is measured in font-size units.")
+    def tight_layout(self, pad: float = 1.08, **kwargs) -> None:
+        if kwargs:
+            raise FacadeRefusal("value", "unsupported tight_layout options: " + ", ".join(sorted(kwargs)))
+        _метод(self.milieu.organism, self._живая().tight_layout, pad)
 
     @typhon_visible("+::This figure as SVG text, without writing a file.")
     def to_svg(self) -> str:
@@ -1295,12 +1307,7 @@ class Axes:
         self.milieu.organism.stress(1)
         _легенда(self.milieu.organism, self._родное.legend, args, kwargs)
 
-    @typhon_visible("Write each bar's value above it: ax.bar_label(bars) or "
-                    "ax.bar_label(fmt='%.1f') after ax.bar().")
-    def bar_label(self, container: object = None, fmt: object = None, **kwargs) -> None:
-        self.milieu.organism.stress(1)
-        self._прогон.подписи.add(id(self._родное))
-        _метод(self.milieu.organism, self._родное.bar_label, True, fmt=fmt, **kwargs)
+    bar_label = Pyplot.bar_label
 
     @typhon_visible("The figure these axes belong to: ax.get_figure().")
     def get_figure(self) -> "Figure":
@@ -1454,7 +1461,7 @@ class Seaborn:
 # ═════════════════════════ регистрация ═════════════════════════
 
 # Типы, которые модули отдают как в Python: plt.Figure, plt.Axes, Axes3D из mpl_toolkits.
-Pyplot.TYPHON_EXPORTS = {"Figure": Figure, "Axes": Axes, "Axes3D": Axes}
+Pyplot.TYPHON_EXPORTS = {"BarContainer": BarContainer, "Figure": Figure, "Axes": Axes, "Axes3D": Axes}
 
 ФАСАД = Facade(
     name="Matplotlib",
@@ -1462,9 +1469,9 @@ Pyplot.TYPHON_EXPORTS = {"Figure": Figure, "Axes": Axes, "Axes3D": Axes}
                  "charts, histograms, 3D, statistics; save as PNG, JPEG or vector SVG. "
                  "Mathematics in any label with $...$. More methods live in the areas listed "
                  "below; request an area by name to see them."),
-    objects=[Pyplot, Figure, Axes, Style, StyleContext, RcParams, ndarray, Seaborn],
+    objects=[Pyplot, Figure, Axes, BarContainer, Annotation, Style, StyleContext, RcParams, ndarray, Seaborn],
     entries={"plt": Pyplot, "sns": Seaborn},
-    python_modules={"matplotlib": "plt", "matplotlib.pyplot": "plt", "matplotlib.style": "plt",
+    python_modules={"matplotlib": "plt", "matplotlib.pyplot": "plt", "matplotlib.style": "plt", "matplotlib.container": "plt",
                     "mpl_toolkits.mplot3d": "plt", "seaborn": "sns"},
     groups=[
         Group("fields", "2D fields and images: imshow, contour, contourf, hexbin, quiver, "

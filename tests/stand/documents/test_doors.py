@@ -1200,6 +1200,84 @@ print(node.related_part(node.get('r:id')).get('displayName'))
             self.assertEqual(self.read(name)[:2], b'PK', name)
         self.assertEqual(self.read('t.pdf')[:5], b'%PDF-')
 
+    async def test_matplotlib_selects_figures_and_labels_only_the_chosen_series(self):
+        path = self.work + '/chart.svg'
+        result = await self.run_script(f"""
+fig = plt.figure(7)
+ax = fig.add_subplot(111)
+selected = ax.bar(["A", "B"], [11, 12], bottom=3, color=["red", "blue"])
+other = plt.bar(["A", "B"], [20, 25])
+ax.plot(["B", "new category"], [7, 9])
+assert "new category" in fig.to_svg() and ">A<" in fig.to_svg()
+assert selected.datavalues == [11, 12]
+second = plt.figure("details")
+plt.barh(["West", "East"], [1, 2])
+assert "West" in second.to_svg()
+assert plt.figure(7).number == 7
+assert len(plt.gcf().axes) == 1
+annotations = plt.bar_label(selected, fmt="amount {{:.1f}}", padding=2)
+assert annotations[1].get_text() == "amount 15.0"
+annotations[1].set_text("second label")
+before = fig.to_svg()
+fig.tight_layout(pad=2)
+after = fig.to_svg()
+assert before != after
+assert "amount 14.0" in after and "second label" in after and "amount 25.0" not in after
+plt.savefig({path!r})
+plt.close(7)
+assert plt.gcf().number == second.number
+assert plt.figure("details").number == second.number
+plt.close("all")
+assert plt.figure().number == 1
+print("verified figures")
+""", 'Matplotlib')
+        self.assertIn('verified figures', result)
+        self.assertIn(b'amount 14.0', self.read('chart.svg'))
+
+    async def test_qr_segments_stream_output_and_decoding(self):
+        path = self.work + '/optimized.png'
+        output = self.work + '/matrix.txt'
+        result = await self.run_script(f"""
+data = "abc" + "1234567890"*7 + "def"
+original = qrcode.QRCode(mask_pattern=0)
+original.add_data(data, optimize=0)
+small = qrcode.QRCode(mask_pattern=0)
+small.add_data("abc", optimize=0)
+small.add_data(data[3:], optimize=8)
+assert small.version < original.version
+with open({output!r}, "wb") as stream:
+    assert small.print_ascii(out=stream) is None
+small.make_image().save({path!r})
+assert pyzbar.pyzbar.decode({path!r})[0].data == data.encode()
+print("verified QR")
+""", 'Codes')
+        self.assertIn('verified QR', result)
+        self.assertIn('█', self.read('matrix.txt').decode())
+
+    async def test_barcode_custom_caption_preserves_encoded_bars(self):
+        output = self.work + '/caption'
+        result = await self.run_script(f"""
+code = barcode.get("ean13", "123456789012")
+plain = code.render()
+custom = code.render(text="Batch <A>")
+assert plain != custom
+assert code.save({output!r}, text="Batch <A>") == {output + ".svg"!r}
+with open({output + "-written.svg"!r}, "wb") as f:
+    code.write(f, text="Batch <A>")
+with open({output + "-plain.svg"!r}, "wb") as f:
+    f.write(plain)
+print("verified barcode")
+""", 'Codes')
+        self.assertIn('verified barcode', result)
+        custom = self.read('caption.svg')
+        self.assertEqual(custom, self.read('caption-written.svg'))
+        actual = ET.fromstring(custom)
+        original = ET.fromstring(self.read('caption-plain.svg'))
+        self.assertEqual([node.text for node in actual.findall('.//{*}text')], ['Batch <A>'])
+        bars = [el.get('d') for el in actual.findall('.//{*}path')]
+        self.assertTrue(bars)
+        self.assertEqual(bars, [el.get('d') for el in original.findall('.//{*}path')])
+
     async def test_matplotlib_facade_saves_png(self):
         path = f'{self.work}/plot.png'
         text = await self.run_script(f'plt.plot([1, 2, 3], [3, 1, 2])\nplt.savefig("{path}")\n"ok"', 'Matplotlib')

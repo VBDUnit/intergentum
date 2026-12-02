@@ -535,11 +535,7 @@ class QRCode:
             _отказ("Mask pattern should be in range(8) (got %r)" % (self._маска,))
 
     def _данные_целиком(self):
-        if not self._данные:
-            return ""
-        if all(isinstance(д, str) for д in self._данные):
-            return "".join(self._данные)
-        return b"".join(д.encode("utf-8") if isinstance(д, str) else д for д in self._данные)
+        return _либа(_mb.QRSegments, self._данные, homeostasis=_Переходник(self.milieu.organism))
 
     @typhon_visible("Add data: add_data(data, optimize=20). Text, bytes or a number; several "
                     "calls join their data.")
@@ -553,7 +549,9 @@ class QRCode:
             _не_тот_тип("data must be text, bytes or a number")
         длина = len(data)
         _оплатить(self.milieu.organism, длина)
-        self._данные.append(bytes(data) if isinstance(data, bytearray) else data)
+        if type(optimize) is not int or optimize < 0:
+            _отказ("optimize must be a non-negative whole number (0 keeps one segment per call)")
+        self._данные.append((bytes(data) if isinstance(data, bytearray) else data, optimize))
         self._матрица = None
 
     @typhon_visible("Build the code: make(fit=True). With fit (or no version) the smallest "
@@ -619,9 +617,13 @@ class QRCode:
 
     @typhon_visible(
         ("The code as text blocks (two rows per line), returned as text — write "
-        "print(qr.print_ascii()) to see it."))
-    def print_ascii(self, out: object = None, tty: bool = False, invert: bool = False) -> str:
+        "print(qr.print_ascii()) to see it, or use out=f with a file opened in 'wb'."))
+    def print_ascii(self, out: object = None, tty: bool = False, invert: bool = False) -> str | None:
         self.milieu.organism.stress(1)
+        if tty:
+            _отказ("tty=True needs a terminal; use tty=False for plain text")
+        if out is not None and not is_script_file(out):
+            _не_тот_тип("out must be a writable file opened with 'wb'")
         м = self.get_matrix()
         if invert:
             м = [[not к for к in ряд] for ряд in м]
@@ -632,7 +634,11 @@ class QRCode:
             верх = м[r]
             низ = м[r + 1] if r + 1 < len(м) else [False] * len(верх)
             строки.append("".join(знаки[(a, b)] for a, b in zip(верх, низ)))
-        return "\n".join(строки) + "\n"
+        text = "\n".join(строки) + "\n"
+        if out is not None:
+            script_file_write(out, text.encode("utf-8"))
+            return None
+        return text
 
     @typhon_visible(
         "Draw the code: make_image(fill_color='black', back_color='white', "
@@ -920,6 +926,8 @@ class PilImage:
                     "bytes in the package.")
     def to_string(self, **kwargs) -> bytes:
         self.milieu.organism.stress(1)
+        if kwargs:
+            _отказ("to_string does not support: " + ", ".join(sorted(kwargs)))
         return self._байты("svg")
 
     @typhon_visible("Size in pixels as (width, height).")
@@ -1186,19 +1194,19 @@ class Barcode:
         return {"ean13": "EAN-13", "ean8": "EAN-8", "upca": "UPC-A",
                 "code128": "Code 128"}[self._символика]
 
-    def _svg(self, о):
+    def _svg(self, о, text):
         мм_в_пк = о["dpi"] / 25.4 if self._писатель._вид == "image" else 96 / 25.4
         модуль = max(1, int(round(о["module_width"] * мм_в_пк)))
         высота = max(1, int(round(о["module_height"] * мм_в_пк)))
         поле = max(0, int(round(о["quiet_zone"] * мм_в_пк / модуль)))
         тёмный = _цвет(о["foreground"], "foreground")[0]
         светлый = _цвет(о["background"], "background")[0]
-        шрифт = max(1, int(round(о["font_size"] * мм_в_пк * 25.4 / 72 / 2.0)))
+        шрифт = max(1, int(round(о["font_size"] * мм_в_пк * 25.4 / 72)))
         код = _либа(_mb.get, self._символика, self._код, module_px=модуль,
                     quiet_zone=поле, height=высота, dark=тёмный, light=светлый,
-                    show_text=bool(о["write_text"]), font_px=шрифт,
+                    show_text=bool(о["write_text"] and о["font_size"]), font_px=шрифт,
                     homeostasis=_Переходник(self.milieu.organism))
-        return _либа(код.to_svg)
+        return _либа(код.to_svg, text=text, text_gap=round(о["text_distance"] * мм_в_пк))
 
     def _параметры(self, options):
         о = dict(_ПИСАТЕЛЬ)
@@ -1206,10 +1214,12 @@ class Barcode:
             if not isinstance(options, dict):
                 _не_тот_тип("options must be a dict such as {'module_height': 10}")
             for к, з in options.items():
-                if к not in _ПИСАТЕЛЬ and к not in ("format", "font_path", "text",
-                                                    "margin_top", "margin_bottom",
-                                                    "guardbar", "text_line_distance"):
-                    _отказ("unknown writer option: %s" % к)
+                if к not in _ПИСАТЕЛЬ and к not in ("format", "text"):
+                    _отказ("unsupported writer option: %s" % к)
+                if к == "center_text" and not з:
+                    _отказ("barcode labels use centered text; center_text=False is unsupported")
+                if к == "format" and self._писатель._вид == "svg" and str(з).lower() != "svg":
+                    _отказ("SVGWriter writes SVG; use ImageWriter for a raster format")
                 о[к] = з
         return о
 
@@ -1217,10 +1227,10 @@ class Barcode:
                     "render(writer_options=None).")
     def render(self, writer_options: dict = None, text: str = None) -> bytes:
         self.milieu.organism.stress(1)
-        return self._байты(self._параметры(writer_options))[0]
+        return self._байты(self._параметры(writer_options), text)[0]
 
-    def _байты(self, о):
-        svg = self._svg(о)
+    def _байты(self, о, text):
+        svg = self._svg(о, о.get("text") if text is None else text)
         if self._писатель._вид == "svg":
             return svg.encode("utf-8"), "svg"
         м = re.search(r'width="(\d+)" height="(\d+)"', svg)
@@ -1237,7 +1247,7 @@ class Barcode:
         self.milieu.organism.stress(1)
         if not isinstance(filename, str):
             _не_тот_тип("filename must be a file name without extension")
-        данные, вид = self._байты(self._параметры(options))
+        данные, вид = self._байты(self._параметры(options), text)
         имя = "%s.%s" % (filename, {"jpeg": "jpg"}.get(вид, вид))
         _записать(self.milieu, имя, данные)
         return имя
@@ -1248,7 +1258,7 @@ class Barcode:
         self.milieu.organism.stress(1)
         if not is_script_file(fp):
             _не_тот_тип("write() takes a file opened with 'wb'; save('name') takes a name")
-        данные, _вид = self._байты(self._параметры(options))
+        данные, _вид = self._байты(self._параметры(options), text)
         _записать(self.milieu, fp, данные)
 
 
@@ -1307,6 +1317,10 @@ class BarcodeModule:
     def get(self, name: str, code: str = None, writer: object = None,
             options: dict = None) -> "Barcode":
         self.milieu.organism.stress(1)
+        if options is not None and not isinstance(options, dict):
+            _не_тот_тип("options must be a dict")
+        if options and (set(options) - {"no_checksum"} or options.get("no_checksum")):
+            _отказ("unsupported barcode constructor options; pass writer settings to render, write or save")
         if code is None:
             _не_тот_тип("get() needs the code; get_barcode_class(name) gives the class")
         return _штрихкод(self.milieu, name, code, writer)
@@ -1332,6 +1346,8 @@ class BarcodeModule:
     @typhon_visible("Write pictures: ImageWriter(format='PNG') — also 'JPEG'.")
     def ImageWriter(self, format: str = "PNG", mode: str = "RGB") -> "BarcodeWriter":
         self.milieu.organism.stress(1)
+        if mode != "RGB":
+            _отказ("ImageWriter supports RGB mode")
         ф = str(format).upper()
         if ф not in ("PNG", "JPEG", "JPG", "BMP", "GIF"):
             _отказ("ImageWriter format must be 'PNG' or 'JPEG'")
@@ -1341,6 +1357,8 @@ class BarcodeModule:
         def сделать(self, code: str, writer: object = None,
                     no_checksum: bool = False) -> "Barcode":
             self.milieu.organism.stress(1)
+            if no_checksum:
+                _отказ("no_checksum=True is unsupported; this writer computes the checksum")
             return _штрихкод(self.milieu, ключ, code, writer)
         сделать.__name__ = имя_пакета
         return typhon_visible("%s(code, writer=None): the %s barcode."
@@ -1621,6 +1639,8 @@ class PyzbarModule:
     def decode(self, image: object, symbols: object = None, scan_locations: bool = False,
                **kwargs) -> list:
         self.milieu.organism.stress(1)
+        if scan_locations or kwargs:
+            _отказ("decode supports image and symbols; scan_locations and extra options are unsupported")
         if symbols is not None and 64 not in list(symbols):
             return []
         if is_script_file(image):

@@ -103,7 +103,7 @@ class _mx_Axes:
         self.legend_on = False
         self.legend_loc = "best"
         self.xticks_override = None
-        self.categories = None
+        self.categories = {}
         self._palette_counter = 0
         self._text_notes = []
         self._view_angles = (30.0, -60.0)
@@ -277,6 +277,16 @@ class _mx_Axes:
             linewidths=self._size(kwargs.get("linewidths"), "linewidths"),
             label=self._label(kwargs.get("label"))))
 
+    def _bar_colours(self, value, name):
+        if isinstance(value, (tuple, list)) and value and not all(isinstance(v, (int, float)) for v in value):
+            return self._colours(value, name)
+        return self._colour(value, name)
+
+    def category_positions(self, axis, labels):
+        self._org.stress(1 + len(labels))
+        categories = self.categories.setdefault(axis, {})
+        return [categories.setdefault(label, len(categories)) for label in labels]
+
     def _bars(self, method, positions_arg, values_arg, thickness, base,
               horizontal, kwargs):
         positions, labels = _mx_positions(positions_arg, "x" if not horizontal
@@ -288,7 +298,7 @@ class _mx_Axes:
                              "length, got %d and %d"
                              % (method, len(positions), len(values)))
         if labels is not None:
-            self.categories = labels
+            positions = self.category_positions("y" if horizontal else "x", labels)
         self._work(len(values) * 2)
         highlight = kwargs.get("highlight")
         index, accent = _mx_highlight(highlight, len(values), self)
@@ -297,8 +307,8 @@ class _mx_Axes:
             width=self._size(thickness, "width", allow_none=False),
             bottom=_mx_real(base, "bottom", self._org, allow_none=True),
             horizontal=horizontal,
-            color=self._colour(kwargs.get("color")),
-            edgecolor=self._colour(kwargs.get("edgecolor"), "edgecolor"),
+            color=self._bar_colours(kwargs.get("color"), "color"),
+            edgecolor=self._bar_colours(kwargs.get("edgecolor"), "edgecolor"),
             linewidth=self._size(_mx_first(kwargs, "linewidth", "lw"),
                                  "linewidth"),
             alpha=self._alpha(kwargs.get("alpha")),
@@ -385,6 +395,25 @@ class _mx_Axes:
         """
         self._highlight = _mx_count(index, "index", self._org)
         return self
+
+    @_mx_public
+    def label_series(self, bars, fmt=None, labels=None, padding=0):
+        self._org.stress(1 + len(self.artists))
+        if not isinstance(bars, _mx_Bars) or bars not in self.artists:
+            raise InputError("bar_label expects a bar series from these axes")
+        formatter = _mx_make_formatter(fmt, self._org)
+        padding = _mx_real(padding, "padding", self._org) * self.figure.tick_size / 10.0
+        names = _mx_labels(labels, "labels", self._org, self.figure) if labels is not None else []
+        if len(names) > len(bars.values):
+            raise InputError("bar_label has more labels than bars")
+        self.figure._mx_hold(64 * len(bars.values))
+        notes = []
+        for i, length in enumerate(bars.values):
+            self._org.stress(1)
+            text = names[i] if i < len(names) else _mx_format(formatter, bars.base + length)
+            notes.append(_mx_BarLabel(text, padding))
+        bars.label_groups.append(notes)
+        return notes
 
     @_mx_public
     def bar_label(self, show=True, fmt=None, **kwargs):
@@ -856,8 +885,8 @@ class _mx_Axes:
     def _tick_values(self, lo, hi, scale, axis):
         if axis == "x" and self.xticks_override is not None:
             return self.xticks_override[0]
-        if self.categories is not None and axis == "x":
-            return list(range(len(self.categories)))
+        if axis in self.categories:
+            return list(range(len(self.categories[axis])))
         if scale == "log":
             return _mx_LogLocator().ticks(lo, hi, self._org)
         return _mx_MaxNLocator(6).ticks(lo, hi, self._org)
@@ -866,8 +895,8 @@ class _mx_Axes:
         if axis == "x" and self.xticks_override is not None \
                 and self.xticks_override[1] is not None:
             return list(self.xticks_override[1])
-        if self.categories is not None and axis == "x":
-            return list(self.categories)
+        if axis in self.categories:
+            return list(self.categories[axis])
         spec = self.xformat if axis == "x" else self.yformat
         if spec is None:
             spec = self.figure.number_format
@@ -919,6 +948,11 @@ class _mx_Axes:
             left_pad = right_pad
             bottom_pad = bottom_extra
 
+        extra = self.figure.layout_pad * size
+        left_pad += extra
+        right_pad += extra
+        top_pad += extra
+        bottom_pad += extra
         fl, fb, fw, fh = self.rect_fraction
         region_x0 = fl * canvas_w
         region_y0 = (1.0 - fb - fh) * canvas_h
@@ -1057,7 +1091,9 @@ class _mx_Axes:
     _MX_BAR_LABEL_LIMIT = 15
 
     def _should_label_bars(self, artist):
-        mode = self._bar_labels_mode
+        if artist.label_groups:
+            return True
+        mode = artist.label_mode or self._bar_labels_mode
         if mode == "off":
             return False
         if mode == "on":
@@ -1083,20 +1119,24 @@ class _mx_Axes:
         theme = _mx_theme(self.figure.theme)
         style = _mx_Style(fill=_mx_color(theme["text_color"]), font_size=size,
                           font_family="DejaVu Sans, sans-serif")
-        for pos, val in zip(artist.positions, artist.values):
-            if artist.horizontal:
-                tip = projection.transform_point((val, pos), view)
-                if tip[0] is None:
+        for notes in artist.label_groups or (None,):
+            for index, (pos, length) in enumerate(zip(artist.positions, artist.values)):
+                self._org.stress(1)
+                val = artist.base + length
+                text = notes[index].text if notes is not None else _mx_format(formatter, val)
+                pad = notes[index].padding if notes is not None else 4.0
+                point = (val, pos) if artist.horizontal else (pos, val)
+                x, y, _ = projection.transform_point(point, view)
+                if x is None:
                     continue
-                backend.draw_text(tip[0] + 4.0, tip[1] + size * 0.35,
-                                  _mx_format(formatter, val), style,
-                                  anchor="start", parent=group)
-            else:
-                tip = projection.transform_point((pos, val), view)
-                if tip[0] is None:
-                    continue
-                backend.draw_text(tip[0], tip[1] - 4.0, _mx_format(formatter, val),
-                                  style, anchor="middle", parent=group)
+                if artist.horizontal:
+                    x += pad if length >= 0 else -pad
+                    y += size * 0.35
+                    anchor = "start" if length >= 0 else "end"
+                else:
+                    y += -pad if length >= 0 else size + pad
+                    anchor = "middle"
+                backend.draw_text(x, y, text, style, anchor=anchor, parent=group)
 
     def _draw_spines(self, backend, group, rect, theme):
         """Draw only the frame edges the theme keeps.
@@ -1285,7 +1325,7 @@ class _mx_Figure:
     it is closed.
     """
 
-    __slots__ = ("session", "width", "height", "axes_list", "facecolor",
+    __slots__ = ("session", "number", "label", "current_axes", "layout_pad", "width", "height", "axes_list", "facecolor",
                  "tick_size", "title_size", "number_format", "organism",
                  "_closed", "warnings", "theme", "_live", "_warned")
 
@@ -1312,6 +1352,8 @@ class _mx_Figure:
         self.tick_size = 10.0 * resolution / 72.0
         self.title_size = 12.0 * resolution / 72.0
         self.number_format = "plain"
+        self.layout_pad = 0.0
+        self.current_axes = None
         self.axes_list = []
         organism.stress(8)
 
@@ -1350,7 +1392,17 @@ class _mx_Figure:
         self._mx_hold(4096)
         axes = _mx_Axes(self, rect, _mx_projection_class(projection))
         self.axes_list.append(axes)
+        self.current_axes = axes
+        if self.session and self.session._figure is self:
+            self.session._axes = axes
         return axes
+
+    @_mx_public
+    def tight_layout(self, pad=1.08):
+        pad = _mx_real(pad, "pad", self.organism)
+        if pad < 0:
+            raise InputError("pad must be non-negative")
+        self.layout_pad = pad
 
     @_mx_public
     def add_axes(self, rect, projection="rectilinear"):
@@ -1447,6 +1499,7 @@ class _mx_Figure:
         if self._closed:
             return
         self._closed = True
+        self.current_axes = None
         self.axes_list = []
         live = self._live
         self._live = 0
@@ -1591,3 +1644,11 @@ def _mx_parse_fmt(fmt):
             marker = ch
         i += 1
     return (colour, linestyle, marker)
+
+
+class _mx_BarLabel:
+    __slots__ = ("text", "padding")
+
+    def __init__(self, text, padding):
+        self.text = text
+        self.padding = padding

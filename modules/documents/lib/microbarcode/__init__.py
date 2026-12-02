@@ -896,6 +896,48 @@ def _qr_pick_mode(text):
     return _MODE_ALNUM
 
 
+class QRSegments:
+    """Ordered QR data chunks, with python-qrcode's per-add_data split threshold."""
+    def __init__(self, chunks, *, homeostasis=None):
+        fear = _Fear(homeostasis)
+        segments = []
+        for raw, minimum in chunks:
+            if not isinstance(raw, (str, bytes)):
+                raise CodeError("QR chunk must be text or bytes")
+            minimum = _gate_int(fear, minimum, "optimize", minimum=0)
+            fear.stress(len(raw) + 1)
+            data = raw.encode("utf-8") if isinstance(raw, str) else raw
+            if not minimum or len(data) <= minimum:
+                mode = _qr_pick_mode(data.decode("latin1"))
+                segments.append((data if mode == _MODE_BYTE else data.decode("ascii"), mode))
+                continue
+            offset = 0
+            for match in re.finditer(rb"[0-9]+", data):
+                if match.end() - match.start() < minimum:
+                    continue
+                self._alphanumeric(segments, data[offset:match.start()], minimum)
+                segments.append((match.group().decode("ascii"), _MODE_NUMERIC))
+                offset = match.end()
+            self._alphanumeric(segments, data[offset:], minimum)
+        self.parts = tuple(segments)
+
+    @staticmethod
+    def _alphanumeric(segments, data, minimum):
+        offset = 0
+        for match in re.finditer(rb"[0-9A-Z $%*+./:\-]+", data):
+            if match.end() - match.start() < minimum:
+                continue
+            if offset < match.start():
+                segments.append((data[offset:match.start()], _MODE_BYTE))
+            segments.append((match.group().decode("ascii"), _MODE_ALNUM))
+            offset = match.end()
+        if offset < len(data):
+            segments.append((data[offset:], _MODE_BYTE))
+
+    def __len__(self):
+        return sum(len(payload) for payload, _ in self.parts)
+
+
 def _qr_payload_bits(data, mode, version):
     """Bit count of the payload in this mode at this version group.
 
@@ -903,6 +945,8 @@ def _qr_payload_bits(data, mode, version):
     three (10 bits; a tail of two takes 7, of one 4), alphanumeric characters
     in pairs (11 bits; a lone tail 6), bytes 8 each.
     """
+    if isinstance(data, QRSegments):
+        return sum(_qr_payload_bits(part, kind, version) for part, kind in data.parts)
     n = len(data)
     header = 4 + _count_bits(mode, version)
     if mode == _MODE_NUMERIC:
@@ -956,7 +1000,9 @@ def _qr_make_codewords(payload, mode, version, ecc, fear):
     """The final codeword sequence: data, split into blocks, interleaved."""
     capacity = _qr_data_codewords(version, ecc) * 8
     bits = _Bits()
-    _qr_encode_payload(bits, payload, mode, version)
+    segments = payload.parts if isinstance(payload, QRSegments) else ((payload, mode),)
+    for part, kind in segments:
+        _qr_encode_payload(bits, part, kind, version)
 
     bits.append(0, min(4, capacity - len(bits)))       # терминатор
     bits.append(0, (8 - len(bits) % 8) % 8)            # до границы байта
@@ -1932,7 +1978,7 @@ def _runs_to_path(matrix, module_px, offset_x, offset_y, row_height_px):
 def _emit_svg(fear, matrix, style, text_below=None, guard_extend=0,
               text_groups=None, guard_ranges=(), roles=None,
               logo_window=None, logo_href=None, frame=None,
-              frame_shape="square", caption=None):
+              frame_shape="square", caption=None, text_gap=0):
     """Turn a grid of dark modules into a self-contained SVG document."""
     m = style.module_px
     qz = style.quiet_zone
@@ -1955,7 +2001,7 @@ def _emit_svg(fear, matrix, style, text_below=None, guard_extend=0,
     if text_below:
         if font_px is None:
             font_px = max(8, m * 5)
-        text_h = int(font_px * 1.35)
+        text_h = text_gap + int(font_px * 1.35)
 
     width = (cols + 2 * qz) * m
     height = body_h + 2 * pad_y + text_h + guard_extend
@@ -2105,7 +2151,7 @@ def _emit_svg(fear, matrix, style, text_below=None, guard_extend=0,
             body.append('<path d="%s" fill="%s"/>' % (balls, ball_fill))
 
         if text_below:
-            baseline = pad_y + shift_y + body_h + guard_extend + font_px
+            baseline = pad_y + shift_y + body_h + guard_extend + text_gap + font_px
             if text_groups:
                 for group_text, centre_module in text_groups:
                     cx = qz * m + shift + int(centre_module * m)
@@ -2478,8 +2524,8 @@ class Code(object):
         fear.stress(width * height // _AREA_DIVISOR)
         fear.stress(_exp2_guarded(max(width, height), _SIDE_EXP_DIVISOR))
 
-    def to_svg(self):
-        """The finished SVG document as a string."""
+    def to_svg(self, text=None, text_gap=0):
+        """The finished SVG, optionally replacing the human-readable label."""
         fear = self._fear
         fear.at(self.name)
         matrix = self.matrix()
@@ -2494,9 +2540,16 @@ class Code(object):
                       eye_shape=self.eye_shape, eye_color=self.eye_color,
                       eye_ball_color=self.eye_ball_color,
                       gradient=self.gradient)
-        text = self._text if self.show_text else None
+        text_gap = _gate_int(fear, text_gap, "text_gap", minimum=0)
+        groups = self._groups
+        if text is not None:
+            text = _gate_text(fear, text, "text", _QR_FREE_CHARS)
+            groups = None
+        else:
+            text = self._text
+        text = text if self.show_text else None
         return _emit_svg(fear, matrix, style, text_below=text,
-                         guard_extend=self._guard, text_groups=self._groups,
+                         guard_extend=self._guard, text_groups=groups, text_gap=text_gap,
                          guard_ranges=self._guard_ranges, roles=self.roles(),
                          logo_window=self.logo_window,
                          logo_href=self.logo_href, frame=self.frame,
@@ -2543,7 +2596,11 @@ class QRCode(Code):
 
     def _accept(self, data):
         fear = self._fear
-        if isinstance(data, bytes):
+        if isinstance(data, QRSegments):
+            fear.stress(len(data) + len(data.parts) + 1)
+            self.mode = "segmented"
+            payload = data
+        elif isinstance(data, bytes):
             fear.tick()
             fear.stress(len(data) // _ATOM_DIVISOR + 1)
             self.mode = _MODE_BYTE

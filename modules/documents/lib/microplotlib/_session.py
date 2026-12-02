@@ -85,22 +85,46 @@ class Session:
 
     # --------------------------------------------------------------- figures
 
-    def _make_figure(self, figsize, dpi, facecolor):
+    def _make_figure(self, figsize, dpi, facecolor, num=None):
         figure = _mx_Figure(self, self.organism,
                             figsize=(6.4, 4.8) if figsize is None else figsize,
                             dpi=dpi, facecolor=facecolor, theme=self._theme)
+        self.organism.stress(1 + len(self._figures))
+        figure.number = num if type(num) is int else max((f.number for f in self._figures), default=0) + 1
+        figure.label = num if isinstance(num, str) else ""
         self._figures.append(figure)
         self._figure = figure
         self._axes = None
         return figure
 
     @_mx_public
-    def figure(self, figsize=None, dpi=100, facecolor=None, **kwargs):
+    def figure(self, figsize=None, dpi=100, facecolor=None, num=None, **kwargs):
         """A new figure, which becomes the current one."""
-        figure = self._make_figure(figsize, dpi, facecolor)
+        if num is not None:
+            current = self.find_figure(num)
+            if current is not None:
+                self._activate(current)
+                return current
+        figure = self._make_figure(figsize, dpi, facecolor, num)
         for key in kwargs:
             figure._mx_ignored("figure", key)
         return figure
+
+    def find_figure(self, key):
+        self.organism.stress(1 + len(self._figures))
+        if key is None:
+            return self._figure
+        if type(key) not in (int, str):
+            raise InputError("figure identifier must be an integer or a label")
+        return next((f for f in self._figures if
+                     (f.number if type(key) is int else f.label) == key), None)
+
+    def _activate(self, figure):
+        self.organism.stress(1 + len(self._figures))
+        self._figures.remove(figure)
+        self._figures.append(figure)
+        self._figure = figure
+        self._axes = figure.current_axes
 
     @_mx_public
     def subplots(self, nrows=1, ncols=1, figsize=None, dpi=100, sharex=False,
@@ -111,11 +135,11 @@ class Session:
         One axes when 1x1 and squeeze is on; a row or column as a list when
         one dimension is 1; otherwise a grid indexed a[i][j] or a[i, j].
         """
-        figure = self._make_figure(figsize, dpi, None)
+        figure = self.figure(figsize=figsize, dpi=dpi, num=kwargs.pop("num", None))
         for key in kwargs:
             figure._mx_ignored("subplots", key)
         rows = figure.add_grid(nrows, ncols, projection)
-        self._axes = rows[0][0]
+        self._axes = figure.current_axes = rows[0][0]
         if _mx_flag(squeeze, "squeeze"):
             if len(rows) == 1 and len(rows[0]) == 1:
                 return figure, rows[0][0]
@@ -152,8 +176,8 @@ class Session:
     def sca(self, ax):
         if not hasattr(ax, "figure") or ax.figure.session is not self:
             raise InputError("sca expects an Axes of this session")
-        self._figure = ax.figure
-        self._axes = ax
+        self._activate(ax.figure)
+        self._axes = ax.figure.current_axes = ax
         return ax
 
     @_mx_public
@@ -180,7 +204,7 @@ class Session:
             self._figures.remove(figure)
         if figure is self._figure:
             self._figure = self._figures[-1] if self._figures else None
-            self._axes = None
+            self._axes = self._figure.current_axes if self._figure else None
 
     @_mx_public
     def savefig(self, fname=None, **kwargs):
@@ -193,10 +217,8 @@ class Session:
         return self.gcf().to_svg()
 
     @_mx_public
-    def tight_layout(self, **kwargs):
-        """Accepted for compatibility: margins are always computed from the
-        measured labels, so there is nothing to tighten."""
-        return None
+    def tight_layout(self, pad=1.08):
+        return self.gcf().tight_layout(pad=pad)
 
     @_mx_public
     def set_style_profile(self, name):

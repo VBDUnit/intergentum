@@ -91,6 +91,32 @@ class DocumentWorkflowTest(SkillsStandCase):
                 self.assertIsInstance(result[0], TextChunk)
                 self.assertIn('PDF · page 2', result[0].text)
 
+    async def test_worker_saves_chart_and_decodes_qr_with_document_skill(self):
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        source = os.path.join(self.workspace, 'assets.py')
+        chart = os.path.join(self.workspace, 'activity.svg')
+        code = os.path.join(self.workspace, 'activity.png')
+        script = f"""import matplotlib.pyplot as plt
+import qrcode
+from pyzbar.pyzbar import decode
+fig, ax = plt.subplots()
+series = ax.bar(["Mon", "Tue"], [12, 18])
+ax.bar_label(series, labels=["first count", "second count"])
+fig.savefig({chart!r})
+qr = qrcode.QRCode()
+qr.add_data("report-123456789012345", optimize=5)
+qr.make_image().save({code!r})
+assert decode({code!r})[0].data == b"report-123456789012345"
+print("verified assets")
+"""
+        world.write_bytes(source, script.encode())
+        chunks = await self._checked(agent, 'run_python_file', (
+            ('path', source), ('packages', 'Matplotlib;Codes'),
+            ('paths', chart + ' w\n' + code + ' rw'), ('context', 'Prepare report assets')))
+        self.assertIn('verified assets', ''.join(chunk.text for chunk in chunks if isinstance(chunk, TextChunk)))
+        self.assertIn(b'second count', world.read_bytes(chart))
+
     async def test_worker_saved_script_reopens_slide_geometry(self):
         agent = await self._role('worker')
         await self._load(agent, 'documents-making')

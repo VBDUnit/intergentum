@@ -255,12 +255,14 @@ class _mx_Bars(_mx_Artist):
 
     __slots__ = ("positions", "values", "width", "base", "horizontal",
                  "color", "edgecolor", "edgewidth", "alpha", "label",
-                 "highlight_index", "highlight_color")
+                 "highlight_index", "highlight_color", "label_mode", "label_groups")
 
     def __init__(self, positions, values, width=0.8, bottom=None,
                  horizontal=False, color=None, edgecolor=None, linewidth=None,
                  alpha=None, label=None, highlight_index=None,
                  highlight_color=None):
+        self.label_mode = None
+        self.label_groups = []
         self.positions = list(positions)
         self.values = list(values)
         self.width = width
@@ -274,9 +276,10 @@ class _mx_Bars(_mx_Artist):
         self.alpha = alpha
         self.label = label
 
-    def _resolve_color(self, palette_index):
+    def _resolve_color(self, palette_index, index=0):
         if self.color is not None:
-            return _mx_color(self.color)
+            value = self.color[index % len(self.color)] if isinstance(self.color, list) else self.color
+            return _mx_color(value)
         rgba = _mx_cycle_color(palette_index)
         if self.alpha is not None:
             return (rgba[0], rgba[1], rgba[2], int(self.alpha * 255))
@@ -285,7 +288,8 @@ class _mx_Bars(_mx_Artist):
     def data_bounds(self):
         bounds = _mx_Bounds()
         half = self.width / 2.0
-        for pos, val in zip(self.positions, self.values):
+        for pos, length in zip(self.positions, self.values):
+            val = self.base + length
             if self.horizontal:
                 bounds.include_point(self.base, pos - half)
                 bounds.include_point(val, pos + half)
@@ -298,22 +302,18 @@ class _mx_Bars(_mx_Artist):
         return (("y" if not self.horizontal else "x", self.base),)
 
     def draw(self, backend, projection, view, parent, palette_index):
-        colour = self._resolve_color(palette_index)
-        edge = _mx_color(self.edgecolor) if self.edgecolor else None
-        style = _mx_Style(fill=colour, stroke=edge, width=self.edgewidth)
         half = self.width / 2.0
         accent = _mx_color("#cccccc")
-        for index, (pos, val) in enumerate(zip(self.positions, self.values)):
+        for index, (pos, length) in enumerate(zip(self.positions, self.values)):
+            val = self.base + length
+            colour = self._resolve_color(palette_index, index)
+            edge = self.edgecolor[index % len(self.edgecolor)] if isinstance(self.edgecolor, list) else self.edgecolor
             if self.highlight_index is not None:
-                if index == self.highlight_index:
-                    bar_fill = _mx_color(self.highlight_color) \
-                        if self.highlight_color else colour
-                else:
-                    bar_fill = accent
-                bar_style = _mx_Style(fill=bar_fill, stroke=edge,
-                                      width=self.edgewidth)
-            else:
-                bar_style = style
+                if index != self.highlight_index:
+                    colour = accent
+                elif self.highlight_color:
+                    colour = _mx_color(self.highlight_color)
+            bar_style = _mx_Style(fill=colour, stroke=_mx_color(edge), width=self.edgewidth)
             if self.horizontal:
                 corners = [(self.base, pos - half), (val, pos - half),
                            (val, pos + half), (self.base, pos + half)]
