@@ -29,14 +29,15 @@
 // следующий запрос fresh (курсор держит бекенд). Стоим на месте — раз в check_s «источник жив?». Выход — новый мир и I-кадр
 // живого источника. Тела чанков — у источника по знаку с пометкой подмены.
 
-import { createWorld, takeChanges, sweepGhosts, nextGhostDueMs, freeGhost, AF, AD, MD, CHUNK, BODY, chunkText, plainValue } from './world.js';
+import { archiveWorld, createWorld, finishArchiveWorld, takeChanges, sweepGhosts, nextGhostDueMs, freeGhost, AF, AD, MD, CHUNK, BODY, chunkText, plainValue } from './world.js';
 import { META_AREA } from '../stream/frame/schema.js';
 import { applyFrameBytes } from './apply.js';
-import { createViewLoader } from './view-loader.js';
+import { createViewLoader, sameViewSource } from './view-loader.js';
 import { dirListing, rootsListing } from './files.js';
 import { createMockSource } from '../stream/mock/mock-source.js';
 import { createBackendSource } from '../stream/backend/backend-source.js';
 import { encodeCommand, decodeReply, decodeNotice } from '../stream/command/codec.js';
+import { valueKey } from '../../vendor/controls/l1/value.js';
 
 const PACK_MIN_MS = 16;            // не чаще кадра экрана
 const LOG_KEEP = 200;
@@ -134,6 +135,8 @@ export function createCore(post) {
   let view = null, wLive = null, viewProof = null;
   let viewReq = 1 << 30, viewIntent = 0, viewScope = 0, packSeq = 0, ackSeq = 0;
   let pendingViewPack = null, viewLoading = false;
+  let publishedArchive = null;
+  let commitArchivePack = null;
 
   function onView(spec) {
     if (!spec) { leaveView(true); return; }
@@ -142,16 +145,22 @@ export function createCore(post) {
       const scope = ++viewScope;
       wLive = w;
       view = createViewLoader({
+        replacementWorld(spec) {
+          if (spec.continuity != null && publishedArchive?.world === worldSeq &&
+              sameViewSource(publishedArchive.spec, spec)) return archiveWorld(publishedArchive);
+          return createWorld();
+        },
         async load(args) {
           const r = await decodeReply(await source.command(encodeCommand({ requestId: ++viewReq, intent: 'world_view_frames', args })));
           if (r.status !== 'done') throw new Error(`world_view: ${r.reason || r.status} ${r.text || ''}`);
           return r.value || {};
         },
         publish(model, meta) {
+          const continuous = !!model.archiveSlots;
           w = model;
           if (meta.replacement) {
-            ghostIds.clear();
-            worldSeq++;
+            if (continuous) finishArchiveWorld(model);
+            else { ghostIds.clear(); worldSeq++; }
             subs.forEach((s) => { s.slot = -1; });
             for (const id of fsWatch) fsFresh.add(id);
           }
@@ -190,6 +199,8 @@ export function createCore(post) {
       return;
     }
     view.dispose(); view = null; wLive = null; viewProof = null; viewLoading = false; viewScope++;
+    publishedArchive = null;
+    commitArchivePack = null;
     if (pendingViewPack) { pendingViewPack.resolve(false); pendingViewPack = null; }
     post({ type: 'world_view_status', phase: 'idle', intent: viewIntent, scope: viewScope, session: noticeSession, shown: null, spec: null });
     if (!live) return;
@@ -281,11 +292,39 @@ export function createCore(post) {
       pack.view = pendingViewPack.spec;
       pendingViewPack.seq = pack.seq;
     }
+    if (view) rememberArchivePack(pack);
     awaitingAck = true;
     lastPackAt = performance.now();
     st.packs++;
     post(pack, pack.transfer);
     delete pack.transfer;
+  }
+
+  function rememberArchivePack(pack) {
+    // Буферы уйдут в зеркало. Для следующего I сохраняем только адреса из принятой пачки.
+    const before = publishedArchive;
+    const spec = pack.view || before?.spec;
+    if (spec?.continuity == null) { commitArchivePack = () => { publishedArchive = null; }; return; }
+    const same = before?.world === pack.world;
+    const next = same ? before : { world: pack.world, spec, slots: new Map(), generations: [], resets: pack.resets };
+    const { rows, gone, resets } = pack;
+    const removed = Array.from(gone.slot, (slot, i) => [slot, gone.sgen[i] + 1]);
+    const added = rows.id.map((id, i) => {
+      const slot = rows.slot[i], sgen = rows.sgen[i], flags = rows.flags[i];
+      const old = same ? before.slots.get(slot) : null;
+      if (old?.id === id && old.sgen === sgen) {
+        rows.dirty[i] |= AD.ATTR;
+        if ((old.flags & AF.ALIVE) && !(flags & AF.ALIVE)) rows.dirty[i] |= AD.DIED;
+      }
+      return { id, slot, sgen, flags };
+    });
+    commitArchivePack = () => {
+      for (const [slot, generation] of removed) { next.slots.delete(slot); next.generations[slot] = generation; }
+      for (const item of added) { next.slots.set(item.slot, item); next.generations[item.slot] = item.sgen; }
+      next.spec = spec;
+      next.resets = resets;
+      publishedArchive = next;
+    };
   }
 
   function buildPack() {
@@ -311,7 +350,7 @@ export function createCore(post) {
       rows.meta[i] = d & (AD.NEW | AD.ATTR) ? (A.meta[a] ? [...A.meta[a].values()].map((e) => [e.area, e.name, e.owner, e.value]) : []) : null;
     }
     const gone = { slot: Int32Array.from(ch.goneActs, (g) => g.slot), sgen: Uint32Array.from(ch.goneActs, (g) => g.sgen), id: ch.goneActs.map((g) => g.id) };
-    const feeds = buildFeeds(ch);
+    const feeds = buildFeeds(ch, (pendingViewPack?.spec || publishedArchive?.spec)?.continuity != null);
     const fs = buildFs();
     const avgP = st.pFrames ? st.applyMs / st.pFrames : 0;
     const pack = {
@@ -358,7 +397,7 @@ export function createCore(post) {
   }
 
   // Ленты подписанных активностей: целиком при подписке/пересборке/смене слота, иначе — дельта.
-  function buildFeeds(ch) {
+  function buildFeeds(ch, archive) {
     if (subs.size === 0) return [];
     const out = [];
     const byAct = new Map();
@@ -373,7 +412,7 @@ export function createCore(post) {
     for (const [id, sub] of subs) {
       let a = w.byId.get(id);
       if (a === undefined) {
-        if (sub.slot !== -2) { out.push({ id, closed: true }); sub.slot = -2; }
+        if (sub.slot !== -2) { out.push({ id, closed: true, archive }); sub.slot = -2; }
         continue;
       }
       // У комнаты с корневой лента — у корневой (кадры адресуют её).
@@ -381,12 +420,12 @@ export function createCore(post) {
       const full = sub.slot !== a || sub.sgen !== w.A.sgen[a] || ((actDirty.get(a) || 0) & AD.FEED_RESET);
       if (full) {
         sub.slot = a; sub.sgen = w.A.sgen[a];
-        out.push({ id, act: a, full: true, order: Int32Array.from(w.A.feed[a]), msgs: w.A.feed[a].map(plainMessage) });
+        out.push({ id, act: a, full: true, archive, order: Int32Array.from(w.A.feed[a]), msgs: w.A.feed[a].map(plainMessage) });
         continue;
       }
       const e = byAct.get(a);
       if (!e && !goneByAct.has(a)) continue;
-      const delta = { id, act: a, full: false, order: null, msgs: [], tails: [] };
+      const delta = { id, act: a, full: false, archive, order: null, msgs: [], tails: [] };
       let structural = goneByAct.has(a);
       if (e) {
         e.msgs.forEach((m, i) => {
@@ -424,7 +463,9 @@ export function createCore(post) {
       return out;
     }
     const b = C.body[c];
-    return { kind: 'binary', id: C.id[c], hint: C.hint[c], ext: C.ext[c], size: C.size[c], body: w.B.state[b] };
+    const chunk = { kind: 'binary', id: C.id[c], hint: C.hint[c], ext: C.ext[c], size: C.size[c], body: w.B.state[b] };
+    if (view) chunk.previewVersion = valueKey([C.hint[c], C.ext[c], C.size[c], plainMeta(C.meta[c])]);
+    return chunk;
   }
 
   function plainMessage(m) {
@@ -477,6 +518,7 @@ export function createCore(post) {
       post({ type: 'body', req, ok: false, error: 'представление меняется' }); return;
     }
     const requestWorld = worldSeq;
+    const proof = viewProof;
     const M = w.M, C = w.C, B = w.B;
     if (!M.used[msg] || M.sgen[msg] !== sgen) { post({ type: 'body', req, ok: false, error: 'сообщения уже нет' }); return; }
     const c = M.chunks[msg][index];
@@ -488,9 +530,9 @@ export function createCore(post) {
     B.state[b] = BODY.FETCHING;
     try {
       const bytes = view && source.fetchViewBody
-        ? await source.fetchViewBody(B.token[b], C.hint[c], viewProof) : await source.fetchBody(B.token[b], runOf(w.frame));
+        ? await source.fetchViewBody(B.token[b], C.hint[c], proof) : await source.fetchBody(B.token[b], runOf(w.frame));
+      if (requestWorld !== worldSeq || (view && (viewLoading || viewProof !== proof))) throw new Error('представление изменилось');
       if (B.used[b] && B.sgen[b] === bsgen) { B.state[b] = BODY.HERE; B.data[b] = bytes; }
-      if (requestWorld !== worldSeq || (view && viewLoading)) throw new Error('представление изменилось');
       const copy = bytes.slice();
       post({ type: 'body', req, ok: true, bytes: copy }, [copy.buffer]);
     } catch (e) {
@@ -541,6 +583,8 @@ export function createCore(post) {
         case 'ack':
           if (msg.seq != null && msg.seq !== ackSeq) break;
           awaitingAck = false;
+          if (msg.accepted !== false) commitArchivePack?.();
+          commitArchivePack = null;
           if (pendingViewPack && pendingViewPack.seq === ackSeq) {
             const p = pendingViewPack; pendingViewPack = null;
             const accepted = msg.accepted !== false && p.intent === viewIntent;

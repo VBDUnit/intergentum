@@ -61,11 +61,45 @@ export function createPreviewTransfers(commands, serverCapacity = createCapacity
   }
   function scope(source) {
     let opening = null, token = null, allowance = 0, memory = 0, manual = false, ended = false, generation = 0;
+    let address = source, addressClosing = null;
+    let descriptor = null;
     let lifetime = new AbortController();
     const parts = new Map();
     let partBytes = 0, describing = null, paused = false;
     const signalFor = signal => signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal;
     const self = { source, used: 0, limit: 0, onLimit: null, representation: null,
+      get address() { return address; },
+      signalFor,
+      readdress(next) {
+        if (next === address) return addressClosing;
+        if (ended) throw previewError('cancelled');
+        for (const id of [...parts.keys()]) self.releasePart(id);
+        const old = token;
+        const pending = opening;
+        opening = token = null;
+        address = next;
+        descriptor = null;
+        self.used = 0; self.limit = 0;
+        releaseBytes(allowance); allowance = 0;
+        const closing = old ? commands.send('content_preview_end', { token: old }) : pending;
+        if (closing) {
+          const barrier = Promise.allSettled([closing, addressClosing]).then(() => {
+            if (addressClosing === barrier) addressClosing = null;
+          });
+          addressClosing = barrier;
+        }
+        return addressClosing;
+      },
+      describeLease(loader) {
+        if (!descriptor) {
+          const pending = loader().catch(error => {
+            if (descriptor === pending) descriptor = null;
+            throw error;
+          });
+          descriptor = pending;
+        }
+        return descriptor;
+      },
       describe(loader) {
         const mine = generation;
         if (!describing) describing = loader().then(value => {
@@ -152,19 +186,20 @@ export function createPreviewTransfers(commands, serverCapacity = createCapacity
         if (token) return token;
         if (opening) return opening;
         const signal = lifetime.signal;
+        const requestedAddress = address;
         const requested = manual ? config.manual_bytes : config.auto_bytes;
         if (requested > config.window_bytes) throw previewError('too-large');
         if (reserved + requested > config.window_bytes) evictUnused?.();
         if (reserved + requested > config.window_bytes) throw previewError('busy', byteCapacity);
         reserved += requested;
         let granted = false;
-        const pending = commands.send('content_preview_begin', { source, manual }).then(r => {
+        const pending = commands.send('content_preview_begin', { source: requestedAddress, manual }).then(async r => {
           if (r.status !== 'done') throw previewError(r.reason || 'failed', r.reason === 'busy' ? serverCapacity : undefined);
           const lease = r.value?.token;
           if (typeof lease !== 'string') throw previewError('failed');
-          if (signal.aborted || !Number.isSafeInteger(r.value.limit) || r.value.limit <= 0) {
-            commands.send('content_preview_end', { token: lease });
-            throw signal.aborted ? signal.reason : previewError('failed');
+          if (signal.aborted || address !== requestedAddress || !Number.isSafeInteger(r.value.limit) || r.value.limit <= 0) {
+            await commands.send('content_preview_end', { token: lease });
+            throw signal.aborted ? signal.reason : previewError(address !== requestedAddress ? 'changed' : 'failed');
           }
           granted = true;
           allowance = requested;
@@ -192,7 +227,7 @@ export function createPreviewTransfers(commands, serverCapacity = createCapacity
       },
       complete() {
         if (token) commands.send('content_preview_end', { token });
-        token = null; releaseBytes(allowance - self.used); allowance = self.used;
+        token = null; descriptor = null; releaseBytes(allowance - self.used); allowance = self.used;
       },
       async fetch(url, options = {}, part = null, resultRequest = false) {
         const mine = generation;
@@ -227,7 +262,7 @@ export function createPreviewTransfers(commands, serverCapacity = createCapacity
         lifetime.abort(previewError('cancelled'));
         for (const id of [...parts.keys()]) self.releasePart(id);
         const closed = token ? commands.send('content_preview_end', { token }) : null;
-        token = null; releaseBytes(allowance); allowance = 0;
+        token = null; descriptor = null; releaseBytes(allowance); allowance = 0;
         if (memory) { decoded -= memory; memory = 0; memoryCapacity.release(); }
         scopes.delete(self);
         return closed;

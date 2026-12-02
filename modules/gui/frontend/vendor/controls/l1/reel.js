@@ -441,6 +441,25 @@ export class Reel {
     Ticker.request();
   }
 
+  // Индексы прежних строк в новой проекции. Жители перемещаются вычислением
+  // координат, с сохранением подключённых DOM-узлов.
+  reconcileRows(count, indices) {
+    const view = this.captureView();
+    const mounted = new Map();
+    for (const [i, handle] of this.mounted) {
+      const next = indices[i];
+      if (next === undefined) { this._rel(handle); continue; }
+      (handle.node || handle).dataset.ridx = String(next);
+      mounted.set(next, handle);
+    }
+    this.mounted = mounted;
+    this.heights.fill(0);
+    this.forgetHeights();
+    this._measuredWin = false;
+    this.setCount(count);
+    this.restoreView({ ...view, row: Math.min(indices[view.row] ?? view.row, count - 1) });
+  }
+
   // Выгрузить/вернуть жителей. Состояние ленты (якорь, winY, высоты) живёт
   // в модели, не в DOM, поэтому возврат восстанавливает точно то же место.
   setSuspended(on) {

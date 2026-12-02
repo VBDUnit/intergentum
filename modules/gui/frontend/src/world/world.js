@@ -7,7 +7,7 @@
 // Модель не знает ни о DOM, ни о кадрах: её меняют операции ниже, а их зовёт применитель кадра (apply.js).
 // Что изменилось с прошлого раза — отметки «грязного» (takeChanges).
 
-import { createTable, alloc, release } from './table.js';
+import { createTable, alloc, release, reserveSlots } from './table.js';
 import { createFiles, applyFilesI } from './files.js';
 import { T } from '../stream/codec078/format.js';
 import { createArena, put, drop, text as arenaText, wantsCompact, compact } from './arena.js';
@@ -105,6 +105,32 @@ export function createWorld() {
     newNotes: [],               // оповещения с прошлого takeChanges
   };
   return w;
+}
+
+// Архивный I/P загружается отдельно. От уже показанной модели берём только адреса активностей.
+export function archiveWorld({ slots, generations, resets }) {
+  const w = createWorld();
+  w.archiveSlots = new Map([...slots.values()].map(item => [item.id, item]));
+  reserveSlots(w.A, generations, slots);
+  w.resets = resets;
+  return w;
+}
+
+export function finishArchiveWorld(w) {
+  const slots = w.archiveSlots;
+  if (!slots) return;
+  for (const { id, slot, sgen } of slots.values()) {
+    w.goneActs.push({ id, slot, sgen });
+    w.A.sgen[slot]++;
+    w.A.free.push(slot);
+  }
+  w.archiveSlots = null;
+}
+
+function allocActivity(w, id) {
+  const reserved = w.archiveSlots?.get(id);
+  if (reserved) w.archiveSlots.delete(id);
+  return alloc(w.A, reserved?.slot);
 }
 
 // --- отметки ----------------------------------------------------------------------------------------------------
@@ -223,7 +249,7 @@ export function upsertActivity(w, id) {
     }
     dissolve(w, old);
   }
-  const a = alloc(w.A);
+  const a = allocActivity(w, id);
   const A = w.A;
   A.id[a] = id;
   A.flags[a] = AF.ALIVE;
@@ -316,7 +342,7 @@ function ghostChain(w, cards, created) {
   let n = 0;
   for (let k = cards.length - 1; k >= 0 && !w.byId.has(cards[k].id); k--) {
     const c = cards[k];
-    const g = alloc(A);
+    const g = allocActivity(w, c.id);
     A.id[g] = c.id;
     A.kind[g] = KIND_BY_NAME[c.kind] || 0;
     A.toolName[g] = c.toolName;

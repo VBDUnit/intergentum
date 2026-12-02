@@ -72,6 +72,12 @@ export function createMirror() {
     liveCount: 0,
     messageEditorRich: true, guiActivityId: null,
     look: null,   // последние настройки вида для представлений, смонтированных после уведомления
+    currentFeedChunk(ref) {
+      const state = feedSubs.get(ref.activity)?.state;
+      const msg = state && !state.closed && state.byId.get(ref.message);
+      const index = msg && msg.chunks.findIndex(chunk => chunk.id === ref.cid && chunk.previewVersion === ref.version);
+      return msg && index >= 0 ? { slot: msg.slot, sgen: msg.sgen, index } : null;
+    },
     // управление источником
     sourceCfg: null,
     start(source) {
@@ -252,7 +258,11 @@ export function createMirror() {
     if (p.fs) applyFs(p.fs, changes);
     m.epoch = p.epoch;
     const fresh0 = newWorld || p.resets !== m.resets;   // в этом пакете мир собран заново (I-кадр, перемотка)
-    if (p.resets !== m.resets) { changes.resets = true; m.resets = p.resets; }
+    if (p.resets !== m.resets) {
+      changes.resets = true;
+      changes.archiveContinuation = !newWorld && p.view?.continuity != null;
+      m.resets = p.resets;
+    }
     // ушедшие — раньше строк: слот мог уйти и тут же занят новой активностью
     for (let i = 0; i < p.gone.slot.length; i++) {
       const a = p.gone.slot[i];
@@ -289,7 +299,7 @@ export function createMirror() {
       m.notifications.push(...p.notifications);
       if (m.notifications.length > NOTES_KEEP) m.notifications.splice(0, m.notifications.length - NOTES_KEEP);
     }
-    for (const f of p.feeds) applyFeed(f);
+    for (const f of p.feeds) applyFeed(f, newWorld);
     if (p.globals) applyGlobals(p.globals);
     if (p.modules) applyModules(p.modules);
   }
@@ -357,10 +367,12 @@ export function createMirror() {
     };
   }
 
-  function applyFeed(f) {
+  function applyFeed(f, newWorld) {
     const sub = feedSubs.get(f.id);
     if (!sub) return;
+    for (const msg of f.msgs || []) msg.activity = f.id;
     const delta = applyFeedPack(sub.state, f);
+    if (newWorld) { delta.archive = false; delta.replacement = true; }
     for (const fn of sub.listeners) fn(sub.state, delta);
   }
 

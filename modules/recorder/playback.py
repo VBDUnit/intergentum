@@ -101,7 +101,7 @@ def _show(window, index, position, intent=0, run=None):
     _, entry = index.entries.try_get(position)
     frame = entry.value(position)
     frame['count'] = count
-    return {'world_view': {'source': index.name, 'position': {'at': position, 'epoch': epoch},
+    return {'world_view': {'source': index.name, 'position': {'at': position, 'epoch': epoch}, 'continuity': epoch,
                            'banner': banner(index.name, entry.time, position, count), 'button': BUTTON},
             'frame': frame}
 

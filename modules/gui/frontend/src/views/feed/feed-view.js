@@ -126,7 +126,7 @@ export function createFeedView(models, { send = null, edit = null, remove = null
     // Двойной щелчок по вложению (картинка и т. п.) — его просмотрщик модуля во вкладке справа (владелец 03.11)
     onChunkOpen: (msgId, chunkId, chunk) => {
       const v = moduleViewers(), cid = chunk && chunk.ref && chunk.ref.cid;
-      if (v && cid && v.match(chunk.mime)) v.open(cid);
+      if (v && cid && v.match(chunk.mime)) v.openFeed(chunk.ref, { hint: chunk.mime, name: chunk.name, size: chunk.size });
     },
     // Правка сообщения (решение владельца 12.11): ✎ при наведении у сообщения с editable (chunks.js) — есть edit
     editorRich: models.editorRich,
@@ -359,6 +359,11 @@ export function createFeedView(models, { send = null, edit = null, remove = null
       writing.fed();
       tail.reset(list);
       if (waiting) { const w = waiting; waiting = null; Lifecycle.show(feed, w.key, w.ctx); }
+      if (replyWaits.size) checkReplies();
+    },
+    reconcile(list) {
+      writing.fed();
+      tail.reconcile(list);
       if (replyWaits.size) checkReplies();
     },
     append(items) {

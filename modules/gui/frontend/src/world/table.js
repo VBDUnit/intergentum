@@ -36,9 +36,10 @@ function resize(arr, Ctor, cap, old) {
 }
 
 // Новый слот: ленты обнулены, ссылки — null.
-export function alloc(t) {
+export function alloc(t, reserved = undefined) {
   let i;
-  if (t.free.length) i = t.free.pop();
+  if (reserved !== undefined) i = reserved;
+  else if (t.free.length) i = t.free.pop();
   else {
     if (t.top === t.cap) grow(t, t.cap * 2);
     i = t.top++;
@@ -48,6 +49,15 @@ export function alloc(t) {
   for (const n of t.laneNames) t[n][i] = 0;
   for (const n of t.refNames) t[n][i] = null;
   return i;
+}
+
+// Подготовить пустую таблицу со слотами прошлого показа. Зарезервированные места выдаются по ID.
+export function reserveSlots(t, generations, occupied) {
+  const top = generations.length;
+  if (top > t.cap) grow(t, Math.max(top, t.cap * 2));
+  t.top = top;
+  t.sgen.set(generations);
+  for (let i = top - 1; i >= 0; i--) if (!occupied.has(i)) t.free.push(i);
 }
 
 export function release(t, i) {

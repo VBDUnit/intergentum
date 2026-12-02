@@ -368,6 +368,7 @@ function hostFactory() {
       node.removeEventListener('dblclick', onSlotDbl);
       toggledBy = null;
       this._dropInner();
+      node.style.removeProperty('order');
       complex = null;
       if (node.parentNode) node.parentNode.removeChild(node);
     },

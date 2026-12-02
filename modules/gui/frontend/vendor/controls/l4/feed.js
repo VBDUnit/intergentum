@@ -342,6 +342,21 @@ export class Feed {
     else this.reel.scrollToEnd();
   }
 
+  reconcileMessages(list) {
+    const key = (r, msgs) => r.kind === 'svc' ? r.key : r.kind + ':' + msgs[r.i].id;
+    const before = this.rows.map(r => key(r, this.msgs));
+    this.msgs = list.slice();
+    this._reproject();
+    const indices = new Map(this.rows.map((r, i) => [key(r, this.msgs), i]));
+    this.reel.reconcileRows(this.rows.length, before.map(k => indices.get(k)));
+    for (const [i, h] of this.reel.mounted) {
+      if (this.rows[i].kind === 'editor') continue;
+      this._unwatchTxt(h);
+      h.update({ ...this._rowOptions(i), reconcile: true });
+      this._watchTxt(h);
+    }
+  }
+
   append(m) {
     const list = Array.isArray(m) ? m : [m];
     for (const x of list) this.msgs.push(x);
@@ -577,17 +592,15 @@ export class Feed {
     for (let k = 0; k < l.length; k++) this._txtRO.unobserve(l[k]);
   }
 
-  _renderRow(k, parent) {
+  _rowOptions(k) {
     const r = this.rows[k], o = this.opts;
     if (r.kind === 'svc') {
-      const h = ServiceGroupRow.lease();
-      h.mount(parent, {
+      return {
         id: r.key, count: r.count, expanded: this.expanded.has(r.key),
         label: o.svcLabel, labelOpen: o.svcLabelOpen,
         title: r.title,
         onToggle: () => this.toggleGroup(r.key),
-      });
-      return h;
+      };
     }
     const it = this.msgs[r.i];
     const own = this._isOwn(it);
@@ -597,18 +610,15 @@ export class Feed {
     // не разбирается. Зовётся при монтаже строки, не каждый кадр.
     const tone = o.toneOf ? (o.toneOf(it) || null) : null;
     if (r.kind === 'editor') {
-      const h = EditorRow.lease();
-      h.mount(parent, {
+      return {
         msg: it, own, side, tone, rich: o.editorRich?.() !== false,
         draft: this.drafts.get(it.id) || null,
         onDraft: (id, chunks) => { this.drafts.set(id, chunks); },
         onCommit: (id, chunks) => this._finishEdit(id, chunks),
         onCancel: (id) => this._finishEdit(id, null),
-      });
-      return h;
+      };
     }
-    const h = MessageRow.lease();
-    h.mount(parent, {
+    return {
       msg: it, own, side, tone,
       group: this._groupOfRow(k),
       service: !!r.svc,
@@ -634,7 +644,15 @@ export class Feed {
       onLink: o.onLink, onDownload: o.onDownload,
       onChunkOpen: o.onChunkOpen || null,
       onQuoteClick: o.onQuoteClick || ((qid) => this.navigate({msgId: qid})),
-    });
+    };
+  }
+
+  _renderRow(k, parent) {
+    const r = this.rows[k], it = this.msgs[r.i];
+    const type = r.kind === 'svc' ? ServiceGroupRow : r.kind === 'editor' ? EditorRow : MessageRow;
+    const h = type.lease();
+    h.mount(parent, this._rowOptions(k));
+    if (r.kind !== 'msg') return h;
     if (it.fresh) it.fresh = false;
     // Исходник перетаскивания — по id, а не по узлу: строка может уйти в пул и вернуться
     // другим сообщением, пока хозяин ведёт копию.

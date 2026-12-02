@@ -65,7 +65,7 @@ function contentComplex(bodies) {
     const presentation = document.createElement('div');
     presentation.style.display = 'flow-root';
     node.append(presentation);
-    let opts = null, child = null, kind = null, demand = null, stop = null, unwatch = null;
+    let opts = null, child = null, kind = null, demand = null, stop = null, unwatch = null, held = null;
     let visible = false, generation = 0, currentChunk = null;
     let key = null, saved = null;
 
@@ -78,7 +78,7 @@ function contentComplex(bodies) {
     function selectGeometry() {
       const width = opts?.width;
       const next = opts?.lod === 2 && opts.chunk.source && width > 0
-        ? JSON.stringify([bodies.worldGeneration ?? 0, opts.chunk.source, Math.round(width), opts.lod]) : null;
+        ? JSON.stringify([bodies.worldGeneration ?? 0, opts.chunk.source, opts.chunk.ref?.version, Math.round(width), opts.lod]) : null;
       if (next === key) return;
       key = next;
       saved = key ? geometry.get(key) || null : null;
@@ -110,6 +110,8 @@ function contentComplex(bodies) {
       generation++;
       demand?.release();
       demand = null;
+      held?.release();
+      held = null;
       node.removeAttribute('aria-busy');
       dropChild();
     }
@@ -139,9 +141,11 @@ function contentComplex(bodies) {
       clear();
       if (!opts) return;
       const original = opts.chunk, v = moduleViewers();
-      const source = v?.sourceFor ? v.sourceFor(original.source) : original.source;
-      const c = source ? { ...original, source, ref: { ...original.ref, cid: source } } : original;
-      v?.remember(c.source, { hint: c.mime, name: c.name, size: c.size });
+      held = visible ? v?.holdPreview?.(original.ref) : null;
+      const source = held?.source ?? (v?.sourceFor ? v.sourceFor(original.source) : original.source);
+      const ref = source !== original.source ? { ...original.ref, preview: source } : original.ref;
+      const c = source ? { ...original, source, ref } : original;
+      if (typeof c.source === 'string') v?.remember(c.source, { hint: c.mime, name: c.name, size: c.size });
       show({ ...c, cid: source }, card);
       if (!visible || !v || !source) return;
       const mine = generation;
@@ -174,7 +178,7 @@ function contentComplex(bodies) {
         refresh();
       },
       update(o) {
-        const changed = opts?.chunk.source !== o.chunk.source;
+        const changed = opts?.chunk.source !== o.chunk.source || opts?.chunk.ref?.version !== o.chunk.ref?.version;
         opts = o;
         selectGeometry();
         if (changed) refresh();
@@ -288,7 +292,8 @@ function viewerComplex() {
         previewSizeUnknown: binding?.blocked && !binding.bytes,
         onLoadRequest: () => binding?.load(), onTemperature: temp => binding?.temperature(temp),
         srcdoc: (v && ch && v.documentNow(ch.viewer)) || '', options: (entry && entry.view) || {}, placement: 'feed',
-        stateKey: ch && ch.id, title: ch && ch.name, onOpen: () => { if (v && ch) v.open(ch.source); } };
+        stateKey: ch && ch.id, title: ch && ch.name,
+        onOpen: () => { if (v && ch) v.open(ch.source, { hint: ch.mime, name: ch.name, size: ch.size }); } };
     };
     const ready = (o) => { const v = moduleViewers(), ch = o && o.chunk; return !!(v && ch && v.documentNow(ch.viewer) != null); };
     return {
@@ -323,7 +328,10 @@ function cardComplex(bodies) {
     const down = document.createElement('button'); down.type = 'button'; down.className = 'ctrl-btn fv-card__down';
     row.append(open, down); node.append(name, meta, row);
     let ch = null, pending = false;
-    open.addEventListener('click', (e) => { e.stopPropagation(); const v = moduleViewers(); if (v && ch) v.open(ch.cid); });
+    open.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (ch) moduleViewers()?.open(ch.cid, { hint: ch.mime, name: ch.name, size: ch.size });
+    });
     down.addEventListener('click', (e) => {
       e.stopPropagation();
       if (ch && ch.ref) bodies.download(ch.ref, ch.name, ch.mime).catch((err) => console.warn('[лента] тело не пришло:', err && err.message));

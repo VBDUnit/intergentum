@@ -385,8 +385,10 @@ function factory() {
     },
 
     _fillBody(m, o) {
-      this._releaseSlots();
       const chunks = m.chunks;
+      const keep = o.reconcile && chunks?.length && slots.every(s => s.kind === 'host');
+      const previous = keep ? slots.splice(0) : [];
+      if (!keep) this._releaseSlots();
       if (!chunks || chunks.length === 0) {
         // 0 чанков — валидный элемент (слот ответа тула, канон ядра).
         // Индикация живости — единой крутилкой, а не своим текстом: правишь
@@ -411,10 +413,12 @@ function factory() {
       // В том и был смысл: модуль системы регистрирует свой комплекс
       // снаружи, а фронтенд про 3D и видео не знает ничего.
       for (const ch of chunks) {
-        const h = ChunkHost.lease();
+        const index = previous.findIndex(({ ctrl }) => ctrl.opts.chunk.id === ch.id && ctrl.opts.chunk.type === ch.type);
+        const old = index === -1 ? null : previous.splice(index, 1)[0].ctrl;
+        const h = old || ChunkHost.lease();
         // Живость — снаружи (предикат приложения), механика — здесь и ниже.
         const cs = o.chunkState ? (o.chunkState(ch) || null) : null;
-        h.mount(body, {
+        const options = {
           chunk: ch,
           frozen: !!(cs && cs.live === false),
           value: cs ? cs.value : undefined,
@@ -434,8 +438,20 @@ function factory() {
           onOpen: o.onChunkOpen && ch.type !== 'text' ? () => o.onChunkOpen(m.id, ch.id, ch) : null,
           hl: o.hl || null,
           clickToLoadBytes: o.clickToLoadBytes,
-        });
+        };
+        if (old) h.update(options);
+        else h.mount(body, options);
         slots.push({kind: 'host', ctrl: h});
+      }
+      for (const { ctrl } of previous) ChunkHost.release(ctrl);
+      if (keep) {
+        let next = null;
+        for (let i = slots.length - 1; i >= 0; i--) {
+          const element = slots[i].ctrl.node;
+          if (element.nextSibling !== next && body.moveBefore) body.moveBefore(element, next);
+          element.style.order = body.moveBefore ? '' : String(i);
+          next = element;
+        }
       }
     },
 
