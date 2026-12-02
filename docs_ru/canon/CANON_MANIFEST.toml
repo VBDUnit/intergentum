@@ -11,7 +11,7 @@
 "docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "e8fbf0c779bf8f3fb7550a5990c7b30e"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
-"docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "56ac6cd0f5063f427a79a5c9ba5f12b1"
+"docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "cad2b26dafa6f7f338d62a6d6a80e04c"
 "docs_ru/canon/architecture/kernel/architecture_030_room.md" = "a1c365be6ee8c9196f2791f97d7c994a"
 "docs_ru/canon/architecture/kernel/architecture_040_kernel.md" = "48f1ad9b40e88459f769580992672c67"
 "docs_ru/canon/architecture/kernel/architecture_041_builtin_acts.md" = "cafa6600ee574f2660727dc3edfb722f"
@@ -19,7 +19,7 @@
 "docs_ru/canon/architecture/kernel/architecture_042_builtin_assertions.md" = "b177e058a49f6c599ad4eddac0260829"
 "docs_ru/canon/architecture/kernel/architecture_042_rules_engine.md" = "9811127e1427611cf7b2fe3a28a59142"
 "docs_ru/canon/architecture/kernel/architecture_043_multimodal.md" = "74f169751ed661421cf5466f022a6376"
-"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "36e14ba0769b61e711496866cfa4820f"
+"docs_ru/canon/architecture/kernel/architecture_044_kernel_tools.md" = "dec08ba0dcd6ea7d1dea364e7b00747a"
 "docs_ru/canon/architecture/kernel/architecture_045_worker_pool.md" = "96f76efbe6c5f103f1d31e97bf0a963e"
 "docs_ru/canon/architecture/kernel/architecture_050_events.md" = "eff2672504295cbfe7b4a54e9ad578c1"
 "docs_ru/canon/architecture/kernel/architecture_060_modules.md" = "c16e121041669218610b955deec84a39"
@@ -78,7 +78,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_peripherals.md" = "909f10ba6f508b6eeb37e942467ea46a"
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "bfbad9918375768cc760915665b1219c"
-"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "a45ba2031cf760504bbce8608612e738"
+"docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "a6c10c23820b52ea6423596e34037ad1"
 "docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "0a13575fead9468551ee3c0315a54364"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "4c85f9350ed6cf6908b456046aee79af"
@@ -148,7 +148,7 @@
 "docs_ru/canon/concept/modules/concept_module_process_manager.md" = "74cdbd2253708d29e118575671f93d66"
 "docs_ru/canon/concept/modules/concept_module_processes.md" = "64f5919c4ad2981d23a443e3f1eba545"
 "docs_ru/canon/concept/modules/concept_module_python_scripts.md" = "94d052f4456fc323b83a9faa5c1186a8"
-"docs_ru/canon/concept/modules/concept_module_recognizer.md" = "0d6f8117cf9844af9c988496aa1e1f47"
+"docs_ru/canon/concept/modules/concept_module_recognizer.md" = "628f636bbd54f46a407bff3094c9acf7"
 "docs_ru/canon/concept/modules/concept_module_recorder.md" = "da1497ccb01472d10adc93c9fcd2a982"
 "docs_ru/canon/concept/modules/concept_module_resource_locks.md" = "b645774c9fb31a05867805a595be43f7"
 "docs_ru/canon/concept/modules/concept_module_roles.md" = "70a63328691c22cb85df02acbcac940a"
@@ -1518,4 +1518,9 @@ files = 160
 [[history]]
 date = "2026-12-02"
 verdict = "owner-2026-12-02: актуализация канона Documents по приёмке создания, чтения и правки Office"
+files = 160
+
+[[history]]
+date = "2026-12-02"
+verdict = "owner-2026-12-02: пустые вложения и проверка прав при вызове тула"
 files = 160
