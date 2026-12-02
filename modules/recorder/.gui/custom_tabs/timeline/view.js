@@ -36,6 +36,10 @@ const TX = {
   record: { ru: 'Запись', en: 'Record' },
   recordOn: { ru: 'Запись идёт', en: 'Recording' },
   instant: { ru: 'Скачать мгновенный снимок', en: 'Download instant snapshot' },
+  instantPreparing: { ru: 'Готовится мгновенный снимок', en: 'Preparing snapshot' },
+  instantReady: { ru: 'Скачать готовый снимок', en: 'Download prepared snapshot' },
+  instantIssued: { ru: 'Ссылка на скачивание выдана', en: 'Download link issued' },
+  instantClosing: { ru: 'Завершение задания', en: 'Finishing snapshot job' },
   instantStale: { ru: 'Кадр сменился. Дождитесь его показа и попробуйте ещё раз.', en: 'The frame changed. Wait for it to display and try again.' },
   recordings: { ru: 'Готовые записи', en: 'Recordings' },
   noRecordings: { ru: 'Записей нет', en: 'No recordings' },
@@ -208,7 +212,7 @@ export function mount(host, api) {
   // --- запись ---
   const recBlock = el('div', 'rt__block', root);
   const recHead = el('div', 'rt__head', recBlock);
-  const instantRow = el('div', 'rt__wide', recBlock);
+  const instantRow = el('div', 'rt__wide rt__instant', recBlock);
   const instantBtn = lease(Button);
   instantBtn.mount(instantRow, { label: '', variant: 'primary', icon: CAMERA_ICON, onClick: startInstant });
   const recRow = el('div', 'rt__wide', recBlock);
@@ -345,7 +349,10 @@ export function mount(host, api) {
   }
 
   function paintInstant() {
-    instantBtn.update({ label: tx('instant'), busy: !!instantTask, disabled: !!instantTask || !instantAvailable() });
+    const phase = instantTask?.phase;
+    const label = { preparing: 'instantPreparing', ready: 'instantReady', issued: 'instantIssued', closing: 'instantClosing' }[phase];
+    instantBtn.update({ label: tx(label || 'instant'), busy: !!instantTask && phase !== 'ready',
+      disabled: instantTask ? phase !== 'ready' : !instantAvailable() });
   }
 
   function stopInstant() {
@@ -362,6 +369,7 @@ export function mount(host, api) {
   }
 
   async function startInstant() {
+    if (instantTask?.phase === 'ready') return downloadInstant(instantTask.ref);
     if (instantTask || !instantAvailable()) return;
     const live = viewState.phase === 'idle';
     const task = instantTask = {};
@@ -374,24 +382,50 @@ export function mount(host, api) {
         finishInstant(task, r.reason === 'stale_world_view' ? tx('instantStale') : r.text || r.reason);
         return;
       }
-      await pollInstant(task, r.value.ref);
+      if (!r.value.existing) task.autoDownload = r.value.ref;
+      await pollInstant(task);
     } catch (error) { finishInstant(task, error.message); }
   }
 
-  async function pollInstant(task, ref) {
-    if (task !== instantTask) return;
+  async function downloadInstant(ref) {
+    stopInstant();
+    const task = instantTask = { ref, phase: 'issued' };
+    paintInstant();
     try {
-      const r = await api.call('instant_status', { ref });
+      const r = await api.download('instant_download', { ref });
       if (task !== instantTask) return;
-      if (r.status !== 'done' || r.value.phase === 'failed') {
-        finishInstant(task, r.value?.error || r.text || r.reason);
-      } else if (r.value.phase === 'ready') {
-        const download = await api.download('instant_download', { ref });
-        finishInstant(task, download.status === 'done' ? '' : download.text || download.reason);
-      } else {
-        instantTimer = setTimeout(() => pollInstant(task, ref), 500);
-      }
+      if (r.status !== 'done') instantNote.textContent = tx('failed') + (r.text || r.reason);
+      await pollInstant(task);
     } catch (error) { finishInstant(task, error.message); }
+  }
+
+  async function pollInstant(task) {
+    try {
+      const r = await api.call('instant_current');
+      if (task !== instantTask) return;
+      if (r.status !== 'done') return finishInstant(task, r.text || r.reason);
+      const job = r.value;
+      if (!job) return finishInstant(task);
+      if (job.phase === 'failed') {
+        // Подтверждаем получение ошибки именно этого задания. Простой запрос состояния его не закрывает.
+        await api.call('instant_status', { ref: job.ref });
+        return finishInstant(task, job.error);
+      }
+      task.ref = job.ref;
+      task.phase = job.phase;
+      if (job.phase === 'ready' && task.autoDownload === job.ref) return downloadInstant(job.ref);
+      paintInstant();
+      instantTimer = setTimeout(() => pollInstant(task), 500);
+    } catch (error) { finishInstant(task, error.message); }
+  }
+
+  function recoverInstant() {
+    stopInstant();
+    if (viewState.session) {
+      instantTask = {};
+      pollInstant(instantTask);
+    }
+    paintInstant();
   }
 
   // Ответ выбора цели и публикация кадра приходят разными путями.
@@ -621,16 +655,17 @@ export function mount(host, api) {
 
   const offView = api.on('world_view', (v) => {
     const reconnected = viewState.session && v.session && v.session !== viewState.session;
+    const sessionChanged = viewState.session !== v.session;
     viewState = v; latestIntent = Math.max(latestIntent, v.intent);
     if (reconnected) {
       clearScrub();
       myKey = null;
       note.textContent = '';
-      stopInstant();
       instantNote.textContent = '';
       loadWindowKey();
       refreshList();
     }
+    if (sessionChanged) recoverInstant();
     if (v.phase === 'error') { viewError = true; note.textContent = tx('failed') + (v.error || ''); }
     else if (viewError) { viewError = false; note.textContent = ''; }
     syncShown(); paintPlayback(); paintInstant();
@@ -643,6 +678,7 @@ export function mount(host, api) {
   paintForm();
   onModel();
   opened(api.opened);
+  recoverInstant();
 
   return {
     destroy() {

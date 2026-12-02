@@ -78,6 +78,9 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
     if op == 'instant_start':
         _args(args)
         return await instant.start(context)
+    if op == 'instant_current':
+        _args(args)
+        return instant.current(context)
     if op == 'instant_status':
         return instant.status(context, _args(args, 'ref').get('ref'))
     if op == 'instant_download':

@@ -21,7 +21,7 @@ export async function testRecorderTab(check, sandbox = false) {
   const events = new Map(), calls = [];
   let state = { phase: 'idle', intent: 0, shown: null, session: 'session-1' }, answer, frame, probeAnswer, loadError;
   const counts = [1, 2, 5, 11, 21, 44];
-  let instantPhase = 'preparing', downloaded;
+  let instantPhase = null, downloaded, downloads = 0;
   let signal = 0;
   const wait = async (fn) => {
     for (let n = 0; n < 400; n++) {
@@ -52,11 +52,11 @@ export async function testRecorderTab(check, sandbox = false) {
       if (op === 'recordings') return { status: 'done', value: { total: counts.length,
         items: counts.map((frames) => ({ id: 'clip_' + frames, frames })) } };
       if (op === 'play_seek') return new Promise((resolve) => { answer = resolve; });
-      if (op === 'instant_start') return { status: 'done', value: { ref: 'instant:1' } };
-      if (op === 'instant_status') return { status: 'done', value: { phase: instantPhase } };
+      if (op === 'instant_start') { instantPhase = 'preparing'; return { status: 'done', value: { ref: 'instant:1' } }; }
+      if (op === 'instant_current') return { status: 'done', value: instantPhase && { phase: instantPhase, ref: 'instant:1' } };
       return { status: 'done', value: null };
     },
-    async download(op, args) { downloaded = { op, args }; return { status: 'done' }; },
+    async download(op, args) { downloads++; instantPhase = 'issued'; downloaded = { op, args }; return { status: 'done' }; },
   };
   let mounted;
   if (sandbox) {
@@ -66,7 +66,7 @@ ${pointerAt.toString()}
 export function mount(host, api) {
   const mounted = originalMount(host, api);
   const button = () => [...host.querySelectorAll('button')].find(b => b.textContent.includes('Вернуться сюда'));
-  const instantaneous = () => [...host.querySelectorAll('button')].find(b => b.textContent.includes('Скачать мгновенный снимок'));
+  const instantaneous = () => host.querySelector('.rt__instant button');
   api.on('test_probe', () => { const b = button(), snap = instantaneous(); api.test.report(b ? {disabled:b.disabled,busy:b.hasAttribute('data-busy'),text:host.textContent,instantDisabled:snap.disabled,instantBusy:snap.hasAttribute('data-busy')} : null); });
   api.on('test_click', () => button().click());
   api.on('test_instant', () => instantaneous().click());
@@ -89,7 +89,7 @@ export function mount(host, api) {
     frame: { position, count: 4, time: '20261117_120000_000' } } });
   answer(viewReply(0));
   const button = () => [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Вернуться сюда'));
-  const instantaneous = () => [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Скачать мгновенный снимок'));
+  const instantaneous = () => host.querySelector('.rt__instant button');
   if (!sandbox) {
     const snap = instantaneous();
     const record = [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === '⭕ Запись');
@@ -123,7 +123,7 @@ export function mount(host, api) {
   await wait(() => calls.at(-1).op === 'play_return_here');
   check(calls.at(-1).op === 'play_return_here' && calls.at(-1).options.shown.revision === 100, 'возврат передаёт доказательство показанной ревизии');
   if (frame) frame.set('testSignal', ++signal, { event: 'test_instant' }); else instantaneous().click();
-  await wait(() => calls.some((c) => c.op === 'instant_status'));
+  await wait(() => instantPhase === 'preparing' && calls.at(-1)?.op === 'instant_current');
   const request = calls.find((c) => c.op === 'instant_start');
   check(request.options.shown.revision === 100, 'мгновенный снимок фиксирует подтверждённую ревизию');
   view = await probe(); check(view.instantBusy && view.instantDisabled, 'при подготовке ZIP виден индикатор');
@@ -172,6 +172,25 @@ export function mount(host, api) {
   check(view.text.includes('controlled failure'), 'причина ошибки показана во вкладке');
   for (const text of ['1 кадр', '2 кадра', '5 кадров', '11 кадров', '21 кадр', '44 кадра']) {
     check(view.text.includes('· ' + text + '⤓'), 'склонение количества кадров: ' + text);
+  }
+  if (!sandbox) {
+    mounted.destroy();
+    instantPhase = 'preparing';
+    mounted = mount(host, api);
+    await wait(() => instantaneous()?.textContent.includes('Готовится'));
+    instantPhase = 'ready';
+    await wait(() => instantaneous()?.textContent.includes('Скачать готовый'));
+    check(downloads === 1 && !instantaneous().disabled, 'готовый архив после открытия ожидает нажатия');
+    instantaneous().click();
+    await wait(() => downloads === 2);
+    mounted.destroy();
+    mounted = mount(host, api);
+    await wait(() => instantaneous()?.textContent.includes('Ссылка на скачивание выдана'));
+    check(instantaneous().disabled, 'выданный файл повторно не запрашивается');
+    instantPhase = null;
+    await wait(() => instantaneous()?.textContent.includes('Скачать мгновенный') && !instantaneous().hasAttribute('data-busy'));
+    check(downloads === 2 && calls.filter(c => c.op === 'instant_start').length === 1,
+      'повторное открытие и скачивание используют исходное задание');
   }
   mounted.destroy(); host.remove();
 }

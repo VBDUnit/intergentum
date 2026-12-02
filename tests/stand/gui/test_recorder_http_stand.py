@@ -103,6 +103,7 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
         self.assertTrue(archive.is_file())
         url = (await self.done(session, 'custom_tab_download', module='recorder', tab='timeline',
                                op='instant_download', args=job))['url']
+        self.assertEqual(await self.timeline(session, 'instant_current'), {**job, 'phase': 'issued'})
         client = await self.request(url)
         try:
             status, headers, data = await client.response()
@@ -110,6 +111,7 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
             client.close()
         self.assertEqual((status, headers['content-type']), (200, 'application/zip'))
         self.assertTrue(await self.wait_for(lambda: not self.recorder.INSTANT_JOBS.size()))
+        self.assertIsNone(await self.timeline(session, 'instant_current'))
         self.assertEqual(list(staging.iterdir()), [])
         return zipfile.ZipFile(io.BytesIO(data))
 
@@ -150,6 +152,13 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
         self.add(self.kernel, self.root, 'live instant snapshot')
         self.add_body(binary)
         job = await self.timeline(session, 'instant_start', world_view_live=True)
+        for event in ('closed', 'opened', 'shown'):
+            await self.done(session, 'custom_tab_event', module='recorder', tab='timeline', event=event)
+        _, other = await self.stream()
+        self.assertIsNone(await self.timeline(other, 'instant_current'))
+        self.assertEqual(await self.timeline(session, 'instant_start', world_view_live=True), {**job, 'existing': True})
+        await self.instant_result(session, job)
+        self.assertEqual(await self.timeline(session, 'instant_current'), {**job, 'phase': 'ready'})
         with await self.download_instant(session, job) as archive:
             self.assertTrue(all(item.compress_type == zipfile.ZIP_STORED for item in archive.infolist()))
             frame, = [n for n in archive.namelist() if n.endswith('_I.frame')]

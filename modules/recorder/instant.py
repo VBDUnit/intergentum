@@ -68,8 +68,9 @@ async def start(context):
     ctx = state.CTX
     window = playback.window_of(context)
     async with state.OPERATIONS.held(state.alive):
-        if state.INSTANT_JOBS.contains(window):
-            raise ValueError('в этом окне уже готовится или скачивается снимок')
+        _, previous = state.INSTANT_JOBS.try_get(window)
+        if previous is not None:
+            return {'ref': previous.ref, 'existing': True}
         if not _zip_available(ctx):
             raise ValueError('для скачивания снимка нужен модуль архивов с потоковой записью ZIP')
         index, entries = _source(context)
@@ -100,10 +101,28 @@ def _job(context, ref):
 
 def status(context, ref):
     job = _job(context, ref)
+    result = _status(job)
     if job.error is not None:
         job.close()
+    return result
+
+
+def _status(job):
+    if job.error is not None:
         return {'phase': 'failed', 'error': job.error}
     return {'phase': 'ready' if job.size is not None else 'preparing'}
+
+
+def current(context):
+    """Задание этой сессии, в том числе после повторного открытия вкладки."""
+    _, job = state.INSTANT_JOBS.try_get(playback.window_of(context))
+    if job is None:
+        return None
+    if job.closed:
+        return {'ref': job.ref, 'phase': 'closing'}
+    if job.issued:
+        return {'ref': job.ref, 'phase': 'issued'}
+    return {'ref': job.ref, **_status(job)}
 
 
 def describe(context, ref):
