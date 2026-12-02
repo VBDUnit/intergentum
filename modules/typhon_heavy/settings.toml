@@ -68,8 +68,13 @@ inline_threshold_bytes = 1048576
 extra_dirs = []
 
 [scripts]
+#@ title = { ru = "Автоматический доступ к рабочей папке", en = "Automatic working-folder access" }
+#@ help = { ru = "При пропуске paths подключать рабочую папку в режиме, разрешённом правом на вызов.", en = "When paths is omitted, use the working folder in a mode permitted for this call." }
+#@ default = true
+auto_working_dir = true
+
 #@ title = { ru = "Файлы из скрипта", en = "Files from the script" }
-#@ help = { ru = "Скрипт сам открывает файлы (open, with, os, os.path) — только в папках, которые ему разрешены: /mnt/attachments_in_feed_as_files, папки шрифтов и пути аргумента paths. Выключено — файлы только через методы пакетов.", en = "The script opens files itself (open, with, os, os.path) — only in the folders it is allowed: /mnt/attachments_in_feed_as_files, the font folders and the paths argument. Off — files only through package methods." }
+#@ help = { ru = "Скрипт сам открывает файлы (open, with, os, os.path) — только в папках, которые ему разрешены: /mnt/attachments_in_feed_as_files, папки шрифтов и разрешённые дисковые пути. Выключено — файлы только через методы пакетов.", en = "The script opens files itself (open, with, os, os.path) — only in the folders it is allowed: /mnt/attachments_in_feed_as_files, the font folders and permitted disk paths. Off — files only through package methods." }
 #@ default = true
 files = true
 

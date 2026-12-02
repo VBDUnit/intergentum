@@ -49,7 +49,7 @@ DESCRIPTION = {
     'en': 'Run a line in a command shell. Everything is forbidden except the commands listed below, and in each command '
           'everything is forbidden except what its description says. Returns the output, the diagnostics and the exit '
           'code. Use commands for additional commands. Already enabled (omit these from commands): {{baseline_commands}}.\n'
-          'Declare disk access in paths, e.g. FLUX3_Klein r; FLUX3_Klein/jpg_512 rw. '
+          'Omit paths for permitted working-folder access when enabled. To select specific paths, use e.g. FLUX3_Klein r; FLUX3_Klein/jpg_512 rw. '
           'If a file is unavailable, check the name, declared access and command location. '
           'Available commands ({{command_count}}):\n{{commands}}\n'
           '{{#lod}} Syntax rules: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
@@ -70,7 +70,8 @@ ARGUMENTS = (
     _argument('paths', 'Декларации от рабочей папки: путь и режим r, w или rw. Разделяй записи переводом строки, '
               'запятой или точкой с запятой после режима. Пример: project r; project/out rw. '
               'Для буквального имени: "shots r, final" r. Кавычку внутри удвой.',
-              'Disk paths relative to the working folder or absolute. End each entry with r, w or rw. '
+              'Omit paths to use permitted working-folder access when enabled. An explicit list limits disk access. '
+              'Disk paths may be relative or absolute. End each entry with r, w or rw. '
               'Separate entries with newlines, commas or semicolons after the mode: project r; project/out rw. '
               'For a literal name use "shots r, final" r. Double a quote inside a quoted name. '
               'Quote operands with spaces separately in the shell line. Its starting directory can differ.', optional=True),
@@ -148,6 +149,10 @@ async def run_shell_command(line, commands=None, paths=None, context=None):
     requested = _allowed(commands)
     baseline = frozenset(state.SETTINGS.commands.always_available)
     used = inspect(line, state.HOST.limits).command_names
+    if paths is None and state.SETTINGS.paths.auto_working_dir:
+        caller = state.CTX.kernel_get_current_activity_atomic().emitter_id
+        args = dict(line=line, commands=commands, context=context)
+        paths = await shell.automatic_paths(((caller, NAME, args),))
     directories = shell.feed_directories()
     try:
         rules, place = shell.rules_for(paths, directories)

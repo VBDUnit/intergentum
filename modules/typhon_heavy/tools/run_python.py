@@ -82,7 +82,7 @@ _DESCRIPTION = (
     'declared package documents matrix multiplication for those types. '
     'Use `dir(obj)` to list declared members and `hasattr(obj, name)` to check a declaration. '
     'Read a declared value with `getattr(obj, name, default)`. Call methods with `obj.method(...)`. '
-    'Declare the packages you use in `packages` and the disk paths you need in `paths` on each call. '
+    'Declare the packages you use in `packages`. Omit `paths` for permitted working-folder access when enabled. '
     'Write one path per line, ending in `r`, `w`, or `rw`. Keep spaces inside path names. '
     '{{#if feed_files}}Pass attachments by their current visible names in `attachments`. Read them under '
     '/mnt/attachments_in_feed_as_files/<calling-agent-id>/. Save deliverables under `output_dir` '
@@ -142,7 +142,7 @@ ADDITIONAL_MESSAGES = (
     '`try/except/else/finally`, `raise`, `assert`, the built-in functions, `math`, `import re` (or `tre` for '
     'compatibility), `import` of what is here (the modules of the declared packages included), `with`, `del`, '
     '`print` and `exit(value)`. In each declared package, everything is forbidden except what its description lists.',
-    'The working folder is open only when allowed by paths.',
+    'When paths is omitted, the installation can enable working-folder access within your tool rights.',
 
 )
 
@@ -160,7 +160,8 @@ ARGUMENTS = (
     _argument('paths', 'text', 'Декларации от рабочей папки: путь и режим r, w или rw. Разделяй записи переводом строки, '
               'запятой или точкой с запятой после режима. Пример: project r; project/out rw. '
               'Для буквального имени: "shots r, final" r. Кавычку внутри удвой.',
-              'Disk paths relative to the working folder or absolute. End each entry with r, w or rw. '
+              'Omit paths to use permitted working-folder access when enabled. An explicit list limits disk access. '
+              'Disk paths may be relative or absolute. End each entry with r, w or rw. '
               'Separate entries with newlines, commas or semicolons after the mode: project r; project/out rw. '
               'For a literal name use "shots r, final" r. Double a quote inside a quoted name.', optional=True),
     _argument('inputs', 'text', 'входные значения YAML-словарём «имя: значение» (например «x: 21»); каждый ключ — '
@@ -441,6 +442,15 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
     if attachments and len(attachments) > limits.max_attachments:
         return _imported([texts.text('refused', reason=texts.text(
             'too_many_attachments', count=len(attachments), limit=limits.max_attachments))])
+    activity = state.CTX.kernel_get_current_activity_atomic()
+    caller = activity.emitter_id
+    parent = state.CTX.kernel_find_activity_atomic(caller) if caller is not None else None
+    wrapped = getattr(parent, 'tool_owner', None) == 'typhon_heavy' and parent.tool_name == 'run_python_file'
+    requested_paths = dict(parent.arguments).get('paths') if wrapped else paths
+    # The file runner has already checked both calls, including a possible refusal.
+    if paths is None and caller is not None and not wrapped and state.SETTINGS.scripts.auto_working_dir:
+        args = dict(script=script, packages=packages, attachments=attachments, inputs=inputs, context=context)
+        paths = await access.automatic_paths(((caller, 'run_python', args),))
     directories = access.feed_directories()
     try:
         rules, base = access.rules_for(paths, directories)
@@ -458,7 +468,6 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
                 alias == 'output_dir' for package in declared for alias, _ in package.entries):
             return _imported([texts.text('refused', reason=texts.text('inputs_name_taken', name='output_dir'))])
         values_in = dict(values_in or {}, output_dir=directories[1])
-    activity = state.CTX.kernel_get_current_activity_atomic()
     output = _Output(activity, limits.max_console_chars, limits.max_stop_console_chars)
     file_effects = channel.FileEffects()
 
@@ -492,6 +501,8 @@ async def run_python(script, packages=None, attachments=None, paths=None, inputs
         _report(script, result)
     _report_files(result)
     segments, stopped = _answer_segments(script, result)
+    if requested_paths is None and values_in and 'paths' in values_in:
+        segments += ['\n\n', 'inputs.paths is a script variable. To declare filesystem access, place paths alongside packages.']
     if not result.ok and result.error.kind == lib.ErrorKind.FILE:
         segments += ['\n\n', texts.text('file_paths_hint')]
     if not result.ok and file_effects.possible:

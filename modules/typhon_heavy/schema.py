@@ -55,6 +55,7 @@ class FacadesSettings:
 
 @dataclasses.dataclass
 class ScriptsSettings:
+    auto_working_dir: bool = True
     # Файлы из самого скрипта: `open`, `with`, `os`, `os.path` — под теми же правилами путей, что у методов пакетов
     # (флаг `script_files` библиотеки 0.9.0; решение владельца 10.11 — доступ к файлам из коробки).
     files: bool = True

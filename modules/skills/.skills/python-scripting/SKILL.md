@@ -34,7 +34,7 @@ Copy this checklist and tick items as you go.
   Files exposes your live feed and the live feed of your emitter in the same room. Prefer the copy
   visible in your own feed and supply its name in the call.
 - [ ] For a package, load the matching skill and read the package overview and relevant section
-  with `describe_package`. Set `packages`, include `paths` for disk access, and use the documented
+  with `describe_package`. Set `packages`, use top-level `paths` for an explicit disk scope, and use the documented
   `import` inside the script. Supply the fields again on the next call.
 - [ ] Check a small result. Print briefly before expensive work and after a stage completes. Save
   a checkpoint before the next expensive stage. For a render, check a small frame first, then
@@ -114,6 +114,7 @@ path: temp/agent_example/make_folder.py
 paths: temp_docx rw
 ~~~
 
+- With automatic working-folder access enabled, omit `paths` to use the working folder within your tool rights. An explicit list limits disk access to its entries. A key named `paths` inside `inputs` is ordinary script data.
 - Disk path with spaces. Write one entry per line, for example `media/clip 1.mp4 r`. Relative disk
   paths start at the working folder. Use `w` for write access and `rw` when both are required and allowed.
 - For an optional declared value, use `getattr(obj, name, default)`. Use `dir(obj)` for the declared

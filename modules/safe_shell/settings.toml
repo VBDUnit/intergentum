@@ -55,6 +55,12 @@ mode = "deny_except"
 #@ type = "list"
 exceptions = ["system_fonts"]
 
+[paths]
+#@ title = { ru = "Автоматический доступ к рабочей папке", en = "Automatic working-folder access" }
+#@ help = { ru = "При пропуске paths подключать рабочую папку в режиме, разрешённом правом на вызов.", en = "When paths is omitted, use the working folder in a mode permitted for this call." }
+#@ default = true
+auto_working_dir = true
+
 [commands]
 #@ title = { ru = "Постоянно доступные команды", en = "Always available commands" }
 always_available = ["echo", "pwd", "ls", "dir", "mkdir", "cd"]

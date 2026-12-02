@@ -7,7 +7,7 @@ from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
 from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from kernel.tools import ToolArgument
-from modules.typhon_heavy import state
+from modules.typhon_heavy import access, state
 from modules.typhon_heavy.tools import run_python
 
 
@@ -147,6 +147,11 @@ async def run_python_file(path, packages=None, attachments=None, paths=None, inp
                 # The inherited script rules already constrain this exact inner call.
                 await add_weak_rights(ctx, activity, 'run_python', 'script',
                                       [{'constraint': 'assert: const.true'}], target[0][0])
+        if paths is None and state.SETTINGS.scripts.auto_working_dir:
+            chosen = await access.automatic_paths(((caller, 'run_python_file', dict(options, path=path)),
+                                                   (activity.id, 'run_python', args)))
+            if chosen is not None:
+                args['paths'] = chosen
         # The completed answer already occupies the last slot. Forwarding delivers it on exit.
         await child(ctx, activity, 'run_python', args)
     except FileRunError as error:

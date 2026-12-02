@@ -20,6 +20,7 @@ Windows и macOS, ссылки — после разыменования) сто
 from kernel.acts import names as act_names
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.tools import NotInToolBodyError
+from kernel.modules import FUNCTION_ASYNC
 from modules.typhon_heavy import state
 from modules.typhon_heavy.host import WINDOWS
 from modules.typhon_heavy.lib.path_access import BASE_KEY
@@ -46,7 +47,7 @@ def working_dir():
 
 def bind_working_dir(payload):
     activity = state.CTX.kernel_find_activity_atomic(payload.activity_id)
-    if activity is not None and activity.tool_owner == 'typhon_heavy' and activity.tool_name == 'run_python':
+    if activity is not None and activity.tool_owner == 'typhon_heavy' and activity.tool_name in ('run_python', 'run_python_file'):
         activity.meta.set(AREA_SEMILOCAL, BASE_KEY, working_dir())
 
 
@@ -56,6 +57,16 @@ def _active_base():
     except NotInToolBodyError:
         return working_dir()
     return activity.meta.get(AREA_SEMILOCAL, BASE_KEY)
+
+
+async def automatic_paths(calls):
+    ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic('files'):
+        return None
+    if not any(fn.name == 'allowed_working_directory' and fn.function_class == FUNCTION_ASYNC
+               for fn in ctx.kernel_get_module_public_functions_atomic('files')):
+        return None
+    return await ctx.kernel_call_module_function_async('files', 'allowed_working_directory', _active_base(), calls)
 
 
 def feed_directories():

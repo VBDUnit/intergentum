@@ -19,6 +19,7 @@
 from kernel.entities.meta import AREA_SEMILOCAL
 from kernel.notifications import SEVERITY_WARNING
 from kernel.tools import NotInToolBodyError
+from kernel.modules import FUNCTION_ASYNC
 from modules.safe_shell import catalog, state
 from modules.safe_shell.lib.path_access import BASE_KEY
 from modules.safe_shell.lib.path_access.tree import DeclarationError, declarations, effective_rules, outside_projection, path_key, spell_absolute
@@ -78,6 +79,16 @@ def font_rule(declared, style):
     if root is None or path_key(root, style.windows) in declared:
         return []
     return [(root, FONTS_MODE)]
+
+
+async def automatic_paths(calls):
+    ctx = state.CTX
+    if not ctx.kernel_module_exists_atomic('files'):
+        return None
+    if not any(fn.name == 'allowed_working_directory' and fn.function_class == FUNCTION_ASYNC
+               for fn in ctx.kernel_get_module_public_functions_atomic('files')):
+        return None
+    return await ctx.kernel_call_module_function_async('files', 'allowed_working_directory', _active_base(), calls)
 
 
 def feed_directories():

@@ -250,6 +250,80 @@ class PythonScriptingStand(SkillsStandCase):
         verdict = await self.allowed_async(agent, 'load_skill', {'skill_name': SKILL})
         self.assertFalse(verdict['allowed'])
 
+    async def test_auto_paths_intersects_file_and_executor_rights(self):
+        agent = self.agent()
+        source = Path(self.workspace, 'folder_probe.py')
+        self.addCleanup(source.unlink, missing_ok=True)
+        source.write_text('import os\nprint("files", sorted(os.listdir(".")))\n'
+                          'with open("attempt.txt", "w") as f:\n    f.write("changed")')
+        attempt = Path(self.workspace, 'attempt.txt')
+        self.addCleanup(attempt.unlink, missing_ok=True)
+        restricted = {'constraint': 'assert: path.each_access\ninner:\n  assert: dict.value_asserts\n'
+                                    '  key: mode\n  inner:\n    assert: str.value_in\n    values: ["r"]'}
+        # The outer call is read-only while the worker still has read/write on its executor.
+        allow = {'constraint': 'assert: const.true'}
+        for tool, arguments in [('run_python_file', dict(path=allow, inputs=allow, paths=restricted)),
+                                ('run_python', dict(script=allow, inputs=allow, paths=allow)),
+                                ('read_file', dict(path=allow, max_len=allow, mode=allow, format=allow))]:
+            await self.grant(agent, dict(tool=tool, arguments=arguments))
+        self.allow_loud('typhon_heavy.paths_denied')
+        result = await self.call_from_feed(agent, 'run_python_file', path=source.name, inputs='paths: example rw')
+        answer = self.text(result)
+        self.assertIn('folder_probe.py', answer)
+        self.assertIn('inputs.paths', answer)
+        self.assertFalse(attempt.exists(), answer)
+        direct = await self.call_from_feed(agent, 'run_python', script=source.read_text())
+        self.assertTrue(attempt.exists(), self.text(direct))
+        self.assertEqual(attempt.read_text(), 'changed')
+
+        await self.call_module_async('roles', 'roles_set_tool_grant', agent, 'run_python_file',
+                                     dict(arguments=dict(path=allow, inputs=allow, paths={'constraint': 'assert: const.false'})),
+                                     'replace')
+        result = await self.call_from_feed(agent, 'run_python_file', path=source.name)
+        self.assertIn('FileNotFoundError', self.text(result))
+        config = importlib.import_module('modules.typhon_heavy.state').SETTINGS.scripts
+        self.addCleanup(setattr, config, 'auto_working_dir', config.auto_working_dir)
+        config.auto_working_dir = False
+        result = await self.call_from_feed(agent, 'run_python', script='import os\nprint(os.listdir("."))')
+        self.assertIn('FileNotFoundError', self.text(result))
+
+    async def test_auto_paths_reviewer_and_explicit_scope(self):
+        agent = await self.role('reviewer')
+        await self.load_skill(agent, 'files-read')
+        self.allow_loud('typhon_heavy.paths_denied')
+        source = Path(self.workspace, 'folder_probe.py')
+        self.addCleanup(source.unlink, missing_ok=True)
+        source.write_text('import os\nprint(sorted(os.listdir(".")))\n'
+                          'with open("attempt.txt", "w") as f:\n    f.write("changed")')
+        for tool, args in [('run_python_file', {'path': source.name}), ('run_python', {'script': source.read_text()})]:
+            reply = self.text(await self.call_from_feed(agent, tool, **args))
+            self.assertIn(source.name, reply)
+            self.assertFalse(Path(self.workspace, 'attempt.txt').exists(), reply)
+        for paths in (source.name + ' r', ''):
+            reply = self.text(await self.call_from_feed(agent, 'run_python', script='import os\nprint(os.listdir("."))',
+                                                       paths=paths))
+            self.assertNotIn(source.name, reply)
+            self.assertIn('Error', reply)
+
+    async def test_shell_auto_paths_modes_and_switch(self):
+        allow = {'constraint': 'assert: const.true'}
+        config = importlib.import_module('modules.safe_shell.state').SETTINGS.paths
+        self.addCleanup(setattr, config, 'auto_working_dir', config.auto_working_dir)
+        for permitted in ('w', 'r', 'none', 'rw'):
+            agent = self.agent()
+            path_rule = ('assert: path.each_access\ninner:\n  assert: dict.value_asserts\n'
+                         '  key: mode\n  inner:\n    assert: str.value_in\n    values: ["' + permitted + '"]')
+            await self.grant(agent, dict(tool='run_shell_command',
+                                         arguments=dict(line=allow, paths={'constraint': path_rule})))
+            folder = Path(self.workspace, 'shell_' + permitted)
+            config.auto_working_dir = permitted != 'rw'
+            reply = await self.call_from_feed(agent, 'run_shell_command', line='mkdir ' + folder.name)
+            self.assertEqual(folder.exists(), permitted == 'w', self.text(reply))
+            if folder.exists():
+                self.addCleanup(folder.rmdir)
+            reply = await self.call_from_feed(agent, 'run_shell_command', line='ls')
+            self.assertEqual('shell_w' in self.text(reply), permitted == 'r', self.text(reply))
+
     async def test_two_reviewers_edit_and_run_only_their_own_scripts(self):
         first, second = await self.role('reviewer'), await self.role('reviewer')
         paths = []

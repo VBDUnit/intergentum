@@ -11,6 +11,7 @@ import unicodedata
 from kernel.acts import names as act_names
 from kernel.notifications import SEVERITY_WARNING
 from kernel.entities.predicates import KIND_NON_EMPTY, MessagePredicate, SearchOptions
+from kernel.modules import FUNCTION_ASYNC
 from modules.files import feed, router, state, texts, vdisks
 from modules.files.acts import known_dir as known_dir_act
 from modules.files.acts import links as links_act
@@ -184,6 +185,33 @@ def is_virtual_path(path):
         raise PathInvalid('path must be a non-empty string')
     rendered, _clean = router.normalize(path)
     return router.target_of(canonize_path(working_dir(), rendered)).virtual
+
+
+async def allowed_working_directory(base, calls):
+    """Select one concrete declaration accepted for every call. A missing verdict grants no access."""
+    ctx = state.CTX
+    if not base or not ctx.kernel_is_absolute_path_atomic(base):
+        return None
+    if not calls or any(caller is None for caller, _, _ in calls):
+        return None
+    if not ctx.kernel_module_exists_atomic('recognizer'):
+        return None
+    api = 'recognizer_check_tool_call_async'
+    if not any(fn.name == api and fn.function_class == FUNCTION_ASYNC
+               for fn in ctx.kernel_get_module_public_functions_atomic('recognizer')):
+        return None
+    path = '"' + base.replace('"', '""') + '"'
+    for mode in ('rw', 'r', 'w'):
+        candidate = f'{path} {mode}'
+        for caller, tool, args in calls:
+            supplied = {key: value for key, value in args.items() if value is not None}
+            result = await ctx.kernel_call_module_function_async(
+                'recognizer', api, caller, tool, dict(supplied, paths=candidate))
+            if result['checked'] is not True or result['allowed'] is not True:
+                break
+        else:
+            return candidate
+    return None
 
 
 def feed_directories():

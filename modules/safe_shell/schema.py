@@ -86,7 +86,13 @@ class TextsSettings:
 
 
 @dataclasses.dataclass
+class PathSettings:
+    auto_working_dir: bool = True
+
+
+@dataclasses.dataclass
 class SafeShellSettings:
+    paths: PathSettings = dataclasses.field(default_factory=PathSettings)
     pool: PoolSettings = dataclasses.field(default_factory=PoolSettings)
     limits: LimitsSettings = dataclasses.field(default_factory=LimitsSettings)
     links: LinksSettings = dataclasses.field(default_factory=LinksSettings)
