@@ -56,7 +56,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "2d94d5bd011fe5ea0718718b58433319"
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
-"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "57d8358f0a3ee6e04579a89ff12781c4"
+"docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "f4fe88f282ec449dc3d5b588918290f3"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
 "docs_ru/canon/architecture/modules/architecture_module_gui.md" = "12c468713023436ed96d2b7e4a13b88d"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
@@ -1523,4 +1523,9 @@ files = 160
 [[history]]
 date = "2026-12-02"
 verdict = "owner-2026-12-02: пустые вложения и проверка прав при вызове тула"
+files = 160
+
+[[history]]
+date = "2026-12-02"
+verdict = "owner-2026-12-02: версии сцен, правка объектов и проверка graphics3d"
 files = 160
