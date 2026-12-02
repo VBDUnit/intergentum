@@ -104,6 +104,7 @@ critical = false
 critical = false
 
 [autocompress.files]
+".gui/about.toml" = "32bf76597b40f22a30642e1ab6562db7"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "caption.py" = "42e28394e12ed953e23c0f38cab64f23"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -120,6 +121,7 @@ critical = false
 critical = true
 
 [basic_tools.files]
+".gui/about.toml" = "ba1c3336203d51e12078de100f443049"
 ".gui/rights/settings.yaml" = "3260a918b4428013b383eccd989b545c"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -153,6 +155,7 @@ critical = true
 critical = true
 
 [bootstrap.files]
+".gui/about.toml" = "e40f89e34444f28d2b879bc43227dec8"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "handlers/__init__.py" = "8fc542cba4a4122a975ee7b707497925"
 "handlers/lifecycle.py" = "fb4c7ce1d3fdc3858e39d3e680b40cd9"
@@ -168,6 +171,7 @@ critical = true
 critical = false
 
 [budget_control.files]
+".gui/about.toml" = "d897fa1d75f37ea7f4fd8fe7413d28d2"
 ".gui/activity_settings/budget.toml" = "f4d82a121a2aacb7919e8cd63383b1f9"
 ".gui/activity_settings/budget_pressure.toml" = "a136b4e6b130a2d4fe5fda3b4b1daa2a"
 ".gui/custom_tabs/statistics/tab.toml" = "568d4a0dfbc062e12e4c216d675dc6c1"
@@ -197,6 +201,7 @@ critical = false
 critical = true
 
 [compress.files]
+".gui/about.toml" = "3c5ac02de32862d4c2aead6f6598fc5c"
 ".gui/activity_menu/compress.toml" = "103348d429b213ab52b02e16d98603ca"
 ".gui/rights/compress.yaml" = "6ebcc347943876461b073f620e093ddb"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
@@ -228,6 +233,7 @@ critical = true
 critical = false
 
 [diag_smoke.files]
+".gui/about.toml" = "4defebe4a22b08292785ccce394c34af"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "examples/echo/scenario.toml" = "539e94da3520ab686c3d9a05692a5723"
 "examples/media_and_archives/scenario.toml" = "2dbfc4b1f90fe2fc9897967109753e51"
@@ -411,6 +417,7 @@ critical = false
 critical = false
 
 [download.files]
+".gui/about.toml" = "a4968521177b839d956fd79d417a518c"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "browser.py" = "59e7b70cd315927ff42d920d870e6bf1"
 "common.py" = "6aa50c87d430941e74623583ccaaa6d7"
@@ -589,6 +596,7 @@ critical = true
 critical = true
 
 [forwarding.files]
+".gui/about.toml" = "de88bfe316659ae4a64522fc5a4a4f28"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "banks/empty_feed_stub.toml" = "e28c917e4696249f05e2cc4a61632eeb"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -596,7 +604,7 @@ critical = true
 "main.py" = "c844c68cd36d2cacea3ff1aea0eb51f1"
 "reflex.py" = "b525c642bbf62cde32a68a3febaf44f0"
 "schema.py" = "93d6c98bae8edb0ecc1684a0cf805db1"
-"settings.toml" = "426ed28ab64f223ea33ac8fce8c34a4d"
+"settings.toml" = "fcc79522634d0d20b112c7ff48447db2"
 "state.py" = "4fca2d082b13689fb6565b1ab68c428f"
 "stub.py" = "661bc5a4fa662f2f07254537d4bc3465"
 
@@ -964,6 +972,7 @@ critical = false
 critical = false
 
 [graphs.files]
+".gui/about.toml" = "9478a76c3369710f33200ef5d22ed937"
 ".gui/rights/graphs.yaml" = "6fa7a1babd01b375666891c1a399b7e2"
 ".gui/tool_views/node/view.toml" = "f4b265dc39459e3a520eea89a54c0c5f"
 ".skills/how-to-make-static-graph/SKILL.md" = "032b837ede82963aca4980f5a7c08a80"
@@ -1579,6 +1588,7 @@ critical = false
 critical = false
 
 [hints.files]
+".gui/about.toml" = "dbfac6dcafc542cfe08ce4a19d77f8e5"
 ".gui/activity_settings/hints.toml" = "03bbe126a2b9bfb6a08f173d5559cce7"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -1604,6 +1614,7 @@ critical = false
 critical = true
 
 [idle_guard.files]
+".gui/about.toml" = "29732d5ca1405203b1f4b1d670045112"
 ".gui/activity_settings/guard.toml" = "a6145f5a3928f6b6a3388a1f3e8f20f3"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "banks/texts.toml" = "075ab75b5ddaf989afa38226aaa84599"
@@ -1729,6 +1740,7 @@ critical = false
 critical = true
 
 [inference.files]
+".gui/about.toml" = "1cb22dc8595d473268abbb972ce31d5e"
 ".gui/activity_menu/generation.toml" = "1f43bcc76881b9c355daabb11481720c"
 ".gui/activity_settings/inference.toml" = "712701dbf1af128f49231445af91dd4c"
 ".gui/texts.toml" = "379e2662d2a721f4a3b16b121d63c248"
@@ -1825,6 +1837,7 @@ critical = true
 critical = true
 
 [inference_effectors.files]
+".gui/about.toml" = "8e8f5592da6b7397ca7ea8ab70634775"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "effectors/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "effectors/llm.py" = "98d092e3f93300c487cadb68353f58ab"
@@ -1924,6 +1937,7 @@ critical = true
 critical = false
 
 [mcp_server.files]
+".gui/about.toml" = "9f38a63712d73ffd5f21ffba4539ca85"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "codec.py" = "adf2eca1927897ba4a802a457755d3fc"
 "config.py" = "9c0cc3ce5760af897360d1c49f0fb523"
@@ -2027,6 +2041,7 @@ critical = true
 critical = true
 
 [net.files]
+".gui/about.toml" = "f76eab68ce566e0791d4d61d1ebd2329"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "acts/__init__.py" = "a0deaf0f8aff0494c97a8d4fa385f583"
 "acts/client/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
@@ -2119,6 +2134,7 @@ critical = true
 critical = true
 
 [process_manager.files]
+".gui/about.toml" = "9a746dbba36597812fcb28f9885dbcc4"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "acts/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "acts/process.py" = "21e9b4e52ec6203d1d57d1a63adc1bc9"
@@ -2144,6 +2160,7 @@ critical = true
 critical = true
 
 [python_scripts.files]
+".gui/about.toml" = "a0242c75effd0ce76753fd367e1fda22"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "access.py" = "f8f6afeff5df7cf6dc9992b9d453e2f3"
 "catalog.py" = "9d6a36dec30301363c09d74b3bc3616a"
@@ -2182,6 +2199,7 @@ critical = true
 critical = true
 
 [recognizer.files]
+".gui/about.toml" = "406f4ffa3c3928ef6fb0a98fb203bc22"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/message.py" = "c1c8f77a0a83aae199f9b0d7fd0333eb"
@@ -2237,6 +2255,7 @@ critical = true
 critical = false
 
 [recorder.files]
+".gui/about.toml" = "b7d8d068ecdf849baf74e31f5fe88482"
 ".gui/activity_menu/debug.toml" = "a30e44be338bf2da6f799411b827b114"
 ".gui/custom_tabs/timeline/tab.toml" = "bf11924b645ce0954bc92f38c4cc3574"
 ".gui/files_tree.toml" = "da087cfe2905be4b7065896926ecb128"
@@ -2282,6 +2301,7 @@ critical = false
 critical = true
 
 [roles.files]
+".gui/about.toml" = "7040cd6b185c4bf6e40da4c906e43197"
 ".gui/activity_menu/rights.toml" = "c9153eee49c6cbccac3d77473089c588"
 ".gui/activity_settings/rights.toml" = "ed858bcb4a08691d3147d405cff133a8"
 ".gui/palettes/roles.toml" = "bd1aea0b958572f7fd038a49c6692a3b"
@@ -2336,6 +2356,7 @@ critical = true
 critical = true
 
 [safe_shell.files]
+".gui/about.toml" = "5f22ec05a2aa4e3c271a1226f71d9739"
 ".safe_shell/patch.py" = "bb6453c740f45bbfe7cbdc9cfe92316d"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "access.py" = "d662b6d72c38899798a9aee267582e5e"
@@ -2428,6 +2449,7 @@ critical = true
 critical = false
 
 [search.files]
+".gui/about.toml" = "a11426e655a6b3592c7d1310712cc8fd"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "handlers/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "handlers/lifecycle.py" = "a22352bc79b649692be5f50868958164"
@@ -2452,6 +2474,7 @@ critical = false
 critical = true
 
 [shell_commands.files]
+".gui/about.toml" = "b0201f7a9d2cdfc7039a7a72abdf7b22"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/command_shape.py" = "41a6e1e90db62ab4bc7e1e25fe7289a8"
@@ -2478,6 +2501,7 @@ critical = true
 critical = true
 
 [skills.files]
+".gui/about.toml" = "b4a14ef932a824cbe2bff23a0b2b5e69"
 ".gui/activity_settings/skills.toml" = "747ce9c4307798b987b638cbd00599a0"
 ".gui/palettes/skills.toml" = "6b1186617951047f88bef28fdb60da50"
 ".gui/rights/skills.yaml" = "cc0cd82f7a05a6877b344d714d4fff87"
@@ -2522,6 +2546,7 @@ critical = true
 critical = true
 
 [typhon_heavy.files]
+".gui/about.toml" = "5ba2cbdfab9243b9def9f6baa743005e"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "access.py" = "733b525d665234435992bcaebf61e229"
 "catalog.py" = "6a6b6453320f56141e480a7e00a987d7"
@@ -2638,6 +2663,7 @@ critical = true
 critical = true
 
 [typhon_light.files]
+".gui/about.toml" = "77ddd08eb48c9f93283ebb925053eba7"
 "[rule]" = "c79bfbec8402fcc5243ad92d7ce68d96"
 "assertions/__init__.py" = "7882a9d88f1fb98cb022311aada2da74"
 "assertions/code.py" = "b54e0853e41ab08b218b1fa2eb9a9037"
@@ -2728,6 +2754,7 @@ critical = true
 critical = false
 
 [universal_access.files]
+".gui/about.toml" = "ed8f5a9ca14439d86cb3d95a121be8b5"
 ".roles/research_compiler.md" = "deaddda12096883117e8a3fceff0db4e"
 ".roles/research_large.md" = "6a146942ea622022329ed5a8a851d280"
 ".roles/research_large_collision_finder.md" = "804b4f7f321a0531c471f8cd657611f2"

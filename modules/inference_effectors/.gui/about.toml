@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Обработка контента инференсом", en = "Inference-based content processing" }
+summary = { ru = "Передаёт контент модели для преобразования в текст или численной оценки.", en = "Sends content to a model for text conversion or numeric scoring." }

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Загрузки", en = "Downloads" }
+summary = { ru = "Скачивает данные по ссылке в файл или прямо в ответ тула.", en = "Downloads data from a URL to a file or directly into a tool reply." }

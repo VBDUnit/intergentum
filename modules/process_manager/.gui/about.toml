@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Управление процессами", en = "Process management" }
+summary = { ru = "Показывает процессы ОС и позволяет завершать их, менять приоритет и назначать ядра процессора.", en = "Lists operating system processes and provides controls for termination, priority and CPU affinity." }

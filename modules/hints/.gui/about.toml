@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Подсказки агентам", en = "Agent hints" }
+summary = { ru = "Добавляет напоминания к входящим сообщениям агента.", en = "Adds reminders to an agent’s incoming messages." }

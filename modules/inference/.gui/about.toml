@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Инференс", en = "Inference" }
+summary = { ru = "Формирует запросы к моделям из ленты агента и записывает ответы в ленту.", en = "Builds model requests from an agent’s feed and writes the replies back to it." }

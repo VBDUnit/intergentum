@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Сервер MCP", en = "MCP server" }
+summary = { ru = "Принимает запросы клиентов MCP через ленту инструментальной активности.", en = "Handles MCP client requests through a tool activity’s feed." }

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Сжатие контекста", en = "Context compression" }
+summary = { ru = "Применяет политики сжатия к сообщениям в ленте.", en = "Applies compression policies to messages in a feed." }

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Сетевые протоколы", en = "Network protocols" }
+summary = { ru = "Предоставляет сетевые операции для HTTP, TCP и WebSocket.", en = "Provides network operations for HTTP, TCP and WebSocket." }

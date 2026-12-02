@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Распознавание вызовов тулов и проверка прав", en = "Tool call recognition and permission checks" }
+summary = { ru = "Находит вызов тула в тексте и проверяет права агента перед запуском.", en = "Detects a tool call in text and checks the agent’s permissions before execution." }

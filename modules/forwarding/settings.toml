@@ -2,6 +2,9 @@
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 # Модуль пересылки последнего сообщения (архитектура модуля forwarding §13).
 # Ключ верхнего уровня — до секций (TOML): белый список меты (арх §13).
+#@ title = { ru = "Пересылка ответа", en = "Reply forwarding" }
+#@ help = { ru = "Когда активность завершается, модуль пересылает её последнее сообщение той активности, которая её запустила. Если получатель уже завершился, сообщение получает ближайший активный предок. Так ответ тула возвращается агенту, который его вызвал, а результат работы субагента — агенту, который его создал.", en = "When an activity ends, the module forwards its final message to the activity that started it. If the recipient has already ended, the message goes to the nearest active ancestor. This is how a tool’s reply reaches the agent that called it and a subagent’s result reaches the agent that created it." }
+
 #@ title = { ru = "Переносимые ключи меты", en = "Carried meta keys" }
 #@ help = { ru = "Ключи меты последнего сообщения, которые переезжают в доставленное. Только глобальные ключи: ключ другой области ядро перепишет на владельца-пересылку.", en = "Meta keys of the last message carried into the delivered one. Global keys only: a key of another area would be re-owned by the forwarding module." }
 #@ type = "list"

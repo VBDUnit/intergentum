@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
+title = { ru = "Безопасные выражения и регулярки TyphonLight", en = "Safe TyphonLight expressions and regex" }
+summary = { ru = "Вычисляет выражения и обрабатывает регулярные выражения в песочнице TyphonLight.", en = "Evaluates expressions and processes regular expressions in the TyphonLight sandbox." }
