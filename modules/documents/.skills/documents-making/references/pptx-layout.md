@@ -18,6 +18,7 @@ Give each source a descriptive clickable label. In slide markup use
 `run.hyperlink.address = url` on the text run containing the label. Reopen the saved presentation and
 read the address back. A rendered slide shows the label but cannot verify the destination.
 
+For a closing slide with resources, the `documents-qr` skill gives a standalone recipe.
 For a projected or printed slide, add a QR code when someone in the audience would benefit from opening
 a particular source, demo or handout on their phone. Prefer one code; use at most three per slide. For a
 long source list, link the individual sources in the deck and use one QR for a verified collection URL

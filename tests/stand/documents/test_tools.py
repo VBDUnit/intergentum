@@ -634,6 +634,45 @@ class ReadingStand(DocumentsStandCase):
         export, = await self.answer('convert_document', file_path=source, to='markdown')
         self.assertIn(b'Label', await self.body(export))
 
+    async def test_authored_sheet_links_survive_creation_and_append(self):
+        target = 'https://example.org/book?first=1&amp;second=2'
+        body = (f'<p><a href="{target}">Report</a></p>'
+                '<table at="A2"><tr><td><a href="#One!A1">Home</a></td>'
+                f'<td><a href="{target}">Same source</a></td></tr></table>'
+                '<md at="A3">| [Index](https://example.org/index) |</md>')
+        made = await self.answer('create_document', content='<workbook><sheet name="One">'
+                                 + body + '</sheet></workbook>', format='xlsx')
+        appended = await self.answer('edit_document', file_path=(made[-1],),
+                                     at='add-sheet:Two', content=body)
+        data = await self.body(appended[-1])
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            for n in (1, 2):
+                sheet = ET.fromstring(package.read(f'xl/worksheets/sheet{n}.xml'))
+                rels = ET.fromstring(package.read(f'xl/worksheets/_rels/sheet{n}.xml.rels'))
+                targets = {r.get('Id'): r.get('Target') for r in rels
+                           if r.get('Type').endswith('/hyperlink') and r.get('TargetMode') == 'External'}
+                links = {a.get('ref'): a for a in sheet.findall('./{*}hyperlinks/{*}hyperlink')}
+                self.assertEqual(set(links), {'A1', 'A2', 'B2', 'A3'})
+                self.assertEqual(links['A2'].get('location'), 'One!A1')
+                for address in ('A1', 'B2', 'A3'):
+                    rid, = [v for k, v in links[address].attrib.items() if k.endswith('}id')]
+                    self.assertEqual(targets[rid], 'https://example.org/index' if address == 'A3'
+                                     else 'https://example.org/book?first=1&second=2')
+        html = await self.text('read_document', file_path=(appended[-1],), pages='2', format='html')
+        self.assertEqual({''.join(a.itertext()) for a in ET.fromstring(html).iter('a')},
+                         {'Index', 'Same source', 'Report', 'Home'})
+
+    async def test_sheet_cell_with_two_destinations_preserves_labels_and_warns(self):
+        markup = ('<workbook><sheet name="One"><p><a href="https://example.org/1">One</a>'
+                  ' and <a href="https://example.org/2">Two</a></p></sheet></workbook>')
+        note, made = await self.answer('create_document', content=markup, format='xlsx')
+        self.assertIn('A1', note.text)
+        self.assertIn('one hyperlink destination', note.text)
+        html = await self.text('read_document', file_path=(made,), format='html')
+        root = ET.fromstring(html)
+        self.assertIn('One and Two', ''.join(root.itertext()))
+        self.assertEqual(root.findall('.//a'), [])
+
     async def test_authored_slide_links_are_owned_by_the_slide(self):
         target = 'https://example.org/a?x=1&amp;y=2'
         def link(label):
@@ -1802,6 +1841,17 @@ class PagesStand(DocumentsStandCase):
 
 
 class DrawingStand(DocumentsStandCase):
+    async def test_generated_qr_scans_from_rendered_presentation(self):
+        target = 'https://example.org/report'
+        qr, = await self.answer('generate_qr', data=target)
+        body = (f'<presentation><slide><img src="{qr.visible_name}" '
+                'style="position:absolute;left:48pt;top:48pt;width:120pt;height:120pt"/>'
+                f'<p><a href="{target}">Report</a></p></slide></presentation>')
+        made = await self.answer('create_document', content=body, format='pptx', objects=(qr,))
+        slide, = await self.answer('render_page', file_path=(made[-1],), page='1', format='png', dpi='120')
+        self.assertEqual(slide.type_hint, 'image/png')
+        self.assertIn(target, await self.text('read_qr', image=(slide,)))
+
     async def test_charts_formula_codes_and_reading_qr(self):
         chart = await self.answer('plot_chart', data='x: [1, 2, 3]\ny: [3, 1, 2]', type='plot')
         self.assertEqual(chart[0].type_hint, 'image/png')

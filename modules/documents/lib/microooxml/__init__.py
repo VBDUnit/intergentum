@@ -10488,14 +10488,15 @@ def _pt(value):
 # --------------------------------------------------------------------------
 class SheetCell:
     """Ячейка листа: значение, тип, стиль-индекс, слияние."""
-    __slots__ = ("value", "kind", "xf", "rowspan", "colspan")
+    __slots__ = ("value", "kind", "xf", "rowspan", "colspan", "href")
 
-    def __init__(self, value, kind, xf=0, rowspan=1, colspan=1):
+    def __init__(self, value, kind, xf=0, rowspan=1, colspan=1, href=None):
         self.value = value
         self.kind = kind
         self.xf = xf
         self.rowspan = rowspan
         self.colspan = colspan
+        self.href = href
 
 
 def _kids(node, tag):
@@ -10541,6 +10542,7 @@ def _place_table(table, origin_col, origin_row, cells, merges, grid, styles,
             # тип: сначала CSS -x-type, затем классификация md
             css = grid.style_for(col, row, budget) if grid else {}
             rich = None
+            links = set()
             if cell.style:
                 # вычисленный стиль ячейки (ir_boxes: свой у <td> +
                 # наследуемое от <tr>, <table> и выше) поверх сетки стилей —
@@ -10554,18 +10556,25 @@ def _place_table(table, origin_col, origin_row, cells, merges, grid, styles,
                     if bg is not None:
                         css["background"] = bg
             kind, value = _resolve_kind(cell, css, formula_mode, "%s%d" % (num_to_col(col), row))
+            address = "%s%d" % (num_to_col(col), row)
             if cell.paras is not None:
-                address = "%s%d" % (num_to_col(col), row)
-                css, rich = _x_format_text(cell.paras, css, flow, kind=kind, address=address)
+                css, rich = _x_format_text(cell.paras, css, flow, links, kind=kind, address=address)
                 if "\n" in cell.value:
                     css = dict(css, **{"white-space": "normal"})
+            elif kind == "text" and cell.kind == "auto" and "[" in value:
+                segments = list(_inline_segments(value))
+                links.update(target.href for _, _, _, _, target in segments
+                             if isinstance(target, _MdLink))
+                if links:
+                    value = "".join(text for text, *_ in segments)
             xf = styles.cell_xf(_merge_align(css, cell.align))
             if value != "" or kind == "formula":
                 if kind == "text":
                     value = str(shared.intern_rich(rich) if rich
                                 else shared.intern(value))
             cells[(col, row)] = SheetCell(value, kind, xf,
-                                     cell.rowspan, cell.colspan)
+                                     cell.rowspan, cell.colspan,
+                                     _cell_href(links, address, budget))
             if cell.rowspan > 1 or cell.colspan > 1:
                 merges.append((col, row, col + cell.colspan - 1,
                                row + cell.rowspan - 1))
@@ -10641,7 +10650,15 @@ def _x_font_xml(style, *, rich):
     return "".join(parts)
 
 
-def _x_format_text(paras, css, flow, *, kind="text", address=None):
+def _cell_href(links, address, budget):
+    if len(links) > 1:
+        warnings_of(budget).add(UNSUPPORTED, "xlsx", address,
+                               "a cell supports one hyperlink destination; kept the text only")
+        return None
+    return next(iter(links), None)
+
+
+def _x_format_text(paras, css, flow, links, *, kind="text", address=None):
     """Применить шрифт к ячейке или подготовить форматированные фрагменты строки."""
     pieces = []
     base_font = {prop: css[prop] for prop in _X_TEXT if prop in css}
@@ -10668,6 +10685,9 @@ def _x_format_text(paras, css, flow, *, kind="text", address=None):
                     UNSUPPORTED, "xlsx", "<%s>" % r.kind,
                     "inside a cell: not supported, skipped")
                 continue
+            if r.link is not None:
+                location = r.link.attrs.get("data-location")
+                links.add("#" + location if location else r.link.attrs["href"])
             font = dict(base_font)
             font.update((prop, r.style[prop]) for prop in _X_TEXT if prop in r.style.origins)
             if first_font is None:
@@ -10704,7 +10724,8 @@ def _place_para(para, row, cells, styles, shared, flow):
         if mark.marker:
             prefix = ("%d. " % mark.number) if mark.ordered else "\u2022 "
         css["-x-indent"] = mark.level + 1
-    css, rich = _x_format_text([para], css, flow)
+    links = set()
+    css, rich = _x_format_text([para], css, flow, links)
     text = None
     if rich is None:
         text = "".join("\n" if r.kind == "br" else r.text
@@ -10718,7 +10739,7 @@ def _place_para(para, row, cells, styles, shared, flow):
     xf = styles.cell_xf(css)
     idx = (shared.intern_rich(rich) if rich is not None
            else shared.intern(prefix + text))
-    cells[(1, row)] = SheetCell(str(idx), "text", xf, 1, 1)
+    cells[(1, row)] = SheetCell(str(idx), "text", xf, href=_cell_href(links, "A%d" % row, flow.budget))
 
 
 _ALIGN_CH = {"l": "left", "r": "right", "c": "center"}
@@ -10827,6 +10848,24 @@ def _rows_xml(cells, max_col, max_row, grid, styles, budget, shared):
         cells_xml = "".join(_cell_xml(c, row, cols[c], shared) for c in sorted(cols))
         out.append('<row r="%d"%s>%s</row>' % (row, h_attr, cells_xml))
     return "".join(out)
+
+
+def _sheet_hyperlinks(cells, owner, pkg, budget):
+    entries = []
+    rels = {}
+    for (col, row), cell in cells.items():
+        budget.stress(1)
+        href = cell.href
+        if not href:
+            continue
+        if href.startswith("#"):
+            target = 'location="%s"' % _esc_attr(href[1:])
+        else:
+            if href not in rels:
+                rels[href] = pkg.add_rel(owner, pkg.next_rid(owner), "hyperlink", href, "External")
+            target = 'r:id="%s"' % rels[href]
+        entries.append('<hyperlink ref="%s%d" %s/>' % (num_to_col(col), row, target))
+    return "<hyperlinks>%s</hyperlinks>" % "".join(entries) if entries else ""
 
 
 def _sheet_xml(cells, merges, max_col, max_row, freeze, grid, styles, budget, shared, tail):
@@ -11135,7 +11174,7 @@ def _write_sheet_part(sheet, n, pkg, flow, shared, styles, *,
                  for node, bounds in named_tables]
     tail = ('<drawing r:id="%s"/>' % draw_rid) if draw_rid else ""
     bands, print_drawing = _sheet_bands(sheet, sml_part, pkg, flow, blobs, images)
-    tail = bands + tail + print_drawing
+    tail = _sheet_hyperlinks(cells, sml_part, pkg, budget) + bands + tail + print_drawing
     if table_ids:
         tail += '<tableParts count="%d">%s</tableParts>' % (len(table_ids), "".join(
             '<tablePart r:id="%s"/>' % rid for rid in table_ids))
