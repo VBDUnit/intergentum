@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
-title: "FMAOS — Fractal Multimodal Agentic Operating System"
+title: "Intergentum"
 authors:
   - family-names: Moskvin
     given-names: Dmitry
@@ -8,5 +8,5 @@ authors:
 version: 0.0.1-design
 date-released: 2026-09-22
 license: Apache-2.0
-repository-code: "https://github.com/VBDUnit/fmaos"
+repository-code: "https://github.com/VBDUnit/intergentum"
 abstract: "An agentic operating system: kernel with feeds, blocks, acts, events and snapshots; modules as programs on top; emergent tool-calling mechanics; multimodal content; fractal rooms (the system runs itself as a tool)."
