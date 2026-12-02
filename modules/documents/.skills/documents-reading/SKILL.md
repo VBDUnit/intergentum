@@ -46,6 +46,8 @@ Write your script once with `write_file` in the temporary folder your role permi
 - For a precise Office property, open the saved file with Documents and inspect the relevant object's
   `element`. The `office_xml` section of `describe_package` documents namespace-aware child lookup and
   attribute reads. `partname` identifies the package part, and `related_part(rid)` follows its internal XML links.
+  In PowerPoint, `slide.slide_layout.slide_master.element.related_part_by_type("theme")` opens
+  the base theme for that slide. A presentation can contain several masters.
 - `render_page(file_path=…, page="2", format="layout")` — check one rendered page as text. Use its view page number. Word reports computed PAGE fields in headers and footers. Excel identifies the source sheet. The bounds check covers unclipped text origins and image corners. Use an image for other placement questions.
 - `render_page`, `render_pages`, `render_pages_overview` — pages as pictures, to see the layout.
 - `read_qr` — read QR codes and barcodes on a page or a picture.

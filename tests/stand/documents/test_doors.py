@@ -309,6 +309,88 @@ print("verified units and colors")
 """, 'Documents')
         self.assertIn('verified units and colors', result)
 
+    async def test_theme_follows_slide_layout_and_master(self):
+        path = self.work + '/theme.pptx'
+        result = await self.run_script(f"""
+p = pptx.Presentation()
+slide = p.slides.add_slide(p.slide_layouts[0])
+def accent(slide):
+    theme = slide.slide_layout.slide_master.element.related_part_by_type("theme")
+    return theme.find("a:themeElements").find("a:clrScheme").find("a:accent1").find("a:srgbClr")
+accent(slide).set("val", "13579B")
+p.save({path!r})
+p = pptx.Presentation({path!r})
+assert accent(p.slides[0]).get("val") == "13579B"
+print("verified master theme")
+""", 'Documents')
+        self.assertIn('verified master theme', result)
+
+    async def test_default_layout_uses_master_order_in_presentation(self):
+        path = self.work + '/masters.pptx'
+        await self.run_script(f"pptx.Presentation().save({path!r})", 'Documents')
+        with zipfile.ZipFile(path) as archive:
+            parts = {name: archive.read(name) for name in archive.namelist()}
+
+        # A second master with one layout and its own theme. Its relationship
+        # comes last, while its entry in the presentation comes first.
+        def update(name, change):
+            root = ET.fromstring(parts[name])
+            change(root)
+            parts[name] = ET.tostring(root, encoding="utf-8")
+
+        def prepend_master(root):
+            listing = root.find('{*}sldMasterIdLst')
+            old = listing[0]
+            key = next(k for k in old.attrib if k.endswith('}id'))
+            listing.insert(0, ET.Element(old.tag, {'id': '2147483700', key: 'rIdCustomMaster'}))
+
+        update('ppt/presentation.xml', prepend_master)
+        def add_master_rel(root):
+            original = next(child for child in root if child.get('Type').endswith('/slideMaster'))
+            ET.SubElement(root, original.tag, Id='rIdCustomMaster', Type=original.get('Type'),
+                          Target='slideMasters/custom.xml')
+
+        update('ppt/_rels/presentation.xml.rels', add_master_rel)
+        copies = {'ppt/slideMasters/slideMaster1.xml': 'ppt/slideMasters/custom.xml',
+                  'ppt/slideLayouts/slideLayout1.xml': 'ppt/slideLayouts/custom.xml',
+                  'ppt/theme/theme1.xml': 'ppt/theme/custom.xml'}
+        types = ET.fromstring(parts['[Content_Types].xml'])
+        for original, copy in copies.items():
+            parts[copy] = parts[original]
+            entry = next(child for child in types if child.get('PartName') == '/' + original)
+            ET.SubElement(types, entry.tag, ContentType=entry.get('ContentType'), PartName='/' + copy)
+        parts['[Content_Types].xml'] = ET.tostring(types)
+        def first_layout_only(root):
+            listing = root.find('{*}sldLayoutIdLst')
+            del listing[1:]
+        update('ppt/slideMasters/custom.xml', first_layout_only)
+        update('ppt/slideLayouts/custom.xml', lambda root: root.find('{*}cSld').set('name', 'Custom layout'))
+        rels = ET.fromstring(parts['ppt/slideMasters/_rels/slideMaster1.xml.rels'])
+        for rel in list(rels):
+            if rel.get('Target').endswith(('/slideLayout1.xml', '/theme1.xml')):
+                rel.set('Target', rel.get('Target').rsplit('/', 1)[0] + '/custom.xml')
+            else:
+                rels.remove(rel)
+        parts['ppt/slideMasters/_rels/custom.xml.rels'] = ET.tostring(rels)
+        parts['ppt/slideLayouts/_rels/custom.xml.rels'] = parts[
+            'ppt/slideLayouts/_rels/slideLayout1.xml.rels'].replace(b'slideMaster1.xml', b'custom.xml')
+        with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for name, data in parts.items():
+                archive.writestr(name, data)
+
+        result = await self.run_script(f"""
+p = pptx.Presentation({path!r})
+assert p.slide_layouts[0].name == "Custom layout"
+slide = p.slides.add_slide(p.slide_layouts[0])
+p.save({path!r})
+p = pptx.Presentation({path!r})
+master = p.slides[0].slide_layout.slide_master
+assert master.element.related_part_by_type("theme").partname == "ppt/theme/custom.xml"
+assert p.slide_masters[1].element.related_part_by_type("theme").partname == "ppt/theme/theme1.xml"
+print("verified ordered masters")
+""", 'Documents')
+        self.assertIn('verified ordered masters', result)
+
     async def test_sheet_hyperlink_edits_and_copies_use_owner_relationships(self):
         path = self.work + '/links.xlsx'
         result = await self.run_script(f"""

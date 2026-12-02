@@ -713,16 +713,24 @@ class OfficeXmlElement:
 
     @typhon_visible("Follow an internal relationship from this part, for example a worksheet's table or drawing r:id.")
     def related_part(self, rid: str) -> "OfficeXmlElement":
+        return self._related_xml(rid, False)
+
+    @typhon_visible("Follow an internal Office relationship by role, e.g. master.element.related_part_by_type('theme').")
+    def related_part_by_type(self, role: str) -> "OfficeXmlElement":
+        return self._related_xml(role, True)
+
+    def _related_xml(self, key, by_type):
         owner = self._live()
         if owner.document is None:
             _отказ("attach this element to an Office part before following a relationship")
         package = owner.document._живой()
-        part = package.цель(self.partname, rid)
+        source = self.partname
+        part = package.пакет.related_part(source, key) if by_type else package.цель(source, key)
         if not part or not package.есть(part):
-            _отказ("no internal part for relationship %s in %s" % (rid, self.partname))
+            _отказ("no internal part for relationship %s in %s" % (key, source))
         mime = package.пакет.content_type_of(part) or ""
         if not (mime.endswith("+xml") or mime in ("text/xml", "application/xml")):
-            _отказ("relationship %s points to a non-XML part: %s" % (rid, part))
+            _отказ("relationship %s points to a non-XML part: %s" % (key, part))
         if isinstance(owner.document, Workbook):
             book = owner.document
             sheet = next((ws for ws in book.worksheets if ws._часть == part), None)
@@ -8198,6 +8206,12 @@ class SlideShapes:
             '</p:graphicFrame>' % (n, n - 1, X, Y, W, H, _C, _C, rid))
 
 
+def _фигуры_части(пакет, часть):
+    if часть is None:
+        return []
+    return [у for у in дети(_дерево_фигур(пакет.корень(часть))) if _имя_тега(у) in _ТЕГИ_ФИГУР]
+
+
 @typhon_type
 class Slide:
     """Слайд: часть ppt/slides/slideN.xml."""
@@ -8220,28 +8234,16 @@ class Slide:
         return self._пр._живой().корень(self._часть)
 
     def _макет(self):
-        for _r, тип, цель, _м in self._пр._живой().отношения(self._часть):
-            if тип.endswith("/slideLayout"):
-                return _путь_цели(self._часть, цель)
-        return None
+        return self._пр._живой().пакет.related_part(self._часть, "slideLayout")
 
     def _макет_узлы(self):
-        макет = self._макет()
-        if макет is None:
-            return []
-        return [у for у in дети(_дерево_фигур(self._пр._живой().корень(макет)))
-                if _имя_тега(у) in _ТЕГИ_ФИГУР]
+        return _фигуры_части(self._пр._живой(), self._макет())
 
     def _мастер_узлы(self):
-        макет = self._макет()
-        if макет is None:
-            return []
         пакет = self._пр._живой()
-        for _r, тип, цель, _м in пакет.отношения(макет):
-            if тип.endswith("/slideMaster"):
-                return [у for у in дети(_дерево_фигур(пакет.корень(_путь_цели(макет, цель))))
-                        if _имя_тега(у) in _ТЕГИ_ФИГУР]
-        return []
+        макет = self._макет()
+        мастер = пакет.пакет.related_part(макет, "slideMaster") if макет else None
+        return _фигуры_части(пакет, мастер)
 
     @typhon_visible("Shapes of the slide: title, add_textbox, add_picture…; for shape in slide.shapes.")
     @property
@@ -8394,6 +8396,19 @@ class SlideLayout:
     def _макет_узлы(self):
         return []
 
+    def _мастер_узлы(self):
+        пакет = self._пр._живой()
+        return _фигуры_части(пакет, пакет.пакет.related_part(self._часть, "slideMaster"))
+
+    @typhon_visible("Master owning this layout. Follow slide_master.element.related_part_by_type('theme') for its theme.")
+    @property
+    def slide_master(self) -> "SlideMaster":
+        пакет = self._пр._живой()
+        часть = пакет.пакет.related_part(self._часть, "slideMaster")
+        if not часть or not пакет.есть(часть):
+            _отказ("layout %s has no slide master" % self._часть)
+        return SlideMaster(self.milieu, self._пр, часть)
+
     @typhon_visible("Layout name such as 'Title Slide' or 'Blank'.")
     @property
     def name(self) -> str:
@@ -8544,9 +8559,13 @@ class Presentation:
         return [Slide(self.milieu, self, пакет.цель(self._главная, атр(у, "r:id")),
                       int(атр(у, "id", "0") or 0)) for у in дети(список, "p:sldId")]
 
+    def _части_списка(self, владелец, роль, список, элемент):
+        пакет = self._живой()
+        editor = _ooxml.OoxmlEditor(пакет.пакет, "pptx", пакет.мост, False)
+        return _либа(editor._presentation_refs, владелец, роль, список, элемент)
+
     def _мастера(self):
-        return [_путь_цели(self._главная, ц) for _r, т, ц, _м in
-                self._живой().отношения(self._главная) if т.endswith("/slideMaster")]
+        return self._части_списка(self._главная, "slideMaster", "sldMasterIdLst", "sldMasterId")
 
     def _новый_слайд(self, макет):
         пакет = self._живой()
@@ -8665,12 +8684,8 @@ class SlideLayouts:
         self._master = master
 
     def _layouts(self):
-        package = self._presentation._живой()
-        ids = package.корень(self._master).first_ns(_XML_NS_MAP["p"], "sldLayoutIdLst")
-        nodes = дети(ids, "p:sldLayoutId") if ids is not None else []
-        self.milieu.organism.stress(1 + len(nodes))
-        return [SlideLayout(self.milieu, self._presentation, package.цель(self._master, атр(node, "r:id")))
-                for node in nodes]
+        parts = self._presentation._части_списка(self._master, "slideLayout", "sldLayoutIdLst", "sldLayoutId")
+        return [SlideLayout(self.milieu, self._presentation, part) for part in parts]
 
     @typhon_iter
     def _iter(self):
@@ -10421,7 +10436,7 @@ _ГРУППЫ = {
         "PptxChart": None, "ChartTitle": None, "ChartLegend": None,
         "Slide": ["background", "slide_id", "name", "has_notes_slide", "slide_layout"],
         "SlideBackground": None,
-        "SlideLayout": ["placeholders"], "SlideMaster": None,
+        "SlideLayout": ["placeholders", "slide_master"], "SlideMaster": None,
         "Slides": ["index", "get"], "SlideShapes": ["placeholders"],
         "Presentation": ["slide_masters", "core_properties", "close"],
         "PlaceholderFormat": None,

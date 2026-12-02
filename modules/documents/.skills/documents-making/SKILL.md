@@ -2473,6 +2473,11 @@ and `insert` or `append` for newly created elements. Use `partname` to identify 
 part and `related_part(rid)` to follow an internal XML relationship, for example to a native Excel
 table or a drawing. Reading `ws["Z99"].element` yields None for an absent cell. Use `ensure_element()` when you intend to create it. In PowerPoint, `shape.element.find("p:spPr")` inspects the shape's own properties. A placeholder can inherit geometry from its layout. Use the high-level API for values, formatting and image insertion.
 
+For the base theme of a PowerPoint slide, use
+`slide.slide_layout.slide_master.element.related_part_by_type("theme")`.
+The theme can be shared by several slides. Editing its accent colors changes the palette available
+to every slide using that theme. To change one shape, set its own fill or text color instead.
+
 | Existing file | Append one formatted fragment | Verify after saving |
 |---|---|---|
 | Word | `doctools.append(source, output, "<p>Approved</p>")` | `docx.Document(output).paragraphs[-1].text` |
