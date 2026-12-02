@@ -462,6 +462,10 @@ class ModuleContext:
     # --- kernel ---
 
     @atomic_door
+    def kernel_get_version_atomic(self) -> str:
+        return self._invoke(self._kernel.kernel_get_version_atomic)
+
+    @atomic_door
     def kernel_get_boot_record_atomic(self):
         return self._invoke(self._kernel.kernel_get_boot_record_atomic)
 

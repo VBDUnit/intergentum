@@ -190,7 +190,7 @@ class GuiServer:
         settings = state.SETTINGS                          # вид нод — «на ходу»: всегда свежие значения модуля
         from modules.gui.handlers.settings import message_editor_rich
         pending = self._ctx.kernel_config_pending_atomic()
-        _, kernel_version = self._ctx.kernel_global_try_get_atomic('kernel_version')
+        kernel_version = self._ctx.kernel_get_version_atomic()
         return {'session': session.id, 'gui': self.activity_id.value, 'room': self.room_id.value, 'user': session.user,
                 'position': position, 'kernel_language': texts.language(), 'languages': list(texts.LANGUAGES),
                 'language_next': pending.get('kernel_language'), 'kernel_version': kernel_version,

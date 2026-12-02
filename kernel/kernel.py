@@ -31,7 +31,7 @@ from kernel.channels.manager import KernelChannelManager
 from kernel.channels.uplink import UplinkSpec
 from kernel.rooms.manager import KernelRoomManager
 from kernel.world_lock.manager import KernelWorldLockManager
-from kernel import language as language_module
+from kernel import __version__, language as language_module
 from kernel.rules.engine import KernelRulesEngine
 from kernel.tools import printing
 from kernel.tools.manager import KernelToolManager
@@ -800,6 +800,11 @@ class Kernel:
     def _seal_boot_record(self):
         lines = self._bootlog.stop_remembering() if self._boot_writes else ()
         self._boot_record = BootRecord(self._boot_reads, self._boot_writes, tuple(lines))
+
+    @atomic_operation('kernel.get_version')
+    def kernel_get_version_atomic(self) -> str:
+        """Версия программы, исполняемой в текущем процессе."""
+        return __version__
 
     @atomic_operation('kernel.get_boot_record')
     def kernel_get_boot_record_atomic(self):
