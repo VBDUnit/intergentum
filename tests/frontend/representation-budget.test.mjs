@@ -114,3 +114,27 @@ test('description baseline cannot lower already reserved decoded resources', asy
   assert.equal(budget.counts().decoded, 100);
   scope.close();
 });
+
+test('a new archive address rotates the server lease and keeps decoded memory', async () => {
+  const { scope, budget, calls } = fixture();
+  await scope.readdress('archive:1:3:chunk');
+  await scope.open();
+  await scope.describe(async () => descriptor);
+  const part = await scope.beginPart(8);
+  scope.reserveMemory(200);
+  await scope.readdress('archive:2:3:chunk');
+  assert.deepEqual(scope.partCount(), { count: 0, bytes: 0 });
+  assert.equal(scope.representation, descriptor);
+  assert.equal(budget.counts().decoded, 200);
+  assert.equal(budget.counts().reserved, 0);
+  await scope.open();
+  assert.deepEqual(calls.map(([name, args]) => [name, args.source ?? args.part ?? args.token]), [
+    ['content_preview_begin', 'archive:1:3:chunk'],
+    ['content_preview_part_begin', 'view'],
+    ['content_preview_part_end', part.token],
+    ['content_preview_end', 'view'],
+    ['content_preview_begin', 'archive:2:3:chunk'],
+  ]);
+  scope.close();
+  assert.deepEqual(budget.counts(), { active: 0, queued: 0, reserved: 0, decoded: 0 });
+});

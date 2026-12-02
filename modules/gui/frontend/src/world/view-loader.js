@@ -12,7 +12,11 @@ export const sameViewValue = (a, b) => {
   return keys.length === Object.keys(b).length && keys.every((k) => sameViewValue(a[k], b[k]));
 };
 
-export function createViewLoader({ load, publish, status, yieldTask = () => new Promise((r) => setTimeout(r, 0)) }) {
+export const sameViewSource = (a, b) => !!a && !!b &&
+  a.module === b.module && sameViewValue(a.source, b.source) && a.continuity === b.continuity;
+
+export function createViewLoader({ load, publish, status, replacementWorld = createWorld,
+  yieldTask = () => new Promise((r) => setTimeout(r, 0)) }) {
   let desired = null, generation = 0, intent = 0, running = false, disposed = false;
   let model = null, fresh = true, replacement = false, source = null, published = null;
   const current = (g) => !disposed && generation === g && desired && (desired.intent || 0) === intent;
@@ -45,7 +49,7 @@ export function createViewLoader({ load, publish, status, yieldTask = () => new 
               status({ phase: 'ready', intent, spec }); return;
             }
             if (!changed) { changed = true; status({ phase: 'loading', intent, spec }); }
-            if (batch.reset) { model = createWorld(); replacement = true; }
+            if (batch.reset) { model = replacementWorld(spec); replacement = true; }
             if (!model) throw new Error('world_view: первая порция должна начинаться с reset');
             fresh = false;
             let yieldedAt = performance.now();
@@ -80,8 +84,7 @@ export function createViewLoader({ load, publish, status, yieldTask = () => new 
     invalidate,
     select(spec) {
       if (disposed) return;
-      const key = { module: spec.module, source: spec.source };
-      if (!sameViewValue(source, key)) { fresh = true; model = null; source = key; }
+      if (!sameViewSource(source, spec)) { fresh = true; model = null; source = spec; }
       if (!sameViewValue(desired, spec)) { generation++; desired = spec; }
       pump();
     },

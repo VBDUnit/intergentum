@@ -28,11 +28,11 @@ import { decodeBlock } from '../stream/codec078/reader.js';
 import { toDict, fromDict } from '../stream/command/codec.js';
 import { Lang, bindText, t, unbind } from '../core/lang/index.js';
 import { IframeHost } from '../../vendor/controls/l4/iframe_host.js';
-import { deepEqual } from '../../vendor/controls/l1/value.js';
+import { deepEqual, valueKey } from '../../vendor/controls/l1/value.js';
 import { createContentDemand } from './content-demand.js';
 import { createPreviewTransfers } from './preview-transfer.js';
 import { previewTexts, viewerDocumentTexts } from './texts.js';
-import { createCapacity } from './capacity.js';
+import { contentError, createCapacity } from './capacity.js';
 
 const VIEWER_CALL = 0x10100;
 const VIEWER_RESULT = 0x10101;
@@ -59,16 +59,24 @@ export function createModuleViewers(mirror, commands) {
   const watchers = new Set();
   const typeWatchers = new Set();
   const sourceWatchers = new Set();
+  // Спрос и представление переживают смену сетевого адреса внутри того же архива.
+  const archiveSources = new Map();
+  const archiveReady = createCapacity();
+  let archiveScope = null, position = null;
   let sourceEpoch = 0;
-  function invalidateSources() {
+  function invalidateAddresses() {
     sourceEpoch++;
     known.clear();
-    previews.reset();
     for (const fn of sourceWatchers) fn();
+  }
+  function invalidateSources() {
+    invalidateAddresses();
+    archiveSources.clear();
+    previews.reset();
   }
   const notify = () => { for (const fn of typeWatchers) fn(); };
   const serverCapacity = createCapacity();
-  const detection = createContentDemand(commands, notify, {}, serverCapacity);
+  const detection = createContentDemand(commands, notify, {}, serverCapacity, detect);
   const previews = createPreviewTransfers(commands, serverCapacity);
 
   function documentError(id, status, reason) {
@@ -160,30 +168,89 @@ export function createModuleViewers(mirror, commands) {
     else if (kind === 'content_capacity') serverCapacity.release();
   });
   const resetDetection = mirror.watch(changes => {
-    if (changes.resets || changes.world) { invalidateSources(); detection.invalidate(); }
+    if (changes.world || (changes.resets && !changes.archiveContinuation)) {
+      invalidateSources(); detection.invalidate();
+    }
   });
 
   let displayed = null;
   const stopView = mirror.worldView?.watch(state => {
     const key = state.phase === 'ready' && state.shown ? `${state.shown.revision}:${state.shown.intent}`
       : state.phase === 'idle' ? null : '';
-    if (displayed === key) return;
+    const shown = state.shown?.continuity != null ? state.shown : null;
+    const next = state.phase === 'idle' ? null : shown;
+    const same = archiveScope === next || (!!archiveScope && !!next && archiveScope.module === next.module &&
+      archiveScope.continuity === next.continuity && deepEqual(archiveScope.source, next.source));
+    if (displayed === key && same) return;
     displayed = key;
-    invalidateSources();
-    detection.invalidate();
+    position?.controller.abort(contentError('changed'));
+    position = null;
+    if (same && (archiveScope || state.phase === 'loading')) invalidateAddresses();
+    else {
+      archiveScope = next;
+      invalidateSources();
+      detection.invalidate();
+    }
+    if (shown && state.phase === 'ready') position = { spec: shown, controller: new AbortController() };
+    archiveReady.release();
   });
   const sourceFor = id => {
     const state = mirror.worldView?.state;
     if (!state || state.phase === 'idle') return id;
     if (state.phase !== 'ready' || !state.shown) return null;
-    const { revision, intent } = state.shown;
-    return `archive:${revision}:${intent}:${id}`;
+    return archiveAddress(state.shown, id);
   };
+  const archiveAddress = ({ revision, intent }, id) => `archive:${revision}:${intent}:${id}`;
+
+  function holdPreview(ref) {
+    if (!archiveScope || !ref?.activity || !ref.cid || ref.version == null) return null;
+    const key = valueKey([ref.cid, ref.version]);
+    let source = archiveSources.get(key);
+    if (!source) {
+      source = { scope: archiveScope, cid: ref.cid, refs: new Set() };
+      archiveSources.set(key, source);
+    }
+    const claim = { ...ref };
+    source.refs.add(claim);
+    return { source, release() {
+      source.refs.delete(claim);
+      if (!source.refs.size && archiveSources.get(key) === source) archiveSources.delete(key);
+    } };
+  }
+
+  async function withPreviewSource(source, signal, run, retry = true) {
+    if (typeof source === 'string') return run(source, signal);
+    while (source?.scope === archiveScope && source?.refs.size) {
+      signal.throwIfAborted();
+      const stamp = position;
+      if (!stamp) { await archiveReady.wait(archiveReady.version, signal); continue; }
+      if (![...source.refs].some(ref => mirror.currentFeedChunk(ref))) throw contentError('not-found');
+      const current = AbortSignal.any([signal, stamp.controller.signal]);
+      try {
+        const result = await run(archiveAddress(stamp.spec, source.cid), current);
+        current.throwIfAborted();
+        return result;
+      } catch (error) {
+        if (signal.aborted || !stamp.controller.signal.aborted) throw error;
+        if (!retry) throw contentError('changed');
+      }
+    }
+    throw contentError('cancelled');
+  }
+
+  function detect(source, ticket, signal) {
+    return withPreviewSource(source, signal, (address, current) => {
+      if (typeof source === 'string') return commands.send('content_detect', { source: address, ticket });
+      ticket += ':' + (++requestSeq);
+      const cancel = () => commands.send('content_cancel', { ticket });
+      current.addEventListener('abort', cancel, { once: true });
+      return commands.send('content_detect', { source: address, ticket })
+        .finally(() => current.removeEventListener('abort', cancel));
+    });
+  }
 
   let requestSeq = 0;
-  async function call(id, source, op, args, signal, scope, part = null) {
-    const b = mirror.backendSource;
-    if (!b) throw failure('no-backend');
+  async function call(id, source, op, args, signal, scope) {
     if (op !== 'gui.preview') {
       const desc = await scope.describe(async () => (await call(id, source, 'gui.preview', {}, signal, scope)).payload);
       if (desc.decoded_bytes != null && op !== 'preview_info' && op !== 'gui.info') {
@@ -191,8 +258,19 @@ export function createModuleViewers(mirror, commands) {
         catch (error) { if (error.code === 'too-large') scope.onLimit?.(); throw error; }
       }
     }
+    return withPreviewSource(source, scope.signalFor(signal), async (address, current) => {
+      await scope.readdress(address);
+      current.throwIfAborted();
+      const send = () => callAt(id, address, op, args, current, scope);
+      return op === 'gui.preview' ? scope.describeLease(send) : send();
+    }, op.startsWith('gui.'));
+  }
+
+  async function callAt(id, address, op, args, signal, scope, part = null) {
+    const b = mirror.backendSource;
+    if (!b) throw failure('no-backend');
     const body = encodeBlock([{ t: T.RECORD, label: VIEWER_CALL,
-      fields: [VERSION, ++requestSeq, source, op, toDict({ ...(args || {}), language: Lang.current() })] }]);
+      fields: [VERSION, ++requestSeq, address, op, toDict({ ...(args || {}), language: Lang.current() })] }]);
     const resultRequest = op !== 'gui.preview' && scope.representation?.mode === 'finite';
     const answer = await scope.fetch(`${b.origin}/api/viewer/${encodeURIComponent(id)}/call`, {
       method: 'POST', body, cache: 'no-store', signal,
@@ -223,12 +301,18 @@ export function createModuleViewers(mirror, commands) {
       if (op === 'gui.stream.read') {
         const scope = chunk.previewScope;
         const desc = await scope.describe(async () => (await call(chunk.viewer, chunk.source, 'gui.preview', {}, signal, scope)).payload);
-        const part = await scope.beginPart(args.size ?? desc.part_bytes, signal);
-        try {
-          const result = await call(chunk.viewer, chunk.source, desc.operation, args, signal, scope, part);
-          if (!(result.payload instanceof ArrayBuffer)) throw failure('failed', 'stream part must be bytes');
-          return { contentType: result.contentType, payload: { part: part.token, bytes: result.payload } };
-        } catch (error) { scope.releasePart(part.token); throw error; }
+        return await withPreviewSource(chunk.source, scope.signalFor(signal), async (address, current) => {
+          await scope.readdress(address);
+          current.throwIfAborted();
+          await scope.describeLease(() => callAt(chunk.viewer, address, 'gui.preview', {}, current, scope));
+          const part = await scope.beginPart(args.size ?? desc.part_bytes, current);
+          try {
+            const result = await callAt(chunk.viewer, address, desc.operation, args, current, scope, part);
+            current.throwIfAborted();
+            if (!(result.payload instanceof ArrayBuffer)) throw failure('failed', 'stream part must be bytes');
+            return { contentType: result.contentType, payload: { part: part.token, bytes: result.payload } };
+          } catch (error) { scope.releasePart(part.token); throw error; }
+        });
       }
       if (op === 'gui.memory') {
         try { await chunk.previewScope.waitForMemory(args.bytes, signal); }
@@ -363,6 +447,7 @@ export function createModuleViewers(mirror, commands) {
     // реестр: подсказка типа → запись просмотрщика или null
     match: entryOf,
     detect: detection.acquire,
+    holdPreview,
     sourceFor,
     get sourceEpoch() { return sourceEpoch; },
     watchSource(fn) { sourceWatchers.add(fn); return () => sourceWatchers.delete(fn); },
@@ -380,12 +465,28 @@ export function createModuleViewers(mirror, commands) {
     async body(source, scope, signal) {
       const b = mirror.backendSource;
       if (!b) throw failure('no-backend');
-      return (await scope.fetch(`${b.origin}/api/content/body/${encodeURIComponent(source)}`, {
-        signal, headers: { 'X-Token': b.token, 'X-Session': session || '' }, cache: 'no-store' })).payload;
+      return withPreviewSource(source, scope.signalFor(signal), async (address, current) => {
+        await scope.readdress(address);
+        current.throwIfAborted();
+        return (await scope.fetch(`${b.origin}/api/content/body/${encodeURIComponent(address)}`, {
+          signal: current, headers: { 'X-Token': b.token, 'X-Session': session || '' }, cache: 'no-store' })).payload;
+      });
     },
     // «Открыть» источник-чанк во вкладке справа (хозяин окна задаёт, как: main.js — вид панели «chunk»)
     setOpener(fn) { opener = typeof fn === 'function' ? fn : null; },
-    open(cid) { if (opener && cid) opener(cid); },
+    open(cid, info) {
+      if (cid && typeof cid === 'object' &&
+          (cid.scope !== archiveScope || ![...cid.refs].some(ref => mirror.currentFeedChunk(ref)))) return;
+      const source = cid && typeof cid === 'object' ? sourceFor(cid.cid) : cid;
+      if (!opener || !source || !this.isCurrentSource(source)) return;
+      if (info) this.remember(source, info);
+      opener(source);
+    },
+    openFeed(ref, info) {
+      const state = mirror.worldView?.state;
+      if (state && state.phase !== 'idle' && !mirror.currentFeedChunk(ref)) return;
+      this.open(sourceFor(ref.cid), info);
+    },
     documentNow,
     requestDocument(id) { readDocument(id).catch(() => {}); },
     embeddedDocument,

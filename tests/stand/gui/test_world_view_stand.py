@@ -329,9 +329,16 @@ class OrderTest(WorldViewCase):
         path = f"/api/world_view/body/{token}?revision={proof['revision']}&intent={proof['intent']}"
         download = await self.request('GET', path, headers)
         self.assertEqual((download.status, download.body), (200, data))
+        await self.watch('attachment', 0)
+        next_entry = self.entry()
+        await self.done('world_view_frames', fresh=True)
+        await self.done('world_view_shown', revision=next_entry.revision, intent=next_entry.intent)
+        self.assertEqual((await self.intent('content_preview_begin', source=source))[:2], ('refused', 'not_found'))
+        authorized = f'archive:{next_entry.revision}:{next_entry.intent}:{chunk_id}'
+        self.assertEqual((await self.done('content_detect', source=authorized, ticket='next'))['size'], len(data))
         first_session = self.session
         self.session = self.hello_of(await self.open_stream())['session']
-        self.assertEqual((await self.intent('content_detect', source=source, ticket='other'))[:2],
+        self.assertEqual((await self.intent('content_detect', source=authorized, ticket='other'))[:2],
                          ('refused', 'not_found'))
         self.session = first_session
         await self.done('world_view_leave')

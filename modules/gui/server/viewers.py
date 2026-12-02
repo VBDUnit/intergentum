@@ -375,6 +375,8 @@ class ViewerRoutes:
                 data = bytes(await chunk.read_async(offset, length)) if length else b''
             except BlockError:                           # файл под чанком-ссылкой поменялся или пропал
                 return await self._text(request, 409, 'changed')
+            if chunk_id.startswith(ARCHIVE_PREFIX) and not self._current_chunk(request, chunk_id, chunk):
+                return await self._text(request, 404, 'archive position changed')
             return await self._answer(request, 200, data,
                                       dict(ANSWER_HEADERS, **{'content-type': body_content_type(chunk.type_hint)}))
         return await self._text(request, 404, f'unknown standard op {op}')

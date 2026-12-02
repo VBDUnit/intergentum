@@ -67,11 +67,12 @@ class WorldView:
     complete: bool = False
     shown: bool = False
     archive_frames: tuple = ()
+    continuity: int | None = None
 
     def notice(self):
         return {'module': self.module, 'source': self.source, 'position': self.position, 'banner': self.banner,
                 'button': self.button, 'check_s': state.SETTINGS.world_view.check_s,
-                'revision': self.revision, 'intent': self.intent}
+                'revision': self.revision, 'intent': self.intent, 'continuity': self.continuity}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -282,6 +283,9 @@ class Windows:
         if not isinstance(spec, dict) or 'source' not in spec:
             raise Refused('failed', 'world_view — {source, position, banner, button} или None')
         source = spec['source']
+        continuity = spec.get('continuity')
+        if continuity is not None and (type(continuity) is not int or continuity < 0):
+            raise Refused('failed', 'world_view.continuity — целое неотрицательное поколение источника')
         if not self.in_zone():
             self._spawn_event(module, tab, ENDED, {'source': source, 'reason': 'out_of_zone'},
                               dict(context, world_view_intent=intent))
@@ -290,10 +294,11 @@ class Windows:
             if c.applied >= ticket or (intent and c.intent != intent):
                 return c
             was = c.view
-            same = was is not None and was.module == module and was.source == source
+            same = (was is not None and was.module == module and was.source == source
+                    and was.continuity == continuity)
             entry = WorldView(module, tab, source, spec.get('position'), spec.get('banner'), spec.get('button'),
                               was.cursor if same else None, revision=ticket, intent=intent,
-                              archive_frames=was.archive_frames if same else ())
+                              archive_frames=was.archive_frames if same else (), continuity=continuity)
             return dataclasses.replace(c, applied=ticket, view=entry)
         previous = self._update(session.id, change)
         if previous.applied >= ticket or (intent and previous.intent != intent):

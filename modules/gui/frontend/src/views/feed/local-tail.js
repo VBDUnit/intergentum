@@ -25,6 +25,10 @@ export function createLocalTail(feed) {
       modelLen = list.length;
       feed.setMessages(own.length ? list.concat(own) : list);
     },
+    reconcile(list) {
+      modelLen = list.length;
+      feed.reconcileMessages(own.length ? list.concat(own) : list);
+    },
     append(items) {
       if (!own.length) feed.append(items);
       else items.forEach((m, k) => feed.insertAt(modelLen + k, m));

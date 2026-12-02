@@ -2,10 +2,31 @@
 // Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 import assert from 'node:assert/strict';
 import { createViewLoader } from '../../modules/gui/frontend/src/world/view-loader.js';
+import { archiveWorld, finishArchiveWorld } from '../../modules/gui/frontend/src/world/world.js';
+import { applyFrameBytes } from '../../modules/gui/frontend/src/world/apply.js';
 import { encodeBlock } from '../../modules/gui/frontend/src/stream/codec078/writer.js';
 import * as B from '../../modules/gui/frontend/src/stream/frame/build.js';
 const frame = (kind, number, base, records) => encodeBlock([B.header({ kind, number, base, timeUs: 1 }), ...records]);
 const act = (id, kind, emitter) => B.activity({ id, kind, emitter, createdUs: 1 });
+{
+  const slots = new Map([
+    [0, { id: 'parent', slot: 0, sgen: 2 }],
+    [2, { id: 'keep', slot: 2, sgen: 4 }],
+    [3, { id: 'gone', slot: 3, sgen: 5 }],
+  ]);
+  const world = archiveWorld({ slots, generations: [2, 1, 4, 5], resets: 8 });
+  const replacement = frame('I', 20, null, [act('new', 'agent', null), act('keep', 'agent', 'parent'),
+    act('parent', 'agent', null)]);
+  assert.equal((await applyFrameBytes(world, replacement)).ok, true);
+  finishArchiveWorld(world);
+  assert.equal(world.resets, 9);
+  assert.equal(world.byId.get('keep'), 2);
+  assert.equal(world.A.sgen[2], 4);
+  assert.equal(world.A.emitter[2], 0);
+  assert.equal(world.byId.get('new'), 1);
+  assert.deepEqual(world.goneActs, [{ id: 'gone', slot: 3, sgen: 5 }]);
+  assert.equal(world.A.sgen[3], 6);
+}
 const I = frame('I', 1, null, [act('parent', 'agent', null)]);
 const P = frame('P', 2, 1, [B.activityCreated(act('child', 'agent', 'parent'))]);
 const T = frame('P', 3, 2, [B.activityCreated(act('tool', 'tool', 'child'))]);

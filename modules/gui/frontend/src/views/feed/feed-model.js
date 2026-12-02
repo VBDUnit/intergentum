@@ -180,21 +180,21 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
     // раскладывает строки заново, заголовок и состав блока — свежие.
     for (const i of regroup) { emit('remove', i, 1); emit('insert', i, rows[i]); }
   }
-  function resetRows(next) {
+  function resetRows(next, operation = 'reset') {
     rows = next;
     rowIds.clear(); sigs.clear();
     for (const r of rows) { rowIds.add(r.id); if (r.meta.callOf || isSlot(r)) sigs.set(r.id, sigOf(r)); }
-    emit('reset', rows);
+    emit(operation, rows);
   }
 
-  function reset(state) {
+  function reset(state, operation) {
     for (const k of [...streams.keys()]) flush(k, false);
     byKey.clear();
     list = [];
     for (const slot of state.order) { const m = state.msgs.get(slot); if (m) list.push(make(m)); }
     syncCalls(state);
     ready = true;
-    resetRows(project());
+    resetRows(project(), operation);
   }
 
   // Порядок: удалённые — удалить, новые — вставить на место (в list); места показа получают разницу строк
@@ -321,8 +321,19 @@ export function createFeedModel({ open, who, now = () => performance.now(), onTy
   }
 
   const close = open((state, delta) => {
-    if (delta && delta.closed) { closed = true; return; }
+    if (delta?.closed) {
+      closed = true;
+      if (ready && (delta.archive || delta.replacement)) {
+        byKey.clear(); callRows.clear(); streams.clear(); list = [];
+        resetRows([]);
+      }
+      return;
+    }
     closed = false;
+    if (delta?.archive) {
+      reset(state, ready ? 'reconcile' : 'reset');
+      return;
+    }
     if (!ready || !delta || delta.full) { reset(state); return; }
     const created = new Set();
     if (delta.order) {

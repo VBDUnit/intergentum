@@ -104,7 +104,8 @@ export function toLibChunk(c, msg, index) {
   const id = c.id ? name : `${messageKey(msg)}#${index}${c.ext ? '.' + c.ext : ''}`;
   // где взять тело (mirror.fetchBody); cid — id чанка ядра, если он есть: ключ кэша тел, который переживает I-кадр
   // (слоты сообщений в нём выдаются заново — ключ «слот:поколение» сменился бы, и тело грузилось бы второй раз)
-  const ref = { slot: msg.slot, sgen: msg.sgen, index, cid: c.id || null };
+  const ref = { slot: msg.slot, sgen: msg.sgen, index, cid: c.id || null,
+    activity: msg.activity, message: msg.id, version: c.previewVersion };
   // Просмотрщик модуля (решение владельца 03.11; viewers/module-viewers.js): источник — id чанка ядра. Модуль сказал
   // «прямо в ленте» (inline) — песочница просмотрщика в строке; иначе — карточка «Открыть» (вкладка справа). Картинки
   // лента рисует сама (дёшево и сразу, без «щёлкни — загрузить»): их просмотрщик — по двойному щелчку, во вкладке.
@@ -116,7 +117,7 @@ export function resolveLibChunk(c, result) {
   const viewers = moduleViewers();
   const hint = result.ambiguous ? null : result.type || result.hint || c.mime;
   const entry = viewers && hint ? viewers.match(hint) : null;
-  viewers?.remember(c.source, { hint, name: c.name, size: c.size });
+  if (typeof c.source === 'string') viewers?.remember(c.source, { hint, name: c.name, size: c.size });
   if (isImage(hint)) return { ...c, type: IMAGE_TYPE, mime: hint };
   if (entry && entry.inline) return { ...viewers.libChunk({ key: c.id, entry, source: c.source,
     name: c.name, size: c.size }), mime: hint, ref: c.ref };

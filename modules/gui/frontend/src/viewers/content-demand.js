@@ -3,7 +3,8 @@
 // Только востребованные источники: конечная очередь, объединение запросов и конечный кеш без тел чанков.
 import { createCapacity, contentError, retryWhenAvailable } from './capacity.js';
 
-export function createContentDemand(commands, changed, limits = {}, serverCapacity = createCapacity()) {
+export function createContentDemand(commands, changed, limits = {}, serverCapacity = createCapacity(),
+  detect = (source, ticket) => commands.send('content_detect', { source, ticket })) {
   let revision = 0, sequence = 0, epoch = 0;
   let lifetime = new AbortController();
   const jobs = new Map(), cache = new Map();
@@ -16,9 +17,10 @@ export function createContentDemand(commands, changed, limits = {}, serverCapaci
   }
   function retire(job, reason) {
     jobs.delete(job.source);
+    job.controller.abort(contentError(reason));
     job.reject(contentError(reason));
-    if (job.started) commands.send('content_cancel', { ticket: job.ticket });
-    else queued--;
+    if (!job.started) queued--;
+    else if (typeof job.source === 'string') commands.send('content_cancel', { ticket: job.ticket });
   }
   function pump() {
     for (const job of jobs.values()) {
@@ -30,7 +32,7 @@ export function createContentDemand(commands, changed, limits = {}, serverCapaci
   }
   async function execute(job) {
     try {
-      const reply = await commands.send('content_detect', { source: job.source, ticket: job.ticket });
+      const reply = await detect(job.source, job.ticket, job.controller.signal);
       if (jobs.get(job.source) !== job) throw contentError('cancelled');
       if (reply.status !== 'done') throw contentError(reply.reason || 'failed', reply.reason === 'busy' ? serverCapacity : undefined);
       if (reply.value.revision !== revision) throw contentError('changed');
@@ -53,7 +55,7 @@ export function createContentDemand(commands, changed, limits = {}, serverCapaci
       if (active + queued >= config.window_active + config.window_queue) {
         throw contentError('busy', capacity);
       }
-      job = { source, ticket: `${epoch}:${++sequence}`, users: 0, started: false };
+      job = { source, ticket: `${epoch}:${++sequence}`, users: 0, started: false, controller: new AbortController() };
       job.promise = new Promise((resolve, reject) => Object.assign(job, { resolve, reject }));
       jobs.set(source, job);
       queued++;

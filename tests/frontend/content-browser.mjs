@@ -4,6 +4,7 @@
 import { installChunkTypes } from '../../modules/gui/frontend/src/views/feed/chunk-types.js';
 import { ChunkRegistry } from '../../modules/gui/frontend/vendor/controls/l4/chunk_host.js';
 import { IframeHost } from '../../modules/gui/frontend/vendor/controls/l4/iframe_host.js';
+import { Feed } from '../../modules/gui/frontend/vendor/controls/l4/feed.js';
 import { Ticker } from '../../modules/gui/frontend/vendor/controls/l1/ticker.js';
 import { HeavyCaps } from '../../modules/gui/frontend/vendor/controls/l1/heavy.js';
 import { createContentDemand } from '../../modules/gui/frontend/src/viewers/content-demand.js';
@@ -123,6 +124,41 @@ async function lifecycle() {
   check(demand.counts().active === 0 && demand.counts().queued === 0, 'closed fold has no pending work');
   complex.release(ctrl); clip.remove(); check(notices.size === 0, 'unmount removes subscriptions');
   setModuleViewers(null);
+}
+
+async function reconcileFeedPreviews() {
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;top:0;left:0;width:400px;height:700px';
+  document.body.append(host);
+  const entry = { viewer: 'archive', inline: true };
+  const doc = '<script>viewer.setAspectRatio(6)</script>';
+  setModuleViewers({
+    remember() {}, match: () => entry, documentNow: () => doc,
+    detect: () => ({ promise: Promise.resolve({ type: 'model/stl' }), release() {} }),
+    watchTypes: () => () => {}, watch: () => () => {},
+    libChunk: o => ({ type: 'fmaos-viewer', id: o.key, viewer: 'archive', source: o.source, name: o.name }),
+    previewBinding: () => ({ close() {}, temperature() {}, load() {} }),
+  });
+  const feed = new Feed({ host });
+  const preview = id => ({ type: 'fmaos-content', id, name: id, source: id, ref: { cid: id } });
+  const msg = (id, chunks) => ({ id, author: 'agent', name: 'agent', nature: 'agent', chunks });
+  const frame = name => [...host.querySelectorAll('iframe')].find(el => el.title === name);
+  try {
+    feed.setMessages([msg('row', [preview('keep'), preview('remove')])]);
+    await until(() => frame('keep') && frame('remove'));
+    const retained = frame('keep'), removed = frame('remove'), window = retained.contentWindow;
+    await frames();
+    let loads = 0;
+    retained.addEventListener('load', () => loads++);
+    feed.reconcileMessages([msg('inserted', [{ type: 'text', id: 'notice', text: 'New older message' }]),
+      msg('row', [preview('replace'), preview('keep')])]);
+    await until(() => frame('replace'));
+    await frames();
+    check(frame('keep') === retained && retained.contentWindow === window && loads === 0,
+      'archive feed reconciliation keeps the iframe and its document when adjacent content is edited');
+    check(!removed.isConnected && host.textContent.includes('New older message'),
+      'archive feed reconciliation applies row inserts and individual attachment removals');
+  } finally { feed.destroy(); setModuleViewers(null); host.remove(); }
 }
 
 async function previewGeometry() {
@@ -699,7 +735,7 @@ async function geometry() {
 
 globalThis.contentTestDone = (async () => {
   try {
-    await fileTextFallback(); await responsiveImage(); await lifecycle(); await previewGeometry();
+    await fileTextFallback(); await responsiveImage(); await lifecycle(); await previewGeometry(); await reconcileFeedPreviews();
     await independentPanel(); await documentPageLimit(); await viewerLoading();
     await documentRaces(); await textAttachments();
     // Производительность micro3d — отдельный заход, не критерий приёмки модуля GUI.

@@ -15,27 +15,30 @@ import { contentError } from '../../viewers/capacity.js';
 const CACHE_CAP = 96;
 
 // Ключ тела: id чанка ядра (чанк неизменяем — тот же id, те же байты; переживает I-кадр), нет id — где лежит сейчас
-const keyOf = (ref) => (ref.cid ? `id:${ref.cid}` : `${ref.slot}:${ref.sgen}:${ref.index}`);
+const keyOf = (ref) => ref.preview ?? (ref.cid ? `id:${ref.cid}` : `${ref.slot}:${ref.sgen}:${ref.index}`);
 
 export function createBodies(mirror) {
   let worldGeneration = 0;
   const images = new Map();     // ключ → { state: 'loading'|'ready', url, w, h, promise } (порядок — давность)
   mirror.watch(changes => {
-    if (!changes.resets && !changes.world) return;
-    for (const e of images.values()) { e.scope.close(); if (e.url) URL.revokeObjectURL(e.url); }
-    images.clear();
+    if (!changes.world && (!changes.resets || changes.archiveContinuation)) return;
+    for (const [k, e] of images) forget(k, e);
     worldGeneration++;
   });
 
   function touch(k, e) { images.delete(k); images.set(k, e); }
 
+  function forget(k, e) {
+    e.scope.close();
+    if (e.url) URL.revokeObjectURL(e.url);
+    images.delete(k);
+  }
+
   function evict(allUnused = false) {
     for (const [k, e] of images) {
       if (!allUnused && images.size <= CACHE_CAP) break;
       if (e.state === 'loading' || e.users) continue;
-      e.scope.close();
-      if (e.url) URL.revokeObjectURL(e.url);
-      images.delete(k);
+      forget(k, e);
     }
   }
   moduleViewers()?.setPreviewEviction?.(() => evict(true));
@@ -56,13 +59,14 @@ export function createBodies(mirror) {
       const k = keyOf(ref);
       let e = images.get(k);
       if (e) { e.users++; touch(k, e); return e.promise; }
-      const viewers = moduleViewers(), scope = viewers.previewScope(ref.cid);
+      const source = ref.preview ?? ref.cid;
+      const viewers = moduleViewers(), scope = viewers.previewScope(source);
       if (manual) scope.promote();
       e = { state: 'loading', url: null, w: 0, h: 0, promise: null, scope, users: 1 };
       const entry = viewers.match(mime);
       e.described = (async () => {
         if (!entry) throw Object.assign(new Error('unknown_dimensions'), { code: 'unknown_dimensions' });
-        const answer = await viewers.call(entry.viewer, ref.cid, 'gui.preview', {}, null, scope);
+        const answer = await viewers.call(entry.viewer, source, 'gui.preview', {}, null, scope);
         await scope.describe(() => Promise.resolve(answer.payload));
         if (answer.payload?.error || !Number.isSafeInteger(answer.payload?.decoded_bytes)) {
           throw Object.assign(new Error('unknown_dimensions'), { code: 'unknown_dimensions' });
@@ -71,7 +75,7 @@ export function createBodies(mirror) {
         const { width_px: w, height_px: h } = answer.payload;
         if (Number.isSafeInteger(w) && w > 0 && Number.isSafeInteger(h) && h > 0) e.geometry = { w, h };
       })();
-      e.promise = e.described.then(() => viewers.body(ref.cid, scope)).then((bytes) => {
+      e.promise = e.described.then(() => viewers.body(source, scope)).then((bytes) => {
         const url = URL.createObjectURL(new Blob([bytes], { type: mime || 'application/octet-stream' }));
         const img = new Image();
         img.src = url;
@@ -90,12 +94,15 @@ export function createBodies(mirror) {
       const k = keyOf(ref), e = images.get(k);
       if (!e) return;
       e.users = Math.max(0, e.users - 1);
-      if (!e.users && e.state === 'loading') { e.scope.close(); images.delete(k); }
+      if (!e.users && (e.state === 'loading' || typeof ref.preview === 'object')) forget(k, e);
       else if (!e.users && moduleViewers()?.waitingForPreviewBudget) evict(true);
     },
     /* Отдать тело файлом (плашка «Скачать»). */
     async download(ref, name, mime) {
-      const bytes = await bytesOf(ref);
+      const view = mirror.worldView?.state;
+      const location = view && view.phase !== 'idle' ? view.phase === 'ready' && mirror.currentFeedChunk(ref) : ref;
+      if (!location) throw contentError('not-found');
+      const bytes = await bytesOf(location);
       const url = URL.createObjectURL(new Blob([bytes], { type: mime || 'application/octet-stream' }));
       const a = document.createElement('a');
       a.href = url; a.download = name || 'file';

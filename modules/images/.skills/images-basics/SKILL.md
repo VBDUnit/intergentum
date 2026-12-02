@@ -2,37 +2,13 @@
 # SPDX-License-Identifier: CC-BY-4.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 name: images-basics
-description: Edits raster images and makes drawings from a blank canvas. Use to crop, resize, adjust tone, add a label, draw simple shapes, or convert typed RAW to PNG. For the content of an existing picture use images-looking, for an editable vector source use images-vector, and for color measurements use images-color-diagnostics.
+description: Draws and edits rasters by combining Pillow operations. Use to paint shapes, blend images, change selected regions, label a series, resize or convert typed RAW to PNG. For the content of an existing picture use images-looking, for an editable vector source use images-vector, and for color measurements use images-color-diagnostics.
 ---
 
 # Working with images
 
-Keep the source and make a result in the requested size and format. For a drawing, choose the action and
-the shape that must read at that size before adding detail.
-
-For an edit, name the requested change and any detail to preserve. Check assumptions about the source on one representative frame or region before processing a series. If the result contradicts an assumption, revise the method before continuing.
-
-For a crop, including a single edge, use the saved Pillow workflow. Load `files` and consult the Pillow overview and the section for the operation with `describe_package`. Then use these two calls. Substitute the attachment name and crop amount from the request.
-
-~~~yaml
-tool: write_file
-path: temp/crop.py
-text: |
-  import os
-  from PIL import Image
-  with Image.open(os.path.join(output_dir, "source.png")) as source:
-      width, height = source.size
-      source.crop((10, 0, width, height)).save(os.path.join(output_dir, "cropped.png"))
-~~~
-
-~~~yaml
-tool: run_python_file
-path: temp/crop.py
-packages: Pillow
-attachments: source.png
-~~~
-
-Check the returned image with `image_info`. For a revised crop, patch the same script and run it with the original attachment.
+Use Pillow to build the requested raster from shapes, brushes, image operations and masks.
+Keep the source and decide what the viewer should see at the delivery size.
 
 ## Tools you get and their limits
 
@@ -2104,12 +2080,43 @@ deny: []
 
 ## Workflow
 
-1. Match the size, format and intended use. Check the input with `image_info` when dimensions or the stored format matter.
-2. Select a documented operation for the image, region, channel or mask. For a crop or resize, open the original in your saved Pillow script, call `img.crop(box)` or `img.resize(size)` and save a new PNG. For a caption, place it where the final-size text will read. For a new illustration, read `references/drawing.md` with `read_file` from the folder in the load reply before drawing. Start with a few connected shapes that make the action recognizable if the reference is unavailable.
-3. For deliberate color or lighting, use `color-and-light`. For a measurable tone or color issue, use `images-color-diagnostics` on the relevant area. Use a documented whole-image method in Pillow for the adjustment, such as `ImageEnhance.Contrast(img).enhance(factor)`. Review a preview and patch the factor in the same file before rerunning on the original.
-4. Check the result at its intended size. Correct one issue at a time using the source or the last good result. For an edit meant to change a measured property, repeat its check with the same frame and region.
+1. Name the visible result and the detail to preserve. For an existing image, inspect the relevant area with its surroundings. Use `images-looking` to locate visible features and `images-color-diagnostics` for a color measurement. If the observation answers the request, report it.
+2. Choose the operations. When drawing, a **shape or path** defines the boundary and a **brush** supplies the fill or outline. When editing, a **transform, filter or curve** produces the changed image. For a local effect, a **mask** controls where and how strongly the change applies. **Composition** places or blends the result with the source. A single operation such as a resize can be enough.
+3. Look up those operations before writing the saved script. The `describe_package(package="Pillow")` overview includes project extensions. Use its core methods and open the relevant named sections. For a painted contour look under `paths` and `gradients`. For a selective adjustment look under `tone`, `channels` and `compose`. Use the signatures and image modes from that help.
+4. Calculate coordinates, brush stops, curve points or a lookup table in Python. Let the library draw, filter and combine the images. Loop over objects, files or frames when their parameters vary. If a custom pixel calculation is needed, identify the part that the documented operations cannot express and try it on one representative region first.
+5. Check one result before extending a series. For appearance, inspect the export at delivery size. For a measured target, repeat the measurement on the same frame and region. If the evidence contradicts an assumption, revise the method. Once the requested change and preserved detail both check out, continue with the deliverable.
 
-For a size limit, photo label or markup, read `references/recipes.md` from the same folder before that edit. If folder reading is unavailable, use the steps above and report any missing detail that affects the work.
+### How to combine operations
+
+- **Paint a set of regions.** Draw each contour with `ImageDraw`. Pass a color or a brush as its fill. Change the contour to change the silhouette. Change the brush stops to vary color or opacity across the same silhouette.
+- **Adjust one part of a picture.** Apply the correction to a copy. Draw the affected area in white on a black `L` mask. Blur the mask for a soft transition. Paste the corrected image through it. The same mask can select a different effect, and a different mask can place the same correction elsewhere.
+- **Label a series.** Measure each string with the drawing font, compute its position, then draw the backing and text. Test the longest label at delivery size. The loop handles the different labels while Pillow measures and draws each one.
+
+For worked brush and mask examples, size limits, labels or markup, open `references/recipes.md` with `read_file` from the folder in the load reply. For a new illustration, read `references/drawing.md` before drawing. Start with a few connected shapes that communicate the action. For deliberate color or lighting choices use `color-and-light`.
+
+### Run a raster edit
+
+Load `files`. For example, to crop an edge, save and run this script with the original attachment. Substitute the source name and the requested crop amount.
+
+~~~yaml
+tool: write_file
+path: temp/crop.py
+text: |
+  import os
+  from PIL import Image
+  with Image.open(os.path.join(output_dir, "source.png")) as source:
+      width, height = source.size
+      source.crop((10, 0, width, height)).save(os.path.join(output_dir, "cropped.png"))
+~~~
+
+~~~yaml
+tool: run_python_file
+path: temp/crop.py
+packages: Pillow
+attachments: source.png
+~~~
+
+Check the returned image with `image_info`. For a revised crop, patch the same script and run it with the original attachment.
 
 ## What can be read and what can be written
 
