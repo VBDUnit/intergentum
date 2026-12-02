@@ -10,8 +10,11 @@
 
 Причина отказа — слово машины прав (`denied`, `no_right`, `only_direct`, `no_strong`) либо `unknown` (тула нет),
 `constraint` (не пропустило ограничение аргумента), `not_checked` (проверить здесь нельзя)."""
+from kernel.activities.errors import ActivityNotFoundError
+from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.message import MessageNotInFeedError
-from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC, RemoteControl
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC, RemoteControl
+from kernel.tools import ToolArgumentsError, ToolDisabledError, ToolNotFoundError, is_secret_placeholder
 from kernel.rules.errors import HistoricalFactsUnavailable
 from modules.recognizer import state, texts
 from modules.recognizer.detector.model import Segment
@@ -61,15 +64,60 @@ def recognizer_check_tool_call(activity_id, tool_name, arguments):
     return _check(activity_id, tool_name, arguments, cached_only=False)
 
 
+def _check_right(ctx, activity_id, tool_name):
+    tool, verdict = _verdict(ctx, activity_id, tool_name)
+    if tool is None or not verdict.allowed:
+        reason = UNKNOWN if tool is None else verdict.reason
+        return tool, (), dict(checked=True, allowed=False, reason=reason, text=_refusal_text(reason, tool_name))
+    return tool, check.refs_of(verdict.rights), None
+
+
+async def recognizer_check_tool_call_async(activity_id, tool_name, arguments):
+    """Проверить один вариант вызова от непосредственного эмиттера; никаких сообщений от пробы."""
+    ctx = state.CTX
+    if ctx.kernel_find_activity_atomic(activity_id) is None:
+        return dict(checked=False, allowed=None, reason=NOT_CHECKED, text=texts.text('probe.caller'))
+    try:
+        tool, rights, refusal = _check_right(ctx, activity_id, tool_name)
+    except ActivityNotFoundError:
+        return dict(checked=False, allowed=None, reason=NOT_CHECKED, text=texts.text('probe.caller'))
+    if refusal is not None:
+        return refusal
+    if tool.wraps_next_call:
+        return dict(checked=False, allowed=None, reason=NOT_CHECKED, text=texts.text('probe.chain'))
+    try:
+        params = ToolLaunchParams(tool.name, tuple(dict(arguments).items()))
+    except (ValueError, TypeError):
+        return dict(checked=True, allowed=False, reason='arguments', text=texts.text('probe.arguments'))
+    try:
+        given = ctx.kernel_validate_tool_call_atomic(params)
+    except ToolArgumentsError as error:
+        return dict(checked=True, allowed=False, reason='arguments',
+                    text=texts.text('refused.arguments', tool=tool.name, detail=str(error)))
+    except (ToolDisabledError, ToolNotFoundError) as error:
+        return dict(checked=True, allowed=False, reason='unavailable',
+                    text=texts.text('refused.unavailable', tool=tool.name, detail=str(error)))
+    given = check.effective_arguments(ctx, tool, given, rights)
+    values = dict(given)
+    for arg in tool.arguments:
+        if arg.secret and is_secret_placeholder(values.get(arg.name)):
+            return dict(checked=True, allowed=False, reason='secret_stub',
+                        text=texts.text('refused.secret_stub', tool=tool.name, argument=arg.name))
+    link = check.CheckLink(tool.name, given, rights, check.defaults_of(ctx, tool.name, given))
+    try:
+        allowed, text = await check.probe(ctx, activity_id, link)
+    except (ActivityNotFoundError, ToolNotFoundError):
+        return dict(checked=False, allowed=None, reason=NOT_CHECKED, text=texts.text('probe.changed'))
+    if allowed is None:
+        return dict(checked=False, allowed=None, reason=NOT_CHECKED, text=text)
+    return dict(checked=True, allowed=allowed, reason=machine.ALLOWED if allowed else CONSTRAINT, text=text)
+
+
 def _check(activity_id, tool_name, arguments, *, cached_only):
     ctx = state.CTX
-    tool, verdict = _verdict(ctx, activity_id, tool_name)
-    if tool is None:
-        return {'checked': True, 'allowed': False, 'reason': UNKNOWN, 'text': _refusal_text(UNKNOWN, tool_name)}
-    if not verdict.allowed:
-        return {'checked': True, 'allowed': False, 'reason': verdict.reason,
-                'text': _refusal_text(verdict.reason, tool_name)}
-    rights = check.refs_of(verdict.rights)
+    tool, rights, refusal = _check_right(ctx, activity_id, tool_name)
+    if refusal is not None:
+        return refusal
     given = check.effective_arguments(ctx, tool, tuple(dict(arguments or {}).items()), rights)
     link = check.CheckLink(tool.name, given, rights)
     checked, allowed, text = check.check_sync(ctx, activity_id, (link,), cached_only=cached_only)
@@ -213,6 +261,8 @@ FUNCTIONS = (
     ('recognizer_check_tool_call', recognizer_check_tool_call, FUNCTION_NON_ATOMIC,
      'Проверка вызова тула с аргументами: полный разбор прав и ограничений; асинхронные узлы — «не проверено» → '
      '{checked, allowed, reason, text}.'),
+    ('recognizer_check_tool_call_async', recognizer_check_tool_call_async, FUNCTION_ASYNC,
+     'Проверка прав на один предполагаемый вызов, включая асинхронные ограничения → {checked, allowed, reason, text}.'),
     ('recognizer_list_allowed_tools', recognizer_list_allowed_tools, FUNCTION_ATOMIC,
      'Имена тулов, разрешённых активности здесь и сейчас.'),
     ('recognizer_get_tool_grants_chain', recognizer_get_tool_grants_chain, FUNCTION_ATOMIC,

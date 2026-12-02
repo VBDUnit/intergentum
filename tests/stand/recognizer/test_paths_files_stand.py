@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Настоящие файлы и пересылка: чтения заполняют слоты, цель получает бинарные чанки."""
+from kernel.entities.meta import AREA_SEMILOCAL
+from kernel.events import FORM_SYNC
 from kernel.entities.chunks import TextChunk
 from kernel.entities.identifiers import ChunkId, new_identifier_with_custom_tail
 from kernel.entities.message import Message
 from tests._support import world
 from tests._support.module_packages import load_modules
-from tests.stand.recognizer._support import A, RecognizerStandCase, TESTER, as_module, paths_module_set
+from tests.stand.recognizer._support import A, RecognizerStandCase, TESTER, as_activity, as_module, paths_module_set
 
 
 class PathsFilesTest(RecognizerStandCase):
@@ -26,6 +28,62 @@ class PathsFilesTest(RecognizerStandCase):
         self.register_tool('show', show, arguments=(A('files', 'chunks'),), external=True)
         self.right(self.agent_id, 'show')
         self.right(self.agent_id, 'read_binary_file')
+
+    async def test_async_probe_matches_launch_with_relative_paths(self):
+        async def collect(paths):
+            self.got.append(paths)
+            return 'permitted'
+
+        self.register_tool('collect', collect, arguments=(A('paths'),), external=True)
+        self.right(self.agent_id, 'collect', extra=(
+            'arguments:\n  paths:\n    constraint: |\n      assert: path.each_access\n      inner:\n'
+            '        assert: bool.all\n        inners:\n'
+            '          - assert: dict.value_asserts\n            key: path\n            inner:\n'
+            f'              assert: path.inside\n              dir: {self.workspace}/allowed\n'
+            '          - assert: dict.value_asserts\n            key: mode\n            inner:\n'
+            '              assert: str.value_in\n              values: ["r"]\n'))
+        # Внешний потребитель пробы закрепил другую папку. Новый collect получит базу рабочего мира.
+        current = self.acts.kernel_find_activity_atomic(self.root)
+        with as_module(TESTER):
+            current.meta.set(AREA_SEMILOCAL, 'path_access.working_dir', self.workspace + '/other')
+        before = self.feed(self.agent_id)
+        for paths, allowed in [('allowed/item rw', False), ('allowed/item r', True), ('outside r', False)]:
+            with as_activity(TESTER, self.root):
+                result = await self.kernel.modules.kernel_call_module_function_async(
+                    'recognizer', 'recognizer_check_tool_call_async', self.agent_id, 'collect', {'paths': paths})
+            self.assertTrue(result['checked'], result)
+            self.assertIs(result['allowed'], allowed, result)
+            self.assertEqual(result['reason'], 'allowed' if allowed else 'constraint')
+            self.assertEqual(len(self.feed(self.agent_id)), len(before))
+            self.say(self.agent_id, f'tool: collect\npaths: {paths}')
+            self.assertTrue(await self.wait_for(lambda: self.feed(self.agent_id)[-1].chunks))
+            answer = self.text_of(self.feed(self.agent_id)[-1])
+            self.assertIn('permitted' if allowed else 'constraint', answer.lower())
+            before = self.feed(self.agent_id)
+        self.assertEqual(self.got, ['allowed/item r'])
+
+    async def test_probe_from_running_tool_uses_its_pinned_directory(self):
+        pinned = self.workspace + '/fixed'
+
+        def bind(payload):
+            activity = self.acts.kernel_get_activity_atomic(payload.activity_id)
+            if activity.tool_name == 'collect':
+                activity.meta.set(AREA_SEMILOCAL, 'path_access.working_dir', pinned)
+
+        async def collect(path):
+            result = await self.kernel.modules.kernel_call_module_function_async(
+                'recognizer', 'recognizer_check_tool_call_async', self.agent_id, 'collect', {'path': path})
+            self.got.append(result)
+            return 'done'
+
+        self.register_tool('collect', collect, arguments=(A('path'),), external=True)
+        self.right(self.agent_id, 'collect', extra='arguments:\n  path:\n    constraint: |\n'
+                   f'      assert: path.inside\n      dir: {pinned}\n')
+        with as_module(TESTER):
+            self.kernel.events.kernel_subscribe_atomic('after_kernel_create_tool_activity_atomic', bind, FORM_SYNC)
+        self.say(self.agent_id, 'tool: collect\npath: item')
+        self.assertTrue(await self.wait_for(lambda: bool(self.got)))
+        self.assertEqual(self.got, [dict(checked=True, allowed=True, reason='allowed', text='')])
 
     async def test_exact_feed_path_and_regular_file_share_one_call(self):
         with as_module(TESTER):

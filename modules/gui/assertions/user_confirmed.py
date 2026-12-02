@@ -34,6 +34,7 @@
 from kernel.activities.errors import ActivityNotFoundError
 from kernel.entities.activity import ToolActivity, ToolLaunchParams
 from kernel.rules import kit
+from kernel.rules.errors import AssertionUnavailableError
 from kernel.tools import NotInToolBodyError
 from sync.async_floor import AsyncManualResetEvent
 from sync.atomic import Atomic
@@ -196,6 +197,9 @@ def _verdict(ctx, outcome):
 async def body_async(argument, ctx=None):
     """Спросить человека о текущем вызове и дождаться ответа (вечного ожидания нет: квант + проверка «вопрос жив»;
     срок ответа держит сам `ask_user`)."""
+    if ctx is not None and ctx.context.prospective:
+        raise AssertionUnavailableError(ctx.text('подтверждение человека доступно при запуске',
+                                                'human confirmation requires an actual launch'))
     module = state.CTX
     try:
         checked = module.kernel_get_current_activity_atomic()

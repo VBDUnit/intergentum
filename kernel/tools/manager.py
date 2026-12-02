@@ -680,6 +680,14 @@ class KernelToolManager(KernelSubsystem):
                     break
         return tuple(out)
 
+    @atomic_operation('tools.validate_call')
+    def kernel_validate_tool_call_atomic(self, params):
+        """Проверить доступность регистрации и форму аргументов без создания активности."""
+        if not isinstance(params, ToolLaunchParams):
+            raise TypeError('ожидались параметры вызова ToolLaunchParams')
+        tool = self.resolve_for_launch(params.tool_name)
+        return tuple(self.check_call_arguments(tool, params.arguments).items())
+
     @atomic_operation('tools.get_info')
     def kernel_get_tool_info_atomic(self, name):
         found = self._lookup(name)

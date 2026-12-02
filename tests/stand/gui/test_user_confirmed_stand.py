@@ -15,6 +15,7 @@ from pathlib import Path
 from kernel.entities.activity import ToolLaunchParams
 from kernel.entities.chunks import TextChunk
 from kernel.entities.message import Message
+from kernel.entities.meta import AREA_GLOBAL
 from kernel.lib.strict_yaml import loads
 from kernel.rules import CheckContext
 from tests.base import ROOT
@@ -87,6 +88,17 @@ class ConfirmCase(ToolViewsCase):
 
 
 class AnswerTest(ConfirmCase):
+    async def test_prospective_check_does_not_ask_for_confirmation(self):
+        right = Message((TextChunk('tool: set_attention\narguments:\n  blink:\n    constraint: |\n'
+                                   '      assert: gui.user_confirmed\n'),), author=self.root)
+        with as_module('tester'):
+            right.meta.set(AREA_GLOBAL, 'type', 'tool')
+            self.kernel.activities.kernel_add_message_atomic(self.agent_id, right)
+            result = await self.kernel.modules.kernel_call_module_function_async(
+                'recognizer', 'recognizer_check_tool_call_async', self.agent_id, 'set_attention', {'blink': 'false'})
+        self.assertEqual((result['checked'], result['allowed'], result['reason']), (False, None, 'not_checked'), result)
+        self.assertFalse(self.kernel.activities.kernel_get_activities_of_tool_atomic('ask_user'))
+
     async def test_yes_runs_the_body(self):
         tool = self.checked()
         ask = await self.question(tool)

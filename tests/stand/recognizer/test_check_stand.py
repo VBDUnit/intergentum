@@ -57,12 +57,48 @@ class CheckCase(RecognizerStandCase):
     def grant(self, activity_id, tool, *arguments):
         return self.right(activity_id, tool, extra='arguments:\n' + ''.join(arguments))
 
+    async def probe(self, caller, tool, args):
+        with as_module(TESTER):
+            return await self.kernel.modules.kernel_call_module_function_async(
+                'recognizer', 'recognizer_check_tool_call_async', caller, tool, args)
+
     async def finished(self):
         await wait_until_async(lambda: bool(self.started) or bool(self.explained))
         await asyncio.sleep(0)
 
 
 class ConstraintTest(CheckCase):
+    async def test_probe_uses_immediate_caller_rights_at_each_door(self):
+        self.grant(self.agent_id, 'hold_file', argument('path', STARTS.format(prefix='outer')))
+        self.grant(self.agent_id, 'read_file', argument('path', STARTS.format(prefix='wide')))
+        denied = await self.probe(self.agent_id, 'hold_file', {'path': 'inner'})
+        self.assertEqual((denied['allowed'], denied['reason']), (False, 'constraint'))
+        self.say(self.agent_id, call('hold_file', '{"path":"outer"}'))
+        await self.finished()
+        child, = self.acts.kernel_find_activity_atomic(self.agent_id).children_atomic()
+        try:
+            self.grant(child, 'read_file', argument('path', STARTS.format(prefix='wide/narrow')))
+            wide = {'path': 'wide/file'}
+            self.assertTrue((await self.probe(self.agent_id, 'read_file', wide))['allowed'])
+            self.assertFalse((await self.probe(child, 'read_file', wide))['allowed'])
+            self.say(child, call('read_file', '{"path":"wide/file"}'))
+            self.assertTrue(await self.wait_for(lambda: bool(self.explained)))
+            self.assertEqual(self.started, [{'path': 'outer'}])
+            self.assertTrue((await self.probe(child, 'read_file', {'path': 'wide/narrow/file'}))['allowed'])
+            self.say(child, call('read_file', '{"path":"wide/narrow/file"}'))
+            self.assertTrue(await self.wait_for(lambda: len(self.started) == 2))
+        finally:
+            self.release.set()
+
+    async def test_probe_denials_and_schema(self):
+        for tool, reason in [('nonexistent_tool', 'unknown'), ('read_file', 'no_right')]:
+            result = await self.probe(self.agent_id, tool, {'path': 'x'})
+            self.assertEqual((result['checked'], result['allowed'], result['reason']), (True, False, reason))
+        self.right(self.agent_id, 'read_file')
+        self.assertEqual((await self.probe(self.agent_id, 'read_file', {}))['reason'], 'arguments')
+        self.right(self.agent_id, 'read_file', deny=True)
+        self.assertEqual((await self.probe(self.agent_id, 'read_file', {'path': 'x'}))['reason'], 'denied')
+
     async def test_passing_constraint_starts_the_body(self):
         self.grant(self.agent_id, 'read_file', argument('path', STARTS.format(prefix='a')))
         self.say(self.agent_id, call('read_file', '{"path": "a.txt"}'))
@@ -231,6 +267,8 @@ class DefaultsTest(CheckCase):
     async def test_a_default_failing_its_constraint_refuses(self):
         self.grant(self.agent_id, 'peek', argument('path', STARTS.format(prefix='a')),
                    argument('mode', self.MODE.format(value='slow')))
+        result = await self.probe(self.agent_id, 'peek', {'path': 'a.txt'})
+        self.assertIs(result['allowed'], False, result)
         self.say(self.agent_id, call('peek', '{"path": "a.txt"}'))
         await self.finished()
         self.assertEqual(self.started, [], 'тул получил бы mode=fast, а право его не пропускает')
@@ -247,6 +285,8 @@ class DefaultsTest(CheckCase):
         by_mode = ('uses:\n      - mode\n    constraint: |\n      assert: dict.value_asserts\n      key: mode\n'
                    '      inner:\n        assert: str.value_in\n        values: [fast]\n')
         self.grant(self.agent_id, 'peek', argument('path', by_mode), argument('mode', self.MODE.format(value='fast')))
+        result = await self.probe(self.agent_id, 'peek', {'path': 'a.txt'})
+        self.assertIs(result['allowed'], True, result)
         self.say(self.agent_id, call('peek', '{"path": "a.txt"}'))
         await self.finished()
         self.assertEqual(self.started, [{'path': 'a.txt', 'mode': 'fast'}], self.explained)
@@ -336,6 +376,9 @@ class CallerTest(CheckCase):
                 'stand.caller_seen', body, (), True, 'запомнить вызывающего',
                 prose={'ru': lambda params: 'вызывающий', 'en': lambda params: 'caller'})
         self.grant(self.agent_id, 'read_file', argument('path', SEEN))
+        result = await self.probe(self.agent_id, 'read_file', {'path': 'a.txt'})
+        self.assertTrue(result['allowed'], result)
+        self.assertEqual(seen, [self.agent_id])
         self.say(self.agent_id, call('read_file', '{"path": "a.txt"}'))
         await self.finished()
         self.assertEqual(self.started, [{'path': 'a.txt'}])

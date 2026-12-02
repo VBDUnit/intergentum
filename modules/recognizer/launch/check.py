@@ -17,18 +17,21 @@ import datetime
 from collections import Counter
 
 from kernel.activities.errors import MessageNotFoundError
+from kernel.acts.errors import ActNotAllowedError
 from kernel.acts.names import LOCAL_TIME_ACT_NAME
-from kernel.entities.activity import PAYLOAD_ARGUMENT, ToolLaunchParams
+from kernel.entities.activity import PAYLOAD_ARGUMENT, ToolActivity, ToolLaunchParams
 from kernel.entities.chunks import Chunk, TextChunk
 from kernel.entities.identifiers import AgentActivityId, Identifier, RoomId, ToolActivityId
 from kernel.entities.message import Message
 from kernel.entities.meta import AREA_GLOBAL, AREA_SEMILOCAL
 from kernel.entities.predicates import COND_EXISTS, MessagePredicate, SearchOptions
 from kernel.rules import CheckContext
+from kernel.tools import NotInToolBodyError
 from kernel.notifications import SEVERITY_WARNING
-from kernel.rules.errors import AssertionCheckError, HistoricalFactsUnavailable
+from kernel.rules.errors import (AssertionCheckError, AssertionContextError, AssertionUnavailableError,
+                                 HistoricalFactsUnavailable)
 from modules.recognizer import state, texts
-from modules.recognizer.launch.common import EXPORT_KEY, FORWARD_GROUP_KEY, IMPORT_KEY
+from modules.recognizer.launch.common import AUTO_EXPORT_MARK_KEY, EXPORT_KEY, FORWARD_GROUP_KEY, IMPORT_KEY
 from modules.recognizer.rights import body as bodies
 from modules.recognizer.rights import machine
 
@@ -162,25 +165,57 @@ def restored(ctx, activity_id, tool_name, arguments):
 # --- проверка ---
 
 async def _run(ctx, links):
-    now = _now(ctx)
     me = ctx.kernel_get_current_activity_atomic()
-    activity_id = me.id
-    context = CheckContext(now=now, caller=me.emitter_id)     # «мой» для activity.* — вызвавший (решение 27.10)
+    context = CheckContext(now=_now(ctx), caller=me.emitter_id)
+    allowed, text = await evaluate(ctx, me.id, links, context)
+    if not allowed:
+        _explain(ctx, text)
+    return allowed
+
+
+async def probe(ctx, caller, link):
+    """Проверка изнутри того же вызова сохраняет его привязки; у будущего вызова ещё нет его активности."""
+    try:
+        current = ctx.kernel_get_current_activity_atomic()
+    except NotInToolBodyError:
+        current = None
+    existing = None
+    if isinstance(current, ToolActivity) and current.emitter_id == caller and current.tool_name == link.tool:
+        existing = current.id
+    try:
+        now = _now(ctx)
+    except ActNotAllowedError:
+        now = None  # дерево, которому нужно точное время, получит «не проверено»
+    context = CheckContext(now=now, caller=caller, prospective=True, call_id=existing)
+    return await evaluate(ctx, existing or caller, (link,), context)
+
+
+async def evaluate(ctx, activity_id, links, context):
+    """Общая оценка запуска и пробы. Публикацией причины управляет вызывающий."""
     variables = {}
     try:
         for link in links:
             for name, right, rule, root, count in jobs(ctx, activity_id, link, variables):
+                if context.prospective and context.call_id is None and bodies.EXPORTS in rule.uses:
+                    tool = ctx.kernel_get_tool_info_atomic(link.tool)
+                    if dict(tool.meta).get(AUTO_EXPORT_MARK_KEY):
+                        return None, texts.text('probe.pending_export')
                 try:
                     result = await ctx.kernel_check_assertion_tree_async(rule.tree, root, context)
+                except ActNotAllowedError:
+                    if context.prospective:
+                        return None, texts.text('probe.act_unavailable')
+                    raise
                 except AssertionCheckError as error:
-                    raise _Refusal(texts.text('check.error', tool=link.tool, argument=name,
-                                                          detail=_detail(ctx, link, name, rule, str(error))))
+                    detail = _detail(ctx, link, name, rule, str(error))
+                    if context.prospective and isinstance(error, (AssertionContextError, AssertionUnavailableError)):
+                        return None, detail
+                    raise _Refusal(texts.text('check.error', tool=link.tool, argument=name, detail=detail))
                 if result is not True:
                     raise _Refusal(_failure(ctx, link, name, right, rule, result, count))
     except _Refusal as refusal:
-        _explain(ctx, refusal.text)
-        return False
-    return True
+        return False, refusal.text
+    return True, ''
 
 
 def check_sync(ctx, activity_id, links, *, cached_only):

@@ -107,7 +107,7 @@ def _canonize(value, base):
 async def _canonical(value, base, ctx):
     """→ (канонический путь, None) либо (None, причина провала)."""
     if not base:
-        captured, pinned = _bound_working_dir()
+        captured, pinned = _bound_working_dir(ctx)
         if captured:
             base = pinned
     try:
@@ -122,11 +122,16 @@ def _starts(path, prefix, sensitive):
     return path == prefix.rstrip('/') or path.startswith(prefix.rstrip('/') + '/')
 
 
-def _bound_working_dir():
-    try:
-        activity = state.CTX.kernel_get_current_activity_atomic()
-    except NotInToolBodyError:
-        return False, None
+def _bound_working_dir(ctx):
+    if ctx is not None and ctx.context.prospective:
+        if ctx.call_id is None:
+            return False, None  # будущий вызов получит текущую рабочую папку при создании
+        activity = state.CTX.kernel_get_activity_atomic(ctx.call_id)
+    else:
+        try:
+            activity = state.CTX.kernel_get_current_activity_atomic()
+        except NotInToolBodyError:
+            return False, None
     return activity.meta.try_get(AREA_SEMILOCAL, BASE_KEY)
 
 
@@ -176,7 +181,7 @@ def access_within(argument, allowed, ctx=None):
     """Сравнить итоговые режимы заявки и предела на всех границах обоих деревьев."""
     if argument is NOT_PROVIDED or argument is None or argument == '':
         return True
-    captured, base = _bound_working_dir()
+    captured, base = _bound_working_dir(ctx)
     if not captured:
         found, value = state.CTX.kernel_global_try_get_atomic('working_dir')
         base = value if found and isinstance(value, str) and value else None

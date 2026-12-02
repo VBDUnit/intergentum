@@ -77,6 +77,8 @@ class CheckContext:
     caller: object = None
     world: object = None                  # источник исторических фактов на один прогон
 
+    prospective: bool = False             # проверка варианта до запуска: интерактивное решение ещё недоступно
+
     def __post_init__(self):
         if not isinstance(self.reason_depth, int) or isinstance(self.reason_depth, bool):
             raise TypeError(f'reason_depth — целое, получено {self.reason_depth!r}')

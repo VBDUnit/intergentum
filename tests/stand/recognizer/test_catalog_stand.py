@@ -10,7 +10,7 @@ import asyncio
 
 from kernel.entities.activity import ToolLaunchParams
 from kernel.events import FORM_SYNC
-from kernel.modules import FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
+from kernel.modules import FUNCTION_ASYNC, FUNCTION_ATOMIC, FUNCTION_NON_ATOMIC
 from kernel.tools import TOOL_FINISHED, ToolArgument
 from tests._support.waiting import wait_until_async
 from tests.stand.recognizer._support import MODULE, TESTER, A, RecognizerStandCase, as_module
@@ -262,6 +262,8 @@ class DeclarationTest(PublicFunctionsCase):
             'recognizer_is_tool_allowed': FUNCTION_ATOMIC,
             'recognizer_try_check_tool_call': FUNCTION_ATOMIC,
             'recognizer_check_tool_call': FUNCTION_NON_ATOMIC,
+            'recognizer_check_tool_call_async': FUNCTION_ASYNC,
+            'recognizer_historical_tool_targets': FUNCTION_NON_ATOMIC,
             'recognizer_list_allowed_tools': FUNCTION_ATOMIC,
             'recognizer_get_tool_grants_chain': FUNCTION_ATOMIC,
             'recognizer_tool_targets': FUNCTION_NON_ATOMIC,

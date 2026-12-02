@@ -1370,6 +1370,10 @@ class ModuleContext:
         return self._invoke(self._kernel.tools.kernel_get_running_tools_atomic)
 
     @atomic_door
+    def kernel_validate_tool_call_atomic(self, params):
+        return self._invoke(self._kernel.tools.kernel_validate_tool_call_atomic, params)
+
+    @atomic_door
     def kernel_get_tool_info_atomic(self, name):
         return self._invoke(self._kernel.tools.kernel_get_tool_info_atomic, name)
 
