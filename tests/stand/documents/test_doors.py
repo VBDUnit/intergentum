@@ -1261,6 +1261,115 @@ print(node.related_part(node.get('r:id')).get('displayName'))
             self.assertEqual(self.read(name)[:2], b'PK', name)
         self.assertEqual(self.read('t.pdf')[:5], b'%PDF-')
 
+    async def test_xlsx_color_models_and_tints_round_trip(self):
+        path = self.work + '/colors.xlsx'
+        result = await self.run_script(f"""
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, Color
+wb = Workbook()
+sheet = wb.active
+colors = [Color(auto=True), Color(auto=False), Color(indexed=4, tint=0.5), Color(theme=4), Color(rgb="123456", tint=-0.25)]
+for i, color in enumerate(colors):
+    cell = sheet.cell(i+1, 1)
+    cell.value = "Test"
+    cell.font = Font(color=color)
+wb.save({path!r})
+sheet = load_workbook({path!r}).active
+for i, color in enumerate(colors):
+    saved = sheet.cell(i+1, 1).font.color
+    assert (saved.type, saved.value, saved.tint) == (color.type, color.value, color.tint)
+assert sheet.cell(1,1).font.color.auto and sheet.cell(1,1).font.color.rgb is None
+print("checked all color models")
+""", 'Documents')
+        self.assertIn('checked all color models', result)
+        with zipfile.ZipFile(io.BytesIO(self.read('colors.xlsx'))) as package:
+            styles = ET.fromstring(package.read('xl/styles.xml'))
+        attrs = [node.attrib for node in styles.findall('.//{*}font/{*}color')]
+        self.assertIn({'auto': '0'}, attrs)
+        self.assertIn({'rgb': '00123456', 'tint': '-0.25'}, attrs)
+
+    async def test_theme_slots_survive_office_save_and_invalid_rgb_assignment(self):
+        from modules.documents import engine
+        custom = io.BytesIO()
+        source = engine.create('Draft', to='docx')
+        with zipfile.ZipFile(io.BytesIO(source)) as template, zipfile.ZipFile(custom, 'w') as package:
+            for name in template.namelist():
+                data = template.read(name)
+                if name.endswith('/theme1.xml'):
+                    root = ET.fromstring(data)
+                    root.find('.//{*}accent2/{*}srgbClr').set('val', '123456')
+                    data = ET.tostring(root, encoding='utf-8')
+                package.writestr(name, data)
+        self.put('custom.docx', custom.getvalue())
+        source = self.work + '/custom.docx'
+        word = self.work + '/colors.docx'
+        deck = self.work + '/colors.pptx'
+        result = await self.run_script(f"""
+from docx import Document
+from docx.enum.dml import MSO_THEME_COLOR_INDEX
+from pptx.enum.dml import MSO_THEME_COLOR
+from pptx import Presentation
+d = Document({source!r})
+c = d.paragraphs[0].runs[0].font.color
+c.theme_color = MSO_THEME_COLOR_INDEX.ACCENT_2
+try:
+    c.rgb = (0, 999, 0)
+except Exception:
+    pass
+d.save({word!r})
+c = Document({word!r}).paragraphs[0].runs[0].font.color
+assert c.theme_color == MSO_THEME_COLOR_INDEX.ACCENT_2 and str(c.rgb) == "123456"
+c.rgb = (17, 34, 51)
+assert c.theme_color is None and str(c.rgb) == "112233"
+p = Presentation()
+slide = p.slides.add_slide(p.slide_layouts[0])
+shape = slide.shapes.add_textbox(0, 0, 900000, 400000)
+shape.text = "Theme"
+c = shape.text_frame.paragraphs[0].runs[0].font.color
+c.theme_color = MSO_THEME_COLOR.TEXT_1
+p.save({deck!r})
+c = Presentation({deck!r}).slides[0].shapes[-1].text_frame.paragraphs[0].runs[0].font.color
+assert c.theme_color == MSO_THEME_COLOR.TEXT_1
+print("checked colors")
+""", 'Documents')
+        self.assertIn('checked colors', result)
+        with zipfile.ZipFile(io.BytesIO(self.read('colors.pptx'))) as package:
+            slide = ET.fromstring(package.read('ppt/slides/slide1.xml'))
+            self.assertIsNotNone(slide.find(".//{*}rPr/{*}solidFill/{*}schemeClr[@val='tx1']"))
+
+    async def test_matplotlib_style_context_restores_settings_and_backend_reports_limits(self):
+        result = await self.run_script("""
+import matplotlib
+import matplotlib.pyplot as plt
+from matplotlib.style import available, use
+assert "ggplot" in available and available == plt.style.available
+use("ggplot")
+plt.rcParams["figure.dpi"] = 140
+with plt.style.context("ggplot"):
+    assert plt.rcParams["figure.dpi"] == 140
+    plt.rcParams["figure.dpi"] = 160
+    try:
+        with plt.style.context("clean", after_reset=True):
+            assert plt.rcParams["figure.dpi"] == 100
+            raise ValueError("exit")
+    except ValueError:
+        pass
+    assert plt.rcParams["figure.dpi"] == 160
+assert plt.rcParams["figure.dpi"] == 140
+plt.style.use("default")
+assert plt.rcParams["figure.dpi"] == 100
+matplotlib.use("Agg")
+matplotlib.use("TkAgg", force=False)
+try:
+    matplotlib.use("TkAgg")
+except Exception as error:
+    print(error)
+plt.show(block=False)
+print("checked style")
+""", 'Matplotlib')
+        self.assertIn('backend TkAgg is unavailable', result)
+        self.assertIn('checked style', result)
+
     async def test_matplotlib_selects_figures_and_labels_only_the_chosen_series(self):
         path = self.work + '/chart.svg'
         result = await self.run_script(f"""

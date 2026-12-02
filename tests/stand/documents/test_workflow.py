@@ -174,6 +174,27 @@ print("checked geometry")
                                      ('context', 'Create and verify the slide'), ('paths', target + ' rw')))
         self.assertIn('checked geometry', ''.join(chunk.text for chunk in chunks if isinstance(chunk, TextChunk)))
 
+    async def test_document_skills_can_read_every_granted_package_section(self):
+        catalog = importlib.import_module('modules.typhon_heavy.state').CATALOG
+        for role, skill, names in (
+            ('worker', 'documents-making', ('Documents', 'Codes', 'Matplotlib')),
+            ('reviewer', 'documents-reading', ('Documents', 'Codes')),
+        ):
+            agent = await self._role(role)
+            await self._load(agent, skill)
+            for name in names:
+                package = catalog.find(name)
+                self.assertIsNotNone(package, name)
+                self.assertEqual(dict(package.groups).keys(), dict(package.group_prompts).keys())
+                for section, prompt in ((None, package.prompt), *package.group_prompts):
+                    with self.subTest(role=role, package=name, section=section):
+                        args = [('package', name), ('context', 'Read package documentation')]
+                        if section is not None:
+                            args.append(('section', section))
+                        chunks = await self._checked(agent, 'describe_package', tuple(args))
+                        self.assertTrue(prompt)
+                        self.assertEqual(''.join(c.text for c in chunks), prompt)
+
     async def test_roles_follow_office_xml_help_and_reopen_the_edit(self):
         engine = importlib.import_module('modules.documents.engine')
         source = os.path.join(self.workspace, 'meeting notes.docx')

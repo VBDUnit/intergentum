@@ -551,23 +551,26 @@ class Style:
     def use(self, style: str) -> None:
         self.milieu.organism.stress(1)
         if not isinstance(style, str) or style not in Style.ТЕМЫ:
-            raise FacadeRefusal("value", "style must be one of 'default', 'ggplot', "
-                                         "'fivethirtyeight', 'clean'")
-        _прогон(self.milieu).стиль(style)
+            raise FacadeRefusal("value", "available styles: " + ", ".join(sorted(Style.ТЕМЫ)))
+        прогон = _прогон(self.milieu)
+        прогон.стиль(style)
+        if style == "default":
+            прогон.rc.update(_RC_УМОЛЧАНИЯ)
         return None
 
     @typhon_visible("Use a style only inside a with block: with plt.style.context('ggplot'): "
-                    "... — the style before it comes back at the end of the block.")
+                    "...; after_reset=True starts with default rcParams. Previous settings return on exit.")
     def context(self, style: str, after_reset: bool = False) -> "StyleContext":
         self.milieu.organism.stress(1)
-        if not isinstance(style, str) or style not in Style.ТЕМЫ:
-            raise FacadeRefusal("value", "style must be one of 'default', 'ggplot', "
-                                         "'fivethirtyeight', 'clean'")
         прогон = _прогон(self.milieu)
         прежний = прогон.тема
-        прогон.стиль(style)
-        return StyleContext(self.milieu, прежний)
+        настройки = прогон.rc.copy()
+        self.use(style)
+        if after_reset:
+            прогон.rc.update(_RC_УМОЛЧАНИЯ)
+        return StyleContext(self.milieu, прежний, настройки)
 
+    @property
     @typhon_visible("The style names available here.")
     def available(self) -> list:
         self.milieu.organism.stress(1)
@@ -581,9 +584,10 @@ class StyleContext:
 
     TYPHON_DESCRIPTION = "A style for the duration of a with block."
 
-    def __init__(self, milieu, прежний="clean"):
+    def __init__(self, milieu, прежний="clean", настройки=None):
         self.milieu = milieu
         self._typhon_handle = None
+        self._настройки = настройки
         self._прежний = прежний
         self._закрыт = False
 
@@ -593,7 +597,9 @@ class StyleContext:
         self.milieu.organism.stress(1)
         if not self._закрыт:
             self._закрыт = True
-            _прогон(self.milieu).стиль(self._прежний)
+            прогон = _прогон(self.milieu)
+            прогон.стиль(self._прежний)
+            прогон.rc.update(self._настройки)
 
 
 # Настройки rcParams, которые здесь действуют; прочие — отказ с рецептом, а не тихо мимо.
@@ -792,11 +798,13 @@ class Pyplot:
         self._typhon_handle = None
 
     @typhon_visible("matplotlib.use('Agg'): choose the backend. Figures are always drawn "
-                    "off-screen and saved with savefig, so any backend name is accepted.")
+                    "off-screen. Agg is available; force=False keeps this backend if another is requested.")
     def use(self, backend: str, force: bool = True) -> None:
         self.milieu.organism.stress(1)
         if not isinstance(backend, str):
             raise FacadeRefusal("type", "the backend is a name such as 'Agg'")
+        if backend.casefold() != "agg" and force:
+            raise FacadeRefusal("value", "backend " + backend + " is unavailable; use Agg and savefig()")
         return None
 
     @typhon_visible("matplotlib.pyplot, for `import matplotlib` then matplotlib.pyplot.plot().")
@@ -922,7 +930,7 @@ class Pyplot:
 
     @typhon_visible(("Figures are drawn off-screen, so show() does nothing, as with a "
                     "non-interactive backend; save with savefig."))
-    def show(self, **kwargs) -> None:
+    def show(self, *, block: bool = None) -> None:
         self.milieu.organism.stress(1)
         return None
 
@@ -1470,8 +1478,8 @@ Pyplot.TYPHON_EXPORTS = {"BarContainer": BarContainer, "Figure": Figure, "Axes":
                  "Mathematics in any label with $...$. More methods live in the areas listed "
                  "below; request an area by name to see them."),
     objects=[Pyplot, Figure, Axes, BarContainer, Annotation, Style, StyleContext, RcParams, ndarray, Seaborn],
-    entries={"plt": Pyplot, "sns": Seaborn},
-    python_modules={"matplotlib": "plt", "matplotlib.pyplot": "plt", "matplotlib.style": "plt", "matplotlib.container": "plt",
+    entries={"plt": Pyplot, "sns": Seaborn, "mpl_style": Style},
+    python_modules={"matplotlib": "plt", "matplotlib.pyplot": "plt", "matplotlib.style": "mpl_style", "matplotlib.container": "plt",
                     "mpl_toolkits.mplot3d": "plt", "seaborn": "sns"},
     groups=[
         Group("fields", "2D fields and images: imshow, contour, contourf, hexbin, quiver, "

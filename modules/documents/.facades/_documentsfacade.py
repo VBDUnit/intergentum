@@ -899,8 +899,9 @@ def _цвет_hex(значение, что="color"):
     """Общее представление прямого цвета в Office XML."""
     if isinstance(значение, RGBColor):
         return str(значение)
-    if isinstance(значение, (tuple, list)) and len(значение) == 3:
-        return "%02X%02X%02X" % tuple(int(к) for к in значение)
+    if (isinstance(значение, (tuple, list)) and len(значение) == 3
+            and all(type(channel) is int and 0 <= channel <= 255 for channel in значение)):
+        return "%02X%02X%02X" % tuple(значение)
     if isinstance(значение, str):
         с = значение.lstrip("#").upper()
         if re.fullmatch(r"[0-9A-F]{6}", с):
@@ -939,6 +940,31 @@ def _перечень(имя, описание, члены):
 def _члены(текст_вида, **члены):
     """Члены перечня одной строкой: имя=значение, описание по шаблону."""
     return {имя: (з, текст_вида % имя.replace("_", " ").lower()) for имя, з in члены.items()}
+
+
+# MS Office enum values are shared; WordprocessingML and DrawingML use distinct tokens.
+_THEME_COLORS = (
+    ("DARK_1", "dark1", "dk1"), ("LIGHT_1", "light1", "lt1"),
+    ("DARK_2", "dark2", "dk2"), ("LIGHT_2", "light2", "lt2"),
+    *((f"ACCENT_{n}", f"accent{n}", f"accent{n}") for n in range(1, 7)),
+    ("HYPERLINK", "hyperlink", "hlink"), ("FOLLOWED_HYPERLINK", "followedHyperlink", "folHlink"),
+    ("TEXT_1", "text1", "tx1"), ("BACKGROUND_1", "background1", "bg1"),
+    ("TEXT_2", "text2", "tx2"), ("BACKGROUND_2", "background2", "bg2"),
+)
+MSO_THEME_COLOR_INDEX = _перечень(
+    "MSO_THEME_COLOR_INDEX", "Color slots shared by Word and PowerPoint.",
+    _члены("Theme color: %s.", **{row[0]: i for i, row in enumerate(_THEME_COLORS, 1)},
+           NOT_THEME_COLOR=0, MIXED=-2))
+
+
+def _theme_token(value, column):
+    if type(value) is not int or not 1 <= value <= len(_THEME_COLORS):
+        _отказ("theme_color requires a color slot from MSO_THEME_COLOR_INDEX")
+    return _THEME_COLORS[value - 1][column]
+
+
+def _theme_index(token, column):
+    return next((i for i, row in enumerate(_THEME_COLORS, 1) if row[column] == token), None)
 
 
 WD_ALIGN_PARAGRAPH = _перечень(
@@ -2152,7 +2178,7 @@ class Run:
     @property
     def font(self) -> "RunFont":
         self.milieu.organism.stress(1)
-        return RunFont(self.milieu, lambda создать=True: self._rpr(создать))
+        return RunFont(self.milieu, self._rpr, self._д)
 
     @typhon_visible("Character style of the run as a Style; assign a style name to change.")
     @property
@@ -2221,10 +2247,11 @@ class RunFont:
         " all_caps, small_caps, superscript, subscript, hidden, color.rgb, "
         "highlight_color."))
 
-    def __init__(self, milieu, rpr=None):
+    def __init__(self, milieu, rpr=None, документ=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._rpr = rpr
+        self._д = документ
 
     def _узел(self, тег):
         rpr = self._rpr(False)
@@ -2425,11 +2452,11 @@ class RunFont:
         половины = int(round(д * 2 / EMU_PT))
         задать(у or по_порядку(rpr, "w:sz", _ПОРЯДОК_RPR), "w:val", str(половины))
 
-    @typhon_visible("Text color: color.rgb is 'RRGGBB' or None; assign RGBColor(r, g, b).")
+    @typhon_visible("Text color: color.rgb is RGBColor or None; assign RGBColor(r, g, b).")
     @property
     def color(self) -> "ColorFormat":
         self.milieu.organism.stress(1)
-        return ColorFormat(self.milieu, self._rpr)
+        return ColorFormat(self.milieu, self._rpr, self._д)
 
     @typhon_visible("Highlight: a WD_COLOR_INDEX value or None.")
     @property
@@ -2460,12 +2487,13 @@ class ColorFormat:
     TYPHON_QUALNAME = "docx.dml.color.ColorFormat"
     TYPHON_DESCRIPTION = "Text color: rgb and theme_color."
 
-    def __init__(self, milieu, rpr=None):
+    def __init__(self, milieu, rpr=None, документ=None):
         self.milieu = milieu
         self._typhon_handle = None
         self._rpr = rpr
+        self._д = документ
 
-    @typhon_visible("Color as 'RRGGBB' (str(RGBColor)), or None. Assign RGBColor(r, g, b).")
+    @typhon_visible("RGBColor value or None; str(color) gives RRGGBB. Assign RGBColor(r, g, b).")
     @property
     def rgb(self) -> "RGBColor | None":
         self.milieu.organism.stress(1)
@@ -2476,15 +2504,41 @@ class ColorFormat:
     @rgb.setter
     def rgb(self, значение):
         self.milieu.organism.stress(1)
-        rpr = self._rpr()
-        у = первый(rpr, "w:color")
-        if значение is None:
+        цвет = None if значение is None else _цвет_hex(значение)
+        rpr = self._rpr(цвет is not None)
+        у = первый(rpr, "w:color") if rpr is not None else None
+        if цвет is None:
             if у is not None:
                 убрать(у)
             return
-        у = у or по_порядку(rpr, "w:color", _ПОРЯДОК_RPR)
-        задать(у, "w:themeColor", None)
-        задать(у, "w:val", _цвет_hex(значение))
+        self._write_color(цвет, None)
+
+    def _write_color(self, rgb, slot):
+        у = по_порядку(self._rpr(), "w:color", _ПОРЯДОК_RPR)
+        for key in ("w:themeShade", "w:themeTint"):
+            задать(у, key, None)
+        задать(у, "w:themeColor", slot)
+        задать(у, "w:val", rgb)
+
+    @property
+    @typhon_visible("Word theme slot from MSO_THEME_COLOR_INDEX, or None for a direct/inherited color.")
+    def theme_color(self) -> int | None:
+        self.milieu.organism.stress(1)
+        rpr = self._rpr(False)
+        у = первый(rpr, "w:color") if rpr is not None else None
+        return _theme_index(атр(у, "w:themeColor"), 1)
+
+    @theme_color.setter
+    def theme_color(self, значение):
+        if значение is None:
+            self.rgb = None
+            return
+        slot = _theme_token(значение, 1)
+        пакет = self._д._живой()
+        часть = self._д._часть_вида("theme")
+        root = пакет.корень(часть) if часть and пакет.есть(часть) else None
+        scheme = _либа(_read.parse_clr_scheme, root, budget=пакет.мост)
+        self._write_color(scheme[_read.THEME_SLOTS[slot]], slot)
 
     @typhon_visible("Kind of color: 'RGB', 'THEME' or None.")
     @property
@@ -2564,7 +2618,7 @@ class Style:
         def rpr(создать=True):
             у = первый(self._у, "w:rPr")
             return у if у is not None or not создать else self._часть("w:rPr", None)
-        return RunFont(self.milieu, rpr)
+        return RunFont(self.milieu, rpr, self._д)
 
     @typhon_visible("Paragraph formatting of the style.")
     @property
@@ -3692,7 +3746,10 @@ class DocxModule(_Единицы):
         return Document(self.milieu, _открыть_ooxml(self.milieu, данные, "docx",
                                                      "Word (.docx)"))
 
+    dml = _свойство_себя("dml", "docx.enum.dml color enumerations.", "DocxModule")
     shared = _свойство_себя("shared", "docx.shared: Pt, Inches, Cm, Mm, Emu, Twips, RGBColor.", "DocxModule")
+    MSO_THEME_COLOR_INDEX = _свойство_перечня("MSO_THEME_COLOR_INDEX", "Office color scheme slots.")
+    MSO_THEME_COLOR = _свойство_перечня("MSO_THEME_COLOR_INDEX", "Alias for MSO_THEME_COLOR_INDEX.", "MSO_THEME_COLOR")
     enum = _свойство_себя("enum", "docx.enum: its submodules text, table, section, style.", "DocxModule")
     text = _свойство_себя("text", "docx.enum.text: WD_ALIGN_PARAGRAPH, WD_BREAK, WD_COLOR_INDEX, "
                           "WD_UNDERLINE, WD_LINE_SPACING.", "DocxModule")
@@ -3899,8 +3956,8 @@ def _сдвинуть_формулу(формула, dr, dc):
 
 def _аргб(значение, что):
     """Цвет openpyxl: 'RRGGBB' или 'AARRGGBB' → 'AARRGGBB'; Color — его rgb."""
-    if isinstance(значение, Color):
-        return значение._rgb
+    if isinstance(значение, Color) and значение.type == "rgb":
+        return значение.rgb
     if isinstance(значение, str):
         с = значение.lstrip("#").upper()
         if re.fullmatch(r"[0-9A-F]{6}", с):
@@ -3915,77 +3972,86 @@ class Color:
     """Цвет openpyxl."""
 
     TYPHON_QUALNAME = "openpyxl.styles.colors.Color"
-    TYPHON_DESCRIPTION = "A color: rgb is 'AARRGGBB'; theme, tint."
+    TYPHON_DESCRIPTION = "An Excel color: type identifies rgb, indexed, theme or auto; value and tint survive saving."
 
-    def __init__(self, milieu, rgb="00000000", theme=None, tint=0.0, indexed=None):
+    def __init__(self, milieu, value="00000000", kind="rgb", tint=0.0):
         self.milieu = milieu
         self._typhon_handle = None
-        self._rgb = rgb
-        self._theme = theme
+        self._kind = kind
+        self._value = value
         self._tint = tint
-        self._indexed = indexed
 
     @typhon_constructor
     def _создать(self, rgb: str = "00000000", indexed: int = None, auto: bool = None,
                  theme: int = None, tint: float = 0.0) -> None:
         self.milieu.organism.stress(1)
-        if theme is not None:
-            _целое(theme, "theme")
-            self._theme = theme
-            _число(tint, "tint")
-            self._tint = float(tint)
-        elif indexed is not None:
+        _число(tint, "tint")
+        if not -1 <= tint <= 1:
+            _отказ("tint must be between -1 and 1")
+        if indexed is not None:
             _целое(indexed, "indexed")
-            self._indexed = indexed
+            self._kind, self._value = "indexed", indexed
+        elif theme is not None:
+            _целое(theme, "theme")
+            self._kind, self._value = "theme", theme
+        elif auto is not None:
+            self._kind, self._value = "auto", bool(auto)
         else:
-            self._rgb = _аргб(rgb, "Color")
+            self._kind, self._value = "rgb", _аргб(rgb, "Color")
+        self._tint = float(tint)
 
-    @typhon_visible("Color as 'AARRGGBB' text.")
     @property
-    def rgb(self) -> str:
+    @typhon_visible("Active color model: rgb, theme, indexed or auto.")
+    def type(self) -> str:
         self.milieu.organism.stress(1)
-        return self._rgb
+        return self._kind
 
-    @typhon_visible("Theme color index, or None.")
     @property
-    def theme(self) -> int | None:
+    @typhon_visible("The value of the active color model.")
+    def value(self) -> str | int | bool:
         self.milieu.organism.stress(1)
-        return self._theme
+        return self._value
 
-    @typhon_visible("Tint of a theme color, from -1 to 1.")
+    def _channel(kind, annotation, description):
+        def read(self):
+            self.milieu.organism.stress(1)
+            return self._value if self._kind == kind else None
+        read.__name__ = kind
+        read.__annotations__ = {"return": annotation}
+        return typhon_visible(description)(property(read))
+
+    rgb = _channel("rgb", str | None, "Direct color in AARRGGBB form, or None.")
+    indexed = _channel("indexed", int | None, "Legacy palette index, or None.")
+    auto = _channel("auto", bool | None, "Automatic color flag, or None.")
+    theme = _channel("theme", int | None, "Theme index, or None.")
+
     @property
+    @typhon_visible("Tint from -1 to 1.")
     def tint(self) -> float:
         self.milieu.organism.stress(1)
         return self._tint
 
-    @typhon_visible("Legacy palette index, or None.")
-    @property
-    def indexed(self) -> int | None:
-        self.milieu.organism.stress(1)
-        return self._indexed
-
     def _xml(self, образец, лок):
-        if self._theme is not None:
-            а = {"theme": str(self._theme)}
-            if self._tint:
-                а["tint"] = repr(float(self._tint))
-            return _сэл(образец, лок, а)
-        if self._indexed is not None:
-            return _сэл(образец, лок, {"indexed": str(self._indexed)})
-        return _сэл(образец, лок, {"rgb": self._rgb})
+        value = str(int(self._value)) if self._kind == "auto" else str(self._value)
+        attrs = {self._kind: value}
+        if self._tint:
+            attrs["tint"] = str(self._tint)
+        return _сэл(образец, лок, attrs)
 
     def _ключ(self):
-        return (self._rgb, self._theme, self._tint, self._indexed)
+        return (self._kind, self._value, self._tint)
 
 
 def _цвет_из_узла(milieu, узел):
     if узел is None:
         return None
-    if атр(узел, "theme") is not None:
-        return Color(milieu, "00000000", int(атр(узел, "theme")), float(атр(узел, "tint", 0)))
-    if атр(узел, "indexed") is not None:
-        return Color(milieu, "00000000", None, 0.0, int(атр(узел, "indexed")))
-    return Color(milieu, (атр(узел, "rgb") or "00000000").upper())
+    tint = float(атр(узел, "tint", 0))
+    for kind in ("indexed", "theme", "auto"):
+        raw = атр(узел, kind)
+        if raw is not None:
+            value = raw in ("1", "true", "on") if kind == "auto" else int(raw)
+            return Color(milieu, value, kind, tint)
+    return Color(milieu, (атр(узел, "rgb") or "00000000").upper(), "rgb", tint)
 
 
 def _цвет_арг(milieu, значение, что):
@@ -4476,6 +4542,8 @@ class Workbook:
     @typhon_constructor
     def _создать(self, write_only: bool = False, iso_dates: bool = False) -> None:
         self.milieu.organism.stress(1)
+        if write_only or iso_dates:
+            _отказ("Workbook supports normal editable workbooks; write_only=True and iso_dates=True are unavailable")
         данные = _заготовка(self.milieu, "xlsx", '<workbook><sheet name="Sheet"></sheet>'
                                                  '</workbook>')
         self._пакет = _Пакет(self.milieu, данные)
@@ -6638,7 +6706,7 @@ class TextFont:
         лат = лат or по_порядку(rpr, "a:latin", _ПОРЯДОК_RPR_A)
         задать(лат, "typeface", значение)
 
-    @typhon_visible("Text color: color.rgb ('RRGGBB' or None); assign RGBColor(r, g, b).")
+    @typhon_visible("Text color: color.rgb (RGBColor or None); assign RGBColor(r, g, b).")
     @property
     def color(self) -> "FillColor":
         self.milieu.organism.stress(1)
@@ -6649,7 +6717,7 @@ class TextFont:
 class FillColor:
     """Цвет заливки a:solidFill/a:srgbClr внутри узла (шрифт, фигура, линия)."""
 
-    TYPHON_DESCRIPTION = "A color: rgb ('RRGGBB') and theme_color."
+    TYPHON_DESCRIPTION = "A color: rgb (RGBColor) and theme_color (MSO_THEME_COLOR_INDEX)."
 
     def __init__(self, milieu, владелец=None, порядок=None, ещё=()):
         self.milieu = milieu
@@ -6658,7 +6726,7 @@ class FillColor:
         self._порядок = порядок
         self._ещё = list(ещё)          # те, кому цвет ставится вместе (прогоны абзаца)
 
-    @typhon_visible("Color as 'RRGGBB', or None. Assign RGBColor(r, g, b).")
+    @typhon_visible("RGBColor value or None. Assign RGBColor(r, g, b).")
     @property
     def rgb(self) -> "RGBColor | None":
         self.milieu.organism.stress(1)
@@ -6671,6 +6739,9 @@ class FillColor:
     def rgb(self, значение):
         self.milieu.organism.stress(1)
         цвет = _цвет_hex(значение)
+        self._write_color("a:srgbClr", цвет)
+
+    def _write_color(self, tag, value):
         for владелец in [self._в] + self._ещё:
             у = владелец(True)
             for лишнее in ("a:noFill", "a:gradFill", "a:pattFill", "a:blipFill"):
@@ -6679,16 +6750,21 @@ class FillColor:
             з = по_порядку(у, "a:solidFill", self._порядок)
             for д in list(дети(з)):
                 убрать(д)
-            добавить(з, эл("a:srgbClr", {"val": цвет}))
+            добавить(з, эл(tag, {"val": value}))
 
-    @typhon_visible("Theme color slot name such as 'accent1', or None.")
+    @typhon_visible("PowerPoint theme slot from MSO_THEME_COLOR_INDEX, or None.")
     @property
-    def theme_color(self) -> str | None:
+    def theme_color(self) -> int | None:
         self.milieu.organism.stress(1)
         у = self._в(False)
         з = первый(у, "a:solidFill") if у is not None else None
         цвет = первый(з, "a:schemeClr") if з is not None else None
-        return атр(цвет, "val")
+        return _theme_index(атр(цвет, "val"), 2)
+
+    @theme_color.setter
+    def theme_color(self, значение):
+        self.milieu.organism.stress(1)
+        self._write_color("a:schemeClr", _theme_token(значение, 2))
 
 
 @typhon_type
@@ -8896,6 +8972,8 @@ class PptxModule(_Единицы):
     util = _свойство_себя("util", "pptx.util: Inches, Pt, Cm, Mm, Emu.", "PptxModule")
     dml = _свойство_себя("dml", "pptx.dml: its submodule color.", "PptxModule")
     color = _свойство_себя("color", "pptx.dml.color: RGBColor.", "PptxModule")
+    MSO_THEME_COLOR_INDEX = _свойство_перечня("MSO_THEME_COLOR_INDEX", "Office color scheme slots.")
+    MSO_THEME_COLOR = _свойство_перечня("MSO_THEME_COLOR_INDEX", "Alias for MSO_THEME_COLOR_INDEX.", "MSO_THEME_COLOR")
     enum = _свойство_себя("enum", "pptx.enum: its submodules text, shapes, chart.", "PptxModule")
     text = _свойство_себя("text", "pptx.enum.text: PP_ALIGN, MSO_ANCHOR, MSO_AUTO_SIZE.", "PptxModule")
     shapes = _свойство_себя("shapes", "pptx.enum.shapes: MSO_SHAPE, MSO_SHAPE_TYPE, "
@@ -10672,11 +10750,11 @@ _в_группы()
              "doctools": DocTools},
     python_modules=dict(
         [(м, "docx") for м in ("docx", "docx.oxml", "docx.oxml.ns", "docx.shared", "docx.enum", "docx.enum.text",
-                               "docx.enum.table", "docx.enum.section", "docx.enum.style")]
+                               "docx.enum.table", "docx.enum.section", "docx.enum.style", "docx.enum.dml")]
         + [(м, "openpyxl") for м in ("openpyxl", "openpyxl.xml", "openpyxl.xml.functions", "openpyxl.styles", "openpyxl.utils",
                                      "openpyxl.utils.cell", "openpyxl.worksheet", "openpyxl.worksheet.hyperlink")]
         + [(м, "pptx") for м in ("pptx", "pptx.oxml", "pptx.oxml.ns", "pptx.oxml.xmlchemy", "pptx.util", "pptx.dml", "pptx.dml.color",
-                                 "pptx.enum", "pptx.enum.text", "pptx.enum.shapes",
+                                 "pptx.enum", "pptx.enum.dml", "pptx.enum.text", "pptx.enum.shapes",
                                  "pptx.enum.chart", "pptx.chart", "pptx.chart.data")]
         + [("pypdf", "pypdf"), ("PyPDF2", "PyPDF2"), ("markitdown", "markitdown"),
            ("doctools", "doctools")]),
