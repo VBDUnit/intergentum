@@ -2157,11 +2157,15 @@ tools:
           assert: str.split_each
           separators: [","]
           inner:
-            assert: str.norm.trimmed
-            inner:
-              assert: str.value_in
-              values: ["", "ffmpeg", "ffprobe", "sox", "soxi"]
-              case_sensitive: true
+            assert: bool.at_least_n
+            n: 1
+            inners:
+              - assert: safe_shell.command_is_baseline
+              - assert: str.norm.trimmed
+                inner:
+                  assert: str.value_in
+                  values: ["", "ffmpeg", "ffprobe", "sox", "soxi"]
+                  case_sensitive: true
       paths:
         constraint: |
           assert: path.each_access

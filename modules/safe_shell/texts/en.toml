@@ -5,3 +5,4 @@
 [templates]
 aborted = "{Execution was interrupted by a snapshot load|The work was cut off by a state load}: the shell process does not exist after the restart, and it is unknown what part of the line was done. {Check the result before repeating|Do not repeat blindly: the line may have changed files already}."
 worker_died = "{The shell process exited in the middle of the run|The line executor crashed halfway}: no result, part of the line may have run."
+baseline_used = "{Automatically enabled for this line|Enabled by the SafeShell defaults}. {List additional commands in commands|Use commands to request other commands}."

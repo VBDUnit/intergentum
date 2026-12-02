@@ -56,6 +56,9 @@ mode = "deny_except"
 exceptions = ["system_fonts"]
 
 [commands]
+#@ title = { ru = "Постоянно доступные команды", en = "Always available commands" }
+always_available = ["echo", "pwd", "ls", "dir", "mkdir", "cd"]
+
 #@ title = { ru = "Служебная подпапка команд у модулей", en = "Service folder of commands in modules" }
 #@ help = { ru = "Модули кладут в неё файлы своих команд; оболочка обходит папки загруженных модулей.", en = "Modules put their command files there; the shell walks the folders of loaded modules." }
 #@ default = ".safe_shell"

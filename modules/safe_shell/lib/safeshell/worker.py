@@ -531,6 +531,7 @@ class WorkerLoop:
                 "id": run_id,
                 "ok": result.ok,
                 "code": result.code,
+                "executed": list(result.executed),
                 "hint": result.hint,
                 # Диагностика - байты, и они кладутся в запись как есть:
                 # сериализатору набор байтов такой же тип, как число.

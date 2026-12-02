@@ -139,8 +139,9 @@ FIXED = {
                     'en': 'line {line}: the character «{char}» is not in the {codec} encoding — the file is untouched; '
                           'give encoding (e.g. utf-8) or replace the character'},
     'changed': {'ru': '«{path}» изменился после чтения (штамп {expect}, сейчас {stamp}, {size} байт) — файл не тронут; '
-                      'перечитай и повтори', 'en': '«{path}» changed since it was read (stamp {expect}, now {stamp}, '
-                                                   '{size} bytes) — the file is untouched; read it again and repeat'},
+                      'возьми свежий штамп через get_file_info, перечитай нужные строки через read_file_lines и повтори',
+                'en': 'Stamp mismatch for {path} (expected {expect}, current {stamp}, {size} bytes). Nothing was written. '
+                      'Get the current stamp with get_file_info, read the affected lines with read_file_lines and retry.'},
     'exists': {'ru': '«{path}» уже существует', 'en': '«{path}» already exists'},
     'text_or_content': {'ru': 'нужно ровно одно: text (содержимое строкой) или content (содержимое одним чанком)',
                         'en': 'give exactly one: text (the content as a string) or content (the content as one chunk)'},

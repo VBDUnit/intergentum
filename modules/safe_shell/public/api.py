@@ -50,6 +50,8 @@ def get_tool_description_variable_value(keys, tool_name, argument_name, argument
         if key == KEY_COMMANDS:
             values[key] = '\n'.join(texts.text('command_line', name=name, description=commands[name]['description'])
                                     for name in names)
+        elif key == 'baseline_commands':
+            values[key] = ', '.join(name for name in state.SETTINGS.commands.always_available if name in commands) or '—'
         elif key == KEY_COUNT:
             values[key] = len(names)
         elif key == KEY_NOTES:

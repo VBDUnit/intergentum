@@ -17,6 +17,500 @@ description:
     Do not use for checking without changes — use reviewer; for searching the web — use the research roles. Name the
     needed skills in the task.
 tools:
+  - tool: list_dir
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+      max_depth:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 2
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 16
+      filter:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1992
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+      format:
+        constraint: |
+          assert: str.value_in
+          values: [text, yaml]
+          case_sensitive: false
+      max_lines:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 1992
+  - tool: get_file_info
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+      format:
+        constraint: |
+          assert: str.value_in
+          values: [text, yaml]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: read_file
+    arguments:
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [auto, text, attachment]
+          case_sensitive: false
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+      max_len:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 7
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 199205
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      stamp:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
+      format:
+        constraint: |
+          assert: str.value_in
+          values: ["text", "yaml"]
+          case_sensitive: false
+  - tool: read_file_lines
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+      from_line:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 2147483647
+      to_line:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 2147483647
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
+      offset:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 10
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 2147483647
+      limit:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 1024
+  - tool: read_binary_file
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: search_files
+    arguments:
+      query:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1992
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4096
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+            - assert: bool.not
+              inner:
+                assert: str.starts_with
+                prefix: " "
+            - assert: bool.not
+              inner:
+                assert: str.ends_with
+                suffix: " "
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+      scope:
+        constraint: |
+          assert: str.value_in
+          values: [names, files, folders, content, content_files]
+          case_sensitive: false
+      mode:
+        constraint: |
+          assert: str.value_in
+          values: [text, word, glob, regex]
+          case_sensitive: false
+      include:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 400
+            - assert: str.contains_none_of_chars
+              chars: "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\x85\xa0            ​‌‍‎‏  ‪‫‬‭‮  ⁠⁦⁧⁨⁩　﻿"
+      max_results:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 4
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 1000
+      context_lines:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 2
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 10
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+  - tool: read_file_part
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: ["utf-8", "utf8", "utf-8-sig", "utf8_bom", "cp1251", "cp866", "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", "cp1252", "utf-16", "utf-16-le", "utf-16-be", "ascii"]
+          case_sensitive: false
+      from_percent:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 0
+                max: 100
+      len_percent:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 3
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 100
+  - tool: get_markdown_toc
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: ["utf-8", "utf8", "utf-8-sig", "utf8_bom", "cp1251", "cp866", "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", "cp1252", "utf-16", "utf-16-le", "utf-16-be", "ascii"]
+          case_sensitive: false
+      max_level:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 1
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 6
+  - tool: read_markdown_section
+    arguments:
+      path:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: path.is_plain_text
+              max_length: 4096
+            - assert: path.inside
+              dir: "{{global.working_dir}}"
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: ["utf-8", "utf8", "utf-8-sig", "utf8_bom", "cp1251", "cp866", "koi8-r", "koi8-u", "latin-1", "iso-8859-1", "iso-8859-5", "cp1252", "utf-16", "utf-16-le", "utf-16-be", "ascii"]
+          case_sensitive: false
+      section:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      line_numbers:
+        constraint: |
+          assert: str.value_in
+          values: ["true", "false"]
+          case_sensitive: false
+  - tool: read_multiple_files
+    arguments:
+      paths:
+        constraint: |
+          assert: path.each_in_list
+          inner:
+            assert: bool.all
+            inners:
+              - assert: path.is_plain_text
+                max_length: 4096
+              - assert: path.inside
+                dir: "{{global.working_dir}}"
+      max_len_each:
+        constraint: |
+          assert: bool.all
+          inners:
+            - assert: str.length_in_range
+              min: 1
+              max: 5
+            - assert: str.chars_only_from
+              chars: "0123456789"
+            - assert: str.as_number
+              inner:
+                assert: num.in_range
+                min: 1
+                max: 10000
+      context:
+        constraint: |
+          assert: str.length_in_range
+          min: 1
+          max: 1992
+      encoding:
+        constraint: |
+          assert: str.value_in
+          values: [utf-8, utf8, utf-8-sig, utf8_bom, cp1251, cp866, koi8-r, koi8-u, latin-1, iso-8859-1, iso-8859-5,
+                   cp1252, utf-16, utf-16-le, utf-16-be, ascii]
+          case_sensitive: false
   - tool: set_my_name
     arguments:
       text:
@@ -277,12 +771,16 @@ tools:
                 assert: bool.at_least_n
                 n: 1
                 inners:
-                  - assert: str.length_in_range
-                    min: 0
-                    max: 0
-                  - assert: str.value_in
-                    values: ["patch", " patch"]
-                    case_sensitive: false
+                  - assert: safe_shell.command_is_baseline
+                  - assert: bool.at_least_n
+                    n: 1
+                    inners:
+                      - assert: str.length_in_range
+                        min: 0
+                        max: 0
+                      - assert: str.value_in
+                        values: ["patch", " patch"]
+                        case_sensitive: false
       paths:
         constraint: |
           assert: path.each_access
@@ -358,6 +856,9 @@ message without it is from the human. When done, call finish_task.
 
 # Goal and done
 
+You can inspect the working folder and read its files directly. Use `list_dir` for names, `get_file_info` for properties, `read_file_lines` for a text excerpt and `read_binary_file` to attach an original file.
+
+
 The goal is the task you were given. Done when what DONE_WHEN of the task asks for is made, checked by you, and sent
 back with finish_task — result files in attachments.
 
@@ -393,7 +894,7 @@ even for a single item. Use the content skill’s tools to inspect the result or
 # Your own hands
 
 After loading the matching skills, use `calculate` for an expression; `run_python_file` for a script
-(libraries come with skills; declared `paths` only inside the working folder); `run_shell_command` with the `patch` command. Skills
+(libraries come with skills; declared `paths` only inside the working folder); `run_shell_command` with the `patch` command. The shell description lists any commands already enabled by the installation. Skills
 widen these doors with their libraries (`packages`) and commands (`commands`) — everything else is refused.
 These tools are also available when no skill matches the task.
 Load `files` for script editing. Use `write_file` once for a new .py in your writable temporary folder and pass its path to `run_python_file`.

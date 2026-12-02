@@ -151,6 +151,7 @@ class RunOutcome:
     variables: dict[str, str] = field(default_factory=dict)
     location: str = ""
     counters: dict = field(default_factory=dict)
+    executed: tuple[str, ...] = ()
 
 
 class _Ящик:
@@ -1319,4 +1320,5 @@ class Host:
             variables=state.get("variables", {}),
             location=state.get("location", ""),
             counters=message.get("counters", {}),
+            executed=tuple(message.get("executed", ())),
         )

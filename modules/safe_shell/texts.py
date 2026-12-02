@@ -18,7 +18,7 @@ from modules.safe_shell import state
 
 LANGUAGE_VARIABLE = 'kernel_language'
 DEFAULT_LANGUAGE = 'en'
-VARIANT_KEYS = ('aborted', 'worker_died')
+VARIANT_KEYS = ('aborted', 'worker_died', 'baseline_used')
 
 FIXED = {
     'progress_decode_audio': {'ru': 'декодировано {done} с звука', 'en': 'decoded {done} s of audio'},

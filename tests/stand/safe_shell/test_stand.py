@@ -16,10 +16,10 @@ from tests._support.settings import write_settings_async
 from tests._support.waiting import wait_until_async
 from tests.stand.safe_shell._support import MODULE, ShellStandCase
 
-ASSERTIONS = {'safe_shell.line_uses_only_listed', 'safe_shell.line_is_single_listed', 'safe_shell.line_has_no_constructs'}
+ASSERTIONS = {'safe_shell.command_is_baseline', 'safe_shell.line_uses_only_listed', 'safe_shell.line_is_single_listed', 'safe_shell.line_has_no_constructs'}
 PUBLIC = {'safe_shell_parse_line', 'get_tool_description_variable_value'}
 BUILTIN = {'echo', 'wc', 'head', 'tail', 'sort', 'uniq', 'grep', 'sed', 'cat', 'ls', 'find', 'mkdir', 'mv', 'cp', 'rm',
-           'cut'}
+           'cut', 'dir', 'pwd', 'cd'}
 
 
 class RegistrationsTest(ShellStandCase):
@@ -110,11 +110,35 @@ class RunTest(ShellStandCase):
         self.assertEqual(self.script_output(answer, 'stdout'), [], 'нет вывода — нет чанка')
         self.assertEqual(self.script_output(answer, 'stderr'), [])
 
+    async def test_baseline_navigation_and_runtime_reminder(self):
+        os.mkdir(os.path.join(self.work, 'folder with space'))
+        self.put('folder with space/note', b'hello')
+        line = f'cd "{self.work}/folder with space" && cat note && cat "$(pwd)/note" && dir -1'
+        result = await self.call(line, 'cat', paths=f'{self.work} r')
+        self.assertIn('hellohellonote', ''.join(self.script_output(result, 'stdout')))
+        self.assertIn('cd, dir, pwd — ', self.text_of(result))
+        skipped = await self.call('echo done || ls', 'echo')
+        self.assertNotIn(' — ', self.text_of(skipped))
+        self.assertEqual(self.script_output(skipped, 'stdout'), ['done\n'])
+
+    async def test_baseline_mkdir_obeys_access(self):
+        allowed = await self.call(f'cd "{self.work}" && mkdir -p a/b && ls a', '', paths=f'{self.work} rw')
+        self.assertEqual(self.script_output(allowed, 'stdout'), ['b\n'])
+        denied = await self.call(f'mkdir "{self.work}/c"', '', paths=f'{self.work} r')
+        self.assertNotIn('[exit code: 0]', self.text_of(denied))
+        self.assertFalse(os.path.exists(os.path.join(self.work, 'c')))
+
     async def test_chain_gives_the_output_of_every_link(self):
         """SafeShell 0.3.1: вывод каждого выполненного конвейера цепочки — по порядку, как в bash; код — последнего."""
         text = self.text_of(await self.call('echo a && echo b; echo c', 'echo'))
         self.assertIn('a\nb\nc\n', text)
         self.assertIn('[exit code: 0]', text)
+
+    async def test_baseline_echo_with_only_patch_requested(self):
+        message = await self.call('echo hello', 'patch')
+        self.assertEqual(self.script_output(message, 'stdout'), ['hello\n'])
+        blocked = await self.call('echo hello | wc -c', 'patch')
+        self.assertNotIn('[exit code: 0]', self.text_of(blocked))
 
     async def test_command_outside_the_list_is_refused(self):
         text = self.text_of(await self.call('echo hello | wc -c', 'echo'))

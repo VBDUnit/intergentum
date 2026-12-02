@@ -362,6 +362,7 @@ class RunResult:
     failures: list = field(default_factory=list)
     state: RunState | None = None
     error: dict | None = None
+    executed: tuple[str, ...] = ()
 
 
 # --- исполнитель -----------------------------------------------------------
@@ -391,6 +392,7 @@ class Executor:
                 "параметры прогона без перечня разрешённых команд: "
                 "разрешение должно быть явным действием"
             )
+        self.executed: set[str] = set()
         self.allowed = frozenset(parameters.allowed_commands)
         self.parameters = parameters
         self.cancel = cancel or CancelFlag()
@@ -426,6 +428,7 @@ class Executor:
         поток = value if value is not None else Stream.nothing()
         return RunResult(
             ok=True,
+            executed=tuple(sorted(self.executed)),
             code=code,
             value=поток.data,
             hint=поток.hint,
@@ -557,6 +560,7 @@ class Executor:
             context = self.make_context(value, state, item.command.name)
             if item.parsed is not None:
                 context.written = list(item.parsed.written)
+            self.executed.add(item.command.name)
             code, produced = await self._invoke(item, context)
             outcome = context.taken()
             outcomes.append((item, outcome))

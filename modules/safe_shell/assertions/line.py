@@ -61,7 +61,16 @@ def _prose(ru, en):
     return {'ru': lambda params: ru.format_map(params), 'en': lambda params: en.format_map(params)}
 
 
+def baseline_command(argument, ctx=None):
+    if isinstance(argument, str) and argument.strip() in state.SETTINGS.commands.always_available:
+        return True
+    return kit.fail(ctx, 'команда отсутствует в базовом наборе', 'the command is outside the configured baseline')
+
+
 ASSERTIONS = (
+    dict(name='safe_shell.command_is_baseline', body=baseline_command, schema=(), sync_allowed=True,
+         description='имя команды из настроенного базового набора SafeShell',
+         prose=_prose('команда включена в базовый набор', 'command is enabled in the baseline')),
     dict(name='safe_shell.line_uses_only_listed', body=uses_only_listed, schema=(ALLOWED,), sync_allowed=True,
          description='строка оболочки использует только команды из перечня (гарантия: разбор тот же, что исполняет)',
          prose=_prose('строка оболочки использует только команды из перечня {allowed}',

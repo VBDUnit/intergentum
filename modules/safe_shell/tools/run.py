@@ -4,7 +4,7 @@
 
 Флаг внешнего взаимодействия — обязателен: команды обращаются к файлам актами. Метки потоков — `external_code` и
 `filesystem` в обе стороны: данные прошли через код команд, и способ их получения оболочке неизвестен по построению.
-`commands` обязателен: «не указал — можно всё» было бы незаметной дырой; пустой перечень законен и значит «ничего».
+Пустой или опущенный `commands` оставляет только базовые команды из настроек модуля.
 
 Описание собирается подстановкой (арх §8в): ключи `{{commands}}`, `{{command_count}}`, `{{syntax_notes}}` отдаёт
 функция-резолвер модуля (`public/api.py`) — состав команд меняется от установленных модулей. Фраза про лентовые точки
@@ -40,7 +40,7 @@ TEXT_ENCODING = 'utf-8'
 DESCRIPTION = {
     'ru': 'Выполнить строку в командной оболочке. Запрещено всё, кроме команд из перечня ниже, и в каждой команде '
           'запрещено всё, кроме сказанного в её описании. Вернёт вывод, диагностику и код завершения. В аргументе '
-          'commands перечисли команды, которые понадобятся.\n'
+          'commands перечисли дополнительные команды. Уже включены (их можно опустить в commands): {{baseline_commands}}.\n'
           'Доступные команды ({{command_count}}):\n{{commands}}\n'
           '{{#lod}} Правила синтаксиса: {{syntax_notes}}{{#or}} {{syntax_notes}}{{#or}}{{/lod}}\n'
           'Читай вложения вызвавшего агента из /mnt/attachments_in_feed_as_files/<id агента>/. '
@@ -48,7 +48,7 @@ DESCRIPTION = {
           'Файлы шрифтов ОС доступны на чтение. Пути пиши прямой чертой (C:/data/x.txt) или в кавычках.',
     'en': 'Run a line in a command shell. Everything is forbidden except the commands listed below, and in each command '
           'everything is forbidden except what its description says. Returns the output, the diagnostics and the exit '
-          'code. List the commands you will need in the commands argument.\n'
+          'code. Use commands for additional commands. Already enabled (omit these from commands): {{baseline_commands}}.\n'
           'Declare disk access in paths, e.g. FLUX3_Klein r; FLUX3_Klein/jpg_512 rw. '
           'If a file is unavailable, check the name, declared access and command location. '
           'Available commands ({{command_count}}):\n{{commands}}\n'
@@ -65,8 +65,8 @@ def _argument(name, ru, en, *, optional=False):
 
 ARGUMENTS = (
     _argument('line', 'строка оболочки, можно многострочную', 'the shell line, possibly multi-line'),
-    _argument('commands', 'имена команд через запятую — какие понадобятся (пусто — ни одной)',
-              'comma-separated command names you will need (empty — none)'),
+    _argument('commands', 'дополнительные команды через запятую; базовые команды уже включены',
+              'additional command names separated by commas; configured baseline commands are already enabled', optional=True),
     _argument('paths', 'Декларации от рабочей папки: путь и режим r, w или rw. Разделяй записи переводом строки, '
               'запятой или точкой с запятой после режима. Пример: project r; project/out rw. '
               'Для буквального имени: "shots r, final" r. Кавычку внутри удвой.',
@@ -144,7 +144,9 @@ def _report_worker_died(used, error):
                                    {'commands': list(used), 'detail': str(error)})
 
 
-async def run_shell_command(line, commands, paths=None, context=None):
+async def run_shell_command(line, commands=None, paths=None, context=None):
+    requested = _allowed(commands)
+    baseline = frozenset(state.SETTINGS.commands.always_available)
     used = inspect(line, state.HOST.limits).command_names
     directories = shell.feed_directories()
     try:
@@ -159,7 +161,7 @@ async def run_shell_command(line, commands, paths=None, context=None):
         token = CURRENT.set(progress)
         watcher = state.CTX.kernel_spawn_task_non_atomic(progress.watch, name='safe_shell progress')
         try:
-            outcome = await shell.run_line(line, _allowed(commands), rules, place,
+            outcome = await shell.run_line(line, requested | baseline, rules, place,
                                            output_dir=directories[1] if len(directories) > 1 else None)
         finally:
             progress.closed = True
@@ -170,6 +172,9 @@ async def run_shell_command(line, commands, paths=None, context=None):
         return _answer([texts.variant('worker_died')], None, used)
     _report_failures(outcome)
     parts = _output_parts(outcome)
+    automatic = sorted((set(outcome.executed) & baseline) - requested)
+    if outcome.ok and outcome.code == 0 and automatic:
+        parts.append(', '.join(automatic) + ' — ' + texts.variant('baseline_used'))
     parts.append(texts.text('exit_code', code=outcome.code))
     return _answer(parts, outcome.code, used)
 

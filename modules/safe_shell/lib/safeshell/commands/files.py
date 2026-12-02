@@ -158,30 +158,35 @@ class Cat(ReadsFiles):
         return self.итог(0)
 
 
-@command(
-    "ls",
-    result_codes=(0, 1, 2),
-    description="List what is in a directory.",
-    differences=[
-        "`-l` shows kind, size, time and name; permissions and owner are "
-        "not shown",
-    ],
-    flags=[
-        Flag("-a", "--all", param="all_names",
-             description="Include names starting with a dot"),
-        Flag("-R", "--recursive", param="recursive",
-             description="Look inside directories too"),
-        Flag("-l", param="long", description="Show kind and size as well"),
-        Flag("-1", param="one_per_line", description="One name per line"),
-        Flag("-r", "--reverse", param="reverse", description="Reverse the order"),
-        Flag("-t", param="by_time", description="Sort by time, newest first"),
-        Flag("-S", param="by_size", description="Sort by size, largest first"),
-        Flag("-d", "--directory", param="itself",
-             description="Show the directory itself, not what is in it"),
-        Flag("-h", "--human-readable", param="human",
-             description="Show sizes as K and M"),
-    ],
-)
+def directory_listing(name):
+    return command(
+        name,
+        result_codes=(0, 1, 2),
+        description=("List what is in a directory." if name == "ls" else
+                     "List a directory using ls options, including -1 for names only."),
+        differences=[
+            "`-l` shows kind, size, time and name; permissions and owner are "
+            "not shown",
+        ],
+        flags=[
+            Flag("-a", "--all", param="all_names",
+                 description="Include names starting with a dot"),
+            Flag("-R", "--recursive", param="recursive",
+                 description="Look inside directories too"),
+            Flag("-l", param="long", description="Show kind and size as well"),
+            Flag("-1", param="one_per_line", description="One name per line"),
+            Flag("-r", "--reverse", param="reverse", description="Reverse the order"),
+            Flag("-t", param="by_time", description="Sort by time, newest first"),
+            Flag("-S", param="by_size", description="Sort by size, largest first"),
+            Flag("-d", "--directory", param="itself",
+                 description="Show the directory itself, not what is in it"),
+            Flag("-h", "--human-readable", param="human",
+                 description="Show sizes as K and M"),
+        ],
+    )
+
+
+@directory_listing("ls")
 class Ls(ReadsFiles):
     #: ⚠ У настоящего `ls` недоступное имя-аргумент - код 2 («серьёзная
     #: беда»), а не 1. Единица у него - мелочь вроде исчезнувшей по ходу записи.
@@ -376,6 +381,25 @@ class Ls(ReadsFiles):
                     pending.append(child)
             results.append({"path": place, "is_place": True, "entries": entries})
         return results
+
+
+@directory_listing("dir")
+class Dir(Ls):
+    """List a directory using the same options as ls."""
+
+
+@command("pwd", description="Print the current SafeShell directory.", result_codes=(0, 1))
+class Pwd:
+    @main
+    async def run(self, ctx, *args):
+        if args:
+            ctx.write_error("pwd: expected no arguments\n")
+            return 1
+        if not ctx.location:
+            ctx.write_error("pwd: no current directory\n")
+            return 1
+        ctx.write(ctx.location + "\n")
+        return 0
 
 
 @command(
@@ -614,9 +638,7 @@ class Cd:
     ⚠ Проверяется КОНЕЧНЫЙ адрес - после свёртки `..`. Попасть можно только в
     место из перечня; скрытое неотличимо от несуществующего.
 
-    ⚠ `cd -` запрещён. Bash хранит прежнее место в `$OLDPWD`, а у нас место
-    абсолютное: положи его в переменную - и `echo $OLDPWD` выдаст агенту
-    настоящий путь.
+    `cd -` запрещён. Предыдущий каталог в состоянии прогона не хранится.
     """
 
     @main
@@ -629,7 +651,7 @@ class Cd:
             ctx.write_error("cd: -: Operation not permitted\n")
             return 1
         место = await ctx.channel.call("enter", {"path": цель})
-        # Место - абсолютное. Наружу не выходит: `pwd` нет, а тексты
+        # Место — адрес в пространстве путей оболочки. Тексты
         # отказов подписываются тем, что написал агент.
         ctx.set_location(место)
         ctx.write(b"")

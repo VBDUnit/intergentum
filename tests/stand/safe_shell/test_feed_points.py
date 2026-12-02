@@ -90,6 +90,13 @@ class FeedPointsTest(ShellStandCase):
         answer = await self.call('echo x', 'echo', paths=f'{path} rw')
         self.assertIn('[exit code: 0]', self.text_of(answer))
 
+    async def test_pwd_names_the_feed_directory(self):
+        root = f'/mnt/attachments_in_feed_as_files/{self.root.value}'
+        self.attach(self.root, 'note', 'txt', b'hello')
+        line = f'cd "{root}" && pwd && cat note.txt && cat "$(pwd)/note.txt"'
+        text = await self.call_as(self.root, line, 'cat')
+        self.assertIn(root + '\nhellohello', text)
+
     async def test_agents_do_not_see_each_others_feeds(self):
         other = self.agent(self.kernel, self.room_id)
         self.attach(self.root, 'mine', 'txt', b'root file\n')

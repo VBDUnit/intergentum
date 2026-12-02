@@ -57,7 +57,7 @@ def spell_absolute(entry, base, is_absolute, sanitize, *, normalize_unc=None):
     if not is_absolute(path):
         if base is None:
             raise DeclarationError(entry, 'base')
-        path = base.replace('\\', '/').rstrip('/') + '/' + path
+        path = base if path == '.' else base.replace('\\', '/').rstrip('/') + '/' + path
     if path.startswith('//') and not path.startswith('///'):
         if normalize_unc is None:
             raise DeclarationError(entry, 'unc')

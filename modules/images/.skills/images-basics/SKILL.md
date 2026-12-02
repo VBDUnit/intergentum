@@ -10,6 +10,28 @@ description: Edits raster images and makes drawings from a blank canvas. Use to 
 Keep the source and make a result in the requested size and format. For a drawing, choose the action and
 the shape that must read at that size before adding detail.
 
+For a crop, including a single edge, use the saved Pillow workflow. Load `files`, then make these two calls in order. Substitute the attachment name and crop amount from the request.
+
+~~~yaml
+tool: write_file
+path: temp/crop.py
+text: |
+  import os
+  from PIL import Image
+  with Image.open(os.path.join(output_dir, "source.png")) as source:
+      width, height = source.size
+      source.crop((10, 0, width, height)).save(os.path.join(output_dir, "cropped.png"))
+~~~
+
+~~~yaml
+tool: run_python_file
+path: temp/crop.py
+packages: Pillow
+attachments: source.png
+~~~
+
+Check the returned image with `image_info`. For a revised crop, patch the same script and run it with the original attachment.
+
 ## Tools you get and their limits
 
 Write your script once with `write_file` in the temporary folder your role permits (for example, `temp/frames.py`). Run its path with `run_python_file`, `packages: Pillow`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
@@ -2028,11 +2050,15 @@ tools:
           assert: str.split_each
           separators: [","]
           inner:
-            assert: str.norm.trimmed
-            inner:
-              assert: str.value_in
-              values: ["", "convert", "identify", "compare", "composite", "apngasm", "apngdis", "jp2a", "montage", "rsvg-convert", "image-scopes"]
-              case_sensitive: true
+            assert: bool.at_least_n
+            n: 1
+            inners:
+              - assert: safe_shell.command_is_baseline
+              - assert: str.norm.trimmed
+                inner:
+                  assert: str.value_in
+                  values: ["", "convert", "identify", "compare", "composite", "apngasm", "apngdis", "jp2a", "montage", "rsvg-convert", "image-scopes"]
+                  case_sensitive: true
       paths:
         constraint: |
           assert: path.each_access

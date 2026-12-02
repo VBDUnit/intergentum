@@ -122,8 +122,12 @@ async def run_python_file(path, packages=None, attachments=None, paths=None, inp
                                   [{'constraint': ctx.kernel_dump_strict_yaml_non_atomic(exact)}], readers[0][0])
         answer = await child(ctx, activity, 'read_file',
                              dict(path=path, max_len=str(SOURCE_LIMIT), format='yaml', mode='text'))
+        # A deferred launch refusal can arrive as several text chunks in the ordinary answer slot.
+        if len(answer) > 1 and all(isinstance(chunk, TextChunk) for chunk in answer):
+            raise FileRunError('\n'.join(chunk.text for chunk in answer))
         if len(answer) != 1 or not isinstance(answer[0], TextChunk):
-            raise FileRunError('The file reader did not return a text result.')
+            raise FileRunError(f'Could not read {path} as script text. Check the path and read access. '
+                               'For a new script, save it with write_file before running it.')
         try:
             data = ctx.kernel_load_yaml_non_atomic(answer[0].text)
         except ValueError:

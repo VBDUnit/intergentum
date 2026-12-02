@@ -74,6 +74,7 @@ class LinksSettings:
 class CommandsSettings:
     # Имя служебной подпапки с файлами команд у модулей (арх §0.5, §13).
     folder: str = '.safe_shell'
+    always_available: list[str] = dataclasses.field(default_factory=lambda: ['echo', 'pwd', 'ls', 'dir', 'mkdir', 'cd'])
 
 
 @dataclasses.dataclass

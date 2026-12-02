@@ -221,7 +221,9 @@ def door_package_docs(facades):
 
 
 def door_shell(commands, modes):
-    names = listed(',', commands, case_sensitive=True)
+    listed_name = 'assert: str.norm.trimmed\ninner:\n' + ind(values(('', *commands), True), 2)
+    names = 'assert: str.split_each\nseparators: [","]\ninner:\n' + ind(
+        any_('assert: safe_shell.command_is_baseline', listed_name), 2)
     return ('run_shell_command', {'line': length(1, LINE_CHARS), 'commands': names, 'paths': paths_lines(modes),
                                   'context': length(1, CONTEXT_CHARS)})
 
@@ -444,6 +446,18 @@ def skill_block(skill):
     return 'tools:\n' + '\n'.join(parts) + '\ndeny: []\n'
 
 
+def role_reading():
+    """Generate the stock read grants for the working directory from the files-read skill."""
+    grants = '\n'.join(_file_tools('files-read').values())
+    folder_or_virtual = (r'(?m)^([ ]*)- assert: bool.at_least_n\n\1  n: 1\n\1  inners:\n'
+                         r'\1    - assert: path.inside\n\1      dir: "\{\{global.working_dir\}\}"\n'
+                         r'\1    - assert: path.on_virtual')
+    grants = re.sub(folder_or_virtual, r'\1- assert: path.inside\n\1  dir: "{{global.working_dir}}"', grants)
+    if 'path.on_virtual' in grants:
+        raise ValueError('review the files-read path constraints before generating working-folder grants')
+    return grants + '\n'
+
+
 def role_doors(role):
     modes = ('r', 'w', 'rw') if role == 'worker' else ('r',)
     parts = [_render(*door_calculate()), _render(*door_python((), modes)),
@@ -479,7 +493,9 @@ def main(argv=None):
     parser.add_argument('--print', dest='show')
     options = parser.parse_args(argv)
     if options.show:
-        if options.show in ('worker-doors', 'reviewer-doors'):
+        if options.show == 'role-reading':
+            sys.stdout.write(role_reading())
+        elif options.show in ('worker-doors', 'reviewer-doors'):
             sys.stdout.write(role_doors(options.show.split('-')[0]))
         else:
             sys.stdout.write(skill_block(options.show))

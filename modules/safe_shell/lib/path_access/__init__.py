@@ -77,7 +77,7 @@ def _entry(path, mode, line, column, modes):
         raise ParseError(line, column, 'path')
     if len(path) > MAX_PATH_LENGTH:
         raise ParseError(line, column, 'length')
-    if _DOT_SEGMENTS.intersection(path.replace('\\', '/').split('/')):
+    if path != '.' and _DOT_SEGMENTS.intersection(path.replace('\\', '/').split('/')):
         raise ParseError(line, column, 'dot')
     return Entry(path, mode, line, column)
 
