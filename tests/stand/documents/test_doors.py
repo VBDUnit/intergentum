@@ -184,6 +184,67 @@ class FacadeDoorTest(HeavyStandCase):
         _, answer = await self.call(script=script, packages=packages, paths=f'{self.work} rw')
         return self.text_of(answer)
 
+    async def test_merge_keeps_page_order_and_bookmark_targets_after_failed_insert(self):
+        from tests.stand.documents.test_tools import _pdf_objects
+        from modules.documents.lib import micropdf
+        data = _pdf_objects([
+            b"<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 101 200] >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 202 200] >>",
+            b"<< /Type /Outlines /First 6 0 R /Last 6 0 R /Count 1 >>",
+            b"<< /Title (Second) /Parent 5 0 R /Dest [4 0 R /Fit] >>"])
+        self.put('parts.pdf', data)
+        source = self.work + '/parts.pdf'
+        target = self.work + '/joined.pdf'
+        result = await self.run_script(f"""
+from PyPDF2 import PdfMerger, PdfReader
+r = PdfReader({source!r})
+m = PdfMerger()
+m.append(r, outline_item="Раздел")
+try:
+    m.merge(1, r, pages=[0, 7])
+except Exception as error:
+    print(error)
+m.merge(1, r, pages=[1], import_outline=False)
+m.write({target!r})
+print([int(p.mediabox.width) for p in PdfReader({target!r}).pages])
+""", 'Documents')
+        self.assertIn('invalid page index', result)
+        self.assertIn('[101, 202, 202]', result)
+        src = micropdf._MergeSource(self.read('joined.pdf'), None, micropdf._organism(None))
+        try:
+            doc = src.doc
+            root = doc.resolve(doc.catalog()['Outlines'])
+            parent = doc.resolve(root['First'])
+            child = doc.resolve(parent['First'])
+            self.assertEqual(root['Count'], 2)
+            self.assertEqual(parent['Title'].decode('utf-16'), 'Раздел')
+            self.assertEqual(child['Title'], b'Second')
+            self.assertEqual(parent['Dest'][0].num, src.pages[0][0].num)
+            self.assertEqual(child['Dest'][0].num, src.pages[2][0].num)
+        finally:
+            src.close()
+
+    async def test_markdown_text_format_hint_for_path_and_open_file(self):
+        self.put('export.bin', b'Name\tCount\nPages\t3\n')
+        path = self.work + '/export.bin'
+        result = await self.run_script(f"""
+from markitdown import MarkItDown
+converter = MarkItDown()
+by_path = converter.convert_local({path!r}, file_extension=".tsv").text_content
+with open({path!r}, "rb") as stream:
+    assert converter.convert(stream, file_extension=".tsv").text_content == by_path
+assert "| Pages | 3 |" in by_path
+try:
+    converter.convert_local({path!r}, unrecognized=True)
+except Exception as error:
+    print(error)
+print("checked table")
+""", 'Documents')
+        self.assertIn('unsupported conversion options: unrecognized', result)
+        self.assertIn('checked table', result)
+
     async def test_pdf_page_images_named_nested_inline_and_blank(self):
         from tests.stand.documents.test_tools import _pdf_objects
         stream = b"q /Used Do /Used Do Q BI /W 1 /H 1 /BPC 8 /CS /RGB ID xyz EI"

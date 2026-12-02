@@ -9261,6 +9261,7 @@ class PageObject:
         self._пустая = пустая         # (ширина, высота) у add_blank_page
         self._текст = None
         self._images = None
+        self._import = None
         self._исх = номер              # номер в документе читателя (и у копий в писателе)
 
     def _словарь(self):
@@ -9559,6 +9560,8 @@ class PdfReader:
     @typhon_constructor
     def _создать(self, stream: object, strict: bool = False, password: object = None) -> None:
         self.milieu.organism.stress(1)
+        if strict:
+            _отказ("strict=True is not supported by the PDF reader")
         self._загрузить(_прочитать(self.milieu, stream, "PDF"), password)
 
     def _загрузить(self, данные, пароль):
@@ -9729,22 +9732,43 @@ class PdfWriter:
 
     @typhon_visible(
         "Append pages of another PDF: append('in.pdf' or a PdfReader, pages=None). pages "
-        "is a list of page numbers or a (start, stop) pair.")
+        "is a list of indices or a range tuple. outline_item adds a bookmark; import_outline=False skips source bookmarks.")
     def append(self, fileobj: object, outline_item: object = None, pages: object = None,
                import_outline: bool = True) -> None:
         self.milieu.organism.stress(1)
+        self._insert_file(len(self._страницы), fileobj, outline_item, pages, import_outline)
+
+    @typhon_visible("Insert pages before position. pages, outline_item and import_outline work as in append().")
+    def merge(self, position: int, fileobj: object, outline_item: object = None,
+              pages: object = None, import_outline: bool = True) -> None:
+        self.milieu.organism.stress(1)
+        self._insert_file(position, fileobj, outline_item, pages, import_outline)
+
+    def _insert_file(self, position, fileobj, outline_item, pages, import_outline):
+        if pages is None and isinstance(outline_item, (list, tuple)):
+            pages, outline_item = outline_item, None
+        if outline_item is not None and not isinstance(outline_item, str):
+            _не_тот_тип("outline_item must be a bookmark title or None")
         чит = self._читатель(fileobj)
         все = чит._список()
         if pages is None:
             выбор = все
         elif isinstance(pages, tuple) and len(pages) in (2, 3):
+            if any(type(i) is not int for i in pages) or (len(pages) == 3 and not pages[2]):
+                _отказ("pages range requires integer bounds and a nonzero step")
             выбор = все[slice(*pages)]
         elif isinstance(pages, list):
+            if any(type(i) is not int or not -len(все) <= i < len(все) for i in pages):
+                _отказ("pages contains an invalid page index for a PDF of %d pages" % len(все))
             выбор = [все[i] for i in pages]
         else:
-            _не_тот_тип("pages must be a list of page numbers or a (start, stop) pair")
-        for с in выбор:
-            self._страницы.append(self._копия(с))
+            _не_тот_тип("pages must be a list of indices or a (start, stop[, step]) tuple")
+        группа = _pdf.PdfMergePart(чит._данные, password=чит._пароль, outline_item=outline_item,
+                                    import_outline=import_outline)
+        добавлены = [self._копия(с) for с in выбор]
+        for с in добавлены:
+            с._import = группа
+        self._страницы[position:position] = добавлены
 
     @typhon_visible("Same as append() (older name).")
     def append_pages_from_reader(self, reader: "PdfReader") -> None:
@@ -9785,21 +9809,30 @@ class PdfWriter:
         """Склейка — micropdf.merge_pdf (страницы с ресурсами, ссылками, закладками, полями
         форм); пустые страницы — маленький PDF отсюда; поворот, заданный скриптом, и
         сведения документа — дописыванием (incremental update) поверх результата либы."""
-        части = []
+        части, номера, размещение = [], {}, []
         for с in self._страницы:
-            if с._пустая is not None:
-                части.append((_пустой_pdf(self.milieu.organism, с._пустая), [0], None))
-                continue
             чит = с._чит
-            if части and части[-1][2] is чит:
-                части[-1][1].append(с._исх)
-            else:
-                части.append((чит._данные, [с._исх], чит))
-        for данные, _н, _ч in части:
-            длина = len(данные)
-            _оплатить(self.milieu.organism, длина)
-        склеено = _либа(_pdf.merge_pdf, [(д, н, ч._пароль if ч is not None else None)
-                                         for д, н, ч in части])
+            источник = с._import or чит or с
+            ключ = id(источник)
+            if ключ not in номера:
+                номера[ключ] = len(части)
+                данные = чит._данные if чит else _пустой_pdf(self.milieu.organism, с._пустая)
+                _оплатить(self.milieu.organism, len(данные))
+                части.append(_pdf.PdfMergePart(
+                    данные, [], чит._пароль if чит else None,
+                    с._import.outline_item if с._import else None,
+                    с._import.import_outline if с._import else False))
+            номер = номера[ключ]
+            страницы = части[номер].pages
+            размещение.append((номер, len(страницы)))
+            страницы.append(с._исх if чит else 0)
+        начала = []
+        всего = 0
+        for часть in части:
+            начала.append(всего)
+            всего += len(часть.pages)
+        порядок = [начала[номер] + смещение for номер, смещение in размещение]
+        склеено = _либа(_pdf.merge_pdf, части, page_order=порядок)
         повороты = {}
         for i, с in enumerate(self._страницы):
             if с._поворот is None:
@@ -9838,20 +9871,21 @@ class PdfMerger:
     @typhon_constructor
     def _создать(self, strict: bool = False, fileobj: object = "") -> None:
         self.milieu.organism.stress(1)
+        if strict:
+            _отказ("strict=True is not supported by the PDF reader")
+        if fileobj:
+            _отказ("pass the output file to merger.write(fileobj)")
 
     @typhon_visible("Append all or some pages: append(fileobj, pages=None).")
     def append(self, fileobj: object, outline_item: object = None, pages: object = None,
                import_outline: bool = True) -> None:
-        self._п.append(fileobj, outline_item, pages)
+        self._п.append(fileobj, outline_item, pages, import_outline)
 
     @typhon_visible("Insert pages of a file at a page position: merge(position, fileobj).")
     def merge(self, position: int, fileobj: object, outline_item: object = None,
               pages: object = None, import_outline: bool = True) -> None:
         self.milieu.organism.stress(1)
-        хвост = self._п._страницы[position:]
-        self._п._страницы = self._п._страницы[:position]
-        self._п.append(fileobj, outline_item, pages)
-        self._п._страницы.extend(хвост)
+        self._п.merge(position, fileobj, outline_item, pages, import_outline)
 
     @typhon_visible("Set metadata: add_metadata({'/Title': ...}).")
     def add_metadata(self, infos: dict) -> None:
@@ -10025,11 +10059,18 @@ class MarkItDown:
     @typhon_constructor
     def _создать(self, enable_plugins: bool = False, **kwargs) -> None:
         self.milieu.organism.stress(1)
+        if enable_plugins or kwargs:
+            _отказ("MarkItDown supports local conversion with built-in converters only; "
+                   "unsupported options: " + ", ".join(sorted([*kwargs] + (["enable_plugins"] if enable_plugins else []))))
 
-    @typhon_visible("Convert a file to Markdown: convert(source). Returns a "
+    @typhon_visible("Convert a local file or stream to Markdown. file_extension (e.g. .tsv) hints the text format. Returns a "
                     "DocumentConverterResult (.text_content).")
-    def convert(self, source: object, **kwargs) -> "DocumentConverterResult":
+    def convert(self, source: object, file_extension: str = None, **kwargs) -> "DocumentConverterResult":
         self.milieu.organism.stress(1)
+        if kwargs:
+            _отказ("unsupported conversion options: " + ", ".join(sorted(kwargs)))
+        if file_extension is not None and not isinstance(file_extension, str):
+            _не_тот_тип("file_extension must be a suffix such as '.csv'")
         if is_script_file(source):
             имя = script_file_name(source) or ""
         elif isinstance(source, str):
@@ -10041,6 +10082,8 @@ class MarkItDown:
             _не_тот_тип("convert() takes a file name or a file opened with 'rb'")
         данные = _прочитать(self.milieu, source)
         расш = имя.rsplit(".", 1)[-1].lower() if "." in имя else ""
+        if file_extension is not None:
+            расш = file_extension.lower().lstrip(".")
         if расш in _ТЕКСТОВЫЕ and данные[:2] != b"PK" and данные[:5] != b"%PDF-":
             текст = данные.decode("utf-8", "replace")
             if расш in ("csv", "tsv"):
@@ -10061,7 +10104,7 @@ class MarkItDown:
 
     @typhon_visible("Same as convert() for a local file.")
     def convert_local(self, path: str, **kwargs) -> "DocumentConverterResult":
-        return self.convert(path)
+        return self.convert(path, **kwargs)
 
 
 def _html_в_md(html):

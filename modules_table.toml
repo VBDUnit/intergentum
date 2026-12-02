@@ -261,7 +261,7 @@ critical = false
 [documents.files]
 ".compress/documents.compress.toml" = "94ccd74309bd3ffab412bb1a9b1ebb61"
 ".facades/_codesfacade.py" = "43390155895deb7eeaafc013d20e9444"
-".facades/_documentsfacade.py" = "7425d4b9376b9747f6569ef383020e50"
+".facades/_documentsfacade.py" = "558c27834a94fdf705ce3c6c9e60c212"
 ".facades/_matplotlibfacade.py" = "f5f80a50b0cbfcc3cb445df1750f07ba"
 ".facades/codes.py" = "6107441bb2e8ca517b1bc94a78c6538f"
 ".facades/documents.py" = "70064a28cc3c7de3030326c3b7ab4416"
@@ -345,7 +345,7 @@ critical = false
 "lib/microooxml/host.py" = "26be55ed0da970444787932f24421ba4"
 "lib/microooxml/host_default.py" = "053367f80216b4322d8ceca3f1c84297"
 "lib/microooxml/LIB.toml" = "3b4936726e51c08d4a5fe7cc595ae7e2"
-"lib/micropdf/__init__.py" = "e73d0e6381b6234536d0539c3959d570"
+"lib/micropdf/__init__.py" = "ea3457eb943e546ce3294da410ae00f9"
 "lib/micropdf/host.py" = "26be55ed0da970444787932f24421ba4"
 "lib/micropdf/host_default.py" = "053367f80216b4322d8ceca3f1c84297"
 "lib/micropdf/LIB.toml" = "4787881caf08723afa1cf0d075241ee2"

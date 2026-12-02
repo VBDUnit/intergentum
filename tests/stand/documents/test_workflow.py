@@ -91,6 +91,34 @@ class DocumentWorkflowTest(SkillsStandCase):
                 self.assertIsInstance(result[0], TextChunk)
                 self.assertIn('PDF · page 2', result[0].text)
 
+    async def test_worker_merges_pdf_and_reads_text_data_using_documents(self):
+        agent = await self._role('worker')
+        await self._load(agent, 'documents-making')
+        source = os.path.join(self.workspace, 'report.pdf')
+        output = os.path.join(self.workspace, 'selection.pdf')
+        data = os.path.join(self.workspace, 'entries.dat')
+        script_path = os.path.join(self.workspace, 'selection.py')
+        world.write_bytes(source, _positioned_pdf())
+        world.write_bytes(data, b'Page,Subject\nSecond,Review\n')
+        script = f"""from markitdown import MarkItDown
+from pypdf import PdfReader, PdfWriter
+table = MarkItDown().convert_local({data!r}, file_extension=".csv").text_content
+assert "| Second | Review |" in table
+w = PdfWriter()
+w.append({source!r}, pages=[1], outline_item="Review")
+w.merge(0, {source!r}, pages=[0], import_outline=False)
+w.write({output!r})
+pages = PdfReader({output!r}).pages
+assert len(pages) == 2 and pages[0].extract_text() != pages[1].extract_text()
+print("verified selection")
+"""
+        world.write_bytes(script_path, script.encode())
+        chunks = await self._checked(agent, 'run_python_file', (
+            ('path', script_path), ('packages', 'Documents'),
+            ('paths', source + ' r\n' + data + ' r\n' + output + ' rw'),
+            ('context', 'Assemble and verify selected pages')))
+        self.assertIn('verified selection', ''.join(chunk.text for chunk in chunks if isinstance(chunk, TextChunk)))
+
     async def test_worker_saves_chart_and_decodes_qr_with_document_skill(self):
         agent = await self._role('worker')
         await self._load(agent, 'documents-making')

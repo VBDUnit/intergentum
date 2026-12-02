@@ -27334,7 +27334,7 @@ def _pdf_real_bytes(x):
 # --------------------------------------------------------------------------
 # Сборка выходного файла из частей
 # --------------------------------------------------------------------------
-def _merge_assemble(sources, picks, budget):
+def _merge_assemble(sources, picks, budget, parts=None, page_order=None):
     """sources: [_MergeSource]; picks: [(номер источника, [номера страниц])] —
     по порядку. -> байты PDF."""
     budget.stress(1)
@@ -27346,8 +27346,21 @@ def _merge_assemble(sources, picks, budget):
         s.page_set = set(k for k in s.page_keys if k is not None)
     # номера экземпляров страниц — до копирования, чтобы ссылки между
     # страницами (назначения) находили цель независимо от порядка
-    plan = [(copiers[si], i, copiers[si].reserve_page(i))
-            for si, indices in picks for i in indices]
+    selected = [(si, i) for si, indices in picks for i in indices]
+    if page_order is not None:
+        budget.stress(len(selected))
+        if (len(page_order) != len(selected)
+                or any(type(i) is not int or not 0 <= i < len(selected) for i in page_order)
+                or len(set(page_order)) != len(selected)):
+            raise MalformedError("page_order must be a permutation of the selected pages")
+        selected = [selected[i] for i in page_order]
+    first = {}
+    plan = []
+    for si, i in selected:
+        copier = copiers[si]
+        num = copier.reserve_page(i)
+        first.setdefault(si, num)
+        plan.append((copier, i, num))
     kids = []
     for c, i, num in plan:
         budget.stress(1)
@@ -27362,8 +27375,15 @@ def _merge_assemble(sources, picks, budget):
     used = [c for c in copiers if c.page_new]
     # закладки
     items = []
-    for c in used:
-        items.extend(c.outline())
+    for si, num in first.items():
+        c = copiers[si]
+        part = parts[si] if parts is not None else None
+        children = c.outline() if part is None or part.import_outline else []
+        if part is not None and part.outline_item is not None:
+            title = b"\xfe\xff" + part.outline_item.encode("utf-16-be")
+            items.append(({"Title": title, "Dest": [_OutRef(num), _Name("Fit")]}, True, children))
+        else:
+            items.extend(children)
         c.drain()
     if items:
         catalog["Outlines"] = _merge_outline(out, items, budget)
@@ -27531,34 +27551,50 @@ def _merge_ocproperties(out, copiers, budget):
 # --------------------------------------------------------------------------
 # Публичные входы
 # --------------------------------------------------------------------------
+@dataclass
+class PdfMergePart:
+    data: bytes
+    pages: object = None
+    password: str = None
+    outline_item: str = None
+    import_outline: bool = True
+
+
 def _merge_parts(parts):
     if isinstance(parts, (bytes, bytearray, memoryview)):
         raise MalformedError("merge_pdf: pass a list of parts, not one PDF")
     out = []
     for item in parts:
         if isinstance(item, (bytes, bytearray, memoryview)):
-            out.append((item, None, None))
+            out.append(PdfMergePart(item))
         elif isinstance(item, tuple) and 1 <= len(item) <= 3:
-            out.append(tuple(item) + (None,) * (3 - len(item)))
+            out.append(PdfMergePart(*item))
+        elif isinstance(item, PdfMergePart):
+            out.append(item)
         else:
             raise MalformedError("merge_pdf part: bytes or (bytes, pages[, "
                                  "password])")
     return out
 
 
-def merge_pdf(parts, password=None, limits=None):
+def merge_pdf(parts, password=None, limits=None, *, page_order=None):
     """Склеить PDF по порядку -> байты PDF.
 
     parts — перечень: байты PDF (все страницы) или кортеж (байты, pages[,
     пароль]); pages — номер, перечень номеров с 0 или строка диапазонов с 1
     (`"2-4,7"`, `"z"`, см. page_ranges); None — все. password — пароль по
-    умолчанию для зашифрованных частей. Выход не шифруется."""
+    умолчанию для зашифрованных частей. PdfMergePart также задаёт закладки.
+    page_order — перестановка выбранных экземпляров страниц с 0. Выход не шифруется."""
     budget = _organism(limits)
     budget.stress(1)
     mark = budget.memory_live
     sources, picks = [], []
     try:
-        for data, pages, pw in _merge_parts(parts):
+        parts = _merge_parts(parts)
+        for part in parts:
+            data, pages, pw = part.data, part.pages, part.password
+            if part.outline_item is not None and not isinstance(part.outline_item, str):
+                raise MalformedError("outline_item must be a title or None")
             budget.stress(1)
             src = _MergeSource(data, pw if pw is not None else password, budget)
             sources.append(src)
@@ -27566,7 +27602,7 @@ def merge_pdf(parts, password=None, limits=None):
                           _merge_page_indices(pages, len(src.pages), budget)))
         if not sources:
             raise MalformedError("merge_pdf: no parts")
-        return _merge_assemble(sources, picks, budget)
+        return _merge_assemble(sources, picks, budget, parts, page_order)
     finally:
         for s in sources:
             s.close()
