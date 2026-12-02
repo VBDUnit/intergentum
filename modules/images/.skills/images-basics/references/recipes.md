@@ -3,6 +3,40 @@
 
 # Recipes
 
+## Paint a contour with a brush
+
+These fragments run inside a saved Pillow script. Here the contour is a triangle on a transparent canvas.
+
+~~~python
+from PIL import Image, ImageDraw
+
+canvas = Image.new("RGBA", (96, 64), (0, 0, 0, 0))
+brush = ImageDraw.LinearBrush([(0.0, (25, 85, 145, 255)), (1.0, (25, 85, 145, 0))],
+                              (16, 32), (80, 32))
+ImageDraw.Draw(canvas).polygon([(8, 8), (88, 32), (8, 56)], fill=brush)
+~~~
+
+The vertex list sets the outline. The two brush endpoints set the direction and extent of the fade. Check its appearance over the intended background.
+
+## Apply a correction through a mask
+
+For this example, `source` is an open 8-bit RGB image and `box` bounds the region to change.
+
+~~~python
+from PIL import Image, ImageDraw, ImageFilter
+
+mask = Image.new("L", source.size, 0)
+ImageDraw.Draw(mask).ellipse(box, fill=255)
+mask = mask.filter(ImageFilter.GaussianBlur(2))
+red = source.getchannel("R")
+lifted = red.point([min(255, v + 30) for v in range(256)])
+adjusted = source.putchannel("R", lifted)
+result = source.copy()
+result.paste(adjusted, (0, 0), mask)
+~~~
+
+The 256 entries describe a tone adjustment once for the whole red channel. White selects the correction, black preserves the source and gray mixes them. Check the center, the transition and a detail outside it.
+
 ## Make a picture fit a size limit
 
 1. Use `image_info` for width and height.
