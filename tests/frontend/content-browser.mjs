@@ -412,6 +412,55 @@ async function independentPanel() {
   window.fetch = original; removeEventListener('message', onMessage); setModuleViewers(null);
 }
 
+async function documentBusyScroll() {
+  const folder = '/modules/documents/.gui/viewers/document_viewer/';
+  const [html, css, bridge, view] = await Promise.all(
+    ['index.html', 'view.css', 'bridge.js', 'view.js'].map(name => fetch(folder + name).then(r => r.text())));
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'width:500px;height:220px';
+  document.body.append(frame);
+  const win = frame.contentWindow, doc = frame.contentDocument;
+  const events = {}, calls = [];
+  let infoCalls = 0, rejectFirst;
+  win.viewer = {
+    lang: 'en', options: {}, on: (name, fn) => { events[name] = fn; }, onLang() {}, setState() {}, setAspectRatio() {},
+    async call(op, args) {
+      if (op === 'info') {
+        if (++infoCalls === 1) throw Object.assign(Error(), { code: 'busy' });
+        return { payload: { page_count: 34 } };
+      }
+      calls.push({ page: args.page, time: performance.now() });
+      if (calls.length === 1) await new Promise((resolve, reject) => {
+        rejectFirst = () => reject(Object.assign(Error(), { code: 'busy' }));
+      });
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"/>';
+      return { payload: new win.TextEncoder().encode(svg).buffer, contentType: 'image/svg+xml' };
+    },
+  };
+  try {
+    doc.open();
+    doc.write(html.replace('</head>', '<style>' + css + '</style></head>')
+      .replace('</body>', '<script>' + bridge + view + '<\/script></body>'));
+    doc.close();
+    events.show();
+    check(doc.querySelector('#message').getAttribute('aria-busy') === 'true', 'document preparation is visible');
+    await until(() => rejectFirst);
+    const pages = doc.querySelectorAll('.page'), scroller = doc.querySelector('#pages');
+    for (const page of pages) {
+      scroller.scrollTop = page.offsetTop;
+      scroller.dispatchEvent(new win.Event('scroll'));
+    }
+    check(calls.length === 1 && pages[33].getAttribute('aria-busy') === 'true', 'fast scroll queues only current demand');
+    const before = performance.now();
+    rejectFirst();
+    await until(() => pages[33].querySelector('img')?.naturalWidth);
+    check(calls[1].page === 33 && calls[1].time - before >= 950, 'busy backs off and resumes at the visible page');
+    scroller.scrollTop = 0;
+    await until(() => pages[0].querySelector('img')?.naturalWidth);
+    check(!pages[0].hasAttribute('aria-busy') && !doc.querySelector('.failed'), 'busy page renders when revisited');
+  } finally { frame.remove(); }
+}
+
 async function documentPageLimit() {
   const original = window.fetch;
   const folder = '/modules/documents/.gui/viewers/document_viewer/';
@@ -736,7 +785,7 @@ async function geometry() {
 globalThis.contentTestDone = (async () => {
   try {
     await fileTextFallback(); await responsiveImage(); await lifecycle(); await previewGeometry(); await reconcileFeedPreviews();
-    await independentPanel(); await documentPageLimit(); await viewerLoading();
+    await independentPanel(); await documentBusyScroll(); await documentPageLimit(); await viewerLoading();
     await documentRaces(); await textAttachments();
     // Производительность micro3d — отдельный заход, не критерий приёмки модуля GUI.
     if (new URLSearchParams(location.search).get('geometry') === '1') await geometry();

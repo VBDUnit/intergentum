@@ -18,11 +18,11 @@
     ru: { not_document: "Это не документ.", no_page: "Нет такой страницы.", encrypted: "Документ зашифрован.",
           broken: "Не удалось прочитать документ.", failed: "Не удалось показать документ.",
           "too-large": "Страница не поместилась в лимит предпросмотра.", busy: "Просмотрщик временно занят.",
-          page: "стр. {n} из {count}" },
+          preparing: "Подготавливаем документ…", page: "стр. {n} из {count}" },
     en: { not_document: "This is not a document.", no_page: "No such page.", encrypted: "The document is encrypted.",
           broken: "Could not read the document.", failed: "The document could not be shown.",
           "too-large": "The page exceeds the preview limit.", busy: "The viewer is temporarily busy.",
-          page: "page {n} of {count}" },
+          preparing: "Preparing document…", page: "page {n} of {count}" },
   };
   const words = () => TEXTS[String(ViewerBridge.lang()).slice(0, 2) === "ru" ? "ru" : "en"];
 
@@ -30,9 +30,52 @@
   const message = document.getElementById("message");
   const zoomLabel = document.getElementById("zoom");
   const where = document.getElementById("where");
-  let count = 0, zoom = 1, slots = [], started = false, restored = null, saved = null, documentError = null;
+  let count = 0, zoom = 1, slots = [], initialized = false, restored = null, saved = null, documentError = null;
+
+  let shown = false, active = false, wanted = [], timer = null, retryAt = 0, delay = 1000;
+
+  async function pump() {
+    if (!shown || active || timer !== null || documentError) return;
+    const slot = wanted.find(item => item.state === "waiting");
+    if (initialized && !slot) return;
+    const remaining = retryAt - Date.now();
+    if (remaining > 0) {
+      timer = setTimeout(() => { timer = null; pump(); }, remaining);
+      return;
+    }
+    active = true;
+    try {
+      if (initialized) await load(slot);
+      else await start();
+      delay = 1000;
+    } catch (error) {
+      const code = error?.code || "failed";
+      if (code === "busy") {
+        retryAt = Date.now() + delay;
+        delay = Math.min(delay * 2, 16000);
+      } else if (code === "frozen" && !shown) {
+        // The current demand is reconsidered on show.
+      } else if (!slot) {
+        say(code);
+      } else if (code === "no_page") {
+        slot.box.remove();
+      } else {
+        slot.state = "failed";
+        slot.error = code;
+        slot.note = document.createElement("div");
+        slot.note.className = "failed";
+        slot.note.textContent = words()[code] || words().failed;
+        slot.box.append(slot.note);
+        slot.box.removeAttribute("aria-busy");
+      }
+    } finally {
+      active = false;
+      visible();
+    }
+  }
 
   function say(code) {
+    message.removeAttribute("aria-busy");
     documentError = code || "failed";
     message.textContent = words()[documentError] || words().failed;
     message.hidden = false;
@@ -51,47 +94,41 @@
   }
 
   async function load(slot) {
-    if (slot.loading) return;
-    slot.loading = true;
+    const answer = await ViewerBridge.call("page", { page: slot.index, format: "svg" });
+    if (!answer.bytes) throw new Error("failed");
+    const image = new Image();
+    image.alt = "";
+    const url = URL.createObjectURL(new Blob([answer.bytes], { type: answer.contentType || "image/svg+xml" }));
     try {
-      // Страница — вектором: при любом масштабе резкая, буквы — кривыми (глиф хранится в svg один раз).
-      const answer = await ViewerBridge.call("page", { page: slot.index, format: "svg" });
-      if (!answer.bytes) throw Object.assign(new Error("failed"), { code: "failed" });
-      const image = new Image();
-      image.alt = "";
-      image.onload = () => {
-        if (image.naturalWidth > 0) slot.aspect = image.naturalHeight / image.naturalWidth;
-        layout();
-      };
-      image.src = URL.createObjectURL(new Blob([answer.bytes], { type: answer.contentType || "image/svg+xml" }));
+      image.src = url;
+      await image.decode();
       slot.box.prepend(image);
-    } catch (error) {
-      // Отказ одной страницы — надпись в её месте, а не слой на весь просмотрщик: слой во весь кадр перехватывал
-      // мышь, и уже нарисованные страницы переставали листаться (12.11). Повторного запроса нет: место помечено.
-      if (error && error.code === "no_page") {
-        slot.box.remove();
-        return;
-      }
-      const note = document.createElement("div");
-      note.className = "failed";
-      slot.error = error && error.code;
-      slot.note = note;
-      note.textContent = words()[slot.error] || words().failed;
-      slot.box.append(note);
+      slot.state = "ready";
+      slot.box.removeAttribute("aria-busy");
+      if (image.naturalWidth > 0) slot.aspect = image.naturalHeight / image.naturalWidth;
+      layout();
+    } finally {
+      URL.revokeObjectURL(url);
     }
   }
 
   function visible() {
     const top = pagesBox.scrollTop, bottom = top + pagesBox.clientHeight;
-    let first = -1;
+    let first = -1, last = -1;
+    wanted = [];
     slots.forEach((slot, index) => {
       if (!slot.box.isConnected) return;
       const y = slot.box.offsetTop, h = slot.box.offsetHeight;
       if (y + h >= top && y <= bottom) {
         if (first < 0) first = index;
-        for (let k = index; k <= Math.min(slots.length - 1, index + PREFETCH); k += 1) load(slots[k]);
+        last = index;
+        wanted.push(slot);
       }
     });
+    if (last >= 0) {
+      wanted.push(...slots.slice(last + 1, last + 1 + PREFETCH).filter(slot => slot.box.isConnected));
+    }
+    pump();
     if (first < 0) return;
     where.textContent = words().page.replace("{n}", first + 1).replace("{count}", count);
     if (saved?.page !== first || saved.zoom !== zoom) {
@@ -114,20 +151,19 @@
   }
 
   async function start() {
-    if (started) return;
-    started = true;
-    let sources = [];
-    try {
-      const info = (await ViewerBridge.call("info", {})).payload || {};
-      count = Number(info.page_count) || 0;
-      sources = Array.isArray(info.source_units) ? info.source_units : [];
-    } catch (error) {
-      say(error && error.code);
-      return;
-    }
+    message.textContent = words().preparing;
+    message.setAttribute("aria-busy", "true");
+    message.hidden = false;
+    const info = (await ViewerBridge.call("info", {})).payload || {};
+    count = Number(info.page_count) || 0;
+    const sources = Array.isArray(info.source_units) ? info.source_units : [];
+    initialized = true;
+    message.hidden = true;
+    message.removeAttribute("aria-busy");
     for (let index = 0; index < count; index += 1) {
       const box = document.createElement("div");
       box.className = "page";
+      box.setAttribute("aria-busy", "true");
       const number = document.createElement("span");
       number.className = "number";
       const source = sources[index];
@@ -135,7 +171,7 @@
       if (source?.name) number.title = source.name;
       box.append(number);
       pagesBox.append(box);
-      slots.push({ index, box, aspect: A4, loading: false });
+      slots.push({ index, box, aspect: A4, state: "waiting" });
     }
     ViewerBridge.setAspectRatio(1 / A4);
     applyState();
@@ -158,9 +194,15 @@
     restored = state;
     if (slots.length) applyState();
   });
-  ViewerBridge.on("show", start);
+  ViewerBridge.on("show", () => { shown = true; visible(); });
+  ViewerBridge.on("hide", () => {
+    shown = false;
+    clearTimeout(timer);
+    timer = null;
+  });
   ViewerBridge.onLang(() => {
     if (documentError) say(documentError);
+    else if (!initialized) message.textContent = words().preparing;
     for (const slot of slots) {
       if (slot.note) slot.note.textContent = words()[slot.error] || words().failed;
     }
