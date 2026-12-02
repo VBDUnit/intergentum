@@ -19,7 +19,7 @@ import { Theme } from '../core/theme.js';
 import { Registry } from '../core/registry.js';
 import { APP } from '../core/app-name.js';
 import { createShell } from './shell.js';
-import { openBrowserWindow, takeToken, takeWindowCamera } from './browser-window.js';
+import { openBrowserTab, takeToken, takeWindowCamera } from './browser-window.js';
 import { createWindowClock, contributeHeaderClock } from './window-clock.js';
 import { Lang, T } from '../core/lang/index.js';
 import { defineLanguages } from '../lang/index.js';
@@ -150,9 +150,9 @@ contributeCustomTabButtons('main', panel, customTabs, mirror, worldView);
 const langKernel = createLangKernel(mirror, commands);
 contributeLangMenu('main', langKernel);
 contributeSoundControl('main');
-const openWindow = mirror.backendSource ? (camera) => openBrowserWindow(mirror.backendSource, camera) : null;
+const openTab = mirror.backendSource ? (camera) => openBrowserTab(mirror.backendSource, camera) : null;
 const shell = createShell(root, defaultLayout(), { mirror, feeds, commands, panel, activityMenu, filesMenu, links, reach, files, colors, palettes,
-  windowClock, openWindow, initialCamera }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
+  windowClock, openTab, initialCamera }, { left: 'left', bottom: 'console', bottomTabs: 'console-tabs', mainBar: 'main' });
 
 // Для отладки из консоли браузера.
 window.__app = { Clock, Bus, Registry, Theme, Lang, shell, layout: shell.layout, mirror, commands, langKernel, feeds, panel, activityMenu, links, reach, ended, files, colors, palettes, customTabs, worldView, worldPause };

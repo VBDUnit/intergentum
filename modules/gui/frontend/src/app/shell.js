@@ -85,9 +85,9 @@ export function createShell(root, spec, ctx, keys) {
     leftBtn = iconButton('src/icons/sidebar.svg', '', () => toggle('left'), 'layout');
     host.appendChild(leftBtn);
   } });
-  if (ctx.openWindow) Registry.contribute('bar:' + keys.mainBar + ':start', { id: 'shell.new-window', order: 0.25, render(host) {
+  if (ctx.openTab) Registry.contribute('bar:' + keys.mainBar + ':start', { id: 'shell.new-tab', order: 0.25, render(host) {
     const button = iconButton('src/icons/new-window.svg', S['window.new'], () => {
-      if (!ctx.openWindow(layout.find('graph')?.captureCamera())) window.alert(t(S['window.failed']));
+      if (!ctx.openTab(layout.find('graph')?.captureCamera())) window.alert(t(S['window.failed']));
     }, 'layout');
     tip(button, S['window.hint'], { title: T(S['window.new']) });
     host.appendChild(button);

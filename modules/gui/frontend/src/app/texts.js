@@ -22,12 +22,12 @@ export const shellTexts = defineTexts('shell', {
   'brand.label': { en: 'Intergentum {version}', ru: 'Intergentum {version}' },
   'left.show':    { en: 'Show left panel', ru: 'Показать левую панель' },
   'left.hide':    { en: 'Hide left panel', ru: 'Скрыть левую панель' },
-  'window.new':   { en: 'New browser window', ru: 'Новое окно браузера' },
+  'window.new':   { en: 'New browser tab', ru: 'Новая вкладка браузера' },
   'window.hint': {
-    en: '{title}. Open multiple windows for the same system to work in different parts of the agent graph.',
-    ru: '{title}. Откройте несколько окон одной системы, чтобы работать с разными областями графа агентов.',
+    en: '{title}. Open multiple tabs for the same system to work in different parts of the agent graph.',
+    ru: '{title}. Откройте несколько вкладок одной системы, чтобы работать с разными областями графа агентов.',
   },
-  'window.failed': { en: 'Could not open a new browser window.', ru: 'Не удалось открыть новое окно браузера.' },
+  'window.failed': { en: 'Could not open a new browser tab.', ru: 'Не удалось открыть новую вкладку браузера.' },
   'console.show': { en: 'Show console', ru: 'Показать консоль' },
   'console.hide': { en: 'Hide console', ru: 'Скрыть консоль' },
   // приборы стенда в консоли (поток, инспектор, часы, запись)

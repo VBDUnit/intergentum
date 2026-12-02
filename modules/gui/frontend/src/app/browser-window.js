@@ -29,8 +29,8 @@ export function takeWindowCamera() {
   return null;
 }
 
-export function openBrowserWindow(backend, camera) {
-  const child = window.open('about:blank', '_blank', 'popup');
+export function openBrowserTab(backend, camera) {
+  const child = window.open('about:blank', '_blank');
   if (!child) return false;
   try {
     // У пустого окна тот же origin. Передаём токен в его хранилище, затем отсоединяем opener до загрузки приложения.
