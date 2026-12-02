@@ -5558,22 +5558,32 @@ class Cell:
     @hyperlink.setter
     def hyperlink(self, значение):
         self.milieu.organism.stress(1)
-        корень = self._лист._корень()
-        ссылки = _спо_порядку(корень, "hyperlinks", _ПОРЯДОК_ЛИСТА)
-        for с in _сдети(ссылки, "hyperlink"):
-            if атр(с, "ref") == self.coordinate:
-                убрать(с)
-        if значение is None:
-            if not _сдети(ссылки, "hyperlink"):
-                убрать(ссылки)
-            return
-        if not isinstance(значение, str):
+        self._проверить()
+        if значение is not None and not isinstance(значение, str):
             _не_тот_тип("hyperlink must be a URL string")
-        rid = self._лист._книга._живой().новое_отношение(self._лист._часть, "hyperlink",
-                                                          значение, внешнее=True)
-        добавить(ссылки, _сэл(корень, "hyperlink", {"ref": self.coordinate, "r:id": rid}))
-        if self.value is None:
-            self.value = значение
+        корень = self._лист._корень()
+        ссылки = _спервый(корень, "hyperlinks")
+        новый = None
+        if значение is not None:
+            нужна_подпись = self.value is None
+            if нужна_подпись:
+                self._check_value(значение)
+            rid = self._лист._книга._живой().новое_отношение(self._лист._часть, "hyperlink",
+                                                             значение, внешнее=True)
+            новый = _сэл(корень, "hyperlink", {"ref": self.coordinate, "r:id": rid})
+            if нужна_подпись:
+                self.value = значение
+            if ссылки is None:
+                ссылки = _спо_порядку(корень, "hyperlinks", _ПОРЯДОК_ЛИСТА)
+        if ссылки is None:
+            return
+        for узел in _сдети(ссылки, "hyperlink"):
+            if атр(узел, "ref") == self.coordinate:
+                убрать(узел)
+        if новый is not None:
+            добавить(ссылки, новый)
+        elif not _сдети(ссылки, "hyperlink"):
+            убрать(ссылки)
 
 
 @typhon_type

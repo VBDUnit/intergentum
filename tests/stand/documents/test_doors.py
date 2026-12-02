@@ -184,6 +184,33 @@ class FacadeDoorTest(HeavyStandCase):
         _, answer = await self.call(script=script, packages=packages, paths=f'{self.work} rw')
         return self.text_of(answer)
 
+    async def test_rejected_excel_hyperlink_keeps_original_after_save(self):
+        path = self.work + '/link.xlsx'
+        result = await self.run_script(f"""
+from openpyxl import Workbook, load_workbook
+wb = Workbook()
+cell = wb.active["A1"]
+cell.value = "Report"
+cell.hyperlink = "https://example.org/report"
+try:
+    cell.hyperlink = 42
+except Exception:
+    print("rejected")
+wb.save({path!r})
+cell = load_workbook({path!r}).active["A1"]
+print(cell.value)
+""", 'Documents')
+        self.assertIn("rejected", result)
+        self.assertIn("Report", result)
+        with zipfile.ZipFile(path) as book:
+            sheet = ET.fromstring(book.read('xl/worksheets/sheet1.xml'))
+            link, = sheet.findall('./{*}hyperlinks/{*}hyperlink')
+            self.assertEqual(link.get('ref'), 'A1')
+            rels = ET.fromstring(book.read('xl/worksheets/_rels/sheet1.xml.rels'))
+            rid, = [v for k, v in link.attrib.items() if k.endswith('}id')]
+            self.assertEqual(next(r for r in rels if r.get('Id') == rid).get('Target'),
+                             'https://example.org/report')
+
     async def test_formula_writes_from_a_script(self):
         path = self.work + '/formula.xlsx'
         frag = '<md>| =SUM(1,2) |</md>'
