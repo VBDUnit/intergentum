@@ -35,8 +35,8 @@
    Режим помнится (localStorage; нет памяти — «рассказ»).
 
    ТОЛЬКО GUI (владелец, 22.10.2026). В мире одна активность, и это GUI, — режиссёр показывает её статично (без
-   перелётов и дрейфа): «Система ждёт пользователя». Пришёл новый мир в таком виде — режиссёр включается сам (бывшая
-   автокамера «первого агента» стала частным случаем: человек создал агента — область появилась, камера поехала).
+   перелётов и дрейфа): «Система ждёт пользователя». Режиссёр включается кнопкой. Разовый перелёт при выключенном
+   режиссёре ведёт first-agent-camera.js.
    Пока стоим на GUI, работа человека с ним (щелчок, ввод) режиссёра не выключает — камера не мешает; навигация — да.
 
    Выключается совсем, если человек тронул камеру (camera-owner.js), и кнопкой. Вкладку не видно — ждёт.
@@ -249,7 +249,6 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
   let ep = null;                     // эпизод: { region, idiom, shots, i, epStart, shotStart, shotEnd, arriveAt, drifted, waitPulse }
   let episodes = 0, floor = FLOOR_MIN, floorAt = 0, recentIdioms = [], lastDecideAt = 0;
   let loneId = null, newcomer = null;   // мир из одной активности → родился новенький (см. newestOther)
-  let autoArm = true;                // новый мир: включиться самому, если он из одной GUI (решается один раз)
   let pulseSeen = null;              // { from, to, t } последний импульс — для склейки на действии
 
   const generating = isGenerating;
@@ -263,9 +262,10 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
   // ── события мира → жар ──
   const offMirror = mirror.watch((ch) => {
     const now = performance.now();
-    if (ch.world) { heat.clear(); pairs.clear(); pairDir.clear(); kidsOf.clear(); shown.clear(); ep = null; autoArm = true; }
-    // новый мир: первые активности могут прийти не с флагом мира, а следующими пачками — решаем по первой непустой
-    if (autoArm && anyActivity()) { autoArm = false; if (guiOnly()) setOn(true); }
+    if (ch.world) {
+      heat.clear(); pairs.clear(); pairDir.clear(); kidsOf.clear(); shown.clear();
+      ep = null; loneId = null; newcomer = null;
+    }
     for (const a of ch.created) {
       const id = A.id[a], parent = idOf(A.emitter[a]);
       if (A.kind[a] === KIND.AGENT) {
@@ -532,7 +532,6 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     for (; k < cands.length - 1; k++) { x -= probs[k]; if (x < 0) break; }
     return cands[k];
   }
-  function anyActivity() { for (let a = 0; a < A.cap; a++) if (A.present[a] && A.kind[a] !== KIND.ROOM) return true; return false; }
   // в мире одна активность (комнаты не в счёт), и это GUI → её id, иначе null
   // в мире ровно одна живая активность (комнаты не в счёт) → её слот, иначе -1
   function loneSlot() {
@@ -594,7 +593,7 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
     if (newcomer) {
       const id = now - newcomer.since < NEWCOMER_WAIT_MS ? newestOther(newcomer.old) : null;
       if (!id) newcomer = null;
-      else if (isCard(id)) { newcomer = null; startEpisode(newbornRegion(id), now, busy); return; }
+      else if (engine.isNodeExpanded(nodeOf(id))) { newcomer = null; startEpisode(newbornRegion(id), now, busy); return; }
       else return;                     // карточка ещё летит / разворачивается — стоим
     }
     const g = lone >= 0 && isGuiActivity(A, lone) ? A.id[lone] : null;
@@ -719,8 +718,6 @@ export function createDirector({ engine, host, mirror, binding, links, lines, in
   }
   // человек взял камеру — режиссёр выключается совсем (владелец); работа с картой, пока стоим на GUI, — не помеха
   const offCam = cam.onUser((kind) => { if (kind === 'node' && ep && ep.region.type === 'gui') return; setOn(false); });
-  // мир пришёл до установки режиссёра
-  if (mirror.world && anyActivity()) { autoArm = false; if (guiOnly()) setOn(true); }
 
   return {
     get on() { return on; },

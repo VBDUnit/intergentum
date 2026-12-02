@@ -1133,6 +1133,12 @@
     const i = this._resolve(ref);
     return i >= 0 && this.isOnScreen(i) && this.dom.isDrawn(this.universe, i);
   };
+  // Карточка сменила вид узелка по тому же порогу, что использует рендер, в том числе за пределами экрана.
+  Engine.prototype.isNodeExpanded = function (ref) {
+    const i = this._resolve(ref), u = this.universe, U = R26.Universe;
+    return i >= 0 && !!(u.flags[i] & U.F_ACT_LIVE) && u.cls[i] !== U.CLS.ROOM &&
+      u.get_fact_morph(i) >= this.cfg.beadViewUntil;
+  };
   // ── ОТОРВАННЫЕ НОДЫ ──
   // setDetached(ref, on): on — нода перестаёт следовать укладке (место под неё резервируется, её цель стоит относительно
   // комнаты; толкается физикой ящиков, тащится и ресайзится мышью); off — мягко возвращается на место укладки.

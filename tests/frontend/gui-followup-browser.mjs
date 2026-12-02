@@ -9,6 +9,8 @@ import { createShell } from '/static/src/app/shell.js';
 import { createComposerBox } from '/static/src/views/feed/composer-box.js';
 import { installVbdMark } from '/static/src/app/vbd-mark.js';
 import { createGraphView } from '/static/src/views/graph/graph-view.js';
+import { createFirstAgentCamera } from '/static/src/views/graph/first-agent-camera.js';
+import { createCameraOwner } from '/static/src/views/graph/camera-owner.js';
 import { createLinksLayer } from '/static/src/views/graph/links-layer.js';
 import { createNodeHighlight } from '/static/src/views/graph/node-highlight.js';
 import { clockDigits, contributeHeaderClock, createWindowClock } from '/static/src/app/window-clock.js';
@@ -356,6 +358,84 @@ async function graphCases() {
   } finally { engine.detach(); host.remove(); }
 }
 
+function firstAgentCameraCases() {
+  const host = document.body.appendChild(document.createElement('div'));
+  host.style.cssText = 'position:fixed;inset:0';
+  const engine = R26.createEngine({ autoRun: false, startScenario: false, hostLifecycle: true,
+    config: { debugHud: false, cameraStartOnGui: false, assetsBase: '/static/vendor/engine/assets/' } });
+  engine.attach(host);
+  const cam = createCameraOwner(engine, host);
+  const A = { cap: 20, id: [], kind: [], emitter: [], present: [], created: [], flags: [], sgen: [], toolName: [], owner: [] };
+  const byId = new Map(), flights = [];
+  let changed, directorChanged;
+  const mirror = { A, byId, guiActivityId: 'gui', alive: a => (A.flags[a] & AF.ALIVE) !== 0,
+    watch(fn) { changed = fn; return () => { changed = null; }; } };
+  const director = { on: false, watch(fn) { directorChanged = fn; return () => { directorChanged = null; }; } };
+  const flight = createFirstAgentCamera({ engine, host, mirror, cam, director, binding: { nodeOfActivity: id => engine.bodyOfActivity(id) } });
+  const originalFly = engine.flyTo.bind(engine);
+  engine.flyTo = (ids, seconds, opts) => {
+    if (seconds > 0) flights.push({ id: engine.debug.describe(ids[0]).activityId, expanded: engine.isNodeExpanded(ids[0]) });
+    return originalFly(ids, seconds, opts);
+  };
+  const room = engine.demiurge.spawnRoom({ activityId: 'room', instant: true });
+
+  function add(id, kind, parent = -1, { instant = true, gui = false } = {}) {
+    const slot = A.id.length;
+    byId.set(id, slot); A.id.push(id); A.kind.push(kind); A.emitter.push(parent); A.present.push(true); A.created.push(slot);
+    A.flags.push(AF.ALIVE); A.sgen.push(1); A.toolName.push(gui ? 'launch_gui' : ''); A.owner.push(gui ? 'gui' : '');
+    engine.demiurge.spawn({ activityId: id, preset: gui ? 'gui' : kind === KIND.AGENT ? 'agent' : 'tool', roomId: room,
+      parentId: parent < 0 ? -1 : engine.bodyOfActivity(A.id[parent]), instant });
+    return slot;
+  }
+  const notify = (...created) => changed({ created, resets: false });
+  function settle() {
+    for (let n = 0; n < 180; n++) { engine.step(1 / 60); flight.afterFrame(); }
+  }
+  function dead(...slots) {
+    for (const a of slots) { A.flags[a] = 0; engine.demiurge.kill(engine.bodyOfActivity(A.id[a])); }
+    notify();
+  }
+  try {
+    const gui = add('gui', KIND.TOOL, -1, { gui: true }), other = add('other-gui', KIND.TOOL, -1, { gui: true });
+    const maker = add('create_agent', KIND.TOOL, gui);
+    notify(gui, other, maker, add('foreign', KIND.AGENT, other));
+    settle();
+    check(flights.length === 0, 'tools and agents of another GUI leave the camera in place');
+    const first = add('first', KIND.AGENT, maker, { instant: false });
+    dead(maker); notify(first);
+    for (let n = 0; n < 30; n++) { engine.step(1 / 60); flight.afterFrame(); }
+    check(!engine.isNodeExpanded(engine.bodyOfActivity('first')) && flights.length === 0, 'camera waits through the bead stage');
+    settle();
+    check(flights.length === 1 && flights[0].id === 'first' && flights[0].expanded, 'camera flies once after the first child becomes a card');
+    const second = add('second', KIND.AGENT, gui);
+    notify(second); settle();
+    check(flights.length === 1, 'a living sibling prevents another flight');
+    dead(first, second);
+    const cancelled = add('cancelled', KIND.AGENT, gui, { instant: false });
+    notify(cancelled); cam.userMoved(); settle();
+    check(flights.length === 1, 'manual navigation cancels a pending flight');
+    dead(cancelled);
+    const next = add('next', KIND.AGENT, gui);
+    notify(next); settle();
+    check(flights.length === 2 && flights[1].id === 'next', 'the next child qualifies again after all siblings die');
+    dead(next);
+    const brief = add('brief', KIND.AGENT, gui, { instant: false });
+    notify(brief);
+    A.flags[brief] = 0; engine.demiurge.kill(engine.bodyOfActivity('brief'));
+    const replacement = add('replacement', KIND.AGENT, gui);
+    notify(replacement); settle();
+    check(flights.length === 3 && flights[2].id === 'replacement', 'a dead target gives way to the next first child in the same update');
+    dead(replacement);
+    const restored = add('restored', KIND.AGENT, gui);
+    changed({ created: [restored], resets: true }); settle();
+    check(flights.length === 3, 'a snapshot does not replay the birth flight');
+    dead(restored);
+    notify(add('manual-director', KIND.AGENT, gui));
+    director.on = true; directorChanged(true); settle();
+    check(flights.length === 3, 'enabling the director hands the camera to it');
+  } finally { flight.destroy(); cam.destroy(); engine.detach(); host.remove(); }
+}
+
 async function linkLifecycleCases() {
   const host = document.body.appendChild(document.createElement('div'));
   host.style.cssText = 'position:fixed;inset:0';
@@ -623,7 +703,7 @@ async function versionCardCases() {
 
 defineLanguages(); Lang.choose('en');
 globalThis.contentTestDone = (async () => {
-  await composerCases(); await clockCases(); headerTitleCases(); await graphCases(); await linkLifecycleCases(); await graphControlsCases();
+  await composerCases(); await clockCases(); headerTitleCases(); await graphCases(); firstAgentCameraCases(); await linkLifecycleCases(); await graphControlsCases();
   await versionCardCases();
 })()
   .then(() => ({ ok: true, results, measurements }), error => ({ ok: false, error: error.stack, results, measurements }))

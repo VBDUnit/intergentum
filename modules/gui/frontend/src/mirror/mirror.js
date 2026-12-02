@@ -70,13 +70,14 @@ export function createMirror() {
     A, byId, link,
     stats: null, log: [], notifications: [], packsApplied: 0, world: 0, mainRoom: null, lastApplyMs: 0, epoch: 0, resets: 0,
     liveCount: 0,
-    messageEditorRich: true,
+    messageEditorRich: true, guiActivityId: null,
     look: null,   // последние настройки вида для представлений, смонтированных после уведомления
     // управление источником
     sourceCfg: null,
     start(source) {
       m.sourceCfg = { ...source };
       m.paused = false;
+      m.guiActivityId = null;
       setKernelVersion(null);
       link.send({ type: 'start', source });
     },
@@ -160,6 +161,7 @@ export function createMirror() {
   link.onRestart(() => {
     packs.length = 0;
     m.world = null;
+    m.guiActivityId = null;
     for (const [req, r] of bodyReqs) { bodyReqs.delete(req); r.reject(new Error('воркер перезапущен')); }
     if (m.sourceCfg) link.send({ type: 'start', source: m.sourceCfg });
     link.send({ type: 'view_intent', intent: viewIntent });
@@ -180,6 +182,7 @@ export function createMirror() {
     } else {
       if (msg.type === 'notice' && msg.kind === 'hello') {
         m.messageEditorRich = msg.value?.message_editor_rich !== false;
+        m.guiActivityId = msg.value?.gui ?? null;
         if (m.sourceCfg?.kind === 'backend') setKernelVersion(msg.value?.kernel_version);
       }
       if (msg.type === 'notice' && msg.kind === NOTICE.MESSAGE_EDITOR_RICH) m.messageEditorRich = msg.value !== false;

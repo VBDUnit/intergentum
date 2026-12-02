@@ -14,8 +14,8 @@
    - Команды из шины (кнопки graph-commands.js): «общий план» → engine.flyTo([]); «упорядочить всё» →
      engine.arrange(false) (цели = чистая укладка), и как только движок исполнил это в своём тике (frame вернул
      true), — общий план уже по новым целям.
-   - Автоматика камеры — режиссёр (director.js; бывшая автокамера «первого агента» — его частный случай: мир из одной
-     GUI — режиссёр включается сам). Касание камеры человеком его выключает, поэтому все перелёты по командам
+   - Режиссёр включается вручную (director.js). При выключенном режиссёре камера один раз перелетает к первому
+     дочернему агенту (first-agent-camera.js). Касание камеры человеком отменяет автоматику, поэтому перелёты по командам
      интерфейса идут через одну дверь — userFly (сообщает хозяину камеры camera-owner.js, что камеру двинул человек).
    - Тема движка следует теме приложения; фон приложения берётся из палитры движка (R26.THEMES, onThemeApplied),
      поэтому панели и граф всегда одного цвета.
@@ -40,6 +40,7 @@ import { installNodeContent } from './node-content.js';
 import { GRAPH_OVERVIEW, GRAPH_ARRANGE, GRAPH_ORIENT, GRAPH_ORIENTATION, GRAPH_HOLD_ANIMATION, GRAPH_DIRECTOR, GRAPH_DIRECTOR_ON, GRAPH_STORY, GRAPH_STORY_ON, savedOrientation, saveOrientation } from './graph-commands.js';
 import { createCameraOwner } from './camera-owner.js';
 import { createDirector } from './director.js';
+import { createFirstAgentCamera } from './first-agent-camera.js';
 import { GraphRec } from './graph-rec.js';
 import { createInView } from './in-view.js';
 import { installDropTarget } from './drop-target.js';
@@ -63,7 +64,7 @@ export function createGraphView(params, ctx) {
   let holdTimer = 0;   // погашенная анимация (setScrubbing) — до него
   let engine = null, binding = null, content = null, linksLayer = null, linkDraw = null, offClock = null, offBus = [], visible = false;
   let zoom = null, vbd = null, surface = null, overlay = null, frame = null, theses = null;
-  let inView = null, dropTarget = null, hiddenSync = null, cam = null, director = null, offDirClock = null;
+  let inView = null, dropTarget = null, hiddenSync = null, cam = null, director = null, firstAgent = null, offDirClock = null;
   let overviewAfterTick = false;     // «упорядочить всё»: общий план — после тика, в котором движок пересчитал цели
 
   function applyPalette(palette) {
@@ -233,6 +234,7 @@ export function createGraphView(params, ctx) {
       // каждая просьба продлевает его от себя. Привязка на это время рождает тела мгновенно и растворяет за такт.
       offBus.push(Bus.on(GRAPH_HOLD_ANIMATION, () => {
         if (!engine) return;
+        firstAgent?.cancel();
         if (binding) binding.holdAnimation();
         engine.setScrubbing(true);
         clearTimeout(holdTimer);
@@ -270,9 +272,10 @@ export function createGraphView(params, ctx) {
         theses = ctx.commands ? createModuleLines({ mirror, commands: ctx.commands }) : null;   // тезисы о системе — от модулей
         director = createDirector({ engine, host, mirror, binding, links: ctx.links || null, lines: linksLayer, inView, cam, theses, isVisible: () => visible,
           wake: () => { engine.wakeUpDude(); Clock.wake(); } });
+        firstAgent = createFirstAgentCamera({ engine, host, mirror, binding, cam, director });
         offBus.push(Bus.on(GRAPH_DIRECTOR, () => director.toggle()));
         offBus.push(director.watch((on) => Bus.set(GRAPH_DIRECTOR_ON, { kind: 'director', id: on ? 'on' : 'off' }, FROM)));
-        Bus.set(GRAPH_DIRECTOR_ON, { kind: 'director', id: director.on ? 'on' : 'off' }, FROM);   // мог включиться сам (мир из одной GUI)
+        Bus.set(GRAPH_DIRECTOR_ON, { kind: 'director', id: 'off' }, FROM);
         // субтитры: «рассказ» / «события» (переключатель в полосе)
         offBus.push(Bus.on(GRAPH_STORY, () => director.toggleStory()));
         offBus.push(director.watchStory((v) => Bus.set(GRAPH_STORY_ON, { kind: 'story', id: v ? 'on' : 'off' }, FROM)));
@@ -288,6 +291,7 @@ export function createGraphView(params, ctx) {
           if (!visible) return;
           const ticked = step(now);
           if (overviewAfterTick && ticked) { overviewAfterTick = false; engine.flyTo([]); }
+          if (ticked && !document.hidden) firstAgent?.afterFrame();
         },
         nextDueMs(now) {
           if (!visible) return Infinity;
@@ -315,6 +319,7 @@ export function createGraphView(params, ctx) {
       if (linkDraw) linkDraw.destroy();
       if (linksLayer) linksLayer.destroy();
       if (inView) inView.destroy();
+      firstAgent?.destroy(); firstAgent = null;
       if (director) director.destroy();
       if (cam) cam.destroy();
       if (highlight) highlight.destroy();
