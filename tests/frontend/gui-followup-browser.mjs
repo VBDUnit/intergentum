@@ -525,6 +525,14 @@ async function linkLifecycleCases() {
     const visible = h => !!(ov.flags[ov._slot(h)] & R26.Overlay.F.VIS);
     await until(() => { step(); return hasHead(0) && hasHead(1) && visible(dashed) && visible(waiting); },
       'living parent/child heads, sibling arc and tool wait are painted');
+    function strokePoint(el, along) {
+      const style = getComputedStyle(el);
+      const [ox, oy] = style.transformOrigin.split(' ').map(parseFloat);
+      const local = new DOMPoint(along * parseFloat(style.width) - ox, parseFloat(style.height) / 2 - oy);
+      const p = new DOMMatrix(style.transform).transformPoint(local);
+      return [p.x + ox, p.y + oy];
+    }
+    check(engine.setEmitterLinkHot(child), 'the parent link can be highlighted');
     const camera = engine.getCamera(), waitSlot = ov._slot(waiting);
     for (const [theme, tone] of [['dark', 'w'], ['light', 'b']]) {
       engine.setTheme(theme);
@@ -539,8 +547,19 @@ async function linkLifecycleCases() {
         const clock = ov._dstA[waitSlot].ar[0].el.getBoundingClientRect();
         check(clock.width >= 14 && Math.abs(clock.width - clock.height) < 1,
           `wait clock is visible and round in ${label} (${Math.round(clock.width)} px)`);
+        const endpoints = [[dom._eHX1[edge], dom._eHY1[edge]], [dom._eHX2[edge], dom._eHY2[edge]]];
+        for (const [side, [x, y]] of endpoints.entries()) {
+          const head = dom._ehEls[2 * edge + side];
+          const strokes = [['shaft', dom.edgeEls[edge], side], ['highlight', dom._hotEl, side],
+            ['first head stroke', head.el, 0], ['second head stroke', head.el2, 0]];
+          for (const [part, el, along] of strokes) {
+            const [sx, sy] = strokePoint(el, along);
+            check(Math.hypot(sx - x, sy - y) < 0.025, `lineage ${part} meets endpoint ${side} in ${label}`);
+          }
+        }
       }
     }
+    engine.setEmitterLinkHot(null);
     pulse({ from: 'child', to: 'parent' });
     await until(() => { step(); return ov._lgPulses?.some(p => p.rec?.el.parentNode); }, 'active pulse is painted');
     const pulseSprite = ov._lgPulses.find(p => p.rec?.el.parentNode).rec.el;

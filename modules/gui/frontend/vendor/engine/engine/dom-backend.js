@@ -2234,6 +2234,18 @@
     }
     return best;
   };
+  const EDGE_STROKE_W = 300, EDGE_STROKE_H = 50;
+  function createEdgeStroke() {
+    const el = document.createElement('div');
+    el.style.cssText = `position:absolute;left:0;top:0;transform-origin:0 50%;width:${EDGE_STROKE_W}px;height:${EDGE_STROKE_H}px;pointer-events:none;`;
+    return el;
+  }
+  // Левая середина полоски лежит в (x, y) при любом повороте и масштабе.
+  function edgeStrokeTransform(x, y, dx, dy, len, thickness) {
+    const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+    return 'translate(' + x.toFixed(2) + 'px,' + (y - EDGE_STROKE_H / 2).toFixed(2) + 'px) rotate(' + angle.toFixed(3) +
+      'deg) scaleX(' + (len / EDGE_STROKE_W).toFixed(5) + ') scaleY(' + (thickness / EDGE_STROKE_H).toFixed(4) + ')';
+  }
   // горячее ребро: одно на мир; рисуется ОТДЕЛЬНЫМ элементом поверх слоя рёбер (кэш обычных рёбер не трогается).
   // Тело умерло / переродилось / ребро исчезло — подсветка снимается сама; ребро не нарисовано (за кадром) — прячется.
   DomBackend.prototype.setHotEdge = function (u, b, e) { this._hotEdge = b >= 0 ? { b: b, g: u.gen[b] | 0, e: e } : null; };
@@ -2246,16 +2258,13 @@
     const h = this._hotEdge;
     let el = this._hotEl;
     if (!h || this._eHSt[h.e] !== fr) { if (el && el.parentNode) el.parentNode.removeChild(el); return; }
-    if (!el) {
-      el = this._hotEl = document.createElement('div');
-      el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;width:300px;height:50px;pointer-events:none;';
-    }
+    if (!el) el = this._hotEl = createEdgeStroke();
     const col = CFG.emitterLinkHotColor || 'var(--eng-text)';
     if (el._col !== col) { el.style.background = col; el._col = col; }
     if (el.parentNode !== this.edgesLayer || el !== this.edgesLayer.lastChild) this.edgesLayer.appendChild(el);   // поверх остальных
     const e = h.e, x1 = this._eHX1[e], y1 = this._eHY1[e], dx = this._eHX2[e] - x1, dy = this._eHY2[e] - y1, len = Math.sqrt(dx * dx + dy * dy);
     const th = Math.max(this._eHTh[e] * (+CFG.emitterLinkHotMul || 2.5), +CFG.emitterLinkHotMinPx || 3);
-    const trs = 'translate(' + x1.toFixed(2) + 'px,' + (y1 - th / 2).toFixed(2) + 'px) rotate(' + (Math.atan2(dy, dx) * 180 / Math.PI).toFixed(3) + 'deg) scaleX(' + (len * 0.0033333).toFixed(5) + ') scaleY(' + (th * 0.02).toFixed(4) + ')';
+    const trs = edgeStrokeTransform(x1, y1, dx, dy, len, th);
     if (el._tr !== trs) { el.style.transform = trs; el._tr = trs; }
   };
   // Д-43 · НАКОНЕЧНИК НА РЕБРЕ РОДОСЛОВНОЙ — ДВА ШТРИХА той же толщины и цвета, что и ребро (решение автора 07.11.2026:
@@ -2276,8 +2285,7 @@
       const key = 2 * e + side;
       let r = E[key];
       if (!r) {
-        const mk = () => { const el = document.createElement('div'); el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 50%;width:300px;height:50px;pointer-events:none;'; return el; };
-        r = E[key] = { el: mk(), el2: mk(), tr: '', tr2: '', bg: '', op: '', fr: -1, used: false };
+        r = E[key] = { el: createEdgeStroke(), el2: createEdgeStroke(), tr: '', tr2: '', bg: '', op: '', fr: -1, used: false };
       }
       if (r.el.parentNode !== layer) { layer.appendChild(r.el); layer.appendChild(r.el2); }
       if (r.bg !== bg) { r.el.style.background = bg; r.el2.style.background = bg; r.bg = bg; }
@@ -2286,9 +2294,8 @@
       const tx = side ? x2 : x1, ty = side ? y2 : y1, bx = side ? -ux : ux, by = side ? -uy : uy;
       // два штриха: направление назад, повёрнутое на ±half
       const d1x = bx * ca - by * sa, d1y = bx * sa + by * ca, d2x = bx * ca + by * sa, d2y = -bx * sa + by * ca;
-      // штрих: левая середина div (transform-origin 0 50%) — в остриё, дальше назад под углом
-      const p = (dxx, dyy) => 'translate(' + tx.toFixed(2) + 'px,' + (ty - 25).toFixed(2) + 'px) rotate(' + (Math.atan2(dyy, dxx) * 180 / Math.PI).toFixed(3) + 'deg) scaleX(' + (hl * 0.0033333).toFixed(5) + ') scaleY(' + (hth * 0.02).toFixed(4) + ')';
-      const t1 = p(d1x, d1y), t2 = p(d2x, d2y);
+      const t1 = edgeStrokeTransform(tx, ty, d1x, d1y, hl, hth);
+      const t2 = edgeStrokeTransform(tx, ty, d2x, d2y, hl, hth);
       if (r.tr !== t1) { r.el.style.transform = t1; r.tr = t1; }
       if (r.tr2 !== t2) { r.el2.style.transform = t2; r.tr2 = t2; }
       r.fr = fr; if (!r.used) { r.used = true; U.push(key); }
@@ -2351,8 +2358,7 @@
       if (len < 1) { hide(ex); continue; }
       let el = ex;
       if (!el) {
-        el = document.createElement('div');
-        el.style.cssText = 'position:absolute;left:0;top:0;transform-origin:0 0;width:300px;height:50px;pointer-events:none;';   // курсор: указатель рёбрам не нужен (линии ловятся геометрией); origin 0 0: scaleY жмёт от верха → translate y1-effTh/2 сажает центр линии ровно на y1 (без 25px-сдвига)
+        el = createEdgeStroke();
         this.edgeEls[e] = el;
         el._kind = -1;
       }
@@ -2379,8 +2385,7 @@
       const lay = (EHL !== null && (EHL[e] & 4)) ? linkLayer : layer;   // Д-43: ребро связи — в слой без общей альфы
       if (el.parentNode !== lay) { lay.appendChild(el); writes++; }   // attach только видимого
       if (el._al === undefined || Math.abs(el._al - al) > 0.002) { el.style.opacity = al.toFixed(3); el._al = al; writes++; }
-      const ang = Math.atan2(dy, dx) * 180 / Math.PI;
-      const trs = 'translate(' + x1.toFixed(2) + 'px,' + (y1 - effTh / 2).toFixed(2) + 'px) rotate(' + ang.toFixed(3) + 'deg) scaleX(' + (len * 0.0033333).toFixed(5) + ') scaleY(' + (effTh * 0.02).toFixed(4) + ')';
+      const trs = edgeStrokeTransform(x1, y1, dx, dy, len, effTh);
       if (el._tr2 !== trs) { el.style.transform = trs; el._tr2 = trs; writes++; }   // осевшая сцена → ноль мутаций
       HX1[e] = x1; HY1[e] = y1; HX2[e] = x2; HY2[e] = y2; HTH[e] = effTh; HST[e] = fr; HDL[drawn] = e;
       drawn++;
