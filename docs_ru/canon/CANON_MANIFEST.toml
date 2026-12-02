@@ -8,7 +8,7 @@
 "docs_ru/canon/architecture/kernel/APPENDIX_tool_timeouts.md" = "3829061f5e8b066c0ec9d0569fe3fa4a"
 "docs_ru/canon/architecture/kernel/architecture_000_overview.md" = "1d6c5949dd22f8d7cb86f76cc0ebe6bf"
 "docs_ru/canon/architecture/kernel/architecture_005_primitives.md" = "3c2255e266bb7a9f0b39a8892e5f317a"
-"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "fa40b24158bf7c9c0e8ffb1976951340"
+"docs_ru/canon/architecture/kernel/architecture_006_sync_primitives.md" = "de7f6feffaed39f6d121096ff40f61f8"
 "docs_ru/canon/architecture/kernel/architecture_010_message.md" = "e8fbf0c779bf8f3fb7550a5990c7b30e"
 "docs_ru/canon/architecture/kernel/architecture_011_meta.md" = "06cb6435dcee903fc2f1e0fd1f395447"
 "docs_ru/canon/architecture/kernel/architecture_020_activity.md" = "cad2b26dafa6f7f338d62a6d6a80e04c"
@@ -44,7 +44,7 @@
 "docs_ru/canon/architecture/modules/appendix_research_model_intelligence_metric.md" = "24536f427568fef98474d15231e2857c"
 "docs_ru/canon/architecture/modules/appendix_research_model_routing_selection.md" = "a09020c452dd5637e47cfe5a449cc50e"
 "docs_ru/canon/architecture/modules/appendix_research_task_taxonomies.md" = "4af85d10ee5bfcb1cbff5807e0b81a9c"
-"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "cbdabe69967b5f1b2312729477d935fc"
+"docs_ru/canon/architecture/modules/architecture_module_archives.md" = "db6ad2413d400300539c10d750316034"
 "docs_ru/canon/architecture/modules/architecture_module_autocompress.md" = "75efa0cf59c78b81ebb337cf978f78ff"
 "docs_ru/canon/architecture/modules/architecture_module_basic_tools.md" = "0c8882b5d9fbccd929a2413b469613a5"
 "docs_ru/canon/architecture/modules/architecture_module_bootstrap.md" = "c1a3929f300829fb932ff1706dbd37a9"
@@ -58,7 +58,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_forwarding.md" = "3058129193195907dcaf84465af6566b"
 "docs_ru/canon/architecture/modules/architecture_module_graphics3d.md" = "f4fe88f282ec449dc3d5b588918290f3"
 "docs_ru/canon/architecture/modules/architecture_module_graphs.md" = "a297ddd8f33cdcbafa7fdb571b607154"
-"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "12c468713023436ed96d2b7e4a13b88d"
+"docs_ru/canon/architecture/modules/architecture_module_gui.md" = "4f02671fdf7a487b632472f6dee945a6"
 "docs_ru/canon/architecture/modules/architecture_module_hardware.md" = "275443d57fbaecb65124d52b08e4a1a8"
 "docs_ru/canon/architecture/modules/architecture_module_hints.md" = "174220a934c004939228e432afd54317"
 "docs_ru/canon/architecture/modules/architecture_module_idle_guard.md" = "8355b5afedf82a23c77ed4f2b15585b2"
@@ -79,7 +79,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_process_manager.md" = "853ee5c4d9ef4e6ed4195884ba79db90"
 "docs_ru/canon/architecture/modules/architecture_module_python_scripts.md" = "bfbad9918375768cc760915665b1219c"
 "docs_ru/canon/architecture/modules/architecture_module_recognizer.md" = "a6c10c23820b52ea6423596e34037ad1"
-"docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "6948d048659aa251e68dc1fff46287c4"
+"docs_ru/canon/architecture/modules/architecture_module_recorder.md" = "2693410e6cff7632a043ecc9ba18eebd"
 "docs_ru/canon/architecture/modules/architecture_module_resource_locks.md" = "3ed20c31132b667b323f44b0ce71a033"
 "docs_ru/canon/architecture/modules/architecture_module_roles.md" = "4c85f9350ed6cf6908b456046aee79af"
 "docs_ru/canon/architecture/modules/architecture_module_safe_shell.md" = "d1d62ec978dd207851571221f4957983"
@@ -149,7 +149,7 @@
 "docs_ru/canon/concept/modules/concept_module_processes.md" = "64f5919c4ad2981d23a443e3f1eba545"
 "docs_ru/canon/concept/modules/concept_module_python_scripts.md" = "94d052f4456fc323b83a9faa5c1186a8"
 "docs_ru/canon/concept/modules/concept_module_recognizer.md" = "628f636bbd54f46a407bff3094c9acf7"
-"docs_ru/canon/concept/modules/concept_module_recorder.md" = "d44bcd75ee3c681bb31523188bd49d0c"
+"docs_ru/canon/concept/modules/concept_module_recorder.md" = "2a996cc53411aa460264506d6dc8f288"
 "docs_ru/canon/concept/modules/concept_module_resource_locks.md" = "b645774c9fb31a05867805a595be43f7"
 "docs_ru/canon/concept/modules/concept_module_roles.md" = "70a63328691c22cb85df02acbcac940a"
 "docs_ru/canon/concept/modules/concept_module_safe_shell.md" = "30b93bea41b1fba0546b8fd075c4575b"
@@ -1548,4 +1548,9 @@ files = 160
 [[history]]
 date = "2026-12-02"
 verdict = "owner-2026-12-02: рабочая папка при пропущенном paths"
+files = 160
+
+[[history]]
+date = "2026-12-02"
+verdict = "owner-2026-12-02: воспроизведение и упаковка записей"
 files = 160
