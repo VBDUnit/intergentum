@@ -21,8 +21,8 @@ SKILL = 'python-scripting'
 SCRIPT_TOOLS = {'calculate', 'run_python', 'describe_package', 'run_shell_command'}
 
 
-def examples(module, skill, heading):
-    source = Path(ROOT, 'modules', module, '.skills', skill, 'SKILL.md').read_text(encoding='utf-8')
+def examples(module, skill, heading, filename='SKILL.md'):
+    source = Path(ROOT, 'modules', module, '.skills', skill, filename).read_text(encoding='utf-8')
     section = re.split(rf'^{re.escape(heading)}[^\n]*\n', source, maxsplit=1, flags=re.M)[1]
     depth = len(heading.split(' ', 1)[0])
     section = re.split(rf'^#{{1,{depth}}} ', section, maxsplit=1, flags=re.M)[0]
@@ -202,7 +202,8 @@ class PythonScriptingStand(SkillsStandCase):
         agent = await self.role('worker')
         await self.load_skill(agent, 'images-basics')
         await self.load_skill(agent, 'files')
-        save_image, image = examples('images', 'images-basics', '## Create a tiny PNG from RGB bytes')
+        save_image, image = examples('images', 'images-basics', '## Create a tiny PNG from RGB bytes',
+                                     'references/recipes.md')
         await self.run_example(agent, save_image)
         result = await self.run_example(agent, image)
         png, = [chunk for chunk in result.chunks if isinstance(chunk, BinaryChunk)

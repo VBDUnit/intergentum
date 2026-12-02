@@ -22,3 +22,36 @@ Draw each box with `ImageDraw.Draw(img).rectangle(box, outline="red")`. Check ed
 ## Cut out several pieces
 
 For each box, save `img.crop(box)` under a distinct filename in `output_dir`. Adjust a box in the same script and rerun on the original.
+
+## Create a tiny PNG from RGB bytes
+
+When a script constructs pixels directly, declare `Pillow` and use `Image.frombytes`. Read the
+size and copy while the source is open. Close both images after checking and saving them.
+
+~~~yaml
+tool: write_file
+path: temp/rgb_check.py
+text: |
+  from PIL import Image
+
+  source = Image.frombytes("RGB", (2, 1), bytes([255, 0, 0, 0, 255, 0]))
+  try:
+      copy = source.copy()
+      try:
+          assert copy.size == (2, 1)
+          assert copy.getpixel((0, 0)) == (255, 0, 0)
+          assert copy.getpixel((1, 0)) == (0, 255, 0)
+          copy.save(output_dir + "/rgb-check.png")
+      finally:
+          copy.close()
+          del copy
+  finally:
+      source.close()
+      del source
+~~~
+
+~~~yaml
+tool: run_python_file
+path: temp/rgb_check.py
+packages: Pillow
+~~~

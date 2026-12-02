@@ -446,9 +446,9 @@ deny: []
 ## Workflow
 
 1. Decide what evidence the task needs. A content question needs a visible word, object or location. Draft review needs the intended feature and the size at which it must read.
-2. Inspect the whole image if it reaches you visually. Use `image_info(image="draft.png")` for dimensions. For a small detail, crop its actual coordinates, for example `image_crop(image="draft.png", rect="400x200+0+0")`, and enlarge the crop if needed.
-3. Report the evidence or act on it. For a draft, name one visible issue, the place it occurs and the next adjustment. For example, “At 24 px the front legs touch. Widen the gap and recheck the silhouette.”
-4. If you receive only a file note or text preview, use available metadata to answer size or format questions. Numeric color readings can come from `images-color-diagnostics` when the task asks for them. For visual interpretation that remains necessary, ask the parent for an authorized vision-capable review.
+2. Inspect the whole image if it reaches you visually. Use `image_info(image="draft.png")` for dimensions. If the overview is too small to judge a detail, crop its approximate location with enough context to recognize it, for example `image_crop(image="draft.png", rect="400x200+0+0")`, and enlarge the crop if needed.
+3. Check what the call returned. A saved path confirms a write. Inspect the returned picture before reporting what it shows. For a draft, name one visible issue, the place it occurs and the next adjustment. For example, “At 24 px the front legs touch. Widen the gap and recheck the silhouette.”
+4. If you receive only a file note or text preview, use available metadata to answer size or format questions. Report each reading within its scope. For example, an RGBA mode tells you the file has an alpha channel. To claim full opacity, check that its minimum alpha is the maximum value for that depth. Numeric color readings can come from `images-color-diagnostics` when the task asks for them. For visual interpretation that remains necessary, ask the parent for an authorized vision-capable review.
 
 ## Verify
 
