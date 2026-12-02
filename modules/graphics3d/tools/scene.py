@@ -20,11 +20,10 @@ from modules.graphics3d.tools.common import (GROUP_OBJECTS, Refusal, descriptor,
 DESCRIPTION = {
     'ru': 'Создать пустую 3D-сцену — файл .m3d с именем name. Ламп и камер в ней нет: рендер без ламп берёт '
           'стандартный свет, без камеры — ракурс 3/4. Оси — как в Blender: Z вверх. Дальше передавайте этот файл в '
-          'аргумент scene других тулов; тул, который меняет сцену, отвечает её новой версией с тем же именем.',
+          'аргумент scene по имени вложения в ленте.',
     'en': 'Create an empty 3D scene — a .m3d file named name. It has no lights or cameras: a render without lights '
           'takes the default light, without a camera a 3/4 view. Axes are Blender\'s: Z is up. Pass this file in the '
-          'scene argument of other tools from now on; a tool that changes the scene answers with its new version under '
-          'the same name.',
+          'scene argument using the exact attachment name in your feed.',
 }
 NAME_HELP = {'ru': 'имя файла сцены без расширения', 'en': 'the scene file name without an extension'}
 UNIT_HELP = {'ru': 'сколько метров в одной единице сцены, больше нуля (свету важно: он падает как 1/d²)',

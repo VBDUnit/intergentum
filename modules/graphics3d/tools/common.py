@@ -19,6 +19,7 @@ from kernel.entities.identifiers import ChunkId, check_custom_tail, new_identifi
 from kernel.entities.predicates import MessagePredicate, SearchOptions
 from kernel.modules.model import FUNCTION_ASYNC
 from kernel.multimodal import EffectorExecutionError, EffectorInputError
+from kernel.workers.errors import RemoteLeaseExpiredError, RemoteTaskTimeoutError
 from modules.graphics3d.effectors.common import HEAVY_MARK
 from modules.graphics3d import formats, measure, state, texts
 
@@ -30,10 +31,11 @@ GROUP_IO = 'scene_io'
 DEFAULT_TIMEOUT = 120
 #: Общая инструкция семейства (навык tools §5, `additionalmessages`): цикл агента и оси — до работы, а не отказом.
 ADDITIONAL_MESSAGES = (
-    '3D scenes are files: pass the scene to a tool by its attachment name (like a file name) or by a file path. '
-    'A tool that changes a scene answers with a new version of the same file; the last version is the one to use. '
-    'Axes are Blender\'s: Z is up, lengths are in scene units, rotations are Euler XYZ in radians. Act, read the '
-    'report, then look with get_viewport_screenshot: names and colours on the picture are the same as in reports.',
+    'Use the exact scene attachment name from the intended branch, or a file path. Chain dependent edits '
+    'through their returned attachments. Edits from the same input produce independent versions. '
+    'If unsure, inspect its inventory with get_scene_info (faces=false). Read the report and choose a '
+    'measurement or view for the property you need to verify. Z is up, lengths are scene units, '
+    'object rotations are Euler XYZ in radians.',
 )
 #: Метки потоков (арх §7.0): путь и сам факт чтения уходят наружу, прочитанное пришло извне.
 META = (('auto_export_mark', ('filesystem',)), ('auto_import_mark', ('filesystem',)),
@@ -51,19 +53,30 @@ def descriptor(name, description, arguments, *, group, timeout=DEFAULT_TIMEOUT):
                 meta=META, required=False, default_timeout=timeout)
 
 
-def refusing(body):
+def refusing(body, *, scene_edit=False):
     """Обёртка тела тула: отказы и ошибки входа — текстом ответа."""
     @functools.wraps(body)
     async def wrapped(**arguments):
         try:
             return await body(**arguments)
         except Refusal as refusal:
-            return str(refusal)
+            reason = str(refusal)
         except EffectorExecutionError as error:
-            return effector_failure(error)
+            cause = error.__cause__
+            if scene_edit and isinstance(cause, (RemoteTaskTimeoutError, RemoteLeaseExpiredError)):
+                reason = texts.text('edit_deadline', detail=str(cause))
+            else:
+                reason = effector_failure(error)
         except ValueError as error:
-            return texts.text('bad_argument', error=error)
+            reason = texts.text('bad_argument', error=error)
+        if scene_edit:
+            source = arguments.get('scene') or arguments.get('filepath')
+            return texts.text('edit_refused', scene=source, reason=reason)
+        return reason
     return wrapped
+
+
+editing = functools.partial(refusing, scene_edit=True)
 
 
 def effector_failure(error):
@@ -71,7 +84,7 @@ def effector_failure(error):
     тяжело» на языке системы; иное — поломка эффектора (её уже доложило ядро), агенту — «не удалось»."""
     if isinstance(error, EffectorInputError):
         if error.text.startswith(HEAVY_MARK):
-            return texts.text('too_heavy')
+            return texts.text('too_heavy') + '\n' + error.text[len(HEAVY_MARK):]
         return error.text
     return texts.text('failed', error=str(error))
 
@@ -293,7 +306,7 @@ def report_text(chunk):
     if not found or not isinstance(value, dict):
         return []
     lines = [line for line in str(value.get('text') or '').splitlines() if line.strip()]
-    return lines + [f'warning: {line}' for line in value.get('warnings') or ()]
+    return [f'warning: {line}' for line in value.get('warnings') or ()] + lines
 
 
 def whole(text, default, argument, low, high):

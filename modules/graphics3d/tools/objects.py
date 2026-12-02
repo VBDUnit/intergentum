@@ -12,7 +12,7 @@ from kernel.tools import ToolArgument
 from modules.graphics3d import state, texts
 from modules.graphics3d.lib import micro3d_masks as masks
 from modules.graphics3d.tools.common import (GROUP_OBJECTS, Refusal, choice, descriptor, file_or_attachment,
-                                             refusing, vector)
+                                             editing, vector)
 from modules.graphics3d.tools.common import parameters as read_parameters
 from modules.graphics3d.tools.mesh import apply_steps
 
@@ -32,31 +32,24 @@ PARAMETERS_HELP = {'ru': 'параметры по строке «ключ: зн�
                    'en': 'parameters, one «key: value» per line, Blender names'}
 
 CREATE = {
-    'ru': 'Создать объект (как bpy.ops.mesh.primitive_*_add в Blender) и вернуть отчёт: новые грани с короткими '
-          'именами и цветами, находки, касания. type: ' + ', '.join(masks.blender.OBJECT_TYPES) + '. Параметры — '
-          'строками «ключ: значение» с именами Blender: CUBE size; UV_SPHERE radius, segments, ring_count; CYLINDER '
-          'radius, depth, vertices; CONE radius1, radius2, depth; TORUS major_radius, minor_radius; PYRAMID width, '
-          'depth, height, top_scale; TEXT body, size, extrude; LIGHT light_type (POINT, SUN, SPOT, AREA), energy '
-          '(ватты), color; CAMERA camera_type (PERSP, ORTHO, PANO), lens. Генератор живой: параметры правятся потом '
-          'modify_object. Оси как в Blender: Z вверх.',
-    'en': 'Create an object (as bpy.ops.mesh.primitive_*_add in Blender) and answer with the report: the new faces '
-          'with short names and colours, findings, contacts. type: ' + ', '.join(masks.blender.OBJECT_TYPES) + '. '
-          'Parameters — «key: value» lines with Blender names: CUBE size; UV_SPHERE radius, segments, ring_count; '
-          'CYLINDER radius, depth, vertices; CONE radius1, radius2, depth; TORUS major_radius, minor_radius; PYRAMID '
-          'width, depth, height, top_scale; TEXT body, size, extrude; LIGHT light_type (POINT, SUN, SPOT, AREA), '
-          'energy (watts), color; CAMERA camera_type (PERSP, ORTHO, PANO), lens. The generator stays live: change '
-          'its parameters later with modify_object. Axes as in Blender: Z is up.'}
+    'ru': 'Создать объект и приложить новую сцену с отчётом. Типы: ' + ', '.join(masks.blender.OBJECT_TYPES)
+          + '. parameters — строки «ключ: значение», длины в единицах сцены. Размеры, единицы, ключи создания и '
+            'правки для каждого типа — threed-modeling/references/object-types.md. Поза — отдельные аргументы.',
+    'en': 'Create an object and attach the updated scene and change report. Types: ' + ', '.join(masks.blender.OBJECT_TYPES)
+          + '. Use key: value lines in parameters and separate pose arguments. Lengths are scene units. '
+            'See threed-modeling/references/object-types.md for dimensions, units and create/edit keys by type.'}
 MODIFY = {
-    'ru': 'Изменить объект: позу, родителя (объект остаётся на месте в мире), наведение, параметры генератора, '
-          'лампы или камеры (те же имена, что у create_object), тени, имя. Отвечает отчётом и новой версией сцены.',
-    'en': 'Change an object: its pose, parent (the object stays in place in the world), aiming, the parameters of '
-          'its generator, light or camera (the same names as in create_object), shadows, name. Answers with the '
-          'report and a new version of the scene.'}
+    'ru': 'Изменить позу, родителя с сохранением мировой позы, наведение, тени или имя. Параметры формы зависят '
+          'от фактического типа объекта: проверьте его через get_object_info. Для лампы и камеры вид меняется '
+          'ключом type. Отчёт и новая сцена приходят в ответе.',
+    'en': 'Change pose, parent (keeping world pose), aim, shadows or name. Inspect the current type with '
+          'get_object_info before changing shape parameters. Use type to change a light or camera subtype. '
+          'Returns the report and the updated scene.'}
 DUPLICATE = {
-    'ru': 'Копия объекта с потомками: генераторы остаются живыми, материал и тени — те же, у граней копии — свои '
-          'имена. count и offset — ряд копий со сдвигом.',
-    'en': 'A copy of an object with its children: generators stay live, the material and shadows are the same, the '
-          'copy\'s faces get their own names. count and offset make a row of copies with a shift.'}
+    'ru': 'Создать count копий объекта с потомками и материалом. offset — шаг прямого ряда. Явная поза задаётся одной копии. Для орбиты, '
+          'изгиба или разного поворота копий задайте позы в скрипте.',
+    'en': 'Create count copies with children and material. offset is a constant translation per copy. An explicit pose applies to one copy. '
+          'For a circular pattern, curved path or varying orientations, set individual poses in a script.'}
 GROUP = {
     'ru': 'Собрать объекты в группу — пустышку-родителя (как Parent to Empty); объекты остаются на местах.',
     'en': 'Gather objects into a group — an empty parent (as Parent to Empty); the objects stay in place.'}
@@ -126,7 +119,7 @@ def _flag(text, argument):
     return word == 'true'
 
 
-@refusing
+@editing
 async def create_object(scene, type, name=None, location=None, rotation=None, scale=None, parent=None, target=None,
                         parameters=None):
     step = {'op': 'create', 'type': choice(type, masks.blender.OBJECT_TYPES, 'type'), 'name': (name or '').strip(),
@@ -137,7 +130,7 @@ async def create_object(scene, type, name=None, location=None, rotation=None, sc
     return await apply_steps(scene, [step])
 
 
-@refusing
+@editing
 async def modify_object(scene, object_name, location=None, rotation=None, scale=None, parent=None, target=None,
                         parameters=None, cast_shadows=None, receive_shadows=None, name=None):
     step = {'op': 'modify', 'object': object_name, 'params': read_parameters(parameters, 'parameters'),
@@ -151,7 +144,7 @@ async def modify_object(scene, object_name, location=None, rotation=None, scale=
     return await apply_steps(scene, [step])
 
 
-@refusing
+@editing
 async def duplicate_object(scene, object_name, name=None, location=None, rotation=None, scale=None, count=None,
                            offset=None):
     try:
@@ -165,22 +158,22 @@ async def duplicate_object(scene, object_name, name=None, location=None, rotatio
     return await apply_steps(scene, [step])
 
 
-@refusing
+@editing
 async def group_objects(scene, objects, name=None):
     return await apply_steps(scene, [{'op': 'group', 'objects': _words(objects), 'name': (name or '').strip()}])
 
 
-@refusing
+@editing
 async def join_objects(scene, objects, name=None):
     return await apply_steps(scene, [{'op': 'join', 'objects': _words(objects), 'name': (name or '').strip()}])
 
 
-@refusing
+@editing
 async def separate_object(scene, object_name):
     return await apply_steps(scene, [{'op': 'separate', 'object': object_name}])
 
 
-@refusing
+@editing
 async def set_material(scene, object_name, material_name=None, type=None, parameters=None, faces=None):
     return await apply_steps(scene, [{'op': 'material', 'object': object_name, 'faces': _words(faces),
                                       'material_name': (material_name or '').strip(),
@@ -189,7 +182,7 @@ async def set_material(scene, object_name, material_name=None, type=None, parame
                                       'params': read_parameters(parameters, 'parameters')}])
 
 
-@refusing
+@editing
 async def set_world(scene, color=None, strength=None, visible=None):
     params = {}
     if color is not None and str(color).strip():
@@ -201,12 +194,12 @@ async def set_world(scene, color=None, strength=None, visible=None):
     return await apply_steps(scene, [{'op': 'world', 'params': params}])
 
 
-@refusing
+@editing
 async def set_active_camera(scene, camera):
     return await apply_steps(scene, [{'op': 'camera', 'camera': (camera or '').strip()}])
 
 
-@refusing
+@editing
 async def frame_objects(scene, camera=None, objects=None, fit=None, margin=None):
     step = {'op': 'camera', 'camera': (camera or '').strip(), 'frame': True, 'objects': _words(objects),
             'fit': (fit or 'tight').strip()}
@@ -272,7 +265,7 @@ def _outlines(text):
     return blocks
 
 
-@refusing
+@editing
 async def create_curve(scene, points, closed=None, holes=None, steps=None, name=None, location=None, rotation=None):
     step = {'op': 'curve', 'points': _points(points, 'points'), 'closed': bool(_flag(closed, 'closed')),
             'holes': _outlines(holes), 'name': (name or '').strip(), **_vectors(location, rotation, None)}
@@ -281,7 +274,7 @@ async def create_curve(scene, points, closed=None, holes=None, steps=None, name=
     return await apply_steps(scene, [step])
 
 
-@refusing
+@editing
 async def curve_to_mesh(scene, object_name, operation, path=None, second=None, parameters=None, name=None):
     return await apply_steps(scene, [{'op': 'curve_to_mesh', 'object': object_name,
                                       'operation': choice(operation, ('EXTRUDE', 'REVOLVE', 'SWEEP', 'LOFT', 'APEX'),
@@ -306,7 +299,7 @@ TEXTURE = {
           'DIRECTION. The other material numbers stay.'}
 
 
-@refusing
+@editing
 async def set_texture(scene, object_name, texture_type, input=None, image=None, mapping=None, parameters=None):
     step = {'op': 'texture', 'object': object_name,
             'texture': choice(texture_type, ('CHECKER', 'NOISE', 'GRADIENT', 'IMAGE'), 'texture_type'),
@@ -335,7 +328,7 @@ NODES = {
           'absorption). An input is another node name or a number / [r, g, b].'}
 
 
-@refusing
+@editing
 async def set_material_nodes(scene, object_name, material_name, nodes):
     try:
         graph = state.CTX.kernel_load_yaml_non_atomic(nodes or '', schema='core')

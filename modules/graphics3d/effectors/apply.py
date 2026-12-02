@@ -24,6 +24,7 @@ from kernel.multimodal import EXECUTION_POOL_ONLY, Analyzer, EffectorInputError,
 from kernel.serialization.structural.detached_chunk import DetachedBinaryChunk
 from kernel.workers import mark_progress
 from modules.graphics3d import formats
+from modules.graphics3d.object_guide import creation_fields, object_card, shape_note
 from modules.graphics3d.effectors.cad import CAD_STEPS, sketch_svg_effector
 from modules.graphics3d.effectors.common import (CODEC_COST, CODEC_DURATION, SCENE_REVISION_KEY, Micro3dSession, body, find_node,
                                                  limits, multiplier_field)
@@ -46,7 +47,7 @@ BOOLEAN_OPS = {'UNION': 'union', 'DIFFERENCE': 'difference', 'INTERSECT': 'inter
 #: Ошибки либы по вине входа на шаге: отказ словами, не поломка.
 STEP_ERRORS = (MalformedError, UnsupportedError, DecodeError, LimitExceededError)
 #: Пусто после правки — так и пишется (без «changes: …» пустого отчёта).
-NO_CONTACTS = 'contacts of the changed objects: none'
+NO_CONTACTS = 'contacts of the changed objects: none detected at the current tolerance'
 
 
 def _names(step, key):
@@ -259,8 +260,16 @@ def step_create(scene, cont, step):
     if kind not in masks.blender.OBJECT_TYPES:
         raise EffectorInputError(f'type is one of {", ".join(masks.blender.OBJECT_TYPES)}, got {step.get("type")!r}')
     parent = find_node(scene, cont, step['parent']) if step.get('parent') else None
-    node = masks.blender.create_object(scene, kind, name=step.get('name') or None, parent=parent, **_pose(step),
-                                       **_params(step))
+    params = _params(step)
+    unknown = params.keys() - creation_fields(kind)
+    if unknown:
+        raise EffectorInputError(f'Unknown create parameters: {", ".join(sorted(unknown))}. '
+                                 f'Pass pose, name and parent as tool arguments.\n{object_card(kind)}')
+    try:
+        node = masks.blender.create_object(scene, kind, name=step.get('name') or None, parent=parent,
+                                           **_pose(step), **params)
+    except masks.blender.MaskMalformed as error:
+        raise EffectorInputError(f'{error}\n{shape_note(kind)}') from error
     lines = [f'created {node.name} ({kind})']
     if step.get('target') not in (None, ''):
         lines.append(_aim(scene, cont, node, step['target']))
@@ -294,7 +303,12 @@ def step_modify(scene, cont, step):
         kind = masks.blender.object_type(node)
         setter = {'LIGHT': masks.blender.set_light, 'CAMERA': masks.blender.set_camera}.get(kind,
                                                                                             masks.blender.set_params)
-        setter(scene, node, **params)
+        if params.keys() & {'scene', 'node', 'self'}:
+            raise EffectorInputError(f'{kind}: pass only object settings in parameters. {shape_note(kind)}')
+        try:
+            setter(scene, node, **params)
+        except (masks.blender.MaskMalformed, masks.blender.MaskUnsupported) as error:
+            raise EffectorInputError(f'{error}\n{kind}: {shape_note(kind)}') from error
         lines.append(f'{node.name}: parameters set ({", ".join(params)})')
     if step.get('cast_shadows') is not None or step.get('receive_shadows') is not None:
         masks.blender.set_shadows(scene, node, cast=step.get('cast_shadows'), receive=step.get('receive_shadows'))
@@ -317,6 +331,10 @@ def step_duplicate(scene, cont, step):
     count = int(step.get('count') or 1)
     if not 1 <= count <= MAX_COPIES:
         raise EffectorInputError(f'count: from 1 to {MAX_COPIES}, got {count}')
+    pose = _pose(step)
+    if count > 1 and pose:
+        raise EffectorInputError('count > 1 makes a row with offset as its step. Use a single copy for an '
+                                 'explicit pose, or set each pose in a script for a pattern.')
     offset = tuple(float(v) for v in (step.get('offset') or (0.0, 0.0, 0.0)))
     made = []
     for index in range(1, count + 1):
@@ -325,8 +343,7 @@ def step_duplicate(scene, cont, step):
     if step.get('name'):
         with scene.edit():
             made[0].name = masks.unique_name(scene, str(step['name']), cont)
-    pose = _pose(step)
-    if pose and count == 1:
+    if pose:
         masks.blender.set_pose(scene, made[0], **pose)
     return f'copies of {node.name}: {", ".join(copy.name for copy in made)}'
 
@@ -803,11 +820,6 @@ def contact_lines(scene, only=None):
     return lines
 
 
-def _volume_text(value):
-    """Объём словами: тела не было — «none», иначе шесть значащих цифр."""
-    return 'none' if value is None else f'{value:.6g}'
-
-
 #: Строка грани в отчёте масок: «+ 4L8 sky blue next to: …», «~ 3 olive …», «− 4B orange», «÷ 3 olive … → …»
 #: (грань разрезана).
 FACE_SIGNS = ('+ ', '~ ', '\u2212 ', '\u00f7 ')
@@ -827,22 +839,21 @@ def compact_report(text, limit, tail):
     faces = sum(1 for line in lines if _face_line(line))
     if limit <= 0 or faces <= limit:
         return None
-    out, summary, current = [], {}, None
+    out, summaries, current = [], [], None
     for line in lines:
-        header = OBJECT_HEADER.match(line)
-        if header:
-            current = header.group(1)
+        if OBJECT_HEADER.match(line):
             out.append(line)
-            summary[current] = {'+': [], '~': [], '\u2212': [], '\u00f7': [], 'at': len(out)}
+            current = {'+': [], '~': [], '−': [], '÷': [], 'at': len(out)}
+            summaries.append(current)
             out.append(None)
             continue
         if _face_line(line):
             words = line.split()
             if current is not None and len(words) > 1:
-                summary[current][words[0]].append(words[1])
-            continue
+                current[words[0]].append(words[1])
+                continue
         out.append(line)
-    for name, kinds in summary.items():
+    for kinds in summaries:
         parts = []
         for sign in ('+', '~', '\u00f7', '\u2212'):
             names = kinds[sign]
@@ -856,12 +867,17 @@ def compact_report(text, limit, tail):
 
 
 def _volumes(scene, cont, names):
-    """Объёмы изменённых тел по имени (единицы сцены³); тела нет — `None`."""
+    """Объём или причина отсутствия измерения для каждого найденного геометрического объекта."""
     out = {}
     with masks.using(scene):
         for node in scene.iter_nodes(cont):
             if node is not cont and node.name in names and is_geometry(node.payload):
-                out[node.name] = scene.measure(node).volume
+                measure = scene.measure(node)
+                if measure.volume is not None:
+                    out[node.name] = f'{measure.volume:.6g}'
+                else:
+                    out[node.name] = (f'unavailable ({measure.open_edges} open edges, '
+                                      f'{measure.nonmanifold_edges} non-manifold edges)')
     return out
 
 
@@ -872,6 +888,7 @@ class ApplySession(Micro3dSession):
         steps = parameters['steps']
         if not isinstance(steps, (list, tuple)) or not steps:
             raise EffectorInputError('steps: a non-empty list of steps {op: …}')
+        mark_progress('loading input scene')
         data = await body(input)
         scene = decode_m3d(data, limits=limits(parameters)).scene
         cont = masks.container(scene, create=False)
@@ -884,36 +901,47 @@ class ApplySession(Micro3dSession):
                 action = STEPS.get(op)
                 if action is None:
                     raise EffectorInputError(f'step {number}: op is one of {", ".join(STEPS)}, got {op!r}')
+                subject = step.get('object') or step.get('part') or step.get('name') or step.get('type') or ''
+                stage = f'step {number}/{len(steps)}: {op} {subject}'.rstrip()
+                mark_progress(stage)
                 poses = [(node, masks.Pose.read(node)) for node in scene.iter_nodes(cont) if node is not cont]
                 try:
                     with scene.track() as rep:
                         note = action(scene, cont, step)
                         _settle(scene, poses)
+                        mark_progress(f'{stage}: collecting geometry changes')
                 except EffectorInputError as error:
-                    if op not in CAD_STEPS:
-                        raise
                     raise EffectorInputError(f'step {number} ({op}): {error.text}') from error
                 except STEP_ERRORS as error:
-                    if op in CAD_STEPS and not isinstance(error, LimitExceededError):
+                    if isinstance(error, LimitExceededError):
+                        words = str(error)
+                    elif op in CAD_STEPS:
                         # Объяснение CAD содержит геометрическую причину и способы сузить запрос.
                         hint = getattr(error, 'hint', None)
                         words = f'{error}\n{hint}' if hint else str(error)
                     else:
-                        words = masks.blender.refusal_text(error) or str(error)
+                        detail = str(error)
+                        hint = masks.blender.refusal_text(error)
+                        words = f'{detail}\n{hint}' if hint and hint != detail else detail
                     raise EffectorInputError(f'step {number} ({op}): {words}') from error
                 reports.append(rep)
                 if note:
                     notes.append(note)
-        parts = notes + [masks.ReportTextEN().format(rep).rstrip() for rep in reports]
+        mark_progress('formatting change report')
+        parts = [masks.ReportTextEN().format(rep).rstrip() for rep in reports]
         changed = _changed_names(reports)
         if changed:
+            mark_progress('checking contacts of changed objects')
             contacts = contact_lines(scene, only=changed)
             parts.append('contacts of the changed objects:\n' + '\n'.join(f'  {line}' for line in contacts)
                          if contacts else NO_CONTACTS)
         text = '\n\n'.join(part for part in parts if part)
         short = compact_report(text, int(parameters['compact_faces']), int(parameters['compact_tail']))
         if short is not None:
+            mark_progress('measuring changed geometry for the report')
             text = self._shortened(short, data, parameters, scene, cont, changed)
+        text = '\n\n'.join(part for part in [*notes, text] if part)
+        mark_progress('encoding output scene')
         chunk = DetachedBinaryChunk(encode_m3d(scene), type_hint=formats.M3D.hint,
                                     extension=formats.M3D.extensions[0])
         chunk.meta.set(AREA_SEMILOCAL, REPORT_KEY, {'text': text, 'warnings': caught.texts()})
@@ -927,11 +955,11 @@ class ApplySession(Micro3dSession):
         lines = [f'the report is shortened: {faces} face lines became a summary per object; every face of an object '
                  f'— get_object_info']
         after = _volumes(scene, cont, changed)
-        if after:
-            before_scene = decode_m3d(data, limits=limits(parameters)).scene
-            before = _volumes(before_scene, masks.container(before_scene, create=False), set(after))
-            volumes = [f'{name} {_volume_text(before.get(name))} \u2192 {_volume_text(value)}'
-                       for name, value in sorted(after.items())]
+        before_scene = decode_m3d(data, limits=limits(parameters)).scene
+        before = _volumes(before_scene, masks.container(before_scene, create=False), changed)
+        if before or after:
+            volumes = [f'{name} {before.get(name, "absent")} → {after.get(name, "absent")}'
+                       for name in sorted(before.keys() | after.keys())]
             lines.append('volume, scene units\u00b3: ' + '; '.join(volumes))
         lines += body
         if end:
@@ -961,7 +989,7 @@ class DiagnosticsSession(Micro3dSession):
             findings = [masks.finding_text(item) for item in found]
             kinds = sorted({str(item.code) for item in found})
         lines = ['bodies:'] + [f'  {line}' for line in measures or ['none']]
-        lines += ['contacts:'] + [f'  {line}' for line in contacts or ['none: no body touches another']]
+        lines += ['contacts:'] + [f'  {line}' for line in contacts or ['none detected at the current tolerance']]
         check_title = 'check (scene defaults):' if parameters.get('camera') else 'check:'
         lines += [check_title] + [f'  {line}' for line in findings or ['no problems found']]
         lines += [f'warning: {line}' for line in caught.texts()]

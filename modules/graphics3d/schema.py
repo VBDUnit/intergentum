@@ -24,7 +24,7 @@ class InfoSettings:
 @dataclasses.dataclass
 class ReportSettings:
     compact_faces: int = 30
-    compact_tail: int = 30
+    compact_tail: int = 0
 
 
 @dataclasses.dataclass

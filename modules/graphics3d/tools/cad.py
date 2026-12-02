@@ -4,7 +4,7 @@
 from kernel.tools import ToolArgument
 from modules.graphics3d import state
 from modules.graphics3d.limits import CAD_ITEMS, CAD_SPEC_CHARS, MAX_LENGTH
-from modules.graphics3d.tools.common import choice, descriptor, effector, named, refusing, vector
+from modules.graphics3d.tools.common import choice, descriptor, effector, named, editing, vector
 from modules.graphics3d.tools.mesh import SCENE_HELP, apply_steps
 
 CAD_TIMEOUT = 600  # APPENDIX_tool_timeouts, graphics3d
@@ -94,7 +94,7 @@ def _length(text, key):
     return value
 
 
-@refusing
+@editing
 async def cad_create_part(scene, name=None, location=None, rotation=None):
     step = {'op': 'cad_create_part', 'name': (name or '').strip()}
     for key, value in (('location', location), ('rotation', rotation)):
@@ -103,7 +103,7 @@ async def cad_create_part(scene, name=None, location=None, rotation=None):
     return await apply_steps(scene, [step])
 
 
-@refusing
+@editing
 async def cad_sketch(scene, part, name, entities, plane=None, face=None, tolerance=None):
     part, name = _required(part, 'part'), _required(name, 'name')
     if plane is not None and face is not None:
@@ -132,7 +132,7 @@ def _contours(value):
     return (mode, list(dict.fromkeys(map(int, ids))))
 
 
-@refusing
+@editing
 async def cad_extrude(scene, part, sketch, depth=None, mode=None, through=None, direction=None, contours=None, name=None):
     mode = choice(mode or 'NEW', ('NEW', 'ADD', 'CUT'), 'mode')
     through = choice(through or 'false', ('TRUE', 'FALSE'), 'through') == 'TRUE'
@@ -147,7 +147,7 @@ async def cad_extrude(scene, part, sketch, depth=None, mode=None, through=None, 
     return await apply_steps(scene, [step])
 
 
-@refusing
+@editing
 async def cad_hole(scene, part, face, points, diameter, depth=None, counterbore=None, countersink=None, name=None):
     diameter = _length(diameter, 'diameter')
     depth = None if depth is None else _length(depth, 'depth')

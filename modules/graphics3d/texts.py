@@ -33,9 +33,9 @@ TEXTS = {
                         'frame) and try again.'},
     'failed': {'ru': 'не удалось: {error}', 'en': 'failed: {error}'},
     'created': {'ru': 'Сцена создана: {file} (пустая, {unit} м в единице сцены; ламп и камер нет — рендер возьмёт '
-                      'стандартный свет и ракурс 3/4). Дальше передавайте этот файл в scene.',
+                      'стандартный свет и ракурс 3/4). Для продолжения скопируйте имя вложения из этого ответа.',
                 'en': 'Scene created: {file} (empty, {unit} m per scene unit; no lights or cameras — a render takes '
-                      'the default light and a 3/4 view). Pass this file in scene from now on.'},
+                      'the default light and a 3/4 view). Use the attachment name on this reply to continue.'},
     'shot': {'ru': 'Тестовый рендер {scene}: разметка {level}, {where}, {width}x{height}, {engine}.',
              'en': 'Test render of {scene}: {level} markup, {where}, {width}x{height}, {engine}.'},
     'shot_plain': {'ru': 'Тестовый рендер {scene}: нормальное качество, {where}, {width}x{height}, {engine}.',
@@ -110,8 +110,8 @@ TEXTS = {
     'nothing': {'ru': 'В кадре ничего нет: сцена пуста или всё вне кадра.',
                 'en': 'Nothing is in the frame: the scene is empty or everything is off the frame.'},
     'warnings': {'ru': 'Предупреждения:', 'en': 'Warnings:'},
-    'imported': {'ru': 'Прочитано: {file} → объект {object} в сцене {scene}.',
-                 'en': 'Read: {file} → object {object} in the scene {scene}.'},
+    'imported': {'ru': 'Прочитано: {file} → объект {object}. Сцена приложена к этому ответу.',
+                 'en': 'Read: {file} → object {object}. The scene is attached to this reply.'},
     'm3d_import': {'ru': 'это уже сцена .m3d: передавайте её в scene других тулов как есть; влить её в другую сцену '
                          '— import_model со scene или merge_scenes.',
                    'en': 'this is already a .m3d scene: pass it in scene of other tools as is; to merge it into another '
@@ -121,6 +121,10 @@ TEXTS = {
                  'en': 'one object is not written to .m3d: take glb (lossless for meshes and materials) or write the '
                        'whole scene.'},
     # Имя новой версии в ленте агента тул не знает: занятое имя ядро продолжает припиской « (2)», « (3)»… (арх 005).
+    'edit_deadline': {'ru': 'Истёк срок выполнения. {detail}\nПроверьте входную версию перед повтором.',
+                      'en': 'Execution deadline expired. {detail}\nCheck the input revision before retrying.'},
+    'edit_refused': {'ru': 'Вход: {scene}. Новая версия сцены не приложена.\n{reason}',
+                     'en': 'Input: {scene}. No new scene revision attached.\n{reason}'},
     'changed': {'ru': 'Изменено: {scene} (вход). Для следующего шага возьмите точное имя вложения '
                       'новой сцены из этого ответа в вашей ленте.',
                 'en': 'Changed: {scene} (input). For the next step use the exact attachment name '

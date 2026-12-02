@@ -14,10 +14,9 @@ For a missing subject, use `analyze_model` from `threed-looking` with the subjec
 
 For scene measurements use the relevant inspection tool. For a scripted check, inspect
 `describe_package(package="ThreeD", section="check")` for supported calls and signatures.
-Omit `section` for the package index. Find inspection tools or a capability specific to a tool with `list_tools(group=…)`.
-Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
-For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
-At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call (load `threed-looking`). Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
+Omit `section` for the index when the relevant API is unclear. Use granted inspection tools for a read-only review. If you have a writable script folder, run a saved check with `packages="ThreeD"` and omit `attachments` when there are none.
+For solid geometry check closure, boundary edges and non-manifold edges. A surface can legitimately be open. For a fit, compare nominal dimensions and axes with measured contacts at the current mesh resolution and tolerance. For a whole-model review, inspect all six sides with `views="sides"` and measure required dimensions or symmetry in the relevant projection.
+Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
 
 ## Runnable examples

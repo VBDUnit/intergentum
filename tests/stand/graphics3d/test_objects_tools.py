@@ -8,7 +8,9 @@
 """
 import importlib
 import math
+from pathlib import Path
 
+from tests.base import ROOT
 from tests.stand.graphics3d.test_mesh_tools import MeshToolsStand
 from tests.stand.graphics3d.test_tools import _ToolCalls
 
@@ -39,6 +41,52 @@ class ObjectsToolsStand(_ToolCalls):
         globe = next(node for node in decoded.iter_nodes() if node.name == 'globe')
         self.assertAlmostEqual(decoded.measure(globe).box[1][2] - decoded.measure(globe).box[0][2], 3.0, places=1)
         self.assert_no_warnings(self.kernel)
+
+    async def test_parameter_refusal_and_sibling_edits_use_the_selected_revision(self):
+        self.two_boxes()
+        base = 'desk.m3d'
+        text, chunks = await self.answer('create_object', scene=base, type='TUBE',
+                                         name='shell', parameters='sector: 180')
+        self.assertFalse(chunks)
+        self.assertIn(base, text)
+        self.assertIn('modify sector in degrees', text)
+        self.assertIn('radius1=', text)
+        _, (tube,) = await self.answer('create_object', scene=base, type='TUBE', name='shell')
+        first = await self.keep(tube)
+        _, (lamp,) = await self.answer('create_object', scene=base, type='LIGHT', name='key')
+        second = await self.keep(lamp)
+        info, _ = await self.answer('get_object_info', scene=first, object_name='box')
+        self.assertIn('additional generator fields for modify_object:', info)
+        self.assertIn('width_segs', info)
+        left, _ = await self.answer('get_scene_info', scene=first, faces='false')
+        right, _ = await self.answer('get_scene_info', scene=second, faces='false')
+        self.assertIn('shell', left)
+        self.assertNotIn('shell', right)
+        self.assertIn('key', right)
+        _, (result,) = await self.answer('modify_object', scene=first, object_name='shell', parameters='sector: 180')
+        reloaded = await self.decoded(result)
+        shell = next(node for node in reloaded.iter_nodes() if node.name == 'shell')
+        self.assertEqual(shell.payload.sector, 180)
+        self.assertTrue(reloaded.measure(shell).closed)
+        self.assertNotIn('key', await self.names(result))
+        self.assert_no_warnings(self.kernel)
+
+    async def test_object_reference_covers_the_installed_mask(self):
+        from modules.graphics3d.object_guide import NOTES, object_card
+        from modules.graphics3d.lib.micro3d_masks import blender
+
+        path = Path(ROOT, 'modules/graphics3d/.skills/threed-modeling/references/object-types.md')
+        reference = path.read_text(encoding='utf-8')
+        self.two_boxes()
+        self.assertEqual(set(NOTES), set(blender.OBJECT_TYPES))
+        for kind in blender.OBJECT_TYPES:
+            with self.subTest(kind=kind):
+                card = object_card(kind)
+                self.assertIn(card, reference)
+                text, chunks = await self.answer('create_object', scene='desk.m3d', type=kind,
+                                                 parameters='unknown_field: 1')
+                self.assertFalse(chunks)
+                self.assertIn(card, text)
 
     async def test_lights_and_cameras(self):
         self.two_boxes()
@@ -123,6 +171,7 @@ class ObjectsToolsStand(_ToolCalls):
                  ('modify_object', dict(object_name='box'), 'nothing to change'),
                  ('modify_object', dict(object_name='box', name='lid'), 'taken'),
                  ('join_objects', dict(objects='box'), 'at least two'),
+                 ('duplicate_object', dict(object_name='box', count='3', rotation='0 0 1'), 'pattern'),
                  ('set_material', dict(object_name='box', type='VELVET'), 'STANDARD'),
                  ('set_active_camera', dict(camera='box'), 'not a camera'))
         for tool, arguments, words in cases:
@@ -130,6 +179,7 @@ class ObjectsToolsStand(_ToolCalls):
                 text, chunks = await self.answer(tool, scene='desk.m3d', **arguments)
                 self.assertEqual(chunks, ())
                 self.assertIn(words, text)
+                self.assertIn('desk.m3d', text)
         self.assert_no_warnings(self.kernel)
 
     async def test_merge_scenes_and_import_of_m3d_into_a_scene(self):

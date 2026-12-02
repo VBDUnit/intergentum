@@ -75,6 +75,15 @@ class ApplyStand(Graphics3dStandCase):
         self.assertNotIn('shortened', whole)
         self.assertGreater(len(whole.splitlines()), len(text.splitlines()))
 
+    async def test_open_surface_is_present_and_volume_is_unavailable(self):
+        made = await within(self.effector('processor_model_apply').invoke_async(self.two_boxes(), {
+            'steps': [{'op': 'create', 'type': 'GRID', 'name': 'cloth', 'params': {'size': 3}}],
+            'compact_faces': 1}), 300)
+        report = self.report(made)
+        self.assertRegex(report, r'cloth absent → unavailable \(\d+ open edges, 0 non-manifold edges\)')
+        self.assertNotIn('lines of the full report:', report)
+        self.assertIn('get_object_info', report)
+
     async def test_a_bad_step_is_an_input_refusal_with_its_number(self):
         source = self.two_boxes()
         cases = (({'op': 'extrude', 'object': 'box', 'faces': ['ZZ'], 'amount': 1}, 'step 1 (extrude)'),

@@ -10,13 +10,11 @@ Identify the exposed layer and the scale at which its features will be seen. Use
 
 ## Choosing an operation
 
-Set the surface finish in a saved ThreeD script, even for one assignment. Inspect the object in a lit view and check its material ID. Save the script in your writable temporary folder and run it with `run_python_file` and `packages: ThreeD`. Inspect the affected lines with `read_file_lines`, edit with `apply_diff` and rerun the same path.
-
-Run supported scene edits with `run_python_file` and `packages: ThreeD`, including a single change. Check
+Prefer a saved ThreeD script for supported edits. Group linked changes with known inputs. Use a dedicated tool for a capability or diagnostic report specific to it. Check
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
-Omit `section` for the package index. Find inspection tools or a capability specific to a tool with `list_tools(group=…)`.
-Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
-For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
+Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
+Inspect one representative surface under stable light before sharing the finish. Use OBJECT markup to locate the subject, MATERIAL markup for assigned coverage, then a shaded view for the actual finish.
+Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 
 ## Runnable examples
 
@@ -31,7 +29,7 @@ List the installed skill's `scripts/` with `list_dir`, or open [scripts/INDEX.md
 
 ## Work in short revisions
 
-Load the last verified scene in each script. Group related edits into 2–5 changes, at most ten, and save one new revision. For example, assign enamel to a housing and set its colour and roughness in one script. Inspect a lit view for the finish and a material-ID view for its coverage. If a batch changed the wrong slot, repeat it from its input using the correct slot. Keep usable meshes, lights and materials from that revision.
+Load the last verified scene in each script. Group related edits into 2–5 changes, at most ten including edits inside loops, and save one new revision. For example, assign enamel to a housing and set its colour and roughness in one script. Inspect a lit view for the finish and a material-ID view for its coverage. If a batch changed the wrong slot, repeat it from its input using the correct slot. Keep usable meshes, lights and materials from that revision.
 
 For a black metal surface test a broad reflected panel before changing the base colour. For a washed-out finish keep exposure fixed while comparing roughness. Check neutral surfaces for a cast. Load `images-color-diagnostics` to quantify a clipped highlight or compare patches in the resulting PNG. Use `threed-lighting` to change studio reflections and `threed-rendering` for the final image.
 

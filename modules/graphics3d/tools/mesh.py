@@ -10,7 +10,7 @@
 from kernel.tools import ToolArgument
 from modules.graphics3d import limits, state, texts
 from modules.graphics3d.tools.common import (GROUP_OBJECTS, GROUP_VIEW, Refusal, choice, descriptor, effector,
-                                             m3d_of, named, refusing, report_text, scene_chunk, stem, vector,
+                                             m3d_of, named, editing, refusing, report_text, scene_chunk, stem, vector,
                                              visible, whole)
 from modules.graphics3d.tools.common import changed_text
 from modules.graphics3d.tools.common import parameters as read_parameters
@@ -97,46 +97,46 @@ async def apply_steps(scene, steps):
     source = await m3d_of(chunk, fmt)
     made = await effector('processor_model_apply').invoke_async(source, {'steps': list(steps)})
     result = named(made, stem(chunk, scene))
-    lines = [changed_text(visible(chunk) or scene)]
+    lines = [changed_text(scene)]
     return '\n'.join(lines + report_text(made)), result
 
 
-@refusing
+@editing
 async def extrude_faces(scene, object_name, faces, amount=None):
     return await apply_steps(scene, [{'op': 'extrude', 'object': object_name, 'faces': _words(faces),
                                       'amount': _amount(amount, state.SETTINGS.mesh.amount, 'amount')}])
 
 
-@refusing
+@editing
 async def inset_faces(scene, object_name, faces, amount=None):
     return await apply_steps(scene, [{'op': 'inset', 'object': object_name, 'faces': _words(faces),
                                       'amount': _amount(amount, state.SETTINGS.mesh.inset, 'amount')}])
 
 
-@refusing
+@editing
 async def bevel_edges(scene, object_name, edges, amount=None):
     return await apply_steps(scene, [{'op': 'bevel', 'object': object_name, 'edges': _words(edges),
                                       'amount': _amount(amount, state.SETTINGS.mesh.amount, 'amount')}])
 
 
-@refusing
+@editing
 async def bridge_faces(scene, object_name, faces):
     return await apply_steps(scene, [{'op': 'bridge', 'object': object_name, 'faces': _words(faces)}])
 
 
-@refusing
+@editing
 async def move_vertices(scene, object_name, vertices, offset):
     return await apply_steps(scene, [{'op': 'move', 'object': object_name, 'vertices': _words(vertices),
                                       'offset': vector(offset, 'offset')}])
 
 
-@refusing
+@editing
 async def boolean_operation(scene, object_name, target, operation):
     return await apply_steps(scene, [{'op': 'boolean', 'object': object_name, 'target': target,
                                       'operation': choice(operation, BOOLEAN_OPERATIONS, 'operation')}])
 
 
-@refusing
+@editing
 async def delete_object(scene, object_name):
     names = _words(object_name)
     if not names:
@@ -186,7 +186,7 @@ async def select_edges_by_angle(scene, object_name, angle=None):
     return f'{visible(chunk) or scene}\n{answer["text"]}'
 
 
-@refusing
+@editing
 async def mesh_cleanup(scene, object_name, operation, threshold=None):
     step = {'op': 'cleanup', 'object': object_name, 'operation': choice(operation, CLEANUP_OPERATIONS, 'operation')}
     if threshold is not None and str(threshold).strip():
@@ -225,7 +225,7 @@ def _switch(text, argument):
     return word == 'true'
 
 
-@refusing
+@editing
 async def scene_check_settings(scene, rule=None, enabled=None, threshold=None, ignore=None, unignore=None,
                                tolerance=None, surfaces_enabled=None, surface_angle=None, object_name=None):
     arguments = dict(rule=rule, enabled=enabled, threshold=threshold, ignore=ignore, unignore=unignore,
@@ -276,27 +276,27 @@ MODIFIERS = {
 }
 
 
-@refusing
+@editing
 async def add_modifier(scene, object_name, type, parameters=None):
     return await apply_steps(scene, [{'op': 'modifier', 'action': 'add', 'object': object_name,
                                       'type': str(type or '').strip().upper(),
                                       'params': read_parameters(parameters, 'parameters')}])
 
 
-@refusing
+@editing
 async def set_modifier(scene, object_name, modifier, parameters=None):
     return await apply_steps(scene, [{'op': 'modifier', 'action': 'set', 'object': object_name,
                                       'modifier': str(modifier or '').strip(),
                                       'params': read_parameters(parameters, 'parameters')}])
 
 
-@refusing
+@editing
 async def remove_modifier(scene, object_name, modifier):
     return await apply_steps(scene, [{'op': 'modifier', 'action': 'remove', 'object': object_name,
                                       'modifier': str(modifier or '').strip()}])
 
 
-@refusing
+@editing
 async def apply_modifiers(scene, object_name):
     return await apply_steps(scene, [{'op': 'modifier', 'action': 'apply', 'object': object_name}])
 

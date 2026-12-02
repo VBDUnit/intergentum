@@ -20,7 +20,7 @@ from kernel.tools import ToolArgument
 from modules.graphics3d import formats, limits, texts
 from modules.graphics3d.lib import micro3d_masks as masks
 from modules.graphics3d.tools.common import (GROUP_IO, Refusal, file_chunk, is_path, descriptor, effector, key_values,
-                                             m3d_of, named, refusing, report_text, scene_chunk, stem, vector, visible)
+                                             m3d_of, named, editing, refusing, report_text, scene_chunk, stem, vector, visible)
 from modules.graphics3d.tools.common import changed_text
 
 #: Ключ меты кодера: имя файла соседа (`effectors.codecs.FILE_NAME_KEY`) и имя прочитанного (`ROOT_KEY`).
@@ -119,7 +119,7 @@ async def neighbours(path, fmt, chunk):
     return found
 
 
-@refusing
+@editing
 async def import_model(filepath, scene=None, name=None, location=None, rotation=None):
     chunk, fmt = await scene_chunk(filepath, allow_exchange=True)
     place = {}
@@ -136,24 +136,25 @@ async def import_model(filepath, scene=None, name=None, location=None, rotation=
     if fmt is formats.M3D:
         if target is None:
             raise Refusal(texts.text('m3d_import'))
-        return await merge_into(target, target_name, chunk, object_name, place)
+        return await merge_into(target, scene, chunk, object_name, place)
     parameters = dict(place, name=object_name, resources=await neighbours(filepath, fmt, chunk))
     if target is not None:
         parameters['into'] = bytes(await target.read_all_async())
     made = await effector(f'decoder_model_{fmt.name}').invoke_async(chunk, parameters)
     result = named(made, target_name or object_name)
     found, root = made.meta.find_visible(ROOT_KEY)
-    lines = [texts.text('imported', file=visible(chunk) or filepath, object=root if found else object_name,
-                        scene=visible(result))]
+    lines = [texts.text('imported', file=filepath, object=root if found else object_name)]
+    if target is not None:
+        lines.append(changed_text(scene))
     return '\n'.join(lines + report_text(made)), result
 
 
-async def merge_into(target, target_name, other, object_name, place):
+async def merge_into(target, scene, other, object_name, place):
     """Сцена `.m3d` в другую сцену `.m3d` — шагом `merge` обработчика правки (объекты другой — под узлом с именем)."""
     made = await effector('processor_model_apply').invoke_async(
         target, {'steps': [dict(place, op='merge', data=bytes(await other.read_all_async()), name=object_name)]})
-    result = named(made, target_name)
-    lines = [changed_text(visible(target) or target_name)]
+    result = named(made, stem(target, scene))
+    lines = [changed_text(scene)]
     return '\n'.join(lines + report_text(made)), result
 
 
@@ -166,7 +167,7 @@ MERGE_DESCRIPTION = {
           'Answers with the report and a new version of this scene.'}
 
 
-@refusing
+@editing
 async def merge_scenes(scene, other, name=None, location=None, rotation=None):
     target, target_fmt = await scene_chunk(scene)
     target = await m3d_of(target, target_fmt)
@@ -177,7 +178,7 @@ async def merge_scenes(scene, other, name=None, location=None, rotation=None):
         place['location'] = vector(location, 'location')
     if rotation:
         place['rotation'] = vector(rotation, 'rotation')
-    return await merge_into(target, stem(target, scene), source, (name or '').strip() or stem(source, other), place)
+    return await merge_into(target, scene, source, (name or '').strip() or stem(source, other), place)
 
 
 def _export_options(text):

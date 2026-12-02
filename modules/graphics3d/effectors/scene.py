@@ -307,6 +307,11 @@ def object_text(scene, node):
             lines += [f'  {index}. {_value(item)}' for index, item in enumerate(value)]
         else:
             lines.append(f'{key}: {_value(value)}')
+    generator = node.payload.base if isinstance(node.payload, micro3d.ModifiedObject) else node.payload
+    if isinstance(generator, micro3d.GeneratedObject):
+        extra = sorted(set(getattr(generator, 'persist', ())) - set(info['params']) - {'fonts'})
+        if extra:
+            lines.append('additional generator fields for modify_object: ' + ', '.join(extra))
     return '\n'.join(lines)
 
 

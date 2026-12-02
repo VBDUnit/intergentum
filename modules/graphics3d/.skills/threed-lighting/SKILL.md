@@ -12,11 +12,11 @@ Give the subject a readable shape, a deliberate highlight and enough separation 
 
 Set the environment or adjust one light in a saved ThreeD script. Compare the same camera view after each adjustment.
 
-Run supported scene edits with `run_python_file` and `packages: ThreeD`, including a single change. Check
+Prefer a saved ThreeD script for supported edits. Group linked changes with known inputs. Use a dedicated tool for a capability or diagnostic report specific to it. Check
 `describe_package(package="ThreeD", section="bpy_view")` for supported calls and signatures.
-Omit `section` for the package index. Find inspection tools or a capability specific to a tool with `list_tools(group=…)`.
-Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
-For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
+Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
+Judge the light on the subject in the intended camera. If an important part seems dark or missing, first check whether it covers pixels in an OBJECT-marked view of that camera. Then compare a shaded crop with camera and exposure held fixed.
+Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 Use GPU for fast viewport checks (`hardware=true`). Use scanline when GPU is unavailable or to compare a suspect GPU frame from the same view.
 
 ## Runnable examples
@@ -45,7 +45,7 @@ Stop the script where a measurement, a visual check or a tool report determines 
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — the key reveals the engraved text”.
 If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the fill washes it out, repeat the corrected fill adjustment with `scene="scene (2).m3d"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
-Use the actual names in your feed. If the defect predates this batch, trace it to the last suitable revision. If a summary leaves the contents uncertain, inspect the relevant object or setting in that revision. Start over only when you can identify why the available work cannot be reused.
+If the defect predates this batch, find the last revision where the affected feature passed its check.
 
 Group related settings of a source. Compare the same camera and exposure across versions. Vary one factor when testing the cause of a lighting defect.
 

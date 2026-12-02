@@ -9,8 +9,7 @@ description: Builds and edits 3D meshes and scenes and exchanges STL, GLB and SA
 Build a scene in small batches. Edits return a **report**, **contacts** and a **new scene version**. After each batch,
 verify the saved version using measurements or the views needed to check the change. Record what you saw before editing again or exporting.
 
-A scene is a `.m3d` attachment. Every edit attaches a new version; in your feed it gets the next free name:
-`desk.m3d`, then `desk (2).m3d`, `desk (3).m3d`… Pass the verified input version in `scene`. Axes are Blender's:
+A scene is a `.m3d` attachment. Each successful tool edit attaches a new version. Copy its actual feed name into `scene` when continuing that edit. Axes are Blender's:
 Z is up, rotations are Euler XYZ in radians, names and parameters are Blender's (`CUBE size`, `CYLINDER radius depth
 vertices`).
 
@@ -18,11 +17,11 @@ vertices`).
 
 Place a single part or a repeated group in a saved ThreeD script. For a regular pattern, keep spacing, count and orientation together in the script.
 
-Run supported scene edits with `run_python_file` and `packages: ThreeD`, including a single change. Check
+Prefer a saved ThreeD script for supported edits. Group linked changes with known inputs. Use a dedicated tool for a capability or diagnostic report specific to it. Check
 `describe_package(package="ThreeD", section="bpy_edit")` for supported calls and signatures.
-Omit `section` for the package index. Find inspection tools or a capability specific to a tool with `list_tools(group=…)`.
-Before an unfamiliar step, save the verified input. After an error, test the first failing operation alone, then resume.
-For an existing model, confirm the expected subject is present. If the scene is empty or wrong, retrieve the verified revision or ask the task giver for the source before proceeding. Rebuilding the subject requires their approval.
+Omit `section` for the index when the relevant API is unclear. For a saved script, load `files` if you need workspace write access; run with `packages="ThreeD"` and omit `attachments` when there are none.
+Before building an array, verify one instance and one placement. Compute centres and orientations from the same origin and axes. Check the diameter, spacing or silhouette that defines the pattern before repeating it. For tool primitives read [object types and dimensions](references/object-types.md).
+Chain edits that need one another through the exact returned attachments. Reads can share one revision. Two edits from that same input create separate branches. After an interruption check the candidate input with `get_scene_info(scene=source, faces="false")` (from `threed-looking`) or inspect the named object before resuming. If the expected subject is missing, recover its saved revision. If none is available, ask for the source or approval to rebuild it.
 At geometry milestones and before delivering a model, survey all six sides in one `get_viewport_screenshot(views="sides", …)` call. Check required symmetry and spacing in the revealing projection. Verify stated dimensions and intervals numerically and identify any measurement still unverified.
 
 ## Runnable examples
@@ -39,13 +38,13 @@ For editable lettering, read [the file-loading example](scripts/load_font_file_w
 
 This skill grants ThreeD for run_python_file and describe_package, and blender for run_shell_command.
 For linked edits with known inputs, use a short script, usually 2–5 scene changes and at most 10 per call.
-Count edits inside loops too. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
+Count repeated edits inside loops. If the next instance depends on a measurement, stop and check the prototype first. Load the named input attachment in each fresh call, save a distinct .m3d and check the result.
 Stop the script where a measurement, a visual check or a tool report determines the next edit.
 Edited tool attachments reach inference by name and report. Request the views needed for the specific visual check.
 For pixel processing, load images-basics and use a separate run_python_file call with packages="Pillow" on the saved frame.
 Reuse suitable geometry, materials, lights and cameras already in the scene. Keep the exact attachment name with one checked fact, e.g. “scene (2).m3d — both supports stand on the floor”.
 If a call refuses the edit, retry the corrected operation on its original input. If it returns `scene (3).m3d` and inspection shows the new crossbar intersects a support, repeat the corrected crossbar placement with `scene="scene (2).m3d"`, the input to that batch. In `run_python_file`, attach that same file and load it before editing.
-Use the actual names in your feed. If the defect predates this batch, trace it to the last suitable revision. If a summary leaves the contents uncertain, inspect the relevant object or setting in that revision. Start over only when you can identify why the available work cannot be reused.
+If the defect predates this batch, find the last revision where the affected feature passed its check.
 
 Keep one script focused on a testable group such as creating, placing and assigning a material to a component. Start the next group from its saved attachment. Use CAD when dimensions, construction history or solid exchange determine acceptance.
 

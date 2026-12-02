@@ -41,9 +41,9 @@ faces = true
 #@ default = 30
 compact_faces = 30
 #@ title = { ru = "Строк конца полного отчёта в сжатом", en = "Lines of the full report end in a shortened one" }
-#@ help = { ru = "Сколько последних строк полного отчёта добавить к сжатому: в конце — касания и находки.", en = "How many last lines of the full report to add to the shortened one: contacts and findings are at the end." }
-#@ default = 30
-compact_tail = 30
+#@ help = { ru = "Сколько последних строк полного отчёта добавить к сжатому: 0 — только сводка, находки и касания.", en = "How many last lines of the full report to add to the shortened one: 0 keeps the summary, findings and contacts." }
+#@ default = 0
+compact_tail = 0
 
 [create]
 #@ title = { ru = "Сегментов по кругу", en = "Segments around" }

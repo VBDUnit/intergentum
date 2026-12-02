@@ -27,7 +27,7 @@ from tests.base import ROOT
 from tests.contract.kernel.tools_manager._support import ToolsAsyncContractCase
 
 COPIES = ('graphics3d', 'files')
-DOORS = ('run_python', 'run_shell_command', 'describe_package', 'list_dir')
+DOORS = ('run_python', 'run_python_file', 'run_shell_command', 'describe_package', 'list_dir')
 SKILLS = ('threed-modeling', 'threed-cad', 'threed-detailing', 'threed-rendering', 'threed-looking',
           'threed-camera', 'threed-lighting', 'threed-diagnostics', 'threed-materials')
 _SET = []
@@ -234,6 +234,7 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
             with self.subTest(skill=skill):
                 doors = {right['tool']: right for right in self.rights(skill)}
                 for tool, argument, value in (('run_python', 'packages', 'ThreeD'),
+                                              ('run_python_file', 'packages', 'ThreeD'),
                                               ('describe_package', 'package', 'ThreeD'),
                                               ('run_shell_command', 'commands', 'blender')):
                     self.assertTrue(await self.passes(self.tree(doors[tool], argument), value))
@@ -241,6 +242,17 @@ class Graphics3dRightsStand(ToolsAsyncContractCase):
         cad = {name for name, tool in tools.items() if tool.group == 'scene_cad'}
         self.assertTrue(cad <= {right['tool'] for right in self.rights('threed-cad')})
         self.assertFalse(cad & (modeling | looking))
+
+    async def test_saved_threed_script_rights_follow_the_worker_and_package(self):
+        for skill in SKILLS:
+            right, = (r for r in self.rights(skill) if r['tool'] == 'run_python_file')
+            with self.subTest(skill=skill):
+                path = self.tree(right, 'path')
+                self.assertTrue(await self.passes(path, '@temp/build.py'))
+                self.assertFalse(await self.passes(path, '@../outside.py'))
+                packages = self.tree(right, 'packages')
+                self.assertTrue(await self.passes(packages, 'ThreeD'))
+                self.assertFalse(await self.passes(packages, 'Pillow'))
 
     async def test_each_example_listing_is_scoped_to_its_skill(self):
         for skill in SKILLS:
