@@ -51,7 +51,7 @@
 "docs_ru/canon/architecture/modules/architecture_module_budget_control.md" = "13d6e7a729bdc2577b81aa12b0caddb3"
 "docs_ru/canon/architecture/modules/architecture_module_clipboard.md" = "33b2375cd013255d7cc269182a30d1a2"
 "docs_ru/canon/architecture/modules/architecture_module_compress.md" = "c1bc49bbfb588b85b035b0b908de5c43"
-"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "fa5d14824b61b2203d3f489c6195fbf3"
+"docs_ru/canon/architecture/modules/architecture_module_documents.md" = "9417ec9349f70e4745196705755ce092"
 "docs_ru/canon/architecture/modules/architecture_module_download.md" = "70b0bfbaedb74216edf001e60fcb3a9e"
 "docs_ru/canon/architecture/modules/architecture_module_external_db.md" = "735851a0d1d7c91405da1166ccfa0679"
 "docs_ru/canon/architecture/modules/architecture_module_files.md" = "2d94d5bd011fe5ea0718718b58433319"
@@ -120,7 +120,7 @@
 "docs_ru/canon/concept/modules/concept_module_clipboard.md" = "aeb8eac6aed8250dad6eae55638950fd"
 "docs_ru/canon/concept/modules/concept_module_compress.md" = "2741069dddb0e96664ed8de604e6e077"
 "docs_ru/canon/concept/modules/concept_module_content_conversion.md" = "4e65df3c960e3efaa675dab899d40341"
-"docs_ru/canon/concept/modules/concept_module_documents.md" = "e2f82ac3342e40ef5487a51471316390"
+"docs_ru/canon/concept/modules/concept_module_documents.md" = "abafd7e01d38bce6a502fbd9de506492"
 "docs_ru/canon/concept/modules/concept_module_download.md" = "1ad837c41d2a409127186c98fc2a1b8c"
 "docs_ru/canon/concept/modules/concept_module_external_db.md" = "5e82949d14833d17888af3cec54113f2"
 "docs_ru/canon/concept/modules/concept_module_files.md" = "11b02e87b97016275cfe522499574ea6"
@@ -1513,4 +1513,9 @@ files = 160
 [[history]]
 date = "2026-12-01"
 verdict = "owner-2026-12-01: запись в файлы с несколькими жёсткими именами"
+files = 160
+
+[[history]]
+date = "2026-12-02"
+verdict = "owner-2026-12-02: актуализация канона Documents по приёмке создания, чтения и правки Office"
 files = 160
