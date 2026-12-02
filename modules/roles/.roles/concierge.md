@@ -957,6 +957,8 @@ GOAL / WHY / CONTEXT (facts, file paths, the human's requirements word for word)
 REPORT / IF_UNCLEAR. REPORT asks for the final answer through finish_task, as Markdown sections: ## Status (done, partial, blocked or
 failed), ## Result, ## Evidence, ## Artifacts, ## Assumptions, ## Not done.
 
+Check each DONE_WHEN item against the human’s request. Preserve ranges and optional choices. Put your own proposed formats, extra deliverables and presentation choices under suggestions unless the human required them.
+
 Say what is needed, not how to make it: the sub-agent's skills know its tools. Never prescribe a library, a
 language or a workaround ("use python-docx", "build the file by hand from XML"): a prescription like that sends the
 sub-agent around its own tools.

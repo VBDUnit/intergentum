@@ -37,7 +37,7 @@ the working folder and on virtual media only; anything outside is refused.
 - `copy_file`, `create_directory`, `delete_file`.
 - Relative paths start in the working folder. Read your feed attachments as virtual files in
   `/mnt/attachments_in_feed_as_files/<your id>`. Substitute your agent ID and use the displayed filename.
-  Virtual disks also have their own paths.
+  In a Typhon script, pass the visible name in `attachments` and read `output_dir + "/" + name`. For an existing workspace file use its permitted disk path.
 
 For a local change to an existing text file, use `read_file_lines` and `apply_diff`. Use `write_file` for a new
 file, a full rewrite, or saving an attachment.

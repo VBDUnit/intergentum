@@ -75,7 +75,7 @@ def _decode_output(data, target):
 
 def _report(result, targets, dry_run):
     """Отчёт: текст движка, на каждый изменённый файл — фрагменты вокруг правок (или дифф при `dry_run`)."""
-    parts = [result.message]
+    parts = [texts.text('patch_preview'), result.message] if dry_run else [result.message]
     for plan in result.files:
         path = plan.new_path or plan.path
         data = result.outputs.get(path, result.outputs.get(plan.path))

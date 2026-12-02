@@ -85,7 +85,7 @@ _DESCRIPTION = (
     'Declare the packages you use in `packages`. {{#if system_font_dir}}System fonts in {{system_font_dir}} are available for reading without a paths entry. {{/if}}Omit `paths` for permitted working-folder access when enabled. '
     'Write one path per line, ending in `r`, `w`, or `rw`. Keep spaces inside path names. '
     '{{#if feed_files}}Pass attachments by their current visible names in `attachments`. Read them under '
-    '/mnt/attachments_in_feed_as_files/<calling-agent-id>/. Save deliverables under `output_dir` '
+    'the path output_dir + "/" + name. For a workspace input use its permitted disk path. Save deliverables under `output_dir` '
     'and editable drafts under `output_dir + "/temp/"`. For long work, save a checkpoint before the next stage. '
     '{{/if}}Input data — the inputs argument (a YAML mapping): '
     'its keys arrive as variables. Import is allowed in module-level blocks, but not inside def (including '

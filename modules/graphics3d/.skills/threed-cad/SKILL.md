@@ -45,6 +45,10 @@ If the defect predates this batch, find the last revision where the affected fea
 
 Before placing a feature on an unfamiliar or changed planar face, request get_object_info with the same face tag or selector. Use its part-local origin and axes to project the intended point. Group same-face points in one workplane operation. Keep editable CAD history when choosing a scripting operation.
 
+For a tool-built part, pass the exact revision in `attachments` and read it in a ThreeD script with `m3d.load(output_dir + "/" + name, replace=True)`, where `name` is the visible filename. For a disk copy, load its permitted disk path. After inspecting or changing the scene, save a new .m3d and continue its named part with CAD tools. A fresh cq.Workplane starts a new construction.
+
+For a bore entering a curved surface, choose a construction plane perpendicular to the bore axis. Check that the cutter spans both outside surfaces and that its section is at the specified station. General solid subtraction can be expensive; verify the result before relying on it.
+
 ## Tools you get and their limits
 
 Write your script once with `write_file` in the temporary folder your role permits. Run its path with `run_python_file`, `packages: ThreeD`, and the inputs, attachments and paths it needs. After an error or feedback on the output, inspect the relevant lines with `read_file_lines`, patch the same .py with `apply_diff` and rerun it on the input for that edit.
@@ -82,7 +86,7 @@ Write your script once with `write_file` in the temporary folder your role permi
   a one-edge or one-cut trial to test a proposed fix when needed. Verify the new face, its section dimensions
   and the closed state before repeating the operation. A straight extrusion makes a cutter of constant section.
 
-Read `references/inputs.md` for entity fields, face queries, and worked examples of straight and circular bevels,
+Read `references/inputs.md` for resuming a saved part, entity fields, face queries, and worked examples of straight and circular bevels,
 custom angles and Boolean refusals. Use the folder reported by `load_skill` to form the path for `read_file`.
 
 ```tool-grants

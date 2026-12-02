@@ -123,6 +123,7 @@ FIXED = {
                         'en': '{path}: {codec} ({confidence}% confidence){bom}'},
     'encoding_bom': {'ru': ', с BOM', 'en': ', with BOM'},
     'encoding_binary': {'ru': '{path}: binary', 'en': '{path}: binary'},
+    'patch_preview': {'ru': 'Предпросмотр. Файлы не изменены.', 'en': 'Preview only. Files were not changed.'},
     'diff_same': {'ru': 'различий нет', 'en': 'no differences'},
     'diff_one_of': {'ru': 'укажи ровно одно: other_path или text', 'en': 'give exactly one: other_path or text'},
     # --- несколько файлов ---

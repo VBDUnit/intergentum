@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """CAD-операции над деталями .m3d и вывод эскиза в SVG."""
+from contextlib import contextmanager
+from itertools import islice
 import math
 
 from kernel.multimodal import EXECUTION_POOL_ONLY, Converter, EffectorInputError, Field
@@ -25,6 +27,26 @@ def _part(scene, container, name):
     if not isinstance(node.payload, micro3d.CADBody):
         raise EffectorInputError(f'{node.name!r} is not a CAD part')
     return node
+
+
+@contextmanager
+def _face_feedback(model):
+    """Match the library's ordinal face listing to tags accepted by these tools."""
+    try:
+        yield
+    except micro3d.UnsupportedError as error:
+        if model is None or error.code not in ('SELECTOR_EMPTY', 'SELECTOR_AMBIGUOUS'):
+            raise
+        tagged = []
+        faces = (face for face in model.brep.faces() if face.surface is not None)
+        for index, face in enumerate(islice(faces, 12)):
+            tags = sorted(model.tags.get(id(face), ()))
+            if tags:
+                tagged.append(f'#{index}: face={tags[0]!r}')
+        hint = error.hint or ''
+        if tagged:
+            hint += '\nCAD tags by inventory index (viewport labels are separate): ' + '; '.join(tagged)
+        raise EffectorInputError(f'{error}\n{hint}') from error
 
 
 def _number(value, label, *, positive=False):
@@ -63,8 +85,9 @@ def _face(value, depth=0):
             criterion = _point(criterion, key, 3)
         elif key == 'radius':
             criterion = _number(criterion, key, positive=True)
-        elif key in ('at_max', 'at_min') and criterion in ('x', 'y', 'z'):
-            pass
+        elif key in ('at_max', 'at_min'):
+            if criterion not in ('x', 'y', 'z'):
+                raise EffectorInputError(f'face: {key} takes one axis x, y or z. Example: {key}: z')
         elif key == 'surface' and criterion in ('plane', 'cylinder', 'cone', 'sphere'):
             pass
         elif key == 'name' and isinstance(criterion, str) and criterion.strip():
@@ -247,8 +270,10 @@ def step_cad_sketch(scene, cont, step):
         entities = _entities(step['entities'], CAD_ITEMS, 0, h)
         face = _face(step['face']) if 'face' in step else None
         tolerance = _number(step['tolerance'], 'tolerance', positive=True)
-        part.payload.apply_feature(micro3d.SketchFeature(name, plane=step.get('plane'), face=face,
-                                                         entities=entities, tol_sketch=tolerance), h=h)
+        feature = micro3d.SketchFeature(name, plane=step.get('plane'), face=face, entities=entities,
+                                        tol_sketch=tolerance)
+        with _face_feedback(model):
+            part.payload.apply_feature(feature, h=h)
         sketch = _sketch(part.payload, name, h)
         report = sketch_report(sketch, h=h)
     return _sketch_text(part, sketch, report)
@@ -326,7 +351,9 @@ def _face_text(model, selector, part_name, h):
 def cad_face_text(scene, cont, name, selector):
     part = _part(scene, cont, name)
     try:
-        return _face_text(part.payload.body(h=scene.h), _face(selector), name, scene.h)
+        model = part.payload.body(h=scene.h)
+        with _face_feedback(model):
+            return _face_text(model, _face(selector), name, scene.h)
     except micro3d.UnsupportedError as error:
         raise EffectorInputError(f'{error}\n{error.hint}' if error.hint else str(error)) from error
 
@@ -343,7 +370,8 @@ def step_cad_hole(scene, cont, step):
                                 name=step.get('name'))
         model = part.payload.body(h=h)
         try:
-            part.payload.apply_feature(feature, h=h)
+            with _face_feedback(model):
+                part.payload.apply_feature(feature, h=h)
         except micro3d.UnsupportedError as error:
             if error.code != 'HOLE_POINT_OUTSIDE':
                 raise

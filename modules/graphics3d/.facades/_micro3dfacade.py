@@ -2742,7 +2742,7 @@ class Workplane:
     TYPHON_DESCRIPTION = (
         "cadquery.Workplane: chain calls — cq.Workplane('XY').box(80, 60, "
         "10).faces('>Z').workplane().hole(5).edges('|Z').chamfer(1). Every call returns a "
-        "new object; the part is in the scene at once, so m3d.report() lists its faces "
+        "new object; obj cannot bind an existing scene node. The part is in the scene at once, so m3d.report() lists its faces "
         "and m3d.views() draws them. Selectors: >Z <Z +Z -Z |Z #Z, [n], %PLANE %CYLINDER "
         "%LINE %CIRCLE, and/or/not — and a face name from the picture or report, "
         ".faces('7'), or a feature tag, .faces('hole.wall'); .edges(('7', '8')) is the edge "
@@ -5045,6 +5045,8 @@ class CadqueryModule:
     def _Workplane(self, inPlane: object = "XY", origin: tuple = (0, 0, 0),
                   obj: object = None) -> "Workplane":
         self.milieu.organism.stress(1)
+        if obj is not None:
+            _отказ("Workplane(obj=...) cannot resume an existing part. Use the saved scene and its named CAD part with the CAD tools.")
         w = Workplane(self.milieu)
         if isinstance(inPlane, Plane):
             w._пл = inPlane._пл

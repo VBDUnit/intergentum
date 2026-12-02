@@ -42,6 +42,22 @@ the normal is nearly parallel to X. The `v` direction is the outward normal cros
 For example, on a face with O=(0,40,40), U=(0,1,0), V=(0,0,-1), the part-local point (0,52,32) has UV (12,8). Convert world points into part coordinates first, including when the part is rotated. Use u=(P−O)·U and v=(P−O)·V. A changed contour can shift O. Read the frame again on the new version. UV ranges enclose the trimmed face and may include voids.
 When changing to a different face, write the axes and the signs of the offsets before drilling.
 
+## Resume a tool-built part in a saved script
+
+Pass the exact scene attachment in `attachments`, and the same filename as the string input `source`.
+For a workspace copy, pass its permitted disk path as `source`, omit `attachments`, and load `source` directly.
+
+```python
+import m3d
+print(m3d.load(output_dir + "/" + source, replace=True))
+# Inspect the loaded part or make the script-side edit here.
+m3d.save(output_dir + "/checked.m3d")
+```
+
+Continue with the actual returned attachment name and the original part name. For instance, inspect its
+planar tag with `get_object_info(scene=returned_name, object_name=part_name, face=tag)` and pass that
+same revision, part and tag to `cad_hole`. A script can round-trip the scene without rebuilding its CAD stack.
+
 ## Specify the bevel in a section
 
 1. Identify the physical edge, its two adjacent faces and the material to keep. Mark a section perpendicular to

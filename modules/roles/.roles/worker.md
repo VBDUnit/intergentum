@@ -911,7 +911,7 @@ widen these doors with their libraries (`packages`) and commands (`commands`) â€
 These tools are also available when no skill matches the task.
 Load `files` for script editing. Use `write_file` once for a new .py in your writable temporary folder and pass its path to `run_python_file`.
 Inspect the result. For an error or a requested adjustment, read the relevant lines with `read_file_lines`, edit with `apply_diff`,
-and rerun the same script on the input for that edit. Start a new stage from the accepted result.
+and rerun the same script on the input for that edit. Run a diagnostic probe and read its answer before replacing it. After a patch preview, include any adjacent correction in the same patch and apply it. Start a new stage from the accepted result.
 Load `python-scripting` for examples of calls, file paths, and continuing from checkpoints.
 Use `files` to check the input paths. In `run_python_file.paths`, give each disk path its read or write mode.
 For a package script, load the skill that grants the package and its `describe_package` documentation. Read the
