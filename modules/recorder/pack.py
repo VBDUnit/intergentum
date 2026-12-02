@@ -16,6 +16,8 @@ import lzma
 import os
 import tarfile
 
+from sync.threads import run_blocking_joined
+
 from modules.recorder import model, reader_kit, state, storage
 
 SUFFIX = '.tar.xz'
@@ -61,6 +63,9 @@ def _header(name, size, mtime, kind=tarfile.REGTYPE):
     return info.tobuf(format=tarfile.PAX_FORMAT)
 
 
+BATCH_BYTES = 64 * 1024
+
+
 class _Writer:
     """Поток tar → xz → файл кусками актов."""
 
@@ -68,18 +73,33 @@ class _Writer:
         self.talon = talon
         self.compressor = lzma.LZMACompressor(preset=preset)
         self.written = 0
+        self.pending = bytearray()
+
+    async def _emit(self, fn, *args):
+        data = await run_blocking_joined(fn, *args, sanity=state.alive)
+        if data:
+            written = await storage.run_act(WRITE_NEXT, self.talon, data)
+            if written != len(data):
+                raise OSError('неполная запись порции архива')
+            self.written += written
+
+    async def _drain(self):
+        if self.pending:
+            await self._emit(self.compressor.compress, self.pending)
+            self.pending.clear()
 
     async def put(self, data):
-        out = self.compressor.compress(data)
-        if out:
-            await storage.run_act(WRITE_NEXT, self.talon, out)
-            self.written += len(out)
+        if len(data) >= BATCH_BYTES:
+            await self._drain()
+            await self._emit(self.compressor.compress, data)
+        else:
+            self.pending.extend(data)
+            if len(self.pending) >= BATCH_BYTES:
+                await self._drain()
 
     async def close(self):
-        out = self.compressor.flush()
-        if out:
-            await storage.run_act(WRITE_NEXT, self.talon, out)
-            self.written += len(out)
+        await self._drain()
+        await self._emit(self.compressor.flush)
 
 
 async def _copy(writer, path, size):
@@ -121,34 +141,33 @@ async def pack(index):
     total = sum(size for _, _, size, _ in members) or 1
     target = archive_path(index)
     temporary = target + TEMP
-    talon = await storage.run_act(WRITE_BEGIN, temporary, True)
-    writer = _Writer(talon, state.SETTINGS.pack.preset)
     done, shown = 0, 0
     try:
-        newest = max((mtime for *_, mtime in members), default=0)
-        await writer.put(_header(index.name, 0, newest, tarfile.DIRTYPE))
-        if any(member[1].startswith(f'{index.name}/{storage.BODIES}/') for member in members):
-            await writer.put(_header(f'{index.name}/{storage.BODIES}', 0, newest, tarfile.DIRTYPE))
-        for path, name, size, mtime in members:
-            await writer.put(_header(name, size, mtime))
-            await _copy(writer, path, size)
-            done += size
-            percent = done * 100 // total
-            if percent >= shown + PROGRESS_STEP:
-                shown = percent
-                publish(index.name, percent)
-        await _put_reader(writer, newest)
-        await writer.put(b'\0' * (2 * BLOCK))
-        await writer.close()
+        talon = await storage.run_act(WRITE_BEGIN, temporary, True)
+        try:
+            writer = _Writer(talon, state.SETTINGS.pack.preset)
+            newest = max((mtime for *_, mtime in members), default=0)
+            await writer.put(_header(index.name, 0, newest, tarfile.DIRTYPE))
+            if any(member[1].startswith(f'{index.name}/{storage.BODIES}/') for member in members):
+                await writer.put(_header(f'{index.name}/{storage.BODIES}', 0, newest, tarfile.DIRTYPE))
+            for path, name, size, mtime in members:
+                await writer.put(_header(name, size, mtime))
+                await _copy(writer, path, size)
+                done += size
+                percent = done * 100 // total
+                if percent >= shown + PROGRESS_STEP:
+                    shown = percent
+                    publish(index.name, percent)
+            await _put_reader(writer, newest)
+            await writer.put(b'\0' * (2 * BLOCK))
+            await writer.close()
+        finally:
+            await storage.run_act(WRITE_FINISH, talon)
+        await storage.run_act(storage.RENAME_ACT, temporary, target)
     except BaseException:
-        await storage.run_act(WRITE_FINISH, talon)
         if await storage.run_act(storage.EXISTS_ACT, temporary):
             await storage.run_act(storage.DELETE_FILE_ACT, temporary)
         raise
-    await storage.run_act(WRITE_FINISH, talon)
-    if await storage.run_act(storage.EXISTS_ACT, target):
-        await storage.run_act(storage.DELETE_FILE_ACT, target)
-    await storage.run_act(storage.RENAME_ACT, temporary, target)
     return {'path': target, 'size': writer.written, 'files': len(members)}
 
 

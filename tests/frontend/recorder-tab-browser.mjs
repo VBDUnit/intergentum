@@ -16,13 +16,22 @@ function pointerAt(host, { type, fraction }) {
   slider.dispatchEvent(new PointerEvent(type, { pointerId: 1, button: 0, clientX: bounds.left + bounds.width * fraction }));
 }
 
+function clickRecorderControl(host, action) {
+  const selector = {
+    remove: '.rt__delete[data-recording="clip_5"]', cancel: 'dialog button:first-of-type',
+    confirm: 'dialog button:last-of-type', play: '[aria-label="Воспроизвести в реальном времени"]',
+    stop: '[aria-label="Остановить на этом кадре"]',
+  }[action];
+  host.querySelector(selector).click();
+}
+
 export async function testRecorderTab(check, sandbox = false) {
   const host = document.createElement('div'); document.body.append(host);
   const events = new Map(), calls = [];
   let state = { phase: 'idle', intent: 0, shown: null, session: 'session-1' }, answer, frame, probeAnswer, loadError;
   const counts = [1, 2, 5, 11, 21, 44];
   let instantPhase = null, downloaded, downloads = 0;
-  let signal = 0;
+  let signal = 0, autoAnswer, tickAnswer;
   const wait = async (fn) => {
     for (let n = 0; n < 400; n++) {
       if (loadError) throw new Error(loadError);
@@ -51,6 +60,8 @@ export async function testRecorderTab(check, sandbox = false) {
       if (op === 'whoami') return { status: 'done', value: { window: 'g/s' } };
       if (op === 'recordings') return { status: 'done', value: { total: counts.length,
         items: counts.map((frames) => ({ id: 'clip_' + frames, frames })) } };
+      if (op === 'play_start') return new Promise(resolve => { autoAnswer = resolve; });
+      if (op === 'play_tick') return new Promise(resolve => { tickAnswer = resolve; });
       if (op === 'play_seek') return new Promise((resolve) => { answer = resolve; });
       if (op === 'instant_start') { instantPhase = 'preparing'; return { status: 'done', value: { ref: 'instant:1' } }; }
       if (op === 'instant_current') return { status: 'done', value: instantPhase && { phase: instantPhase, ref: 'instant:1' } };
@@ -63,12 +74,14 @@ export async function testRecorderTab(check, sandbox = false) {
     const source = await (await fetch('/modules/recorder/.gui/custom_tabs/timeline/view.js')).text();
     const src = source.replace('export function mount(host, api)', 'function originalMount(host, api)') + `
 ${pointerAt.toString()}
+${clickRecorderControl.toString()}
 export function mount(host, api) {
   const mounted = originalMount(host, api);
   const button = () => [...host.querySelectorAll('button')].find(b => b.textContent.includes('Вернуться сюда'));
   const instantaneous = () => host.querySelector('.rt__instant button');
   api.on('test_probe', () => { const b = button(), snap = instantaneous(); api.test.report(b ? {disabled:b.disabled,busy:b.hasAttribute('data-busy'),text:host.textContent,instantDisabled:snap.disabled,instantBusy:snap.hasAttribute('data-busy')} : null); });
   api.on('test_click', () => button().click());
+  api.on('test_control', value => clickRecorderControl(host, value));
   api.on('test_instant', () => instantaneous().click());
   api.on('test_pointer', (value) => pointerAt(host, value));
   return mounted;
@@ -77,7 +90,7 @@ export function mount(host, api) {
       controls: [['Button', 'button'], ['Slider', 'slider'], ['Toggle', 'toggle'], ['Select', 'select'], ['TextField', 'textfield'], ['TextArea', 'textarea']],
       styles: [...BASE_STYLES, 'vendor/controls/l4/button.css'],
       fields: { module: api.module, lang: 'ru', theme: 'dark', lod: 2, worldViewState: state, state: null, opened: null },
-      events: ['world_view', 'state', 'lang', 'theme', 'open', 'test_probe', 'test_click', 'test_instant', 'test_pointer'],
+      events: ['world_view', 'state', 'lang', 'theme', 'open', 'test_probe', 'test_click', 'test_control', 'test_instant', 'test_pointer'],
       rpc: { call: api.call, download: api.download, 'worldView.begin': () => api.worldView.begin(), 'graph.holdAnimation': () => null,
         'test.report': (value) => { if (probeAnswer) probeAnswer(value); return null; } },
       onState() {}, onError(error) { loadError = String(error); } });
@@ -165,6 +178,37 @@ export function mount(host, api) {
     'подтверждена последняя цель, возврат в кадр без интерфейса выключен');
   check(seekCalls().length === before + 2, 'отпускание не отправляет повторный переход');
 
+  const clickControl = action => {
+    if (frame) frame.set('testSignal', ++signal, { event: 'test_control', payload: action });
+    else clickRecorderControl(host, action);
+  };
+  clickControl('remove');
+  view = await probe();
+  check(view.text.includes('Удалить запись clip_5?'), 'подтверждение называет точную запись');
+  clickControl('cancel');
+  await probe();
+  check(!calls.some(c => c.op === 'recording_delete'), 'отмена не посылает команду');
+  clickControl('remove'); clickControl('confirm'); clickControl('confirm');
+  await wait(() => calls.some(c => c.op === 'recording_delete'));
+  const deletions = calls.filter(c => c.op === 'recording_delete');
+  check(deletions.length === 1 && deletions[0].args.recording === 'clip_5', 'подтверждение удаляет только выбранную запись');
+  clickControl('play');
+  await wait(() => !!autoAnswer);
+  autoAnswer({ status: 'done', value: { ...viewReply(0).value, run: 'running' } });
+  await probe();
+  check(!tickAnswer, 'следующий кадр ждёт подтверждения первого');
+  emit({ phase: 'published', shown: { ...shown, revision: 102, intent: state.intent }, hasInterface: true });
+  emit({ phase: 'ready' });
+  await wait(() => !!tickAnswer);
+  check(calls.at(-1).options.shown.revision === 102 && calls.at(-1).args.run === 'running',
+    'автопереход использует подтверждение показанного кадра');
+  clickControl('stop');
+  await wait(() => seekCalls().length === before + 3);
+  check(seekCalls().at(-1).args.position === 0, 'стоп остаётся на видимом кадре');
+  tickAnswer({ status: 'done', value: { ...viewReply(3).value, run: 'running' } });
+  answer(viewReply(0));
+  view = await probe();
+  check(calls.filter(c => c.op === 'play_tick').length === 1, 'запоздалый кадр после остановки не ставит таймер');
   api.worldView.begin();
   view = await probe(); check(view.disabled && view.busy, 'новое намерение немедленно блокирует возврат');
   emit({ phase: 'error', error: 'controlled failure' });

@@ -223,7 +223,8 @@ class Windows:
         self._orphans.try_remove(session_id)
         modules = dict(touched or {})
         if entry is not None:
-            self._spawn_event(entry.module, entry.tab, ENDED, {'source': entry.source, 'reason': 'window_gone'}, context)
+            self._spawn_event(entry.module, entry.tab, ENDED, {'source': entry.source, 'reason': 'window_gone'},
+                              dict(context, world_view_intent=entry.intent))
             modules.setdefault(entry.module, entry.tab)
         for module, tab in modules.items():
             self._spawn_event(module, tab, RESERVED + 'window_gone', None, context)
@@ -282,7 +283,8 @@ class Windows:
             raise Refused('failed', 'world_view — {source, position, banner, button} или None')
         source = spec['source']
         if not self.in_zone():
-            self._spawn_event(module, tab, ENDED, {'source': source, 'reason': 'out_of_zone'}, context)
+            self._spawn_event(module, tab, ENDED, {'source': source, 'reason': 'out_of_zone'},
+                              dict(context, world_view_intent=intent))
             return
         def change(c):
             if c.applied >= ticket or (intent and c.intent != intent):
@@ -298,7 +300,8 @@ class Windows:
             return
         was = previous.view
         if was is not None and was.module != module:
-            self._spawn_event(was.module, was.tab, ENDED, {'source': was.source, 'reason': 'replaced'}, context)
+            self._spawn_event(was.module, was.tab, ENDED, {'source': was.source, 'reason': 'replaced'},
+                              dict(context, world_view_intent=was.intent))
         self.touch(session.id, module, tab)
         self._send(session, change(previous).view.notice())
 
@@ -320,7 +323,8 @@ class Windows:
         if previous.view is not entry or previous.intent != expected:
             return
         self._send(session, {'revision': previous.ticket + 1, 'intent': previous.intent})
-        self._spawn_event(entry.module, entry.tab, ENDED, {'source': entry.source, 'reason': reason}, context)
+        self._spawn_event(entry.module, entry.tab, ENDED, {'source': entry.source, 'reason': reason},
+                              dict(context, world_view_intent=entry.intent))
 
     async def frames(self, args, command):
         """Окно тянет кадры модуля до текущей позиции. `fresh` — мир окна не из этого источника: курсор заново."""

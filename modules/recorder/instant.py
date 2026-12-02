@@ -19,13 +19,14 @@ KEEP_SECONDS = 300
 
 
 class Job:
-    def __init__(self, ref, name, folder, index, entries, compress):
+    def __init__(self, ref, name, folder, index, entries, compress, snapshot_version):
         self.ref = ref
         self.name = name
         self.folder = folder
         self.path = os.path.join(folder, name + '.zip')
         self.index = index
         self.entries = entries
+        self.snapshot_version = snapshot_version
         self.compress = compress
         self.size = None
         self.error = None
@@ -82,7 +83,8 @@ async def start(context):
         ref = REF_PREFIX + nonce.hex()
         name = f'snapshot_{moment:%Y%m%d_%H%M%S}_{int.from_bytes(nonce, "big")}'
         folder = os.path.join(root, 'snapshots', nonce.hex())
-        job = Job(ref, name, folder, index, entries, state.SETTINGS.pack.compress_instant)
+        job = Job(ref, name, folder, index, entries, state.SETTINGS.pack.compress_instant,
+                  ctx.kernel_get_version_atomic())
         state.INSTANT_JOBS.set(window, job)
         try:
             job.task = ctx.kernel_spawn_task_non_atomic(_run, window, job, name='recorder: мгновенный снимок')
@@ -171,6 +173,10 @@ async def _build(job):
         members = await instant_source.historical(job.index, job.entries)
     if job.closed:
         return
+    version = job.snapshot_version if job.index is None else job.index.source_version
+    await storage.run_act(storage.CREATE_ACT, source_folder, True)
+    metadata = await storage.write_versions(source_folder, version, job.snapshot_version)
+    members.append((metadata, storage.TRACE_INFO))
     members = [(path, f'{job.name}/{name}') for path, name in members]
     members.extend(await reader_kit.stage(source_folder))
     ctx = state.CTX

@@ -44,7 +44,8 @@ ROOT_DESCRIPTOR_TEXT = f'[folder]\n{ROOT_EXCLUDE_KEY} = true\n'.encode('utf-8')
 ICON = 'recording.svg'
 DESCRIPTOR_TEXT = f'[folder]\nicon = "{ICON}"\nsealed = true\n'.encode('utf-8')
 ICON_SOURCE = os.path.join(os.path.dirname(__file__), 'assets', ICON)
-SERVICE_FILES = (DESCRIPTOR, ICON)
+TRACE_INFO = 'trace.toml'
+SERVICE_FILES = (DESCRIPTOR, ICON, TRACE_INFO)
 
 LIST_ACT = 'fs.dir.list_async'
 CREATE_ACT = 'fs.dir.create_async'
@@ -85,6 +86,8 @@ class Index:
         self.entries = ReadWriteList(f'recorder.index.{name}')
         self.epoch = 0
         self.deleted = False
+        self.source_version = None
+        self.schedule = None
 
     @property
     def bodies(self):
@@ -191,6 +194,15 @@ async def create_recording(moment):
     return index
 
 
+async def write_versions(folder, source, snapshot=None):
+    fields = {('', 'source_system_version'): source, ('', 'snapshot_system_version'): snapshot}
+    data = update_values('', {key: value for key, value in fields.items() if value is not None})
+    path = os.path.join(folder, TRACE_INFO)
+    await run_act(WRITE_ACT, path + TEMP_SUFFIX, data.encode('utf-8'))
+    await run_act(RENAME_ACT, path + TEMP_SUFFIX, path)
+    return path
+
+
 async def mark_root(path):
     """Поставить метку на хранилище записей. Явное решение оператора и остальные поля TOML сохраняются."""
     target = os.path.join(path, DESCRIPTOR)
@@ -263,7 +275,7 @@ async def scan():
                 gone.deleted = True
     for name, index in found.items():
         known, old = state.INDEXES.try_get(name)
-        if known and old.count() == index.count() and not old.deleted:
+        if known and old.count() == index.count() and old.source_version == index.source_version and not old.deleted:
             continue                            # окна держат прежний индекс; файлы те же
         state.INDEXES.set(name, index)
     return state.INDEXES.size()
@@ -275,6 +287,15 @@ async def load_index(index):
     entries = []
     strange = 0
     for item in await run_act(LIST_ACT, index.path):
+        if item.name == TRACE_INFO and item.is_file:
+            try:
+                meta = await run_act(READ_PROTECTED_ACT, os.path.join(index.path, TRACE_INFO), DESCRIPTOR_MAX)
+                version = tomllib.loads(meta['data'].decode('utf-8')).get('source_system_version')
+                if isinstance(version, str):
+                    index.source_version = version
+            except (OSError, ValueError) as error:
+                state.CTX.kernel_notify_atomic(SEVERITY_WARNING, 'recorder.trace_metadata_invalid',
+                                               {'recording': index.name, 'reason': str(error)})
         if item.is_dir or item.name.endswith(TEMP_SUFFIX) or item.name in SERVICE_FILES:
             continue
         parsed = parse_frame_name(item.name)

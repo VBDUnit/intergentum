@@ -28,7 +28,11 @@ def _args(args, *names):
 def _gui_event(op, args, context):
     if op in ('gui.window_gone', 'gui.world_view_ended'):
         try:
-            playback.forget(playback.window_of(context))
+            window = playback.window_of(context)
+            _, watched = state.WINDOWS.try_get(window)
+            if (op == 'gui.window_gone' or watched is None or
+                    (args.get('source') == watched.recording and context.get('world_view_intent', watched.intent) == watched.intent)):
+                playback.forget(window)
             if op == 'gui.window_gone':
                 instant.window_gone(context)
         except playback.PlaybackError:
@@ -53,6 +57,17 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
     if tab != TAB:
         raise ValueError(f'у модуля записи нет вкладки {tab!r}')
     ctx = state.CTX
+    if context.get('world_view_active') and op in (
+            'pause', 'resume', 'record_start', 'record_stop', 'breakpoint_add', 'breakpoint_remove', 'breakpoint_toggle'):
+        raise ValueError('команда доступна при показе живого мира')
+    if op == 'play_start':
+        _args(args)
+        return playback.advance(context)
+    if op == 'play_tick':
+        token = _args(args, 'run').get('run')
+        if not isinstance(token, str):
+            raise ValueError('ожидался идентификатор воспроизведения')
+        return playback.advance(context, token)
     if op == 'pause':
         _args(args)
         ctx.kernel_pause_world_atomic()
@@ -93,7 +108,11 @@ async def gui_custom_tab_call(tab, op, args, context, *, action=None):
         async with state.OPERATIONS.held(state.alive):
             return await playback.open_recording(context, found.get('recording'), found.get('position'))
     if op == 'play_seek':
-        found = _args(args, 'position', 'time')
+        found = _args(args, 'position', 'time', 'source', 'epoch')
+        if 'source' in found or 'epoch' in found:
+            _, watched, _ = playback.current(context)
+            if (found.get('source'), found.get('epoch')) != (watched.recording, watched.epoch):
+                raise ValueError('источник перемотки сменился')
         return playback.seek(context, found.get('position'), found.get('time'))
     if op == 'play_step':
         return playback.step(context, _args(args, 'delta').get('delta'))

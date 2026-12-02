@@ -9,10 +9,16 @@
 `{'at': позиция в индексе, 'epoch': поколение записи}`. После удаления записи окна получают `gone`. Обратного вызова
 в gui нет (решение владельца)."""
 import collections
+from bisect import bisect_right
+from datetime import datetime, timedelta
+from math import ceil
 
 from modules.recorder import model, recording, state, storage
 
-Watch = collections.namedtuple('Watch', 'recording position epoch')
+MILLISECOND = timedelta(milliseconds=1)
+
+Watch = collections.namedtuple('Watch', 'recording position epoch intent run', defaults=(0, None))
+Run = collections.namedtuple('Run', 'token origin clock')
 
 
 class PlaybackError(ValueError):
@@ -84,16 +90,15 @@ def banner(name, time, position, count):
 
 # --- ответы вкладки -----------------------------------------------------------------------------------------------
 
-def _show(window, index, position):
+def _show(window, index, position, intent=0, run=None):
     """Выбрать цель по индексу: кадры GUI запросит отдельно."""
-    entries = index.snapshot()
-    count = len(entries)
+    count = index.count()
     if count == 0:
         raise PlaybackError(f'в записи {index.name} нет кадров')
     position = max(0, min(count - 1, position))
     epoch = index.epoch
-    watch(window, Watch(index.name, position, epoch))
-    entry = entries[position]
+    watch(window, Watch(index.name, position, epoch, intent, run))
+    _, entry = index.entries.try_get(position)
     frame = entry.value(position)
     frame['count'] = count
     return {'world_view': {'source': index.name, 'position': {'at': position, 'epoch': epoch},
@@ -110,7 +115,7 @@ async def open_recording(context, name, position=None):
     if state.RECORDING.get() is not None:
         await recording.stop()
     target = index.count() - 1 if position is None else _int(position, 'position')
-    return _show(window, index, target)
+    return _show(window, index, target, context.get('world_view_intent', 0))
 
 
 def current(context):
@@ -133,12 +138,66 @@ def seek(context, position=None, time=None):
         target = index.nearest(time)
     else:
         target = _int(position, 'position')
-    return _show(window, index, target)
+    return _show(window, index, target, context.get('world_view_intent', 0))
 
 
 def step(context, delta):
     window, watch, index = current(context)
-    return _show(window, index, watch.position + _int(delta, 'delta'))
+    return _show(window, index, watch.position + _int(delta, 'delta'), context.get('world_view_intent', 0))
+
+
+def schedule(index):
+    """Метки относительно начала записи. Индекс разделяют окна одного поколения."""
+    if index.schedule is None or index.schedule[0] != (index.epoch, index.count()):
+        times = []
+        first = None
+        for entry in index.snapshot():
+            try:
+                date, clock, milliseconds = entry.time.split('_')
+                stamp = datetime.fromisoformat(f'{date}T{clock}.{milliseconds}')
+            except ValueError as error:
+                raise PlaybackError(f'не удалось прочитать время кадра {entry.name}') from error
+            if first is None:
+                first = stamp
+            times.append(max(times[-1] if times else 0, (stamp - first) // MILLISECOND))
+        index.schedule = ((index.epoch, index.count()), times)
+    return index.schedule[1]
+
+
+def _clock():
+    return state.CTX.kernel_get_act_atomic('sys.time.monotonic').run().value
+
+
+def advance(context, token=None):
+    window, watched, index = current(context)
+    proof = context.get('world_view_shown') or {}
+    if (proof.get('source') != index.name or proof.get('intent') != watched.intent or
+            proof.get('position') != {'epoch': watched.epoch, 'at': watched.position}):
+        raise PlaybackError('кадр ещё не подтверждён')
+    times = schedule(index)
+    if len(times) < 2:
+        raise PlaybackError('для воспроизведения нужны два кадра')
+    now = _clock()
+    run = watched.run
+    if token is None:
+        token = state.CTX.kernel_random_bytes_atomic(12).hex()
+        if watched.position == len(times) - 1:
+            run = Run(token, times[0], None)
+            return dict(_show(window, index, 0, watched.intent, run), run=token)
+        run = Run(token, times[watched.position], now)
+    elif run is None or token != run.token:
+        raise PlaybackError('воспроизведение остановлено')
+    elif run.clock is None:
+        run = run._replace(clock=now)
+    if watched.position == len(times) - 1:
+        state.WINDOWS.set(window, watched._replace(run=None))
+        return {'ended': True}
+    due = run.origin + (now - run.clock) * 1000
+    position = bisect_right(times, due) - 1
+    if position > watched.position:
+        return dict(_show(window, index, position, watched.intent, run), run=token)
+    state.WINDOWS.set(window, watched._replace(run=run))
+    return {'run': token, 'wait_ms': max(1, ceil(times[watched.position + 1] - due))}
 
 
 def close(context):

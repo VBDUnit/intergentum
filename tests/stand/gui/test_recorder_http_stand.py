@@ -6,6 +6,7 @@ import importlib
 import io
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
@@ -143,7 +144,8 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
 
     async def test_instant_live_while_paused_and_recording(self):
         _, session = await self.stream()
-        await self.timeline(session, 'record_start')
+        with patch('kernel.kernel.__version__', 'stand-live'):
+            await self.timeline(session, 'record_start')
         recording = self.recorder.RECORDING.get()
         with as_module('tester'):
             self.kernel.globals.kernel_pause_world_atomic()
@@ -151,7 +153,8 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
         binary = b'example' * (1 << 17)
         self.add(self.kernel, self.root, 'live instant snapshot')
         self.add_body(binary)
-        job = await self.timeline(session, 'instant_start', world_view_live=True)
+        with patch('kernel.kernel.__version__', 'stand-snapshot'):
+            job = await self.timeline(session, 'instant_start', world_view_live=True)
         for event in ('closed', 'opened', 'shown'):
             await self.done(session, 'custom_tab_event', module='recorder', tab='timeline', event=event)
         _, other = await self.stream()
@@ -160,6 +163,9 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
         await self.instant_result(session, job)
         self.assertEqual(await self.timeline(session, 'instant_current'), {**job, 'phase': 'ready'})
         with await self.download_instant(session, job) as archive:
+            metadata, = [name for name in archive.namelist() if name.endswith('/trace.toml')]
+            self.assertEqual(tomllib.loads(archive.read(metadata).decode()),
+                             {'source_system_version': 'stand-snapshot', 'snapshot_system_version': 'stand-snapshot'})
             self.assertTrue(all(item.compress_type == zipfile.ZIP_STORED for item in archive.infolist()))
             frame, = [n for n in archive.namelist() if n.endswith('_I.frame')]
             body, = [n for n in archive.namelist() if n.endswith('.body')]
@@ -174,7 +180,8 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
 
     async def test_instant_history_uses_confirmed_target_and_its_bodies(self):
         _, session = await self.stream()
-        name = (await self.timeline(session, 'record_start'))['recording']
+        with patch('kernel.kernel.__version__', 'stand-origin'):
+            name = (await self.timeline(session, 'record_start'))['recording']
         recording = self.recorder.RECORDING.get()
         self.add(self.kernel, self.root, 'historical instant snapshot')
         self.add_body(b'body before target')
@@ -190,9 +197,13 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
         batch = await self.done(session, 'world_view_frames', fresh=True)
         proof = {'revision': batch['revision'], 'intent': 1}
         await self.done(session, 'world_view_shown', **proof)
-        job = await self.timeline(session, 'instant_start', world_view_shown=proof)
+        with patch('kernel.kernel.__version__', 'stand-export'):
+            job = await self.timeline(session, 'instant_start', world_view_shown=proof)
         await self.timeline(session, 'play_seek', {'position': 0}, world_view_intent=2)
         with await self.download_instant(session, job) as archive:
+            metadata, = [name for name in archive.namelist() if name.endswith('/trace.toml')]
+            self.assertEqual(tomllib.loads(archive.read(metadata).decode()),
+                             {'source_system_version': 'stand-origin', 'snapshot_system_version': 'stand-export'})
             self.assertTrue(all(item.compress_type == zipfile.ZIP_DEFLATED for item in archive.infolist()))
             frames = [n for n in archive.namelist() if n.endswith('.frame')]
             self.assertEqual([Path(n).name for n in frames], [e.name for e in recording.index.snapshot()[:position + 1]])
@@ -219,6 +230,46 @@ class RecorderHttpTest(SnapshotsAsyncContractCase):
             feed = self.kernel.activities.kernel_get_feed_messages_non_atomic(self.root)
             bodies = [chunk for message in feed for chunk in message.chunks_non_atomic() if hasattr(chunk, 'read_async')]
             self.assertEqual([await chunk.read_async(0, chunk.size) for chunk in bodies], [b'body before target'])
+
+    async def test_realtime_restart_and_override_through_gui(self):
+        _, session = await self.stream()
+        name = (await self.timeline(session, 'record_start'))['recording']
+        recording = self.recorder.RECORDING.get()
+        for i in range(4):
+            count = recording.frames
+            self.add(self.kernel, self.root, f'tick {i}')
+            self.assertTrue(await self.wait_for(lambda: recording.frames > count))
+        await self.timeline(session, 'record_stop')
+        last = recording.index.count() - 1
+        await self.timeline(session, 'play_open', {'recording': name, 'position': last}, world_view_intent=1)
+
+        async def confirm(intent):
+            while True:
+                batch = await self.done(session, 'world_view_frames')
+                if not batch['more']:
+                    break
+            proof = {'intent': intent, 'revision': batch['revision']}
+            await self.done(session, 'world_view_shown', **proof)
+            return dict(world_view_shown=proof, world_view_intent=intent)
+
+        denied = await self.post(session, 'custom_tab_call', module='recorder', tab='timeline', op='pause')
+        self.assertNotEqual(denied[0], 'done')
+        opened = await self.timeline(session, 'play_start', **await confirm(1))
+        self.assertEqual(opened['frame']['position'], 0)
+        proof = await confirm(1)
+        token = {'run': opened['run']}
+        playback = importlib.import_module('modules.recorder.playback')
+        with patch.object(playback, '_clock', side_effect=[1000, 1100]):
+            wait = await self.timeline(session, 'play_tick', token, **proof)
+            self.assertGreater(wait['wait_ms'], 0)
+            late = await self.timeline(session, 'play_tick', token, **proof)
+        self.assertEqual(late['frame']['position'], last)
+        self.assertEqual(await self.timeline(session, 'play_tick', token, **await confirm(1)), {'ended': True})
+        await self.timeline(session, 'play_seek', {'position': 1}, world_view_intent=2)
+        stale = await self.post(session, 'custom_tab_call', module='recorder', tab='timeline', op='play_tick',
+                                args=token, **proof)
+        self.assertNotEqual(stale[0], 'done')
+        await confirm(2)
 
     async def test_instant_history_refuses_missing_body(self):
         _, session = await self.stream()

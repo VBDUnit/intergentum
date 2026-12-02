@@ -1,11 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Dmitry Moskvin (VBDUnit)
 """Запись ZIP во временный файл модуля-вызывающего. Потоки файлов принадлежат актам ФС."""
+from contextlib import asynccontextmanager
+import sys
+
+from sync.threads import run_blocking_joined
+
 from modules.archives import state
 from modules.archives.lib import archivelib
 
 FUNCTION = 'archives_write_zip_async'
 WINDOW = 1 << 20
+DEFLATE_POOL_THRESHOLD = 64 * 1024
 
 
 class Output:
@@ -33,18 +39,50 @@ async def _flush(output, target):
     return len(data)
 
 
-async def _member(writer, path, name, output, target):
+@asynccontextmanager
+async def _compressed_member(member):
+    write = member.__enter__()
+
+    def alive():
+        return state.CTX is not None and state.CTX.is_alive
+
+    async def feed(chunk):
+        await run_blocking_joined(write, chunk, sanity=alive)
+
+    try:
+        yield feed
+    except BaseException:
+        member.__exit__(*sys.exc_info())
+        raise
+    else:
+        await run_blocking_joined(member.__exit__, None, None, None, sanity=alive)
+
+
+async def _member(writer, path, name, output, target, compress):
     info = await _act('fs.file.info_async', path)
     if not info.is_file:
         raise OSError(f'{path}: ожидался обычный файл')
     stream = await _act('fs.binary.stream_read.begin', path, WINDOW)
     written = read = 0
-    try:
-        with writer.stream(name, size=info.size) as write:
-            while (chunk := await _act('fs.binary.stream_read.next', stream)) is not None:
+
+    async def copy(write, threaded):
+        nonlocal read, written
+        while (chunk := await _act('fs.binary.stream_read.next', stream)) is not None:
+            if threaded:
+                await write(chunk)
+            else:
                 write(chunk)
-                read += len(chunk)
-                written += await _flush(output, target)
+            read += len(chunk)
+            written += await _flush(output, target)
+
+    try:
+        member = writer.stream(name, size=info.size)
+        if compress and info.size >= DEFLATE_POOL_THRESHOLD:
+            async with _compressed_member(member) as write:
+                await copy(write, True)
+        else:
+            with member as write:
+                await copy(write, False)
         if read != info.size:
             raise OSError(f'{path}: размер файла изменился при упаковке')
         return written + await _flush(output, target)
@@ -60,7 +98,7 @@ async def archives_write_zip_async(members, target, compress):
     written = 0
     try:
         for path, name in members:
-            written += await _member(writer, path, name, output, stream)
+            written += await _member(writer, path, name, output, stream, compress)
         writer.close()
         return written + await _flush(output, stream)
     except archivelib.ArchiveError as error:

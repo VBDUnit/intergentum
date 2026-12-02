@@ -14,6 +14,7 @@
 `sanity` при запуске — предикат актуальности потока: «эта работа ещё нужна?»; тело спрашивает его
 через `current_thread_wanted()`, диагностика показывает «поток жив, но не нужен».
 """
+import asyncio
 import contextvars
 import threading
 
@@ -271,6 +272,21 @@ async def run_blocking(fn, *args, sanity, quantum=None):
     validate_sanity(sanity)
     task = run_in_pool(fn, *args)
     return await task.result_async(sanity, quantum)
+
+
+async def run_blocking_joined(fn, *args, sanity):
+    """Шаг с заимствованным изменяемым объектом. При прерывании вернуть владение после выхода рабочего тела."""
+    validate_sanity(sanity)
+    task = run_in_pool(fn, *args)
+    try:
+        return await task.result_async(sanity)
+    finally:
+        while not task.is_done():
+            try:
+                await task._async_done.wait(_pool_lock_sanity)
+            except asyncio.CancelledError:
+                # Повторная отмена при очистке не передаёт объект двум владельцам.
+                continue
 
 
 async def run_blocking_acquire(fn, *args, release, sanity, release_sanity, quantum=None):

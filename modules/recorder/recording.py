@@ -66,6 +66,8 @@ async def start():
     context = ctx.kernel_create_capture_context_atomic(capture_settings())
     session = Session(index, context)
     try:
+        index.source_version = ctx.kernel_get_version_atomic()
+        await storage.write_versions(index.path, index.source_version)
         _, first = await context.capture_i_frame_async()
         await write(session, first)
     except BaseException:

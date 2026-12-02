@@ -10,7 +10,7 @@ import contextvars
 from sync import debug as sync_debug
 from sync.errors import WaitExhaustedError
 from sync.signals import ManualResetEvent
-from sync.threads import run_blocking, run_blocking_acquire, run_in_pool, spawn_thread
+from sync.threads import run_blocking, run_blocking_acquire, run_blocking_joined, run_in_pool, spawn_thread
 from tests._support import world
 from tests.contract.sync._support import (QUANTUM, SyncAsyncContractCase, SyncContractCase, deadline_sanity,
                                           wait_until)
@@ -92,6 +92,29 @@ class PoolTest(SyncContractCase):
 
 
 class RunBlockingTest(SyncAsyncContractCase):
+    async def test_joined_step_keeps_borrowed_object_through_repeated_cancellation(self):
+        import asyncio
+        entered = ManualResetEvent(name='compressing')
+        release = ManualResetEvent(name='finish-compression')
+
+        def step():
+            entered.set()
+            release.wait(deadline_sanity(), QUANTUM)
+
+        task = asyncio.create_task(run_blocking_joined(step, sanity=deadline_sanity()))
+        try:
+            async with asyncio.timeout(10):
+                while not entered.is_set():
+                    await asyncio.sleep(0)
+            for _ in range(2):
+                task.cancel()
+                await asyncio.sleep(0)
+                self.assertFalse(task.done())
+        finally:
+            release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
     async def test_run_blocking_does_not_block_the_loop(self):
         """`run_blocking(fn)` из корутины: луп живёт, пока `fn` блокируется в потоке."""
         import asyncio

@@ -53,6 +53,14 @@ const TX = {
   stop: { ru: 'Завершить воспроизведение', en: 'Stop playback' },
   noInterface: { ru: 'В этом кадре нет GUI-активности. Кнопка «Вернуться сюда» недоступна.', en: 'This frame has no GUI activity. The “Return here” button is unavailable.' },
   remove: { ru: 'Удалить', en: 'Delete' },
+  cancel: { ru: 'Отмена', en: 'Cancel' },
+  confirmDelete: { ru: 'Удалить запись', en: 'Delete recording' },
+  deleteWarning: { ru: 'Каталог записи будет удалён. Отменить удаление нельзя.', en: 'The recording folder will be deleted permanently.' },
+  previous: { ru: 'Предыдущий кадр', en: 'Previous frame' },
+  next: { ru: 'Следующий кадр', en: 'Next frame' },
+  autoPlay: { ru: 'Воспроизвести в реальном времени', en: 'Play in real time' },
+  autoStop: { ru: 'Остановить на этом кадре', en: 'Stop on this frame' },
+  liveSystem: { ru: 'Живой мир', en: 'Live world' },
   packHelp: { ru: 'Скачать запись одним архивом .tar.xz: нет архива — сначала упакуется рядом с папкой записи (распаковка — tar -xf или 7-Zip)', en: 'Download the recording as one .tar.xz archive: without an archive it is packed next to the recording folder first (unpack with tar -xf or 7-Zip)' },
   failed: { ru: 'Не вышло: ', en: 'Failed: ' },
   storage: { ru: 'Папка записей недоступна: ', en: 'Recordings folder unavailable: ' },
@@ -116,6 +124,9 @@ const STYLE = `
 .rt__item--sel { outline: 1px solid var(--ink-mut); }
 .rt__pack { cursor: pointer; white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 4.2em; text-align: right; }
 .rt__desc { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rt__delete { background: transparent; border: 0; cursor: pointer; }
+.rt__dialog { color: var(--ink); background: var(--surface, Canvas); max-width: min(28rem, 85%); }
+.rt__dialog::backdrop { background: rgb(0 0 0 / 40%); }
 .rt__mut { color: var(--ink-mut); font-size: var(--sz-sm, 0.9em); }
 .rt__err { color: var(--danger); font-size: var(--sz-sm, 0.9em); }
 .rt__warn { color: var(--danger); font-size: var(--sz-sm, 0.9em); }
@@ -188,6 +199,12 @@ export function mount(host, api) {
   let reveal = false;                // прокрутить список к выбранной
   let instantTask = null;
   let instantTimer = null;
+  let auto = null;
+  let destroyed = false;
+  let pendingDelete = null;
+  let deleting = null;
+  let listRequest = 0;
+  let lastListPaint, lastBreakpointsPaint;
 
   // --- пояснение (решение архитектора 30.10) ---
   const intro = el('div', 'rt__intro', root);
@@ -227,7 +244,7 @@ export function mount(host, api) {
   const play = el('div', 'rt__block', listBlock);
   const navRow = el('div', 'rt__row', play);
   const prevBtn = lease(Button);
-  prevBtn.mount(navRow, { label: '◁', variant: 'ghost' });
+  prevBtn.mount(navRow, { label: '◁│', variant: 'ghost' });
   const sliderBox = el('div', 'rt__grow', navRow);
   const slider = lease(Slider);
   slider.mount(sliderBox, { min: 0, max: 1, step: 1, value: 0,
@@ -238,12 +255,13 @@ export function mount(host, api) {
   let scrubBusy = false, scrubNext = null, scrubTarget = null;
   function clearScrub() { scrubNext = null; scrubTarget = null; }
   function scrub(value) {
+    const interrupted = cancelAuto();
     const info = requested || shown;
     if (!info) return;
     const position = Math.min(value, info.frame.count - 1);
-    if (scrubTarget?.position === position || (!scrubTarget && info.frame.position === position &&
-        info.intent === latestIntent && viewState.phase !== 'error')) return;
-    const next = { position };
+    if (!interrupted && (scrubTarget?.position === position || (!scrubTarget && info.frame.position === position &&
+        info.intent === latestIntent && viewState.phase !== 'error'))) return;
+    const next = { position, args: { position, source: info.world_view.source, epoch: info.world_view.position.epoch } };
     scrubTarget = next;
     next.intent = api.worldView.begin(); // до очереди RPC: предыдущая цель уже устарела
     scrubNext = next;
@@ -253,7 +271,7 @@ export function mount(host, api) {
     if (scrubBusy || !scrubNext) return;
     const next = scrubNext; scrubNext = null; scrubBusy = true;
     let value;
-    try { value = await call('play_seek', { position: next.position }, next.intent); }
+    try { value = await call('play_seek', next.args, next.intent); }
     finally {
       scrubBusy = false;
       if (scrubTarget === next) {
@@ -276,7 +294,9 @@ export function mount(host, api) {
   }
   function stopHolding() { if (holdTimer) { clearInterval(holdTimer); holdTimer = null; } }
   const nextBtn = lease(Button);
-  nextBtn.mount(navRow, { label: '▷', variant: 'ghost' });
+  nextBtn.mount(navRow, { label: '│▷', variant: 'ghost' });
+  const autoBtn = lease(Button);
+  autoBtn.mount(navRow, { label: '▶', variant: 'ghost', onClick: toggleAuto });
   const closeBtn = lease(Button);
   closeBtn.mount(navRow, { label: '×', variant: 'ghost', onClick: () => call('play_close').then(take) });
   const frameLabel = el('div', 'rt__mono', play);
@@ -291,18 +311,102 @@ export function mount(host, api) {
   const listBox = el('div', 'rt__box', listBlock);
   const note = el('div', 'rt__err', root);
 
+  const dialog = el('dialog', 'rt__dialog', root);
+  const question = el('p', null, dialog);
+  const warning = el('p', null, dialog);
+  const cancel = el('button', null, dialog);
+  const confirm = el('button', null, dialog);
+  function closeDelete() {
+    const id = pendingDelete;
+    pendingDelete = null;
+    if (dialog.open) dialog.close();
+    if (id && !destroyed) Array.from(listBox.querySelectorAll('button')).find(b => b.dataset.recording === id)?.focus();
+  }
+  listen(dialog, 'cancel', e => { e.preventDefault(); closeDelete(); });
+  listen(cancel, 'click', closeDelete);
+  listen(confirm, 'click', async () => {
+    const id = pendingDelete;
+    if (!id || deleting || !recordings.items.some(row => row.id === id)) return;
+    deleting = id;
+    closeDelete();
+    try {
+      await call('recording_delete', { recording: id });
+      if (!destroyed) await refreshList();
+    } finally { deleting = null; if (!destroyed) paintList(); }
+  });
+  function askDelete(row) {
+    if (deleting || pendingDelete) return;
+    pendingDelete = row.id;
+    question.textContent = tx('confirmDelete') + ' ' + row.id + '?';
+    dialog.setAttribute('aria-label', question.textContent);
+    warning.textContent = niceTime(row.started) + ' · ' + countText('frames', row.frames) + '. ' + tx('deleteWarning');
+    cancel.textContent = tx('cancel');
+    confirm.textContent = tx('confirmDelete');
+    dialog.showModal();
+    cancel.focus();
+  }
+
+  function cancelAuto() {
+    if (!auto) return false;
+    clearTimeout(auto.timer);
+    auto = null;
+    return true;
+  }
+  function seekFromShown(delta) {
+    if (!shown) return;
+    const published = viewState.shown;
+    const { source, position } = published?.module === 'recorder' ? published : shown.world_view;
+    return call('play_seek', { position: position.at + delta, source, epoch: position.epoch }).then(take);
+  }
+  function toggleAuto() {
+    if (auto) {
+      cancelAuto();
+      seekFromShown(0);
+    } else if (shown && viewState.phase === 'ready') {
+      auto = { intent: shown.intent, source: shown.world_view.source, timer: null, pending: false, token: null };
+      pumpAuto();
+    }
+    paintPlayback();
+    paintInstant();
+  }
+  async function pumpAuto() {
+    const run = auto;
+    if (!run || run.pending || run.timer !== null || viewState.phase !== 'ready' ||
+        shown !== requested || !shown || shown.intent !== run.intent || shown.world_view.source !== run.source) return;
+    run.pending = true;
+    try {
+      const value = await call(run.token ? 'play_tick' : 'play_start', run.token ? { run: run.token } : {},
+                               run.intent);
+      if (auto !== run) return;
+      if (!value || value.ended) { cancelAuto(); return; }
+      run.token = value.run;
+      if (value.world_view) take(value);
+      else run.timer = setTimeout(() => { run.timer = null; pumpAuto(); }, Math.min(value.wait_ms, 2147483647));
+    } catch (error) {
+      if (auto === run) { cancelAuto(); note.textContent = tx('failed') + String(error); }
+    } finally {
+      run.pending = false;
+      // ready может прийти до ответа RPC. Проверить его после освобождения единственного запроса.
+      if (auto === run && run.timer === null) queueMicrotask(() => pumpAuto());
+      if (!destroyed) { paintPlayback(); paintInstant(); }
+    }
+  }
+
   // ◁ ▷: щелчок — кадр; удержание — перемотка с ускорением (шаг растёт, пока держат)
   function holdStep(btn, sign) {
     let timer = null, held = 0, generation = 0;
     const tick = async (current) => {
       held += 1;
       const delta = sign * (held < 6 ? 1 : held < 15 ? 3 : held < 30 ? 10 : 30);
-      if (!busy && !dragging && !scrubTarget) await call('play_step', { delta }).then(take);
+      if (cancelAuto() && shown) {
+        await seekFromShown(delta);
+      } else if (!busy && !dragging && !scrubTarget) await call('play_step', { delta }).then(take);
       if (current === generation) timer = setTimeout(() => tick(current), held < 6 ? 220 : 90);
     };
     const start = (e) => { if (e.button !== undefined && e.button !== 0) return; held = 0; stop(); tick(generation); };
     const stop = () => { generation++; if (timer) clearTimeout(timer); timer = null; };
     listen(btn.node, 'pointerdown', start);
+    listen(btn.node, 'click', e => { if (e.detail === 0) { start(e); stop(); } });
     listen(btn.node, 'pointerup', stop);
     listen(btn.node, 'pointerleave', stop);
     listen(btn.node, 'pointercancel', stop);
@@ -316,7 +420,9 @@ export function mount(host, api) {
   async function call(op, args, begun) {
     const session = viewState.session;
     let intent;
-    if (viewingOps.has(op)) {
+    const automatic = op === 'play_start' || op === 'play_tick';
+    if (viewingOps.has(op)) cancelAuto();
+    if (viewingOps.has(op) || automatic) {
       if (begun === undefined) clearScrub();
       intent = await (begun === undefined ? api.worldView.begin() : begun);
       if (intent < latestIntent || (session && session !== viewState.session)) return undefined;
@@ -324,10 +430,12 @@ export function mount(host, api) {
     }
     busy = true;
     try {
-      const r = await api.call(op, args, { intent, shown: op === 'play_return_here' ? viewState.shown : undefined });
+      const r = await api.call(op, args, { intent, shown: (op === 'play_return_here' || automatic) ? viewState.shown : undefined });
+      if (destroyed || (automatic && !auto)) return undefined;
       if (r?.reason === 'session_changed' || (session && session !== viewState.session)) return undefined;
       if (intent !== undefined && intent !== latestIntent) return undefined;
-      note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
+      if (op !== 'recordings' || r?.status !== 'done')
+        note.textContent = r && r.status === 'done' ? '' : tx('failed') + ((r && (r.text || r.reason)) || '');
       if (!r || r.status !== 'done') return undefined;
       return intent !== undefined && r.value?.world_view ? { ...r.value, intent } : r.value;
     } finally {
@@ -344,7 +452,7 @@ export function mount(host, api) {
   }
 
   function instantAvailable() {
-    return !!viewState.session && !dragging && !scrubTarget && (viewState.phase === 'idle' ||
+    return !auto && !!viewState.session && !dragging && !scrubTarget && (viewState.phase === 'idle' ||
       (viewState.phase === 'ready' && viewState.shown?.module === 'recorder'));
   }
 
@@ -445,8 +553,9 @@ export function mount(host, api) {
   }
 
   async function refreshList() {
+    const sequence = ++listRequest;
     const value = await call('recordings', { from: 0, count: 200 });
-    if (value) { recordings = value; paintList(); }
+    if (!destroyed && sequence === listRequest && value) { recordings = value; paintList(); }
   }
 
   // --- рисование ---
@@ -457,7 +566,15 @@ export function mount(host, api) {
 
   function paintSystem() {
     intro.textContent = tx('intro');
-    sysHead.textContent = tx(model.paused ? 'paused' : 'running');
+    const historical = restoring || !!myWatch() || viewState.phase !== 'idle';
+    sysHead.textContent = (historical ? tx('liveSystem') + ' · ' : '') + tx(model.paused ? 'paused' : 'running');
+    form.inert = historical;
+    bpBox.inert = historical;
+    for (const block of [form, bpBox]) {
+      for (const control of block.querySelectorAll('input,button,select,textarea')) control.disabled = historical;
+    }
+    pauseBtn.update({ disabled: historical });
+    recBtn.update({ disabled: historical });
     sysHead.classList.toggle('rt__blink', !!model.paused);
     pauseBtn.update({ label: tx(model.paused ? 'resume' : 'pause'), variant: model.paused ? 'danger' : 'primary' });
   }
@@ -558,7 +675,7 @@ export function mount(host, api) {
 
   function paintPlayback() {
     let watching = myWatch();
-    if (!watching) { shown = null; requested = null; clearScrub(); leaving = false; }
+    if (!watching) { cancelAuto(); shown = null; requested = null; clearScrub(); leaving = false; }
     if (leaving) watching = null;                    // ответ «вышли» пришёл раньше модели — модели не верим
     if (watching && !shown && !requested && !restoring) {
       restoring = true;
@@ -569,20 +686,26 @@ export function mount(host, api) {
     showing.classList.toggle('rt__blink', replay);
     play.style.display = replay ? '' : 'none';
     if (!replay) return;
-    const f = (requested || shown).frame;
+    const f = ((auto && shown) || requested || shown).frame;
     const position = scrubTarget?.position ?? f.position;
     if (!dragging) slider.update({ min: 0, max: Math.max(1, f.count - 1), value: position });
     paintFrameLabel(f, position);
     const ready = !scrubTarget && !dragging && viewState.phase === 'ready' &&
       shown === requested && shown?.intent === viewState.intent;
+    for (const [btn, key] of [[prevBtn, 'previous'], [nextBtn, 'next'], [autoBtn, auto ? 'autoStop' : 'autoPlay']]) {
+      btn.node.setAttribute('aria-label', tx(key));
+      btn.update({ title: tx(key) });
+    }
+    autoBtn.update({ label: auto ? '■' : '▶', disabled: !auto && (!ready || f.count < 2) });
     const missing = ready && viewState.hasInterface === false;
     warn.textContent = missing ? `⚠ ${tx('noInterface')}` : '';
-    hereBtn.update({ label: tx('returnHere'), disabled: !ready || viewState.hasInterface !== true,
+    hereBtn.update({ label: tx('returnHere'), disabled: !!auto || !ready || viewState.hasInterface !== true,
       busy: !!scrubTarget || viewState.phase === 'loading' || viewState.phase === 'published' });
     stopBtn.update({ label: tx('stop') });
   }
 
   function paintList() {
+    if (pendingDelete && !recordings.items.some(row => row.id === pendingDelete)) closeDelete();
     listHead.textContent = tx('recordings');
     listBox.textContent = '';
     const watching = leaving ? null : myWatch();
@@ -601,11 +724,14 @@ export function mount(host, api) {
       const pk = el('span', 'rt__mut rt__pack', item);
       pk.textContent = r.recording ? '' : packing ? `⤓ ${progress}%` : r.packed ? '⤓ ✓' : '⤓';
       pk.title = tx('packHelp');
-      const del = el('span', 'rt__mut', item);
+      const del = el('button', 'rt__mut rt__delete', item);
+      del.dataset.recording = r.id;
+      del.disabled = r.recording || deleting === r.id;
+      del.setAttribute('aria-label', tx('confirmDelete') + ' ' + r.id);
       del.textContent = '×';
       del.title = tx('remove');
       item.addEventListener('click', (e) => {
-        if (e.target === del) { act('recording_delete', { recording: r.id }); return; }
+        if (e.target === del) { askDelete(r); return; }
         if (e.target === pk) {
           if (packing || r.recording) return;
           if (r.packed) { download(r.id); return; }
@@ -621,7 +747,8 @@ export function mount(host, api) {
   function openRecording(id) {
     selected = id;
     restoring = true;                              // ответ сам принесёт кадр — не дотягивать по модели
-    call('play_open', { recording: id }).then((v) => { restoring = false; take(v); });
+    paintSystem();
+    call('play_open', { recording: id }).then((v) => { restoring = false; take(v); if (!destroyed) paintSystem(); });
   }
 
   // щелчок по папке записи в дереве файлов: модуль открыл вкладку с { recording, play, open }. gui помнит данные
@@ -639,12 +766,14 @@ export function mount(host, api) {
   }
 
   function paint() {
+    const bpKey = JSON.stringify([api.lang, model.breakpoints]);
+    if (bpKey !== lastBreakpointsPaint) { lastBreakpointsPaint = bpKey; paintBreakpoints(); }
     paintSystem();
-    paintBreakpoints();
     paintRecord();
     paintInstant();
     paintPlayback();
-    paintList();
+    const listKey = JSON.stringify([api.lang, model.packing, myWatch()?.recording, leaving, selected]);
+    if (listKey !== lastListPaint) { lastListPaint = listKey; paintList(); }
   }
 
   function onModel() {
@@ -665,10 +794,11 @@ export function mount(host, api) {
       loadWindowKey();
       refreshList();
     }
-    if (sessionChanged) recoverInstant();
+    if (sessionChanged) { closeDelete(); recoverInstant(); }
+    if (auto && (sessionChanged || v.intent !== auto.intent || ['idle', 'error'].includes(v.phase))) cancelAuto();
     if (v.phase === 'error') { viewError = true; note.textContent = tx('failed') + (v.error || ''); }
     else if (viewError) { viewError = false; note.textContent = ''; }
-    syncShown(); paintPlayback(); paintInstant();
+    syncShown(); paintPlayback(); paintInstant(); paintSystem(); pumpAuto();
   });
   const offState = api.on('state', (ev) => { model = fold(ev); onModel(); });
   const offLang = api.on('lang', () => { rules = new Intl.PluralRules(api.lang); paintForm(); paint(); });
@@ -682,6 +812,7 @@ export function mount(host, api) {
 
   return {
     destroy() {
+      destroyed = true; cancelAuto(); closeDelete();
       offState(); offLang(); offOpen(); offView();
       clearScrub();
       stopPrev(); stopNext(); stopHolding();
