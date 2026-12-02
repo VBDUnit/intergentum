@@ -111,6 +111,10 @@ Intergentum besteht aus einem Mikrokernel und zuschaltbaren Modulen. Die Webober
 
 Module ergänzen Werkzeuge, Rollen und Skills, die Unterstützung für Dateiformate, Modellanbindungen und Oberflächenelemente. Mitgelieferte Module komprimieren multimodalen Kontext, erfassen Tokens und Budgets und zeichnen den Zustand auf, damit er wiederhergestellt werden kann. Wählen Sie die Module für Ihre Anwendung aus und ergänzen Sie bei Bedarf eigene.
 
+Sie können Intergentum über die Weboberfläche oder in TOML-Dateien konfigurieren. Lesen Sie für die Ersteinrichtung die Anleitungen unter [`docs_ru/guides`](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/guides) oder bitten Sie Ihren KI-Assistenten darum. Sie zeigen, wie Sie Intergentum ohne grafische Oberfläche starten, die unterstützten Formate ändern, ein Modul mit Werkzeugen erstellen und ungenutzte Module deaktivieren.
+
+Wenn Sie ein eigenes Modul, ein Werkzeug oder eine Agentenrolle benötigen, bitten Sie Ihren Assistenten, die passenden `SKILL.md`-Dateien unter [`.claude/skills`](https://github.com/VBDUnit/intergentum/tree/main/.claude/skills) zu lesen. Dort finden Sie die Entwicklungsrichtlinien für Erweiterungen von Intergentum.
+
 **Eine Intergentum-Instanz kann selbst als Werkzeug dienen.** Sie können zum Beispiel ein Rechercheteam in einer eigenen Instanz zusammenstellen und es wie ein einzelnes Werkzeug aufrufen. Das Team erhält eine Frage und liefert einen Bericht. Die MCP-Integration funktioniert in beide Richtungen. Intergentum kann externe Werkzeuge verwenden und eigene bereitstellen.
 
 [Dokumentation auf Russisch](https://github.com/VBDUnit/intergentum/tree/main/docs_ru) · [Konzept](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/concept) · [Architektur](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/architecture) · [Module](https://github.com/VBDUnit/intergentum/tree/main/modules)

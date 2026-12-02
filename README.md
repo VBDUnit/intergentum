@@ -111,6 +111,10 @@ Intergentum consists of a microkernel and pluggable modules. The web interface s
 
 Modules add tools, roles, skills, format support, model connectors, and interface components. Built-in modules cover multimodal context compression, token and budget tracking, and recording and restoring state. You can select the modules an application needs and add your own.
 
+You can configure Intergentum through the web interface or by editing TOML files. For initial setup, consult the practical guides in [`docs_ru/guides`](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/guides) or ask your AI assistant to read them. They show how to run Intergentum without the GUI, change which formats it supports, create a module with tools, and disable modules you don’t need.
+
+If your task calls for a custom module, tool, or agent role, ask your assistant to read the relevant `SKILL.md` files in [`.claude/skills`](https://github.com/VBDUnit/intergentum/tree/main/.claude/skills). They cover the development conventions for extending Intergentum.
+
 **An Intergentum instance can itself act as a tool.** For example, you can assemble a research team in a separate instance and call it as one tool that takes a question and returns a report. MCP integration works in both directions. Intergentum can use external tools and expose its own.
 
 [Documentation in Russian](https://github.com/VBDUnit/intergentum/tree/main/docs_ru) · [Concept](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/concept) · [Architecture](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/architecture) · [Modules](https://github.com/VBDUnit/intergentum/tree/main/modules)

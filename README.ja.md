@@ -111,6 +111,10 @@ Intergentum はマイクロカーネルと着脱可能なモジュールで構�
 
 モジュールはツール、役割、スキル、対応形式、モデルへの接続手段、インターフェース部品を追加します。付属モジュールには、マルチモーダルなコンテキストの圧縮、トークンと予算の追跡、状態の記録と復元を行うものがあります。アプリケーションに必要なモジュールを選び、自作のモジュールを追加できます。
 
+Intergentum はウェブインターフェースからでも、TOML ファイルを編集しても設定できます。初期設定の際は、[`docs_ru/guides`](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/guides) にある実践ガイドを読むか、普段使っている AI アシスタントに読んでもらってください。GUI を使わずに起動する方法、対応形式を変更する方法、ツールを備えたモジュールの作成手順、不要なモジュールを無効にする方法が紹介されています。
+
+独自のモジュール、ツール、エージェントの役割を作成する場合は、[`.claude/skills`](https://github.com/VBDUnit/intergentum/tree/main/.claude/skills) にある該当の `SKILL.md` を読むようアシスタントに依頼してください。Intergentum を拡張する際の開発ルールが記載されています。
+
 **Intergentum のインスタンス自体をツールとして呼び出せます。** たとえば、別のインスタンスで調査チームを組み、質問を入力するとレポートを返す単一のツールとして利用できます。MCP 連携は双方向です。Intergentum は外部ツールを利用でき、自身のツールをほかのアプリケーションに公開することもできます。
 
 [ロシア語ドキュメント](https://github.com/VBDUnit/intergentum/tree/main/docs_ru) · [コンセプト](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/concept) · [アーキテクチャ](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/architecture) · [モジュール](https://github.com/VBDUnit/intergentum/tree/main/modules)

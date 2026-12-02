@@ -111,6 +111,10 @@ Intergentum consta de un micronúcleo y módulos conectables. La interfaz web se
 
 Los módulos añaden herramientas, roles y habilidades, compatibilidad con formatos, conectores de modelos y elementos de la interfaz. Los módulos incluidos permiten comprimir el contexto multimodal, llevar la cuenta de los tokens y presupuestos, y registrar y restaurar el estado. Puedes elegir los módulos que necesita tu aplicación e incorporar otros propios.
 
+Puedes configurar Intergentum desde la interfaz web o editando los archivos TOML. Para la configuración inicial, consulta las guías prácticas de [`docs_ru/guides`](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/guides) o pide a tu asistente de IA que las lea. Explican cómo ejecutar Intergentum sin interfaz gráfica, cambiar los formatos admitidos, crear un módulo con herramientas y desactivar los módulos que no necesitas.
+
+Si necesitas un módulo, una herramienta o un rol de agente personalizados, pide a tu asistente que lea los archivos `SKILL.md` correspondientes en [`.claude/skills`](https://github.com/VBDUnit/intergentum/tree/main/.claude/skills). Allí se explican las convenciones de desarrollo para ampliar Intergentum.
+
 **Una instancia de Intergentum también puede actuar como herramienta.** Por ejemplo, puedes reunir un equipo de investigación en una instancia aparte y llamarlo como una sola herramienta que recibe una pregunta y devuelve un informe. La integración con MCP funciona en ambos sentidos. Intergentum puede usar herramientas externas y ofrecer las suyas.
 
 [Documentación en ruso](https://github.com/VBDUnit/intergentum/tree/main/docs_ru) · [Concepto](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/concept) · [Arquitectura](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/architecture) · [Módulos](https://github.com/VBDUnit/intergentum/tree/main/modules)

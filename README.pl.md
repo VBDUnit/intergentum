@@ -111,6 +111,10 @@ Intergentum składa się z mikrojądra i podłączanych modułów. Interfejs web
 
 Moduły dodają narzędzia, role, umiejętności, obsługę formatów, połączenia z modelami i elementy interfejsu. Dołączone moduły kompresują kontekst multimodalny, śledzą zużycie tokenów i budżety oraz zapisują i odtwarzają stan. Możesz wybrać moduły potrzebne aplikacji i dodać własne.
 
+Intergentum można skonfigurować w interfejsie WWW lub w plikach TOML. Przy pierwszej konfiguracji zajrzyj do poradników w [`docs_ru/guides`](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/guides) lub poproś swojego asystenta AI o ich przeczytanie. Pokazują, jak uruchomić Intergentum bez interfejsu graficznego, zmienić zestaw obsługiwanych formatów, utworzyć moduł z narzędziami i wyłączyć zbędne moduły.
+
+Jeśli potrzebujesz własnego modułu, narzędzia lub roli agenta, poproś asystenta o przeczytanie odpowiednich plików `SKILL.md` w [`.claude/skills`](https://github.com/VBDUnit/intergentum/tree/main/.claude/skills). Opisują one zasady tworzenia rozszerzeń dla Intergentum.
+
 **Instancja Intergentum sama może działać jako narzędzie.** Na przykład możesz zbudować zespół badawczy w osobnej instancji i wywoływać go jako jedno narzędzie, które przyjmuje pytanie i zwraca raport. Integracja MCP działa w obu kierunkach. Intergentum może używać narzędzi zewnętrznych i udostępniać własne.
 
 [Dokumentacja po rosyjsku](https://github.com/VBDUnit/intergentum/tree/main/docs_ru) · [Koncepcja](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/concept) · [Architektura](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/architecture) · [Moduły](https://github.com/VBDUnit/intergentum/tree/main/modules)

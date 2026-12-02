@@ -111,6 +111,10 @@ Intergentum 由微内核和可插拔模块组成。网页界面以模块形式�
 
 模块可以提供工具、角色、技能、文件格式支持、模型连接器和界面组件。内置模块支持多模态上下文压缩、令牌用量与预算跟踪，以及状态记录和恢复。可以按应用需求选择模块，也可以添加自己的模块。
 
+你可以通过网页界面或编辑 TOML 文件来配置 Intergentum。首次配置时，可以查阅 [`docs_ru/guides`](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/guides) 中的实用指南，也可以请你的 AI 助手阅读。这些指南介绍了如何在无图形界面的情况下启动系统、更改支持的格式、创建包含工具的模块，以及停用不需要的模块。
+
+如果需要自定义模块、工具或智能体角色，可以请助手阅读 [`.claude/skills`](https://github.com/VBDUnit/intergentum/tree/main/.claude/skills) 中相应的 `SKILL.md` 文件，了解扩展 Intergentum 时应遵循的开发规范。
+
 **Intergentum 实例本身也可以作为工具。** 例如，可以在单独的实例中组建调研团队，将其作为一个工具调用，传入问题并获得报告。MCP 支持双向集成，Intergentum 既能调用外部工具，也能向其他应用提供自己的工具。
 
 [俄语文档](https://github.com/VBDUnit/intergentum/tree/main/docs_ru) · [设计理念](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/concept) · [架构](https://github.com/VBDUnit/intergentum/tree/main/docs_ru/canon/architecture) · [模块](https://github.com/VBDUnit/intergentum/tree/main/modules)
