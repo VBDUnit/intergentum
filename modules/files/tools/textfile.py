@@ -125,9 +125,9 @@ def check_expect(path, found, expect):
                       {'changed': True, 'stamp': current, 'size': found.size, 'modified': moment(found.modified)})
 
 
-def moment(value):
-    """Время из сведений о файле для ответа данными и текстом: ISO до секунд; неизвестно — `?`."""
-    return value.isoformat(timespec='seconds') if value is not None else '?'
+def moment(value, *, timespec='auto'):
+    """Время из сведений о файле в ISO с полной точностью; неизвестно — `?`."""
+    return value.isoformat(timespec=timespec) if value is not None else '?'
 
 
 def stamp(found, path):

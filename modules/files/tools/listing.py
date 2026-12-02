@@ -108,8 +108,9 @@ async def get_file_info(path, format=None, context=None):
     if form == FORMAT_YAML:
         return data_answer(located, size=found.size, modified=moment(found.modified), created=moment(found.created),
                      mode=_mode(found.mode), stamp=stamp(found, located.path))
-    return texts.text('file_info', path=located.path, size=found.size, modified=moment(found.modified),
-                      created=moment(found.created), mode=_mode(found.mode), stamp=stamp(found, located.path))
+    return texts.text('file_info', path=located.path, size=found.size, modified=moment(found.modified, timespec='seconds'),
+                      created=moment(found.created, timespec='seconds'), mode=_mode(found.mode),
+                      stamp=stamp(found, located.path))
 
 
 async def get_directory_info(path, format=None, context=None):
@@ -122,8 +123,8 @@ async def get_directory_info(path, format=None, context=None):
     if form == FORMAT_YAML:
         return data_answer(located, count=count, modified=moment(found.modified), created=moment(found.created),
                      mode=_mode(found.mode))
-    return texts.text('dir_info', path=located.path, count=count, modified=moment(found.modified),
-                      created=moment(found.created), mode=_mode(found.mode))
+    return texts.text('dir_info', path=located.path, count=count, modified=moment(found.modified, timespec='seconds'),
+                      created=moment(found.created, timespec='seconds'), mode=_mode(found.mode))
 
 
 def _filter(value):

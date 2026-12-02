@@ -53,7 +53,7 @@ FLAG_HIDDEN, FLAG_READONLY, FLAG_SEALED = 1, 2, 8
 
 
 def micros(moment):
-    """Время ответа данными (ISO до секунд; `?` — неизвестно) → микросекунды эпохи, как в записи дерева, или `None`."""
+    """Время ответа данными (ISO с дробной частью секунды; `?` — неизвестно) → микросекунды эпохи, как в дереве."""
     if not isinstance(moment, str) or moment in ('', '?'):
         return None
     try:

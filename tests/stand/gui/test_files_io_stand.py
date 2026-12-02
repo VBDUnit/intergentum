@@ -39,19 +39,28 @@ class FilesIoTest(ActionsCase):
 
     async def test_read_and_write_text_with_stamp(self):
         entry = await self.entry('readme.md', TEXT.encode('utf-8'))
+        path = os.path.join(self.workspace, 'readme.md')
+        mtime = 1_796_217_946_501_653
+        os.utime(path, ns=(mtime * 1000, mtime * 1000))
+        listing = await self.result_of('fs_list', id=self.root_id())
+        self.assertEqual(listing['status'], 'done', listing)
+        row = next(row for row in listing['value']['entries'] if row[0] == entry)
+        self.assertEqual(row[6], mtime)
         read = await self.result_of('fs_read_text', id=entry, limit=10000)
         self.assertEqual(read['status'], 'done', read)
         value = read['value']
         self.assertEqual((value['text'], value['encoding'] is not None, value['truncated']), (TEXT, True, False))
+        self.assertEqual(value['mtime'], mtime)
         self.assertTrue(value['expect'], 'штамп для expect')
         written = await self.result_of('fs_write_text', id=entry, text=TEXT + 'три\n', expect=value['expect'])
         self.assertEqual(written['status'], 'done', written)
         self.assertNotEqual(written['value']['expect'], value['expect'], 'новый штамп')
-        with open(os.path.join(self.workspace, 'readme.md'), encoding='utf-8') as stream:
+        self.assertEqual(written['value']['mtime'], int(written['value']['expect'].split(':', 1)[0]))
+        with open(path, encoding='utf-8') as stream:
             self.assertEqual(stream.read(), TEXT + 'три\n')
         stale = await self.result_of('fs_write_text', id=entry, text='поверх', expect=value['expect'])
         self.assertEqual((stale['status'], stale['reason']), ('refused', 'changed'), stale)
-        self.assertEqual(stale['value']['expect'], written['value']['expect'], 'в отказе — свежий штамп')
+        self.assertEqual(stale['value'], written['value'], 'в отказе — свежий штамп и время')
 
     async def test_binary_is_not_text_and_reads_in_parts_with_one_call(self):
         entry = await self.entry('blob.bin', BLOB)
